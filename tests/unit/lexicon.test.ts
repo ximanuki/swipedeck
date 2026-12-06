@@ -1,0 +1,404 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createApp, type App } from "../../src/server/index";
+import {
+  atomicWrite,
+  DEFAULT_PREAMBLE,
+  formatLexicon,
+  KNOWN_HEADING,
+  Lexicon,
+  LEXICON_MAX_ENTRIES,
+  parseLexicon,
+  resolveLexiconPath,
+  UNKNOWN_HEADING,
+} from "../../src/server/lexicon";
+import { checkClarify, DispatchError, formatClarifyMessage, OrcaAdapter, type RawItem, type Runner } from "../../src/server/orca-adapter";
+import { buildSandboxDeck } from "../../src/server/sandbox-deck";
+import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
+import { annotateTerms, cleanWord, containsWord, termCandidates } from "../../src/shared/clarify";
+import type { Card, ClarifyPayload, LexiconEntry, LexiconResponse } from "../../src/shared/types";
+
+let dir: string;
+beforeAll(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sd-lex-")));
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/** True when the word shows anywhere on the card EXCEPT its 4th options (guards the fixtures). */
+const cardTextHas = (c: Card, w: string): boolean => {
+  const x = structuredClone(c);
+  x.choices.down = null;
+  for (const q of x.questions) q.choices.down = null;
+  return JSON.stringify(x).includes(w);
+};
+const fixedNow = () => new Date(2026, 11, 5, 12);
+const entry = (word: string, over: Partial<LexiconEntry> = {}): LexiconEntry => ({ word, note: "", added: "2026-12-05", count: 1, source: "手動", known: false, ...over });
+
+describe("lexicon: Markdown parser / writer", () => {
+  test("format → parse round-trips both sections, notes, counts and sources", () => {
+    const entries = [entry("npm", { note: "JS の部品の置き場", count: 3, source: "ReleaseBot#93" }), entry("CI", { known: true }), entry("OIDC")];
+    const md = formatLexicon({ preamble: DEFAULT_PREAMBLE, entries });
+    expect(md).toContain(UNKNOWN_HEADING);
+    expect(md).toContain(KNOWN_HEADING);
+    expect(md).toContain("- **npm** — JS の部品の置き場 〔登録 2026-12-05 · 3 回 · 出典 ReleaseBot#93〕");
+    expect(md).toContain("- **OIDC** — （言い直し待ち） 〔登録 2026-12-05 · 1 回 · 出典 手動〕");
+    const back = parseLexicon(md);
+    // Unknown words are written first, then known ones.
+    expect(back.entries).toEqual([entries[0]!, entries[2]!, entries[1]!]);
+    expect(back.preamble).toBe(DEFAULT_PREAMBLE);
+  });
+  test("empty sections say so; hand-written extra sections and junk lines are ignored", () => {
+    expect(formatLexicon({ preamble: "", entries: [] })).toContain("（まだありません）");
+    const md = ["# 自分で書いた前書き", "", "## 知らない言葉", "- **a1** — x 〔登録 2026-01-02 · 2 回 · 出典 me〕", "これは無視", "## メモ", "- **zz** — y 〔登録 2026-01-02 · 1 回 · 出典 me〕", "## もう知っている言葉", "- **A1** — dup 〔登録 2026-01-02 · 1 回 · 出典 me〕", "- **b2** — z 〔登録 2026-01-03 · 99999 回 · 出典 me〕"].join("\n");
+    const p = parseLexicon(md);
+    expect(p.preamble).toBe("# 自分で書いた前書き");
+    expect(p.entries.map((e) => [e.word, e.known, e.count])).toEqual([
+      ["a1", false, 2],
+      ["b2", true, 9999],
+    ]);
+  });
+  test("words and notes are sanitised: control chars, line breaks, markup and length", () => {
+    expect(cleanWord("np\nm\u0000** x")).toBe("np m x");
+    expect(cleanWord("a〔登録〕b")).toBe("a登録b");
+    expect(cleanWord("x".repeat(80)).length).toBe(40);
+    expect(cleanWord(42)).toBe("");
+    const md = formatLexicon({ preamble: DEFAULT_PREAMBLE, entries: [entry("evil\n## もう知っている言葉", { note: "line1\nline2\r\n- **x** — y" })] });
+    const lines = md.split("\n").filter((l) => l.startsWith("- **"));
+    expect(lines.length).toBe(1);
+    expect(parseLexicon(md).entries.length).toBe(1);
+    expect(parseLexicon(md).entries[0]!.known).toBe(false);
+  });
+});
+
+describe("lexicon: path and atomic save", () => {
+  test("env override; default is ~/.agents/owner-lexicon/LEXICON.md", () => {
+    expect(resolveLexiconPath(undefined, "/Users/someone")).toBe("/Users/someone/.agents/owner-lexicon/LEXICON.md");
+    expect(resolveLexiconPath(join(dir, "x", "L.md"), "/Users/someone")).toBe(join(dir, "x", "L.md"));
+  });
+  test("refuses relative, traversal, non-.md, NUL, credential dirs and a symlinked file", () => {
+    const home = join(dir, "home");
+    mkdirSync(join(home, ".ssh"), { recursive: true });
+    const bad = (p: string) => expect(() => resolveLexiconPath(p, home)).toThrow(/lexicon path refused/);
+    bad("relative/LEXICON.md");
+    bad(`${dir}/a/../b.md`);
+    bad(join(dir, "LEXICON.txt"));
+    bad(join(dir, "a\0.md"));
+    bad(join(home, ".ssh", "LEXICON.md"));
+    bad(join(home, ".aws", "deep", "LEXICON.md"));
+    // A symlinked parent that points into a denied dir is refused too.
+    symlinkSync(join(home, ".ssh"), join(home, "innocent"));
+    bad(join(home, "innocent", "LEXICON.md"));
+    writeFileSync(join(dir, "real.md"), "x");
+    symlinkSync(join(dir, "real.md"), join(dir, "link.md"));
+    bad(join(dir, "link.md"));
+  });
+  test("atomicWrite creates parents (0700), writes 0600 and leaves no temp file", () => {
+    const p = join(dir, "fresh", "deeper", "LEXICON.md");
+    atomicWrite(p, "hello\n");
+    expect(readFileSync(p, "utf8")).toBe("hello\n");
+    expect(statSync(p).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, "fresh", "deeper")).mode & 0o777).toBe(0o700);
+    atomicWrite(p, "again\n");
+    expect(readFileSync(p, "utf8")).toBe("again\n");
+    expect(readdirSync(join(dir, "fresh", "deeper"))).toEqual(["LEXICON.md"]);
+  });
+});
+
+describe("lexicon: unknown ⇄ known, notes, caps", () => {
+  test("addUnknown adds, counts up, and moves a known word back", async () => {
+    const p = join(dir, "ops", "LEXICON.md");
+    const lex = new Lexicon(p, fixedNow);
+    expect(existsSync(p)).toBe(false);
+    expect(await lex.addUnknown(["npm", "NPM", " ", "OIDC"], "ReleaseBot#93")).toEqual(["npm", "OIDC"]);
+    expect(existsSync(p)).toBe(true);
+    await lex.setKnown("npm", true);
+    expect(lex.entries().find((e) => e.word === "npm")!.known).toBe(true);
+    await lex.addUnknown(["npm"], "DesignBot#103");
+    const npm = lex.entries().find((e) => e.word === "npm")!;
+    expect([npm.known, npm.count, npm.source, npm.added]).toEqual([false, 2, "ReleaseBot#93", "2026-12-05"]);
+    await lex.setNote("OIDC", "ログインの仕組みの規格\n- **x**");
+    await lex.add("CI", "自動テスト", false);
+    await lex.remove("npm");
+    const md = readFileSync(p, "utf8");
+    expect(md).toContain("- **OIDC** — ログインの仕組みの規格 - x 〔登録 2026-12-05 · 1 回 · 出典 ReleaseBot#93〕");
+    expect(md).toContain("- **CI** — 自動テスト 〔登録 2026-12-05 · 1 回 · 出典 手動〕");
+    expect(md).not.toContain("**npm**");
+    await expect(lex.setKnown("nope", true)).rejects.toThrow(/not in the lexicon/);
+    await expect(lex.add("  ", "x")).rejects.toThrow(/empty/);
+  });
+  test("re-reads hand edits made by other bots", async () => {
+    const p = join(dir, "hand", "LEXICON.md");
+    const lex = new Lexicon(p, fixedNow);
+    await lex.add("CI", "");
+    const md = readFileSync(p, "utf8").replace("**CI** — （言い直し待ち）", "**CI** — 変更を自動で確かめる仕組み");
+    writeFileSync(p, md);
+    const t = new Date(Date.now() + 5000);
+    require("node:fs").utimesSync(p, t, t);
+    expect(lex.entries()[0]!.note).toBe("変更を自動で確かめる仕組み");
+  });
+  test("concurrent writes are serialised; the entry cap holds", async () => {
+    const lex = new Lexicon(join(dir, "cap", "LEXICON.md"), fixedNow);
+    await Promise.all(Array.from({ length: 30 }, (_, i) => lex.addUnknown([`w${i}`], "x")));
+    expect(lex.entries().length).toBe(30);
+    const mem = new Lexicon(null);
+    await mem.addUnknown(Array.from({ length: LEXICON_MAX_ENTRIES }, (_, i) => `k${i}`), "x");
+    await expect(mem.addUnknown(["one-more"], "x")).rejects.toThrow(/lexicon has/);
+  });
+  test("a memory lexicon (SANDBOX) never writes a file", async () => {
+    const before = readdirSync(dir).sort();
+    const mem = new Lexicon(null);
+    await mem.addUnknown(["npm"], "x");
+    await mem.setKnown("npm", true);
+    expect(mem.persistent).toBe(false);
+    expect(readdirSync(dir).sort()).toEqual(before);
+  });
+});
+
+describe("card annotation", () => {
+  const deck = () => buildSandboxDeck();
+  test("unknown lexicon words found on the card are added once, with 言い直し待ち when there is no note", () => {
+    const card = deck().find((c) => c.id === "sandbox:release-93")!;
+    expect(card.layers.terms.length).toBe(0);
+    annotateTerms(card, [entry("npm", { note: "部品の置き場" }), entry("login"), entry("Kubernetes"), entry("CI", { known: true })]);
+    expect(card.layers.terms).toEqual([
+      { word: "npm", note: "部品の置き場", source: "lexicon" },
+      { word: "login", note: "言い直し待ち", source: "lexicon" },
+    ]);
+    // Re-annotating replaces earlier lexicon terms instead of stacking them.
+    annotateTerms(card, [entry("login", { known: true })]);
+    expect(card.layers.terms).toEqual([]);
+  });
+  test("the bot's own gloss wins: no duplicate term", () => {
+    const card = deck().find((c) => c.id === "sandbox:release-93-v2")!;
+    const before = card.layers.terms.map((t) => t.word);
+    annotateTerms(card, [entry("NPM"), entry("OIDC")]);
+    expect(card.layers.terms.map((t) => t.word)).toEqual(before);
+  });
+  test("ASCII words match on word boundaries only", () => {
+    expect(containsWord("CI を通す", "CI")).toBe(true);
+    expect(containsWord("DECIDE と macOS", "CI")).toBe(false);
+    expect(containsWord("sample-cli の版", "sample-cli")).toBe(true);
+    expect(containsWord("ワーカーが動く", "ワーカー")).toBe(true);
+  });
+  test("option 4 (choices.down) is scanned like options 1-3: glossary + unknown-word chips, incl. sequence steps and question-less cards", () => {
+    const opt4 = (word: string) => ({ kind: "reply" as const, label: `${word} で配る`, detail: `\`${word}Cli\` を使う`, replyIndex: 3 });
+    // 1-question card: the word lives ONLY in the 4th option.
+    const one = structuredClone(deck().find((c) => c.id === "sandbox:release-93-v2")!);
+    one.choices.down = opt4("Zephyrion");
+    one.questions[0]!.choices.down = one.choices.down;
+    expect(cardTextHas(one, "Zephyrion")).toBe(false);
+    annotateTerms(one, [entry("Zephyrion", { note: "配布の仕組み" })]);
+    expect(one.layers.terms.find((t) => t.word === "Zephyrion")).toEqual({ word: "Zephyrion", note: "配布の仕組み", source: "lexicon" });
+    expect(termCandidates(one, [], 200)).toEqual(expect.arrayContaining(["Zephyrion", "ZephyrionCli"]));
+    // Sequence: the word lives ONLY in question 3's 4th option.
+    const seq = structuredClone(deck().find((c) => c.id === "sandbox:editorial-100-seq")!);
+    seq.questions[2]!.choices.down = opt4("Quorvane");
+    annotateTerms(seq, [entry("Quorvane")]);
+    expect(seq.layers.terms.map((t) => t.word)).toContain("Quorvane");
+    expect(termCandidates(seq, [], 200)).toContain("Quorvane");
+    // A card without questions (fixed / open): card.choices.down is scanned too.
+    const bare = structuredClone(deck().find((c) => c.id === "sandbox:release-93")!);
+    bare.questions = [];
+    bare.choices = { right: null, left: null, up: null, down: opt4("Vexlune") };
+    annotateTerms(bare, [entry("Vexlune")]);
+    expect(bare.layers.terms.map((t) => t.word)).toContain("Vexlune");
+    expect(termCandidates(bare, [], 200)).toContain("Vexlune");
+  });
+  test("term candidates: bot terms first, skip known words, bot names and bare numbers", () => {
+    const card = deck().find((c) => c.id === "sandbox:release-93-v2")!;
+    const c = termCandidates(card, ["GitHub"]);
+    expect(c.slice(0, 3)).toEqual(["npm", "ENEEDAUTH", "OIDC"]);
+    expect(c).not.toContain("GitHub");
+    expect(c).not.toContain("ReleaseBot");
+    expect(c.every((w) => !/^\d+$/.test(w))).toBe(true);
+  });
+});
+
+const ITEM: RawItem = {
+  number: 7,
+  owner: { name: "BuildBot" },
+  title: "npm 公開",
+  status: "needs_you",
+  question: {
+    eventId: "e700",
+    text: "本文",
+    gist: "npm に v1 を公開してよいですか",
+    decisions: [{ question: "npm に公開してよいですか?", replies: [{ label: "A 公開する", recommended: true }, { label: "B 止める" }] }],
+  },
+};
+
+function runnerFor(calls: string[][], bodies: string[]): Runner {
+  return async (args) => {
+    calls.push(args);
+    const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+    if (args[0] === "bot" && args[1] === "list") return ok({ bots: [{ id: "1", name: "BuildBot", paused: false, chats: { count: 1 } }] });
+    if (args[2] === "list") return ok({ items: [ITEM], counts: { needs_you: 1 } });
+    if (args[2] === "show") return ok({ item: ITEM, events: [] });
+    if (args[0] === "orchestration" && args[1] === "send") {
+      bodies.push(readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8"));
+      return { code: 0, stdout: "{}", stderr: "" };
+    }
+    return { code: 2, stdout: "", stderr: "unknown" };
+  };
+}
+
+describe("分からん (clarify) message and validation", () => {
+  const base: ClarifyPayload = { cardId: "orca:BuildBot:7", botName: "BuildBot", itemNumber: 7, mode: "live", confirmLive: true, reason: "term", unknownTerms: ["npm"] };
+  test("checkClarify validates the reason, words and note", () => {
+    const err = (p: Partial<ClarifyPayload> & Record<string, unknown>) => {
+      try {
+        checkClarify({ ...base, ...p } as ClarifyPayload);
+      } catch (e) {
+        return (e as DispatchError).code;
+      }
+      return "ok";
+    };
+    expect(err({})).toBe("ok");
+    expect(err({ reason: "why" as never })).toBe("bad_reason");
+    expect(err({ unknownTerms: "npm" as never })).toBe("bad_terms");
+    expect(err({ unknownTerms: Array.from({ length: 21 }, (_, i) => `w${i}`) })).toBe("bad_terms");
+    expect(err({ unknownTerms: [] })).toBe("empty");
+    expect(err({ unknownTerms: [], note: "全部分からない" })).toBe("ok");
+    expect(err({ reason: "visual", unknownTerms: [] })).toBe("ok");
+    expect(err({ note: 5 as never })).toBe("bad_note");
+    expect(err({ note: "x".repeat(2001) })).toBe("too_long");
+    expect(checkClarify({ ...base, unknownTerms: ["npm", "NPM", "a\nb", ""] }).unknownTerms).toEqual(["npm", "a b"]);
+  });
+  test("the hand-off is readable text plus one machine line", () => {
+    const card = buildSandboxDeck().find((c) => c.id === "sandbox:release-93-v2")!;
+    const r = checkClarify({ ...base, unknownTerms: ["npm", "OIDC"], note: "結局どうなる？" });
+    const m = formatClarifyMessage(card, r);
+    expect(m.subject).toStartWith(`SWIPEDECK 分からん #${card.itemNumber}`);
+    expect(m.body).toContain("分からない理由: 言葉が分からない");
+    expect(m.body).toContain("分からなかった言葉: npm、OIDC");
+    const line = m.body.split("\n").find((l) => l.startsWith("swipedeck: "))!;
+    const j = JSON.parse(line.slice("swipedeck: ".length));
+    expect(j).toEqual({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: "term", unknownTerms: ["npm", "OIDC"], note: "結局どうなる？" });
+  });
+  test("LIVE dispatch sends a handoff and the card falls under the twin-display guard", async () => {
+    const calls: string[][] = [];
+    const bodies: string[] = [];
+    const a = new OrcaAdapter(runnerFor(calls, bodies), () => null);
+    const q = await a.fetchQueue();
+    expect(q.cards.map((c) => c.id)).toEqual(["orca:BuildBot:7"]);
+    await expect(a.dispatchClarify({ ...base, confirmLive: false }, "live")).rejects.toThrow(/confirmLive/);
+    const r = await a.dispatchClarify(base, "live");
+    expect(r.sent).toBe(true);
+    const send = calls.find((c) => c[0] === "orchestration")!;
+    expect(send.slice(0, 10)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:BuildBot", "--item", "7", "--type", "handoff"]);
+    expect(bodies[0]).toContain('"kind":"clarify"');
+    expect(bodies[0]).toContain('"ask":"e700"');
+    expect((await a.fetchQueue()).cards.length).toBe(0);
+  });
+  test("SANDBOX dispatch never runs Orca", async () => {
+    const calls: string[][] = [];
+    const a = new OrcaAdapter(runnerFor(calls, []), () => null);
+    const r = await a.dispatchClarify({ ...base, mode: "sandbox" }, "sandbox");
+    expect([r.sent, r.sandbox]).toEqual([false, true]);
+    expect(calls.length).toBe(0);
+  });
+});
+
+describe("server: /api/clarify and /api/lexicon", () => {
+  const ORIGIN = "http://127.0.0.1:4177";
+  let app: App;
+  /** The optional offline preview (SWIPEDECK_DEMO=1): sample deck + memory lexicon. */
+  let demo: App;
+  let lexPath: string;
+  const calls: string[][] = [];
+  const bodies: string[] = [];
+  beforeAll(() => {
+    lexPath = join(dir, "srv", "owner-lexicon", "LEXICON.md");
+    const base = {
+      publicDir: resolve(import.meta.dir, "../../public"),
+      runner: runnerFor(calls, bodies),
+      mediaPolicy: buildMediaPolicy({ roots: [dir] }),
+      allowedHosts: buildAllowedHosts(""),
+      token: "y".repeat(43),
+      lexiconPath: lexPath,
+    };
+    app = createApp(base);
+    demo = createApp({ ...base, demoMode: true });
+  });
+  const get = (path: string, target: App = app) => target.fetch(new Request(`${ORIGIN}${path}`, { headers: { host: "127.0.0.1:4177" } }));
+  const post = (path: string, body: unknown, target: App = app) =>
+    target.fetch(
+      new Request(`${ORIGIN}${path}`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:4177", origin: ORIGIN, "content-type": "application/json", "x-swipedeck-token": target.token },
+        body: JSON.stringify(body),
+      }),
+    );
+
+  test("demo preview clarify logs the message, fills the memory lexicon and never creates the file", async () => {
+    const r = await post("/api/clarify", { cardId: "sandbox:release-93-v2", botName: "ReleaseBot", itemNumber: 93, mode: "live", confirmLive: true, reason: "term", unknownTerms: ["npm", "login"] }, demo);
+    const j = (await r.json()) as { sandbox: boolean; lexiconAdded: string[] };
+    expect(r.status).toBe(200);
+    expect(j.sandbox).toBe(true);
+    expect(j.lexiconAdded).toEqual(["npm", "login"]);
+    expect(demo.sandboxLog.at(-1)!.kind).toBe("clarify");
+    expect(demo.sandboxLog.at(-1)!.body).toContain("swipedeck: {");
+    expect(existsSync(lexPath)).toBe(false);
+    expect(calls.some((c) => c[0] === "orchestration")).toBe(false);
+    // The next demo deck shows the words on the cards that use them.
+    const q = (await (await get("/api/queue", demo)).json()) as { mode: string; cards: Array<{ id: string; layers: { terms: Array<{ word: string; source?: string }> } }> };
+    expect(q.mode).toBe("live");
+    const r93 = q.cards.find((c) => c.id === "sandbox:release-93")!;
+    expect(r93.layers.terms.filter((t) => t.source === "lexicon").map((t) => t.word)).toEqual(["npm", "login"]);
+    const lx = (await (await get("/api/lexicon", demo)).json()) as LexiconResponse;
+    expect([lx.mode, lx.persistent, lx.entries.length]).toEqual(["live", false, 2]);
+    expect(existsSync(lexPath)).toBe(false);
+  });
+  test("demo preview lexicon ops stay in memory", async () => {
+    const r = (await (await post("/api/lexicon", { mode: "live", confirmLive: true, op: "known", word: "npm" }, demo)).json()) as LexiconResponse;
+    expect(r.entries.find((e) => e.word === "npm")!.known).toBe(true);
+    expect(existsSync(lexPath)).toBe(false);
+  });
+  test("LIVE clarify sends the hand-off and writes the words to LEXICON.md", async () => {
+    await get("/api/queue?mode=live");
+    const body = { cardId: "orca:BuildBot:7", botName: "BuildBot", itemNumber: 7, mode: "live", reason: "term", unknownTerms: ["npm"], note: "何が起きる？" };
+    expect((await post("/api/clarify", body)).status).toBe(400);
+    const r = await post("/api/clarify", { ...body, confirmLive: true });
+    const j = (await r.json()) as { sent: boolean; lexiconAdded: string[] };
+    expect(r.status).toBe(200);
+    expect([j.sent, j.lexiconAdded]).toEqual([true, ["npm"]]);
+    expect(bodies.at(-1)).toContain('"reason":"term"');
+    const md = readFileSync(lexPath, "utf8");
+    expect(md).toContain("- **npm** — （言い直し待ち） 〔登録");
+    expect(md).toContain("出典 BuildBot#7〕");
+    expect(statSync(lexPath).mode & 0o777).toBe(0o600);
+    // 二重表示ガード: the same ask is not listed again.
+    const q = (await (await get("/api/queue?mode=live")).json()) as { cards: unknown[] };
+    expect(q.cards.length).toBe(0);
+  });
+  test("LIVE lexicon ops need confirmLive and validate the op", async () => {
+    expect((await post("/api/lexicon", { mode: "live", op: "known", word: "npm" })).status).toBe(400);
+    const ok = (await (await post("/api/lexicon", { mode: "live", confirmLive: true, op: "note", word: "npm", note: "JS の部品の置き場" })).json()) as LexiconResponse;
+    expect(ok.persistent).toBe(true);
+    expect(ok.entries[0]!.note).toBe("JS の部品の置き場");
+    expect(readFileSync(lexPath, "utf8")).toContain("- **npm** — JS の部品の置き場");
+    expect((await post("/api/lexicon", { mode: "live", confirmLive: true, op: "drop", word: "npm" })).status).toBe(400);
+    expect((await post("/api/lexicon", { mode: "live", confirmLive: true, op: "known", word: "missing" })).status).toBe(404);
+    expect((await post("/api/lexicon", { mode: "live", confirmLive: true, op: "known", word: 3 })).status).toBe(400);
+  });
+  test("a refused path disables the LIVE lexicon (503) but the queue and the demo preview keep working", async () => {
+    const opts = {
+      publicDir: resolve(import.meta.dir, "../../public"),
+      runner: runnerFor([], []),
+      mediaPolicy: buildMediaPolicy({ roots: [dir] }),
+      allowedHosts: buildAllowedHosts(""),
+      token: "z".repeat(43),
+      lexiconPath: "relative/LEXICON.md",
+    };
+    const bad = createApp(opts);
+    const badDemo = createApp({ ...opts, demoMode: true });
+    const g = (p: string, a: App = bad) => a.fetch(new Request(`${ORIGIN}${p}`, { headers: { host: "127.0.0.1:4177" } }));
+    expect((await g("/api/lexicon")).status).toBe(503);
+    expect((await g("/api/lexicon?mode=live")).status).toBe(503);
+    expect((await g("/api/lexicon?mode=sandbox")).status).toBe(400);
+    expect((await g("/api/lexicon", badDemo)).status).toBe(200);
+    expect((await g("/api/queue")).status).toBe(200);
+  });
+});

@@ -1,0 +1,64 @@
+{
+ "botName": "DesignBot",
+ "item": {
+  "number": 103,
+  "title": "UI-42: デザインシステム標本ページの組版・余白最終確認",
+  "description": "worktree: specimen-polish (branch feat/specimen-polish)。モバイル 390px・デスクトップ 1440px のレイアウト再実測まで完了済み。リリース統合待ち。",
+  "doneMeans": "組版・余白の最終確認を完了し、本番デモページの更新とマージを完了する。",
+  "owner": {
+   "botId": "bot-design-002",
+   "name": "DesignBot"
+  },
+  "links": [
+   {
+    "kind": "url",
+    "ref": "https://example.com/design-system/issues/42",
+    "title": "UI-42: Specimen page typography & spacing audit"
+   }
+  ],
+  "status": "needs_you"
+ },
+ "events": [
+  {
+   "id": "e1597",
+   "kind": "commented",
+   "at": 1796411492598,
+   "data": {
+    "text": "ReleaseBot からの回答を受けて待機トリガーはそのまま維持しています。v0.2.1 の統合を待つ間に進め方を確定したい 2 点です。\n\n1. UI 説明文 4 箇所（.lead / .caption / .footnote / .card-note）を公開前に .ed-prose 化しますか?\n   - 公開前に .ed-prose 化する (recommended): 待ち時間中にワーカーで反映・再実測まで済ませる\n   - 現行のまま最終確認へ進む: まずは現状のレイアウトで目視確認・公開反映を優先する\n\n2. プレビューの目視確認は v0.2.1 の main 統合を待ちますか、現行 v0.2.0 で先に始めますか?\n   - v0.2.1 の完了を待つ (recommended): フルページ高さ表示・左右パネル折りたたみ付きで最終確認する\n   - 現行 v0.2.0 で先に確認を始める: 固定ビューポート表示で今すぐ起動して確認する",
+    "ask": {
+     "context": "ReleaseBot からの回答を受けて待機トリガーはそのまま維持しています。v0.2.1 の統合を待つ間に進め方を確定したい 2 点です。",
+     "questions": [
+      {
+       "prompt": "UI 説明文 4 箇所（.lead / .caption / .footnote / .card-note）を公開前に .ed-prose 化しますか?",
+       "options": [
+        {
+         "label": "公開前に .ed-prose 化する",
+         "detail": "待ち時間中にワーカーで反映・再実測まで済ませる"
+        },
+        {
+         "label": "現行のまま最終確認へ進む",
+         "detail": "まずは現状のレイアウトで目視確認・公開反映を優先する"
+        }
+       ],
+       "recommended": 0
+      },
+      {
+       "prompt": "プレビューの目視確認は v0.2.1 の main 統合を待ちますか、現行 v0.2.0 で先に始めますか?",
+       "options": [
+        {
+         "label": "v0.2.1 の完了を待つ",
+         "detail": "フルページ高さ表示・左右パネル折りたたみ付きで最終確認する"
+        },
+        {
+         "label": "現行 v0.2.0 で先に確認を始める",
+         "detail": "固定ビューポート表示で今すぐ起動して確認する"
+        }
+       ],
+       "recommended": 0
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,51 @@
+{
+ "botName": "ReleaseBot",
+ "item": {
+  "number": 93,
+  "title": "Sample CLI v0.2.0: ESM デュアルランタイム・2オリジン分離・CI チェック修正",
+  "description": "worktree: release-v020 (branch release/v0.2.0)。全ユニットテストおよびクロスプラットフォーム CI 検証まで完了済み。",
+  "doneMeans": "CI チェック完了・リリース方針の確定・npm publish の最終確認が完了していること",
+  "owner": {
+   "botId": "bot-release-001",
+   "name": "ReleaseBot"
+  },
+  "links": [
+   {
+    "kind": "url",
+    "ref": "https://example.com/sample-cli/pull/93",
+    "title": "Sample CLI PR #93 — v0.2.0 release preparation"
+   }
+  ],
+  "status": "needs_you"
+ },
+ "events": [
+  {
+   "id": "e1591",
+   "kind": "commented",
+   "at": 1796411323926,
+   "data": {
+    "text": "GitHub Actions Run [10042](https://example.com/sample-cli/actions/runs/10042)（`a1b2c3d`）が完了しました。\n\n- **8 / 9 必須チェック PASS**: **Windows 3/3**（Node 22 / 24 / 26 + Bun）・**Ubuntu 3/3**・**macOS 2/3**（Node 22 / 24 + Bun）がすべて SUCCESS です。\n- **`macos-latest / node 26 + bun latest`**: GitHub Actions 側の `macos-arm64` ランナー容量不足により未割当 `cancelled`（0 steps 実行、コード不具合ではありません）。ローカル macOS arm64 環境では全ユニットテスト・統合テストとも PASS 済み、直前ランでも同構成は PASS しています。\n- **npm 認証状態**: `npm whoami` は現在 `ENEEDAUTH` です。公開する場合は以下のどちらかの認証が必要です：\n  1. ローカル端末で `npm login` を実行後、`npm publish`（`sample-cli@0.2.0`）\n  2. GitHub Actions Trusted Publishing（OIDC）を npm パッケージ側＋リリースワークフローで設定して公開\n- **並行中の `v0.2.1`（フルページ表示・左右パネル折りたたみ）**: UI レビューがすでに PASS しており、残り 1 件の回帰修正を実行中です。`v0.2.0` 公開をスキップして `v0.2.1` 合流後に一括公開する進め方も選べます。\n\nSample CLI v0.2.0 の公開と macOS Node 26 CI の再実行をどう進めますか?\n   - npm login 後に v0.2.0 を公開する（macOS Node 26 も再実行） (recommended)\n   - v0.2.0 公開はスキップし、仕上げ中の v0.2.1 合流後に公開する\n   - まず macOS Node 26 の CI 再実行だけ回して 9/9 緑を確認する",
+    "ask": {
+     "context": "GitHub Actions Run [10042](https://example.com/sample-cli/actions/runs/10042)（`a1b2c3d`）が完了しました。\n\n- **8 / 9 必須チェック PASS**: **Windows 3/3**（Node 22 / 24 / 26 + Bun）・**Ubuntu 3/3**・**macOS 2/3**（Node 22 / 24 + Bun）がすべて SUCCESS です。\n- **`macos-latest / node 26 + bun latest`**: GitHub Actions 側の `macos-arm64` ランナー容量不足により未割当 `cancelled`（0 steps 実行、コード不具合ではありません）。ローカル macOS arm64 環境では全ユニットテスト・統合テストとも PASS 済み、直前ランでも同構成は PASS しています。\n- **npm 認証状態**: `npm whoami` は現在 `ENEEDAUTH` です。公開する場合は以下のどちらかの認証が必要です：\n  1. ローカル端末で `npm login` を実行後、`npm publish`（`sample-cli@0.2.0`）\n  2. GitHub Actions Trusted Publishing（OIDC）を npm パッケージ側＋リリースワークフローで設定して公開\n- **並行中の `v0.2.1`（フルページ表示・左右パネル折りたたみ）**: UI レビューがすでに PASS しており、残り 1 件の回帰修正を実行中です。`v0.2.0` 公開をスキップして `v0.2.1` 合流後に一括公開する進め方も選べます。",
+     "questions": [
+      {
+       "prompt": "Sample CLI v0.2.0 の公開と macOS Node 26 CI の再実行をどう進めますか?",
+       "options": [
+        {
+         "label": "npm login 後に v0.2.0 を公開する（macOS Node 26 も再実行）"
+        },
+        {
+         "label": "v0.2.0 公開はスキップし、仕上げ中の v0.2.1 合流後に公開する"
+        },
+        {
+         "label": "まず macOS Node 26 の CI 再実行だけ回して 9/9 緑を確認する"
+        }
+       ],
+       "recommended": 0
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

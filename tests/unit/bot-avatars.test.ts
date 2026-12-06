@@ -1,0 +1,364 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  AVATAR_SVG_CSP,
+  BotAvatars,
+  DEFAULT_AVATAR_BG,
+  DEFAULT_ORCA_ASSETS_DIR,
+  emojiSvg,
+  fallbackSvg,
+  isDarkColor,
+  isSafeMascotSvg,
+  isValidBotParam,
+  MASCOT_CODES,
+  renderMascot,
+  validColor,
+} from "../../src/server/bot-avatars";
+import { createApp, type App } from "../../src/server/index";
+import { isValidBotName } from "../../src/shared/bot-name";
+import type { Runner } from "../../src/server/orca-adapter";
+import { buildAllowedHosts, buildMediaPolicy, PAGE_CSP } from "../../src/server/security";
+import type { QueueResponse } from "../../src/shared/types";
+
+const ORIGIN = "http://127.0.0.1:4177";
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+let root: string;
+let bots: string;
+let assets: string;
+let outside: string;
+let app: App;
+
+/** Same shape as Orca's art: a bg group that takes --avatar-bg and a rim group that takes --avatar-rim. */
+function fakeMascot(code: string): string {
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><filter id="${code}b"><feGaussianBlur stdDeviation="5"/></filter></defs>` +
+    `<g id="bg"><rect width="128" height="128" style="fill:var(--avatar-bg,#b3dbf4)"/></g>` +
+    `<g id="rim" style="opacity:var(--avatar-rim,0)"><path d="M10 10h20" filter="url(#${code}b)"/></g><path id="${code}" d="M40 40h48v48H40z"/></svg>`
+  );
+}
+
+function bot(slug: string, json: Record<string, unknown> | string): string {
+  const d = join(bots, slug);
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "bot.json"), typeof json === "string" ? json : JSON.stringify(json));
+  return d;
+}
+
+function svgOf(a: BotAvatars, name: string): string {
+  return new TextDecoder().decode(a.asset(name).body);
+}
+
+const runner: Runner = async () => ({ code: 0, stdout: "{}", stderr: "" });
+
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "sd-av-")));
+  bots = join(root, "bots");
+  assets = join(root, "assets");
+  outside = join(root, "outside");
+  mkdirSync(bots);
+  mkdirSync(assets);
+  mkdirSync(outside);
+  for (const code of MASCOT_CODES) writeFileSync(join(assets, `${code}-Ab_c-${code.toLowerCase()}9.svg`), fakeMascot(code));
+  // Not on the allowlist / wrong name shape / not an svg: never picked up.
+  writeFileSync(join(assets, "Z9-abc.svg"), fakeMascot("Z9"));
+  writeFileSync(join(assets, "index-T1.js"), "alert(1)");
+
+  bot("releasebot", { id: "b1", name: "ReleaseBot", avatar: "mascot:T1", avatarColor: "#46aa79", token: "SECRET-TOKEN-123", members: [{ path: "/tmp/example/secret" }] });
+  bot("editorialbot", { name: "EditorialBot", avatar: "mascot:Q1", avatarColor: "#6d859e" });
+  bot("opsbot", { name: "OpsBot", avatar: "mascot:H2", avatarColor: "#ffffff" });
+  bot("buildbot", { name: "BuildBot", avatar: "mascot:D1", avatarColor: "#d5d2c4" });
+  bot("designbot", { name: "DesignBot", avatar: "mascot:E1", avatarColor: "#e6b4c9" });
+  bot("night", { name: "Night", avatar: "mascot:A1", avatarColor: "#151320" });
+  bot("badcolor", { name: "BadColor", avatar: "mascot:B1", avatarColor: "red; background:url(x)" });
+  bot("unknowncode", { name: "Unknown", avatar: "mascot:Z9", avatarColor: "#123456" });
+  bot("traverse", { name: "Traverse", avatar: "mascot:../../etc/passwd", avatarColor: "#123456" });
+  bot("emoji", { name: "Emo", avatar: "emoji:🐳", avatarColor: "#ffe3d8" });
+  bot("emojixss", { name: "EmoXss", avatar: "emoji:<script>", avatarColor: "#ffe3d8" });
+  const up = bot("uploader", { name: "Uploader", avatar: "upload:avatar.png", avatarColor: "#abcdef" });
+  writeFileSync(join(up, "avatar.png"), PNG);
+  const upBad = bot("uploadfake", { name: "UploadFake", avatar: "upload:avatar.png", avatarColor: "#abcdef" });
+  writeFileSync(join(upBad, "avatar.png"), "<svg onload=alert(1)>");
+  const upLink = bot("uploadlink", { name: "UploadLink", avatar: "upload:avatar.png", avatarColor: "#abcdef" });
+  writeFileSync(join(outside, "real.png"), PNG);
+  symlinkSync(join(outside, "real.png"), join(upLink, "avatar.png"));
+  const upBig = bot("uploadbig", { name: "UploadBig", avatar: "upload:avatar.png", avatarColor: "#abcdef" });
+  const big = new Uint8Array(2 * 1024 * 1024 + 1);
+  big.set(PNG);
+  writeFileSync(join(upBig, "avatar.png"), big);
+  bot("broken", "{ not json");
+  bot("hugejson", JSON.stringify({ name: "Huge", avatar: "mascot:T1", avatarColor: "#46aa79", pad: "x".repeat(70 * 1024) }));
+  // A symlinked bot directory and a symlinked bot.json are both ignored.
+  mkdirSync(join(outside, "evilbot"));
+  writeFileSync(join(outside, "evilbot", "bot.json"), JSON.stringify({ name: "Evil", avatar: "mascot:T1", avatarColor: "#000000" }));
+  symlinkSync(join(outside, "evilbot"), join(bots, "evil"));
+  mkdirSync(join(bots, "linkjson"));
+  writeFileSync(join(outside, "lj.json"), JSON.stringify({ name: "LinkJson", avatar: "mascot:T1", avatarColor: "#000000" }));
+  symlinkSync(join(outside, "lj.json"), join(bots, "linkjson", "bot.json"));
+
+  app = createApp({
+    publicDir: resolve(import.meta.dir, "../../public"),
+    runner,
+    mediaPolicy: buildMediaPolicy({ roots: [root] }),
+    allowedHosts: buildAllowedHosts(""),
+    token: "x".repeat(43),
+    lexiconPath: join(root, "LEXICON.md"),
+    liveEnabled: false,
+    // Offline preview: the sample deck's bots, no Orca CLI.
+    demoMode: true,
+    botAvatars: new BotAvatars({ botsDir: bots, assetsDir: assets }),
+  });
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+function get(path: string) {
+  return app.fetch(new Request(`${ORIGIN}${path}`, { headers: { host: "127.0.0.1:4177" } }));
+}
+
+describe("bot avatars: Orca mascots", () => {
+  test("all 20 allowlisted mascots load; other files in the assets dir are ignored", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    expect(a.availableMascots()).toEqual([...MASCOT_CODES].sort());
+    expect(a.availableMascots()).not.toContain("Z9");
+  });
+
+  test("avatarColor replaces --avatar-bg; no CSS variable is left in the served SVG", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    const svg = svgOf(a, "ReleaseBot");
+    expect(svg).toContain("fill:#46aa79");
+    expect(svg).not.toContain("var(--avatar");
+    expect(svg).toContain('id="T1"');
+    expect(a.info("ReleaseBot")).toMatchObject({ avatarColor: "#46aa79", avatarKind: "mascot" });
+    // Name matching is case-insensitive (the slug works too).
+    expect(svgOf(a, "releasebot")).toBe(svg);
+  });
+
+  test("dark colours turn the white rim on (rim = 1); light and white keep it off", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    expect(isDarkColor("#6d859e")).toBe(true);
+    expect(isDarkColor("#151320")).toBe(true);
+    expect(isDarkColor("#46aa79")).toBe(false);
+    expect(isDarkColor("#ffffff")).toBe(false);
+    expect(svgOf(a, "EditorialBot")).toContain("opacity:1");
+    expect(svgOf(a, "Night")).toContain("opacity:1");
+    expect(svgOf(a, "ReleaseBot")).toContain("opacity:0");
+    const white = svgOf(a, "OpsBot");
+    expect(white).toContain("fill:#ffffff");
+    expect(white).toContain("opacity:0");
+  });
+
+  test("an invalid avatarColor falls back to #b3dbf4 (never injected into the SVG)", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    expect(validColor("red; background:url(x)")).toBe(DEFAULT_AVATAR_BG);
+    expect(validColor("#12345")).toBe(DEFAULT_AVATAR_BG);
+    expect(validColor(undefined)).toBe(DEFAULT_AVATAR_BG);
+    const svg = svgOf(a, "BadColor");
+    expect(svg).toContain(`fill:${DEFAULT_AVATAR_BG}`);
+    expect(svg).not.toContain("url(x)");
+    expect(renderMascot(fakeMascot("A1"), "javascript:alert(1)")).not.toContain("javascript");
+  });
+
+  test("unknown mascot codes and path tricks in `avatar` fall back to the initial tile", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    expect(a.info("Unknown").avatarKind).toBe("fallback");
+    expect(a.info("Traverse").avatarKind).toBe("fallback");
+    expect(svgOf(a, "Traverse")).not.toContain("passwd");
+  });
+
+  test("emoji: a clean vector tile on avatarColor, text escaped", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    expect(a.info("Emo")).toMatchObject({ avatarKind: "emoji", avatarColor: "#ffe3d8" });
+    expect(svgOf(a, "Emo")).toContain("🐳");
+    const x = svgOf(a, "EmoXss");
+    expect(x).not.toContain("<script");
+    expect(x).toContain("&lt;script&gt;");
+    expect(emojiSvg("🐳", "#000000")).toContain('fill="#000000"');
+  });
+
+  test("fallback: unknown bots get a pastel initial tile (escaped), never a broken image", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    const i = a.info("Nobody");
+    expect(i.avatarKind).toBe("fallback");
+    expect(svgOf(a, "Nobody")).toContain(">No<");
+    expect(fallbackSvg("<b>")).not.toContain("<b>");
+    expect(fallbackSvg("日本")).toContain(">日本<");
+    // No Orca at all (CI): everything falls back, nothing throws.
+    const none = new BotAvatars({ botsDir: join(root, "missing"), assetsDir: join(root, "missing2") });
+    expect(none.availableMascots()).toEqual([]);
+    expect(none.info("ReleaseBot").avatarKind).toBe("fallback");
+    expect(none.asset("ReleaseBot").contentType).toBe("image/svg+xml; charset=utf-8");
+  });
+
+  test("upload: a real PNG in the bot's own dir is served; symlinks, fakes and >2 MB are refused", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    const up = a.asset("Uploader");
+    expect(up.kind).toBe("upload");
+    expect(up.contentType).toBe("image/png");
+    expect([...up.body]).toEqual([...PNG]);
+    expect(a.info("UploadLink").avatarKind).toBe("fallback");
+    expect(a.info("UploadFake").avatarKind).toBe("fallback");
+    expect(a.info("UploadBig").avatarKind).toBe("fallback");
+  });
+
+  test("symlinked bot dirs, symlinked bot.json, broken and oversized bot.json are skipped", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    expect(a.config("Evil")).toBeNull();
+    expect(a.config("LinkJson")).toBeNull();
+    expect(a.config("Huge")).toBeNull();
+    expect(a.config("broken")).toBeNull();
+    expect(a.config("ReleaseBot")).not.toBeNull();
+  });
+
+  test("mascot files: symlinks and files resolving outside the assets dir are refused", () => {
+    const linked = join(root, "assets-linked");
+    mkdirSync(linked);
+    writeFileSync(join(outside, "T1-zzz.svg"), fakeMascot("T1"));
+    symlinkSync(join(outside, "T1-zzz.svg"), join(linked, "T1-zzz.svg"));
+    writeFileSync(join(linked, "D1-ok.svg"), fakeMascot("D1"));
+    const a = new BotAvatars({ botsDir: bots, assetsDir: linked });
+    expect(a.availableMascots()).toEqual(["D1"]);
+    expect(a.info("ReleaseBot").avatarKind).toBe("fallback");
+    expect(a.info("BuildBot").avatarKind).toBe("mascot");
+  });
+
+  test("an SVG that could script or fetch is refused even with an allowlisted name", () => {
+    expect(isSafeMascotSvg(fakeMascot("T1"))).toBe(true);
+    expect(isSafeMascotSvg(fakeMascot("T1").replace("</svg>", "<script>alert(1)</script></svg>"))).toBe(false);
+    expect(isSafeMascotSvg(fakeMascot("T1").replace("<path ", '<path onclick="x()" '))).toBe(false);
+    expect(isSafeMascotSvg(fakeMascot("T1").replace("<path ", '<image href="https://evil/x.png"/><path '))).toBe(false);
+    expect(isSafeMascotSvg(fakeMascot("T1").replace("url(#T1b)", "url(https://evil/f)"))).toBe(false);
+    const evil = join(root, "assets-evil");
+    mkdirSync(evil);
+    writeFileSync(join(evil, "T1-x.svg"), fakeMascot("T1").replace("</svg>", "<foreignObject/></svg>"));
+    expect(new BotAvatars({ botsDir: bots, assetsDir: evil }).info("ReleaseBot").avatarKind).toBe("fallback");
+  });
+
+  test("?v= follows the look: a colour change gives a new hash after the cache refreshes", () => {
+    let t = 0;
+    const d = bot("chameleon", { name: "Chameleon", avatar: "mascot:G1", avatarColor: "#111111" });
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets, ttlMs: 1000, now: () => t });
+    const v1 = a.info("Chameleon").avatarUrl;
+    expect(v1).toMatch(/^\/api\/bot-avatar\/Chameleon\?v=[0-9a-f]{10}$/);
+    writeFileSync(join(d, "bot.json"), JSON.stringify({ name: "Chameleon", avatar: "mascot:G1", avatarColor: "#eeeeee" }));
+    expect(a.info("Chameleon").avatarUrl).toBe(v1);
+    t = 2000;
+    expect(a.info("Chameleon").avatarUrl).not.toBe(v1);
+    rmSync(d, { recursive: true });
+  });
+
+  test("bot name parameter validation", () => {
+    for (const ok of ["ReleaseBot", "VoiceBot", "日本語ボット", "a b", "x".repeat(64)]) expect(isValidBotParam(ok)).toBe(true);
+    for (const bad of ["", "x".repeat(65), "a/b", "a\\b", "..", "a..b", "a\u0000b", "a\nb", "a\u007fb", "a\u0085b"]) expect(isValidBotParam(bad)).toBe(false);
+     // Round 19b: same rule as BOT_NAME_RE / isValidBotName — Unicode names pass, flags / quotes / angle brackets do not.
+    for (const ok of ["経理くん", "ジェイド 2", "Bot_1.2-β", "Ａｚａｒａ", "研究員"]) {
+      expect(isValidBotParam(ok), ok).toBe(true);
+      expect(isValidBotParam(ok)).toBe(isValidBotName(ok));
+    }
+    for (const bad of ["-x", "--flag", "'q'", '"q"', "a'b", 'a"b', "<b>", "a<b", "a>b", " lead", "_x", ".x", "a;b", "a|b", "a$b", "a`b"]) {
+      expect(isValidBotParam(bad), JSON.stringify(bad)).toBe(false);
+      expect(isValidBotParam(bad)).toBe(isValidBotName(bad));
+    }
+  });
+
+  test("Round 19b: /api/bot-avatar/:name serves Unicode names and rejects flags, quotes and angle brackets with 400", async () => {
+    const get = (name: string) => app.fetch(new Request(`${ORIGIN}/api/bot-avatar/${encodeURIComponent(name)}`, { headers: { host: "127.0.0.1:4177" } }));
+    for (const name of ["経理くん", "ジェイド 2"]) {
+      const res = await get(name);
+      expect(res.status, name).toBe(200);
+      expect(res.headers.get("Content-Type")).toContain("image/svg+xml");
+      const svg = await res.text();
+      expect(svg.startsWith("<svg")).toBe(true);
+      expect(svg).not.toContain("<script");
+    }
+    for (const name of ["-x", "--help", '"q"', "'q'", "<img>", "a<b"]) {
+      const res = await get(name);
+      expect(res.status, name).toBe(400);
+      expect(await res.json()).toMatchObject({ code: "bad_bot" });
+    }
+  });
+
+  test("the real Orca mascots, when installed, are all safe 128×128 SVGs with both variables", () => {
+    if (!existsSync(DEFAULT_ORCA_ASSETS_DIR)) return;
+    const files = readdirSync(DEFAULT_ORCA_ASSETS_DIR).filter((f) => /^[A-Z][0-9]-[A-Za-z0-9_-]+\.svg$/.test(f));
+    const codes = new Set(files.map((f) => f.slice(0, 2)));
+    for (const c of MASCOT_CODES) expect(codes.has(c)).toBe(true);
+    for (const f of files.filter((f) => (MASCOT_CODES as readonly string[]).includes(f.slice(0, 2)))) {
+      const svg = readFileSync(join(DEFAULT_ORCA_ASSETS_DIR, f), "utf8");
+      expect(isSafeMascotSvg(svg)).toBe(true);
+      expect(svg).toContain('viewBox="0 0 128 128"');
+      expect(svg).toContain("var(--avatar-rim,0)");
+    }
+  });
+});
+
+describe("GET /api/bot-avatar/:bot", () => {
+  test("200 with image/svg+xml, nosniff, a locked-down CSP and a 5-minute cache", async () => {
+    const r = await get("/api/bot-avatar/ReleaseBot");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("content-security-policy")).toBe(AVATAR_SVG_CSP);
+    expect(r.headers.get("cache-control")).toBe("public, max-age=300");
+    const body = await r.text();
+    expect(body).toContain("fill:#46aa79");
+    expect(body).not.toContain("SECRET");
+  });
+
+  test("percent-encoded names, unknown bots (fallback) and uploads", async () => {
+    const r = await get(`/api/bot-avatar/${encodeURIComponent("日本語ボット")}?v=abc`);
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain(">日本<");
+    const up = await get("/api/bot-avatar/Uploader");
+    expect(up.status).toBe(200);
+    expect(up.headers.get("content-type")).toBe("image/png");
+    expect(up.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(up.headers.get("content-security-policy")).toBe("default-src 'none'");
+  });
+
+  test("400 for empty, too long, traversal, separators, NUL, control chars and bad encoding", async () => {
+    const bad = ["", "x".repeat(65), "..%2F..%2Fetc%2Fpasswd", "a%2Fb", "a%5Cb", "a%2E%2Eb", "a%00b", "a%0Ab", "a%7Fb", "%E0%A4%A", "a/b"];
+    for (const b of bad) {
+      const r = await get(`/api/bot-avatar/${b}`);
+      expect([b, r.status]).toEqual([b, 400]);
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+    // Bare dot segments are folded away by URL parsing before routing: never served.
+    for (const b of ["..", "%2E%2E", "../../etc/passwd"]) expect((await get(`/api/bot-avatar/${b}`)).status).not.toBe(200);
+  });
+
+  test("the page CSP allows same-origin images without loosening script-src", () => {
+    expect(PAGE_CSP).toContain("img-src 'self'");
+    expect(PAGE_CSP).toContain("script-src 'self';");
+    expect(PAGE_CSP).not.toContain("unsafe-eval");
+  });
+});
+
+describe("demo preview queue carries the real faces (read only)", () => {
+  test("bots get avatarUrl / avatarColor / avatarKind; card owners are in botAvatars; no paths or tokens leak", async () => {
+    const r = await get("/api/queue");
+    expect(r.status).toBe(200);
+    const raw = await r.text();
+    const q = JSON.parse(raw) as QueueResponse;
+    expect(q.mode).toBe("live");
+    const rel = q.bots.find((b) => b.name === "ReleaseBot")!;
+    expect(rel.avatarUrl).toMatch(/^\/api\/bot-avatar\/ReleaseBot\?v=[0-9a-f]{10}$/);
+    expect(rel.avatarColor).toBe("#46aa79");
+    expect(rel.avatarKind).toBe("mascot");
+    expect(q.bots.find((b) => b.name === "EditorialBot")!.avatarKind).toBe("mascot");
+    for (const c of q.cards) expect(q.botAvatars?.[c.botName]?.avatarUrl).toStartWith(`/api/bot-avatar/${encodeURIComponent(c.botName)}?v=`);
+    expect(raw).not.toContain(root);
+    expect(raw).not.toContain("SECRET-TOKEN");
+    expect(raw).not.toContain("bot.json");
+    // The served image matches the advertised URL's hash target.
+    const img = await get(rel.avatarUrl!);
+    expect(img.status).toBe(200);
+  });
+
+  test("/api/bots (demo preview) is decorated too", async () => {
+    const r = await get("/api/bots");
+    const j = (await r.json()) as { bots: Array<{ name: string; avatarKind?: string }> };
+    expect(j.bots.every((b) => typeof b.avatarKind === "string")).toBe(true);
+    expect(j.bots.find((b) => b.name === "BuildBot")!.avatarKind).toBe("mascot");
+  });
+});

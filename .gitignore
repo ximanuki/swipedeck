@@ -1,0 +1,7 @@
+node_modules/
+.swipedeck/
+public/dist/
+.DS_Store
+*.log
+.dashboard/
+tmp/

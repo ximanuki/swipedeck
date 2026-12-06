@@ -1,0 +1,312 @@
+// Shared types between the Bun server and the browser client.
+// Keep this file free of runtime imports so both sides can use it.
+
+/** How a card's 4 edges are assigned. */
+export type Mode = "fixed" | "dynamic";
+
+/** Swipe direction (screen space). */
+export type Direction = "right" | "left" | "up" | "down";
+
+/** Whether decisions are simulated (sandbox) or delivered to real Orca bots (live). */
+export type RunMode = "sandbox" | "live";
+
+export const DIRECTIONS: readonly Direction[] = ["right", "left", "up", "down"] as const;
+
+/**
+ * Every option a question shows, in reading order: the 4 swipe edges (right, left, up, down) then
+ * the 5th+ tap rows. Scanners (glossary, clarify chips, URL pills) use this so no edge is skipped.
+ */
+export function allChoices(choices: Partial<ChoiceMap> | null | undefined, more: readonly ChoiceOption[] = []): ChoiceOption[] {
+  const out: ChoiceOption[] = [];
+  for (const d of DIRECTIONS) {
+    const c = choices?.[d];
+    if (c) out.push(c);
+  }
+  return [...out, ...more];
+}
+
+/** Meaning of a choice. Fixed cards use go/reject/god, dynamic cards use reply. */
+export type ChoiceKind = "go" | "reject" | "god" | "reply";
+
+export interface ChoiceOption {
+  kind: ChoiceKind;
+  /** Short label shown on the pill and stamp (e.g. "承認 GO", or the bot's reply label). */
+  label: string;
+  /** Longer explanation shown on the pull-spotlight preview. */
+  detail?: string;
+  /** True for the bot's recommended reply. */
+  recommended?: boolean;
+  /** Index into the question's options for reply cards; null for fixed choices. */
+  replyIndex: number | null;
+  /** Layer 2: what choosing this means, split out of the bot's option detail. */
+  plain?: PlainOption;
+}
+
+/** Whether a choice can be undone after the bot acts on it. */
+export type Reversible = "yes" | "no" | "unknown";
+
+/**
+ * Layer 2 of a choice. Bots write it in the option `detail` as segments separated by
+ * "／" or newlines: `起きること: … ／ Bot: … ／ あなた: … ／ 戻せる` or `戻せない（理由）`.
+ */
+export interface PlainOption {
+  /** What happens if this is chosen. */
+  effect?: string;
+  /** What the bot will do. */
+  botDoes?: string;
+  /** What the owner has to do by hand (e.g. "Mac で npm login"). Empty = nothing. */
+  youDo?: string;
+  reversible: Reversible;
+  /** Why it cannot be undone (required for a red, irreversible card). */
+  why?: string;
+}
+
+/** A term the bot glossed for the owner (`用語:` line in the ask context). */
+export interface Term {
+  word: string;
+  note: string;
+  /** "lexicon": added from the owner's LEXICON.md (知らない言葉), not written by the bot. */
+  source?: "bot" | "lexicon";
+}
+
+/**
+ * How the card is laid out. Decided from the ask's shape, never by the bot:
+ * sequence (2+ questions) > multi (3+ options) > ab-media (2 + media) > ab-text (2 long) >
+ * confirm (2 short) > review (0 options + media) > open (0 options, no media).
+ */
+export type CardKind = "sequence" | "multi" | "ab-media" | "ab-text" | "confirm" | "review" | "open";
+
+/** One question of an ask. A card with 2+ questions is a `sequence`. */
+export interface AskQuestionCard {
+  index: number;
+  prompt: string;
+  /** Right = recommended, then left, up, down (options 1..4). An empty edge is a wall. */
+  choices: ChoiceMap;
+  /** 5th option onwards: chosen by tapping the row, not by swiping. */
+  more: ChoiceOption[];
+}
+
+/** Layer 1: the part of the card that must be readable without opening anything. */
+export interface CardLayers {
+  /** True when the bot wrote the plain layers itself (`決めること:` in the context). */
+  plain: boolean;
+  /** One sentence: what is being decided. Falls back to the first question's prompt. */
+  decide: string;
+  /** What is blocked until this is decided. */
+  stopped?: string;
+  /** Reassurance, e.g. "the failure was not caused by the code". */
+  reassurance?: string;
+  terms: Term[];
+  /** Layer 3: the bot's original text (context of the ask), shown on tap. */
+  original: string;
+}
+
+export interface CardRisk {
+  /** At least one choice says 戻せない with a reason: red card, hold-to-confirm. */
+  irreversible: boolean;
+  why?: string;
+  /** Words like 公開・本番・削除 appear but the bot gave no reason: flagged, not red. */
+  suspected: boolean;
+}
+
+/** 4-edge choice map. `null` means the edge is a physical wall (no choice). */
+export type ChoiceMap = Record<Direction, ChoiceOption | null>;
+
+export type MediaKind = "image" | "video" | "svg" | "animated-svg" | "audio" | "file";
+
+export interface MediaAsset {
+  /** Opaque server-minted id (live) or a static sandbox id. Never a filesystem path. */
+  id: string;
+  kind: MediaKind;
+  name: string;
+  /** width / height. Used to decide 90° rotation in fullscreen. */
+  aspect: number;
+  mime?: string;
+  /** Same-origin URL (`/api/media/<id>`) for live media. */
+  url?: string;
+  /** Inline SVG markup for sandbox artwork (trusted, server-authored). */
+  inlineSvg?: string;
+  bytes?: number;
+}
+
+export interface CardLink {
+  kind: string;
+  title: string;
+  url?: string;
+}
+
+export interface Card {
+  /** Stable id: `sandbox:<n>` or `orca:<bot>:<number>`. */
+  id: string;
+  source: RunMode;
+  botName: string;
+  itemNumber: number;
+  title: string;
+  /** One-line gist of the question. */
+  gist: string;
+  /** The full question text (markdown-ish plain text). */
+  body: string;
+  doneMeans: string;
+  mode: Mode;
+  /** The decision question (decisions[0].question) or a fixed-mode prompt. */
+  question: string;
+  choices: ChoiceMap;
+  media: MediaAsset[];
+  links: CardLink[];
+  /** Orca ask event id (the comment event that carries `ask`), if any. */
+  eventId?: string;
+  status: string;
+  /** Layout kind. */
+  kind: CardKind;
+  /** Layers 1 and 3. */
+  layers: CardLayers;
+  /** Every question of the ask (1 for most cards). `choices` mirrors questions[0]. */
+  questions: AskQuestionCard[];
+  risk: CardRisk;
+  /** Side-chat source (set only for non-"home" chats): the chat's title, shown as a pill on the card. */
+  chatTitle?: string;
+  /** Side-chat kind (never "home"). */
+  chatKind?: string;
+}
+
+export type LedState = "needs-you" | "in-progress" | "idle" | "paused";
+
+/** Where a bot's picture comes from: Orca's mascot art, an uploaded image, an emoji tile or a generated initial tile. */
+export type BotAvatarKind = "mascot" | "upload" | "emoji" | "fallback";
+
+/** Same-origin bot picture (`/api/bot-avatar/<name>?v=<hash>`); never a filesystem path. */
+export interface BotAvatarInfo {
+  avatarUrl: string;
+  avatarColor: string;
+  avatarKind: BotAvatarKind;
+}
+
+export interface BotStatus {
+  id: string;
+  name: string;
+  paused: boolean;
+  chats: number;
+  needsYou: number;
+  inProgress: number;
+  led: LedState;
+  avatarUrl?: string;
+  avatarColor?: string;
+  avatarKind?: BotAvatarKind;
+}
+
+export interface QueueResponse {
+  mode: RunMode;
+  cards: Card[];
+  bots: BotStatus[];
+  /** Pictures for every bot name on screen (bots + card owners), keyed by name. */
+  botAvatars?: Record<string, BotAvatarInfo>;
+  fetchedAt: number;
+  errors: string[];
+  /** LIVE: answered asks hidden until their bot moves them on (二重表示ガード). */
+  awaitingBot?: number;
+}
+
+/**
+ * One answer inside a decision: question `q` answered by a swipe edge (`dir`) or by a tap row
+ * (`more`, index into that question's `more`). Exactly one of `dir` / `more` is set.
+ */
+export interface AnswerPick {
+  q: number;
+  dir?: Direction;
+  more?: number;
+}
+
+export interface DecisionPayload {
+  cardId: string;
+  botName: string;
+  itemNumber: number;
+  /** Single swipe on question 0 (down = the 4th option when present). Ignored when `answers` is given. */
+  direction?: Direction;
+  /** Tap rows and sequences: every answer of the card, sent as one message. */
+  answers?: AnswerPick[];
+  mode: RunMode;
+  confirmLive?: boolean;
+  /** Set only after the owner held the 押さえて確定 button for an irreversible choice. */
+  confirmIrreversible?: boolean;
+  /** "ひとこと足す": a short note sent together with the choice (max NOTE_MAX chars). */
+  note?: string;
+}
+
+/** Max length of the "ひとこと" note sent with a decision. */
+export const NOTE_MAX = 1000;
+
+export interface CommentPayload {
+  cardId: string;
+  botName: string;
+  itemNumber: number;
+  text: string;
+  chips: string[];
+  mode: RunMode;
+  confirmLive?: boolean;
+}
+
+export interface DispatchResult {
+  ok: boolean;
+  /** true only when `orca orchestration send` actually ran. */
+  sent: boolean;
+  sandbox: boolean;
+  message: string;
+}
+
+export interface ApiError {
+  ok: false;
+  error: string;
+  code: string;
+}
+
+/** Why the owner did not understand an ask ("分からん"). */
+export type ClarifyReason = "term" | "consequence" | "context" | "visual";
+export const CLARIFY_REASONS: readonly ClarifyReason[] = ["term", "consequence", "context", "visual"] as const;
+
+/** Max words per "分からん" request. */
+export const UNKNOWN_TERMS_MAX = 20;
+
+export interface ClarifyPayload {
+  cardId: string;
+  botName: string;
+  itemNumber: number;
+  mode: RunMode;
+  confirmLive?: boolean;
+  reason: ClarifyReason;
+  /** Words the owner did not know (reason "term"; allowed with other reasons too). */
+  unknownTerms?: string[];
+  note?: string;
+}
+
+/** One word of the owner's lexicon (~/.agents/owner-lexicon/LEXICON.md). */
+export interface LexiconEntry {
+  word: string;
+  /** Plain explanation; "" while waiting for a bot to rephrase it. */
+  note: string;
+  /** YYYY-MM-DD of the first registration. */
+  added: string;
+  /** How many times the owner marked it as unknown. */
+  count: number;
+  /** Where it came from, e.g. "ReleaseBot#93" or "手動". */
+  source: string;
+  /** false: 知らない言葉 (bots must gloss it). true: もう知っている言葉. */
+  known: boolean;
+}
+
+export interface LexiconResponse {
+  ok: true;
+  mode: RunMode;
+  /** true when backed by the LEXICON.md file (LIVE); false for the in-memory SANDBOX lexicon. */
+  persistent: boolean;
+  entries: LexiconEntry[];
+}
+
+export type LexiconOp = "add" | "known" | "unknown" | "note" | "remove";
+
+export interface LexiconOpPayload {
+  mode: RunMode;
+  confirmLive?: boolean;
+  op: LexiconOp;
+  word: string;
+  note?: string;
+}

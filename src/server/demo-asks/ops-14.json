@@ -1,0 +1,48 @@
+{
+ "botName": "OpsBot",
+ "item": {
+  "number": 14,
+  "title": "Issue Tracker Webhook イベント起動の構成決定",
+  "description": "ReleaseBot と EditorialBot が稼働中。現在 Issue Tracker に接続されているのは OpsBot のみで、Webhook オートメーションはまだ未作成。",
+  "doneMeans": "Issue Tracker の Todo ラベル向けイベント駆動オートメーションを作成するか、見送るかが決まっている",
+  "owner": {
+   "botId": "bot-ops-003",
+   "name": "OpsBot"
+  },
+  "links": [],
+  "status": "needs_you"
+ },
+ "events": [
+  {
+   "id": "e65",
+   "kind": "commented",
+   "at": 1796067005256,
+   "data": {
+    "text": "ReleaseBot と EditorialBot が稼働中です。Issue Tracker の Todo ラベルで自動起動する Webhook の受け口をどうするか未定のまま残っています。\n\nIssue Tracker の Webhook イベント起動はどう構成しますか？\n   - ReleaseBot 側で受ける (recommended): 開発チケットは専任の ReleaseBot で直接起動する\n   - OpsBot で受けて振り分ける: 全体の受け口を OpsBot に置き、各専門 Bot へ渡す\n   - 今は作らない: 必要なときだけチャットや @メンションで呼ぶ",
+    "ask": {
+     "context": "ReleaseBot と EditorialBot が稼働中です。Issue Tracker の Todo ラベルで自動起動する Webhook の受け口をどうするか未定のまま残っています。",
+     "questions": [
+      {
+       "prompt": "Issue Tracker の Webhook イベント起動はどう構成しますか？",
+       "options": [
+        {
+         "label": "ReleaseBot 側で受ける",
+         "detail": "開発チケットは専任の ReleaseBot で直接起動する"
+        },
+        {
+         "label": "OpsBot で受けて振り分ける",
+         "detail": "全体の受け口を OpsBot に置き、各専門 Bot へ渡す"
+        },
+        {
+         "label": "今は作らない",
+         "detail": "必要なときだけチャットや @メンションで呼ぶ"
+        }
+       ],
+       "recommended": 0
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
