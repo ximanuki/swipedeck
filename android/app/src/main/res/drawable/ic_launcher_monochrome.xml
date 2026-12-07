@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome C1 Stacked Aperture for Nothing OS / Android 13+ themed icons -->
+    <group
+        android:translateX="24"
+        android:translateY="24"
+        android:scaleX="1.875"
+        android:scaleY="1.875">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.40"
+            android:pathData="M6.6,5.5H19.9A2.6,2.6 0 0,1 19.9,10.7H6.6A2.6,2.6 0 0,1 6.6,5.5Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M12.6,13.4H25.4A2.6,2.6 0 0,1 25.4,18.6H12.6A2.6,2.6 0 0,1 12.6,13.4Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M6.2,13.5A2.5,2.5 0 1,0 6.2,18.5A2.5,2.5 0 1,0 6.2,13.5Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.40"
+            android:pathData="M6.6,21.3H19.9A2.6,2.6 0 0,1 19.9,26.5H6.6A2.6,2.6 0 0,1 6.6,21.3Z" />
+    </group>
+</vector>

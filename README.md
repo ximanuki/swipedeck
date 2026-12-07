@@ -238,6 +238,32 @@ For writing agent questions that render cleanly in SWIPEDECK's 3-layer format �
 
 ---
 
+## Standalone Android App (`android/`)
+
+If you prefer a dedicated launcher icon, full-screen edge-to-edge display, and native Android voice recognition over installing a browser PWA, build the standalone Android wrapper APK under `android/` (minSdk 26 / targetSdk 36, Jetpack Compose Smoked Slate setup & offline screens, C1 Stacked Aperture adaptive & monochrome themed icon):
+
+```bash
+cd android
+./scripts/build-apk.sh
+# Optional: pre-fill a default server URL at build time without editing tracked files
+# SWIPEDECK_DEFAULT_URL="https://your-host.ts.net:7443" ./scripts/build-apk.sh
+```
+
+The build outputs `android/dist/swipedeck-android.apk` (requires JDK 21 and Android SDK platform 36.1).
+
+- **First launch & health check:** Enter your SWIPEDECK server URL (`https://…` or private loopback/LAN/Tailscale `http://…`); the app verifies `GET /api/health` before opening the full-screen deck.
+- **Change server anytime without chrome clutter:** Long-press the SWIPEDECK launcher icon and choose **サーバー設定 / Server URL**.
+- **Native Android dictation & theme sync:** Exposes an origin-verified `SwipedeckAndroid` bridge so **Comment** and **分からん (Clarify)** voice buttons work via `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` even when WebView omits `SpeechRecognition`, and Android status/navigation bar contrast tracks Light / Dark switches live.
+- **External links & Back button:** Same-origin navigation stays inside the deck; external PR/Linear links open in your default browser; pressing Back closes any open sheet, comment drawer, or fullscreen viewer first.
+
+To run Android unit & Robolectric UI tests:
+
+```bash
+cd android && ./gradlew :app:testDebugUnitTest
+```
+
+---
+
 ## Environment Variables
 
 Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`SWIPEDECK_*` keys only; shell environment variables always take precedence).
@@ -302,7 +328,7 @@ bun src/cli.ts doctor            # 環境チェックと MCP 設定スニペッ�
 - **コード差分＆カウントダウン**: `code` や Markdown のコードブロックを折り畳み表示し、期限付き MCP 呼び出しは残り時間をライブ表示します。
 - **回答履歴＆日英切替**: 設定シートや全件処理後の画面から過去の回答履歴を開け、日本語 / English をリロードなしで切り替えられます。
 - **分からん（音声入力対応）＆用語辞書**: 分からない言葉は辞書に貯まり、エージェントは MCP の `get_lexicon` / `swipedeck://lexicon` や `GET /api/inbox/lexicon` で事前に参照できます。
-- **スマホから HTTPS / PWA で使う場合**: ループバック起動（`127.0.0.1:4177`）のまま `tailscale serve --https=8443 http://127.0.0.1:4177` 等のプライベート HTTPS 経由で接続し、`SWIPEDECK_ALLOWED_HOSTS` にホスト名を指定してください。
+- **スマホから HTTPS / PWA・Android アプリで使う場合**: ループバック起動（`127.0.0.1:4177`）のまま `tailscale serve --https=8443 http://127.0.0.1:4177` 等のプライベート HTTPS 経由で接続し、`SWIPEDECK_ALLOWED_HOSTS` にホスト名を指定してください。専用の Android APK が必要な場合は `cd android && ./scripts/build-apk.sh` で `android/dist/swipedeck-android.apk` をビルドできます（アイコン長押しからいつでも接続先を変更可能）。
 - **エージェント向けの問い設計ガイド**: [docs/ASKING.md](docs/ASKING.md)
 - **MCP・HTTP Inbox の設定例（エージェント別）**: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)
 - **セキュリティ設計と脆弱性報告**: [SECURITY.md](SECURITY.md)
@@ -312,6 +338,8 @@ bun src/cli.ts doctor            # 環境チェックと MCP 設定スニペッ�
 ## Repository Structure
 
 ```text
+android/   standalone Android WebView + Compose wrapper (Smoked Slate setup/offline UI, C1 adaptive icon,
+           origin-checked native voice/theme bridge, build-apk.sh, unit & Robolectric UI tests)
 assets/    README figures (hero banner, color schemes showcase, card anatomy; light + dark)
 docs/      ASKING.md — how agents should write asks (3 layers, structured options, code blocks, lexicon)
            INTEGRATIONS.md — stdio MCP, Streamable HTTP /mcp, HTTP Inbox, CLI & doctor setup per agent

@@ -5,3 +5,13 @@ public/dist/
 *.log
 .dashboard/
 tmp/
+.jade/
+android/.gradle/
+android/.kotlin/
+android/.jade/
+android/build/
+android/app/build/
+android/dist/
+android/local.properties
+android/verify/
+

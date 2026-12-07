@@ -72,6 +72,19 @@ The CSRF token cannot open `/api/inbox/*` or `/mcp`, and the inbox Bearer token 
 - **Media & limits:** Inbox `media: [{ path }]` goes through the same `MediaRegistry` / `checkMediaPath` boundary as Orca attachments (section 4). Rejected files are reported in `warnings` by index only (no existence oracle), and API responses return filenames, never paths. JSON bodies are capped at 64 KiB, pending inbox cards at 200 (`429`), single long-poll waits at 120 s, and `expiresAt` / `timeoutSeconds` clamped to 5 s–7 d.
 - **Stdio MCP bridge (`src/mcp/index.ts` / `swipedeck mcp`):** Writes only JSON-RPC lines to stdout and logs to stderr. `SWIPEDECK_URL` accepts only `http:` / `https:` without embedded credentials and warns on stderr if plain `http:` targets a non-loopback host. The token is never included in tool results or error messages.
 
+### 7. Standalone Android Wrapper (`android/`)
+The optional Android app (`com.ximanuki.swipedeck`) enforces strict transport, WebView, and JS-bridge boundaries:
+
+- **Server URL validation (`ServerUrlValidator.kt`):** Accepts valid `https://` URLs without embedded credentials (`user:pass@`), backslashes, queries, fragments, whitespace, or control characters. Cleartext `http://` is permitted **only** for loopback (`localhost`, `127.0.0.0/8`, `[::1]`), RFC1918 private LAN (`10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`), and Tailscale CGNAT (`100.64.0.0/10`); all public `http://` hosts and dangerous schemes (`javascript:`, `file:`, `content:`, `data:`) are rejected. `network_security_config.xml` trusts only Android system CAs (no user-CA trust bypass), while application-layer validation + `MIXED_CONTENT_NEVER_ALLOW` block public cleartext traffic.
+- **Hardened WebView host (`SwipedeckWebView.kt` & `OriginGuard.kt`):**
+  - Disables `allowFileAccess`, `allowContentAccess`, and `javaScriptCanOpenWindowsAutomatically`, and enforces `MIXED_CONTENT_NEVER_ALLOW` plus Android Safe Browsing.
+  - Keeps only exact same-origin URLs inside the WebView. External `http(s)://` links (including `target="_blank"` via `onCreateWindow`) are validated and delegated to the system browser (`Intent.ACTION_VIEW`), while dangerous schemes (`javascript:`, `file:`, `content:`, `data:`, `intent:`) are blocked.
+  - `HealthChecker.kt` disables HTTP redirects (`instanceFollowRedirects = false`) and caps response reads at 64 KiB.
+- **Origin-checked `@JavascriptInterface` (`AndroidVoiceBridge.kt`):**
+  - Privileged calls (`startVoice`, `stopVoice`, `setThemeMode`) and JS callback deliveries (`__swipedeckAndroidVoiceResult`, `__swipedeckAndroidVoiceError`, `__swipedeckAndroidVoiceEnd`) execute on the main thread **only** after verifying that the active `webView.url` strictly matches the configured SWIPEDECK server origin (`scheme`, `host`, and effective `port`).
+  - Voice language tags are sanitized against a strict ASCII BCP-47 allowlist, and recognized text is serialized with `JSONObject.quote(...)` before `evaluateJavascript`.
+  - Cloud backup and device transfer are disabled (`allowBackup="false"`, `data_extraction_rules.xml` excludes root) so saved server URLs are not backed up externally.
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability in SWIPEDECK, please do **not** open a public issue with exploit details. Instead:

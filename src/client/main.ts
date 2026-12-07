@@ -554,6 +554,9 @@ bindDeckKeys({
   undo: undoLatest,
 });
 
+(window as Window & { __swipedeckAndroidCanClose?: () => boolean }).__swipedeckAndroidCanClose = () =>
+  sheetOpen() || drawer.isOpen || fs.isOpen;
+
 const liveSync = createLiveSync({
   onRefresh: () => void load({ background: true }),
   onStatus: updateLiveConnectionStatus,

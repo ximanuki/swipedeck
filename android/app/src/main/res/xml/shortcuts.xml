@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_server_setup"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_server"
+        android:shortcutShortLabel="@string/shortcut_server_short"
+        android:shortcutLongLabel="@string/shortcut_server_long">
+        <intent
+            android:action="com.ximanuki.swipedeck.ACTION_OPEN_SETUP"
+            android:targetPackage="com.ximanuki.swipedeck"
+            android:targetClass="com.ximanuki.swipedeck.MainActivity">
+            <extra android:name="com.ximanuki.swipedeck.EXTRA_OPEN_SETUP" android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

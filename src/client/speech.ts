@@ -24,9 +24,106 @@ export interface SpeechRecognitionLike {
 }
 export type SpeechCtor = new () => SpeechRecognitionLike;
 
+export interface SwipedeckAndroidBridge {
+  isVoiceAvailable?: () => boolean;
+  startVoice?: (lang: string) => void;
+  stopVoice?: () => void;
+  setThemeMode?: (isDark: boolean) => void;
+}
+
+interface AndroidVoiceWindow {
+  SpeechRecognition?: SpeechCtor;
+  webkitSpeechRecognition?: SpeechCtor;
+  SwipedeckAndroid?: SwipedeckAndroidBridge;
+  __swipedeckAndroidVoiceResult?: (text: string) => void;
+  __swipedeckAndroidVoiceError?: (code: string) => void;
+  __swipedeckAndroidVoiceEnd?: () => void;
+}
+
+function getAndroidVoiceBridge(w: unknown): SwipedeckAndroidBridge | null {
+  const g = w as AndroidVoiceWindow | undefined;
+  const bridge = g?.SwipedeckAndroid;
+  if (!bridge || typeof bridge.startVoice !== "function") return null;
+  try {
+    return bridge.isVoiceAvailable?.() === true ? bridge : null;
+  } catch {
+    return null;
+  }
+}
+
+function createAndroidSpeechCtor(w: AndroidVoiceWindow, bridge: SwipedeckAndroidBridge): SpeechCtor {
+  return class AndroidSpeechRecognition implements SpeechRecognitionLike {
+    lang = "ja-JP";
+    continuous = false;
+    interimResults = false;
+    onresult: ((e: SpeechEventLike) => void) | null = null;
+    onerror: ((e: { error: string }) => void) | null = null;
+    onend: (() => void) | null = null;
+    private active = false;
+
+    private finish(): void {
+      if (!this.active) return;
+      this.active = false;
+      if (w.__swipedeckAndroidVoiceResult === this.handleResult) delete w.__swipedeckAndroidVoiceResult;
+      if (w.__swipedeckAndroidVoiceError === this.handleError) delete w.__swipedeckAndroidVoiceError;
+      if (w.__swipedeckAndroidVoiceEnd === this.handleEnd) delete w.__swipedeckAndroidVoiceEnd;
+      this.onend?.();
+    }
+
+    private readonly handleResult = (text: string): void => {
+      if (!this.active) return;
+      const transcript = typeof text === "string" ? text : "";
+      if (transcript) {
+        this.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, 0: { transcript } },
+          },
+        });
+      }
+      this.finish();
+    };
+
+    private readonly handleError = (code: string): void => {
+      if (!this.active) return;
+      const errCode = typeof code === "string" && code ? code : "aborted";
+      this.onerror?.({ error: errCode });
+      this.finish();
+    };
+
+    private readonly handleEnd = (): void => {
+      this.finish();
+    };
+
+    start(): void {
+      this.active = true;
+      w.__swipedeckAndroidVoiceResult = this.handleResult;
+      w.__swipedeckAndroidVoiceError = this.handleError;
+      w.__swipedeckAndroidVoiceEnd = this.handleEnd;
+      bridge.startVoice?.(this.lang);
+    }
+
+    stop(): void {
+      const wasActive = this.active;
+      this.finish();
+      if (wasActive) {
+        try {
+          bridge.stopVoice?.();
+        } catch {
+          /* native bridge already idle */
+        }
+      }
+    }
+  };
+}
+
 export function getSpeechCtor(w: unknown = typeof window === "undefined" ? undefined : window): SpeechCtor | null {
-  const g = w as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor } | undefined;
-  return g?.SpeechRecognition ?? g?.webkitSpeechRecognition ?? null;
+  const g = w as AndroidVoiceWindow | undefined;
+  const webCtor = g?.SpeechRecognition ?? g?.webkitSpeechRecognition ?? null;
+  if (webCtor) return webCtor;
+  const androidBridge = getAndroidVoiceBridge(g);
+  return g && androidBridge ? createAndroidSpeechCtor(g, androidBridge) : null;
 }
 
 /** Localized message for a SpeechRecognition error code. */

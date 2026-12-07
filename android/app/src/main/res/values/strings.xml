@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SWIPEDECK</string>
+    <string name="shortcut_server_short">サーバー設定</string>
+    <string name="shortcut_server_long">サーバー設定 / Server URL</string>
+    <string name="voice_prompt_ja">話してください…</string>
+    <string name="voice_prompt_en">Speak now…</string>
+</resources>

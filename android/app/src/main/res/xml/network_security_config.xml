@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Trusts only Android system CAs (no user-CA bypass).
+  Android network_security_config does not support CIDR ranges (RFC1918 / Tailscale CGNAT),
+  so cleartext at the OS layer is guarded strictly in application code:
+  ServerUrlValidator & SwipedeckWebView block all public http:// hosts and allow cleartext
+  only for explicit loopback, RFC1918 LAN, or Tailscale 100.64.0.0/10 hosts, with
+  MIXED_CONTENT_NEVER_ALLOW enabled on WebView.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

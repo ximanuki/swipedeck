@@ -1,0 +1,45 @@
+package com.ximanuki.swipedeck
+
+import android.content.Context
+
+class ServerConfigStore(context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getSavedUrl(): String? {
+        val raw = prefs.getString(KEY_SERVER_URL, null)?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return when (val result = ServerUrlValidator.validate(raw)) {
+            is ServerUrlResult.Valid -> result.normalizedUrl
+            is ServerUrlResult.Invalid -> null
+        }
+    }
+
+    fun getBuildDefaultUrl(): String? {
+        val raw = BuildConfig.DEFAULT_SERVER_URL.trim()
+        if (raw.isEmpty()) return null
+        return when (val result = ServerUrlValidator.validate(raw)) {
+            is ServerUrlResult.Valid -> result.normalizedUrl
+            is ServerUrlResult.Invalid -> null
+        }
+    }
+
+    fun getEffectiveUrl(): String? = getSavedUrl() ?: getBuildDefaultUrl()
+
+    fun saveUrl(rawInput: String): ServerUrlResult {
+        val result = ServerUrlValidator.validate(rawInput.trim())
+        if (result is ServerUrlResult.Valid) {
+            prefs.edit().putString(KEY_SERVER_URL, result.normalizedUrl).apply()
+        }
+        return result
+    }
+
+    fun clearUrl() {
+        prefs.edit().remove(KEY_SERVER_URL).apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "swipedeck_prefs"
+        private const val KEY_SERVER_URL = "server_url"
+    }
+}

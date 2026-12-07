@@ -1,0 +1,212 @@
+package com.ximanuki.swipedeck
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Message
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONObject
+
+data class WebViewCallbacks(
+    val onOpenExternalUrl: (Uri) -> Unit,
+    val onMainFrameError: (detail: String) -> Unit,
+    val onMainFrameReady: () -> Unit,
+    val onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
+)
+
+/**
+ * Configures a hardened, full-screen SWIPEDECK `WebView` host:
+ * - Zero file/content access, zero mixed content, zero automatic popups.
+ * - Strict same-origin retention; external `http(s)://` links launch the system browser.
+ * - Dangerous top-level schemes (`javascript:`, `file:`, `content:`, `data:`) are blocked.
+ * - Enables inline media & tactile SFX playback without extra gesture friction.
+ */
+object SwipedeckWebView {
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun create(
+        context: Context,
+        voiceBridge: AndroidVoiceBridge,
+        configuredServerUrlProvider: () -> String?,
+        callbacks: WebViewCallbacks,
+    ): WebView {
+        return WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(AndroidColor.TRANSPARENT)
+            overScrollMode = WebView.OVER_SCROLL_NEVER
+
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                setSupportMultipleWindows(true)
+                javaScriptCanOpenWindowsAutomatically = false
+                allowFileAccess = false
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                safeBrowsingEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                builtInZoomControls = false
+                displayZoomControls = false
+            }
+
+            addJavascriptInterface(voiceBridge, AndroidVoiceBridge.JS_INTERFACE_NAME)
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): Boolean {
+                    val uri = request?.url ?: return true
+                    return handleNavigation(uri, configuredServerUrlProvider(), callbacks.onOpenExternalUrl)
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (view != null && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) {
+                        syncThemeFromDocument(view, callbacks.onThemeDetected)
+                    }
+                    callbacks.onMainFrameReady()
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?,
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        val desc = error?.description?.toString().orEmpty()
+                        val code = error?.errorCode ?: 0
+                        callbacks.onMainFrameError(
+                            if (desc.isNotBlank()) "$desc (code $code)" else "接続エラー (code $code)",
+                        )
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?,
+                ) {
+                    val status = errorResponse?.statusCode ?: 0
+                    if (request?.isForMainFrame == true && status >= 500) {
+                        val reason = errorResponse?.reasonPhrase.orEmpty()
+                        callbacks.onMainFrameError(
+                            if (reason.isNotBlank()) "HTTP $status $reason" else "HTTP $status",
+                        )
+                    }
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?,
+                ): Boolean {
+                    val parent = view ?: return false
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+
+                    // Route target="_blank" links safely to the external browser without rendering in-app.
+                    val temp = WebView(parent.context)
+                    temp.settings.apply {
+                        javaScriptEnabled = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                    }
+                    temp.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            child: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            val targetUri = request?.url
+                            if (targetUri != null && OriginGuard.isAllowedExternalUrl(targetUri.toString())) {
+                                callbacks.onOpenExternalUrl(targetUri)
+                            }
+                            child?.destroy()
+                            return true
+                        }
+                    }
+                    transport.webView = temp
+                    resultMsg.sendToTarget()
+                    return true
+                }
+            }
+        }
+    }
+
+    internal fun handleNavigation(
+        uri: Uri,
+        configuredServerUrl: String?,
+        onOpenExternalUrl: (Uri) -> Unit,
+    ): Boolean {
+        val url = uri.toString()
+        return when (OriginGuard.decideNavigation(url, configuredServerUrl)) {
+            NavigationDecision.ALLOW_IN_WEBVIEW -> false
+            NavigationDecision.OPEN_EXTERNAL -> {
+                onOpenExternalUrl(uri)
+                true
+            }
+            NavigationDecision.BLOCK -> true
+        }
+    }
+
+    internal fun syncThemeFromDocument(
+        webView: WebView,
+        onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
+    ) {
+        val script = """
+            (function() {
+              try {
+                var mode = document.documentElement.getAttribute('data-mode');
+                var meta = document.querySelector('meta[name="theme-color"]');
+                return JSON.stringify({
+                  isDark: mode === 'dark',
+                  themeColor: meta ? meta.getAttribute('content') : null
+                });
+              } catch (e) {
+                return null;
+              }
+            })()
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+            runCatching {
+                val decoded = JSONObject("{\"v\":$raw}").optString("v", "")
+                if (decoded.isBlank()) return@runCatching
+                val obj = JSONObject(decoded)
+                val isDark = obj.optBoolean("isDark", false)
+                val colorHex = obj.optString("themeColor", "").takeIf { it.startsWith("#") }
+                onThemeDetected(isDark, colorHex)
+            }
+        }
+    }
+
+    fun openExternally(context: Context, uri: Uri) {
+        if (!OriginGuard.isAllowedExternalUrl(uri.toString())) return
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+}

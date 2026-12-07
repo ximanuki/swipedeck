@@ -219,6 +219,13 @@ function apply(prefs: ThemePrefs, animate: boolean): ThemePrefs {
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", palette.canvas);
+  try {
+    (window as Window & { SwipedeckAndroid?: { setThemeMode?: (isDark: boolean) => void } }).SwipedeckAndroid?.setThemeMode?.(
+      current.mode === "dark",
+    );
+  } catch {
+    /* optional native Android bridge */
+  }
   return current;
 }
 
