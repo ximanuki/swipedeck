@@ -1155,7 +1155,7 @@ h1, h2, h3 { font-feature-settings: "palt"; }
 .card-code-block[open] .code-summary { border-bottom: 1px solid var(--border); }
 .code-pre {
   margin: 0;
-  padding: 7px 9px;
+  padding: 7px 0;
   max-height: 168px;
   overflow-x: auto;
   overflow-y: auto;
@@ -1168,7 +1168,16 @@ h1, h2, h3 { font-feature-settings: "palt"; }
   white-space: pre;
   tab-size: 2;
 }
-.code-pre code > span { display: block; min-width: max-content; }
+.code-pre > code {
+  display: block;
+  min-width: 100%;
+  width: max-content;
+}
+.code-pre .code-line,
+.code-pre code > span {
+  display: block;
+  padding: 0 12px;
+}
 .code-pre .diff-add { color: var(--ink-primary); background: color-mix(in srgb, var(--ink-primary) 7%, transparent); }
 .code-pre .diff-del { color: var(--ink-secondary); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-secondary) 45%, transparent); }
 .code-pre .diff-hunk { color: var(--ink-muted); }
@@ -1592,9 +1601,7 @@ h1, h2, h3 { font-feature-settings: "palt"; }
 }
 @keyframes fadeIn { from { opacity: 0; } }
 
-/* Hide background arena/dock behind modal sheets (a11y + zero overlap), while keeping deck softly dimmed behind Settings sheet */
-body.sheet-open .arena,
-body.sheet-open .dock,
+/* Hide floating toast & fullscreen HUD behind modal sheets, while keeping the deck softly dimmed behind the scrim */
 body.sheet-open .undo-toast,
 body.sheet-open .fs-hud-top,
 body.sheet-open .fs-hud-bot,
@@ -1611,7 +1618,7 @@ body.settings-open .undo-toast {
   border-top: 1px solid var(--border-strong);
   border-radius: var(--r-sheet) var(--r-sheet) 0 0;
   box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.34);
-  padding: 10px 15px calc(16px + var(--sab));
+  padding: 10px 15px calc(4px + var(--sab));
   display: flex;
   flex-direction: column;
   gap: 11px;
@@ -1628,6 +1635,7 @@ body.settings-open .undo-toast {
   flex: none;
 }
 .st-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1664,13 +1672,18 @@ body.settings-open .undo-toast {
 }
 
 .st-body {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-bottom: 22px;
 }
-.st-group {
+.st-group,
+.st-card {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -2034,7 +2047,8 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   justify-content: center;
   gap: 6px;
 }
-.st-seg-btn[aria-checked="true"] {
+.st-seg-btn[aria-checked="true"],
+.st-seg-btn[aria-pressed="true"] {
   background: var(--cta-bg);
   color: var(--cta-ink);
   font-weight: 750;
@@ -2051,12 +2065,14 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
 
 /* Auxiliary Settings List */
 .st-list {
+  flex-shrink: 0;
   background: var(--sheet-well-bg);
   border: 1px solid var(--border);
   border-radius: 11px;
   overflow: hidden;
 }
 .st-item {
+  flex-shrink: 0;
   width: 100%;
   padding: 8.5px 11px;
   display: flex;
@@ -2446,7 +2462,12 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   color: var(--ink-primary);
   text-align: left;
 }
-.reason b { font-size: 12px; line-height: 1.35; }
+.reason b {
+  font-size: 11.5px;
+  line-height: 1.38;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
 .reason small { font-size: 10px; line-height: 1.35; color: var(--ink-secondary); }
 .reason[aria-checked="true"] { background: var(--cta-bg); color: var(--cta-ink); border-color: var(--cta-bg); }
 .reason[aria-checked="true"] small { color: var(--cta-ink); opacity: 0.85; }
@@ -3179,8 +3200,21 @@ body.fs-open .app { visibility: hidden; }
 }
 
 /* =========================================================================
-   COMPACT SMALL-VIEWPORT POLISH (e.g. 320×568 iPhone SE 1st Gen)
+   COMPACT SMALL-VIEWPORT POLISH (<= 400px filter rail & 320×568 iPhone SE)
    ========================================================================= */
+@media (max-width: 400px) {
+  .ledbar {
+    padding: 5px 12px;
+    gap: 5px;
+  }
+  .ledbar.fade-r { --fade-r: 28px; }
+  .led {
+    padding: 0 7.5px 0 4px;
+    gap: 4.5px;
+    font-size: 11px;
+  }
+}
+
 @media (max-width: 360px) {
   .top { padding: 0 10px; }
   .ledbar { padding: 4px 10px; gap: 5px; }
@@ -3259,6 +3293,9 @@ body.fs-open .app { visibility: hidden; }
   }
   html[data-mode="dark"] .app {
     box-shadow: 0 0 60px rgba(0, 0, 0, 0.45);
+  }
+  .settings-sheet {
+    max-height: min(90dvh, 740px);
   }
 }
 

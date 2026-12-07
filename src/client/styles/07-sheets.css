@@ -247,7 +247,12 @@
   color: var(--ink-primary);
   text-align: left;
 }
-.reason b { font-size: 12px; line-height: 1.35; }
+.reason b {
+  font-size: 11.5px;
+  line-height: 1.38;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
 .reason small { font-size: 10px; line-height: 1.35; color: var(--ink-secondary); }
 .reason[aria-checked="true"] { background: var(--cta-bg); color: var(--cta-ink); border-color: var(--cta-bg); }
 .reason[aria-checked="true"] small { color: var(--cta-ink); opacity: 0.85; }

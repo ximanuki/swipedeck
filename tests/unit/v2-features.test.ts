@@ -64,16 +64,27 @@ describe("Wave 3 helpers", () => {
     }
   });
 
-  test("code blocks render hostile payload as text nodes and classify diff rows", () => {
+  test("code blocks render hostile payload as text nodes, default index 0 open, and classify diff rows", () => {
     i18n.setLocale("en", { persist: false });
     const payload = "+<script>window.pwned=1</script>\n-<img src=x onerror=alert(1)>\n@@ section";
     const details = cardView.renderCodeBlock({ label: "patch.diff", lang: "diff", content: payload });
     expect(details.getAttribute("data-testid")).toBe("card-code-block");
+    expect(details.open).toBe(true);
+    expect(details.dataset.codeIdx).toBe("0");
     expect(details.querySelector("script")).toBeNull();
     expect(details.querySelector("img")).toBeNull();
+    expect(details.querySelectorAll(".code-line").length).toBe(3);
     expect(details.querySelector(".diff-add")?.textContent).toBe("+<script>window.pwned=1</script>");
     expect(details.querySelector(".diff-del")?.textContent).toBe("-<img src=x onerror=alert(1)>");
     expect(details.querySelector(".diff-hunk")?.textContent).toBe("@@ section");
+    const second = cardView.renderCodeBlock({ label: "second.ts", lang: "ts", content: "const x = 1;" }, 1);
+    expect(second.open).toBe(false);
+    expect(second.dataset.codeIdx).toBe("1");
+  });
+
+  test("service worker template explicitly bypasses /api/ and /mcp traffic", async () => {
+    const sw = await Bun.file(new URL("../../src/client/sw.template.js", import.meta.url)).text();
+    expect(sw).toContain('url.pathname.startsWith("/api/") || url.pathname === "/mcp"');
   });
 
   test("history rows localize kind badges in Japanese and English", () => {

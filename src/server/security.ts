@@ -187,12 +187,13 @@ export const INBOX_TOKEN_BYTES = 32;
 export const INBOX_TOKEN_MIN_CHARS = 32;
 
 /**
- * Validates a token from SWIPEDECK_INBOX_TOKEN: at least INBOX_TOKEN_MIN_CHARS characters, no
- * whitespace or control characters. Returns an error message (never containing the token) or null.
+ * Validates a token from SWIPEDECK_INBOX_TOKEN or the inbox token file: at least
+ * INBOX_TOKEN_MIN_CHARS characters, no whitespace or control characters. Returns an error message
+ * (never containing the token) or null.
  */
-export function checkInboxTokenValue(token: string): string | null {
-  if (/[\s\u0000-\u001F\u007F]/.test(token)) return "SWIPEDECK_INBOX_TOKEN must not contain whitespace or control characters";
-  if (token.length < INBOX_TOKEN_MIN_CHARS) return `SWIPEDECK_INBOX_TOKEN must be at least ${INBOX_TOKEN_MIN_CHARS} characters (use \`swipedeck token\` or the minted ~/.swipedeck/inbox-token instead)`;
+export function checkInboxTokenValue(token: string, label = "SWIPEDECK_INBOX_TOKEN"): string | null {
+  if (/[\s\u0000-\u001F\u007F]/.test(token)) return `${label} must not contain whitespace or control characters`;
+  if (token.length < INBOX_TOKEN_MIN_CHARS) return `${label} must be at least ${INBOX_TOKEN_MIN_CHARS} characters (use \`swipedeck token\` or the minted ~/.swipedeck/inbox-token instead)`;
   return null;
 }
 
@@ -210,7 +211,7 @@ export interface InboxTokenSource {
  * whitespace / control characters; an invalid one throws instead of silently weakening auth) -> the token file
  * (`opts.path` -> SWIPEDECK_INBOX_TOKEN_FILE -> <data dir>/inbox-token, i.e. ~/.swipedeck/inbox-token).
  * A missing file is minted (256-bit, 0600, parent 0700) with an exclusive hard-link create, so two
- * servers starting at once agree on one token. A symlinked / non-regular file is refused.
+ * servers starting at once agree on one token. A symlinked, non-regular, or weak token file is refused.
  */
 export function resolveInboxToken(opts: { token?: string; path?: string } = {}, env: NodeJS.ProcessEnv = process.env): InboxTokenSource {
   if (opts.token) return { token: opts.token, source: "option" };
@@ -227,7 +228,10 @@ export function resolveInboxToken(opts: { token?: string; path?: string } = {}, 
     if (st.isSymbolicLink() || !st.isFile()) throw new Error("inbox token file must be a regular file (not a symlink)");
     if ((st.mode & 0o077) !== 0) chmodSync(path, 0o600);
     const t = readFileSync(path, "utf8").trim();
-    return t || null;
+    if (!t) return null;
+    const problem = checkInboxTokenValue(t, "inbox token file");
+    if (problem) throw new Error(problem);
+    return t;
   };
   const existing = readExisting();
   if (existing) return { token: existing, source: "file", path };

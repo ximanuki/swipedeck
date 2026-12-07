@@ -88,9 +88,19 @@ describe("swipedeck CLI", () => {
     expect(runToken({ print: true }, (l) => out.push(l), env)).toBe(0);
     expect(out).toContain(SECRET);
     chmodSync(join(dd, "inbox-token"), 0o644);
-    expect(inspectToken(env)).toMatchObject({ exists: true, mode: "644", modeOk: false });
+    expect(inspectToken(env)).toMatchObject({ exists: true, regular: true, mode: "644", modeOk: false });
     expect(inspectToken(env).problem).toContain("600");
     expect(inspectToken({ SWIPEDECK_INBOX_TOKEN: "short" })).toMatchObject({ source: "env", problem: expect.stringContaining("32") });
+
+    // Directory path: --print refuses cleanly with exit code 1 and descriptive stderr (no EISDIR crash).
+    const tokDir = join(dir, "tok-is-dir");
+    mkdirSync(tokDir, { mode: 0o700 });
+    const dirEnv: NodeJS.ProcessEnv = { SWIPEDECK_INBOX_TOKEN_FILE: tokDir };
+    expect(inspectToken(dirEnv)).toMatchObject({ exists: true, regular: false, symlink: false, problem: expect.stringContaining("regular file") });
+    out.length = 0;
+    const errs: string[] = [];
+    expect(runToken({ print: true }, (l) => out.push(l), dirEnv, (l) => errs.push(l))).toBe(1);
+    expect(errs.join("\n")).toContain("regular file");
   });
 
   test("doctor reports every section and never prints the raw token (file or env)", async () => {

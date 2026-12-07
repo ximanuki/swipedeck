@@ -22,6 +22,8 @@ export interface CardUi {
   draftNote?: string;
   /** Unsaved quick-chip selection, same lifetime as draftNote. */
   draftChips?: string[];
+  /** Per-block <details class="card-code-block"> open state (index 0 defaults open across re-renders). */
+  codeOpen?: Record<number, boolean>;
 }
 
 export function newCardUi(): CardUi {
@@ -120,9 +122,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
-export function renderCodeBlock(block: NonNullable<Card["layers"]["codeBlocks"]>[number]): HTMLDetailsElement {
+export function renderCodeBlock(block: NonNullable<Card["layers"]["codeBlocks"]>[number], index = 0, isOpen = index === 0): HTMLDetailsElement {
   const details = el("details", "card-code-block");
   details.setAttribute("data-testid", "card-code-block");
+  details.dataset.codeIdx = String(index);
+  details.open = isOpen;
   const summary = el("summary", "code-summary");
   summary.append(el("span", "code-label", block.label || t("code.untitled")));
   if (block.lang) summary.appendChild(el("span", "code-lang", block.lang));
@@ -134,7 +138,7 @@ export function renderCodeBlock(block: NonNullable<Card["layers"]["codeBlocks"]>
   const code = el("code");
   const diff = block.lang?.toLowerCase() === "diff" || lines.some((line) => line.startsWith("@@"));
   for (const line of lines) {
-    const row = el("span");
+    const row = el("span", "code-line");
     if (diff) {
       const kind = classifyDiffLine(line);
       if (kind !== "plain") row.classList.add(`diff-${kind}`);
@@ -238,7 +242,7 @@ function compactSummaryText(c: ChoiceOption): string {
   const parts: string[] = [];
   if (p?.effect) parts.push(p.effect);
   else if (p?.botDoes) parts.push(p.botDoes);
-  else if (c.detail) parts.push(c.detail);
+  else if (!p && c.detail) parts.push(c.detail);
   if (p?.youDo) parts.push(p.youDo);
   if (!parts.length && p?.why) parts.push(p.why);
   return parts.join(" · ");
@@ -588,7 +592,10 @@ export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos
   }
 
   scroll.appendChild(layerOne(card, false));
-  for (const block of card.layers.codeBlocks ?? []) scroll.appendChild(renderCodeBlock(block));
+  (card.layers.codeBlocks ?? []).forEach((block, idx) => {
+    const isOpen = ui.codeOpen?.[idx] ?? idx === 0;
+    scroll.appendChild(renderCodeBlock(block, idx, isOpen));
+  });
   const links = cardLinksStrip(card);
   if (links) scroll.appendChild(links);
   if (isSequence(card)) scroll.appendChild(sequenceBar(card, ui));

@@ -13,9 +13,7 @@
 }
 @keyframes fadeIn { from { opacity: 0; } }
 
-/* Hide background arena/dock behind modal sheets (a11y + zero overlap), while keeping deck softly dimmed behind Settings sheet */
-body.sheet-open .arena,
-body.sheet-open .dock,
+/* Hide floating toast & fullscreen HUD behind modal sheets, while keeping the deck softly dimmed behind the scrim */
 body.sheet-open .undo-toast,
 body.sheet-open .fs-hud-top,
 body.sheet-open .fs-hud-bot,
@@ -32,7 +30,7 @@ body.settings-open .undo-toast {
   border-top: 1px solid var(--border-strong);
   border-radius: var(--r-sheet) var(--r-sheet) 0 0;
   box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.34);
-  padding: 10px 15px calc(16px + var(--sab));
+  padding: 10px 15px calc(4px + var(--sab));
   display: flex;
   flex-direction: column;
   gap: 11px;
@@ -49,6 +47,7 @@ body.settings-open .undo-toast {
   flex: none;
 }
 .st-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -85,13 +84,18 @@ body.settings-open .undo-toast {
 }
 
 .st-body {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-bottom: 22px;
 }
-.st-group {
+.st-group,
+.st-card {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -455,7 +459,8 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   justify-content: center;
   gap: 6px;
 }
-.st-seg-btn[aria-checked="true"] {
+.st-seg-btn[aria-checked="true"],
+.st-seg-btn[aria-pressed="true"] {
   background: var(--cta-bg);
   color: var(--cta-ink);
   font-weight: 750;
@@ -472,12 +477,14 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
 
 /* Auxiliary Settings List */
 .st-list {
+  flex-shrink: 0;
   background: var(--sheet-well-bg);
   border: 1px solid var(--border);
   border-radius: 11px;
   overflow: hidden;
 }
 .st-item {
+  flex-shrink: 0;
   width: 100%;
   padding: 8.5px 11px;
   display: flex;

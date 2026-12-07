@@ -22,6 +22,7 @@ export interface SettingsDeps {
 
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
+let lastProviders: { orca: boolean; inbox: boolean } | null = null;
 
 export function currentPrefs(): ThemePrefs {
   return window.swipedeckPrefs?.get() ?? { ...DEFAULT_PREFS, custom: cloneCustomStore(DEFAULT_CUSTOM_THEME), customEdited: {} };
@@ -130,8 +131,11 @@ export function syncSettingsUi(): void {
 
   $("settingsLexCount").textContent = t("lex.count", { n: deps.lexCount() });
   document.querySelectorAll<HTMLElement>("[data-lang-opt]").forEach((el) => {
-    el.setAttribute("aria-pressed", String(el.dataset.langOpt === getLocale()));
+    const on = el.dataset.langOpt === getLocale();
+    el.setAttribute("aria-checked", String(on));
+    el.tabIndex = on ? 0 : -1;
   });
+  renderProviderStatus();
   const notify = $("settingsNotify");
   const notifyOn = getNotificationPreference();
   notify.setAttribute("aria-checked", String(notifyOn));
@@ -165,6 +169,12 @@ export function openSettings(): void {
   void refreshSettingsStatus();
 }
 
+function renderProviderStatus(): void {
+  if (!lastProviders) return;
+  $("settingsOrcaStatus").textContent = lastProviders.orca ? t("settings.connected") : t("settings.notDetected");
+  $("settingsInboxStatus").textContent = lastProviders.inbox ? t("settings.active") : t("settings.off");
+}
+
 async function refreshSettingsStatus(): Promise<void> {
   const orca = $("settingsOrcaStatus");
   const inbox = $("settingsInboxStatus");
@@ -173,12 +183,11 @@ async function refreshSettingsStatus(): Promise<void> {
   try {
     const health = await fetchHealth();
     const providers = health.providers as { orca?: boolean; inbox?: boolean } | undefined;
-    orca.textContent = providers?.orca ? t("settings.connected") : t("settings.notDetected");
-    inbox.textContent = providers?.inbox ? t("settings.active") : t("settings.off");
+    lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox };
   } catch {
-    orca.textContent = t("settings.notDetected");
-    inbox.textContent = t("settings.off");
+    lastProviders = { orca: false, inbox: false };
   }
+  renderProviderStatus();
 }
 
 export function updateLiveConnectionStatus(status: "connected" | "connecting" | "offline"): void {
@@ -343,6 +352,14 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     window.swipedeckPrefs?.set({ density: opt.dataset.densityOpt as DensityMode });
     fx.lockTick();
   });
+  wireRadioArrows("languageSeg", "[data-lang-opt]", (opt) => {
+    const lang = opt.dataset.langOpt;
+    if (lang !== "ja" && lang !== "en") return;
+    setLocale(lang as Locale);
+    applyI18n(document);
+    syncSettingsUi();
+    fx.lockTick();
+  });
 
   $("settingsSound").addEventListener("click", () => {
     const cur = window.swipedeckPrefs?.get().sound ?? fx.soundOn;
@@ -418,6 +435,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   document.addEventListener("swipedeck:locale", () => {
     if (!settingsBackdrop.hidden) {
       syncSettingsUi();
+      renderProviderStatus();
       updateLiveConnectionStatus((document.getElementById("settingsSseStatus")?.dataset.status as "connected" | "connecting" | "offline") ?? "offline");
     }
   });

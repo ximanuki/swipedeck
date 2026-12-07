@@ -7,6 +7,7 @@ import {
   parseLayers,
   parsePlainOption,
   parseTerms,
+  plainForOption,
   type RawAskEvent,
 } from "../../src/server/ask";
 import { formatAnswerMessage, mapItemToCard, type RawEvent, type RawItem } from "../../src/server/orca-adapter";
@@ -73,6 +74,16 @@ describe("layer 1 and 2 parsing", () => {
     expect(parsePlainOption("起きること: 今日は出ない\nあなた: 何もしない\n戻せる")).toEqual({ reversible: "yes", effect: "今日は出ない", youDo: "何もしない" });
     expect(parsePlainOption("専任の ReleaseBot で直接起動する")).toEqual({ reversible: "unknown", effect: "専任の ReleaseBot で直接起動する" });
     expect(parsePlainOption(undefined)).toEqual({ reversible: "unknown" });
+  });
+  test("plainForOption clears stale why when structured reversible overrides an irreversible detail", () => {
+    const overriddenYes = plainForOption({ label: "やり直す", detail: "戻せない（旧理由）", reversible: true });
+    expect(overriddenYes).toEqual({ reversible: "yes" });
+    expect(overriddenYes.why).toBeUndefined();
+    const overriddenUnknown = plainForOption({ label: "保留", detail: "戻せない（旧理由）", reversible: "unknown" });
+    expect(overriddenUnknown).toEqual({ reversible: "unknown" });
+    expect(overriddenUnknown.why).toBeUndefined();
+    const keptNo = plainForOption({ label: "公開", detail: "戻せない（旧理由）", reversible: false });
+    expect(keptNo).toEqual({ reversible: "no", why: "旧理由" });
   });
 });
 

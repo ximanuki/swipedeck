@@ -1,5 +1,5 @@
 // SWIPEDECK service worker (asset version __ASSET_VER__, generated from src/client/sw.template.js).
-// - /api/* is never cached or intercepted (decisions must always hit the server).
+// - /api/* and /mcp are never cached or intercepted (decisions and MCP traffic must always hit the server).
 // - Install precaches exact ?v=<asset version> URLs with { cache: "reload" } so HTTP max-age=300 cannot poison the cache.
 // - Navigation/HTML and core app bundles (/dist/app.js, /styles.css, /skin-init.js) are network-first
 //   (matching pathname regardless of ?v=...) so upgrades never pair fresh HTML with stale JS/CSS.
@@ -54,7 +54,7 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return; // never cache API traffic
+  if (url.pathname.startsWith("/api/") || url.pathname === "/mcp") return; // never cache or intercept API / MCP traffic
 
   if (req.mode === "navigate" || NETWORK_FIRST_PATHS.has(url.pathname)) {
     const cacheKey = req.mode === "navigate" ? "/" : req;

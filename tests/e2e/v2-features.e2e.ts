@@ -164,17 +164,27 @@ async function main(): Promise<void> {
     await waitForCard(page, created.code!);
     await page.waitForFunction(() => (window as unknown as { __badgeCalls: Array<string | number> }).__badgeCalls.at(-1) === 3);
 
-    // Code/diff is safe DOM text; details toggles natively and does not commit the card.
+    // Code/diff is safe DOM text; block 0 defaults open, toggles cleanly, and has flush right edges.
     const codeId = created.code!;
     const beforeCountdown = await page.textContent("[data-testid=card-countdown]");
     await expect(Boolean(beforeCountdown), "countdown rendered");
     await sleep(1150);
     expect((await page.textContent("[data-testid=card-countdown]")) !== beforeCountdown, "countdown ticks at one-second cadence");
+    expect(await page.locator(".card-code-block").getAttribute("open") !== null, "code details defaults open");
+    // Unselected structured option with only reversible:true must not echo duplicate 戻せる subline.
+    expect(await page.locator("[data-testid=opt-left] .opt-compact").count() === 0, "unselected reversible-only option omits redundant 戻せる subline");
     await page.locator(".card-code-block summary").click();
-    expect(await page.locator(".card-code-block").getAttribute("open") !== null, "code details open");
+    expect(await page.locator(".card-code-block").getAttribute("open") === null, "code details toggles closed");
+    await page.locator(".card-code-block summary").click();
+    expect(await page.locator(".card-code-block").getAttribute("open") !== null, "code details toggles back open");
     expect(await page.locator(".card-code-block script").count() === 0, "no injected script element");
     expect(await page.locator(".card-code-block img").count() === 0, "no injected image element");
     expect(await page.locator(".card-code-block .diff-add").count() >= 2, "diff additions are classified");
+    const rightEdges = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".code-pre .code-line")];
+      return rows.map((r) => Math.round(r.getBoundingClientRect().right));
+    });
+    expect(rightEdges.length >= 5 && new Set(rightEdges).size === 1, `diff rows share identical right edge (${JSON.stringify(rightEdges)})`);
     const codeText = await page.locator(".card-code-block code").textContent();
     expect(codeText?.includes("<script>window.injected=1</script>"), "hostile-looking payload remains text");
     const codePre = page.locator(".code-pre");
@@ -222,16 +232,29 @@ async function main(): Promise<void> {
     await waitForCard(page, codeId);
     expect((await page.getAttribute("[data-testid=opt-left]", "aria-selected")) === "true", "undo retained the selected option");
 
-    // Clarify voice controls are mounted below the note and Settings reports live source/SSE state.
+    // Clarify voice controls are mounted below the note and deck remains visible behind scrim.
     await page.locator("[data-testid=open-clarify-btn]").click();
     await page.waitForSelector("#clarifyBackdrop:not([hidden])");
     expect(await page.locator("[data-testid=clarify-voice-btn]").count() === 1, "clarify has a voice input button");
     expect(await page.locator("[data-testid=clarify-voice-status]").count() === 1, "clarify has a voice status line");
+    expect(await page.evaluate(() => getComputedStyle(document.getElementById("card")!).visibility !== "hidden"), "card deck stays visible behind Clarify scrim");
     await page.locator("#clarifyClose").click();
     await page.locator("[data-testid=open-settings-btn]").click();
     await page.waitForSelector("#settingsBackdrop:not([hidden])");
     await page.waitForFunction(() => document.querySelector("#settingsInboxStatus")?.textContent === "有効");
     expect(await page.getAttribute("#settingsSseStatus", "data-status") === "connected", "Settings receives connected SSE state");
+    const jaLangStyle = await page.evaluate(() => {
+      const ja = document.querySelector<HTMLElement>("[data-lang-opt=ja]")!;
+      const en = document.querySelector<HTMLElement>("[data-lang-opt=en]")!;
+      return {
+        jaChecked: ja.getAttribute("aria-checked"),
+        enChecked: en.getAttribute("aria-checked"),
+        jaBg: getComputedStyle(ja).backgroundColor,
+        enBg: getComputedStyle(en).backgroundColor,
+      };
+    });
+    expect(jaLangStyle.jaChecked === "true" && jaLangStyle.enChecked === "false", `JA active checked (${JSON.stringify(jaLangStyle)})`);
+    expect(jaLangStyle.jaBg !== jaLangStyle.enBg && jaLangStyle.jaBg !== "rgba(0, 0, 0, 0)", `JA active pill has distinct fill (${JSON.stringify(jaLangStyle)})`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Settings has no horizontal overflow");
     await page.setViewportSize({ width: 320, height: 568 });
     const settingsBox = await page.locator("#settingsSheet").boundingBox();
@@ -252,15 +275,28 @@ async function main(): Promise<void> {
     });
     expect((await page.locator("[data-testid=deck-card]").getAttribute("data-card-id")) === codeId, "background sync keeps the active card");
 
-    // Locale switch translates card controls and sheet chrome, and survives a reload.
+    // Locale switch translates card controls, dock undo, and live Settings rows, and survives reload.
     await page.locator("[data-testid=open-settings-btn]").click();
+    await page.waitForFunction(() => document.querySelector("#settingsInboxStatus")?.textContent === "有効");
     await page.locator("[data-testid=lang-opt-en]").click();
+    expect(await page.textContent("#settingsInboxStatus") === "Active", "open Settings inbox status updates live on EN switch");
+    expect(await page.textContent("#settingsOrcaStatus") === "Not detected", "open Settings Orca status updates live on EN switch");
+    const enLangStyle = await page.evaluate(() => {
+      const ja = document.querySelector<HTMLElement>("[data-lang-opt=ja]")!;
+      const en = document.querySelector<HTMLElement>("[data-lang-opt=en]")!;
+      return { jaChecked: ja.getAttribute("aria-checked"), enChecked: en.getAttribute("aria-checked"), jaBg: getComputedStyle(ja).backgroundColor, enBg: getComputedStyle(en).backgroundColor };
+    });
+    expect(enLangStyle.enChecked === "true" && enLangStyle.jaChecked === "false" && enLangStyle.enBg !== enLangStyle.jaBg, `EN active pill fill (${JSON.stringify(enLangStyle)})`);
     expect(await page.locator("[data-testid=card-original-btn]").textContent() === "Original", "card action translated to English");
+    expect(await page.locator("[data-testid=dock-undo-btn]").textContent() === "Undo", "dock Undo button translated to English");
     expect((await page.locator("[data-testid=dock-comment-btn]").textContent())?.includes("Comment"), "dock label translated to English");
     await page.reload({ waitUntil: "load" });
     await page.waitForFunction(() => document.body.dataset.ready === "1");
     expect(await page.locator("html").getAttribute("lang") === "en", "locale persists across reload");
     expect(await page.locator("[data-testid=card-original-btn]").textContent() === "Original", "English card copy persists");
+    expect(await page.locator("[data-testid=dock-undo-btn]").textContent() === "Undo", "English dock Undo persists");
+    expect(await page.locator(".card-code-block").getAttribute("open") !== null, "code diff block stays expanded in English main card");
+    expect(await page.locator("[data-testid=opt-left] .opt-compact").count() === 0, "English unselected reversible-only option has no Japanese 戻せる subline");
     await screen(page, "412x915-en-main-card.png");
 
     // Answer-history sheet can open from Settings; then capture both themes at all required viewports.
@@ -298,7 +334,7 @@ async function main(): Promise<void> {
         await page.setViewportSize({ width: viewport.width, height: viewport.height });
         const prefix = `${viewport.label}-${mode}`;
         await testCard(codeId);
-        await page.locator(".card-code-block summary").click();
+        expect(await page.locator(".card-code-block").getAttribute("open") !== null, `${prefix}: code diff block stays open`);
         await screen(page, `${prefix}-code-diff-countdown.png`);
         await testCard(created.audio!);
         expect(await page.locator("[data-testid=card-audio-toggle-0]").count() === 1, "single audio has inline play/pause");
@@ -313,15 +349,30 @@ async function main(): Promise<void> {
         await screen(page, `${prefix}-tall-glossary.png`);
         await page.locator("[data-testid=open-clarify-btn]").click();
         await page.waitForSelector("#clarifyBackdrop:not([hidden])");
+        expect(await page.evaluate(() => getComputedStyle(document.getElementById("card")!).visibility !== "hidden"), `${prefix}: card visible behind Clarify scrim`);
         await screen(page, `${prefix}-clarify-voice.png`);
         await page.locator("#clarifyClose").click();
         await page.locator("[data-testid=open-settings-btn]").click();
+        await page.waitForSelector("#settingsBackdrop:not([hidden])");
+        if (viewport.label === "1280x800") {
+          await page.waitForFunction(() => Math.round(document.getElementById("settingsSheet")!.getBoundingClientRect().bottom) <= window.innerHeight + 1, undefined, { timeout: 3000 });
+          const layout = await page.evaluate(() => {
+            const hist = document.getElementById("settingsOpenHistory")!.getBoundingClientRect();
+            const lex = document.getElementById("settingsOpenLexicon")!.getBoundingClientRect();
+            const sheet = document.getElementById("settingsSheet")!.getBoundingClientRect();
+            const body = document.querySelector<HTMLElement>("#settingsSheet .st-body")!;
+            return { histH: Math.round(hist.height), lexH: Math.round(lex.height), lexBottom: Math.round(lex.bottom), sheetBottom: Math.round(sheet.bottom), scrollHeight: body.scrollHeight, clientHeight: body.clientHeight };
+          });
+          expect(layout.histH >= 32 && layout.lexH >= 32, `${prefix}: settings rows are uncrushed (${JSON.stringify(layout)})`);
+          expect(layout.lexBottom <= Math.min(viewport.height, layout.sheetBottom) - 12, `${prefix}: lexicon row is unclipped with breathing room at 1280x800 (${JSON.stringify(layout)})`);
+        }
         await screen(page, `${prefix}-settings.png`);
         await page.locator("#settingsClose").click();
         await page.locator("[data-testid=open-settings-btn]").click();
         await page.locator("[data-testid=settings-open-history]").click();
         await page.waitForSelector("#historyBackdrop:not([hidden])");
         await page.waitForSelector("#historyList .hist-row");
+        expect(await page.evaluate(() => getComputedStyle(document.getElementById("card")!).visibility !== "hidden"), `${prefix}: card visible behind History scrim`);
         await screen(page, `${prefix}-history.png`);
         await page.locator("#historyClose").click();
       }

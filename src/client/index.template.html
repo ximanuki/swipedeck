@@ -73,7 +73,7 @@
 
   <footer class="dock" id="dock" data-testid="bottom-dock">
     <div class="dock-grid" role="toolbar" aria-label="カードの道具" data-i18n-aria="html.dock">
-      <button type="button" class="dock-btn dock-undo" id="dockUndo" data-testid="dock-undo-btn" aria-label="直前の操作を戻す" data-i18n-aria="html.undo">戻す</button>
+      <button type="button" class="dock-btn dock-undo" id="dockUndo" data-testid="dock-undo-btn" aria-label="直前の操作を戻す" data-i18n="dock.undo" data-i18n-aria="html.undo">戻す</button>
       <button type="button" class="dock-btn dock-lex" id="openLexicon" data-testid="open-lexicon-btn" aria-label="用語辞書を開く" data-i18n="dock.lex" data-i18n-aria="html.lexicon">辞書</button>
       <button type="button" class="dock-btn dock-clarify" id="openClarify" data-testid="open-clarify-btn" aria-label="分からん：分からない理由を選んで言い直しを頼む" data-i18n="dock.clarify" data-i18n-aria="html.clarify">分からん</button>
       <button type="button" class="dock-btn dock-comment" id="openNoteDock" data-testid="dock-comment-btn" data-has-note="false" aria-label="コメント：決定にひとこと添える">
@@ -320,9 +320,9 @@
 
       <div class="st-group">
         <div class="st-row-head"><span class="st-label" data-i18n="settings.language">表示言語</span></div>
-        <div class="st-seg" id="languageSeg" role="group" aria-label="表示言語" data-i18n-aria="settings.language">
-          <button type="button" class="st-seg-btn" data-lang-opt="ja" data-testid="lang-opt-ja" aria-pressed="true" data-i18n="settings.languageJa">日本語</button>
-          <button type="button" class="st-seg-btn" data-lang-opt="en" data-testid="lang-opt-en" aria-pressed="false" data-i18n="settings.languageEn">English</button>
+        <div class="st-seg" id="languageSeg" role="radiogroup" aria-label="表示言語" data-i18n-aria="settings.language">
+          <button type="button" class="st-seg-btn" role="radio" data-lang-opt="ja" data-testid="lang-opt-ja" aria-checked="true" data-i18n="settings.languageJa">日本語</button>
+          <button type="button" class="st-seg-btn" role="radio" data-lang-opt="en" data-testid="lang-opt-en" aria-checked="false" data-i18n="settings.languageEn">English</button>
         </div>
       </div>
 

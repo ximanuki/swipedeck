@@ -66,6 +66,35 @@ describe("inbox store resilience", () => {
     expect(box.pendingCount).toBe(1);
   });
 
+  test("non-object JSON store roots (null and []) follow the same backup-aside and read-only fallback", () => {
+    for (const [tag, payload] of [["null", "null\n"], ["array", "[]\n"]] as const) {
+      const mdir = join(dir, `nonobj-move-${tag}`);
+      mkdirSync(mdir);
+      const mstore = join(mdir, "inbox.json");
+      writeFileSync(mstore, payload);
+      const moved = new GenericInbox({ storePath: mstore, register, now: () => 5678 });
+      expect(moved.storeReadOnly).toBe(false);
+      expect(existsSync(`${mstore}.unreadable-5678`)).toBe(true);
+      moved.create({ title: `recovered-${tag}` });
+      expect(moved.pendingCount).toBe(1);
+
+      const rdir = join(dir, `nonobj-ro-${tag}`);
+      mkdirSync(rdir);
+      const rstore = join(rdir, "inbox.json");
+      writeFileSync(rstore, payload);
+      chmodSync(rdir, 0o555);
+      try {
+        const ro = new GenericInbox({ storePath: rstore, register });
+        expect(ro.storeReadOnly).toBe(true);
+        expect(() => ro.create({ title: "blocked" })).toThrow(DispatchError);
+        expect(ro.pendingCount).toBe(0);
+      } finally {
+        chmodSync(rdir, 0o755);
+      }
+      expect(readFileSync(rstore, "utf8")).toBe(payload);
+    }
+  });
+
   test("a failed write rolls create / cancel back: memory, item numbers and waiters match the disk", async () => {
     const sdir = join(dir, "rollback");
     mkdirSync(sdir);
@@ -115,7 +144,7 @@ describe("inbox store resilience", () => {
 
 describe("SWIPEDECK_INBOX_TOKEN validation", () => {
   const path = () => join(dir, "tok", "inbox-token");
-  test("env tokens need 32+ chars and no whitespace / control characters; option and file tokens are unaffected", () => {
+  test("env and file tokens need 32+ chars and no whitespace / control characters; explicit option is caller-owned", () => {
     expect(checkInboxTokenValue("a".repeat(32))).toBeNull();
     expect(checkInboxTokenValue("a".repeat(31))).toContain("at least 32");
     expect(checkInboxTokenValue(`${"a".repeat(20)} ${"b".repeat(20)}`)).toContain("whitespace");
@@ -132,6 +161,26 @@ describe("SWIPEDECK_INBOX_TOKEN validation", () => {
     expect(msg).not.toContain("short"); // the message never echoes the token
     expect(() => resolveInboxToken({ path: path() }, { SWIPEDECK_INBOX_TOKEN: `${"x".repeat(20)}\t${"y".repeat(20)}` } as NodeJS.ProcessEnv)).toThrow("whitespace");
     expect(resolveInboxToken({ path: path() }, { SWIPEDECK_INBOX_TOKEN: `  ${"z".repeat(40)}  ` } as NodeJS.ProcessEnv)).toEqual({ token: "z".repeat(40), source: "env" });
+    // Weak / malformed token files are rejected with the same strength checks (never echoing the secret).
+    const fdir = join(dir, "tok-file-check");
+    mkdirSync(fdir, { mode: 0o700 });
+    const weakFile = join(fdir, "weak-token");
+    writeFileSync(weakFile, "tiny-secret\n", { mode: 0o600 });
+    let fileErr = "";
+    try {
+      resolveInboxToken({ path: weakFile }, {} as NodeJS.ProcessEnv);
+    } catch (e) {
+      fileErr = (e as Error).message;
+    }
+    expect(fileErr).toContain("inbox token file");
+    expect(fileErr).toContain("at least 32");
+    expect(fileErr).not.toContain("tiny-secret");
+    const wsFile = join(fdir, "ws-token");
+    writeFileSync(wsFile, `${"m".repeat(20)} ${"n".repeat(20)}\n`, { mode: 0o600 });
+    expect(() => resolveInboxToken({ path: wsFile }, {} as NodeJS.ProcessEnv)).toThrow("whitespace");
+    const okFile = join(fdir, "ok-token");
+    writeFileSync(okFile, `${"k".repeat(43)}\n`, { mode: 0o600 });
+    expect(resolveInboxToken({ path: okFile }, {} as NodeJS.ProcessEnv)).toEqual({ token: "k".repeat(43), source: "file", path: okFile });
     // An explicit option is the caller's responsibility (tests and embedders).
     expect(resolveInboxToken({ token: "opt", path: path() }, {} as NodeJS.ProcessEnv).token).toBe("opt");
   });

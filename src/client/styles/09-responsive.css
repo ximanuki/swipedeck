@@ -33,8 +33,21 @@
 }
 
 /* =========================================================================
-   COMPACT SMALL-VIEWPORT POLISH (e.g. 320×568 iPhone SE 1st Gen)
+   COMPACT SMALL-VIEWPORT POLISH (<= 400px filter rail & 320×568 iPhone SE)
    ========================================================================= */
+@media (max-width: 400px) {
+  .ledbar {
+    padding: 5px 12px;
+    gap: 5px;
+  }
+  .ledbar.fade-r { --fade-r: 28px; }
+  .led {
+    padding: 0 7.5px 0 4px;
+    gap: 4.5px;
+    font-size: 11px;
+  }
+}
+
 @media (max-width: 360px) {
   .top { padding: 0 10px; }
   .ledbar { padding: 4px 10px; gap: 5px; }
@@ -113,6 +126,9 @@
   }
   html[data-mode="dark"] .app {
     box-shadow: 0 0 60px rgba(0, 0, 0, 0.45);
+  }
+  .settings-sheet {
+    max-height: min(90dvh, 740px);
   }
 }
 

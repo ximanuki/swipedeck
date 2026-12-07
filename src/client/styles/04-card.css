@@ -684,7 +684,7 @@
 .card-code-block[open] .code-summary { border-bottom: 1px solid var(--border); }
 .code-pre {
   margin: 0;
-  padding: 7px 9px;
+  padding: 7px 0;
   max-height: 168px;
   overflow-x: auto;
   overflow-y: auto;
@@ -697,7 +697,16 @@
   white-space: pre;
   tab-size: 2;
 }
-.code-pre code > span { display: block; min-width: max-content; }
+.code-pre > code {
+  display: block;
+  min-width: 100%;
+  width: max-content;
+}
+.code-pre .code-line,
+.code-pre code > span {
+  display: block;
+  padding: 0 12px;
+}
 .code-pre .diff-add { color: var(--ink-primary); background: color-mix(in srgb, var(--ink-primary) 7%, transparent); }
 .code-pre .diff-del { color: var(--ink-secondary); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-secondary) 45%, transparent); }
 .code-pre .diff-hunk { color: var(--ink-muted); }

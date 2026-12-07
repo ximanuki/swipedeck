@@ -69,6 +69,8 @@ export interface TokenStatus {
   mode?: string;
   modeOk?: boolean;
   symlink?: boolean;
+  /** True when the token path exists and is a regular file (not a symlink, directory, or socket). */
+  regular?: boolean;
   created?: string;
   /** Length only; never the token. */
   length?: number;
@@ -89,19 +91,30 @@ export function inspectToken(env: NodeJS.ProcessEnv = process.env): TokenStatus 
   }
   if (!existsSync(path)) return { source: "file", path, exists: false };
   const st = lstatSync(path);
-  const status: TokenStatus = { source: "file", path, exists: true, symlink: st.isSymbolicLink(), mode: (st.mode & 0o777).toString(8), modeOk: (st.mode & 0o077) === 0, created: new Date(st.birthtimeMs || st.mtimeMs).toISOString() };
-  if (status.symlink || !st.isFile()) return { ...status, problem: "the token file must be a regular file (not a symlink)" };
+  const regular = !st.isSymbolicLink() && st.isFile();
+  const status: TokenStatus = { source: "file", path, exists: true, symlink: st.isSymbolicLink(), regular, mode: (st.mode & 0o777).toString(8), modeOk: (st.mode & 0o077) === 0, created: new Date(st.birthtimeMs || st.mtimeMs).toISOString() };
+  if (!regular) return { ...status, problem: "the token file must be a regular file (not a symlink)" };
+  let value = "";
   try {
-    status.length = readFileSync(path, "utf8").trim().length;
+    value = readFileSync(path, "utf8").trim();
+    status.length = value.length;
   } catch {
     status.problem = "the token file is not readable";
   }
   if (!status.problem && !status.modeOk) status.problem = `permissions are ${status.mode}; expected 600 (the server fixes this on start)`;
-  if (!status.problem && (status.length ?? 0) < 32) status.problem = "the token file is empty or too short";
+  if (!status.problem) {
+    const tokenProblem = checkInboxTokenValue(value, "inbox token file");
+    if (tokenProblem) status.problem = tokenProblem;
+  }
   return status;
 }
 
-export function runToken(flags: Record<string, string | true>, out: Out, env: NodeJS.ProcessEnv = process.env): number {
+export function runToken(
+  flags: Record<string, string | true>,
+  out: Out,
+  env: NodeJS.ProcessEnv = process.env,
+  err: Out = (l) => process.stderr.write(`${l}\n`),
+): number {
   const home = homedir();
   const st = inspectToken(env);
   if (st.source === "env") {
@@ -116,9 +129,31 @@ export function runToken(flags: Record<string, string | true>, out: Out, env: No
     if (st.problem) out(`problem: ${st.problem}`);
   }
   if (flags.print === true) {
-    const raw = st.source === "env" ? env.SWIPEDECK_INBOX_TOKEN!.trim() : st.exists && !st.symlink ? readFileSync(st.path, "utf8").trim() : "";
-    if (!raw) return 1;
-    out(raw);
+    if (st.source === "env") {
+      const raw = env.SWIPEDECK_INBOX_TOKEN?.trim() ?? "";
+      if (!raw || st.problem) {
+        err(`refusing --print: ${st.problem ?? "SWIPEDECK_INBOX_TOKEN is empty"}`);
+        return 1;
+      }
+      out(raw);
+    } else {
+      if (!st.exists || st.symlink || !st.regular || st.problem) {
+        err(`refusing --print: ${st.problem ?? "the token file must be a readable regular file"}`);
+        return 1;
+      }
+      let raw = "";
+      try {
+        raw = readFileSync(st.path, "utf8").trim();
+      } catch (e) {
+        err(`refusing --print: could not read token file (${(e as Error).message})`);
+        return 1;
+      }
+      if (!raw) {
+        err("refusing --print: the token file is empty");
+        return 1;
+      }
+      out(raw);
+    }
   } else {
     out("(the token itself is not shown; add --print to print it)");
   }

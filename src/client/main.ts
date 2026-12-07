@@ -7,12 +7,11 @@ import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload,
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
 import { choiceForPick, needsHold } from "../shared/answer";
-import type { DensityMode } from "../shared/themes";
 import type {} from "./skin-init";
-import { postAction, fetchQueue, fetchHealth } from "./api";
-import { avatarImg, setAvatars, setSheetAvatar } from "./avatars";
+import { postAction, fetchQueue } from "./api";
+import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
-import { activeChoices, fitCard, isSequence, newCardUi, renderCardContent, updateCountdownBadge, type CardUi } from "./card-view";
+import { activeChoices, fitCard, isSequence, newCardUi, renderCardContent, type CardUi } from "./card-view";
 import { attachDirectConfirm, cancelActiveHold, initConfirm } from "./confirm";
 import { $ } from "./dom";
 import { DragUi } from "./drag-ui";
@@ -20,7 +19,7 @@ import { bindFullscreenInput, createFullscreen } from "./fs-input";
 import { Fx } from "./fx";
 import { GestureTracker, type EdgeAvailability } from "./gestures";
 import { applyI18n, getLocale, t } from "./i18n";
-import { LiveEventClient } from "./sse";
+import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, notifyArrival, stampForChoice, updateAppBadge } from "./live-runtime";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
 import { attachDragScroll, bindPointer, type PointerInfo } from "./pointer";
 import { initSheets, hideSheet, sheetOpen } from "./sheets/base";
@@ -28,8 +27,7 @@ import { closeClarifySheet, initClarifySheet } from "./sheets/clarify";
 import { closeHold, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { initOriginalSheet, openOriginal } from "./sheets/original";
-import { initSettingsSheet, syncSettingsUi } from "./sheets/settings";
-import { updateLiveConnectionStatus } from "./sheets/settings";
+import { initSettingsSheet, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
 import { initHistorySheet } from "./sheets/history";
 import { renderLedBar, updateRailFade } from "./rail";
 import { DeckState } from "./state";
@@ -38,7 +36,6 @@ import { UndoQueue } from "./undo";
 import { drawerElements, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, syncDock } from "./deck-view";
 import { bindDeckKeys } from "./keyboard";
-import { getNotificationPreference } from "./feature-utils";
 
 // ---------------------------------------------------------------------------
 // DOM + services
@@ -57,12 +54,7 @@ if (getLocale() !== "ja") applyI18n(document);
 const state = new DeckState();
 const fx = new Fx($("fxLayer"), app);
 if (window.swipedeckPrefs) fx.soundOn = window.swipedeckPrefs.get().sound;
-// Decode the tactile SFX bank lazily on the first gesture (AudioContext needs one anyway); idempotent.
-const warmSfx = (): void => {
-  if (fx.soundOn) void fx.preload();
-};
-window.addEventListener("pointerdown", warmSfx, { capture: true, passive: true });
-window.addEventListener("keydown", warmSfx, { capture: true });
+bindSfxWarmup(fx);
 
 const fs = createFullscreen();
 
@@ -70,12 +62,10 @@ let busy = false; // true while a card is flying out
 let loaded = false;
 let loading = false;
 let awaitingBot = 0;
-let countdownTimer: number | null = null;
-let refreshTimer: number | null = null;
 let refreshAfterLoad = false;
-let automaticRefreshAllowed = false;
 /** "x" while a horizontally-arbitrated swipe runs inside the scrollable card body (no up/down edges). */
 let axisLock: "x" | null = null;
+const countdown = createCountdownTicker({ cardEl, currentCardId: () => state.current()?.id });
 
 /** Sequence step, answers, selected option per step, ひとこと and drawer draft, per card (kept across undo / refresh). */
 const uiByCard = new Map<string, CardUi>();
@@ -99,7 +89,7 @@ const stopInlineAudio = (except?: HTMLMediaElement | null): void => stopInlineAu
 
 function openViewer(card: Card, startIndex = 0): void {
   cancelActiveHold();
-  stopCountdownTimer();
+  countdown.stop();
   stopInlineAudio();
   fsTracker.resetZoom();
   fs.open(card, startIndex);
@@ -178,14 +168,15 @@ bindBanner();
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
-$("ledbar").addEventListener("scroll", updateRailFade, { passive: true });
-window.addEventListener("resize", () => {
-  updateRailFade();
-  if (!cardEl.hidden) fitCard(cardEl);
-});
-void document.fonts?.ready.then(() => {
-  updateRailFade();
-  if (!cardEl.hidden) fitCard(cardEl);
+bindViewportSync({
+  ledbar: $("ledbar"),
+  cardEl,
+  updateRailFade,
+  fitCard,
+  onPrefs: () => {
+    syncSettingsUi();
+    syncDockControls();
+  },
 });
 
 function syncDockControls(): void {
@@ -194,7 +185,7 @@ function syncDockControls(): void {
 }
 
 function renderCard(card: Card | undefined): void {
-  stopCountdownTimer();
+  countdown.stop();
   cancelActiveHold();
   stopInlineAudio();
   cardEl.style.transition = "none";
@@ -219,7 +210,7 @@ function renderCard(card: Card | undefined): void {
   cardEl.setAttribute("aria-label", t("card.tapDecisionAria", { bot: card.botName, n: card.itemNumber, title: card.title }));
   cardEl.replaceChildren();
   renderCardContent(cardEl, card, uiOf(card), state.filteredPosition());
-  startCountdownTimer(card);
+  countdown.start(card);
   const strip = cardEl.querySelector<HTMLElement>(".card-media-strip");
   if (strip) attachDragScroll(strip);
   cardUnder.classList.toggle("text", card.media.length === 0);
@@ -236,45 +227,9 @@ function renderCard(card: Card | undefined): void {
   cardEl.classList.add("enter");
 }
 
-function stopCountdownTimer(): void {
-  if (countdownTimer !== null) window.clearInterval(countdownTimer);
-  countdownTimer = null;
-}
-
-function startCountdownTimer(card: Card | undefined): void {
-  if (!card || !Number.isFinite(card.expiresAt) || document.visibilityState !== "visible") return;
-  const expiresAt = card.expiresAt!;
-  const tick = () => {
-    const badge = cardEl.querySelector<HTMLElement>("[data-testid=card-countdown]");
-    if (document.visibilityState !== "visible" || state.current()?.id !== card.id || !badge) {
-      stopCountdownTimer();
-      return;
-    }
-    updateCountdownBadge(badge, expiresAt);
-  };
-  tick();
-  countdownTimer = window.setInterval(tick, 1000);
-}
-
 function renderQueueZero(): void {
   renderQueueZeroView(qzEl, state, loaded, awaitingBot);
 }
-
-// Only a density change re-fits the card; color-only prefs (picker / tint drag) skip the forced layout.
-let lastDensity: DensityMode | null = window.swipedeckPrefs?.get().density ?? null;
-window.addEventListener("swipedeck:prefs", () => {
-  syncSettingsUi();
-  syncDockControls();
-  const density = window.swipedeckPrefs?.get().density ?? null;
-  const densityChanged = density !== lastDensity;
-  lastDensity = density;
-  if (densityChanged && !cardEl.hidden) {
-    fitCard(cardEl);
-    requestAnimationFrame(() => {
-      if (!cardEl.hidden) fitCard(cardEl);
-    });
-  }
-});
 
 function render(): void {
   cancelActiveHold();
@@ -293,26 +248,9 @@ function render(): void {
   updateAppBadge(state.cards.length);
 }
 
-function updateAppBadge(count: number): void {
-  try {
-    const appBadge = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
-    if (count > 0) void appBadge.setAppBadge?.(count).catch(() => {});
-    else void appBadge.clearAppBadge?.().catch(() => {});
-  } catch {
-    /* optional browser API */
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Decisions
 // ---------------------------------------------------------------------------
-function stampFor(c: NonNullable<ReturnType<typeof choiceForPick>>): { text: string; sub?: string } {
-  if (c.kind === "go") return { text: t("main.stampGo") };
-  if (c.kind === "reject") return { text: t("main.stampReject") };
-  if (c.kind === "god") return { text: t("main.stampGod") };
-  return { text: c.recommended ? t("main.stampRecommended") : t("main.stampDecision"), sub: c.label };
-}
-
 function commit(dir: Direction, inFs: boolean): void {
   const card = state.current();
   if (!card || busy || !choicesOf(card)?.[dir]) return;
@@ -361,7 +299,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
   dragUi.clear();
   const ui = uiOf(card);
   const lastChoice = choiceForPick(card, picks[picks.length - 1]!)!;
-  const s = stampFor(lastChoice);
+  const s = stampForChoice(lastChoice);
   const multi = picks.length > 1 ? t("main.multiQuestion", { n: picks.length }) : null;
   const source = inFs ? $("fsFrame") : cardEl;
   fx.decision(dir, s.text, { combo: state.combo, source: dir === "left" ? source : null, ...(multi ?? s.sub ? { sub: (multi ?? s.sub)! } : {}) });
@@ -388,7 +326,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
     }
     busy = false;
     render();
-    if (!state.current()) celebrate();
+    if (!state.current()) celebrateClear(fx);
   });
 }
 
@@ -412,7 +350,7 @@ function submitComment(text: string, chips: string[]): void {
   });
   if (inFs) fs.close();
   render();
-  if (!state.current()) celebrate();
+  if (!state.current()) celebrateClear(fx);
 }
 
 function sendClarify(card: Card, body: ClarifyPayload, reasonTitle: string): void {
@@ -429,13 +367,7 @@ function sendClarify(card: Card, body: ClarifyPayload, reasonTitle: string): voi
     label: t("main.clarifyPending", { reason: reasonTitle, bot: card.botName, n: card.itemNumber }),
   });
   render();
-  if (!state.current()) celebrate();
-}
-
-function celebrate(): void {
-  fx.tone("clear");
-  fx.particles("var(--ink-primary)", 28);
-  fx.vibrate([20, 40, 20, 40, 60]);
+  if (!state.current()) celebrateClear(fx);
 }
 
 function undoLatest(): void {
@@ -503,53 +435,32 @@ function cardAction(btn: HTMLElement): void {
   }
 }
 
-cardEl.addEventListener("click", (e) => {
-  const target = e.target as HTMLElement;
-  // A link opens its own new tab; it is never a card action.
-  if (target.closest("a[href]")) return;
-  // The media strip keeps native horizontal scroll, so its tiles activate on click.
-  const stripBtn = target.closest<HTMLElement>(".card-media-strip [data-tap]");
-  if (stripBtn) {
-    cardAction(stripBtn);
-    return;
-  }
-  // Pointer taps are routed by the gesture tracker; only keyboard / AT clicks (detail 0) land here.
-  if (e.detail !== 0) return;
-  const btn = target.closest<HTMLElement>("[data-tap]");
-  if (btn) cardAction(btn);
+bindCardDelegates({
+  cardEl,
+  onAction: cardAction,
+  onCodeToggle: (idx, open) => {
+    const card = state.current();
+    if (!card) return;
+    const ui = uiOf(card);
+    ui.codeOpen ??= {};
+    ui.codeOpen[idx] = open;
+  },
+  fitCard,
 });
-// Non-button [data-tap] targets (the single media preview) activate on Enter / Space like a button.
-cardEl.addEventListener("keydown", (e) => {
-  const target = e.target as HTMLElement;
-  if ((e.key !== "Enter" && e.key !== " ") || target.tagName === "BUTTON" || !target.matches("[data-tap]")) return;
-  e.preventDefault();
-  cardAction(target);
-});
-cardEl.addEventListener("toggle", (e) => {
-  const target = e.target as HTMLElement;
-  if (!target.matches(".card-code-block")) return;
-  requestAnimationFrame(() => {
-    if (!cardEl.hidden) fitCard(cardEl);
-  });
-}, true);
 
 // ---------------------------------------------------------------------------
 // Pointer binding: card swipe / tap (with scroll-body axis arbitration) and the fullscreen stage
 // ---------------------------------------------------------------------------
-/** Tap recovery limits for [data-tap] card controls (DEFAULT_GESTURE_CONFIG itself stays 8 px / 350 ms). */
 const TAP_RECOVER_TRAVEL = 16;
 const TAP_RECOVER_MS = 800;
 const TAP_RECOVER_PAD = 8;
 
-/** A [data-tap] control the gesture should still activate (micro-movement only; real drags never). */
 function recoverableTap(downTarget: HTMLElement | null, info: PointerInfo): HTMLElement | null {
   const btn = downTarget?.closest<HTMLElement>("[data-tap]");
   if (!btn || !cardEl.contains(btn) || !(info.maxTravel <= TAP_RECOVER_TRAVEL)) return null;
   if (info.durationMs <= TAP_RECOVER_MS) return btn;
   const r = btn.getBoundingClientRect();
-  const pad = TAP_RECOVER_PAD;
-  const inside = info.x >= r.left - pad && info.x <= r.right + pad && info.y >= r.top - pad && info.y <= r.bottom + pad;
-  return inside ? btn : null;
+  return info.x >= r.left - TAP_RECOVER_PAD && info.x <= r.right + TAP_RECOVER_PAD && info.y >= r.top - TAP_RECOVER_PAD && info.y <= r.bottom + TAP_RECOVER_PAD ? btn : null;
 }
 
 const cardTracker = new GestureTracker({ edges: () => edgesOf(state.current()), zoomable: false });
@@ -575,8 +486,6 @@ bindPointer(
         break;
       case "wall-bounce":
       case "snap-back": {
-        // Mobile thumb taps on a [data-tap] control (原文 etc.) often roll a few px or linger past the
-        // strict 8 px / 350 ms tap rule: recover them as taps while the finger barely moved.
         const btn = recoverableTap(downTarget, info);
         dragUi.snapBack(false, ev.kind === "wall-bounce" && !btn);
         if (btn) cardAction(btn);
@@ -588,10 +497,7 @@ bindPointer(
     onDown: (target) => {
       if (target.closest("[data-act='prev-card'], [data-act='next-card']")) cancelActiveHold();
     },
-    // Native handling: the media strip (horizontal scroll + tile clicks), links, and buttons that own
-    // their gestures (the in-card confirm pill and any button without data-tap).
     skip: (target) => !!target.closest(".card-media-strip, a[href], .card-links, button:not([data-tap]), [data-hold-confirm], .card-code-block summary, .card-code-block .code-pre"),
-    // Constrained viewports: .card-scroll scrolls natively; horizontal drags still swipe the card.
     arbitrate: (target) => (cardEl.dataset.overflow === "true" ? target.closest<HTMLElement>(".card-scroll") : null),
     onAxis: (axis) => {
       axisLock = axis;
@@ -603,23 +509,19 @@ const fsTracker = bindFullscreenInput(fs, fx, () => busy);
 const priorFsClose = fs.onClose;
 fs.onClose = () => {
   priorFsClose?.();
-  startCountdownTimer(state.current());
+  countdown.start(state.current());
 };
 
 // ---------------------------------------------------------------------------
 // Controls, keyboard, lifecycle
 // ---------------------------------------------------------------------------
-$("fsComment").addEventListener("click", (e) => {
-  e.stopPropagation();
-  openDrawer();
+bindDeckButtons({
+  onFsComment: openDrawer,
+  onDockComment: () => { if (state.current() && !busy) openDrawer(); },
+  onUndo: undoLatest,
+  onSendNow: () => void undoQ.flush(),
+  onQzRefresh: () => void load(),
 });
-$("openNoteDock").addEventListener("click", () => {
-  if (state.current() && !busy) openDrawer();
-});
-$("dockUndo").addEventListener("click", () => undoLatest());
-$("undoBtn").addEventListener("click", () => undoLatest());
-$("sendNowBtn").addEventListener("click", () => void undoQ.flush());
-$("qzRefresh").addEventListener("click", () => void load());
 $("refreshQueue").addEventListener("click", () => {
   cancelActiveHold();
   stopInlineAudio();
@@ -652,17 +554,20 @@ bindDeckKeys({
   undo: undoLatest,
 });
 
-// A real tab close / unload delivers what is still pending. Switching apps (hidden) must NOT bypass the
-// 8 s undo window; when the page is visible again, timers throttled in the background are re-synced.
-window.addEventListener("pagehide", () => void undoQ.flushAll());
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
+const liveSync = createLiveSync({
+  onRefresh: () => void load({ background: true }),
+  onStatus: updateLiveConnectionStatus,
+  isLoaded: () => loaded,
+});
+
+bindLifecycle({
+  onPageHide: () => void undoQ.flushAll(),
+  onVisible: () => {
     void undoQ.reconcileNow();
-    if (automaticRefreshAllowed) scheduleBackgroundRefresh(1500);
-    startCountdownTimer(state.current());
-  } else {
-    stopCountdownTimer();
-  }
+    liveSync.schedule(1500);
+    countdown.start(state.current());
+  },
+  onHidden: () => countdown.stop(),
 });
 
 // ---------------------------------------------------------------------------
@@ -698,7 +603,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       const pending = undoQ.pendingCardIds();
       const delta = state.sync(data.cards, data.bots, "live", data.errors, pending);
       added = delta.added;
-      // Keep per-card UI (step, picks, note, draft) for cards still queued or inside the undo window.
+      // Keep per-card UI (step, picks, note, draft, codeOpen) for cards still queued or inside the undo window.
       for (const id of [...uiByCard.keys()]) if (!pending.has(id) && !state.cards.some((c) => c.id === id)) uiByCard.delete(id);
       if (fs.isOpen && state.current()?.id !== viewing) fs.close();
     }
@@ -707,7 +612,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     if (data.errors.length) showMessage(t("load.partial", { err: data.errors[0]! }), "error");
     else if (!background) showMessage(null);
     render();
-    if (background && added.length) notifyArrival(added);
+    if (background && added.length) notifyArrival(fx, added);
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";
   } catch (e) {
@@ -723,54 +628,17 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     refreshBtn.removeAttribute("aria-busy");
     if (refreshAfterLoad) {
       refreshAfterLoad = false;
-      scheduleBackgroundRefresh(0);
+      liveSync.schedule(0);
     }
   }
 }
 
-function notifyArrival(added: Card[]): void {
-  fx.tone("tick");
-  if (!getNotificationPreference() || typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  try {
-    new Notification(t("arrival.title"), { body: `${added[0]!.botName}: ${added[0]!.title}`, tag: `swipedeck-${added[0]!.id}` });
-  } catch {
-    /* notification APIs may be unavailable despite the global existing */
-  }
-}
-
-function scheduleBackgroundRefresh(delay = 350): void {
-  if (!automaticRefreshAllowed) return;
-  if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-  refreshTimer = window.setTimeout(() => {
-    refreshTimer = null;
-    void load({ background: true });
-  }, delay);
-}
-
-const liveEvents = new LiveEventClient({
-  onEvent: (ev) => {
-    if (automaticRefreshAllowed && (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved")) scheduleBackgroundRefresh();
-  },
-  onStatus: updateLiveConnectionStatus,
-});
-liveEvents.start();
-void fetchHealth().then((health) => {
-  automaticRefreshAllowed = health.demoMode !== true;
-  if (automaticRefreshAllowed && loaded) scheduleBackgroundRefresh(0);
-}).catch(() => {
-  automaticRefreshAllowed = false;
-});
-
-window.addEventListener("swipedeck:queue-refresh", () => scheduleBackgroundRefresh(0));
+liveSync.start();
 document.addEventListener("swipedeck:locale", () => {
   render();
   updateToast(undoQ);
   drawer.refreshLocale?.();
   syncSettingsUi();
 });
-
-if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
-}
 
 void load();

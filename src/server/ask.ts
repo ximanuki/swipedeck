@@ -246,6 +246,7 @@ export function plainForOption(o: RawAskOption): PlainOption {
   if (agent) plain.botDoes = agent;
   if (you) plain.youDo = you;
   if (rev) plain.reversible = rev;
+  if (plain.reversible !== "no") delete plain.why;
   if (why && plain.reversible === "no") plain.why = why;
   return plain;
 }

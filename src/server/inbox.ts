@@ -622,7 +622,9 @@ export class GenericInbox {
     let data: { v?: number; nextItemNumber?: number; asks?: StoredAsk[] };
     try {
       if (lstatSync(this.storePath).isSymbolicLink()) throw new Error("store is a symlink");
-      data = JSON.parse(readFileSync(this.storePath, "utf8"));
+      const parsed = JSON.parse(readFileSync(this.storePath, "utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("store root must be a JSON object");
+      data = parsed;
     } catch (e) {
       // Never overwrite a store we cannot read: move it aside and start empty.
       const aside = `${this.storePath}.unreadable-${this.now()}`;

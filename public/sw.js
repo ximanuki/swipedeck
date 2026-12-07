@@ -1,27 +1,27 @@
-// SWIPEDECK service worker (asset version 5df39bbc93, generated from src/client/sw.template.js).
-// - /api/* is never cached or intercepted (decisions must always hit the server).
+// SWIPEDECK service worker (asset version cd1824e1f4, generated from src/client/sw.template.js).
+// - /api/* and /mcp are never cached or intercepted (decisions and MCP traffic must always hit the server).
 // - Install precaches exact ?v=<asset version> URLs with { cache: "reload" } so HTTP max-age=300 cannot poison the cache.
 // - Navigation/HTML and core app bundles (/dist/app.js, /styles.css, /skin-init.js) are network-first
 //   (matching pathname regardless of ?v=...) so upgrades never pair fresh HTML with stale JS/CSS.
 // - Static icons/manifest/media use stale-while-revalidate.
-const CACHE = "swipedeck-5df39bbc93";
+const CACHE = "swipedeck-cd1824e1f4";
 const SHELL = [
-  "/favicon.svg?v=5df39bbc93",
-  "/skin-init.js?v=5df39bbc93",
-  "/styles.css?v=5df39bbc93",
-  "/dist/app.js?v=5df39bbc93",
-  "/manifest.webmanifest?v=5df39bbc93",
-  "/icons/icon-192.png?v=5df39bbc93",
-  "/icons/icon-512.png?v=5df39bbc93",
+  "/favicon.svg?v=cd1824e1f4",
+  "/skin-init.js?v=cd1824e1f4",
+  "/styles.css?v=cd1824e1f4",
+  "/dist/app.js?v=cd1824e1f4",
+  "/manifest.webmanifest?v=cd1824e1f4",
+  "/icons/icon-192.png?v=cd1824e1f4",
+  "/icons/icon-512.png?v=cd1824e1f4",
   // Tactile SFX bank (8 mastered cues) precached for offline zero-latency playback.
-  "/sfx/tick.mp3?v=5df39bbc93",
-  "/sfx/slam.mp3?v=5df39bbc93",
-  "/sfx/reject.mp3?v=5df39bbc93",
-  "/sfx/thud.mp3?v=5df39bbc93",
-  "/sfx/undo.mp3?v=5df39bbc93",
-  "/sfx/clear.mp3?v=5df39bbc93",
-  "/sfx/hold-loop.mp3?v=5df39bbc93",
-  "/sfx/sheet.mp3?v=5df39bbc93",
+  "/sfx/tick.mp3?v=cd1824e1f4",
+  "/sfx/slam.mp3?v=cd1824e1f4",
+  "/sfx/reject.mp3?v=cd1824e1f4",
+  "/sfx/thud.mp3?v=cd1824e1f4",
+  "/sfx/undo.mp3?v=cd1824e1f4",
+  "/sfx/clear.mp3?v=cd1824e1f4",
+  "/sfx/hold-loop.mp3?v=cd1824e1f4",
+  "/sfx/sheet.mp3?v=cd1824e1f4",
 ];
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/dist/app.js", "/styles.css", "/skin-init.js"]);
 
@@ -54,7 +54,7 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return; // never cache API traffic
+  if (url.pathname.startsWith("/api/") || url.pathname === "/mcp") return; // never cache or intercept API / MCP traffic
 
   if (req.mode === "navigate" || NETWORK_FIRST_PATHS.has(url.pathname)) {
     const cacheKey = req.mode === "navigate" ? "/" : req;
