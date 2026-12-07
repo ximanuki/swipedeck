@@ -1,6 +1,5 @@
 package com.ximanuki.swipedeck
 
-import java.net.URI
 import java.util.Locale
 
 data class Origin(
@@ -38,20 +37,26 @@ object OriginGuard {
     fun parseOrigin(rawUrl: String?): Origin? {
         if (rawUrl.isNullOrEmpty()) return null
         if (ServerUrlValidator.hasWhitespaceOrControl(rawUrl)) return null
-        if ('\\' in rawUrl) return null
 
-        val uri = try {
-            URI(rawUrl)
-        } catch (_: Exception) {
-            return null
-        }
+        val schemeSep = rawUrl.indexOf("://")
+        if (schemeSep <= 0) return null
 
-        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        val scheme = rawUrl.substring(0, schemeSep).lowercase(Locale.ROOT)
         if (scheme != "http" && scheme != "https") return null
 
-        val rawAuthority = uri.rawAuthority
-        if (rawAuthority.isNullOrEmpty()) return null
-        if (uri.rawUserInfo != null || '@' in rawAuthority) return null
+        val authorityStart = schemeSep + 3
+        var authorityEnd = rawUrl.length
+        for (i in authorityStart until rawUrl.length) {
+            val ch = rawUrl[i]
+            if (ch == '/' || ch == '?' || ch == '#') {
+                authorityEnd = i
+                break
+            }
+        }
+
+        val rawAuthority = rawUrl.substring(authorityStart, authorityEnd)
+        if (rawAuthority.isEmpty()) return null
+        if ('@' in rawAuthority || '\\' in rawAuthority) return null
 
         val (host, explicitPort) = ServerUrlValidator.parseAuthority(rawAuthority) ?: return null
         if (!ServerUrlValidator.isValidHost(host)) return null

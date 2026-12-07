@@ -133,4 +133,48 @@ describe("Android native voice bridge (SwipedeckAndroid)", () => {
     expect(stopCalls).toBe(1);
     expect(w.__swipedeckAndroidVoiceResult).toBeUndefined();
   });
+
+  test("cleans up window globals on synchronous startVoice() throw and allows subsequent start()", () => {
+    const w = window as unknown as AndroidWindow;
+    let attempts = 0;
+    const started: string[] = [];
+    w.SwipedeckAndroid = {
+      isVoiceAvailable: () => true,
+      startVoice: (lang: string) => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("bridge boom");
+        }
+        started.push(lang);
+      },
+      stopVoice: () => {},
+    };
+
+    const controls = makeControls();
+    const ctrl = new speech.SpeechController({
+      ...controls,
+      getLang: () => "ja-JP",
+    });
+
+    // First start throws synchronously inside bridge.startVoice; globals must be cleared cleanly.
+    (controls.btn as unknown as MiniElement).click();
+    expect(ctrl.isListening).toBe(false);
+    expect(controls.statusEl.textContent).toContain("bridge boom");
+    expect(w.__swipedeckAndroidVoiceResult).toBeUndefined();
+    expect(w.__swipedeckAndroidVoiceError).toBeUndefined();
+    expect(w.__swipedeckAndroidVoiceEnd).toBeUndefined();
+
+    // Subsequent start() works cleanly and delivers transcript.
+    (controls.btn as unknown as MiniElement).click();
+    expect(ctrl.isListening).toBe(true);
+    expect(started).toEqual(["ja-JP"]);
+    expect(typeof w.__swipedeckAndroidVoiceResult).toBe("function");
+
+    w.__swipedeckAndroidVoiceResult?.("再試行成功");
+    expect(controls.inputEl.value).toBe("再試行成功");
+    expect(ctrl.isListening).toBe(false);
+    expect(w.__swipedeckAndroidVoiceResult).toBeUndefined();
+    expect(w.__swipedeckAndroidVoiceError).toBeUndefined();
+    expect(w.__swipedeckAndroidVoiceEnd).toBeUndefined();
+  });
 });

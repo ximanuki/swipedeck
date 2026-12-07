@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -16,6 +18,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class WebViewCallbacks(
     val onOpenExternalUrl: (Uri) -> Unit,
@@ -32,6 +35,8 @@ data class WebViewCallbacks(
  * - Enables inline media & tactile SFX playback without extra gesture friction.
  */
 object SwipedeckWebView {
+
+    private const val POPUP_CLEANUP_TIMEOUT_MS = 5_000L
 
     @SuppressLint("SetJavaScriptEnabled")
     fun create(
@@ -51,7 +56,6 @@ object SwipedeckWebView {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = false
@@ -124,15 +128,34 @@ object SwipedeckWebView {
                     isUserGesture: Boolean,
                     resultMsg: Message?,
                 ): Boolean {
+                    if (!isUserGesture) return false
                     val parent = view ?: return false
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
 
                     // Route target="_blank" links safely to the external browser without rendering in-app.
+                    val mainHandler = Handler(Looper.getMainLooper())
                     val temp = WebView(parent.context)
+                    val destroyed = AtomicBoolean(false)
+                    val fallbackCleanup = Runnable {
+                        if (destroyed.compareAndSet(false, true)) {
+                            temp.stopLoading()
+                            temp.destroy()
+                        }
+                    }
+                    fun scheduleDestroy(child: WebView?) {
+                        val target = child ?: temp
+                        if (destroyed.compareAndSet(false, true)) {
+                            mainHandler.removeCallbacks(fallbackCleanup)
+                            target.stopLoading()
+                            mainHandler.post { target.destroy() }
+                        }
+                    }
+
                     temp.settings.apply {
                         javaScriptEnabled = false
                         allowFileAccess = false
                         allowContentAccess = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     }
                     temp.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
@@ -143,10 +166,23 @@ object SwipedeckWebView {
                             if (targetUri != null && OriginGuard.isAllowedExternalUrl(targetUri.toString())) {
                                 callbacks.onOpenExternalUrl(targetUri)
                             }
-                            child?.destroy()
+                            scheduleDestroy(child)
                             return true
                         }
+
+                        override fun onPageFinished(child: WebView?, url: String?) {
+                            scheduleDestroy(child)
+                        }
+
+                        override fun onReceivedError(
+                            child: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            scheduleDestroy(child)
+                        }
                     }
+                    mainHandler.postDelayed(fallbackCleanup, POPUP_CLEANUP_TIMEOUT_MS)
                     transport.webView = temp
                     resultMsg.sendToTarget()
                     return true

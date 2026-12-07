@@ -61,12 +61,16 @@ function createAndroidSpeechCtor(w: AndroidVoiceWindow, bridge: SwipedeckAndroid
     onend: (() => void) | null = null;
     private active = false;
 
-    private finish(): void {
-      if (!this.active) return;
+    private cleanup(): void {
       this.active = false;
       if (w.__swipedeckAndroidVoiceResult === this.handleResult) delete w.__swipedeckAndroidVoiceResult;
       if (w.__swipedeckAndroidVoiceError === this.handleError) delete w.__swipedeckAndroidVoiceError;
       if (w.__swipedeckAndroidVoiceEnd === this.handleEnd) delete w.__swipedeckAndroidVoiceEnd;
+    }
+
+    private finish(): void {
+      if (!this.active) return;
+      this.cleanup();
       this.onend?.();
     }
 
@@ -101,7 +105,12 @@ function createAndroidSpeechCtor(w: AndroidVoiceWindow, bridge: SwipedeckAndroid
       w.__swipedeckAndroidVoiceResult = this.handleResult;
       w.__swipedeckAndroidVoiceError = this.handleError;
       w.__swipedeckAndroidVoiceEnd = this.handleEnd;
-      bridge.startVoice?.(this.lang);
+      try {
+        bridge.startVoice?.(this.lang);
+      } catch (err) {
+        this.cleanup();
+        throw err;
+      }
     }
 
     stop(): void {

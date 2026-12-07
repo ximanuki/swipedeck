@@ -34,13 +34,18 @@ import com.ximanuki.swipedeck.ui.SetupStatus
 import com.ximanuki.swipedeck.ui.SmokedSlateDark
 import com.ximanuki.swipedeck.ui.SmokedSlateLight
 import com.ximanuki.swipedeck.ui.SwipedeckTheme
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var configStore: ServerConfigStore
     private lateinit var voiceBridge: AndroidVoiceBridge
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val healthCheckSeq = AtomicInteger(0)
+    private val destroyedWebViews = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
 
     private var webView: WebView? = null
     private var activeServerUrl by mutableStateOf<String?>(null)
@@ -79,6 +84,7 @@ class MainActivity : ComponentActivity() {
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             if (showSetup && activeServerUrl != null) {
+                healthCheckSeq.incrementAndGet()
                 showSetup = false
                 setupStatus = SetupStatus.Idle
                 return
@@ -104,6 +110,7 @@ class MainActivity : ComponentActivity() {
                 })()
             """.trimIndent()
             currentWebView.evaluateJavascript(closeOverlayScript) { result ->
+                if (webView !== currentWebView || isFinishing || isDestroyed) return@evaluateJavascript
                 if (result == "true") return@evaluateJavascript
                 if (currentWebView.canGoBack()) {
                     currentWebView.goBack()
@@ -139,9 +146,11 @@ class MainActivity : ComponentActivity() {
                 applySystemBarAppearance(isDark)
                 webView?.let { wv ->
                     SwipedeckWebView.syncThemeFromDocument(wv) { detectedDark, hex ->
-                        isDarkChrome = detectedDark
-                        chromeCanvasColor = parseHexColor(hex)
-                        applySystemBarAppearance(detectedDark)
+                        if (webView === wv) {
+                            isDarkChrome = detectedDark
+                            chromeCanvasColor = parseHexColor(hex)
+                            applySystemBarAppearance(detectedDark)
+                        }
                     }
                 }
             },
@@ -171,6 +180,7 @@ class MainActivity : ComponentActivity() {
                         appVersion = BuildConfig.VERSION_NAME,
                         onConnect = { verifyAndConnect(setupUrlInput) },
                         onCancel = {
+                            healthCheckSeq.incrementAndGet()
                             setupStatus = SetupStatus.Idle
                             showSetup = false
                         },
@@ -188,21 +198,37 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                                 .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)),
                             factory = { ctx ->
+                                var createdRef: WebView? = null
                                 SwipedeckWebView.create(
                                     context = ctx,
                                     voiceBridge = voiceBridge,
                                     configuredServerUrlProvider = { activeServerUrl },
                                     callbacks = WebViewCallbacks(
-                                        onOpenExternalUrl = { uri -> SwipedeckWebView.openExternally(this@MainActivity, uri) },
-                                        onMainFrameError = { detail -> offlineError = detail },
-                                        onMainFrameReady = { /* keep offlineError if set during load */ },
+                                        onOpenExternalUrl = { uri ->
+                                            if (createdRef != null && webView === createdRef) {
+                                                SwipedeckWebView.openExternally(this@MainActivity, uri)
+                                            }
+                                        },
+                                        onMainFrameError = { detail ->
+                                            if (createdRef != null && webView === createdRef) {
+                                                offlineError = detail
+                                            }
+                                        },
+                                        onMainFrameReady = {
+                                            if (createdRef != null && webView === createdRef) {
+                                                /* keep offlineError if set during load */
+                                            }
+                                        },
                                         onThemeDetected = { isDark, hex ->
-                                            isDarkChrome = isDark
-                                            chromeCanvasColor = parseHexColor(hex)
-                                            applySystemBarAppearance(isDark)
+                                            if (createdRef != null && webView === createdRef) {
+                                                isDarkChrome = isDark
+                                                chromeCanvasColor = parseHexColor(hex)
+                                                applySystemBarAppearance(isDark)
+                                            }
                                         },
                                     ),
                                 ).also { created ->
+                                    createdRef = created
                                     webView = created
                                     lastLoadedUrl = targetUrl
                                     offlineError = null
@@ -216,6 +242,9 @@ class MainActivity : ComponentActivity() {
                                     view.loadUrl(targetUrl)
                                 }
                             },
+                            onRelease = { view ->
+                                releaseWebView(view)
+                            },
                         )
 
                         val currentError = offlineError
@@ -228,6 +257,7 @@ class MainActivity : ComponentActivity() {
                                     webView?.loadUrl(targetUrl)
                                 },
                                 onChangeUrl = {
+                                    healthCheckSeq.incrementAndGet()
                                     setupUrlInput = targetUrl
                                     setupStatus = SetupStatus.Idle
                                     showSetup = true
@@ -244,6 +274,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (isOpenSetupIntent(intent)) {
+            healthCheckSeq.incrementAndGet()
             setupUrlInput = activeServerUrl.orEmpty()
             setupStatus = SetupStatus.Idle
             showSetup = true
@@ -261,17 +292,26 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        healthCheckSeq.incrementAndGet()
         ioExecutor.shutdownNow()
-        webView?.let { wv ->
-            wv.stopLoading()
-            wv.removeJavascriptInterface(AndroidVoiceBridge.JS_INTERFACE_NAME)
-            wv.destroy()
-        }
-        webView = null
+        webView?.let { releaseWebView(it) }
         super.onDestroy()
     }
 
+    private fun releaseWebView(view: WebView) {
+        if (destroyedWebViews.add(view)) {
+            view.stopLoading()
+            view.removeJavascriptInterface(AndroidVoiceBridge.JS_INTERFACE_NAME)
+            view.destroy()
+        }
+        if (webView === view) {
+            webView = null
+            lastLoadedUrl = null
+        }
+    }
+
     private fun verifyAndConnect(rawInput: String) {
+        val seq = healthCheckSeq.incrementAndGet()
         val trimmed = rawInput.trim()
         when (val validation = ServerUrlValidator.validate(trimmed)) {
             is ServerUrlResult.Invalid -> {
@@ -287,6 +327,9 @@ class MainActivity : ComponentActivity() {
         ioExecutor.execute {
             val result = HealthChecker.check(trimmed)
             runOnUiThread {
+                if (seq != healthCheckSeq.get() || isFinishing || isDestroyed) {
+                    return@runOnUiThread
+                }
                 when (result) {
                     is HealthCheckResult.Healthy -> {
                         configStore.saveUrl(result.normalizedUrl)

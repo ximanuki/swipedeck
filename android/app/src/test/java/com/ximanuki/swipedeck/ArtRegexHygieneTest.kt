@@ -86,11 +86,12 @@ class ArtRegexHygieneTest {
             Class.forName(name, true, loader)
             for (field in regexFields) {
                 field.isAccessible = true
-                val pattern = when (val value = field.get(null)) {
+                val value = field.get(null) ?: continue
+                val pattern = when (value) {
                     is Pattern -> value
                     is Regex -> value.toPattern()
-                    else -> null
-                } ?: continue
+                    else -> continue
+                }
                 checkedPatterns++
                 if ((pattern.flags() and unsupportedMask) != 0) {
                     offenders += "${cls.simpleName}.${field.name} flags=0x${Integer.toHexString(pattern.flags())}"

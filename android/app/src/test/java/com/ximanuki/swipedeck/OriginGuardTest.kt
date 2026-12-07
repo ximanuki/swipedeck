@@ -78,6 +78,61 @@ class OriginGuardTest {
     }
 
     @Test
+    fun allowsExternalUrlsWithUnencodedQueryOrPathCharsWhileKeepingSecurityRejections() {
+        val configured = "https://deck.example.ts.net:7443"
+
+        val externalUrls = listOf(
+            """https://github.com/org/repo/issues?q=is:open+label:"bug"""",
+            "https://example.com/items?filter[state]=open",
+            "https://example.com/search?a={1}|b^c#section",
+            "https://example.com/@handle/post",
+        )
+        for (url in externalUrls) {
+            assertEquals(
+                "Expected OPEN_EXTERNAL for $url",
+                NavigationDecision.OPEN_EXTERNAL,
+                OriginGuard.decideNavigation(url, configured),
+            )
+            assertTrue("Expected isAllowedExternalUrl=true for $url", OriginGuard.isAllowedExternalUrl(url))
+        }
+
+        // Same-origin URL with unencoded query characters still stays in WebView.
+        assertEquals(
+            NavigationDecision.ALLOW_IN_WEBVIEW,
+            OriginGuard.decideNavigation(
+                """https://deck.example.ts.net:7443/inbox?q=label:"bug"&filter[state]=open""",
+                configured,
+            ),
+        )
+
+        // Security rejections remain intact: userinfo, backslash in authority, control chars, disallowed schemes.
+        val rejected = listOf(
+            "https://user:pass@example.com/items?filter[state]=open",
+            "https://deck.example.ts.net:7443@evil.com/items?filter[state]=open",
+            "https://github.com\\evil.com/org/repo",
+            "https://deck.example.ts.net:7443\\@evil.com/",
+            "https://example.com\\?filter[state]=open",
+            "https://example.com/items?filter[state]=open\nSet-Cookie:x=1",
+            "https://example.com/items?filter[state]=open\r",
+            "https://example.com/items?q=hello world",
+            "https://example.com/\u0000",
+            "ftp://example.com/file",
+            "javascript://https://example.com/%0aalert(1)",
+            "https:///no-host",
+            "https://example.com:99999/items",
+            "http:example.com/items",
+        )
+        for (url in rejected) {
+            assertEquals(
+                "Expected BLOCK for $url",
+                NavigationDecision.BLOCK,
+                OriginGuard.decideNavigation(url, configured),
+            )
+            assertFalse("Expected isAllowedExternalUrl=false for $url", OriginGuard.isAllowedExternalUrl(url))
+        }
+    }
+
+    @Test
     fun sanitizesVoiceLanguageTags() {
         assertEquals("ja-JP", AndroidVoiceBridge.sanitizeLang("ja-JP"))
         assertEquals("en-US", AndroidVoiceBridge.sanitizeLang("en-US"))
