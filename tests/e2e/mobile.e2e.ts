@@ -1840,7 +1840,7 @@ async function main(): Promise<number> {
       report.queueZero21 = qz;
       assert(JSON.stringify(qz.dts) === JSON.stringify(["処理済み", "最大コンボ"]) && JSON.stringify(qz.dds) === JSON.stringify(["2", "2"]), `2 stats: 2 processed, max combo 2 (${JSON.stringify(qz)})`);
       assert(qz.widths.length === 2 && qz.widths[0] === qz.widths[1], `balanced 2-stat grid (${qz.widths.join(" / ")})`);
-      assert(!qz.text.includes("あとで") && JSON.stringify(qz.qzIds) === JSON.stringify(["qzBots", "qzCombo", "qzDone", "qzRefresh", "qzSub"]), `no あとで UI anywhere in Queue Zero (${qz.qzIds.join(", ")})`);
+      assert(!qz.text.includes("あとで") && JSON.stringify(qz.qzIds) === JSON.stringify(["qzBots", "qzCombo", "qzDone", "qzHistory", "qzRefresh", "qzSub"]), `no あとで UI anywhere in Queue Zero (${qz.qzIds.join(", ")})`);
       await p21.screenshot({ path: join(R21, "03-queue-zero.png") });
       await c21.close();
     });

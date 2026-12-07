@@ -522,7 +522,7 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     }
     for (const name of ["Smoke", "Sage", "Cobalt", "Sand", "Plum", "Custom"]) expect(html).toContain(`<span class="st-style-name">${name}</span>`);
     for (const id of ["smoke", "sage", "cobalt", "sand", "plum", "custom"]) expect(html).toContain(`data-scheme-opt="${id}" data-testid="scheme-opt-${id}"`);
-    expect(html).toContain('<span class="st-label">カラースキーム</span>');
+    expect(html).toContain('<span class="st-label" data-i18n="settings.colorScheme">カラースキーム</span>');
     expect(html).toContain('<span class="st-meta" id="settingsPresetMeta">01 Smoke · LIGHT</span>');
     const appCode = clientSource();
     expect(appCode).toContain("`Custom · ${modeLabel}`");
@@ -538,7 +538,7 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     // Round 19 4-color Custom: 4 direct color rows (picker + editable hex), auto-guard switch, detail overrides, copy / reset.
     for (const [key, title] of [["canvas", "背景（キャンバス）"], ["card", "カード"], ["text", "文字"], ["accent", "アクセント"]] as const) {
       const K = key[0]!.toUpperCase() + key.slice(1);
-      expect(html).toContain(`<label class="cs-label" for="custom${K}Hex">${title}</label>`);
+      expect(html).toContain(`<label class="cs-label" for="custom${K}Hex" data-i18n="settings.${key}">${title}</label>`);
       expect(html).toContain(`<input type="color" id="custom${K}Color" data-testid="custom-${key}-color"`);
       expect(html).toMatch(new RegExp(`<input type="text" class="cs-hexin" id="custom${K}Hex" data-testid="custom-${key}-hex" data-custom-hex="${key}" value="#[0-9A-F]{6}" maxlength="7" inputmode="text" spellcheck="false" autocomplete="off"`));
     }
@@ -552,7 +552,7 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
       expect(html).toContain(`data-adv-hex="${key}" data-testid="adv-${key}-hex"`);
       expect(html).toMatch(new RegExp(`data-adv-clear="${key}" data-testid="adv-${key}-clear"[^>]*hidden disabled>×</button>`));
     }
-    expect(html).toContain('<select class="cs-copy" id="customCopyPreset" data-testid="custom-copy-preset" aria-label="既存案からコピー">');
+    expect(html).toContain('<select class="cs-copy" id="customCopyPreset" data-testid="custom-copy-preset" aria-label="既存案からコピー" data-i18n-aria="settings.copyPreset">');
     for (const name of ["既存案からコピー…", "Smoke", "Sage", "Cobalt", "Sand", "Plum"]) expect(html).toContain(`">${name}</option>`);
     expect(html).toContain('id="customSchemeReset" data-testid="custom-scheme-reset"');
     for (const dead of ["customSurfaceTint", "data-surface-chip", "data-accent-chip", "cs-range"]) expect(html.includes(dead), dead).toBe(false);
@@ -560,7 +560,7 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     expect(html).toContain('data-mode-opt="dark" data-testid="mode-opt-dark"');
     expect(html).toContain("ライト");
     expect(html).toContain("ダーク");
-    expect(html).toContain('<span class="st-meta">5 案 + Custom</span>');
+    expect(html).toContain('<span class="st-meta" data-i18n="settings.5plusCustom">5 案 + Custom</span>');
     expect(html).not.toContain("data-style-opt");
     expect(html).toContain('id="fsNavRow"');
     expect(html).not.toContain("openCommentHeader");
@@ -609,7 +609,7 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     expect(css).toMatch(/#refreshQueue\.is-spinning svg \{ animation: spin/);
     expect(css).toContain("@keyframes spin");
     expect(main).toContain('$("refreshQueue").addEventListener("click"');
-    expect(main).toContain("if (loading) return;");
+    expect(main).toContain("if (loading) {");
   });
 
   test("ZERO raw Unicode U+2699 gear glyphs anywhere in src/ or public/", () => {

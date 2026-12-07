@@ -61,6 +61,38 @@
   flex-direction: column;
   gap: 1.5px;
 }
+.card-meta-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.card-meta-wrap .card-who { flex: 1 1 auto; }
+.card-countdown {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.card-countdown[data-urgent="true"] { border-color: var(--border-strong); }
+.card-countdown[data-urgent="true"]::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--needs-you-orange);
+}
+.card-countdown[data-expired="true"] { border-style: dashed; }
 .bot-chip {
   font-size: 12.5px;
   font-weight: 750;
@@ -624,30 +656,38 @@
 .card-media.cm-single-audio .cm-badge { top: 5px; bottom: auto; left: 9px; }
 
 /* Code / diff blocks (layers.codeBlocks): monochrome, horizontally scrollable, text only. */
-.code-block {
-  margin: 0;
+.card-code-block {
+  flex: none;
+  min-width: 0;
   border-radius: var(--r-opt);
   border: 1px solid var(--border);
   background: var(--well);
   overflow: hidden;
 }
-.code-block-head {
+.code-summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 4px 9px;
-  border-bottom: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 700;
   color: var(--ink-secondary);
+  cursor: pointer;
+  list-style: none;
 }
-.code-block pre {
+.code-summary::-webkit-details-marker { display: none; }
+.code-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-lang, .code-count { flex: none; }
+.code-lang { padding: 1px 5px; border: 1px solid var(--border); border-radius: var(--r-tag); }
+.card-code-block[open] .code-summary { border-bottom: 1px solid var(--border); }
+.code-pre {
   margin: 0;
   padding: 7px 9px;
   max-height: 168px;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-x pan-y;
   font-family: var(--font-mono);
@@ -657,24 +697,7 @@
   white-space: pre;
   tab-size: 2;
 }
-.code-block .diff-add { display: block; background: color-mix(in srgb, var(--go) 14%, transparent); }
-.code-block .diff-del { display: block; background: color-mix(in srgb, var(--ink-secondary) 14%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-secondary) 55%, transparent); }
-.code-block .diff-hunk { display: block; color: var(--ink-secondary); }
-
-/* Countdown badge (Card.expiresAt): neutral until the last minute, then the amber needs-you tone. */
-.countdown-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1.5px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-secondary);
-  white-space: nowrap;
-}
-.countdown-badge[data-urgent="true"] { color: var(--needs-you-orange); border-color: currentColor; }
-.countdown-badge[data-expired="true"] { opacity: 0.6; text-decoration: line-through; }
+.code-pre code > span { display: block; min-width: max-content; }
+.code-pre .diff-add { color: var(--ink-primary); background: color-mix(in srgb, var(--ink-primary) 7%, transparent); }
+.code-pre .diff-del { color: var(--ink-secondary); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-secondary) 45%, transparent); }
+.code-pre .diff-hunk { color: var(--ink-muted); }

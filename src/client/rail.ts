@@ -3,6 +3,7 @@
 
 import { avatarImg } from "./avatars";
 import { $ } from "./dom";
+import { t } from "./i18n";
 import type { DeckState } from "./state";
 
 /** The quiet "working in the background" ring around a bot's avatar (SVG via createElementNS only). */
@@ -52,7 +53,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   all.dataset.led = total ? "needs-you" : "idle";
   all.setAttribute("data-testid", "bot-led-all");
   all.setAttribute("aria-pressed", String(state.filterBot === null));
-  all.setAttribute("aria-label", `すべての Bot（判断待ち ${total} 件）`);
+  all.setAttribute("aria-label", t("rail.all", { n: total }));
   const waiting = state.bots.filter((b) => (counts[b.name] ?? 0) > 0);
   const faces = (waiting.length ? waiting : state.bots).slice(0, 3);
   const cluster = document.createElement("span");
@@ -81,8 +82,8 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.dataset.led = led;
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
     b.setAttribute("aria-pressed", String(state.filterBot === bot.name));
-    const ledJa = { "needs-you": "判断待ち", "in-progress": "作業中", idle: "待機", paused: "停止中" }[led];
-    b.setAttribute("aria-label", `${bot.name}: ${ledJa}${n ? ` ${n} 件` : ""}（タップで絞り込み）`);
+    const ledLabel = t(`rail.status.${led}`);
+    b.setAttribute("aria-label", `${bot.name}: ${ledLabel}${n ? ` ${t("rail.count", { n })}` : ""}${t("rail.filterHint")}`);
     const face = document.createElement("span");
     face.className = "led-face";
     const dot = document.createElement("span");

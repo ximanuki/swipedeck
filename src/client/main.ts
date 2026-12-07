@@ -9,10 +9,10 @@ import { annotateTerms } from "../shared/clarify";
 import { choiceForPick, needsHold } from "../shared/answer";
 import type { DensityMode } from "../shared/themes";
 import type {} from "./skin-init";
-import { postAction, fetchQueue } from "./api";
+import { postAction, fetchQueue, fetchHealth } from "./api";
 import { avatarImg, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
-import { activeChoices, fitCard, isSequence, newCardUi, renderCardContent, type CardUi } from "./card-view";
+import { activeChoices, fitCard, isSequence, newCardUi, renderCardContent, updateCountdownBadge, type CardUi } from "./card-view";
 import { attachDirectConfirm, cancelActiveHold, initConfirm } from "./confirm";
 import { $ } from "./dom";
 import { DragUi } from "./drag-ui";
@@ -20,14 +20,17 @@ import { bindFullscreenInput, createFullscreen } from "./fs-input";
 import { Fx } from "./fx";
 import { GestureTracker, type EdgeAvailability } from "./gestures";
 import { applyI18n, getLocale, t } from "./i18n";
+import { LiveEventClient } from "./sse";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
 import { attachDragScroll, bindPointer, type PointerInfo } from "./pointer";
 import { initSheets, hideSheet, sheetOpen } from "./sheets/base";
-import { initClarifySheet } from "./sheets/clarify";
+import { closeClarifySheet, initClarifySheet } from "./sheets/clarify";
 import { closeHold, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { initOriginalSheet, openOriginal } from "./sheets/original";
 import { initSettingsSheet, syncSettingsUi } from "./sheets/settings";
+import { updateLiveConnectionStatus } from "./sheets/settings";
+import { initHistorySheet } from "./sheets/history";
 import { renderLedBar, updateRailFade } from "./rail";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
@@ -35,6 +38,7 @@ import { UndoQueue } from "./undo";
 import { drawerElements, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, syncDock } from "./deck-view";
 import { bindDeckKeys } from "./keyboard";
+import { getNotificationPreference } from "./feature-utils";
 
 // ---------------------------------------------------------------------------
 // DOM + services
@@ -47,6 +51,7 @@ const cardBack1 = $("cardBack1");
 const cardBack2 = $("cardBack2");
 const qzEl = $("queueZero");
 
+document.documentElement.lang = getLocale();
 if (getLocale() !== "ja") applyI18n(document);
 
 const state = new DeckState();
@@ -65,6 +70,10 @@ let busy = false; // true while a card is flying out
 let loaded = false;
 let loading = false;
 let awaitingBot = 0;
+let countdownTimer: number | null = null;
+let refreshTimer: number | null = null;
+let refreshAfterLoad = false;
+let automaticRefreshAllowed = false;
 /** "x" while a horizontally-arbitrated swipe runs inside the scrollable card body (no up/down edges). */
 let axisLock: "x" | null = null;
 
@@ -90,6 +99,7 @@ const stopInlineAudio = (except?: HTMLMediaElement | null): void => stopInlineAu
 
 function openViewer(card: Card, startIndex = 0): void {
   cancelActiveHold();
+  stopCountdownTimer();
   stopInlineAudio();
   fsTracker.resetZoom();
   fs.open(card, startIndex);
@@ -142,6 +152,7 @@ function openDrawer(): void {
 // ---------------------------------------------------------------------------
 initSheets({ fx, drawerOpen: () => drawer.isOpen });
 const settingsBackdrop = initSettingsSheet({ fx, lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0), openLexicon });
+const historyBackdrop = initHistorySheet();
 const origBackdrop = initOriginalSheet();
 const holdBackdrop = initHoldSheet({ fx, noteOf: (card) => uiOf(card).note, deliver });
 const lexBackdrop = initLexiconSheet({
@@ -183,6 +194,7 @@ function syncDockControls(): void {
 }
 
 function renderCard(card: Card | undefined): void {
+  stopCountdownTimer();
   cancelActiveHold();
   stopInlineAudio();
   cardEl.style.transition = "none";
@@ -204,9 +216,10 @@ function renderCard(card: Card | undefined): void {
   cardBack2.hidden = state.remaining() < 3;
   cardEl.dataset.cardId = card.id;
   cardEl.dataset.mode = card.mode;
-  cardEl.setAttribute("aria-label", `${card.botName} #${card.itemNumber} ${card.title}。タップまたはスワイプで決裁`);
+  cardEl.setAttribute("aria-label", t("card.tapDecisionAria", { bot: card.botName, n: card.itemNumber, title: card.title }));
   cardEl.replaceChildren();
   renderCardContent(cardEl, card, uiOf(card), state.filteredPosition());
+  startCountdownTimer(card);
   const strip = cardEl.querySelector<HTMLElement>(".card-media-strip");
   if (strip) attachDragScroll(strip);
   cardUnder.classList.toggle("text", card.media.length === 0);
@@ -221,6 +234,26 @@ function renderCard(card: Card | undefined): void {
   cardEl.classList.remove("enter");
   void cardEl.offsetWidth;
   cardEl.classList.add("enter");
+}
+
+function stopCountdownTimer(): void {
+  if (countdownTimer !== null) window.clearInterval(countdownTimer);
+  countdownTimer = null;
+}
+
+function startCountdownTimer(card: Card | undefined): void {
+  if (!card || !Number.isFinite(card.expiresAt) || document.visibilityState !== "visible") return;
+  const expiresAt = card.expiresAt!;
+  const tick = () => {
+    const badge = cardEl.querySelector<HTMLElement>("[data-testid=card-countdown]");
+    if (document.visibilityState !== "visible" || state.current()?.id !== card.id || !badge) {
+      stopCountdownTimer();
+      return;
+    }
+    updateCountdownBadge(badge, expiresAt);
+  };
+  tick();
+  countdownTimer = window.setInterval(tick, 1000);
 }
 
 function renderQueueZero(): void {
@@ -257,16 +290,27 @@ function render(): void {
   if (!busy) renderCard(card);
   renderQueueZero();
   syncDockControls();
+  updateAppBadge(state.cards.length);
+}
+
+function updateAppBadge(count: number): void {
+  try {
+    const appBadge = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+    if (count > 0) void appBadge.setAppBadge?.(count).catch(() => {});
+    else void appBadge.clearAppBadge?.().catch(() => {});
+  } catch {
+    /* optional browser API */
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Decisions
 // ---------------------------------------------------------------------------
 function stampFor(c: NonNullable<ReturnType<typeof choiceForPick>>): { text: string; sub?: string } {
-  if (c.kind === "go") return { text: "決裁 GO!" };
-  if (c.kind === "reject") return { text: "ボツ!!" };
-  if (c.kind === "god") return { text: "神テイク!!" };
-  return { text: c.recommended ? "推奨で決裁" : "決裁", sub: c.label };
+  if (c.kind === "go") return { text: t("main.stampGo") };
+  if (c.kind === "reject") return { text: t("main.stampReject") };
+  if (c.kind === "god") return { text: t("main.stampGod") };
+  return { text: c.recommended ? t("main.stampRecommended") : t("main.stampDecision"), sub: c.label };
 }
 
 function commit(dir: Direction, inFs: boolean): void {
@@ -318,7 +362,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
   const ui = uiOf(card);
   const lastChoice = choiceForPick(card, picks[picks.length - 1]!)!;
   const s = stampFor(lastChoice);
-  const multi = picks.length > 1 ? `${picks.length} 問まとめて` : null;
+  const multi = picks.length > 1 ? t("main.multiQuestion", { n: picks.length }) : null;
   const source = inFs ? $("fsFrame") : cardEl;
   fx.decision(dir, s.text, { combo: state.combo, source: dir === "left" ? source : null, ...(multi ?? s.sub ? { sub: (multi ?? s.sub)! } : {}) });
   if (dir === "left") source.style.opacity = "0";
@@ -328,7 +372,13 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
   if (held) payload.confirmIrreversible = true;
   if (ui.note.trim()) payload.note = ui.note.trim();
   const what = multi ?? (s.sub ? `「${s.sub}」` : "");
-  entry.pendingId = undoQ.schedule({ kind: "decide", path: "/api/decide", body: payload, entry, label: `${s.text.replace(/!+$/, "")}${what ? ` ${what}` : ""}${payload.note ? "＋ひとこと" : ""} → ${card.botName} #${card.itemNumber}` });
+  entry.pendingId = undoQ.schedule({
+    kind: "decide",
+    path: "/api/decide",
+    body: payload,
+    entry,
+    label: `${s.text.replace(/!+$/, "")}${what ? ` ${what}` : ""}${payload.note ? ` ${t("main.noteTag")}` : ""} ${t("main.toArrow")} ${card.botName} #${card.itemNumber}`,
+  });
   render();
   dragUi.flyOut(source, dir, inFs, () => {
     source.style.opacity = "";
@@ -348,12 +398,18 @@ function submitComment(text: string, chips: string[]): void {
   const inFs = fs.isOpen;
   const entry = state.take("comment", null);
   if (!entry) return;
-  fx.stamp("コメント送信", "var(--ink-primary)", chips[0] ?? text.slice(0, 24));
+  fx.stamp(t("main.commentSent"), "var(--ink-primary)", chips[0] ?? text.slice(0, 24));
   fx.tone("slam");
   fx.tone("combo", state.combo);
   fx.vibrate(24);
   const body: CommentPayload = { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, text, chips, mode: "live", confirmLive: true };
-  entry.pendingId = undoQ.schedule({ kind: "comment", path: "/api/comment", body, entry, label: `コメント → ${card.botName} #${card.itemNumber}` });
+  entry.pendingId = undoQ.schedule({
+    kind: "comment",
+    path: "/api/comment",
+    body,
+    entry,
+    label: t("main.commentPending", { bot: card.botName, n: card.itemNumber }),
+  });
   if (inFs) fs.close();
   render();
   if (!state.current()) celebrate();
@@ -362,10 +418,16 @@ function submitComment(text: string, chips: string[]): void {
 function sendClarify(card: Card, body: ClarifyPayload, reasonTitle: string): void {
   const entry = state.take("comment", null);
   if (!entry) return;
-  fx.stamp("分からん", "var(--ink-primary)", reasonTitle);
+  fx.stamp(t("main.clarify"), "var(--ink-primary)", reasonTitle);
   fx.tone("slam");
   fx.vibrate(18);
-  entry.pendingId = undoQ.schedule({ kind: "clarify", path: "/api/clarify", body, entry, label: `分からん（${reasonTitle}）→ ${card.botName} #${card.itemNumber}` });
+  entry.pendingId = undoQ.schedule({
+    kind: "clarify",
+    path: "/api/clarify",
+    body,
+    entry,
+    label: t("main.clarifyPending", { reason: reasonTitle, bot: card.botName, n: card.itemNumber }),
+  });
   render();
   if (!state.current()) celebrate();
 }
@@ -463,6 +525,13 @@ cardEl.addEventListener("keydown", (e) => {
   e.preventDefault();
   cardAction(target);
 });
+cardEl.addEventListener("toggle", (e) => {
+  const target = e.target as HTMLElement;
+  if (!target.matches(".card-code-block")) return;
+  requestAnimationFrame(() => {
+    if (!cardEl.hidden) fitCard(cardEl);
+  });
+}, true);
 
 // ---------------------------------------------------------------------------
 // Pointer binding: card swipe / tap (with scroll-body axis arbitration) and the fullscreen stage
@@ -521,7 +590,7 @@ bindPointer(
     },
     // Native handling: the media strip (horizontal scroll + tile clicks), links, and buttons that own
     // their gestures (the in-card confirm pill and any button without data-tap).
-    skip: (target) => !!target.closest(".card-media-strip, a[href], .card-links, button:not([data-tap]), [data-hold-confirm]"),
+    skip: (target) => !!target.closest(".card-media-strip, a[href], .card-links, button:not([data-tap]), [data-hold-confirm], .card-code-block summary, .card-code-block .code-pre"),
     // Constrained viewports: .card-scroll scrolls natively; horizontal drags still swipe the card.
     arbitrate: (target) => (cardEl.dataset.overflow === "true" ? target.closest<HTMLElement>(".card-scroll") : null),
     onAxis: (axis) => {
@@ -531,6 +600,11 @@ bindPointer(
 );
 
 const fsTracker = bindFullscreenInput(fs, fx, () => busy);
+const priorFsClose = fs.onClose;
+fs.onClose = () => {
+  priorFsClose?.();
+  startCountdownTimer(state.current());
+};
 
 // ---------------------------------------------------------------------------
 // Controls, keyboard, lifecycle
@@ -558,8 +632,9 @@ bindDeckKeys({
   closeTopSheet: () => {
     if (!settingsBackdrop.hidden) hideSheet(settingsBackdrop);
     else if (!holdBackdrop.hidden) closeHold();
-    else if (!clarifyBackdrop.hidden) hideSheet(clarifyBackdrop);
+    else if (!clarifyBackdrop.hidden) closeClarifySheet();
     else if (!lexBackdrop.hidden) hideSheet(lexBackdrop);
+    else if (!historyBackdrop.hidden) hideSheet(historyBackdrop);
     else hideSheet(origBackdrop);
   },
   drawer,
@@ -581,7 +656,13 @@ bindDeckKeys({
 // 8 s undo window; when the page is visible again, timers throttled in the background are re-synced.
 window.addEventListener("pagehide", () => void undoQ.flushAll());
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") void undoQ.reconcileNow();
+  if (document.visibilityState === "visible") {
+    void undoQ.reconcileNow();
+    if (automaticRefreshAllowed) scheduleBackgroundRefresh(1500);
+    startCountdownTimer(state.current());
+  } else {
+    stopCountdownTimer();
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -591,7 +672,10 @@ const refreshBtn = $("refreshQueue") as HTMLButtonElement;
 
 /** Fetches the LIVE queue. A failure shows an error banner; there is no offline fallback deck. */
 async function load(opts: { background?: boolean } = {}): Promise<void> {
-  if (loading) return;
+  if (loading) {
+    if (opts.background) refreshAfterLoad = true;
+    return;
+  }
   loading = true;
   const background = !!opts.background && loaded;
   if (!background) {
@@ -605,13 +689,15 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     const data = await fetchQueue();
     awaitingBot = data.awaitingBot ?? 0;
     setAvatars(data.bots, data.botAvatars);
+    let added: Card[] = [];
     if (!loaded) {
       uiByCard.clear();
       state.load(data.cards, data.bots, "live", data.errors);
     } else {
       const viewing = fs.isOpen ? state.current()?.id : undefined;
       const pending = undoQ.pendingCardIds();
-      state.sync(data.cards, data.bots, "live", data.errors, pending);
+      const delta = state.sync(data.cards, data.bots, "live", data.errors, pending);
+      added = delta.added;
       // Keep per-card UI (step, picks, note, draft) for cards still queued or inside the undo window.
       for (const id of [...uiByCard.keys()]) if (!pending.has(id) && !state.cards.some((c) => c.id === id)) uiByCard.delete(id);
       if (fs.isOpen && state.current()?.id !== viewing) fs.close();
@@ -621,6 +707,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     if (data.errors.length) showMessage(t("load.partial", { err: data.errors[0]! }), "error");
     else if (!background) showMessage(null);
     render();
+    if (background && added.length) notifyArrival(added);
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";
   } catch (e) {
@@ -634,8 +721,53 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     refreshBtn.classList.remove("is-spinning");
     refreshBtn.disabled = false;
     refreshBtn.removeAttribute("aria-busy");
+    if (refreshAfterLoad) {
+      refreshAfterLoad = false;
+      scheduleBackgroundRefresh(0);
+    }
   }
 }
+
+function notifyArrival(added: Card[]): void {
+  fx.tone("tick");
+  if (!getNotificationPreference() || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  try {
+    new Notification(t("arrival.title"), { body: `${added[0]!.botName}: ${added[0]!.title}`, tag: `swipedeck-${added[0]!.id}` });
+  } catch {
+    /* notification APIs may be unavailable despite the global existing */
+  }
+}
+
+function scheduleBackgroundRefresh(delay = 350): void {
+  if (!automaticRefreshAllowed) return;
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+  refreshTimer = window.setTimeout(() => {
+    refreshTimer = null;
+    void load({ background: true });
+  }, delay);
+}
+
+const liveEvents = new LiveEventClient({
+  onEvent: (ev) => {
+    if (automaticRefreshAllowed && (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved")) scheduleBackgroundRefresh();
+  },
+  onStatus: updateLiveConnectionStatus,
+});
+liveEvents.start();
+void fetchHealth().then((health) => {
+  automaticRefreshAllowed = health.demoMode !== true;
+  if (automaticRefreshAllowed && loaded) scheduleBackgroundRefresh(0);
+}).catch(() => {
+  automaticRefreshAllowed = false;
+});
+
+window.addEventListener("swipedeck:queue-refresh", () => scheduleBackgroundRefresh(0));
+document.addEventListener("swipedeck:locale", () => {
+  render();
+  updateToast(undoQ);
+  drawer.refreshLocale?.();
+  syncSettingsUi();
+});
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   navigator.serviceWorker.register("/sw.js").catch(() => {});

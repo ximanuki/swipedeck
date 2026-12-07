@@ -415,7 +415,7 @@ async function run() {
     assert(Number(await page.textContent("#qCount")) === countBeforeDown - 1, "P2-3: u / Ctrl+Z did not bring back a sent card");
     assert((await page.getAttribute("#card", "data-card-id")) !== downCardId, "P2-3: the sent card stays gone");
     const qzIds = await page.$$eval("[id^=qz]", (els) => els.map((e) => e.id).sort());
-    assert(JSON.stringify(qzIds) === JSON.stringify(["qzBots", "qzCombo", "qzDone", "qzRefresh", "qzSub"]), `P2-3: no あとで tray UI exists (${qzIds.join(", ")})`);
+    assert(JSON.stringify(qzIds) === JSON.stringify(["qzBots", "qzCombo", "qzDone", "qzHistory", "qzRefresh", "qzSub"]), `P2-3: no あとで tray UI exists (${qzIds.join(", ")})`);
     // Reload to restore full sandbox deck for remaining checks
     await page.reload({ waitUntil: "networkidle" });
     await page.waitForFunction(() => document.body.dataset.ready === "1");

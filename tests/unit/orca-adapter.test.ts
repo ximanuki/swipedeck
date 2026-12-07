@@ -706,16 +706,16 @@ describe("inline @\"<path>\" media attachments", () => {
         id: "x",
         kind: "commented",
         actor: { kind: "bot" },
-        data: { text: '@"/etc/passwd"\n@"/Users/me/.ssh/secret.png"\n(@"/outside/root/clip.mp4")' },
+        data: { text: '@"/etc/passwd"\n@"/fixtures/private/secret.png"\n(@"/outside/root/clip.mp4")' },
       },
     ];
     // /etc/passwd has no media extension, so it is not even a candidate.
-    expect(extractInlineMediaPaths(events[2]!).map((f) => f.path)).toEqual(["/Users/me/.ssh/secret.png", "/outside/root/clip.mp4"]);
+    expect(extractInlineMediaPaths(events[2]!).map((f) => f.path)).toEqual(["/fixtures/private/secret.png", "/outside/root/clip.mp4"]);
     let media: ReturnType<typeof collectActiveMedia> = [];
     expect(() => (media = collectActiveMedia(events, undefined, reg))).not.toThrow();
     expect(media.map((m) => [m.name, m.kind])).toEqual([["ok.wav", "audio"]]);
     expect(calls).not.toContain("/etc/passwd");
-    expect(calls).toContain("/Users/me/.ssh/secret.png");
+    expect(calls).toContain("/fixtures/private/secret.png");
     expect(calls).toContain("/outside/root/clip.mp4");
     // Non-media mentions stay as text; media mentions are removed even when refused.
     expect(stripInlineMediaMentions(events[2]!.data!.text!)).toBe('@"/etc/passwd"\n\n()');

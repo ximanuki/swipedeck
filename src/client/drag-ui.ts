@@ -6,12 +6,14 @@ import { needsHold } from "../shared/answer";
 import { DIRECTIONS } from "../shared/types";
 import { isSequence } from "./card-view";
 import { $ } from "./dom";
+import { t } from "./i18n";
 import type { FullscreenController } from "./fullscreen";
 import { DIR_COLOR, type Fx } from "./fx";
 import type { DragView, GestureEvent } from "./gestures";
 
 export const ARROW: Record<Direction, string> = { right: "→", left: "←", up: "↑", down: "↓" };
 export const DIR_JA: Record<Direction, string> = { right: "右", left: "左", up: "上", down: "下" };
+const dirName = (dir: Direction) => t(`drag.${dir}`);
 
 export interface DragUiDeps {
   fs: FullscreenController;
@@ -46,7 +48,7 @@ export class DragUi {
       tx.className = "tx";
       tx.textContent = c ? c.label : "—";
       p.replaceChildren(ar, tx);
-      p.setAttribute("aria-label", c ? `${DIR_JA[dir]}スワイプ: ${c.label}${c.recommended ? "（推奨）" : ""}` : `${DIR_JA[dir]}: 選択肢なし`);
+      p.setAttribute("aria-label", c ? `${dirName(dir)} swipe: ${c.label}${c.recommended ? ` (${t("card.recommended")})` : ""}` : `${dirName(dir)}: ${t("drag.noChoice")}`);
       p.hidden = !card;
     }
   }
@@ -63,22 +65,22 @@ export class DragUi {
 
   private showSpotlight(dir: Direction, c: ChoiceOption, view: DragView, card: Card): void {
     const step = this.d.stepOf(card);
-    const seq = isSequence(card) ? `問い ${step + 1}/${card.questions.length} · ` : "";
-    const hold = needsHold(c) ? " · 長押しで確定" : "";
+    const seq = isSequence(card) ? `${t("drag.sequence", { step: step + 1, n: card.questions.length })} · ` : "";
+    const hold = needsHold(c) ? ` · ${t("drag.hold")}` : "";
     const spotlight = this.spotlight;
     spotlight.hidden = false;
     spotlight.style.setProperty("--sp", DIR_COLOR[dir]);
     spotlight.classList.toggle("bottom", dir === "up");
     spotlight.classList.toggle("locked", view.locked);
     $("spArrow").textContent = ARROW[dir];
-    $("spKind").textContent = seq + (c.kind === "reply" ? (c.recommended ? "推奨" : `選択肢 ${(c.replyIndex ?? 0) + 1}`) : "固定") + hold;
+    $("spKind").textContent = seq + (c.kind === "reply" ? (c.recommended ? t("card.recommended") : t("drag.option", { n: (c.replyIndex ?? 0) + 1 })) : t("drag.fixed")) + hold;
     const last = !isSequence(card) || step >= card.questions.length - 1;
-    $("spState").textContent = view.locked ? (last ? "離して決裁" : "離して次の問いへ") : "もう少し";
+    $("spState").textContent = view.locked ? (last ? t("drag.releaseDecide") : t("drag.releaseNext")) : t("drag.more");
     $("spLabel").textContent = c.label;
     $("spDetail").textContent = c.detail ?? "";
     $("spDetail").hidden = !c.detail;
     ($("spMeter") as HTMLElement).style.transform = `scaleX(${view.progress})`;
-    spotlight.setAttribute("aria-label", `${DIR_JA[dir]}: ${c.label}${view.locked ? "（離すと決裁）" : ""}`);
+    spotlight.setAttribute("aria-label", `${dirName(dir)}: ${c.label}${view.locked ? t("drag.releaseAria") : ""}`);
     spotlight.dataset.dir = dir;
     spotlight.dataset.cardId = card.id;
   }
@@ -104,7 +106,7 @@ export class DragUi {
     wallBump.style.left = `${x}px`;
     wallBump.style.top = `${y}px`;
     wallBump.style.transform = "translate(-50%, -50%)";
-    wallBump.setAttribute("aria-label", `${DIR_JA[dir]}は選択肢なし`);
+    wallBump.setAttribute("aria-label", `${dirName(dir)}: ${t("drag.noChoice")}`);
     window.clearTimeout(this.bumpTimer);
   }
 

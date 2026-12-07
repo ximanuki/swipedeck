@@ -4,6 +4,7 @@
 // and strict media-lifecycle cleanup on slide change / close.
 
 import type { Card, ChoiceOption, Direction, MediaAsset, MediaKind } from "../shared/types";
+import { t } from "./i18n";
 
 /** Landscape visual media (aspect > 1.25) on a portrait viewport is rotated 90° to fill the screen. */
 export const ROTATE_ASPECT = 1.25;
@@ -28,16 +29,16 @@ export function formatMediaTime(sec: number): string {
 export function mediaKindLabel(kind: MediaKind): string {
   switch (kind) {
     case "image":
-      return "写真";
+      return t("fullscreen.kind.image");
     case "svg":
     case "animated-svg":
       return "SVG";
     case "video":
-      return "動画";
+      return t("fullscreen.kind.video");
     case "audio":
-      return "音声";
+      return t("fullscreen.kind.audio");
     default:
-      return "ファイル";
+      return t("fullscreen.kind.file");
   }
 }
 
@@ -149,7 +150,7 @@ function buildInteractiveVideo(asset: MediaAsset, onAspect?: (aspect: number) =>
   playBtn.className = "mv-btn mv-play";
   playBtn.setAttribute("data-testid", "fs-video-play");
   playBtn.dataset.playing = "false";
-  playBtn.setAttribute("aria-label", "動画を再生");
+  playBtn.setAttribute("aria-label", t("fullscreen.playVideo"));
   playBtn.appendChild(mediaIconSvg("play", 15));
 
   const timeEl = document.createElement("span");
@@ -164,7 +165,7 @@ function buildInteractiveVideo(asset: MediaAsset, onAspect?: (aspect: number) =>
   seek.max = "1000";
   seek.value = "0";
   seek.setAttribute("data-testid", "fs-video-seek");
-  seek.setAttribute("aria-label", "動画の再生位置");
+  seek.setAttribute("aria-label", t("fullscreen.videoPosition"));
 
   const rates = [1, 1.5, 2];
   let rateIdx = 0;
@@ -173,21 +174,21 @@ function buildInteractiveVideo(asset: MediaAsset, onAspect?: (aspect: number) =>
   speedBtn.className = "mv-btn mv-speed";
   speedBtn.setAttribute("data-testid", "fs-video-speed");
   speedBtn.textContent = "1×";
-  speedBtn.setAttribute("aria-label", "再生速度を切り替え");
+  speedBtn.setAttribute("aria-label", t("fullscreen.speed"));
 
   const muteBtn = document.createElement("button");
   muteBtn.type = "button";
   muteBtn.className = "mv-btn mv-mute";
   muteBtn.setAttribute("data-testid", "fs-video-mute");
   muteBtn.setAttribute("aria-pressed", "false");
-  muteBtn.setAttribute("aria-label", "消音を切り替え");
+  muteBtn.setAttribute("aria-label", t("fullscreen.mute"));
   muteBtn.appendChild(mediaIconSvg("vol-on", 14));
 
   const syncPlay = () => {
     const playing = !video.paused && !video.ended;
     playBtn.dataset.playing = String(playing);
     playBtn.setAttribute("aria-pressed", String(playing));
-    playBtn.setAttribute("aria-label", playing ? "動画を一時停止" : "動画を再生");
+    playBtn.setAttribute("aria-label", playing ? t("fullscreen.pauseVideo") : t("fullscreen.playVideo"));
     playBtn.replaceChildren(mediaIconSvg(playing ? "pause" : "play", 15));
   };
   const syncTime = () => {
@@ -290,7 +291,7 @@ function buildInteractiveAudio(asset: MediaAsset): HTMLElement {
   seek.max = "1000";
   seek.value = "0";
   seek.setAttribute("data-testid", "fs-audio-seek");
-  seek.setAttribute("aria-label", "音声の再生位置");
+  seek.setAttribute("aria-label", t("fullscreen.audioPosition"));
   isolateControlEvents(seek);
 
   const timeEl = document.createElement("div");
@@ -306,7 +307,7 @@ function buildInteractiveAudio(asset: MediaAsset): HTMLElement {
   back10.type = "button";
   back10.className = "au-skip";
   back10.setAttribute("data-testid", "fs-audio-back10");
-  back10.setAttribute("aria-label", "10 秒戻す");
+  back10.setAttribute("aria-label", t("fullscreen.back10"));
   back10.append(mediaIconSvg("back10", 14), document.createTextNode("-10s"));
 
   const playBtn = document.createElement("button");
@@ -315,14 +316,14 @@ function buildInteractiveAudio(asset: MediaAsset): HTMLElement {
   playBtn.setAttribute("data-testid", "fs-audio-play");
   playBtn.dataset.playing = "false";
   playBtn.setAttribute("aria-pressed", "false");
-  playBtn.setAttribute("aria-label", "音声を再生");
+  playBtn.setAttribute("aria-label", t("fullscreen.playAudio"));
   playBtn.appendChild(mediaIconSvg("play", 20));
 
   const fwd10 = document.createElement("button");
   fwd10.type = "button";
   fwd10.className = "au-skip";
   fwd10.setAttribute("data-testid", "fs-audio-fwd10");
-  fwd10.setAttribute("aria-label", "10 秒進める");
+  fwd10.setAttribute("aria-label", t("fullscreen.forward10"));
   fwd10.append(document.createTextNode("+10s"), mediaIconSvg("fwd10", 14));
 
   transport.append(back10, playBtn, fwd10);
@@ -338,15 +339,15 @@ function buildInteractiveAudio(asset: MediaAsset): HTMLElement {
   speedBtn.className = "au-pill";
   speedBtn.setAttribute("data-testid", "fs-audio-speed");
   speedBtn.textContent = "1×";
-  speedBtn.setAttribute("aria-label", "再生速度を切り替え");
+  speedBtn.setAttribute("aria-label", t("fullscreen.speed"));
 
   const muteBtn = document.createElement("button");
   muteBtn.type = "button";
   muteBtn.className = "au-pill";
   muteBtn.setAttribute("data-testid", "fs-audio-mute");
   muteBtn.setAttribute("aria-pressed", "false");
-  muteBtn.setAttribute("aria-label", "消音を切り替え");
-  muteBtn.append(mediaIconSvg("vol-on", 13), document.createTextNode("音量"));
+  muteBtn.setAttribute("aria-label", t("fullscreen.mute"));
+  muteBtn.append(mediaIconSvg("vol-on", 13), document.createTextNode(t("fullscreen.volume")));
 
   aux.append(speedBtn, muteBtn);
 
@@ -354,7 +355,7 @@ function buildInteractiveAudio(asset: MediaAsset): HTMLElement {
     const playing = !audio.paused && !audio.ended;
     playBtn.dataset.playing = String(playing);
     playBtn.setAttribute("aria-pressed", String(playing));
-    playBtn.setAttribute("aria-label", playing ? "音声を一時停止" : "音声を再生");
+    playBtn.setAttribute("aria-label", playing ? t("fullscreen.pauseAudio") : t("fullscreen.playAudio"));
     playBtn.replaceChildren(mediaIconSvg(playing ? "pause" : "play", 20));
     panel.classList.toggle("is-playing", playing);
   };
@@ -369,7 +370,7 @@ function buildInteractiveAudio(asset: MediaAsset): HTMLElement {
   };
   const syncMute = () => {
     muteBtn.setAttribute("aria-pressed", String(audio.muted));
-    muteBtn.replaceChildren(mediaIconSvg(audio.muted ? "vol-off" : "vol-on", 13), document.createTextNode(audio.muted ? "消音中" : "音量"));
+    muteBtn.replaceChildren(mediaIconSvg(audio.muted ? "vol-off" : "vol-on", 13), document.createTextNode(audio.muted ? t("fullscreen.muted") : t("fullscreen.volume")));
   };
 
   playBtn.addEventListener("click", () => {
@@ -483,7 +484,7 @@ function textSheet(card: Card): HTMLElement {
   if (card.doneMeans) {
     const d = document.createElement("p");
     d.className = "ft-done";
-    d.textContent = `完了の定義: ${card.doneMeans}`;
+    d.textContent = t("fullscreen.done", { text: card.doneMeans });
     wrap.appendChild(d);
   }
   const ul = document.createElement("ul");
@@ -495,7 +496,7 @@ function textSheet(card: Card): HTMLElement {
     ar.className = "ar";
     ar.textContent = ARROW[dir];
     const txt = document.createElement("span");
-    txt.textContent = c ? c.label + (c.recommended ? "（推奨）" : "") : "選択肢なし（壁）";
+    txt.textContent = c ? c.label + (c.recommended ? ` (${t("card.recommended")})` : "") : t("fullscreen.noChoiceWall");
     if (c?.detail) {
       const s = document.createElement("small");
       s.textContent = c.detail;
@@ -670,18 +671,18 @@ export class FullscreenController {
       this.els.kindBadge.hidden = false;
       this.els.title.textContent = media.name;
       this.els.rotateBtn.hidden = !canRotate;
-      this.els.hint.textContent = total > 1 ? "左右フリックで切替・下フリックで閉じる" : canRotate ? "ダブルタップ拡大・下フリックで閉じる" : "下フリックまたはタップで閉じる";
+      this.els.hint.textContent = total > 1 ? t("fullscreen.hintMulti") : canRotate ? t("fullscreen.hintRotate") : t("fullscreen.hintClose");
     } else {
       this.aspect = window.innerWidth / Math.max(1, window.innerHeight);
       this.els.frame.appendChild(textSheet(card));
-      this.els.frame.setAttribute("aria-label", `${card.title}（本文）`);
+      this.els.frame.setAttribute("aria-label", t("fullscreen.frameText", { title: card.title }));
       this.els.frame.dataset.kind = "text";
       this.els.root.dataset.mediaKind = "text";
       this.els.counter.hidden = true;
       this.els.kindBadge.hidden = true;
       this.els.title.textContent = `#${card.itemNumber} ${card.title}`;
       this.els.rotateBtn.hidden = true;
-      this.els.hint.textContent = "下フリックまたはタップで閉じる";
+      this.els.hint.textContent = t("fullscreen.hintText");
     }
     this.els.root.dataset.index = String(this.index);
     this.els.root.dataset.total = String(total);
@@ -803,7 +804,7 @@ export class FullscreenController {
     this.els.root.dataset.rotated = String(this.rotated);
     this.els.rotateBtn.hidden = !canRotate;
     this.els.rotateBtn.setAttribute("aria-pressed", String(this.rotated));
-    this.els.rotateBtn.setAttribute("aria-label", this.rotated ? "縦横切替（いま 90° 回転）" : "縦横切替（いま 正立）");
+    this.els.rotateBtn.setAttribute("aria-label", this.rotated ? t("fullscreen.orientationRotated") : t("fullscreen.orientationUpright"));
     if (this.rotated) {
       this.updateRotBounds();
       requestAnimationFrame(() => this.updateRotBounds());

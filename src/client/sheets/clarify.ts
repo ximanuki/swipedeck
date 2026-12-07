@@ -4,10 +4,13 @@
 import { bindBackdropDismiss } from "../backdrop";
 import type { Card, ClarifyPayload, ClarifyReason } from "../../shared/types";
 import { CLARIFY_REASONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../../shared/types";
-import { cleanWord, REASON_JA, sameWord, termCandidates } from "../../shared/clarify";
+import { cleanWord, sameWord, termCandidates } from "../../shared/clarify";
 import { setSheetAvatar } from "../avatars";
 import { $ } from "../dom";
 import { hideSheet, registerSheet, showSheet } from "./base";
+import { SpeechController } from "../speech";
+import { speechLang } from "../i18n";
+import { t } from "../i18n";
 
 export interface ClarifyDeps {
   current: () => Card | undefined;
@@ -25,6 +28,13 @@ let clarifyCard: Card | null = null;
 let clarifyReason: ClarifyReason | null = null;
 let clarifyWords: string[] = [];
 let clarifyPicked = new Set<string>();
+let clarifySpeech: SpeechController | null = null;
+
+export function closeClarifySheet(): void {
+  clarifySpeech?.stop();
+  clarifySpeech?.refreshIdle();
+  if (clarifyBackdrop) hideSheet(clarifyBackdrop);
+}
 
 function renderClarify(): void {
   const box = $("clarifyReasons");
@@ -37,11 +47,11 @@ function renderClarify(): void {
     b.setAttribute("aria-checked", String(clarifyReason === r));
     b.setAttribute("data-testid", `clarify-reason-${r}`);
     b.dataset.reason = r;
-    const t = document.createElement("b");
-    t.textContent = REASON_JA[r].title;
+    const title = document.createElement("b");
+    title.textContent = t(`clarify.reason.${r}.title`);
     const h = document.createElement("small");
-    h.textContent = REASON_JA[r].hint;
-    b.append(t, h);
+    h.textContent = t(`clarify.reason.${r}.hint`);
+    b.append(title, h);
     box.appendChild(b);
   }
   $("termPick").hidden = clarifyReason !== "term";
@@ -60,7 +70,7 @@ function renderClarify(): void {
   if (!clarifyWords.length) {
     const p = document.createElement("p");
     p.className = "lex-empty";
-    p.textContent = "候補が見つかりません。下に入れてください";
+    p.textContent = t("clarify.noCandidates");
     chips.appendChild(p);
   }
   const note = ($("clarifyNote") as HTMLTextAreaElement).value.trim();
@@ -80,7 +90,7 @@ export function openClarify(): void {
   ($("clarifyNote") as HTMLTextAreaElement).value = "";
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), card.botName);
-  $("clarifyTarget").textContent = `${card.botName} #${card.itemNumber} に言い直しを頼みます`;
+  $("clarifyTarget").textContent = t("clarify.target", { bot: card.botName, n: card.itemNumber });
   renderClarify();
   d.closeViewer();
   showSheet(clarifyBackdrop);
@@ -102,8 +112,16 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   deps = d;
   clarifyBackdrop = registerSheet($("clarifyBackdrop"));
   $("openClarify").addEventListener("click", () => openClarify());
-  $("clarifyClose").addEventListener("click", () => hideSheet(clarifyBackdrop!));
-  bindBackdropDismiss(clarifyBackdrop, () => hideSheet(clarifyBackdrop!));
+  clarifySpeech = new SpeechController({
+    btn: $("clarifyVoiceBtn") as HTMLButtonElement,
+    statusEl: $("clarifyVoiceStatus"),
+    textEl: $("clarifyVoiceBtnText"),
+    inputEl: $("clarifyNote") as HTMLTextAreaElement,
+    getLang: speechLang,
+    onTranscript: () => renderClarify(),
+  });
+  $("clarifyClose").addEventListener("click", closeClarifySheet);
+  bindBackdropDismiss(clarifyBackdrop, closeClarifySheet);
   $("clarifyReasons").addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-reason]");
     if (!b) return;
@@ -128,13 +146,13 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   $("clarifySend").addEventListener("click", () => {
     const card = clarifyCard;
     if (!card || !clarifyReason || d.current() !== card) {
-      hideSheet(clarifyBackdrop!);
+      closeClarifySheet();
       return;
     }
     const reason = clarifyReason;
     const words = reason === "term" ? [...clarifyPicked] : [];
     const note = ($("clarifyNote") as HTMLTextAreaElement).value.trim().slice(0, NOTE_MAX);
-    hideSheet(clarifyBackdrop!);
+    closeClarifySheet();
     const body: ClarifyPayload = {
       cardId: card.id,
       botName: card.botName,
@@ -145,7 +163,8 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
       unknownTerms: words,
       ...(note ? { note } : {}),
     };
-    d.send(card, body, REASON_JA[reason].title);
+    d.send(card, body, t(`clarify.reason.${reason}.title`));
   });
+  document.addEventListener("swipedeck:locale", () => clarifySpeech?.refreshIdle());
   return clarifyBackdrop;
 }

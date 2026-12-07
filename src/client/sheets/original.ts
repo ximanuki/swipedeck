@@ -6,6 +6,7 @@ import { setSheetAvatar } from "../avatars";
 import { renderOriginal } from "../card-view";
 import { $ } from "../dom";
 import { hideSheet, registerSheet, showSheet } from "./base";
+import { t } from "../i18n";
 
 let origBackdrop: HTMLElement | null = null;
 
@@ -18,7 +19,7 @@ export function initOriginalSheet(): HTMLElement {
 
 export function openOriginal(card: Card): void {
   if (!origBackdrop) return;
-  $("origTitle").textContent = `${card.botName} #${card.itemNumber} の原文`;
+  $("origTitle").textContent = t("original.title", { bot: card.botName, n: card.itemNumber });
   setSheetAvatar(document.querySelector("#origSheet > .dr-head"), card.botName);
   renderOriginal($("origBody"), card);
   $("origBody").scrollTop = 0;

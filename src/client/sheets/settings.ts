@@ -7,6 +7,11 @@ import type {} from "../skin-init";
 import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
+import { applyI18n, getLocale, setLocale, t, type Locale } from "../i18n";
+import { fetchHealth, postTestCard } from "../api";
+import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
+import { showMessage } from "../banner";
+import { openHistory } from "./history";
 
 export interface SettingsDeps {
   fx: Fx;
@@ -29,9 +34,9 @@ const capKey = (k: string) => k[0]!.toUpperCase() + k.slice(1);
 /** Contrast pill copy: inkPrimary on card, e.g. "対比 16.4:1 AAA" / "対比 2.1:1 低め". */
 function contrastBadge(ratio: number): { text: string; grade: "aaa" | "aa" | "low" } {
   const r = `${(Math.floor(ratio * 10) / 10).toFixed(1)}:1`;
-  if (ratio >= 7) return { text: `対比 ${r} AAA`, grade: "aaa" };
-  if (ratio >= 4.5) return { text: `対比 ${r} AA`, grade: "aa" };
-  return { text: `対比 ${r} 低め`, grade: "low" };
+  if (ratio >= 7) return { text: t("settings.contrastAaa", { ratio: r }), grade: "aaa" };
+  if (ratio >= 4.5) return { text: t("settings.contrastAa", { ratio: r }), grade: "aa" };
+  return { text: t("settings.contrastLow", { ratio: r }), grade: "low" };
 }
 
 function setColorPair(colorEl: HTMLInputElement, hexEl: HTMLInputElement, hex: string): void {
@@ -50,7 +55,12 @@ function syncCustomPanel(prefs: ThemePrefs): void {
   panel.hidden = prefs.scheme !== "custom";
   const c = prefs.custom[prefs.mode];
   for (const key of CUSTOM_BASE_KEYS) {
-    setColorPair($(`custom${capKey(key)}Color`) as HTMLInputElement, $(`custom${capKey(key)}Hex`) as HTMLInputElement, c[key]);
+    const colorInput = $(`custom${capKey(key)}Color`) as HTMLInputElement;
+    const hexInput = $(`custom${capKey(key)}Hex`) as HTMLInputElement;
+    const label = t(`settings.${key}`);
+    colorInput.setAttribute("aria-label", t("settings.chooseCustomColor", { label }));
+    hexInput.setAttribute("aria-label", t("settings.customColorCode", { label }));
+    setColorPair(colorInput, hexInput, c[key]);
   }
   $("customGuardToggle").setAttribute("aria-checked", String(c.autoGuard));
   const pal = window.swipedeckPrefs?.resolvePalette({ ...prefs, scheme: "custom" });
@@ -74,11 +84,15 @@ function syncCustomPanel(prefs: ThemePrefs): void {
     if (document.activeElement !== hexEl) hexEl.value = effective;
     hexEl.placeholder = effective;
     const clear = panel.querySelector<HTMLButtonElement>(`[data-adv-clear="${key}"]`)!;
+    const label = t(`settings.${key === "optionBg" ? "optionSurface" : key === "optionSelectedBg" ? "selectedSurface" : key === "dockBg" ? "dock" : "border"}`);
+    colorEl.setAttribute("aria-label", t("settings.chooseCustomColor", { label }));
+    hexEl.setAttribute("aria-label", t("settings.customColorCode", { label }));
+    clear.setAttribute("aria-label", t("settings.clearAuto", { label }));
     clear.hidden = !own;
     clear.disabled = !own;
   }
   const count = $("customAdvCount");
-  count.textContent = overrides ? `${overrides} 件` : "自動";
+  count.textContent = overrides ? t("settings.overrideCount", { n: overrides }) : t("settings.automatic");
   count.dataset.active = String(overrides > 0);
 }
 
@@ -114,7 +128,14 @@ export function syncSettingsUi(): void {
   fx.soundOn = prefs.sound;
   if (!prefs.sound) fx.holdStop();
 
-  $("settingsLexCount").textContent = `${deps.lexCount()}語`;
+  $("settingsLexCount").textContent = t("lex.count", { n: deps.lexCount() });
+  document.querySelectorAll<HTMLElement>("[data-lang-opt]").forEach((el) => {
+    el.setAttribute("aria-pressed", String(el.dataset.langOpt === getLocale()));
+  });
+  const notify = $("settingsNotify");
+  const notifyOn = getNotificationPreference();
+  notify.setAttribute("aria-checked", String(notifyOn));
+  $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
 }
 
 function selectScheme(id: ColorSchemeId): void {
@@ -141,6 +162,31 @@ export function openSettings(): void {
   $("openSettings").setAttribute("aria-expanded", "true");
   $("openSettings").classList.add("is-active");
   showSheet(settingsBackdrop);
+  void refreshSettingsStatus();
+}
+
+async function refreshSettingsStatus(): Promise<void> {
+  const orca = $("settingsOrcaStatus");
+  const inbox = $("settingsInboxStatus");
+  orca.textContent = "…";
+  inbox.textContent = "…";
+  try {
+    const health = await fetchHealth();
+    const providers = health.providers as { orca?: boolean; inbox?: boolean } | undefined;
+    orca.textContent = providers?.orca ? t("settings.connected") : t("settings.notDetected");
+    inbox.textContent = providers?.inbox ? t("settings.active") : t("settings.off");
+  } catch {
+    orca.textContent = t("settings.notDetected");
+    inbox.textContent = t("settings.off");
+  }
+}
+
+export function updateLiveConnectionStatus(status: "connected" | "connecting" | "offline"): void {
+  const el = document.getElementById("settingsSseStatus");
+  if (!el) return;
+  el.dataset.status = status;
+  const key = status === "connected" ? "conn.connected" : status === "connecting" ? "conn.connecting" : "conn.offline";
+  el.textContent = t(key);
 }
 
 export function closeSettings(): void {
@@ -313,6 +359,67 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   $("settingsOpenLexicon").addEventListener("click", () => {
     hideSheet(settingsBackdrop);
     d.openLexicon();
+  });
+  $("languageSeg").addEventListener("click", (e) => {
+    const opt = (e.target as HTMLElement).closest<HTMLElement>("[data-lang-opt]")?.dataset.langOpt;
+    if (opt !== "ja" && opt !== "en") return;
+    setLocale(opt as Locale);
+    applyI18n(document);
+    syncSettingsUi();
+    fx.lockTick();
+  });
+  $("settingsTestCard").addEventListener("click", async () => {
+    const btn = $("settingsTestCard") as HTMLButtonElement;
+    const label = $("settingsTestCardLabel");
+    btn.disabled = true;
+    label.textContent = t("settings.testCardSending");
+    try {
+      await postTestCard();
+      hideSheet(settingsBackdrop);
+      showMessage(t("settings.testCardSent"), "ok", 3500);
+      window.dispatchEvent(new CustomEvent("swipedeck:queue-refresh"));
+    } catch (e) {
+      showMessage(t("settings.testCardFailed", { err: (e as Error).message }), "error");
+    } finally {
+      btn.disabled = false;
+      label.textContent = t("settings.testCard");
+    }
+  });
+  $("settingsNotify").addEventListener("click", async () => {
+    const currentlyOn = getNotificationPreference();
+    if (currentlyOn) {
+      setNotificationPreference(false);
+    } else {
+      if (typeof Notification === "undefined") {
+        showMessage(t("settings.notifyUnsupported"), "error");
+        return;
+      }
+      let permission = Notification.permission;
+      if (permission === "default") {
+        try {
+          permission = await Notification.requestPermission();
+        } catch {
+          permission = "denied";
+        }
+      }
+      if (permission !== "granted") {
+        showMessage(permission === "denied" ? t("settings.notifyDenied") : t("settings.permissionRequired"), "error");
+        return;
+      }
+      setNotificationPreference(true);
+    }
+    syncSettingsUi();
+    fx.lockTick();
+  });
+  $("settingsOpenHistory").addEventListener("click", () => {
+    hideSheet(settingsBackdrop);
+    void openHistory();
+  });
+  document.addEventListener("swipedeck:locale", () => {
+    if (!settingsBackdrop.hidden) {
+      syncSettingsUi();
+      updateLiveConnectionStatus((document.getElementById("settingsSseStatus")?.dataset.status as "connected" | "connecting" | "offline") ?? "offline");
+    }
   });
   return settingsBackdrop;
 }

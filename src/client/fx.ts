@@ -3,6 +3,7 @@
 import type { Direction } from "../shared/types";
 import { ASSET_VERSION } from "./build-meta";
 import { comboFrequency } from "./state";
+import { t } from "./i18n";
 
 /** Direction colours as CSS custom properties, so every skin paints stamps and glows its own way. */
 export const DIR_COLOR: Record<Direction, string> = {
@@ -298,7 +299,7 @@ export class Fx {
     el.className = "stamp";
     el.setAttribute("data-testid", "decision-stamp");
     el.setAttribute("role", "status");
-    el.setAttribute("aria-label", `決裁: ${text}`);
+    el.setAttribute("aria-label", t("fx.stampAria", { text }));
     el.style.setProperty("--ink", color);
     const main = document.createElement("span");
     main.className = "stamp-main";

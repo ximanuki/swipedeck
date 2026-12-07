@@ -75,6 +75,7 @@ export class VoiceDrawer {
   private labels: string[];
   private speech: SpeechController;
   private cardState: DrawerCardState | null = null;
+  private currentCard: Card | undefined;
 
   constructor(
     private els: DrawerEls,
@@ -122,6 +123,33 @@ export class VoiceDrawer {
     return !this.els.backdrop.hidden;
   }
 
+  refreshLocale(): void {
+    const selectedIndexes = this.labels.flatMap((label, i) => this.selected.has(label) ? [i] : []);
+    this.labels = quickChips();
+    this.selected = new Set(selectedIndexes.map((i) => this.labels[i]).filter((v): v is string => !!v));
+    this.els.chips.replaceChildren();
+    this.labels.forEach((label, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.textContent = label;
+      b.dataset.chip = label;
+      b.setAttribute("data-testid", `quick-chip-${i}`);
+      b.setAttribute("aria-pressed", String(this.selected.has(label)));
+      b.setAttribute("aria-label", t("drawer.chipAria", { label }));
+      b.addEventListener("click", () => this.toggleChip(label, b));
+      this.els.chips.appendChild(b);
+    });
+    if (this.currentCard) {
+      this.els.target.textContent = t("drawer.target", {
+        bot: this.currentCard.botName,
+        n: this.currentCard.itemNumber,
+        title: this.currentCard.title,
+      });
+    }
+    this.speech.refreshIdle();
+  }
+
   /** Selected chip labels in display order. */
   selectedChips(): string[] {
     return this.labels.filter((c) => this.selected.has(c));
@@ -132,6 +160,7 @@ export class VoiceDrawer {
    * (draftNote / draftChips) wins over the saved memo.
    */
   open(card: Card | undefined, state: DrawerCardState | string = ""): void {
+    this.currentCard = card;
     const st: DrawerCardState = typeof state === "string" ? { note: state } : state;
     this.cardState = typeof state === "string" ? null : state;
     this.selected = new Set((st.draftChips ?? []).filter((c) => this.labels.includes(c)));

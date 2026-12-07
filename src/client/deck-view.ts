@@ -14,13 +14,13 @@ export function syncDock(canUndo: boolean, note: string | null): void {
   if (note === null) {
     dockComment.disabled = true;
     dockComment.dataset.hasNote = "false";
-    dockComment.setAttribute("aria-label", "コメント：決定にひとこと添える");
+    dockComment.setAttribute("aria-label", t("dock.commentAria"));
     return;
   }
   const hasNote = note.trim().length > 0;
   dockComment.disabled = false;
   dockComment.dataset.hasNote = String(hasNote);
-  dockComment.setAttribute("aria-label", hasNote ? "コメント（下書きあり）：決定にひとこと添える" : "コメント：決定にひとこと添える");
+  dockComment.setAttribute("aria-label", hasNote ? t("dock.commentDraftAria") : t("dock.commentAria"));
 }
 
 export function renderQueueZeroView(qzEl: HTMLElement, state: DeckState, loaded: boolean, awaitingBot: number): void {

@@ -18,7 +18,7 @@ import {
   tokensEqual,
 } from "../../src/server/security";
 
-const allowed = buildAllowedHosts("my-mac.tailnet.example.ts.net, 100.64.0.1, extra.example");
+const allowed = buildAllowedHosts("deck.example.invalid, 198.18.0.1, extra.example");
 const TOKEN = "t".repeat(43);
 
 function req(method: string, headers: Record<string, string>): Request {
@@ -29,7 +29,7 @@ describe("Host / Origin allowlist", () => {
   test("parses host headers", () => {
     expect(hostnameFromHostHeader("127.0.0.1:4177")).toBe("127.0.0.1");
     expect(hostnameFromHostHeader("[::1]:4177")).toBe("[::1]");
-    expect(hostnameFromHostHeader("My-Mac.tailnet.example.ts.net")).toBe("my-mac.tailnet.example.ts.net");
+    expect(hostnameFromHostHeader("Deck.Example.Invalid")).toBe("deck.example.invalid");
     expect(hostnameFromHostHeader("evil.com@127.0.0.1")).toBeNull();
     expect(hostnameFromHostHeader("a:b:c")).toBeNull();
     expect(hostnameFromHostHeader(null)).toBeNull();
@@ -38,21 +38,21 @@ describe("Host / Origin allowlist", () => {
     expect([...DEFAULT_ALLOWED_HOSTS]).toEqual(["localhost", "127.0.0.1", "[::1]", "::1"]);
     const loopbackOnly = buildAllowedHosts("");
     for (const h of ["localhost", "127.0.0.1", "[::1]", "::1"]) expect(loopbackOnly.has(h)).toBe(true);
-    expect(loopbackOnly.has("my-mac.tailnet.example.ts.net")).toBe(false);
-    expect(loopbackOnly.has("100.64.0.1")).toBe(false);
+    expect(loopbackOnly.has("deck.example.invalid")).toBe(false);
+    expect(loopbackOnly.has("198.18.0.1")).toBe(false);
 
-    for (const h of ["localhost", "127.0.0.1", "[::1]", "::1", "my-mac.tailnet.example.ts.net", "100.64.0.1", "extra.example"]) {
+    for (const h of ["localhost", "127.0.0.1", "[::1]", "::1", "deck.example.invalid", "198.18.0.1", "extra.example"]) {
       expect(allowed.has(h)).toBe(true);
     }
     expect(allowed.has("evil.example")).toBe(false);
   });
   test("isLoopbackHost identifies loopback vs non-loopback bind addresses", () => {
     for (const h of ["127.0.0.1", "localhost", "::1", "[::1]"]) expect(isLoopbackHost(h)).toBe(true);
-    for (const h of ["0.0.0.0", "::", "100.64.0.1", "my-mac.tailnet.example.ts.net"]) expect(isLoopbackHost(h)).toBe(false);
+    for (const h of ["0.0.0.0", "::", "198.18.0.1", "deck.example.invalid"]) expect(isLoopbackHost(h)).toBe(false);
   });
   test("origins", () => {
-    expect(isAllowedOrigin("https://my-mac.tailnet.example.ts.net:8443", allowed)).toBe(true);
-    expect(isAllowedOrigin("http://100.64.0.1:4177", allowed)).toBe(true);
+    expect(isAllowedOrigin("https://deck.example.invalid:8443", allowed)).toBe(true);
+    expect(isAllowedOrigin("http://198.18.0.1:4177", allowed)).toBe(true);
     expect(isAllowedOrigin("http://localhost:4177", allowed)).toBe(true);
     expect(isAllowedOrigin("https://evil.example", allowed)).toBe(false);
     expect(isAllowedOrigin("null", allowed)).toBe(false);

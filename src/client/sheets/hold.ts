@@ -7,6 +7,7 @@ import { choiceForPick, HOLD_MS, needsHold } from "../../shared/answer";
 import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
+import { t } from "../i18n";
 
 export interface HoldDeps {
   fx: Fx;
@@ -28,7 +29,7 @@ function resetHold(): void {
   holdPointerId = null;
   $("holdFill").style.transform = "scaleX(0)";
   $("holdBtn").dataset.state = "idle";
-  $("holdBtnText").textContent = `長押しで確定（${(HOLD_MS / 1000).toFixed(2)} 秒）`;
+  $("holdBtnText").textContent = t("hold.prompt", { seconds: (HOLD_MS / 1000).toFixed(2) });
 }
 
 export function closeHold(): void {
@@ -43,7 +44,7 @@ function startHold(): void {
   holdStart = performance.now();
   const holdBtn = $("holdBtn");
   holdBtn.dataset.state = "holding";
-  $("holdBtnText").textContent = "そのまま押さえて…";
+  $("holdBtnText").textContent = t("hold.continue");
   d.fx.holdStart(HOLD_MS);
   d.fx.vibrate(10);
   const tick = () => {
@@ -65,7 +66,7 @@ function startHold(): void {
 function stopHold(): void {
   if (!holdStart) return;
   resetHold();
-  $("holdBtnText").textContent = "最後まで押さえてください";
+  $("holdBtnText").textContent = t("hold.complete");
 }
 
 export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void {
@@ -91,14 +92,14 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
     if (needsHold(c)) {
       const w = document.createElement("span");
       w.className = "why";
-      w.textContent = `戻せない: ${c.plain!.why}`;
+      w.textContent = t("hold.irreversibleWhy", { why: c.plain!.why ?? "" });
       li.appendChild(w);
     }
     list.appendChild(li);
   }
   const note = d.noteOf(card);
   $("holdNote").hidden = !note;
-  $("holdNote").textContent = note ? `ひとこと: ${note}` : "";
+  $("holdNote").textContent = note ? t("hold.note", { note }) : "";
   resetHold();
   d.fx.wallThud();
   showSheet(holdBackdrop);

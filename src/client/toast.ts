@@ -6,6 +6,7 @@ import { avatarImg } from "./avatars";
 import { $ } from "./dom";
 import type { HistoryEntry } from "./state";
 import type { UndoQueue } from "./undo";
+import { t } from "./i18n";
 
 /** One decision / comment / clarify held in the undo window. */
 export interface Pending {
@@ -38,7 +39,7 @@ export function updateToast(undoQ: UndoQueue<Pending>): void {
   const to = cut >= 0 ? p.payload.label.slice(cut + 1).trim() : p.payload.body.botName;
   const what = cut >= 0 ? p.payload.label.slice(0, cut).trim() : p.payload.label;
   const head = document.createElement("b");
-  head.textContent = `${to} へ送信予定`;
+  head.textContent = t("toast.scheduled", { bot: to });
   const sub = document.createElement("small");
   sub.textContent = what;
   $("undoLabel").replaceChildren(head, sub);
@@ -49,7 +50,7 @@ export function updateToast(undoQ: UndoQueue<Pending>): void {
     slot.replaceChildren(avatarImg(who, "bot-av-mini"));
   }
   const n = undoQ.pendingCount();
-  toast.setAttribute("aria-label", `送信待ち: ${p.payload.label}${n > 1 ? `（ほか ${n - 1} 件）` : ""}`);
+  toast.setAttribute("aria-label", t("toast.aria", { label: p.payload.label, more: n > 1 ? t("toast.more", { n: n - 1 }) : "" }));
   cancelAnimationFrame(toastRaf);
   const tick = () => {
     const cur = undoQ.latestPending();
@@ -58,7 +59,7 @@ export function updateToast(undoQ: UndoQueue<Pending>): void {
       return;
     }
     const left = Math.max(0, cur.deadline - Date.now());
-    const secs = `あと ${Math.ceil(left / 1000)} 秒`;
+    const secs = t("toast.seconds", { n: Math.ceil(left / 1000) });
     const el = $("undoSecs");
     if (el.textContent !== secs) el.textContent = secs;
     ($("undoBar") as HTMLElement).style.transform = `scaleX(${left / undoQ.delayMs})`;

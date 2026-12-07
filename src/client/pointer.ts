@@ -75,6 +75,8 @@ export function bindPointer(
   el.addEventListener("pointerdown", (e) => {
     const target = e.target as HTMLElement;
     opts.onDown?.(target);
+    // Native details toggling and horizontal code scrolling own these gestures; never start a card swipe.
+    if (target.closest(".card-code-block summary, .card-code-block .code-pre")) return;
     if (opts.skip?.(target, e)) return;
     downTarget = target;
     if (e.pointerType === "mouse" && e.button !== 0) return;

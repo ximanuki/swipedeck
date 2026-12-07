@@ -1,0 +1,387 @@
+// Wave 3 live-feature E2E against an in-process Bun server with the real HTTP Inbox provider.
+import { chromium, type Browser, type Page } from "playwright-core";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { encodePng } from "../../scripts/build";
+import { startServer } from "../../src/server/index";
+import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
+
+const ROOT = resolve(import.meta.dir, "../..");
+const SHOTS = join(ROOT, "tmp", "v2-refresh-shots");
+const VIEWPORTS = [
+  { width: 412, height: 915, label: "412x915" },
+  { width: 390, height: 844, label: "390x844" },
+  { width: 1280, height: 800, label: "1280x800" },
+] as const;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function chromePath(): string {
+  const candidates = [
+    process.env.SWIPEDECK_CHROME,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    Bun.which("google-chrome"),
+    Bun.which("chromium"),
+    Bun.which("chrome"),
+  ];
+  const found = candidates.find((candidate) => candidate && existsSync(candidate));
+  if (!found) throw new Error("Chrome/Chromium executable not found; set SWIPEDECK_CHROME.");
+  return found;
+}
+
+function expect(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+async function waitForCard(page: Page, id: string): Promise<void> {
+  await page.waitForFunction((wanted) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") === wanted, id, { timeout: 8000 });
+}
+
+async function gotoCard(page: Page, id: string): Promise<void> {
+  for (let i = 0; i < 12; i++) {
+    if ((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === id) return;
+    await page.locator("[data-testid=deck-card] [data-act=next-card]").evaluate((el) => (el as HTMLButtonElement).click());
+    await sleep(30);
+  }
+  await waitForCard(page, id);
+}
+
+async function main(): Promise<void> {
+  mkdirSync(SHOTS, { recursive: true });
+  const tmp = mkdtempSync(join(tmpdir(), "swipedeck-wave3-"));
+  const imagePath = join(tmp, "glossary.png");
+  const audioPath = join(tmp, "sample.wav");
+  const png = encodePng(8, 8, new Uint8Array(8 * 8 * 4).fill(210));
+  writeFileSync(imagePath, png);
+  // Minimal valid PCM/WAVE header; playback UI is tested without relying on audio output.
+  const wav = Buffer.alloc(44 + 16000);
+  wav.write("RIFF", 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(wav.length - 44, 40);
+  writeFileSync(audioPath, wav);
+
+  const inboxToken = "wave3-inbox-test-token".padEnd(43, "x");
+  const { app, server } = startServer({
+    host: "127.0.0.1",
+    port: 0,
+    providers: "inbox",
+    inboxToken,
+    inboxStorePath: null,
+    historyStorePath: null,
+    lexiconPath: join(tmp, "lexicon.md"),
+    mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
+    allowedHosts: buildAllowedHosts(""),
+  });
+  const base = `http://127.0.0.1:${server.port}`;
+  let browser: Browser | null = null;
+  const created: Record<string, string> = {};
+
+  const postAsk = async (label: string, ask: Record<string, unknown>): Promise<string> => {
+    const response = await fetch(`${base}/api/inbox/asks`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${inboxToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ agent: "Wave3 Agent", options: [{ label: "Keep", reversible: true }, { label: "Change", reversible: true }], ...ask }),
+    });
+    const body = await response.json() as { cardId?: string; error?: string };
+    expect(response.status === 201 && body.cardId, `create ${label}: ${body.error ?? response.status}`);
+    created[label] = body.cardId!;
+    return body.cardId!;
+  };
+  const screen = async (page: Page, name: string) => {
+    const path = join(SHOTS, name);
+    await page.screenshot({ path, animations: "disabled" });
+    const bytes = await Bun.file(path).arrayBuffer();
+    const view = new DataView(bytes);
+    expect(view.getUint32(16, false) === (await page.evaluate(() => innerWidth)) * 2, `${name} is captured at @2x width`);
+  };
+
+  try {
+    await postAsk("history-seed", { title: "History seed", question: "Record this answer." });
+    await postAsk("code", {
+      title: "Live code diff",
+      decide: "Review this safe text-only diff",
+      question: "Keep or change the patch?",
+      expiresAt: Date.now() + 90_000,
+      code: [{
+        label: "unsafe-looking.diff",
+        lang: "diff",
+        content: `@@ -1 +1 @@\n- old value\n+ <script>window.injected=1</script>\n+ <img src=x onerror=alert(1)>\n+ ${"horizontal-scroll-line ".repeat(12)}`,
+      }],
+    });
+    await postAsk("tall", {
+      title: "Tall glossary card",
+      question: "Review the attached glossary specimen.",
+      media: [{ path: imagePath, name: "glossary.png" }],
+      terms: Array.from({ length: 12 }, (_, i) => ({
+        word: `Glossary-${String(i + 1).padStart(2, "0")}`,
+        note: `Long glossary explanation that must stay visible inside a narrow card while the reader scrolls. `.repeat(2),
+      })),
+      context: `Details:\n${"A long supporting sentence to exercise vertical scrolling and preserve glossary terms. ".repeat(14)}`,
+    });
+    await postAsk("audio", {
+      title: "Inline audio card",
+      question: "Inspect this audio attachment.",
+      media: [{ path: audioPath, name: "sample.wav" }],
+    });
+
+    browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--autoplay-policy=no-user-gesture-required", "--disable-gpu"] });
+    const context = await browser.newContext({
+      viewport: VIEWPORTS[0],
+      screen: VIEWPORTS[0],
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+    });
+    await context.grantPermissions(["notifications"]);
+    await context.addInitScript(() => {
+      (window as unknown as { __badgeCalls: Array<string | number> }).__badgeCalls = [];
+      Object.defineProperty(navigator, "setAppBadge", { configurable: true, value: (count: number) => {
+        (window as unknown as { __badgeCalls: Array<string | number> }).__badgeCalls.push(count);
+        return Promise.resolve();
+      } });
+      Object.defineProperty(navigator, "clearAppBadge", { configurable: true, value: () => {
+        (window as unknown as { __badgeCalls: Array<string | number> }).__badgeCalls.push("clear");
+        return Promise.resolve();
+      } });
+    });
+    const page = await context.newPage();
+    const pageErrors: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+    await page.goto(base, { waitUntil: "load" });
+    await page.waitForFunction(() => document.body.dataset.ready === "1");
+    expect(await page.evaluate(() => (window as unknown as { __badgeCalls: Array<string | number> }).__badgeCalls.some((n) => n === 4)), "app badge reflects pending queue count");
+    const initialId = created["history-seed"]!;
+    await waitForCard(page, initialId);
+
+    // Answer the seed card first so History is populated for the sheet and screenshots.
+    await page.locator("[data-testid=card-confirm-btn]").evaluate((el) => (el as HTMLButtonElement).click());
+    await page.waitForSelector("#undoToast:not([hidden])");
+    await page.locator("#sendNowBtn").evaluate((el) => (el as HTMLButtonElement).click());
+    await waitForCard(page, created.code!);
+    await page.waitForFunction(() => (window as unknown as { __badgeCalls: Array<string | number> }).__badgeCalls.at(-1) === 3);
+
+    // Code/diff is safe DOM text; details toggles natively and does not commit the card.
+    const codeId = created.code!;
+    const beforeCountdown = await page.textContent("[data-testid=card-countdown]");
+    await expect(Boolean(beforeCountdown), "countdown rendered");
+    await sleep(1150);
+    expect((await page.textContent("[data-testid=card-countdown]")) !== beforeCountdown, "countdown ticks at one-second cadence");
+    await page.locator(".card-code-block summary").click();
+    expect(await page.locator(".card-code-block").getAttribute("open") !== null, "code details open");
+    expect(await page.locator(".card-code-block script").count() === 0, "no injected script element");
+    expect(await page.locator(".card-code-block img").count() === 0, "no injected image element");
+    expect(await page.locator(".card-code-block .diff-add").count() >= 2, "diff additions are classified");
+    const codeText = await page.locator(".card-code-block code").textContent();
+    expect(codeText?.includes("<script>window.injected=1</script>"), "hostile-looking payload remains text");
+    const codePre = page.locator(".code-pre");
+    const codePreBox = await codePre.boundingBox();
+    expect(codePreBox, "code block has a scrollable viewport");
+    const codeCdp = await context.newCDPSession(page);
+    await codeCdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: codePreBox!.x + codePreBox!.width - 16, y: codePreBox!.y + 22, id: 2 }] });
+    await codeCdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: codePreBox!.x + 25, y: codePreBox!.y + 22, id: 2 }] });
+    await codeCdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(100);
+    expect(await codePre.evaluate((el) => (el as HTMLElement).scrollLeft > 0), "horizontal touch scroll stays inside the code block");
+    expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === codeId, "code horizontal scroll does not decide the card");
+    await codeCdp.detach();
+    await screen(page, "412x915-light-code-diff-countdown.png");
+
+    // A real Inbox ask arrives while the deck is open. The active selection and saved memo survive sync.
+    await page.locator("[data-testid=dock-comment-btn]").click();
+    await page.locator("[data-testid=comment-input]").fill("Memo survives the SSE refresh.");
+    await page.locator("[data-testid=note-save-btn]").click();
+    await page.locator("[data-testid=opt-left]").click();
+    const arrivalId = await postAsk("arrival", { title: "Arrived over SSE", question: "Did the queue refresh live?" });
+    await waitForCard(page, codeId);
+    await page.waitForFunction(() => document.querySelector("#qCount")?.textContent === "4");
+    const refreshedQueue = await page.evaluate(async () => await (await fetch("/api/queue?mode=live")).json()) as { cards?: Array<{ id: string }> };
+    expect(refreshedQueue.cards?.some((card) => card.id === arrivalId), "the SSE arrival is present in the refreshed live queue");
+    expect((await page.getAttribute("[data-testid=opt-left]", "aria-selected")) === "true", "selected option survived SSE refresh");
+    expect((await page.textContent("[data-testid=card-note]"))?.includes("Memo survives"), "typed memo survived SSE refresh");
+    expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === codeId, "active card selection survived SSE refresh");
+
+    // Simulate background/visible transitions within the undo window; hidden does not flush the queue.
+    await page.locator("[data-testid=card-confirm-btn]").evaluate((el) => (el as HTMLButtonElement).click());
+    await page.waitForSelector("#undoToast:not([hidden])");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await sleep(250);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const asks = await fetch(`${base}/api/inbox/asks?status=all`, { headers: { authorization: `Bearer ${inboxToken}` } }).then((r) => r.json()) as { asks: Array<{ cardId: string; status: string }> };
+    expect(asks.asks.find((ask) => ask.cardId === codeId)?.status === "pending", "visibility return did not flush an 8-second undo");
+    await page.locator("[data-testid=undo-btn]").click();
+    await waitForCard(page, codeId);
+    expect((await page.getAttribute("[data-testid=opt-left]", "aria-selected")) === "true", "undo retained the selected option");
+
+    // Clarify voice controls are mounted below the note and Settings reports live source/SSE state.
+    await page.locator("[data-testid=open-clarify-btn]").click();
+    await page.waitForSelector("#clarifyBackdrop:not([hidden])");
+    expect(await page.locator("[data-testid=clarify-voice-btn]").count() === 1, "clarify has a voice input button");
+    expect(await page.locator("[data-testid=clarify-voice-status]").count() === 1, "clarify has a voice status line");
+    await page.locator("#clarifyClose").click();
+    await page.locator("[data-testid=open-settings-btn]").click();
+    await page.waitForSelector("#settingsBackdrop:not([hidden])");
+    await page.waitForFunction(() => document.querySelector("#settingsInboxStatus")?.textContent === "有効");
+    expect(await page.getAttribute("#settingsSseStatus", "data-status") === "connected", "Settings receives connected SSE state");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Settings has no horizontal overflow");
+    await page.setViewportSize({ width: 320, height: 568 });
+    const settingsBox = await page.locator("#settingsSheet").boundingBox();
+    expect(settingsBox && settingsBox.x >= 0 && settingsBox.x + settingsBox.width <= 321, "Settings fits 320px width");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Settings has no 320px horizontal overflow");
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.locator("[data-testid=settings-notify-toggle]").click();
+    expect(await page.getAttribute("[data-testid=settings-notify-toggle]", "aria-checked") === "true", "notification preference turns on after explicit click");
+    await page.locator("[data-testid=settings-notify-toggle]").click();
+
+    // Test Card reaches the Inbox and appears in the live queue without a manual refresh.
+    await page.locator("[data-testid=settings-test-card]").click();
+    await page.waitForFunction(() => document.querySelector<HTMLElement>("#settingsBackdrop")?.hidden === true);
+    await page.waitForFunction(async () => {
+      const r = await fetch("/api/queue?mode=live");
+      const q = await r.json() as { cards?: Array<{ title: string }> };
+      return q.cards?.some((card) => card.title.includes("Test card"));
+    });
+    expect((await page.locator("[data-testid=deck-card]").getAttribute("data-card-id")) === codeId, "background sync keeps the active card");
+
+    // Locale switch translates card controls and sheet chrome, and survives a reload.
+    await page.locator("[data-testid=open-settings-btn]").click();
+    await page.locator("[data-testid=lang-opt-en]").click();
+    expect(await page.locator("[data-testid=card-original-btn]").textContent() === "Original", "card action translated to English");
+    expect((await page.locator("[data-testid=dock-comment-btn]").textContent())?.includes("Comment"), "dock label translated to English");
+    await page.reload({ waitUntil: "load" });
+    await page.waitForFunction(() => document.body.dataset.ready === "1");
+    expect(await page.locator("html").getAttribute("lang") === "en", "locale persists across reload");
+    expect(await page.locator("[data-testid=card-original-btn]").textContent() === "Original", "English card copy persists");
+    await screen(page, "412x915-en-main-card.png");
+
+    // Answer-history sheet can open from Settings; then capture both themes at all required viewports.
+    await page.locator("[data-testid=open-settings-btn]").click();
+    await page.locator("[data-testid=lang-opt-ja]").click();
+    await page.locator("[data-testid=settings-open-history]").click();
+    await page.waitForSelector("#historyBackdrop:not([hidden])");
+    await page.waitForSelector("#historyList .hist-row");
+    await page.locator("#historyClose").click();
+
+    const testCard = async (id: string) => gotoCard(page, id);
+    // At 320×568, the tall specimen keeps its glossary scrollable and still opens the single image.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await testCard(created.tall!);
+    expect(await page.getAttribute("[data-testid=deck-card]", "data-overflow") === "true", "tall card enters constrained overflow mode at 320×568");
+    expect(await page.locator("[data-testid=card-terms] .term").count() >= 4, "all glossary terms remain attached");
+    await page.locator("[data-testid=card-media]").click();
+    await page.waitForSelector("#fs:not([hidden])");
+    await page.locator("[data-testid=fs-close-btn]").click();
+    const overflowCdp = await context.newCDPSession(page);
+    const overflowImage = await page.locator("[data-testid=card-media]").boundingBox();
+    expect(overflowImage, "overflow card image is visible");
+    await overflowCdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: overflowImage!.x + overflowImage!.width / 2, y: overflowImage!.y + overflowImage!.height / 2, id: 3 }] });
+    await overflowCdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: overflowImage!.x + overflowImage!.width / 2 - 150, y: overflowImage!.y + overflowImage!.height / 2, id: 3 }] });
+    await overflowCdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForFunction((wanted) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") !== wanted, created.tall);
+    await page.locator("[data-testid=undo-btn]").click();
+    await waitForCard(page, created.tall!);
+    await overflowCdp.detach();
+    await page.setViewportSize({ width: 412, height: 915 });
+    for (const mode of ["light", "dark"] as const) {
+      await page.evaluate((m) => (window as unknown as { swipedeckPrefs?: { set: (v: { mode: string }) => void } }).swipedeckPrefs?.set({ mode: m }), mode);
+      await sleep(120);
+      for (const viewport of VIEWPORTS) {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        const prefix = `${viewport.label}-${mode}`;
+        await testCard(codeId);
+        await page.locator(".card-code-block summary").click();
+        await screen(page, `${prefix}-code-diff-countdown.png`);
+        await testCard(created.audio!);
+        expect(await page.locator("[data-testid=card-audio-toggle-0]").count() === 1, "single audio has inline play/pause");
+        expect(await page.locator("[data-testid=card-media-open-0]").count() === 1, "single audio has expand control");
+        await page.locator("[data-testid=card-audio-toggle-0]").click();
+        await page.waitForFunction(() => document.querySelector("[data-testid=card-audio-toggle-0]")?.getAttribute("aria-pressed") === "true");
+        await page.locator("[data-testid=card-audio-toggle-0]").click();
+        await page.waitForFunction(() => document.querySelector("[data-testid=card-audio-toggle-0]")?.getAttribute("aria-pressed") === "false");
+        await screen(page, `${prefix}-single-audio.png`);
+        await testCard(created.tall!);
+        expect(await page.locator("[data-testid=card-terms] .term").count() >= 4, "glossary terms remain in the tall card");
+        await screen(page, `${prefix}-tall-glossary.png`);
+        await page.locator("[data-testid=open-clarify-btn]").click();
+        await page.waitForSelector("#clarifyBackdrop:not([hidden])");
+        await screen(page, `${prefix}-clarify-voice.png`);
+        await page.locator("#clarifyClose").click();
+        await page.locator("[data-testid=open-settings-btn]").click();
+        await screen(page, `${prefix}-settings.png`);
+        await page.locator("#settingsClose").click();
+        await page.locator("[data-testid=open-settings-btn]").click();
+        await page.locator("[data-testid=settings-open-history]").click();
+        await page.waitForSelector("#historyBackdrop:not([hidden])");
+        await page.waitForSelector("#historyList .hist-row");
+        await screen(page, `${prefix}-history.png`);
+        await page.locator("#historyClose").click();
+      }
+    }
+
+    // Single image tap opens the fullscreen viewer; a horizontal swipe on the tall overflow card still decides.
+    await testCard(created.tall!);
+    await page.locator("[data-testid=card-media]").click();
+    await page.waitForSelector("#fs:not([hidden])");
+    expect(await page.locator("#fs img").count() === 1, "single attached image opens in fullscreen");
+    await page.locator("[data-testid=fs-close-btn]").click();
+    expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === created.tall, "fullscreen close leaves card selected");
+    const cdp = await context.newCDPSession(page);
+    const imageBox = await page.locator("[data-testid=card-media]").boundingBox();
+    expect(imageBox, "tall card image has a visible hit target");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: imageBox!.x + imageBox!.width / 2, y: imageBox!.y + imageBox!.height / 2, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: imageBox!.x + imageBox!.width / 2 - 150, y: imageBox!.y + imageBox!.height / 2, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForFunction((wanted) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") !== wanted, created.tall);
+    await page.locator("[data-testid=undo-btn]").click();
+    await waitForCard(page, created.tall!);
+
+    // Queue Zero exposes History directly; settle remaining Inbox asks through the real API.
+    while (Number(await page.textContent("#qCount")) > 0) {
+      const previousCount = Number(await page.textContent("#qCount"));
+      const response = await page.evaluate(async () => {
+        const queue = await (await fetch("/api/queue?mode=live")).json() as { cards: Array<{ id: string; botName: string; itemNumber: number }> };
+        const cardId = document.querySelector<HTMLElement>("[data-testid=deck-card]")?.dataset.cardId;
+        const card = queue.cards.find((item) => item.id === cardId);
+        if (!card) return { status: 0 };
+        const token = document.querySelector<HTMLMetaElement>('meta[name="swipedeck-token"]')?.content ?? "";
+        const r = await fetch("/api/decide", {
+          method: "POST",
+          headers: { "content-type": "application/json", "X-SwipeDeck-Token": token },
+          body: JSON.stringify({ cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", confirmLive: true, direction: "right" }),
+        });
+        return { status: r.status };
+      });
+      expect(response.status === 200, `answer endpoint accepted current card (${response.status})`);
+      await page.waitForFunction((n) => Number(document.querySelector("#qCount")?.textContent) < n, previousCount, { timeout: 8000 });
+    }
+    await page.waitForSelector("#queueZero:not([hidden])");
+    await page.waitForFunction(() => (window as unknown as { __badgeCalls: Array<string | number> }).__badgeCalls.at(-1) === "clear");
+    await page.locator("[data-testid=qz-history-btn]").click();
+    await page.waitForSelector("#historyBackdrop:not([hidden])");
+    await page.waitForFunction(() => document.querySelectorAll("#historyList .hist-row").length > 0);
+    expect(await page.locator("#historyList .hist-row").count() > 0, "Queue Zero opens populated answer history");
+    await page.locator("#historyClose").click();
+
+    expect(pageErrors.length === 0, `browser errors: ${pageErrors.join("; ")}`);
+    await context.close();
+    console.log(`Wave 3 feature E2E passed; screenshots: ${SHOTS}`);
+  } finally {
+    await browser?.close();
+    server.stop(true);
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

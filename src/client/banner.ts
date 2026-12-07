@@ -2,6 +2,7 @@
 // above the card (z-index in styles.css). Text only (textContent).
 
 import { $ } from "./dom";
+import { t } from "./i18n";
 
 export type BannerTone = "info" | "ok" | "error";
 
@@ -21,10 +22,10 @@ export function showMessage(text: string | null, tone: BannerTone = "info", auto
   const dismissible = !!text && (tone === "error" || tone === "ok");
   if (dismissible) {
     arenaMsg.tabIndex = 0;
-    arenaMsg.setAttribute("aria-label", `${tone === "error" ? "エラー" : "お知らせ"}: ${text}（Enter・Space・Esc で閉じる）`);
+    arenaMsg.setAttribute("aria-label", `${tone === "error" ? t("banner.error") : t("banner.notice")}: ${text}${t("banner.dismissHint")}`);
   } else {
     arenaMsg.removeAttribute("tabindex");
-    arenaMsg.setAttribute("aria-label", "読み込み状態");
+    arenaMsg.setAttribute("aria-label", t("banner.loading"));
   }
   if (text && autoClearMs > 0) {
     msgTimer = window.setTimeout(() => {

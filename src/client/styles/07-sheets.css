@@ -228,6 +228,9 @@
 
 /* Clarify + Lexicon Sheets */
 .cv-sheet-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
+.cv-sheet-body .dr-voice { flex: none; }
+.history-sheet { min-height: min(60dvh, 360px); }
+.history-sheet .cv-sheet-body { flex: 1 1 auto; }
 .cv-sheet h3 { margin: 4px 0 0; font-size: 12px; font-weight: 750; }
 .reasons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .reason {

@@ -80,7 +80,7 @@ function lexRow(e: LexiconEntry, i: number): HTMLElement {
   w.textContent = e.word;
   const meta = document.createElement("small");
   meta.className = "lex-meta";
-  meta.textContent = `${e.count} 回 · ${e.source} · ${e.added}`;
+  meta.textContent = t("lex.meta", { count: e.count, source: e.source, date: e.added });
   head.append(w, meta);
   li.appendChild(head);
   if (lexEditing && sameWord(lexEditing, e.word)) {
@@ -90,13 +90,13 @@ function lexRow(e: LexiconEntry, i: number): HTMLElement {
     inp.type = "text";
     inp.maxLength = 200;
     inp.value = e.note;
-    inp.placeholder = "平易な説明";
-    inp.setAttribute("aria-label", `${e.word} の説明`);
+    inp.placeholder = t("lex.notePlaceholder");
+    inp.setAttribute("aria-label", t("lex.wordExplanation", { word: e.word }));
     inp.setAttribute("data-testid", "lex-note-input");
     const save = document.createElement("button");
     save.type = "button";
     save.className = "btn ink sm";
-    save.textContent = "保存";
+    save.textContent = t("lex.save");
     save.dataset.lexAct = "save";
     save.setAttribute("data-testid", "lex-note-save");
     row.append(inp, save);
@@ -104,7 +104,7 @@ function lexRow(e: LexiconEntry, i: number): HTMLElement {
   } else {
     const n = document.createElement("p");
     n.className = `lex-note${e.note ? "" : " pending"}`;
-    n.textContent = e.note || "説明なし（言い直し待ち）";
+    n.textContent = e.note || t("lex.noExplanation");
     li.appendChild(n);
   }
   const acts = document.createElement("div");
@@ -119,11 +119,11 @@ function lexRow(e: LexiconEntry, i: number): HTMLElement {
     b.setAttribute("data-testid", `lex-${act}-${e.known ? "k" : "u"}${i}`);
     acts.appendChild(b);
   };
-  if (e.known) btn("unknown", "知らないに戻す", `${e.word} を知らない言葉に戻す`);
-  else btn("known", "分かった", `${e.word} を、もう知っている言葉に移す`, "primary");
-  btn("edit", "説明を直す", `${e.word} の説明を直す`);
+  if (e.known) btn("unknown", t("lex.unknownAgain"), t("lex.unknownAria", { word: e.word }));
+  else btn("known", t("lex.known"), t("lex.knownAria", { word: e.word }), "primary");
+  btn("edit", t("lex.edit"), t("lex.editAria", { word: e.word }));
   const armed = lexArmedRemove !== null && sameWord(lexArmedRemove, e.word);
-  btn("remove", armed ? "もう一度で削除" : "削除", `${e.word} を辞書から消す`, armed ? "danger" : "");
+  btn("remove", armed ? t("lex.deleteAgain") : t("lex.delete"), t("lex.deleteAria", { word: e.word }), armed ? "danger" : "");
   li.appendChild(acts);
   return li;
 }
@@ -141,8 +141,8 @@ export function renderLexicon(): void {
     }
     list.forEach((e, i) => ul.appendChild(lexRow(e, i)));
   };
-  fill("lexUnknown", lexEntries.filter((e) => !e.known), "まだありません。「分からん」で選んだ言葉がここに入ります");
-  fill("lexKnown", lexEntries.filter((e) => e.known), "まだありません");
+  fill("lexUnknown", lexEntries.filter((e) => !e.known), t("lex.emptyUnknown"));
+  fill("lexKnown", lexEntries.filter((e) => e.known), t("lex.emptyKnown"));
 }
 
 export function openLexicon(): void {

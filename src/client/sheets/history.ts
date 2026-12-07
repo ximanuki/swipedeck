@@ -4,9 +4,19 @@
 import type { HistoryKind, HistoryRecord, HistorySource } from "../../shared/types";
 import { fetchHistory } from "../api";
 import { t } from "../i18n";
+import { bindBackdropDismiss } from "../backdrop";
+import { $ } from "../dom";
+import { hideSheet, registerSheet, showSheet } from "./base";
 
-const SOURCE_LABEL: Record<HistorySource, string> = { orca: "Orca", inbox: "Inbox", sandbox: "Demo" };
-const KIND_JA: Record<HistoryKind, string> = { decide: "決裁", clarify: "分からん", comment: "コメント", cancelled: "取り消し" };
+const SOURCE_LABEL: Record<HistorySource, string> = { orca: "Orca", inbox: "Inbox", sandbox: "" };
+const KIND_KEY: Record<HistoryKind, string> = {
+  decide: "history.kind.decide",
+  clarify: "history.kind.clarify",
+  comment: "history.kind.comment",
+  cancelled: "history.kind.cancelled",
+};
+let historyBackdrop: HTMLElement | null = null;
+let historyItems: HistoryRecord[] = [];
 
 /** "HH:MM" for today, else "M/D HH:MM" (local time). */
 export function formatAnsweredAt(ms: number, now = Date.now()): string {
@@ -27,7 +37,7 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
   head.className = "hist-head";
   const badge = document.createElement("span");
   badge.className = `hist-src src-${r.source}`;
-  badge.textContent = SOURCE_LABEL[r.source] ?? r.source;
+  badge.textContent = r.source === "sandbox" ? t("history.source.sandbox") : SOURCE_LABEL[r.source] ?? r.source;
   const who = document.createElement("b");
   who.className = "hist-who";
   who.textContent = `${r.agent} #${r.itemNumber}`;
@@ -43,7 +53,7 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
   sum.className = "hist-summary";
   const kind = document.createElement("span");
   kind.className = "hist-kind";
-  kind.textContent = KIND_JA[r.kind] ?? r.kind;
+  kind.textContent = t(KIND_KEY[r.kind]);
   sum.append(kind, document.createTextNode(` ${r.summary}`));
   li.append(head, title, sum);
   return li;
@@ -51,6 +61,7 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
 
 /** Fills `list` with the records (or an empty-state row). */
 export function renderHistoryList(list: HTMLElement, items: HistoryRecord[], now = Date.now()): void {
+  historyItems = items;
   list.replaceChildren();
   if (!items.length) {
     const li = document.createElement("li");
@@ -75,4 +86,27 @@ export async function loadHistoryInto(list: HTMLElement, limit = 20): Promise<Hi
     list.replaceChildren(li);
     return [];
   }
+}
+
+export async function openHistory(): Promise<void> {
+  if (!historyBackdrop) return;
+  showSheet(historyBackdrop);
+  const list = $("historyList");
+  list.replaceChildren();
+  const loading = document.createElement("li");
+  loading.className = "hist-empty";
+  loading.textContent = t("load.queue");
+  list.appendChild(loading);
+  await loadHistoryInto(list);
+}
+
+export function initHistorySheet(): HTMLElement {
+  historyBackdrop = registerSheet($("historyBackdrop"));
+  $("qzHistory").addEventListener("click", () => void openHistory());
+  $("historyClose").addEventListener("click", () => hideSheet(historyBackdrop!));
+  bindBackdropDismiss(historyBackdrop, () => hideSheet(historyBackdrop!));
+  document.addEventListener("swipedeck:locale", () => {
+    if (!historyBackdrop?.hidden) renderHistoryList($("historyList"), historyItems);
+  });
+  return historyBackdrop;
 }

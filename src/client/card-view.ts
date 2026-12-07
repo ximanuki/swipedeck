@@ -7,8 +7,9 @@ import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, PlainOption 
 import { choiceForPick, needsHold } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
 import { avatarImg } from "./avatars";
-import { t } from "./i18n";
+import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
+import { classifyDiffLine, formatCountdown } from "./feature-utils";
 
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
 export interface CardUi {
@@ -119,6 +120,40 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
+export function renderCodeBlock(block: NonNullable<Card["layers"]["codeBlocks"]>[number]): HTMLDetailsElement {
+  const details = el("details", "card-code-block");
+  details.setAttribute("data-testid", "card-code-block");
+  const summary = el("summary", "code-summary");
+  summary.append(el("span", "code-label", block.label || t("code.untitled")));
+  if (block.lang) summary.appendChild(el("span", "code-lang", block.lang));
+  const lines = block.content.split("\n");
+  summary.appendChild(el("span", "code-count", t("code.lineCount", { n: lines.length })));
+  const pre = el("pre", "code-pre");
+  pre.setAttribute("tabindex", "0");
+  pre.setAttribute("aria-label", t("code.blockAria", { lang: block.lang || t("code.plain") }));
+  const code = el("code");
+  const diff = block.lang?.toLowerCase() === "diff" || lines.some((line) => line.startsWith("@@"));
+  for (const line of lines) {
+    const row = el("span");
+    if (diff) {
+      const kind = classifyDiffLine(line);
+      if (kind !== "plain") row.classList.add(`diff-${kind}`);
+    }
+    row.textContent = line;
+    code.appendChild(row);
+  }
+  pre.appendChild(code);
+  details.append(summary, pre);
+  return details;
+}
+
+export function updateCountdownBadge(badge: HTMLElement, expiresAt: number, now = Date.now()): void {
+  const remaining = expiresAt - now;
+  badge.textContent = formatCountdown(expiresAt, getLocale(), now);
+  badge.dataset.urgent = String(remaining > 0 && remaining <= 60_000);
+  badge.dataset.expired = String(remaining <= 0);
+}
+
 function tapButton(act: string, cls: string, text: string, label: string, testid = `card-${act}-btn`): HTMLButtonElement {
   const b = el("button", cls, text);
   b.type = "button";
@@ -143,7 +178,7 @@ export function appendRichText(parent: HTMLElement, raw: string): void {
     a.href = seg.href;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
-    a.title = `${seg.href}（新しいタブで開く）`;
+    a.title = `${seg.href} (${t("common.openNewTab")})`;
     a.setAttribute("data-testid", "inline-link");
     parent.appendChild(a);
   }
@@ -175,7 +210,7 @@ export function cardLinksStrip(card: Card): HTMLElement | null {
   if (!urls.length) return null;
   const nav = el("nav", "card-links");
   nav.setAttribute("data-testid", "card-links");
-  nav.setAttribute("aria-label", "リンク（新しいタブで開く）");
+  nav.setAttribute("aria-label", `${t("original.links")} (${t("common.openNewTab")})`);
   for (const u of urls) {
     const a = el("a", "card-link-pill");
     a.href = u.href;
@@ -183,7 +218,7 @@ export function cardLinksStrip(card: Card): HTMLElement | null {
     a.rel = "noopener noreferrer";
     a.title = u.href;
     a.setAttribute("data-testid", "card-link-pill");
-    a.setAttribute("aria-label", `${u.label}（新しいタブで開く）`);
+    a.setAttribute("aria-label", `${u.label} (${t("common.openNewTab")})`);
     a.append(externalIcon(), el("span", "clp-text", u.label));
     nav.appendChild(a);
   }
@@ -192,8 +227,8 @@ export function cardLinksStrip(card: Card): HTMLElement | null {
 
 export function reversibleText(p: PlainOption | undefined): string | null {
   if (!p) return null;
-  if (p.reversible === "no") return "戻せない";
-  if (p.reversible === "yes") return "戻せる";
+  if (p.reversible === "no") return t("common.reversible.no");
+  if (p.reversible === "yes") return t("common.reversible.yes");
   return null;
 }
 
@@ -218,11 +253,11 @@ function plainLines(c: ChoiceOption): HTMLElement[] {
     row.append(el("strong", "opt-k", k), document.createTextNode(v));
     out.push(row);
   };
-  if (p?.effect) line("起きる", p.effect);
-  else if (!p && c.detail) line("起きる", c.detail);
+  if (p?.effect) line(t("card.effect"), p.effect);
+  else if (!p && c.detail) line(t("card.effect"), c.detail);
   if (p?.botDoes) line("Bot", p.botDoes);
-  if (p?.youDo) line("あなた", p.youDo, /何もしない/.test(p.youDo) ? " none" : " you");
-  if (p?.reversible === "no" && p.why) line("理由", p.why, " why");
+  if (p?.youDo) line(t("card.you"), p.youDo, /何もしない|nothing/i.test(p.youDo) ? " none" : " you");
+  if (p?.reversible === "no" && p.why) line(t("card.reason"), p.why, " why");
   return out;
 }
 
@@ -241,7 +276,7 @@ function optionHead(item: OptionItem, selected: boolean): HTMLElement {
     left.appendChild(dot);
   }
   const right = el("div", "opt-head-r");
-  if (c.recommended) right.appendChild(el("span", "opt-rec", "推奨"));
+  if (c.recommended) right.appendChild(el("span", "opt-rec", t("card.recommended")));
   const rev = reversibleText(c.plain);
   if (rev) {
     const isNo = c.plain!.reversible === "no";
@@ -265,7 +300,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
   const ol = el("ol", `opts${compact ? " compact" : ""}`);
   ol.setAttribute("data-testid", "layer2");
   ol.setAttribute("role", "listbox");
-  ol.setAttribute("aria-label", "選択肢と、選ぶと起きること");
+  ol.setAttribute("aria-label", t("card.optionsAria"));
 
   for (const item of items) {
     const selected = !!active && samePick(active.pick, item.pick);
@@ -280,7 +315,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
     btn.setAttribute("role", "option");
     btn.setAttribute("aria-selected", String(selected));
     btn.setAttribute("data-testid", item.dir ? `opt-${item.dir}` : `opt-more-${item.moreIndex}`);
-    btn.setAttribute("aria-label", `${item.num} ${item.choice.label}${item.choice.recommended ? "（推奨）" : ""}${needsHold(item.choice) ? "（戻せない）" : ""}`);
+    btn.setAttribute("aria-label", `${item.num} ${item.choice.label}${item.choice.recommended ? ` (${t("card.recommended")})` : ""}${needsHold(item.choice) ? ` (${t("common.reversible.no")})` : ""}`);
     btn.appendChild(optionHead(item, selected));
 
     if (selected) {
@@ -307,7 +342,7 @@ function layerOne(card: Card, compact: boolean): HTMLElement {
   sec.setAttribute("data-testid", "layer1");
   const seqRaw = !L.plain && isSequence(card);
   if (!L.plain) {
-    const np = el("p", "l1-noplain", seqRaw ? "Bot の要約なし · 原文の問いを順に表示" : "Bot の要約なし · 原文の問いをそのまま表示");
+    const np = el("p", "l1-noplain", t(seqRaw ? "card.noPlain.sequence" : "card.noPlain"));
     np.setAttribute("data-testid", "no-plain");
     sec.appendChild(np);
   }
@@ -327,24 +362,24 @@ function layerOne(card: Card, compact: boolean): HTMLElement {
     p.append(el("span", "l1-k", k), val);
     sec.appendChild(p);
   };
-  row("stopped", "止まっている", L.stopped, "card-stopped");
-  row("reassure", "安心材料", L.reassurance, "card-reassurance");
+  row("stopped", t("card.stopped"), L.stopped, "card-stopped");
+  row("reassure", t("card.reassurance"), L.reassurance, "card-reassurance");
   if (L.terms.length) {
     const dl = el("dl", "l1-terms");
     dl.setAttribute("data-testid", "card-terms");
-    dl.setAttribute("aria-label", "用語");
-    L.terms.forEach((t, i) => {
-      const d = el("div", `term${t.source === "lexicon" ? " lex" : ""}`);
+    dl.setAttribute("aria-label", t("card.terms"));
+    L.terms.forEach((term, i) => {
+      const d = el("div", `term${term.source === "lexicon" ? " lex" : ""}`);
       const dd = el("dd");
-      appendRichText(dd, t.note);
-      if (t.source === "lexicon") {
+      appendRichText(dd, term.note);
+      if (term.source === "lexicon") {
         d.setAttribute("data-testid", `lex-term-${i}`);
-        const b = tapButton("term-known", "term-known", "分かった", `${t.word} を「もう知っている言葉」に移す`, `term-known-${i}`);
-        b.dataset.word = t.word;
-        dd.prepend(el("span", "lex-badge", "辞書"));
-        d.append(el("dt", "", t.word), dd, b);
+        const b = tapButton("term-known", "term-known", t("card.termKnown"), t("card.termKnownAria", { word: term.word }), `term-known-${i}`);
+        b.dataset.word = term.word;
+        dd.prepend(el("span", "lex-badge", t("card.lexicon")));
+        d.append(el("dt", "", term.word), dd, b);
       } else {
-        d.append(el("dt", "", t.word), dd);
+        d.append(el("dt", "", term.word), dd);
       }
       dl.appendChild(d);
     });
@@ -358,13 +393,13 @@ function sequenceBar(card: Card, ui: CardUi): HTMLElement {
   const wrap = el("section", "seq");
   wrap.setAttribute("data-testid", "seq");
   const bar = el("div", "seq-bar");
-  const step = el("span", "seq-step", `問い ${ui.step + 1} / ${n}`);
+  const step = el("span", "seq-step", t("card.questionStep", { step: ui.step + 1, n }));
   step.setAttribute("data-testid", "seq-step");
   const dots = el("span", "seq-dots");
   dots.setAttribute("aria-hidden", "true");
   for (let i = 0; i < n; i++) dots.appendChild(el("i", i < ui.step ? "done" : i === ui.step ? "now" : ""));
   bar.append(step, dots);
-  if (ui.step > 0) bar.appendChild(tapButton("back", "seq-back", "← 前の問い", "前の問いに戻る"));
+  if (ui.step > 0) bar.appendChild(tapButton("back", "seq-back", t("card.previousQuestion"), t("card.previousQuestionAria")));
   wrap.appendChild(bar);
   for (let i = 0; i < ui.step; i++) {
     const pick = ui.picks[i];
@@ -408,7 +443,7 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   const mode = confirmModeFor(card, ui);
   const hard = mode === "direct-hold";
   const showDot = mode === "direct-hold" || mode === "review-hold";
-  const label = mode === "next" ? "次の問いへ" : mode === "review-hold" ? "確認して確定" : hard ? "長押しで確定" : "この選択で決定";
+  const label = mode === "next" ? t("card.confirmNext") : mode === "review-hold" ? t("card.confirmReview") : hard ? t("card.confirmHold") : t("card.confirmChoice");
   const hintText = mode === "next" ? "NEXT" : mode === "review-hold" ? "REVIEW" : hard ? "HOLD 0.65s" : "TAP";
 
   const btn = el("button", "card-confirm-bar");
@@ -417,7 +452,7 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   btn.dataset.irreversible = String(hard);
   btn.dataset.confirmMode = mode;
   btn.setAttribute("data-testid", "card-confirm-btn");
-  btn.setAttribute("aria-label", hard ? "長押しで確定（0.65 秒）" : label);
+  btn.setAttribute("aria-label", hard ? t("card.holdAria") : label);
 
   const sweep = el("span", "hold-sweep");
   sweep.setAttribute("aria-hidden", "true");
@@ -443,7 +478,7 @@ function inCardBottomRow(card: Card, ui: CardUi, pos: CardPosition): HTMLElement
   const sw = el("div", "card-in-switcher");
   sw.setAttribute("data-testid", "card-in-switcher");
   sw.setAttribute("role", "group");
-  sw.setAttribute("aria-label", "カード切替");
+  sw.setAttribute("aria-label", t("card.switcherAria"));
 
   const single = pos.total <= 1;
   const prev = el("button", "in-sw-btn");
@@ -451,7 +486,7 @@ function inCardBottomRow(card: Card, ui: CardUi, pos: CardPosition): HTMLElement
   prev.dataset.tap = "";
   prev.dataset.act = "prev-card";
   prev.setAttribute("data-testid", "card-in-prev-btn");
-  prev.setAttribute("aria-label", "前のカードへ");
+  prev.setAttribute("aria-label", t("card.previousCard"));
   prev.disabled = single;
   prev.appendChild(chevronSvg("prev"));
 
@@ -463,7 +498,7 @@ function inCardBottomRow(card: Card, ui: CardUi, pos: CardPosition): HTMLElement
   next.dataset.tap = "";
   next.dataset.act = "next-card";
   next.setAttribute("data-testid", "card-in-next-btn");
-  next.setAttribute("aria-label", "次のカードへ");
+  next.setAttribute("aria-label", t("card.nextCard"));
   next.disabled = single;
   next.appendChild(chevronSvg("next"));
 
@@ -510,10 +545,19 @@ export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos
 
   const actions = el("div", "head-actions");
   actions.append(
-    tapButton("original", "pill-act", "原文", "原文とリンクを開く", "card-original-btn"),
+    tapButton("original", "pill-act", t("card.original"), t("card.originalAria"), "card-original-btn"),
   );
 
-  head.append(face, who, actions);
+  const metaWrap = el("div", "card-meta-wrap");
+  metaWrap.appendChild(who);
+  if (typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt)) {
+    const countdown = el("span", "card-countdown");
+    countdown.setAttribute("data-testid", "card-countdown");
+    countdown.setAttribute("role", "timer");
+    updateCountdownBadge(countdown, card.expiresAt);
+    metaWrap.appendChild(countdown);
+  }
+  head.append(face, metaWrap, actions);
   root.appendChild(head);
 
   // Middle scrollable container (overflow stays hidden on normal screens; enables vertical scroll ONLY on constrained screens like 320×568)
@@ -528,11 +572,11 @@ export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos
     const left = el("span", "risk-left");
     const dot = el("span", "signal-dot");
     dot.setAttribute("aria-hidden", "true");
-    left.append(dot, el("span", "", "戻せない選択肢あり"));
-    r.append(left, el("span", "risk-hint", "長押しで確定"));
+    left.append(dot, el("span", "", t("card.irreversibleOptions")));
+    r.append(left, el("span", "risk-hint", t("card.riskHint")));
     scroll.appendChild(r);
   } else if (card.risk.suspected) {
-    const r = el("div", "risk-note", "注意: 公開・本番などの語あり（戻せるか未記載）");
+    const r = el("div", "risk-note", t("card.riskSuspected"));
     r.setAttribute("data-testid", "risk-note");
     scroll.appendChild(r);
   }
@@ -544,6 +588,7 @@ export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos
   }
 
   scroll.appendChild(layerOne(card, false));
+  for (const block of card.layers.codeBlocks ?? []) scroll.appendChild(renderCodeBlock(block));
   const links = cardLinksStrip(card);
   if (links) scroll.appendChild(links);
   if (isSequence(card)) scroll.appendChild(sequenceBar(card, ui));
@@ -552,7 +597,7 @@ export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos
   if (ui.note) {
     const n = el("p", "note-chip");
     n.setAttribute("data-testid", "card-note");
-    n.append(el("strong", "", "ひとこと"), document.createTextNode(" "));
+    n.append(el("strong", "", t("card.note")), document.createTextNode(" "));
     appendRichText(n, ui.note);
     scroll.appendChild(n);
   }
@@ -576,17 +621,17 @@ export function renderOriginal(body: HTMLElement, card: Card): void {
     return s;
   };
   const orig = card.layers.original || card.body || card.gist;
-  const s1 = sec("Bot の原文");
+  const s1 = sec(t("original.botText"));
   const pre = el("p", "or-text");
-  appendRichText(pre, orig || "（原文なし）");
+  appendRichText(pre, orig || t("original.none"));
   pre.setAttribute("data-testid", "orig-text");
   s1.appendChild(pre);
 
   const qs = card.questions.length ? card.questions : [{ index: 0, prompt: card.question, choices: card.choices, more: [] }];
-  const s2 = sec("選択肢の中身");
+  const s2 = sec(t("original.options"));
   qs.forEach((q, qi) => {
     if (qs.length > 1 || q.prompt) {
-      const qp = el("p", "or-q", qs.length > 1 ? `問い ${qi + 1}: ` : "");
+      const qp = el("p", "or-q", qs.length > 1 ? `${t("card.questionStep", { step: qi + 1, n: qs.length })}: ` : "");
       appendRichText(qp, q.prompt);
       s2.appendChild(qp);
     }
@@ -600,7 +645,7 @@ export function renderOriginal(body: HTMLElement, card: Card): void {
     for (const [mark, c] of all) {
       const li = el("li");
       const b = el("b", "", `${mark} `);
-      appendRichText(b, `${c.label}${c.recommended ? "（推奨）" : ""}`);
+      appendRichText(b, `${c.label}${c.recommended ? ` (${t("card.recommended")})` : ""}`);
       li.append(b);
       if (c.detail) {
         const d = el("span");
@@ -613,7 +658,7 @@ export function renderOriginal(body: HTMLElement, card: Card): void {
   });
 
   if (card.layers.terms.length) {
-    const s3 = sec("用語");
+    const s3 = sec(t("original.term"));
     const dl = el("dl", "or-terms");
     for (const t of card.layers.terms) {
       const dd = el("dd");
@@ -625,13 +670,13 @@ export function renderOriginal(body: HTMLElement, card: Card): void {
   if (card.doneMeans) {
     const done = el("p", "or-text");
     appendRichText(done, card.doneMeans);
-    sec("完了の定義").appendChild(done);
+    sec(t("original.doneMeans")).appendChild(done);
   }
 
-  const s4 = sec("リンク");
+  const s4 = sec(t("original.links"));
   const ul = el("ul", "or-links");
   ul.setAttribute("data-testid", "orig-links");
-  if (!card.links.length) ul.appendChild(el("li", "none", "リンクなし"));
+  if (!card.links.length) ul.appendChild(el("li", "none", t("original.noLinks")));
   for (const l of card.links) {
     const li = el("li");
     const href = sanitizeHttpUrl(l.url);

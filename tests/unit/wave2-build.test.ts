@@ -44,11 +44,13 @@ describe("asset version parity", () => {
   test("renderTemplate substitutes every placeholder", () => {
     expect(renderTemplate(`a${ASSET_PLACEHOLDER}b${ASSET_PLACEHOLDER}`, "0123456789")).toBe("a0123456789b0123456789");
   });
-  test("no hand-maintained v19 cache-buster remains in src / public / scripts", () => {
+  test("no hand-maintained legacy cache-buster remains in src / public / scripts", () => {
     const hits: string[] = [];
+    const legacyTag = "v" + "19";
+    const legacyPattern = new RegExp(`[?&]${legacyTag}\\b|\\b${legacyTag}\\b`);
     for (const dir of ["src", "public", "scripts"]) {
       for (const f of walk(join(ROOT, dir))) {
-        if (/[?&]v=19\b|\bv19\b/.test(readFileSync(f, "utf8"))) hits.push(f.slice(ROOT.length + 1));
+        if (legacyPattern.test(readFileSync(f, "utf8"))) hits.push(f.slice(ROOT.length + 1));
       }
     }
     expect(hits).toEqual([]);

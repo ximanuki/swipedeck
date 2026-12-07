@@ -76,12 +76,12 @@ export function renderMediaStrip(media: MediaAsset[]): HTMLElement {
   wrap.setAttribute("data-testid", "card-media-strip-wrap");
 
   const meta = el("div", "cm-strip-meta");
-  meta.append(el("span", "cm-strip-count", `添付 ${media.length} 件`), el("span", "cm-strip-hint", "横スクロール · タップで全画面"));
+  meta.append(el("span", "cm-strip-count", t("media.attachments", { n: media.length })), el("span", "cm-strip-hint", t("media.stripHint")));
 
   const strip = el("div", "card-media-strip");
   strip.setAttribute("data-testid", "card-media-strip");
   strip.setAttribute("role", "list");
-  strip.setAttribute("aria-label", `添付メディア（${media.length} 件）`);
+  strip.setAttribute("aria-label", t("media.stripAria", { n: media.length }));
 
   media.forEach((m, idx) => {
     const item = el("div", `cm-tile kind-${m.kind}`);
@@ -99,7 +99,7 @@ export function renderMediaStrip(media: MediaAsset[]): HTMLElement {
     } else {
       const openBtn = tapControl(el("button", "cm-tile-btn"), "open-media", idx);
       openBtn.setAttribute("data-testid", `card-media-open-${idx}`);
-      openBtn.setAttribute("aria-label", `${idx + 1}/${media.length} ${m.name} を全画面で開く`);
+      openBtn.setAttribute("aria-label", t("media.openIndex", { n: idx + 1, total: media.length, name: m.name }));
       openBtn.appendChild(renderMedia(m));
       if (m.kind === "video") {
         const playMark = el("span", "cm-video-mark");

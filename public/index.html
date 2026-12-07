@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=b4844d9e0f" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=b4844d9e0f" />
-<link rel="apple-touch-icon" href="/icons/icon-192.png?v=b4844d9e0f" />
-<script src="/skin-init.js?v=b4844d9e0f"></script>
-<link rel="stylesheet" href="/styles.css?v=b4844d9e0f" />
-<script type="module" src="/dist/app.js?v=b4844d9e0f"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=5df39bbc93" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=5df39bbc93" />
+<link rel="apple-touch-icon" href="/icons/icon-192.png?v=5df39bbc93" />
+<script src="/skin-init.js?v=5df39bbc93"></script>
+<link rel="stylesheet" href="/styles.css?v=5df39bbc93" />
+<script type="module" src="/dist/app.js?v=5df39bbc93"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -28,104 +28,105 @@
           <rect x="4" y="21.3" width="18.5" height="5.2" rx="2.6" fill="currentColor" opacity="0.34"/>
         </svg>
       </div>
-      <span class="q-count" data-testid="queue-count" role="status" aria-label="残り件数">残 <b id="qCount">0</b></span>
+      <span class="q-count" data-testid="queue-count" role="status" aria-label="残り件数" data-i18n-aria="html.remaining"><span data-i18n="html.remainingShort">残</span> <b id="qCount">0</b></span>
     </div>
     <div class="top-right">
-      <button type="button" class="icon-btn" id="refreshQueue" data-testid="refresh-queue-btn" aria-label="最新の判断待ちを再取得">
+      <button type="button" class="icon-btn" id="refreshQueue" data-testid="refresh-queue-btn" aria-label="最新の判断待ちを再取得" data-i18n-aria="html.refresh">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
           <polyline points="21 3 21 9 15 9"/>
         </svg>
       </button>
-      <button type="button" class="icon-btn" id="openSettings" data-testid="open-settings-btn" aria-label="設定を開く" aria-haspopup="dialog" aria-expanded="false">
+      <button type="button" class="icon-btn" id="openSettings" data-testid="open-settings-btn" aria-label="設定を開く" data-i18n-aria="html.openSettings" aria-haspopup="dialog" aria-expanded="false">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
   </header>
 
-  <nav class="ledbar" id="ledbar" data-testid="bot-led-bar" aria-label="Bot の状態と絞り込み"></nav>
+  <nav class="ledbar" id="ledbar" data-testid="bot-led-bar" aria-label="Bot の状態と絞り込み" data-i18n-aria="html.ledbar"></nav>
 
-  <main class="arena" id="arena" data-testid="swipe-arena" aria-label="スワイプ領域">
-    <div class="dir-pill dt-up" id="dtUp" data-testid="dt-up" role="note" aria-label="上">↑</div>
-    <div class="dir-pill dt-down" id="dtDown" data-testid="dt-down" role="note" aria-label="下">↓</div>
-    <div class="dir-pill dt-left" id="dtLeft" data-testid="dt-left" role="note" aria-label="左">←</div>
-    <div class="dir-pill dt-right" id="dtRight" data-testid="dt-right" role="note" aria-label="右">→</div>
+  <main class="arena" id="arena" data-testid="swipe-arena" aria-label="スワイプ領域" data-i18n-aria="html.arena">
+    <div class="dir-pill dt-up" id="dtUp" data-testid="dt-up" role="note" aria-label="上" data-i18n-aria="drag.up">↑</div>
+    <div class="dir-pill dt-down" id="dtDown" data-testid="dt-down" role="note" aria-label="下" data-i18n-aria="drag.down">↓</div>
+    <div class="dir-pill dt-left" id="dtLeft" data-testid="dt-left" role="note" aria-label="左" data-i18n-aria="drag.left">←</div>
+    <div class="dir-pill dt-right" id="dtRight" data-testid="dt-right" role="note" aria-label="右" data-i18n-aria="drag.right">→</div>
     <div class="card-back-2" id="cardBack2" aria-hidden="true"></div>
     <div class="card-back-1" id="cardBack1" aria-hidden="true"></div>
     <div class="card-under" id="cardUnder" aria-hidden="true"></div>
-    <article class="card" id="card" data-testid="deck-card" role="group" aria-roledescription="判断カード" aria-label="カード" hidden></article>
-    <section class="queue-zero" id="queueZero" data-testid="queue-zero" role="region" aria-label="キューゼロ" hidden>
+    <article class="card" id="card" data-testid="deck-card" role="group" aria-roledescription="判断カード" aria-label="カード" data-i18n-aria="html.cardRole" hidden></article>
+    <section class="queue-zero" id="queueZero" data-testid="queue-zero" role="region" aria-label="キューゼロ" data-i18n-aria="html.queueZero" hidden>
       <div class="qz-mark" aria-hidden="true">0</div>
       <h2 class="qz-title">QUEUE ZERO</h2>
       <p class="qz-sub" id="qzSub">判断待ちはすべて片付きました。</p>
       <div class="qz-bots" id="qzBots" aria-hidden="true"></div>
       <dl class="qz-stats">
-        <div><dt>処理済み</dt><dd id="qzDone">0</dd></div>
-        <div><dt>最大コンボ</dt><dd id="qzCombo">0</dd></div>
+       <div><dt data-i18n="html.processed">処理済み</dt><dd id="qzDone">0</dd></div>
+       <div><dt data-i18n="html.maxCombo">最大コンボ</dt><dd id="qzCombo">0</dd></div>
       </dl>
       <div class="qz-actions">
-        <button type="button" class="btn ink" id="qzRefresh" data-testid="qz-refresh-btn" aria-label="キューを再取得">再取得</button>
+        <button type="button" class="btn ink" id="qzRefresh" data-testid="qz-refresh-btn" aria-label="キューを再取得" data-i18n="html.refresh" data-i18n-aria="html.queueRefresh">再取得</button>
+        <button type="button" class="btn paper" id="qzHistory" data-testid="qz-history-btn" aria-label="回答履歴を開く" data-i18n="qz.history" data-i18n-aria="qz.historyAria">回答履歴</button>
       </div>
     </section>
     <div class="arena-msg" id="arenaMsg" data-testid="arena-message" role="status" aria-label="読み込み状態" hidden></div>
   </main>
 
   <footer class="dock" id="dock" data-testid="bottom-dock">
-    <div class="dock-grid" role="toolbar" aria-label="カードの道具">
-      <button type="button" class="dock-btn dock-undo" id="dockUndo" data-testid="dock-undo-btn" aria-label="直前の操作を戻す">戻す</button>
-      <button type="button" class="dock-btn dock-lex" id="openLexicon" data-testid="open-lexicon-btn" aria-label="用語辞書を開く">辞書</button>
-      <button type="button" class="dock-btn dock-clarify" id="openClarify" data-testid="open-clarify-btn" aria-label="分からん：分からない理由を選んで言い直しを頼む">分からん</button>
+    <div class="dock-grid" role="toolbar" aria-label="カードの道具" data-i18n-aria="html.dock">
+      <button type="button" class="dock-btn dock-undo" id="dockUndo" data-testid="dock-undo-btn" aria-label="直前の操作を戻す" data-i18n-aria="html.undo">戻す</button>
+      <button type="button" class="dock-btn dock-lex" id="openLexicon" data-testid="open-lexicon-btn" aria-label="用語辞書を開く" data-i18n="dock.lex" data-i18n-aria="html.lexicon">辞書</button>
+      <button type="button" class="dock-btn dock-clarify" id="openClarify" data-testid="open-clarify-btn" aria-label="分からん：分からない理由を選んで言い直しを頼む" data-i18n="dock.clarify" data-i18n-aria="html.clarify">分からん</button>
       <button type="button" class="dock-btn dock-comment" id="openNoteDock" data-testid="dock-comment-btn" data-has-note="false" aria-label="コメント：決定にひとこと添える">
         <svg class="dock-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span class="dock-comment-label">コメント</span>
+        <span class="dock-comment-label" data-i18n="dock.comment">コメント</span>
         <span class="note-dot" aria-hidden="true"></span>
       </button>
     </div>
   </footer>
 </div>
 
-<div class="undo-toast" id="undoToast" data-testid="undo-toast" role="status" aria-label="送信待ち" hidden>
+<div class="undo-toast" id="undoToast" data-testid="undo-toast" role="status" aria-label="送信待ち" data-i18n-aria="html.undoPending" hidden>
   <div class="ut-row">
     <span class="ut-av" id="undoAv" aria-hidden="true"></span><span class="ut-label" id="undoLabel">送信待ち</span>
     <span class="ut-secs" id="undoSecs" data-testid="undo-secs">あと 8 秒</span>
   </div>
   <div class="ut-bar" aria-hidden="true"><i id="undoBar"></i></div>
   <div class="ut-actions">
-    <button type="button" class="btn ut-undo" id="undoBtn" data-testid="undo-btn" aria-label="取り消す">取り消す</button>
-    <button type="button" class="btn ut-send" id="sendNowBtn" data-testid="send-now-btn" aria-label="今すぐ送る">今すぐ送る</button>
+    <button type="button" class="btn ut-undo" id="undoBtn" data-testid="undo-btn" aria-label="取り消す" data-i18n="toast.undo" data-i18n-aria="toast.undo">取り消す</button>
+    <button type="button" class="btn ut-send" id="sendNowBtn" data-testid="send-now-btn" aria-label="今すぐ送る" data-i18n="toast.sendNow" data-i18n-aria="toast.sendNow">今すぐ送る</button>
   </div>
 </div>
 
-<div class="fs" id="fs" data-testid="fullscreen-modal" role="dialog" aria-modal="true" aria-label="メディアビューアー" hidden>
+<div class="fs" id="fs" data-testid="fullscreen-modal" role="dialog" aria-modal="true" aria-label="メディアビューアー" data-i18n-aria="html.fullscreen" hidden>
   <div class="fs-stage" id="fsStage" data-testid="fs-stage">
     <div class="fs-zoom" id="fsZoom">
-      <div class="fs-frame" id="fsFrame" data-testid="fs-media-frame" role="region" aria-label="全画面メディア"></div>
+      <div class="fs-frame" id="fsFrame" data-testid="fs-media-frame" role="region" aria-label="全画面メディア" data-i18n-aria="html.fullscreenMedia"></div>
     </div>
   </div>
   <div class="fs-hud-top" id="fsHudTop">
     <span class="fs-counter" id="fsCounter" data-testid="fs-counter">1 / 1</span>
     <span class="fs-kind-badge" id="fsKind" data-testid="fs-kind">写真</span>
-    <span class="fs-title" id="fsTitle" data-testid="fs-title" role="heading" aria-level="2" aria-label="全画面のカード名"></span>
-    <button type="button" class="fs-close" id="fsClose" data-testid="fs-close-btn" aria-label="ビューアーを閉じる">
+    <span class="fs-title" id="fsTitle" data-testid="fs-title" role="heading" aria-level="2" aria-label="全画面のカード名" data-i18n-aria="fullscreen.titleAria"></span>
+    <button type="button" class="fs-close" id="fsClose" data-testid="fs-close-btn" aria-label="ビューアーを閉じる" data-i18n-aria="html.closeViewer">
       <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
     </button>
   </div>
   <div class="fs-hud-bot" id="fsHudBot">
     <div class="fs-nav-row" id="fsNavRow" hidden>
-      <button type="button" class="fs-nav fs-prev" id="fsPrev" data-testid="fs-prev-btn" aria-label="前のメディア">
+      <button type="button" class="fs-nav fs-prev" id="fsPrev" data-testid="fs-prev-btn" aria-label="前のメディア" data-i18n-aria="html.mediaPrev">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
       </button>
-      <div class="fs-strip" id="fsStrip" data-testid="fs-filmstrip" role="tablist" aria-label="メディア一覧"></div>
-      <button type="button" class="fs-nav fs-next" id="fsNext" data-testid="fs-next-btn" aria-label="次のメディア">
+      <div class="fs-strip" id="fsStrip" data-testid="fs-filmstrip" role="tablist" aria-label="メディア一覧" data-i18n-aria="html.mediaList"></div>
+      <button type="button" class="fs-nav fs-next" id="fsNext" data-testid="fs-next-btn" aria-label="次のメディア" data-i18n-aria="html.mediaNext">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
       </button>
     </div>
     <div class="fs-controls">
-      <span class="fs-hint" id="fsHint" data-testid="fs-hint" role="note" aria-label="全画面の操作">左右フリックで切替・下フリックで閉じる</span>
+      <span class="fs-hint" id="fsHint" data-testid="fs-hint" role="note" aria-label="全画面の操作" data-i18n-aria="html.fullscreenControls">左右フリックで切替・下フリックで閉じる</span>
       <div class="fs-pills">
-        <button type="button" class="fs-pill" id="fsRotate" data-testid="fs-rotate-btn" aria-label="縦横切替">縦横切替</button>
-        <button type="button" class="fs-pill" id="fsZoomReset" data-testid="fs-zoom-reset-btn" aria-label="等倍に戻す" hidden>等倍戻す <b id="fsZoomVal">1.0×</b></button>
-        <button type="button" class="fs-pill accent" id="fsComment" data-testid="fs-comment-btn" aria-label="コメント・メモを開く">コメント</button>
+        <button type="button" class="fs-pill" id="fsRotate" data-testid="fs-rotate-btn" aria-label="縦横切替" data-i18n="fullscreen.switchOrientation">縦横切替</button>
+        <button type="button" class="fs-pill" id="fsZoomReset" data-testid="fs-zoom-reset-btn" aria-label="等倍に戻す" hidden><span data-i18n="fullscreen.zoomReset">等倍戻す</span> <b id="fsZoomVal">1.0×</b></button>
+        <button type="button" class="fs-pill accent" id="fsComment" data-testid="fs-comment-btn" aria-label="コメント・メモを開く" data-i18n="dock.comment" data-i18n-aria="html.commentOpen">コメント</button>
       </div>
     </div>
   </div>
@@ -136,13 +137,13 @@
   <div class="glow g-left" id="gLeft"></div>
   <div class="glow g-up" id="gUp"></div>
   <div class="glow g-down" id="gDown"></div>
-  <div class="spotlight" id="spotlight" data-testid="pull-spotlight" role="status" aria-label="引っ張り中の選択肢" hidden>
+  <div class="spotlight" id="spotlight" data-testid="pull-spotlight" role="status" aria-label="引っ張り中の選択肢" data-i18n-aria="html.pullChoice" hidden>
     <div class="sp-head"><span class="sp-arrow" id="spArrow">→</span><span class="sp-kind" id="spKind">推奨</span><span class="sp-state" id="spState">もう少し</span></div>
     <div class="sp-label" id="spLabel" data-testid="spotlight-label"></div>
     <div class="sp-detail" id="spDetail" data-testid="spotlight-detail"></div>
     <div class="sp-meter" aria-hidden="true"><i id="spMeter"></i></div>
   </div>
-  <div class="wall-bump" id="wallBump" data-testid="wall-bump" role="status" aria-label="選択肢なし" hidden>選択肢なし</div>
+  <div class="wall-bump" id="wallBump" data-testid="wall-bump" role="status" aria-label="選択肢なし" data-i18n="html.noChoice" data-i18n-aria="html.noChoice" hidden>選択肢なし</div>
   <div class="fx-layer" id="fxLayer"></div>
 </div>
 
@@ -152,10 +153,10 @@
     <div class="dr-grip" aria-hidden="true"></div>
     <header class="st-head">
       <div class="st-title-wrap">
-        <h2 id="settingsTitle">設定</h2>
+        <h2 id="settingsTitle" data-i18n="settings.title">設定</h2>
         <span class="st-eyebrow">PREFERENCES</span>
       </div>
-      <button type="button" class="st-close" id="settingsClose" data-testid="settings-close-btn" aria-label="設定を閉じる">
+      <button type="button" class="st-close" id="settingsClose" data-testid="settings-close-btn" aria-label="設定を閉じる" data-i18n-aria="html.settingsClose">
         <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
       </button>
     </header>
@@ -163,10 +164,10 @@
     <div class="st-body">
       <div class="st-group">
         <div class="st-row-head">
-          <span class="st-label">カラースキーム</span>
+          <span class="st-label" data-i18n="settings.colorScheme">カラースキーム</span>
           <span class="st-meta" id="settingsPresetMeta">01 Smoke · LIGHT</span>
         </div>
-        <div class="st-scheme-grid" id="schemeGrid" role="radiogroup" aria-label="カラースキーム">
+        <div class="st-scheme-grid" id="schemeGrid" role="radiogroup" aria-label="カラースキーム" data-i18n-aria="settings.schemeGridAria">
           <button type="button" class="st-scheme-btn" role="radio" data-scheme-opt="smoke" data-testid="scheme-opt-smoke" aria-checked="true" aria-label="01 Smoke">
             <span class="st-sw st-sw-smoke" aria-hidden="true"><i></i></span>
             <span class="st-scheme-text"><span class="st-scheme-code">01</span><span class="st-style-name">Smoke</span></span>
@@ -187,7 +188,7 @@
             <span class="st-sw st-sw-plum" aria-hidden="true"><i></i></span>
             <span class="st-scheme-text"><span class="st-scheme-code">05</span><span class="st-style-name">Plum</span></span>
           </button>
-          <button type="button" class="st-scheme-btn" role="radio" data-scheme-opt="custom" data-testid="scheme-opt-custom" aria-checked="false" aria-label="Custom（色を自分で選ぶ）">
+          <button type="button" class="st-scheme-btn" role="radio" data-scheme-opt="custom" data-testid="scheme-opt-custom" aria-checked="false" aria-label="Custom（色を自分で選ぶ）" data-i18n-aria="settings.customSchemeAria">
             <span class="st-sw st-sw-custom" aria-hidden="true">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.4" fill="currentColor"/><circle cx="15" cy="17" r="2.4" fill="currentColor"/></svg>
             </span>
@@ -195,11 +196,11 @@
           </button>
         </div>
 
-        <div class="cs-panel" id="customSchemePanel" data-testid="custom-scheme-panel" role="group" aria-label="Custom の色（ライト・ダーク別に保存）" hidden>
+        <div class="cs-panel" id="customSchemePanel" data-testid="custom-scheme-panel" role="group" aria-label="Custom の色（ライト・ダーク別に保存）" data-i18n-aria="settings.customStatus" hidden>
           <div class="cs-row">
             <div class="cs-row-text">
-              <label class="cs-label" for="customCanvasHex">背景（キャンバス）</label>
-              <span class="cs-sub">外枠・上部バー</span>
+              <label class="cs-label" for="customCanvasHex" data-i18n="settings.canvas">背景（キャンバス）</label>
+              <span class="cs-sub" data-i18n="settings.colorCanvasSub">外枠・上部バー</span>
             </div>
             <div class="cs-field">
               <label class="cs-color" style="--swatch: #F2F2F4">
@@ -210,8 +211,8 @@
           </div>
           <div class="cs-row">
             <div class="cs-row-text">
-              <label class="cs-label" for="customCardHex">カード</label>
-              <span class="cs-sub">質問カード・シート</span>
+              <label class="cs-label" for="customCardHex" data-i18n="settings.card">カード</label>
+              <span class="cs-sub" data-i18n="settings.colorCardSub">質問カード・シート</span>
             </div>
             <div class="cs-field">
               <label class="cs-color" style="--swatch: #FFFFFF">
@@ -222,8 +223,8 @@
           </div>
           <div class="cs-row">
             <div class="cs-row-text">
-              <label class="cs-label" for="customTextHex">文字</label>
-              <span class="cs-sub">見出し・本文・アイコン</span>
+              <label class="cs-label" for="customTextHex" data-i18n="settings.text">文字</label>
+              <span class="cs-sub" data-i18n="settings.colorTextSub">見出し・本文・アイコン</span>
             </div>
             <div class="cs-field">
               <label class="cs-color" style="--swatch: #111113">
@@ -234,8 +235,8 @@
           </div>
           <div class="cs-row">
             <div class="cs-row-text">
-              <label class="cs-label" for="customAccentHex">アクセント</label>
-              <span class="cs-sub">選択枠・確定ボタン</span>
+              <label class="cs-label" for="customAccentHex" data-i18n="settings.accent">アクセント</label>
+              <span class="cs-sub" data-i18n="settings.colorAccentSub">選択枠・確定ボタン</span>
             </div>
             <div class="cs-field">
               <label class="cs-color" style="--swatch: #1A427A">
@@ -245,15 +246,15 @@
             </div>
           </div>
           <div class="cs-guard">
-            <span class="cs-label" id="customGuardLabel">自動補正<small>読みにくさを防ぐ</small></span>
+            <span class="cs-label" id="customGuardLabel"><span data-i18n="settings.autoGuard">自動補正</span><small data-i18n="settings.improveReadability">読みにくさを防ぐ</small></span>
             <span class="cs-badge" id="customContrastBadge" data-testid="custom-contrast-badge" data-grade="aaa">対比 18.9:1 AAA</span>
             <button type="button" class="cs-switch" id="customGuardToggle" data-testid="custom-guard-toggle" role="switch" aria-checked="false" aria-labelledby="customGuardLabel"></button>
           </div>
           <details class="cs-adv" id="customAdvDetails" data-testid="custom-adv-details">
-            <summary><span class="cs-adv-title">詳細パーツ（枠線・選択肢・ドック）</span><span class="cs-adv-count" id="customAdvCount" data-active="false">自動</span></summary>
+            <summary><span class="cs-adv-title" data-i18n="settings.customAdjust">詳細パーツ（枠線・選択肢・ドック）</span><span class="cs-adv-count" id="customAdvCount" data-active="false">自動</span></summary>
             <div class="cs-adv-grid">
               <div class="cs-adv-item" data-adv-item="border" data-auto="true">
-                <span class="cs-sub">枠線</span>
+                 <span class="cs-sub" data-i18n="settings.border">枠線</span>
                 <div class="cs-adv-ctrl">
                   <label class="cs-color">
                     <input type="color" data-adv-color="border" data-testid="adv-border-color" aria-label="枠線の色を選ぶ" value="#808080" />
@@ -263,7 +264,7 @@
                 </div>
               </div>
               <div class="cs-adv-item" data-adv-item="optionBg" data-auto="true">
-                <span class="cs-sub">選択肢面</span>
+                 <span class="cs-sub" data-i18n="settings.optionSurface">選択肢面</span>
                 <div class="cs-adv-ctrl">
                   <label class="cs-color">
                     <input type="color" data-adv-color="optionBg" data-testid="adv-optionBg-color" aria-label="選択肢面の色を選ぶ" value="#808080" />
@@ -273,7 +274,7 @@
                 </div>
               </div>
               <div class="cs-adv-item" data-adv-item="optionSelectedBg" data-auto="true">
-                <span class="cs-sub">選択中面</span>
+                 <span class="cs-sub" data-i18n="settings.selectedSurface">選択中面</span>
                 <div class="cs-adv-ctrl">
                   <label class="cs-color">
                     <input type="color" data-adv-color="optionSelectedBg" data-testid="adv-optionSelectedBg-color" aria-label="選択中面の色を選ぶ" value="#808080" />
@@ -283,7 +284,7 @@
                 </div>
               </div>
               <div class="cs-adv-item" data-adv-item="dockBg" data-auto="true">
-                <span class="cs-sub">下部ドック</span>
+                 <span class="cs-sub" data-i18n="settings.dock">下部ドック</span>
                 <div class="cs-adv-ctrl">
                   <label class="cs-color">
                     <input type="color" data-adv-color="dockBg" data-testid="adv-dockBg-color" aria-label="下部ドックの色を選ぶ" value="#808080" />
@@ -295,30 +296,61 @@
             </div>
           </details>
           <div class="cs-foot">
-            <select class="cs-copy" id="customCopyPreset" data-testid="custom-copy-preset" aria-label="既存案からコピー">
-              <option value="">既存案からコピー…</option>
+            <select class="cs-copy" id="customCopyPreset" data-testid="custom-copy-preset" aria-label="既存案からコピー" data-i18n-aria="settings.copyPreset">
+              <option value="" data-i18n="settings.copyPresetOption">既存案からコピー…</option>
               <option value="smoke">Smoke</option>
               <option value="sage">Sage</option>
               <option value="cobalt">Cobalt</option>
               <option value="sand">Sand</option>
               <option value="plum">Plum</option>
             </select>
-            <button type="button" class="cs-reset" id="customSchemeReset" data-testid="custom-scheme-reset" aria-label="今の明暗の Custom を初期値に戻す">初期値に戻す</button>
+            <button type="button" class="cs-reset" id="customSchemeReset" data-testid="custom-scheme-reset" aria-label="今の明暗の Custom を初期値に戻す" data-i18n="settings.reset" data-i18n-aria="html.customReset">初期値に戻す</button>
           </div>
         </div>
       </div>
 
+      <section class="st-group" id="settingsStatus" data-testid="settings-status" aria-label="接続状態" data-i18n-aria="settings.statusAria">
+        <div class="st-row-head"><span class="st-label" data-i18n="settings.status">接続状態</span></div>
+        <div class="st-status-list">
+          <div class="st-status-row"><span data-i18n="settings.orca">Orca</span><span class="st-status-value" id="settingsOrcaStatus">—</span></div>
+          <div class="st-status-row"><span data-i18n="settings.inbox">汎用受信箱</span><span class="st-status-value" id="settingsInboxStatus">—</span></div>
+          <div class="st-status-row"><span data-i18n="settings.liveSse">リアルタイム同期</span><span class="conn-status" id="settingsSseStatus" data-status="connecting">connecting</span></div>
+        </div>
+      </section>
+
+      <div class="st-group">
+        <div class="st-row-head"><span class="st-label" data-i18n="settings.language">表示言語</span></div>
+        <div class="st-seg" id="languageSeg" role="group" aria-label="表示言語" data-i18n-aria="settings.language">
+          <button type="button" class="st-seg-btn" data-lang-opt="ja" data-testid="lang-opt-ja" aria-pressed="true" data-i18n="settings.languageJa">日本語</button>
+          <button type="button" class="st-seg-btn" data-lang-opt="en" data-testid="lang-opt-en" aria-pressed="false" data-i18n="settings.languageEn">English</button>
+        </div>
+      </div>
+
+      <div class="st-list">
+        <button type="button" class="st-item st-item-btn" id="settingsTestCard" data-testid="settings-test-card">
+          <span class="st-item-title" id="settingsTestCardLabel" data-i18n="settings.testCard">テストカードを受け取る</span>
+          <span class="st-item-right">›</span>
+        </button>
+        <button type="button" class="st-item st-item-btn" id="settingsNotify" data-testid="settings-notify-toggle" role="switch" aria-checked="false" aria-label="新着通知" data-i18n-aria="settings.notifyAria">
+          <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span></span>
+          <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
+        </button>
+        <button type="button" class="st-item st-item-btn" id="settingsOpenHistory" data-testid="settings-open-history">
+          <span class="st-item-title" data-i18n="settings.history">回答履歴を開く</span><span class="st-item-right">›</span>
+        </button>
+      </div>
+
       <div class="st-group">
         <div class="st-row-head">
-          <span class="st-label">明暗トーン</span>
-          <span class="st-meta">5 案 + Custom</span>
+          <span class="st-label" data-i18n="settings.tone">明暗トーン</span>
+          <span class="st-meta" data-i18n="settings.5plusCustom">5 案 + Custom</span>
         </div>
-        <div class="st-seg" id="modeSeg" role="radiogroup" aria-label="明暗トーン">
+        <div class="st-seg" id="modeSeg" role="radiogroup" aria-label="明暗トーン" data-i18n-aria="settings.modeSegAria">
           <button type="button" class="st-seg-btn" role="radio" data-mode-opt="light" data-testid="mode-opt-light" aria-checked="true">
-            <span class="st-chip-light" aria-hidden="true"></span>ライト
+            <span class="st-chip-light" aria-hidden="true"></span><span data-i18n="settings.light">ライト</span>
           </button>
           <button type="button" class="st-seg-btn" role="radio" data-mode-opt="dark" data-testid="mode-opt-dark" aria-checked="false">
-            <span class="st-chip-dark" aria-hidden="true"></span>ダーク
+            <span class="st-chip-dark" aria-hidden="true"></span><span data-i18n="settings.dark">ダーク</span>
           </button>
         </div>
       </div>
@@ -327,18 +359,18 @@
         <div class="st-item">
           <div class="st-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="14" y2="18"/></svg>
-            <span class="st-item-title">文字密度</span>
+            <span class="st-item-title" data-i18n="settings.density">文字密度</span>
           </div>
-          <div class="st-inline-seg" id="densitySeg" role="radiogroup" aria-label="文字密度">
-            <button type="button" class="st-inline-btn" role="radio" data-density-opt="standard" data-testid="density-standard" aria-checked="true">標準</button>
-            <button type="button" class="st-inline-btn" role="radio" data-density-opt="relaxed" data-testid="density-relaxed" aria-checked="false">ゆったり</button>
+          <div class="st-inline-seg" id="densitySeg" role="radiogroup" aria-label="文字密度" data-i18n-aria="settings.densitySegAria">
+            <button type="button" class="st-inline-btn" role="radio" data-density-opt="standard" data-testid="density-standard" aria-checked="true" data-i18n="settings.standard">標準</button>
+            <button type="button" class="st-inline-btn" role="radio" data-density-opt="relaxed" data-testid="density-relaxed" aria-checked="false" data-i18n="settings.relaxed">ゆったり</button>
           </div>
         </div>
 
-        <button type="button" class="st-item st-item-btn" id="settingsSound" data-testid="settings-sound-toggle" role="switch" aria-checked="true" aria-label="効果音・触覚フィードバック">
+        <button type="button" class="st-item st-item-btn" id="settingsSound" data-testid="settings-sound-toggle" role="switch" aria-checked="true" aria-label="効果音・触覚フィードバック" data-i18n-aria="settings.soundLabel">
           <span class="st-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-            <span class="st-item-title">効果音・触覚</span>
+            <span class="st-item-title" data-i18n="settings.soundTitle">効果音・触覚</span>
           </span>
           <span class="st-switch-wrap">
             <span class="st-switch-state" id="settingsSoundLabel">ON</span>
@@ -346,10 +378,10 @@
           </span>
         </button>
 
-        <button type="button" class="st-item st-item-btn" id="settingsOpenLexicon" data-testid="settings-open-lexicon" aria-label="用語辞書を開く">
+        <button type="button" class="st-item st-item-btn" id="settingsOpenLexicon" data-testid="settings-open-lexicon" aria-label="用語辞書を開く" data-i18n-aria="settings.lexiconTitle">
           <span class="st-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            <span class="st-item-title">用語辞書を開く</span>
+            <span class="st-item-title" data-i18n="settings.lexiconTitle">用語辞書を開く</span>
           </span>
           <span class="st-item-right">
             <span class="st-count-pill" id="settingsLexCount">0語</span>
@@ -367,17 +399,17 @@
     <header class="dr-head">
       <h2 id="drawerTitle" data-i18n="drawer.title">コメント・メモ</h2>
       <div class="dr-head-acts">
-        <button type="button" class="btn paper sm" id="noteClear" data-testid="note-clear-btn" aria-label="メモを消す" hidden>消す</button>
-        <button type="button" class="btn paper sm" id="drawerClose" data-testid="comment-close-btn" aria-label="閉じる">閉じる</button>
+        <button type="button" class="btn paper sm" id="noteClear" data-testid="note-clear-btn" aria-label="メモを消す" data-i18n="drawer.clearNote" data-i18n-aria="html.noteClear" hidden>消す</button>
+        <button type="button" class="btn paper sm" id="drawerClose" data-testid="comment-close-btn" aria-label="閉じる" data-i18n="drawer.close" data-i18n-aria="html.drawerClose">閉じる</button>
       </div>
     </header>
     <p class="dr-target" id="drawerTarget" data-testid="comment-target" role="note" aria-label="コメント・メモの宛先"></p>
-    <div class="dr-chips" id="drawerChips" role="group" aria-label="クイック指示"></div>
+    <div class="dr-chips" id="drawerChips" role="group" aria-label="クイック指示" data-i18n-aria="drawer.quickActions"></div>
     <label class="dr-label" for="commentInput" data-i18n="drawer.label">コメント・メモ（決定に添えるか、そのまま返信できます）</label>
     <textarea id="commentInput" data-testid="comment-input" rows="3" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文" data-i18n-placeholder="drawer.placeholder" data-i18n-aria="drawer.inputAria"></textarea>
     <div class="dr-voice">
-      <button type="button" class="voice-btn" id="voiceBtn" data-testid="voice-btn" aria-label="音声入力を開始" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="voiceBtnText">音声入力</span></button>
-      <span class="voice-status" id="voiceStatus" data-testid="voice-status" role="status" aria-label="音声入力の状態" data-i18n="voice.idle">日本語（ja-JP）で聞き取ります</span>
+      <button type="button" class="voice-btn" id="voiceBtn" data-testid="voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="voiceBtnText" data-i18n="voice.label">音声入力</span></button>
+      <span class="voice-status" id="voiceStatus" data-testid="voice-status" role="status" aria-label="音声入力の状態" data-i18n="voice.idle" data-i18n-aria="drawer.voiceStatusAria">日本語（ja-JP）で聞き取ります</span>
     </div>
     <div class="dr-actions">
       <button type="button" class="btn paper" id="noteSave" data-testid="note-save-btn" aria-label="決定に添えるメモとして保存" data-i18n="drawer.saveNote" data-i18n-aria="drawer.saveNoteAria">メモとして添える</button>
@@ -390,8 +422,8 @@
   <section class="orig-sheet" id="origSheet" data-testid="orig-sheet" role="dialog" aria-modal="true" aria-labelledby="origTitle">
     <div class="dr-grip" aria-hidden="true"></div>
     <header class="dr-head">
-      <h2 id="origTitle">原文</h2>
-      <button type="button" class="btn paper sm" id="origClose" data-testid="orig-close-btn" aria-label="原文を閉じる">閉じる</button>
+      <h2 id="origTitle" data-i18n="card.original">原文</h2>
+      <button type="button" class="btn paper sm" id="origClose" data-testid="orig-close-btn" aria-label="原文を閉じる" data-i18n="original.close" data-i18n-aria="html.originalClose">閉じる</button>
     </header>
     <div class="orig-body" id="origBody" data-testid="orig-body"></div>
   </section>
@@ -399,60 +431,76 @@
 
 <div class="sheet-backdrop" id="holdBackdrop" hidden>
   <section class="hold-sheet" id="holdSheet" data-testid="hold-sheet" role="alertdialog" aria-modal="true" aria-labelledby="holdTitle">
-    <h2 id="holdTitle"><span class="signal-dot-inline" aria-hidden="true"></span>戻せない操作です</h2>
-    <p class="hold-lead">次の答えを Bot に送ります。送ったあとは取り消せない操作が始まります。</p>
+    <h2 id="holdTitle"><span class="signal-dot-inline" aria-hidden="true"></span><span data-i18n="hold.title">戻せない操作です</span></h2>
+    <p class="hold-lead" data-i18n="hold.lead">次の答えを Bot に送ります。送ったあとは取り消せない操作が始まります。</p>
     <ul class="hold-list" id="holdList" data-testid="hold-list"></ul>
     <p class="hold-note" id="holdNote" data-testid="hold-note" hidden></p>
-    <button type="button" class="hold-btn" id="holdBtn" data-testid="hold-btn" aria-label="押さえて確定。押し続けると送信します" data-state="idle">
+    <button type="button" class="hold-btn" id="holdBtn" data-testid="hold-btn" aria-label="押さえて確定。押し続けると送信します" data-i18n-aria="hold.buttonAria" data-state="idle">
       <span class="hold-sweep" id="holdFill" aria-hidden="true"></span>
       <span class="cta-dot" aria-hidden="true"></span>
-      <span class="hold-text" id="holdBtnText">長押しで確定（0.65 秒）</span>
+      <span class="hold-text" id="holdBtnText" data-i18n="card.confirmHold">長押しで確定</span>
     </button>
-    <button type="button" class="btn paper block" id="holdCancel" data-testid="hold-cancel-btn" aria-label="送らずに戻る">やめる（送らない）</button>
+    <button type="button" class="btn paper block" id="holdCancel" data-testid="hold-cancel-btn" aria-label="送らずに戻る" data-i18n="hold.cancel" data-i18n-aria="html.holdCancel">やめる（送らない）</button>
   </section>
 </div>
 
 <div class="sheet-backdrop" id="clarifyBackdrop" hidden>
   <section class="cv-sheet clarify-sheet" id="clarifySheet" data-testid="clarify-sheet" role="dialog" aria-modal="true" aria-labelledby="clarifyTitle">
     <header class="dr-head">
-      <h2 id="clarifyTitle">分からん — どこが？</h2>
-      <button type="button" class="btn paper sm" id="clarifyClose" data-testid="clarify-close-btn" aria-label="閉じる">閉じる</button>
+      <h2 id="clarifyTitle" data-i18n="clarify.title">分からん — どこが？</h2>
+      <button type="button" class="btn paper sm" id="clarifyClose" data-testid="clarify-close-btn" aria-label="閉じる" data-i18n="drawer.close" data-i18n-aria="html.drawerClose">閉じる</button>
     </header>
     <div class="cv-sheet-body" id="clarifyBody">
       <p class="dr-target" id="clarifyTarget" data-testid="clarify-target"></p>
-      <div class="reasons" id="clarifyReasons" role="radiogroup" aria-label="分からない理由"></div>
+      <div class="reasons" id="clarifyReasons" role="radiogroup" aria-label="分からない理由" data-i18n-aria="clarify.reasonsAria"></div>
       <section class="term-pick" id="termPick" data-testid="term-pick" hidden>
-        <h3>知らない言葉（いくつでも）</h3>
-        <div class="term-chips" id="termChips" role="group" aria-label="言葉の候補"></div>
+        <h3 data-i18n="clarify.termsTitle">知らない言葉（いくつでも）</h3>
+        <div class="term-chips" id="termChips" role="group" aria-label="言葉の候補" data-i18n-aria="clarify.termsAria"></div>
         <div class="term-add">
-          <input type="text" id="termInput" data-testid="term-input" maxlength="40" placeholder="ほかの言葉を入れる" aria-label="分からない言葉を入れる" />
-          <button type="button" class="btn paper sm" id="termAdd" data-testid="term-add-btn" aria-label="言葉を足す">足す</button>
+          <input type="text" id="termInput" data-testid="term-input" maxlength="40" placeholder="ほかの言葉を入れる" aria-label="分からない言葉を入れる" data-i18n-placeholder="clarify.termInputPlaceholder" data-i18n-aria="clarify.termInputAria" />
+          <button type="button" class="btn paper sm" id="termAdd" data-testid="term-add-btn" aria-label="言葉を足す" data-i18n="html.addTerm" data-i18n-aria="html.addTerm">足す</button>
         </div>
       </section>
-      <label class="dr-label" for="clarifyNote">ひとこと（任意）</label>
-      <textarea id="clarifyNote" data-testid="clarify-note" rows="2" placeholder="例: 結局、私は何をすればいい？" aria-label="補足"></textarea>
+      <label class="dr-label" for="clarifyNote" data-i18n="clarify.noteLabel">ひとこと（任意）</label>
+      <textarea id="clarifyNote" data-testid="clarify-note" rows="2" placeholder="例: 結局、私は何をすればいい？" aria-label="補足" data-i18n-placeholder="clarify.notePlaceholder" data-i18n-aria="clarify.noteAria"></textarea>
+      <div class="dr-voice">
+        <button type="button" class="voice-btn" id="clarifyVoiceBtn" data-testid="clarify-voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="clarifyVoiceBtnText" data-i18n="voice.label">音声入力</span></button>
+        <span class="voice-status" id="clarifyVoiceStatus" data-testid="clarify-voice-status" role="status" data-i18n="voice.idle">日本語（ja-JP）で聞き取ります</span>
+      </div>
     </div>
-    <button type="button" class="btn ink block" id="clarifySend" data-testid="clarify-send-btn" aria-label="言い直しを頼む" disabled>言い直しを頼んで次へ</button>
+    <button type="button" class="btn ink block" id="clarifySend" data-testid="clarify-send-btn" aria-label="言い直しを頼む" data-i18n="clarify.send" data-i18n-aria="clarify.sendAria" disabled>言い直しを頼んで次へ</button>
+  </section>
+</div>
+
+<div class="sheet-backdrop" id="historyBackdrop" hidden>
+  <section class="cv-sheet history-sheet" id="historySheet" data-testid="history-sheet" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <header class="dr-head">
+      <h2 id="historyTitle" data-i18n="history.title">回答履歴</h2>
+      <button type="button" class="btn paper sm" id="historyClose" data-testid="history-close-btn" aria-label="閉じる" data-i18n="drawer.close" data-i18n-aria="html.historyClose">閉じる</button>
+    </header>
+    <div class="cv-sheet-body">
+      <ul class="hist-list" id="historyList" data-testid="history-list" aria-live="polite"></ul>
+    </div>
   </section>
 </div>
 
 <div class="sheet-backdrop" id="lexBackdrop" hidden>
   <section class="cv-sheet lex-sheet" id="lexSheet" data-testid="lex-sheet" role="dialog" aria-modal="true" aria-labelledby="lexTitle">
     <header class="dr-head">
-      <h2 id="lexTitle">用語辞書</h2>
-      <button type="button" class="btn paper sm" id="lexClose" data-testid="lex-close-btn" aria-label="辞書を閉じる">閉じる</button>
+      <h2 id="lexTitle" data-i18n="lex.title">用語辞書</h2>
+      <button type="button" class="btn paper sm" id="lexClose" data-testid="lex-close-btn" aria-label="辞書を閉じる" data-i18n="drawer.close" data-i18n-aria="lex.close">閉じる</button>
     </header>
     <p class="lex-where" id="lexWhere" data-testid="lex-where"></p>
     <div class="cv-sheet-body" id="lexBody">
       <div class="lex-add">
-        <input type="text" id="lexWord" data-testid="lex-word-input" maxlength="40" placeholder="知らない言葉" aria-label="辞書に足す言葉" />
-        <input type="text" id="lexNoteIn" data-testid="lex-note-new" maxlength="200" placeholder="説明（任意）" aria-label="言葉の説明" />
-        <button type="button" class="btn ink sm" id="lexAdd" data-testid="lex-add-btn" aria-label="知らない言葉に足す">足す</button>
+        <input type="text" id="lexWord" data-testid="lex-word-input" maxlength="40" placeholder="知らない言葉" aria-label="辞書に足す言葉" data-i18n-placeholder="lex.wordPlaceholder" data-i18n-aria="lex.wordAria" />
+        <input type="text" id="lexNoteIn" data-testid="lex-note-new" maxlength="200" placeholder="説明（任意）" aria-label="言葉の説明" data-i18n-placeholder="lex.noteInputPlaceholder" data-i18n-aria="lex.noteInputAria" />
+        <button type="button" class="btn ink sm" id="lexAdd" data-testid="lex-add-btn" aria-label="知らない言葉に足す" data-i18n="html.addTerm" data-i18n-aria="lex.addAria">足す</button>
       </div>
       <p class="lex-msg" id="lexMsg" data-testid="lex-msg" role="status" hidden></p>
-      <h3 class="lex-h">知らない言葉 <small>Bot は注を付けるか言い換える</small></h3>
+      <h3 class="lex-h"><span data-i18n="lex.unknownHeading">知らない言葉</span><small data-i18n="lex.unknownSub">Bot は注を付けるか言い換える</small></h3>
       <ul class="lex-list" id="lexUnknown" data-testid="lex-unknown"></ul>
-      <h3 class="lex-h">もう知っている言葉 <small>注は不要</small></h3>
+      <h3 class="lex-h"><span data-i18n="lex.knownHeading">もう知っている言葉</span><small data-i18n="lex.knownSub">注は不要</small></h3>
       <ul class="lex-list" id="lexKnown" data-testid="lex-known"></ul>
     </div>
   </section>
