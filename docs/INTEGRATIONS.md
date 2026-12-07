@@ -1,78 +1,167 @@
 # AI エージェントとつなぐ（MCP ＆ HTTP Inbox）
 
-SWIPEDECK は Orca の Bot に加えて、MCP か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、エージェントごとの設定例と、つながったかの確かめ方をまとめたものです。
+SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
 
-- **MCP（stdio）**：`swipedeck mcp`（`bun src/cli.ts mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`cancel_ask`・`get_lexicon` の 4 つ。リソース `swipedeck://lexicon` でオーナーの用語辞書を Markdown で読めます。
-- **MCP（Streamable HTTP）**：起動中の SWIPEDECK の `http://127.0.0.1:4177/mcp` に、`Authorization: Bearer <inbox-token>` を付けてつなぎます（別プロセスは要りません）。
+- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`cancel_ask`・`get_lexicon` の 4 つ、リソースは `swipedeck://lexicon`（Markdown）です。
+- **MCP（Streamable HTTP）**：起動中の SWIPEDECK の `POST /mcp` に `Authorization: Bearer <inbox-token>` を付けて直接つなぎます（別プロセス不要）。
 - **HTTP Inbox**：MCP を使わない環境（CI・Webhook・シェル）は `POST /api/inbox/asks` に直接送ります。
 
-設定の確認と、各クライアント向けの設定例（トークンは伏せ字）は `swipedeck doctor` が表示します。トークンファイルの状態は `swipedeck token` で確かめられます（値そのものは `--print` を付けたときだけ表示）。
+設定の確認と各クライアント向けの設定例（トークンは伏せ字）は `bun src/cli.ts doctor`（`swipedeck doctor`）が表示します。トークンファイルの状態は `bun src/cli.ts token` で確かめられます（値そのものは `--print` を付けたときだけ出力）。
 
 下の例の `/path/to/swipedeck` は、このリポジトリを置いた場所の絶対パスに置き換えてください。
 
-## 0. 先に SWIPEDECK を起動する
+---
+
+## 0. SWIPEDECK の起動・CLI・`config.env`
 
 ```bash
 cd /path/to/swipedeck
 bun install
-bun run start          # http://127.0.0.1:4177 。Orca が無いマシンでも Inbox だけで動く
+bun run build
+bun src/cli.ts start          # http://127.0.0.1:4177（Orca が無いマシンでも Inbox + /mcp だけで動く）
+bun src/cli.ts doctor         # 環境診断 & MCP スニペット出力（トークン本体は出さない）
+bun src/cli.ts token          # ~/.swipedeck/inbox-token の権限・文字数チェック（--print で出力）
 ```
 
-初回の起動で `~/.swipedeck/inbox-token`（`0600`、256bit）ができます。MCP サーバーは同じユーザーのこのファイルを自分で読むので、各エージェントの設定にトークンを書く必要はありません。別のユーザーや別のマシンから使うときだけ、`SWIPEDECK_INBOX_TOKEN` か `SWIPEDECK_INBOX_TOKEN_FILE` を渡します。
+初回の起動で `~/.swipedeck/`（`0700`）配下に `~/.swipedeck/inbox-token`（`0600`、256-bit）が自動生成されます。stdio MCP サーバーは同じユーザーのこのファイルを自動で読むため、クライアント設定にトークンを書く必要はありません。別ユーザーや別マシンから接続するときだけ `SWIPEDECK_INBOX_TOKEN` または `SWIPEDECK_INBOX_TOKEN_FILE` を渡します。
 
-MCP サーバーが読む環境変数：
+### `~/.swipedeck/config.env`（任意）
+
+シェル設定を汚さずに既定値を永続化したい場合、`~/.swipedeck/config.env`（または `SWIPEDECK_CONFIG_ENV` で指定した絶対パス）に `KEY=VALUE` 形式で書けます。
+
+```dotenv
+# コメント可。export 接頭辞も解釈される
+SWIPEDECK_PORT=4177
+SWIPEDECK_ALLOWED_HOSTS="deck.example.com"
+SWIPEDECK_AGENT_NAME="Claude Code"
+```
+
+- 適用されるのは **`SWIPEDECK_*` キーのみ** です（`PATH` 等は変更されません）。
+- シェルの環境変数にすでに設定されているキーは常にそちらが優先されます。
+- 通常ファイル（非シンボリックリンク、最大 64 KiB、認証情報ディレクトリ外）のみ読み込み、値はログや `doctor` に出力されません。
+- 用語辞書の既定パスは `~/.swipedeck/lexicon.md` です。既存の `~/.agents/owner-lexicon/LEXICON.md` がある場合は（`SWIPEDECK_LEXICON_PATH` 未指定時）自動でそちらを使い続けます。
+
+MCP サーバー（stdio）が読む環境変数：
 
 | 変数 | 既定 | 意味 |
 |---|---|---|
-| `SWIPEDECK_URL` | `http://127.0.0.1:4177` | SWIPEDECK の URL（`http:`／`https:` のみ） |
-| `SWIPEDECK_INBOX_TOKEN` | なし | トークンそのもの |
-| `SWIPEDECK_INBOX_TOKEN_FILE` | `~/.swipedeck/inbox-token` | トークンのファイル（`SWIPEDECK_DATA_DIR` を変えた場合はその下） |
+| `SWIPEDECK_URL` | `http://127.0.0.1:4177` | SWIPEDECK の URL（`http:`／`https:` のみ、`user:pass@` 不可） |
+| `SWIPEDECK_INBOX_TOKEN` | なし | トークン本体（32 文字以上、空白・制御文字不可） |
+| `SWIPEDECK_INBOX_TOKEN_FILE` | `~/.swipedeck/inbox-token` | トークンファイル（`SWIPEDECK_DATA_DIR` に追従） |
 | `SWIPEDECK_AGENT_NAME` | `Agent` | カードに出す名前（`ask_owner` の `agent` を省いたとき） |
 
 ### 長く待つときの注意
 
-`ask_owner` は既定で 300 秒（最長 3600 秒）、オーナーのスワイプを待ちます。クライアントによっては、1 回のツール呼び出しをもっと短い時間で打ち切ります。その場合は次のどちらかにしてください。
+`ask_owner` は既定で 300 秒（最長 3600 秒）、オーナーのスワイプを待ちます。クライアント側が短い時間でツール呼び出しを打ち切る場合は次のどちらかを使います。
 
-- クライアント側のツールの待ち時間を延ばす（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）。
+- クライアント側のツール待ち時間を延ばす（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）。
 - `ask_owner` を `wait: false` で呼んで `askId` を受け取り、`get_answer`（`waitSeconds` 最長 300）を繰り返す。
 
-時間切れでもカードはデッキに残ります。要らなくなったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true` を付けて呼びます。
+時間切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true` を付けて呼びます。
 
-### カードに足せるもの
+---
 
-- **選択肢の構造化**：`detail` の文法（`起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）`、英語なら `Effect: … ／ Agent: … ／ You: … ／ Irreversible (reason)`）の代わりに、`effect`・`agentDoes`・`youDo`・`reversible`・`why` を項目で渡せます。`reversible: false` で `why` があるとカードが赤くなり、長押しで確定します。`why` が無いときは赤にせず、注意の印だけ付けます。
-- **コード・差分**：`code: [{ label?, lang?, content }]`（最大 8 個）。`context` に書いた ``` で囲んだブロックも同じように取り出します。どちらも文字列として表示し、HTML としては解釈しません。
-- **期限**：`expiresAt`（エポックミリ秒）か `timeoutSeconds`。カードに残り時間を出します（5 秒〜7 日に丸めます）。`ask_owner` を待ち時間 5 秒以上で呼ぶと、待ち終わる時刻を自動で付けます。
+## 1. MCP ツール・リソースとカード拡張
 
-設定はシェルの環境変数のほかに `~/.swipedeck/config.env`（`SWIPEDECK_*` の `KEY=VALUE`）にも書けます。用語辞書の既定の置き場所は `~/.swipedeck/lexicon.md` です。以前の `~/.agents/owner-lexicon/LEXICON.md` がすでにある場合は、そちらをそのまま使います。
+stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 4 ツールと 1 リソースを提供します。
 
-## 1. Claude Code
+| 種別 | 名前 / URI | 役割 |
+|---|---|---|
+| Tool | `ask_owner` | カードを作成してデッキへ載せ、既定（`wait: true`）で回答まで待機する（既定 300 秒、最長 3600 秒）。待ち時間 5 秒以上なら自動で `expiresAt`（残り時間カウントダウン）を付与。 |
+| Tool | `get_answer` | `askId` の状態を取得。`waitSeconds > 0`（最長 300 秒）でロングポーリング待機。 |
+| Tool | `cancel_ask` | 未回答のカードをデッキから取り下げる（`status: "cancelled"`）。回答済みならそのまま返す。 |
+| Tool | `get_lexicon` | オーナーの用語辞書を取得（`section: "all" \| "unknown" \| "known"`）。`unknown` の語は平易に言い換えるか `terms` に注を付ける。 |
+| Resource | `swipedeck://lexicon` | オーナーの用語辞書を `LEXICON.md` 形式の `text/markdown` として読む。 |
+
+### カードに渡せる構造化フィールド
+
+- **構造化選択肢（`options[]`）**：従来の `detail` 文字列（日本語 `起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）`、英語 `Effect: … ／ Agent: … ／ You: … ／ Irreversible (reason)`）に加えて、各選択肢オブジェクトに `effect`・`agentDoes`（`botDoes` 別名あり）・`youDo`・`reversible`（`true | false | "yes" | "no" | "unknown"`）・`why` を直接渡せます。`reversible: false` かつ `why` ありで赤い長押し保護カードになります（`why` が無い場合は注意印のみで赤くなりません）。
+- **コード・差分ブロック（`code[]`）**：`code: [{ label?, lang?, content }]`（最大 8 ブロック、各 8,000 文字で丸め）。`context` 内の ```` ``` ```` / `~~~` フェンスブロックも自動抽出されます。画面上では折り畳み `<details>` として純粋テキスト（`textContent`）で表示され、HTML としては解釈されません。
+- **期限カウントダウン（`expiresAt` / `timeoutSeconds`）**：エポックミリ秒（`expiresAt`）または秒数（`timeoutSeconds`）を指定するとカード上部に残り時間バッジが出ます（5 秒〜7 日に丸め、残り 60 秒以下で強調表示）。
+
+---
+
+## 2. Streamable HTTP MCP（`/mcp`）
+
+SWIPEDECK サーバー自身が MCP Streamable HTTP（対応バージョン `2025-06-18`・`2025-03-26`・`2024-11-05`、ステートレス JSON 応答）を `/mcp` で提供しています。
+
+- **`POST /mcp`**：単一またはバッチの JSON-RPC 2.0 メッセージを受け付け、`200 application/json`（通知・レスポンスのみの場合は空ボディ `202`）を返します。`initialize` でネゴシエートしたバージョン（またはリクエストの `MCP-Protocol-Version`）をレスポンスヘッダ `MCP-Protocol-Version` に返します。未対応バージョンは `400`、`Content-Type: application/json` 以外は `415`、64 KiB 超は `413`。クライアント切断（`AbortSignal`）は待機中の `ask_owner` ロングポーリングにも即伝播します。
+- **`GET /mcp`**：サーバー起点のストリームを提供しないため `405 Method Not Allowed`（`Allow: POST, DELETE`）。
+- **`DELETE /mcp`**：ステートレスのため常に `200 {"ok":true}`。
+- **認証と防御**：`/api/inbox/*` と同じ Host 許可リスト＋定数時間 `Authorization: Bearer <inbox-token>` チェックに加え、ブラウザの `Origin` ヘッダが付いている場合は **`Origin` がリクエストの `Host` と完全一致すること**を要求します（不一致は `403 bad_origin`、DNS リバインディング／クロスオリジン操作を遮断）。
+- **リモート／Tailscale 越しの利用**：非ループバックから `/mcp` へつなぐ場合は、必ず `tailscale serve` や認証付き HTTPS リバースプロキシで TLS を終端し、サーバー起動時に `SWIPEDECK_ALLOWED_HOSTS="deck.example.com"` を設定してください（平文 HTTP で Bearer トークンを流さない）。
+
+### Streamable HTTP のクライアント設定例
+
+**Claude Code：**
 
 ```bash
-claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/mcp/index.ts
+claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
+  --header "Authorization: Bearer $(cat ~/.swipedeck/inbox-token)"
+```
+
+**Cursor（`.cursor/mcp.json`）：**
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "url": "http://127.0.0.1:4177/mcp",
+      "headers": {
+        "Authorization": "Bearer <TOKEN_FROM_~/.swipedeck/inbox-token>"
+      }
+    }
+  }
+}
+```
+
+**`curl` で `/mcp` を単体検証：**
+
+```bash
+TOKEN="$(cat ~/.swipedeck/inbox-token)"
+curl -sS -X POST http://127.0.0.1:4177/mcp \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
+
+curl -sS -X POST http://127.0.0.1:4177/mcp \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2025-06-18" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"swipedeck://lexicon"}}'
+```
+
+---
+
+## 3. エージェント別 Stdio MCP 設定例
+
+### 3.1 Claude Code
+
+```bash
+claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/cli.ts mcp
 claude mcp list        # swipedeck: ... - ✓ Connected
 ```
 
-プロジェクトで共有するなら `.mcp.json`：
+プロジェクトで共有する `.mcp.json`：
 
 ```json
 {
   "mcpServers": {
     "swipedeck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/mcp/index.ts"],
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
       "env": { "SWIPEDECK_AGENT_NAME": "Claude Code" }
     }
   }
 }
 ```
 
-長く待たせる場合は、Claude Code を起動するシェルで `MCP_TOOL_TIMEOUT`（ミリ秒）を延ばします。
+長く待たせる場合は起動シェルで `MCP_TOOL_TIMEOUT`（ミリ秒）を延ばします。
 
-## 2. OpenAI Codex CLI
+### 3.2 OpenAI Codex CLI
 
 ```bash
-codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME=Codex -- bun /path/to/swipedeck/src/mcp/index.ts
+codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME=Codex -- bun /path/to/swipedeck/src/cli.ts mcp
 codex mcp list
 ```
 
@@ -81,13 +170,13 @@ codex mcp list
 ```toml
 [mcp_servers.swipedeck]
 command = "bun"
-args = ["/path/to/swipedeck/src/mcp/index.ts"]
+args = ["/path/to/swipedeck/src/cli.ts", "mcp"]
 env = { SWIPEDECK_AGENT_NAME = "Codex" }
-# ask_owner の既定の待ち（300 秒）より長くする。既定のままだと途中で打ち切られる
+# ask_owner の既定の待ち（300 秒）より長くする
 tool_timeout_sec = 3700
 ```
 
-## 3. Google Antigravity
+### 3.3 Google Antigravity
 
 エージェント画面の「…」→ MCP Servers → Manage MCP Servers → View raw config で `mcp_config.json` を開き、次を足します。
 
@@ -96,70 +185,66 @@ tool_timeout_sec = 3700
   "mcpServers": {
     "swipedeck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/mcp/index.ts"],
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
       "env": { "SWIPEDECK_AGENT_NAME": "Antigravity" }
     }
   }
 }
 ```
 
-保存後、同じ画面の一覧に `swipedeck` と 3 つのツールが出れば接続できています。
+保存後、同じ画面に `swipedeck` と 4 つのツール（および `swipedeck://lexicon` リソース）が出れば接続できています。
 
-## 4. Cursor
+### 3.4 Cursor
 
-`~/.cursor/mcp.json`（全プロジェクト）か、プロジェクトの `.cursor/mcp.json` に書きます。
+`~/.cursor/mcp.json`（全プロジェクト）または `.cursor/mcp.json`：
 
 ```json
 {
   "mcpServers": {
     "swipedeck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/mcp/index.ts"],
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
       "env": { "SWIPEDECK_AGENT_NAME": "Cursor" }
     }
   }
 }
 ```
 
-Settings → MCP で `swipedeck` が緑になり、ツールが 3 つ並べば接続できています。CLI（`cursor-agent`）も同じファイルを読みます。
+Settings → MCP で `swipedeck` が緑になり、ツールが 4 つ並べば接続できています。
 
-## 5. Meta Muse Code
+### 3.5 Meta Muse Code
 
 ```bash
-muse mcp add swipedeck -e SWIPEDECK_AGENT_NAME=Muse -- bun /path/to/swipedeck/src/mcp/index.ts
+muse mcp add swipedeck -e SWIPEDECK_AGENT_NAME=Muse -- bun /path/to/swipedeck/src/cli.ts mcp
 muse mcp get swipedeck
 ```
 
-既定ではユーザー設定に書きます。リポジトリの `.mcp.json` に書くときは `--project` を付けます。
+### 3.6 T3 Code
 
-## 6. T3 Code
-
-Settings → Providers → MCP servers で新しいサーバーを足し、次のとおり入れます。
+Settings → Providers → MCP servers で新しいサーバーを足します。
 
 | 欄 | 値 |
 |---|---|
 | Name | `swipedeck` |
 | Command | `bun` |
-| Arguments | `/path/to/swipedeck/src/mcp/index.ts` |
+| Arguments | `/path/to/swipedeck/src/cli.ts mcp` |
 | Environment | `SWIPEDECK_AGENT_NAME=T3 Code` |
 
-保存後、同じ画面でツールが 3 つ見えれば接続できています。
-
-## 7. OpenCode
+### 3.7 OpenCode
 
 ```bash
-opencode mcp add swipedeck --global --env SWIPEDECK_AGENT_NAME=OpenCode -- bun /path/to/swipedeck/src/mcp/index.ts
+opencode mcp add swipedeck --global --env SWIPEDECK_AGENT_NAME=OpenCode -- bun /path/to/swipedeck/src/cli.ts mcp
 opencode mcp list
 ```
 
-設定ファイル（`opencode.json`）に直接書く場合：
+`opencode.json` に直接書く場合：
 
 ```json
 {
   "mcp": {
     "swipedeck": {
       "type": "local",
-      "command": ["bun", "/path/to/swipedeck/src/mcp/index.ts"],
+      "command": ["bun", "/path/to/swipedeck/src/cli.ts", "mcp"],
       "environment": { "SWIPEDECK_AGENT_NAME": "OpenCode" },
       "enabled": true
     }
@@ -167,37 +252,34 @@ opencode mcp list
 }
 ```
 
-## 8. OpenClaw
+### 3.8 OpenClaw
 
 ```bash
-openclaw mcp add swipedeck --command bun --arg /path/to/swipedeck/src/mcp/index.ts --env SWIPEDECK_AGENT_NAME=OpenClaw
-openclaw mcp probe     # swipedeck のツール 3 つが出る
+openclaw mcp add swipedeck --command bun --arg /path/to/swipedeck/src/cli.ts --arg mcp --env SWIPEDECK_AGENT_NAME=OpenClaw
+openclaw mcp probe     # swipedeck のツール 4 つが出る
 ```
 
-`openclaw mcp add` は保存の前にサーバーへ接続して確かめます（SWIPEDECK 本体が止まっていても MCP サーバーの起動とツール一覧までは成功します）。
-
-## 9. Nous Research Hermes
+### 3.9 Nous Research Hermes
 
 ```bash
-hermes mcp add swipedeck --command bun --env SWIPEDECK_AGENT_NAME=Hermes --args /path/to/swipedeck/src/mcp/index.ts
+hermes mcp add swipedeck --command bun --env SWIPEDECK_AGENT_NAME=Hermes --args /path/to/swipedeck/src/cli.ts mcp
 hermes mcp test swipedeck
 ```
 
-`--args` は最後に置きます（後ろの引数はすべてサーバーへの引数として扱われます）。
+### 3.10 Stdio MCP サーバー単体で確かめる
 
-## 10. MCP サーバー単体で確かめる
-
-どのクライアントにも入れる前に、手で JSON-RPC を流して確かめられます。stdout には JSON-RPC の行だけが出ます（ログは stderr）。
+stdout には JSON-RPC 行だけが出ます（ログは stderr）。
 
 ```bash
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | bun /path/to/swipedeck/src/mcp/index.ts
+  '{"jsonrpc":"2.0","id":3,"method":"resources/list"}' \
+  | bun /path/to/swipedeck/src/cli.ts mcp
 ```
 
-`ask_owner` の結果は、読める要約（`content[0].text`）と構造化した値（`structuredContent`）の両方で返ります。
+`ask_owner` の結果は、読める要約（`content[0].text`）と構造化データ（`structuredContent`）の両方で返ります。
 
 ```json
 {
@@ -210,11 +292,13 @@ printf '%s\n' \
 }
 ```
 
-`status` は `answered`（選んだ）／`clarify`（分からん：言い換えて出し直す）／`comment`（選ばずにコメント）／`cancelled`（取り下げ）／`pending`（まだ・時間切れ）のどれかです。
+`status` は `answered`／`clarify`／`comment`／`cancelled`／`pending` のいずれかです。
 
-## 11. HTTP Inbox（curl）
+---
 
-トークンを読み、空でないことを先に確かめます。
+## 4. HTTP Inbox & 追加 API
+
+### 4.1 エージェント向け HTTP Inbox（Bearer 認証）
 
 ```bash
 TOKEN="$(cat ~/.swipedeck/inbox-token)"
@@ -222,7 +306,7 @@ TOKEN="$(cat ~/.swipedeck/inbox-token)"
 BASE=http://127.0.0.1:4177
 ```
 
-カードを積む：
+カードを積む（構造化選択肢・コード差分・カウントダウン期限付き）：
 
 ```bash
 curl -sS -X POST "$BASE/api/inbox/asks" \
@@ -234,10 +318,12 @@ curl -sS -X POST "$BASE/api/inbox/asks" \
     "stopped": "リリースノートの公開",
     "reassurance": "CI は全部通っている",
     "terms": [{ "word": "RC", "note": "リリース前の最終確認版" }],
+    "code": [{ "label": "release.diff", "lang": "diff", "content": "@@ -1 +1 @@\n-version = 1.3.0\n+version = 1.4.0" }],
+    "timeoutSeconds": 600,
     "question": "今日出しますか？",
     "options": [
-      { "label": "今日出す", "detail": "起きること: 本番に公開される ／ 戻せない（利用者に配られる）" },
-      { "label": "明日にする", "detail": "起きること: RC のまま置く ／ 戻せる" }
+      { "label": "今日出す", "effect": "本番に公開される", "agentDoes": "タグを切って配信", "youDo": "何もしない", "reversible": false, "why": "利用者に配られるため戻せない" },
+      { "label": "明日にする", "effect": "RC のまま置く", "reversible": true }
     ],
     "recommended": 1,
     "links": [{ "title": "CI", "url": "https://ci.example.com/run/42" }],
@@ -246,43 +332,48 @@ curl -sS -X POST "$BASE/api/inbox/asks" \
 # -> 201 {"ok":true,"id":"<askId>","cardId":"inbox:<askId>","itemNumber":1,"ask":{...},"warnings":[]}
 ```
 
-答えを待つ（決まった瞬間に返る。1 回の上限は 120 秒なので、`pending` が返ったら繰り返す）：
+答えを待つ・読む・取り下げる・用語辞書を読む：
 
 ```bash
+# 決まった瞬間に返る（1 回上限 120 秒。pending なら繰り返す）
 curl -sS "$BASE/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H "Authorization: Bearer $TOKEN"
-# -> {"ok":true,"status":"answered","ask":{"resolution":{"answers":[...],"note":null,...}}}
-```
 
-1 件を読む・一覧を読む：
-
-```bash
+# 1 件取得 / 一覧取得
 curl -sS "$BASE/api/inbox/asks/<askId>" -H "Authorization: Bearer $TOKEN"
 curl -sS "$BASE/api/inbox/asks?status=all" -H "Authorization: Bearer $TOKEN"
-```
 
-取り下げる（タイムアウトで諦めたカードをデッキに残さない）：
-
-```bash
+# 未回答の取り下げ
 curl -sS -X DELETE "$BASE/api/inbox/asks/<askId>" -H "Authorization: Bearer $TOKEN"
-# -> {"ok":true,"ask":{"status":"cancelled",...}}
+
+# オーナーの用語辞書（読み取り専用）
+curl -sS "$BASE/api/inbox/lexicon" -H "Authorization: Bearer $TOKEN"
+# -> {"ok":true,"persistent":true,"path":"~/.swipedeck/lexicon.md","unknown":[...],"known":[...],"entries":[...]}
 ```
 
-### 送れる欄
+#### `POST /api/inbox/asks` で送れる欄
 
 | 欄 | 型 | 意味 |
 |---|---|---|
 | `title` | 文字列（必須・200 字まで） | カードの見出し |
-| `agent` | 文字列 | 表示名（既定 `SWIPEDECK_AGENT_NAME` か `Agent`）。使えない文字は除く |
-| `decide`・`stopped`・`reassurance` | 文字列 | 決めること・止まっているもの・安心材料（1 行） |
+| `agent` | 文字列 | 表示名（既定 `SWIPEDECK_AGENT_NAME` または `Agent`）。既知のエージェント名にはモノクロアイコンが付く |
+| `decide`・`stopped`・`reassurance` | 文字列 | 決めること・止まっているもの・安心材料（層 1） |
 | `terms` | `[{ word, note }]`（12 個まで） | 用語の注 |
-| `context` | 文字列 | 原文（タップで開く層 3） |
-| `question`・`options`・`recommended` | 文字列・`[{ label, detail? }]`・番号 | 問いが 1 つのとき |
-| `questions` | `[{ prompt, options?, recommended? }]`（8 個まで） | 問いが複数のとき（一度にまとめて答える） |
-| `media` | `[{ path, name? }]` | 手元のファイル（絶対パス）。メディアの許可フォルダ内の画像・動画・音声・PDF だけ載る |
-| `links` | `[{ kind?, title?, url }]` | `http(s)` のリンク（ほかは捨てる） |
-| `session` | 文字列 | カードに出すセッション名 |
+| `context` | 文字列 | 原文（層 3）。```` ``` ```` フェンスブロックは自動で `code` にも抽出される |
+| `code` | `[{ label?, lang?, content }]`（8 個まで） | 折り畳みコード／差分ブロック（純粋テキスト表示） |
+| `expiresAt` / `timeoutSeconds` | 数値（エポック ms / 秒） | カードの残り時間カウントダウン（5 秒〜7 日に丸め） |
+| `question`・`options`・`recommended` | 文字列・`[{ label, detail?, effect?, agentDoes?, botDoes?, youDo?, reversible?, why? }]`・番号 | 問いが 1 つのとき |
+| `questions` | `[{ prompt, options?, recommended? }]`（8 個まで） | 問いが複数のとき（連続質問） |
+| `media` | `[{ path, name? }]` | 手元のファイル（絶対パス）。許可ディレクトリ内の画像・動画・音声・PDF のみ |
+| `links` | `[{ kind?, title?, url }]` | `http(s)` リンク（userinfo 付きや別スキームは除外） |
+| `session` | 文字列 | セッション名ピル |
 | `doneMeans` | 文字列 | 完了の定義 |
 
-`id`・`cardId`・`itemNumber` はサーバーが決めます。送ると `400` です。載せられなかったメディアやリンクは `warnings` に番号だけ出ます（理由は出しません。ファイルがあるかどうかを外から調べる手段にしないためです）。
+`id`・`cardId`・`itemNumber` はサーバーが採番します（送信すると `400`）。載せられなかったメディアやリンクは `warnings` に番号のみ出ます。エラー形式は `{ ok: false, code, error }`（`401 unauthorized`、`403 bad_host`/`bad_origin`、`400`、`404`、`429 inbox_full`、`503 store_readonly`/`store_write_failed`）。
 
-エラーは `{ ok: false, code, error }` です。`401 unauthorized`（トークン違い）、`403 bad_host`／`bad_origin`、`400`（欄の誤り）、`404`（ない id）、`429 inbox_full`（未回答が 200 件）。
+### 4.2 ブラウザ・UI 向けライブ API（同一オリジン／CSRF 保護）
+
+| エンドポイント | 認証 | 説明 |
+|---|---|---|
+| `GET /api/events` | Host + Origin（LIVE 時） | Server-Sent Events ストリーム。`connected`・`queue_changed`・`ask_created`・`ask_resolved`・`ping`（25 秒間隔）を配信。同時接続は最大 32（超過時 `429 too_many_streams`）。Orca が有効な間は接続クライアントが 1 件以上ある間だけ 10 秒ごとに軽量フィンガープリントをポーリングし、0 件で停止。 |
+| `GET /api/history?limit=` | Host + Origin（LIVE / Demo） | 最近の回答履歴を新しい順に返す（`{ ok: true, items: HistoryRecord[] }`）。`limit` は 1〜100（既定 20）。Orca 履歴（`~/.swipedeck/history.json`、最大 500 件）と Inbox 確定済み記録を統合。 |
+| `POST /api/test-card` | Host + Origin + `X-SwipeDeck-Token` | 疎通確認用の無害なテストカードを 1 枚 Inbox に投入し、SSE へ即通知（`201 { ok, ask, cardId }`）。Inbox 無効時や Demo モード時は `409 inbox_disabled`。 |
