@@ -1,12 +1,24 @@
 // SWIPEDECK MCP bridge: JSON-RPC 2.0 message handling and the three tools (no I/O of its own except
 // HTTP calls to the SWIPEDECK inbox through the injected `fetch`). The stdio transport is in ./index.ts.
 //
+// The same handler serves the stdio bridge (./index.ts) and the Streamable HTTP endpoint `/mcp` on the
+// SWIPEDECK server itself (src/server/mcp-http.ts, which injects an in-process `fetch`).
+//
 // Tools:
-//   ask_owner  — POST /api/inbox/asks, then (wait: true) long-poll /wait until the owner answers.
-//   get_answer — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0).
-//   cancel_ask — DELETE /api/inbox/asks/:id.
+//   ask_owner   — POST /api/inbox/asks, then (wait: true) long-poll /wait until the owner answers.
+//   get_answer  — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0).
+//   cancel_ask  — DELETE /api/inbox/asks/:id.
+//   get_lexicon — GET /api/inbox/lexicon (the owner's word list: gloss "unknown" words).
+// Resources:
+//   swipedeck://lexicon — the same lexicon as Markdown (LEXICON.md grammar).
+
+import { DEFAULT_PREAMBLE, formatLexicon } from "../server/lexicon";
+import type { LexiconEntry } from "../shared/types";
 
 export const MCP_SERVER_NAME = "swipedeck";
+export const LEXICON_URI = "swipedeck://lexicon";
+/** MCP "resource not found". */
+export const RESOURCE_NOT_FOUND = -32002;
 
 /** Newest first; an unknown requested version gets the newest (the client may then disconnect). */
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
@@ -23,6 +35,8 @@ export const ASK_TIMEOUT_DEFAULT_S = 300;
 export const ASK_TIMEOUT_MAX_S = 3600;
 /** get_answer waits at most 5 min per call (the agent can call it again). */
 export const GET_WAIT_MAX_S = 300;
+/** ask_owner sets `expiresAt` (card countdown) from timeoutSeconds when it waits at least this long. */
+export const AUTO_EXPIRY_MIN_S = 5;
 /** One HTTP long-poll; matches the server's INBOX_WAIT_MAX_MS (120 s, under common proxy idle timeouts). */
 export const WAIT_CHUNK_MS = 120_000;
 
@@ -69,10 +83,26 @@ const OPTION_SCHEMA = {
     label: { type: "string", description: "Short answer label shown on the swipe edge." },
     detail: {
       type: "string",
-      description: "Optional layer-2 detail: `起きること: … ／ Bot: … ／ あなた: … ／ 戻せる` or `戻せない（理由）` (an irreversible option turns the card red and needs a 0.65 s hold).",
+      description:
+        "Optional layer-2 detail: `起きること: … ／ Bot: … ／ あなた: … ／ 戻せる` or `戻せない（理由）` (English: `Effect: … ／ Agent: … ／ You: … ／ Reversible` or `Irreversible (reason)`). An irreversible option with a reason turns the card red and needs a 0.65 s hold. Or use the structured fields below.",
     },
+    effect: { type: "string", description: "What happens if this is chosen." },
+    agentDoes: { type: "string", description: "What you (the agent) will do." },
+    youDo: { type: "string", description: "What the owner has to do by hand (empty = nothing)." },
+    reversible: { type: ["boolean", "string"], enum: [true, false, "yes", "no", "unknown"], description: "Whether the choice can be undone." },
+    why: { type: "string", description: "Why it cannot be undone (required for a red, hold-to-confirm card)." },
   },
   required: ["label"],
+} as const;
+
+const CODE_SCHEMA = {
+  type: "object",
+  properties: {
+    label: { type: "string", description: "Caption, e.g. a file name." },
+    lang: { type: "string", description: "Language hint, e.g. diff, ts, json." },
+    content: { type: "string", description: "The code or diff (shown as plain text)." },
+  },
+  required: ["content"],
 } as const;
 
 const TERM_SCHEMA = {
@@ -127,6 +157,8 @@ export const TOOLS = [
         },
         session: { type: "string", description: "Session / thread title shown as a pill on the card." },
         doneMeans: { type: "string", description: "What 'done' means for this work item." },
+        code: { type: "array", items: CODE_SCHEMA, maxItems: 8, description: "Code / diff blocks shown on the card (fenced ``` blocks in context work too)." },
+        expiresAt: { type: "number", description: "Epoch ms when you stop waiting (countdown on the card). Default with wait: now + timeoutSeconds." },
         wait: { type: "boolean", default: true, description: "Wait for the answer (default true). false returns the askId immediately; poll with get_answer." },
         timeoutSeconds: { type: "number", default: ASK_TIMEOUT_DEFAULT_S, minimum: 0, maximum: ASK_TIMEOUT_MAX_S, description: "How long to wait (default 300, max 3600)." },
         cancelOnTimeout: { type: "boolean", default: false, description: "Withdraw the card when the wait times out (default false: it stays on the deck)." },
@@ -152,6 +184,26 @@ export const TOOLS = [
     title: "Withdraw an ask",
     description: "Removes a pending card from the owner's deck (for example after you no longer need the decision). An already answered ask is returned unchanged.",
     inputSchema: { type: "object", properties: { askId: ASK_ID_SCHEMA }, required: ["askId"] },
+  },
+  {
+    name: "get_lexicon",
+    title: "Read the owner's lexicon",
+    description:
+      "Returns the owner's word list from SWIPEDECK. Words under \"unknown\" are ones the owner did not understand: explain or replace them before you use them in a question. Words under \"known\" need no gloss.",
+    inputSchema: {
+      type: "object",
+      properties: { section: { type: "string", enum: ["all", "unknown", "known"], default: "all", description: "Which words to return (default all)." } },
+    },
+  },
+] as const;
+
+export const RESOURCES = [
+  {
+    uri: LEXICON_URI,
+    name: "Owner Lexicon",
+    title: "Owner Lexicon",
+    mimeType: "text/markdown",
+    description: "Words the owner does not know (gloss them) and words they already know, in LEXICON.md format.",
   },
 ] as const;
 
@@ -289,7 +341,25 @@ function askIdArg(args: Record<string, unknown>): string {
 }
 
 /** Fields of ask_owner that are forwarded to POST /api/inbox/asks as is (the server validates them). */
-const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "questions", "media", "links", "session", "doneMeans"] as const;
+const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "questions", "media", "links", "session", "doneMeans", "code", "expiresAt"] as const;
+
+interface LexiconView {
+  persistent: boolean;
+  path: string | null;
+  entries: LexiconEntry[];
+}
+
+function lexiconEntries(data: Record<string, unknown>): LexiconView {
+  const entries = (Array.isArray(data.entries) ? data.entries : []).filter(
+    (e): e is LexiconEntry => !!e && typeof e === "object" && typeof (e as LexiconEntry).word === "string",
+  );
+  return { persistent: data.persistent === true, path: typeof data.path === "string" ? data.path : null, entries };
+}
+
+/** The lexicon as LEXICON.md Markdown (same grammar as the file SWIPEDECK writes). */
+export function lexiconMarkdown(entries: LexiconEntry[]): string {
+  return formatLexicon({ preamble: DEFAULT_PREAMBLE, entries });
+}
 
 export function createMcpHandler(cfg: McpConfig) {
   const doFetch = cfg.fetch ?? fetch;
@@ -368,6 +438,8 @@ export function createMcpHandler(cfg: McpConfig) {
         for (const f of ASK_FIELDS) if (args[f] !== undefined) body[f] = args[f];
         const agent = typeof args.agent === "string" && args.agent.trim() ? args.agent : cfg.agentName;
         if (agent) body.agent = agent;
+        // A waiting call shows its deadline as a countdown on the card.
+        if (wait && timeoutS >= AUTO_EXPIRY_MIN_S && body.expiresAt === undefined) body.expiresAt = Date.now() + Math.round(timeoutS * 1000);
         const created = await http("POST", "/api/inbox/asks", body, signal);
         const warnings = Array.isArray(created.warnings) ? created.warnings : [];
         let ask = created.ask as AskView;
@@ -395,6 +467,20 @@ export function createMcpHandler(cfg: McpConfig) {
         const ask = (await http("DELETE", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView;
         return toolResult(structuredFor(ask), readableFor(ask));
       }
+      case "get_lexicon": {
+        const section = args.section ?? "all";
+        if (section !== "all" && section !== "unknown" && section !== "known") throw new RpcError(INVALID_PARAMS, 'section must be "all", "unknown" or "known"');
+        const lex = lexiconEntries(await http("GET", "/api/inbox/lexicon", undefined, signal));
+        const picked = lex.entries.filter((e) => section === "all" || (section === "known" ? e.known : !e.known));
+        const unknown = picked.filter((e) => !e.known);
+        const known = picked.filter((e) => e.known);
+        const fmt = (e: LexiconEntry) => `- ${e.word}${e.note ? ` — ${e.note}` : " — (no explanation yet)"}`;
+        const lines = [`SWIPEDECK owner lexicon (${picked.length} word(s)${lex.path ? `, ${lex.path}` : ""}).`];
+        if (section !== "known") lines.push("", "Unknown to the owner (explain or replace these):", ...(unknown.length ? unknown.map(fmt) : ["(none)"]));
+        if (section !== "unknown") lines.push("", "Already known (no gloss needed):", ...(known.length ? known.map(fmt) : ["(none)"]));
+        const data = { section, persistent: lex.persistent, path: lex.path, unknown: unknown.map((e) => e.word), known: known.map((e) => e.word), entries: picked };
+        return toolResult(data, lines.join("\n"));
+      }
       default:
         throw new RpcError(INVALID_PARAMS, `unknown tool: ${name}`);
     }
@@ -408,7 +494,7 @@ export function createMcpHandler(cfg: McpConfig) {
         const protocolVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0];
         return {
           protocolVersion,
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: { name: MCP_SERVER_NAME, version: cfg.version },
           instructions:
             "SWIPEDECK puts your decision questions on the owner's phone as swipe cards. Call ask_owner when you need a human decision instead of guessing; it waits for the swipe and returns the answer.",
@@ -418,6 +504,22 @@ export function createMcpHandler(cfg: McpConfig) {
         return {};
       case "tools/list":
         return { tools: TOOLS };
+      case "resources/list":
+        return { resources: RESOURCES };
+      case "resources/templates/list":
+        return { resourceTemplates: [] };
+      case "resources/read": {
+        if (!isObject(params) || typeof params.uri !== "string") throw new RpcError(INVALID_PARAMS, "resources/read needs { uri }");
+        if (params.uri !== LEXICON_URI) throw new RpcError(RESOURCE_NOT_FOUND, `resource not found: ${params.uri.slice(0, 200)}`);
+        let text: string;
+        try {
+          text = lexiconMarkdown(lexiconEntries(await http("GET", "/api/inbox/lexicon", undefined, signal)).entries);
+        } catch (e) {
+          if (e instanceof ToolError) throw new RpcError(INTERNAL_ERROR, e.message);
+          throw e;
+        }
+        return { contents: [{ uri: LEXICON_URI, mimeType: "text/markdown", text }] };
+      }
       case "tools/call": {
         if (!isObject(params) || typeof params.name !== "string") throw new RpcError(INVALID_PARAMS, "tools/call needs { name, arguments }");
         const args = params.arguments === undefined ? {} : params.arguments;
@@ -435,8 +537,11 @@ export function createMcpHandler(cfg: McpConfig) {
     }
   }
 
-  /** Handles one parsed message. Returns the response, or null for notifications / cancelled requests. */
-  async function handle(msg: unknown): Promise<JsonRpcResponse | null> {
+  /**
+   * Handles one parsed message. Returns the response, or null for notifications / cancelled requests.
+   * `outer` (the HTTP request's signal on /mcp) aborts the call when the client disconnects.
+   */
+  async function handle(msg: unknown, outer?: AbortSignal): Promise<JsonRpcResponse | null> {
     if (!isObject(msg) || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
       // A response from the client (we send no requests) or garbage.
       if (isObject(msg) && msg.jsonrpc === "2.0" && msg.method === undefined && ("result" in msg || "error" in msg)) return null;
@@ -457,6 +562,9 @@ export function createMcpHandler(cfg: McpConfig) {
     if (typeof id !== "string" && typeof id !== "number") return { jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: "id must be a string or number" } };
     const ctl = new AbortController();
     inflight.set(id, ctl);
+    const onOuter = () => ctl.abort();
+    if (outer?.aborted) ctl.abort();
+    else outer?.addEventListener("abort", onOuter, { once: true });
     try {
       const result = await dispatch(req, ctl.signal);
       if (ctl.signal.aborted) return null;
@@ -468,6 +576,7 @@ export function createMcpHandler(cfg: McpConfig) {
       log(`[swipedeck-mcp] internal error in ${req.method}: ${(e as Error).message}`);
       return { jsonrpc: "2.0", id, error: { code: INTERNAL_ERROR, message: "internal error" } };
     } finally {
+      outer?.removeEventListener("abort", onOuter);
       inflight.delete(id);
     }
   }
@@ -484,7 +593,7 @@ export function createMcpHandler(cfg: McpConfig) {
     }
     if (Array.isArray(msg)) {
       if (msg.length === 0) return [{ jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: "empty batch" } }];
-      const out = (await Promise.all(msg.map(handle))).filter((r): r is JsonRpcResponse => r !== null);
+      const out = (await Promise.all(msg.map((m) => handle(m)))).filter((r): r is JsonRpcResponse => r !== null);
       return out.length ? [out] : [];
     }
     const r = await handle(msg);

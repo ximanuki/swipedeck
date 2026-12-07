@@ -99,6 +99,20 @@ export interface CardLayers {
   terms: Term[];
   /** Layer 3: the bot's original text (context of the ask), shown on tap. */
   original: string;
+  /**
+   * Code / diff blocks: fenced blocks (```lang … ```) found in the context plus the inbox `code` field.
+   * Plain strings, rendered as text (never innerHTML). Absent when there are none.
+   */
+  codeBlocks?: CodeBlock[];
+}
+
+/** One code or diff block shown on a card (plain text; the client never parses it as HTML). */
+export interface CodeBlock {
+  /** Short caption, e.g. a file name. */
+  label?: string;
+  /** Language hint, e.g. "diff", "ts" (letters, digits, + # . _ -). */
+  lang?: string;
+  content: string;
 }
 
 export interface CardRisk {
@@ -167,12 +181,14 @@ export interface Card {
   chatTitle?: string;
   /** Side-chat kind (never "home"). */
   chatKind?: string;
+  /** Epoch ms after which the asking agent stops waiting (live countdown on the card). */
+  expiresAt?: number;
 }
 
 export type LedState = "needs-you" | "in-progress" | "idle" | "paused";
 
-/** Where a bot's picture comes from: Orca's mascot art, an uploaded image, an emoji tile or a generated initial tile. */
-export type BotAvatarKind = "mascot" | "upload" | "emoji" | "fallback";
+/** Where a bot's picture comes from: Orca's mascot art, an uploaded image, an emoji tile, a built-in AI agent icon or a generated initial tile. */
+export type BotAvatarKind = "mascot" | "upload" | "emoji" | "agent" | "fallback";
 
 /** Same-origin bot picture (`/api/bot-avatar/<name>?v=<hash>`); never a filesystem path. */
 export interface BotAvatarInfo {
@@ -278,7 +294,7 @@ export interface ClarifyPayload {
   note?: string;
 }
 
-/** One word of the owner's lexicon (~/.agents/owner-lexicon/LEXICON.md). */
+/** One word of the owner's lexicon (~/.swipedeck/lexicon.md, or a legacy LEXICON.md). */
 export interface LexiconEntry {
   word: string;
   /** Plain explanation; "" while waiting for a bot to rephrase it. */
@@ -298,8 +314,36 @@ export interface LexiconResponse {
   mode: RunMode;
   /** true when backed by the LEXICON.md file (LIVE); false for the in-memory SANDBOX lexicon. */
   persistent: boolean;
+  /** Resolved lexicon file for display (`~/…` under the home directory); null for the memory lexicon. */
+  path?: string | null;
   entries: LexiconEntry[];
 }
+
+/** Where an answered card came from. */
+export type HistorySource = "orca" | "inbox" | "sandbox";
+export type HistoryKind = "decide" | "clarify" | "comment" | "cancelled";
+
+/** One settled card in the answer history (`GET /api/history`). */
+export interface HistoryRecord {
+  id: string;
+  cardId: string;
+  source: HistorySource;
+  agent: string;
+  itemNumber: number;
+  title: string;
+  kind: HistoryKind;
+  /** One line: the chosen labels, the clarify reason or the comment (max 200 chars). */
+  summary: string;
+  answeredAt: number;
+}
+
+export interface HistoryResponse {
+  ok: true;
+  items: HistoryRecord[];
+}
+
+/** Server-Sent Event names on `GET /api/events`. */
+export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "ping";
 
 export type LexiconOp = "add" | "known" | "unknown" | "note" | "remove";
 

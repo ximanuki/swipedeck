@@ -1,0 +1,104 @@
+// The generic HTTP inbox (POST /api/inbox/asks, MCP ask_owner) as a card source. Card ids look like
+// `inbox:<24 hex>`. Answers settle the stored ask (the agent reads them back over HTTP / MCP), and the
+// inbox store doubles as the answer history for these cards.
+
+import { isInboxCardId, type GenericInbox, type InboxAskView } from "../inbox";
+import { clipSummary } from "../history";
+import type { ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryKind, HistoryRecord } from "../../shared/types";
+import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
+
+const KIND: Record<string, HistoryKind> = { answered: "decide", clarify: "clarify", comment: "comment", cancelled: "cancelled" };
+
+/** One settled inbox ask as a history row (null while it is still pending). */
+export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
+  const r = a.resolution;
+  if (!r || a.status === "pending") return null;
+  let summary: string;
+  switch (r.status) {
+    case "answered":
+      summary = (r.answers ?? []).map((x) => x.label).join(" / ") + (r.note ? ` — ${r.note}` : "");
+      break;
+    case "clarify":
+      summary = `分からん: ${r.clarify?.reasonText ?? ""}${r.clarify?.unknownTerms.length ? `（${r.clarify.unknownTerms.join("、")}）` : ""}`;
+      break;
+    case "comment":
+      summary = [...(r.comment?.chips ?? []), r.comment?.text ?? ""].filter(Boolean).join(" / ");
+      break;
+    default:
+      summary = "取り下げ（未回答）";
+  }
+  return {
+    id: `inbox:${a.id}`,
+    cardId: a.cardId,
+    source: "inbox",
+    agent: a.agent,
+    itemNumber: a.itemNumber,
+    title: a.title,
+    kind: KIND[r.status] ?? "cancelled",
+    summary: clipSummary(summary),
+    answeredAt: r.answeredAt,
+  };
+}
+
+export class InboxProvider implements QueueProvider {
+  readonly id = "inbox" as const;
+  readonly name = "Inbox";
+  readonly historySource = "inbox" as const;
+  readonly ownsHistory = true;
+  readonly enabled: boolean;
+
+  constructor(
+    readonly inbox: GenericInbox | null,
+    readonly disabledReason: string,
+  ) {
+    this.enabled = inbox !== null;
+  }
+
+  ownsCard(cardId: string): boolean {
+    return isInboxCardId(cardId);
+  }
+
+  private box(): GenericInbox {
+    if (!this.inbox) throw new Error("inbox provider is off");
+    return this.inbox;
+  }
+
+  async fetchQueue(): Promise<ProviderQueue> {
+    const box = this.box();
+    return { bots: box.bots(), cards: box.pendingCards(), errors: [] };
+  }
+
+  async fetchBots() {
+    return { bots: this.box().bots() };
+  }
+
+  decide(p: DecisionPayload): DispatchResult {
+    return this.box().decide(p);
+  }
+
+  clarify(p: ClarifyPayload): ClarifyOutcome {
+    return this.box().clarify(p);
+  }
+
+  comment(p: CommentPayload): DispatchResult {
+    return this.box().comment(p);
+  }
+
+  onChange(cb: (event: ProviderChangeEvent) => void): () => void {
+    if (!this.inbox) return () => {};
+    return this.inbox.onChange((e) => {
+      cb({ ...e, source: "inbox" });
+      cb({ type: "queue_changed", source: "inbox", reason: e.type });
+    });
+  }
+
+  settledHistory(limit: number): HistoryRecord[] {
+    if (!this.inbox) return [];
+    return this.inbox
+      .list("all")
+      .map(inboxHistoryRecord)
+      .filter((r): r is HistoryRecord => r !== null)
+      .sort((a, b) => b.answeredAt - a.answeredAt)
+      .slice(0, limit);
+  }
+}

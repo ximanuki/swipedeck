@@ -8,11 +8,13 @@
 import type {
   AskQuestionCard,
   CardKind,
+  CodeBlock,
   CardLayers,
   CardRisk,
   ChoiceMap,
   ChoiceOption,
   PlainOption,
+  Reversible,
   Term,
 } from "../shared/types";
 import { allChoices } from "../shared/types";
@@ -20,6 +22,18 @@ import { allChoices } from "../shared/types";
 export interface RawAskOption {
   label?: string;
   detail?: string;
+  /**
+   * Structured layer 2 (alternative to writing the grammar into `detail`). When set, these win over
+   * the same field parsed from `detail`; `detail` is filled in from them when it is omitted.
+   */
+  effect?: string;
+  agentDoes?: string;
+  /** Alias of agentDoes (the Orca grammar calls it `Bot:`). */
+  botDoes?: string;
+  youDo?: string;
+  reversible?: boolean | Reversible;
+  /** Why the choice cannot be undone (an irreversible option without it is only flagged, never red). */
+  why?: string;
 }
 
 export interface RawAskQuestion {
@@ -87,10 +101,56 @@ export function parseTerms(s: string): Term[] {
   return out.slice(0, 12);
 }
 
+/** Code / diff blocks per card and characters per block (a phone shows a short excerpt; layer 3 keeps the rest). */
+export const CODE_BLOCKS_MAX = 8;
+export const CODE_BLOCK_CHARS_MAX = 8000;
+export const CODE_LABEL_MAX = 120;
+export const CODE_LANG_RE = /^[A-Za-z0-9+#._-]{1,32}$/;
+
+const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)\s*$/;
+
+/** Clips a block to CODE_BLOCK_CHARS_MAX (marking the cut) and drops a trailing newline. */
+export function clipCode(content: string): string {
+  const s = content.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+  return s.length > CODE_BLOCK_CHARS_MAX ? `${s.slice(0, CODE_BLOCK_CHARS_MAX)}\n…` : s;
+}
+
+/**
+ * Splits fenced code blocks (```lang … ``` or ~~~) out of a context. Returns the prose lines (fence
+ * contents removed, so a `決めること:` inside code is never read as a layer) and at most
+ * CODE_BLOCKS_MAX blocks. An unclosed fence runs to the end. Pure strings; nothing is rendered here.
+ */
+export function extractCodeBlocks(text: string): { prose: string[]; blocks: CodeBlock[] } {
+  const prose: string[] = [];
+  const blocks: CodeBlock[] = [];
+  const lines = String(text ?? "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i]!.match(FENCE_OPEN);
+    if (!m) {
+      prose.push(lines[i]!);
+      continue;
+    }
+    const fence = m[1]!;
+    const close = new RegExp(`^\\s{0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`);
+    const body: string[] = [];
+    let j = i + 1;
+    for (; j < lines.length && !close.test(lines[j]!); j++) body.push(lines[j]!);
+    i = j;
+    if (blocks.length >= CODE_BLOCKS_MAX) continue;
+    const content = clipCode(body.join("\n"));
+    if (!content.trim()) continue;
+    const lang = m[2] && CODE_LANG_RE.test(m[2]) ? m[2].toLowerCase() : undefined;
+    blocks.push({ ...(lang ? { lang } : {}), content });
+  }
+  return { prose, blocks };
+}
+
 export function parseLayers(context: string | undefined, firstPrompt: string): CardLayers {
   const original = String(context ?? "");
   const layers: CardLayers = { plain: false, decide: firstPrompt, terms: [], original };
-  for (const line of original.split(/\r?\n/)) {
+  const { prose, blocks } = extractCodeBlocks(original);
+  if (blocks.length) layers.codeBlocks = blocks;
+  for (const line of prose) {
     let m = line.match(LINE_KEYS.decide);
     if (m) {
       layers.decide = m[1]!.trim();
@@ -118,8 +178,10 @@ export function parseLayers(context: string | undefined, firstPrompt: string): C
 // ---------------------------------------------------------------------------
 
 /**
- * Splits `起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）`.
- * Unlabelled text becomes `effect`, so an old-style detail still shows as one line.
+ * Splits `起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）` (segments separated by ／ or newlines).
+ * English labels work the same way: `Effect:`, `Agent:` / `Bot:`, `You:`, `Reversible`,
+ * `Irreversible (reason)` / `Irreversible: reason`. Unlabelled text becomes `effect`, so an
+ * old-style detail still shows as one line.
  */
 export function parsePlainOption(detail: string | undefined): PlainOption {
   const plain: PlainOption = { reversible: "unknown" };
@@ -127,32 +189,76 @@ export function parsePlainOption(detail: string | undefined): PlainOption {
   for (const raw of String(detail ?? "").split(/\s*(?:／|\r?\n)\s*/)) {
     const seg = raw.trim();
     if (!seg) continue;
-    let m = seg.match(/^戻せない\s*(?:[（(](.+?)[)）]|[:：]\s*(.+))?$/);
+    let m = seg.match(/^(?:戻せない|irreversible)\s*(?:[（(](.+?)[)）]|[:：]\s*(.+))?$/i);
     if (m) {
       plain.reversible = "no";
       const why = (m[1] ?? m[2] ?? "").trim();
       if (why) plain.why = why;
       continue;
     }
-    if (/^戻せる\s*(?:[（(].*[)）])?$/.test(seg)) {
+    if (/^(?:戻せる|reversible)\s*(?:[（(].*[)）])?$/i.test(seg)) {
       plain.reversible = "yes";
       continue;
     }
-    m = seg.match(/^あなた\s*[:：]\s*(.+)$/);
+    m = seg.match(/^(?:あなた|you)\s*[:：]\s*(.+)$/i);
     if (m) {
       plain.youDo = m[1]!.trim();
       continue;
     }
-    m = seg.match(/^Bot\s*[:：]\s*(.+)$/i);
+    m = seg.match(/^(?:bot|agent)\s*[:：]\s*(.+)$/i);
     if (m) {
       plain.botDoes = m[1]!.trim();
       continue;
     }
-    m = seg.match(/^起きること\s*[:：]\s*(.+)$/);
+    m = seg.match(/^(?:起きること|effect)\s*[:：]\s*(.+)$/i);
     effect.push((m ? m[1]! : seg).trim());
   }
   if (effect.length) plain.effect = effect.join(" ");
   return plain;
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v.trim() ? v.trim() : undefined;
+}
+
+/** `reversible` of a structured option: true / "yes" -> yes, false / "no" -> no, "unknown" -> unknown. */
+export function normalizeReversible(v: unknown): Reversible | undefined {
+  if (v === true || v === "yes") return "yes";
+  if (v === false || v === "no") return "no";
+  if (v === "unknown") return "unknown";
+  return undefined;
+}
+
+/** True when the option carries any structured layer-2 field. */
+export function hasStructuredFields(o: RawAskOption): boolean {
+  return [o.effect, o.agentDoes, o.botDoes, o.youDo, o.why].some((v) => str(v) !== undefined) || normalizeReversible(o.reversible) !== undefined;
+}
+
+/** Layer 2 of one option: `detail` parsed, then the structured fields laid over it. */
+export function plainForOption(o: RawAskOption): PlainOption {
+  const plain = parsePlainOption(o.detail);
+  const effect = str(o.effect);
+  const agent = str(o.agentDoes) ?? str(o.botDoes);
+  const you = str(o.youDo);
+  const why = str(o.why);
+  const rev = normalizeReversible(o.reversible);
+  if (effect) plain.effect = effect;
+  if (agent) plain.botDoes = agent;
+  if (you) plain.youDo = you;
+  if (rev) plain.reversible = rev;
+  if (why && plain.reversible === "no") plain.why = why;
+  return plain;
+}
+
+/** The Orca detail grammar for a structured option, so text-only viewers (layer 3, MCP) read the same thing. */
+export function composeDetail(p: PlainOption): string {
+  const parts: string[] = [];
+  if (p.effect) parts.push(`起きること: ${p.effect}`);
+  if (p.botDoes) parts.push(`Bot: ${p.botDoes}`);
+  if (p.youDo) parts.push(`あなた: ${p.youDo}`);
+  if (p.reversible === "yes") parts.push("戻せる");
+  else if (p.reversible === "no") parts.push(p.why ? `戻せない（${p.why}）` : "戻せない");
+  return parts.join(" ／ ");
 }
 
 // ---------------------------------------------------------------------------
@@ -170,14 +276,19 @@ export function buildQuestionCard(q: RawAskQuestion, index: number): AskQuestion
   const choices: ChoiceMap = { right: null, left: null, up: null, down: null };
   const more: ChoiceOption[] = [];
   ordered.forEach(({ o, i }, slot) => {
+    const plain = plainForOption(o);
     const opt: ChoiceOption = {
       kind: "reply",
       label: o.label!.trim(),
       recommended: i === rec,
       replyIndex: i,
-      plain: parsePlainOption(o.detail),
+      plain,
     };
     if (o.detail && o.detail.trim()) opt.detail = o.detail.trim();
+    else if (hasStructuredFields(o)) {
+      const composed = composeDetail(plain);
+      if (composed) opt.detail = composed;
+    }
     const dir = SWIPE_SLOTS[slot];
     if (dir) choices[dir] = opt;
     else more.push(opt);
@@ -205,14 +316,16 @@ export function decideKind(questions: AskQuestionCard[], hasMedia: boolean): Car
   return hasMedia ? "review" : "open";
 }
 
-const RISK_WORDS = /公開|本番|削除|消す|送信|支払|課金|publish|deploy|delete|drop\s+table|force[- ]push|rm\s+-rf|取り消せない|戻せない/i;
+const RISK_WORDS = /公開|本番|削除|消す|送信|支払|課金|publish|deploy|delete|drop\s+table|force[- ]push|rm\s+-rf|取り消せない|戻せない|irreversible/i;
 
 export function decideRisk(questions: AskQuestionCard[]): CardRisk {
   const all = questions.flatMap((q) => allChoices(q.choices, q.more));
   const hard = all.find((c) => c.plain?.reversible === "no" && c.plain.why);
   if (hard) return { irreversible: true, why: hard.plain!.why!, suspected: true };
   const text = [...questions.map((q) => q.prompt), ...all.map((c) => `${c.label} ${c.detail ?? ""}`)].join("\n");
-  return { irreversible: false, suspected: RISK_WORDS.test(text) };
+  // An option marked irreversible without a reason is never red (no hold), but always flagged.
+  const unexplained = all.some((c) => c.plain?.reversible === "no");
+  return { irreversible: false, suspected: unexplained || RISK_WORDS.test(text) };
 }
 
 /** Everything the card needs from one ask. */

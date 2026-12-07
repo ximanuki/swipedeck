@@ -1,6 +1,7 @@
 // Real Orca CLI bridge.
 // Every call goes through `Bun.spawn([orcaBin, ...args])` — an argv array, never a shell string.
 
+import { createHash } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -627,6 +628,29 @@ export class OrcaAdapter {
     const shown = all.filter((c) => !this.isSuppressed(c));
     this.cards = new Map(shown.map((c) => [c.id, c]));
     return { bots, cards: shown, errors, awaitingBot: this.sent.size };
+  }
+
+  /** The cached card a payload points at (read only; used for the answer history). */
+  peekCard(cardId: unknown): Card | null {
+    return typeof cardId === "string" ? (this.cards.get(cardId) ?? null) : null;
+  }
+
+  /**
+   * Cheap change detector for the live stream: bot list + every bot's needs-you item numbers and ask
+   * event ids (no `item show`, no media). A bot whose list fails contributes "error" so a recovery
+   * also counts as a change.
+   */
+  async fingerprint(): Promise<string> {
+    const bots = await this.fetchBots();
+    const parts = await mapBounded(bots, QUEUE_CONCURRENCY, async (b) => {
+      try {
+        const list = await this.fetchBotNeedsYou(b.name);
+        return [b.name, b.paused, (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null])];
+      } catch {
+        return [b.name, "error"];
+      }
+    });
+    return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
   }
 
   /** Validates bot/item against the live allowlist and the server-side card cache. */

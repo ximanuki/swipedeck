@@ -183,6 +183,18 @@ export function resolveDataDir(env: NodeJS.ProcessEnv = process.env, home = home
 
 /** Inbox tokens are minted with 32 random bytes (256 bits), like the session token. */
 export const INBOX_TOKEN_BYTES = 32;
+/** A token supplied through SWIPEDECK_INBOX_TOKEN must be at least this long (a minted one is 43). */
+export const INBOX_TOKEN_MIN_CHARS = 32;
+
+/**
+ * Validates a token from SWIPEDECK_INBOX_TOKEN: at least INBOX_TOKEN_MIN_CHARS characters, no
+ * whitespace or control characters. Returns an error message (never containing the token) or null.
+ */
+export function checkInboxTokenValue(token: string): string | null {
+  if (/[\s\u0000-\u001F\u007F]/.test(token)) return "SWIPEDECK_INBOX_TOKEN must not contain whitespace or control characters";
+  if (token.length < INBOX_TOKEN_MIN_CHARS) return `SWIPEDECK_INBOX_TOKEN must be at least ${INBOX_TOKEN_MIN_CHARS} characters (use \`swipedeck token\` or the minted ~/.swipedeck/inbox-token instead)`;
+  return null;
+}
 
 export interface InboxTokenSource {
   token: string;
@@ -194,7 +206,8 @@ export interface InboxTokenSource {
 }
 
 /**
- * Inbox token, in priority order: `opts.token` -> SWIPEDECK_INBOX_TOKEN -> the token file
+ * Inbox token, in priority order: `opts.token` -> SWIPEDECK_INBOX_TOKEN (validated: 32+ chars, no
+ * whitespace / control characters; an invalid one throws instead of silently weakening auth) -> the token file
  * (`opts.path` -> SWIPEDECK_INBOX_TOKEN_FILE -> <data dir>/inbox-token, i.e. ~/.swipedeck/inbox-token).
  * A missing file is minted (256-bit, 0600, parent 0700) with an exclusive hard-link create, so two
  * servers starting at once agree on one token. A symlinked / non-regular file is refused.
@@ -202,7 +215,11 @@ export interface InboxTokenSource {
 export function resolveInboxToken(opts: { token?: string; path?: string } = {}, env: NodeJS.ProcessEnv = process.env): InboxTokenSource {
   if (opts.token) return { token: opts.token, source: "option" };
   const fromEnv = env.SWIPEDECK_INBOX_TOKEN?.trim();
-  if (fromEnv) return { token: fromEnv, source: "env" };
+  if (fromEnv) {
+    const problem = checkInboxTokenValue(fromEnv);
+    if (problem) throw new Error(problem);
+    return { token: fromEnv, source: "env" };
+  }
   const path = checkStatePath(opts.path ?? (env.SWIPEDECK_INBOX_TOKEN_FILE?.trim() || join(resolveDataDir(env), "inbox-token")), "inbox token file");
   const readExisting = (): string | null => {
     if (!existsSync(path)) return null;

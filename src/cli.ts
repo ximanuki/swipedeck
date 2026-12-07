@@ -1,0 +1,331 @@
+#!/usr/bin/env bun
+// swipedeck — zero-dependency command line for SWIPEDECK.
+//
+//   swipedeck start [--host H] [--port N] [--demo] [--open]   run the server (reads ~/.swipedeck/config.env)
+//   swipedeck mcp                                             stdio MCP bridge (for Claude Code, Codex, Cursor…)
+//   swipedeck doctor                                          check the setup; prints MCP config snippets
+//   swipedeck token [--print]                                 inbox token file status (raw token only with --print)
+//
+// Secrets: no command prints the inbox token or a config.env value unless `token --print` asks for it.
+
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { loadConfigEnv, resolveConfigEnvPath } from "./server/config-env";
+import { formatDisplayPath, Lexicon, resolveLexiconPath } from "./server/lexicon";
+import { checkInboxTokenValue, resolveDataDir } from "./server/security";
+
+export const ROOT = resolve(import.meta.dir, "..");
+const VERSION = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version?: string }).version ?? "0.0.0";
+export const TOKEN_PLACEHOLDER = "<TOKEN_FROM_~/.swipedeck/inbox-token>";
+
+export const USAGE = `swipedeck ${VERSION}
+
+Usage:
+  swipedeck start [--host <host>] [--port <port>] [--demo] [--open]
+  swipedeck mcp
+  swipedeck doctor
+  swipedeck token [--print]
+  swipedeck help
+
+Settings: environment variables or ~/.swipedeck/config.env (SWIPEDECK_* keys).`;
+
+type Out = (line: string) => void;
+
+export interface ParsedArgs {
+  command: string;
+  flags: Record<string, string | true>;
+  rest: string[];
+}
+
+/** `--key value`, `--key=value` and bare `--flag`. Unknown flags are kept; commands validate their own. */
+export function parseArgs(argv: string[]): ParsedArgs {
+  const [command = "help", ...tail] = argv;
+  const flags: Record<string, string | true> = {};
+  const rest: string[] = [];
+  for (let i = 0; i < tail.length; i++) {
+    const a = tail[i]!;
+    if (!a.startsWith("--")) {
+      rest.push(a);
+      continue;
+    }
+    const eq = a.indexOf("=");
+    if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
+    else if (tail[i + 1] !== undefined && !tail[i + 1]!.startsWith("--") && ["host", "port"].includes(a.slice(2))) flags[a.slice(2)] = tail[++i]!;
+    else flags[a.slice(2)] = true;
+  }
+  return { command, flags, rest };
+}
+
+// ---------------------------------------------------------------------------
+// token
+// ---------------------------------------------------------------------------
+
+export interface TokenStatus {
+  source: "env" | "file";
+  path: string;
+  exists: boolean;
+  /** Octal mode, e.g. "600" (file only). */
+  mode?: string;
+  modeOk?: boolean;
+  symlink?: boolean;
+  created?: string;
+  /** Length only; never the token. */
+  length?: number;
+  problem?: string;
+}
+
+export function tokenPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.SWIPEDECK_INBOX_TOKEN_FILE?.trim() || join(resolveDataDir(env), "inbox-token");
+}
+
+/** Inspects the inbox token without minting it and without returning its value. */
+export function inspectToken(env: NodeJS.ProcessEnv = process.env): TokenStatus {
+  const fromEnv = env.SWIPEDECK_INBOX_TOKEN?.trim();
+  const path = tokenPath(env);
+  if (fromEnv) {
+    const problem = checkInboxTokenValue(fromEnv);
+    return { source: "env", path, exists: true, length: fromEnv.length, ...(problem ? { problem } : {}) };
+  }
+  if (!existsSync(path)) return { source: "file", path, exists: false };
+  const st = lstatSync(path);
+  const status: TokenStatus = { source: "file", path, exists: true, symlink: st.isSymbolicLink(), mode: (st.mode & 0o777).toString(8), modeOk: (st.mode & 0o077) === 0, created: new Date(st.birthtimeMs || st.mtimeMs).toISOString() };
+  if (status.symlink || !st.isFile()) return { ...status, problem: "the token file must be a regular file (not a symlink)" };
+  try {
+    status.length = readFileSync(path, "utf8").trim().length;
+  } catch {
+    status.problem = "the token file is not readable";
+  }
+  if (!status.problem && !status.modeOk) status.problem = `permissions are ${status.mode}; expected 600 (the server fixes this on start)`;
+  if (!status.problem && (status.length ?? 0) < 32) status.problem = "the token file is empty or too short";
+  return status;
+}
+
+export function runToken(flags: Record<string, string | true>, out: Out, env: NodeJS.ProcessEnv = process.env): number {
+  const home = homedir();
+  const st = inspectToken(env);
+  if (st.source === "env") {
+    out(`inbox token: from SWIPEDECK_INBOX_TOKEN (${st.length} chars)${st.problem ? ` — ${st.problem}` : ""}`);
+  } else {
+    out(`inbox token file: ${formatDisplayPath(st.path, home)}`);
+    if (!st.exists) {
+      out("status: not created yet — run `swipedeck start` once to mint it (0600)");
+      return 1;
+    }
+    out(`status: exists, permissions ${st.mode}${st.modeOk ? " (ok)" : " (too open)"}, created ${st.created}, ${st.length ?? 0} chars`);
+    if (st.problem) out(`problem: ${st.problem}`);
+  }
+  if (flags.print === true) {
+    const raw = st.source === "env" ? env.SWIPEDECK_INBOX_TOKEN!.trim() : st.exists && !st.symlink ? readFileSync(st.path, "utf8").trim() : "";
+    if (!raw) return 1;
+    out(raw);
+  } else {
+    out("(the token itself is not shown; add --print to print it)");
+  }
+  return st.problem ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// doctor
+// ---------------------------------------------------------------------------
+
+export interface DoctorOptions {
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  root?: string;
+  fetch?: typeof fetch;
+  /** Health probe timeout (ms). */
+  timeoutMs?: number;
+}
+
+/** Copy-pasteable MCP client configs. The token is always the placeholder, never the real value. */
+export function mcpSnippets(root: string, baseUrl: string): string[] {
+  const cli = join(root, "src", "cli.ts");
+  const url = `${baseUrl}/mcp`;
+  return [
+    "Claude Code (stdio):",
+    `  claude mcp add swipedeck -- bun ${cli} mcp`,
+    "Claude Code (Streamable HTTP):",
+    `  claude mcp add --transport http swipedeck ${url} --header "Authorization: Bearer ${TOKEN_PLACEHOLDER}"`,
+    "Codex (~/.codex/config.toml):",
+    "  [mcp_servers.swipedeck]",
+    '  command = "bun"',
+    `  args = ["${cli}", "mcp"]`,
+    "Cursor (.cursor/mcp.json, stdio):",
+    `  { "mcpServers": { "swipedeck": { "command": "bun", "args": ["${cli}", "mcp"] } } }`,
+    "Cursor (.cursor/mcp.json, Streamable HTTP):",
+    `  { "mcpServers": { "swipedeck": { "url": "${url}", "headers": { "Authorization": "Bearer ${TOKEN_PLACEHOLDER}" } } } }`,
+  ];
+}
+
+function modeOf(path: string): string {
+  return (statSync(path).mode & 0o777).toString(8);
+}
+
+/** Checks the setup and prints a report. Returns the exit code (0 = no problems). Never prints secrets. */
+export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<number> {
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  const root = opts.root ?? ROOT;
+  const doFetch = opts.fetch ?? fetch;
+  let problems = 0;
+  const ok = (msg: string) => out(`  ok    ${msg}`);
+  const warn = (msg: string) => out(`  warn  ${msg}`);
+  const bad = (msg: string) => {
+    problems++;
+    out(`  FAIL  ${msg}`);
+  };
+  const show = (p: string) => formatDisplayPath(p, home);
+
+  out(`swipedeck doctor (${VERSION})`);
+  out("");
+  out("Data directory");
+  const dataDir = resolveDataDir(env, home);
+  if (!existsSync(dataDir)) warn(`${show(dataDir)} does not exist yet (created 0700 on first start)`);
+  else {
+    const m = modeOf(dataDir);
+    if ((statSync(dataDir).mode & 0o077) === 0) ok(`${show(dataDir)} (mode ${m})`);
+    else warn(`${show(dataDir)} is mode ${m}; 700 is recommended (chmod 700 ${show(dataDir)})`);
+  }
+
+  out("");
+  out("config.env");
+  try {
+    const cfgPath = resolveConfigEnvPath(env);
+    if (!existsSync(cfgPath)) ok(`${show(cfgPath)} not present (optional)`);
+    else {
+      // Parsed into a scratch copy: doctor reports key names only and never changes its own env.
+      const scratch: NodeJS.ProcessEnv = { ...env };
+      const r = loadConfigEnv(cfgPath, scratch);
+      if (r.error) bad(`${show(cfgPath)}: ${r.error}`);
+      else ok(`${show(cfgPath)}: ${r.applied.length + r.skipped.length} key(s)${r.applied.length + r.skipped.length ? ` (${[...r.applied, ...r.skipped].join(", ")})` : ""}; values not shown`);
+      if (r.skipped.some((k) => !k.startsWith("SWIPEDECK_"))) warn("only SWIPEDECK_* keys are applied from config.env");
+    }
+  } catch (e) {
+    bad(`config.env: ${(e as Error).message}`);
+  }
+
+  out("");
+  out("Inbox token");
+  const tok = inspectToken(env);
+  if (tok.source === "env") {
+    if (tok.problem) bad(`SWIPEDECK_INBOX_TOKEN: ${tok.problem}`);
+    else ok(`from SWIPEDECK_INBOX_TOKEN (${tok.length} chars; value not shown)`);
+  } else if (!tok.exists) warn(`${show(tok.path)} not created yet (minted 0600 on first \`swipedeck start\`)`);
+  else if (tok.problem) bad(`${show(tok.path)}: ${tok.problem}`);
+  else ok(`${show(tok.path)} (mode ${tok.mode}, ${tok.length} chars; value not shown)`);
+
+  out("");
+  out("Lexicon");
+  try {
+    const p = resolveLexiconPath(env.SWIPEDECK_LEXICON_PATH, home, env);
+    if (!existsSync(p)) ok(`${show(p)} (not created yet; written on the first 分からん)`);
+    else ok(`${show(p)}: ${new Lexicon(p).entries().length} word(s)`);
+  } catch (e) {
+    bad(`lexicon: ${(e as Error).message}`);
+  }
+
+  out("");
+  out("Build");
+  for (const rel of ["public/dist/app.js", "public/skin-init.js"]) {
+    if (existsSync(join(root, rel))) ok(rel);
+    else bad(`${rel} missing — run \`bun run build\``);
+  }
+
+  out("");
+  out("Server");
+  const rawHost = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const host = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
+  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
+  const base = `http://${host}:${port}`;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), opts.timeoutMs ?? 1500);
+    const r = await doFetch(`${base}/api/health`, { signal: ctl.signal, headers: { accept: "application/json" } });
+    clearTimeout(timer);
+    const h = (await r.json().catch(() => ({}))) as { ok?: boolean; version?: string; providers?: { orca?: boolean; inbox?: boolean }; inboxPending?: number };
+    if (r.ok && h.ok) ok(`${base} is up (version ${h.version ?? "?"}; orca=${h.providers?.orca ?? "?"} inbox=${h.providers?.inbox ?? "?"}; ${h.inboxPending ?? 0} pending)`);
+    else warn(`${base} answered ${r.status}${h.ok === false ? " (self-test failed: run `bun run build`)" : ""}`);
+  } catch {
+    warn(`${base} is not running (start it with \`swipedeck start\`)`);
+  }
+
+  out("");
+  out("MCP client config (replace the placeholder with the contents of ~/.swipedeck/inbox-token):");
+  for (const line of mcpSnippets(root, base)) out(`  ${line}`);
+  out("");
+  out(problems ? `${problems} problem(s) found.` : "No problems found.");
+  return problems ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// start / mcp
+// ---------------------------------------------------------------------------
+
+function openBrowser(url: string): void {
+  const cmd = process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["cmd", "/c", "start", "", url] : ["xdg-open", url];
+  try {
+    Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
+  } catch {
+    console.warn(`[start] could not open a browser; visit ${url}`);
+  }
+}
+
+async function runStart(flags: Record<string, string | true>): Promise<number> {
+  const opts: { host?: string; port?: number; demoMode?: boolean } = {};
+  if (typeof flags.host === "string") opts.host = flags.host;
+  if (flags.port !== undefined) {
+    const port = Number(flags.port);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      console.error("--port must be an integer 0-65535");
+      return 2;
+    }
+    opts.port = port;
+  }
+  if (flags.demo === true) opts.demoMode = true;
+  const { runServerMain } = await import("./server/index");
+  const { server } = runServerMain(opts);
+  if (flags.open === true) openBrowser(`http://${server.hostname === "0.0.0.0" ? "127.0.0.1" : server.hostname}:${server.port}/`);
+  return -1; // keep running
+}
+
+export async function main(argv: string[], out: Out = (l) => console.log(l)): Promise<number> {
+  const { command, flags } = parseArgs(argv);
+  switch (command) {
+    case "start":
+      return runStart(flags);
+    case "mcp": {
+      // The bridge runs until stdin closes; config.env can carry SWIPEDECK_URL / SWIPEDECK_AGENT_NAME.
+      const cfg = loadConfigEnv();
+      if (cfg.error) process.stderr.write(`[config] ${cfg.error}\n`);
+      const { runStdioMcp } = await import("./mcp/stdio");
+      runStdioMcp();
+      return -1;
+    }
+    case "doctor":
+      loadConfigEnv();
+      return runDoctor(out);
+    case "token":
+      loadConfigEnv();
+      return runToken(flags, out);
+    case "help":
+    case "--help":
+    case "-h":
+      out(USAGE);
+      return 0;
+    case "version":
+    case "--version":
+    case "-v":
+      out(VERSION);
+      return 0;
+    default:
+      out(`unknown command: ${command}\n\n${USAGE}`);
+      return 2;
+  }
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).then((code) => {
+    if (code >= 0) process.exit(code);
+  });
+}

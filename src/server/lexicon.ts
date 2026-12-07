@@ -1,4 +1,8 @@
-// The owner's lexicon: ~/.agents/owner-lexicon/LEXICON.md (override: SWIPEDECK_LEXICON_PATH).
+// The owner's lexicon. Path, in priority order (resolveLexiconPath):
+//   1. SWIPEDECK_LEXICON_PATH (validated)
+//   2. the legacy ~/.agents/owner-lexicon/LEXICON.md, only when that file already exists
+//      (existing setups keep working with zero migration)
+//   3. <data dir>/lexicon.md, i.e. ~/.swipedeck/lexicon.md (SWIPEDECK_DATA_DIR moves it)
 // Plain Markdown that people and other bots read as is:
 //
 //   ## 知らない言葉（注を付ける・言い換える）
@@ -17,7 +21,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { cleanNote, cleanWord, sameWord } from "../shared/clarify";
 import type { LexiconEntry } from "../shared/types";
-import { DENIED_HOME_DIRS } from "./security";
+import { DENIED_HOME_DIRS, resolveDataDir } from "./security";
 
 export const LEXICON_MAX_BYTES = 512 * 1024;
 export const LEXICON_MAX_ENTRIES = 500;
@@ -44,9 +48,35 @@ export class LexiconError extends Error {
   }
 }
 
-/** Default (and env) lexicon path, validated. Throws LexiconError("bad_lexicon_path"). */
-export function resolveLexiconPath(raw: string | undefined = process.env.SWIPEDECK_LEXICON_PATH, home = homedir()): string {
-  const p = raw && raw.trim() ? raw.trim() : join(home, ".agents", "owner-lexicon", "LEXICON.md");
+/** The pre-~/.swipedeck lexicon location, still used when the file is already there. */
+export function legacyLexiconPath(home = homedir()): string {
+  return join(home, ".agents", "owner-lexicon", "LEXICON.md");
+}
+
+/** Default lexicon in SWIPEDECK's own data directory. */
+export function defaultLexiconPath(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  return join(resolveDataDir(env, home), "lexicon.md");
+}
+
+/** `~/…` for a path under `home` (for display: the UI and doctor never hardcode a location). */
+export function formatDisplayPath(fullPath: string, home = homedir()): string {
+  const h = home.replace(/[\\/]+$/, "");
+  if (h && (fullPath === h || fullPath.startsWith(h + sep))) return `~${fullPath.slice(h.length)}`;
+  return fullPath;
+}
+
+/**
+ * Lexicon path, validated. Throws LexiconError("bad_lexicon_path").
+ * Explicit path (SWIPEDECK_LEXICON_PATH) -> legacy ~/.agents/owner-lexicon/LEXICON.md if it exists ->
+ * <data dir>/lexicon.md (~/.swipedeck/lexicon.md).
+ */
+export function resolveLexiconPath(raw: string | undefined = process.env.SWIPEDECK_LEXICON_PATH, home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
+  let p: string;
+  if (raw && raw.trim()) p = raw.trim();
+  else {
+    const legacy = legacyLexiconPath(home);
+    p = existsSync(legacy) ? legacy : defaultLexiconPath(env, home);
+  }
   const bad = (why: string) => new LexiconError("bad_lexicon_path", `lexicon path refused (${why})`, 500);
   if (p.includes("\0")) throw bad("nul");
   if (!isAbsolute(p)) throw bad("not_absolute");

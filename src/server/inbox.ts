@@ -11,7 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseLayers, type RawAsk, type RawAskQuestion } from "./ask";
+import { clipCode, CODE_BLOCKS_MAX, CODE_LABEL_MAX, CODE_LANG_RE, composeDetail, hasStructuredFields, normalizeReversible, parseLayers, plainForOption, type RawAsk, type RawAskOption, type RawAskQuestion } from "./ask";
 import {
   applyAskToCard,
   buildDecisionMessage,
@@ -32,7 +32,7 @@ import { isValidBotName } from "../shared/bot-name";
 import { REASON_JA } from "../shared/clarify";
 import { sanitizeHttpUrl } from "../shared/links";
 import { MAX_ANSWERS } from "../shared/answer";
-import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, Term } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, Reversible, Term } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
 
 // ---------------------------------------------------------------------------
@@ -62,6 +62,15 @@ export const INBOX_SETTLED_KEEP = 500;
 /** Default and maximum single long-poll (`/wait`). 120 s stays under common proxy / client idle timeouts. */
 export const INBOX_WAIT_DEFAULT_MS = 60_000;
 export const INBOX_WAIT_MAX_MS = 120_000;
+
+/** Structured option fields (effect / agentDoes / youDo / why): one line each on a phone. */
+export const INBOX_OPTION_FIELD_MAX = 500;
+/** `code` blocks: same count as fenced blocks; one block's content before clipping. */
+export const INBOX_CODE_MAX = CODE_BLOCKS_MAX;
+export const INBOX_CODE_CONTENT_MAX = 32 * 1024;
+/** `expiresAt` / `timeoutSeconds`: raised to at least 5 s ahead, capped at 7 days (a countdown, not a calendar). */
+export const INBOX_EXPIRY_MIN_MS = 5_000;
+export const INBOX_EXPIRY_MAX_MS = 7 * 24 * 3600_000;
 
 /** Display name when the agent sends none (or nothing usable). */
 export const DEFAULT_AGENT_NAME = "Agent";
@@ -123,10 +132,25 @@ interface StoredAsk {
   links: CardLink[];
   session?: string;
   doneMeans: string;
+  /** Agent-supplied code / diff blocks (merged with fenced blocks of the context). */
+  code?: CodeBlock[];
+  /** Epoch ms: the agent stops waiting then (countdown on the card). */
+  expiresAt?: number;
   status: InboxStatus;
   createdAt: number;
   updatedAt: number;
   resolution?: InboxResolution;
+}
+
+/** A structured answer option as API callers see it. */
+export interface InboxOptionView {
+  label: string;
+  detail?: string;
+  effect?: string;
+  agentDoes?: string;
+  youDo?: string;
+  reversible?: Reversible;
+  why?: string;
 }
 
 /** What API callers see. Local media paths are never echoed back (names only). */
@@ -139,12 +163,18 @@ export interface InboxAskView {
   status: InboxStatus;
   createdAt: number;
   updatedAt: number;
-  questions: Array<{ prompt: string; options: Array<{ label: string; detail?: string }>; recommended?: number }>;
+  questions: Array<{ prompt: string; options: InboxOptionView[]; recommended?: number }>;
   media: Array<{ name: string; attached: boolean }>;
   links: CardLink[];
   session?: string;
+  expiresAt?: number;
   resolution: InboxResolution | null;
 }
+
+/** Change notifications (SSE `ask_created` / `ask_resolved`). Sent only after the store was written. */
+export type InboxChange =
+  | { type: "ask_created"; askId: string; cardId: string; agent: string; itemNumber: number; title: string }
+  | { type: "ask_resolved"; askId: string; cardId: string; agent: string; itemNumber: number; title: string; status: Exclude<InboxStatus, "pending"> };
 
 export interface InboxWaitResult {
   ok: true;
@@ -228,16 +258,68 @@ export function sanitizeAgentName(raw: unknown, fallback = DEFAULT_AGENT_NAME): 
   return valid(cleaned) ? cleaned : fb;
 }
 
-function checkOptions(v: unknown, field: string): Array<{ label: string; detail?: string }> {
+const OPTION_TEXT_FIELDS = ["effect", "agentDoes", "botDoes", "youDo", "why"] as const;
+
+function checkOptions(v: unknown, field: string): RawAskOption[] {
   if (v === undefined || v === null) return [];
-  if (!Array.isArray(v)) throw bad(`${field} must be an array of { label, detail? }`);
+  if (!Array.isArray(v)) throw bad(`${field} must be an array of { label, detail?, effect?, agentDoes?, youDo?, reversible?, why? }`);
   return v.map((o, i) => {
     if (!o || typeof o !== "object") throw bad(`${field}[${i}] must be an object`);
-    const { label, detail } = o as Record<string, unknown>;
+    const r = o as Record<string, unknown>;
+    const { label, detail } = r;
     if (typeof label !== "string" || !label.trim()) throw bad(`${field}[${i}].label must be a non-empty string`);
     if (detail !== undefined && detail !== null && typeof detail !== "string") throw bad(`${field}[${i}].detail must be a string`);
-    return { label: label.trim(), ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}) };
+    const out: RawAskOption = { label: label.trim(), ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}) };
+    for (const k of OPTION_TEXT_FIELDS) {
+      const val = r[k];
+      if (val === undefined || val === null) continue;
+      if (typeof val !== "string") throw bad(`${field}[${i}].${k} must be a string`);
+      const line = oneLine(val);
+      if (line.length > INBOX_OPTION_FIELD_MAX) throw bad(`${field}[${i}].${k} exceeds ${INBOX_OPTION_FIELD_MAX} chars`);
+      // The 戻せない（理由） / ／ grammar must survive a round trip through `detail`.
+      // botDoes is an alias of agentDoes; an explicit agentDoes wins.
+      if (k === "botDoes" && out.agentDoes) continue;
+      if (line) out[k === "botDoes" ? "agentDoes" : k] = line.replace(/／/g, "/");
+    }
+    if (r.reversible !== undefined && r.reversible !== null) {
+      const rev = normalizeReversible(r.reversible);
+      if (!rev) throw bad(`${field}[${i}].reversible must be true, false, "yes", "no" or "unknown"`);
+      out.reversible = rev;
+    }
+    return out;
   });
+}
+
+function checkCode(v: unknown): CodeBlock[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw bad("code must be an array of { label?, lang?, content }");
+  if (v.length > INBOX_CODE_MAX) throw bad(`code: at most ${INBOX_CODE_MAX} blocks per card`);
+  return v.map((c, i) => {
+    if (!c || typeof c !== "object") throw bad(`code[${i}] must be an object`);
+    const { label, lang, content } = c as Record<string, unknown>;
+    if (typeof content !== "string" || !content.trim()) throw bad(`code[${i}].content must be a non-empty string`);
+    if (content.length > INBOX_CODE_CONTENT_MAX) throw bad(`code[${i}].content exceeds ${INBOX_CODE_CONTENT_MAX} chars`);
+    if (label !== undefined && label !== null && typeof label !== "string") throw bad(`code[${i}].label must be a string`);
+    if (lang !== undefined && lang !== null && (typeof lang !== "string" || !CODE_LANG_RE.test(lang))) throw bad(`code[${i}].lang must be 1-32 letters, digits or + # . _ -`);
+    const l = typeof label === "string" ? oneLine(label).slice(0, CODE_LABEL_MAX) : "";
+    return { ...(l ? { label: l } : {}), ...(typeof lang === "string" ? { lang: lang.toLowerCase() } : {}), content: clipCode(content) };
+  });
+}
+
+/** `expiresAt` (epoch ms) or `timeoutSeconds` -> epoch ms, bounded; undefined when neither is sent. */
+function checkExpiry(expiresAt: unknown, timeoutSeconds: unknown, now: number): number | undefined {
+  if (expiresAt !== undefined && expiresAt !== null) {
+    if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) throw bad("expiresAt must be a finite epoch-milliseconds number");
+    if (expiresAt <= now) throw bad("expiresAt must be in the future");
+    return Math.floor(Math.min(Math.max(expiresAt, now + INBOX_EXPIRY_MIN_MS), now + INBOX_EXPIRY_MAX_MS));
+  }
+  if (timeoutSeconds !== undefined && timeoutSeconds !== null) {
+    if (typeof timeoutSeconds !== "number" || !Number.isFinite(timeoutSeconds)) throw bad("timeoutSeconds must be a finite number");
+    if (timeoutSeconds <= 0) return undefined;
+    const ms = Math.min(Math.max(timeoutSeconds * 1000, INBOX_EXPIRY_MIN_MS), INBOX_EXPIRY_MAX_MS);
+    return Math.floor(now + ms);
+  }
+  return undefined;
 }
 
 function checkRecommended(v: unknown, count: number, field: string): number | undefined {
@@ -331,11 +413,13 @@ export interface NormalizedAsk {
   links: CardLink[];
   session?: string;
   doneMeans: string;
+  code: CodeBlock[];
+  expiresAt?: number;
   warnings: string[];
 }
 
 /** Validates `POST /api/inbox/asks`. Throws DispatchError(400) with a field-level message. */
-export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAME): NormalizedAsk {
+export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAME, now: number = Date.now()): NormalizedAsk {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("body must be a JSON object");
   const b = raw as Record<string, unknown>;
   for (const forbidden of ["id", "cardId", "itemNumber"]) {
@@ -385,6 +469,8 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
   const session = sessionRaw ? oneLine(sessionRaw).slice(0, INBOX_SESSION_MAX) : "";
   const doneMeans = optString(b.doneMeans, "doneMeans") ?? "";
   const agent = sanitizeAgentName(optString(b.agent, "agent"), defaultAgent);
+  const code = checkCode(b.code);
+  const expiresAt = checkExpiry(b.expiresAt, b.timeoutSeconds, now);
   return {
     agent,
     title: t,
@@ -398,6 +484,8 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
     links,
     ...(session ? { session } : {}),
     doneMeans: doneMeans.trim(),
+    code,
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
     warnings,
   };
 }
@@ -418,6 +506,10 @@ function overrideLayers(card: Card, rec: StoredAsk): void {
     const rest = card.layers.terms.filter((t) => !rec.terms.some((s) => s.word.toLowerCase() === t.word.toLowerCase()));
     card.layers.terms = [...rec.terms.map((t) => ({ ...t })), ...rest].slice(0, INBOX_TERMS_MAX);
   }
+  // Agent-supplied blocks first, then fenced blocks found in the context.
+  const parsed = parseLayers(rec.context, "").codeBlocks ?? [];
+  const blocks = [...(rec.code ?? []).map((c) => ({ ...c })), ...parsed].slice(0, INBOX_CODE_MAX);
+  if (blocks.length) card.layers.codeBlocks = blocks;
 }
 
 /** Builds the deck card for a stored ask. Media that fails the media policy is left off (attached: false). */
@@ -465,12 +557,28 @@ export function buildInboxCard(rec: StoredAsk, register: InboxRegister): { card:
     card.chatTitle = rec.session;
     card.chatKind = "inbox";
   }
+  if (typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt)) card.expiresAt = rec.expiresAt;
   return { card, attached };
 }
 
 // ---------------------------------------------------------------------------
 // GenericInbox
 // ---------------------------------------------------------------------------
+
+/** API view of one option: label, detail (composed from the structured fields when omitted) and the fields. */
+function optionView(o: RawAskOption): InboxOptionView {
+  const out: InboxOptionView = { label: String(o.label ?? "") };
+  const structured = hasStructuredFields(o);
+  const detail = o.detail ? o.detail : structured ? composeDetail(plainForOption(o)) : "";
+  if (detail) out.detail = detail;
+  if (o.effect) out.effect = o.effect;
+  if (o.agentDoes ?? o.botDoes) out.agentDoes = (o.agentDoes ?? o.botDoes)!;
+  if (o.youDo) out.youDo = o.youDo;
+  const rev = normalizeReversible(o.reversible);
+  if (rev) out.reversible = rev;
+  if (o.why) out.why = o.why;
+  return out;
+}
 
 export function isInboxCardId(cardId: unknown): cardId is string {
   return typeof cardId === "string" && cardId.startsWith(CARD_PREFIX);
@@ -488,7 +596,13 @@ export class GenericInbox {
   /** Built cards of pending asks (media registered once per process). */
   private cards = new Map<string, { card: Card; attached: boolean[] }>();
   private waiters = new Map<string, Set<Waiter>>();
+  private listeners = new Set<(e: InboxChange) => void>();
   private nextItemNumber = 1;
+  /**
+   * True when the store file could not be read AND could not be moved aside. Every write is then
+   * refused (503 store_readonly) so the unreadable file is never overwritten with an empty store.
+   */
+  storeReadOnly = false;
   private register: InboxRegister;
   private log: (msg: string) => void;
   private now: () => number;
@@ -515,7 +629,10 @@ export class GenericInbox {
       try {
         renameSync(this.storePath, aside);
       } catch {
-        /* keep going in memory */
+        // Could not move it aside either: serve reads from memory, refuse every write.
+        this.storeReadOnly = true;
+        this.log(`[inbox] store unreadable (${(e as Error).message.slice(0, 120)}) and could not be moved aside; inbox is read-only`);
+        return;
       }
       this.log(`[inbox] store unreadable (${(e as Error).message.slice(0, 120)}); moved aside`);
       return;
@@ -534,6 +651,8 @@ export class GenericInbox {
         links: Array.isArray(rec.links) ? rec.links.flatMap((l) => (l && typeof l.url === "string" && sanitizeHttpUrl(l.url) ? [{ kind: String(l.kind ?? "link"), title: String(l.title ?? ""), url: sanitizeHttpUrl(l.url)! }] : [])) : [],
         context: String(rec.context ?? ""),
         doneMeans: String(rec.doneMeans ?? ""),
+        code: Array.isArray(rec.code) ? rec.code.filter((c) => c && typeof c.content === "string").slice(0, INBOX_CODE_MAX).map((c) => ({ ...(typeof c.label === "string" ? { label: c.label.slice(0, CODE_LABEL_MAX) } : {}), ...(typeof c.lang === "string" && CODE_LANG_RE.test(c.lang) ? { lang: c.lang } : {}), content: clipCode(c.content) })) : undefined,
+        expiresAt: typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt) ? rec.expiresAt : undefined,
         status: (["pending", "answered", "clarify", "comment", "cancelled"] as const).includes(rec.status) ? rec.status : "cancelled",
       };
       this.asks.set(fixed.id, fixed);
@@ -546,18 +665,52 @@ export class GenericInbox {
     for (const rec of this.asks.values()) if (rec.status === "pending") this.cards.set(rec.id, buildInboxCard(rec, this.register));
   }
 
-  private persist(): void {
-    this.prune();
-    if (!this.storePath) return;
-    const body = JSON.stringify({ v: STORE_VERSION, nextItemNumber: this.nextItemNumber, asks: [...this.asks.values()] }, null, 1);
-    writeFileAtomic(this.storePath, body + "\n");
+  private assertWritable(): void {
+    if (this.storeReadOnly) throw new DispatchError("store_readonly", "the inbox store could not be read or moved aside; fix or remove it, then restart SWIPEDECK", 503);
   }
 
-  private prune(): void {
+  /**
+   * Writes the store. Pruned asks leave memory only after the write succeeded; a failed write throws
+   * DispatchError(store_write_failed, 503) and the caller rolls its own change back.
+   */
+  private persist(): void {
+    const drop = this.pruneCandidates();
+    if (this.storePath) {
+      const asks = [...this.asks.values()].filter((a) => !drop.has(a.id));
+      const body = JSON.stringify({ v: STORE_VERSION, nextItemNumber: this.nextItemNumber, asks }, null, 1);
+      try {
+        writeFileAtomic(this.storePath, body + "\n");
+      } catch (e) {
+        this.log(`[inbox] store write failed: ${(e as Error).message.slice(0, 120)}`);
+        throw new DispatchError("store_write_failed", "the inbox store could not be written; nothing was changed", 503);
+      }
+    }
+    for (const id of drop) this.asks.delete(id);
+  }
+
+  private pruneCandidates(): Set<string> {
     const settled = [...this.asks.values()].filter((a) => a.status !== "pending");
-    if (settled.length <= INBOX_SETTLED_KEEP) return;
+    if (settled.length <= INBOX_SETTLED_KEEP) return new Set();
     settled.sort((a, b) => a.updatedAt - b.updatedAt || a.itemNumber - b.itemNumber);
-    for (const a of settled.slice(0, settled.length - INBOX_SETTLED_KEEP)) this.asks.delete(a.id);
+    return new Set(settled.slice(0, settled.length - INBOX_SETTLED_KEEP).map((a) => a.id));
+  }
+
+  /** Subscribes to ask_created / ask_resolved. Returns the unsubscribe function. */
+  onChange(cb: (e: InboxChange) => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  private emit(e: InboxChange): void {
+    for (const cb of [...this.listeners]) {
+      try {
+        cb(e);
+      } catch (err) {
+        this.log(`[inbox] change listener failed: ${(err as Error).message.slice(0, 120)}`);
+      }
+    }
   }
 
   // ---- views ---------------------------------------------------------------
@@ -575,13 +728,14 @@ export class GenericInbox {
       updatedAt: rec.updatedAt,
       questions: rec.questions.map((q) => ({
         prompt: String(q.prompt ?? ""),
-        options: (q.options ?? []).map((o) => ({ label: String(o.label ?? ""), ...(o.detail ? { detail: o.detail } : {}) })),
+        options: (q.options ?? []).map((o) => optionView(o)),
         ...(q.recommended !== undefined ? { recommended: q.recommended } : {}),
       })),
       // Pending: whether each file passed the media policy. Settled: no longer served.
       media: rec.media.map((m, i) => ({ name: m.name, attached: rec.status === "pending" && attached?.[i] === true })),
       links: rec.links.map((l) => ({ ...l })),
       ...(rec.session ? { session: rec.session } : {}),
+      ...(typeof rec.expiresAt === "number" ? { expiresAt: rec.expiresAt } : {}),
       resolution: rec.resolution ?? null,
     };
   }
@@ -631,13 +785,15 @@ export class GenericInbox {
   // ---- create / cancel -----------------------------------------------------
 
   create(raw: unknown, defaultAgent?: string): { ask: InboxAskView; warnings: string[] } {
-    const n = normalizeAskInput(raw, defaultAgent);
+    const n = normalizeAskInput(raw, defaultAgent, this.now());
+    this.assertWritable();
     if (this.pendingCount >= INBOX_PENDING_MAX) {
       throw new DispatchError("inbox_full", `the inbox already holds ${INBOX_PENDING_MAX} pending asks; cancel or wait for answers first`, 429);
     }
     let id = randomBytes(12).toString("hex");
     while (this.asks.has(id)) id = randomBytes(12).toString("hex");
     const at = this.now();
+    const prevItemNumber = this.nextItemNumber;
     const rec: StoredAsk = {
       id,
       itemNumber: this.nextItemNumber++,
@@ -653,6 +809,8 @@ export class GenericInbox {
       links: n.links,
       ...(n.session ? { session: n.session } : {}),
       doneMeans: n.doneMeans,
+      ...(n.code.length ? { code: n.code } : {}),
+      ...(n.expiresAt !== undefined ? { expiresAt: n.expiresAt } : {}),
       status: "pending",
       createdAt: at,
       updatedAt: at,
@@ -664,7 +822,16 @@ export class GenericInbox {
     if (refused.length) warnings.push(`media ${refused.map((i) => `[${i}]`).join(", ")} not attached: not an allowed media file under the configured media roots`);
     this.asks.set(id, rec);
     this.cards.set(id, built);
-    this.persist();
+    try {
+      this.persist();
+    } catch (e) {
+      // Disk and memory never diverge: the ask, its card and the item number are taken back.
+      this.asks.delete(id);
+      this.cards.delete(id);
+      this.nextItemNumber = prevItemNumber;
+      throw e;
+    }
+    this.emit({ type: "ask_created", askId: id, cardId: `${CARD_PREFIX}${id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title });
     return { ask: this.view(rec), warnings };
   }
 
@@ -677,11 +844,25 @@ export class GenericInbox {
   }
 
   private settle(rec: StoredAsk, resolution: InboxResolution): void {
+    this.assertWritable();
+    const before = { status: rec.status, resolution: rec.resolution, updatedAt: rec.updatedAt };
+    const built = this.cards.get(rec.id);
     rec.status = resolution.status;
     rec.resolution = resolution;
     rec.updatedAt = resolution.answeredAt;
     this.cards.delete(rec.id);
-    this.persist();
+    try {
+      this.persist();
+    } catch (e) {
+      // Still pending in memory and on disk; nobody is woken and no event is sent.
+      rec.status = before.status;
+      if (before.resolution === undefined) delete rec.resolution;
+      else rec.resolution = before.resolution;
+      rec.updatedAt = before.updatedAt;
+      if (built) this.cards.set(rec.id, built);
+      throw e;
+    }
+    this.emit({ type: "ask_resolved", askId: rec.id, cardId: `${CARD_PREFIX}${rec.id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title, status: resolution.status });
     const ws = this.waiters.get(rec.id);
     if (ws) {
       this.waiters.delete(rec.id);

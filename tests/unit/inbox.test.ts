@@ -195,8 +195,9 @@ describe("inbox auth boundary", () => {
       const again = resolveInboxToken({ path }, env);
       expect(again.token).toBe(first.token);
       expect(again.created).toBeUndefined();
-      expect(resolveInboxToken({ path }, { SWIPEDECK_INBOX_TOKEN: "from-env" } as NodeJS.ProcessEnv)).toEqual({ token: "from-env", source: "env" });
-      expect(resolveInboxToken({ token: "opt", path }, { SWIPEDECK_INBOX_TOKEN: "from-env" } as NodeJS.ProcessEnv).source).toBe("option");
+      const envToken = "from-env-".padEnd(40, "e");
+      expect(resolveInboxToken({ path }, { SWIPEDECK_INBOX_TOKEN: envToken } as NodeJS.ProcessEnv)).toEqual({ token: envToken, source: "env" });
+      expect(resolveInboxToken({ token: "opt", path }, { SWIPEDECK_INBOX_TOKEN: envToken } as NodeJS.ProcessEnv).source).toBe("option");
       // SWIPEDECK_INBOX_TOKEN_FILE and SWIPEDECK_DATA_DIR pick the file when no path option is given.
       const viaDataDir = resolveInboxToken({}, { SWIPEDECK_DATA_DIR: join(tdir, "dd") } as NodeJS.ProcessEnv);
       expect(viaDataDir.path).toBe(join(tdir, "dd", "inbox-token"));

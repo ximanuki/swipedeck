@@ -1,0 +1,186 @@
+// Wave 1: config.env loader, `swipedeck` CLI (doctor / token never leak the token), built-in agent icons.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inspectToken, main, mcpSnippets, parseArgs, runDoctor, runToken, TOKEN_PLACEHOLDER } from "../../src/cli";
+import { AGENT_ICON_KEYS, agentIconKey, agentIconSvg, BotAvatars, FALLBACK_FONT_STACK, fallbackSvg, isSafeMascotSvg } from "../../src/server/bot-avatars";
+import { loadConfigEnv, parseConfigEnv } from "../../src/server/config-env";
+
+let dir: string;
+const SECRET = "cli-secret-token-value-".padEnd(48, "Q");
+
+beforeAll(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sd-cli-")));
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("config.env", () => {
+  test("parses comments, export, quotes and inline comments", () => {
+    const text = [
+      "# comment",
+      "",
+      "SWIPEDECK_PORT=4180",
+      'export SWIPEDECK_AGENT_NAME="Claude Code" # trailing',
+      "SWIPEDECK_ALLOWED_HOSTS='deck.example.com'",
+      "SWIPEDECK_X=plain value # note",
+      'SWIPEDECK_ESC="a\\nb\\"c"',
+      "not a line",
+      "1BAD=x",
+      "=nokey",
+    ].join("\n");
+    expect(parseConfigEnv(text)).toEqual([
+      ["SWIPEDECK_PORT", "4180"],
+      ["SWIPEDECK_AGENT_NAME", "Claude Code"],
+      ["SWIPEDECK_ALLOWED_HOSTS", "deck.example.com"],
+      ["SWIPEDECK_X", "plain value"],
+      ["SWIPEDECK_ESC", 'a\nb"c'],
+    ]);
+  });
+
+  test("applies only unset SWIPEDECK_* keys; refuses symlinks; missing file is fine; never needs to print values", () => {
+    const dd = join(dir, "cfg");
+    mkdirSync(dd);
+    writeFileSync(join(dd, "config.env"), "SWIPEDECK_PORT=4180\nSWIPEDECK_HOST=0.0.0.0\nPATH=/evil\nSWIPEDECK_INBOX_TOKEN=" + SECRET + "\n");
+    const env: NodeJS.ProcessEnv = { SWIPEDECK_DATA_DIR: dd, SWIPEDECK_HOST: "127.0.0.1", PATH: "/usr/bin" };
+    const r = loadConfigEnv(undefined, env);
+    expect(r.loaded).toBe(true);
+    expect(r.applied).toEqual(["SWIPEDECK_PORT", "SWIPEDECK_INBOX_TOKEN"]);
+    expect(r.skipped).toEqual(["SWIPEDECK_HOST", "PATH"]);
+    expect(env.SWIPEDECK_PORT).toBe("4180");
+    expect(env.SWIPEDECK_HOST).toBe("127.0.0.1");
+    expect(env.PATH).toBe("/usr/bin");
+    expect(JSON.stringify(r)).not.toContain(SECRET);
+    expect(loadConfigEnv(undefined, { SWIPEDECK_DATA_DIR: join(dir, "none") })).toMatchObject({ loaded: false, applied: [] });
+    const link = join(dir, "cfg-link");
+    mkdirSync(link);
+    symlinkSync(join(dd, "config.env"), join(link, "config.env"));
+    const sl = loadConfigEnv(undefined, { SWIPEDECK_DATA_DIR: link });
+    expect(sl.loaded).toBe(false);
+    expect(sl.error).toContain("symlink");
+    expect(loadConfigEnv(undefined, { SWIPEDECK_CONFIG_ENV: "relative.env" }).error).toContain("absolute");
+  });
+});
+
+describe("swipedeck CLI", () => {
+  test("parseArgs and unknown commands", async () => {
+    expect(parseArgs(["start", "--port", "5000", "--demo", "--host=0.0.0.0"])).toEqual({ command: "start", flags: { port: "5000", demo: true, host: "0.0.0.0" }, rest: [] });
+    expect(parseArgs([]).command).toBe("help");
+    const out: string[] = [];
+    expect(await main(["bogus"], (l) => out.push(l))).toBe(2);
+    expect(out.join("\n")).toContain("unknown command");
+    expect(await main(["help"], (l) => out.push(l))).toBe(0);
+  });
+
+  test("token: status without the value; --print only on request", () => {
+    const dd = join(dir, "tok");
+    mkdirSync(dd, { mode: 0o700 });
+    const env: NodeJS.ProcessEnv = { SWIPEDECK_DATA_DIR: dd };
+    const out: string[] = [];
+    expect(runToken({}, (l) => out.push(l), env)).toBe(1);
+    expect(out.join("\n")).toContain("not created yet");
+    writeFileSync(join(dd, "inbox-token"), SECRET + "\n", { mode: 0o600 });
+    out.length = 0;
+    expect(runToken({}, (l) => out.push(l), env)).toBe(0);
+    expect(out.join("\n")).toContain("permissions 600");
+    expect(out.join("\n")).not.toContain(SECRET);
+    out.length = 0;
+    expect(runToken({ print: true }, (l) => out.push(l), env)).toBe(0);
+    expect(out).toContain(SECRET);
+    chmodSync(join(dd, "inbox-token"), 0o644);
+    expect(inspectToken(env)).toMatchObject({ exists: true, mode: "644", modeOk: false });
+    expect(inspectToken(env).problem).toContain("600");
+    expect(inspectToken({ SWIPEDECK_INBOX_TOKEN: "short" })).toMatchObject({ source: "env", problem: expect.stringContaining("32") });
+  });
+
+  test("doctor reports every section and never prints the raw token (file or env)", async () => {
+    const dd = join(dir, "doc");
+    mkdirSync(dd, { mode: 0o700 });
+    writeFileSync(join(dd, "inbox-token"), SECRET + "\n", { mode: 0o600 });
+    writeFileSync(join(dd, "config.env"), `SWIPEDECK_INBOX_TOKEN=${SECRET}\nSWIPEDECK_PORT=4999\n`);
+    const home = join(dir, "doc-home");
+    mkdirSync(home);
+    const seen: string[] = [];
+    const fakeFetch = (async (url: string | URL | Request) => {
+      seen.push(String(url));
+      return Response.json({ ok: true, version: "0.1.0", providers: { orca: false, inbox: true }, inboxPending: 2 });
+    }) as typeof fetch;
+    for (const env of [{ SWIPEDECK_DATA_DIR: dd, SWIPEDECK_LEXICON_PATH: join(dd, "lexicon.md") }, { SWIPEDECK_DATA_DIR: dd, SWIPEDECK_INBOX_TOKEN: SECRET, SWIPEDECK_LEXICON_PATH: join(dd, "lexicon.md") }] as NodeJS.ProcessEnv[]) {
+      const out: string[] = [];
+      const code = await runDoctor((l) => out.push(l), { env, home, fetch: fakeFetch, root: join(dir, "no-build") });
+      const text = out.join("\n");
+      expect(text).not.toContain(SECRET);
+      for (const h of ["Data directory", "config.env", "Inbox token", "Lexicon", "Build", "Server", "MCP client config"]) expect(text).toContain(h);
+      expect(text).toContain("values not shown");
+      expect(text).toContain("value not shown");
+      expect(text).toContain("is up (version 0.1.0");
+      expect(text).toContain(TOKEN_PLACEHOLDER);
+      expect(text).toContain("public/dist/app.js missing");
+      expect(code).toBe(1); // the missing build is a problem
+    }
+    expect(seen[0]).toBe("http://127.0.0.1:4177/api/health");
+    const down = (async () => {
+      throw new Error("ECONNREFUSED");
+    }) as unknown as typeof fetch;
+    const out: string[] = [];
+    await runDoctor((l) => out.push(l), { env: { SWIPEDECK_DATA_DIR: dd, SWIPEDECK_LEXICON_PATH: join(dd, "lexicon.md") }, home, fetch: down });
+    expect(out.join("\n")).toContain("is not running");
+  });
+
+  test("MCP snippets cover Claude Code, Codex and Cursor (stdio + HTTP) with the placeholder only", () => {
+    const s = mcpSnippets("/opt/swipedeck", "http://127.0.0.1:4177").join("\n");
+    expect(s).toContain("claude mcp add swipedeck -- bun /opt/swipedeck/src/cli.ts mcp");
+    expect(s).toContain("--transport http swipedeck http://127.0.0.1:4177/mcp");
+    expect(s).toContain("[mcp_servers.swipedeck]");
+    expect(s).toContain('"mcpServers"');
+    expect(s).toContain(`Bearer ${TOKEN_PLACEHOLDER}`);
+  });
+});
+
+describe("built-in agent icons and fallback font", () => {
+  test("known agent names map to icons; others do not", () => {
+    expect(agentIconKey("Claude")).toBe("claude");
+    expect(agentIconKey("Claude Code")).toBe("claude-code");
+    expect(agentIconKey("claude_code")).toBe("claude-code");
+    expect(agentIconKey("ClaudeCode")).toBe("claude-code");
+    expect(agentIconKey("Codex")).toBe("codex");
+    expect(agentIconKey("Cursor Agent")).toBe("cursor");
+    expect(agentIconKey("OpenClaw")).toBe("openclaw");
+    expect(agentIconKey("Hermes")).toBe("hermes");
+    expect(agentIconKey("OpenCode Go")).toBe("opencode");
+    expect(agentIconKey("Antigravity")).toBe("antigravity");
+    expect(agentIconKey("Grok Helper")).toBe("grok");
+    expect(agentIconKey("Muse")).toBe("muse");
+    for (const n of ["ReleaseBot", "Museum", "Codexy", "Agent", "", "クロード"]) expect(agentIconKey(n)).toBeNull();
+    expect(AGENT_ICON_KEYS).toHaveLength(10);
+    for (const k of AGENT_ICON_KEYS) {
+      const svg = agentIconSvg(k)!;
+      expect(svg).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">');
+      expect(svg).toContain('fill="#1B1B1E"');
+      // Same safety rules as Orca mascots (minus the CSS variable those carry).
+      expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
+    }
+  });
+
+  test("lookup order: Orca bot look first, then the agent icon, then the initial tile", () => {
+    const bots = join(dir, "bots");
+    mkdirSync(join(bots, "claude"), { recursive: true });
+    writeFileSync(join(bots, "claude", "bot.json"), JSON.stringify({ name: "Claude", avatar: "emoji:🐙", avatarColor: "#ffe3d8" }));
+    mkdirSync(join(bots, "codex"), { recursive: true });
+    writeFileSync(join(bots, "codex", "bot.json"), JSON.stringify({ name: "Codex" }));
+    const a = new BotAvatars({ botsDir: bots, assetsDir: join(dir, "no-assets") });
+    expect(a.info("Claude").avatarKind).toBe("emoji");
+    expect(a.info("Codex").avatarKind).toBe("agent");
+    expect(a.info("Cursor").avatarKind).toBe("agent");
+    expect(a.info("Cursor").avatarColor).toBe("#1b1b1e");
+    expect(a.info("ReleaseBot").avatarKind).toBe("fallback");
+  });
+
+  test("the initial tile uses the cross-platform font stack (attribute safe)", () => {
+    expect(FALLBACK_FONT_STACK).toStartWith("system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans JP', 'Hiragino Sans', sans-serif");
+    const svg = fallbackSvg("Zed");
+    expect(svg).toContain(`font-family="${FALLBACK_FONT_STACK}"`);
+    expect(svg).not.toContain("Hiragino Maru Gothic");
+    expect(svg.match(/font-family="[^"]*"/)![0]).not.toContain('"Segoe');
+  });
+});

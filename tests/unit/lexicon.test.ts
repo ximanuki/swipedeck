@@ -73,8 +73,9 @@ describe("lexicon: Markdown parser / writer", () => {
 });
 
 describe("lexicon: path and atomic save", () => {
-  test("env override; default is ~/.agents/owner-lexicon/LEXICON.md", () => {
-    expect(resolveLexiconPath(undefined, "/Users/someone")).toBe("/Users/someone/.agents/owner-lexicon/LEXICON.md");
+  test("env override; default is ~/.swipedeck/lexicon.md (legacy LEXICON.md only when it exists)", () => {
+    // No legacy file under this home: the unified data directory wins.
+    expect(resolveLexiconPath(undefined, "/Users/someone", {} as NodeJS.ProcessEnv)).toBe("/Users/someone/.swipedeck/lexicon.md");
     expect(resolveLexiconPath(join(dir, "x", "L.md"), "/Users/someone")).toBe(join(dir, "x", "L.md"));
   });
   test("refuses relative, traversal, non-.md, NUL, credential dirs and a symlinked file", () => {

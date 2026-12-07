@@ -2,8 +2,11 @@
 
 SWIPEDECK は Orca の Bot に加えて、MCP か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、エージェントごとの設定例と、つながったかの確かめ方をまとめたものです。
 
-- **MCP**：`bun run mcp`（中身は `bun src/mcp/index.ts`）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`cancel_ask` の 3 つ。
+- **MCP（stdio）**：`swipedeck mcp`（`bun src/cli.ts mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`cancel_ask`・`get_lexicon` の 4 つ。リソース `swipedeck://lexicon` でオーナーの用語辞書を Markdown で読めます。
+- **MCP（Streamable HTTP）**：起動中の SWIPEDECK の `http://127.0.0.1:4177/mcp` に、`Authorization: Bearer <inbox-token>` を付けてつなぎます（別プロセスは要りません）。
 - **HTTP Inbox**：MCP を使わない環境（CI・Webhook・シェル）は `POST /api/inbox/asks` に直接送ります。
+
+設定の確認と、各クライアント向けの設定例（トークンは伏せ字）は `swipedeck doctor` が表示します。トークンファイルの状態は `swipedeck token` で確かめられます（値そのものは `--print` を付けたときだけ表示）。
 
 下の例の `/path/to/swipedeck` は、このリポジトリを置いた場所の絶対パスに置き換えてください。
 
@@ -34,6 +37,14 @@ MCP サーバーが読む環境変数：
 - `ask_owner` を `wait: false` で呼んで `askId` を受け取り、`get_answer`（`waitSeconds` 最長 300）を繰り返す。
 
 時間切れでもカードはデッキに残ります。要らなくなったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true` を付けて呼びます。
+
+### カードに足せるもの
+
+- **選択肢の構造化**：`detail` の文法（`起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）`、英語なら `Effect: … ／ Agent: … ／ You: … ／ Irreversible (reason)`）の代わりに、`effect`・`agentDoes`・`youDo`・`reversible`・`why` を項目で渡せます。`reversible: false` で `why` があるとカードが赤くなり、長押しで確定します。`why` が無いときは赤にせず、注意の印だけ付けます。
+- **コード・差分**：`code: [{ label?, lang?, content }]`（最大 8 個）。`context` に書いた ``` で囲んだブロックも同じように取り出します。どちらも文字列として表示し、HTML としては解釈しません。
+- **期限**：`expiresAt`（エポックミリ秒）か `timeoutSeconds`。カードに残り時間を出します（5 秒〜7 日に丸めます）。`ask_owner` を待ち時間 5 秒以上で呼ぶと、待ち終わる時刻を自動で付けます。
+
+設定はシェルの環境変数のほかに `~/.swipedeck/config.env`（`SWIPEDECK_*` の `KEY=VALUE`）にも書けます。用語辞書の既定の置き場所は `~/.swipedeck/lexicon.md` です。以前の `~/.agents/owner-lexicon/LEXICON.md` がすでにある場合は、そちらをそのまま使います。
 
 ## 1. Claude Code
 

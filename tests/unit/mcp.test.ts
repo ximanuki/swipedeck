@@ -136,7 +136,7 @@ describe("MCP stdio server (real process)", () => {
     const c = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN });
     const init = await c.request("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     expect(init.result.protocolVersion).toBe("2025-03-26");
-    expect(init.result.capabilities).toEqual({ tools: {} });
+    expect(init.result.capabilities).toEqual({ tools: {}, resources: {} });
     expect(init.result.serverInfo).toEqual({ name: "swipedeck", version: "0.1.0" });
     const old = await c.request("initialize", { protocolVersion: "2024-11-05" });
     expect(old.result.protocolVersion).toBe("2024-11-05");
@@ -145,7 +145,7 @@ describe("MCP stdio server (real process)", () => {
     c.notify("notifications/initialized");
     expect((await c.request("ping")).result).toEqual({});
     const list = await c.request("tools/list");
-    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "cancel_ask"]);
+    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "cancel_ask", "get_lexicon"]);
     const ask = list.result.tools[0];
     expect(ask.inputSchema.required).toEqual(["title"]);
     for (const k of ["agent", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "questions", "media", "links", "session", "wait", "timeoutSeconds", "cancelOnTimeout"]) {

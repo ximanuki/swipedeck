@@ -1,0 +1,59 @@
+// Orca bots as a card source: the queue comes from the Orca CLI (OrcaAdapter) and answers go back as
+// `orca orchestration send` hand-offs. Card ids look like `orca:<bot>:<item number>`.
+
+import type { OrcaAdapter } from "../orca-adapter";
+import type { BotStatus, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult } from "../../shared/types";
+import type { ClarifyOutcome, ProviderQueue, QueueProvider } from "./types";
+
+export const ORCA_CARD_PREFIX = "orca:";
+
+export const ORCA_DISABLED_REASON = "the Orca provider is off on this server (Orca CLI not found or SWIPEDECK_PROVIDERS)";
+
+export class OrcaProvider implements QueueProvider {
+  readonly id = "orca" as const;
+  readonly name = "Orca";
+  readonly historySource = "orca" as const;
+  readonly disabledReason = ORCA_DISABLED_REASON;
+
+  constructor(
+    readonly adapter: OrcaAdapter,
+    readonly enabled: boolean,
+  ) {}
+
+  ownsCard(cardId: string): boolean {
+    return typeof cardId === "string" && cardId.startsWith(ORCA_CARD_PREFIX);
+  }
+
+  get awaitingBot(): number {
+    return this.adapter.awaitingBot;
+  }
+
+  fetchQueue(): Promise<ProviderQueue> {
+    return this.adapter.fetchQueue();
+  }
+
+  async fetchBots(): Promise<{ bots: BotStatus[] }> {
+    return { bots: await this.adapter.fetchBots() };
+  }
+
+  decide(p: DecisionPayload): Promise<DispatchResult> {
+    return this.adapter.dispatchDecision(p, "live");
+  }
+
+  async clarify(p: ClarifyPayload): Promise<ClarifyOutcome> {
+    const { request, card, ...result } = await this.adapter.dispatchClarify(p, "live");
+    return { result, request, card: card ?? null };
+  }
+
+  comment(p: CommentPayload): Promise<DispatchResult> {
+    return this.adapter.dispatchComment(p, "live");
+  }
+
+  fingerprint(): Promise<string> {
+    return this.adapter.fingerprint();
+  }
+
+  peekCard(cardId: string) {
+    return this.adapter.peekCard(cardId);
+  }
+}
