@@ -3,11 +3,12 @@
 // Interactive controls use <button data-tap data-act=…>; main.ts routes taps through the
 // gesture tracker so a swipe starting on a card control still swipes cleanly.
 
-import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, MediaAsset, PlainOption } from "../shared/types";
+import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, PlainOption } from "../shared/types";
 import { choiceForPick, needsHold } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
 import { avatarImg } from "./avatars";
-import { formatMediaTime, mediaIconSvg, mediaKindLabel, renderMedia } from "./fullscreen";
+import { t } from "./i18n";
+import { renderCardMedia } from "./media-card";
 
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
 export interface CardUi {
@@ -16,6 +17,10 @@ export interface CardUi {
   selected: Array<AnswerPick | undefined>;
   armedMore: number | null;
   note: string;
+  /** Unsaved comment-drawer text, kept across close / backdrop tap until submit, memo save or 消す. */
+  draftNote?: string;
+  /** Unsaved quick-chip selection, same lifetime as draftNote. */
+  draftChips?: string[];
 }
 
 export function newCardUi(): CardUi {
@@ -125,52 +130,13 @@ function tapButton(act: string, cls: string, text: string, label: string, testid
 }
 
 /**
- * Prevents lone dangling Japanese particles / short technical phrases from breaking awkwardly
- * across lines while strictly using DOM text nodes (zero innerHTML).
+ * Text with http(s) URLs as real links that open in a new tab. DOM only (never innerHTML): plain
+ * parts are text nodes; line breaking is left to CSS (word-break: auto-phrase; overflow-wrap: anywhere).
  */
-const COHESIVE_PHRASES = [
-  "Mac の空き不足のみ",
-  "GitHub 側の Mac の空き不足",
-  "（コードの問題ではない）",
-  "GitHub 側",
-  "npm に出すか、",
-  "0.2.1 を待って",
-  "「読みやすい組み方」に",
-  "Webhook イベント起動は",
-  "ドキュメント構成レビューの",
-];
-
-function appendCohesiveText(parent: HTMLElement, raw: string): void {
-  let cursor = 0;
-  while (cursor < raw.length) {
-    let bestIdx = -1;
-    let bestPhrase = "";
-    for (const phrase of COHESIVE_PHRASES) {
-      const idx = raw.indexOf(phrase, cursor);
-      if (idx >= 0 && (bestIdx === -1 || idx < bestIdx)) {
-        bestIdx = idx;
-        bestPhrase = phrase;
-      }
-    }
-    if (bestIdx === -1) {
-      parent.appendChild(document.createTextNode(raw.slice(cursor)));
-      break;
-    }
-    if (bestIdx > cursor) parent.appendChild(document.createTextNode(raw.slice(cursor, bestIdx)));
-    parent.appendChild(el("span", "nw", bestPhrase));
-    cursor = bestIdx + bestPhrase.length;
-  }
-}
-
-/**
- * Text with http(s) URLs as real links that open in a new tab. DOM only (never innerHTML);
- * `cohesive` keeps the no-break phrases of appendCohesiveText inside the plain parts.
- */
-export function appendRichText(parent: HTMLElement, raw: string, cohesive = false): void {
+export function appendRichText(parent: HTMLElement, raw: string): void {
   for (const seg of parseLinkSegments(raw)) {
     if (seg.kind === "text") {
-      if (cohesive) appendCohesiveText(parent, seg.text);
-      else parent.appendChild(document.createTextNode(seg.text));
+      parent.appendChild(document.createTextNode(seg.text));
       continue;
     }
     const a = el("a", "inline-link", seg.text);
@@ -348,7 +314,7 @@ function layerOne(card: Card, compact: boolean): HTMLElement {
   if (!seqRaw) {
     const h = el("h2", "l1-decide");
     h.setAttribute("data-testid", "card-decide");
-    appendRichText(h, L.decide || card.question || card.title, true);
+    appendRichText(h, L.decide || card.question || card.title);
     sec.appendChild(h);
   }
   if (compact) return sec;
@@ -357,7 +323,7 @@ function layerOne(card: Card, compact: boolean): HTMLElement {
     const p = el("p", `l1-row ${cls}`);
     p.setAttribute("data-testid", id);
     const val = el("span", "l1-v");
-    appendRichText(val, v, true);
+    appendRichText(val, v);
     p.append(el("span", "l1-k", k), val);
     sec.appendChild(p);
   };
@@ -506,119 +472,8 @@ function inCardBottomRow(card: Card, ui: CardUi, pos: CardPosition): HTMLElement
   return row;
 }
 
-/** Compact horizontally scrollable strip for 2..N unlimited media items (photos, SVGs, video, audio, files). */
-function renderMediaStrip(media: MediaAsset[]): HTMLElement {
-  const wrap = el("div", "card-media-strip-wrap");
-  wrap.setAttribute("data-testid", "card-media-strip-wrap");
-
-  const meta = el("div", "cm-strip-meta");
-  meta.append(
-    el("span", "cm-strip-count", `添付 ${media.length} 件`),
-    el("span", "cm-strip-hint", "横スクロール · タップで全画面"),
-  );
-
-  const strip = el("div", "card-media-strip");
-  strip.setAttribute("data-testid", "card-media-strip");
-  strip.setAttribute("role", "list");
-  strip.setAttribute("aria-label", `添付メディア（${media.length} 件）`);
-
-  media.forEach((m, idx) => {
-    const item = el("div", `cm-tile kind-${m.kind}`);
-    item.setAttribute("role", "listitem");
-    item.dataset.mediaIdx = String(idx);
-    item.dataset.mediaKind = m.kind;
-    item.setAttribute("data-testid", idx === 0 ? "card-media" : `card-media-tile-${idx}`);
-
-    const badge = el("span", "cm-badge", `${idx + 1}/${media.length} ${mediaKindLabel(m.kind)}`);
-
-    if (m.kind === "audio" && m.url) {
-      const audio = document.createElement("audio");
-      audio.className = "cm-audio-el";
-      audio.src = m.url;
-      audio.preload = "metadata";
-      audio.dataset.inlineAudio = String(idx);
-
-      const playBtn = el("button", "cm-audio-play");
-      playBtn.type = "button";
-      playBtn.dataset.tap = "";
-      playBtn.dataset.act = "inline-audio";
-      playBtn.dataset.mediaIdx = String(idx);
-      playBtn.dataset.playing = "false";
-      playBtn.setAttribute("data-testid", `card-audio-toggle-${idx}`);
-      playBtn.setAttribute("aria-label", `${m.name} を再生`);
-      playBtn.appendChild(mediaIconSvg("play", 14));
-
-      const info = el("div", "cm-audio-info");
-      const ttl = el("span", "cm-audio-name", m.name);
-      const time = el("span", "cm-audio-time", "00:00");
-      time.setAttribute("data-testid", `card-audio-time-${idx}`);
-      info.append(ttl, time);
-
-      const openBtn = el("button", "cm-tile-open-audio");
-      openBtn.type = "button";
-      openBtn.dataset.tap = "";
-      openBtn.dataset.act = "open-media";
-      openBtn.dataset.mediaIdx = String(idx);
-      openBtn.setAttribute("data-testid", `card-media-open-${idx}`);
-      openBtn.setAttribute("aria-label", `${m.name} を全画面プレーヤーで開く`);
-      openBtn.textContent = "拡大";
-
-      const row = el("div", "cm-audio-row");
-      row.append(playBtn, info, openBtn);
-
-      audio.addEventListener("loadedmetadata", () => {
-        if (Number.isFinite(audio.duration)) time.textContent = formatMediaTime(audio.duration);
-      });
-      audio.addEventListener("timeupdate", () => {
-        const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
-        time.textContent = `${formatMediaTime(audio.currentTime)} / ${formatMediaTime(dur)}`;
-      });
-      const syncAudioBtn = () => {
-        const playing = !audio.paused && !audio.ended;
-        playBtn.dataset.playing = String(playing);
-        playBtn.setAttribute("aria-pressed", String(playing));
-        playBtn.replaceChildren(mediaIconSvg(playing ? "pause" : "play", 14));
-      };
-      audio.addEventListener("play", syncAudioBtn);
-      audio.addEventListener("pause", syncAudioBtn);
-      audio.addEventListener("ended", syncAudioBtn);
-
-      item.append(badge, audio, row);
-    } else {
-      const openBtn = el("button", "cm-tile-btn");
-      openBtn.type = "button";
-      openBtn.dataset.tap = "";
-      openBtn.dataset.act = "open-media";
-      openBtn.dataset.mediaIdx = String(idx);
-      openBtn.setAttribute("data-testid", `card-media-open-${idx}`);
-      openBtn.setAttribute("aria-label", `${idx + 1}/${media.length} ${m.name} を全画面で開く`);
-
-      const preview = renderMedia(m);
-      openBtn.appendChild(preview);
-      if (m.kind === "video") {
-        const playMark = el("span", "cm-video-mark");
-        playMark.setAttribute("aria-hidden", "true");
-        playMark.appendChild(mediaIconSvg("play", 14));
-        openBtn.appendChild(playMark);
-      }
-      openBtn.appendChild(badge);
-      item.appendChild(openBtn);
-    }
-    strip.appendChild(item);
-  });
-
-  wrap.append(meta, strip);
-  return wrap;
-}
-
 /** Fills `root` (the #card article) with the architectural card. */
-export function renderCardContent(
-  root: HTMLElement,
-  card: Card,
-  ui: CardUi,
-  mediaEl: Element | null,
-  pos: CardPosition = { index: 1, total: 1 },
-): void {
+export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos: CardPosition = { index: 1, total: 1 }): void {
   const media = card.media[0];
   const compact = card.media.length > 0;
   root.classList.toggle("text", !compact);
@@ -643,7 +498,7 @@ export function renderCardContent(
     const top = el("div", "who-top");
     const pill = el("span", "chat-pill", card.chatTitle);
     pill.setAttribute("data-testid", "card-chat-pill");
-    pill.title = `サイドチャット: ${card.chatTitle}`;
+    pill.title = t("card.session", { title: card.chatTitle });
     top.append(el("span", "bot-chip", card.botName), pill);
     who.append(top, meta);
   } else {
@@ -682,17 +537,10 @@ export function renderCardContent(
     scroll.appendChild(r);
   }
 
-  if (card.media.length >= 2) {
-    scroll.appendChild(renderMediaStrip(card.media));
-  } else if (media && mediaEl) {
-    const m = el("div", media.aspect < 1 ? "card-media portrait" : "card-media");
-    if (media.aspect < 1) root.classList.add("has-portrait");
-    m.dataset.mediaIdx = "0";
-    m.setAttribute("data-testid", "card-media");
-    m.setAttribute("role", "img");
-    m.setAttribute("aria-label", `${media.name}（タップで全画面）`);
-    m.append(mediaEl, el("span", "tap-hint", "タップで全画面"));
-    scroll.appendChild(m);
+  const mediaBlock = renderCardMedia(card);
+  if (mediaBlock) {
+    if (card.media.length === 1 && media && media.kind !== "audio" && media.aspect < 1) root.classList.add("has-portrait");
+    scroll.appendChild(mediaBlock);
   }
 
   scroll.appendChild(layerOne(card, false));
@@ -803,21 +651,20 @@ export function renderOriginal(body: HTMLElement, card: Card): void {
 
 /**
  * Vertical swipes are choices on standard viewports, so the card steps down in density
- * (`dense`, `tight`, `terse`) cleanly first. On very small viewports (e.g. 320×568) where
- * content still exceeds the pinned inner frame, enables vertical scroll exclusively on
- * `.card-scroll` (`data-overflow="true"`) while keeping `.card-head` and `.card-bottom-row` pinned.
+ * (`dense`, `tight`, `terse`) cleanly first. When content still exceeds the pinned inner frame
+ * (e.g. 320×568), enables vertical scroll exclusively on `.card-scroll` (`data-overflow="true"`)
+ * while keeping `.card-head` and `.card-bottom-row` pinned. Owner glossary annotations
+ * (`.l1-terms .term.lex`) are never hidden to make room: the scroll keeps them readable.
  */
 export function fitCard(root: HTMLElement): number {
   const levels = ["dense", "tight", "terse"];
   root.classList.remove(...levels);
   root.dataset.overflow = "false";
   const sc = root.querySelector<HTMLElement>(".card-scroll");
-  const lex = [...root.querySelectorAll<HTMLElement>(".l1-terms .term.lex")];
-  for (const t of lex) t.hidden = false;
+  for (const lex of root.querySelectorAll<HTMLElement>(".l1-terms .term.lex")) lex.hidden = false;
   const over = () => root.scrollHeight > root.clientHeight + 1 || (!!sc && sc.scrollHeight > sc.clientHeight + 1);
   let level = 0;
   while (over() && level < levels.length) root.classList.add(levels[level++]!);
-  while (over() && lex.length) lex.pop()!.hidden = true;
   if (over()) root.dataset.overflow = "true";
   const title = root.querySelector<HTMLElement>(".card-title");
   if (title) {

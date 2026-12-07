@@ -1,0 +1,133 @@
+// Fullscreen viewer wiring: controller construction and the viewer-only gesture map (swipe =
+// previous / next / dismiss, tap closes, double-tap / pinch zoom). It never decides the card.
+
+import { $ } from "./dom";
+import { FullscreenController } from "./fullscreen";
+import type { Fx } from "./fx";
+import { GestureTracker } from "./gestures";
+import { attachDragScroll, bindPointer } from "./pointer";
+
+export function createFullscreen(): FullscreenController {
+  attachDragScroll($("fsStrip"));
+  return new FullscreenController({
+    root: $("fs"),
+    stage: $("fsStage"),
+    zoom: $("fsZoom"),
+    frame: $("fsFrame"),
+    hudTop: $("fsHudTop"),
+    hudBot: $("fsHudBot"),
+    navRow: $("fsNavRow"),
+    counter: $("fsCounter"),
+    kindBadge: $("fsKind"),
+    title: $("fsTitle"),
+    closeBtn: $("fsClose") as HTMLButtonElement,
+    prevBtn: $("fsPrev") as HTMLButtonElement,
+    nextBtn: $("fsNext") as HTMLButtonElement,
+    strip: $("fsStrip"),
+    hint: $("fsHint"),
+    rotateBtn: $("fsRotate") as HTMLButtonElement,
+    zoomResetBtn: $("fsZoomReset") as HTMLButtonElement,
+    zoomVal: $("fsZoomVal"),
+  });
+}
+
+export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: () => boolean): GestureTracker {
+  const fsTracker = new GestureTracker({ edges: () => fs.gestureEdges(), zoomable: true, config: { zoomEpsilon: 1.05 } });
+  let fsTapCloseTimer = 0;
+  function clearFsTapClose(): void {
+    window.clearTimeout(fsTapCloseTimer);
+    fsTapCloseTimer = 0;
+  }
+  fs.onSlideChange = () => {
+    clearFsTapClose();
+    fsTracker.resetZoom();
+  };
+  fs.onClose = () => clearFsTapClose();
+  const fsScale = () => Number($("fs").dataset.scale ?? "1");
+  bindPointer(
+    $("fsStage"),
+    fsTracker,
+    (ev, downTarget) => {
+      if (!fs.isOpen || isBusy()) return;
+      switch (ev.kind) {
+        case "press":
+          // Cancel pending single-tap close immediately when a 2nd tap starts (enables touch double-tap zoom).
+          clearFsTapClose();
+          break;
+        case "drag":
+          clearFsTapClose();
+          // Safe viewer-only drag feedback: NEVER show decision spotlight or glows.
+          fs.setStage(ev.view.x, ev.view.y, 0, false);
+          break;
+        case "tap":
+          fs.setStage(0, 0, 0, true);
+          if (!downTarget?.closest(".fs-video-shell, .fs-audio-shell, .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, button, input")) {
+            clearFsTapClose();
+            if (fs.isZoomableMedia) {
+              fsTapCloseTimer = window.setTimeout(() => {
+                fsTapCloseTimer = 0;
+                if (fs.isOpen && fsScale() <= 1.05) fs.close();
+              }, 260);
+            } else {
+              fs.close();
+            }
+          }
+          break;
+        case "double-tap": {
+          clearFsTapClose();
+          if (!fs.isZoomableMedia) break;
+          if (fsScale() > 1.05) {
+            fsTracker.resetZoom();
+            fs.setZoom(1, 0, 0);
+          } else {
+            fsTracker.scale = 2;
+            fsTracker.panX = 0;
+            fsTracker.panY = 0;
+            fs.setZoom(2, 0, 0);
+          }
+          break;
+        }
+        case "zoom":
+          clearFsTapClose();
+          if (fs.isZoomableMedia) fs.setZoom(ev.scale, ev.panX, ev.panY);
+          break;
+        case "commit":
+          clearFsTapClose();
+          // Safe viewer-only navigation & dismiss: NEVER decides the underlying card!
+          if (ev.dir === "left") {
+            if (fs.next()) fx.lockTick();
+            fs.setStage(0, 0, 0, true);
+          } else if (ev.dir === "right") {
+            if (fs.prev()) fx.lockTick();
+            fs.setStage(0, 0, 0, true);
+          } else if (ev.dir === "down") {
+            fs.close();
+            fs.setStage(0, 0, 0, false);
+          } else {
+            fs.setStage(0, 0, 0, true);
+          }
+          break;
+        case "wall-bounce":
+        case "snap-back":
+          clearFsTapClose();
+          fs.setStage(0, 0, 0, true);
+          break;
+      }
+    },
+    {
+      // Interactive player controls inside fullscreen handle their own pointer/touch scrubbing cleanly (passive .au-panel areas still flick!).
+      skip: (target) => !!target.closest(".mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, button, input, select, textarea, a"),
+    },
+  );
+
+  $("fsRotate").addEventListener("click", (e) => {
+    e.stopPropagation();
+    fs.toggleRotate();
+  });
+  $("fsZoomReset").addEventListener("click", (e) => {
+    e.stopPropagation();
+    fsTracker.resetZoom();
+    fs.setZoom(1, 0, 0);
+  });
+  return fsTracker;
+}

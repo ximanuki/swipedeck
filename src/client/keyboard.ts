@@ -1,0 +1,65 @@
+// Deck keyboard map: Esc closes the top sheet / drawer / viewer; arrows decide (or page the viewer);
+// Enter / Space open the viewer unless a control has focus; [ ] switch cards; ⌘Z / Ctrl+Z / u undo.
+
+import type { Direction } from "../shared/types";
+import type { FullscreenController } from "./fullscreen";
+import type { Fx } from "./fx";
+
+export interface DeckKeyDeps {
+  sheetOpen: () => boolean;
+  closeTopSheet: () => void;
+  drawer: { isOpen: boolean; close(): void };
+  fs: FullscreenController;
+  fx: Fx;
+  hasChoice: (dir: Direction) => boolean;
+  commit: (dir: Direction) => void;
+  openViewer: () => boolean;
+  navigate: (delta: -1 | 1) => void;
+  undo: () => void;
+}
+
+const ARROWS: Record<string, Direction> = { ArrowRight: "right", ArrowLeft: "left", ArrowUp: "up", ArrowDown: "down" };
+
+export function bindDeckKeys(d: DeckKeyDeps): void {
+  document.addEventListener("keydown", (e) => {
+    if (d.sheetOpen()) {
+      if (e.key === "Escape") d.closeTopSheet();
+      return;
+    }
+    if (d.drawer.isOpen) {
+      if (e.key === "Escape") d.drawer.close();
+      return;
+    }
+    const fs = d.fs;
+    if (fs.isOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        fs.close();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (fs.next()) d.fx.lockTick();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (fs.prev()) d.fx.lockTick();
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+      }
+      return;
+    }
+    // Enter / Space on a focused control is that control's own action, never "open the viewer".
+    if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement | null)?.closest?.("a[href], button, input, textarea, select, [data-tap], [data-hold-confirm]")) return;
+    const dir = ARROWS[e.key];
+    if (dir) {
+      e.preventDefault();
+      if (d.hasChoice(dir)) d.commit(dir);
+    } else if (e.key === "Enter" || e.key === " ") {
+      if (d.openViewer()) e.preventDefault();
+    } else if (e.key === "[") {
+      e.preventDefault();
+      d.navigate(-1);
+    } else if (e.key === "]") {
+      e.preventDefault();
+      d.navigate(1);
+    } else if ((e.key === "z" || e.key === "u") && (e.metaKey || e.ctrlKey || e.key === "u")) d.undo();
+  });
+}

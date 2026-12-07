@@ -1,0 +1,405 @@
+/* =========================================================================
+   DECISION OPTIONS LIST (Arrows + Mono 01-04 + Raised Selected + 2px Red Tick)
+   ========================================================================= */
+.opts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--opt-gap);
+  flex: none;
+}
+.opt-item { display: block; }
+
+.opt {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--r-opt);
+  border: 1px solid var(--border);
+  background: var(--option-bg);
+  color: var(--ink-primary);
+  box-shadow: var(--opt-shadow);
+  text-align: left;
+  font: inherit;
+}
+.opt.is-selected {
+  padding: 8px 10px;
+  border: 1.5px solid var(--selected-accent-bar);
+  background: var(--option-selected-bg);
+  box-shadow: var(--opt-sel-shadow);
+}
+
+.opt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.opt-head-l {
+  display: flex;
+  align-items: center;
+  gap: 5.5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.opt-head-r {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* Direction arrows lead every option (mono index / sel-dot stay hidden) */
+.opt-num {
+  display: none;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+.opt.is-selected .opt-num { color: var(--ink-primary); }
+
+.opt-ar {
+  display: inline-block;
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+.opt.is-selected .opt-ar { color: var(--ink-primary); }
+
+.opt-label {
+  font-size: var(--fs-opt);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.opt.is-selected .opt-label {
+  font-size: var(--fs-opt-sel);
+  font-weight: 750;
+  white-space: normal;
+}
+
+.opt-sel-dot {
+  display: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--option-signal-red);
+  flex: none;
+}
+
+.opt-rec {
+  font-size: 9.5px;
+  font-weight: 750;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  line-height: 1.3;
+}
+
+/* Irreversible tag: strictly monochrome chip + 2px vertical signal-red tick */
+.opt-rev {
+  display: inline-flex;
+  align-items: center;
+  gap: 4.5px;
+  font-size: 9.5px;
+  font-weight: 650;
+  padding: 1.5px 6px;
+  border-radius: var(--r-tag);
+  background: var(--tag-soft-bg);
+  color: var(--ink-secondary);
+  line-height: 1.3;
+}
+.opt-rev.no {
+  padding-left: 4.5px;
+  color: var(--ink-primary);
+  font-weight: 700;
+  border: 1px solid var(--border);
+}
+.rev-tick {
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--option-signal-red);
+  display: inline-block;
+  flex: none;
+}
+
+/* Option details (strictly monochrome — ZERO red text!) */
+.opt-details {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+}
+
+.opt-line {
+  margin: 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+.opt-k {
+  font-weight: 650;
+  color: var(--ink-primary);
+  margin-right: 5px;
+}
+.opt-compact {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Note chip inside card */
+.note-chip {
+  margin: 0;
+  padding: 4px 9px;
+  border-radius: var(--r-well);
+  background: var(--well);
+  border: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note-chip strong { color: var(--ink-primary); margin-right: 4px; }
+
+/* Dedicated In-Card Bottom Action Row: [‹ 1 / N ›] + confirm pill */
+.card-bottom-row {
+  display: flex;
+  margin-top: auto;
+  width: 100%;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+}
+.card-in-switcher {
+  display: inline-flex;
+  flex: none;
+  height: 38px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--well);
+  border: 1px solid var(--border);
+  align-items: center;
+  gap: 1px;
+}
+.in-sw-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.in-sw-btn svg { display: block; flex: none; }
+.in-sw-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.in-sw-pos {
+  min-width: 30px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.card-confirm-bar {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  border-radius: 999px;
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border: 1px solid transparent;
+  box-shadow: var(--cta-shadow);
+  padding: 0 11px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+}
+.card-confirm-bar:disabled { opacity: 0.45; cursor: default; }
+.cc-left {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cc-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: var(--cta-signal-red);
+  display: inline-block;
+  flex: none;
+}
+.cc-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cta-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cc-hint {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 650;
+  color: var(--cta-ink);
+  opacity: 0.84;
+  letter-spacing: 0.04em;
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Auto-fit density steps (only activated by fitCard if a card is very tall) */
+.card.dense { gap: 6px; padding: 10px 12px 9px; }
+.card.dense .l1 { gap: 4px; }
+.card.dense .l1-decide { font-size: 14.5px; line-height: 1.32; }
+.card.dense .opts { gap: 4px; }
+.card.dense .opt { padding: 5.5px 9px; }
+.card.dense .opt.is-selected { padding: 6.5px 9px; }
+.card.dense .l1-terms { padding: 4.5px 8px; }
+
+.card.tight .opt-line,
+.card.tight .l1-terms dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card.tight .l1-row { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+
+.card.terse { gap: 4px; padding: 8px 11px 8px; }
+.card.terse .l1-terms { flex-direction: row; flex-wrap: wrap; gap: 2px 6px; padding: 3px 7px; }
+.card.terse .l1-terms .term.lex dd { display: none; }
+.card.terse .opt { padding: 4.5px 8px; }
+.card.terse .opt.is-selected { padding: 5.5px 8px; }
+
+/* =========================================================================
+   BOTTOM DOCK — FLOATING 4-BUTTON CAPSULE [ 戻す · 辞書 · 分からん · コメント ]
+   (card switching + confirm live inside the card: .card-in-switcher + .card-confirm-bar)
+   ========================================================================= */
+.dock {
+  flex: none;
+  background: transparent;
+  border-top: none;
+  padding: 4px 14px calc(10px + var(--sab));
+}
+.dock-grid {
+  width: 100%;
+  height: 44px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--dock-bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--dock-shadow);
+  display: grid;
+  grid-template-columns: 0.85fr 0.85fr 1.05fr 1.25fr;
+  grid-template-rows: 1fr;
+  gap: 2px;
+  align-items: stretch;
+}
+
+.dock-btn {
+  height: 100%;
+  min-height: 0;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-secondary);
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.dock-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dock-comment {
+  gap: 4.5px;
+}
+.dock-ico {
+  display: block;
+  flex: none;
+}
+.note-dot {
+  display: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--selected-accent-bar);
+  flex: none;
+}
+.dock-btn.dock-comment[data-has-note="true"] {
+  background: var(--option-selected-bg);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+  font-weight: 700;
+}
+.dock-comment[data-has-note="true"] .note-dot {
+  display: inline-block;
+}
+
+/* Signal Red dot on dark CTA surfaces (hold sheet) */
+.cta-dot {
+  position: relative;
+  z-index: 1;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: var(--cta-signal-red);
+  display: inline-block;
+  flex: none;
+}
+
+/* Thin surgical 3px bottom signal-red hold progress sweep */
+.hold-sweep {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--cta-signal-red);
+  transform-origin: left;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+.card-confirm-bar .hold-sweep {
+  background: var(--cta-signal-red);
+}
+

@@ -48,6 +48,38 @@ export class DeckState {
     if (this.filterBot && !bots.some((b) => b.name === this.filterBot)) this.filterBot = null;
   }
 
+  /**
+   * Diff-merges a background refresh into the deck without resetting the session: cards in
+   * `pendingCardIds` (inside the undo window) are never resurrected; the active card (when still
+   * visible), combo, maxCombo, processed, history and a still-valid bot filter are preserved.
+   * Returns the genuinely new cards and the ids that vanished from the deck.
+   */
+  sync(
+    cards: Card[],
+    bots: BotStatus[],
+    mode: RunMode,
+    errors: string[] = [],
+    pendingCardIds?: ReadonlySet<string>,
+  ): { added: Card[]; removedIds: string[] } {
+    const incoming = pendingCardIds?.size ? cards.filter((c) => !pendingCardIds.has(c.id)) : cards.slice();
+    const before = new Set(this.cards.map((c) => c.id));
+    const after = new Set(incoming.map((c) => c.id));
+    const added = incoming.filter((c) => !before.has(c.id));
+    const removedIds = this.cards.filter((c) => !after.has(c.id)).map((c) => c.id);
+    const activeBefore = this.current()?.id ?? null;
+    const activeIdxBefore = Math.max(0, this.activeIndex());
+    this.cards = incoming;
+    this.bots = bots.slice();
+    this.mode = mode;
+    this.errors = errors;
+    if (this.filterBot && !bots.some((b) => b.name === this.filterBot) && !incoming.some((c) => c.botName === this.filterBot)) this.filterBot = null;
+    const vis = this.visible();
+    const keep = activeBefore ?? this.activeCardId;
+    if (keep && vis.some((c) => c.id === keep)) this.activeCardId = keep;
+    else this.activeCardId = vis.length ? vis[Math.min(activeIdxBefore, vis.length - 1)]!.id : null;
+    return { added, removedIds };
+  }
+
   visible(): Card[] {
     return this.filterBot ? this.cards.filter((c) => c.botName === this.filterBot) : this.cards;
   }

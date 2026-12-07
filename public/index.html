@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=19" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=19" />
-<link rel="apple-touch-icon" href="/icons/icon-192.png?v=19" />
-<script src="/skin-init.js?v=19"></script>
-<link rel="stylesheet" href="/styles.css?v=19" />
-<script type="module" src="/dist/app.js?v=19"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=b4844d9e0f" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=b4844d9e0f" />
+<link rel="apple-touch-icon" href="/icons/icon-192.png?v=b4844d9e0f" />
+<script src="/skin-init.js?v=b4844d9e0f"></script>
+<link rel="stylesheet" href="/styles.css?v=b4844d9e0f" />
+<script type="module" src="/dist/app.js?v=b4844d9e0f"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -365,7 +365,7 @@
   <section class="drawer" id="drawer" data-testid="comment-drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
     <div class="dr-grip" aria-hidden="true"></div>
     <header class="dr-head">
-      <h2 id="drawerTitle">コメント・メモ</h2>
+      <h2 id="drawerTitle" data-i18n="drawer.title">コメント・メモ</h2>
       <div class="dr-head-acts">
         <button type="button" class="btn paper sm" id="noteClear" data-testid="note-clear-btn" aria-label="メモを消す" hidden>消す</button>
         <button type="button" class="btn paper sm" id="drawerClose" data-testid="comment-close-btn" aria-label="閉じる">閉じる</button>
@@ -373,15 +373,15 @@
     </header>
     <p class="dr-target" id="drawerTarget" data-testid="comment-target" role="note" aria-label="コメント・メモの宛先"></p>
     <div class="dr-chips" id="drawerChips" role="group" aria-label="クイック指示"></div>
-    <label class="dr-label" for="commentInput">コメント・メモ（決定に添えるか、そのまま返信できます）</label>
-    <textarea id="commentInput" data-testid="comment-input" rows="3" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文"></textarea>
+    <label class="dr-label" for="commentInput" data-i18n="drawer.label">コメント・メモ（決定に添えるか、そのまま返信できます）</label>
+    <textarea id="commentInput" data-testid="comment-input" rows="3" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文" data-i18n-placeholder="drawer.placeholder" data-i18n-aria="drawer.inputAria"></textarea>
     <div class="dr-voice">
       <button type="button" class="voice-btn" id="voiceBtn" data-testid="voice-btn" aria-label="音声入力を開始" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="voiceBtnText">音声入力</span></button>
-      <span class="voice-status" id="voiceStatus" data-testid="voice-status" role="status" aria-label="音声入力の状態">日本語（ja-JP）で聞き取ります</span>
+      <span class="voice-status" id="voiceStatus" data-testid="voice-status" role="status" aria-label="音声入力の状態" data-i18n="voice.idle">日本語（ja-JP）で聞き取ります</span>
     </div>
     <div class="dr-actions">
-      <button type="button" class="btn paper" id="noteSave" data-testid="note-save-btn" aria-label="決定に添えるメモとして保存">メモとして添える</button>
-      <button type="button" class="btn ink" id="commentSend" data-testid="comment-send-btn" aria-label="コメントで返信して次へ">コメントで返信して次へ</button>
+      <button type="button" class="btn paper" id="noteSave" data-testid="note-save-btn" aria-label="決定に添えるメモとして保存" data-i18n="drawer.saveNote" data-i18n-aria="drawer.saveNoteAria">メモとして添える</button>
+      <button type="button" class="btn ink" id="commentSend" data-testid="comment-send-btn" aria-label="コメントで返信して次へ" data-i18n="drawer.send" data-i18n-aria="drawer.send">コメントで返信して次へ</button>
     </div>
   </section>
 </div>

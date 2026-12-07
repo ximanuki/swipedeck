@@ -95,9 +95,46 @@ export class UndoQueue<T> {
     await this.fire(entry.id);
   }
 
-  /** Delivers every pending entry (used on pagehide). */
+  /** Delivers every pending entry (real tab close / pagehide only — never on a mere app switch). */
   async flushAll(): Promise<void> {
     await Promise.all(this.entries.filter((e) => e.state === "pending").map((e) => this.flush(e.id)));
+  }
+
+  /**
+   * Card ids of every entry still inside its undo window. A background refresh must never resurrect
+   * these cards (DeckState.sync excludes them). Payloads expose the id as `cardId`, `body.cardId`
+   * or `entry.card.id`.
+   */
+  pendingCardIds(): Set<string> {
+    const out = new Set<string>();
+    for (const e of this.entries) {
+      if (e.state !== "pending" && e.state !== "sending") continue;
+      const id = payloadCardId(e.payload);
+      if (id) out.add(id);
+    }
+    return out;
+  }
+
+  /**
+   * Re-syncs timers with the wall clock (call when the page becomes visible again): mobile browsers
+   * throttle or freeze timers in the background, so an entry past its deadline is delivered now and
+   * one with time left is re-armed for exactly the remaining time.
+   */
+  async reconcileNow(): Promise<void> {
+    const now = this.timers.now();
+    const due: number[] = [];
+    for (const e of this.entries) {
+      if (e.state !== "pending") continue;
+      const h = this.handles.get(e.id);
+      if (h !== undefined) this.timers.clear(h);
+      this.handles.delete(e.id);
+      if (now >= e.deadline) due.push(e.id);
+      else {
+        const id = e.id;
+        this.handles.set(id, this.timers.set(() => void this.fire(id), Math.max(1, e.deadline - now)));
+      }
+    }
+    if (due.length) await Promise.all(due.map((id) => this.fire(id)));
   }
 
   private async fire(id: number): Promise<void> {
@@ -126,4 +163,13 @@ export class UndoQueue<T> {
   private changed(): void {
     this.opts.onChange?.(this);
   }
+}
+
+function payloadCardId(p: unknown): string | null {
+  if (!p || typeof p !== "object") return null;
+  const o = p as { cardId?: unknown; body?: { cardId?: unknown }; entry?: { card?: { id?: unknown } } };
+  if (typeof o.cardId === "string") return o.cardId;
+  if (typeof o.body?.cardId === "string") return o.body.cardId;
+  if (typeof o.entry?.card?.id === "string") return o.entry.card.id;
+  return null;
 }

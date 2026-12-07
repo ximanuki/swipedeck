@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Fx, HOLD_RELEASE_S, SFX_CUES, SFX_VERSION, sfxUrl } from "../../src/client/fx";
 import { createApp } from "../../src/server/index";
+import { ASSET_VERSION } from "../../src/client/build-meta";
 import { buildAllowedHosts } from "../../src/server/security";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -38,11 +39,12 @@ function parseMp3(buf: Uint8Array): { frames: number; sampleRate: number; mono: 
 }
 
 describe("SFX bank assets (public/sfx)", () => {
-  test("SFX_CUES lists exactly the 8 active tactile cues and URLs carry ?v=19", () => {
+  test("SFX_CUES lists exactly the 8 active tactile cues and URLs carry ?v=<ASSET_VERSION>", () => {
     expect([...SFX_CUES] as string[]).toEqual(EXPECTED);
-    expect(SFX_VERSION).toBe("19");
+    expect(SFX_VERSION).toBe(ASSET_VERSION);
+    expect(ASSET_VERSION).toMatch(/^[0-9a-f]{10}$/);
     expect(SFX_CUES as readonly string[]).not.toContain("defer");
-    expect(sfxUrl("hold-loop")).toBe("/sfx/hold-loop.mp3?v=19");
+    expect(sfxUrl("hold-loop")).toBe(`/sfx/hold-loop.mp3?v=${ASSET_VERSION}`);
   });
 
   test("each MP3 exists, is a clean MPEG-1 Layer III 44.1 kHz mono frame chain with no ID3 tag, < 32 KB; total < 150 KB", () => {
@@ -64,10 +66,10 @@ describe("SFX bank assets (public/sfx)", () => {
     expect(total).toBeLessThan(150 * 1024);
   });
 
-  test("service worker precaches exactly the 8 /sfx/<cue>.mp3?v=19 URLs in SHELL; the retired defer cue is gone", () => {
+  test("service worker precaches exactly the 8 /sfx/<cue>.mp3?v=<ASSET_VERSION> URLs in SHELL; the retired defer cue is gone", () => {
     const sw = readFileSync(join(ROOT, "public", "sw.js"), "utf8");
     const shell = sw.slice(sw.indexOf("const SHELL = ["), sw.indexOf("];", sw.indexOf("const SHELL = [")));
-    for (const cue of EXPECTED) expect(shell).toContain(`"/sfx/${cue}.mp3?v=19"`);
+    for (const cue of EXPECTED) expect(shell).toContain(`"/sfx/${cue}.mp3?v=${ASSET_VERSION}"`);
     expect(shell.match(/"\/sfx\//g)).toHaveLength(8);
     expect(sw).not.toContain("defer");
     expect(existsSync(join(ROOT, "public", "sfx", "defer.mp3"))).toBe(false);
@@ -76,7 +78,7 @@ describe("SFX bank assets (public/sfx)", () => {
 
   test("server serves /sfx/tick.mp3 as 200 audio/mpeg, and the page CSP allows same-origin fetch + media", async () => {
     const app = createApp({ publicDir: join(ROOT, "public"), allowedHosts: buildAllowedHosts(""), token: "t".repeat(43) });
-    const r = await app.fetch(new Request("http://127.0.0.1:4177/sfx/tick.mp3?v=19", { headers: { host: "127.0.0.1:4177" } }));
+    const r = await app.fetch(new Request(`http://127.0.0.1:4177/sfx/tick.mp3?v=${ASSET_VERSION}`, { headers: { host: "127.0.0.1:4177" } }));
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("audio/mpeg");
     expect((await r.arrayBuffer()).byteLength).toBe(statSync(join(ROOT, "public", "sfx", "tick.mp3")).size);
@@ -263,7 +265,7 @@ describe("Fx sound bank", () => {
     }).not.toThrow();
   });
 
-  test("preload is idempotent, fetches the 8 ?v=19 URLs once and decodes them; skipped while sound is off", async () => {
+  test("preload is idempotent, fetches the 8 ?v=<ASSET_VERSION> URLs once and decodes them; skipped while sound is off", async () => {
     const fetched = installDom(true);
     const fx = newFx();
     fx.soundOn = false;
@@ -272,7 +274,7 @@ describe("Fx sound bank", () => {
     fx.soundOn = true;
     await Promise.all([fx.preload(), fx.preload()]);
     await fx.preload();
-    expect(fetched.sort()).toEqual(EXPECTED.map((c) => `/sfx/${c}.mp3?v=19`).sort());
+    expect(fetched.sort()).toEqual(EXPECTED.map((c) => `/sfx/${c}.mp3?v=${ASSET_VERSION}`).sort());
     expect(fx.loadedCues).toBe(8);
     expect(FakeCtx.last!.decoded).toBe(8);
   });

@@ -1,0 +1,315 @@
+/* =========================================================================
+   5 COLOR SCHEMES × 2 MODES = 10 PRESETS (1:1 with COLOR_SCHEMES in src/shared/themes.ts)
+   Custom paints the same 27 custom properties inline on <html> (skin-init.js).
+   ========================================================================= */
+
+/* 01 · Smoke · Light */
+html[data-scheme="smoke"][data-mode="light"] {
+  --canvas: #D6D6D6;
+  --card: #E6E6E6;
+  --card-back-1: #DEDEDE;
+  --card-back-2: #DBDBDB;
+  --well: #DCDCDC;
+  --option-bg: #DFDFDF;
+  --option-selected-bg: #F4F4F4;
+  --border: #C3C3C3;
+  --border-strong: #A8A8A8;
+  --selected-accent-bar: #171717;
+  --ink-primary: #141414;
+  --ink-secondary: #444444;
+  --ink-muted: #535353;
+  --tag-neutral-bg: #CFCFCF;
+  --tag-neutral-ink: #161616;
+  --tag-soft-bg: #DADADA;
+  --tag-soft-ink: #3C3C3C;
+  --cta-bg: #1B1B1B;
+  --cta-ink: #F2F2F2;
+  --dock-bg: #EAEAEA;
+  --dock-btn-bg: #DCDCDC;
+  --dock-btn-ink: #1A1A1A;
+  --sheet-bg: #E4E4E4;
+  --sheet-well-bg: #D7D7D7;
+  --signal-red: #D93626;
+  --cta-signal-red: #EE4B3C;
+  --option-signal-red: #D93626;
+}
+
+/* 01 · Smoke · Dark */
+html[data-scheme="smoke"][data-mode="dark"] {
+  --canvas: #252525;
+  --card: #2E2E2E;
+  --card-back-1: #2A2A2A;
+  --card-back-2: #272727;
+  --well: #272727;
+  --option-bg: #343434;
+  --option-selected-bg: #3B3B3B;
+  --border: #464646;
+  --border-strong: #5C5C5C;
+  --selected-accent-bar: #F2F2F2;
+  --ink-primary: #F8F8F8;
+  --ink-secondary: #CCCCCC;
+  --ink-muted: #B2B2B2;
+  --tag-neutral-bg: #434343;
+  --tag-neutral-ink: #F4F4F4;
+  --tag-soft-bg: #373737;
+  --tag-soft-ink: #D2D2D2;
+  --cta-bg: #F2F2F2;
+  --cta-ink: #141414;
+  --dock-bg: #242424;
+  --dock-btn-bg: #333333;
+  --dock-btn-ink: #EFEFEF;
+  --sheet-bg: #2A2A2A;
+  --sheet-well-bg: #212121;
+  --signal-red: #EE4B3C;
+  --cta-signal-red: #D93626;
+  --option-signal-red: #F55C4C;
+}
+
+/* 02 · Sage · Light */
+html[data-scheme="sage"][data-mode="light"] {
+  --canvas: #D0DBD5;
+  --card: #E3ECE7;
+  --card-back-1: #DAE4DF;
+  --card-back-2: #D6E0DA;
+  --well: #D5DFDA;
+  --option-bg: #D8E2DD;
+  --option-selected-bg: #F0F6F3;
+  --border: #BBC6C0;
+  --border-strong: #A1ABA5;
+  --selected-accent-bar: #144B3C;
+  --ink-primary: #121513;
+  --ink-secondary: #414543;
+  --ink-muted: #505452;
+  --tag-neutral-bg: #C7D2CC;
+  --tag-neutral-ink: #141715;
+  --tag-soft-bg: #D3DDD8;
+  --tag-soft-ink: #393D3B;
+  --cta-bg: #144B3C;
+  --cta-ink: #F2FAF6;
+  --dock-bg: #E5ECE8;
+  --dock-btn-bg: #D5DFDA;
+  --dock-btn-ink: #181B19;
+  --sheet-bg: #DEE7E2;
+  --sheet-well-bg: #CFDAD4;
+  --signal-red: #D93626;
+  --cta-signal-red: #FF6B5B;
+  --option-signal-red: #D93626;
+}
+
+/* 02 · Sage · Dark */
+html[data-scheme="sage"][data-mode="dark"] {
+  --canvas: #1A2320;
+  --card: #232E2A;
+  --card-back-1: #1F2925;
+  --card-back-2: #1D2623;
+  --well: #212926;
+  --option-bg: #2E3633;
+  --option-selected-bg: #383C3B;
+  --border: #3F4945;
+  --border-strong: #555F5B;
+  --selected-accent-bar: #78D0B2;
+  --ink-primary: #F5F9F8;
+  --ink-secondary: #C8CECC;
+  --ink-muted: #AEB3B2;
+  --tag-neutral-bg: #3C4642;
+  --tag-neutral-ink: #F1F5F4;
+  --tag-soft-bg: #313936;
+  --tag-soft-ink: #CED4D2;
+  --cta-bg: #78D0B2;
+  --cta-ink: #0D1915;
+  --dock-bg: #1F2624;
+  --dock-btn-bg: #2D3532;
+  --dock-btn-ink: #ECF0EF;
+  --sheet-bg: #252C29;
+  --sheet-well-bg: #1A2320;
+  --signal-red: #EE4B3C;
+  --cta-signal-red: #B81D13;
+  --option-signal-red: #EE4B3C;
+}
+
+/* 03 · Cobalt · Light */
+html[data-scheme="cobalt"][data-mode="light"] {
+  --canvas: #CFD7E3;
+  --card: #E2E8F2;
+  --card-back-1: #D9E0EB;
+  --card-back-2: #D5DCE7;
+  --well: #D5DDE8;
+  --option-bg: #D8E0EB;
+  --option-selected-bg: #F0F4FB;
+  --border: #BCC4D0;
+  --border-strong: #A1A9B4;
+  --selected-accent-bar: #1A427A;
+  --ink-primary: #121417;
+  --ink-secondary: #414449;
+  --ink-muted: #505358;
+  --tag-neutral-bg: #C8D0DC;
+  --tag-neutral-ink: #141619;
+  --tag-soft-bg: #D3DBE6;
+  --tag-soft-ink: #393C41;
+  --cta-bg: #1A427A;
+  --cta-ink: #F3F7FD;
+  --dock-bg: #E5EBF3;
+  --dock-btn-bg: #D5DDE8;
+  --dock-btn-ink: #181A1D;
+  --sheet-bg: #DEE5EF;
+  --sheet-well-bg: #D0D8E4;
+  --signal-red: #D93626;
+  --cta-signal-red: #FF6B5B;
+  --option-signal-red: #D93626;
+}
+
+/* 03 · Cobalt · Dark */
+html[data-scheme="cobalt"][data-mode="dark"] {
+  --canvas: #1A202B;
+  --card: #232B39;
+  --card-back-1: #1F2633;
+  --card-back-2: #1D232F;
+  --well: #222731;
+  --option-bg: #2E343F;
+  --option-selected-bg: #383B41;
+  --border: #3F4653;
+  --border-strong: #555C6A;
+  --selected-accent-bar: #89B8FA;
+  --ink-primary: #F5F8FE;
+  --ink-secondary: #C9CCD3;
+  --ink-muted: #AFB2B9;
+  --tag-neutral-bg: #3D4350;
+  --tag-neutral-ink: #F1F4FA;
+  --tag-soft-bg: #313742;
+  --tag-soft-ink: #CED2D9;
+  --cta-bg: #89B8FA;
+  --cta-ink: #0D1522;
+  --dock-bg: #20242C;
+  --dock-btn-bg: #2D333E;
+  --dock-btn-ink: #ECEFF5;
+  --sheet-bg: #252A33;
+  --sheet-well-bg: #1B212C;
+  --signal-red: #EE4B3C;
+  --cta-signal-red: #B81D13;
+  --option-signal-red: #EE4B3C;
+}
+
+/* 04 · Sand · Light */
+html[data-scheme="sand"][data-mode="light"] {
+  --canvas: #DCD6CB;
+  --card: #ECE7DE;
+  --card-back-1: #E5DFD5;
+  --card-back-2: #E1DBD1;
+  --well: #E1DCD2;
+  --option-bg: #E4DFD5;
+  --option-selected-bg: #F7F4EE;
+  --border: #C8C2B8;
+  --border-strong: #ADA79D;
+  --selected-accent-bar: #573B1A;
+  --ink-primary: #151411;
+  --ink-secondary: #464440;
+  --ink-muted: #55534F;
+  --tag-neutral-bg: #D4CEC4;
+  --tag-neutral-ink: #171613;
+  --tag-soft-bg: #DFDAD0;
+  --tag-soft-ink: #3E3C38;
+  --cta-bg: #573B1A;
+  --cta-ink: #FAF6F0;
+  --dock-bg: #EEEAE2;
+  --dock-btn-bg: #E1DCD2;
+  --dock-btn-ink: #1B1A17;
+  --sheet-bg: #E8E4DB;
+  --sheet-well-bg: #DCD6CC;
+  --signal-red: #D93626;
+  --cta-signal-red: #FF6B5B;
+  --option-signal-red: #D93626;
+}
+
+/* 04 · Sand · Dark */
+html[data-scheme="sand"][data-mode="dark"] {
+  --canvas: #221F1B;
+  --card: #2C2823;
+  --card-back-1: #27241F;
+  --card-back-2: #25221D;
+  --well: #292723;
+  --option-bg: #363430;
+  --option-selected-bg: #3C3B39;
+  --border: #494641;
+  --border-strong: #5F5C57;
+  --selected-accent-bar: #E5BC7E;
+  --ink-primary: #F9F8F6;
+  --ink-secondary: #CECCC9;
+  --ink-muted: #B4B2AF;
+  --tag-neutral-bg: #46433E;
+  --tag-neutral-ink: #F5F4F2;
+  --tag-soft-bg: #393733;
+  --tag-soft-ink: #D4D2CF;
+  --cta-bg: #E5BC7E;
+  --cta-ink: #17120B;
+  --dock-bg: #262421;
+  --dock-btn-bg: #35332F;
+  --dock-btn-ink: #F0EFED;
+  --sheet-bg: #2C2A26;
+  --sheet-well-bg: #24211D;
+  --signal-red: #EE4B3C;
+  --cta-signal-red: #B81D13;
+  --option-signal-red: #EE4B3C;
+}
+
+/* 05 · Plum · Light */
+html[data-scheme="plum"][data-mode="light"] {
+  --canvas: #D7D2E0;
+  --card: #E8E4F0;
+  --card-back-1: #E0DCE9;
+  --card-back-2: #DCD7E5;
+  --well: #DEDAE6;
+  --option-bg: #E1DDE9;
+  --option-selected-bg: #F5F3FA;
+  --border: #C5C0CE;
+  --border-strong: #AAA5B3;
+  --selected-accent-bar: #4A306D;
+  --ink-primary: #151317;
+  --ink-secondary: #454348;
+  --ink-muted: #545257;
+  --tag-neutral-bg: #D1CCDA;
+  --tag-neutral-ink: #171519;
+  --tag-soft-bg: #DCD8E4;
+  --tag-soft-ink: #3D3B40;
+  --cta-bg: #4A306D;
+  --cta-ink: #F7F4FC;
+  --dock-bg: #ECE8F2;
+  --dock-btn-bg: #DEDAE6;
+  --dock-btn-ink: #1B191D;
+  --sheet-bg: #E6E2ED;
+  --sheet-well-bg: #D9D4E2;
+  --signal-red: #D93626;
+  --cta-signal-red: #FF6B5B;
+  --option-signal-red: #D93626;
+}
+
+/* 05 · Plum · Dark */
+html[data-scheme="plum"][data-mode="dark"] {
+  --canvas: #201C28;
+  --card: #2B2535;
+  --card-back-1: #26212F;
+  --card-back-2: #231F2C;
+  --well: #292530;
+  --option-bg: #36323E;
+  --option-selected-bg: #3C3A40;
+  --border: #484351;
+  --border-strong: #5E5968;
+  --selected-accent-bar: #C4ACED;
+  --ink-primary: #F9F7FD;
+  --ink-secondary: #CDCBD2;
+  --ink-muted: #B3B1B8;
+  --tag-neutral-bg: #45404E;
+  --tag-neutral-ink: #F5F3F9;
+  --tag-soft-bg: #393541;
+  --tag-soft-ink: #D3D1D8;
+  --cta-bg: #C4ACED;
+  --cta-ink: #140F1E;
+  --dock-bg: #25222B;
+  --dock-btn-bg: #35313C;
+  --dock-btn-ink: #F0EEF4;
+  --sheet-bg: #2B2832;
+  --sheet-well-bg: #231F2B;
+  --signal-red: #EE4B3C;
+  --cta-signal-red: #B81D13;
+  --option-signal-red: #EE4B3C;
+}
+

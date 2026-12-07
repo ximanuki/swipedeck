@@ -1,27 +1,27 @@
-// SWIPEDECK service worker (v19).
+// SWIPEDECK service worker (asset version b4844d9e0f, generated from src/client/sw.template.js).
 // - /api/* is never cached or intercepted (decisions must always hit the server).
-// - Install precaches exact ?v=19 URLs with { cache: "reload" } so HTTP max-age=300 cannot poison the cache.
+// - Install precaches exact ?v=<asset version> URLs with { cache: "reload" } so HTTP max-age=300 cannot poison the cache.
 // - Navigation/HTML and core app bundles (/dist/app.js, /styles.css, /skin-init.js) are network-first
 //   (matching pathname regardless of ?v=...) so upgrades never pair fresh HTML with stale JS/CSS.
 // - Static icons/manifest/media use stale-while-revalidate.
-const CACHE = "swipedeck-v19";
+const CACHE = "swipedeck-b4844d9e0f";
 const SHELL = [
-  "/favicon.svg?v=19",
-  "/skin-init.js?v=19",
-  "/styles.css?v=19",
-  "/dist/app.js?v=19",
-  "/manifest.webmanifest?v=19",
-  "/icons/icon-192.png?v=19",
-  "/icons/icon-512.png?v=19",
+  "/favicon.svg?v=b4844d9e0f",
+  "/skin-init.js?v=b4844d9e0f",
+  "/styles.css?v=b4844d9e0f",
+  "/dist/app.js?v=b4844d9e0f",
+  "/manifest.webmanifest?v=b4844d9e0f",
+  "/icons/icon-192.png?v=b4844d9e0f",
+  "/icons/icon-512.png?v=b4844d9e0f",
   // Tactile SFX bank (8 mastered cues) precached for offline zero-latency playback.
-  "/sfx/tick.mp3?v=19",
-  "/sfx/slam.mp3?v=19",
-  "/sfx/reject.mp3?v=19",
-  "/sfx/thud.mp3?v=19",
-  "/sfx/undo.mp3?v=19",
-  "/sfx/clear.mp3?v=19",
-  "/sfx/hold-loop.mp3?v=19",
-  "/sfx/sheet.mp3?v=19",
+  "/sfx/tick.mp3?v=b4844d9e0f",
+  "/sfx/slam.mp3?v=b4844d9e0f",
+  "/sfx/reject.mp3?v=b4844d9e0f",
+  "/sfx/thud.mp3?v=b4844d9e0f",
+  "/sfx/undo.mp3?v=b4844d9e0f",
+  "/sfx/clear.mp3?v=b4844d9e0f",
+  "/sfx/hold-loop.mp3?v=b4844d9e0f",
+  "/sfx/sheet.mp3?v=b4844d9e0f",
 ];
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/dist/app.js", "/styles.css", "/skin-init.js"]);
 

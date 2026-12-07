@@ -1,0 +1,140 @@
+/* =========================================================================
+   BASE & RESET
+   ========================================================================= */
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: var(--canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+  line-break: strict;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--selected-accent-bar); outline-offset: 2px; }
+[hidden] { display: none !important; }
+h1, h2, h3 { font-feature-settings: "palt"; }
+.nw { white-space: nowrap; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html.skin-switching body,
+  html.skin-switching .top,
+  html.skin-switching .card,
+  html.skin-switching .dock,
+  html.skin-switching .settings-sheet {
+    transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  }
+}
+
+.app {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  width: 100%;
+  max-width: 100vw;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--sat);
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+.app.shake { animation: shake 0.26s cubic-bezier(.36,.07,.19,.97) both; }
+@keyframes shake {
+  10%, 90% { transform: translate3d(-2px, 1px, 0); }
+  20%, 80% { transform: translate3d(3px, -2px, 0); }
+  30%, 50%, 70% { transform: translate3d(-5px, 3px, 0); }
+  40%, 60% { transform: translate3d(5px, -2px, 0); }
+}
+
+/* =========================================================================
+   HEADER — 44px SINGLE ROW + C1 STACKED APERTURE
+   ========================================================================= */
+.top {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  background: var(--canvas);
+  position: relative;
+  z-index: 30;
+}
+
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hdr-mark {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-primary);
+}
+.hdr-mark svg,
+.c1-mark-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.q-count {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.q-count b { font-weight: 800; }
+
+.top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.icon-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.icon-btn svg { display: block; flex: none; }
+.icon-btn.is-active {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border-color: var(--cta-bg);
+}
+.icon-btn:disabled { cursor: progress; }
+#refreshQueue.is-spinning svg { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #refreshQueue.is-spinning svg { animation: none; }
+}
+

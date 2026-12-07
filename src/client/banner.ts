@@ -1,0 +1,56 @@
+// Arena banner: the quiet loading line ("info") and dismissible "ok" / "error" notices that float
+// above the card (z-index in styles.css). Text only (textContent).
+
+import { $ } from "./dom";
+
+export type BannerTone = "info" | "ok" | "error";
+
+let msgTimer = 0;
+
+/** Shows (or clears with null) the arena banner. autoClearMs > 0 hides it later. */
+export function showMessage(text: string | null, tone: BannerTone = "info", autoClearMs = 0): void {
+  const arenaMsg = $("arenaMsg");
+  if (msgTimer) {
+    clearTimeout(msgTimer);
+    msgTimer = 0;
+  }
+  arenaMsg.hidden = !text;
+  arenaMsg.textContent = text ?? "";
+  arenaMsg.dataset.tone = tone;
+  arenaMsg.setAttribute("role", tone === "error" ? "alert" : "status");
+  const dismissible = !!text && (tone === "error" || tone === "ok");
+  if (dismissible) {
+    arenaMsg.tabIndex = 0;
+    arenaMsg.setAttribute("aria-label", `${tone === "error" ? "エラー" : "お知らせ"}: ${text}（Enter・Space・Esc で閉じる）`);
+  } else {
+    arenaMsg.removeAttribute("tabindex");
+    arenaMsg.setAttribute("aria-label", "読み込み状態");
+  }
+  if (text && autoClearMs > 0) {
+    msgTimer = window.setTimeout(() => {
+      msgTimer = 0;
+      showMessage(null);
+    }, autoClearMs);
+  }
+}
+
+export function dismissArenaMsg(): boolean {
+  const arenaMsg = $("arenaMsg");
+  const tone = arenaMsg.dataset.tone;
+  if (arenaMsg.hidden || (tone !== "error" && tone !== "ok")) return false;
+  showMessage(null);
+  return true;
+}
+
+/** Tap / Enter / Space / Esc dismisses an ok / error banner (keys never reach the deck shortcuts). */
+export function bindBanner(): void {
+  const arenaMsg = $("arenaMsg");
+  arenaMsg.addEventListener("click", () => void dismissArenaMsg());
+  arenaMsg.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " " && e.key !== "Escape") return;
+    // Keep the key away from the global deck shortcuts (Space / Enter decide cards).
+    e.preventDefault();
+    e.stopPropagation();
+    dismissArenaMsg();
+  });
+}

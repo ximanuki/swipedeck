@@ -1,0 +1,133 @@
+/* SWIPEDECK Production Skin — Smoked Slate shell (single layout)
+   5 curated Color Schemes × Light / Dark + a live OKLCH Custom scheme (inline vars from skin-init.js)
+   Strictly Minimal Signal Red (dot + 2px tick + C1 focal dot + 3px hold sweep only)
+   ZERO pink/salmon/brick washes · ZERO red body text · WCAG 2.1 AA/AAA verified (tests/unit/themes.test.ts) */
+
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
+  --font-serif: "Hiragino Mincho ProN", "YuMincho", "Yu Mincho", "Noto Serif JP", Georgia, serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --amoled: #050507;
+
+  /* Bot rail: a bot with cards left (amber, never Signal Red) and a working bot's orbiting arc. */
+  --needs-you-orange: #E06D10;
+  --orbit-stroke: #383838;
+  --orbit-track: rgba(0, 0, 0, 0.10);
+
+  /* Default scheme: 01 Smoke · Light (before skin-init.js paints data-scheme / data-mode) */
+  --canvas: #D6D6D6;
+  --card: #E6E6E6;
+  --card-back-1: #DEDEDE;
+  --card-back-2: #DBDBDB;
+  --well: #DCDCDC;
+  --option-bg: #DFDFDF;
+  --option-selected-bg: #F4F4F4;
+  --border: #C3C3C3;
+  --border-strong: #A8A8A8;
+  --selected-accent-bar: #171717;
+  --ink-primary: #141414;
+  --ink-secondary: #444444;
+  --ink-muted: #535353;
+  --tag-neutral-bg: #CFCFCF;
+  --tag-neutral-ink: #161616;
+  --tag-soft-bg: #DADADA;
+  --tag-soft-ink: #3C3C3C;
+  --cta-bg: #1B1B1B;
+  --cta-ink: #F2F2F2;
+  --dock-bg: #EAEAEA;
+  --dock-btn-bg: #DCDCDC;
+  --dock-btn-ink: #1A1A1A;
+  --sheet-bg: #E4E4E4;
+  --sheet-well-bg: #D7D7D7;
+  --signal-red: #D93626;
+  --cta-signal-red: #EE4B3C;
+  --option-signal-red: #D93626;
+
+  /* Smoked Slate geometry & craft (the only shell) */
+  --font-display: var(--font-sans);
+  --headline-weight: 750;
+  --r-card: 18px;
+  --r-opt: 12px;
+  --r-well: 10px;
+  --r-pill: 999px;
+  --r-tag: 6px;
+  --r-btn: 999px;
+  --r-sheet: 22px;
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 10px 26px rgba(0, 0, 0, 0.10);
+  --opt-shadow: none;
+  --opt-sel-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+  --dock-btn-shadow: none;
+  --cta-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --dock-shadow: 0 8px 22px rgba(0, 0, 0, 0.10);
+  --scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.36) 44%, rgba(0, 0, 0, 0.48) 100%);
+
+  /* Legacy alias variables used by FX & shared overlays */
+  --paper: var(--canvas);
+  --ink: var(--ink-primary);
+  --go: var(--ink-primary);
+  --red: var(--signal-red);
+  --god: var(--ink-primary);
+  --dir-down: var(--ink-secondary);
+  --hud-bg: var(--cta-bg);
+  --hud-fg: var(--cta-ink);
+  --hud-muted: var(--ink-muted);
+  --hud-line: var(--border-strong);
+  --hud-panel: var(--well);
+
+  /* Type scale (standard density) */
+  --fs-headline: 15.6px;
+  --fs-body: 10.8px;
+  --fs-small: 10.1px;
+  --fs-opt: 12px;
+  --fs-opt-sel: 12.4px;
+  --card-gap: 7px;
+  --card-pad: 10.5px 12.5px 9.5px;
+  --opt-gap: 5.5px;
+}
+
+/* Relaxed density option */
+html[data-density="relaxed"] {
+  --fs-headline: 16.8px;
+  --fs-body: 12px;
+  --fs-small: 11px;
+  --fs-opt: 13px;
+  --fs-opt-sel: 13.4px;
+  --card-gap: 10px;
+  --card-pad: 14px 14px 13px;
+  --opt-gap: 7.5px;
+}
+
+/* Every Dark scheme (5 presets + Custom): bot rail tokens, depth & scrim */
+html[data-mode="dark"] {
+  --needs-you-orange: #F28C28;
+  --orbit-stroke: #E0E0E0;
+  --orbit-track: rgba(255, 255, 255, 0.14);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 10px 26px rgba(0, 0, 0, 0.34);
+  --opt-sel-shadow: 0 3px 10px rgba(0, 0, 0, 0.26);
+  --cta-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+  --dock-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+  --scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.24) 0%, rgba(0, 0, 0, 0.60) 40%, rgba(0, 0, 0, 0.76) 100%);
+}
+
+/* Custom: depth & scrim follow the ACTUAL card luminance (data-surface from skin-init), so a dark
+   canvas in Light mode or a bright canvas in Dark mode still gets matching shadows. */
+html[data-scheme="custom"][data-surface="dark"] {
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 26px rgba(0, 0, 0, 0.42);
+  --opt-sel-shadow: 0 3px 10px rgba(0, 0, 0, 0.30);
+  --cta-shadow: 0 2px 8px rgba(0, 0, 0, 0.40);
+  --dock-shadow: 0 8px 22px rgba(0, 0, 0, 0.30);
+  --scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.30) 0%, rgba(0, 0, 0, 0.62) 40%, rgba(0, 0, 0, 0.78) 100%);
+}
+html[data-scheme="custom"][data-surface="light"] {
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 10px 26px rgba(0, 0, 0, 0.10);
+  --opt-sel-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+  --cta-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --dock-shadow: 0 8px 22px rgba(0, 0, 0, 0.10);
+  --scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.36) 44%, rgba(0, 0, 0, 0.48) 100%);
+}
+

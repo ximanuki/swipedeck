@@ -1,6 +1,7 @@
 // Tactile FX: Web Audio synth, haptics, stamp slam, screen shake, shredder, particles.
 
 import type { Direction } from "../shared/types";
+import { ASSET_VERSION } from "./build-meta";
 import { comboFrequency } from "./state";
 
 /** Direction colours as CSS custom properties, so every skin paints stamps and glows its own way. */
@@ -16,7 +17,8 @@ type Tone = "tick" | "slam" | "reject" | "thud" | "combo" | "clear" | "undo";
 /** Mastered tactile SFX cues served from /sfx/<cue>.mp3 (precached by the service worker). */
 export const SFX_CUES = ["tick", "slam", "reject", "thud", "undo", "clear", "hold-loop", "sheet"] as const;
 export type SfxCue = (typeof SFX_CUES)[number];
-export const SFX_VERSION = "19";
+/** Cache-busting tag shared with index.html / sw.js: the build's content hash (src/client/build-meta.ts). */
+export const SFX_VERSION = ASSET_VERSION;
 export const sfxUrl = (cue: SfxCue): string => `/sfx/${cue}.mp3?v=${SFX_VERSION}`;
 
 /** Fade applied when a hold charge is released early, cancelled or completed (no click at the cut). */

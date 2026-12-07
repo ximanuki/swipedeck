@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { BACKDROP_OPEN_GUARD_MS, shouldDismissBackdrop } from "../../src/client/backdrop";
+import { clientSource } from "./helpers/client-source";
 
 const ROOT = resolve(import.meta.dir, "../..");
 
@@ -20,7 +21,8 @@ describe("Round 19c backdrop dismissal guard", () => {
   });
 
   test("every sheet / drawer scrim goes through the one shared helper (no duplicated click->close logic)", () => {
-    const main = readFileSync(join(ROOT, "src/client/main.ts"), "utf8");
+    // Sheets live in src/client/sheets/* after the Wave 2 split; the scrim rule covers every client module.
+    const main = clientSource();
     const drawer = readFileSync(join(ROOT, "src/client/voice-drawer.ts"), "utf8");
     for (const b of ["settingsBackdrop", "origBackdrop", "holdBackdrop", "clarifyBackdrop", "lexBackdrop"]) {
       expect(main, b).toContain(`bindBackdropDismiss(${b},`);

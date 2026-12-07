@@ -44,9 +44,11 @@ import {
 } from "../../src/shared/themes";
 import { createApp } from "../../src/server/index";
 import { buildAllowedHosts } from "../../src/server/security";
+import { ASSET_VERSION } from "../../src/client/build-meta";
+import { clientSource } from "./helpers/client-source";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const V = "v=19";
+const V = `v=${ASSET_VERSION}`;
 
 function walkFiles(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -483,16 +485,16 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     expect(res.headers.get("content-type")).toBe("image/svg+xml");
   });
 
-  test("index.html wires /favicon.svg?v=19, /manifest.webmanifest?v=19, /icons/icon-192.png?v=19, inline C1 Stacked Aperture, top-right Gear only, lower thumb-zone switcher + unified comment drawer, and removes legacy banner/第5 clutter", () => {
+  test("index.html wires /favicon.svg, /manifest.webmanifest and /icons/icon-192.png with ?v=<ASSET_VERSION>, inline C1 Stacked Aperture, top-right Gear only, lower thumb-zone switcher + unified comment drawer, and removes legacy banner/第5 clutter", () => {
     const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
     const cardView = readFileSync(join(ROOT, "src/client/card-view.ts"), "utf8");
     const orcaAdapter = readFileSync(join(ROOT, "src/server/orca-adapter.ts"), "utf8");
-    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest?v=19"');
-    expect(html).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=19"');
-    expect(html).toContain('<link rel="apple-touch-icon" href="/icons/icon-192.png?v=19"');
-    expect(html).toContain('src="/skin-init.js?v=19"');
-    expect(html).toContain('href="/styles.css?v=19"');
-    expect(html).toContain('src="/dist/app.js?v=19"');
+    expect(html).toContain(`<link rel="manifest" href="/manifest.webmanifest?${V}"`);
+    expect(html).toContain(`<link rel="icon" type="image/svg+xml" href="/favicon.svg?${V}"`);
+    expect(html).toContain(`<link rel="apple-touch-icon" href="/icons/icon-192.png?${V}"`);
+    expect(html).toContain(`src="/skin-init.js?${V}"`);
+    expect(html).toContain(`href="/styles.css?${V}"`);
+    expect(html).toContain(`src="/dist/app.js?${V}"`);
     expect(html).toContain('data-testid="brand-mark-c1"');
     expect(html).toContain('aria-label="設定を開く"');
     expect(html).toContain('<meta name="theme-color" content="#D6D6D6" />');
@@ -522,7 +524,7 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     for (const id of ["smoke", "sage", "cobalt", "sand", "plum", "custom"]) expect(html).toContain(`data-scheme-opt="${id}" data-testid="scheme-opt-${id}"`);
     expect(html).toContain('<span class="st-label">カラースキーム</span>');
     expect(html).toContain('<span class="st-meta" id="settingsPresetMeta">01 Smoke · LIGHT</span>');
-    const appCode = readFileSync(join(ROOT, "src/client/main.ts"), "utf8");
+    const appCode = clientSource();
     expect(appCode).toContain("`Custom · ${modeLabel}`");
     for (const dir of ["public", "src"]) {
       for (const file of walkFiles(join(ROOT, dir))) {
@@ -620,7 +622,7 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
 
   test("bot rail 3 states: amber dot for needs-you, orbiting arc for in-progress, nothing for idle", () => {
     const css = readFileSync(join(ROOT, "public/styles.css"), "utf8");
-    const main = readFileSync(join(ROOT, "src/client/main.ts"), "utf8");
+    const main = clientSource();
     const dot = (led: string) => css.match(new RegExp(`\\.led\\[data-led="${led}"\\] \\.dot \\{([^}]*)\\}`))?.[1]?.trim();
     expect(dot("needs-you")).toBe("background: var(--needs-you-orange);");
     expect(css).toMatch(/\.led\[data-led="in-progress"\] \.dot,\s*\.led\[data-led="idle"\] \.dot \{ display: none; \}/);
@@ -711,7 +713,7 @@ function runSkinInit(opts: { storage?: Record<string, string>; search?: string; 
   return { api, store, attrs, meta, inline, classes, events, rootEl };
 }
 
-describe("skin-init.js (generated from src/client/skin-init.ts), legacy migration, SW v19 upgrade safety, PWA manifest/icons & sequence confirmModeFor", () => {
+describe("skin-init.js (generated from src/client/skin-init.ts), legacy migration, SW content-hash upgrade safety, PWA manifest/icons & sequence confirmModeFor", () => {
   test("is bundled from src/client/skin-init.ts (IIFE) and its lists + defaults match src/shared/themes.ts 100%", () => {
     const src = readFileSync(join(ROOT, "src/client/skin-init.ts"), "utf8");
     const build = readFileSync(join(ROOT, "scripts/build.ts"), "utf8");
@@ -926,22 +928,22 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     expect(inline.get("--canvas")).toBe("#FFFFFF");
   });
 
-  test("public/index.html ?v=19 asset URLs match public/sw.js precache + reload + network-first rules", async () => {
+  test("public/index.html ?v=<ASSET_VERSION> asset URLs match public/sw.js precache + reload + network-first rules", async () => {
     const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
     const sw = readFileSync(join(ROOT, "public/sw.js"), "utf8");
-    expect(sw).toContain('const CACHE = "swipedeck-v19"');
+    expect(sw).toContain(`const CACHE = "swipedeck-${ASSET_VERSION}"`);
     for (const asset of [
-      "/manifest.webmanifest?v=19",
-      "/favicon.svg?v=19",
-      "/icons/icon-192.png?v=19",
-      "/skin-init.js?v=19",
-      "/styles.css?v=19",
-      "/dist/app.js?v=19",
+      `/manifest.webmanifest?${V}`,
+      `/favicon.svg?${V}`,
+      `/icons/icon-192.png?${V}`,
+      `/skin-init.js?${V}`,
+      `/styles.css?${V}`,
+      `/dist/app.js?${V}`,
     ]) {
       expect(html).toContain(asset);
       expect(sw).toContain(`"${asset}"`);
     }
-    expect(sw).toContain('"/icons/icon-512.png?v=19"');
+    expect(sw).toContain(`"/icons/icon-512.png?${V}"`);
     expect(sw).toContain('cache: "reload"');
     expect(sw).toContain('cache: "no-cache"');
     expect(sw).toContain("NETWORK_FIRST_PATHS");
@@ -949,20 +951,20 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       expect(sw).toContain(p);
     }
 
-    // Server serves all ?v=19 static URLs with 200 OK
+    // Server serves all ?v=<ASSET_VERSION> static URLs with 200 OK
     const app = createApp({
       publicDir: join(ROOT, "public"),
       allowedHosts: buildAllowedHosts(""),
       token: "t".repeat(43),
     });
     for (const path of [
-      "/manifest.webmanifest?v=19",
-      "/favicon.svg?v=19",
-      "/icons/icon-192.png?v=19",
-      "/icons/icon-512.png?v=19",
-      "/skin-init.js?v=19",
-      "/styles.css?v=19",
-      "/dist/app.js?v=19",
+      `/manifest.webmanifest?${V}`,
+      `/favicon.svg?${V}`,
+      `/icons/icon-192.png?${V}`,
+      `/icons/icon-512.png?${V}`,
+      `/skin-init.js?${V}`,
+      `/styles.css?${V}`,
+      `/dist/app.js?${V}`,
     ]) {
       const r = await app.fetch(new Request(`http://127.0.0.1:4177${path}`, { headers: { host: "127.0.0.1:4177" } }));
       expect(r.status, path).toBe(200);
@@ -984,10 +986,10 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     expect(manifest.background_color).toBe("#141416");
     expect(manifest.theme_color).toBe("#141416");
     expect(manifest.icons).toEqual([
-      { src: "/icons/icon-192.png?v=19", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/icons/icon-512.png?v=19", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/icons/icon-512.png?v=19", sizes: "512x512", type: "image/png", purpose: "maskable" },
-      { src: "/favicon.svg?v=19", sizes: "any", type: "image/svg+xml", purpose: "any" },
+      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/favicon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
     ]);
 
     function decodeFilter0RgbaPng(buf: Buffer) {
@@ -1087,7 +1089,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
 
 describe("Round 17: bot rail 3 states (amber dot / monochrome orbiting arc / dot-free idle)", () => {
   const css = readFileSync(join(ROOT, "public/styles.css"), "utf8");
-  const main = readFileSync(join(ROOT, "src/client/main.ts"), "utf8");
+  const main = readFileSync(join(ROOT, "src/client/rail.ts"), "utf8");
   const block = (selector: string) => {
     const at = css.indexOf(`${selector} {`);
     return at < 0 ? null : css.slice(at, css.indexOf("}", at) + 1);
@@ -1119,10 +1121,10 @@ describe("Round 17: bot rail 3 states (amber dot / monochrome orbiting arc / dot
     expect(css).toContain("@keyframes orbit-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }");
     expect(css).toContain("@media (prefers-reduced-motion: reduce) { .led .orbit-arc-rot { animation: none; } }");
   });
-  test("main.ts keeps the data-led mapping and builds .orbit-arc with createElementNS only (zero innerHTML)", () => {
+  test("rail.ts keeps the data-led mapping and builds .orbit-arc with createElementNS only (zero innerHTML)", () => {
     expect(main).toContain('const led = n > 0 ? "needs-you" : bot.paused ? "paused" : bot.inProgress > 0 ? "in-progress" : "idle";');
     expect(main).toContain('if (led === "in-progress") face.appendChild(orbitArc());');
-    const fn = main.slice(main.indexOf("function orbitArc()"), main.indexOf("function renderLedBar()"));
+    const fn = main.slice(main.indexOf("function orbitArc()"), main.indexOf("function updateRailFade()"));
     expect(fn).toContain('document.createElementNS(NS, "svg")');
     expect(fn).toContain('svg.setAttribute("viewBox", "0 0 28 28")');
     expect(fn).toContain('arc.setAttribute("stroke-dasharray", "23 53")');

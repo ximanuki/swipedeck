@@ -12,6 +12,7 @@ import { bunRunner } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import { encodePng } from "../../scripts/build";
 import { buildSandboxDeck } from "../../src/server/sandbox-deck";
+import { ASSET_VERSION } from "../../src/client/build-meta";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const ADAPTER = process.env.SWIPEDECK_ELEMENTS_ADAPTER;
@@ -1844,7 +1845,7 @@ async function main(): Promise<number> {
       await c21.close();
     });
 
-    await step("S20 SFX bank: first gesture lazily fetches all 8 /sfx/*.mp3?v=19 (audio/mpeg), each decodes in Chromium with a sharp onset and no clipping", async () => {
+    await step("S20 SFX bank: first gesture lazily fetches all 8 /sfx/*.mp3?v=<asset hash> (audio/mpeg), each decodes in Chromium with a sharp onset and no clipping", async () => {
       const c20 = await browser!.newContext(ctxOpts);
       const p20 = await c20.newPage();
       p20.on("pageerror", (e) => pageErrors.push(`S20: ${e.message}`));
@@ -1862,13 +1863,13 @@ async function main(): Promise<number> {
       await waitFor(async () => sfx.size, (n) => n === 8, "8 SFX fetched after the first gesture");
       const cues = ["tick", "slam", "reject", "thud", "undo", "clear", "hold-loop", "sheet"];
       for (const c of cues) {
-        const r = sfx.get(`/sfx/${c}.mp3?v=19`);
+        const r = sfx.get(`/sfx/${c}.mp3?v=${ASSET_VERSION}`);
         assert(r?.status === 200 && r.type === "audio/mpeg", `/sfx/${c}.mp3 → ${JSON.stringify(r)}`);
       }
-      const decoded = await p20.evaluate(async (names) => {
+      const decoded = await p20.evaluate(async ({ names, v }) => {
         const out: Record<string, { dur: number; peak: number; onsetMs: number }> = {};
         for (const n of names) {
-          const ab = await (await fetch(`/sfx/${n}.mp3?v=19`)).arrayBuffer();
+          const ab = await (await fetch(`/sfx/${n}.mp3?v=${v}`)).arrayBuffer();
           const buf = await new OfflineAudioContext(1, 44100, 44100).decodeAudioData(ab);
           const d = buf.getChannelData(0);
           let peak = 0;
@@ -1878,7 +1879,7 @@ async function main(): Promise<number> {
           out[n] = { dur: buf.duration, peak, onsetMs: (onset / buf.sampleRate) * 1000 };
         }
         return out;
-      }, cues);
+      }, { names: cues, v: ASSET_VERSION });
       report.sfxDecoded = decoded;
       for (const c of cues) {
         const d = decoded[c]!;

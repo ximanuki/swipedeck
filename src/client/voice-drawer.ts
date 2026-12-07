@@ -1,43 +1,29 @@
-// Unified comment & memo sheet with quick chips, textarea, memo save, and Web Speech API (ja-JP) dictation.
+// Unified comment & memo sheet: quick chips, textarea, memo save, and dictation through the shared
+// SpeechController (language follows the UI locale). Per-card unsaved drafts survive close / backdrop
+// tap and are cleared only by submit, memo save or 消す.
 
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import type { Card } from "../shared/types";
+import { $ } from "./dom";
+import { speechLang, t } from "./i18n";
+import { SpeechController, type SpeechCtor } from "./speech";
 
+export { getSpeechCtor } from "./speech";
+
+const CHIP_KEYS = ["chip.0", "chip.1", "chip.2", "chip.3", "chip.4"] as const;
+
+/** Quick instruction chips in the active UI language. */
+export function quickChips(): string[] {
+  return CHIP_KEYS.map((k) => t(k));
+}
+
+/** Japanese quick chips (kept for callers that need the canonical list). */
 export const QUICK_CHIPS = ["方向性OK・細部だけ直して", "もう一段詰めて", "別案を3つ", "一旦止めて相談", "急ぎで"] as const;
 
-interface SpeechResultLike {
-  isFinal: boolean;
-  0: { transcript: string };
+/** Memo text = selected chips first, then the typed text, joined with " / " (empty parts dropped). */
+export function mergeNote(chips: readonly string[], text: string): string {
+  return [...chips, text.trim()].filter(Boolean).join(" / ");
 }
-interface SpeechEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechResultLike>;
-}
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((e: SpeechEventLike) => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-}
-type SpeechCtor = new () => SpeechRecognitionLike;
-
-export function getSpeechCtor(w: unknown = typeof window === "undefined" ? undefined : window): SpeechCtor | null {
-  const g = w as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor } | undefined;
-  return g?.SpeechRecognition ?? g?.webkitSpeechRecognition ?? null;
-}
-
-const SPEECH_ERRORS: Record<string, string> = {
-  "not-allowed": "マイクの使用が許可されていません。キーボードの音声入力を使ってください",
-  "service-not-allowed": "この環境では音声認識が使えません。キーボードの音声入力を使ってください",
-  "no-speech": "声が聞き取れませんでした。もう一度どうぞ",
-  network: "音声認識サーバーに届きません。キーボードの音声入力を使ってください",
-  "audio-capture": "マイクが見つかりません",
-  aborted: "音声入力を止めました",
-};
 
 export interface DrawerEls {
   backdrop: HTMLElement;
@@ -54,17 +40,41 @@ export interface DrawerEls {
   close: HTMLButtonElement;
 }
 
+/** The drawer's elements from index.html. */
+export function drawerElements(): DrawerEls {
+  return {
+    backdrop: $("drawerBackdrop"),
+    drawer: $("drawer"),
+    target: $("drawerTarget"),
+    chips: $("drawerChips"),
+    input: $("commentInput") as HTMLTextAreaElement,
+    voiceBtn: $("voiceBtn") as HTMLButtonElement,
+    voiceText: $("voiceBtnText"),
+    voiceStatus: $("voiceStatus"),
+    noteSave: $("noteSave") as HTMLButtonElement,
+    noteClear: $("noteClear") as HTMLButtonElement,
+    send: $("commentSend") as HTMLButtonElement,
+    close: $("drawerClose") as HTMLButtonElement,
+  };
+}
+
 export interface DrawerSubmit {
   text: string;
   chips: string[];
 }
 
+/** The per-card slice of CardUi the drawer reads and writes (saved memo + unsaved draft). */
+export interface DrawerCardState {
+  note: string;
+  draftNote?: string;
+  draftChips?: string[];
+}
+
 export class VoiceDrawer {
   private selected = new Set<string>();
-  private rec: SpeechRecognitionLike | null = null;
-  private listening = false;
-  private baseText = "";
-  readonly supported: boolean;
+  private labels: string[];
+  private speech: SpeechController;
+  private cardState: DrawerCardState | null = null;
 
   constructor(
     private els: DrawerEls,
@@ -72,17 +82,18 @@ export class VoiceDrawer {
     private onClose: () => void,
     private onSaveNote?: (text: string) => void,
     private onOpen?: () => void,
+    speechCtor?: SpeechCtor | null,
   ) {
-    this.supported = getSpeechCtor() !== null;
-    QUICK_CHIPS.forEach((label, i) => {
+    this.labels = quickChips();
+    this.labels.forEach((label, i) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "chip";
       b.textContent = label;
-      b.dataset.testid = `quick-chip-${i}`;
+      b.dataset.chip = label;
       b.setAttribute("data-testid", `quick-chip-${i}`);
       b.setAttribute("aria-pressed", "false");
-      b.setAttribute("aria-label", `クイック指示: ${label}`);
+      b.setAttribute("aria-label", t("drawer.chipAria", { label }));
       b.addEventListener("click", () => this.toggleChip(label, b));
       els.chips.appendChild(b);
     });
@@ -91,27 +102,45 @@ export class VoiceDrawer {
     els.noteSave.addEventListener("click", () => this.saveNote());
     els.noteClear.addEventListener("click", () => this.clearNote());
     els.send.addEventListener("click", () => this.submit());
-    els.voiceBtn.addEventListener("click", () => this.toggleVoice());
     els.input.addEventListener("input", () => this.refreshSend());
-    if (!this.supported) {
-      els.voiceBtn.classList.add("unsupported");
-      els.voiceBtn.setAttribute("aria-label", "音声入力（このブラウザは非対応）");
-      els.voiceText.textContent = "音声入力 非対応";
-      els.voiceStatus.textContent = "このブラウザは音声認識に非対応です。キーボードのマイクで入力できます";
-    }
+    this.speech = new SpeechController({
+      btn: els.voiceBtn,
+      statusEl: els.voiceStatus,
+      textEl: els.voiceText,
+      inputEl: els.input,
+      getLang: speechLang,
+      onTranscript: () => this.refreshSend(),
+      ...(speechCtor !== undefined ? { ctor: speechCtor } : {}),
+    });
+  }
+
+  get supported(): boolean {
+    return this.speech.supported;
   }
 
   get isOpen(): boolean {
     return !this.els.backdrop.hidden;
   }
 
-  open(card: Card | undefined, existingNote = ""): void {
-    this.selected.clear();
-    this.els.chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", "false"));
-    this.els.input.value = existingNote;
-    this.els.noteClear.hidden = !existingNote.trim();
+  /** Selected chip labels in display order. */
+  selectedChips(): string[] {
+    return this.labels.filter((c) => this.selected.has(c));
+  }
+
+  /**
+   * Opens for `card`. `state` is the card's CardUi (or just a saved memo string): an unsaved draft
+   * (draftNote / draftChips) wins over the saved memo.
+   */
+  open(card: Card | undefined, state: DrawerCardState | string = ""): void {
+    const st: DrawerCardState = typeof state === "string" ? { note: state } : state;
+    this.cardState = typeof state === "string" ? null : state;
+    this.selected = new Set((st.draftChips ?? []).filter((c) => this.labels.includes(c)));
+    this.els.chips.querySelectorAll<HTMLElement>("button[data-chip]").forEach((b) => b.setAttribute("aria-pressed", String(this.selected.has(b.dataset.chip ?? ""))));
+    this.els.input.value = st.draftNote ?? st.note;
+    this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
     this.els.noteSave.disabled = !card;
-    this.els.target.textContent = card ? `宛先: ${card.botName} #${card.itemNumber}「${card.title}」` : "宛先のカードがありません";
+    this.els.target.textContent = card ? t("drawer.target", { bot: card.botName, n: card.itemNumber, title: card.title }) : t("drawer.noTarget");
+    this.speech.refreshIdle();
     const wasHidden = this.els.backdrop.hidden;
     this.els.backdrop.hidden = false;
     markBackdropOpened(this.els.backdrop);
@@ -120,23 +149,44 @@ export class VoiceDrawer {
     this.refreshSend();
   }
 
-  private saveNote(): void {
-    const text = this.els.input.value;
-    this.stopVoice();
+  private hide(): void {
+    this.speech.stop();
     this.els.backdrop.hidden = true;
     document.body.classList.remove("sheet-open");
+  }
+
+  private clearDraft(): void {
+    if (!this.cardState) return;
+    delete this.cardState.draftNote;
+    delete this.cardState.draftChips;
+  }
+
+  private saveNote(): void {
+    const text = mergeNote(this.selectedChips(), this.els.input.value);
+    this.clearDraft();
+    this.hide();
     this.onSaveNote?.(text);
   }
 
   private clearNote(): void {
     this.els.input.value = "";
+    this.selected.clear();
     this.saveNote();
   }
 
+  /** Closes without sending; keeps what was typed / picked as this card's draft. */
   close(): void {
-    this.stopVoice();
-    this.els.backdrop.hidden = true;
-    document.body.classList.remove("sheet-open");
+    if (this.cardState) {
+      const value = this.els.input.value;
+      const chips = this.selectedChips();
+      if (value !== this.cardState.note || chips.length) {
+        this.cardState.draftNote = value;
+        this.cardState.draftChips = chips;
+      } else {
+        this.clearDraft();
+      }
+    }
+    this.hide();
     this.onClose();
   }
 
@@ -155,76 +205,10 @@ export class VoiceDrawer {
 
   private submit(): void {
     const text = this.els.input.value.trim();
-    const chips = QUICK_CHIPS.filter((c) => this.selected.has(c));
+    const chips = this.selectedChips();
     if (!text && chips.length === 0) return;
-    this.stopVoice();
-    this.els.backdrop.hidden = true;
-    document.body.classList.remove("sheet-open");
-    this.onSubmit({ text, chips: [...chips] });
-  }
-
-  private setListening(on: boolean): void {
-    this.listening = on;
-    this.els.voiceBtn.setAttribute("aria-pressed", String(on));
-    this.els.voiceText.textContent = on ? "聞いています…" : "音声入力";
-    this.els.voiceBtn.setAttribute("aria-label", on ? "音声入力を止める" : "音声入力を開始");
-  }
-
-  private toggleVoice(): void {
-    if (!this.supported) {
-      this.els.voiceStatus.textContent = "このブラウザは音声認識に非対応です。キーボードのマイクで入力できます";
-      this.els.input.focus();
-      return;
-    }
-    if (this.listening) {
-      this.stopVoice();
-      return;
-    }
-    const Ctor = getSpeechCtor();
-    if (!Ctor) return;
-    try {
-      const rec = new Ctor();
-      rec.lang = "ja-JP";
-      rec.continuous = true;
-      rec.interimResults = true;
-      this.baseText = this.els.input.value ? this.els.input.value.replace(/\s*$/, "") + " " : "";
-      rec.onresult = (e) => {
-        let finalText = "";
-        let interim = "";
-        for (let i = 0; i < e.results.length; i++) {
-          const r = e.results[i]!;
-          if (r.isFinal) finalText += r[0].transcript;
-          else interim += r[0].transcript;
-        }
-        this.els.input.value = this.baseText + finalText + interim;
-        this.refreshSend();
-      };
-      rec.onerror = (e) => {
-        this.els.voiceStatus.textContent = SPEECH_ERRORS[e.error] ?? `音声入力エラー（${e.error}）`;
-        this.setListening(false);
-      };
-      rec.onend = () => {
-        if (this.listening) this.setListening(false);
-      };
-      rec.start();
-      this.rec = rec;
-      this.setListening(true);
-      this.els.voiceStatus.textContent = "話してください。もう一度押すと止まります";
-    } catch (e) {
-      this.els.voiceStatus.textContent = `音声入力を開始できません: ${(e as Error).message}`;
-      this.setListening(false);
-    }
-  }
-
-  private stopVoice(): void {
-    if (this.rec) {
-      try {
-        this.rec.stop();
-      } catch {
-        /* already stopped */
-      }
-      this.rec = null;
-    }
-    if (this.listening) this.setListening(false);
+    this.clearDraft();
+    this.hide();
+    this.onSubmit({ text, chips });
   }
 }

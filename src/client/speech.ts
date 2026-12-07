@@ -1,0 +1,148 @@
+// Reusable Web Speech API dictation controller (comment drawer now, clarify sheet in Wave 3).
+// Language comes from getLang() (the UI locale via speechLang()), never a hard-coded tag.
+// Status / button copy is plain text (textContent) from the i18n dictionary.
+
+import { hasKey, t } from "./i18n";
+
+interface SpeechResultLike {
+  isFinal: boolean;
+  0: { transcript: string };
+}
+interface SpeechEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechResultLike>;
+}
+export interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: SpeechEventLike) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+export type SpeechCtor = new () => SpeechRecognitionLike;
+
+export function getSpeechCtor(w: unknown = typeof window === "undefined" ? undefined : window): SpeechCtor | null {
+  const g = w as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor } | undefined;
+  return g?.SpeechRecognition ?? g?.webkitSpeechRecognition ?? null;
+}
+
+/** Localized message for a SpeechRecognition error code. */
+export function speechErrorText(code: string): string {
+  const key = `voice.err.${code}`;
+  return hasKey(key) ? t(key) : t("voice.error", { code });
+}
+
+export interface SpeechControllerOptions {
+  btn: HTMLButtonElement;
+  statusEl: HTMLElement;
+  /** Label span inside the button. */
+  textEl: HTMLElement;
+  /** The field dictation appends to (its current value is kept as the prefix). */
+  inputEl: HTMLInputElement | HTMLTextAreaElement;
+  getLang: () => string;
+  /** Called after every interim / final result with the full field value. */
+  onTranscript?: (value: string) => void;
+  /** Injectable recognizer constructor (tests); defaults to the browser's. */
+  ctor?: SpeechCtor | null;
+}
+
+export class SpeechController {
+  readonly supported: boolean;
+  private rec: SpeechRecognitionLike | null = null;
+  private listening = false;
+  private baseText = "";
+  private readonly ctor: SpeechCtor | null;
+
+  constructor(private o: SpeechControllerOptions) {
+    this.ctor = o.ctor !== undefined ? o.ctor : getSpeechCtor();
+    this.supported = this.ctor !== null;
+    o.btn.addEventListener("click", () => this.toggle());
+    this.refreshIdle();
+  }
+
+  get isListening(): boolean {
+    return this.listening;
+  }
+
+  /** Resets the idle copy (e.g. after a locale change or when a sheet opens). */
+  refreshIdle(): void {
+    if (this.listening) return;
+    if (!this.supported) {
+      this.o.btn.classList.add("unsupported");
+      this.o.btn.setAttribute("aria-label", t("voice.unsupportedAria"));
+      this.o.textEl.textContent = t("voice.unsupportedLabel");
+      this.o.statusEl.textContent = t("voice.unsupported");
+      return;
+    }
+    this.o.textEl.textContent = t("voice.label");
+    this.o.btn.setAttribute("aria-label", t("voice.ariaStart"));
+    this.o.statusEl.textContent = t("voice.idle");
+  }
+
+  private setListening(on: boolean): void {
+    this.listening = on;
+    this.o.btn.setAttribute("aria-pressed", String(on));
+    this.o.textEl.textContent = on ? t("voice.listening") : this.supported ? t("voice.label") : t("voice.unsupportedLabel");
+    this.o.btn.setAttribute("aria-label", on ? t("voice.ariaStop") : t("voice.ariaStart"));
+  }
+
+  toggle(): void {
+    if (!this.supported || !this.ctor) {
+      this.o.statusEl.textContent = t("voice.unsupported");
+      this.o.inputEl.focus();
+      return;
+    }
+    if (this.listening) {
+      this.stop();
+      return;
+    }
+    try {
+      const rec = new this.ctor();
+      rec.lang = this.o.getLang();
+      rec.continuous = true;
+      rec.interimResults = true;
+      const cur = this.o.inputEl.value;
+      this.baseText = cur ? cur.replace(/\s*$/, "") + " " : "";
+      rec.onresult = (e) => {
+        let finalText = "";
+        let interim = "";
+        for (let i = 0; i < e.results.length; i++) {
+          const r = e.results[i]!;
+          if (r.isFinal) finalText += r[0].transcript;
+          else interim += r[0].transcript;
+        }
+        this.o.inputEl.value = this.baseText + finalText + interim;
+        this.o.onTranscript?.(this.o.inputEl.value);
+      };
+      rec.onerror = (e) => {
+        this.o.statusEl.textContent = speechErrorText(e.error);
+        this.setListening(false);
+      };
+      rec.onend = () => {
+        if (this.listening) this.setListening(false);
+      };
+      rec.start();
+      this.rec = rec;
+      this.setListening(true);
+      this.o.statusEl.textContent = t("voice.speak");
+    } catch (e) {
+      this.o.statusEl.textContent = t("voice.cannotStart", { msg: (e as Error).message });
+      this.setListening(false);
+    }
+  }
+
+  stop(): void {
+    if (this.rec) {
+      try {
+        this.rec.stop();
+      } catch {
+        /* already stopped */
+      }
+      this.rec = null;
+    }
+    if (this.listening) this.setListening(false);
+  }
+}

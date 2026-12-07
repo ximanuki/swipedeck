@@ -1,0 +1,680 @@
+/* =========================================================================
+   DECISION CARD — ARCHITECTURAL SURFACE
+   ========================================================================= */
+.card {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  padding: var(--card-pad);
+  background: var(--card);
+  color: var(--ink-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  box-shadow: var(--card-shadow);
+  touch-action: none;
+  cursor: grab;
+  overflow: hidden;
+  will-change: transform;
+}
+.card.enter { animation: cardIn 0.2s cubic-bezier(.2,.9,.25,1); }
+@keyframes cardIn { from { transform: translateY(8px) scale(.98); opacity: .5; } }
+
+/* Inner body container: non-scrolling on standard viewports; enables vertical scroll ONLY when data-overflow="true" (e.g. 320×568) */
+.card-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  overflow: hidden;
+}
+.card[data-overflow="true"] .card-scroll {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.card[data-overflow="true"] .card-scroll::-webkit-scrollbar { width: 4px; }
+.card[data-overflow="true"] .card-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+/* Card Meta Header */
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8.5px;
+  flex: none;
+  min-width: 0;
+}
+.card-who {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+}
+.bot-chip {
+  font-size: 12.5px;
+  font-weight: 750;
+  line-height: 1.2;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Side-chat source pill: same line height as the bot name, never grows the header. */
+.who-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.who-top .bot-chip { flex: 0 1 auto; min-width: 0; }
+.chat-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 56%;
+  height: 15px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--well);
+  color: var(--ink-secondary);
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.who-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--ink-secondary);
+}
+.item-no, .card-id, .meta-sep { flex: none; font-variant-numeric: tabular-nums; }
+.card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.pill-act {
+  position: relative;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--well);
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ~46px-tall invisible touch slop around the 28px pill (no visual growth). */
+.pill-act::after {
+  content: "";
+  position: absolute;
+  inset: -9px -8px;
+}
+.pill-act:active {
+  background: var(--tag-neutral-bg);
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+}
+
+/* Surgical Minimal Signal Red Notice Strip (ZERO pink/red background wash!) */
+.risk-band,
+.risk-note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5.5px 10px;
+  border-radius: var(--r-well);
+  background: var(--well);
+  border: 1px solid var(--border);
+  color: var(--ink-primary);
+  font-size: 10.6px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.risk-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6.5px;
+  min-width: 0;
+}
+.signal-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: var(--signal-red);
+  display: inline-block;
+  flex: none;
+}
+.risk-hint {
+  font-size: 10px;
+  font-weight: 550;
+  color: var(--ink-secondary);
+  flex: none;
+}
+
+/* Media container */
+.card-media {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 76px;
+  max-height: 36%;
+  width: 100%;
+  border-radius: var(--r-opt);
+  overflow: hidden;
+  background: var(--well);
+  border: 1px solid var(--border);
+}
+.card-media.portrait { max-height: 38%; }
+.card-media > svg, .card-media > img, .card-media > video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.tap-hint {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.78);
+  color: #F4F4F4;
+  font-size: 9.5px;
+  font-weight: 650;
+  pointer-events: none;
+}
+
+/* Unlimited (2..N) horizontally scrollable card media strip */
+.card-media-strip-wrap {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  width: 100%;
+}
+.cm-strip-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+.cm-strip-count {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+.cm-strip-hint {
+  color: var(--ink-muted);
+  font-weight: 550;
+}
+.card-media-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.card-media-strip::-webkit-scrollbar { display: none; }
+
+.cm-tile {
+  position: relative;
+  flex: none;
+  width: 126px;
+  height: 94px;
+  border-radius: var(--r-opt);
+  background: var(--well);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  scroll-snap-align: start;
+}
+.cm-tile.kind-audio {
+  width: 232px;
+  padding: 24px 9px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: var(--option-bg);
+}
+.cm-tile-btn {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.cm-tile-btn > img,
+.cm-tile-btn > video,
+.cm-tile-btn > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.cm-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 2;
+  padding: 2px 6.5px;
+  border-radius: var(--r-tag);
+  background: rgba(14, 14, 14, 0.86);
+  color: #F4F4F4;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.cm-tile.kind-audio .cm-badge {
+  top: 5px;
+  bottom: auto;
+  left: 8px;
+}
+.cm-video-mark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.82);
+  color: #F4F4F4;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.cm-audio-el { display: none; }
+.cm-audio-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cm-audio-play {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cm-audio-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cm-audio-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+}
+.cm-audio-time {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.cm-tile-open-audio {
+  flex: none;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--ink-primary);
+  font-size: 10px;
+  font-weight: 700;
+}
+.card.dense .cm-tile { height: 84px; }
+.card.terse .cm-tile { height: 74px; }
+
+/* Layer 1: Headline + Neutral Monochrome Status/Reassurance + Glossary Well */
+/* Links: inline anchors in card text + a one-tap pill strip (monochrome, opens a new tab) */
+.inline-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.inline-link:focus-visible,
+.card-link-pill:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+.card-links {
+  flex: none;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  padding: 1px 0;
+}
+.card-links::-webkit-scrollbar { display: none; }
+.card-link-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background: var(--well);
+  border: 1px solid var(--border);
+  color: var(--ink-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.card-link-pill svg { flex: none; color: var(--ink-secondary); }
+.card-link-pill .clp-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card-link-pill:active { background: var(--border); }
+
+.l1 {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.l1-noplain {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--ink-muted);
+}
+.l1-decide {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-headline);
+  font-weight: var(--headline-weight);
+  line-height: 1.38;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.l1-row {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--fs-body);
+  line-height: 1.42;
+}
+.l1-k {
+  flex: none;
+  font-size: 9.2px;
+  font-weight: 700;
+  padding: 1.5px 5.5px;
+  border-radius: var(--r-tag);
+  background: var(--tag-neutral-bg);
+  color: var(--tag-neutral-ink);
+  line-height: 1.35;
+}
+.l1-row.stopped .l1-v { color: var(--ink-primary); }
+.l1-row.reassure .l1-k {
+  background: var(--tag-soft-bg);
+  color: var(--tag-soft-ink);
+  font-weight: 650;
+}
+.l1-row.reassure .l1-v { color: var(--ink-secondary); }
+.l1-v {
+  min-width: 0;
+  font-feature-settings: "palt" 1;
+}
+
+/* Recessed Monochrome Glossary Strip */
+.l1-terms {
+  margin: 0;
+  padding: 6px 9.5px;
+  border-radius: var(--r-well);
+  background: var(--well);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
+  font-size: var(--fs-small);
+  line-height: 1.36;
+}
+.l1-terms .term {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.l1-terms dt {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9.6px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  min-width: 64px;
+}
+.l1-terms dd {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink-secondary);
+}
+.l1-terms .term.lex { align-items: center; }
+.lex-badge {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0.5px 5px;
+  border-radius: var(--r-tag);
+  background: var(--tag-neutral-bg);
+  color: var(--tag-neutral-ink);
+  font-size: 9px;
+  font-weight: 750;
+}
+.term-known {
+  flex: none;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--ink-primary);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+/* Sequence Bar */
+.seq {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.seq-bar { display: flex; align-items: center; gap: 7px; }
+.seq-step {
+  padding: 2px 8px;
+  border-radius: var(--r-tag);
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.seq-dots { display: flex; gap: 4px; }
+.seq-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+.seq-dots i.done { background: var(--ink-secondary); }
+.seq-dots i.now { background: var(--ink-primary); }
+.seq-back {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--well);
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 650;
+}
+.seq-done { margin: 0; font-size: 10px; color: var(--ink-secondary); font-weight: 600; }
+.seq-prompt { margin: 0; font-size: 12.2px; font-weight: 750; color: var(--ink-primary); line-height: 1.38; }
+
+
+/* Wave 2: card copy breaks on phrase boundaries (Japanese) and never overflows on long tokens.
+   Replaces the old hard-coded no-break phrase list; text stays plain DOM text nodes. */
+.l1-decide, .l1-v, .seq-prompt, .opt-label, .opt-compact, .opt-line, .note-chip {
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
+}
+
+/* Single attachment: the whole preview is a [data-tap] open-media control (normal + overflow modes). */
+.card-media[data-tap] { cursor: zoom-in; }
+.card-media[data-tap]:focus-visible { outline: 2px solid var(--selected-accent-bar); outline-offset: 2px; }
+
+/* Single attachment audio: the same inline player as the strip's audio tile (shared helper). */
+.card-media.cm-single-audio {
+  flex: none;
+  min-height: 0;
+  max-height: none;
+  padding: 24px 10px 9px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: var(--option-bg);
+}
+.card-media.cm-single-audio .cm-badge { top: 5px; bottom: auto; left: 9px; }
+
+/* Code / diff blocks (layers.codeBlocks): monochrome, horizontally scrollable, text only. */
+.code-block {
+  margin: 0;
+  border-radius: var(--r-opt);
+  border: 1px solid var(--border);
+  background: var(--well);
+  overflow: hidden;
+}
+.code-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+.code-block pre {
+  margin: 0;
+  padding: 7px 9px;
+  max-height: 168px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ink-primary);
+  white-space: pre;
+  tab-size: 2;
+}
+.code-block .diff-add { display: block; background: color-mix(in srgb, var(--go) 14%, transparent); }
+.code-block .diff-del { display: block; background: color-mix(in srgb, var(--ink-secondary) 14%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-secondary) 55%, transparent); }
+.code-block .diff-hunk { display: block; color: var(--ink-secondary); }
+
+/* Countdown badge (Card.expiresAt): neutral until the last minute, then the amber needs-you tone. */
+.countdown-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.countdown-badge[data-urgent="true"] { color: var(--needs-you-orange); border-color: currentColor; }
+.countdown-badge[data-expired="true"] { opacity: 0.6; text-decoration: line-through; }
