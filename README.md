@@ -7,7 +7,8 @@
 </p>
 
 <p align="center">
-  <a href="#orca-integration-and-https-for-mobile-pwa"><img src="https://img.shields.io/badge/BUILT_FOR-ORCA_BOTS-D93626?style=flat-square&labelColor=1C1C1C" alt="Built for Orca Bots"></a>
+  <a href="#orca-integration-and-https-for-mobile-pwa"><img src="https://img.shields.io/badge/ORCA_BOT-NATIVE-D93626?style=flat-square&labelColor=1C1C1C" alt="Orca Bot Native"></a>
+  <a href="#connect-any-ai-agent-mcp--http-inbox"><img src="https://img.shields.io/badge/ANY_AI_AGENT-MCP_%2B_HTTP_INBOX-2E2E2E?style=flat-square&labelColor=1C1C1C" alt="Any AI Agent via MCP and HTTP Inbox"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/RUNTIME-ZERO_DEPS_(BUN_%2B_TS)-2E2E2E?style=flat-square&labelColor=1C1C1C" alt="Zero Runtime Dependencies (Bun + Strict TypeScript)"></a>
   <a href="#5-color-schemes-and-live-customizer"><img src="https://img.shields.io/badge/THEMES-5_SCHEMES_%2B_CUSTOM-2E2E2E?style=flat-square&labelColor=1C1C1C" alt="5 Color Schemes + Custom"></a>
   <a href="#card-anatomy-and-safety-architecture"><img src="https://img.shields.io/badge/SAFETY-0.65s_HOLD_%2B_8s_UNDO-2E2E2E?style=flat-square&labelColor=1C1C1C" alt="0.65s Hold-to-Confirm and 8s Undo Queue"></a>
@@ -15,8 +16,8 @@
 </p>
 
 <p align="center">
-  <b>Orca Bot の判断待ち（<code>needs-you</code>）を、スマートフォンの親指 1 本で安全に捌く専用モバイル PWA です。</b><br>
-  <sub>Mobile-first decision deck PWA built for Orca Bot needs-you queues — 3-layer cards, 0.65s hold-to-confirm, 8s undo queue, and a unified Smoked Slate deck with 5 curated color schemes (Smoke / Sage / Cobalt / Sand / Plum × Light/Dark) plus a full-freedom 4-color Customizer.</sub>
+  <b>Orca Bot の判断待ち（<code>needs-you</code>）も、MCP・HTTP でつないだどの AI エージェントの問いも、スマートフォンの親指 1 本で安全に捌くモバイル PWA です。</b><br>
+  <sub><b>Orca Bot Native + Any AI Agent via MCP &amp; HTTP Inbox.</b> Mobile-first decision deck PWA — 3-layer cards, 0.65s hold-to-confirm, 8s undo queue, and a unified Smoked Slate deck with 5 curated color schemes (Smoke / Sage / Cobalt / Sand / Plum × Light/Dark) plus a full-freedom 4-color Customizer.</sub>
 </p>
 
 ### 導入すると何が変わるか
@@ -24,9 +25,10 @@
 - **長い報告を「決めること・影響・原文」の 3 層へ即整理**: 結論・前提・選択肢別の帰結を前面に出しつつ、タップ可能な `https://…` リンクピル、現在ターンの最新相談文を正確に出す **原文** シート、連続質問（`問い 1 / N`）を一貫表示。
 - **誤スワイプと誤送信を防ぐ 2 段の安全機構**: 不可逆な選択肢（`戻せない`＋理由付き）は `0.65s` 長押しで確定し、送信確定後も `8` 秒間のカウントダウン・キュー（`取り消す` / `今すぐ送る`）でキャンセル可能。
 - **Smoked Slate 統一デッキ × 5 カラースキーム＋ライブ Customizer & PWA 手触り**: 1 つの Smoked Slate シェルに `Smoke / Sage / Cobalt / Sand / Plum` × 明暗の 5 スキームと、明暗それぞれ 4 色（背景・カード・文字・アクセント）をカラーコードどおりに塗れる `Custom` を用意。プリセットの文字コントラストは WCAG 2.1 AA/AAA を満たし、`Custom` でも任意の自動補正（Auto-Guard）で読みやすさを守れる。Signal Red は画面の `≤ 0.50%` に限定。いずれもリロードなしで即時切替。右上の再取得アイコンからホーム画面 PWA でもワンタップ更新。
+- **Orca ネイティブ ＋ どの AI エージェントからも**: Orca の Bot はこれまでどおり CLI 連携で動き、Claude Code・Codex・Cursor などのエージェントや CI・Webhook も、MCP サーバー（`bun run mcp`、ツール `ask_owner` / `get_answer` / `cancel_ask`）か HTTP Inbox（`POST /api/inbox/asks`、Bearer トークン）で同じデッキに判断カードを積み、スワイプの答えを構造化 JSON で受け取れる。
 - **ローカル完結の多層防御＆「分からん」辞書ループ**: Loopback 既定・256-bit CSRF・シェルレス CLI 実行・`nextCursor` 完全ページ送り・現在ターン限定メディア・`分からん` 差戻しと `LEXICON.md` 育成・送信文面の確認待ち解除ルールまで標準搭載。
 
-SWIPEDECK is built specifically for **Orca Bots**. It boots straight into **LIVE**, which connects to your local Orca Bot `needs-you` queue through the `orca` CLI (required for LIVE) and sends your answers back to the bots. Zero runtime dependencies (`"dependencies": {}`), built on Bun and strict TypeScript. To look around without Orca, start the optional offline preview with `SWIPEDECK_DEMO=1` — it serves a built-in synthetic sample deck, never calls Orca, and never sends anything.
+SWIPEDECK is **Orca Bot native** and open to **any AI agent**. It boots straight into **LIVE**: when the `orca` CLI is installed it reads your local Orca Bot `needs-you` queue and sends your answers back to the bots, and on every machine — with or without Orca — a token-protected **HTTP Inbox** and a stdio **MCP server** let any other agent put decision cards on the same deck and get your swipe back as structured JSON (see [Connect Any AI Agent](#connect-any-ai-agent-mcp--http-inbox)). Zero runtime dependencies (`"dependencies": {}`), built on Bun and strict TypeScript. To look around without Orca, start the optional offline preview with `SWIPEDECK_DEMO=1` — it serves a built-in synthetic sample deck, never calls Orca, and never sends anything.
 
 ---
 
@@ -134,7 +136,8 @@ Requires [Bun](https://bun.sh/) (`>= 1.2`).
 git clone https://github.com/ximanuki/swipedeck.git
 cd swipedeck
 bun install
-bun run start                    # LIVE: reads your Orca queue (needs the `orca` CLI)
+bun run start                    # LIVE: Orca queue (when the `orca` CLI is installed) + agent inbox
+bun run mcp                      # optional: stdio MCP server for AI agents (talks to the running server)
 SWIPEDECK_DEMO=1 bun run start   # optional offline preview: sample deck, nothing is sent
 ```
 
@@ -150,9 +153,10 @@ bun run build      # Bundle src/client/main.ts -> public/dist/app.js, src/client
 bun run typecheck  # Strict TypeScript check (tsc --noEmit)
 bun test           # Run unit test suite (tests/unit/*.test.ts)
 bun run test:e2e   # Run mobile + multi-theme headless Chrome/Chromium E2E suites (ephemeral port)
+bun run mcp        # Start the stdio MCP server (ask_owner / get_answer / cancel_ask)
 ```
 
-> E2E tests launch your locally installed Chrome/Chromium via `playwright-core` (set `SWIPEDECK_CHROME` to override the binary path) against ephemeral `127.0.0.1:0` servers. Live dispatch tests run exclusively against `tests/fixtures/fake-orca.ts`.
+> E2E tests launch your locally installed Chrome/Chromium via `playwright-core` (set `SWIPEDECK_CHROME` to override the binary path) against ephemeral `127.0.0.1:0` servers. Live dispatch tests run exclusively against `tests/fixtures/fake-orca.ts`. Unit tests preload `tests/setup.ts` (via `bunfig.toml`) so they never read or write your `~/.swipedeck` inbox store or token.
 
 ---
 
@@ -179,6 +183,52 @@ For writing agent questions that render cleanly in SWIPEDECK's 3-layer format, a
 
 ---
 
+## Connect Any AI Agent (MCP & HTTP Inbox)
+
+Orca stays first-class, but it is no longer required. With the default `SWIPEDECK_PROVIDERS=auto`, `bun run start` always serves the **HTTP Inbox** and adds the Orca queue only when the `orca` CLI is installed. Inbox cards use the same card grammar as Orca asks — 3 layers, four-edge swipes, 0.65 s hold for irreversible options, 8 s undo, 分からん, and the owner lexicon.
+
+On first start SWIPEDECK mints `~/.swipedeck/inbox-token` (256-bit, `0600`). The inbox uses this **Bearer token**, separate from the browser CSRF token: neither one opens the other's routes.
+
+**MCP (stdio).** Add one line to your agent's MCP config to get three tools: `ask_owner` (puts a card on the deck and returns your answer the moment you swipe; waits 300 s by default, up to 3600 s), `get_answer`, and `cancel_ask`. The MCP server reads the same user's token file itself, so no token goes into the config.
+
+```bash
+claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/mcp/index.ts   # Claude Code
+codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME=Codex -- bun /path/to/swipedeck/src/mcp/index.ts          # Codex CLI
+```
+
+Config examples for Antigravity, Cursor, T3 Code, OpenCode, OpenClaw, Hermes and more — plus how to test the MCP server on its own — are in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+
+**HTTP Inbox.** Environments without MCP (CI, webhooks, shell scripts) call the inbox directly:
+
+```bash
+TOKEN="$(cat ~/.swipedeck/inbox-token)"; [ -n "$TOKEN" ] && echo "token set"
+curl -sS -X POST http://127.0.0.1:4177/api/inbox/asks \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"agent":"BuildBot","title":"Release go/no-go","decide":"Ship v1.4 today?","question":"Ship it?","options":[{"label":"Ship"},{"label":"Wait until tomorrow"}]}'
+# -> 201 {"ok":true,"id":"<askId>","cardId":"inbox:<askId>","itemNumber":1,...}
+curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H "Authorization: Bearer $TOKEN"
+```
+
+| Endpoint | Returns |
+|---|---|
+| `POST /api/inbox/asks` | `201 { ok, id, cardId, itemNumber, ask, warnings }` |
+| `GET /api/inbox/asks?status=pending\|all` | `{ ok, asks }` (default `pending`) |
+| `GET /api/inbox/asks/:id` | `{ ok, ask }` / `404` |
+| `GET /api/inbox/asks/:id/wait?timeoutMs=` | `{ ok, status, ask }` as soon as it resolves; default 60 s, capped at 120 s per call (`status: "pending"` on timeout) |
+| `DELETE /api/inbox/asks/:id` | Withdraws an unanswered card (`status: "cancelled"`) / `404` |
+
+The answer (`ask.resolution`) carries `status` (`answered` / `clarify` / `comment` / `cancelled`), a readable `summary`, structured `answers` (`q`, `prompt`, `option`, `label`, `kind`) or `clarify` / `comment`, plus `note`, `held`, `via`, and `answeredAt`. It never includes Orca CLI steps. How to write good asks: [docs/ASKING.md](docs/ASKING.md) §8. Auth model: [SECURITY.md](SECURITY.md).
+
+| Inbox limit | Why |
+|---|---|
+| 200 pending inbox cards (`429` beyond) | Hundreds of cards on a human deck means a runaway loop; stop it so real asks are not buried. |
+| 500 resolved inbox records | The store is rewritten on every change, so the oldest resolved records are dropped (pending ones never are). |
+| 120 s per wait call (default 60 s) | Shorter than common proxy / HTTP client idle timeouts; the MCP server keeps re-waiting in 120 s steps. |
+| `ask_owner` waits 300 s by default, 3600 s max | One tool call never blocks forever; continue with `get_answer` (up to 300 s per call). |
+| Title 200 chars · 8 questions · 12 terms (40-char word, 200-char note) | Same caps as Orca asks (`ask.ts`). |
+
+---
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -189,14 +239,19 @@ For writing agent questions that render cleanly in SWIPEDECK's 3-layer format, a
 | `SWIPEDECK_MEDIA_ROOTS` | `~/.orca`, `~/orca`, `~/Library/Application Support/orca`, OS `tmpdir()` | Allowed canonical directories for LIVE media delivery, separated by the platform path delimiter (`:` on macOS/Linux, `;` on Windows). |
 | `SWIPEDECK_ORCA_BIN` | `orca` on `PATH` | Explicit path to the Orca CLI executable. |
 | `SWIPEDECK_ORCA_FROM` | `swipedeck` | Sender handle passed via `--from` to `orca orchestration send` (needed when the server runs outside an Orca terminal). Must match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`; an invalid value stops startup. |
-| `SWIPEDECK_LIVE` | `1` | Set to `0` to hard-disable `LIVE` queue polling, dispatches, and persistent lexicon writes. |
+| `SWIPEDECK_LIVE` | `1` | Set to `0` to hard-disable `LIVE` queue polling, dispatches (Orca and inbox), and persistent lexicon writes. |
+| `SWIPEDECK_PROVIDERS` | `auto` | Card sources: `auto` (inbox always, Orca only when its CLI is installed), `all`, `orca`, or `inbox`. |
+| `SWIPEDECK_DATA_DIR` | `~/.swipedeck` | SWIPEDECK state directory (created `0700`). |
+| `SWIPEDECK_INBOX_STORE` | `<data dir>/inbox.json` | Inbox store (`0600`, atomic temp file + `rename`). |
+| `SWIPEDECK_INBOX_TOKEN` / `SWIPEDECK_INBOX_TOKEN_FILE` | `<data dir>/inbox-token` | Bearer token for `/api/inbox/*`. The file is minted (256-bit) on first start; the token is never logged or served. |
+| `SWIPEDECK_AGENT_NAME` | `Agent` | Display name for inbox asks that omit `agent` (also read by the MCP server). |
 | `SWIPEDECK_DEMO` | `0` | Set to `1` for the optional offline preview: the built-in sample deck and an in-memory lexicon answer every route (responses still say `mode: "live"`), the Orca CLI is never called, and nothing is sent or written. |
 | `SWIPEDECK_LEXICON_PATH` | `~/.agents/owner-lexicon/LEXICON.md` | Override path for the persistent owner glossary Markdown file (must be absolute, `.md`, non-symlink, outside credential dirs). |
 | `SWIPEDECK_ORCA_BOTS_DIR` | `~/.orca/bots` | Read-only directory scanned for per-bot `bot.json` avatar metadata. |
 | `SWIPEDECK_ORCA_ASSETS_DIR` | `/Applications/Orca.app/.../assets` | Read-only directory scanned for allowlisted bot mascot SVGs (falls back to generated initial tiles when absent). |
 | `SWIPEDECK_SENT_TTL_MS` | `900000` (15 min) | Double-display guard TTL in milliseconds: hides a freshly answered LIVE ask until the bot moves the item out of `needs-you`, posts a new ask, or the TTL expires. |
 | `SWIPEDECK_CHROME` | *(auto-detected)* | Explicit Chrome/Chromium executable path for `bun run test:e2e` (macOS, Linux, and Windows standard paths are auto-detected). |
-| `SWIPEDECK_URL` | *(ephemeral `127.0.0.1:0`)* | Optional target base URL for `tests/e2e/themes-v2.e2e.ts` (when unset, E2E launches an isolated ephemeral local server). |
+| `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) / *(ephemeral `127.0.0.1:0`)* (E2E) | Server URL the MCP server talks to (`http:` / `https:` only, no `user:password@`). Also the optional target base URL for `tests/e2e/themes-v2.e2e.ts` (when unset, E2E launches an isolated ephemeral local server). |
 | `SWIPEDECK_ELEMENTS_ADAPTER` | *(built-in capture)* | Optional external Playwright element-bounds capture adapter module for `tests/e2e/mobile.e2e.ts`. |
 
 ---
@@ -207,6 +262,7 @@ SWIPEDECK applies defense in depth across every API and filesystem boundary (see
 
 - **Loopback default + Host/Origin allowlist:** Blocks DNS rebinding and cross-site requests.
 - **Session CSRF token (`X-SwipeDeck-Token`):** 256-bit per-process random token required on all mutating HTTP methods.
+- **Separate inbox Bearer token:** `/api/inbox/*` requires `Authorization: Bearer <inbox token>` on every method (constant-time compare, `0600` token file); it never appears in `index.html`, `/api/health`, API responses, or logs, and it cannot call the browser decision APIs.
 - **Shell-free CLI execution:** `Bun.spawn([orcaBin, ...args])` with `0600` temporary `--body-file` cleaned up in `finally`; server-side card validation and `confirmLive` / `confirmIrreversible` enforcement.
 - **Opaque media IDs + canonical path checks:** 128-bit random IDs (`/api/media/<32-hex>`), `realpathSync` + `lstatSync` symlink re-validation, credential directory denylist (`~/.ssh`, `~/.aws`, `~/.claude`, `~/.codex`, `~/.gemini`, `~/.config`, `~/.gnupg`, `~/.kube`, `~/.docker`), `.env*` refusal, HTTP `Range`, and SVG `sandbox` CSP.
 - **Link sanitizing:** only `http:` / `https:` URLs without userinfo become links, on the server (`card.links`) and in the client.
@@ -216,13 +272,14 @@ SWIPEDECK applies defense in depth across every API and filesystem boundary (see
 
 ## 日本語クイックスタート
 
-SWIPEDECK は **Orca Bot 専用**です。起動するとそのまま **LIVE** で開き、手元の Orca Bot の判断待ち（`needs-you`）を `orca` CLI 経由で読み込み、答えを Bot へ返します（LIVE には `orca` CLI が必要です）。Orca が無い環境では、`SWIPEDECK_DEMO=1` で合成のデモカードを表示できます（Orca を呼ばず、何も送信しません）。画面の中に SANDBOX / LIVE の切り替えはありません。
+SWIPEDECK は **Orca Bot ネイティブ**で、MCP と HTTP Inbox を通じて **どの AI エージェントからも**使えます。起動するとそのまま **LIVE** で開き、`orca` CLI があれば手元の Orca Bot の判断待ち（`needs-you`）を読み込んで答えを Bot へ返します。Orca が無くても、Bearer トークンで守られた HTTP Inbox（`POST /api/inbox/asks`）と MCP サーバー（`bun run mcp`）から、ほかのエージェントが同じデッキに問いを積めます。Orca が無い環境では、`SWIPEDECK_DEMO=1` で合成のデモカードを表示できます（Orca を呼ばず、何も送信しません）。画面の中に SANDBOX / LIVE の切り替えはありません。
 
 ```bash
 git clone https://github.com/ximanuki/swipedeck.git
 cd swipedeck
 bun install
-bun run start                    # LIVE（orca CLI が必要）
+bun run start                    # LIVE（Orca は CLI があるとき＋エージェント用 Inbox）
+bun run mcp                      # 任意: AI エージェント向けの MCP サーバー（stdio）
 SWIPEDECK_DEMO=1 bun run start   # 任意: Orca なしのデモ表示（何も送信しない）
 ```
 
@@ -237,6 +294,7 @@ SWIPEDECK_DEMO=1 bun run start   # 任意: Orca なしのデモ表示（何も�
 
 - **スマホから HTTPS / PWA で使う場合**: ループバック起動（`127.0.0.1:4177`）のまま `tailscale serve --https=8443 http://127.0.0.1:4177` や認証付きリバースプロキシ経由で接続し、`SWIPEDECK_ALLOWED_HOSTS` にそのホスト名を指定してください（PWA インストールと Web Speech `ja-JP` 音声入力には HTTPS が必要です）。
 - **エージェント向けの問い設計ガイド**: [docs/ASKING.md](docs/ASKING.md)
+- **MCP・HTTP Inbox の設定例（エージェント別）**: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)
 - **セキュリティ設計と脆弱性報告**: [SECURITY.md](SECURITY.md)
 
 ---
@@ -246,17 +304,27 @@ SWIPEDECK_DEMO=1 bun run start   # 任意: Orca なしのデモ表示（何も�
 ```text
 assets/    README figures (hero banner, color schemes showcase, card anatomy; light + dark)
 docs/      ASKING.md — how agents should write asks, and what to do when an answer arrives
+           INTEGRATIONS.md — MCP and HTTP Inbox setup per agent, and how to verify it
 public/    index.html, styles.css, sw.js, manifest, icons, skin-init.js, tactile sound bank (sfx/), demo media (sandbox/)
 scripts/   build.ts — client bundle, skin-init.js, and PWA icon generation
 src/
   client/  card view, gestures, undo queue, fullscreen viewer, comment drawer, state, skin-init (pre-paint theme)
-  server/  HTTP server, security, Orca adapter, ask mapping, lexicon, demo deck, bot avatars
+  mcp/     zero-dependency stdio MCP server (ask_owner / get_answer / cancel_ask)
+  server/  HTTP server, security, Orca adapter, generic HTTP inbox, shared card core, ask mapping, lexicon, demo deck, bot avatars
   shared/  types, answers, clarify, links, themes, color-engine (OKLCH / WCAG)
 tests/
   unit/      bun test suites
   e2e/       mobile and multi-theme headless Chrome suites
   fixtures/  fake-orca.ts — the only Orca CLI the tests ever call
 ```
+
+## Roadmap (Stage 2)
+
+- **Resumable native integrations:** hook into agent-side approval and webhook mechanisms (for example OpenClaw approvals and Hermes webhooks) so an agent can resume later instead of holding a wait open.
+- **Execution-approval bridges:** route the tool / command approval hooks of coding agents (Claude Code, Codex, Cursor, and others) to SWIPEDECK cards.
+- **HTTPS relay guide for cloud agents:** a documented, authenticated way for agents running in the cloud to reach a SWIPEDECK on your machine.
+
+See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) for what works today, [docs/ASKING.md](docs/ASKING.md) for writing asks, and [SECURITY.md](SECURITY.md) for the security model.
 
 ## License
 

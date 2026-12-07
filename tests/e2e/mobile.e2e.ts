@@ -432,6 +432,9 @@ async function main(): Promise<number> {
     // A temp LEXICON.md & isolated BotAvatars: tests never touch ~/.agents/owner-lexicon or ~/.orca/bots.
     lexiconPath: lexPath,
     botAvatars: new BotAvatars({ botsDir: join(tmp, "no-bots"), assetsDir: join(tmp, "no-assets") }),
+    // The inbox stays in memory with a throwaway token: e2e never touches ~/.swipedeck.
+    inboxStorePath: null,
+    inboxToken: "e2e-inbox-token-".padEnd(43, "x"),
   };
   // Two ephemeral servers: the optional offline preview (SWIPEDECK_DEMO=1: sample deck, nothing sent)
   // and the default strictly-LIVE server against the fake Orca CLI.

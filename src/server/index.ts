@@ -8,19 +8,26 @@
 //   SWIPEDECK_DEMO=1         optional offline preview: serve the built-in sample deck and an
 //                            in-memory lexicon instead of calling the Orca CLI (off by default).
 //                            The UI still boots as LIVE; nothing is ever sent to a bot.
+//   SWIPEDECK_ORCA_BOTS_DIR / SWIPEDECK_ORCA_ASSETS_DIR  bot.json files / Orca mascot SVGs (read only)
+//   SWIPEDECK_PROVIDERS      auto (default) | all | orca | inbox — which card sources are active.
+//                            auto: the HTTP inbox always; Orca when its CLI is installed (or a runner is injected).
+//   SWIPEDECK_DATA_DIR       SWIPEDECK state directory (default ~/.swipedeck, created 0700)
+//   SWIPEDECK_INBOX_STORE    inbox JSON store (default <data dir>/inbox.json, 0600, atomic writes)
+//   SWIPEDECK_INBOX_TOKEN / SWIPEDECK_INBOX_TOKEN_FILE  Bearer token for /api/inbox/* (default file
+//                            <data dir>/inbox-token, minted on first start; never logged or served)
 //
 // The app always starts in LIVE: `?mode=` may be omitted on every route. Without
 // SWIPEDECK_DEMO=1 an explicit `mode: "sandbox"` is refused, so no sample card can mix
 // into a real queue by accident.
-//   SWIPEDECK_ORCA_BOTS_DIR / SWIPEDECK_ORCA_ASSETS_DIR  bot.json files / Orca mascot SVGs (read only)
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import type { ClarifyPayload, CommentPayload, DecisionPayload, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode } from "../shared/types";
+import type { BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
 import { BotAvatars, serveBotAvatar } from "./bot-avatars";
 import { Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
+import { GenericInbox, isInboxCardId, mergeBots, parseWaitTimeout } from "./inbox";
 import { buildDecisionMessage, bunRunner, checkClarify, checkDecisionShape, DispatchError, formatClarifyMessage, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { buildSandboxDeck, SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
@@ -28,6 +35,7 @@ import {
   buildAllowedHosts,
   buildMediaPolicy,
   checkMediaPath,
+  guardInboxRequest,
   guardRequest,
   isAllowedHost,
   isLoopbackHost,
@@ -35,6 +43,7 @@ import {
   mintToken,
   PAGE_CSP,
   parseRange,
+  resolveInboxToken,
   SECURITY_HEADERS,
   type MediaPolicy,
 } from "./security";
@@ -56,6 +65,11 @@ export function safePathname(url: string): string {
   } catch {
     return "(bad url)";
   }
+}
+
+/** `/api/inbox` and everything below it (exact segment match: `/api/inboxes` is not an inbox route). */
+function isInboxPath(path: string): boolean {
+  return path === "/api/inbox" || path.startsWith("/api/inbox/");
 }
 
 const STATIC_TYPES: Record<string, string> = {
@@ -93,6 +107,54 @@ export interface AppOptions {
    * memory lexicon answer every route without calling Orca, while responses say `mode: "live"`.
    */
   demoMode?: boolean;
+  /** Card sources (default: SWIPEDECK_PROVIDERS, else "auto"). See resolveProviders. */
+  providers?: ProviderMode;
+  /** Inbox Bearer token (default: SWIPEDECK_INBOX_TOKEN, then the token file). */
+  inboxToken?: string;
+  /** Inbox token file (default: SWIPEDECK_INBOX_TOKEN_FILE, then <data dir>/inbox-token). */
+  inboxTokenPath?: string;
+  /** Inbox store (default: SWIPEDECK_INBOX_STORE, then <data dir>/inbox.json); null = memory only. */
+  inboxStorePath?: string | null;
+  /** Default agent label for inbox asks that send no `agent`. */
+  inboxDefaultAgent?: string;
+}
+
+export type ProviderMode = "auto" | "all" | "orca" | "inbox";
+export const PROVIDER_MODES: readonly ProviderMode[] = ["auto", "all", "orca", "inbox"];
+
+export interface Providers {
+  orca: boolean;
+  inbox: boolean;
+}
+
+/**
+ * Which card sources run. The demo fixture and SWIPEDECK_LIVE=0 run none (unchanged behaviour).
+ * - auto: inbox always; Orca when a runner was injected or the Orca CLI binary exists, so a machine
+ *   without Orca serves inbox cards with 200 instead of 502 orca_unavailable.
+ * - all: both, even without the Orca CLI (its errors then surface as before).
+ * - orca / inbox: only that one.
+ */
+export function resolveProviders(mode: ProviderMode, ctx: { liveEnabled: boolean; demoMode: boolean; runnerInjected: boolean; orcaInstalled: () => boolean }): Providers {
+  if (ctx.demoMode || !ctx.liveEnabled) return { orca: false, inbox: false };
+  switch (mode) {
+    case "all":
+      return { orca: true, inbox: true };
+    case "orca":
+      return { orca: true, inbox: false };
+    case "inbox":
+      return { orca: false, inbox: true };
+    default:
+      return { orca: ctx.runnerInjected || ctx.orcaInstalled(), inbox: true };
+  }
+}
+
+function orcaBinExists(): boolean {
+  try {
+    const bin = resolveOrcaBin();
+    return existsSync(bin) && statSync(bin).isFile();
+  } catch {
+    return false;
+  }
 }
 
 export interface SelfTest {
@@ -116,7 +178,14 @@ export interface App {
   sandboxLexicon: Lexicon;
   /** Real Orca mascots for the bot rail, card headers and sheets (both modes). */
   avatars: BotAvatars;
+  /** Active card sources. */
+  providers: Providers;
+  /** Generic HTTP inbox (null when the inbox provider is off or its token could not be set up). */
+  inbox: GenericInbox | null;
 }
+
+/** Bun's server handle, when the app runs under Bun.serve (lets a long-poll extend its idle timeout). */
+type ServerHandle = { timeout?: (req: Request, seconds: number) => void };
 
 function json(data: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -177,6 +246,29 @@ export function createApp(opts: AppOptions = {}): App {
     log(`[lexicon] ${lexiconError}`);
   }
   const sandboxLexicon = new Lexicon(null);
+
+  // ---- providers + inbox ---------------------------------------------------
+  let providerMode: ProviderMode = "auto";
+  const requestedProviders = (opts.providers ?? process.env.SWIPEDECK_PROVIDERS ?? "auto").trim().toLowerCase();
+  if ((PROVIDER_MODES as readonly string[]).includes(requestedProviders)) providerMode = requestedProviders as ProviderMode;
+  else log(`[providers] unknown SWIPEDECK_PROVIDERS value; using auto`);
+  const providers = resolveProviders(providerMode, { liveEnabled, demoMode, runnerInjected: opts.runner !== undefined, orcaInstalled: orcaBinExists });
+  let inbox: GenericInbox | null = null;
+  let inboxToken = "";
+  let inboxError = "";
+  if (providers.inbox) {
+    try {
+      inboxToken = resolveInboxToken({ token: opts.inboxToken, path: opts.inboxTokenPath }).token;
+      inbox = new GenericInbox({ storePath: opts.inboxStorePath, register: (p, name) => registry.register(p, name), log });
+    } catch (e) {
+      // Never log the token; the message only names the failing step.
+      inboxError = (e as Error).message.slice(0, 200);
+      inbox = null;
+      inboxToken = "";
+      log(`[inbox] disabled: ${inboxError}`);
+    }
+  }
+  const inboxDefaultAgent = opts.inboxDefaultAgent ?? process.env.SWIPEDECK_AGENT_NAME;
   const avatars = opts.botAvatars ?? new BotAvatars();
   const lexiconFor = (mode: RunMode): Lexicon => {
     if (mode === "sandbox") return sandboxLexicon;
@@ -207,6 +299,8 @@ export function createApp(opts: AppOptions = {}): App {
     traversalBlocked: !checkMediaPath(join(publicDir, "..", "package.json"), policy).ok,
     tokenStrength: token.length >= 32,
     lexiconPath: lexicon !== null,
+    // Inbox off, or on with a token at least as strong as the session token (32+ chars).
+    inboxAuth: !providers.inbox || (inbox !== null && inboxToken.length >= 32),
   };
   const selfTest: SelfTest = { ok: Object.values(checks).every(Boolean), checks };
 
@@ -278,40 +372,125 @@ export function createApp(opts: AppOptions = {}): App {
       return json(body);
     }
     if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDECK_LIVE=0)");
-    try {
-      const { bots: raw, cards, errors, awaitingBot } = await adapter.fetchQueue();
-      const bots = avatars.decorate(raw);
-      const entries = entriesFor("live");
-      // Copies: the adapter's cache (used to build messages) keeps the bot's own terms.
-      const shown = cards.map((c) => annotateTerms(structuredClone(c), entries));
-      const botAvatars = avatars.infoMap([...bots.map((b) => b.name), ...shown.map((c) => c.botName)]);
-      const body: QueueResponse = { mode, cards: shown, bots, botAvatars, fetchedAt: Date.now(), errors, awaitingBot };
-      return json(body);
-    } catch (e) {
-      log(`[orca] /api/queue -> 502: ${(e as Error).message.slice(0, 300)}`);
-      return fail(502, "orca_unavailable", (e as Error).message.slice(0, 300));
+    const entries = entriesFor("live");
+    const inboxCards = inbox ? inbox.pendingCards().map((c) => annotateTerms(c, entries)) : [];
+    let orca: { bots: BotStatus[]; cards: Card[]; errors: string[]; awaitingBot: number } = { bots: [], cards: [], errors: [], awaitingBot: 0 };
+    if (providers.orca) {
+      try {
+        orca = await adapter.fetchQueue();
+      } catch (e) {
+        const msg = (e as Error).message.slice(0, 300);
+        // Nothing else to show: the Orca failure stays a 502 (unchanged). With inbox cards to show,
+        // the deck keeps working and the Orca failure is reported in `errors`.
+        if (inboxCards.length === 0) {
+          log(`[orca] /api/queue -> 502: ${msg}`);
+          return fail(502, "orca_unavailable", msg);
+        }
+        log(`[orca] /api/queue degraded (inbox cards still served): ${msg}`);
+        orca = { bots: [], cards: [], errors: [`orca: ${msg}`], awaitingBot: adapter.awaitingBot };
+      }
     }
+    const bots = avatars.decorate(mergeBots(orca.bots, inbox ? inbox.bots() : []));
+    // Copies: the adapter's cache (used to build messages) keeps the bot's own terms.
+    const shown = [...orca.cards.map((c) => annotateTerms(structuredClone(c), entries)), ...inboxCards];
+    const botAvatars = avatars.infoMap([...bots.map((b) => b.name), ...shown.map((c) => c.botName)]);
+    const body: QueueResponse = { mode, cards: shown, bots, botAvatars, fetchedAt: Date.now(), errors: orca.errors, awaitingBot: orca.awaitingBot };
+    return json(body);
   }
 
-  async function route(req: Request): Promise<Response> {
+  function requireInbox(): GenericInbox {
+    if (!inbox) throw new DispatchError("inbox_disabled", inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDECK_PROVIDERS)", 403);
+    return inbox;
+  }
+
+  function requireOrca(): void {
+    if (!providers.orca) throw new DispatchError("orca_disabled", "the Orca provider is off on this server (Orca CLI not found or SWIPEDECK_PROVIDERS)", 403);
+  }
+
+  /** `/api/inbox/*` (already past guardInboxRequest). */
+  async function inboxRoute(req: Request, url: URL, server: ServerHandle | undefined): Promise<Response> {
+    const box = requireInbox();
+    const path = url.pathname;
+    const method = req.method.toUpperCase();
+    if (path === "/api/inbox/asks") {
+      if (method === "POST") {
+        const body = await readJson<unknown>(req);
+        const { ask, warnings } = box.create(body, inboxDefaultAgent);
+        log(`[inbox] ask #${ask.itemNumber} from ${sanitizeLogValue(ask.agent)}${warnings.length ? ` (${warnings.length} warning(s))` : ""}`);
+        return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings }, 201);
+      }
+      if (method === "GET") {
+        const status = url.searchParams.get("status") ?? "pending";
+        if (status !== "pending" && status !== "all") throw new DispatchError("bad_status", "status must be pending or all");
+        return json({ ok: true, asks: box.list(status) });
+      }
+      return fail(405, "method", "method not allowed");
+    }
+    const m = /^\/api\/inbox\/asks\/([^/]+)(\/wait)?$/.exec(path);
+    if (!m) return fail(404, "not_found", "unknown inbox route");
+    const id = m[1]!;
+    if (m[2]) {
+      if (method !== "GET") return fail(405, "method", "method not allowed");
+      const timeoutMs = parseWaitTimeout(url.searchParams.get("timeoutMs"));
+      // Bun closes idle connections after 10 s by default; give this long-poll its own bounded window.
+      server?.timeout?.(req, Math.ceil(timeoutMs / 1000) + 5);
+      const r = await box.waitForResolution(id, timeoutMs, req.signal);
+      if (!r) return fail(404, "not_found", "unknown ask id");
+      return json(r);
+    }
+    if (method === "GET") {
+      const ask = box.get(id);
+      return ask ? json({ ok: true, ask }) : fail(404, "not_found", "unknown ask id");
+    }
+    if (method === "DELETE") {
+      const ask = box.cancel(id);
+      if (!ask) return fail(404, "not_found", "unknown ask id");
+      log(`[inbox] cancel #${ask.itemNumber} -> ${ask.status}`);
+      return json({ ok: true, ask });
+    }
+    return fail(405, "method", "method not allowed");
+  }
+
+  async function route(req: Request, server?: ServerHandle): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     const method = req.method.toUpperCase();
 
+    if (isInboxPath(path)) return inboxRoute(req, url, server);
     if (path.startsWith("/api/")) {
       if (method === "GET" && path === "/api/health") {
-        return json({ ok: selfTest.ok, version: VERSION, selfTest, liveEnabled, demoMode, media: registry.size, sandboxDispatches: sandboxLog.length });
+        return json({
+          ok: selfTest.ok,
+          version: VERSION,
+          selfTest,
+          liveEnabled,
+          demoMode,
+          media: registry.size,
+          sandboxDispatches: sandboxLog.length,
+          // Non-secret: which sources run and how many inbox asks wait. Never the inbox token.
+          providers: { orca: providers.orca, inbox: inbox !== null },
+          inboxPending: inbox?.pendingCount ?? 0,
+        });
       }
       if (method === "GET" && path === "/api/bots") {
         const backend = backendParam(url);
         if (backend === "sandbox") return json({ mode: "live", bots: avatars.decorate(SANDBOX_BOTS) });
         if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled");
-        try {
-          return json({ mode: "live", bots: avatars.decorate(await adapter.fetchBots()) });
-        } catch (e) {
-          log(`[orca] ${path} -> 502: ${(e as Error).message.slice(0, 300)}`);
-          return fail(502, "orca_unavailable", (e as Error).message.slice(0, 300));
+        const inboxBots = inbox ? inbox.bots() : [];
+        let orcaBots: BotStatus[] = [];
+        if (providers.orca) {
+          try {
+            orcaBots = await adapter.fetchBots();
+          } catch (e) {
+            const msg = (e as Error).message.slice(0, 300);
+            if (inboxBots.length === 0) {
+              log(`[orca] ${path} -> 502: ${msg}`);
+              return fail(502, "orca_unavailable", msg);
+            }
+            log(`[orca] ${path} degraded (inbox agents still served): ${msg}`);
+          }
         }
+        return json({ mode: "live", bots: avatars.decorate(mergeBots(orcaBots, inboxBots)) });
       }
       if (method === "GET" && path === "/api/queue") return queue(backendParam(url));
       if (method === "GET" && path.startsWith("/api/bot-avatar/")) return serveBotAvatar(path.slice("/api/bot-avatar/".length), avatars, SECURITY_HEADERS);
@@ -324,6 +503,12 @@ export function createApp(opts: AppOptions = {}): App {
         const runMode = backendFor(raw.mode);
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: DecisionPayload = { ...raw, mode: runMode };
+        if (runMode === "live" && isInboxCardId(p.cardId)) {
+          const result = requireInbox().decide(p);
+          log(`[decide] inbox ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(p.direction ?? "answers")} sent=${result.sent}`);
+          return json(result);
+        }
+        if (runMode === "live") requireOrca();
         let preview: string | undefined;
         if (runMode === "sandbox") {
           // Same rules as LIVE (answers, 押さえて確定, sequences) on the static SANDBOX deck.
@@ -348,6 +533,22 @@ export function createApp(opts: AppOptions = {}): App {
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: ClarifyPayload = { ...raw, mode: runMode };
         if (runMode === "live" && !lexicon) throw new DispatchError("lexicon_unavailable", lexiconError, 503);
+        if (runMode === "live" && isInboxCardId(p.cardId)) {
+          const { result, request, card } = requireInbox().clarify(p);
+          let lexiconAdded: string[] = [];
+          if (request.unknownTerms.length) {
+            try {
+              lexiconAdded = await lexicon!.addUnknown(request.unknownTerms, `${card.botName}#${card.itemNumber}`);
+            } catch (e) {
+              // The ask is already resolved for the agent; report the dictionary failure without failing it.
+              log(`[lexicon] ${(e as Error).message}`);
+              return json({ ...result, lexiconAdded, lexiconError: (e as Error).message });
+            }
+          }
+          log(`[clarify] inbox ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent}`);
+          return json({ ...result, lexiconAdded });
+        }
+        if (runMode === "live") requireOrca();
         const result = await adapter.dispatchClarify(p, runMode);
         const { request, card: sentCard, ...out } = result;
         let lexiconAdded: string[] = [];
@@ -411,6 +612,12 @@ export function createApp(opts: AppOptions = {}): App {
         const runMode = backendFor(raw.mode);
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: CommentPayload = { ...raw, mode: runMode };
+        if (runMode === "live" && isInboxCardId(p.cardId)) {
+          const result = requireInbox().comment(p);
+          log(`[comment] inbox ${sanitizeLogValue(p.cardId)} sent=${result.sent}`);
+          return json(result);
+        }
+        if (runMode === "live") requireOrca();
         const result = await adapter.dispatchComment(p, runMode);
         if (result.sandbox) sandboxLog.push({ kind: "comment", cardId: String(p.cardId), at: Date.now(), detail: String(p.text).slice(0, 80) });
         log(`[comment] ${demoMode ? "demo" : runMode} ${sanitizeLogValue(p.cardId)} sent=${result.sent}`);
@@ -424,14 +631,15 @@ export function createApp(opts: AppOptions = {}): App {
     return serveStatic(path);
   }
 
-  async function fetch(req: Request): Promise<Response> {
-    const denied = guardRequest(req, allowed, token);
+  async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
+    // /api/inbox/* is for programmatic agents: Bearer inbox token instead of the browser CSRF token.
+    const denied = isInboxPath(safePathname(req.url)) ? guardInbox(req) : guardRequest(req, allowed, token);
     if (denied) {
       log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
       return fail(denied.status, denied.code, denied.error);
     }
     try {
-      return await route(req);
+      return await route(req, server);
     } catch (e) {
       if (e instanceof DispatchError || e instanceof LexiconError) {
         log(`[dispatch] ${req.method} ${safePathname(req.url)} -> ${e.status} ${e.code}: ${e.message}`);
@@ -442,7 +650,15 @@ export function createApp(opts: AppOptions = {}): App {
     }
   }
 
-  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, sandboxLexicon, avatars };
+  function guardInbox(req: Request) {
+    if (!inbox) {
+      if (!isAllowedHost(req.headers.get("host"), allowed)) return { status: 403, code: "bad_host", error: "Host is not allowed" };
+      return { status: 403, code: "inbox_disabled", error: "the inbox is not enabled on this server" };
+    }
+    return guardInboxRequest(req, allowed, inboxToken);
+  }
+
+  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, sandboxLexicon, avatars, providers, inbox };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -468,5 +684,7 @@ if (import.meta.main) {
   const { app, server } = startServer({ log: (m) => console.log(m) });
   console.log(`SWIPEDECK ${VERSION} listening on http://${server.hostname}:${server.port}${app.demoMode ? " (demo preview: sample deck, nothing is sent)" : ""}`);
   console.log(`self-test: ${app.selfTest.ok ? "PASS" : "FAIL"} ${JSON.stringify(app.selfTest.checks)}`);
+  // Never the inbox token itself: agents read it from the token file (see docs/INTEGRATIONS.md).
+  console.log(`providers: orca=${app.providers.orca} inbox=${app.inbox !== null}${app.inbox ? ` (Bearer token: SWIPEDECK_INBOX_TOKEN or the token file, default ~/.swipedeck/inbox-token)` : ""}`);
   if (!app.selfTest.ok) console.error("self-test failed; run `bun run build` first");
 }

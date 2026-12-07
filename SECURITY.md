@@ -44,6 +44,25 @@ Because it bridges a browser UI to local CLI execution and filesystem media, SWI
 - Client card rendering uses `textContent` and explicit DOM construction (`createElement`) — bot content is never parsed via `innerHTML`.
 - The PWA Service Worker (`public/sw.js`) never caches or intercepts `/api/*` traffic.
 
+### 6. Agent Inbox (`/api/inbox/*`) and the MCP Bridge
+SWIPEDECK has two entry points with **separate credentials**:
+
+| Entry point | Caller | Authentication |
+|---|---|---|
+| Browser UI and `/api/*` (except `/api/inbox/*`) | The phone PWA | Host allowlist + Origin check + per-process CSRF token (`X-SwipeDeck-Token`) |
+| `/api/inbox/*` | AI agents (MCP server, CLI, CI, webhooks) | Host allowlist + Origin check (when present) + `Authorization: Bearer <inbox token>` |
+
+The CSRF token cannot open the inbox, and the inbox token cannot call the browser decision APIs (`/api/decide`, `/api/clarify`, `/api/comment`). Answers are still only ever made from the UI.
+
+- **Inbox token** — resolved in priority order: startup option → `SWIPEDECK_INBOX_TOKEN` → token file (`SWIPEDECK_INBOX_TOKEN_FILE`, default `~/.swipedeck/inbox-token`). A missing file is minted on first start from `crypto.randomBytes(32)` (256-bit), with the directory at `0700` and the file at `0600`, via an exclusive temp-file + hard-link create so two servers starting at once agree on one token. Symlinks and non-regular files are refused; loose permissions are tightened to `0600`.
+- **Constant-time check** — tokens are compared with `crypto.timingSafeEqual`. A missing and a wrong token both return the same `401 unauthorized`.
+- **Never exposed** — the inbox token never appears in `index.html`, `/api/health`, API responses or server logs (covered by `tests/unit/inbox.test.ts`). Logs carry only the path, never query strings or headers. Every method, `GET` included, requires the token because ask context may be private.
+- **Cross-site** — CLI and MCP HTTP clients send no `Origin`. A hostile web page cannot attach `Authorization` cross-origin without a CORS preflight, which SWIPEDECK never grants.
+- **Media** — inbox `media: [{ path }]` goes through the same `MediaRegistry` / `checkMediaPath` boundary as Orca attachments (section 4); there is no bypass. Rejected files are reported in `warnings` by index only (no "missing" vs. "denied" oracle), and API responses return file names, never paths.
+- **Stored state** — inbox asks and answers live in `~/.swipedeck/inbox.json` (`SWIPEDECK_INBOX_STORE`), written `0600` via temp file + `rename`. An unreadable store is moved aside (`inbox.json.unreadable-<timestamp>`) instead of being overwritten. Store and token-file paths inside the credential directories above are refused. Ask ids are server-generated 96-bit random values; client-supplied ids are never used.
+- **Limits** — JSON bodies are capped at 64 KiB, pending inbox cards at 200 (`429` beyond that), and a single long-poll wait at 120 seconds. Links are kept only when they are `http(s)` without `user:password@`.
+- **MCP server** (`src/mcp/index.ts`) — writes only JSON-RPC lines to stdout and logs to stderr. `SWIPEDECK_URL` accepts only `http:`/`https:` without embedded credentials, and warns on stderr when plain `http:` is used for a non-loopback host. The token is never placed in tool results or error messages.
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability in SWIPEDECK, please do **not** open a public issue with exploit details. Instead:

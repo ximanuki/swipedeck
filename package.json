@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
-  "description": "Mobile-first decision deck PWA built for Orca Bot approval queues",
+  "description": "Mobile-first decision deck PWA for Orca Bot approval queues and any AI agent (MCP / HTTP inbox)",
   "homepage": "https://github.com/ximanuki/swipedeck",
   "repository": {
     "type": "git",
@@ -13,6 +13,7 @@
     "pwa",
     "mobile",
     "ai-agents",
+    "mcp",
     "decision-deck",
     "bun",
     "typescript"
@@ -20,6 +21,7 @@
   "scripts": {
     "dev": "bun run build && bun --watch src/server/index.ts",
     "start": "bun run build && bun src/server/index.ts",
+    "mcp": "bun src/mcp/index.ts",
     "build": "bun scripts/build.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test tests/unit",

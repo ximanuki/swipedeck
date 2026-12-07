@@ -4,11 +4,12 @@
 // - Canonical media path boundary (realpathSync + allowed roots + credential denylist)
 // - Opaque media id registry (the client never sends file paths)
 // - HTTP Range parsing for video playback
+// - Inbox auth boundary (`/api/inbox/*`): Host / Origin allowlist + `Authorization: Bearer <inbox token>`
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, extname, isAbsolute, normalize, sep } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, normalize, sep } from "node:path";
 
 export const CSRF_HEADER = "x-swipedeck-token";
 
@@ -120,6 +121,120 @@ export function guardRequest(req: Request, allowed: Set<string>, sessionToken: s
     }
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Inbox auth boundary (programmatic agents: CLI, MCP bridge, CI, webhooks)
+// ---------------------------------------------------------------------------
+
+/**
+ * `Authorization: Bearer <token>` (RFC 6750 b64token characters only). Anything else -> null.
+ * The token itself is never logged or echoed.
+ */
+export function bearerToken(header: string | null): string | null {
+  if (!header) return null;
+  const m = /^Bearer +([A-Za-z0-9\-._~+/]+=*) *$/i.exec(header);
+  return m ? m[1]! : null;
+}
+
+/**
+ * Guard for `/api/inbox/*` only (browser routes keep guardRequest + the CSRF session token):
+ * - Host must be allowlisted (blocks DNS rebinding, same as every route).
+ * - An Origin header, when present, must be allowlisted. CLI / MCP HTTP clients send none; a hostile
+ *   web page cannot add `Authorization` cross-origin without a CORS preflight, which is never granted.
+ * - `Authorization: Bearer <inbox token>` is required on every method (GET included: asks can hold
+ *   private context), compared in constant time. 401 for missing and wrong tokens alike.
+ */
+export function guardInboxRequest(req: Request, allowed: Set<string>, inboxToken: string): GuardFailure | null {
+  if (!isAllowedHost(req.headers.get("host"), allowed)) {
+    return { status: 403, code: "bad_host", error: "Host is not allowed" };
+  }
+  const origin = req.headers.get("origin");
+  if (origin !== null && !isAllowedOrigin(origin, allowed)) {
+    return { status: 403, code: "bad_origin", error: "Origin is not allowed" };
+  }
+  if (!inboxToken || !tokensEqual(inboxToken, bearerToken(req.headers.get("authorization")))) {
+    return { status: 401, code: "unauthorized", error: "Missing or invalid Authorization: Bearer <inbox token> (see ~/.swipedeck/inbox-token)" };
+  }
+  return null;
+}
+
+/**
+ * A file SWIPEDECK writes (inbox store, inbox token): absolute, no `..`, and never inside the
+ * credential directories media is refused from (DENIED_HOME_DIRS).
+ */
+export function checkStatePath(p: string, what: string, home = homedir()): string {
+  if (!p || p.includes("\0")) throw new Error(`${what}: empty path`);
+  if (!isAbsolute(p)) throw new Error(`${what}: path must be absolute`);
+  if (p.split(/[\\/]/).includes("..")) throw new Error(`${what}: path must not contain ..`);
+  const lower = p.toLowerCase();
+  for (const d of DENIED_HOME_DIRS) {
+    const dir = join(home, d).toLowerCase();
+    if (lower === dir || lower.startsWith(dir + sep)) throw new Error(`${what}: path is inside a credential directory`);
+  }
+  return p;
+}
+
+/** SWIPEDECK's own state directory: SWIPEDECK_DATA_DIR, else ~/.swipedeck. */
+export function resolveDataDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  const raw = env.SWIPEDECK_DATA_DIR?.trim();
+  return raw ? raw : join(home, ".swipedeck");
+}
+
+/** Inbox tokens are minted with 32 random bytes (256 bits), like the session token. */
+export const INBOX_TOKEN_BYTES = 32;
+
+export interface InboxTokenSource {
+  token: string;
+  source: "option" | "env" | "file";
+  /** Token file path (source "file"). */
+  path?: string;
+  /** True when this call minted the file. */
+  created?: boolean;
+}
+
+/**
+ * Inbox token, in priority order: `opts.token` -> SWIPEDECK_INBOX_TOKEN -> the token file
+ * (`opts.path` -> SWIPEDECK_INBOX_TOKEN_FILE -> <data dir>/inbox-token, i.e. ~/.swipedeck/inbox-token).
+ * A missing file is minted (256-bit, 0600, parent 0700) with an exclusive hard-link create, so two
+ * servers starting at once agree on one token. A symlinked / non-regular file is refused.
+ */
+export function resolveInboxToken(opts: { token?: string; path?: string } = {}, env: NodeJS.ProcessEnv = process.env): InboxTokenSource {
+  if (opts.token) return { token: opts.token, source: "option" };
+  const fromEnv = env.SWIPEDECK_INBOX_TOKEN?.trim();
+  if (fromEnv) return { token: fromEnv, source: "env" };
+  const path = checkStatePath(opts.path ?? (env.SWIPEDECK_INBOX_TOKEN_FILE?.trim() || join(resolveDataDir(env), "inbox-token")), "inbox token file");
+  const readExisting = (): string | null => {
+    if (!existsSync(path)) return null;
+    const st = lstatSync(path);
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error("inbox token file must be a regular file (not a symlink)");
+    if ((st.mode & 0o077) !== 0) chmodSync(path, 0o600);
+    const t = readFileSync(path, "utf8").trim();
+    return t || null;
+  };
+  const existing = readExisting();
+  if (existing) return { token: existing, source: "file", path };
+  const dir = dirname(path);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const token = mintToken(INBOX_TOKEN_BYTES);
+  const tmp = join(dir, `.inbox-token.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, token + "\n", { mode: 0o600, flag: "wx" });
+    chmodSync(tmp, 0o600);
+    // An empty existing file is replaced; otherwise linkSync fails with EEXIST when another process won.
+    if (existsSync(path) && readFileSync(path, "utf8").trim() === "") rmSync(path, { force: true });
+    try {
+      linkSync(tmp, path);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      const other = readExisting();
+      if (other) return { token: other, source: "file", path };
+      throw e;
+    }
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  return { token, source: "file", path, created: true };
 }
 
 // ---------------------------------------------------------------------------

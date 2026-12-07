@@ -4,29 +4,52 @@
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import { askToCardParts, buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent } from "./ask";
-import { checkPickShape, needsHold, resolvePicks, viaFor } from "../shared/answer";
-import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
+import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent } from "./ask";
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
-import type {
-  AnswerPick,
-  BotStatus,
-  Card,
-  CardLink,
-  ChoiceMap,
-  ChoiceOption,
-  ClarifyPayload,
-  ClarifyReason,
-  CommentPayload,
-  DecisionPayload,
-  Direction,
-  DispatchResult,
-  MediaAsset,
-  RunMode,
-} from "../shared/types";
-import { CLARIFY_REASONS, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
+import {
+  applyAskToCard,
+  buildDecisionMessage,
+  checkClarify,
+  checkComment,
+  checkDecisionShape,
+  cloneMap,
+  DispatchError,
+  FIXED_CHOICES,
+  formatClarifyMessage,
+  formatCommentMessage,
+  guessAspect,
+  mediaKind,
+  type ClarifyRequest,
+} from "./card-core";
+import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, RunMode } from "../shared/types";
+
+// Re-exported so existing imports from "./orca-adapter" keep working after the pure helpers moved to card-core.ts.
+export {
+  applyAskToCard,
+  buildDecisionMessage,
+  checkClarify,
+  checkComment,
+  checkDecisionShape,
+  clearDirective,
+  COMMENT_MAX,
+  DIRECTIVE_SUMMARY_MAX,
+  DispatchError,
+  FIXED_CHOICES,
+  formatAnswerMessage,
+  formatClarifyMessage,
+  formatCommentMessage,
+  formatDecisionMessage,
+  machineLine,
+  mediaKind,
+  OPEN_CHOICES,
+  SUBJECT_MAX,
+  type BuiltDecision,
+  type ClarifyRequest,
+  type DirectiveKind,
+  type SwipeDeckLine,
+} from "./card-core";
 
 export interface RunResult {
   code: number;
@@ -151,31 +174,6 @@ export function parseJson<T>(stdout: string): T {
 // Card mapping
 // ---------------------------------------------------------------------------
 
-/** Cards with media but no options: review the deliverable. Down is a wall (no 4th choice). */
-export const FIXED_CHOICES: ChoiceMap = {
-  right: { kind: "go", label: "承認", detail: "このまま進めてください。", replyIndex: null },
-  left: { kind: "reject", label: "ボツ", detail: "この案は採用しません。作り直しを依頼します。", replyIndex: null },
-  up: { kind: "god", label: "神", detail: "最高評価で採用。これを基準にしてください。", replyIndex: null },
-  down: null,
-};
-
-/** Cards with neither options nor media: the owner mostly answers by voice. */
-export const OPEN_CHOICES: ChoiceMap = {
-  right: { kind: "go", label: "調べて進めて", detail: "Bot が自分で確かめて、推奨の既定で進めてください。", replyIndex: null },
-  left: { kind: "reject", label: "止めて", detail: "この作業はいったん止めてください。", replyIndex: null },
-  up: null,
-  down: null,
-};
-
-function cloneMap(m: ChoiceMap): ChoiceMap {
-  return {
-    right: m.right ? { ...m.right } : null,
-    left: m.left ? { ...m.left } : null,
-    up: m.up ? { ...m.up } : null,
-    down: m.down ? { ...m.down } : null,
-  };
-}
-
 /**
  * Legacy `item.question.decisions` -> choices. Same rule as asks: recommended (or the first)
  * on the right, then left, up, down (4th reply); a 5th reply goes to the tap rows.
@@ -208,21 +206,6 @@ function legacyAsk(q: NonNullable<RawItem["question"]>): RawAsk | null {
 }
 
 export type RegisterMedia = (path: string, name: string) => { id: string; mime: string; size: number } | null;
-
-function guessAspect(name: string): number {
-  // Real dimensions are unknown until the browser loads the media; the client corrects
-  // the aspect on load. Video and images default to 16:9 (most bot deliverables).
-  if (/portrait|9x16|9-16|vertical|縦/i.test(name)) return 9 / 16;
-  return 16 / 9;
-}
-
-export function mediaKind(mime: string): MediaAsset["kind"] {
-  if (mime.startsWith("video/")) return "video";
-  if (mime.startsWith("audio/")) return "audio";
-  if (mime === "image/svg+xml") return "svg";
-  if (mime.startsWith("image/")) return "image";
-  return "file";
-}
 
 /** `@"<absolute path>"` as Orca writes a non-image attachment into the event text. */
 // The mention starts a line or follows whitespace, `(`, `:`, `[`, a CJK delimiter (U+3000–303F) or
@@ -407,22 +390,7 @@ export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[]
     questions: [],
     risk: { irreversible: false, suspected: false },
   };
-  if (ask && (ask.questions ?? []).length > 0) {
-    const effectiveAsk: RawAsk = { ...ask, context: shown(ask.context) || resolvedOriginal };
-    const parts = askToCardParts(effectiveAsk, media.length > 0);
-    card.questions = parts.questions;
-    card.layers = { ...parts.layers, original: resolvedOriginal };
-    card.kind = parts.kind;
-    card.risk = parts.risk;
-    const first = parts.questions[0]!;
-    const hasReplies = !!first.choices.right;
-    card.mode = hasReplies ? "dynamic" : "fixed";
-    card.choices = hasReplies ? first.choices : cloneMap(media.length ? FIXED_CHOICES : OPEN_CHOICES);
-    card.question = first.prompt;
-  } else {
-    card.choices = cloneMap(media.length ? FIXED_CHOICES : OPEN_CHOICES);
-    card.question = card.layers.decide;
-  }
+  applyAskToCard(card, ask, media.length > 0, resolvedOriginal, shown);
   const eventId = pending?.eventId ?? legacy?.eventId;
   if (eventId) card.eventId = eventId;
   // Side-chat source pill: only for a real non-home chat with a title (control chars stripped, bounded).
@@ -443,242 +411,8 @@ export function ledFor(b: { paused: boolean; needsYou: number; inProgress: numbe
 }
 
 // ---------------------------------------------------------------------------
-// Messages
-// ---------------------------------------------------------------------------
-
-const DIR_JA: Record<Direction, string> = { right: "右", left: "左", up: "上", down: "下" };
-
-/** Subject is capped at 80 chars so Orca's list view stays one line (documented limit). */
-export const SUBJECT_MAX = 80;
-
-function clip(s: string, n: number): string {
-  return s.length <= n ? s : s.slice(0, n - 1) + "…";
-}
-
-const KIND_ANSWER: Record<Exclude<ChoiceOption["kind"], "reply">, string> = {
-  go: "承認。このまま進めてください。",
-  reject: "ボツ。この案は採用せず、作り直してください。",
-  god: "神。最高評価で採用し、これを基準にしてください。",
-};
-
-/** The machine-readable last line every SWIPEDECK message ends with. */
-export interface SwipeDeckLine {
-  v: 1;
-  item: number;
-  ask: string | null;
-  answers: Array<{ q: number; option: number | null; label: string }>;
-  via: string;
-  note: string | null;
-}
-
-/** Max length of the summary quoted inside the Step-1 status command. */
-export const DIRECTIVE_SUMMARY_MAX = 80;
-
-/**
- * Step 1 for the receiving bot: move the item out of needs-you before anything else, so the
- * same ask is not shown to the owner again. The summary is put inside single quotes in a shell
- * command, so quotes and line breaks are removed and the length is capped.
- */
-export type DirectiveKind = "answer" | "comment" | "clarify";
-
-/** Removes what could break out of single quotes or a Markdown inline code span, and caps the length. */
-function safeSummary(summary: string): string {
-  return clip(
-    String(summary ?? "")
-      .replace(/['\u2018\u2019`\\]/g, "")
-      .replace(/[\r\n\t\u0000-\u001F\u007F-\u009F]+/g, " ")
-      .replace(/\s+/g, " ")
-      .trim(),
-    DIRECTIVE_SUMMARY_MAX,
-  );
-}
-
-export function clearDirective(itemNumber: number, summary: string, kind: DirectiveKind = "answer"): string {
-  const n = Number.isInteger(itemNumber) && itemNumber > 0 ? itemNumber : 0;
-  const safe = safeSummary(summary);
-  const lead: Record<DirectiveKind, string> = {
-    answer: `これはオーナーからの #${n} に対する正式な回答です。まず最優先で §1 の確認待ち（needs-you）を解除してください（まだ完了していない別の問い・残作業がなければ進行中または完了処理へ）。`,
-    comment: `これはオーナーからの #${n} に対するコメント・補足です。まず最優先で §1 の確認待ち（needs-you）を解除して（--status in-progress）内容を確認してください。`,
-    clarify: `これはオーナーからの #${n} に対する言い直し依頼です（まだ決定していません）。まず確認待ち（needs-you）を一度解除（--status in-progress）してから、分かりやすく書き直した問いを新しいイベントで出し直してください。`,
-  };
-  const prefix: Record<DirectiveKind, string> = {
-    answer: "SWIPEDECK から回答",
-    comment: "SWIPEDECK からコメント",
-    clarify: "SWIPEDECK から分からん依頼",
-  };
-  return [
-    "【受信 Bot への最優先手順】",
-    lead[kind],
-    `1. \`orca bot item show ${n}\` で現在の Version を確認`,
-    `2. \`orca bot item set ${n} --expected-version <Version> --status in-progress --comment '${prefix[kind]}: ${safe}'\` でステータスを進行中へ更新`,
-  ].join("\n");
-}
-
-export function machineLine(line: SwipeDeckLine): string {
-  return `swipedeck: ${JSON.stringify(line)}`;
-}
-
-/**
- * The answer, written the way Orca writes an owner's answer ("問い → 答え" per line),
- * then the optional ひとこと, then one machine line the bot can parse without guessing.
- */
-export function formatDecisionMessage(card: Card, dir: Direction, note?: string): { subject: string; body: string } {
-  const choice = card.choices[dir];
-  if (!choice) throw new Error("no answer on that edge");
-  return formatAnswerMessage(card, [{ q: 0, choice }], `swipe-${dir}`, note);
-}
-
-function howJa(via: string, count: number): string {
-  if (via.startsWith("swipe-")) return `${DIR_JA[via.slice(6) as Direction] ?? ""}スワイプ`;
-  if (via === "tap") return "行をタップ";
-  if (via === "sequence") return `順番に ${count} 問`;
-  return via;
-}
-
-export function formatAnswerMessage(
-  card: Card,
-  answers: Array<{ q: number; choice: ChoiceOption }>,
-  via: string,
-  note?: string,
-  opts: { held?: boolean } = {},
-): { subject: string; body: string } {
-  const lines: string[] = [];
-  for (const { q, choice } of answers) {
-    const prompt = card.questions[q]?.prompt || card.question || card.title;
-    const answer = choice.kind === "reply" ? choice.label : KIND_ANSWER[choice.kind as keyof typeof KIND_ANSWER] ?? choice.label;
-    lines.push(`${prompt} → ${answer}`);
-  }
-  const n = (note ?? "").trim();
-  if (n) lines.push("", `ひとこと: ${n}`);
-  const how = howJa(via, answers.length) + (opts.held ? "・押さえて確定" : "");
-  lines.push("", `（SWIPEDECK から · ${how}${n ? "＋ひとこと" : ""}）`);
-  const summary = answers.map(({ choice }) => choice.label).join(" / ");
-  lines.push("", clearDirective(card.itemNumber, summary, "answer"));
-  lines.push(
-    "",
-    machineLine({
-      v: 1,
-      item: card.itemNumber,
-      ask: card.eventId ?? null,
-      answers: answers.map(({ q, choice }) => ({ q, option: choice.replyIndex, label: choice.label })),
-      via,
-      note: n || null,
-    }),
-  );
-  const first = answers[0]?.choice.label ?? "";
-  const subject = clip(`SWIPEDECK 回答 #${card.itemNumber}: ${first}`, SUBJECT_MAX);
-  return { subject, body: lines.join("\n") + "\n" };
-}
-
-export type BuiltDecision = { kind: "send"; subject: string; body: string; via: string; held: boolean };
-
-/**
- * Turns a decision payload into the message for one card (pure; used by LIVE and SANDBOX).
- * - No `answers`: a single swipe on question 0 (any edge with a choice; an empty edge is a wall).
- * - `answers`: tap rows / sequences, all answers in one message.
- * - An irreversible choice (戻せない＋理由) is refused unless the owner held 押さえて確定.
- */
-export function buildDecisionMessage(card: Card, p: DecisionPayload, note: string): BuiltDecision {
-  let picks: AnswerPick[];
-  if (p.answers === undefined) {
-    const dir = p.direction as Direction;
-    const choice = card.choices[dir];
-    if (!choice) throw new DispatchError("wall", "no choice on that edge");
-    picks = [{ q: 0, dir }];
-  } else {
-    picks = p.answers;
-  }
-  const r = resolvePicks(card, picks);
-  if (!r.ok) throw new DispatchError(r.code, r.message);
-  const held = r.answers.some((a) => needsHold(a.choice));
-  if (held && p.confirmIrreversible !== true) {
-    throw new DispatchError("hold_required", "an irreversible choice needs 押さえて確定 (confirmIrreversible: true)");
-  }
-  const via = viaFor(picks);
-  const msg = formatAnswerMessage(card, r.answers, via, note, { held });
-  return { kind: "send", ...msg, via, held };
-}
-
-/** Validates everything that does not need the card. Returns the trimmed note. */
-export function checkDecisionShape(p: DecisionPayload): string {
-  if (p.answers === undefined) {
-    if (!DIRECTIONS.includes(p.direction as Direction)) throw new DispatchError("bad_direction", "invalid direction");
-  } else {
-    const bad = checkPickShape(p.answers);
-    if (bad && !bad.ok) throw new DispatchError(bad.code, bad.message);
-  }
-  if (p.note !== undefined && typeof p.note !== "string") throw new DispatchError("bad_note", "note must be a string");
-  const note = (p.note ?? "").trim();
-  if (note.length > NOTE_MAX) throw new DispatchError("too_long", `note exceeds ${NOTE_MAX} chars`);
-  return note;
-}
-
-/** Validated "分からん" request: reason, de-duplicated clean words, trimmed note. */
-export interface ClarifyRequest {
-  reason: ClarifyReason;
-  unknownTerms: string[];
-  note: string;
-}
-
-export function checkClarify(p: ClarifyPayload): ClarifyRequest {
-  if (!CLARIFY_REASONS.includes(p.reason)) throw new DispatchError("bad_reason", `reason must be one of ${CLARIFY_REASONS.join(", ")}`);
-  const raw = p.unknownTerms ?? [];
-  if (!Array.isArray(raw) || raw.length > UNKNOWN_TERMS_MAX) throw new DispatchError("bad_terms", `unknownTerms must be an array of at most ${UNKNOWN_TERMS_MAX}`);
-  const terms: string[] = [];
-  for (const t of raw) {
-    if (typeof t !== "string") throw new DispatchError("bad_terms", "unknownTerms must be strings");
-    const w = cleanWord(t);
-    if (w && !terms.some((x) => sameWord(x, w))) terms.push(w);
-  }
-  if (p.note !== undefined && typeof p.note !== "string") throw new DispatchError("bad_note", "note must be a string");
-  const note = (p.note ?? "").trim();
-  if (note.length > NOTE_MAX) throw new DispatchError("too_long", `note exceeds ${NOTE_MAX} chars`);
-  if (p.reason === "term" && terms.length === 0 && !note) throw new DispatchError("empty", "pick or type at least one word (or add a note)");
-  return { reason: p.reason, unknownTerms: terms, note };
-}
-
-/** The "分からん" hand-off: what was unclear, in words, then one machine line (kind: clarify). */
-export function formatClarifyMessage(card: Card, r: ClarifyRequest): { subject: string; body: string } {
-  const ja = REASON_JA[r.reason];
-  const lines = [`オーナーは #${card.itemNumber}「${card.layers.decide || card.question || card.title}」が分かりませんでした。`, "", `分からない理由: ${ja.title}`];
-  if (r.unknownTerms.length) lines.push(`分からなかった言葉: ${r.unknownTerms.join("、")}`);
-  lines.push(`お願い: ${ja.ask}`);
-  if (r.note) lines.push("", `ひとこと: ${r.note}`);
-  lines.push("", "（SWIPEDECK から · 分からん）");
-  lines.push("", clearDirective(card.itemNumber, `分からん（${ja.title}）`, "clarify"), "");
-  lines.push(
-    `swipedeck: ${JSON.stringify({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: r.reason, unknownTerms: r.unknownTerms, note: r.note || null })}`,
-  );
-  return { subject: clip(`SWIPEDECK 分からん #${card.itemNumber}: ${ja.title}`, SUBJECT_MAX), body: lines.join("\n") + "\n" };
-}
-
-export function formatCommentMessage(card: Card, text: string, chips: string[]): { subject: string; body: string } {
-  const subject = clip(`SWIPEDECK コメント #${card.itemNumber}`, SUBJECT_MAX);
-  const lines = [`オーナーが SWIPEDECK で #${card.itemNumber}「${card.title}」にコメントしました。`, ""];
-  if (chips.length) lines.push(`- クイック指示: ${chips.join(" / ")}`);
-  if (text.trim()) lines.push("", text.trim());
-  if (card.eventId) lines.push("", `対象の問い: ${card.eventId}`);
-  const summary = [...chips, text.trim()].filter(Boolean).join(" ");
-  lines.push("", clearDirective(card.itemNumber, summary, "comment"));
-  return { subject, body: lines.join("\n") + "\n" };
-}
-
-// ---------------------------------------------------------------------------
 // Adapter
 // ---------------------------------------------------------------------------
-
-export class DispatchError extends Error {
-  constructor(
-    public code: string,
-    message: string,
-    public status = 400,
-  ) {
-    super(message);
-  }
-}
-
-/** Max length of a comment body; Orca messages are meant to be read on a phone. */
-export const COMMENT_MAX = 4000;
 
 export { BOT_NAME_RE, isValidBotName };
 
@@ -961,10 +695,7 @@ export class OrcaAdapter {
   }
 
   async dispatchComment(p: CommentPayload, runMode: RunMode): Promise<DispatchResult> {
-    const text = typeof p.text === "string" ? p.text : "";
-    const chips = Array.isArray(p.chips) ? p.chips.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 60)).slice(0, 12) : [];
-    if (!text.trim() && chips.length === 0) throw new DispatchError("empty", "comment is empty");
-    if (text.length > COMMENT_MAX) throw new DispatchError("too_long", `comment exceeds ${COMMENT_MAX} chars`);
+    const { text, chips } = checkComment(p);
     if (runMode === "sandbox" || p.mode !== "live") {
       return { ok: true, sent: false, sandbox: true, message: "SANDBOX: コメント送信はシミュレーションのみ" };
     }

@@ -1,0 +1,306 @@
+// End-to-end MCP test: spawns the real stdio server (`bun src/mcp/index.ts`) against an ephemeral
+// SWIPEDECK (`startServer({ port: 0 })`, inbox only, memory store) and plays the owner over HTTP.
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { BotAvatars } from "../../src/server/bot-avatars";
+import { startServer, type App } from "../../src/server/index";
+import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
+import type { QueueResponse } from "../../src/shared/types";
+
+const ROOT = resolve(import.meta.dir, "../..");
+const TOKEN = "mcp-test-inbox-token-".padEnd(48, "m");
+type Json = Record<string, any>;
+
+let dir: string;
+let app: App;
+let server: ReturnType<typeof startServer>["server"];
+let base: string;
+
+class McpClient {
+  private proc: ReturnType<typeof Bun.spawn>;
+  private nextId = 1;
+  private waiting = new Map<number, (msg: Json) => void>();
+  readonly lines: string[] = [];
+  readonly notifications: Json[] = [];
+  stderr = "";
+  private done: Promise<void>;
+
+  constructor(env: Record<string, string>) {
+    this.proc = Bun.spawn(["bun", join(ROOT, "src/mcp/index.ts")], {
+      cwd: ROOT,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", SWIPEDECK_DATA_DIR: dir, ...env },
+    });
+    this.done = this.read();
+    void new Response(this.proc.stderr as ReadableStream).text().then((t) => (this.stderr = t));
+  }
+
+  private async read(): Promise<void> {
+    const decoder = new TextDecoder();
+    let buf = "";
+    for await (const chunk of this.proc.stdout as ReadableStream<Uint8Array>) {
+      buf += decoder.decode(chunk, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        this.lines.push(line);
+        const msg = JSON.parse(line) as Json; // throws (fails the test) on any non-JSON stdout
+        if (msg.id !== undefined && msg.id !== null && this.waiting.has(msg.id)) {
+          this.waiting.get(msg.id)!(msg);
+          this.waiting.delete(msg.id);
+        } else if (msg.method) {
+          this.notifications.push(msg);
+        }
+      }
+    }
+  }
+
+  writeRaw(line: string): void {
+    (this.proc.stdin as import("bun").FileSink).write(line + "\n");
+  }
+
+  request(method: string, params?: unknown): Promise<Json> {
+    const id = this.nextId++;
+    const p = new Promise<Json>((resolve) => this.waiting.set(id, resolve));
+    this.writeRaw(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) }));
+    return p;
+  }
+
+  notify(method: string, params?: unknown): void {
+    this.writeRaw(JSON.stringify({ jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) }));
+  }
+
+  call(name: string, args: Json): Promise<Json> {
+    return this.request("tools/call", { name, arguments: args });
+  }
+
+  async close(): Promise<number> {
+    (this.proc.stdin as import("bun").FileSink).end();
+    await this.done;
+    return await this.proc.exited;
+  }
+}
+
+async function owner(path: string, body: unknown): Promise<Response> {
+  return fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { origin: base, "content-type": "application/json", "x-swipedeck-token": app.token },
+    body: JSON.stringify(body),
+  });
+}
+
+async function waitForPending(n: number): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (app.inbox!.pendingCount >= n) return;
+    await Bun.sleep(10);
+  }
+  throw new Error(`expected ${n} pending asks`);
+}
+
+async function cardFor(askId: string) {
+  const q = (await (await fetch(`${base}/api/queue`)).json()) as QueueResponse;
+  const card = q.cards.find((c) => c.id === `inbox:${askId}`);
+  if (!card) throw new Error(`card inbox:${askId} not in queue`);
+  return { card, q };
+}
+
+beforeAll(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sd-mcp-")));
+  ({ app, server } = startServer({
+    host: "127.0.0.1",
+    port: 0,
+    publicDir: join(ROOT, "public"),
+    providers: "inbox",
+    inboxToken: TOKEN,
+    inboxStorePath: null,
+    mediaPolicy: buildMediaPolicy({ roots: [dir] }),
+    allowedHosts: buildAllowedHosts(""),
+    lexiconPath: join(dir, "LEXICON.md"),
+    botAvatars: new BotAvatars({ botsDir: join(dir, "no-bots"), assetsDir: join(dir, "no-assets") }),
+  }));
+  base = `http://127.0.0.1:${server.port}`;
+});
+afterAll(() => {
+  server.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("MCP stdio server (real process)", () => {
+  test("initialize, initialized, ping, tools/list and protocol errors; stdout is JSON-RPC only", async () => {
+    const c = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN });
+    const init = await c.request("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    expect(init.result.protocolVersion).toBe("2025-03-26");
+    expect(init.result.capabilities).toEqual({ tools: {} });
+    expect(init.result.serverInfo).toEqual({ name: "swipedeck", version: "0.1.0" });
+    const old = await c.request("initialize", { protocolVersion: "2024-11-05" });
+    expect(old.result.protocolVersion).toBe("2024-11-05");
+    const future = await c.request("initialize", { protocolVersion: "2099-01-01" });
+    expect(future.result.protocolVersion).toBe("2025-06-18");
+    c.notify("notifications/initialized");
+    expect((await c.request("ping")).result).toEqual({});
+    const list = await c.request("tools/list");
+    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "cancel_ask"]);
+    const ask = list.result.tools[0];
+    expect(ask.inputSchema.required).toEqual(["title"]);
+    for (const k of ["agent", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "questions", "media", "links", "session", "wait", "timeoutSeconds", "cancelOnTimeout"]) {
+      expect(ask.inputSchema.properties[k], k).toBeDefined();
+    }
+    expect((await c.request("nope/method")).error.code).toBe(-32601);
+    expect((await c.call("no_such_tool", {})).error.code).toBe(-32602);
+    expect((await c.call("ask_owner", {})).error.code).toBe(-32602);
+    expect((await c.call("get_answer", { askId: "../../etc" })).error.code).toBe(-32602);
+    const parseErr = new Promise<void>((r) => {
+      const n = c.lines.length;
+      const t = setInterval(() => {
+        if (c.lines.slice(n).some((l) => JSON.parse(l).error?.code === -32700)) {
+          clearInterval(t);
+          r();
+        }
+      }, 5);
+    });
+    c.writeRaw("this is not json");
+    await parseErr;
+    expect(await c.close()).toBe(0);
+    for (const l of c.lines) expect(() => JSON.parse(l)).not.toThrow();
+    expect(c.stderr).toContain("[swipedeck-mcp] ready");
+    expect(c.stderr).not.toContain(TOKEN);
+  });
+
+  test("ask_owner (wait: true) resolves the moment the owner swipes, with the exact answer and note", async () => {
+    const c = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN, SWIPEDECK_AGENT_NAME: "Claude Code" });
+    await c.request("initialize", { protocolVersion: "2025-06-18" });
+    const before = app.inbox!.pendingCount;
+    const started = Date.now();
+    const pending = c.call("ask_owner", {
+      title: "デプロイ先の選択",
+      decide: "今日のデプロイ先を決める",
+      stopped: "リリースノートの公開",
+      reassurance: "どちらもロールバックできます",
+      question: "どこへデプロイしますか？",
+      options: [{ label: "ステージング" }, { label: "本番" }, { label: "見送り" }],
+      recommended: 0,
+      timeoutSeconds: 60,
+    });
+    await waitForPending(before + 1);
+    const ask = app.inbox!.list().at(-1)!;
+    expect(ask.agent).toBe("Claude Code");
+    const { card } = await cardFor(ask.id);
+    expect(card.layers.decide).toBe("今日のデプロイ先を決める");
+    // Mid-wait, other requests are still served (requests are concurrent).
+    expect((await c.request("ping")).result).toEqual({});
+    const swipe = await owner("/api/decide", { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, direction: "up", mode: "live", confirmLive: true, note: "金曜は避けて" });
+    expect(swipe.status).toBe(200);
+    const res = await pending;
+    expect(Date.now() - started).toBeLessThan(30_000);
+    expect(res.result.isError).toBe(false);
+    const sc = res.result.structuredContent;
+    expect(sc.askId).toBe(ask.id);
+    expect(sc.status).toBe("answered");
+    expect(sc.answers).toEqual([{ q: 0, prompt: "どこへデプロイしますか？", option: 2, label: "見送り", kind: "reply" }]);
+    expect(sc.note).toBe("金曜は避けて");
+    expect(sc.via).toBe("swipe-up");
+    expect(res.result.content[0].text).toContain("見送り");
+    expect(res.result.content[0].text).toContain("金曜は避けて");
+    await c.close();
+  });
+
+  test("ask_owner (wait: false) + get_answer polling, then the answer", async () => {
+    const c = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN });
+    await c.request("initialize", { protocolVersion: "2025-06-18" });
+    const created = await c.call("ask_owner", { agent: "Codex", title: "命名", question: "名前は？", options: [{ label: "alpha" }, { label: "beta" }], wait: false });
+    const askId = created.result.structuredContent.askId as string;
+    expect(created.result.structuredContent.status).toBe("pending");
+    expect(created.result.content[0].text).toContain("get_answer");
+    const first = await c.call("get_answer", { askId });
+    expect(first.result.structuredContent.status).toBe("pending");
+    const short = await c.call("get_answer", { askId, waitSeconds: 0.2 });
+    expect(short.result.structuredContent.status).toBe("pending");
+    expect(short.result.content[0].text).toContain("timed out");
+    const { card } = await cardFor(askId);
+    const waiting = c.call("get_answer", { askId, waitSeconds: 30 });
+    await Bun.sleep(50);
+    expect((await owner("/api/decide", { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, direction: "left", mode: "live", confirmLive: true })).status).toBe(200);
+    const got = await waiting;
+    expect(got.result.structuredContent.status).toBe("answered");
+    expect(got.result.structuredContent.answers[0].label).toBe("beta");
+    const after = await c.call("get_answer", { askId });
+    expect(after.result.structuredContent.status).toBe("answered");
+    await c.close();
+  });
+
+  test("cancel_ask removes the card from /api/queue; ask_owner cancelOnTimeout withdraws it too", async () => {
+    const c = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN });
+    await c.request("initialize", { protocolVersion: "2025-06-18" });
+    const created = await c.call("ask_owner", { agent: "OpenClaw", title: "取り下げ予定", wait: false });
+    const askId = created.result.structuredContent.askId as string;
+    await cardFor(askId);
+    const cancelled = await c.call("cancel_ask", { askId });
+    expect(cancelled.result.structuredContent.status).toBe("cancelled");
+    const q = (await (await fetch(`${base}/api/queue`)).json()) as QueueResponse;
+    expect(q.cards.some((x) => x.id === `inbox:${askId}`)).toBe(false);
+    const timed = await c.call("ask_owner", { agent: "OpenClaw", title: "すぐ時間切れ", timeoutSeconds: 0.3, cancelOnTimeout: true });
+    expect(timed.result.structuredContent.status).toBe("cancelled");
+    expect(timed.result.structuredContent.timedOut).toBe(true);
+    const kept = await c.call("ask_owner", { agent: "OpenClaw", title: "時間切れでも残る", timeoutSeconds: 0.2 });
+    expect(kept.result.structuredContent.status).toBe("pending");
+    expect(kept.result.structuredContent.timedOut).toBe(true);
+    expect(app.inbox!.get(kept.result.structuredContent.askId)!.status).toBe("pending");
+    await c.call("cancel_ask", { askId: kept.result.structuredContent.askId });
+    await c.close();
+  });
+
+  test("a clarify (分からん) comes back to the MCP caller cleanly", async () => {
+    const c = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN });
+    await c.request("initialize", { protocolVersion: "2025-06-18" });
+    const before = app.inbox!.pendingCount;
+    const pending = c.call("ask_owner", { agent: "Hermes", title: "SSO の導入", question: "SAML を使いますか？", options: [{ label: "使う" }, { label: "使わない" }], timeoutSeconds: 60 });
+    await waitForPending(before + 1);
+    const ask = app.inbox!.list().at(-1)!;
+    const { card } = await cardFor(ask.id);
+    const r = await owner("/api/clarify", { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", confirmLive: true, reason: "term", unknownTerms: ["SAML"] });
+    expect(r.status).toBe(200);
+    const res = await pending;
+    expect(res.result.isError).toBe(false);
+    expect(res.result.structuredContent.status).toBe("clarify");
+    expect(res.result.structuredContent.clarify.unknownTerms).toEqual(["SAML"]);
+    expect(res.result.content[0].text).toContain("rephrase");
+    await c.close();
+  });
+
+  test("an unreachable server or a wrong token is an isError tool result; the stdio loop keeps running", async () => {
+    const c = new McpClient({ SWIPEDECK_URL: "http://127.0.0.1:1", SWIPEDECK_INBOX_TOKEN: TOKEN });
+    await c.request("initialize", { protocolVersion: "2025-06-18" });
+    const res = await c.call("ask_owner", { title: "届かない" });
+    expect(res.result.isError).toBe(true);
+    expect(res.result.content[0].text).toContain("not reachable");
+    expect(res.result.content[0].text).toContain("bun run start");
+    expect((await c.request("ping")).result).toEqual({});
+    await c.close();
+
+    const wrong = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: "wrong-token" });
+    const denied = await wrong.call("get_answer", { askId: "a".repeat(24) });
+    expect(denied.result.isError).toBe(true);
+    expect(denied.result.content[0].text).toContain("401");
+    expect(denied.result.content[0].text).not.toContain("wrong-token");
+    await wrong.close();
+
+    const badUrl = new McpClient({ SWIPEDECK_URL: "file:///etc/passwd", SWIPEDECK_INBOX_TOKEN: TOKEN });
+    const refused = await badUrl.call("cancel_ask", { askId: "a".repeat(24) });
+    expect(refused.result.isError).toBe(true);
+    expect(refused.result.content[0].text).toContain("http:// or https://");
+    await badUrl.close();
+
+    // No env token: the token file under SWIPEDECK_DATA_DIR is read (missing here -> clear remediation).
+    const noToken = new McpClient({ SWIPEDECK_URL: base });
+    const none = await noToken.call("get_answer", { askId: "a".repeat(24) });
+    expect(none.result.isError).toBe(true);
+    expect(none.result.content[0].text).toContain("inbox token");
+    await noToken.close();
+  });
+});

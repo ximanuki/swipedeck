@@ -1,0 +1,501 @@
+// SWIPEDECK MCP bridge: JSON-RPC 2.0 message handling and the three tools (no I/O of its own except
+// HTTP calls to the SWIPEDECK inbox through the injected `fetch`). The stdio transport is in ./index.ts.
+//
+// Tools:
+//   ask_owner  — POST /api/inbox/asks, then (wait: true) long-poll /wait until the owner answers.
+//   get_answer — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0).
+//   cancel_ask — DELETE /api/inbox/asks/:id.
+
+export const MCP_SERVER_NAME = "swipedeck";
+
+/** Newest first; an unknown requested version gets the newest (the client may then disconnect). */
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
+
+/** JSON-RPC 2.0 error codes. */
+export const PARSE_ERROR = -32700;
+export const INVALID_REQUEST = -32600;
+export const METHOD_NOT_FOUND = -32601;
+export const INVALID_PARAMS = -32602;
+export const INTERNAL_ERROR = -32603;
+
+/** ask_owner waits 300 s by default and at most 1 h per tool call, so one call never blocks forever. */
+export const ASK_TIMEOUT_DEFAULT_S = 300;
+export const ASK_TIMEOUT_MAX_S = 3600;
+/** get_answer waits at most 5 min per call (the agent can call it again). */
+export const GET_WAIT_MAX_S = 300;
+/** One HTTP long-poll; matches the server's INBOX_WAIT_MAX_MS (120 s, under common proxy idle timeouts). */
+export const WAIT_CHUNK_MS = 120_000;
+
+const ASK_ID_RE = /^[0-9a-f]{24}$/;
+
+export type JsonRpcId = string | number;
+
+export interface JsonRpcRequest {
+  jsonrpc: "2.0";
+  id?: JsonRpcId | null;
+  method: string;
+  params?: unknown;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: JsonRpcId | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+export interface McpConfig {
+  /** SWIPEDECK base URL (http/https). An invalid URL is reported by every tool call. */
+  baseUrl: string;
+  /** Returns the inbox token, or null when none is configured (read per call: the server may mint it later). */
+  readToken: () => string | null;
+  /** Default `agent` label for ask_owner (SWIPEDECK_AGENT_NAME). */
+  agentName?: string;
+  version: string;
+  fetch?: typeof fetch;
+  /** Sends a notification to the client (progress). */
+  notify?: (msg: { jsonrpc: "2.0"; method: string; params: unknown }) => void;
+  /** Diagnostics (stderr only; never stdout). */
+  log?: (msg: string) => void;
+}
+
+// ---------------------------------------------------------------------------
+// Tool schemas
+// ---------------------------------------------------------------------------
+
+const OPTION_SCHEMA = {
+  type: "object",
+  properties: {
+    label: { type: "string", description: "Short answer label shown on the swipe edge." },
+    detail: {
+      type: "string",
+      description: "Optional layer-2 detail: `起きること: … ／ Bot: … ／ あなた: … ／ 戻せる` or `戻せない（理由）` (an irreversible option turns the card red and needs a 0.65 s hold).",
+    },
+  },
+  required: ["label"],
+} as const;
+
+const TERM_SCHEMA = {
+  type: "object",
+  properties: { word: { type: "string" }, note: { type: "string", description: "Plain explanation of the word." } },
+  required: ["word", "note"],
+} as const;
+
+const ASK_ID_SCHEMA = { type: "string", description: "The askId returned by ask_owner.", pattern: "^[0-9a-f]{24}$" } as const;
+
+export const TOOLS = [
+  {
+    name: "ask_owner",
+    title: "Ask the owner on SWIPEDECK",
+    description:
+      "Puts a decision card on the owner's SWIPEDECK (a phone swipe deck) and, by default, waits for the answer. " +
+      "Use it whenever you need a human decision: options become swipe edges (option 1 = right/recommended, then left, up, down; 5+ become tap rows). " +
+      "Write `decide` (one sentence: what is being decided), `stopped` (what is blocked) and `reassurance` so the card reads without context. " +
+      "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Card title (one line, max 200 chars)." },
+        agent: { type: "string", description: "Your display name on the deck (default: SWIPEDECK_AGENT_NAME or \"Agent\")." },
+        decide: { type: "string", description: "決めること: one sentence describing the decision." },
+        stopped: { type: "string", description: "止まっているもの: what is blocked until the owner answers." },
+        reassurance: { type: "string", description: "安心材料: why this is safe / what is not at risk." },
+        context: { type: "string", description: "Original longer text (layer 3, shown on tap)." },
+        terms: { type: "array", items: TERM_SCHEMA, maxItems: 12, description: "用語: words the owner may not know." },
+        question: { type: "string", description: "Single question prompt (use with options)." },
+        options: { type: "array", items: OPTION_SCHEMA, description: "Answer options for the single question." },
+        recommended: { type: "integer", minimum: 0, description: "Index of the recommended option (placed on the right edge)." },
+        questions: {
+          type: "array",
+          maxItems: 8,
+          description: "Multiple questions answered in one go (sequence card). Use instead of question/options.",
+          items: {
+            type: "object",
+            properties: { prompt: { type: "string" }, options: { type: "array", items: OPTION_SCHEMA }, recommended: { type: "integer", minimum: 0 } },
+            required: ["prompt"],
+          },
+        },
+        media: {
+          type: "array",
+          description: "Local files to show (absolute paths under the server's media roots: images, video, audio, PDF).",
+          items: { type: "object", properties: { path: { type: "string" }, name: { type: "string" } }, required: ["path"] },
+        },
+        links: {
+          type: "array",
+          description: "http(s) links shown as pills.",
+          items: { type: "object", properties: { kind: { type: "string" }, title: { type: "string" }, url: { type: "string" } }, required: ["url"] },
+        },
+        session: { type: "string", description: "Session / thread title shown as a pill on the card." },
+        doneMeans: { type: "string", description: "What 'done' means for this work item." },
+        wait: { type: "boolean", default: true, description: "Wait for the answer (default true). false returns the askId immediately; poll with get_answer." },
+        timeoutSeconds: { type: "number", default: ASK_TIMEOUT_DEFAULT_S, minimum: 0, maximum: ASK_TIMEOUT_MAX_S, description: "How long to wait (default 300, max 3600)." },
+        cancelOnTimeout: { type: "boolean", default: false, description: "Withdraw the card when the wait times out (default false: it stays on the deck)." },
+      },
+      required: ["title"],
+    },
+  },
+  {
+    name: "get_answer",
+    title: "Get the owner's answer",
+    description: "Reads the status of an ask created by ask_owner. With waitSeconds > 0, waits (max 300 s) for the owner to answer.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        askId: ASK_ID_SCHEMA,
+        waitSeconds: { type: "number", default: 0, minimum: 0, maximum: GET_WAIT_MAX_S, description: "Seconds to wait for an answer (default 0 = just read)." },
+      },
+      required: ["askId"],
+    },
+  },
+  {
+    name: "cancel_ask",
+    title: "Withdraw an ask",
+    description: "Removes a pending card from the owner's deck (for example after you no longer need the decision). An already answered ask is returned unchanged.",
+    inputSchema: { type: "object", properties: { askId: ASK_ID_SCHEMA }, required: ["askId"] },
+  },
+] as const;
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/** A JSON-RPC protocol error (invalid params etc.). */
+export class RpcError extends Error {
+  constructor(
+    public code: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** A tool execution failure: returned as a tool result with isError: true (the model can read it). */
+export class ToolError extends Error {}
+
+/** Validates SWIPEDECK_URL: http(s) only, no user:password. Returns the base without a trailing slash. */
+export function parseBaseUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ToolError(`SWIPEDECK_URL is not a valid URL. Set it to the SWIPEDECK server, e.g. http://127.0.0.1:4177`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ToolError(`SWIPEDECK_URL must be http:// or https:// (got ${url.protocol})`);
+  if (url.username || url.password) throw new ToolError("SWIPEDECK_URL must not contain user:password; the inbox token is read from SWIPEDECK_INBOX_TOKEN or the token file");
+  url.search = "";
+  url.hash = "";
+  return url.href.replace(/\/+$/, "");
+}
+
+// ---------------------------------------------------------------------------
+// Result formatting
+// ---------------------------------------------------------------------------
+
+interface AskView {
+  id: string;
+  cardId: string;
+  itemNumber: number;
+  agent: string;
+  title: string;
+  status: string;
+  resolution: null | {
+    status: string;
+    summary: string;
+    answers?: Array<{ q: number; prompt: string; option: number | null; label: string; kind: string }>;
+    clarify?: { reason: string; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
+    comment?: { text: string; chips: string[] };
+    note?: string | null;
+    held?: boolean;
+    via?: string;
+    answeredAt: number;
+  };
+}
+
+export function structuredFor(ask: AskView, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const r = ask.resolution;
+  return {
+    askId: ask.id,
+    cardId: ask.cardId,
+    itemNumber: ask.itemNumber,
+    title: ask.title,
+    status: ask.status,
+    ...extra,
+    ...(r?.answers ? { answers: r.answers } : {}),
+    ...(r?.clarify ? { clarify: r.clarify } : {}),
+    ...(r?.comment ? { comment: r.comment } : {}),
+    ...(r && r.note !== undefined ? { note: r.note } : {}),
+    ...(r?.held !== undefined ? { held: r.held } : {}),
+    ...(r?.via ? { via: r.via } : {}),
+    ...(r ? { answeredAt: r.answeredAt, summary: r.summary } : {}),
+  };
+}
+
+export function readableFor(ask: AskView, opts: { timedOut?: boolean } = {}): string {
+  const head = `SWIPEDECK ask #${ask.itemNumber} "${ask.title}" (askId ${ask.id})`;
+  const r = ask.resolution;
+  switch (ask.status) {
+    case "answered": {
+      const lines = [`${head}: the owner answered.`];
+      for (const a of r?.answers ?? []) lines.push(`- ${a.prompt} → ${a.label}${a.option !== null ? ` (option ${a.option})` : ` (${a.kind})`}`);
+      if (r?.note) lines.push(`Owner's note: ${r.note}`);
+      if (r?.held) lines.push("The owner confirmed an irreversible choice with the hold.");
+      return lines.join("\n");
+    }
+    case "clarify": {
+      const c = r?.clarify;
+      const lines = [`${head}: the owner did NOT decide; they asked you to rephrase (${c?.reason ?? "unclear"}: ${c?.reasonText ?? ""}).`];
+      if (c?.unknownTerms.length) lines.push(`Unknown words: ${c.unknownTerms.join(", ")} (explain or replace them).`);
+      if (c?.note) lines.push(`Owner's note: ${c.note}`);
+      lines.push("Rewrite the question in plainer words and call ask_owner again.");
+      return lines.join("\n");
+    }
+    case "comment":
+      return `${head}: the owner replied with a comment instead of choosing.\n${r?.comment?.chips.length ? `Quick instructions: ${r.comment.chips.join(" / ")}\n` : ""}${r?.comment?.text ?? ""}`.trim();
+    case "cancelled":
+      return `${head}: withdrawn (the card was removed without an answer).`;
+    default:
+      return opts.timedOut
+        ? `${head}: still waiting for the owner (timed out). The card stays on the deck; call get_answer with this askId to keep waiting, or cancel_ask to withdraw it.`
+        : `${head}: waiting for the owner. Call get_answer with this askId (waitSeconds up to ${GET_WAIT_MAX_S}) to read the answer.`;
+  }
+}
+
+function toolResult(data: Record<string, unknown>, text: string, isError = false) {
+  return {
+    content: [{ type: "text", text: `${text}\n\n${JSON.stringify(data, null, 2)}` }],
+    structuredContent: data,
+    isError,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Handler
+// ---------------------------------------------------------------------------
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+function clampSeconds(v: unknown, def: number, max: number, field: string): number {
+  if (v === undefined || v === null) return def;
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new RpcError(INVALID_PARAMS, `${field} must be a number`);
+  return Math.min(Math.max(0, v), max);
+}
+
+function askIdArg(args: Record<string, unknown>): string {
+  const id = args.askId;
+  if (typeof id !== "string" || !ASK_ID_RE.test(id)) throw new RpcError(INVALID_PARAMS, "askId must be the 24-character hex id returned by ask_owner");
+  return id;
+}
+
+/** Fields of ask_owner that are forwarded to POST /api/inbox/asks as is (the server validates them). */
+const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "questions", "media", "links", "session", "doneMeans"] as const;
+
+export function createMcpHandler(cfg: McpConfig) {
+  const doFetch = cfg.fetch ?? fetch;
+  const log = cfg.log ?? (() => {});
+  const inflight = new Map<JsonRpcId, AbortController>();
+  let warnedPlainHttp = false;
+
+  async function http(method: string, path: string, body: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const base = parseBaseUrl(cfg.baseUrl);
+    const token = cfg.readToken();
+    if (!token) {
+      throw new ToolError(
+        "No SWIPEDECK inbox token. Start the server once (`bun run start` in the swipedeck checkout) to mint ~/.swipedeck/inbox-token, or set SWIPEDECK_INBOX_TOKEN / SWIPEDECK_INBOX_TOKEN_FILE for this MCP server.",
+      );
+    }
+    const u = new URL(base);
+    if (!warnedPlainHttp && u.protocol === "http:" && !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) {
+      warnedPlainHttp = true;
+      log(`[swipedeck-mcp] warning: SWIPEDECK_URL uses plain http to a non-loopback host; the inbox token travels unencrypted`);
+    }
+    let res: Response;
+    try {
+      res = await doFetch(`${base}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        signal,
+      });
+    } catch (e) {
+      if (signal.aborted) throw e;
+      throw new ToolError(`SWIPEDECK is not reachable at ${base} (${(e as Error).message}). Start it with \`bun run start\` in the swipedeck checkout, or set SWIPEDECK_URL to where it runs.`);
+    }
+    let data: Record<string, unknown> = {};
+    try {
+      data = (await res.json()) as Record<string, unknown>;
+    } catch {
+      /* non-JSON error page */
+    }
+    if (!res.ok) {
+      const code = typeof data.code === "string" ? data.code : "error";
+      const msg = typeof data.error === "string" ? data.error : res.statusText;
+      const hint = res.status === 401 ? " Check that SWIPEDECK_INBOX_TOKEN / the token file matches the server's ~/.swipedeck/inbox-token." : "";
+      throw new ToolError(`SWIPEDECK refused the request (${res.status} ${code}): ${msg}.${hint}`);
+    }
+    return data;
+  }
+
+  /** Long-polls in WAIT_CHUNK_MS slices until settled, the deadline passes, or the call is aborted. */
+  async function waitUntil(id: string, deadline: number, signal: AbortSignal, progressToken: unknown): Promise<AskView> {
+    let last = (await http("GET", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView;
+    let round = 0;
+    while (last.status === "pending") {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || signal.aborted) break;
+      const slice = Math.min(remaining, WAIT_CHUNK_MS);
+      const r = await http("GET", `/api/inbox/asks/${id}/wait?timeoutMs=${Math.ceil(slice)}`, undefined, signal);
+      last = r.ask as AskView;
+      round++;
+      if (last.status === "pending" && progressToken !== undefined && cfg.notify) {
+        cfg.notify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: round, message: `waiting for the owner (#${last.itemNumber})` } });
+      }
+    }
+    return last;
+  }
+
+  async function callTool(name: string, args: Record<string, unknown>, signal: AbortSignal, progressToken: unknown) {
+    switch (name) {
+      case "ask_owner": {
+        if (typeof args.title !== "string" || !args.title.trim()) throw new RpcError(INVALID_PARAMS, "title is required");
+        const wait = args.wait === undefined ? true : args.wait;
+        if (typeof wait !== "boolean") throw new RpcError(INVALID_PARAMS, "wait must be a boolean");
+        const cancelOnTimeout = args.cancelOnTimeout ?? false;
+        if (typeof cancelOnTimeout !== "boolean") throw new RpcError(INVALID_PARAMS, "cancelOnTimeout must be a boolean");
+        const timeoutS = clampSeconds(args.timeoutSeconds, ASK_TIMEOUT_DEFAULT_S, ASK_TIMEOUT_MAX_S, "timeoutSeconds");
+        const body: Record<string, unknown> = {};
+        for (const f of ASK_FIELDS) if (args[f] !== undefined) body[f] = args[f];
+        const agent = typeof args.agent === "string" && args.agent.trim() ? args.agent : cfg.agentName;
+        if (agent) body.agent = agent;
+        const created = await http("POST", "/api/inbox/asks", body, signal);
+        const warnings = Array.isArray(created.warnings) ? created.warnings : [];
+        let ask = created.ask as AskView;
+        if (!wait) {
+          const data = structuredFor(ask, { waiting: false, ...(warnings.length ? { warnings } : {}) });
+          return toolResult(data, readableFor(ask));
+        }
+        ask = await waitUntil(ask.id, Date.now() + timeoutS * 1000, signal, progressToken);
+        let timedOut = false;
+        if (ask.status === "pending") {
+          timedOut = true;
+          if (cancelOnTimeout) ask = (await http("DELETE", `/api/inbox/asks/${ask.id}`, undefined, signal)).ask as AskView;
+        }
+        const data = structuredFor(ask, { ...(timedOut ? { timedOut: true } : {}), ...(warnings.length ? { warnings } : {}) });
+        return toolResult(data, readableFor(ask, { timedOut }));
+      }
+      case "get_answer": {
+        const id = askIdArg(args);
+        const waitS = clampSeconds(args.waitSeconds, 0, GET_WAIT_MAX_S, "waitSeconds");
+        const ask = waitS > 0 ? await waitUntil(id, Date.now() + waitS * 1000, signal, progressToken) : ((await http("GET", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView);
+        return toolResult(structuredFor(ask), readableFor(ask, { timedOut: waitS > 0 && ask.status === "pending" }));
+      }
+      case "cancel_ask": {
+        const id = askIdArg(args);
+        const ask = (await http("DELETE", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView;
+        return toolResult(structuredFor(ask), readableFor(ask));
+      }
+      default:
+        throw new RpcError(INVALID_PARAMS, `unknown tool: ${name}`);
+    }
+  }
+
+  async function dispatch(req: JsonRpcRequest, signal: AbortSignal): Promise<unknown> {
+    const params = req.params;
+    switch (req.method) {
+      case "initialize": {
+        const requested = isObject(params) && typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+        const protocolVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0];
+        return {
+          protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: MCP_SERVER_NAME, version: cfg.version },
+          instructions:
+            "SWIPEDECK puts your decision questions on the owner's phone as swipe cards. Call ask_owner when you need a human decision instead of guessing; it waits for the swipe and returns the answer.",
+        };
+      }
+      case "ping":
+        return {};
+      case "tools/list":
+        return { tools: TOOLS };
+      case "tools/call": {
+        if (!isObject(params) || typeof params.name !== "string") throw new RpcError(INVALID_PARAMS, "tools/call needs { name, arguments }");
+        const args = params.arguments === undefined ? {} : params.arguments;
+        if (!isObject(args)) throw new RpcError(INVALID_PARAMS, "arguments must be an object");
+        const meta = isObject(params._meta) ? params._meta : {};
+        try {
+          return await callTool(params.name, args, signal, meta.progressToken);
+        } catch (e) {
+          if (e instanceof ToolError) return toolResult({ error: e.message }, e.message, true);
+          throw e;
+        }
+      }
+      default:
+        throw new RpcError(METHOD_NOT_FOUND, `method not found: ${req.method}`);
+    }
+  }
+
+  /** Handles one parsed message. Returns the response, or null for notifications / cancelled requests. */
+  async function handle(msg: unknown): Promise<JsonRpcResponse | null> {
+    if (!isObject(msg) || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+      // A response from the client (we send no requests) or garbage.
+      if (isObject(msg) && msg.jsonrpc === "2.0" && msg.method === undefined && ("result" in msg || "error" in msg)) return null;
+      const id = isObject(msg) && (typeof msg.id === "string" || typeof msg.id === "number") ? msg.id : null;
+      return { jsonrpc: "2.0", id, error: { code: INVALID_REQUEST, message: "invalid JSON-RPC 2.0 request" } };
+    }
+    const req = msg as unknown as JsonRpcRequest;
+    const isNotification = req.id === undefined;
+    if (isNotification) {
+      if (req.method === "notifications/cancelled" && isObject(req.params)) {
+        const rid = req.params.requestId;
+        if (typeof rid === "string" || typeof rid === "number") inflight.get(rid)?.abort();
+      }
+      // notifications/initialized and any other notification: nothing to answer.
+      return null;
+    }
+    const id = req.id as JsonRpcId;
+    if (typeof id !== "string" && typeof id !== "number") return { jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: "id must be a string or number" } };
+    const ctl = new AbortController();
+    inflight.set(id, ctl);
+    try {
+      const result = await dispatch(req, ctl.signal);
+      if (ctl.signal.aborted) return null;
+      return { jsonrpc: "2.0", id, result };
+    } catch (e) {
+      // A cancelled request gets no response (MCP cancellation rules).
+      if (ctl.signal.aborted) return null;
+      if (e instanceof RpcError) return { jsonrpc: "2.0", id, error: { code: e.code, message: e.message } };
+      log(`[swipedeck-mcp] internal error in ${req.method}: ${(e as Error).message}`);
+      return { jsonrpc: "2.0", id, error: { code: INTERNAL_ERROR, message: "internal error" } };
+    } finally {
+      inflight.delete(id);
+    }
+  }
+
+  /** Parses one line of the stdio stream. Returns zero or more responses (a batch array gives several). */
+  async function handleLine(line: string): Promise<Array<JsonRpcResponse | JsonRpcResponse[]>> {
+    const trimmed = line.trim();
+    if (!trimmed) return [];
+    let msg: unknown;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch {
+      return [{ jsonrpc: "2.0", id: null, error: { code: PARSE_ERROR, message: "parse error: invalid JSON" } }];
+    }
+    if (Array.isArray(msg)) {
+      if (msg.length === 0) return [{ jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: "empty batch" } }];
+      const out = (await Promise.all(msg.map(handle))).filter((r): r is JsonRpcResponse => r !== null);
+      return out.length ? [out] : [];
+    }
+    const r = await handle(msg);
+    return r ? [r] : [];
+  }
+
+  function abortAll(): void {
+    for (const c of inflight.values()) c.abort();
+  }
+
+  return { handle, handleLine, abortAll, get inflightCount() {
+    return inflight.size;
+  } };
+}

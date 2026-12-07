@@ -172,3 +172,24 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 - 説明は 200 字まで、1 行で書く（改行は空白に置き換えられます）。
 
 ファイルの場所は環境変数 `SWIPEDECK_LEXICON_PATH` で変えられます（自動テストと開発の確認用）。デモ表示（`SWIPEDECK_DEMO=1`）で試した言葉はサーバーのメモリだけに残り、このファイルには書かれません。
+
+## 8. Orca 以外のエージェント（MCP `ask_owner`・HTTP `/api/inbox/asks`）
+
+ここまでの書き方は、Orca の Bot だけでなく、MCP の `ask_owner` や HTTP の `POST /api/inbox/asks` から届く問いにもそのまま当てはまります。カードは同じ 3 層で組まれ、同じ決まり（推奨を → に置く・5 番目以降は行をタップ・`戻せない（理由）` の赤カードは 0.65 秒の長押し・8 秒の取り消し・「分からん」・用語辞書）で動きます。設定の手順は [INTEGRATIONS.md](INTEGRATIONS.md) にあります。
+
+違うのは書く場所だけです。
+
+| Orca の問い | MCP `ask_owner` ／ HTTP Inbox |
+|---|---|
+| `context` 先頭の `決めること:` | `decide` |
+| `context` 先頭の `止まっているもの:` | `stopped` |
+| `context` 先頭の `安心材料:` | `reassurance` |
+| `context` 先頭の `用語: 語＝説明 ／ …` | `terms: [{ word, note }]` |
+| `context` の残り（原文） | `context` |
+| `questions[].prompt`・`options[].label`／`detail`・`recommended` | 1 問なら `question`・`options`・`recommended`、複数なら `questions` |
+| 添付（`@"/abs/path"`・`files`） | `media: [{ path, name? }]` |
+
+- 構造化した欄（`decide` など）は、`context` の先頭に `決めること:` などの行として足され、原文を消しません。`context` の中に同じ行があっても、構造化した欄が優先されます。
+- `options[].detail` は Orca と同じ書式（`起きること: … ／ Bot: … ／ あなた: … ／ 戻せる` か `戻せない（理由）`）で書きます。
+- 答えは Orca のメッセージではなく、構造化した `resolution` で返ります（§5 の受信 Bot の最優先手順＝`orca bot item …` は付きません）。`status` が `clarify` のときは §6 と同じく、言葉を言い換えて新しい問いとして出し直してください。
+- 「分からん」で選ばれた言葉は、Orca の問いと同じく `LEXICON.md` に入ります（出典は `<エージェント名>#<番号>`）。次に問いを書く前に読んでください。

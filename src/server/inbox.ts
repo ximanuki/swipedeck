@@ -1,0 +1,831 @@
+// Generic HTTP inbox: any agent that can speak HTTP (directly, or through the MCP bridge in src/mcp)
+// pushes an ask with `POST /api/inbox/asks`, the owner answers it on the deck like an Orca card, and
+// the agent reads the resolution back (`GET /api/inbox/asks/:id[/wait]`).
+//
+// - Ids are minted here (96-bit random hex); a client-supplied id is never used.
+// - Cards reuse the Orca ask grammar (ask.ts / card-core.ts): same layers, kinds, risk and answer rules.
+// - Media paths go through the same MediaRegistry / checkMediaPath boundary as Orca attachments.
+// - State is persisted atomically (temp file + rename, 0600 in a 0700 directory) so pending asks and the
+//   item-number counter survive restarts. `storePath: null` keeps everything in memory (tests).
+
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { parseLayers, type RawAsk, type RawAskQuestion } from "./ask";
+import {
+  applyAskToCard,
+  buildDecisionMessage,
+  checkClarify,
+  checkComment,
+  checkDecisionShape,
+  cloneMap,
+  DispatchError,
+  FIXED_CHOICES,
+  formatClarifyMessage,
+  formatCommentMessage,
+  guessAspect,
+  mediaKind,
+  OPEN_CHOICES,
+  type ClarifyRequest,
+} from "./card-core";
+import { isValidBotName } from "../shared/bot-name";
+import { REASON_JA } from "../shared/clarify";
+import { sanitizeHttpUrl } from "../shared/links";
+import { MAX_ANSWERS } from "../shared/answer";
+import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, Term } from "../shared/types";
+import { checkStatePath, resolveDataDir } from "./security";
+
+// ---------------------------------------------------------------------------
+// Limits (each one has a reason; everything else is bounded by the 64 KiB request body cap)
+// ---------------------------------------------------------------------------
+
+/** The card header is one line on a phone; longer text belongs in `context` (layer 3). */
+export const INBOX_TITLE_MAX = 200;
+/** A card holds at most MAX_ANSWERS questions (ask.ts keeps 8, answers are validated against 8). */
+export const INBOX_QUESTIONS_MAX = MAX_ANSWERS;
+/** `用語:` glossary: parseTerms keeps 12 terms, words up to 40 chars and notes up to 200 chars. */
+export const INBOX_TERMS_MAX = 12;
+export const INBOX_TERM_WORD_MAX = 40;
+export const INBOX_TERM_NOTE_MAX = 200;
+/** Same bound as the Orca side-chat pill (mapItemToCard). */
+export const INBOX_SESSION_MAX = 120;
+/**
+ * Pending asks at once. The deck is read by one human; hundreds of open cards means a runaway agent
+ * loop, so the inbox refuses more (429) and the loop fails loudly instead of burying real questions.
+ */
+export const INBOX_PENDING_MAX = 200;
+/**
+ * Settled asks kept for `GET /api/inbox/asks/:id`. The whole store is rewritten on every change, so
+ * history is bounded; the oldest settled asks are dropped first (pending asks are never dropped).
+ */
+export const INBOX_SETTLED_KEEP = 500;
+/** Default and maximum single long-poll (`/wait`). 120 s stays under common proxy / client idle timeouts. */
+export const INBOX_WAIT_DEFAULT_MS = 60_000;
+export const INBOX_WAIT_MAX_MS = 120_000;
+
+/** Display name when the agent sends none (or nothing usable). */
+export const DEFAULT_AGENT_NAME = "Agent";
+
+const ID_RE = /^[0-9a-f]{24}$/;
+const CARD_PREFIX = "inbox:";
+const STORE_VERSION = 1;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export type InboxStatus = "pending" | "answered" | "clarify" | "comment" | "cancelled";
+
+export interface InboxAnswer {
+  /** Question index (0-based). */
+  q: number;
+  prompt: string;
+  /** Index into that question's `options`; null for the built-in review / open choices. */
+  option: number | null;
+  label: string;
+  /** "reply" for the agent's own options; go / reject / god for the built-in choices. */
+  kind: ChoiceKind;
+}
+
+export interface InboxResolution {
+  status: Exclude<InboxStatus, "pending">;
+  /** Human-readable summary (the same wording an Orca bot receives, minus the Orca CLI directive). */
+  summary: string;
+  answers?: InboxAnswer[];
+  clarify?: { reason: ClarifyReason; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
+  comment?: { text: string; chips: string[] };
+  note?: string | null;
+  /** True when an irreversible choice was confirmed with the 0.65 s hold. */
+  held?: boolean;
+  /** swipe-<dir> / tap / sequence (answers only). */
+  via?: string;
+  answeredAt: number;
+}
+
+interface StoredMedia {
+  path: string;
+  name: string;
+}
+
+interface StoredAsk {
+  id: string;
+  itemNumber: number;
+  agent: string;
+  title: string;
+  /** Composed context: structured lines (決めること: …) first, then the agent's raw context. */
+  context: string;
+  decide?: string;
+  stopped?: string;
+  reassurance?: string;
+  terms: Term[];
+  questions: RawAskQuestion[];
+  media: StoredMedia[];
+  links: CardLink[];
+  session?: string;
+  doneMeans: string;
+  status: InboxStatus;
+  createdAt: number;
+  updatedAt: number;
+  resolution?: InboxResolution;
+}
+
+/** What API callers see. Local media paths are never echoed back (names only). */
+export interface InboxAskView {
+  id: string;
+  cardId: string;
+  itemNumber: number;
+  agent: string;
+  title: string;
+  status: InboxStatus;
+  createdAt: number;
+  updatedAt: number;
+  questions: Array<{ prompt: string; options: Array<{ label: string; detail?: string }>; recommended?: number }>;
+  media: Array<{ name: string; attached: boolean }>;
+  links: CardLink[];
+  session?: string;
+  resolution: InboxResolution | null;
+}
+
+export interface InboxWaitResult {
+  ok: true;
+  status: InboxStatus;
+  ask: InboxAskView;
+}
+
+export type InboxRegister = (path: string, name: string) => { id: string; mime: string; size: number } | null;
+
+export interface GenericInboxOptions {
+  /** JSON store path; null = memory only. Default: SWIPEDECK_INBOX_STORE, then <data dir>/inbox.json. */
+  storePath?: string | null;
+  /** Registers a local media path (MediaRegistry.register: checkMediaPath policy). */
+  register: InboxRegister;
+  log?: (msg: string) => void;
+  now?: () => number;
+}
+
+// ---------------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------------
+
+export function resolveInboxStorePath(opt: string | null | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (opt === null) return null;
+  const p = opt ?? (env.SWIPEDECK_INBOX_STORE?.trim() || join(resolveDataDir(env), "inbox.json"));
+  return checkStatePath(p, "inbox store");
+}
+
+/** Atomic write: temp file (0600) in the same directory, then rename. The directory is created 0700. */
+export function writeFileAtomic(path: string, data: string): void {
+  const dir = dirname(path);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = join(dir, `.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, data, { mode: 0o600, flag: "wx" });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Input validation
+// ---------------------------------------------------------------------------
+
+function bad(message: string, code = "bad_ask"): DispatchError {
+  return new DispatchError(code, message, 400);
+}
+
+/** One line: control characters and line breaks become spaces (the `決めること:` grammar is line based). */
+function oneLine(s: string): string {
+  return s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function optString(v: unknown, field: string): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") throw bad(`${field} must be a string`);
+  return v;
+}
+
+/**
+ * Display name for the agent: a valid bot name as is (Unicode letters/digits, space _ . -), otherwise
+ * the usable characters of it, otherwise "Agent". Same rule as Orca bot names (src/shared/bot-name.ts).
+ */
+export function sanitizeAgentName(raw: unknown, fallback = DEFAULT_AGENT_NAME): string {
+  // Plain boolean (not the type guard), so the failing branch keeps `string`.
+  const valid = (s: string): boolean => isValidBotName(s);
+  const fb = valid(fallback) ? fallback : DEFAULT_AGENT_NAME;
+  if (typeof raw !== "string") return fb;
+  const trimmed = raw.trim();
+  if (valid(trimmed)) return trimmed;
+  const cleaned = trimmed
+    .replace(/[^\p{L}\p{N} _.-]+/gu, " ")
+    .replace(/\.{2,}/g, ".")
+    .replace(/\s+/g, " ")
+    .replace(/^[^\p{L}\p{N}]+/u, "")
+    .slice(0, 64)
+    .trim();
+  return valid(cleaned) ? cleaned : fb;
+}
+
+function checkOptions(v: unknown, field: string): Array<{ label: string; detail?: string }> {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw bad(`${field} must be an array of { label, detail? }`);
+  return v.map((o, i) => {
+    if (!o || typeof o !== "object") throw bad(`${field}[${i}] must be an object`);
+    const { label, detail } = o as Record<string, unknown>;
+    if (typeof label !== "string" || !label.trim()) throw bad(`${field}[${i}].label must be a non-empty string`);
+    if (detail !== undefined && detail !== null && typeof detail !== "string") throw bad(`${field}[${i}].detail must be a string`);
+    return { label: label.trim(), ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}) };
+  });
+}
+
+function checkRecommended(v: unknown, count: number, field: string): number | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v >= count) throw bad(`${field} must be an option index (0..${Math.max(0, count - 1)})`);
+  return v;
+}
+
+/** Separators of the `用語:` line: a word must not contain them, a note must not split the list. */
+const TERM_WORD_FORBIDDEN = /[／;；＝=：:]/;
+const TERM_NOTE_SEPARATORS = /[／;；]/g;
+
+function checkTerms(v: unknown): Term[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw bad("terms must be an array of { word, note }");
+  if (v.length > INBOX_TERMS_MAX) throw bad(`terms: at most ${INBOX_TERMS_MAX} (the card glossary keeps ${INBOX_TERMS_MAX})`);
+  return v.map((t, i) => {
+    if (!t || typeof t !== "object") throw bad(`terms[${i}] must be an object`);
+    const { word, note } = t as Record<string, unknown>;
+    if (typeof word !== "string" || !oneLine(word)) throw bad(`terms[${i}].word must be a non-empty string`);
+    if (typeof note !== "string" || !oneLine(note)) throw bad(`terms[${i}].note must be a non-empty string`);
+    const w = oneLine(word);
+    if (w.length > INBOX_TERM_WORD_MAX) throw bad(`terms[${i}].word exceeds ${INBOX_TERM_WORD_MAX} chars`);
+    if (TERM_WORD_FORBIDDEN.test(w)) throw bad(`terms[${i}].word must not contain ／ ; ； ＝ = ： :`);
+    const n = oneLine(note).replace(TERM_NOTE_SEPARATORS, "、");
+    if (n.length > INBOX_TERM_NOTE_MAX) throw bad(`terms[${i}].note exceeds ${INBOX_TERM_NOTE_MAX} chars`);
+    return { word: w, note: n };
+  });
+}
+
+function checkMediaInput(v: unknown): StoredMedia[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw bad("media must be an array of { path, name? }");
+  return v.map((m, i) => {
+    if (!m || typeof m !== "object") throw bad(`media[${i}] must be an object`);
+    const { path, name } = m as Record<string, unknown>;
+    if (typeof path !== "string" || !path) throw bad(`media[${i}].path must be a non-empty string`);
+    if (name !== undefined && name !== null && typeof name !== "string") throw bad(`media[${i}].name must be a string`);
+    const fallback = path.split(/[/\\]/).pop() || "media";
+    const shown = typeof name === "string" && oneLine(name) ? oneLine(name).slice(0, 200) : fallback;
+    return { path, name: shown };
+  });
+}
+
+function checkLinks(v: unknown): { links: CardLink[]; dropped: number } {
+  if (v === undefined || v === null) return { links: [], dropped: 0 };
+  if (!Array.isArray(v)) throw bad("links must be an array of { kind?, title?, url }");
+  const links: CardLink[] = [];
+  let dropped = 0;
+  v.forEach((l, i) => {
+    if (!l || typeof l !== "object") throw bad(`links[${i}] must be an object`);
+    const { kind, title, url } = l as Record<string, unknown>;
+    if (typeof url !== "string") throw bad(`links[${i}].url must be a string`);
+    // Only a clean http(s) URL (no userinfo, no other protocol) is kept; anything else is dropped.
+    const safe = sanitizeHttpUrl(url);
+    if (!safe) {
+      dropped++;
+      return;
+    }
+    links.push({
+      kind: typeof kind === "string" && oneLine(kind) ? oneLine(kind).slice(0, 32) : "link",
+      title: typeof title === "string" && oneLine(title) ? oneLine(title).slice(0, 200) : safe,
+      url: safe,
+    });
+  });
+  return { links, dropped };
+}
+
+/** Builds the stored context: `決めること:` / `止まっているもの:` / `安心材料:` / `用語:` lines, then the raw context. */
+export function composeContext(f: { context?: string; decide?: string; stopped?: string; reassurance?: string; terms: Term[] }): string {
+  const lines: string[] = [];
+  if (f.decide) lines.push(`決めること: ${f.decide}`);
+  if (f.stopped) lines.push(`止まっているもの: ${f.stopped}`);
+  if (f.reassurance) lines.push(`安心材料: ${f.reassurance}`);
+  if (f.terms.length) lines.push(`用語: ${f.terms.map((t) => `${t.word}＝${t.note}`).join(" ／ ")}`);
+  const raw = (f.context ?? "").trim();
+  if (lines.length && raw) return `${lines.join("\n")}\n\n${raw}`;
+  return lines.length ? lines.join("\n") : raw;
+}
+
+export interface NormalizedAsk {
+  agent: string;
+  title: string;
+  context: string;
+  decide?: string;
+  stopped?: string;
+  reassurance?: string;
+  terms: Term[];
+  questions: RawAskQuestion[];
+  media: StoredMedia[];
+  links: CardLink[];
+  session?: string;
+  doneMeans: string;
+  warnings: string[];
+}
+
+/** Validates `POST /api/inbox/asks`. Throws DispatchError(400) with a field-level message. */
+export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAME): NormalizedAsk {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("body must be a JSON object");
+  const b = raw as Record<string, unknown>;
+  for (const forbidden of ["id", "cardId", "itemNumber"]) {
+    if (forbidden in b) throw bad(`${forbidden} is assigned by the server and must not be sent`);
+  }
+  const title = optString(b.title, "title");
+  if (!title || !oneLine(title)) throw bad("title is required (non-empty string)");
+  const t = oneLine(title);
+  if (t.length > INBOX_TITLE_MAX) throw bad(`title exceeds ${INBOX_TITLE_MAX} chars (put details in context)`);
+  const context = optString(b.context, "context");
+  const decideRaw = optString(b.decide, "decide");
+  const stoppedRaw = optString(b.stopped, "stopped");
+  const reassuranceRaw = optString(b.reassurance, "reassurance");
+  const decide = decideRaw && oneLine(decideRaw) ? oneLine(decideRaw) : undefined;
+  const stopped = stoppedRaw && oneLine(stoppedRaw) ? oneLine(stoppedRaw) : undefined;
+  const reassurance = reassuranceRaw && oneLine(reassuranceRaw) ? oneLine(reassuranceRaw) : undefined;
+  const terms = checkTerms(b.terms);
+
+  const hasSingle = b.question !== undefined || b.options !== undefined || b.recommended !== undefined;
+  if (hasSingle && b.questions !== undefined) throw bad("send either question/options/recommended or questions, not both");
+  const questions: RawAskQuestion[] = [];
+  if (b.questions !== undefined && b.questions !== null) {
+    if (!Array.isArray(b.questions)) throw bad("questions must be an array of { prompt, options?, recommended? }");
+    if (b.questions.length > INBOX_QUESTIONS_MAX) throw bad(`questions: at most ${INBOX_QUESTIONS_MAX} per card`);
+    b.questions.forEach((q, i) => {
+      if (!q || typeof q !== "object") throw bad(`questions[${i}] must be an object`);
+      const r = q as Record<string, unknown>;
+      if (typeof r.prompt !== "string" || !r.prompt.trim()) throw bad(`questions[${i}].prompt must be a non-empty string`);
+      const options = checkOptions(r.options, `questions[${i}].options`);
+      const recommended = checkRecommended(r.recommended, options.length, `questions[${i}].recommended`);
+      questions.push({ prompt: r.prompt.trim(), options, ...(recommended !== undefined ? { recommended } : {}) });
+    });
+  } else if (hasSingle) {
+    const prompt = optString(b.question, "question");
+    const options = checkOptions(b.options, "options");
+    const recommended = checkRecommended(b.recommended, options.length, "recommended");
+    // Options without a question: the card asks the decision itself (or the title).
+    const p = (prompt ?? "").trim() || decide || t;
+    questions.push({ prompt: p, options, ...(recommended !== undefined ? { recommended } : {}) });
+  }
+
+  const media = checkMediaInput(b.media);
+  const { links, dropped } = checkLinks(b.links);
+  const warnings: string[] = [];
+  if (dropped) warnings.push(`${dropped} link(s) dropped: only http(s) URLs without user:password are allowed`);
+  const sessionRaw = optString(b.session, "session");
+  const session = sessionRaw ? oneLine(sessionRaw).slice(0, INBOX_SESSION_MAX) : "";
+  const doneMeans = optString(b.doneMeans, "doneMeans") ?? "";
+  const agent = sanitizeAgentName(optString(b.agent, "agent"), defaultAgent);
+  return {
+    agent,
+    title: t,
+    context: composeContext({ context, decide, stopped, reassurance, terms }),
+    ...(decide ? { decide } : {}),
+    ...(stopped ? { stopped } : {}),
+    ...(reassurance ? { reassurance } : {}),
+    terms,
+    questions,
+    media,
+    links,
+    ...(session ? { session } : {}),
+    doneMeans: doneMeans.trim(),
+    warnings,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Card building
+// ---------------------------------------------------------------------------
+
+function overrideLayers(card: Card, rec: StoredAsk): void {
+  // Structured fields win over any `決めること:` line inside the agent's raw context.
+  if (rec.decide) {
+    card.layers.decide = rec.decide;
+    card.layers.plain = true;
+  }
+  if (rec.stopped) card.layers.stopped = rec.stopped;
+  if (rec.reassurance) card.layers.reassurance = rec.reassurance;
+  if (rec.terms.length) {
+    const rest = card.layers.terms.filter((t) => !rec.terms.some((s) => s.word.toLowerCase() === t.word.toLowerCase()));
+    card.layers.terms = [...rec.terms.map((t) => ({ ...t })), ...rest].slice(0, INBOX_TERMS_MAX);
+  }
+}
+
+/** Builds the deck card for a stored ask. Media that fails the media policy is left off (attached: false). */
+export function buildInboxCard(rec: StoredAsk, register: InboxRegister): { card: Card; attached: boolean[] } {
+  const media: MediaAsset[] = [];
+  const seenIds = new Set<string>();
+  const attached = rec.media.map((m) => {
+    const entry = register(m.path, m.name);
+    if (!entry) return false;
+    if (!seenIds.has(entry.id)) {
+      seenIds.add(entry.id);
+      media.push({ id: entry.id, kind: mediaKind(entry.mime), name: m.name, aspect: guessAspect(m.name), mime: entry.mime, url: `/api/media/${entry.id}`, bytes: entry.size });
+    }
+    return true;
+  });
+  const original = rec.context;
+  const layers = { ...parseLayers(original, rec.title), original };
+  const card: Card = {
+    id: `${CARD_PREFIX}${rec.id}`,
+    source: "live",
+    botName: rec.agent,
+    itemNumber: rec.itemNumber,
+    title: rec.title,
+    gist: rec.decide ?? "",
+    body: original,
+    doneMeans: rec.doneMeans,
+    mode: "fixed",
+    question: "",
+    choices: cloneMap(media.length ? FIXED_CHOICES : OPEN_CHOICES),
+    media,
+    links: rec.links.map((l) => ({ ...l })),
+    status: "needs_you",
+    kind: media.length ? "review" : "open",
+    layers,
+    questions: [],
+    risk: { irreversible: false, suspected: false },
+    eventId: rec.id,
+  };
+  overrideLayers(card, rec);
+  const ask: RawAsk | null = rec.questions.length ? { context: original, questions: rec.questions } : null;
+  applyAskToCard(card, ask, media.length > 0, original);
+  overrideLayers(card, rec);
+  if (!ask) card.question = card.layers.decide;
+  if (rec.session) {
+    card.chatTitle = rec.session;
+    card.chatKind = "inbox";
+  }
+  return { card, attached };
+}
+
+// ---------------------------------------------------------------------------
+// GenericInbox
+// ---------------------------------------------------------------------------
+
+export function isInboxCardId(cardId: unknown): cardId is string {
+  return typeof cardId === "string" && cardId.startsWith(CARD_PREFIX);
+}
+
+export function isInboxId(id: string): boolean {
+  return ID_RE.test(id);
+}
+
+type Waiter = () => void;
+
+export class GenericInbox {
+  readonly storePath: string | null;
+  private asks = new Map<string, StoredAsk>();
+  /** Built cards of pending asks (media registered once per process). */
+  private cards = new Map<string, { card: Card; attached: boolean[] }>();
+  private waiters = new Map<string, Set<Waiter>>();
+  private nextItemNumber = 1;
+  private register: InboxRegister;
+  private log: (msg: string) => void;
+  private now: () => number;
+
+  constructor(opts: GenericInboxOptions) {
+    this.storePath = resolveInboxStorePath(opts.storePath);
+    this.register = opts.register;
+    this.log = opts.log ?? (() => {});
+    this.now = opts.now ?? Date.now;
+    this.load();
+  }
+
+  // ---- persistence ---------------------------------------------------------
+
+  private load(): void {
+    if (!this.storePath || !existsSync(this.storePath)) return;
+    let data: { v?: number; nextItemNumber?: number; asks?: StoredAsk[] };
+    try {
+      if (lstatSync(this.storePath).isSymbolicLink()) throw new Error("store is a symlink");
+      data = JSON.parse(readFileSync(this.storePath, "utf8"));
+    } catch (e) {
+      // Never overwrite a store we cannot read: move it aside and start empty.
+      const aside = `${this.storePath}.unreadable-${this.now()}`;
+      try {
+        renameSync(this.storePath, aside);
+      } catch {
+        /* keep going in memory */
+      }
+      this.log(`[inbox] store unreadable (${(e as Error).message.slice(0, 120)}); moved aside`);
+      return;
+    }
+    let maxItem = 0;
+    for (const rec of Array.isArray(data.asks) ? data.asks : []) {
+      if (!rec || typeof rec !== "object" || !ID_RE.test(String(rec.id)) || !Number.isInteger(rec.itemNumber) || rec.itemNumber <= 0) continue;
+      if (typeof rec.title !== "string" || typeof rec.agent !== "string") continue;
+      const fixed: StoredAsk = {
+        ...rec,
+        agent: sanitizeAgentName(rec.agent),
+        terms: Array.isArray(rec.terms) ? rec.terms : [],
+        questions: Array.isArray(rec.questions) ? rec.questions.slice(0, INBOX_QUESTIONS_MAX) : [],
+        media: Array.isArray(rec.media) ? rec.media.filter((m) => m && typeof m.path === "string") : [],
+        // Links are re-sanitized: the file is ours, but never trust it more than a request.
+        links: Array.isArray(rec.links) ? rec.links.flatMap((l) => (l && typeof l.url === "string" && sanitizeHttpUrl(l.url) ? [{ kind: String(l.kind ?? "link"), title: String(l.title ?? ""), url: sanitizeHttpUrl(l.url)! }] : [])) : [],
+        context: String(rec.context ?? ""),
+        doneMeans: String(rec.doneMeans ?? ""),
+        status: (["pending", "answered", "clarify", "comment", "cancelled"] as const).includes(rec.status) ? rec.status : "cancelled",
+      };
+      this.asks.set(fixed.id, fixed);
+      maxItem = Math.max(maxItem, fixed.itemNumber);
+    }
+    // Monotonic: never reuse an item number, even after the asks that used it were pruned.
+    const stored = Number(data.nextItemNumber);
+    this.nextItemNumber = Math.max(Number.isInteger(stored) && stored > 0 ? stored : 1, maxItem + 1);
+    // Re-register media of pending asks so /api/media/:id keeps working after a restart.
+    for (const rec of this.asks.values()) if (rec.status === "pending") this.cards.set(rec.id, buildInboxCard(rec, this.register));
+  }
+
+  private persist(): void {
+    this.prune();
+    if (!this.storePath) return;
+    const body = JSON.stringify({ v: STORE_VERSION, nextItemNumber: this.nextItemNumber, asks: [...this.asks.values()] }, null, 1);
+    writeFileAtomic(this.storePath, body + "\n");
+  }
+
+  private prune(): void {
+    const settled = [...this.asks.values()].filter((a) => a.status !== "pending");
+    if (settled.length <= INBOX_SETTLED_KEEP) return;
+    settled.sort((a, b) => a.updatedAt - b.updatedAt || a.itemNumber - b.itemNumber);
+    for (const a of settled.slice(0, settled.length - INBOX_SETTLED_KEEP)) this.asks.delete(a.id);
+  }
+
+  // ---- views ---------------------------------------------------------------
+
+  private view(rec: StoredAsk): InboxAskView {
+    const attached = this.cards.get(rec.id)?.attached;
+    return {
+      id: rec.id,
+      cardId: `${CARD_PREFIX}${rec.id}`,
+      itemNumber: rec.itemNumber,
+      agent: rec.agent,
+      title: rec.title,
+      status: rec.status,
+      createdAt: rec.createdAt,
+      updatedAt: rec.updatedAt,
+      questions: rec.questions.map((q) => ({
+        prompt: String(q.prompt ?? ""),
+        options: (q.options ?? []).map((o) => ({ label: String(o.label ?? ""), ...(o.detail ? { detail: o.detail } : {}) })),
+        ...(q.recommended !== undefined ? { recommended: q.recommended } : {}),
+      })),
+      // Pending: whether each file passed the media policy. Settled: no longer served.
+      media: rec.media.map((m, i) => ({ name: m.name, attached: rec.status === "pending" && attached?.[i] === true })),
+      links: rec.links.map((l) => ({ ...l })),
+      ...(rec.session ? { session: rec.session } : {}),
+      resolution: rec.resolution ?? null,
+    };
+  }
+
+  get pendingCount(): number {
+    let n = 0;
+    for (const a of this.asks.values()) if (a.status === "pending") n++;
+    return n;
+  }
+
+  get(id: string): InboxAskView | null {
+    const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
+    return rec ? this.view(rec) : null;
+  }
+
+  list(status: "pending" | "all" = "pending"): InboxAskView[] {
+    return [...this.asks.values()]
+      .filter((a) => status === "all" || a.status === "pending")
+      .sort((a, b) => a.itemNumber - b.itemNumber)
+      .map((a) => this.view(a));
+  }
+
+  /** Cards of every pending ask, oldest first. Copies: callers may annotate them. */
+  pendingCards(): Card[] {
+    return [...this.asks.values()]
+      .filter((a) => a.status === "pending")
+      .sort((a, b) => a.itemNumber - b.itemNumber)
+      .flatMap((a) => {
+        let built = this.cards.get(a.id);
+        if (!built) {
+          built = buildInboxCard(a, this.register);
+          this.cards.set(a.id, built);
+        }
+        return [structuredClone(built.card)];
+      });
+  }
+
+  /** One rail entry per agent that has pending cards (Needs you). */
+  bots(): BotStatus[] {
+    const counts = new Map<string, number>();
+    for (const a of [...this.asks.values()].sort((x, y) => x.itemNumber - y.itemNumber)) {
+      if (a.status === "pending") counts.set(a.agent, (counts.get(a.agent) ?? 0) + 1);
+    }
+    return [...counts].map(([name, n]) => ({ id: `inbox:${name}`, name, paused: false, chats: 0, needsYou: n, inProgress: 0, led: "needs-you" as const }));
+  }
+
+  // ---- create / cancel -----------------------------------------------------
+
+  create(raw: unknown, defaultAgent?: string): { ask: InboxAskView; warnings: string[] } {
+    const n = normalizeAskInput(raw, defaultAgent);
+    if (this.pendingCount >= INBOX_PENDING_MAX) {
+      throw new DispatchError("inbox_full", `the inbox already holds ${INBOX_PENDING_MAX} pending asks; cancel or wait for answers first`, 429);
+    }
+    let id = randomBytes(12).toString("hex");
+    while (this.asks.has(id)) id = randomBytes(12).toString("hex");
+    const at = this.now();
+    const rec: StoredAsk = {
+      id,
+      itemNumber: this.nextItemNumber++,
+      agent: n.agent,
+      title: n.title,
+      context: n.context,
+      ...(n.decide ? { decide: n.decide } : {}),
+      ...(n.stopped ? { stopped: n.stopped } : {}),
+      ...(n.reassurance ? { reassurance: n.reassurance } : {}),
+      terms: n.terms,
+      questions: n.questions,
+      media: n.media,
+      links: n.links,
+      ...(n.session ? { session: n.session } : {}),
+      doneMeans: n.doneMeans,
+      status: "pending",
+      createdAt: at,
+      updatedAt: at,
+    };
+    const built = buildInboxCard(rec, this.register);
+    const warnings = [...n.warnings];
+    const refused = built.attached.map((ok, i) => (ok ? -1 : i)).filter((i) => i >= 0);
+    // Never say why (missing vs. denied vs. wrong type): the answer would be a file-existence oracle.
+    if (refused.length) warnings.push(`media ${refused.map((i) => `[${i}]`).join(", ")} not attached: not an allowed media file under the configured media roots`);
+    this.asks.set(id, rec);
+    this.cards.set(id, built);
+    this.persist();
+    return { ask: this.view(rec), warnings };
+  }
+
+  /** Withdraws a pending ask (the card leaves the deck). Settled asks are returned unchanged. */
+  cancel(id: string): InboxAskView | null {
+    const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
+    if (!rec) return null;
+    if (rec.status === "pending") this.settle(rec, { status: "cancelled", summary: "エージェントが問いを取り下げました（オーナーは未回答）。", answeredAt: this.now() });
+    return this.view(rec);
+  }
+
+  private settle(rec: StoredAsk, resolution: InboxResolution): void {
+    rec.status = resolution.status;
+    rec.resolution = resolution;
+    rec.updatedAt = resolution.answeredAt;
+    this.cards.delete(rec.id);
+    this.persist();
+    const ws = this.waiters.get(rec.id);
+    if (ws) {
+      this.waiters.delete(rec.id);
+      for (const w of ws) w();
+    }
+  }
+
+  // ---- owner actions (from /api/decide, /api/clarify, /api/comment) ---------
+
+  /** The pending card a payload points at; botName and itemNumber must match it (same rule as Orca). */
+  private pendingFor(p: { cardId: unknown; botName: unknown; itemNumber: unknown }): { rec: StoredAsk; card: Card } {
+    const id = typeof p.cardId === "string" ? p.cardId.slice(CARD_PREFIX.length) : "";
+    const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
+    if (!rec) throw new DispatchError("unknown_card", "card is not in the current queue; refresh first", 409);
+    if (rec.status !== "pending") throw new DispatchError("already_resolved", "this ask was already answered or withdrawn; refresh first", 409);
+    if (p.botName !== rec.agent || p.itemNumber !== rec.itemNumber) throw new DispatchError("unknown_card", "card does not match the agent / item number; refresh first", 409);
+    let built = this.cards.get(rec.id);
+    if (!built) {
+      built = buildInboxCard(rec, this.register);
+      this.cards.set(rec.id, built);
+    }
+    return { rec, card: built.card };
+  }
+
+  private static confirmLive(p: { mode?: unknown; confirmLive?: unknown }): void {
+    if (p.mode !== "live" || p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs mode: \"live\" and confirmLive: true");
+  }
+
+  decide(p: DecisionPayload): DispatchResult {
+    const note = checkDecisionShape(p);
+    GenericInbox.confirmLive(p);
+    const { rec, card } = this.pendingFor(p);
+    // Same rules as Orca: walls, sequences answered in one go, irreversible choices need the hold.
+    const built = buildDecisionMessage(card, p, note, { audience: "agent" });
+    this.settle(rec, {
+      status: "answered",
+      summary: built.body.trim(),
+      answers: built.answers.map(({ q, choice }) => ({
+        q,
+        prompt: card.questions[q]?.prompt || card.question || card.title,
+        option: choice.replyIndex,
+        label: choice.label,
+        kind: choice.kind,
+      })),
+      note: note || null,
+      held: built.held,
+      via: built.via,
+      answeredAt: this.now(),
+    });
+    return { ok: true, sent: true, sandbox: false, message: `${rec.agent} #${rec.itemNumber} へ回答を返しました` };
+  }
+
+  clarify(p: ClarifyPayload): { result: DispatchResult; request: ClarifyRequest; card: Card } {
+    const request = checkClarify(p);
+    GenericInbox.confirmLive(p);
+    const { rec, card } = this.pendingFor(p);
+    const msg = formatClarifyMessage(card, request, { audience: "agent" });
+    const ja = REASON_JA[request.reason];
+    this.settle(rec, {
+      status: "clarify",
+      summary: msg.body.trim(),
+      clarify: { reason: request.reason, reasonText: ja.title, request: ja.ask, unknownTerms: request.unknownTerms, note: request.note || null },
+      note: request.note || null,
+      answeredAt: this.now(),
+    });
+    return { result: { ok: true, sent: true, sandbox: false, message: `${rec.agent} #${rec.itemNumber} へ言い直しを頼みました` }, request, card };
+  }
+
+  comment(p: CommentPayload): DispatchResult {
+    const { text, chips } = checkComment(p);
+    GenericInbox.confirmLive(p);
+    const { rec, card } = this.pendingFor(p);
+    const msg = formatCommentMessage(card, text, chips, { audience: "agent" });
+    this.settle(rec, { status: "comment", summary: msg.body.trim(), comment: { text: text.trim(), chips }, note: text.trim() || null, answeredAt: this.now() });
+    return { ok: true, sent: true, sandbox: false, message: `${rec.agent} #${rec.itemNumber} へコメントを返しました` };
+  }
+
+  // ---- long-poll -----------------------------------------------------------
+
+  /**
+   * Resolves as soon as the ask is settled (answered / clarify / comment / cancelled), immediately
+   * when it already is, or with status "pending" after `timeoutMs` or when `signal` aborts.
+   * Every path removes its timer, waiter and abort listener. null = unknown id.
+   */
+  waitForResolution(id: string, timeoutMs: number, signal?: AbortSignal): Promise<InboxWaitResult | null> {
+    const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
+    if (!rec) return Promise.resolve(null);
+    const snapshot = (): InboxWaitResult => {
+      const cur = this.asks.get(id) ?? rec;
+      return { ok: true, status: cur.status, ask: this.view(cur) };
+    };
+    if (rec.status !== "pending" || signal?.aborted || timeoutMs <= 0) return Promise.resolve(snapshot());
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
+        const set = this.waiters.get(id);
+        if (set) {
+          set.delete(finish);
+          if (set.size === 0) this.waiters.delete(id);
+        }
+        resolve(snapshot());
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      signal?.addEventListener("abort", finish, { once: true });
+      let set = this.waiters.get(id);
+      if (!set) {
+        set = new Set();
+        this.waiters.set(id, set);
+      }
+      set.add(finish);
+    });
+  }
+
+  /** Open long-poll waiters (tests use it to prove nothing leaks). */
+  get waiterCount(): number {
+    let n = 0;
+    for (const s of this.waiters.values()) n += s.size;
+    return n;
+  }
+}
+
+/** Clamp `?timeoutMs=`: default INBOX_WAIT_DEFAULT_MS, never above INBOX_WAIT_MAX_MS, never negative. */
+export function parseWaitTimeout(raw: string | null): number {
+  if (raw === null || raw.trim() === "") return INBOX_WAIT_DEFAULT_MS;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new DispatchError("bad_timeout", "timeoutMs must be a number of milliseconds", 400);
+  return Math.min(Math.max(0, Math.floor(n)), INBOX_WAIT_MAX_MS);
+}
+
+/** Merges Orca bots and inbox agents by name (counts add up), keeping Orca order first. */
+export function mergeBots(orca: BotStatus[], inbox: BotStatus[]): BotStatus[] {
+  const out = orca.map((b) => ({ ...b }));
+  for (const ib of inbox) {
+    const same = out.find((b) => b.name === ib.name);
+    if (same) {
+      same.needsYou += ib.needsYou;
+      if (same.needsYou > 0) same.led = "needs-you";
+    } else {
+      out.push({ ...ib });
+    }
+  }
+  return out;
+}
