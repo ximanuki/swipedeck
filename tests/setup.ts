@@ -11,4 +11,5 @@ delete process.env.SWIPEDECK_INBOX_STORE;
 delete process.env.SWIPEDECK_INBOX_TOKEN;
 delete process.env.SWIPEDECK_INBOX_TOKEN_FILE;
 delete process.env.SWIPEDECK_PROVIDERS;
+delete process.env.SWIPEDECK_PUBLIC_URL;
 process.on("exit", () => rmSync(dataDir, { recursive: true, force: true }));

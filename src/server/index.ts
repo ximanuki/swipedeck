@@ -1,6 +1,7 @@
 // SWIPEDECK Bun HTTP server: static PWA + JSON API.
 //   SWIPEDECK_HOST (default 127.0.0.1), SWIPEDECK_PORT (default 4177)
 //   SWIPEDECK_ALLOWED_HOSTS  extra allowed hostnames (comma separated)
+//   SWIPEDECK_PUBLIC_URL     canonical public http(s)://host[:port] origin for Smart Live QR (auto-trusted in allowedHosts)
 //   SWIPEDECK_MEDIA_ROOTS    media roots (path-delimiter separated)
 //   SWIPEDECK_ORCA_BIN       Orca CLI path
 //   SWIPEDECK_ORCA_FROM      sender handle passed as --from to `orca orchestration send` (default swipedeck)
@@ -30,11 +31,12 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import type { ClarifyPayload, CommentPayload, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
+import type { ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
 import { renderQrSvg } from "../shared/qr";
 import { BotAvatars, serveBotAvatar } from "./bot-avatars";
 import { loadConfigEnv } from "./config-env";
+import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
@@ -51,16 +53,20 @@ import { buildDemoSummary, buildSummary } from "./summary";
 import {
   buildAllowedHosts,
   buildMediaPolicy,
+  checkInboxTokenValue,
   checkMediaPath,
+  classifyConnectReachability,
   guardInboxRequest,
   guardRequest,
+  hostnameFromHostHeader,
   isAllowedHost,
   isLoopbackHost,
   MediaRegistry,
   mintToken,
+  normalizeAllowedHosts,
   PAGE_CSP,
+  parsePublicUrl,
   parseRange,
-  checkInboxTokenValue,
   resolveInboxToken,
   SECURITY_HEADERS,
   type MediaPolicy,
@@ -91,6 +97,13 @@ function isInboxPath(path: string): boolean {
 }
 
 export const CONNECT_QR_NOTE = "URL only — never contains tokens or credentials";
+
+export interface ResolvedConnectQrTarget {
+  url: string;
+  reachability: ConnectQrReachability;
+  requiresTailscale: boolean;
+  fallbackUsed: boolean;
+}
 
 /**
  * Resolves the canonical origin (`scheme://host[:port]`) for `GET /api/connect-qr`.
@@ -137,6 +150,60 @@ export function resolveConnectOrigin(rawUrl: string | null, req: Request, allowe
   }
 }
 
+/**
+ * Smart origin resolution + reachability metadata for `GET /api/connect-qr`:
+ * 1. Explicit `?url=...` keeps strict validation on an allowed host (`fallbackUsed: false`).
+ * 2. Non-loopback request returns the request's canonical origin (`fallbackUsed: false`).
+ * 3. Loopback request prefers valid `publicUrl`, else first `*.ts.net` host in `allowed` (`https://<host>`),
+ *    else first non-loopback host in `allowed` (`https://<host>`), else the request's loopback origin.
+ */
+export function resolveConnectQrTarget(
+  rawUrl: string | null,
+  req: Request,
+  allowed: Set<string>,
+  publicUrl?: string | null,
+): ResolvedConnectQrTarget {
+  if (rawUrl !== null) {
+    const url = resolveConnectOrigin(rawUrl, req, allowed);
+    return { url, ...classifyConnectReachability(url), fallbackUsed: false };
+  }
+
+  const reqOrigin = resolveConnectOrigin(null, req, allowed);
+  const reqHost = hostnameFromHostHeader(req.headers.get("host")?.trim() || new URL(req.url).host);
+  if (reqHost && !isLoopbackHost(reqHost)) {
+    return { url: reqOrigin, ...classifyConnectReachability(reqOrigin), fallbackUsed: false };
+  }
+
+  const publicOrigin = parsePublicUrl(publicUrl);
+  if (publicOrigin && isAllowedHost(new URL(publicOrigin).host, allowed)) {
+    return { url: publicOrigin, ...classifyConnectReachability(publicOrigin), fallbackUsed: true };
+  }
+
+  const allowedList = [...allowed];
+  const tsHost = allowedList.find((h) => !isLoopbackHost(h) && h.length > 7 && h.endsWith(".ts.net"));
+  if (tsHost) {
+    try {
+      const origin = new URL(`https://${tsHost}`).origin;
+      return { url: origin, ...classifyConnectReachability(origin), fallbackUsed: true };
+    } catch {
+      /* ignore malformed entry */
+    }
+  }
+
+  const remoteHost = allowedList.find((h) => !isLoopbackHost(h));
+  if (remoteHost) {
+    const hostPart = remoteHost.includes(":") && !remoteHost.startsWith("[") ? `[${remoteHost}]` : remoteHost;
+    try {
+      const origin = new URL(`https://${hostPart}`).origin;
+      return { url: origin, ...classifyConnectReachability(origin), fallbackUsed: true };
+    } catch {
+      /* ignore malformed entry */
+    }
+  }
+
+  return { url: reqOrigin, ...classifyConnectReachability(reqOrigin), fallbackUsed: false };
+}
+
 const STATIC_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -158,13 +225,15 @@ export interface AppOptions {
   publicDir?: string;
   runner?: Runner;
   mediaPolicy?: MediaPolicy;
-  allowedHosts?: Set<string>;
+  allowedHosts?: Set<string> | Iterable<string>;
+  /** Canonical public origin (`SWIPEDECK_PUBLIC_URL`) for Smart Live QR; its host is auto-trusted when valid. */
+  publicUrl?: string | null;
   token?: string;
   liveEnabled?: boolean;
   log?: (msg: string) => void;
   adapterOptions?: AdapterOptions;
-  /** Lexicon path (default: SWIPEDECK_LEXICON_PATH, then an existing ~/.agents/owner-lexicon/LEXICON.md, then <data dir>/lexicon.md). */
-  lexiconPath?: string;
+  /** Lexicon path (default: SWIPEDECK_LEXICON_PATH, then an existing ~/.agents/owner-lexicon/LEXICON.md, then <data dir>/lexicon.md). null disables disk lexicon entirely. */
+  lexiconPath?: string | null;
   /** Orca bot pictures (default: ~/.orca/bots + Orca.app assets, read only). */
   botAvatars?: BotAvatars;
   /**
@@ -172,6 +241,10 @@ export interface AppOptions {
    * memory lexicon answer every route without calling Orca, while responses say `mode: "live"`.
    */
   demoMode?: boolean;
+  /** Enable `/api/demo-share/*` control endpoints (default: true on live servers, always false when demoMode is true). */
+  demoShareEnabled?: boolean;
+  /** Optional overrides for the server's `DemoShareManager` (e.g. injectable interfaces/clock for tests). */
+  demoShareOptions?: DemoShareManagerOptions;
   /** Card sources (default: SWIPEDECK_PROVIDERS, else "auto"). See resolveProviders. */
   providers?: ProviderMode;
   /** Inbox Bearer token (default: SWIPEDECK_INBOX_TOKEN, then the token file). */
@@ -261,6 +334,8 @@ export interface App {
   events: EventHub;
   /** Recorded answers (Orca / demo); inbox answers come from the inbox store. */
   history: HistoryStore;
+  /** Isolated 30-minute LAN guest demo share manager (null when disabled or in demoMode). */
+  demoShare: DemoShareManager | null;
 }
 
 /** The sample card behind `POST /api/test-card`: clearly labelled, harmless to answer, nothing waits for it. */
@@ -309,7 +384,16 @@ async function readJson<T>(req: Request): Promise<T> {
 
 export function createApp(opts: AppOptions = {}): App {
   const publicDir = realpathSync(opts.publicDir ?? resolve(import.meta.dir, "../../public"));
-  const allowed = opts.allowedHosts ?? buildAllowedHosts();
+  const rawPublicUrl =
+    opts.publicUrl !== undefined
+      ? opts.publicUrl
+      : opts.allowedHosts !== undefined
+        ? null
+        : (process.env.SWIPEDECK_PUBLIC_URL ?? null);
+  const publicOrigin = parsePublicUrl(rawPublicUrl);
+  const allowed = opts.allowedHosts
+    ? normalizeAllowedHosts(opts.allowedHosts, publicOrigin)
+    : buildAllowedHosts(undefined, publicOrigin ?? undefined);
   const token = opts.token ?? mintToken();
   const policy = opts.mediaPolicy ?? buildMediaPolicy();
   const registry = new MediaRegistry(policy);
@@ -318,6 +402,10 @@ export function createApp(opts: AppOptions = {}): App {
   const liveEnabled = opts.liveEnabled ?? process.env.SWIPEDECK_LIVE !== "0";
   const log = opts.log ?? (() => {});
   const demoMode = opts.demoMode ?? process.env.SWIPEDECK_DEMO === "1";
+  const demoShareAllowed = !demoMode && (opts.demoShareEnabled ?? liveEnabled);
+  const demoShare = demoShareAllowed
+    ? new DemoShareManager({ publicDir, log, ...opts.demoShareOptions })
+    : null;
   /**
    * The backend a request runs on. The client is always LIVE; demoMode answers from the
    * sample deck. An explicit "sandbox" without demoMode is refused rather than simulated.
@@ -333,11 +421,13 @@ export function createApp(opts: AppOptions = {}): App {
   const sandboxLog: App["sandboxLog"] = [];
   let lexicon: Lexicon | null = null;
   let lexiconError = "";
-  try {
-    lexicon = new Lexicon(resolveLexiconPath(opts.lexiconPath ?? process.env.SWIPEDECK_LEXICON_PATH));
-  } catch (e) {
-    lexiconError = (e as Error).message;
-    log(`[lexicon] ${lexiconError}`);
+  if (opts.lexiconPath !== null) {
+    try {
+      lexicon = new Lexicon(resolveLexiconPath(opts.lexiconPath ?? process.env.SWIPEDECK_LEXICON_PATH));
+    } catch (e) {
+      lexiconError = (e as Error).message;
+      log(`[lexicon] ${lexiconError}`);
+    }
   }
   const sandboxLexicon = new Lexicon(null);
 
@@ -420,7 +510,7 @@ export function createApp(opts: AppOptions = {}): App {
     credentialDenylist: !checkMediaPath(join(home, ".ssh", "id_ed25519"), policy).ok && !checkMediaPath(join(home, ".aws", "credentials"), policy).ok,
     traversalBlocked: !checkMediaPath(join(publicDir, "..", "package.json"), policy).ok,
     tokenStrength: token.length >= 32,
-    lexiconPath: lexicon !== null,
+    lexiconPath: opts.lexiconPath === null || lexicon !== null,
     // Inbox off, or on with a token at least as strong as the session token (32+ chars).
     inboxAuth: !providers.inbox || (inbox !== null && inboxToken.length >= 32),
   };
@@ -690,15 +780,58 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (method === "GET" && path === "/api/connect-qr") {
         const rawUrl = url.searchParams.has("url") ? (url.searchParams.get("url") ?? "") : null;
-        const origin = resolveConnectOrigin(rawUrl, req, allowed);
+        const resolved = resolveConnectQrTarget(rawUrl, req, allowed, publicOrigin);
         let svg: string;
         try {
-          svg = renderQrSvg(origin);
+          svg = renderQrSvg(resolved.url);
         } catch (e) {
           throw new DispatchError("bad_url", (e as Error).message, 400);
         }
-        const body: ConnectQrResponse = { ok: true, url: origin, svg, note: CONNECT_QR_NOTE };
+        const body: ConnectQrResponse = {
+          ok: true,
+          url: resolved.url,
+          svg,
+          note: CONNECT_QR_NOTE,
+          reachability: resolved.reachability,
+          requiresTailscale: resolved.requiresTailscale,
+          fallbackUsed: resolved.fallbackUsed,
+        };
         return json(body);
+      }
+      if (path === "/api/demo-share/status" || path === "/api/demo-share/start" || path === "/api/demo-share/stop") {
+        if (!demoShare || demoMode) {
+          return fail(403, "demo_share_disabled", "Guest demo share is disabled on this server");
+        }
+        if (path === "/api/demo-share/status") {
+          if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+          return json(demoShare.status());
+        }
+        if (path === "/api/demo-share/start") {
+          if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+          let minutes: number | undefined;
+          const ct = req.headers.get("content-type") ?? "";
+          if (ct.toLowerCase().startsWith("application/json")) {
+            const raw = await readJson<unknown>(req);
+            if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) {
+              throw new DispatchError("bad_body", "body must be a JSON object", 400);
+            }
+            const rec = (raw ?? {}) as Record<string, unknown>;
+            if (rec.minutes !== undefined) {
+              if (typeof rec.minutes !== "number" || !Number.isFinite(rec.minutes)) {
+                throw new DispatchError("bad_minutes", "minutes must be a finite number (1-60)", 400);
+              }
+              minutes = rec.minutes;
+            }
+          } else {
+            const buf = await req.arrayBuffer();
+            if (buf.byteLength > 0) {
+              throw new DispatchError("content_type", "Content-Type must be application/json", 415);
+            }
+          }
+          return json(demoShare.start({ minutes }));
+        }
+        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+        return json(demoShare.stop());
       }
       if (method === "GET" && path.startsWith("/api/bot-avatar/")) return serveBotAvatar(path.slice("/api/bot-avatar/".length), avatars, SECURITY_HEADERS);
       if ((method === "GET" || method === "HEAD") && path.startsWith("/api/media/")) return serveMedia(path.slice("/api/media/".length), req);
@@ -822,7 +955,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history };
+  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, demoShare };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -862,6 +995,12 @@ export function runServerMain(opts: AppOptions & { host?: string; port?: number 
   // Never the inbox token itself: agents read it from the token file (see docs/INTEGRATIONS.md).
   console.log(`providers: orca=${app.providers.orca} inbox=${app.inbox !== null}${app.inbox ? ` (Bearer token: SWIPEDECK_INBOX_TOKEN or the token file, default ~/.swipedeck/inbox-token; MCP: /mcp or \`swipedeck mcp\`)` : ""}`);
   if (app.lexicon?.path) console.log(`lexicon: ${formatDisplayPath(app.lexicon.path, homedir())}`);
+  const rawPub = process.env.SWIPEDECK_PUBLIC_URL?.trim();
+  if (rawPub) {
+    const parsedPub = parsePublicUrl(rawPub);
+    if (parsedPub) console.log(`public url: ${parsedPub}`);
+    else console.warn("[config] SWIPEDECK_PUBLIC_URL is invalid and was ignored (expected http(s)://host[:port] without credentials)");
+  }
   if (!app.selfTest.ok) console.error("self-test failed; run `bun run build` first");
   return { app, server };
 }

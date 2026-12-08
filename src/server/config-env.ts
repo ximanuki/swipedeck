@@ -4,6 +4,7 @@
 //   # comment
 //   SWIPEDECK_PORT=4177
 //   export SWIPEDECK_ALLOWED_HOSTS="deck.example.com"
+//   SWIPEDECK_PUBLIC_URL="https://my-mac.tail-example.ts.net:7443"
 //   SWIPEDECK_AGENT_NAME='Claude Code'   # inline comments after unquoted values
 //
 // Rules: only SWIPEDECK_* keys are applied (the file can never change PATH, HOME, …); a key already set

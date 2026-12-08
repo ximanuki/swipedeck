@@ -6,6 +6,8 @@ import type {
   CommentPayload,
   ConnectQrResponse,
   DecisionPayload,
+  DemoShareStatusResponse,
+  DemoShareStopResponse,
   HistoryResponse,
   LexiconOpPayload,
   LexiconResponse,
@@ -108,6 +110,10 @@ export const fetchHealth = (): Promise<HealthResponse> => apiGet<HealthResponse>
 export const fetchSummary = (mode: "live" | "demo" = "live"): Promise<SummaryResponse> =>
   apiGet<SummaryResponse>(`/api/summary?mode=${mode === "demo" ? "demo" : "live"}`);
 export const fetchConnectQr = (): Promise<ConnectQrResponse> => apiGet<ConnectQrResponse>("/api/connect-qr");
+export const fetchDemoShareStatus = (): Promise<DemoShareStatusResponse> => apiGet<DemoShareStatusResponse>("/api/demo-share/status");
+export const postDemoShareStart = (minutes?: number): Promise<DemoShareStatusResponse> =>
+  apiPost<DemoShareStatusResponse>("/api/demo-share/start", minutes !== undefined ? { minutes } : {});
+export const postDemoShareStop = (): Promise<DemoShareStopResponse> => apiPost<DemoShareStopResponse>("/api/demo-share/stop", {});
 export const fetchLexicon = (): Promise<LexiconResponse> => apiGet<LexiconResponse>("/api/lexicon?mode=live");
 export const postLexicon = (p: Omit<LexiconOpPayload, "mode" | "confirmLive">): Promise<LexiconResponse> =>
   apiPost<LexiconResponse>("/api/lexicon", { mode: "live", confirmLive: true, ...p });

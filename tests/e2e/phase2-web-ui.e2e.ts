@@ -16,6 +16,7 @@ import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 const ROOT = resolve(import.meta.dir, "../..");
 const SHOTS = join(ROOT, ".jade", "web-next-shots");
 const QZ_FIX_SHOTS = join(ROOT, ".jade", "qz-fix-shots");
+const QR_PLAN_B_SHOTS = join(ROOT, ".jade", "qr-plan-b-shots");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function chromePath(): string {
@@ -121,6 +122,7 @@ async function setSkin(page: Page, scheme: "smoke", mode: "dark" | "light"): Pro
 async function main(): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
   mkdirSync(QZ_FIX_SHOTS, { recursive: true });
+  mkdirSync(QR_PLAN_B_SHOTS, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), "swipedeck-phase2-"));
   const beforePath = join(tmp, "before-layout.png");
   const afterPath = join(tmp, "after-layout.png");
@@ -128,6 +130,29 @@ async function main(): Promise<void> {
   writeFileSync(beforePath, makeSpecimenPng("before"));
   writeFileSync(afterPath, makeSpecimenPng("after"));
   writeFileSync(altPath, makeSpecimenPng("alt"));
+
+  const syntheticLanInterfaces = () => ({
+    utun4: [
+      {
+        address: "100.88.12.34",
+        netmask: "255.192.0.0",
+        family: "IPv4" as const,
+        mac: "00:00:00:00:00:00",
+        internal: false,
+        cidr: "100.88.12.34/10",
+      },
+    ],
+    en0: [
+      {
+        address: "192.168.10.24",
+        netmask: "255.255.255.0",
+        family: "IPv4" as const,
+        mac: "00:00:00:00:00:00",
+        internal: false,
+        cidr: "192.168.10.24/24",
+      },
+    ],
+  });
 
   const inboxToken = "phase2-inbox-test-token".padEnd(43, "x");
   const liveSrv = startServer({
@@ -140,6 +165,20 @@ async function main(): Promise<void> {
     lexiconPath: join(tmp, "lexicon.md"),
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
+    demoShareOptions: { getInterfaces: syntheticLanInterfaces, registerSignals: false },
+  });
+  const tsLiveSrv = startServer({
+    host: "127.0.0.1",
+    port: 0,
+    providers: "inbox",
+    inboxToken,
+    inboxStorePath: null,
+    historyStorePath: null,
+    lexiconPath: join(tmp, "lexicon-ts.md"),
+    mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
+    allowedHosts: buildAllowedHosts(""),
+    publicUrl: "https://swipedeck-demo.tail-example.ts.net:7443",
+    demoShareOptions: { getInterfaces: syntheticLanInterfaces, registerSignals: false },
   });
   const demoSrv = startServer({
     host: "127.0.0.1",
@@ -240,6 +279,7 @@ async function main(): Promise<void> {
   });
 
   const liveBase = `http://127.0.0.1:${liveSrv.server.port}`;
+  const tsLiveBase = `http://127.0.0.1:${tsLiveSrv.server.port}`;
   const demoBase = `http://127.0.0.1:${demoSrv.server.port}`;
   const qzBase = `http://127.0.0.1:${qzSrv.server.port}`;
 
@@ -470,7 +510,8 @@ async function main(): Promise<void> {
     await page.waitForSelector("#clarifyBackdrop", { state: "hidden" });
 
     // -----------------------------------------------------------------------
-    // 4. Feature 5: Settings QR 1-Second Connect Panel & Claude Hook Guide
+    // 4. Feature 5: Settings QR 2-Tab Connect Panel, Tailscale Notice,
+    //    Local-Only Warning, Isolated Guest Demo Share & Claude Hook Guide
     // -----------------------------------------------------------------------
     await page.locator("[data-testid=open-settings-btn]").click();
     await page.waitForSelector("#settingsBackdrop:not([hidden])");
@@ -479,6 +520,74 @@ async function main(): Promise<void> {
     expect((await page.locator("[data-testid=settings-qr-svg] script, [data-testid=settings-qr-svg] foreignObject").count()) === 0, "QR SVG has zero script/foreignObject");
     expect((await page.textContent("[data-testid=settings-qr-url]")) === liveBase, "QR URL is sanitized origin only");
     expect((await page.textContent("[data-testid=settings-qr-note]"))?.includes("トークン"), "QR reassurance note visible");
+    expect(await page.locator("[data-testid=qr-live-tailscale-notice]").isVisible(), "Tailscale-required notice is prominently visible on Tab 1");
+    expect((await page.textContent("[data-testid=qr-live-tailscale-notice]"))?.includes("Tailscale"), "Tailscale notice explains tailnet restriction");
+    expect(await page.locator("[data-testid=qr-live-local-warn]").isVisible(), "local_only warning callout visible for 127.0.0.1");
+    expect((await page.textContent("[data-testid=qr-live-status-pill]"))?.includes("127.0.0.1"), "local_only status pill visible");
+
+    // Scroll QR panel cleanly into view for Plan B Light local_only warning capture
+    await page.evaluate(() => {
+      const qr = document.getElementById("settingsQrGuide")!;
+      qr.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    await sleep(100);
+    await setSkin(page, "smoke", "light");
+    const localWarnOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(localWarnOverflow <= 0, `zero horizontal overflow on Tab 1 local_only Light (${localWarnOverflow}px)`);
+    await captureRetina(page, "qr-live-local-warn-light.png", QR_PLAN_B_SHOTS);
+    await setSkin(page, "smoke", "dark");
+
+    // Switch to Tab 2 (Guest demo) -> idle state capture -> Start -> active LAN QR capture -> Stop
+    await page.locator("[data-testid=qr-tab-demo]").click();
+    await page.waitForSelector("[data-testid=qr-panel-demo]:not([hidden])");
+    await page.waitForSelector("[data-testid=qr-demo-start]:not([disabled])");
+    expect((await page.textContent("[data-testid=qr-demo-status-pill]"))?.includes("Tailscale 不要"), "Tab 2 status pill indicates isolated & no Tailscale");
+    expect((await page.textContent("[data-testid=qr-demo-start]"))?.includes("30 分だけ体験デモを開始"), "Tab 2 idle CTA label matches spec");
+    await page.evaluate(() => {
+      document.getElementById("settingsQrGuide")!.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    await sleep(100);
+    await captureRetina(page, "qr-demo-idle-dark.png", QR_PLAN_B_SHOTS);
+
+    // Start isolated 30-min guest demo share
+    await page.locator("[data-testid=qr-demo-start]").click();
+    await page.waitForSelector("[data-testid=qr-demo-active]:not([hidden])");
+    await page.waitForSelector("[data-testid=qr-demo-svg] svg.qr-svg");
+    const demoUrl = (await page.textContent("[data-testid=qr-demo-url]")) ?? "";
+    expect(/^http:\/\/192\.168\.10\.24:\d+$/.test(demoUrl), `Tab 2 active LAN demo URL matches synthetic RFC1918 IP (got ${demoUrl})`);
+    expect((await page.locator("[data-testid=qr-demo-svg] script, [data-testid=qr-demo-svg] foreignObject").count()) === 0, "Demo QR SVG has zero script/foreignObject");
+    expect((await page.textContent("[data-testid=qr-demo-remaining]"))?.includes("あと"), "Tab 2 shows remaining auto-stop minutes");
+    expect(await page.locator("[data-testid=qr-demo-stop]").isVisible(), "Tab 2 shows stop button");
+
+    // Verify the spawned isolated demo listener is truly live and strictly isolated
+    const demoPort = liveSrv.app.demoShare?.activePort;
+    expect(typeof demoPort === "number" && demoPort > 0, "isolated demo listener bound to an active port");
+    const isoHealth = (await fetch(`http://127.0.0.1:${demoPort}/api/health`).then((r) => r.json())) as {
+      ok: boolean;
+      demoMode: boolean;
+      liveEnabled: boolean;
+      providers: { orca: boolean; inbox: boolean };
+    };
+    expect(isoHealth.ok && isoHealth.demoMode && !isoHealth.liveEnabled && !isoHealth.providers.orca && !isoHealth.providers.inbox, "isolated demo listener reports demoMode=true, liveEnabled=false, zero providers");
+    const isoCtrl = await fetch(`http://127.0.0.1:${demoPort}/api/demo-share/status`);
+    expect(isoCtrl.status === 403, `demo listener refuses /api/demo-share/status with 403 (got ${isoCtrl.status})`);
+
+    await page.evaluate(() => {
+      document.getElementById("settingsQrGuide")!.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    await sleep(100);
+    const demoActiveOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(demoActiveOverflow <= 0, `zero horizontal overflow on Tab 2 active Dark (${demoActiveOverflow}px)`);
+    await captureRetina(page, "qr-demo-active-dark.png", QR_PLAN_B_SHOTS);
+
+    // Stop guest demo cleanly and verify return to idle
+    await page.locator("[data-testid=qr-demo-stop]").click();
+    await page.waitForSelector("[data-testid=qr-demo-idle]:not([hidden])");
+    expect(liveSrv.app.demoShare?.status().active === false, "guest demo listener stopped cleanly after clicking stop");
+
+    // Return to Tab 1 for existing Settings QR + Hook guide captures
+    await page.locator("[data-testid=qr-tab-live]").click();
+    await page.waitForSelector("[data-testid=qr-panel-live]:not([hidden])");
 
     await page.locator("[data-testid=settings-mcp-guide-summary]").click();
     await sleep(80);
@@ -509,6 +618,27 @@ async function main(): Promise<void> {
     await setSkin(page, "smoke", "dark");
     await page.locator("[data-testid=settings-close-btn]").click();
     await page.waitForSelector("#settingsBackdrop", { state: "hidden" });
+
+    // Capture Plan B Tab 1 with Smart Tailscale URL auto-resolved from SWIPEDECK_PUBLIC_URL
+    const tsPage = await mobileCtx.newPage();
+    tsPage.on("pageerror", (e) => pageErrors.push(e.message));
+    await tsPage.goto(tsLiveBase, { waitUntil: "load" });
+    await tsPage.waitForFunction(() => document.body.dataset.ready === "1");
+    await setSkin(tsPage, "smoke", "dark");
+    await tsPage.locator("[data-testid=open-settings-btn]").click();
+    await tsPage.waitForSelector("#settingsBackdrop:not([hidden])");
+    await tsPage.locator("[data-testid=settings-qr-guide-summary]").click();
+    await tsPage.waitForSelector("[data-testid=settings-qr-svg] svg.qr-svg");
+    expect((await tsPage.textContent("[data-testid=settings-qr-url]")) === "https://swipedeck-demo.tail-example.ts.net:7443", "Tab 1 auto-resolves Tailscale URL from SWIPEDECK_PUBLIC_URL");
+    expect((await tsPage.textContent("[data-testid=qr-live-status-pill]"))?.includes("Tailscale"), "Tab 1 shows Tailscale status pill");
+    expect(await tsPage.locator("[data-testid=qr-live-tailscale-notice]").isVisible(), "Tab 1 shows clear Tailscale-required notice");
+    expect(await tsPage.locator("[data-testid=qr-live-local-warn]").isHidden(), "Tab 1 hides local_only warning when Tailscale URL is resolved");
+    await tsPage.evaluate(() => {
+      document.getElementById("settingsQrGuide")!.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    await sleep(100);
+    await captureRetina(tsPage, "qr-live-tailscale-dark.png", QR_PLAN_B_SHOTS);
+    await tsPage.close();
 
     // -----------------------------------------------------------------------
     // 5. Feature 2 (Empty activeWork): Snooze all 3 live cards -> Queue Zero stays minimal
@@ -720,10 +850,13 @@ async function main(): Promise<void> {
     await qzMobileCtx.close();
 
     expect(pageErrors.length === 0, `zero page errors expected, got: ${pageErrors.join("; ")}`);
-    console.log("✓ phase2-web-ui.e2e.ts passed (all Phase 2 features + 8 retina @2x captures + 3 Queue Zero 6-item captures verified)");
+    console.log("✓ phase2-web-ui.e2e.ts passed (all Phase 2 features + 8 retina @2x captures + 3 Queue Zero 6-item captures + 4 QR Plan B captures verified)");
   } finally {
     await browser?.close();
+    liveSrv.app.demoShare?.stop();
+    tsLiveSrv.app.demoShare?.stop();
     liveSrv.server.stop(true);
+    tsLiveSrv.server.stop(true);
     demoSrv.server.stop(true);
     qzSrv.server.stop(true);
     rmSync(tmp, { recursive: true, force: true });

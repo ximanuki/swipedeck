@@ -1,7 +1,9 @@
 // Unit tests for zero-dependency ISO/IEC 18004 QR encoder, GET /api/connect-qr, and `swipedeck qr`.
 import { describe, expect, test } from "bun:test";
-import { runQr, sanitizeQrOrigin } from "../../src/cli";
+import { resolveCliQrUrl, runQr, sanitizeQrOrigin } from "../../src/cli";
 import { createApp } from "../../src/server/index";
+import { buildAllowedHosts, classifyConnectReachability, isTailscaleCgnatIpv4, parsePublicUrl } from "../../src/server/security";
+import type { ConnectQrResponse } from "../../src/shared/types";
 import {
   computeFormatBitsM,
   computeVersionBits,
@@ -366,5 +368,146 @@ describe("GET /api/connect-qr & swipedeck qr CLI", () => {
     const badErr: string[] = [];
     expect(runQr({ url: "http://alice:pw@localhost:4177" }, (l) => badOut.push(l), {}, (l) => badErr.push(l))).toBe(2);
     expect(badErr.join("\n")).toContain("credentials");
+  });
+
+  test("SWIPEDECK_PUBLIC_URL parsing, auto-trust in allowedHosts, and reachability classification", () => {
+    expect(parsePublicUrl("https://my-mac.tail-example.ts.net:7443/inbox?token=abc#top")).toBe("https://my-mac.tail-example.ts.net:7443");
+    expect(parsePublicUrl("http://deck.example.com:8080/")).toBe("http://deck.example.com:8080");
+    expect(parsePublicUrl("https://user:pass@my-mac.tail-example.ts.net")).toBeNull();
+    expect(parsePublicUrl("https://@my-mac.tail-example.ts.net")).toBeNull();
+    expect(parsePublicUrl("javascript:alert(1)")).toBeNull();
+    expect(parsePublicUrl("ftp://deck.example.com")).toBeNull();
+    expect(parsePublicUrl("https://deck.example.com\r\nX: 1")).toBeNull();
+    expect(parsePublicUrl("")).toBeNull();
+
+    const allowedWithPub = buildAllowedHosts("", "https://my-mac.tail-example.ts.net:7443/path");
+    expect(allowedWithPub.has("my-mac.tail-example.ts.net")).toBe(true);
+    expect(allowedWithPub.has("evil.example")).toBe(false);
+
+    // Tailscale CGNAT 100.64.0.0/10 boundary checks
+    expect(isTailscaleCgnatIpv4("100.64.0.1")).toBe(true);
+    expect(isTailscaleCgnatIpv4("100.127.255.254")).toBe(true);
+    expect(isTailscaleCgnatIpv4("100.63.255.255")).toBe(false);
+    expect(isTailscaleCgnatIpv4("100.128.0.0")).toBe(false);
+    expect(isTailscaleCgnatIpv4("192.168.1.10")).toBe(false);
+
+    expect(classifyConnectReachability("https://my-mac.tail-example.ts.net:7443")).toEqual({
+      reachability: "tailscale",
+      requiresTailscale: true,
+    });
+    expect(classifyConnectReachability("http://100.80.12.34:4177")).toEqual({
+      reachability: "tailscale",
+      requiresTailscale: true,
+    });
+    expect(classifyConnectReachability("https://deck.example.com:8443")).toEqual({
+      reachability: "remote",
+      requiresTailscale: false,
+    });
+    expect(classifyConnectReachability("http://127.0.0.1:4177")).toEqual({
+      reachability: "local_only",
+      requiresTailscale: true,
+    });
+  });
+
+  test("GET /api/connect-qr smart loopback resolution order & reachability metadata", async () => {
+    // 1. Valid SWIPEDECK_PUBLIC_URL auto-trusted & preferred when Mac hits loopback
+    const pubApp = createApp({
+      demoMode: true,
+      allowedHosts: new Set(["localhost", "127.0.0.1", "other.example.com"]),
+      publicUrl: "https://my-mac.tail-example.ts.net:7443/extra?secret=1#h",
+    });
+    const pubRes = await pubApp.fetch(new Request("http://127.0.0.1:4177/api/connect-qr", { headers: { host: "127.0.0.1:4177" } }));
+    expect(pubRes.status).toBe(200);
+    const pubJson = (await pubRes.json()) as ConnectQrResponse;
+    expect(pubJson.url).toBe("https://my-mac.tail-example.ts.net:7443");
+    expect(pubJson.reachability).toBe("tailscale");
+    expect(pubJson.requiresTailscale).toBe(true);
+    expect(pubJson.fallbackUsed).toBe(true);
+
+    // Direct request arriving on the auto-trusted Tailscale host returns itself with fallbackUsed: false
+    const directTsRes = await pubApp.fetch(
+      new Request("http://my-mac.tail-example.ts.net:7443/api/connect-qr", {
+        headers: { host: "my-mac.tail-example.ts.net:7443", "x-forwarded-proto": "https" },
+      }),
+    );
+    expect(directTsRes.status).toBe(200);
+    const directTsJson = (await directTsRes.json()) as ConnectQrResponse;
+    expect(directTsJson.url).toBe("https://my-mac.tail-example.ts.net:7443");
+    expect(directTsJson.reachability).toBe("tailscale");
+    expect(directTsJson.requiresTailscale).toBe(true);
+    expect(directTsJson.fallbackUsed).toBe(false);
+
+    // 2. Without SWIPEDECK_PUBLIC_URL, loopback prefers first *.ts.net over non-ts remote hosts
+    const tsApp = createApp({
+      demoMode: true,
+      allowedHosts: new Set(["localhost", "127.0.0.1", "deck.example.com", "studio.tail-example.ts.net"]),
+      publicUrl: null,
+    });
+    const tsRes = await tsApp.fetch(new Request("http://localhost:4177/api/connect-qr", { headers: { host: "localhost:4177" } }));
+    expect(tsRes.status).toBe(200);
+    const tsJson = (await tsRes.json()) as ConnectQrResponse;
+    expect(tsJson.url).toBe("https://studio.tail-example.ts.net");
+    expect(tsJson.reachability).toBe("tailscale");
+    expect(tsJson.requiresTailscale).toBe(true);
+    expect(tsJson.fallbackUsed).toBe(true);
+
+    // 3. Without *.ts.net, loopback prefers first non-loopback host in allowedHosts
+    const remoteApp = createApp({
+      demoMode: true,
+      allowedHosts: new Set(["localhost", "127.0.0.1", "deck.example.com"]),
+      publicUrl: null,
+    });
+    const remoteRes = await remoteApp.fetch(new Request("http://127.0.0.1:4177/api/connect-qr", { headers: { host: "127.0.0.1:4177" } }));
+    expect(remoteRes.status).toBe(200);
+    const remoteJson = (await remoteRes.json()) as ConnectQrResponse;
+    expect(remoteJson.url).toBe("https://deck.example.com");
+    expect(remoteJson.reachability).toBe("remote");
+    expect(remoteJson.requiresTailscale).toBe(false);
+    expect(remoteJson.fallbackUsed).toBe(true);
+
+    // 4. Loopback-only allowedHosts falls back to request loopback origin with local_only & fallbackUsed: false
+    const localApp = createApp({
+      demoMode: true,
+      allowedHosts: buildAllowedHosts(""),
+      publicUrl: null,
+    });
+    const localRes = await localApp.fetch(new Request("http://127.0.0.1:4177/api/connect-qr", { headers: { host: "127.0.0.1:4177" } }));
+    expect(localRes.status).toBe(200);
+    const localJson = (await localRes.json()) as ConnectQrResponse;
+    expect(localJson.url).toBe("http://127.0.0.1:4177");
+    expect(localJson.reachability).toBe("local_only");
+    expect(localJson.requiresTailscale).toBe(true);
+    expect(localJson.fallbackUsed).toBe(false);
+  });
+
+  test("swipedeck qr CLI prefers SWIPEDECK_PUBLIC_URL / Tailscale host and notes Tailscale requirement", () => {
+    expect(
+      resolveCliQrUrl({
+        SWIPEDECK_PUBLIC_URL: "https://my-mac.tail-example.ts.net:7443/path?x=1",
+        SWIPEDECK_ALLOWED_HOSTS: "deck.example.com",
+      }),
+    ).toBe("https://my-mac.tail-example.ts.net:7443");
+
+    expect(
+      resolveCliQrUrl({
+        SWIPEDECK_ALLOWED_HOSTS: "deck.example.com, studio.tail-example.ts.net",
+      }),
+    ).toBe("https://studio.tail-example.ts.net");
+
+    const tsOut: string[] = [];
+    expect(
+      runQr({}, (l) => tsOut.push(l), { SWIPEDECK_PUBLIC_URL: "https://my-mac.tail-example.ts.net:7443" }),
+    ).toBe(0);
+    expect(tsOut.join("\n")).toContain("https://my-mac.tail-example.ts.net:7443");
+    expect(tsOut.join("\n")).toContain("Tailscale required");
+
+    const localOut: string[] = [];
+    expect(runQr({}, (l) => localOut.push(l), { SWIPEDECK_HOST: "127.0.0.1", SWIPEDECK_PORT: "4177" })).toBe(0);
+    expect(localOut.join("\n")).toContain("http://127.0.0.1:4177");
+    expect(localOut.join("\n")).toContain("Tailscale required");
+
+    const remoteOut: string[] = [];
+    expect(runQr({ url: "https://deck.example.com" }, (l) => remoteOut.push(l), {})).toBe(0);
+    expect(remoteOut.join("\n")).not.toContain("Tailscale required");
   });
 });

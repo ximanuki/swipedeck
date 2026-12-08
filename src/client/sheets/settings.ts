@@ -10,7 +10,8 @@ import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { getLocale, setLocale, t, type Locale } from "../i18n";
-import { fetchConnectQr, fetchHealth, postTestCard } from "../api";
+import { ApiError, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
+import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
@@ -27,7 +28,15 @@ let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLex
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
 let lastProviders: { orca: boolean; inbox: boolean } | null = null;
 let lastQrUrl: string | null = null;
+let lastQrReachability: ConnectQrReachability = "tailscale";
 let qrLoading = false;
+let activeQrTab: "live" | "demo" = "live";
+let demoShareState: DemoShareStatusResponse | null = null;
+let lastDemoQrUrl: string | null = null;
+let demoShareDisabled = false;
+let demoShareBusy = false;
+let demoShareErrorText: string | null = null;
+let demoCountdownTimer: number | null = null;
 const copyTimers = new WeakMap<HTMLButtonElement, number>();
 
 export function currentOrigin(origin = typeof window !== "undefined" ? window.location?.origin : undefined): string {
@@ -101,6 +110,183 @@ function syncMcpGuide(): void {
   });
 }
 
+function renderLiveQrMeta(reachability: ConnectQrReachability): void {
+  lastQrReachability = reachability;
+  const pill = document.getElementById("qrLiveStatusPill");
+  if (pill) {
+    pill.dataset.reachability = reachability;
+    const key =
+      reachability === "tailscale"
+        ? "settings.qrLivePillTailscale"
+        : reachability === "remote"
+          ? "settings.qrLivePillRemote"
+          : "settings.qrLivePillLocal";
+    pill.textContent = t(key);
+  }
+  const warn = document.getElementById("qrLiveLocalWarn");
+  if (warn) warn.hidden = reachability !== "local_only";
+}
+
+function stopDemoCountdownTimer(): void {
+  if (demoCountdownTimer !== null) {
+    window.clearInterval(demoCountdownTimer);
+    demoCountdownTimer = null;
+  }
+}
+
+function computeRemainingMinutes(state: DemoShareStatusResponse): number {
+  const sec =
+    state.expiresAt !== null
+      ? Math.max(0, Math.ceil((state.expiresAt - Date.now()) / 1000))
+      : Math.max(0, state.remainingSec);
+  return Math.max(1, Math.ceil(sec / 60));
+}
+
+function renderDemoShareState(): void {
+  const idleEl = document.getElementById("qrDemoIdle");
+  const activeEl = document.getElementById("qrDemoActive");
+  const startBtn = document.getElementById("qrDemoStartBtn") as HTMLButtonElement | null;
+  const stopBtn = document.getElementById("qrDemoStopBtn") as HTMLButtonElement | null;
+  const errEl = document.getElementById("qrDemoError");
+  const stage = document.getElementById("qrDemoSvg");
+  const urlEl = document.getElementById("qrDemoUrl");
+  const remEl = document.getElementById("qrDemoRemaining");
+  if (!idleEl || !activeEl || !startBtn || !stopBtn || !errEl || !stage || !urlEl || !remEl) return;
+
+  if (demoShareState?.active && demoShareState.url && demoShareState.svg) {
+    const safeHref = sanitizeHttpUrl(demoShareState.url);
+    const parsedUrl = safeHref ? new URL(safeHref) : null;
+    const safeUrl = parsedUrl && parsedUrl.origin !== "null" ? parsedUrl.origin : null;
+    const safeSvg = sanitizeQrSvg(demoShareState.svg);
+    if (safeUrl && safeSvg) {
+      lastDemoQrUrl = safeUrl;
+      idleEl.hidden = true;
+      activeEl.hidden = false;
+      errEl.hidden = true;
+      errEl.textContent = "";
+      stage.dataset.state = "ready";
+      stage.replaceChildren(safeSvg);
+      urlEl.textContent = safeUrl;
+      remEl.textContent = t("settings.qrDemoRemaining", { m: computeRemainingMinutes(demoShareState) });
+      stopBtn.disabled = demoShareBusy;
+      stopBtn.textContent = demoShareBusy ? t("settings.qrDemoStopping") : t("settings.qrDemoStop");
+      if (demoCountdownTimer === null) {
+        demoCountdownTimer = window.setInterval(() => {
+          if (!demoShareState?.active || demoShareState.expiresAt === null) {
+            stopDemoCountdownTimer();
+            return;
+          }
+          if (Date.now() >= demoShareState.expiresAt) {
+            stopDemoCountdownTimer();
+            void loadDemoShareStatus();
+            return;
+          }
+          const el = document.getElementById("qrDemoRemaining");
+          if (el) el.textContent = t("settings.qrDemoRemaining", { m: computeRemainingMinutes(demoShareState) });
+        }, 15_000);
+      }
+      return;
+    }
+  }
+
+  stopDemoCountdownTimer();
+  lastDemoQrUrl = null;
+  idleEl.hidden = false;
+  activeEl.hidden = true;
+  const noLan = demoShareState !== null && !demoShareState.lanAvailable;
+  startBtn.disabled = demoShareBusy || demoShareDisabled || noLan;
+  startBtn.textContent = demoShareBusy ? t("settings.qrDemoStarting") : t("settings.qrDemoStart");
+
+  const msg = demoShareDisabled
+    ? t("settings.qrDemoDisabled")
+    : noLan
+      ? t("settings.qrDemoNoLan")
+      : demoShareErrorText;
+  errEl.hidden = !msg;
+  errEl.textContent = msg ?? "";
+}
+
+async function loadDemoShareStatus(): Promise<void> {
+  if (demoShareBusy) return;
+  demoShareErrorText = null;
+  try {
+    const res = await fetchDemoShareStatus();
+    demoShareDisabled = false;
+    demoShareState = res;
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 403 || e.code === "demo_share_disabled")) {
+      demoShareDisabled = true;
+      demoShareState = null;
+    } else {
+      demoShareErrorText = t("settings.qrDemoError", { err: (e as Error).message });
+    }
+  }
+  renderDemoShareState();
+}
+
+async function handleDemoShareStart(): Promise<void> {
+  if (demoShareBusy) return;
+  demoShareBusy = true;
+  demoShareErrorText = null;
+  renderDemoShareState();
+  try {
+    const res = await postDemoShareStart(30);
+    demoShareDisabled = false;
+    demoShareState = res;
+    deps.fx?.lockTick();
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 403 || e.code === "demo_share_disabled")) {
+      demoShareDisabled = true;
+      demoShareState = null;
+    } else if (e instanceof ApiError && e.code === "lan_unavailable") {
+      demoShareState = { ok: true, active: false, url: null, svg: null, expiresAt: null, remainingSec: 0, lanAvailable: false, note: "" };
+    } else {
+      demoShareErrorText = t("settings.qrDemoError", { err: (e as Error).message });
+    }
+  } finally {
+    demoShareBusy = false;
+    renderDemoShareState();
+  }
+}
+
+async function handleDemoShareStop(): Promise<void> {
+  if (demoShareBusy) return;
+  demoShareBusy = true;
+  demoShareErrorText = null;
+  renderDemoShareState();
+  try {
+    await postDemoShareStop();
+    demoShareState = { ok: true, active: false, url: null, svg: null, expiresAt: null, remainingSec: 0, lanAvailable: true, note: "" };
+    deps.fx?.lockTick();
+  } catch (e) {
+    demoShareErrorText = t("settings.qrDemoError", { err: (e as Error).message });
+  } finally {
+    demoShareBusy = false;
+    renderDemoShareState();
+  }
+}
+
+function selectQrTab(tab: "live" | "demo", opts: { fetchData?: boolean } = {}): void {
+  activeQrTab = tab;
+  const liveTab = document.getElementById("qrTabLive");
+  const demoTab = document.getElementById("qrTabDemo");
+  const livePanel = document.getElementById("qrPanelLive");
+  const demoPanel = document.getElementById("qrPanelDemo");
+  if (liveTab && demoTab && livePanel && demoPanel) {
+    const isLive = tab === "live";
+    liveTab.setAttribute("aria-selected", String(isLive));
+    liveTab.tabIndex = isLive ? 0 : -1;
+    demoTab.setAttribute("aria-selected", String(!isLive));
+    demoTab.tabIndex = isLive ? -1 : 0;
+    livePanel.hidden = !isLive;
+    demoPanel.hidden = isLive;
+  }
+  if (opts.fetchData !== false) {
+    if (tab === "live") void loadConnectQr();
+    else void loadDemoShareStatus();
+  }
+}
+
 async function loadConnectQr(): Promise<void> {
   if (qrLoading) return;
   const stage = document.getElementById("settingsQrSvg");
@@ -124,6 +310,7 @@ async function loadConnectQr(): Promise<void> {
     stage.dataset.state = "ready";
     stage.replaceChildren(safeSvg);
     urlEl.textContent = safeUrl;
+    renderLiveQrMeta(res.reachability ?? "local_only");
   } catch {
     lastQrUrl = null;
     stage.dataset.state = "error";
@@ -133,6 +320,7 @@ async function loadConnectQr(): Promise<void> {
     errMsg.textContent = t("settings.qrError");
     stage.appendChild(errMsg);
     urlEl.textContent = currentOrigin();
+    renderLiveQrMeta("local_only");
   } finally {
     qrLoading = false;
   }
@@ -319,6 +507,7 @@ export function updateLiveConnectionStatus(status: "connected" | "connecting" | 
 }
 
 export function closeSettings(): void {
+  stopDemoCountdownTimer();
   hideSheet(settingsBackdrop);
 }
 
@@ -469,7 +658,26 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
 
   const qrGuide = document.getElementById("settingsQrGuide") as HTMLDetailsElement | null;
   qrGuide?.addEventListener("toggle", () => {
-    if (qrGuide.open) void loadConnectQr();
+    if (qrGuide.open) {
+      selectQrTab(activeQrTab, { fetchData: true });
+    } else {
+      stopDemoCountdownTimer();
+    }
+  });
+  document.getElementById("qrTabs")?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-qr-tab]");
+    const tab = btn?.dataset.qrTab;
+    if (tab !== "live" && tab !== "demo") return;
+    selectQrTab(tab, { fetchData: true });
+    fx.lockTick();
+  });
+  document.getElementById("qrTabs")?.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const nextTab = activeQrTab === "live" ? "demo" : "live";
+    selectQrTab(nextTab, { fetchData: true });
+    document.getElementById(nextTab === "live" ? "qrTabLive" : "qrTabDemo")?.focus();
+    fx.lockTick();
   });
   document.getElementById("qrCopyUrlBtn")?.addEventListener("click", (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
@@ -477,6 +685,19 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     void copyText(payload).then((ok) => {
       if (ok) flashCopyButton(btn);
     });
+  });
+  document.getElementById("qrDemoCopyBtn")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (!lastDemoQrUrl) return;
+    void copyText(lastDemoQrUrl).then((ok) => {
+      if (ok) flashCopyButton(btn);
+    });
+  });
+  document.getElementById("qrDemoStartBtn")?.addEventListener("click", () => {
+    void handleDemoShareStart();
+  });
+  document.getElementById("qrDemoStopBtn")?.addEventListener("click", () => {
+    void handleDemoShareStop();
   });
 
   /** Roving-tabIndex group arrows (same model as #schemeGrid): moves focus and selects. */
@@ -591,6 +812,8 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     if (!settingsBackdrop.hidden) {
       syncSettingsUi();
       renderProviderStatus();
+      renderLiveQrMeta(lastQrReachability);
+      renderDemoShareState();
       updateLiveConnectionStatus((document.getElementById("settingsSseStatus")?.dataset.status as "connected" | "connecting" | "offline") ?? "offline");
     }
   });

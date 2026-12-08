@@ -127,12 +127,13 @@ bun src/cli.ts start --demo           # optional offline preview: synthetic samp
 bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / cancel_ask / get_lexicon / fill_lexicon_note)
 bun src/cli.ts doctor                 # verify setup & print copy-pasteable MCP client snippets (no raw token)
 bun src/cli.ts token                  # check ~/.swipedeck/inbox-token status (add --print to output token)
-bun src/cli.ts qr [--url <url>]       # print a terminal QR for the sanitized server origin (URL only, no secrets)
+bun src/cli.ts qr [--url <url>]       # print a terminal QR for the sanitized server origin (auto-prefers SWIPEDECK_PUBLIC_URL / Tailscale)
+bun src/cli.ts demo-share [--port 4179] [--minutes 30]     # isolated 30-min LAN guest demo with QR (no Tailscale, zero live access)
 bun src/cli.ts service <install|uninstall|restart|status>  # macOS LaunchAgent background service manager (--dry-run supported)
 bun src/cli.ts hook <claude|exec|snippet>                  # fail-safe execution-approval bridge for Claude Code / CLI
 ```
 
-`package.json` also registers `"bin": { "swipedeck": "./src/cli.ts" }` so after linking (`bun link` or package install) you can run `swipedeck start`, `swipedeck mcp`, `swipedeck doctor`, `swipedeck token`, `swipedeck qr`, `swipedeck service`, and `swipedeck hook` directly. Equivalent npm/Bun scripts (`bun run start`, `bun run mcp`) remain available.
+`package.json` also registers `"bin": { "swipedeck": "./src/cli.ts" }` so after linking (`bun link` or package install) you can run `swipedeck start`, `swipedeck mcp`, `swipedeck doctor`, `swipedeck token`, `swipedeck qr`, `swipedeck demo-share`, `swipedeck service`, and `swipedeck hook` directly. Equivalent npm/Bun scripts (`bun run start`, `bun run mcp`) remain available.
 
 Open `http://127.0.0.1:4177/`. The UI always boots directly into LIVE and loads your queue immediately (never silently falling back to sample cards). With `SWIPEDECK_DEMO=1` or `--demo`, the server answers every route from 7 synthetic demo cards and an in-memory lexicon without calling Orca or writing files.
 
@@ -206,7 +207,10 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `GET /api/inbox/lexicon` | Bearer | Read owner lexicon (`{ ok, persistent, path, unknown, known, entries }`) |
 | `PATCH /api/inbox/lexicon` | Bearer | Safe pending-only lexicon writeback (`{ word, note }` or `{ notes }` ≤ 50): fills `（言い直し待ち）` notes only without overwriting existing notes or adding words |
 | `GET /api/summary?mode=live\|demo` | Browser guard | Lightweight pending + urgent summary (`topCards` ≤ 5, `activeWork` ≤ 8, `Cache-Control: no-store`) for Android widgets/notifications & Web live monitor |
-| `GET /api/connect-qr?url=` | Browser guard | Zero-dependency ISO QR SVG for the sanitized server origin only (strips path/query/hash; rejects disallowed hosts & credentials with `400 bad_url`) |
+| `GET /api/connect-qr?url=` | Browser guard | Zero-dependency ISO QR SVG for the sanitized server origin only (`{ ok, url, svg, note, reachability, requiresTailscale, fallbackUsed }`). On Mac loopback, auto-resolves via `SWIPEDECK_PUBLIC_URL` → `*.ts.net` / non-loopback `SWIPEDECK_ALLOWED_HOSTS` → loopback; rejects disallowed hosts & credentials with `400 bad_url`. |
+| `GET /api/demo-share/status` | Browser guard | Status of the isolated LAN guest demo share (`{ ok, active, url, svg, expiresAt, remainingSec, lanAvailable, note }`); `403 demo_share_disabled` in `--demo` mode. |
+| `POST /api/demo-share/start` | Browser CSRF | Starts (or reuses) a strictly isolated LAN guest demo listener on `0.0.0.0` (1–60 min, default 30 min) with zero access to Orca, Inbox, lexicon, or media roots. |
+| `POST /api/demo-share/stop` | Browser CSRF | Immediately stops the isolated LAN guest demo listener (`{ ok: true, active: false }`). |
 | `GET /api/events` | Browser guard | Live SSE stream (`connected`, `queue_changed`, `ask_created`, `ask_resolved`, `ping`; max 32 clients) |
 | `GET /api/history?limit=` | Browser guard | Recent answers across Orca & Inbox (`limit` 1..100, default 20) |
 | `POST /api/test-card` | Browser CSRF | Dispatches one harmless sample card (`201 { ok, ask, cardId }`; `409` if inbox off) |
@@ -232,13 +236,17 @@ To triage live Orca bot queues (requires the local `orca` CLI):
    # Example: expose local SWIPEDECK over private HTTPS
    tailscale serve --https=8443 http://127.0.0.1:4177
 
-   # Allowlist your private hostname so Host / Origin checks pass
-   SWIPEDECK_ALLOWED_HOSTS="deck.example.com" bun src/cli.ts start
+   # Set your canonical public origin (automatically trusted in allowedHosts & used by Smart Live QR)
+   SWIPEDECK_PUBLIC_URL="https://my-mac.tail-example.ts.net:8443" bun src/cli.ts start
    ```
 
-3. Open `https://deck.example.com:8443` on your phone and install it as a PWA ("Add to Home Screen").
+3. Open `https://my-mac.tail-example.ts.net:8443` on your phone (or scan **Settings → Connect phone via QR → My phone (Live)**) and install it as a PWA ("Add to Home Screen").
 
-> **Why HTTPS matters on mobile:** Mobile browsers require a secure context (`https://` or `localhost`) for **PWA installation** (Service Worker registration) and **Web Speech API** microphone dictation. Never bind SWIPEDECK directly to `0.0.0.0` on an untrusted LAN — always terminate TLS behind a private tunnel or authenticated reverse proxy.
+> **Tailscale required for live mobile access:** Live QR codes intentionally connect only over your private Tailscale tailnet (or authenticated HTTPS reverse proxy). Devices not signed into your tailnet cannot reach your live bots, inbox, or lexicon.
+>
+> **Want to let a friend or guest try swiping without Tailscale?** Open **Settings → Connect phone via QR → Guest demo (Wi-Fi)** (or run `bun src/cli.ts demo-share [--port 4179] [--minutes 30]`). It launches a strictly isolated 30-minute LAN demo listener on your home Wi-Fi IP (`192.168.x.x` / `10.x.x.x` / `172.16.x.x`, excluding Tailscale CGNAT `100.64.0.0/10`) with **zero access** to Orca CLI, Inbox, Bearer tokens, `LEXICON.md`, `history.json`, or `SWIPEDECK_MEDIA_ROOTS`, and auto-stops after expiry.
+>
+> **Why HTTPS matters on mobile:** Mobile browsers require a secure context (`https://` or `localhost`) for **PWA installation** (Service Worker registration) and **Web Speech API** microphone dictation. Never bind the live server directly to `0.0.0.0` on an untrusted LAN — always terminate TLS behind a private tunnel or authenticated reverse proxy.
 
 For writing agent questions that render cleanly in SWIPEDECK's 3-layer format — including structured options, code/diff blocks, and the lexicon loop — see [docs/ASKING.md](docs/ASKING.md).
 
@@ -279,6 +287,7 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_HOST` | `127.0.0.1` | Server bind address. Non-loopback binding prints a startup security warning. |
 | `SWIPEDECK_PORT` | `4177` | Server listen port. |
 | `SWIPEDECK_ALLOWED_HOSTS` | *(none)* | Extra comma-separated hostnames added to loopback defaults (`localhost`, `127.0.0.1`, `[::1]`, `::1`). |
+| `SWIPEDECK_PUBLIC_URL` | *(none)* | Optional canonical public `http(s)://host[:port]` origin (e.g. `https://my-mac.tail-example.ts.net:8443`). Strips path/query/hash, rejects credentials (`@`), automatically trusts its host in `allowedHosts`, and auto-resolves the live QR when opened from Mac loopback. |
 | `SWIPEDECK_DATA_DIR` | `~/.swipedeck` | Unified state directory (`0700`) for `config.env`, `inbox.json`, `inbox-token`, `history.json`, and `lexicon.md`. |
 | `SWIPEDECK_CONFIG_ENV` | `<data dir>/config.env` | Override path for `config.env` (absolute, regular non-symlink file, `≤ 64 KiB`, outside credential dirs). |
 | `SWIPEDECK_PROVIDERS` | `auto` | Card sources: `auto` (inbox always, Orca when CLI is installed), `all`, `orca`, or `inbox`. |

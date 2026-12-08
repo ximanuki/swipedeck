@@ -10,6 +10,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, normalize, sep } from "node:path";
+import type { ConnectQrReachability } from "../shared/types";
 
 export const CSRF_HEADER = "x-swipedeck-token";
 
@@ -26,17 +27,110 @@ export function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
 }
 
+/**
+ * Parses `SWIPEDECK_PUBLIC_URL` (or any candidate public origin) to a canonical `http(s)://host[:port]` origin.
+ * Strips path/query/hash; rejects empty values, control chars, userinfo (`@`), and non-http(s) schemes.
+ */
+export function parsePublicUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  if (/^https?:\/\/[^/?#]*@/i.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  if (!parsed.hostname || parsed.origin === "null") return null;
+  return parsed.origin;
+}
+
+/** Strict IPv4 parser returning 4 octets (0..255) without leading-zero ambiguity, or null. */
+export function parseIpv4Octets(host: string): [number, number, number, number] | null {
+  const parts = host.trim().split(".");
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    octets.push(n);
+  }
+  return octets as [number, number, number, number];
+}
+
+/** True when `host` is a Tailscale CGNAT IPv4 address (`100.64.0.0/10`, i.e. 100.64.0.0 – 100.127.255.255). */
+export function isTailscaleCgnatIpv4(host: string): boolean {
+  const octets = parseIpv4Octets(host);
+  return octets !== null && octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+}
+
+/** True when `host` is a Tailscale MagicDNS (`*.ts.net`) or CGNAT (`100.64.0.0/10`) host. */
+export function isTailscaleHost(host: string): boolean {
+  const clean = (hostnameFromHostHeader(host) ?? host.trim().toLowerCase()).replace(/\.$/, "");
+  if (!clean) return false;
+  if (clean.length > 7 && clean.endsWith(".ts.net")) return true;
+  return isTailscaleCgnatIpv4(clean);
+}
+
+/** Classifies a canonical origin into `"tailscale"`, `"remote"`, or `"local_only"`. */
+export function classifyConnectReachability(origin: string): { reachability: ConnectQrReachability; requiresTailscale: boolean } {
+  let hostname = "";
+  try {
+    hostname = new URL(origin).hostname.toLowerCase();
+  } catch {
+    return { reachability: "local_only", requiresTailscale: true };
+  }
+  if (isLoopbackHost(hostname)) {
+    return { reachability: "local_only", requiresTailscale: true };
+  }
+  if (isTailscaleHost(hostname)) {
+    return { reachability: "tailscale", requiresTailscale: true };
+  }
+  return { reachability: "remote", requiresTailscale: false };
+}
+
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export function isMutatingMethod(method: string): boolean {
   return MUTATING.has(method.toUpperCase());
 }
 
-/** Allowed hostnames = defaults + comma separated `SWIPEDECK_ALLOWED_HOSTS`. Lower-cased. */
-export function buildAllowedHosts(extra: string | undefined = process.env.SWIPEDECK_ALLOWED_HOSTS): Set<string> {
+/** Adds a single hostname (stripping an optional `:port`) into `hosts`. */
+function addNormalizedHost(hosts: Set<string>, raw: string): void {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return;
+  const parsed = hostnameFromHostHeader(trimmed);
+  hosts.add(parsed ?? trimmed);
+}
+
+/** Normalizes any iterable of allowed hosts (including `host:port` entries) and trusts a valid `publicUrl`'s host. */
+export function normalizeAllowedHosts(entries: Iterable<string>, publicUrl?: string | null): Set<string> {
+  const hosts = new Set<string>();
+  for (const raw of entries) addNormalizedHost(hosts, raw);
+  const origin = parsePublicUrl(publicUrl);
+  if (origin) {
+    const h = hostnameFromHostHeader(new URL(origin).host);
+    if (h) hosts.add(h);
+  }
+  return hosts;
+}
+
+/** Allowed hostnames = defaults + comma separated `SWIPEDECK_ALLOWED_HOSTS` + valid `SWIPEDECK_PUBLIC_URL` host. Lower-cased. */
+export function buildAllowedHosts(
+  extra: string | undefined = process.env.SWIPEDECK_ALLOWED_HOSTS,
+  publicUrl: string | undefined = extra === undefined ? process.env.SWIPEDECK_PUBLIC_URL : undefined,
+): Set<string> {
   const hosts = new Set(DEFAULT_ALLOWED_HOSTS.map((h) => h.toLowerCase()));
   for (const raw of (extra ?? "").split(",")) {
-    const h = raw.trim().toLowerCase();
+    addNormalizedHost(hosts, raw);
+  }
+  const origin = parsePublicUrl(publicUrl);
+  if (origin) {
+    const h = hostnameFromHostHeader(new URL(origin).host);
     if (h) hosts.add(h);
   }
   return hosts;

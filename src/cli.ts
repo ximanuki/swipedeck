@@ -6,6 +6,7 @@
 //   swipedeck doctor                                          check the setup; prints MCP config snippets
 //   swipedeck token [--print]                                 inbox token file status (raw token only with --print)
 //   swipedeck qr [--url <url>]                                print a terminal QR for the sanitized server origin
+//   swipedeck demo-share [--port 4179] [--minutes 30]         start an isolated 30-min LAN guest demo with QR
 //   swipedeck service <install|uninstall|restart|status>      manage macOS LaunchAgent background service
 //   swipedeck hook <claude|exec|snippet>                      execution-approval bridge for Claude Code / CLI
 //
@@ -17,10 +18,12 @@ import { join, resolve } from "node:path";
 import { runHook } from "./cli/hook";
 import { runService } from "./cli/service";
 import { loadConfigEnv, resolveConfigEnvPath } from "./server/config-env";
+import { clampDemoShareMinutes, DEFAULT_DEMO_SHARE_MINUTES, DEFAULT_DEMO_SHARE_PORT, DemoShareManager, type DemoShareManagerOptions } from "./server/demo-share";
 import { formatDisplayPath, Lexicon, resolveLexiconPath } from "./server/lexicon";
-import { checkInboxTokenValue, resolveDataDir } from "./server/security";
+import { buildAllowedHosts, checkInboxTokenValue, classifyConnectReachability, isLoopbackHost, parsePublicUrl, resolveDataDir } from "./server/security";
 import { MCP_TOKEN_PLACEHOLDER } from "./shared/mcp-guide";
 import { renderQrTerminal } from "./shared/qr";
+import type { DemoShareStatusResponse } from "./shared/types";
 
 export const ROOT = resolve(import.meta.dir, "..");
 const VERSION = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version?: string }).version ?? "0.0.0";
@@ -34,6 +37,7 @@ Usage:
   swipedeck doctor
   swipedeck token [--print]
   swipedeck qr [--url <url>]
+  swipedeck demo-share [--port <port>] [--minutes <1-60>]
   swipedeck service <install|uninstall|restart|status> [--label <label>] [--dry-run]
   swipedeck hook <claude|exec|snippet> [options]
   swipedeck help
@@ -48,7 +52,7 @@ export interface ParsedArgs {
   rest: string[];
 }
 
-const VALUE_FLAGS = new Set(["host", "port", "url", "label", "timeout", "on-timeout", "agent-name"]);
+const VALUE_FLAGS = new Set(["host", "port", "url", "label", "timeout", "on-timeout", "agent-name", "minutes"]);
 
 /** `--key value`, `--key=value` and bare `--flag`. Stops parsing flags after `--`. Unknown flags are kept; commands validate their own. */
 export function parseArgs(argv: string[]): ParsedArgs {
@@ -337,6 +341,44 @@ export function sanitizeQrOrigin(raw: string): string {
   return parsed.origin;
 }
 
+/** Resolves the default live QR URL for `swipedeck qr` when `--url` is omitted. */
+export function resolveCliQrUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const pub = parsePublicUrl(env.SWIPEDECK_PUBLIC_URL);
+  if (pub) return pub;
+
+  const envUrlRaw = env.SWIPEDECK_URL?.trim();
+  const envUrlOrigin = parsePublicUrl(envUrlRaw);
+  if (envUrlOrigin) {
+    const h = new URL(envUrlOrigin).hostname.toLowerCase();
+    if (!isLoopbackHost(h)) return envUrlOrigin;
+  }
+
+  const allowed = [...buildAllowedHosts(env.SWIPEDECK_ALLOWED_HOSTS ?? "")];
+  const tsHost = allowed.find((h) => !isLoopbackHost(h) && h.length > 7 && h.endsWith(".ts.net"));
+  if (tsHost) {
+    try {
+      return new URL(`https://${tsHost}`).origin;
+    } catch {
+      /* ignore malformed entry */
+    }
+  }
+  const remoteHost = allowed.find((h) => !isLoopbackHost(h));
+  if (remoteHost) {
+    const hostPart = remoteHost.includes(":") && !remoteHost.startsWith("[") ? `[${remoteHost}]` : remoteHost;
+    try {
+      return new URL(`https://${hostPart}`).origin;
+    } catch {
+      /* ignore malformed entry */
+    }
+  }
+
+  if (envUrlRaw) return envUrlRaw;
+  const rawHost = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const host = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
+  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
+  return `http://${host}:${port}`;
+}
+
 export function runQr(
   flags: Record<string, string | true>,
   out: Out,
@@ -347,10 +389,7 @@ export function runQr(
     err("--url requires an http(s) URL");
     return 2;
   }
-  const rawHost = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
-  const host = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
-  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
-  const raw = typeof flags.url === "string" ? flags.url : env.SWIPEDECK_URL?.trim() || `http://${host}:${port}`;
+  const raw = typeof flags.url === "string" ? flags.url : resolveCliQrUrl(env);
 
   let origin: string;
   try {
@@ -368,10 +407,114 @@ export function runQr(
     return 1;
   }
 
+  const { reachability, requiresTailscale } = classifyConnectReachability(origin);
   out(origin);
   out("URL only — never contains tokens or credentials");
+  if (requiresTailscale) {
+    if (reachability === "tailscale") {
+      out("Tailscale required — only phones signed into your Tailscale tailnet can connect");
+    } else {
+      out("Tailscale required — 127.0.0.1 is reachable on this Mac only (set SWIPEDECK_PUBLIC_URL for Tailscale, or run `swipedeck demo-share` for Wi-Fi guest demo)");
+    }
+  }
   out("");
   out(qr);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// demo-share
+// ---------------------------------------------------------------------------
+
+export interface RunDemoShareOptions {
+  managerOptions?: DemoShareManagerOptions;
+  onStarted?: (manager: DemoShareManager, status: DemoShareStatusResponse) => void;
+}
+
+export async function runDemoShare(
+  flags: Record<string, string | true>,
+  out: Out,
+  err: Out = (l) => process.stderr.write(`${l}\n`),
+  opts: RunDemoShareOptions = {},
+): Promise<number> {
+  let port = DEFAULT_DEMO_SHARE_PORT;
+  if (flags.port !== undefined) {
+    if (flags.port === true) {
+      err("--port requires an integer 0-65535");
+      return 2;
+    }
+    const parsed = Number(flags.port);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+      err("--port must be an integer 0-65535");
+      return 2;
+    }
+    port = parsed;
+  }
+
+  let minutes = DEFAULT_DEMO_SHARE_MINUTES;
+  if (flags.minutes !== undefined) {
+    if (flags.minutes === true) {
+      err("--minutes requires a number (1-60)");
+      return 2;
+    }
+    const parsed = Number(flags.minutes);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      err("--minutes must be a positive number (clamped to 1-60)");
+      return 2;
+    }
+    minutes = clampDemoShareMinutes(parsed);
+  }
+
+  let resolveDone!: () => void;
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve;
+  });
+
+  const userOnStop = opts.managerOptions?.onStop;
+  const manager = new DemoShareManager({
+    ...opts.managerOptions,
+    onStop: (reason) => {
+      userOnStop?.(reason);
+      resolveDone();
+    },
+  });
+
+  let status: DemoShareStatusResponse;
+  try {
+    status = manager.start({ port, minutes });
+  } catch (e) {
+    err(`could not start guest demo share: ${(e as Error).message}`);
+    return 1;
+  }
+
+  if (!status.url || !status.expiresAt) {
+    manager.stop();
+    err("could not start guest demo share");
+    return 1;
+  }
+
+  let qr: string;
+  try {
+    qr = renderQrTerminal(status.url);
+  } catch (e) {
+    manager.stop();
+    err(`could not render QR: ${(e as Error).message}`);
+    return 1;
+  }
+
+  const endTime = new Date(status.expiresAt);
+  const hh = String(endTime.getHours()).padStart(2, "0");
+  const mm = String(endTime.getMinutes()).padStart(2, "0");
+
+  out(status.url);
+  out("Isolated guest demo — no live bots, inbox, lexicon, or tokens (no Tailscale required on same Wi-Fi)");
+  out(`Auto-stops in ${minutes} min (at ${hh}:${mm}) — press Ctrl+C to stop now`);
+  out("");
+  out(qr);
+
+  opts.onStarted?.(manager, status);
+  await done;
+  out("Guest demo share stopped.");
   return 0;
 }
 
@@ -428,6 +571,9 @@ export async function main(argv: string[], out: Out = (l) => console.log(l)): Pr
     case "qr":
       loadConfigEnv();
       return runQr(flags, out);
+    case "demo-share":
+      loadConfigEnv();
+      return runDemoShare(flags, out);
     case "service":
       loadConfigEnv();
       return runService(rest[0], flags, { out, root: ROOT });

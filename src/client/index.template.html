@@ -415,16 +415,56 @@
           <span class="mcp-guide-badge">QR</span>
         </summary>
         <div class="mcp-guide-body qr-guide-body">
-          <p class="mcp-guide-intro" data-i18n="settings.qrIntro">同じ Wi-Fi / Tailscale 上のスマホで読み取ると SWIPEDECK をすぐ開けます。</p>
-          <div class="qr-stage" id="settingsQrSvg" data-testid="settings-qr-svg" role="img" aria-label="接続用 QR コード" data-i18n-aria="settings.qrAria"></div>
-          <div class="mcp-guide-sec">
-            <div class="mcp-guide-row-head">
-              <span class="mcp-guide-label" data-i18n="settings.qrUrlLabel">接続 URL（オリジンのみ）</span>
-              <button type="button" class="mcp-copy-btn" id="qrCopyUrlBtn" data-qr-copy="url" data-testid="qr-copy-url" data-i18n="settings.mcpCopy">コピー</button>
-            </div>
-            <code class="mcp-code-line" id="settingsQrUrl" data-testid="settings-qr-url"></code>
+          <div class="qr-tabs" id="qrTabs" data-testid="qr-tabs" role="tablist" aria-label="QR 接続モード" data-i18n-aria="settings.qrTabsAria">
+            <button type="button" class="qr-tab-btn" id="qrTabLive" data-testid="qr-tab-live" data-qr-tab="live" role="tab" aria-selected="true" aria-controls="qrPanelLive" tabindex="0" data-i18n="settings.qrTabLive">自分用（本番）</button>
+            <button type="button" class="qr-tab-btn" id="qrTabDemo" data-testid="qr-tab-demo" data-qr-tab="demo" role="tab" aria-selected="false" aria-controls="qrPanelDemo" tabindex="-1" data-i18n="settings.qrTabDemo">体験デモ（誰でもOK）</button>
           </div>
-          <p class="mcp-guide-note qr-reassurance" id="settingsQrNote" data-testid="settings-qr-note" data-i18n="settings.qrReassurance">URL のみ埋め込み（トークンや認証情報は含まれません）</p>
+
+          <div class="qr-panel" id="qrPanelLive" data-testid="qr-panel-live" role="tabpanel" aria-labelledby="qrTabLive">
+            <div class="qr-pill-row">
+              <span class="qr-status-pill" id="qrLiveStatusPill" data-testid="qr-live-status-pill" data-reachability="local_only" data-i18n="settings.qrLivePillTailscale">Tailscale 接続 · 自分の端末専用</span>
+            </div>
+            <p class="qr-notice" id="qrLiveTailscaleNotice" data-testid="qr-live-tailscale-notice" data-i18n="settings.qrLiveTailscaleNotice">この本番 QR は、同じ Tailscale に入っている自分のスマホ専用です。Tailscale が入っていない携帯からは接続できません（本番 Bot を守る安全設計）。</p>
+            <div class="qr-local-warn" id="qrLiveLocalWarn" data-testid="qr-live-local-warn" role="note" hidden>
+              <strong class="qr-local-warn-title" data-i18n="settings.qrLiveLocalWarnTitle">スマホからは 127.0.0.1 に接続できません</strong>
+              <p class="qr-local-warn-body" data-i18n="settings.qrLiveLocalWarnBody">Tailscale Serve を有効にし、~/.swipedeck/config.env に SWIPEDECK_PUBLIC_URL="https://&lt;端末名&gt;.ts.net:7443" を設定すると本番 QR が自動反映されます。</p>
+            </div>
+            <div class="qr-stage" id="settingsQrSvg" data-testid="settings-qr-svg" role="img" aria-label="接続用 QR コード" data-i18n-aria="settings.qrAria"></div>
+            <div class="mcp-guide-sec">
+              <div class="mcp-guide-row-head">
+                <span class="mcp-guide-label" data-i18n="settings.qrUrlLabel">接続 URL（オリジンのみ）</span>
+                <button type="button" class="mcp-copy-btn" id="qrCopyUrlBtn" data-qr-copy="url" data-testid="qr-copy-url" data-i18n="settings.mcpCopy">コピー</button>
+              </div>
+              <code class="mcp-code-line" id="settingsQrUrl" data-testid="settings-qr-url"></code>
+            </div>
+            <p class="mcp-guide-note qr-reassurance" id="settingsQrNote" data-testid="settings-qr-note" data-i18n="settings.qrReassurance">URL のみ埋め込み（トークンや認証情報は含まれません）</p>
+          </div>
+
+          <div class="qr-panel" id="qrPanelDemo" data-testid="qr-panel-demo" role="tabpanel" aria-labelledby="qrTabDemo" hidden>
+            <div class="qr-pill-row">
+              <span class="qr-status-pill" id="qrDemoStatusPill" data-testid="qr-demo-status-pill" data-i18n="settings.qrDemoPill">本番 Bot と完全分離 · Tailscale 不要</span>
+            </div>
+            <p class="qr-notice" id="qrDemoExplain" data-testid="qr-demo-explain" data-i18n="settings.qrDemoExplain">同じ自宅 Wi-Fi のスマホなら Tailscale なしで安全にスワイプ体験できます。本番の Bot や辞書には一切繋がらず、30 分後に自動終了します。</p>
+            <div class="qr-demo-idle" id="qrDemoIdle" data-testid="qr-demo-idle">
+              <button type="button" class="qr-demo-cta" id="qrDemoStartBtn" data-testid="qr-demo-start" data-i18n="settings.qrDemoStart">30 分だけ体験デモを開始</button>
+              <p class="qr-demo-error" id="qrDemoError" data-testid="qr-demo-error" role="status" hidden></p>
+            </div>
+            <div class="qr-demo-active" id="qrDemoActive" data-testid="qr-demo-active" hidden>
+              <div class="qr-stage" id="qrDemoSvg" data-testid="qr-demo-svg" role="img" aria-label="体験デモ用 QR コード" data-i18n-aria="settings.qrDemoAria"></div>
+              <div class="mcp-guide-sec">
+                <div class="mcp-guide-row-head">
+                  <span class="mcp-guide-label" data-i18n="settings.qrDemoUrlLabel">体験デモ URL（同じ Wi-Fi 専用）</span>
+                  <button type="button" class="mcp-copy-btn" id="qrDemoCopyBtn" data-qr-copy="demo" data-testid="qr-demo-copy" data-i18n="settings.mcpCopy">コピー</button>
+                </div>
+                <code class="mcp-code-line" id="qrDemoUrl" data-testid="qr-demo-url"></code>
+              </div>
+              <div class="qr-demo-footer">
+                <span class="qr-demo-remaining" id="qrDemoRemaining" data-testid="qr-demo-remaining"></span>
+                <button type="button" class="qr-demo-stop-btn" id="qrDemoStopBtn" data-testid="qr-demo-stop" data-i18n="settings.qrDemoStop">デモを停止</button>
+              </div>
+              <p class="mcp-guide-note qr-reassurance" id="qrDemoReassurance" data-testid="qr-demo-reassurance" data-i18n="settings.qrDemoReassurance">サンプルカードのみ表示（本番 Bot・辞書・トークンとは完全分離）</p>
+            </div>
+          </div>
         </div>
       </details>
 

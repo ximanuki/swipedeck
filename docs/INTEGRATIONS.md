@@ -36,6 +36,7 @@ bun src/cli.ts hook snippet claude    # Claude Code 実行許可フック用の�
 # コメント可。export 接頭辞も解釈される
 SWIPEDECK_PORT=4177
 SWIPEDECK_ALLOWED_HOSTS="deck.example.com"
+SWIPEDECK_PUBLIC_URL="https://my-mac.tail-example.ts.net:7443"
 SWIPEDECK_AGENT_NAME="Claude Code"
 ```
 
@@ -386,7 +387,10 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | エンドポイント | 認証 | 説明 |
 |---|---|---|
 | `GET /api/summary?mode=live\|demo` | Host + Origin | Android ウィジェット／通知や Web 稼働モニター向けの軽量スナップショット（`Cache-Control: no-store`）。`{ ok, pendingCount, urgentCount, topCards (最大 5 件, ask <= 120 字), activeWork (最大 8 件), serverTime }` を返す。Orca CLI が応答不能でも 500 にならず `activeWork: []` にフォールバック（Orca `in-progress` 取得は 12 秒 TTL キャッシュ）。`?mode=demo` または `SWIPEDECK_DEMO=1` ではデモカードと `BuildBot`／`ReleaseBot` の 2 件のダミー稼働を返す。 |
-| `GET /api/connect-qr?url=` | Host + Origin | スマホ・Android アプリ接続用の SVG QR コードを返す（`{ ok, url, svg, note }`、`Cache-Control: no-store`）。パス・クエリ・フラグメントを除去したオリジン（`scheme://host[:port]`）のみをエンコードし、`http:`／`https:` 以外・`user:pass@` 付き・許可ホスト外は `400 bad_url` で拒否する。トークンや認証情報は一切含めない。 |
+| `GET /api/connect-qr?url=` | Host + Origin | スマホ・Android アプリ接続用の SVG QR コードを返す（`{ ok, url, svg, note, reachability, requiresTailscale, fallbackUsed }`、`Cache-Control: no-store`）。`?url=` 省略時に Mac のループバック（`127.0.0.1` 等）からアクセスされた場合は `SWIPEDECK_PUBLIC_URL` → `SWIPEDECK_ALLOWED_HOSTS` 内の `*.ts.net`（`https://<host>`）→ その他の非ループバックホスト → ループバックの順で自動解決する。`SWIPEDECK_PUBLIC_URL` が有効ならホスト名も自動で許可リストに入る。パス・クエリ・フラグメントを除去したオリジンのみをエンコードし、`http:`／`https:` 以外・`user:pass@` 付き・許可ホスト外は `400 bad_url` で拒否する。トークンや認証情報は一切含めない。 |
+| `GET /api/demo-share/status` | Host + Origin（LIVE 時） | 自宅 Wi-Fi 向け 30 分体験デモ共有の稼働状態（`{ ok, active, url, svg, expiresAt, remainingSec, lanAvailable, note }`）を返す。Demo モード時・体験デモリスナー自身では常に `403 demo_share_disabled`。 |
+| `POST /api/demo-share/start` | Host + Origin + `X-SwipeDeck-Token` | 任意 JSON `{ minutes?: number }`（1〜60 分、既定 30 分）で本番と完全分離された LAN 体験デモリスナーを起動（稼働中なら再利用）。RFC1918 LAN IP（`192.168/16`・`10/8`・`172.16/12`）を自動検出し、`127.*`・`169.254.*`・Tailscale CGNAT（`100.64.0.0/10`）は除外する。 |
+| `POST /api/demo-share/stop` | Host + Origin + `X-SwipeDeck-Token` | 起動中の LAN 体験デモリスナーを即時停止する（`{ ok: true, active: false }`）。 |
 | `GET /api/events` | Host + Origin（LIVE 時） | Server-Sent Events ストリーム。`connected`・`queue_changed`・`ask_created`・`ask_resolved`・`ping`（25 秒間隔）を配信。同時接続は最大 32（超過時 `429 too_many_streams`）。Orca が有効な間は接続クライアントが 1 件以上ある間だけ 10 秒ごとに軽量フィンガープリントをポーリングし、0 件で停止。 |
 | `GET /api/history?limit=` | Host + Origin（LIVE / Demo） | 最近の回答履歴を新しい順に返す（`{ ok: true, items: HistoryRecord[] }`）。`limit` は 1〜100（既定 20）。Orca 履歴（`~/.swipedeck/history.json`、最大 500 件）と Inbox 確定済み記録を統合。 |
 | `POST /api/test-card` | Host + Origin + `X-SwipeDeck-Token` | 疎通確認用の無害なテストカードを 1 枚 Inbox に投入し、SSE へ即通知（`201 { ok, ask, cardId }`）。Inbox 無効時や Demo モード時は `409 inbox_disabled`。 |
@@ -395,14 +399,21 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 
 ## 5. QR 接続・macOS 自動常駐・実行許可フックブリッジ
 
-### 5.1 端末 QR 表示（`swipedeck qr`）
+### 5.1 端末 QR 表示（`swipedeck qr`）と 30 分体験デモ共有（`swipedeck demo-share`）
 
 スマホや Android アプリにサーバー URL を手打ちせず共有できます。URL はオリジン（`scheme://host[:port]`）だけに正規化され、パス・クエリ・トークンや `user:pass@` は常に除外・拒否されます。
 
 ```bash
+# 本番用 QR（--url 省略時は SWIPEDECK_PUBLIC_URL / Tailscale ホストを優先）
 bun src/cli.ts qr
-bun src/cli.ts qr --url https://deck.example.com:8443
+bun src/cli.ts qr --url https://my-mac.tail-example.ts.net:7443
+
+# 同じ自宅 Wi-Fi 向けの完全分離 30 分体験デモ（Tailscale 不要・Ctrl+C または満了で自動停止）
+bun src/cli.ts demo-share --port 4179 --minutes 30
 ```
+
+- **本番 QR は Tailscale 専用**：設定画面「スマホを QR でつなぐ」の **自分用（本番）** タブおよび `swipedeck qr` が表示する本番 QR は、同じ Tailscale（または認証付き HTTPS プロキシ）に入っている自分の端末専用です。Mac ローカル（`127.0.0.1`）のままで Tailscale 未設定の場合は警告を表示し、`SWIPEDECK_PUBLIC_URL` の設定を案内します。
+- **体験デモ（誰でもOK）は本番と完全分離**：設定画面の **体験デモ（誰でもOK）** タブまたは `swipedeck demo-share` は、本番サーバーとは別の隔離 `Bun.serve` リスナーを `0.0.0.0` で起動します。Orca CLI・Inbox・Bearer トークン・実 `LEXICON.md`・`history.json`・`SWIPEDECK_MEDIA_ROOTS` には一切アクセスできず、`/api/demo-share/*` 制御 API も体験デモリスナー自身では `403` で拒否されます。タイマー満了・停止ボタン・`SIGINT`／`SIGTERM` で自動終了します。
 
 ### 5.2 macOS LaunchAgent 常駐管理（`swipedeck service`）
 

@@ -388,10 +388,34 @@ export interface SummaryResponse {
   serverTime: number;
 }
 
+/** Reachability classification of the resolved live QR origin. */
+export type ConnectQrReachability = "tailscale" | "remote" | "local_only";
+
 /** Origin-only connection QR response (`GET /api/connect-qr`). Never contains tokens or credentials. */
 export interface ConnectQrResponse {
   ok: true;
   url: string;
   svg: string;
   note: string;
+  reachability: ConnectQrReachability;
+  requiresTailscale: boolean;
+  fallbackUsed: boolean;
+}
+
+/** Isolated 30-minute guest demo share status (`GET /api/demo-share/status` / `POST /api/demo-share/start`). */
+export interface DemoShareStatusResponse {
+  ok: true;
+  active: boolean;
+  url: string | null;
+  svg: string | null;
+  expiresAt: number | null;
+  remainingSec: number;
+  lanAvailable: boolean;
+  note: string;
+}
+
+/** Guest demo share stop response (`POST /api/demo-share/stop`). */
+export interface DemoShareStopResponse {
+  ok: true;
+  active: false;
 }
