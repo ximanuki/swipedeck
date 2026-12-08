@@ -28,7 +28,11 @@ export const LEXICON_MAX_ENTRIES = 500;
 
 export const UNKNOWN_HEADING = "## 知らない言葉（注を付ける・言い換える）";
 export const KNOWN_HEADING = "## もう知っている言葉（注は不要）";
-const PENDING_NOTE = "（言い直し待ち）";
+export const PENDING_NOTE = "（言い直し待ち）";
+
+export function isPendingNote(note: string): boolean {
+  return note === PENDING_NOTE || note === "言い直し待ち";
+}
 
 export const DEFAULT_PREAMBLE = [
   "# オーナーの用語辞書",
@@ -113,7 +117,7 @@ export function resolveLexiconPath(raw: string | undefined = process.env.SWIPEDE
   return norm;
 }
 
-const ENTRY_RE = /^\s*[-*]\s+\*\*(.+?)\*\*\s*[—–-]\s*(.*?)\s*〔登録\s*(\d{4}-\d{2}-\d{2})\s*·\s*(\d+)\s*回\s*·\s*出典\s*(.*?)〕\s*$/;
+const ENTRY_RE = /^\s*[-*]\s+\*\*(.+?)\*\*\s*[—–―\-:：]\s*(.*?)\s*〔登録\s*(\d{4}-\d{2}-\d{2})\s*[·・]\s*(\d+)\s*回\s*[·・]\s*出典\s*(.*?)〕\s*$/;
 
 export interface ParsedLexicon {
   preamble: string;
@@ -142,7 +146,7 @@ export function parseLexicon(md: string): ParsedLexicon {
     const note = cleanNote(m[2]);
     entries.push({
       word,
-      note: note === PENDING_NOTE ? "" : note,
+      note: isPendingNote(note) ? "" : note,
       added: m[3]!,
       count: Math.max(1, Math.min(9999, Number(m[4]) || 1)),
       source: cleanWord(m[5]) || "不明",
@@ -193,6 +197,7 @@ export class Lexicon {
   private data: ParsedLexicon = { preamble: DEFAULT_PREAMBLE, entries: [] };
   private loadedMtime = -1;
   private chain: Promise<unknown> = Promise.resolve();
+  private pendingMutations = 0;
 
   constructor(
     readonly path: string | null,
@@ -228,17 +233,22 @@ export class Lexicon {
     return this.data.entries.find((e) => sameWord(e.word, word));
   }
 
-  private mutate<T>(fn: () => T): Promise<T> {
+  private mutate<T>(fn: () => T, shouldWrite: (out: T) => boolean = () => true): Promise<T> {
+    this.pendingMutations++;
     const run = this.chain.then(() => {
-      this.refresh();
-      const out = fn();
-      if (this.path) {
-        const text = formatLexicon(this.data);
-        if (Buffer.byteLength(text) > LEXICON_MAX_BYTES) throw new LexiconError("lexicon_too_large", "lexicon would exceed the size limit");
-        atomicWrite(this.path, text);
-        this.loadedMtime = statSync(this.path).mtimeMs;
+      try {
+        this.refresh();
+        const out = fn();
+        if (this.path && shouldWrite(out)) {
+          const text = formatLexicon(this.data);
+          if (Buffer.byteLength(text) > LEXICON_MAX_BYTES) throw new LexiconError("lexicon_too_large", "lexicon would exceed the size limit");
+          atomicWrite(this.path, text);
+          this.loadedMtime = statSync(this.path).mtimeMs;
+        }
+        return out;
+      } finally {
+        this.pendingMutations--;
       }
-      return out;
     });
     this.chain = run.catch(() => {});
     return run;
@@ -301,6 +311,58 @@ export class Lexicon {
 
   setNote(word: string, note: string): Promise<void> {
     return this.edit(word, (e) => (e.note = cleanNote(note)));
+  }
+
+  /**
+   * Fills pending (empty) notes on existing entries only.
+   * Never adds new words, never overwrites non-empty notes, and never alters `known`.
+   * Avoids touching disk whenever no entry would change.
+   */
+  backfillNotes(terms: ReadonlyArray<{ word: string; note: string }>): Promise<{ updated: string[]; skipped: string[] }> {
+    const batch: Array<{ word: string; note: string }> = [];
+    for (const t of terms) {
+      const w = cleanWord(t?.word);
+      if (!w) continue;
+      const cleaned = cleanNote(t?.note);
+      const n = cleaned && !isPendingNote(cleaned) ? cleaned : "";
+      const prev = batch.find((b) => sameWord(b.word, w));
+      if (!prev) batch.push({ word: w, note: n });
+      else if (!prev.note && n) prev.note = n;
+    }
+    if (batch.length === 0) return Promise.resolve({ updated: [], skipped: [] });
+
+    const plan = () => {
+      const updated: Array<{ entry: LexiconEntry; note: string }> = [];
+      const skipped: string[] = [];
+      for (const item of batch) {
+        const e = this.find(item.word);
+        if (!item.note || !e || e.note) {
+          skipped.push(e ? e.word : item.word);
+          continue;
+        }
+        updated.push({ entry: e, note: item.note });
+      }
+      return { updated, skipped };
+    };
+
+    if (this.pendingMutations === 0) {
+      this.refresh();
+      const preview = plan();
+      if (preview.updated.length === 0) return Promise.resolve({ updated: [], skipped: preview.skipped });
+    }
+
+    return this.mutate(
+      () => {
+        const applied = plan();
+        const updatedWords: string[] = [];
+        for (const { entry, note } of applied.updated) {
+          entry.note = note;
+          updatedWords.push(entry.word);
+        }
+        return { updated: updatedWords, skipped: applied.skipped };
+      },
+      (r) => r.updated.length > 0,
+    );
   }
 
   remove(raw: string): Promise<void> {

@@ -1241,12 +1241,29 @@ async function main(): Promise<number> {
       const li = (await unknownWords()).indexOf("login");
       await p3.tap(`[data-testid=lex-edit-u${li}]`);
       await p3.fill("[data-testid=lex-note-input]", "サインイン（本人確認して入ること）");
-      await p3.tap("[data-testid=lex-note-save]");
-      await waitFor(() => p3.textContent(`[data-testid=lex-unknown-${li}] .lex-note`), (t) => t === "サインイン（本人確認して入ること）", "note saved");
+      // Japanese IME composition Enter (isComposing: true) must NOT prematurely submit the edit input.
+      await p3.evaluate(() => {
+        const inp = document.querySelector<HTMLInputElement>("[data-testid=lex-note-input]")!;
+        inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+      });
+      await sleep(100);
+      assert((await p3.locator("[data-testid=lex-note-input]").count()) === 1, "IME composing Enter keeps inline note edit open");
+      // Real Enter (isComposing: false) saves the inline note edit.
+      await p3.locator("[data-testid=lex-note-input]").press("Enter");
+      await waitFor(() => p3.textContent(`[data-testid=lex-unknown-${li}] .lex-note`), (t) => t === "サインイン（本人確認して入ること）", "note saved via Enter");
       await p3.fill("[data-testid=lex-word-input]", "OIDC");
       await p3.fill("[data-testid=lex-note-new]", "ログインを預ける仕組みの規格");
-      await p3.tap("[data-testid=lex-add-btn]");
-      await waitFor(unknownWords, (w) => w.includes("OIDC"), "OIDC added by hand");
+      // IME composition Enter on add inputs must NOT prematurely add the word.
+      await p3.evaluate(() => {
+        const inp = document.getElementById("lexNoteIn")!;
+        inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+      });
+      await sleep(100);
+      assert(!(await unknownWords()).includes("OIDC"), "IME composing Enter does not prematurely add OIDC");
+      // Real Enter on #lexNoteIn submits the add form and clears both fields.
+      await p3.locator("[data-testid=lex-note-new]").press("Enter");
+      await waitFor(unknownWords, (w) => w.includes("OIDC"), "OIDC added via Enter");
+      assert((await p3.inputValue("[data-testid=lex-word-input]")) === "" && (await p3.inputValue("[data-testid=lex-note-new]")) === "", "add inputs cleared after Enter submit");
       const lexFit = await p3.evaluate(() => {
         const s = document.getElementById("lexSheet")!.getBoundingClientRect();
         return { x: document.documentElement.scrollWidth - window.innerWidth, top: s.top, right: s.right };

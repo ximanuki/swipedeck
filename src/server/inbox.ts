@@ -753,6 +753,12 @@ export class GenericInbox {
     return rec ? this.view(rec) : null;
   }
 
+  /** Built card for a pending ask, if present. Copy: callers may annotate it. */
+  card(id: string): Card | null {
+    const built = ID_RE.test(id) ? this.cards.get(id) : undefined;
+    return built ? structuredClone(built.card) : null;
+  }
+
   list(status: "pending" | "all" = "pending"): InboxAskView[] {
     return [...this.asks.values()]
       .filter((a) => status === "all" || a.status === "pending")

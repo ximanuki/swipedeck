@@ -145,8 +145,9 @@ describe("MCP stdio server (real process)", () => {
     c.notify("notifications/initialized");
     expect((await c.request("ping")).result).toEqual({});
     const list = await c.request("tools/list");
-    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "cancel_ask", "get_lexicon"]);
+    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "cancel_ask", "get_lexicon", "fill_lexicon_note"]);
     const ask = list.result.tools[0];
+    expect(ask.description).toContain("terms");
     expect(ask.inputSchema.required).toEqual(["title"]);
     for (const k of ["agent", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "questions", "media", "links", "session", "wait", "timeoutSeconds", "cancelOnTimeout"]) {
       expect(ask.inputSchema.properties[k], k).toBeDefined();
@@ -270,6 +271,16 @@ describe("MCP stdio server (real process)", () => {
     expect(res.result.structuredContent.status).toBe("clarify");
     expect(res.result.structuredContent.clarify.unknownTerms).toEqual(["SAML"]);
     expect(res.result.content[0].text).toContain("rephrase");
+    // fill_lexicon_note fills the pending SAML entry and skips on a second call (never overwrites).
+    const filled = await c.call("fill_lexicon_note", { word: "SAML", note: "企業向けのシングルサインオン規格" });
+    expect(filled.result.isError).toBe(false);
+    expect(filled.result.structuredContent).toEqual({ ok: true, word: "SAML", updated: ["SAML"], skipped: [] });
+    expect(filled.result.content[0].text).toContain("Updated pending lexicon note");
+    const skipped = await c.call("fill_lexicon_note", { word: "SAML", note: "上書き試行" });
+    expect(skipped.result.isError).toBe(false);
+    expect(skipped.result.structuredContent).toEqual({ ok: true, word: "SAML", updated: [], skipped: ["SAML"] });
+    expect(skipped.result.content[0].text).toContain("Skipped");
+    expect((await c.call("fill_lexicon_note", { word: "SAML", note: "（言い直し待ち）" })).error.code).toBe(-32602);
     await c.close();
   });
 

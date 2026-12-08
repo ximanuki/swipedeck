@@ -2,7 +2,7 @@
 
 SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
 
-- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`cancel_ask`・`get_lexicon` の 4 つ、リソースは `swipedeck://lexicon`（Markdown）です。
+- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note` の 5 つ、リソースは `swipedeck://lexicon`（Markdown）です。
 - **MCP（Streamable HTTP）**：起動中の SWIPEDECK の `POST /mcp` に `Authorization: Bearer <inbox-token>` を付けて直接つなぎます（別プロセス不要）。
 - **HTTP Inbox**：MCP を使わない環境（CI・Webhook・シェル）は `POST /api/inbox/asks` に直接送ります。
 
@@ -63,14 +63,15 @@ MCP サーバー（stdio）が読む環境変数：
 
 ## 1. MCP ツール・リソースとカード拡張
 
-stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 4 ツールと 1 リソースを提供します。
+stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 5 ツールと 1 リソースを提供します。
 
 | 種別 | 名前 / URI | 役割 |
 |---|---|---|
-| Tool | `ask_owner` | カードを作成してデッキへ載せ、既定（`wait: true`）で回答まで待機する（既定 300 秒、最長 3600 秒）。待ち時間 5 秒以上なら自動で `expiresAt`（残り時間カウントダウン）を付与。 |
+| Tool | `ask_owner` | カードを作成してデッキへ載せ、既定（`wait: true`）で回答まで待機する（既定 300 秒、最長 3600 秒）。待ち時間 5 秒以上なら自動で `expiresAt`（残り時間カウントダウン）を付与。`terms: [{ word, note }]` を渡すと辞書の `（言い直し待ち）` 欄も自動で埋まる。 |
 | Tool | `get_answer` | `askId` の状態を取得。`waitSeconds > 0`（最長 300 秒）でロングポーリング待機。 |
 | Tool | `cancel_ask` | 未回答のカードをデッキから取り下げる（`status: "cancelled"`）。回答済みならそのまま返す。 |
 | Tool | `get_lexicon` | オーナーの用語辞書を取得（`section: "all" \| "unknown" \| "known"`）。`unknown` の語は平易に言い換えるか `terms` に注を付ける。 |
+| Tool | `fill_lexicon_note` | 辞書にすでにある語の `（言い直し待ち）` 欄だけへ平易な説明を書き戻す（既存説明の上書き・新規語追加・`known` 変更は行わない）。 |
 | Resource | `swipedeck://lexicon` | オーナーの用語辞書を `LEXICON.md` 形式の `text/markdown` として読む。 |
 
 ### カードに渡せる構造化フィールド
@@ -192,7 +193,7 @@ tool_timeout_sec = 3700
 }
 ```
 
-保存後、同じ画面に `swipedeck` と 4 つのツール（および `swipedeck://lexicon` リソース）が出れば接続できています。
+保存後、同じ画面に `swipedeck` と 5 つのツール（および `swipedeck://lexicon` リソース）が出れば接続できています。
 
 ### 3.4 Cursor
 
@@ -210,7 +211,7 @@ tool_timeout_sec = 3700
 }
 ```
 
-Settings → MCP で `swipedeck` が緑になり、ツールが 4 つ並べば接続できています。
+Settings → MCP で `swipedeck` が緑になり、ツールが 5 つ並べば接続できています。
 
 ### 3.5 Meta Muse Code
 
@@ -256,7 +257,7 @@ opencode mcp list
 
 ```bash
 openclaw mcp add swipedeck --command bun --arg /path/to/swipedeck/src/cli.ts --arg mcp --env SWIPEDECK_AGENT_NAME=OpenClaw
-openclaw mcp probe     # swipedeck のツール 4 つが出る
+openclaw mcp probe     # swipedeck のツール 5 つが出る
 ```
 
 ### 3.9 Nous Research Hermes
@@ -345,9 +346,16 @@ curl -sS "$BASE/api/inbox/asks?status=all" -H "Authorization: Bearer $TOKEN"
 # 未回答の取り下げ
 curl -sS -X DELETE "$BASE/api/inbox/asks/<askId>" -H "Authorization: Bearer $TOKEN"
 
-# オーナーの用語辞書（読み取り専用）
+# オーナーの用語辞書を読む
 curl -sS "$BASE/api/inbox/lexicon" -H "Authorization: Bearer $TOKEN"
 # -> {"ok":true,"persistent":true,"path":"~/.swipedeck/lexicon.md","unknown":[...],"known":[...],"entries":[...]}
+
+# 辞書の「（言い直し待ち）」欄だけへ安全に説明を書き戻す（既存説明の上書き・新規語追加・known変更は不可）
+curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"word":"OIDC","note":"鍵を配らずに本人確認を済ませる仕組み"}'
+# 複数まとめて埋める場合は {"notes":[{"word":"OIDC","note":"..."}]}（最大 50 件）
+# -> {"ok":true,"updated":["OIDC"],"skipped":[],"persistent":true,"path":"...","unknown":[...],"known":[...],"entries":[...]}
 ```
 
 #### `POST /api/inbox/asks` で送れる欄
@@ -357,7 +365,7 @@ curl -sS "$BASE/api/inbox/lexicon" -H "Authorization: Bearer $TOKEN"
 | `title` | 文字列（必須・200 字まで） | カードの見出し |
 | `agent` | 文字列 | 表示名（既定 `SWIPEDECK_AGENT_NAME` または `Agent`）。既知のエージェント名にはモノクロアイコンが付く |
 | `decide`・`stopped`・`reassurance` | 文字列 | 決めること・止まっているもの・安心材料（層 1） |
-| `terms` | `[{ word, note }]`（12 個まで） | 用語の注 |
+| `terms` | `[{ word, note }]`（12 個まで） | 用語の注（辞書に `（言い直し待ち）` で入っている語と一致すると自動で説明を埋める） |
 | `context` | 文字列 | 原文（層 3）。```` ``` ```` フェンスブロックは自動で `code` にも抽出される |
 | `code` | `[{ label?, lang?, content }]`（8 個まで） | 折り畳みコード／差分ブロック（純粋テキスト表示） |
 | `expiresAt` / `timeoutSeconds` | 数値（エポック ms / 秒） | カードの残り時間カウントダウン（5 秒〜7 日に丸め） |

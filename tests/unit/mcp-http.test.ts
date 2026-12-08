@@ -77,7 +77,7 @@ describe("Streamable HTTP /mcp", () => {
     expect(b.status).toBe(200);
     const arr = (await b.json()) as Json[];
     expect(arr.map((x) => x.id)).toEqual(["a", "b"]);
-    expect(arr[1]!.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "cancel_ask", "get_lexicon"]);
+    expect(arr[1]!.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "cancel_ask", "get_lexicon", "fill_lexicon_note"]);
     const parse = await mcp("{nope");
     expect(parse.status).toBe(400);
     expect(((await parse.json()) as Json).error.code).toBe(-32700);
@@ -169,6 +169,33 @@ describe("Streamable HTTP /mcp", () => {
       ["CI", true],
     ]);
     expect((await rpc("resources/read", { uri: "swipedeck://nope" })).error.code).toBe(-32002);
+  });
+
+  test("fill_lexicon_note tool fills pending entries only and rejects invalid args", async () => {
+    await app.lexicon!.addUnknown(["PKCE"], "Cursor#1");
+    const ok = await rpc("tools/call", { name: "fill_lexicon_note", arguments: { word: "PKCE", note: "ログイン時の乗っ取りを防ぐ追加確認" } });
+    expect(ok.result.isError).toBe(false);
+    expect(ok.result.structuredContent).toEqual({ ok: true, word: "PKCE", updated: ["PKCE"], skipped: [] });
+    expect(ok.result.content[0].text).toContain('Updated pending lexicon note for "PKCE"');
+    expect(app.lexicon!.entries().find((e) => e.word === "PKCE")!.note).toBe("ログイン時の乗っ取りを防ぐ追加確認");
+
+    // Existing explanation is never overwritten
+    const already = await rpc("tools/call", { name: "fill_lexicon_note", arguments: { word: "OIDC", note: "別の説明" } });
+    expect(already.result.isError).toBe(false);
+    expect(already.result.structuredContent).toEqual({ ok: true, word: "OIDC", updated: [], skipped: ["OIDC"] });
+    expect(already.result.content[0].text).toContain("Skipped");
+    expect(app.lexicon!.entries().find((e) => e.word === "OIDC")!.note).toBe("鍵なしで公開する仕組み");
+
+    // Unknown word is skipped (never added)
+    const missing = await rpc("tools/call", { name: "fill_lexicon_note", arguments: { word: "UnknownWord", note: "説明" } });
+    expect(missing.result.isError).toBe(false);
+    expect(missing.result.structuredContent).toEqual({ ok: true, word: "UnknownWord", updated: [], skipped: ["UnknownWord"] });
+    expect(app.lexicon!.entries().find((e) => e.word === "UnknownWord")).toBeUndefined();
+
+    // Invalid params -> -32602
+    expect((await rpc("tools/call", { name: "fill_lexicon_note", arguments: { word: "", note: "x" } })).error.code).toBe(-32602);
+    expect((await rpc("tools/call", { name: "fill_lexicon_note", arguments: { word: "PKCE", note: "（言い直し待ち）" } })).error.code).toBe(-32602);
+    expect((await rpc("tools/call", { name: "fill_lexicon_note", arguments: { word: "PKCE", note: "言い直し待ち" } })).error.code).toBe(-32602);
   });
 });
 
