@@ -1,0 +1,207 @@
+package com.ximanuki.swipedeck
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import javax.net.ssl.SSLException
+
+data class SummaryCard(
+    val id: String,
+    val source: String,
+    val bot: String,
+    val title: String,
+    val ask: String,
+    val irreversible: Boolean,
+    val expiresAt: Long?,
+    val updatedAt: Long,
+)
+
+data class ActiveWorkItem(
+    val id: String,
+    val source: String,
+    val bot: String,
+    val title: String,
+    val status: String,
+    val updatedAt: Long,
+)
+
+data class SummaryPayload(
+    val ok: Boolean,
+    val pendingCount: Int,
+    val urgentCount: Int,
+    val topCards: List<SummaryCard>,
+    val activeWork: List<ActiveWorkItem>,
+    val serverTime: Long,
+)
+
+sealed class SummaryFetchResult {
+    data class Success(val payload: SummaryPayload, val rawJson: String) : SummaryFetchResult()
+    data class NotSupported(val httpCode: Int) : SummaryFetchResult()
+    data class Failure(val message: String) : SummaryFetchResult()
+}
+
+/**
+ * Fetches `<serverUrl>/api/summary` using built-in `HttpURLConnection` + `org.json.JSONObject`,
+ * matching [HealthChecker] safety boundaries (strict URL validation, bounded body, no redirects).
+ */
+object SummaryClient {
+
+    private const val CONNECT_TIMEOUT_MS = 6_000
+    private const val READ_TIMEOUT_MS = 6_000
+    private const val MAX_BODY_BYTES = 128 * 1024
+
+    fun fetch(rawServerUrl: String): SummaryFetchResult {
+        val validated = when (val res = ServerUrlValidator.validate(rawServerUrl.trim())) {
+            is ServerUrlResult.Valid -> res
+            is ServerUrlResult.Invalid -> return SummaryFetchResult.Failure(res.message)
+        }
+
+        val summaryUrl = "${validated.normalizedUrl}/api/summary"
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(summaryUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "SWIPEDECK-Android/${BuildConfig.VERSION_NAME}")
+            }
+
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND || code == 501) {
+                return SummaryFetchResult.NotSupported(code)
+            }
+            if (code != HttpURLConnection.HTTP_OK) {
+                return SummaryFetchResult.Failure("HTTP $code")
+            }
+
+            val body = readBounded(conn)
+            val payload = parseSummaryJson(body)
+                ?: return SummaryFetchResult.Failure("Invalid /api/summary JSON payload")
+            if (!payload.ok) {
+                return SummaryFetchResult.Failure("Server reported ok=false")
+            }
+            SummaryFetchResult.Success(payload = payload, rawJson = body)
+        } catch (e: SSLException) {
+            SummaryFetchResult.Failure("TLS error: ${e.message ?: "SSL"}")
+        } catch (e: Exception) {
+            SummaryFetchResult.Failure(e.message ?: e.javaClass.simpleName)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun parseSummaryJson(body: String): SummaryPayload? {
+        if (body.isBlank()) return null
+        val json = try {
+            JSONObject(body)
+        } catch (_: Exception) {
+            return null
+        }
+
+        if (!json.has("ok") || json.isNull("ok")) return null
+        val ok = json.opt("ok") as? Boolean ?: return null
+        if (!ok) return null
+
+        val pendingCount = parseNonNegativeInt(json, "pendingCount") ?: return null
+        if (!json.has("topCards") || json.isNull("topCards")) return null
+        val topCardsArray = json.optJSONArray("topCards") ?: return null
+
+        val topCards = parseTopCards(topCardsArray)
+        val activeWork = parseActiveWork(json.optJSONArray("activeWork"))
+        val urgentCount = parseNonNegativeInt(json, "urgentCount") ?: topCards.count { it.irreversible }
+        val serverTime = json.optLong("serverTime", 0L)
+
+        return SummaryPayload(
+            ok = ok,
+            pendingCount = pendingCount,
+            urgentCount = urgentCount,
+            topCards = topCards,
+            activeWork = activeWork,
+            serverTime = serverTime,
+        )
+    }
+
+    private fun parseNonNegativeInt(obj: JSONObject, key: String): Int? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val raw = obj.opt(key) ?: return null
+        return when (raw) {
+            is Int -> raw.takeIf { it >= 0 }
+            is Long -> raw.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
+            else -> null
+        }
+    }
+
+    private fun parseTopCards(array: JSONArray?): List<SummaryCard> {
+        if (array == null) return emptyList()
+        val list = ArrayList<SummaryCard>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val expiresAt = parseNullableLong(item, "expiresAt")
+            list += SummaryCard(
+                id = id,
+                source = item.optString("source", "").trim(),
+                bot = item.optString("bot", "").trim(),
+                title = item.optString("title", "").trim(),
+                ask = item.optString("ask", "").trim(),
+                irreversible = item.optBoolean("irreversible", false),
+                expiresAt = expiresAt,
+                updatedAt = item.optLong("updatedAt", 0L),
+            )
+        }
+        return list
+    }
+
+    private fun parseActiveWork(array: JSONArray?): List<ActiveWorkItem> {
+        if (array == null) return emptyList()
+        val list = ArrayList<ActiveWorkItem>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optString("id", "").trim()
+            val title = item.optString("title", "").trim()
+            if (id.isEmpty() && title.isEmpty()) continue
+            list += ActiveWorkItem(
+                id = id,
+                source = item.optString("source", "").trim(),
+                bot = item.optString("bot", "").trim(),
+                title = title,
+                status = item.optString("status", "").trim(),
+                updatedAt = item.optLong("updatedAt", 0L),
+            )
+        }
+        return list
+    }
+
+    private fun parseNullableLong(obj: JSONObject, key: String): Long? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val raw = obj.opt(key) ?: return null
+        return when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.trim().toLongOrNull()
+            else -> null
+        }
+    }
+
+    private fun readBounded(conn: HttpURLConnection): String {
+        val stream = BufferedInputStream(conn.inputStream)
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        var total = 0
+        stream.use { input ->
+            while (total < MAX_BODY_BYTES) {
+                val read = input.read(buf, 0, minOf(buf.size, MAX_BODY_BYTES - total))
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                total += read
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+}

@@ -24,6 +24,7 @@ class AndroidVoiceBridge(
     private val onLaunchVoiceIntent: (lang: String) -> Unit,
     private val onStopVoice: () -> Unit,
     private val onThemeModeChanged: (isDark: Boolean) -> Unit,
+    private val onOpenSettings: () -> Unit = {},
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
 ) {
 
@@ -56,6 +57,13 @@ class AndroidVoiceBridge(
     fun setThemeMode(isDark: Boolean) {
         runIfSameOrigin {
             onThemeModeChanged(isDark)
+        }
+    }
+
+    @JavascriptInterface
+    fun openSettings() {
+        runIfSameOrigin {
+            onOpenSettings()
         }
     }
 

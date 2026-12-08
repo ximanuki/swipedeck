@@ -1,6 +1,7 @@
 package com.ximanuki.swipedeck.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -27,15 +28,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +69,12 @@ fun SetupScreen(
     onConnect: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    onScanQr: () -> Unit = {},
+    notificationsEnabled: Boolean = false,
+    liveMonitorEnabled: Boolean = false,
+    notificationPermissionDenied: Boolean = false,
+    onToggleNotifications: (Boolean) -> Unit = {},
+    onToggleLiveMonitor: (Boolean) -> Unit = {},
 ) {
     val palette = LocalSmokedSlate.current
     val isChecking = status is SetupStatus.Checking
@@ -76,7 +90,7 @@ fun SetupScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -84,12 +98,12 @@ fun SetupScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 18.dp),
+                    .padding(bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    C1ApertureMark(modifier = Modifier.size(32.dp))
+                    C1ApertureMark(modifier = Modifier.size(30.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = "SWIPEDECK",
@@ -115,7 +129,7 @@ fun SetupScreen(
                 }
             }
 
-            // Main Smoked Slate Card
+            // Main Smoked Slate Connection Card
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -126,28 +140,29 @@ fun SetupScreen(
                 shadowElevation = 0.dp,
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = "SERVER CONNECTION",
                             color = palette.inkMuted,
                             fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 1.2.sp,
                         )
                         Text(
                             text = "接続先サーバーを設定",
                             color = palette.inkPrimary,
-                            fontSize = 20.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Tailscale HTTPS またはプライベート LAN の SWIPEDECK サーバー URL を入力して /api/health を確認します。",
+                            text = "Tailscale HTTPS またはプライベート LAN の URL を入力するか、PC 側の QR コードを読み取ります。",
                             color = palette.inkSecondary,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
                         )
                     }
 
@@ -239,7 +254,7 @@ fun SetupScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(48.dp)
                             .testTag("connect-btn"),
                     ) {
                         Text(
@@ -249,23 +264,49 @@ fun SetupScreen(
                         )
                     }
 
+                    OutlinedButton(
+                        onClick = onScanQr,
+                        enabled = !isChecking,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, palette.borderStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = palette.well,
+                            contentColor = palette.inkPrimary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("scan-qr-btn"),
+                    ) {
+                        QrGlyphIcon(
+                            color = palette.inkPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "QR コードを読み取る / Scan QR",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+
                     if (canCancel) {
                         OutlinedButton(
                             onClick = onCancel,
                             enabled = !isChecking,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, palette.borderStrong),
+                            border = BorderStroke(1.dp, palette.border),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = palette.inkPrimary,
+                                contentColor = palette.inkSecondary,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp)
+                                .height(42.dp)
                                 .testTag("cancel-setup-btn"),
                         ) {
                             Text(
                                 text = "戻る / Back",
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
@@ -273,16 +314,158 @@ fun SetupScreen(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
+
+            // Notifications & Live Monitor Card
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("notifications-card"),
+                shape = RoundedCornerShape(20.dp),
+                color = palette.card,
+                border = BorderStroke(1.dp, palette.border),
+                shadowElevation = 0.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "NOTIFICATIONS",
+                        color = palette.inkMuted,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.2.sp,
+                    )
+
+                    SettingToggleRow(
+                        title = "通知を有効にする",
+                        subtitle = "15分ごとに新着カードを確認して通知",
+                        checked = notificationsEnabled,
+                        enabled = !isChecking,
+                        palette = palette,
+                        testTag = "notifications-toggle",
+                        onCheckedChange = onToggleNotifications,
+                    )
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = palette.border,
+                    )
+
+                    SettingToggleRow(
+                        title = "リアルタイム監視 / 即時通知",
+                        subtitle = "常駐 SSE 接続で新着を即時通知",
+                        checked = notificationsEnabled && liveMonitorEnabled,
+                        enabled = !isChecking && notificationsEnabled,
+                        palette = palette,
+                        testTag = "live-monitor-toggle",
+                        onCheckedChange = onToggleLiveMonitor,
+                    )
+
+                    if (notificationPermissionDenied) {
+                        StatusBanner(
+                            palette = palette,
+                            isError = true,
+                            isChecking = false,
+                            text = "Android の通知権限が拒否されています。端末の設定から SWIPEDECK の通知を許可してください。",
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
 
             Text(
                 text = "アイコン長押し「サーバー設定」からいつでも変更できます。",
                 color = palette.inkMuted,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    palette: SmokedSlatePalette,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = if (enabled) palette.inkPrimary else palette.inkMuted,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = subtitle,
+                color = palette.inkMuted,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
+        }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.testTag(testTag),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = palette.ctaInk,
+                checkedTrackColor = palette.ctaBg,
+                checkedBorderColor = palette.ctaBg,
+                uncheckedThumbColor = palette.inkSecondary,
+                uncheckedTrackColor = palette.well,
+                uncheckedBorderColor = palette.borderStrong,
+                disabledCheckedThumbColor = palette.inkMuted,
+                disabledCheckedTrackColor = palette.well,
+                disabledUncheckedThumbColor = palette.inkMuted,
+                disabledUncheckedTrackColor = palette.well,
+                disabledUncheckedBorderColor = palette.border,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun QrGlyphIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val stroke = Stroke(width = 1.6.dp.toPx())
+        val w = size.width
+        val h = size.height
+        val box = w * 0.36f
+        // Top-left finder
+        drawRect(color = color, topLeft = Offset(0f, 0f), size = Size(box, box), style = stroke)
+        // Top-right finder
+        drawRect(color = color, topLeft = Offset(w - box, 0f), size = Size(box, box), style = stroke)
+        // Bottom-left finder
+        drawRect(color = color, topLeft = Offset(0f, h - box), size = Size(box, box), style = stroke)
+        // Bottom-right data dots
+        val dot = w * 0.14f
+        drawRect(color = color, topLeft = Offset(w - box, h - box), size = Size(dot, dot))
+        drawRect(color = color, topLeft = Offset(w - dot, h - dot), size = Size(dot, dot))
+        drawRect(color = color, topLeft = Offset(w - box, h - dot), size = Size(dot, dot))
     }
 }
 

@@ -1,9 +1,11 @@
 package com.ximanuki.swipedeck
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.webkit.WebView
@@ -29,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsControllerCompat
 import com.ximanuki.swipedeck.ui.OfflineOverlay
+import com.ximanuki.swipedeck.ui.QrScannerScreen
 import com.ximanuki.swipedeck.ui.SetupScreen
 import com.ximanuki.swipedeck.ui.SetupStatus
 import com.ximanuki.swipedeck.ui.SmokedSlateDark
@@ -42,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class MainActivity : ComponentActivity() {
 
     private lateinit var configStore: ServerConfigStore
+    private lateinit var notificationPrefs: NotificationPrefsStore
     private lateinit var voiceBridge: AndroidVoiceBridge
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val healthCheckSeq = AtomicInteger(0)
@@ -50,8 +54,12 @@ class MainActivity : ComponentActivity() {
     private var webView: WebView? = null
     private var activeServerUrl by mutableStateOf<String?>(null)
     private var showSetup by mutableStateOf(false)
+    private var showQrScanner by mutableStateOf(false)
     private var setupUrlInput by mutableStateOf("")
     private var setupStatus by mutableStateOf<SetupStatus>(SetupStatus.Idle)
+    private var notificationsEnabled by mutableStateOf(false)
+    private var liveMonitorEnabled by mutableStateOf(false)
+    private var notificationPermissionDenied by mutableStateOf(false)
     private var offlineError by mutableStateOf<String?>(null)
     private var isDarkChrome by mutableStateOf(true)
     private var chromeCanvasColor by mutableStateOf<Color?>(null)
@@ -81,8 +89,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            notificationPermissionDenied = false
+            applyNotificationsEnabled(true)
+        } else {
+            notificationPermissionDenied = true
+            applyNotificationsEnabled(false)
+        }
+    }
+
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
+            if (showQrScanner) {
+                showQrScanner = false
+                return
+            }
             if (showSetup && activeServerUrl != null) {
                 healthCheckSeq.incrementAndGet()
                 showSetup = false
@@ -126,6 +150,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         configStore = ServerConfigStore(applicationContext)
+        notificationPrefs = NotificationPrefsStore(applicationContext)
         isDarkChrome = isSystemNightMode()
         applySystemBarAppearance(isDarkChrome)
 
@@ -133,6 +158,16 @@ class MainActivity : ComponentActivity() {
         activeServerUrl = initialUrl
         setupUrlInput = initialUrl.orEmpty()
         showSetup = initialUrl == null || isOpenSetupIntent(intent)
+
+        notificationsEnabled = notificationPrefs.isNotificationsEnabled()
+        liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
+
+        // Ensure notification channels exist and keep previously opted-in background checks synced
+        // without ever prompting for POST_NOTIFICATIONS on cold start.
+        SwipedeckNotifications.ensureChannels(applicationContext)
+        if (notificationsEnabled && SwipedeckNotifications.hasNotificationPermission(applicationContext)) {
+            SwipedeckNotifications.syncBackgroundMonitoring(applicationContext, triggerImmediateCheck = false)
+        }
 
         voiceBridge = AndroidVoiceBridge(
             context = applicationContext,
@@ -154,115 +189,156 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             },
+            onOpenSettings = {
+                healthCheckSeq.incrementAndGet()
+                setupUrlInput = activeServerUrl.orEmpty()
+                setupStatus = SetupStatus.Idle
+                showQrScanner = false
+                showSetup = true
+            },
         )
 
         onBackPressedDispatcher.addCallback(this, backCallback)
 
         setContent {
-            val effectiveDark = if (showSetup) isSystemNightMode() else isDarkChrome
+            val effectiveDark = when {
+                showQrScanner -> true
+                showSetup -> isSystemNightMode()
+                else -> isDarkChrome
+            }
             LaunchedEffect(effectiveDark) {
                 applySystemBarAppearance(effectiveDark)
             }
 
             SwipedeckTheme(darkTheme = effectiveDark) {
                 val targetUrl = activeServerUrl
-                if (showSetup || targetUrl == null) {
-                    SetupScreen(
-                        urlInput = setupUrlInput,
-                        onUrlChange = {
-                            setupUrlInput = it
-                            if (setupStatus is SetupStatus.Error) {
-                                setupStatus = SetupStatus.Idle
-                            }
-                        },
-                        status = setupStatus,
-                        canCancel = targetUrl != null,
-                        appVersion = BuildConfig.VERSION_NAME,
-                        onConnect = { verifyAndConnect(setupUrlInput) },
-                        onCancel = {
-                            healthCheckSeq.incrementAndGet()
-                            setupStatus = SetupStatus.Idle
-                            showSetup = false
-                        },
-                    )
-                } else {
-                    val containerBg = chromeCanvasColor
-                        ?: if (isDarkChrome) SmokedSlateDark.canvas else SmokedSlateLight.canvas
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(containerBg),
-                    ) {
-                        AndroidView(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)),
-                            factory = { ctx ->
-                                var createdRef: WebView? = null
-                                SwipedeckWebView.create(
-                                    context = ctx,
-                                    voiceBridge = voiceBridge,
-                                    configuredServerUrlProvider = { activeServerUrl },
-                                    callbacks = WebViewCallbacks(
-                                        onOpenExternalUrl = { uri ->
-                                            if (createdRef != null && webView === createdRef) {
-                                                SwipedeckWebView.openExternally(this@MainActivity, uri)
-                                            }
-                                        },
-                                        onMainFrameError = { detail ->
-                                            if (createdRef != null && webView === createdRef) {
-                                                offlineError = detail
-                                            }
-                                        },
-                                        onMainFrameReady = {
-                                            if (createdRef != null && webView === createdRef) {
-                                                /* keep offlineError if set during load */
-                                            }
-                                        },
-                                        onThemeDetected = { isDark, hex ->
-                                            if (createdRef != null && webView === createdRef) {
-                                                isDarkChrome = isDark
-                                                chromeCanvasColor = parseHexColor(hex)
-                                                applySystemBarAppearance(isDark)
-                                            }
-                                        },
-                                    ),
-                                ).also { created ->
-                                    createdRef = created
-                                    webView = created
-                                    lastLoadedUrl = targetUrl
-                                    offlineError = null
-                                    created.loadUrl(targetUrl)
-                                }
+                when {
+                    showQrScanner -> {
+                        QrScannerScreen(
+                            onUrlScanned = { canonicalUrl ->
+                                showQrScanner = false
+                                showSetup = true
+                                setupUrlInput = canonicalUrl
+                                verifyAndConnect(canonicalUrl)
                             },
-                            update = { view ->
-                                if (lastLoadedUrl != targetUrl) {
-                                    lastLoadedUrl = targetUrl
-                                    offlineError = null
-                                    view.loadUrl(targetUrl)
-                                }
-                            },
-                            onRelease = { view ->
-                                releaseWebView(view)
+                            onBack = {
+                                showQrScanner = false
                             },
                         )
-
-                        val currentError = offlineError
-                        if (currentError != null) {
-                            OfflineOverlay(
-                                serverUrl = targetUrl,
-                                errorDetail = currentError,
-                                onRetry = {
-                                    offlineError = null
-                                    webView?.loadUrl(targetUrl)
-                                },
-                                onChangeUrl = {
-                                    healthCheckSeq.incrementAndGet()
-                                    setupUrlInput = targetUrl
+                    }
+                    showSetup || targetUrl == null -> {
+                        SetupScreen(
+                            urlInput = setupUrlInput,
+                            onUrlChange = {
+                                setupUrlInput = it
+                                if (setupStatus is SetupStatus.Error) {
                                     setupStatus = SetupStatus.Idle
-                                    showSetup = true
+                                }
+                            },
+                            status = setupStatus,
+                            canCancel = targetUrl != null,
+                            appVersion = BuildConfig.VERSION_NAME,
+                            onConnect = { verifyAndConnect(setupUrlInput) },
+                            onCancel = {
+                                healthCheckSeq.incrementAndGet()
+                                setupStatus = SetupStatus.Idle
+                                showSetup = false
+                            },
+                            onScanQr = {
+                                healthCheckSeq.incrementAndGet()
+                                setupStatus = SetupStatus.Idle
+                                showQrScanner = true
+                            },
+                            notificationsEnabled = notificationsEnabled,
+                            liveMonitorEnabled = liveMonitorEnabled,
+                            notificationPermissionDenied = notificationPermissionDenied,
+                            onToggleNotifications = { enabled ->
+                                handleNotificationsToggle(enabled)
+                            },
+                            onToggleLiveMonitor = { enabled ->
+                                handleLiveMonitorToggle(enabled)
+                            },
+                        )
+                    }
+                    else -> {
+                        val containerBg = chromeCanvasColor
+                            ?: if (isDarkChrome) SmokedSlateDark.canvas else SmokedSlateLight.canvas
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(containerBg),
+                        ) {
+                            AndroidView(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)),
+                                factory = { ctx ->
+                                    var createdRef: WebView? = null
+                                    SwipedeckWebView.create(
+                                        context = ctx,
+                                        voiceBridge = voiceBridge,
+                                        configuredServerUrlProvider = { activeServerUrl },
+                                        callbacks = WebViewCallbacks(
+                                            onOpenExternalUrl = { uri ->
+                                                if (createdRef != null && webView === createdRef) {
+                                                    SwipedeckWebView.openExternally(this@MainActivity, uri)
+                                                }
+                                            },
+                                            onMainFrameError = { detail ->
+                                                if (createdRef != null && webView === createdRef) {
+                                                    offlineError = detail
+                                                }
+                                            },
+                                            onMainFrameReady = {
+                                                if (createdRef != null && webView === createdRef) {
+                                                    /* keep offlineError if set during load */
+                                                }
+                                            },
+                                            onThemeDetected = { isDark, hex ->
+                                                if (createdRef != null && webView === createdRef) {
+                                                    isDarkChrome = isDark
+                                                    chromeCanvasColor = parseHexColor(hex)
+                                                    applySystemBarAppearance(isDark)
+                                                }
+                                            },
+                                        ),
+                                    ).also { created ->
+                                        createdRef = created
+                                        webView = created
+                                        lastLoadedUrl = targetUrl
+                                        offlineError = null
+                                        created.loadUrl(targetUrl)
+                                    }
+                                },
+                                update = { view ->
+                                    if (lastLoadedUrl != targetUrl) {
+                                        lastLoadedUrl = targetUrl
+                                        offlineError = null
+                                        view.loadUrl(targetUrl)
+                                    }
+                                },
+                                onRelease = { view ->
+                                    releaseWebView(view)
                                 },
                             )
+
+                            val currentError = offlineError
+                            if (currentError != null) {
+                                OfflineOverlay(
+                                    serverUrl = targetUrl,
+                                    errorDetail = currentError,
+                                    onRetry = {
+                                        offlineError = null
+                                        webView?.loadUrl(targetUrl)
+                                    },
+                                    onChangeUrl = {
+                                        healthCheckSeq.incrementAndGet()
+                                        setupUrlInput = targetUrl
+                                        setupStatus = SetupStatus.Idle
+                                        showSetup = true
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -277,13 +353,34 @@ class MainActivity : ComponentActivity() {
             healthCheckSeq.incrementAndGet()
             setupUrlInput = activeServerUrl.orEmpty()
             setupStatus = SetupStatus.Idle
+            showQrScanner = false
             showSetup = true
+            return
+        }
+        if (intent.getBooleanExtra(EXTRA_REFRESH_WEBVIEW, false)) {
+            val targetUrl = activeServerUrl
+            if (targetUrl != null) {
+                showQrScanner = false
+                showSetup = false
+                offlineError = null
+                webView?.let { wv ->
+                    if (lastLoadedUrl == targetUrl) {
+                        wv.reload()
+                    } else {
+                        lastLoadedUrl = targetUrl
+                        wv.loadUrl(targetUrl)
+                    }
+                }
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
         webView?.onResume()
+        if (notificationPermissionDenied && SwipedeckNotifications.hasNotificationPermission(applicationContext)) {
+            notificationPermissionDenied = false
+        }
     }
 
     override fun onPause() {
@@ -296,6 +393,44 @@ class MainActivity : ComponentActivity() {
         ioExecutor.shutdownNow()
         webView?.let { releaseWebView(it) }
         super.onDestroy()
+    }
+
+    private fun handleNotificationsToggle(enabled: Boolean) {
+        if (!enabled) {
+            notificationPermissionDenied = false
+            applyNotificationsEnabled(false)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !SwipedeckNotifications.hasNotificationPermission(applicationContext)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+
+        notificationPermissionDenied = false
+        applyNotificationsEnabled(true)
+    }
+
+    private fun applyNotificationsEnabled(enabled: Boolean) {
+        notificationPrefs.setNotificationsEnabled(enabled)
+        notificationsEnabled = notificationPrefs.isNotificationsEnabled()
+        liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
+        SwipedeckNotifications.syncBackgroundMonitoring(
+            applicationContext,
+            triggerImmediateCheck = enabled,
+        )
+    }
+
+    private fun handleLiveMonitorToggle(enabled: Boolean) {
+        if (!notificationsEnabled) return
+        notificationPrefs.setLiveMonitorEnabled(enabled)
+        liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
+        SwipedeckNotifications.syncBackgroundMonitoring(
+            applicationContext,
+            triggerImmediateCheck = false,
+        )
     }
 
     private fun releaseWebView(view: WebView) {
@@ -339,6 +474,12 @@ class MainActivity : ComponentActivity() {
                         lastLoadedUrl = null
                         setupStatus = SetupStatus.Idle
                         showSetup = false
+                        SwipedeckNotifications.syncBackgroundMonitoring(
+                            applicationContext,
+                            triggerImmediateCheck = notificationsEnabled,
+                        )
+                        PendingCheckWorker.enqueueImmediate(applicationContext)
+                        SwipedeckWidgetProvider.updateAllWidgets(applicationContext)
                     }
                     is HealthCheckResult.Unhealthy -> {
                         setupStatus = SetupStatus.Error(result.message)
@@ -393,5 +534,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_OPEN_SETUP = "com.ximanuki.swipedeck.ACTION_OPEN_SETUP"
         const val EXTRA_OPEN_SETUP = "com.ximanuki.swipedeck.EXTRA_OPEN_SETUP"
+        const val EXTRA_REFRESH_WEBVIEW = "com.ximanuki.swipedeck.EXTRA_REFRESH_WEBVIEW"
     }
 }

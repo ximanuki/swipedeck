@@ -2,4 +2,12 @@
 <resources>
     <color name="smoked_slate_bg">#141416</color>
     <color name="launcher_bg">#17171A</color>
+    <color name="widget_canvas">#0D0E11</color>
+    <color name="widget_card">#14161B</color>
+    <color name="widget_border">#282B33</color>
+    <color name="widget_ink_primary">#F3F4F6</color>
+    <color name="widget_ink_secondary">#B5BAC4</color>
+    <color name="widget_ink_muted">#7C828E</color>
+    <color name="widget_signal_red">#D63626</color>
+    <color name="widget_dot_idle">#525763</color>
 </resources>

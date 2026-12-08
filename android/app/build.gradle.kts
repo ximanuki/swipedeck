@@ -55,6 +55,10 @@ android {
                     "shots.dir",
                     rootProject.layout.projectDirectory.dir("../.jade/android-shots").asFile.absolutePath,
                 )
+                test.systemProperty(
+                    "shots.next.dir",
+                    rootProject.layout.projectDirectory.dir("../.jade/android-next-shots").asFile.absolutePath,
+                )
                 test.systemProperty("robolectric.graphicsMode", "NATIVE")
                 test.systemProperty("roborazzi.test.record", "true")
                 test.maxHeapSize = "3g"
@@ -72,6 +76,12 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.zxing.core)
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)
     implementation(libs.compose.foundation)
