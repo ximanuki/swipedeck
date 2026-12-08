@@ -1,9 +1,10 @@
-// Unified comment & memo sheet: quick chips, textarea, memo save, and dictation through the shared
-// SpeechController (language follows the UI locale). Per-card unsaved drafts survive close / backdrop
-// tap and are cleared only by submit, memo save or 消す.
+// Unified comment & memo sheet: built-in + custom quick chips, textarea, memo save, and dictation
+// through the shared SpeechController (language follows the UI locale). Per-card unsaved drafts
+// survive close / backdrop tap and are cleared only by submit, memo save or 消す.
 
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import type { Card } from "../shared/types";
+import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "./custom-chips";
 import { $ } from "./dom";
 import { speechLang, t } from "./i18n";
 import { SpeechController, type SpeechCtor } from "./speech";
@@ -73,6 +74,9 @@ export interface DrawerCardState {
 export class VoiceDrawer {
   private selected = new Set<string>();
   private labels: string[];
+  private customLabels: string[];
+  private addFormOpen = false;
+  private addError: string | null = null;
   private speech: SpeechController;
   private cardState: DrawerCardState | null = null;
   private currentCard: Card | undefined;
@@ -86,24 +90,21 @@ export class VoiceDrawer {
     speechCtor?: SpeechCtor | null,
   ) {
     this.labels = quickChips();
-    this.labels.forEach((label, i) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip";
-      b.textContent = label;
-      b.dataset.chip = label;
-      b.setAttribute("data-testid", `quick-chip-${i}`);
-      b.setAttribute("aria-pressed", "false");
-      b.setAttribute("aria-label", t("drawer.chipAria", { label }));
-      b.addEventListener("click", () => this.toggleChip(label, b));
-      els.chips.appendChild(b);
-    });
+    this.customLabels = loadCustomChips();
+    this.renderChips();
     els.close.addEventListener("click", () => this.close());
     bindBackdropDismiss(els.backdrop, () => this.close());
     els.noteSave.addEventListener("click", () => this.saveNote());
     els.noteClear.addEventListener("click", () => this.clearNote());
     els.send.addEventListener("click", () => this.submit());
     els.input.addEventListener("input", () => this.refreshSend());
+    document.addEventListener("swipedeck:custom-chips", () => {
+      this.customLabels = loadCustomChips();
+      const valid = new Set(this.allLabels());
+      for (const s of [...this.selected]) if (!valid.has(s)) this.selected.delete(s);
+      this.renderChips();
+      this.refreshSend();
+    });
     this.speech = new SpeechController({
       btn: els.voiceBtn,
       statusEl: els.voiceStatus,
@@ -123,10 +124,11 @@ export class VoiceDrawer {
     return !this.els.backdrop.hidden;
   }
 
-  refreshLocale(): void {
-    const selectedIndexes = this.labels.flatMap((label, i) => this.selected.has(label) ? [i] : []);
-    this.labels = quickChips();
-    this.selected = new Set(selectedIndexes.map((i) => this.labels[i]).filter((v): v is string => !!v));
+  private allLabels(): string[] {
+    return [...this.labels, ...this.customLabels];
+  }
+
+  private renderChips(): void {
     this.els.chips.replaceChildren();
     this.labels.forEach((label, i) => {
       const b = document.createElement("button");
@@ -140,6 +142,146 @@ export class VoiceDrawer {
       b.addEventListener("click", () => this.toggleChip(label, b));
       this.els.chips.appendChild(b);
     });
+
+    this.customLabels.forEach((label, i) => {
+      const wrap = document.createElement("span");
+      wrap.className = "chip-custom-wrap";
+      wrap.setAttribute("data-testid", `custom-chip-wrap-${i}`);
+
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip chip-custom";
+      b.textContent = label;
+      b.dataset.chip = label;
+      b.dataset.customChip = "true";
+      b.setAttribute("data-testid", `custom-chip-${i}`);
+      b.setAttribute("aria-pressed", String(this.selected.has(label)));
+      b.setAttribute("aria-label", t("drawer.chipAria", { label }));
+      b.addEventListener("click", () => this.toggleChip(label, b));
+
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "chip-remove";
+      rm.textContent = "×";
+      rm.setAttribute("data-testid", `custom-chip-remove-${i}`);
+      rm.setAttribute("aria-label", t("drawer.chipRemoveAria", { label }));
+      rm.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.selected.delete(label);
+        this.customLabels = removeCustomChip(label);
+        this.addError = null;
+        this.renderChips();
+        this.refreshSend();
+        document.dispatchEvent(new CustomEvent("swipedeck:custom-chips"));
+      });
+
+      wrap.append(b, rm);
+      this.els.chips.appendChild(wrap);
+    });
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "chip chip-add";
+    addBtn.textContent = t("drawer.chipAdd");
+    addBtn.setAttribute("data-testid", "quick-chip-add");
+    addBtn.setAttribute("aria-label", t("drawer.chipAddAria"));
+    addBtn.setAttribute("aria-expanded", String(this.addFormOpen));
+    addBtn.disabled = !this.addFormOpen && this.customLabels.length >= CUSTOM_CHIPS_MAX;
+    addBtn.addEventListener("click", () => {
+      this.addFormOpen = !this.addFormOpen;
+      this.addError = null;
+      this.renderChips();
+      if (this.addFormOpen) {
+        this.els.chips.querySelector<HTMLInputElement>("[data-testid=custom-chip-input]")?.focus();
+      }
+    });
+    this.els.chips.appendChild(addBtn);
+
+    if (this.addFormOpen) {
+      const form = document.createElement("div");
+      form.className = "chip-add-form";
+      form.setAttribute("data-testid", "custom-chip-form");
+
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "chip-add-input";
+      inp.maxLength = CUSTOM_CHIP_MAX_LEN;
+      inp.placeholder = t("drawer.chipAddPlaceholder");
+      inp.setAttribute("aria-label", t("drawer.chipAddPlaceholder"));
+      inp.setAttribute("data-testid", "custom-chip-input");
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn ink sm";
+      saveBtn.textContent = t("drawer.chipAddSave");
+      saveBtn.setAttribute("data-testid", "custom-chip-save");
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn paper sm";
+      cancelBtn.textContent = t("drawer.chipAddCancel");
+      cancelBtn.setAttribute("data-testid", "custom-chip-cancel");
+
+      const commitAdd = () => {
+        const res = addCustomChip(inp.value, { builtIn: this.labels });
+        this.customLabels = res.chips;
+        if (!res.added) {
+          if (res.reason === "limit") this.addError = t("drawer.chipLimit", { max: CUSTOM_CHIPS_MAX });
+          else if (res.reason === "duplicate") this.addError = t("drawer.chipDuplicate");
+          else this.addError = null;
+          this.renderChips();
+          this.els.chips.querySelector<HTMLInputElement>("[data-testid=custom-chip-input]")?.focus();
+          return;
+        }
+        this.addFormOpen = false;
+        this.addError = null;
+        this.renderChips();
+        document.dispatchEvent(new CustomEvent("swipedeck:custom-chips"));
+      };
+
+      saveBtn.addEventListener("click", commitAdd);
+      cancelBtn.addEventListener("click", () => {
+        this.addFormOpen = false;
+        this.addError = null;
+        this.renderChips();
+      });
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.repeat && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          commitAdd();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          this.addFormOpen = false;
+          this.addError = null;
+          this.renderChips();
+        }
+      });
+
+      form.append(inp, saveBtn, cancelBtn);
+      this.els.chips.appendChild(form);
+    }
+
+    if (this.addError) {
+      const msg = document.createElement("p");
+      msg.className = "chip-add-msg";
+      msg.setAttribute("role", "status");
+      msg.setAttribute("data-testid", "custom-chip-msg");
+      msg.textContent = this.addError;
+      this.els.chips.appendChild(msg);
+    }
+  }
+
+  refreshLocale(): void {
+    const selectedBuiltIn = this.labels.flatMap((label, i) => (this.selected.has(label) ? [i] : []));
+    const selectedCustom = this.customLabels.filter((label) => this.selected.has(label));
+    this.labels = quickChips();
+    this.customLabels = loadCustomChips();
+    this.selected = new Set([
+      ...selectedBuiltIn.map((i) => this.labels[i]).filter((v): v is string => !!v),
+      ...selectedCustom.filter((v) => this.customLabels.includes(v)),
+    ]);
+    this.renderChips();
     if (this.currentCard) {
       this.els.target.textContent = t("drawer.target", {
         bot: this.currentCard.botName,
@@ -150,9 +292,9 @@ export class VoiceDrawer {
     this.speech.refreshIdle();
   }
 
-  /** Selected chip labels in display order. */
+  /** Selected chip labels in display order (built-in first, then custom). */
   selectedChips(): string[] {
-    return this.labels.filter((c) => this.selected.has(c));
+    return this.allLabels().filter((c) => this.selected.has(c));
   }
 
   /**
@@ -161,10 +303,14 @@ export class VoiceDrawer {
    */
   open(card: Card | undefined, state: DrawerCardState | string = ""): void {
     this.currentCard = card;
+    this.customLabels = loadCustomChips();
+    this.addFormOpen = false;
+    this.addError = null;
     const st: DrawerCardState = typeof state === "string" ? { note: state } : state;
     this.cardState = typeof state === "string" ? null : state;
-    this.selected = new Set((st.draftChips ?? []).filter((c) => this.labels.includes(c)));
-    this.els.chips.querySelectorAll<HTMLElement>("button[data-chip]").forEach((b) => b.setAttribute("aria-pressed", String(this.selected.has(b.dataset.chip ?? ""))));
+    const valid = this.allLabels();
+    this.selected = new Set((st.draftChips ?? []).filter((c) => valid.includes(c)));
+    this.renderChips();
     this.els.input.value = st.draftNote ?? st.note;
     this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
     this.els.noteSave.disabled = !card;

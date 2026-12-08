@@ -1,0 +1,465 @@
+// Phase 2 Web UI/UX E2E suite + 8 retina (@2x) visual captures into .jade/web-next-shots/.
+// Covers: Before/After comparison slider (card + fullscreen + 3+ pair selector + gesture arbitration),
+// Queue Zero active-work monitor (populated + empty), Bot filter chips + 30m local snooze + restore,
+// Custom quick-reply chips (Comment drawer + Clarify sheet + XSS textContent guard),
+// Settings QR 1-second connect panel + Claude Code hook guide, and Desktop 1280x800 layout.
+
+import { chromium, type Browser, type Page } from "playwright-core";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { encodePng } from "../../scripts/build";
+import { startServer } from "../../src/server/index";
+import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
+
+const ROOT = resolve(import.meta.dir, "../..");
+const SHOTS = join(ROOT, ".jade", "web-next-shots");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function chromePath(): string {
+  const candidates = [
+    process.env.SWIPEDECK_CHROME,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    Bun.which("google-chrome"),
+    Bun.which("chromium"),
+    Bun.which("chrome"),
+  ];
+  const found = candidates.find((c) => c && existsSync(c));
+  if (!found) throw new Error("Chrome/Chromium executable not found; set SWIPEDECK_CHROME.");
+  return found;
+}
+
+function expect(cond: unknown, msg: string): asserts cond {
+  if (!cond) throw new Error(msg);
+}
+
+/** Renders a crisp monochrome architectural specimen PNG for Before/After comparison visuals. */
+function makeSpecimenPng(variant: "before" | "after" | "alt", width = 640, height = 360): Buffer {
+  const px = new Uint8Array(width * height * 4);
+  const fillRect = (x0: number, y0: number, w: number, h: number, r: number, g: number, b: number) => {
+    const x1 = Math.min(width, Math.max(0, Math.round(x0 + w)));
+    const y1 = Math.min(height, Math.max(0, Math.round(y0 + h)));
+    for (let y = Math.max(0, Math.round(y0)); y < y1; y++) {
+      for (let x = Math.max(0, Math.round(x0)); x < x1; x++) {
+        const i = (y * width + x) * 4;
+        px[i] = r;
+        px[i + 1] = g;
+        px[i + 2] = b;
+        px[i + 3] = 255;
+      }
+    }
+  };
+
+  if (variant === "before") {
+    // Light wireframed legacy layout
+    fillRect(0, 0, width, height, 232, 233, 236);
+    fillRect(0, 0, width, 54, 210, 212, 216);
+    fillRect(28, 18, 140, 18, 92, 96, 102);
+    fillRect(28, 76, 584, 72, 246, 246, 248);
+    fillRect(44, 94, 260, 16, 48, 50, 54);
+    fillRect(44, 120, 420, 10, 128, 132, 138);
+    fillRect(28, 164, 584, 72, 246, 246, 248);
+    fillRect(44, 182, 210, 16, 48, 50, 54);
+    fillRect(44, 208, 380, 10, 128, 132, 138);
+    fillRect(28, 252, 584, 72, 246, 246, 248);
+    fillRect(44, 270, 290, 16, 48, 50, 54);
+    fillRect(44, 296, 320, 10, 128, 132, 138);
+  } else if (variant === "after") {
+    // Smoked Slate dark refined two-column layout
+    fillRect(0, 0, width, height, 28, 29, 32);
+    fillRect(0, 0, width, 54, 38, 40, 44);
+    fillRect(28, 18, 180, 18, 238, 240, 244);
+    fillRect(520, 14, 92, 26, 238, 240, 244);
+    // Left hero card
+    fillRect(28, 76, 344, 252, 44, 46, 51);
+    fillRect(48, 98, 220, 22, 244, 244, 246);
+    fillRect(48, 134, 290, 12, 168, 172, 178);
+    fillRect(48, 156, 250, 12, 142, 146, 152);
+    fillRect(48, 266, 164, 38, 242, 242, 244);
+    // Right metric tiles
+    fillRect(390, 76, 222, 118, 44, 46, 51);
+    fillRect(410, 98, 120, 14, 168, 172, 178);
+    fillRect(410, 126, 140, 38, 244, 244, 246);
+    fillRect(390, 210, 222, 118, 44, 46, 51);
+    fillRect(410, 232, 130, 14, 168, 172, 178);
+    fillRect(410, 260, 156, 38, 200, 204, 210);
+  } else {
+    // Alt warm stone specimen
+    fillRect(0, 0, width, height, 218, 212, 202);
+    fillRect(28, 28, 584, 304, 236, 231, 222);
+    fillRect(54, 58, 260, 28, 62, 54, 44);
+    fillRect(54, 108, 532, 120, 202, 194, 182);
+    fillRect(54, 252, 220, 44, 62, 54, 44);
+  }
+  return encodePng(width, height, px);
+}
+
+async function captureRetina(page: Page, filename: string): Promise<void> {
+  const outPath = join(SHOTS, filename);
+  await page.screenshot({ path: outPath, animations: "disabled" });
+  const bytes = await Bun.file(outPath).arrayBuffer();
+  const view = new DataView(bytes);
+  const pngW = view.getUint32(16, false);
+  const expectedW = (await page.evaluate(() => window.innerWidth)) * 2;
+  expect(pngW === expectedW, `${filename} width=${pngW}, expected @2x=${expectedW}`);
+}
+
+async function setSkin(page: Page, scheme: "smoke", mode: "dark" | "light"): Promise<void> {
+  await page.evaluate(
+    ([s, m]) => {
+      const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme: string; mode: string }) => void } };
+      w.swipedeckPrefs?.set({ scheme: s, mode: m });
+    },
+    [scheme, mode] as const,
+  );
+  await sleep(100);
+}
+
+async function main(): Promise<void> {
+  mkdirSync(SHOTS, { recursive: true });
+  const tmp = mkdtempSync(join(tmpdir(), "swipedeck-phase2-"));
+  const beforePath = join(tmp, "before-layout.png");
+  const afterPath = join(tmp, "after-layout.png");
+  const altPath = join(tmp, "alt-layout.png");
+  writeFileSync(beforePath, makeSpecimenPng("before"));
+  writeFileSync(afterPath, makeSpecimenPng("after"));
+  writeFileSync(altPath, makeSpecimenPng("alt"));
+
+  const inboxToken = "phase2-inbox-test-token".padEnd(43, "x");
+  const liveSrv = startServer({
+    host: "127.0.0.1",
+    port: 0,
+    providers: "inbox",
+    inboxToken,
+    inboxStorePath: null,
+    historyStorePath: null,
+    lexiconPath: join(tmp, "lexicon.md"),
+    mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
+    allowedHosts: buildAllowedHosts(""),
+  });
+  const demoSrv = startServer({
+    host: "127.0.0.1",
+    port: 0,
+    demoMode: true,
+    allowedHosts: buildAllowedHosts(""),
+  });
+
+  const liveBase = `http://127.0.0.1:${liveSrv.server.port}`;
+  const demoBase = `http://127.0.0.1:${demoSrv.server.port}`;
+
+  const postAsk = async (ask: Record<string, unknown>): Promise<string> => {
+    const res = await fetch(`${liveBase}/api/inbox/asks`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${inboxToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        options: [
+          { label: "新案を採用", effect: "2カラム構成に更新する", reversible: true, recommended: true },
+          { label: "旧案を維持", effect: "現行レイアウトのままにする", reversible: true },
+        ],
+        ...ask,
+      }),
+    });
+    const body = (await res.json()) as { cardId?: string; error?: string };
+    expect(res.status === 201 && body.cardId, `postAsk failed: ${body.error ?? res.status}`);
+    return body.cardId!;
+  };
+
+  let browser: Browser | null = null;
+  try {
+    const compareCardId = await postAsk({
+      agent: "DesignBot",
+      title: "トップ画面の Before / After レイアウト比較",
+      decide: "新しい 2 カラム Smoked Slate 案に切り替えるか",
+      stopped: "デザイン確定待ちでフロント実装が停止中",
+      media: [
+        { path: beforePath, name: "before-layout.png" },
+        { path: afterPath, name: "after-layout.png" },
+        { path: altPath, name: "alt-layout.png" },
+      ],
+    });
+    const buildCardId = await postAsk({
+      agent: "BuildBot",
+      title: "CI キャッシュキー更新",
+      decide: "Bun 依存キャッシュのキーをロックファイル基準に変えるか",
+      stopped: "PR マージ前の最終確認待ち",
+      options: [
+        { label: "キャッシュキーを更新", effect: "bun.lock ハッシュで再ビルド時間を短縮する", reversible: true, recommended: true },
+        { label: "現行キーを維持", effect: "既存のキャッシュ設定のまま進める", reversible: true },
+      ],
+    });
+    const designCard2Id = await postAsk({
+      agent: "DesignBot",
+      title: "ダークモード境界線コントラスト調整",
+      decide: "カード枠線を 1px hairline のまま明度だけ +6% 上げるか",
+    });
+
+    browser = await chromium.launch({
+      executablePath: chromePath(),
+      headless: true,
+      args: ["--disable-gpu"],
+    });
+
+    const mobileCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      screen: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+    });
+    const page = await mobileCtx.newPage();
+    const pageErrors: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+
+    await page.goto(liveBase, { waitUntil: "load" });
+    await page.waitForFunction(() => document.body.dataset.ready === "1");
+    await setSkin(page, "smoke", "dark");
+
+    // -----------------------------------------------------------------------
+    // 1. Feature 1: Before/After Image Comparison Slider + Gesture Arbitration
+    // -----------------------------------------------------------------------
+    expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === compareCardId, "card 1 is compare card");
+    expect(await page.locator("[data-testid=media-view-toggle]").isVisible(), "media mode toggle visible for >=2 images");
+    await page.locator("[data-testid=media-view-compare]").click();
+    await page.waitForSelector("[data-testid=compare-slider]");
+    expect((await page.getAttribute("[data-testid=compare-slider]", "data-pct")) === "50", "slider starts at 50%");
+    expect(await page.locator("[data-testid=compare-pair-bar]").isVisible(), "3+ images show pair selector");
+
+    // Horizontal drag across slider MUST NOT swipe/commit the card
+    const sliderBox = (await page.locator("[data-testid=compare-slider]").boundingBox())!;
+    expect(sliderBox && sliderBox.width > 120, "slider has non-trivial width");
+    await page.mouse.move(sliderBox.x + sliderBox.width * 0.5, sliderBox.y + sliderBox.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(sliderBox.x + sliderBox.width * 0.36, sliderBox.y + sliderBox.height * 0.5, { steps: 10 });
+    await page.mouse.up();
+    await sleep(120);
+
+    const draggedPct = Number(await page.getAttribute("[data-testid=compare-slider]", "data-pct"));
+    expect(draggedPct >= 28 && draggedPct <= 44, `slider moved mid-drag (got ${draggedPct}%)`);
+    expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === compareCardId, "slider drag did NOT commit/swipe card");
+    expect(await page.locator("#undoToast").isHidden(), "slider drag triggered zero undo toast / decision");
+
+    // Capture 1 & 2: Compare slider Dark + Light (390x844 @2x)
+    await captureRetina(page, "compare-slider-mobile-dark.png");
+    await setSkin(page, "smoke", "light");
+    await captureRetina(page, "compare-slider-mobile-light.png");
+    await setSkin(page, "smoke", "dark");
+
+    // Keyboard ArrowRight / ArrowLeft adjusts handle without committing card
+    await page.locator("[data-testid=compare-handle]").focus();
+    const beforeKeyPct = Number(await page.getAttribute("[data-testid=compare-slider]", "data-pct"));
+    await page.keyboard.press("ArrowRight");
+    await sleep(60);
+    const afterRightPct = Number(await page.getAttribute("[data-testid=compare-slider]", "data-pct"));
+    expect(afterRightPct > beforeKeyPct, `ArrowRight moved handle (${beforeKeyPct} -> ${afterRightPct})`);
+    expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === compareCardId, "ArrowRight on slider did NOT commit card");
+
+    // 3+ image pair selector switches After image cleanly
+    await page.locator("[data-testid=compare-select-after]").selectOption("2");
+    await sleep(80);
+    expect((await page.textContent("[data-testid=compare-pill-after]"))?.includes("alt-layout.png"), "3+ pair selector updated After image");
+
+    // Fullscreen comparison slider
+    await page.locator("[data-testid=compare-expand-btn]").click();
+    await page.waitForSelector("[data-testid=fs-compare-slider]");
+    const fsBox = (await page.locator("[data-testid=fs-compare-slider]").boundingBox())!;
+    await page.mouse.move(fsBox.x + fsBox.width * 0.5, fsBox.y + fsBox.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(fsBox.x + fsBox.width * 0.72, fsBox.y + fsBox.height * 0.5, { steps: 8 });
+    await page.mouse.up();
+    await sleep(80);
+    const fsPct = Number(await page.getAttribute("[data-testid=fs-compare-slider]", "data-pct"));
+    expect(fsPct >= 62 && fsPct <= 80, `fullscreen slider moved smoothly (${fsPct}%)`);
+    expect(await page.locator("#fs").isVisible(), "fullscreen remained open during slider drag");
+    await page.locator("[data-testid=fs-close-btn]").click();
+    await page.waitForSelector("#fs", { state: "hidden" });
+
+    // Switch back to side-by-side strip to verify toggle works both ways
+    await page.locator("[data-testid=media-view-strip]").click();
+    await page.waitForSelector("[data-testid=card-media-strip]");
+
+    // -----------------------------------------------------------------------
+    // 2. Feature 3: Bot Filter Chips & 30-Minute Local Snooze
+    // -----------------------------------------------------------------------
+    expect(await page.locator("[data-testid=bot-filter-bar]").isVisible(), "Bot filter chips shown when >=2 cards from >=2 bots");
+    expect((await page.textContent("[data-testid=bot-filter-all]"))?.includes("3"), "All chip shows (3)");
+    expect(await page.locator("[data-testid=bot-filter-DesignBot]").isVisible(), "DesignBot filter chip visible");
+    expect(await page.locator("[data-testid=bot-filter-BuildBot]").isVisible(), "BuildBot filter chip visible");
+
+    await page.locator("[data-testid=bot-filter-BuildBot]").click();
+    await sleep(80);
+    expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === buildCardId, "BuildBot filter isolates BuildBot card");
+    expect((await page.textContent("#qCount")) === "1", "remaining count reflects filtered view");
+    await page.locator("[data-testid=bot-filter-all]").click();
+    await sleep(80);
+    expect((await page.textContent("#qCount")) === "3", "All filter restores full count");
+
+    // Snooze card 1 locally for 30 minutes (sends NOTHING to server)
+    await page.locator("[data-testid=card-snooze-btn]").click();
+    await sleep(120);
+    expect((await page.textContent("#qCount")) === "2", "snooze hides card locally (count 3 -> 2)");
+    expect(await page.locator("[data-testid=header-snooze-pill]").isVisible(), "header snooze restore pill appears");
+    expect((await page.textContent("[data-testid=header-snooze-pill]"))?.includes("1"), "header snooze pill shows 1 snoozed");
+    const serverAsksAfterSnooze = (await fetch(`${liveBase}/api/inbox/asks?status=pending`, {
+      headers: { authorization: `Bearer ${inboxToken}` },
+    }).then((r) => r.json())) as { asks: Array<{ cardId: string }> };
+    expect(serverAsksAfterSnooze.asks.length === 3, "snooze sent NOTHING to server (all 3 asks remain pending)");
+
+    // Capture 3: Bot filter chips + snooze button & restore pill (390x844 @2x dark)
+    await page.locator("#arenaMsg").evaluate((el) => {
+      (el as HTMLElement).hidden = true;
+    });
+    await captureRetina(page, "filter-snooze-mobile-dark.png");
+
+    // Restore snoozed card in 1 tap
+    await page.locator("[data-testid=header-snooze-pill]").click();
+    await sleep(100);
+    expect((await page.textContent("#qCount")) === "3", "1-tap restore brings snoozed card back");
+    expect(await page.locator("[data-testid=header-snooze-pill]").isHidden(), "header snooze pill hides once restored");
+
+    // -----------------------------------------------------------------------
+    // 3. Feature 4: Custom Quick-Reply Chips (Comment Drawer + Clarify Sheet)
+    // -----------------------------------------------------------------------
+    await page.locator("[data-testid=dock-comment-btn]").click();
+    await page.waitForSelector("#drawerBackdrop:not([hidden])");
+
+    // Add 2 clean custom chips + test XSS payload rendered strictly as text
+    for (const phrase of ["スクショも添えて", "本番前に最終確認", "<img src=x onerror=alert(1)>"]) {
+      await page.locator("[data-testid=quick-chip-add]").click();
+      await page.locator("[data-testid=custom-chip-input]").fill(phrase);
+      await page.locator("[data-testid=custom-chip-save]").click();
+      await sleep(50);
+    }
+    expect((await page.locator("#drawerChips img").count()) === 0, "XSS payload rendered strictly with textContent (0 <img>)");
+    expect((await page.locator("[data-testid=custom-chip-2]").textContent()) === "<img src=x onerror=alert(1)>", "hostile text stays plain text");
+    // Remove the XSS test chip via its × button
+    await page.locator("[data-testid=custom-chip-remove-2]").click();
+    await sleep(50);
+    expect((await page.locator("[data-testid=custom-chip-2]").count()) === 0, "custom chip removed via × button");
+    // Select first custom chip so drawer shows active custom chip state
+    await page.locator("[data-testid=custom-chip-0]").click();
+    await sleep(50);
+
+    // Capture 5: Comment drawer with custom chips + "+ 追加" (390x844 @2x dark)
+    await page.locator("#arenaMsg").evaluate((el) => {
+      (el as HTMLElement).hidden = true;
+    });
+    await captureRetina(page, "custom-chips-drawer-dark.png");
+
+    // Verify custom chips also persist and work inside Clarify sheet
+    await page.locator("[data-testid=comment-close-btn]").click();
+    await page.waitForSelector("#drawerBackdrop", { state: "hidden" });
+    await page.locator("[data-testid=open-clarify-btn]").click();
+    await page.waitForSelector("#clarifyBackdrop:not([hidden])");
+    expect((await page.locator("[data-testid=clarify-custom-chip-0]").textContent()) === "スクショも添えて", "custom chips synced to Clarify sheet");
+    await page.locator("[data-testid=clarify-custom-chip-0]").click();
+    expect((await page.locator("[data-testid=clarify-note]").inputValue()).includes("スクショも添えて"), "tapping custom chip inserts into Clarify note");
+    await page.locator("[data-testid=clarify-close-btn]").click();
+    await page.waitForSelector("#clarifyBackdrop", { state: "hidden" });
+
+    // -----------------------------------------------------------------------
+    // 4. Feature 5: Settings QR 1-Second Connect Panel & Claude Hook Guide
+    // -----------------------------------------------------------------------
+    await page.locator("[data-testid=open-settings-btn]").click();
+    await page.waitForSelector("#settingsBackdrop:not([hidden])");
+    await page.locator("[data-testid=settings-qr-guide-summary]").click();
+    await page.waitForSelector("[data-testid=settings-qr-svg] svg.qr-svg");
+    expect((await page.locator("[data-testid=settings-qr-svg] script, [data-testid=settings-qr-svg] foreignObject").count()) === 0, "QR SVG has zero script/foreignObject");
+    expect((await page.textContent("[data-testid=settings-qr-url]")) === liveBase, "QR URL is sanitized origin only");
+    expect((await page.textContent("[data-testid=settings-qr-note]"))?.includes("トークン"), "QR reassurance note visible");
+
+    await page.locator("[data-testid=settings-mcp-guide-summary]").click();
+    await sleep(80);
+    const hookJson = await page.textContent("[data-testid=mcp-claude-hook-json]");
+    expect(hookJson?.includes("hook claude") && !hookJson.includes(inboxToken), "Settings MCP guide shows token-free Claude hook snippet");
+
+    // Scroll Settings body so the full QR panel & Claude Hook guide are clearly framed together
+    await page.evaluate(() => {
+      const qr = document.getElementById("settingsQrGuide")!;
+      qr.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    await sleep(120);
+
+    // Capture 6 & 7: Settings QR & Hook guide Dark + Light (390x844 @2x)
+    await captureRetina(page, "settings-qr-hook-dark.png");
+    await setSkin(page, "smoke", "light");
+    await captureRetina(page, "settings-qr-hook-light.png");
+    await setSkin(page, "smoke", "dark");
+    await page.locator("[data-testid=settings-close-btn]").click();
+    await page.waitForSelector("#settingsBackdrop", { state: "hidden" });
+
+    // -----------------------------------------------------------------------
+    // 5. Feature 2 (Empty activeWork): Snooze all 3 live cards -> Queue Zero stays minimal
+    // -----------------------------------------------------------------------
+    for (const _ of [compareCardId, buildCardId, designCard2Id]) {
+      await page.locator("[data-testid=card-snooze-btn]").click();
+      await sleep(70);
+    }
+    await page.waitForSelector("#queueZero:not([hidden])");
+    await sleep(150);
+    expect(await page.locator("[data-testid=qz-active-work]").isHidden(), "Queue Zero renders NOTHING extra when activeWork is empty");
+    expect(await page.locator("[data-testid=qz-snooze-pill]").isVisible(), "Queue Zero shows snooze restore pill");
+    await page.locator("[data-testid=qz-snooze-pill]").click();
+    await page.waitForSelector("#card:not([hidden])");
+
+    // -----------------------------------------------------------------------
+    // 6. Feature 2 (Populated activeWork): Demo server Queue Zero active-work monitor
+    // -----------------------------------------------------------------------
+    const demoPage = await mobileCtx.newPage();
+    demoPage.on("pageerror", (e) => pageErrors.push(e.message));
+    await demoPage.goto(demoBase, { waitUntil: "load" });
+    await demoPage.waitForFunction(() => document.body.dataset.ready === "1");
+    await setSkin(demoPage, "smoke", "dark");
+    // Filter to BuildBot (0 pending cards in demo deck) -> Queue Zero renders immediately & fetches /api/summary?mode=demo
+    await demoPage.locator("[data-testid=bot-led-BuildBot]").click();
+    await demoPage.waitForSelector("#queueZero:not([hidden])");
+    await demoPage.waitForSelector("[data-testid=qz-active-work]:not([hidden])");
+    const workItems = await demoPage.locator("[data-testid=qz-work-item]").count();
+    expect(workItems === 2, `Queue Zero active-work monitor shows 2 demo items (got ${workItems})`);
+    const workText = (await demoPage.textContent("[data-testid=qz-active-work]")) ?? "";
+    expect(workText.includes("BuildBot") && workText.includes("ReleaseBot"), "Active-work monitor renders BuildBot & ReleaseBot");
+
+    // Capture 4: Queue Zero with active-work monitor populated (390x844 @2x dark)
+    await captureRetina(demoPage, "queue-zero-active-work-dark.png");
+    await demoPage.close();
+    await mobileCtx.close();
+
+    // -----------------------------------------------------------------------
+    // 7. Capture 8: Desktop 1280x800 overview (@2x dark)
+    // -----------------------------------------------------------------------
+    const desktopCtx = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      screen: { width: 1280, height: 800 },
+      deviceScaleFactor: 2,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+    });
+    const dPage = await desktopCtx.newPage();
+    dPage.on("pageerror", (e) => pageErrors.push(e.message));
+    await dPage.goto(liveBase, { waitUntil: "load" });
+    await dPage.waitForFunction(() => document.body.dataset.ready === "1");
+    await setSkin(dPage, "smoke", "dark");
+    await dPage.locator("[data-testid=media-view-compare]").click();
+    await dPage.waitForSelector("[data-testid=compare-slider]");
+    const dSlider = (await dPage.locator("[data-testid=compare-slider]").boundingBox())!;
+    await dPage.mouse.move(dSlider.x + dSlider.width * 0.5, dSlider.y + dSlider.height * 0.5);
+    await dPage.mouse.down();
+    await dPage.mouse.move(dSlider.x + dSlider.width * 0.42, dSlider.y + dSlider.height * 0.5, { steps: 6 });
+    await dPage.mouse.up();
+    await sleep(100);
+    await captureRetina(dPage, "desktop-1280-overview-dark.png");
+    await desktopCtx.close();
+
+    expect(pageErrors.length === 0, `zero page errors expected, got: ${pageErrors.join("; ")}`);
+    console.log("✓ phase2-web-ui.e2e.ts passed (all Phase 2 features + 8 retina @2x captures verified)");
+  } finally {
+    await browser?.close();
+    liveSrv.server.stop(true);
+    demoSrv.server.stop(true);
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+await main();

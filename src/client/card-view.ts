@@ -24,6 +24,13 @@ export interface CardUi {
   draftChips?: string[];
   /** Per-block <details class="card-code-block"> open state (index 0 defaults open across re-renders). */
   codeOpen?: Record<number, boolean>;
+  /** Multi-image view mode ("strip" side-by-side vs "compare" Before/After slider). */
+  mediaView?: "strip" | "compare";
+  /** Indices into comparable image attachments for Before/After comparison. */
+  compareA?: number;
+  compareB?: number;
+  /** Current comparison slider split percentage (0..100). */
+  comparePct?: number;
 }
 
 export function newCardUi(): CardUi {
@@ -511,8 +518,40 @@ function inCardBottomRow(card: Card, ui: CardUi, pos: CardPosition): HTMLElement
   return row;
 }
 
+function clockIcon(): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "13");
+  svg.setAttribute("height", "13");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const circle = document.createElementNS(NS, "circle");
+  circle.setAttribute("cx", "12");
+  circle.setAttribute("cy", "12");
+  circle.setAttribute("r", "9");
+  const hand = document.createElementNS(NS, "polyline");
+  hand.setAttribute("points", "12 7 12 12 15.5 14");
+  svg.append(circle, hand);
+  return svg;
+}
+
+export interface RenderCardCallbacks {
+  onMediaChange?: () => void;
+}
+
 /** Fills `root` (the #card article) with the architectural card. */
-export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos: CardPosition = { index: 1, total: 1 }): void {
+export function renderCardContent(
+  root: HTMLElement,
+  card: Card,
+  ui: CardUi,
+  pos: CardPosition = { index: 1, total: 1 },
+  callbacks?: RenderCardCallbacks,
+): void {
   const media = card.media[0];
   const compact = card.media.length > 0;
   root.classList.toggle("text", !compact);
@@ -548,7 +587,11 @@ export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos
   face.setAttribute("data-testid", "card-bot-avatar");
 
   const actions = el("div", "head-actions");
+  const snoozeBtn = tapButton("snooze", "pill-act pill-snooze", "", t("card.snoozeAria"), "card-snooze-btn");
+  snoozeBtn.title = t("card.snooze30m");
+  snoozeBtn.appendChild(clockIcon());
   actions.append(
+    snoozeBtn,
     tapButton("original", "pill-act", t("card.original"), t("card.originalAria"), "card-original-btn"),
   );
 
@@ -585,7 +628,20 @@ export function renderCardContent(root: HTMLElement, card: Card, ui: CardUi, pos
     scroll.appendChild(r);
   }
 
-  const mediaBlock = renderCardMedia(card);
+  const mediaBlock = renderCardMedia(card, {
+    viewMode: ui.mediaView,
+    compareA: ui.compareA,
+    compareB: ui.compareB,
+    comparePct: ui.comparePct,
+    onPctChange: (pct) => {
+      ui.comparePct = pct;
+    },
+    onPairChange: (beforeIdx, afterIdx) => {
+      ui.compareA = beforeIdx;
+      ui.compareB = afterIdx;
+      callbacks?.onMediaChange?.();
+    },
+  });
   if (mediaBlock) {
     if (card.media.length === 1 && media && media.kind !== "audio" && media.aspect < 1) root.classList.add("has-portrait");
     scroll.appendChild(mediaBlock);

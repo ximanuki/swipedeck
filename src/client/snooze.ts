@@ -1,0 +1,140 @@
+// Client-side 30-minute local card snooze store (localStorage only; sends nothing to the server).
+// Stores `{ [cardId]: expiresAtEpochMs }`, automatically prunes expired entries, and supports 1-tap restore.
+
+export const SNOOZE_STORAGE_KEY = "swipedeck.snoozed";
+export const SNOOZE_DURATION_MS = 30 * 60_000;
+
+export interface SnoozeStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+function defaultStorage(): SnoozeStorage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export type SnoozeMap = Record<string, number>;
+
+/** Parses a raw JSON snooze map, retaining only finite future timestamps (> now). */
+export function parseSnoozeMap(raw: string | null | undefined, now = Date.now()): { map: SnoozeMap; pruned: boolean } {
+  if (!raw) return { map: {}, pruned: false };
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { map: {}, pruned: true };
+    const map: SnoozeMap = {};
+    let pruned = false;
+    for (const [id, until] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof id === "string" && id.length > 0 && typeof until === "number" && Number.isFinite(until) && until > now) {
+        map[id] = until;
+      } else {
+        pruned = true;
+      }
+    }
+    return { map, pruned };
+  } catch {
+    return { map: {}, pruned: true };
+  }
+}
+
+export class SnoozeStore {
+  private map: SnoozeMap = {};
+  private readonly storage: SnoozeStorage | null;
+
+  constructor(storage: SnoozeStorage | null = defaultStorage(), now = Date.now()) {
+    this.storage = storage;
+    this.reload(now);
+  }
+
+  /** Reloads from storage and prunes any expired entries. */
+  reload(now = Date.now()): SnoozeMap {
+    let raw: string | null = null;
+    try {
+      raw = this.storage?.getItem(SNOOZE_STORAGE_KEY) ?? null;
+    } catch {
+      raw = null;
+    }
+    const { map, pruned } = parseSnoozeMap(raw, now);
+    this.map = map;
+    if (pruned) this.save();
+    return { ...this.map };
+  }
+
+  private save(): void {
+    if (!this.storage) return;
+    try {
+      const keys = Object.keys(this.map);
+      if (keys.length === 0 && typeof this.storage.removeItem === "function") {
+        this.storage.removeItem(SNOOZE_STORAGE_KEY);
+      } else {
+        this.storage.setItem(SNOOZE_STORAGE_KEY, JSON.stringify(this.map));
+      }
+    } catch {
+      /* private mode / quota */
+    }
+  }
+
+  /** Hides `cardId` locally until `now + durationMs` (default 30 minutes). */
+  snooze(cardId: string, now = Date.now(), durationMs = SNOOZE_DURATION_MS): number {
+    this.pruneExpired(now);
+    const until = now + Math.max(1, durationMs);
+    this.map[cardId] = until;
+    this.save();
+    return until;
+  }
+
+  /** Removes entries whose expiry has elapsed (<= now). Returns restored card IDs. */
+  pruneExpired(now = Date.now()): string[] {
+    const expired: string[] = [];
+    for (const [id, until] of Object.entries(this.map)) {
+      if (!Number.isFinite(until) || until <= now) {
+        expired.push(id);
+        delete this.map[id];
+      }
+    }
+    if (expired.length > 0) this.save();
+    return expired;
+  }
+
+  /** Returns true when `cardId` is currently snoozed at `now`. */
+  isSnoozed(cardId: string, now = Date.now()): boolean {
+    this.pruneExpired(now);
+    const until = this.map[cardId];
+    return typeof until === "number" && until > now;
+  }
+
+  /** Returns active snoozed card IDs after pruning expired entries. */
+  activeIds(now = Date.now()): Set<string> {
+    this.pruneExpired(now);
+    return new Set(Object.keys(this.map));
+  }
+
+  /** Restores all snoozed cards immediately. Returns previously snoozed card IDs. */
+  restoreAll(): string[] {
+    const ids = Object.keys(this.map);
+    if (ids.length === 0) return [];
+    this.map = {};
+    this.save();
+    return ids;
+  }
+
+  /** Earliest future expiry timestamp (ms), or null if no cards are snoozed. */
+  nextExpiry(now = Date.now()): number | null {
+    this.pruneExpired(now);
+    let earliest: number | null = null;
+    for (const until of Object.values(this.map)) {
+      if (until > now && (earliest === null || until < earliest)) earliest = until;
+    }
+    return earliest;
+  }
+
+  /** Snapshot of the current snooze map. */
+  entries(now = Date.now()): SnoozeMap {
+    this.pruneExpired(now);
+    return { ...this.map };
+  }
+}

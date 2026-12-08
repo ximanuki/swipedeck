@@ -1,6 +1,7 @@
 // Fullscreen viewer wiring: controller construction and the viewer-only gesture map (swipe =
 // previous / next / dismiss, tap closes, double-tap / pinch zoom). It never decides the card.
 
+import { isCompareDragging } from "./compare-slider";
 import { $ } from "./dom";
 import { FullscreenController } from "./fullscreen";
 import type { Fx } from "./fx";
@@ -26,13 +27,19 @@ export function createFullscreen(): FullscreenController {
     strip: $("fsStrip"),
     hint: $("fsHint"),
     rotateBtn: $("fsRotate") as HTMLButtonElement,
+    compareBtn: document.getElementById("fsCompare") as HTMLButtonElement | null,
     zoomResetBtn: $("fsZoomReset") as HTMLButtonElement,
     zoomVal: $("fsZoomVal"),
   });
 }
 
 export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: () => boolean): GestureTracker {
-  const fsTracker = new GestureTracker({ edges: () => fs.gestureEdges(), zoomable: true, config: { zoomEpsilon: 1.05 } });
+  const fsTracker = new GestureTracker({
+    edges: () => fs.gestureEdges(),
+    zoomable: true,
+    config: { zoomEpsilon: 1.05 },
+    isBlocked: isCompareDragging,
+  });
   let fsTapCloseTimer = 0;
   function clearFsTapClose(): void {
     window.clearTimeout(fsTapCloseTimer);
@@ -61,7 +68,7 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
           break;
         case "tap":
           fs.setStage(0, 0, 0, true);
-          if (!downTarget?.closest(".fs-video-shell, .fs-audio-shell, .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, button, input")) {
+          if (!downTarget?.closest(".fs-video-shell, .fs-audio-shell, .fs-compare-shell, .cmp-slider, .cmp-pair-bar, [data-compare-surface], .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, button, input, select")) {
             clearFsTapClose();
             if (fs.isZoomableMedia) {
               fsTapCloseTimer = window.setTimeout(() => {
@@ -115,14 +122,18 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
       }
     },
     {
-      // Interactive player controls inside fullscreen handle their own pointer/touch scrubbing cleanly (passive .au-panel areas still flick!).
-      skip: (target) => !!target.closest(".mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, button, input, select, textarea, a"),
+      // Interactive player controls and Before/After comparison sliders inside fullscreen handle their own pointer/touch scrubbing cleanly.
+      skip: (target) => !!target.closest(".mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, .cmp-slider, .cmp-pair-bar, [data-compare-surface], button, input, select, textarea, a"),
     },
   );
 
   $("fsRotate").addEventListener("click", (e) => {
     e.stopPropagation();
     fs.toggleRotate();
+  });
+  document.getElementById("fsCompare")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    fs.toggleCompare();
   });
   $("fsZoomReset").addEventListener("click", (e) => {
     e.stopPropagation();

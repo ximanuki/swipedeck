@@ -3,18 +3,20 @@
 // Feature modules: api, i18n, sse, speech, media-card, rail, drag-ui, confirm, pointer, toast, banner,
 // sheets/{settings,lexicon,clarify,history,hold,original}.
 
-import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction } from "../shared/types";
+import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, SummaryActiveWork } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
 import { choiceForPick, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
-import { postAction, fetchQueue } from "./api";
+import { fetchQueue, fetchSummary, postAction } from "./api";
 import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { activeChoices, fitCard, isSequence, newCardUi, renderCardContent, type CardUi } from "./card-view";
+import { isCompareDragging } from "./compare-slider";
 import { attachDirectConfirm, cancelActiveHold, initConfirm } from "./confirm";
 import { $ } from "./dom";
 import { DragUi } from "./drag-ui";
+import type { FullscreenOpenOptions } from "./fullscreen";
 import { bindFullscreenInput, createFullscreen } from "./fs-input";
 import { Fx } from "./fx";
 import { GestureTracker, type EdgeAvailability } from "./gestures";
@@ -30,11 +32,12 @@ import { initOriginalSheet, openOriginal } from "./sheets/original";
 import { initSettingsSheet, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
 import { initHistorySheet } from "./sheets/history";
 import { renderLedBar, updateRailFade } from "./rail";
+import { SnoozeStore } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { UndoQueue } from "./undo";
 import { drawerElements, VoiceDrawer } from "./voice-drawer";
-import { renderQueueZeroView, syncDock } from "./deck-view";
+import { renderBotFilterBar, renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
 import { bindDeckKeys } from "./keyboard";
 
 // ---------------------------------------------------------------------------
@@ -52,6 +55,8 @@ document.documentElement.lang = getLocale();
 if (getLocale() !== "ja") applyI18n(document);
 
 const state = new DeckState();
+const snoozeStore = new SnoozeStore();
+state.setSnoozedIds(snoozeStore.activeIds());
 const fx = new Fx($("fxLayer"), app);
 if (window.swipedeckPrefs) fx.soundOn = window.swipedeckPrefs.get().sound;
 bindSfxWarmup(fx);
@@ -63,6 +68,12 @@ let loaded = false;
 let loading = false;
 let awaitingBot = 0;
 let refreshAfterLoad = false;
+let summaryMode: "live" | "demo" = "live";
+let activeWork: SummaryActiveWork[] = [];
+let summaryInFlight = false;
+let lastSummaryFetchAt = 0;
+let wasQueueZeroVisible = false;
+let snoozeTimer: number | null = null;
 /** "x" while a horizontally-arbitrated swipe runs inside the scrollable card body (no up/down edges). */
 let axisLock: "x" | null = null;
 const countdown = createCountdownTicker({ cardEl, currentCardId: () => state.current()?.id });
@@ -87,12 +98,76 @@ function edgesOf(card: Card | undefined): EdgeAvailability {
 const dragUi = new DragUi({ fs, fx, choicesOf, stepOf: (card) => uiOf(card).step });
 const stopInlineAudio = (except?: HTMLMediaElement | null): void => stopInlineAudioIn(cardEl, except);
 
-function openViewer(card: Card, startIndex = 0): void {
+function openViewer(card: Card, startIndex = 0, opts?: FullscreenOpenOptions): void {
   cancelActiveHold();
   countdown.stop();
   stopInlineAudio();
   fsTracker.resetZoom();
-  fs.open(card, startIndex);
+  fs.open(card, startIndex, opts);
+}
+
+function scheduleSnoozeExpiry(): void {
+  if (snoozeTimer !== null) {
+    window.clearTimeout(snoozeTimer);
+    snoozeTimer = null;
+  }
+  const next = snoozeStore.nextExpiry();
+  if (next === null) return;
+  const waitMs = Math.min(2_147_483_647, Math.max(50, next - Date.now() + 50));
+  snoozeTimer = window.setTimeout(() => {
+    snoozeTimer = null;
+    syncSnoozedState();
+  }, waitMs);
+}
+
+function syncSnoozedState(): void {
+  const expired = snoozeStore.pruneExpired();
+  state.setSnoozedIds(snoozeStore.activeIds());
+  scheduleSnoozeExpiry();
+  if (expired.length > 0 && loaded && !busy) render();
+}
+
+function snoozeCurrentCard(card: Card): void {
+  if (busy) return;
+  cancelActiveHold();
+  stopInlineAudio();
+  snoozeStore.snooze(card.id);
+  state.setSnoozedIds(snoozeStore.activeIds());
+  scheduleSnoozeExpiry();
+  fx.lockTick();
+  fx.vibrate(8);
+  showMessage(t("snooze.hidden"), "ok", 2800);
+  render();
+}
+
+function restoreAllSnoozed(): void {
+  const restored = snoozeStore.restoreAll();
+  state.setSnoozedIds(new Set());
+  scheduleSnoozeExpiry();
+  if (restored.length > 0) {
+    fx.lockTick();
+    fx.vibrate(6);
+    showMessage(t("snooze.restored"), "ok", 2600);
+  }
+  render();
+}
+
+async function refreshSummary(force = false): Promise<void> {
+  if (summaryInFlight) return;
+  if (!force && Date.now() - lastSummaryFetchAt < 1500) return;
+  summaryInFlight = true;
+  try {
+    const res = await fetchSummary(summaryMode);
+    activeWork = Array.isArray(res.activeWork) ? res.activeWork : [];
+    lastSummaryFetchAt = Date.now();
+    if (!state.current() && loaded) {
+      renderQueueZeroView(qzEl, state, loaded, awaitingBot, activeWork);
+    }
+  } catch {
+    /* keep Queue Zero calm if summary polling fails */
+  } finally {
+    summaryInFlight = false;
+  }
 }
 
 const undoQ = new UndoQueue<Pending>({
@@ -209,7 +284,11 @@ function renderCard(card: Card | undefined): void {
   cardEl.dataset.mode = card.mode;
   cardEl.setAttribute("aria-label", t("card.tapDecisionAria", { bot: card.botName, n: card.itemNumber, title: card.title }));
   cardEl.replaceChildren();
-  renderCardContent(cardEl, card, uiOf(card), state.filteredPosition());
+  renderCardContent(cardEl, card, uiOf(card), state.filteredPosition(), {
+    onMediaChange: () => {
+      if (!busy) renderCard(state.current());
+    },
+  });
   countdown.start(card);
   const strip = cardEl.querySelector<HTMLElement>(".card-media-strip");
   if (strip) attachDragScroll(strip);
@@ -228,7 +307,12 @@ function renderCard(card: Card | undefined): void {
 }
 
 function renderQueueZero(): void {
-  renderQueueZeroView(qzEl, state, loaded, awaitingBot);
+  const qzVisible = !state.current() && loaded;
+  renderQueueZeroView(qzEl, state, loaded, awaitingBot, activeWork);
+  if (qzVisible && !wasQueueZeroVisible) {
+    void refreshSummary(true);
+  }
+  wasQueueZeroVisible = qzVisible;
 }
 
 function render(): void {
@@ -236,16 +320,20 @@ function render(): void {
   app.dataset.mode = "live";
   $("qCount").textContent = String(state.remaining());
   syncSettingsUi();
-  renderLedBar(state, (bot) => {
+  const applyFilter = (bot: string | null) => {
     state.setFilter(bot);
     render();
-  });
+  };
+  renderLedBar(state, applyFilter);
+  const botFilterBar = document.getElementById("botFilterBar");
+  if (botFilterBar) renderBotFilterBar(botFilterBar, state, applyFilter);
+  renderSnoozePills(state.snoozedCount());
   const card = state.current();
   dragUi.renderPills(card);
   if (!busy) renderCard(card);
   renderQueueZero();
   syncDockControls();
-  updateAppBadge(state.cards.length);
+  updateAppBadge(state.unsnoozed().length);
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +488,25 @@ function cardAction(btn: HTMLElement): void {
     case "original":
       openOriginal(card);
       break;
+    case "snooze":
+      snoozeCurrentCard(card);
+      break;
+    case "media-view-strip":
+      ui.mediaView = "strip";
+      render();
+      break;
+    case "media-view-compare":
+      ui.mediaView = "compare";
+      render();
+      break;
+    case "open-media-compare":
+      openViewer(card, 0, {
+        compare: true,
+        compareA: ui.compareA,
+        compareB: ui.compareB,
+        comparePct: ui.comparePct,
+      });
+      break;
     case "note":
       openDrawer();
       break;
@@ -463,7 +570,11 @@ function recoverableTap(downTarget: HTMLElement | null, info: PointerInfo): HTML
   return info.x >= r.left - TAP_RECOVER_PAD && info.x <= r.right + TAP_RECOVER_PAD && info.y >= r.top - TAP_RECOVER_PAD && info.y <= r.bottom + TAP_RECOVER_PAD ? btn : null;
 }
 
-const cardTracker = new GestureTracker({ edges: () => edgesOf(state.current()), zoomable: false });
+const cardTracker = new GestureTracker({
+  edges: () => edgesOf(state.current()),
+  zoomable: false,
+  isBlocked: isCompareDragging,
+});
 bindPointer(
   cardEl,
   cardTracker,
@@ -497,7 +608,7 @@ bindPointer(
     onDown: (target) => {
       if (target.closest("[data-act='prev-card'], [data-act='next-card']")) cancelActiveHold();
     },
-    skip: (target) => !!target.closest(".card-media-strip, a[href], .card-links, button:not([data-tap]), [data-hold-confirm], .card-code-block summary, .card-code-block .code-pre"),
+    skip: (target) => !!target.closest(".card-media-strip, .cmp-slider, .cmp-pair-bar, .cm-mode-toggle, [data-compare-surface], a[href], .card-links, button:not([data-tap]), [data-hold-confirm], .card-code-block summary, .card-code-block .code-pre"),
     arbitrate: (target) => (cardEl.dataset.overflow === "true" ? target.closest<HTMLElement>(".card-scroll") : null),
     onAxis: (axis) => {
       axisLock = axis;
@@ -528,6 +639,8 @@ $("refreshQueue").addEventListener("click", () => {
   fx.lockTick();
   void load();
 });
+document.getElementById("headerSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
+document.getElementById("queueZeroSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
 
 bindDeckKeys({
   sheetOpen,
@@ -561,14 +674,23 @@ const liveSync = createLiveSync({
   onRefresh: () => void load({ background: true }),
   onStatus: updateLiveConnectionStatus,
   isLoaded: () => loaded,
+  onHealth: (health) => {
+    summaryMode = health.demoMode === true ? "demo" : "live";
+    if (!state.current() && loaded) void refreshSummary(true);
+  },
+  onSummaryEvent: () => {
+    if (!state.current() && loaded) void refreshSummary(true);
+  },
 });
 
 bindLifecycle({
   onPageHide: () => void undoQ.flushAll(),
   onVisible: () => {
     void undoQ.reconcileNow();
+    syncSnoozedState();
     liveSync.schedule(1500);
     countdown.start(state.current());
+    if (!state.current() && loaded) void refreshSummary(true);
   },
   onHidden: () => countdown.stop(),
 });
@@ -611,10 +733,13 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (fs.isOpen && state.current()?.id !== viewing) fs.close();
     }
     loaded = true;
+    state.setSnoozedIds(snoozeStore.activeIds());
+    scheduleSnoozeExpiry();
     void loadLexicon();
     if (data.errors.length) showMessage(t("load.partial", { err: data.errors[0]! }), "error");
     else if (!background) showMessage(null);
     render();
+    if (!state.current()) void refreshSummary(true);
     if (background && added.length) notifyArrival(fx, added);
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";

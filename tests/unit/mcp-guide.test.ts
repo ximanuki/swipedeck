@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { TOKEN_PLACEHOLDER } from "../../src/cli";
-import { buildHttpMcpSnippet, buildMcpEndpoint, MCP_DOCTOR_CMD, MCP_TOKEN_PLACEHOLDER, MCP_TOKEN_PRINT_CMD } from "../../src/shared/mcp-guide";
+import { buildClaudeHookSettingsSnippet, buildHttpMcpSnippet, buildMcpEndpoint, CLAUDE_HOOK_CMD, MCP_DOCTOR_CMD, MCP_TOKEN_PLACEHOLDER, MCP_TOKEN_PRINT_CMD } from "../../src/shared/mcp-guide";
 
 describe("in-app MCP connection guide helpers", () => {
   test("buildMcpEndpoint constructs ${origin}/mcp and strips trailing slashes", () => {
@@ -27,5 +27,18 @@ describe("in-app MCP connection guide helpers", () => {
     });
     expect(raw).not.toMatch(/\/Users\/|100\.\d+\.\d+\.\d+|\.ts\.net/);
     expect(raw).toContain(MCP_TOKEN_PLACEHOLDER);
+  });
+
+  test("buildClaudeHookSettingsSnippet returns valid token-free hook JSON", () => {
+    const raw = buildClaudeHookSettingsSnippet();
+    const parsed = JSON.parse(raw) as {
+      hooks?: { PreToolUse?: Array<{ matcher?: string; hooks?: Array<{ type?: string; command?: string; timeout?: number }> }> };
+    };
+    const entry = parsed.hooks?.PreToolUse?.[0];
+    expect(entry?.matcher).toBe("Bash|Write|Edit");
+    expect(entry?.hooks?.[0]?.type).toBe("command");
+    expect(entry?.hooks?.[0]?.command).toBe(CLAUDE_HOOK_CMD);
+    expect(CLAUDE_HOOK_CMD).toContain("hook claude");
+    expect(raw).not.toMatch(/Bearer|TOKEN|\/Users\/|100\.\d+\.\d+\.\d+|\.ts\.net/);
   });
 });

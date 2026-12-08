@@ -46,7 +46,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   const ledbar = $("ledbar");
   const counts = state.countsByBot();
   ledbar.replaceChildren();
-  const total = state.cards.length;
+  const total = state.unsnoozed().length;
   const all = document.createElement("button");
   all.type = "button";
   all.className = "led led-all";

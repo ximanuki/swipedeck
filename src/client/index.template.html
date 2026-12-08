@@ -29,6 +29,7 @@
         </svg>
       </div>
       <span class="q-count" data-testid="queue-count" role="status" aria-label="残り件数" data-i18n-aria="html.remaining"><span data-i18n="html.remainingShort">残</span> <b id="qCount">0</b></span>
+      <button type="button" class="snooze-pill" id="headerSnoozePill" data-testid="header-snooze-pill" hidden></button>
     </div>
     <div class="top-right">
       <button type="button" class="icon-btn" id="refreshQueue" data-testid="refresh-queue-btn" aria-label="最新の判断待ちを再取得" data-i18n-aria="html.refresh">
@@ -44,6 +45,7 @@
   </header>
 
   <nav class="ledbar" id="ledbar" data-testid="bot-led-bar" aria-label="Bot の状態と絞り込み" data-i18n-aria="html.ledbar"></nav>
+  <nav class="bot-filter-bar" id="botFilterBar" data-testid="bot-filter-bar" aria-label="Bot で絞り込む" data-i18n-aria="filter.barAria" hidden></nav>
 
   <main class="arena" id="arena" data-testid="swipe-arena" aria-label="スワイプ領域" data-i18n-aria="html.arena">
     <div class="dir-pill dt-up" id="dtUp" data-testid="dt-up" role="note" aria-label="上" data-i18n-aria="drag.up">↑</div>
@@ -58,11 +60,13 @@
       <div class="qz-mark" aria-hidden="true">0</div>
       <h2 class="qz-title">QUEUE ZERO</h2>
       <p class="qz-sub" id="qzSub">判断待ちはすべて片付きました。</p>
+      <button type="button" class="snooze-pill qz-snooze-pill" id="queueZeroSnoozePill" data-testid="qz-snooze-pill" hidden></button>
       <div class="qz-bots" id="qzBots" aria-hidden="true"></div>
       <dl class="qz-stats">
        <div><dt data-i18n="html.processed">処理済み</dt><dd id="qzDone">0</dd></div>
        <div><dt data-i18n="html.maxCombo">最大コンボ</dt><dd id="qzCombo">0</dd></div>
       </dl>
+      <section class="qz-active-work" id="activeWorkPanel" data-testid="qz-active-work" hidden></section>
       <div class="qz-actions">
         <button type="button" class="btn ink" id="qzRefresh" data-testid="qz-refresh-btn" aria-label="キューを再取得" data-i18n="html.refresh" data-i18n-aria="html.queueRefresh">再取得</button>
         <button type="button" class="btn paper" id="qzHistory" data-testid="qz-history-btn" aria-label="回答履歴を開く" data-i18n="qz.history" data-i18n-aria="qz.historyAria">回答履歴</button>
@@ -124,6 +128,7 @@
     <div class="fs-controls">
       <span class="fs-hint" id="fsHint" data-testid="fs-hint" role="note" aria-label="全画面の操作" data-i18n-aria="html.fullscreenControls">左右フリックで切替・下フリックで閉じる</span>
       <div class="fs-pills">
+        <button type="button" class="fs-pill" id="fsCompare" data-testid="fs-compare-btn" aria-pressed="false" data-i18n="fullscreen.compare" hidden>比較</button>
         <button type="button" class="fs-pill" id="fsRotate" data-testid="fs-rotate-btn" aria-label="縦横切替" data-i18n="fullscreen.switchOrientation">縦横切替</button>
         <button type="button" class="fs-pill" id="fsZoomReset" data-testid="fs-zoom-reset-btn" aria-label="等倍に戻す" hidden><span data-i18n="fullscreen.zoomReset">等倍戻す</span> <b id="fsZoomVal">1.0×</b></button>
         <button type="button" class="fs-pill accent" id="fsComment" data-testid="fs-comment-btn" aria-label="コメント・メモを開く" data-i18n="dock.comment" data-i18n-aria="html.commentOpen">コメント</button>
@@ -403,6 +408,25 @@
         </button>
       </div>
 
+      <details class="mcp-guide qr-guide" id="settingsQrGuide" data-testid="settings-qr-guide">
+        <summary class="mcp-guide-summary" data-testid="settings-qr-guide-summary">
+          <span class="mcp-guide-title" data-i18n="settings.qrTitle">スマホを QR でつなぐ</span>
+          <span class="mcp-guide-badge">QR</span>
+        </summary>
+        <div class="mcp-guide-body qr-guide-body">
+          <p class="mcp-guide-intro" data-i18n="settings.qrIntro">同じ Wi-Fi / Tailscale 上のスマホで読み取ると SWIPEDECK をすぐ開けます。</p>
+          <div class="qr-stage" id="settingsQrSvg" data-testid="settings-qr-svg" role="img" aria-label="接続用 QR コード" data-i18n-aria="settings.qrAria"></div>
+          <div class="mcp-guide-sec">
+            <div class="mcp-guide-row-head">
+              <span class="mcp-guide-label" data-i18n="settings.qrUrlLabel">接続 URL（オリジンのみ）</span>
+              <button type="button" class="mcp-copy-btn" id="qrCopyUrlBtn" data-qr-copy="url" data-testid="qr-copy-url" data-i18n="settings.mcpCopy">コピー</button>
+            </div>
+            <code class="mcp-code-line" id="settingsQrUrl" data-testid="settings-qr-url"></code>
+          </div>
+          <p class="mcp-guide-note qr-reassurance" id="settingsQrNote" data-testid="settings-qr-note" data-i18n="settings.qrReassurance">URL のみ埋め込み（トークンや認証情報は含まれません）</p>
+        </div>
+      </details>
+
       <details class="mcp-guide" id="settingsMcpGuide" data-testid="settings-mcp-guide">
         <summary class="mcp-guide-summary" data-testid="settings-mcp-guide-summary">
           <span class="mcp-guide-title" data-i18n="settings.mcpGuideTitle">他の AI をつなぐ（MCP）</span>
@@ -410,6 +434,15 @@
         </summary>
         <div class="mcp-guide-body">
           <p class="mcp-guide-intro" data-i18n="settings.mcpGuideIntro">SWIPEDECK は待ち受け側の MCP サーバーです。Claude Code・Codex・Cursor・OpenCode などの AI ツール側に一度だけ登録すると、確認カードが届きます。</p>
+
+          <div class="mcp-guide-sec">
+            <div class="mcp-guide-row-head">
+              <span class="mcp-guide-label" data-i18n="settings.mcpHookLabel">Claude Code 実行許可フック（swipedeck hook claude）</span>
+              <button type="button" class="mcp-copy-btn" data-mcp-copy="claude-hook" data-testid="mcp-copy-claude-hook" data-i18n="settings.mcpCopy">コピー</button>
+            </div>
+            <pre class="mcp-code-pre"><code id="mcpClaudeHookJson" data-testid="mcp-claude-hook-json"></code></pre>
+            <p class="mcp-guide-note" data-i18n="settings.mcpHookNote">トークンは ~/.swipedeck/inbox-token を自動参照するため、設定ファイルへの記載不要です。</p>
+          </div>
 
           <div class="mcp-guide-sec">
             <div class="mcp-guide-row-head">
@@ -511,6 +544,7 @@
         </div>
       </section>
       <label class="dr-label" for="clarifyNote" data-i18n="clarify.noteLabel">ひとこと（任意）</label>
+      <div class="dr-chips clarify-chips" id="clarifyQuickChips" data-testid="clarify-quick-chips" role="group" aria-label="ひとこと定型文" data-i18n-aria="clarify.quickChipsAria"></div>
       <textarea id="clarifyNote" data-testid="clarify-note" rows="2" placeholder="例: 結局、私は何をすればいい？" aria-label="補足" data-i18n-placeholder="clarify.notePlaceholder" data-i18n-aria="clarify.noteAria"></textarea>
       <div class="dr-voice">
         <button type="button" class="voice-btn" id="clarifyVoiceBtn" data-testid="clarify-voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="clarifyVoiceBtnText" data-i18n="voice.label">音声入力</span></button>

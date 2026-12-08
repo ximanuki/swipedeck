@@ -8,6 +8,7 @@
 // A press that never leaves the dead zone stays a tap, so [data-tap] controls inside the scroll body
 // (single media, options, inline audio) activate exactly as in normal mode.
 
+import { isCompareDragging } from "./compare-slider";
 import type { GestureEvent, GestureTracker } from "./gestures";
 
 /** Per-gesture facts for tap recovery: travel high-water mark, duration and release point. */
@@ -73,10 +74,11 @@ export function bindPointer(
   };
 
   el.addEventListener("pointerdown", (e) => {
+    if (isCompareDragging()) return;
     const target = e.target as HTMLElement;
     opts.onDown?.(target);
-    // Native details toggling and horizontal code scrolling own these gestures; never start a card swipe.
-    if (target.closest(".card-code-block summary, .card-code-block .code-pre")) return;
+    // Native details toggling, horizontal code scrolling, and image comparison sliders own these gestures; never start a card swipe.
+    if (target.closest(".card-code-block summary, .card-code-block .code-pre, [data-compare-surface], .cmp-slider, .cmp-pair-bar, .cm-mode-toggle")) return;
     if (opts.skip?.(target, e)) return;
     downTarget = target;
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -87,6 +89,7 @@ export function bindPointer(
     handle(tracker.down(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, infoOf(e, false));
   });
   el.addEventListener("pointermove", (e) => {
+    if (isCompareDragging()) return;
     const a = arb.get(e.pointerId);
     if (a) {
       if (a.axis === "y") return;
@@ -112,6 +115,7 @@ export function bindPointer(
     handle(tracker.move(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, info);
   });
   el.addEventListener("pointerup", (e) => {
+    if (isCompareDragging() && !live.has(e.pointerId)) return;
     const a = endArb(e.pointerId);
     if (a?.axis === "y") return;
     const info = infoOf(e, true);

@@ -129,6 +129,8 @@ export interface TrackerOptions {
   edges: () => EdgeAvailability;
   zoomable: boolean;
   config?: Partial<GestureConfig>;
+  /** Optional external drag guard (e.g. active image comparison slider drag). */
+  isBlocked?: () => boolean;
 }
 
 /**
@@ -185,6 +187,7 @@ export class GestureTracker {
   }
 
   down(id: number, x: number, y: number, t: number): GestureEvent {
+    if (this.opts.isBlocked?.()) return { kind: "none" };
     this.pts.set(id, { x, y, sx: x, sy: y, t0: t });
     if (this.pts.size === 1) {
       this.lastLocked = null;
@@ -216,6 +219,7 @@ export class GestureTracker {
   }
 
   move(id: number, x: number, y: number, t: number): GestureEvent {
+    if (this.opts.isBlocked?.()) return this.cancel(id);
     const p = this.pts.get(id);
     if (!p) return { kind: "none" };
     p.x = x;

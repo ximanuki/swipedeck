@@ -4,6 +4,7 @@
 // and strict media-lifecycle cleanup on slide change / close.
 
 import type { Card, ChoiceOption, Direction, MediaAsset, MediaKind } from "../shared/types";
+import { clampComparePct, comparableImages, createComparePairBar, createCompareSlider, resetCompareDrag, resolveComparePair } from "./compare-slider";
 import { t } from "./i18n";
 
 /** Landscape visual media (aspect > 1.25) on a portrait viewport is rotated 90° to fill the screen. */
@@ -526,14 +527,26 @@ export interface FullscreenEls {
   strip: HTMLElement;
   hint: HTMLElement;
   rotateBtn: HTMLButtonElement;
+  compareBtn?: HTMLButtonElement | null;
   zoomResetBtn: HTMLButtonElement;
   zoomVal: HTMLElement;
+}
+
+export interface FullscreenOpenOptions {
+  compare?: boolean;
+  compareA?: number;
+  compareB?: number;
+  comparePct?: number;
 }
 
 export class FullscreenController {
   private card: Card | null = null;
   private index = 0;
   private aspect = 1;
+  private compareMode = false;
+  private compareA = 0;
+  private compareB = 1;
+  private comparePct = 50;
   /** User override from 縦横切替. null = automatic. */
   private manualRotate: boolean | null = null;
   rotated = false;
@@ -587,12 +600,29 @@ export class FullscreenController {
   }
 
   get isZoomableMedia(): boolean {
+    if (this.compareMode) return false;
     const m = this.currentMedia;
     return !!m && (m.kind === "image" || m.kind === "svg" || m.kind === "animated-svg");
   }
 
+  get isCompareMode(): boolean {
+    return this.compareMode;
+  }
+
+  get canCompare(): boolean {
+    return comparableImages(this.card?.media ?? []).length >= 2;
+  }
+
   /** Safe viewer-only gesture edges: left = next media, right = prev media, down = close, up = wall. Never decides a card. */
   gestureEdges(): Record<Direction, boolean> {
+    if (this.compareMode) {
+      return {
+        left: false,
+        right: false,
+        down: true,
+        up: false,
+      };
+    }
     return {
       left: this.hasNext,
       right: this.hasPrev,
@@ -611,16 +641,32 @@ export class FullscreenController {
     });
   }
 
-  open(card: Card, startIndex = 0): void {
+  open(card: Card, startIndex = 0, opts: FullscreenOpenOptions = {}): void {
     this.stopActiveMedia();
+    resetCompareDrag();
     this.card = card;
     const total = card.media.length;
     this.index = total > 0 ? Math.max(0, Math.min(total - 1, startIndex)) : 0;
+    const cmpCount = comparableImages(card.media).length;
+    this.compareMode = Boolean(opts.compare) && cmpCount >= 2;
+    const [a, b] = resolveComparePair(cmpCount, opts.compareA, opts.compareB);
+    this.compareA = a;
+    this.compareB = b;
+    this.comparePct = clampComparePct(opts.comparePct ?? 50);
     this.manualRotate = null;
     this.els.root.hidden = false;
     document.body.classList.add("fs-open");
     this.buildFilmstrip();
     this.renderSlide();
+  }
+
+  toggleCompare(): void {
+    if (!this.canCompare) return;
+    resetCompareDrag();
+    this.compareMode = !this.compareMode;
+    this.manualRotate = null;
+    this.renderSlide();
+    this.onSlideChange?.();
   }
 
   go(nextIndex: number): boolean {
@@ -648,7 +694,69 @@ export class FullscreenController {
     if (!card) return;
     const media = card.media[this.index];
     const total = card.media.length;
+    const cmpImgs = comparableImages(card.media);
+    const canCmp = cmpImgs.length >= 2;
+    if (this.els.compareBtn) {
+      this.els.compareBtn.hidden = !canCmp;
+      this.els.compareBtn.setAttribute("aria-pressed", String(this.compareMode && canCmp));
+      this.els.compareBtn.textContent = this.compareMode && canCmp ? t("fullscreen.single") : t("fullscreen.compare");
+    }
     this.els.frame.replaceChildren();
+    if (this.compareMode && canCmp) {
+      const [aIdx, bIdx] = resolveComparePair(cmpImgs.length, this.compareA, this.compareB);
+      this.compareA = aIdx;
+      this.compareB = bIdx;
+      const before = cmpImgs[aIdx]!.asset;
+      const after = cmpImgs[bIdx]!.asset;
+      const shell = document.createElement("div");
+      shell.className = "fs-compare-shell";
+      shell.setAttribute("data-testid", "fs-compare-shell");
+      const slider = createCompareSlider({
+        before,
+        after,
+        initialPct: this.comparePct,
+        variant: "fullscreen",
+        renderAsset: (m) => renderMedia(m),
+        onPctChange: (p) => {
+          this.comparePct = p;
+        },
+      });
+      shell.appendChild(slider.root);
+      if (cmpImgs.length >= 3) {
+        shell.appendChild(
+          createComparePairBar({
+            images: cmpImgs,
+            beforeIdx: aIdx,
+            afterIdx: bIdx,
+            variant: "fullscreen",
+            onChange: (nextA, nextB) => {
+              this.compareA = nextA;
+              this.compareB = nextB;
+              this.renderSlide();
+            },
+          }),
+        );
+      }
+      this.els.frame.appendChild(shell);
+      this.els.frame.setAttribute("aria-label", `${card.title} (${before.name} / ${after.name})`);
+      this.els.frame.dataset.kind = "compare";
+      this.els.root.dataset.mediaKind = "compare";
+      this.els.counter.textContent = `${aIdx + 1} / ${bIdx + 1}`;
+      this.els.counter.hidden = false;
+      this.els.kindBadge.textContent = t("fullscreen.compare");
+      this.els.kindBadge.hidden = false;
+      this.els.title.textContent = `${before.name} ↔ ${after.name}`;
+      this.els.rotateBtn.hidden = true;
+      this.els.hint.textContent = t("fullscreen.hintCompare");
+      this.els.root.dataset.index = String(this.index);
+      this.els.root.dataset.total = String(total);
+      this.els.navRow.hidden = true;
+      this.els.root.classList.remove("has-multi");
+      this.setZoom(1, 0, 0);
+      this.setStage(0, 0, 0, false);
+      this.applyRotation();
+      return;
+    }
     if (media) {
       const canRotate = media.kind === "image" || media.kind === "svg" || media.kind === "animated-svg";
       this.aspect = media.aspect;
@@ -751,6 +859,8 @@ export class FullscreenController {
 
   close(): void {
     this.stopActiveMedia();
+    resetCompareDrag();
+    this.compareMode = false;
     this.els.root.hidden = true;
     this.els.frame.replaceChildren();
     this.els.strip.replaceChildren();

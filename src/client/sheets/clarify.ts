@@ -6,11 +6,12 @@ import type { Card, ClarifyPayload, ClarifyReason } from "../../shared/types";
 import { CLARIFY_REASONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../../shared/types";
 import { cleanWord, sameWord, termCandidates } from "../../shared/clarify";
 import { setSheetAvatar } from "../avatars";
+import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "../custom-chips";
 import { $ } from "../dom";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { SpeechController } from "../speech";
-import { speechLang } from "../i18n";
-import { t } from "../i18n";
+import { speechLang, t } from "../i18n";
+import { quickChips } from "../voice-drawer";
 
 export interface ClarifyDeps {
   current: () => Card | undefined;
@@ -29,6 +30,154 @@ let clarifyReason: ClarifyReason | null = null;
 let clarifyWords: string[] = [];
 let clarifyPicked = new Set<string>();
 let clarifySpeech: SpeechController | null = null;
+let clarifyChipFormOpen = false;
+let clarifyChipError: string | null = null;
+
+function insertClarifyQuickPhrase(label: string): void {
+  const inp = $("clarifyNote") as HTMLTextAreaElement;
+  const cur = inp.value.trim();
+  const next = cur ? `${cur} / ${label}` : label;
+  inp.value = next.slice(0, NOTE_MAX);
+  renderClarify();
+}
+
+function renderClarifyQuickChips(): void {
+  const box = document.getElementById("clarifyQuickChips");
+  if (!box) return;
+  box.replaceChildren();
+  const builtIn = quickChips();
+  const custom = loadCustomChips();
+
+  builtIn.forEach((label, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.textContent = label;
+    b.setAttribute("data-testid", `clarify-quick-chip-${i}`);
+    b.setAttribute("aria-label", t("drawer.chipAria", { label }));
+    b.addEventListener("click", () => insertClarifyQuickPhrase(label));
+    box.appendChild(b);
+  });
+
+  custom.forEach((label, i) => {
+    const wrap = document.createElement("span");
+    wrap.className = "chip-custom-wrap";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip chip-custom";
+    b.textContent = label;
+    b.setAttribute("data-testid", `clarify-custom-chip-${i}`);
+    b.setAttribute("aria-label", t("drawer.chipAria", { label }));
+    b.addEventListener("click", () => insertClarifyQuickPhrase(label));
+
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "chip-remove";
+    rm.textContent = "×";
+    rm.setAttribute("data-testid", `clarify-custom-chip-remove-${i}`);
+    rm.setAttribute("aria-label", t("drawer.chipRemoveAria", { label }));
+    rm.addEventListener("click", (e) => {
+      e.stopPropagation();
+      removeCustomChip(label);
+      clarifyChipError = null;
+      renderClarifyQuickChips();
+      document.dispatchEvent(new CustomEvent("swipedeck:custom-chips"));
+    });
+
+    wrap.append(b, rm);
+    box.appendChild(wrap);
+  });
+
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "chip chip-add";
+  addBtn.textContent = t("drawer.chipAdd");
+  addBtn.setAttribute("data-testid", "clarify-chip-add");
+  addBtn.setAttribute("aria-label", t("drawer.chipAddAria"));
+  addBtn.setAttribute("aria-expanded", String(clarifyChipFormOpen));
+  addBtn.disabled = !clarifyChipFormOpen && custom.length >= CUSTOM_CHIPS_MAX;
+  addBtn.addEventListener("click", () => {
+    clarifyChipFormOpen = !clarifyChipFormOpen;
+    clarifyChipError = null;
+    renderClarifyQuickChips();
+    if (clarifyChipFormOpen) {
+      box.querySelector<HTMLInputElement>("[data-testid=clarify-chip-input]")?.focus();
+    }
+  });
+  box.appendChild(addBtn);
+
+  if (clarifyChipFormOpen) {
+    const form = document.createElement("div");
+    form.className = "chip-add-form";
+    form.setAttribute("data-testid", "clarify-chip-form");
+
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "chip-add-input";
+    inp.maxLength = CUSTOM_CHIP_MAX_LEN;
+    inp.placeholder = t("drawer.chipAddPlaceholder");
+    inp.setAttribute("aria-label", t("drawer.chipAddPlaceholder"));
+    inp.setAttribute("data-testid", "clarify-chip-input");
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn ink sm";
+    saveBtn.textContent = t("drawer.chipAddSave");
+    saveBtn.setAttribute("data-testid", "clarify-chip-save");
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn paper sm";
+    cancelBtn.textContent = t("drawer.chipAddCancel");
+    cancelBtn.setAttribute("data-testid", "clarify-chip-cancel");
+
+    const commit = () => {
+      const res = addCustomChip(inp.value, { builtIn });
+      if (!res.added) {
+        if (res.reason === "limit") clarifyChipError = t("drawer.chipLimit", { max: CUSTOM_CHIPS_MAX });
+        else if (res.reason === "duplicate") clarifyChipError = t("drawer.chipDuplicate");
+        else clarifyChipError = null;
+        renderClarifyQuickChips();
+        box.querySelector<HTMLInputElement>("[data-testid=clarify-chip-input]")?.focus();
+        return;
+      }
+      clarifyChipFormOpen = false;
+      clarifyChipError = null;
+      renderClarifyQuickChips();
+      document.dispatchEvent(new CustomEvent("swipedeck:custom-chips"));
+    };
+
+    saveBtn.addEventListener("click", commit);
+    cancelBtn.addEventListener("click", () => {
+      clarifyChipFormOpen = false;
+      clarifyChipError = null;
+      renderClarifyQuickChips();
+    });
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.repeat && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        commit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        clarifyChipFormOpen = false;
+        clarifyChipError = null;
+        renderClarifyQuickChips();
+      }
+    });
+
+    form.append(inp, saveBtn, cancelBtn);
+    box.appendChild(form);
+  }
+
+  if (clarifyChipError) {
+    const msg = document.createElement("p");
+    msg.className = "chip-add-msg";
+    msg.setAttribute("role", "status");
+    msg.textContent = clarifyChipError;
+    box.appendChild(msg);
+  }
+}
 
 export function closeClarifySheet(): void {
   clarifySpeech?.stop();
@@ -87,11 +236,14 @@ export function openClarify(): void {
   clarifyReason = null;
   clarifyPicked = new Set();
   clarifyWords = termCandidates(card, d.knownWords());
+  clarifyChipFormOpen = false;
+  clarifyChipError = null;
   ($("clarifyNote") as HTMLTextAreaElement).value = "";
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), card.botName);
   $("clarifyTarget").textContent = t("clarify.target", { bot: card.botName, n: card.itemNumber });
   renderClarify();
+  renderClarifyQuickChips();
   d.closeViewer();
   showSheet(clarifyBackdrop);
   $("clarifyBody").scrollTop = 0;
@@ -165,6 +317,12 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     };
     d.send(card, body, t(`clarify.reason.${reason}.title`));
   });
-  document.addEventListener("swipedeck:locale", () => clarifySpeech?.refreshIdle());
+  document.addEventListener("swipedeck:locale", () => {
+    clarifySpeech?.refreshIdle();
+    renderClarifyQuickChips();
+  });
+  document.addEventListener("swipedeck:custom-chips", () => {
+    if (clarifyBackdrop && !clarifyBackdrop.hidden) renderClarifyQuickChips();
+  });
   return clarifyBackdrop;
 }

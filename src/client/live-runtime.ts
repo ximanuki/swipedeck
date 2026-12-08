@@ -3,7 +3,7 @@
 
 import type { Card, ChoiceOption } from "../shared/types";
 import type { DensityMode, FontScale } from "../shared/themes";
-import { fetchHealth } from "./api";
+import { fetchHealth, type HealthResponse } from "./api";
 import { updateCountdownBadge } from "./card-view";
 import { $ } from "./dom";
 import { getNotificationPreference } from "./feature-utils";
@@ -70,6 +70,8 @@ export function createLiveSync(opts: {
   onRefresh: () => void;
   onStatus: (status: "connected" | "connecting" | "offline") => void;
   isLoaded: () => boolean;
+  onHealth?: (health: HealthResponse) => void;
+  onSummaryEvent?: () => void;
 }): LiveSyncController {
   let refreshTimer: number | null = null;
   let automaticRefreshAllowed = false;
@@ -85,7 +87,10 @@ export function createLiveSync(opts: {
 
   const liveEvents = new LiveEventClient({
     onEvent: (ev) => {
-      if (automaticRefreshAllowed && (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved")) schedule();
+      if (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved") {
+        if (automaticRefreshAllowed) schedule();
+        opts.onSummaryEvent?.();
+      }
     },
     onStatus: opts.onStatus,
   });
@@ -94,6 +99,7 @@ export function createLiveSync(opts: {
     liveEvents.start();
     void fetchHealth()
       .then((health) => {
+        opts.onHealth?.(health);
         automaticRefreshAllowed = health.demoMode !== true;
         if (automaticRefreshAllowed && opts.isLoaded()) schedule(0);
       })
@@ -177,7 +183,7 @@ export function bindCardDelegates(opts: {
   cardEl.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     if (target.closest("a[href]")) return;
-    const stripBtn = target.closest<HTMLElement>(".card-media-strip [data-tap]");
+    const stripBtn = target.closest<HTMLElement>(".card-media-strip [data-tap], .cm-mode-toggle [data-tap], .cmp-expand-btn[data-tap]");
     if (stripBtn) {
       opts.onAction(stripBtn);
       return;

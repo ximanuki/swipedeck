@@ -28,6 +28,7 @@ export class DeckState {
   cards: Card[] = [];
   bots: BotStatus[] = [];
   filterBot: string | null = null;
+  snoozedIds: Set<string> = new Set();
   activeCardId: string | null = null;
   history: HistoryEntry[] = [];
   combo = 0;
@@ -80,8 +81,35 @@ export class DeckState {
     return { added, removedIds };
   }
 
+  /** Updates the active client-side snoozed card IDs (purely local; never touches server state). */
+  setSnoozedIds(ids: ReadonlySet<string>): void {
+    const activeBefore = this.current()?.id ?? null;
+    const activeIdxBefore = Math.max(0, this.activeIndex());
+    this.snoozedIds = new Set(ids);
+    const vis = this.visible();
+    if (activeBefore && vis.some((c) => c.id === activeBefore)) {
+      this.activeCardId = activeBefore;
+    } else {
+      this.activeCardId = vis.length ? vis[Math.min(activeIdxBefore, vis.length - 1)]!.id : null;
+    }
+  }
+
+  /** Cards not currently hidden by local 30-minute snooze. */
+  unsnoozed(): Card[] {
+    return this.snoozedIds.size ? this.cards.filter((c) => !this.snoozedIds.has(c.id)) : this.cards;
+  }
+
+  /** Count of currently queued cards hidden by local snooze. */
+  snoozedCount(): number {
+    if (!this.snoozedIds.size) return 0;
+    let n = 0;
+    for (const c of this.cards) if (this.snoozedIds.has(c.id)) n++;
+    return n;
+  }
+
   visible(): Card[] {
-    return this.filterBot ? this.cards.filter((c) => c.botName === this.filterBot) : this.cards;
+    const base = this.unsnoozed();
+    return this.filterBot ? base.filter((c) => c.botName === this.filterBot) : base;
   }
 
   private activeIndex(): number {
@@ -166,8 +194,24 @@ export class DeckState {
 
   countsByBot(): Record<string, number> {
     const out: Record<string, number> = {};
-    for (const c of this.cards) out[c.botName] = (out[c.botName] ?? 0) + 1;
+    for (const c of this.unsnoozed()) out[c.botName] = (out[c.botName] ?? 0) + 1;
     return out;
+  }
+
+  /** Distinct bots with unsnoozed pending cards, in deck order. */
+  botFilterEntries(): Array<{ bot: string; count: number }> {
+    const counts = new Map<string, number>();
+    for (const c of this.unsnoozed()) {
+      counts.set(c.botName, (counts.get(c.botName) ?? 0) + 1);
+    }
+    return [...counts.entries()].map(([bot, count]) => ({ bot, count }));
+  }
+
+  /** Show the monochrome Bot filter chip row when >= 2 unsnoozed cards span >= 2 distinct bots. */
+  shouldShowBotFilterChips(): boolean {
+    const unsnoozed = this.unsnoozed();
+    if (unsnoozed.length < 2) return false;
+    return this.botFilterEntries().length >= 2;
   }
 }
 

@@ -32,6 +32,13 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     }
     const fs = d.fs;
     if (fs.isOpen) {
+      if ((e.target as HTMLElement | null)?.closest?.("[data-compare-surface], [role=slider]")) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          fs.close();
+        }
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         fs.close();
@@ -46,6 +53,8 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
       }
       return;
     }
+    // Focused comparison slider or form inputs own arrow keys and Enter/Space.
+    if ((e.target as HTMLElement | null)?.closest?.("[data-compare-surface], [role=slider], input, textarea, select")) return;
     // Enter / Space on a focused control is that control's own action, never "open the viewer".
     if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement | null)?.closest?.("a[href], button, input, textarea, select, [data-tap], [data-hold-confirm]")) return;
     const dir = ARROWS[e.key];

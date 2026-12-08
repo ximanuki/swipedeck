@@ -22,6 +22,8 @@ let lexPersistent = false;
 let lexPath: string | null = null;
 let lexEditing: string | null = null;
 let lexArmedRemove: string | null = null;
+let lexNoteSaving = false;
+let lexAdding = false;
 
 export function lexiconEntries(): LexiconEntry[] {
   return lexEntries;
@@ -174,9 +176,13 @@ export function initLexiconSheet(d: LexiconDeps): HTMLElement {
       renderLexicon();
       row!.parentElement?.querySelector<HTMLInputElement>("[data-testid=lex-note-input]")?.focus();
     } else if (act === "save") {
+      if (lexNoteSaving) return;
       const v = row!.querySelector<HTMLInputElement>("[data-testid=lex-note-input]")?.value ?? "";
+      lexNoteSaving = true;
       lexEditing = null;
-      void lexOp("note", word, v);
+      void lexOp("note", word, v).finally(() => {
+        lexNoteSaving = false;
+      });
     } else if (act === "remove") {
       if (lexArmedRemove && sameWord(lexArmedRemove, word)) {
         lexArmedRemove = null;
@@ -188,28 +194,42 @@ export function initLexiconSheet(d: LexiconDeps): HTMLElement {
     }
   });
   $("lexBody").addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    if (e.key !== "Enter" || e.repeat || e.isComposing || e.keyCode === 229) return;
+    if (lexNoteSaving) return;
     const inp = (e.target as HTMLElement).closest<HTMLInputElement>("[data-testid=lex-note-input]");
     const word = inp?.closest<HTMLElement>(".lex-row")?.dataset.word;
     if (!inp || !word) return;
     e.preventDefault();
+    lexNoteSaving = true;
     lexArmedRemove = null;
     lexEditing = null;
-    void lexOp("note", word, inp.value);
+    void lexOp("note", word, inp.value).finally(() => {
+      lexNoteSaving = false;
+    });
   });
   const onAddKeydown = (e: KeyboardEvent) => {
-    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    if (e.key !== "Enter" || e.repeat || e.isComposing || e.keyCode === 229) return;
+    if (lexAdding) return;
     e.preventDefault();
     ($("lexAdd") as HTMLButtonElement).click();
   };
   $("lexWord").addEventListener("keydown", onAddKeydown);
   $("lexNoteIn").addEventListener("keydown", onAddKeydown);
   $("lexAdd").addEventListener("click", async () => {
+    if (lexAdding) return;
     const w = cleanWord(($("lexWord") as HTMLInputElement).value);
     if (!w) return;
-    if (await lexOp("add", w, ($("lexNoteIn") as HTMLInputElement).value)) {
-      ($("lexWord") as HTMLInputElement).value = "";
-      ($("lexNoteIn") as HTMLInputElement).value = "";
+    const addBtn = $("lexAdd") as HTMLButtonElement;
+    lexAdding = true;
+    addBtn.disabled = true;
+    try {
+      if (await lexOp("add", w, ($("lexNoteIn") as HTMLInputElement).value)) {
+        ($("lexWord") as HTMLInputElement).value = "";
+        ($("lexNoteIn") as HTMLInputElement).value = "";
+      }
+    } finally {
+      lexAdding = false;
+      addBtn.disabled = false;
     }
   });
   return lexBackdrop;

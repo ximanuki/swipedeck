@@ -3,15 +3,17 @@
 
 import { bindBackdropDismiss } from "../backdrop";
 import { cloneCustomStore, contrastRatio, CUSTOM_ADV_KEYS, DEFAULT_CUSTOM_THEME, DEFAULT_PREFS, getSchemeSpec, isFontScale, isPresetScheme, parseStrictHex, presetToCustomPalette, type ColorSchemeId, type CustomAdvKey, type CustomModePalette, type DensityMode, type FontScale, type ThemeMode, type ThemePrefs } from "../../shared/themes";
-import { buildHttpMcpSnippet, buildMcpEndpoint, MCP_DOCTOR_CMD } from "../../shared/mcp-guide";
+import { buildClaudeHookSettingsSnippet, buildHttpMcpSnippet, buildMcpEndpoint, MCP_DOCTOR_CMD } from "../../shared/mcp-guide";
+import { sanitizeHttpUrl } from "../../shared/links";
 import type {} from "../skin-init";
 import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
-import { applyI18n, getLocale, setLocale, t, type Locale } from "../i18n";
-import { fetchHealth, postTestCard } from "../api";
+import { getLocale, setLocale, t, type Locale } from "../i18n";
+import { fetchConnectQr, fetchHealth, postTestCard } from "../api";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { showMessage } from "../banner";
+import { sanitizeQrSvg } from "../qr-sanitize";
 import { openHistory } from "./history";
 
 export interface SettingsDeps {
@@ -24,10 +26,12 @@ export interface SettingsDeps {
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
 let lastProviders: { orca: boolean; inbox: boolean } | null = null;
+let lastQrUrl: string | null = null;
+let qrLoading = false;
 const copyTimers = new WeakMap<HTMLButtonElement, number>();
 
-function currentOrigin(): string {
-  return typeof window !== "undefined" && window.location?.origin ? window.location.origin : "http://127.0.0.1:4177";
+export function currentOrigin(origin = typeof window !== "undefined" ? window.location?.origin : undefined): string {
+  return origin && origin !== "null" ? origin : "http://127.0.0.1:4177";
 }
 
 function mcpCopyPayload(kind: string): string | null {
@@ -35,10 +39,11 @@ function mcpCopyPayload(kind: string): string | null {
   if (kind === "endpoint") return buildMcpEndpoint(origin);
   if (kind === "doctor") return MCP_DOCTOR_CMD;
   if (kind === "json") return buildHttpMcpSnippet(origin);
+  if (kind === "claude-hook") return buildClaudeHookSettingsSnippet();
   return null;
 }
 
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -47,8 +52,9 @@ async function copyText(text: string): Promise<boolean> {
   } catch {
     /* fall back to execCommand for Android WebView / restricted clipboard contexts */
   }
+  let ta: HTMLTextAreaElement | null = null;
   try {
-    const ta = document.createElement("textarea");
+    ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
     ta.style.position = "fixed";
@@ -58,12 +64,26 @@ async function copyText(text: string): Promise<boolean> {
     document.body.appendChild(ta);
     ta.select();
     ta.setSelectionRange(0, text.length);
-    const ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
-    ta.remove();
-    return ok;
+    return typeof document.execCommand === "function" ? document.execCommand("copy") : false;
   } catch {
     return false;
+  } finally {
+    ta?.remove();
   }
+}
+
+function flashCopyButton(btn: HTMLButtonElement): void {
+  const prev = copyTimers.get(btn);
+  if (prev !== undefined) window.clearTimeout(prev);
+  btn.dataset.copied = "true";
+  btn.textContent = t("settings.mcpCopied");
+  deps.fx?.lockTick();
+  const timer = window.setTimeout(() => {
+    btn.dataset.copied = "false";
+    btn.textContent = t("settings.mcpCopy");
+    copyTimers.delete(btn);
+  }, 1800);
+  copyTimers.set(btn, timer);
 }
 
 function syncMcpGuide(): void {
@@ -74,9 +94,48 @@ function syncMcpGuide(): void {
   if (doctorEl) doctorEl.textContent = MCP_DOCTOR_CMD;
   const jsonEl = document.getElementById("mcpHttpJson");
   if (jsonEl) jsonEl.textContent = buildHttpMcpSnippet(origin);
-  document.querySelectorAll<HTMLButtonElement>("[data-mcp-copy]").forEach((btn) => {
+  const hookEl = document.getElementById("mcpClaudeHookJson");
+  if (hookEl) hookEl.textContent = buildClaudeHookSettingsSnippet();
+  document.querySelectorAll<HTMLButtonElement>("[data-mcp-copy], [data-qr-copy]").forEach((btn) => {
     btn.textContent = t(btn.dataset.copied === "true" ? "settings.mcpCopied" : "settings.mcpCopy");
   });
+}
+
+async function loadConnectQr(): Promise<void> {
+  if (qrLoading) return;
+  const stage = document.getElementById("settingsQrSvg");
+  const urlEl = document.getElementById("settingsQrUrl");
+  if (!stage || !urlEl) return;
+  qrLoading = true;
+  stage.dataset.state = "loading";
+  stage.replaceChildren();
+  const loadingMsg = document.createElement("span");
+  loadingMsg.className = "qr-status";
+  loadingMsg.textContent = t("settings.qrLoading");
+  stage.appendChild(loadingMsg);
+  try {
+    const res = await fetchConnectQr();
+    const safeHref = sanitizeHttpUrl(res.url);
+    const parsedUrl = safeHref ? new URL(safeHref) : null;
+    const safeUrl = parsedUrl && parsedUrl.origin !== "null" ? parsedUrl.origin : null;
+    const safeSvg = sanitizeQrSvg(res.svg);
+    if (!safeUrl || !safeSvg) throw new Error("invalid_qr");
+    lastQrUrl = safeUrl;
+    stage.dataset.state = "ready";
+    stage.replaceChildren(safeSvg);
+    urlEl.textContent = safeUrl;
+  } catch {
+    lastQrUrl = null;
+    stage.dataset.state = "error";
+    stage.replaceChildren();
+    const errMsg = document.createElement("span");
+    errMsg.className = "qr-status";
+    errMsg.textContent = t("settings.qrError");
+    stage.appendChild(errMsg);
+    urlEl.textContent = currentOrigin();
+  } finally {
+    qrLoading = false;
+  }
 }
 
 export function currentPrefs(): ThemePrefs {
@@ -404,18 +463,19 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     const payload = mcpCopyPayload(btn.dataset.mcpCopy ?? "");
     if (!payload) return;
     void copyText(payload).then((ok) => {
-      if (!ok) return;
-      const prev = copyTimers.get(btn);
-      if (prev !== undefined) window.clearTimeout(prev);
-      btn.dataset.copied = "true";
-      btn.textContent = t("settings.mcpCopied");
-      fx.lockTick();
-      const timer = window.setTimeout(() => {
-        btn.dataset.copied = "false";
-        btn.textContent = t("settings.mcpCopy");
-        copyTimers.delete(btn);
-      }, 1800);
-      copyTimers.set(btn, timer);
+      if (ok) flashCopyButton(btn);
+    });
+  });
+
+  const qrGuide = document.getElementById("settingsQrGuide") as HTMLDetailsElement | null;
+  qrGuide?.addEventListener("toggle", () => {
+    if (qrGuide.open) void loadConnectQr();
+  });
+  document.getElementById("qrCopyUrlBtn")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const payload = lastQrUrl || currentOrigin();
+    void copyText(payload).then((ok) => {
+      if (ok) flashCopyButton(btn);
     });
   });
 
@@ -455,8 +515,6 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     const lang = opt.dataset.langOpt;
     if (lang !== "ja" && lang !== "en") return;
     setLocale(lang as Locale);
-    applyI18n(document);
-    syncSettingsUi();
     fx.lockTick();
   });
 
@@ -480,8 +538,6 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     const opt = (e.target as HTMLElement).closest<HTMLElement>("[data-lang-opt]")?.dataset.langOpt;
     if (opt !== "ja" && opt !== "en") return;
     setLocale(opt as Locale);
-    applyI18n(document);
-    syncSettingsUi();
     fx.lockTick();
   });
   $("settingsTestCard").addEventListener("click", async () => {
