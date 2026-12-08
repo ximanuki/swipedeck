@@ -33,7 +33,7 @@ SWIPEDECK はカードを 3 つの層で組みます。
 - **決めること**（必須）：何を決めるかを、専門用語を使わずに一文で書く（40 字まで）。この行が無いと、カードは「Bot の要約なし」になり、原文の問いがそのまま見出しになります。
 - **止まっているもの**：決まらないと何が進まないか。
 - **安心材料**：失敗を報告するときは、それがコードのせいかどうかを書く。
-- **用語**：オーナーが知らないかもしれない言葉と、2 行までの説明。`／` で区切る。
+- **用語**：オーナーが知らないかもしれない言葉と、2 行までの説明。`／` で区切る。すでに辞書に `（言い直し待ち）` で入っている語へ注を付けて送ると、SWIPEDECK が辞書の説明も自動で埋めます。
 
 ## 3. 選択肢の書き方（テキスト記法・日英対応＆構造化 JSON）
 
@@ -209,12 +209,13 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 - **CI** — 変更を自動で確かめる仕組み 〔登録 2026-12-05 · 1 回 · 出典 手動〕
 ```
 
-### 7.1 辞書を読む方法（ファイル・MCP・HTTP）
+### 7.1 辞書を読む・`（言い直し待ち）` を埋める方法（自動反映・ファイル・MCP・HTTP）
 
+- **自動バックフィル（推奨）**：出し直す問いに `用語: 言葉 = 平易な説明`（または MCP / HTTP Inbox の `terms: [{ word, note }]`）を含めると、SWIPEDECK はカード到着時（`POST /api/inbox/asks` および `GET /api/queue`）に辞書の `（言い直し待ち）` 欄を自動で埋めます。既存の説明を上書きしたり、新しい語を勝手に加えたり、`known` を変えたりはしません。
 - **ローカルファイル**：`~/.swipedeck/lexicon.md`（または既存の `~/.agents/owner-lexicon/LEXICON.md`）。
-- **MCP ツール `get_lexicon`**：`section: "all" | "unknown" | "known"` で構造化リストを取得。
+- **MCP ツール `get_lexicon` / `fill_lexicon_note`**：`get_lexicon`（`section: "all" | "unknown" | "known"`）で構造化リストを取得し、`fill_lexicon_note` で辞書にある `（言い直し待ち）` の語だけへ安全に説明を書き戻せます。
 - **MCP リソース `swipedeck://lexicon`**：上記と同じ `LEXICON.md` 形式の Markdown をそのまま取得。
-- **HTTP Inbox**：`GET /api/inbox/lexicon`（Bearer 認証、読み取り専用）。
+- **HTTP Inbox**：`GET /api/inbox/lexicon`（一覧取得）および `PATCH /api/inbox/lexicon`（`（言い直し待ち）` のみ書き戻し、Bearer 認証）。
 
 ### 7.2 決まり
 
@@ -253,4 +254,4 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 - 構造化した欄（`decide` など）は、`context` の先頭に `決めること:` などの行として足され、原文を消しません。`context` の中に同じ行があっても、構造化した欄が優先されます。
 - `options[]` は `detail` の日英記法でも、構造化フィールド（`effect` / `agentDoes` / `youDo` / `reversible` / `why`）でも書けます。
 - 答えは Orca のメッセージではなく、構造化した `resolution` で返ります（§5 の受信 Bot の最優先手順＝`orca bot item …` は付きません）。`status` が `clarify` のときは §6 と同じく、言葉を言い換えて新しい問いとして出し直してください。
-- 「分からん」で選ばれた言葉は、Orca の問いと同じく用語辞書（`~/.swipedeck/lexicon.md` 等）に入ります（出典は `<エージェント名>#<番号>`）。次に問いを書く前に `get_lexicon` / `swipedeck://lexicon` / `GET /api/inbox/lexicon` で読んでください。
+- 「分からん」で選ばれた言葉は、Orca の問いと同じく用語辞書（`~/.swipedeck/lexicon.md` 等）に入ります（出典は `<エージェント名>#<番号>`）。次に問いを書く前に `get_lexicon` / `swipedeck://lexicon` / `GET /api/inbox/lexicon` で読み、言い直し時に `terms` を付けるか `fill_lexicon_note` / `PATCH /api/inbox/lexicon` で `（言い直し待ち）` を埋めてください。

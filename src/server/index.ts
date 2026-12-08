@@ -21,7 +21,7 @@
 //   SWIPEDECK_CONFIG_ENV     settings file read at startup (default <data dir>/config.env; SWIPEDECK_* keys)
 //
 // Routes beyond the deck: GET /api/events (live SSE stream), GET /api/history (recent answers),
-// POST /api/test-card (one safe sample card), GET /api/inbox/lexicon and /mcp (Streamable HTTP MCP).
+// POST /api/test-card (one safe sample card), GET/PATCH /api/inbox/lexicon and /mcp (Streamable HTTP MCP).
 //
 // The app always starts in LIVE: `?mode=` may be omitted on every route. Without
 // SWIPEDECK_DEMO=1 an explicit `mode: "sandbox"` is refused, so no sample card can mix
@@ -31,12 +31,12 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { ClarifyPayload, CommentPayload, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode } from "../shared/types";
-import { annotateTerms } from "../shared/clarify";
+import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
 import { BotAvatars, serveBotAvatar } from "./bot-avatars";
 import { loadConfigEnv } from "./config-env";
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
-import { formatDisplayPath, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
+import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
 import { GenericInbox, parseWaitTimeout } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
@@ -239,8 +239,8 @@ function json(data: unknown, status = 200, extra: Record<string, string> = {}): 
   });
 }
 
-function fail(status: number, code: string, error: string): Response {
-  return json({ ok: false, code, error }, status);
+function fail(status: number, code: string, error: string, extra: Record<string, string> = {}): Response {
+  return json({ ok: false, code, error }, status, extra);
 }
 
 async function readJson<T>(req: Request): Promise<T> {
@@ -345,6 +345,19 @@ export function createApp(opts: AppOptions = {}): App {
     }
   };
 
+  /** Safe auto-backfill: fills pending lexicon notes from bot-supplied card terms without ever breaking callers. */
+  const backfillFromTerms = async (mode: RunMode, terms: ReadonlyArray<{ word: string; note: string; source?: string }>): Promise<void> => {
+    const lex = mode === "sandbox" ? sandboxLexicon : lexicon;
+    if (!lex) return;
+    const candidateTerms = terms.filter((t) => t.source !== "lexicon" && t.word && t.note);
+    if (!candidateTerms.length) return;
+    try {
+      await lex.backfillNotes(candidateTerms);
+    } catch (e) {
+      log(`[lexicon] backfill failed: ${(e as Error).message}`);
+    }
+  };
+
   const indexPath = join(publicDir, "index.html");
 
   // ---- startup self-test ---------------------------------------------------
@@ -424,9 +437,13 @@ export function createApp(opts: AppOptions = {}): App {
   async function queue(backend: RunMode): Promise<Response> {
     const mode: RunMode = "live";
     if (backend === "live" && !liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDECK_LIVE=0)");
-    const entries = entriesFor(backend);
     // 502 only when a source failed and no other source has a card (ProviderRegistry.fetchQueue).
     const q = await providerRegistry.fetchQueue("/api/queue");
+    await backfillFromTerms(
+      backend,
+      q.cards.flatMap((c) => c.layers.terms),
+    );
+    const entries = entriesFor(backend);
     // Copies: the adapter's cache (used to build messages) keeps the bot's own terms.
     const cards = q.cards.map((c) => annotateTerms(structuredClone(c), entries));
     const bots = avatars.decorate(q.bots);
@@ -452,16 +469,57 @@ export function createApp(opts: AppOptions = {}): App {
     const path = url.pathname;
     const method = req.method.toUpperCase();
     if (path === "/api/inbox/lexicon") {
-      // Read only: agents learn which words to gloss. Writes stay on the owner's deck.
-      if (method !== "GET") return fail(405, "method", "method not allowed");
-      const lex = lexiconFor(demoMode ? "sandbox" : "live");
-      const body = lexiconBody(lex);
-      return json({ ok: true, persistent: body.persistent, path: body.path, unknown: body.entries.filter((e) => !e.known).map((e) => e.word), known: body.entries.filter((e) => e.known).map((e) => e.word), entries: body.entries });
+      if (method === "GET") {
+        const lex = lexiconFor(demoMode ? "sandbox" : "live");
+        const body = lexiconBody(lex);
+        return json({ ok: true, persistent: body.persistent, path: body.path, unknown: body.entries.filter((e) => !e.known).map((e) => e.word), known: body.entries.filter((e) => e.known).map((e) => e.word), entries: body.entries });
+      }
+      if (method === "PATCH") {
+        const raw = await readJson<unknown>(req);
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new DispatchError("bad_body", "body must be a JSON object");
+        const obj = raw as Record<string, unknown>;
+        let items: Array<{ word: string; note: string }>;
+        if ("notes" in obj) {
+          if (!Array.isArray(obj.notes) || obj.notes.length === 0) throw new DispatchError("bad_notes", "notes must be a non-empty array of { word, note }");
+          if (obj.notes.length > 50) throw new DispatchError("too_many_notes", "notes must contain at most 50 items");
+          items = obj.notes.map((entry, i) => {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new DispatchError("bad_notes", `notes[${i}] must be an object`);
+            const rec = entry as Record<string, unknown>;
+            if (typeof rec.word !== "string") throw new DispatchError("bad_word", `notes[${i}].word must be a string`);
+            if (typeof rec.note !== "string") throw new DispatchError("bad_note", `notes[${i}].note must be a string`);
+            return { word: rec.word, note: rec.note };
+          });
+        } else if ("word" in obj || "note" in obj) {
+          if (typeof obj.word !== "string" || !cleanWord(obj.word)) throw new DispatchError("bad_word", "word must be a non-empty string");
+          if (typeof obj.note !== "string") throw new DispatchError("bad_note", "note must be a string");
+          const cleaned = cleanNote(obj.note);
+          if (!cleaned || isPendingNote(cleaned)) throw new DispatchError("bad_note", "note must be a non-empty plain explanation (not a pending placeholder)");
+          items = [{ word: obj.word, note: obj.note }];
+        } else {
+          throw new DispatchError("bad_body", "provide { word, note } or { notes: [{ word, note }] }");
+        }
+        const lex = lexiconFor(demoMode ? "sandbox" : "live");
+        const { updated, skipped } = await lex.backfillNotes(items);
+        const body = lexiconBody(lex);
+        return json({
+          ok: true,
+          updated,
+          skipped,
+          persistent: body.persistent,
+          path: body.path,
+          unknown: body.entries.filter((e) => !e.known).map((e) => e.word),
+          known: body.entries.filter((e) => e.known).map((e) => e.word),
+          entries: body.entries,
+        });
+      }
+      return fail(405, "method", "method not allowed", { Allow: "GET, PATCH" });
     }
     if (path === "/api/inbox/asks") {
       if (method === "POST") {
         const body = await readJson<unknown>(req);
         const { ask, warnings } = box.create(body, inboxDefaultAgent);
+        const card = box.card(ask.id);
+        if (card) await backfillFromTerms(demoMode ? "sandbox" : "live", card.layers.terms);
         log(`[inbox] ask #${ask.itemNumber} from ${sanitizeLogValue(ask.agent)}${warnings.length ? ` (${warnings.length} warning(s))` : ""}`);
         return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings }, 201);
       }

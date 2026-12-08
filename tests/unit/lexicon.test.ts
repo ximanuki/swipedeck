@@ -70,6 +70,35 @@ describe("lexicon: Markdown parser / writer", () => {
     expect(parseLexicon(md).entries.length).toBe(1);
     expect(parseLexicon(md).entries[0]!.known).toBe(false);
   });
+  test("relaxed separator tolerance parses bot/human punctuation variants and canonicalises on format", () => {
+    const md = [
+      "## 知らない言葉（注を付ける・言い換える）",
+      "- **em-dash** — Em dash note 〔登録 2026-12-05 · 1 回 · 出典 Bot#1〕",
+      "- **en-dash** – En dash note 〔登録 2026-12-05 ・ 2 回 ・ 出典 Bot#2〕",
+      "- **hyphen** - Hyphen note 〔登録 2026-12-05 · 3 回 · 出典 Bot#3〕",
+      "- **colon**: ASCII colon note 〔登録 2026-12-05 ・ 4 回 ・ 出典 Bot#4〕",
+      "- **fullcolon**：全角コロン：詳細 〔登録 2026-12-05 · 5 回 · 出典 Bot#5〕",
+      "- **hbar** ― 水平棒ノート 〔登録 2026-12-05 ・ 1 回 ・ 出典 Bot#6〕",
+      "- **bare-pending** : 言い直し待ち 〔登録 2026-12-05 · 1 回 · 出典 Bot#7〕",
+      "## もう知っている言葉（注は不要）",
+      "- **known-colon**：既知の説明 〔登録 2026-12-05 ・ 2 回 ・ 出典 手動〕",
+    ].join("\n");
+    const parsed = parseLexicon(md);
+    expect(parsed.entries.map((e) => [e.word, e.note, e.count, e.known])).toEqual([
+      ["em-dash", "Em dash note", 1, false],
+      ["en-dash", "En dash note", 2, false],
+      ["hyphen", "Hyphen note", 3, false],
+      ["colon", "ASCII colon note", 4, false],
+      ["fullcolon", "全角コロン：詳細", 5, false],
+      ["hbar", "水平棒ノート", 1, false],
+      ["bare-pending", "", 1, false],
+      ["known-colon", "既知の説明", 2, true],
+    ]);
+    const canonical = formatLexicon(parsed);
+    expect(canonical).toContain("- **colon** — ASCII colon note 〔登録 2026-12-05 · 4 回 · 出典 Bot#4〕");
+    expect(canonical).toContain("- **bare-pending** — （言い直し待ち） 〔登録 2026-12-05 · 1 回 · 出典 Bot#7〕");
+    expect(parseLexicon(canonical).entries).toEqual(parsed.entries);
+  });
 });
 
 describe("lexicon: path and atomic save", () => {
@@ -155,6 +184,49 @@ describe("lexicon: unknown ⇄ known, notes, caps", () => {
     await mem.setKnown("npm", true);
     expect(mem.persistent).toBe(false);
     expect(readdirSync(dir).sort()).toEqual(before);
+  });
+  test("backfillNotes fills only pending existing entries, preserves owner notes/known, deduplicates, and avoids disk writes on no-op", async () => {
+    const p = join(dir, "backfill", "LEXICON.md");
+    const lex = new Lexicon(p, fixedNow);
+    // Missing file + no matching words -> does not even create the file.
+    expect(await lex.backfillNotes([{ word: "OIDC", note: "説明" }])).toEqual({ updated: [], skipped: ["OIDC"] });
+    expect(existsSync(p)).toBe(false);
+
+    await lex.addUnknown(["OIDC", "npm"], "Bot#1");
+    await lex.add("CI", "", true, "手動"); // known entry with empty note
+    await lex.setNote("npm", "オーナーの手書き説明");
+
+    const r = await lex.backfillNotes([
+      { word: "", note: "無視される" },
+      { word: "   ", note: "無視" },
+      { word: "oidc", note: "鍵を配らずに認証する仕組み" },
+      { word: "OIDC", note: "2番目の説明は上書きしない" },
+      { word: "npm", note: "上書きされてはいけない" },
+      { word: "CI", note: "変更を自動で確かめる仕組み" },
+      { word: "BrandNew", note: "勝手に追加しない" },
+    ]);
+    expect(r).toEqual({ updated: ["OIDC", "CI"], skipped: ["npm", "BrandNew"] });
+    const entries = lex.entries();
+    expect(entries.find((e) => e.word === "OIDC")).toMatchObject({ note: "鍵を配らずに認証する仕組み", known: false });
+    expect(entries.find((e) => e.word === "npm")).toMatchObject({ note: "オーナーの手書き説明", known: false });
+    expect(entries.find((e) => e.word === "CI")).toMatchObject({ note: "変更を自動で確かめる仕組み", known: true });
+    expect(entries.find((e) => e.word === "BrandNew")).toBeUndefined();
+
+    // Pending placeholders & empty notes are rejected and do not touch disk.
+    await lex.addUnknown(["SAML"], "Bot#2");
+    const beforeStat = statSync(p);
+    const noop1 = await lex.backfillNotes([
+      { word: "SAML", note: "（言い直し待ち）" },
+      { word: "SAML", note: "言い直し待ち" },
+      { word: "SAML", note: "   " },
+      { word: "OIDC", note: "再上書き不可" },
+      { word: "NotFound", note: "存在しない語" },
+    ]);
+    expect(noop1).toEqual({ updated: [], skipped: ["SAML", "OIDC", "NotFound"] });
+    const afterStat = statSync(p);
+    // atomicWrite replaces the file with a new inode; identical inode + mtime confirms zero disk writes.
+    expect(afterStat.ino).toBe(beforeStat.ino);
+    expect(afterStat.mtimeMs).toBe(beforeStat.mtimeMs);
   });
 });
 
@@ -275,6 +347,15 @@ describe("分からん (clarify) message and validation", () => {
     expect(m.subject).toStartWith(`SWIPEDECK 分からん #${card.itemNumber}`);
     expect(m.body).toContain("分からない理由: 言葉が分からない");
     expect(m.body).toContain("分からなかった言葉: npm、OIDC");
+    expect(m.body).toContain("用語: npm = <平易な1行説明>");
+    expect(m.body).toContain("fill_lexicon_note");
+    expect(m.body).toContain("（言い直し待ち）");
+    const agentMsg = formatClarifyMessage(card, r, { audience: "agent" });
+    expect(agentMsg.body).toContain("用語: npm = <平易な1行説明>");
+    expect(agentMsg.body).toContain("fill_lexicon_note");
+    expect(agentMsg.body).not.toContain("orca bot item");
+    const noTermsMsg = formatClarifyMessage(card, checkClarify({ ...base, reason: "visual", unknownTerms: [] }));
+    expect(noTermsMsg.body).not.toContain("辞書反映:");
     const line = m.body.split("\n").find((l) => l.startsWith("swipedeck: "))!;
     const j = JSON.parse(line.slice("swipedeck: ".length));
     expect(j).toEqual({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: "term", unknownTerms: ["npm", "OIDC"], note: "結局どうなる？" });
@@ -402,5 +483,66 @@ describe("server: /api/clarify and /api/lexicon", () => {
     expect((await g("/api/lexicon?mode=sandbox")).status).toBe(400);
     expect((await g("/api/lexicon", badDemo)).status).toBe(200);
     expect((await g("/api/queue")).status).toBe(200);
+  });
+  test("GET /api/queue auto-backfills pending lexicon notes from bot-glossed cards and annotates other cards immediately", async () => {
+    const qLexPath = join(dir, "queue-backfill", "LEXICON.md");
+    const items: RawItem[] = [
+      {
+        number: 11,
+        owner: { name: "BuildBot" },
+        title: "OIDC の言い直し",
+        status: "needs_you",
+        question: {
+          eventId: "e1101",
+          text: "決めること: OIDC を使うか決める\n用語: OIDC = 鍵を配らずに本人確認する仕組み ／ UnrelatedTerm = 辞書にない言葉",
+          gist: "OIDC を使うか決める",
+          decisions: [{ question: "OIDC を使いますか？", replies: [{ label: "使う", recommended: true }, { label: "使わない" }] }],
+        },
+      },
+      {
+        number: 12,
+        owner: { name: "BuildBot" },
+        title: "別カードの OIDC 確認",
+        status: "needs_you",
+        question: {
+          eventId: "e1102",
+          text: "OIDC の設定を確認してください",
+          gist: "OIDC の設定を確認",
+          decisions: [{ question: "設定を進めますか？", replies: [{ label: "進める", recommended: true }, { label: "待つ" }] }],
+        },
+      },
+    ];
+    const qRunner: Runner = async (args) => {
+      const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+      if (args[0] === "bot" && args[1] === "list") return ok({ bots: [{ id: "1", name: "BuildBot", paused: false, chats: { count: 1 } }] });
+      if (args[2] === "list") return ok({ items, counts: { needs_you: 2 } });
+      if (args[2] === "show") {
+        const n = Number(args[3]);
+        return ok({ item: items.find((i) => i.number === n), events: [] });
+      }
+      return { code: 2, stdout: "", stderr: "unknown" };
+    };
+    const qApp = createApp({
+      publicDir: resolve(import.meta.dir, "../../public"),
+      runner: qRunner,
+      mediaPolicy: buildMediaPolicy({ roots: [dir] }),
+      allowedHosts: buildAllowedHosts(""),
+      token: "q".repeat(43),
+      lexiconPath: qLexPath,
+      providers: "orca",
+    });
+    await qApp.lexicon!.addUnknown(["OIDC"], "BuildBot#10");
+    expect(qApp.lexicon!.entries().find((e) => e.word === "OIDC")!.note).toBe("");
+
+    const res = await qApp.fetch(new Request(`${ORIGIN}/api/queue`, { headers: { host: "127.0.0.1:4177" } }));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { cards: Card[] };
+    // Disk & memory lexicon backfilled OIDC without adding UnrelatedTerm.
+    expect(qApp.lexicon!.entries().find((e) => e.word === "OIDC")!.note).toBe("鍵を配らずに本人確認する仕組み");
+    expect(qApp.lexicon!.entries().find((e) => e.word === "UnrelatedTerm")).toBeUndefined();
+    expect(readFileSync(qLexPath, "utf8")).toContain("- **OIDC** — 鍵を配らずに本人確認する仕組み");
+    // Card #12 (which did not gloss OIDC itself) received the newly backfilled note on the very same /api/queue response!
+    const card12 = body.cards.find((c) => c.itemNumber === 12)!;
+    expect(card12.layers.terms).toContainEqual({ word: "OIDC", note: "鍵を配らずに本人確認する仕組み", source: "lexicon" });
   });
 });

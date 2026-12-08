@@ -311,6 +311,14 @@ export function formatClarifyMessage(card: Card, r: ClarifyRequest, opts: Messag
   const lines = [`オーナーは #${card.itemNumber}「${card.layers.decide || card.question || card.title}」が分かりませんでした。`, "", `分からない理由: ${ja.title}`];
   if (r.unknownTerms.length) lines.push(`分からなかった言葉: ${r.unknownTerms.join("、")}`);
   lines.push(`お願い: ${ja.ask}`);
+  if (r.unknownTerms.length) {
+    const sample = r.unknownTerms[0]!;
+    lines.push(
+      opts.audience !== "agent"
+        ? `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SWIPEDECK が辞書の「（言い直し待ち）」を自動で埋めます（必要なら \`fill_lexicon_note\` や辞書の「（言い直し待ち）」欄を直接更新しても構いません）。`
+        : `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SWIPEDECK が辞書の「（言い直し待ち）」を自動で埋めます（\`fill_lexicon_note\` でも埋められます）。`,
+    );
+  }
   if (r.note) lines.push("", `ひとこと: ${r.note}`);
   lines.push("", "（SWIPEDECK から · 分からん）");
   if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, `分からん（${ja.title}）`, "clarify"));

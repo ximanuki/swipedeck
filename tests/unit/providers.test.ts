@@ -401,7 +401,7 @@ describe("unified lexicon path", () => {
 });
 
 describe("inbox lexicon over HTTP", () => {
-  test("GET /api/inbox/lexicon is Bearer protected and read only", async () => {
+  test("GET /api/inbox/lexicon is Bearer protected; POST is 405 (Allow: GET, PATCH)", async () => {
     const app = makeApp();
     await app.lexicon!.add("OIDC", "鍵なしで公開する仕組み", false);
     await app.lexicon!.add("CI", "", true);
@@ -414,5 +414,97 @@ describe("inbox lexicon over HTTP", () => {
     expect(typeof j.path).toBe("string");
     const w = await app.fetch(new Request(`${ORIGIN}/api/inbox/lexicon`, { method: "POST", headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: "{}" }));
     expect(w.status).toBe(405);
+    expect(w.headers.get("allow")).toBe("GET, PATCH");
+  });
+
+  test("PATCH /api/inbox/lexicon fills pending notes only, validates strictly, and requires Bearer auth", async () => {
+    const app = makeApp({ lexiconPath: join(dir, "patch-lexicon.md") });
+    await app.lexicon!.addUnknown(["OIDC", "SAML"], "Claude#1");
+    await app.lexicon!.add("npm", "既存オーナー説明", false);
+    await app.lexicon!.add("CI", "", true);
+
+    const patch = (body: unknown, auth: string | null = `Bearer ${TOKEN}`) =>
+      app.fetch(
+        new Request(`${ORIGIN}/api/inbox/lexicon`, {
+          method: "PATCH",
+          headers: {
+            host: "127.0.0.1:4177",
+            "content-type": "application/json",
+            ...(auth ? { authorization: auth } : {}),
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    // Auth required
+    expect((await patch({ word: "OIDC", note: "説明" }, null)).status).toBe(401);
+    expect((await patch({ word: "OIDC", note: "説明" }, "Bearer wrong")).status).toBe(401);
+
+    // Validation failures -> 400
+    expect((await patch([])).status).toBe(400);
+    expect((await patch({})).status).toBe(400);
+    expect((await patch({ word: "", note: "説明" })).status).toBe(400);
+    expect((await patch({ word: 123, note: "説明" })).status).toBe(400);
+    expect((await patch({ word: "OIDC", note: "" })).status).toBe(400);
+    expect((await patch({ word: "OIDC", note: "（言い直し待ち）" })).status).toBe(400);
+    expect((await patch({ word: "OIDC", note: "言い直し待ち" })).status).toBe(400);
+    expect((await patch({ notes: [] })).status).toBe(400);
+    expect((await patch({ notes: Array.from({ length: 51 }, (_, i) => ({ word: `w${i}`, note: "x" })) })).status).toBe(400);
+    expect((await patch({ notes: [{ word: 1, note: "x" }] })).status).toBe(400);
+
+    // Single fill succeeds for pending word
+    const r1 = await patch({ word: "OIDC", note: "鍵を配らずに認証する仕組み" });
+    expect(r1.status).toBe(200);
+    const j1 = (await r1.json()) as Json;
+    expect(j1).toMatchObject({ ok: true, updated: ["OIDC"], skipped: [], persistent: true });
+    expect(j1.entries.find((e: Json) => e.word === "OIDC")).toMatchObject({ note: "鍵を配らずに認証する仕組み", known: false });
+
+    // Batch fill: fills SAML and known-but-empty CI, skips npm (existing note) and BrandNew (not in lexicon)
+    const r2 = await patch({
+      notes: [
+        { word: "SAML", note: "企業向けシングルサインオン規格" },
+        { word: "CI", note: "自動テストの仕組み" },
+        { word: "npm", note: "上書き試行" },
+        { word: "BrandNew", note: "新規追加試行" },
+      ],
+    });
+    expect(r2.status).toBe(200);
+    const j2 = (await r2.json()) as Json;
+    expect(j2.updated).toEqual(["SAML", "CI"]);
+    expect(j2.skipped).toEqual(["npm", "BrandNew"]);
+    expect(j2.entries.find((e: Json) => e.word === "npm").note).toBe("既存オーナー説明");
+    expect(j2.entries.find((e: Json) => e.word === "CI")).toMatchObject({ note: "自動テストの仕組み", known: true });
+    expect(j2.entries.find((e: Json) => e.word === "BrandNew")).toBeUndefined();
+  });
+
+  test("POST /api/inbox/asks automatically backfills pending lexicon notes from terms and 用語: lines", async () => {
+    const app = makeApp({ lexiconPath: join(dir, "ask-backfill-lexicon.md") });
+    await app.lexicon!.addUnknown(["OIDC", "Webhook"], "Claude#1");
+    await app.lexicon!.add("npm", "オーナーのメモ", false);
+
+    const created = await app.fetch(
+      new Request(`${ORIGIN}/api/inbox/asks`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          agent: "Claude Code",
+          title: "認証と通知の確認",
+          context: "用語: Webhook = イベント発生時に自動で通知を送る仕組み",
+          terms: [
+            { word: "OIDC", note: "鍵なしで本人確認する仕組み" },
+            { word: "npm", note: "上書きされない" },
+            { word: "ExtraTerm", note: "辞書にない語は増やさない" },
+          ],
+          question: "進めますか？",
+          options: [{ label: "はい" }, { label: "いいえ" }],
+        }),
+      }),
+    );
+    expect(created.status).toBe(201);
+    const entries = app.lexicon!.entries();
+    expect(entries.find((e) => e.word === "OIDC")!.note).toBe("鍵なしで本人確認する仕組み");
+    expect(entries.find((e) => e.word === "Webhook")!.note).toBe("イベント発生時に自動で通知を送る仕組み");
+    expect(entries.find((e) => e.word === "npm")!.note).toBe("オーナーのメモ");
+    expect(entries.find((e) => e.word === "ExtraTerm")).toBeUndefined();
   });
 });

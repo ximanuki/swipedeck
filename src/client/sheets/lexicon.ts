@@ -187,6 +187,23 @@ export function initLexiconSheet(d: LexiconDeps): HTMLElement {
       }
     }
   });
+  $("lexBody").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    const inp = (e.target as HTMLElement).closest<HTMLInputElement>("[data-testid=lex-note-input]");
+    const word = inp?.closest<HTMLElement>(".lex-row")?.dataset.word;
+    if (!inp || !word) return;
+    e.preventDefault();
+    lexArmedRemove = null;
+    lexEditing = null;
+    void lexOp("note", word, inp.value);
+  });
+  const onAddKeydown = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    ($("lexAdd") as HTMLButtonElement).click();
+  };
+  $("lexWord").addEventListener("keydown", onAddKeydown);
+  $("lexNoteIn").addEventListener("keydown", onAddKeydown);
   $("lexAdd").addEventListener("click", async () => {
     const w = cleanWord(($("lexWord") as HTMLInputElement).value);
     if (!w) return;

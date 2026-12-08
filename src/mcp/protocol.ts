@@ -1,18 +1,20 @@
-// SWIPEDECK MCP bridge: JSON-RPC 2.0 message handling and the three tools (no I/O of its own except
+// SWIPEDECK MCP bridge: JSON-RPC 2.0 message handling and the five tools (no I/O of its own except
 // HTTP calls to the SWIPEDECK inbox through the injected `fetch`). The stdio transport is in ./index.ts.
 //
 // The same handler serves the stdio bridge (./index.ts) and the Streamable HTTP endpoint `/mcp` on the
 // SWIPEDECK server itself (src/server/mcp-http.ts, which injects an in-process `fetch`).
 //
 // Tools:
-//   ask_owner   — POST /api/inbox/asks, then (wait: true) long-poll /wait until the owner answers.
-//   get_answer  — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0).
-//   cancel_ask  — DELETE /api/inbox/asks/:id.
-//   get_lexicon — GET /api/inbox/lexicon (the owner's word list: gloss "unknown" words).
+//   ask_owner         — POST /api/inbox/asks, then (wait: true) long-poll /wait until the owner answers.
+//   get_answer        — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0).
+//   cancel_ask        — DELETE /api/inbox/asks/:id.
+//   get_lexicon       — GET /api/inbox/lexicon (the owner's word list: gloss "unknown" words).
+//   fill_lexicon_note — PATCH /api/inbox/lexicon (safely fill a pending （言い直し待ち） note only).
 // Resources:
 //   swipedeck://lexicon — the same lexicon as Markdown (LEXICON.md grammar).
 
-import { DEFAULT_PREAMBLE, formatLexicon } from "../server/lexicon";
+import { DEFAULT_PREAMBLE, formatLexicon, isPendingNote } from "../server/lexicon";
+import { cleanNote, cleanWord } from "../shared/clarify";
 import type { LexiconEntry } from "../shared/types";
 
 export const MCP_SERVER_NAME = "swipedeck";
@@ -121,6 +123,7 @@ export const TOOLS = [
       "Puts a decision card on the owner's SWIPEDECK (a phone swipe deck) and, by default, waits for the answer. " +
       "Use it whenever you need a human decision: options become swipe edges (option 1 = right/recommended, then left, up, down; 5+ become tap rows). " +
       "Write `decide` (one sentence: what is being decided), `stopped` (what is blocked) and `reassurance` so the card reads without context. " +
+      "Supplying `terms: [{ word, note }]` also automatically fills matching pending (（言い直し待ち）) entries in the owner's lexicon. " +
       "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again.",
     inputSchema: {
       type: "object",
@@ -193,6 +196,21 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: { section: { type: "string", enum: ["all", "unknown", "known"], default: "all", description: "Which words to return (default all)." } },
+    },
+  },
+  {
+    name: "fill_lexicon_note",
+    title: "Fill a pending lexicon explanation",
+    description:
+      "Fills a pending (（言い直し待ち）) explanation for a word already in the owner's lexicon. " +
+      "Will never overwrite an existing explanation, change known/unknown status, or add unrelated words.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        word: { type: "string", maxLength: 40, description: "Existing word in the owner's lexicon (max 40 chars)." },
+        note: { type: "string", maxLength: 200, description: "Plain explanation of the term (max 200 chars; must not be a pending placeholder)." },
+      },
+      required: ["word", "note"],
     },
   },
 ] as const;
@@ -296,7 +314,9 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean } = {}): st
     case "clarify": {
       const c = r?.clarify;
       const lines = [`${head}: the owner did NOT decide; they asked you to rephrase (${c?.reason ?? "unclear"}: ${c?.reasonText ?? ""}).`];
-      if (c?.unknownTerms.length) lines.push(`Unknown words: ${c.unknownTerms.join(", ")} (explain or replace them).`);
+      if (c?.unknownTerms.length) {
+        lines.push(`Unknown words: ${c.unknownTerms.join(", ")} (explain or replace them; pass terms: [{ word, note }] on ask_owner or call fill_lexicon_note to fill pending lexicon entries).`);
+      }
       if (c?.note) lines.push(`Owner's note: ${c.note}`);
       lines.push("Rewrite the question in plainer words and call ask_owner again.");
       return lines.join("\n");
@@ -480,6 +500,23 @@ export function createMcpHandler(cfg: McpConfig) {
         if (section !== "unknown") lines.push("", "Already known (no gloss needed):", ...(known.length ? known.map(fmt) : ["(none)"]));
         const data = { section, persistent: lex.persistent, path: lex.path, unknown: unknown.map((e) => e.word), known: known.map((e) => e.word), entries: picked };
         return toolResult(data, lines.join("\n"));
+      }
+      case "fill_lexicon_note": {
+        if (typeof args.word !== "string") throw new RpcError(INVALID_PARAMS, "word must be a string");
+        if (typeof args.note !== "string") throw new RpcError(INVALID_PARAMS, "note must be a string");
+        const word = cleanWord(args.word);
+        if (!word) throw new RpcError(INVALID_PARAMS, "word must be a non-empty string");
+        const note = cleanNote(args.note);
+        if (!note || isPendingNote(note)) throw new RpcError(INVALID_PARAMS, "note must be a non-empty plain explanation (not a pending placeholder)");
+        const res = await http("PATCH", "/api/inbox/lexicon", { word, note }, signal);
+        const updated = Array.isArray(res.updated) ? res.updated.filter((x): x is string => typeof x === "string") : [];
+        const skipped = Array.isArray(res.skipped) ? res.skipped.filter((x): x is string => typeof x === "string") : [];
+        const resolvedWord = updated[0] ?? skipped[0] ?? word;
+        const text =
+          updated.length > 0
+            ? `Updated pending lexicon note for "${resolvedWord}".`
+            : `Skipped "${resolvedWord}": not in the owner's lexicon or already has an explanation (existing notes are never overwritten).`;
+        return toolResult({ ok: true, word: resolvedWord, updated, skipped }, text);
       }
       default:
         throw new RpcError(INVALID_PARAMS, `unknown tool: ${name}`);

@@ -124,7 +124,7 @@ bun install
 bun run build
 bun src/cli.ts start             # LIVE: HTTP Inbox + /mcp + Orca queue (when `orca` CLI is present)
 bun src/cli.ts start --demo      # optional offline preview: synthetic sample deck, nothing sent
-bun src/cli.ts mcp               # stdio MCP server (ask_owner / get_answer / cancel_ask / get_lexicon)
+bun src/cli.ts mcp               # stdio MCP server (ask_owner / get_answer / cancel_ask / get_lexicon / fill_lexicon_note)
 bun src/cli.ts doctor            # verify setup & print copy-pasteable MCP client snippets (no raw token)
 bun src/cli.ts token             # check ~/.swipedeck/inbox-token status (add --print to output token)
 ```
@@ -166,7 +166,7 @@ With the default `SWIPEDECK_PROVIDERS=auto`, `swipedeck start` always serves the
 
 On first start SWIPEDECK mints `~/.swipedeck/inbox-token` (256-bit, `0600`). This **Bearer token** is completely separate from the browser CSRF token: neither credential can access the other's routes.
 
-**1. Stdio MCP (`swipedeck mcp`).** Exposes 4 tools (`ask_owner`, `get_answer`, `cancel_ask`, `get_lexicon`) and 1 resource (`swipedeck://lexicon`). The bridge reads `~/.swipedeck/inbox-token` directly so no secret needs to be placed in your agent config:
+**1. Stdio MCP (`swipedeck mcp`).** Exposes 5 tools (`ask_owner`, `get_answer`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`) and 1 resource (`swipedeck://lexicon`). The bridge reads `~/.swipedeck/inbox-token` directly so no secret needs to be placed in your agent config:
 
 ```bash
 claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/cli.ts mcp
@@ -200,7 +200,8 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `GET /api/inbox/asks/:id` | Bearer | `{ ok, ask }` / `404` |
 | `GET /api/inbox/asks/:id/wait?timeoutMs=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call) |
 | `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404` |
-| `GET /api/inbox/lexicon` | Bearer | Read-only owner lexicon (`{ ok, persistent, path, unknown, known, entries }`) |
+| `GET /api/inbox/lexicon` | Bearer | Read owner lexicon (`{ ok, persistent, path, unknown, known, entries }`) |
+| `PATCH /api/inbox/lexicon` | Bearer | Safe pending-only lexicon writeback (`{ word, note }` or `{ notes }` ≤ 50): fills `（言い直し待ち）` notes only without overwriting existing notes or adding words |
 | `GET /api/events` | Browser guard | Live SSE stream (`connected`, `queue_changed`, `ask_created`, `ask_resolved`, `ping`; max 32 clients) |
 | `GET /api/history?limit=` | Browser guard | Recent answers across Orca & Inbox (`limit` 1..100, default 20) |
 | `POST /api/test-card` | Browser CSRF | Dispatches one harmless sample card (`201 { ok, ask, cardId }`; `409` if inbox off) |
@@ -327,7 +328,7 @@ bun src/cli.ts doctor            # 環境チェックと MCP 設定スニペッ�
 - **ライブ自動着信（SSE）＆状態保持**: 新着カードが自動で届き、作業中の選択・メモ・連続質問の状態を壊しません。設定画面から `テストカードを受け取る` でいつでも疎通確認できます。
 - **コード差分＆カウントダウン**: `code` や Markdown のコードブロックを折り畳み表示し、期限付き MCP 呼び出しは残り時間をライブ表示します。
 - **回答履歴＆日英切替**: 設定シートや全件処理後の画面から過去の回答履歴を開け、日本語 / English をリロードなしで切り替えられます。
-- **分からん（音声入力対応）＆用語辞書**: 分からない言葉は辞書に貯まり、エージェントは MCP の `get_lexicon` / `swipedeck://lexicon` や `GET /api/inbox/lexicon` で事前に参照できます。
+- **分からん（音声入力対応）＆用語辞書**: 分からない言葉は辞書に貯まり、エージェントは MCP の `get_lexicon` / `swipedeck://lexicon` や `GET /api/inbox/lexicon` で事前に参照できます。出し直した問いに `用語:` / `terms` を含めると `（言い直し待ち）` 欄へ自動反映され、MCP `fill_lexicon_note` や `PATCH /api/inbox/lexicon` でも安全に書き戻せます。
 - **スマホから HTTPS / PWA・Android アプリで使う場合**: ループバック起動（`127.0.0.1:4177`）のまま `tailscale serve --https=8443 http://127.0.0.1:4177` 等のプライベート HTTPS 経由で接続し、`SWIPEDECK_ALLOWED_HOSTS` にホスト名を指定してください。専用の Android APK が必要な場合は `cd android && ./scripts/build-apk.sh` で `android/dist/swipedeck-android.apk` をビルドできます（アイコン長押しからいつでも接続先を変更可能）。
 - **エージェント向けの問い設計ガイド**: [docs/ASKING.md](docs/ASKING.md)
 - **MCP・HTTP Inbox の設定例（エージェント別）**: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)
@@ -349,7 +350,7 @@ src/
   cli.ts   zero-dependency CLI (start / mcp / doctor / token)
   client/  modular UI orchestrator, state/sync, SSE client, i18n (JA/EN), speech, media-card, gestures,
            undo queue, fullscreen viewer, voice drawer, styles/ (01..10), sheets/ (settings/history/clarify/lexicon/hold/original)
-  mcp/     zero-dependency MCP protocol handler (4 tools + swipedeck://lexicon) & stdio bridge
+  mcp/     zero-dependency MCP protocol handler (5 tools + swipedeck://lexicon) & stdio bridge
   server/  HTTP server, security, providers/ (QueueProvider registry, Orca, Inbox, Sandbox),
            mcp-http (/mcp), events (SSE), history, config-env, ask/card-core, lexicon, bot-avatars
   shared/  types, answers, clarify, links, bot-name, themes, color-engine (OKLCH / WCAG)
