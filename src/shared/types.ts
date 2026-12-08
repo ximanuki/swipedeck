@@ -354,3 +354,44 @@ export interface LexiconOpPayload {
   word: string;
   note?: string;
 }
+
+/** Card origin reported in `GET /api/summary`. */
+export type SummaryCardSource = "orca" | "inbox" | "demo";
+
+export interface SummaryTopCard {
+  id: string;
+  source: SummaryCardSource;
+  bot: string;
+  title: string;
+  /** Single-line summary of the decision, clipped to <= 120 chars. */
+  ask: string;
+  irreversible: boolean;
+  expiresAt: number | null;
+  updatedAt: number;
+}
+
+export interface SummaryActiveWork {
+  bot: string;
+  itemNumber?: number;
+  title: string;
+  status: "in_progress" | "running";
+  detail?: string;
+}
+
+/** Unified lightweight snapshot for Android widgets/notifications and Web UI status views (`GET /api/summary`). */
+export interface SummaryResponse {
+  ok: true;
+  pendingCount: number;
+  urgentCount: number;
+  topCards: SummaryTopCard[];
+  activeWork: SummaryActiveWork[];
+  serverTime: number;
+}
+
+/** Origin-only connection QR response (`GET /api/connect-qr`). Never contains tokens or credentials. */
+export interface ConnectQrResponse {
+  ok: true;
+  url: string;
+  svg: string;
+  note: string;
+}

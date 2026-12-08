@@ -18,9 +18,12 @@ SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP�
 cd /path/to/swipedeck
 bun install
 bun run build
-bun src/cli.ts start          # http://127.0.0.1:4177（Orca が無いマシンでも Inbox + /mcp だけで動く）
-bun src/cli.ts doctor         # 環境診断 & MCP スニペット出力（トークン本体は出さない）
-bun src/cli.ts token          # ~/.swipedeck/inbox-token の権限・文字数チェック（--print で出力）
+bun src/cli.ts start                  # http://127.0.0.1:4177（Orca が無いマシンでも Inbox + /mcp だけで動く）
+bun src/cli.ts doctor                 # 環境診断 & MCP スニペット出力（トークン本体は出さない）
+bun src/cli.ts token                  # ~/.swipedeck/inbox-token の権限・文字数チェック（--print で出力）
+bun src/cli.ts qr                     # 接続先オリジン URL のみの端末 QR を表示（資格情報は含めない）
+bun src/cli.ts service install        # macOS LaunchAgent 常駐登録（--dry-run で事前確認）
+bun src/cli.ts hook snippet claude    # Claude Code 実行許可フック用の設定 JSON を出力
 ```
 
 初回の起動で `~/.swipedeck/`（`0700`）配下に `~/.swipedeck/inbox-token`（`0600`、256-bit）が自動生成されます。stdio MCP サーバーは同じユーザーのこのファイルを自動で読むため、クライアント設定にトークンを書く必要はありません。別ユーザーや別マシンから接続するときだけ `SWIPEDECK_INBOX_TOKEN` または `SWIPEDECK_INBOX_TOKEN_FILE` を渡します。
@@ -382,6 +385,55 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 
 | エンドポイント | 認証 | 説明 |
 |---|---|---|
+| `GET /api/summary?mode=live\|demo` | Host + Origin | Android ウィジェット／通知や Web 稼働モニター向けの軽量スナップショット（`Cache-Control: no-store`）。`{ ok, pendingCount, urgentCount, topCards (最大 5 件, ask <= 120 字), activeWork (最大 8 件), serverTime }` を返す。Orca CLI が応答不能でも 500 にならず `activeWork: []` にフォールバック（Orca `in-progress` 取得は 12 秒 TTL キャッシュ）。`?mode=demo` または `SWIPEDECK_DEMO=1` ではデモカードと `BuildBot`／`ReleaseBot` の 2 件のダミー稼働を返す。 |
+| `GET /api/connect-qr?url=` | Host + Origin | スマホ・Android アプリ接続用の SVG QR コードを返す（`{ ok, url, svg, note }`、`Cache-Control: no-store`）。パス・クエリ・フラグメントを除去したオリジン（`scheme://host[:port]`）のみをエンコードし、`http:`／`https:` 以外・`user:pass@` 付き・許可ホスト外は `400 bad_url` で拒否する。トークンや認証情報は一切含めない。 |
 | `GET /api/events` | Host + Origin（LIVE 時） | Server-Sent Events ストリーム。`connected`・`queue_changed`・`ask_created`・`ask_resolved`・`ping`（25 秒間隔）を配信。同時接続は最大 32（超過時 `429 too_many_streams`）。Orca が有効な間は接続クライアントが 1 件以上ある間だけ 10 秒ごとに軽量フィンガープリントをポーリングし、0 件で停止。 |
 | `GET /api/history?limit=` | Host + Origin（LIVE / Demo） | 最近の回答履歴を新しい順に返す（`{ ok: true, items: HistoryRecord[] }`）。`limit` は 1〜100（既定 20）。Orca 履歴（`~/.swipedeck/history.json`、最大 500 件）と Inbox 確定済み記録を統合。 |
 | `POST /api/test-card` | Host + Origin + `X-SwipeDeck-Token` | 疎通確認用の無害なテストカードを 1 枚 Inbox に投入し、SSE へ即通知（`201 { ok, ask, cardId }`）。Inbox 無効時や Demo モード時は `409 inbox_disabled`。 |
+
+---
+
+## 5. QR 接続・macOS 自動常駐・実行許可フックブリッジ
+
+### 5.1 端末 QR 表示（`swipedeck qr`）
+
+スマホや Android アプリにサーバー URL を手打ちせず共有できます。URL はオリジン（`scheme://host[:port]`）だけに正規化され、パス・クエリ・トークンや `user:pass@` は常に除外・拒否されます。
+
+```bash
+bun src/cli.ts qr
+bun src/cli.ts qr --url https://deck.example.com:8443
+```
+
+### 5.2 macOS LaunchAgent 常駐管理（`swipedeck service`）
+
+macOS で `swipedeck start` をログイン時に自動起動・クラッシュ時自動再起動する LaunchAgent（既定ラベル `com.ximanuki.swipedeck`）を管理できます。
+
+```bash
+bun src/cli.ts service install --dry-run   # plist と出力先を確認（書き込み・launchctl 実行なし）
+bun src/cli.ts service install             # ~/.swipedeck/logs (0700) と ~/Library/LaunchAgents/<label>.plist (0600) を作成し plutil 検証後に登録
+bun src/cli.ts service status              # launchctl 状態・/api/health・ログファイルを確認
+bun src/cli.ts service restart             # launchctl kickstart -k で再起動
+bun src/cli.ts service uninstall           # bootout して plist を削除
+```
+
+- plist には `HOME` と `PATH`（Orca CLI と Bun を含む）のみを書き出し、**`config.env` や `inbox-token` の値は一切埋め込みません**（サーバー起動時に `~/.swipedeck/config.env` を読み込みます）。
+- macOS 以外では systemd ユーザーサービスや Docker での常駐手順を案内して非 0 で終了します。
+
+### 5.3 実行許可フックブリッジ（`swipedeck hook`）
+
+Claude Code の `PreToolUse` / `PermissionRequest` フックや任意の CLI コマンドを SWIPEDECK カード経由で承認できます。
+
+```bash
+# ~/.claude/settings.json 用の設定 JSON スニペットを出力（トークンは出さない）
+bun src/cli.ts hook snippet claude
+
+# Claude Code フック本体（stdin からフック JSON を読み、stdout に allow / deny / ask を返す）
+bun src/cli.ts hook claude --timeout 120 --on-timeout ask
+
+# 汎用ラッパー（Codex やスクリプト用: 明示的な「許可する」のときだけ Bun.spawn で実行、それ以外は終了コード 126）
+bun src/cli.ts hook exec --timeout 120 --on-timeout deny -- rm -rf ./dist
+```
+
+- **高リスク自動判定（赤い長押しカード）**：`rm -rf`、`git push --force` / `-f`、`git reset --hard`、`git clean -fd`、`sudo`、`chmod 777`、`curl|wget ... | sh|bash`、`dd`、`mkfs`、`DROP TABLE` / `DELETE FROM`、`launchctl bootout` や、`.env`・`~/.ssh`・`*.pem`・`*.key`・`/etc/**` への書き込みは自動で `reversible: false` となり、理由付きの長押し確認カードになります。
+- **シークレット自動伏せ字**：`Bearer ...`・`*_TOKEN=...`・`*_KEY=...`・`*_SECRET=...`・`password=...` 等の値はカード上のコード欄へ載せる前に `<REDACTED>` へ置換されます。
+- **フェイルセーフ不変条件**：サーバー未到達・認証失敗・HTTP エラー・不正レスポンス・`分からん（clarify）`・取り下げ・タイムアウト時には**決して `allow` を返さず**、`ask`（または `--on-timeout deny` 時は `deny`、`hook exec` は未実行で終了コード `126`）に倒れます。

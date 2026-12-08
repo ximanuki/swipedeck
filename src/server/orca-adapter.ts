@@ -24,7 +24,7 @@ import {
   mediaKind,
   type ClarifyRequest,
 } from "./card-core";
-import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, RunMode } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, RunMode, SummaryActiveWork } from "../shared/types";
 
 // Re-exported so existing imports from "./orca-adapter" keep working after the pure helpers moved to card-core.ts.
 export {
@@ -450,9 +450,20 @@ const SENDER_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
  */
 export const SENT_TTL_MS = 15 * 60_000;
 
+/** Single-line clipped text for active-work summaries. */
+function cleanSummaryText(raw: string, max: number): string {
+  const clean = raw.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (clean.length <= max) return clean;
+  return max <= 1 ? clean.slice(0, max) : `${clean.slice(0, max - 1)}…`;
+}
+
+/** TTL cache window for read-only active work polling (`GET /api/summary`). */
+export const ACTIVE_WORK_TTL_MS = 12_000;
+
 export interface AdapterOptions {
   now?: () => number;
   sentTtlMs?: number;
+  activeWorkTtlMs?: number;
   /** `--from` sender handle (default: SWIPEDECK_ORCA_FROM, then DEFAULT_ORCA_FROM). */
   from?: string;
 }
@@ -462,8 +473,10 @@ export class OrcaAdapter {
   private cards = new Map<string, Card>();
   /** card.id -> the ask it answered and until when it stays hidden. */
   private sent = new Map<string, { eventId: string | null; until: number }>();
+  private activeWorkCache: { items: SummaryActiveWork[]; expiresAt: number } | null = null;
   private now: () => number;
   readonly sentTtlMs: number;
+  readonly activeWorkTtlMs: number;
   /** Sender handle passed as `--from`. Never taken from ORCA_TERMINAL_HANDLE (self-send would be rejected). */
   readonly sender: string;
 
@@ -475,6 +488,7 @@ export class OrcaAdapter {
     this.now = opts.now ?? Date.now;
     const envTtl = Number(process.env.SWIPEDECK_SENT_TTL_MS);
     this.sentTtlMs = opts.sentTtlMs ?? (Number.isFinite(envTtl) && envTtl >= 0 && process.env.SWIPEDECK_SENT_TTL_MS ? envTtl : SENT_TTL_MS);
+    this.activeWorkTtlMs = opts.activeWorkTtlMs ?? ACTIVE_WORK_TTL_MS;
     this.sender = (opts.from ?? process.env.SWIPEDECK_ORCA_FROM ?? DEFAULT_ORCA_FROM).trim();
     if (!SENDER_RE.test(this.sender)) throw new Error("invalid SWIPEDECK_ORCA_FROM sender handle");
   }
@@ -633,6 +647,55 @@ export class OrcaAdapter {
   /** The cached card a payload points at (read only; used for the answer history). */
   peekCard(cardId: unknown): Card | null {
     return typeof cardId === "string" ? (this.cards.get(cardId) ?? null) : null;
+  }
+
+  /**
+   * Lightweight read-only active work snapshot across Orca bots (`--status in-progress`, first page
+   * only, no `item show`). Cached for `activeWorkTtlMs` (default 12 s) and falls back to `[]` on
+   * any CLI error or timeout so `/api/summary` never fails with 500.
+   */
+  async fetchActiveWork(limit = 8): Promise<SummaryActiveWork[]> {
+    const cap = Math.max(0, Math.floor(limit));
+    if (cap === 0) return [];
+    const now = this.now();
+    if (this.activeWorkCache && now < this.activeWorkCache.expiresAt) {
+      return this.activeWorkCache.items.slice(0, cap).map((item) => ({ ...item }));
+    }
+    try {
+      const bots = await this.fetchBots();
+      const activeBots = bots.filter((b) => !b.paused);
+      const perBot = await mapBounded(activeBots, QUEUE_CONCURRENCY, async (bot) => {
+        try {
+          const list = await this.json<RawItemList>(["bot", "item", "list", "--bot", bot.name, "--status", "in-progress", "--json"]);
+          const out: SummaryActiveWork[] = [];
+          for (const it of list.items ?? []) {
+            const n = Number(it?.number);
+            const title = cleanSummaryText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
+            const rawDetail = typeof it?.description === "string" && it.description.trim()
+              ? it.description
+              : typeof it?.chat?.title === "string" && it.chat.title.trim()
+                ? it.chat.title
+                : "";
+            const detail = rawDetail ? cleanSummaryText(rawDetail, 120) : "";
+            out.push({
+              bot: bot.name,
+              ...(Number.isInteger(n) && n > 0 ? { itemNumber: n } : {}),
+              title: title || `#${n}`,
+              status: "in_progress",
+              ...(detail ? { detail } : {}),
+            });
+          }
+          return out;
+        } catch {
+          return [];
+        }
+      });
+      const items = perBot.flat();
+      this.activeWorkCache = { items, expiresAt: this.now() + this.activeWorkTtlMs };
+      return items.slice(0, cap).map((item) => ({ ...item }));
+    } catch {
+      return [];
+    }
   }
 
   /**

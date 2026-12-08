@@ -122,14 +122,17 @@ git clone https://github.com/ximanuki/swipedeck.git
 cd swipedeck
 bun install
 bun run build
-bun src/cli.ts start             # LIVE: HTTP Inbox + /mcp + Orca queue (when `orca` CLI is present)
-bun src/cli.ts start --demo      # optional offline preview: synthetic sample deck, nothing sent
-bun src/cli.ts mcp               # stdio MCP server (ask_owner / get_answer / cancel_ask / get_lexicon / fill_lexicon_note)
-bun src/cli.ts doctor            # verify setup & print copy-pasteable MCP client snippets (no raw token)
-bun src/cli.ts token             # check ~/.swipedeck/inbox-token status (add --print to output token)
+bun src/cli.ts start                  # LIVE: HTTP Inbox + /mcp + Orca queue (when `orca` CLI is present)
+bun src/cli.ts start --demo           # optional offline preview: synthetic sample deck, nothing sent
+bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / cancel_ask / get_lexicon / fill_lexicon_note)
+bun src/cli.ts doctor                 # verify setup & print copy-pasteable MCP client snippets (no raw token)
+bun src/cli.ts token                  # check ~/.swipedeck/inbox-token status (add --print to output token)
+bun src/cli.ts qr [--url <url>]       # print a terminal QR for the sanitized server origin (URL only, no secrets)
+bun src/cli.ts service <install|uninstall|restart|status>  # macOS LaunchAgent background service manager (--dry-run supported)
+bun src/cli.ts hook <claude|exec|snippet>                  # fail-safe execution-approval bridge for Claude Code / CLI
 ```
 
-`package.json` also registers `"bin": { "swipedeck": "./src/cli.ts" }` so after linking (`bun link` or package install) you can run `swipedeck start`, `swipedeck mcp`, `swipedeck doctor`, and `swipedeck token` directly. Equivalent npm/Bun scripts (`bun run start`, `bun run mcp`) remain available.
+`package.json` also registers `"bin": { "swipedeck": "./src/cli.ts" }` so after linking (`bun link` or package install) you can run `swipedeck start`, `swipedeck mcp`, `swipedeck doctor`, `swipedeck token`, `swipedeck qr`, `swipedeck service`, and `swipedeck hook` directly. Equivalent npm/Bun scripts (`bun run start`, `bun run mcp`) remain available.
 
 Open `http://127.0.0.1:4177/`. The UI always boots directly into LIVE and loads your queue immediately (never silently falling back to sample cards). With `SWIPEDECK_DEMO=1` or `--demo`, the server answers every route from 7 synthetic demo cards and an in-memory lexicon without calling Orca or writing files.
 
@@ -202,6 +205,8 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404` |
 | `GET /api/inbox/lexicon` | Bearer | Read owner lexicon (`{ ok, persistent, path, unknown, known, entries }`) |
 | `PATCH /api/inbox/lexicon` | Bearer | Safe pending-only lexicon writeback (`{ word, note }` or `{ notes }` ≤ 50): fills `（言い直し待ち）` notes only without overwriting existing notes or adding words |
+| `GET /api/summary?mode=live\|demo` | Browser guard | Lightweight pending + urgent summary (`topCards` ≤ 5, `activeWork` ≤ 8, `Cache-Control: no-store`) for Android widgets/notifications & Web live monitor |
+| `GET /api/connect-qr?url=` | Browser guard | Zero-dependency ISO QR SVG for the sanitized server origin only (strips path/query/hash; rejects disallowed hosts & credentials with `400 bad_url`) |
 | `GET /api/events` | Browser guard | Live SSE stream (`connected`, `queue_changed`, `ask_created`, `ask_resolved`, `ping`; max 32 clients) |
 | `GET /api/history?limit=` | Browser guard | Recent answers across Orca & Inbox (`limit` 1..100, default 20) |
 | `POST /api/test-card` | Browser CSRF | Dispatches one harmless sample card (`201 { ok, ask, cardId }`; `409` if inbox off) |
@@ -347,13 +352,14 @@ docs/      ASKING.md — how agents should write asks (3 layers, structured opti
 public/    generated index.html, styles.css, sw.js, manifest, icons, skin-init.js, sfx/, demo media
 scripts/   build.ts — CSS concat, PWA icons, content-hash ASSET_VERSION, client bundle & template rendering
 src/
-  cli.ts   zero-dependency CLI (start / mcp / doctor / token)
+  cli.ts   zero-dependency CLI (start / mcp / doctor / token / qr / service / hook)
+  cli/     macOS LaunchAgent service manager (service.ts) & fail-safe execution-approval hook bridge (hook.ts)
   client/  modular UI orchestrator, state/sync, SSE client, i18n (JA/EN), speech, media-card, gestures,
            undo queue, fullscreen viewer, voice drawer, styles/ (01..10), sheets/ (settings/history/clarify/lexicon/hold/original)
   mcp/     zero-dependency MCP protocol handler (5 tools + swipedeck://lexicon) & stdio bridge
-  server/  HTTP server, security, providers/ (QueueProvider registry, Orca, Inbox, Sandbox),
+  server/  HTTP server, security, summary (/api/summary), providers/ (QueueProvider registry, Orca, Inbox, Sandbox),
            mcp-http (/mcp), events (SSE), history, config-env, ask/card-core, lexicon, bot-avatars
-  shared/  types, answers, clarify, links, bot-name, themes, color-engine (OKLCH / WCAG)
+  shared/  types, qr (zero-dep ISO QR v1–10 M encoder), answers, clarify, links, bot-name, themes, color-engine (OKLCH / WCAG)
 tests/
   unit/      bun test suites (providers, inbox resilience, MCP HTTP/stdio, CLI, i18n, build, security)
   e2e/       mobile, multi-theme, and v2 live-feature headless Chrome suites

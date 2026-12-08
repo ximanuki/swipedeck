@@ -5,16 +5,22 @@
 //   swipedeck mcp                                             stdio MCP bridge (for Claude Code, Codex, Cursor…)
 //   swipedeck doctor                                          check the setup; prints MCP config snippets
 //   swipedeck token [--print]                                 inbox token file status (raw token only with --print)
+//   swipedeck qr [--url <url>]                                print a terminal QR for the sanitized server origin
+//   swipedeck service <install|uninstall|restart|status>      manage macOS LaunchAgent background service
+//   swipedeck hook <claude|exec|snippet>                      execution-approval bridge for Claude Code / CLI
 //
 // Secrets: no command prints the inbox token or a config.env value unless `token --print` asks for it.
 
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { runHook } from "./cli/hook";
+import { runService } from "./cli/service";
 import { loadConfigEnv, resolveConfigEnvPath } from "./server/config-env";
 import { formatDisplayPath, Lexicon, resolveLexiconPath } from "./server/lexicon";
 import { checkInboxTokenValue, resolveDataDir } from "./server/security";
 import { MCP_TOKEN_PLACEHOLDER } from "./shared/mcp-guide";
+import { renderQrTerminal } from "./shared/qr";
 
 export const ROOT = resolve(import.meta.dir, "..");
 const VERSION = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version?: string }).version ?? "0.0.0";
@@ -27,6 +33,9 @@ Usage:
   swipedeck mcp
   swipedeck doctor
   swipedeck token [--print]
+  swipedeck qr [--url <url>]
+  swipedeck service <install|uninstall|restart|status> [--label <label>] [--dry-run]
+  swipedeck hook <claude|exec|snippet> [options]
   swipedeck help
 
 Settings: environment variables or ~/.swipedeck/config.env (SWIPEDECK_* keys).`;
@@ -39,20 +48,26 @@ export interface ParsedArgs {
   rest: string[];
 }
 
-/** `--key value`, `--key=value` and bare `--flag`. Unknown flags are kept; commands validate their own. */
+const VALUE_FLAGS = new Set(["host", "port", "url", "label", "timeout", "on-timeout", "agent-name"]);
+
+/** `--key value`, `--key=value` and bare `--flag`. Stops parsing flags after `--`. Unknown flags are kept; commands validate their own. */
 export function parseArgs(argv: string[]): ParsedArgs {
   const [command = "help", ...tail] = argv;
   const flags: Record<string, string | true> = {};
   const rest: string[] = [];
   for (let i = 0; i < tail.length; i++) {
     const a = tail[i]!;
+    if (a === "--") {
+      rest.push(...tail.slice(i + 1));
+      break;
+    }
     if (!a.startsWith("--")) {
       rest.push(a);
       continue;
     }
     const eq = a.indexOf("=");
     if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
-    else if (tail[i + 1] !== undefined && !tail[i + 1]!.startsWith("--") && ["host", "port"].includes(a.slice(2))) flags[a.slice(2)] = tail[++i]!;
+    else if (tail[i + 1] !== undefined && tail[i + 1] !== "--" && !tail[i + 1]!.startsWith("--") && VALUE_FLAGS.has(a.slice(2))) flags[a.slice(2)] = tail[++i]!;
     else flags[a.slice(2)] = true;
   }
   return { command, flags, rest };
@@ -295,6 +310,72 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
 }
 
 // ---------------------------------------------------------------------------
+// qr
+// ---------------------------------------------------------------------------
+
+/** Sanitizes a URL to its canonical http(s) origin only (strips path, query, hash; refuses userinfo). */
+export function sanitizeQrOrigin(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    throw new Error("URL must be a valid http(s) URL");
+  }
+  if (/^https?:\/\/[^/?#]*@/i.test(trimmed)) {
+    throw new Error("URL must not contain credentials or userinfo");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("URL must be a valid http(s) URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("URL must use http: or https:");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("URL must not contain credentials or userinfo");
+  }
+  return parsed.origin;
+}
+
+export function runQr(
+  flags: Record<string, string | true>,
+  out: Out,
+  env: NodeJS.ProcessEnv = process.env,
+  err: Out = (l) => process.stderr.write(`${l}\n`),
+): number {
+  if (flags.url === true) {
+    err("--url requires an http(s) URL");
+    return 2;
+  }
+  const rawHost = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const host = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
+  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
+  const raw = typeof flags.url === "string" ? flags.url : env.SWIPEDECK_URL?.trim() || `http://${host}:${port}`;
+
+  let origin: string;
+  try {
+    origin = sanitizeQrOrigin(raw);
+  } catch (e) {
+    err(`invalid URL: ${(e as Error).message}`);
+    return 2;
+  }
+
+  let qr: string;
+  try {
+    qr = renderQrTerminal(origin);
+  } catch (e) {
+    err(`could not render QR: ${(e as Error).message}`);
+    return 1;
+  }
+
+  out(origin);
+  out("URL only — never contains tokens or credentials");
+  out("");
+  out(qr);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
 // start / mcp
 // ---------------------------------------------------------------------------
 
@@ -326,7 +407,7 @@ async function runStart(flags: Record<string, string | true>): Promise<number> {
 }
 
 export async function main(argv: string[], out: Out = (l) => console.log(l)): Promise<number> {
-  const { command, flags } = parseArgs(argv);
+  const { command, flags, rest } = parseArgs(argv);
   switch (command) {
     case "start":
       return runStart(flags);
@@ -344,6 +425,15 @@ export async function main(argv: string[], out: Out = (l) => console.log(l)): Pr
     case "token":
       loadConfigEnv();
       return runToken(flags, out);
+    case "qr":
+      loadConfigEnv();
+      return runQr(flags, out);
+    case "service":
+      loadConfigEnv();
+      return runService(rest[0], flags, { out, root: ROOT });
+    case "hook":
+      loadConfigEnv();
+      return runHook(argv.slice(1), { out, root: ROOT });
     case "help":
     case "--help":
     case "-h":

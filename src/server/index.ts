@@ -30,8 +30,9 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import type { ClarifyPayload, CommentPayload, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode } from "../shared/types";
+import type { ClarifyPayload, CommentPayload, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
+import { renderQrSvg } from "../shared/qr";
 import { BotAvatars, serveBotAvatar } from "./bot-avatars";
 import { loadConfigEnv } from "./config-env";
 import { EventHub } from "./events";
@@ -46,6 +47,7 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
+import { buildDemoSummary, buildSummary } from "./summary";
 import {
   buildAllowedHosts,
   buildMediaPolicy,
@@ -86,6 +88,53 @@ export function safePathname(url: string): string {
 /** `/api/inbox` and everything below it (exact segment match: `/api/inboxes` is not an inbox route). */
 function isInboxPath(path: string): boolean {
   return path === "/api/inbox" || path.startsWith("/api/inbox/");
+}
+
+export const CONNECT_QR_NOTE = "URL only — never contains tokens or credentials";
+
+/**
+ * Resolves the canonical origin (`scheme://host[:port]`) for `GET /api/connect-qr`.
+ * Strips path, query, hash, and rejects non-http(s), userinfo, or hosts outside `allowed` with 400 `bad_url`.
+ */
+export function resolveConnectOrigin(rawUrl: string | null, req: Request, allowed: Set<string>): string {
+  if (rawUrl !== null) {
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+      throw new DispatchError("bad_url", "url must be a valid http(s) URL on an allowed host", 400);
+    }
+    if (/^https?:\/\/[^/?#]*@/i.test(trimmed)) {
+      throw new DispatchError("bad_url", "url must not contain credentials or userinfo", 400);
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new DispatchError("bad_url", "url must be a valid http(s) URL", 400);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new DispatchError("bad_url", "url must use http: or https:", 400);
+    }
+    if (parsed.username || parsed.password) {
+      throw new DispatchError("bad_url", "url must not contain credentials or userinfo", 400);
+    }
+    if (!isAllowedHost(parsed.host, allowed)) {
+      throw new DispatchError("bad_url", "url host is not allowed", 400);
+    }
+    return parsed.origin;
+  }
+
+  const reqUrl = new URL(req.url);
+  const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const scheme = forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : reqUrl.protocol === "https:" ? "https" : "http";
+  const host = req.headers.get("host")?.trim() || reqUrl.host;
+  if (!isAllowedHost(host, allowed)) {
+    throw new DispatchError("bad_url", "host is not allowed", 400);
+  }
+  try {
+    return new URL(`${scheme}://${host}`).origin;
+  } catch {
+    throw new DispatchError("bad_url", "could not derive canonical origin", 400);
+  }
 }
 
 const STATIC_TYPES: Record<string, string> = {
@@ -616,6 +665,41 @@ export function createApp(opts: AppOptions = {}): App {
         return json({ ok: true, ask, cardId: ask.cardId }, 201);
       }
       if (method === "GET" && path === "/api/queue") return queue(backendParam(url));
+      if (method === "GET" && path === "/api/summary") {
+        const rawMode = url.searchParams.get("mode");
+        if (rawMode !== null && rawMode !== "live" && rawMode !== "demo") {
+          throw new DispatchError("bad_mode", 'mode must be "live" or "demo"', 400);
+        }
+        const useDemo = rawMode === "demo" || demoMode;
+        if (useDemo) return json(buildDemoSummary(Date.now()));
+        if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDECK_LIVE=0)");
+        let cards;
+        try {
+          const q = await providerRegistry.fetchQueue("/api/summary");
+          cards = q.cards;
+        } catch {
+          // Graceful degradation: summary polling never fails with 500/502 on Orca CLI outage.
+          cards = inbox ? inbox.pendingCards() : [];
+        }
+        const updatedAtByCardId = new Map<string, number>();
+        if (inbox) {
+          for (const ask of inbox.list("pending")) updatedAtByCardId.set(ask.cardId, ask.updatedAt);
+        }
+        const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
+        return json(buildSummary({ cards, activeWork, updatedAtByCardId, serverTime: Date.now() }));
+      }
+      if (method === "GET" && path === "/api/connect-qr") {
+        const rawUrl = url.searchParams.has("url") ? (url.searchParams.get("url") ?? "") : null;
+        const origin = resolveConnectOrigin(rawUrl, req, allowed);
+        let svg: string;
+        try {
+          svg = renderQrSvg(origin);
+        } catch (e) {
+          throw new DispatchError("bad_url", (e as Error).message, 400);
+        }
+        const body: ConnectQrResponse = { ok: true, url: origin, svg, note: CONNECT_QR_NOTE };
+        return json(body);
+      }
       if (method === "GET" && path.startsWith("/api/bot-avatar/")) return serveBotAvatar(path.slice("/api/bot-avatar/".length), avatars, SECURITY_HEADERS);
       if ((method === "GET" || method === "HEAD") && path.startsWith("/api/media/")) return serveMedia(path.slice("/api/media/".length), req);
       if ((method === "GET" || method === "HEAD") && path.startsWith("/api/sandbox-media/")) {

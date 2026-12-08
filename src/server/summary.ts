@@ -1,0 +1,112 @@
+// Unified lightweight summary builder for `GET /api/summary`.
+// Consumed by the Android app (notifications / widget) and the Web UI live monitor.
+
+import type { Card, SummaryActiveWork, SummaryCardSource, SummaryResponse, SummaryTopCard } from "../shared/types";
+import { buildSandboxDeck } from "./sandbox-deck";
+
+export const SUMMARY_TOP_CARDS_MAX = 5;
+export const SUMMARY_ACTIVE_WORK_MAX = 8;
+export const SUMMARY_ASK_MAX = 120;
+export const SUMMARY_URGENT_WINDOW_MS = 60_000;
+
+/** Synthetic active-work entries returned in demo mode using existing demo bots. */
+export const DEMO_ACTIVE_WORK: readonly SummaryActiveWork[] = [
+  {
+    bot: "BuildBot",
+    itemNumber: 42,
+    title: "CI テスト実行・クライアントバンドル検証",
+    status: "running",
+    detail: "ユニットテストと型チェックを実行中",
+  },
+  {
+    bot: "ReleaseBot",
+    itemNumber: 94,
+    title: "v0.2.1 パッチノート下書き作成",
+    status: "in_progress",
+    detail: "変更履歴とチェックサムを集計中",
+  },
+];
+
+/** Single-line text clipped cleanly to at most `max` characters. */
+export function clipSummaryAsk(raw: string, max = SUMMARY_ASK_MAX): string {
+  const clean = String(raw ?? "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean.length <= max) return clean;
+  return max <= 1 ? clean.slice(0, max) : `${clean.slice(0, max - 1)}…`;
+}
+
+export function cardSummarySource(card: Card, demo = false): SummaryCardSource {
+  if (demo || card.source === "sandbox" || card.id.startsWith("sandbox:")) return "demo";
+  if (card.id.startsWith("inbox:")) return "inbox";
+  return "orca";
+}
+
+export function isCardUrgent(card: Card, serverTime: number): boolean {
+  if (card.risk?.irreversible === true) return true;
+  if (typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt)) {
+    return card.expiresAt - serverTime <= SUMMARY_URGENT_WINDOW_MS;
+  }
+  return false;
+}
+
+export function toSummaryTopCard(card: Card, serverTime: number, opts: { demo?: boolean; updatedAt?: number } = {}): SummaryTopCard {
+  const askText = card.layers?.decide || card.question || card.gist || card.title;
+  const expiresAt = typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt) ? card.expiresAt : null;
+  const updatedAt = typeof opts.updatedAt === "number" && Number.isFinite(opts.updatedAt) ? opts.updatedAt : serverTime;
+  return {
+    id: card.id,
+    source: cardSummarySource(card, opts.demo),
+    bot: card.botName,
+    title: clipSummaryAsk(card.title, 200),
+    ask: clipSummaryAsk(askText, SUMMARY_ASK_MAX),
+    irreversible: card.risk?.irreversible === true,
+    expiresAt,
+    updatedAt,
+  };
+}
+
+export interface BuildSummaryOptions {
+  cards: readonly Card[];
+  activeWork?: readonly SummaryActiveWork[];
+  serverTime?: number;
+  demo?: boolean;
+  /** Optional map of `card.id -> updatedAt` (e.g. from GenericInbox). */
+  updatedAtByCardId?: ReadonlyMap<string, number>;
+}
+
+/** Pure builder producing the exact `GET /api/summary` contract. */
+export function buildSummary(opts: BuildSummaryOptions): SummaryResponse {
+  const serverTime = opts.serverTime ?? Date.now();
+  const demo = opts.demo === true;
+  let urgentCount = 0;
+  for (const card of opts.cards) {
+    if (isCardUrgent(card, serverTime)) urgentCount++;
+  }
+  const topCards = opts.cards.slice(0, SUMMARY_TOP_CARDS_MAX).map((card) =>
+    toSummaryTopCard(card, serverTime, {
+      demo,
+      updatedAt: opts.updatedAtByCardId?.get(card.id),
+    }),
+  );
+  const activeWork = (opts.activeWork ?? []).slice(0, SUMMARY_ACTIVE_WORK_MAX).map((item) => ({ ...item }));
+  return {
+    ok: true,
+    pendingCount: opts.cards.length,
+    urgentCount,
+    topCards,
+    activeWork,
+    serverTime,
+  };
+}
+
+/** Demo summary built from the synthetic sandbox deck + 2 active work entries (`BuildBot`, `ReleaseBot`). */
+export function buildDemoSummary(serverTime = Date.now(), cards: readonly Card[] = buildSandboxDeck()): SummaryResponse {
+  return buildSummary({
+    cards,
+    activeWork: DEMO_ACTIVE_WORK,
+    serverTime,
+    demo: true,
+  });
+}
