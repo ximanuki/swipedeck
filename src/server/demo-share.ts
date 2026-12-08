@@ -90,6 +90,7 @@ export interface DemoShareManagerOptions {
   publicDir?: string;
   log?: (msg: string) => void;
   registerSignals?: boolean;
+  reSignal?: (sig: NodeJS.Signals) => void;
   onStop?: (reason: "manual" | "expired" | "signal") => void;
 }
 
@@ -105,6 +106,7 @@ export class DemoShareManager {
   private readonly publicDir?: string;
   private readonly log: (msg: string) => void;
   private readonly registerSignals: boolean;
+  private readonly reSignal: (sig: NodeJS.Signals) => void;
   private readonly onStop?: (reason: "manual" | "expired" | "signal") => void;
 
   private server: ReturnType<typeof Bun.serve> | null = null;
@@ -114,7 +116,7 @@ export class DemoShareManager {
   private expiresAt: number | null = null;
   private port: number | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private signalHandler: (() => void) | null = null;
+  private signalHandlers: Partial<Record<"SIGINT" | "SIGTERM", () => void>> | null = null;
 
   constructor(opts: DemoShareManagerOptions = {}) {
     this.getInterfaces = opts.getInterfaces ?? (() => networkInterfaces());
@@ -124,6 +126,7 @@ export class DemoShareManager {
     this.publicDir = opts.publicDir;
     this.log = opts.log ?? (() => {});
     this.registerSignals = opts.registerSignals ?? true;
+    this.reSignal = opts.reSignal ?? ((sig) => process.kill(process.pid, sig));
     this.onStop = opts.onStop;
   }
 
@@ -138,19 +141,25 @@ export class DemoShareManager {
   }
 
   private detachSignals(): void {
-    if (!this.signalHandler) return;
-    process.off("SIGINT", this.signalHandler);
-    process.off("SIGTERM", this.signalHandler);
-    this.signalHandler = null;
+    if (!this.signalHandlers) return;
+    if (this.signalHandlers.SIGINT) process.off("SIGINT", this.signalHandlers.SIGINT);
+    if (this.signalHandlers.SIGTERM) process.off("SIGTERM", this.signalHandlers.SIGTERM);
+    this.signalHandlers = null;
   }
 
   private attachSignals(): void {
-    if (!this.registerSignals || this.signalHandler) return;
-    this.signalHandler = () => {
+    if (!this.registerSignals || this.signalHandlers) return;
+    const makeHandler = (sig: "SIGINT" | "SIGTERM") => () => {
       this.stopInternal("signal");
+      if (process.listenerCount(sig) === 0) {
+        this.reSignal(sig);
+      }
     };
-    process.once("SIGINT", this.signalHandler);
-    process.once("SIGTERM", this.signalHandler);
+    const onSigint = makeHandler("SIGINT");
+    const onSigterm = makeHandler("SIGTERM");
+    this.signalHandlers = { SIGINT: onSigint, SIGTERM: onSigterm };
+    process.once("SIGINT", onSigint);
+    process.once("SIGTERM", onSigterm);
   }
 
   private stopInternal(reason: "manual" | "expired" | "signal"): DemoShareStopResponse {

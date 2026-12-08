@@ -516,11 +516,11 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   const fx = d.fx;
   settingsBackdrop = registerSheet($("settingsBackdrop"), "settings");
   $("openSettings").addEventListener("click", () => {
-    if (!settingsBackdrop.hidden) hideSheet(settingsBackdrop);
+    if (!settingsBackdrop.hidden) closeSettings();
     else openSettings();
   });
-  $("settingsClose").addEventListener("click", () => hideSheet(settingsBackdrop));
-  bindBackdropDismiss(settingsBackdrop, () => hideSheet(settingsBackdrop));
+  $("settingsClose").addEventListener("click", () => closeSettings());
+  bindBackdropDismiss(settingsBackdrop, () => closeSettings());
 
   $("schemeGrid").addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-scheme-opt]");
@@ -752,7 +752,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     }
   });
   $("settingsOpenLexicon").addEventListener("click", () => {
-    hideSheet(settingsBackdrop);
+    closeSettings();
     d.openLexicon();
   });
   $("languageSeg").addEventListener("click", (e) => {
@@ -768,7 +768,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     label.textContent = t("settings.testCardSending");
     try {
       await postTestCard();
-      hideSheet(settingsBackdrop);
+      closeSettings();
       showMessage(t("settings.testCardSent"), "ok", 3500);
       window.dispatchEvent(new CustomEvent("swipedeck:queue-refresh"));
     } catch (e) {
@@ -805,7 +805,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     fx.lockTick();
   });
   $("settingsOpenHistory").addEventListener("click", () => {
-    hideSheet(settingsBackdrop);
+    closeSettings();
     void openHistory();
   });
   document.addEventListener("swipedeck:locale", () => {

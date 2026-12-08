@@ -227,6 +227,62 @@ describe("DemoShareManager isolation & lifecycle", () => {
       blocker.stop(true);
     }
   });
+
+  test("handles SIGINT/SIGTERM separately, detaches both listeners on signal, and re-signals only when no other listener remains", () => {
+    const lanIfaces: NetworkInterfaceMap = { en0: [v4("192.168.10.24")] };
+    const reSignaled: NodeJS.Signals[] = [];
+    const stopReasons: string[] = [];
+
+    // Case 1: no other SIGTERM listeners -> stopInternal("signal") detaches both and re-signals SIGTERM
+    const existingSigterm = process.listeners("SIGTERM") as (() => void)[];
+    const existingSigint = process.listeners("SIGINT") as (() => void)[];
+    try {
+      const mgr = track(
+        new DemoShareManager({
+          getInterfaces: () => lanIfaces,
+          registerSignals: true,
+          reSignal: (sig) => reSignaled.push(sig),
+          onStop: (r) => stopReasons.push(r),
+        }),
+      );
+      mgr.start({ port: 0, minutes: 5 });
+      expect(process.listenerCount("SIGINT")).toBe(existingSigint.length + 1);
+      expect(process.listenerCount("SIGTERM")).toBe(existingSigterm.length + 1);
+
+      // Invoke the newly attached SIGTERM handler directly without sending a real OS signal
+      const addedSigterm = (process.listeners("SIGTERM") as (() => void)[]).find((fn) => !existingSigterm.includes(fn));
+      expect(addedSigterm).toBeDefined();
+      addedSigterm!();
+
+      expect(mgr.status().active).toBe(false);
+      expect(stopReasons).toEqual(["signal"]);
+      expect(process.listenerCount("SIGINT")).toBe(existingSigint.length);
+      expect(process.listenerCount("SIGTERM")).toBe(existingSigterm.length);
+      expect(reSignaled).toEqual(existingSigterm.length === 0 ? ["SIGTERM"] : []);
+
+      // Case 2: another SIGINT listener is registered -> does NOT re-signal
+      const otherListener = () => {};
+      process.on("SIGINT", otherListener);
+      try {
+        reSignaled.length = 0;
+        mgr.start({ port: 0, minutes: 5 });
+        const addedSigint = (process.listeners("SIGINT") as (() => void)[]).find(
+          (fn) => fn !== otherListener && !existingSigint.includes(fn),
+        );
+        expect(addedSigint).toBeDefined();
+        addedSigint!();
+
+        expect(mgr.status().active).toBe(false);
+        expect(reSignaled).toEqual([]);
+        expect(process.listenerCount("SIGINT")).toBe(existingSigint.length + 1);
+        expect(process.listenerCount("SIGTERM")).toBe(existingSigterm.length);
+      } finally {
+        process.off("SIGINT", otherListener);
+      }
+    } finally {
+      // Nothing to restore beyond afterEach stop()
+    }
+  });
 });
 
 describe("Live server /api/demo-share/* endpoints & swipedeck demo-share CLI", () => {
