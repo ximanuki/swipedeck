@@ -54,11 +54,44 @@ describe("i18n core", () => {
     // Fallback to JA is a safety net, not the plan: EN must be complete.
     i18n.setLocale("en", { persist: false });
     const missing: string[] = [];
-    for (const key of ["drawer.title", "voice.idle", "load.queue", "load.failed", "lex.whereMemory", "media.tapHint", "card.session"]) {
+    for (const key of [
+      "drawer.title",
+      "voice.idle",
+      "load.queue",
+      "load.failed",
+      "lex.whereMemory",
+      "media.tapHint",
+      "card.session",
+      "settings.fontScale",
+      "settings.fontScaleSegAria",
+      "settings.fontScale.sm",
+      "settings.fontScale.md",
+      "settings.fontScale.lg",
+      "settings.fontScale.xl",
+      "settings.mcpGuideTitle",
+      "settings.mcpGuideIntro",
+      "settings.mcpEndpointLabel",
+      "settings.mcpCliLabel",
+      "settings.mcpCliNote",
+      "settings.mcpHttpJsonLabel",
+      "settings.mcpTokenNote",
+      "settings.mcpCopy",
+      "settings.mcpCopied",
+    ]) {
       if (!i18n.hasKey(key)) missing.push(`${key} (not a key)`);
     }
     expect(missing).toEqual([]);
+    expect(Object.keys(i18n.EN).sort()).toEqual(Object.keys(i18n.JA).sort());
     expect(i18n.t("load.queue")).toBe("Checking pending asks…");
+    expect(i18n.t("settings.fontScale")).toBe("Text size");
+    expect([i18n.t("settings.fontScale.sm"), i18n.t("settings.fontScale.md"), i18n.t("settings.fontScale.lg"), i18n.t("settings.fontScale.xl")]).toEqual(["S", "M", "L", "XL"]);
+    expect(i18n.t("settings.mcpGuideTitle")).toBe("Connect AI agents (MCP)");
+    expect(i18n.t("settings.mcpCopied")).toBe("Copied");
+    i18n.setLocale("ja", { persist: false });
+    expect(i18n.t("settings.fontScale")).toBe("文字サイズ");
+    expect([i18n.t("settings.fontScale.sm"), i18n.t("settings.fontScale.md"), i18n.t("settings.fontScale.lg"), i18n.t("settings.fontScale.xl")]).toEqual(["小", "標準", "大", "特大"]);
+    expect(i18n.t("settings.mcpGuideTitle")).toBe("他の AI をつなぐ（MCP）");
+    expect(i18n.t("settings.mcpCopied")).toBe("コピーしました");
   });
   test("applyI18n rewrites [data-i18n] text and [data-i18n-placeholder] attributes", () => {
     const root = document.createElement("div");

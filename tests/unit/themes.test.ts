@@ -28,6 +28,11 @@ import {
   type CustomModePalette,
   DEFAULT_PREFS,
   DENSITY_MODES,
+  FONT_SCALES,
+  FONT_SCALE_FACTORS,
+  isFontScale,
+  normalizeFontScale,
+  parseFontScaleParam,
   deriveCustomPalette,
   normalizeHex,
   oklchToHex,
@@ -107,13 +112,15 @@ describe("Round 18 color schemes: 5 curated presets × Light/Dark + Custom", () 
     expect(SCHEME_IDS).toEqual(["smoke", "sage", "cobalt", "sand", "plum", "custom"]);
     expect(THEME_MODES).toEqual(["light", "dark"]);
     expect(DENSITY_MODES).toEqual(["standard", "relaxed"]);
+    expect(FONT_SCALES).toEqual(["sm", "md", "lg", "xl"]);
+    expect(FONT_SCALE_FACTORS).toEqual({ sm: 0.9, md: 1, lg: 1.15, xl: 1.3 });
     expect(COLOR_SCHEMES.map((s) => s.id)).toEqual([...PRESET_SCHEME_IDS]);
     expect(COLOR_SCHEMES.map((s) => s.code)).toEqual(["01", "02", "03", "04", "05"]);
     expect(COLOR_SCHEMES.map((s) => s.label)).toEqual(["Smoke", "Sage", "Cobalt", "Sand", "Plum"]);
     expect(CUSTOM_SCHEME_LABEL).toBe("Custom");
     expect(SCHEME_ID_ALIASES).toEqual({ smoked: "smoke", celadon: "sage", nordic: "cobalt" });
     expect(COLOR_SCHEMES.flatMap((s) => [s.light, s.dark])).toHaveLength(10);
-    expect(DEFAULT_PREFS).toEqual({ scheme: "smoke", mode: "light", density: "standard", sound: true, custom: cloneCustomStore(DEFAULT_CUSTOM_THEME), customEdited: { light: false, dark: false } });
+    expect(DEFAULT_PREFS).toEqual({ scheme: "smoke", mode: "light", density: "standard", fontScale: "md", sound: true, custom: cloneCustomStore(DEFAULT_CUSTOM_THEME), customEdited: { light: false, dark: false } });
     expect(DEFAULT_CUSTOM_THEME).toEqual({
       light: { canvas: "#F2F2F4", card: "#FFFFFF", text: "#111113", accent: "#1A427A", autoGuard: false },
       dark: { canvas: "#000000", card: "#121216", text: "#F5F5F7", accent: "#FF8A00", autoGuard: false },
@@ -189,8 +196,12 @@ describe("Round 18 color schemes: 5 curated presets × Light/Dark + Custom", () 
       "--r-tag": "6px",
       "--r-btn": "999px",
       "--r-sheet": "22px",
+      "--font-scale": "1",
       "--opt-gap": "5.5px",
     });
+    for (const scale of FONT_SCALES) {
+      expect(css).toContain(`html[data-font-scale="${scale}"] { --font-scale: ${FONT_SCALE_FACTORS[scale]}; }`);
+    }
     expect(css).not.toContain("data-style");
     expect(css).not.toContain("--canvas-pattern");
     for (const dead of [".dock-strip-bg", ".card-switcher", ".sw-btn", ".sw-pos", ".dock-utils", ".dock-primary", ".dock-cta"]) {
@@ -703,6 +714,7 @@ function runSkinInit(opts: { storage?: Record<string, string>; search?: string; 
     presets: string[];
     modes: string[];
     densities: string[];
+    fontScales: string[];
     get: () => Prefs;
     set: (p: Record<string, unknown>, o?: { animate?: boolean }) => Prefs;
     resolvePalette: (p?: Partial<Prefs>) => PaletteTokens;
@@ -727,10 +739,12 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     expect(api.presets).toEqual([...PRESET_SCHEME_IDS]);
     expect(api.modes).toEqual([...THEME_MODES]);
     expect(api.densities).toEqual([...DENSITY_MODES]);
+    expect(api.fontScales).toEqual([...FONT_SCALES]);
     expect(api.get()).toEqual(DEFAULT_PREFS);
     expect(attrs.get("data-scheme")).toBe("smoke");
     expect(attrs.get("data-mode")).toBe("light");
     expect(attrs.get("data-density")).toBe("standard");
+    expect(attrs.get("data-font-scale")).toBe("md");
     expect(attrs.has("data-style")).toBe(false);
     expect(meta.content).toBe("#D6D6D6");
     expect(inline.size).toBe(0);
@@ -789,7 +803,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       const prior = { scheme: oldId, mode: "dark", density: "relaxed", sound: false, custom: { surfaceHex: "#4A6FA5", surfaceTint: 60, accentHex: "#144B3C" }, customEdited: true };
       const { api, store, attrs } = runSkinInit({ storage: { [PREFS_STORAGE_KEY]: JSON.stringify(prior) } });
       // Round 19: the flat Round 18 custom config migrates to the { light, dark } defaults; mode / density / sound kept.
-      const expected = { ...prior, scheme: newId, custom: sanitizeCustomStore(null), customEdited: { light: false, dark: false } };
+      const expected = { ...prior, scheme: newId, fontScale: "md", custom: sanitizeCustomStore(null), customEdited: { light: false, dark: false } };
       expect(api.get(), oldId).toEqual(expected as typeof DEFAULT_PREFS);
       expect(attrs.get("data-scheme")).toBe(newId);
       expect(JSON.parse(store.get(PREFS_STORAGE_KEY)!)).toEqual(expected);
@@ -805,17 +819,17 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
         [PREFS_STORAGE_KEY]: JSON.stringify({ scheme: "plum", mode: "light", density: "relaxed", sound: false, custom: { surfaceHex: "#112233", surfaceTint: 250, accentHex: "zzz" }, customEdited: true }),
       },
     });
-    expect(existing.api.get()).toEqual({ scheme: "plum", mode: "light", density: "relaxed", sound: false, custom: sanitizeCustomStore(null), customEdited: { light: false, dark: false } });
+    expect(existing.api.get()).toEqual({ scheme: "plum", mode: "light", density: "relaxed", fontScale: "md", sound: false, custom: sanitizeCustomStore(null), customEdited: { light: false, dark: false } });
     expect(JSON.parse(existing.store.get(PREFS_STORAGE_KEY)!).custom).toEqual(sanitizeCustomStore(null));
 
     // Round 18 flat custom while Custom was active: still Custom, now painted from the Round 19 defaults (no crash).
     const flat = runSkinInit({ storage: { [PREFS_STORAGE_KEY]: JSON.stringify({ scheme: "custom", mode: "dark", density: "relaxed", sound: true, custom: { surfaceHex: "#4A6FA5", surfaceTint: 60, accentHex: "#144B3C" }, customEdited: true }) } });
-    expect(flat.api.get()).toMatchObject({ scheme: "custom", mode: "dark", density: "relaxed", sound: true });
+    expect(flat.api.get()).toMatchObject({ scheme: "custom", mode: "dark", density: "relaxed", fontScale: "md", sound: true });
     expect(flat.inline.get("--canvas")).toBe("#000000");
     expect(flat.inline.get("--cta-bg")).toBe("#FF8A00");
     expect(flat.attrs.get("data-surface")).toBe("dark");
 
-    // A Round 19 store round-trips untouched (independent light / dark + edited flags).
+    // A Round 19 store (omitting fontScale) stays backward-compatible and normalizes fontScale to "md".
     const r19 = {
       scheme: "custom",
       mode: "light",
@@ -828,9 +842,61 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       customEdited: { light: true, dark: true },
     };
     const kept = runSkinInit({ storage: { [PREFS_STORAGE_KEY]: JSON.stringify(r19) } });
-    expect(kept.api.get()).toEqual(r19 as never);
+    expect(kept.api.get()).toEqual({ ...r19, fontScale: "md" } as never);
+    expect(kept.attrs.get("data-font-scale")).toBe("md");
     expect(kept.inline.get("--border")).toBe("#DDDDDD");
     expect(kept.attrs.get("data-surface")).toBe("light");
+  });
+
+  test("fontScale: helpers, normalization fallback, strict ?fontScale= URL param, persistence, and density orthogonality", () => {
+    for (const s of FONT_SCALES) {
+      expect(isFontScale(s)).toBe(true);
+      expect(normalizeFontScale(s)).toBe(s);
+      expect(parseFontScaleParam(s)).toBe(s);
+    }
+    for (const bad of [null, undefined, "", "xs", "xxl", "large", "MD", 2, {}]) {
+      expect(isFontScale(bad)).toBe(false);
+      expect(normalizeFontScale(bad)).toBe("md");
+      expect(parseFontScaleParam(typeof bad === "string" ? bad : null)).toBeNull();
+    }
+
+    // Stored JSON omitting fontScale or holding invalid fontScale falls back to "md" while keeping density.
+    const omitted = runSkinInit({ storage: { [PREFS_STORAGE_KEY]: JSON.stringify({ scheme: "sage", mode: "dark", density: "relaxed", sound: false }) } });
+    expect(omitted.api.get()).toMatchObject({ scheme: "sage", mode: "dark", density: "relaxed", fontScale: "md" });
+    expect(omitted.attrs.get("data-font-scale")).toBe("md");
+
+    const invalidStored = runSkinInit({ storage: { [PREFS_STORAGE_KEY]: JSON.stringify({ scheme: "sage", mode: "dark", density: "relaxed", fontScale: "giant" }) } });
+    expect(invalidStored.api.get()).toMatchObject({ density: "relaxed", fontScale: "md" });
+    expect(invalidStored.attrs.get("data-font-scale")).toBe("md");
+
+    // Valid ?fontScale= overrides stored pref synchronously before first paint.
+    for (const scale of FONT_SCALES) {
+      const q = runSkinInit({
+        storage: { [PREFS_STORAGE_KEY]: JSON.stringify({ scheme: "smoke", mode: "dark", density: "relaxed", fontScale: "sm" }) },
+        search: `?fontScale=${scale}`,
+      });
+      expect(q.api.get()).toMatchObject({ density: "relaxed", fontScale: scale });
+      expect(q.attrs.get("data-font-scale")).toBe(scale);
+    }
+
+    // Invalid ?fontScale= is strictly ignored and preserves stored fontScale.
+    const ignored = runSkinInit({
+      storage: { [PREFS_STORAGE_KEY]: JSON.stringify({ scheme: "smoke", mode: "light", density: "standard", fontScale: "lg" }) },
+      search: "?fontScale=bogus",
+    });
+    expect(ignored.api.get().fontScale).toBe("lg");
+    expect(ignored.attrs.get("data-font-scale")).toBe("lg");
+
+    // set({ fontScale }) updates DOM + storage and keeps density unchanged.
+    const live = runSkinInit();
+    live.api.set({ density: "relaxed", fontScale: "xl" }, { animate: false });
+    expect(live.attrs.get("data-density")).toBe("relaxed");
+    expect(live.attrs.get("data-font-scale")).toBe("xl");
+    expect(JSON.parse(live.store.get(PREFS_STORAGE_KEY)!)).toMatchObject({ density: "relaxed", fontScale: "xl" });
+    live.api.set({ fontScale: "sm" }, { animate: false });
+    expect(live.api.get()).toMatchObject({ density: "relaxed", fontScale: "sm" });
+    expect(live.attrs.get("data-density")).toBe("relaxed");
+    expect(live.attrs.get("data-font-scale")).toBe("sm");
   });
 
   test("URL query overrides: ?scheme= ?mode= ?density=, strict custom ?canvas= ?card= ?text= ?accent= ?guard= ?border= ?opt= ?optsel= ?dock=, legacy ?style= / ?skin=", () => {

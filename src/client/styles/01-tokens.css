@@ -80,23 +80,30 @@
   --hud-panel: var(--well);
 
   /* Type scale (standard density) */
-  --fs-headline: 15.6px;
-  --fs-body: 10.8px;
-  --fs-small: 10.1px;
-  --fs-opt: 12px;
-  --fs-opt-sel: 12.4px;
+  --font-scale: 1;
+  --fs-headline: calc(15.6px * var(--font-scale));
+  --fs-body: calc(10.8px * var(--font-scale));
+  --fs-small: calc(10.1px * var(--font-scale));
+  --fs-opt: calc(12px * var(--font-scale));
+  --fs-opt-sel: calc(12.4px * var(--font-scale));
   --card-gap: 7px;
   --card-pad: 10.5px 12.5px 9.5px;
   --opt-gap: 5.5px;
 }
 
+/* 4-step font size scale (sm / md / lg / xl) */
+html[data-font-scale="sm"] { --font-scale: 0.9; }
+html[data-font-scale="md"] { --font-scale: 1; }
+html[data-font-scale="lg"] { --font-scale: 1.15; }
+html[data-font-scale="xl"] { --font-scale: 1.3; }
+
 /* Relaxed density option */
 html[data-density="relaxed"] {
-  --fs-headline: 16.8px;
-  --fs-body: 12px;
-  --fs-small: 11px;
-  --fs-opt: 13px;
-  --fs-opt-sel: 13.4px;
+  --fs-headline: calc(16.8px * var(--font-scale));
+  --fs-body: calc(12px * var(--font-scale));
+  --fs-small: calc(11px * var(--font-scale));
+  --fs-opt: calc(13px * var(--font-scale));
+  --fs-opt-sel: calc(13.4px * var(--font-scale));
   --card-gap: 10px;
   --card-pad: 14px 14px 13px;
   --opt-gap: 7.5px;

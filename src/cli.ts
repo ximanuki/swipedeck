@@ -14,10 +14,11 @@ import { join, resolve } from "node:path";
 import { loadConfigEnv, resolveConfigEnvPath } from "./server/config-env";
 import { formatDisplayPath, Lexicon, resolveLexiconPath } from "./server/lexicon";
 import { checkInboxTokenValue, resolveDataDir } from "./server/security";
+import { MCP_TOKEN_PLACEHOLDER } from "./shared/mcp-guide";
 
 export const ROOT = resolve(import.meta.dir, "..");
 const VERSION = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version?: string }).version ?? "0.0.0";
-export const TOKEN_PLACEHOLDER = "<TOKEN_FROM_~/.swipedeck/inbox-token>";
+export const TOKEN_PLACEHOLDER = MCP_TOKEN_PLACEHOLDER;
 
 export const USAGE = `swipedeck ${VERSION}
 

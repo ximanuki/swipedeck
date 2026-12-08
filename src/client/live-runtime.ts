@@ -2,7 +2,7 @@
 // SSE / background refresh scheduling, viewport refit observers, and page lifecycle wiring.
 
 import type { Card, ChoiceOption } from "../shared/types";
-import type { DensityMode } from "../shared/themes";
+import type { DensityMode, FontScale } from "../shared/themes";
 import { fetchHealth } from "./api";
 import { updateCountdownBadge } from "./card-view";
 import { $ } from "./dom";
@@ -121,14 +121,18 @@ export function bindViewportSync(opts: {
   window.addEventListener("resize", refit);
   void document.fonts?.ready.then(refit);
 
-  // Only a density change re-fits the card; color-only prefs (picker / tint drag) skip the forced layout.
+  // Only density / fontScale changes re-fit the card; color-only prefs (picker / tint drag) skip forced layout.
   let lastDensity: DensityMode | null = window.swipedeckPrefs?.get().density ?? null;
+  let lastFontScale: FontScale | null = window.swipedeckPrefs?.get().fontScale ?? null;
   window.addEventListener("swipedeck:prefs", () => {
     opts.onPrefs();
-    const density = window.swipedeckPrefs?.get().density ?? null;
-    const densityChanged = density !== lastDensity;
+    const prefs = window.swipedeckPrefs?.get();
+    const density = prefs?.density ?? null;
+    const fontScale = prefs?.fontScale ?? null;
+    const layoutChanged = density !== lastDensity || fontScale !== lastFontScale;
     lastDensity = density;
-    if (densityChanged && !opts.cardEl.hidden) {
+    lastFontScale = fontScale;
+    if (layoutChanged && !opts.cardEl.hidden) {
       opts.fitCard(opts.cardEl);
       requestAnimationFrame(() => {
         if (!opts.cardEl.hidden) opts.fitCard(opts.cardEl);

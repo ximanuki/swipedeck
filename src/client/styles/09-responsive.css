@@ -54,8 +54,8 @@
   .arena { padding: 10px 10px 4px; }
   .card { padding: 9px 10px 8px; gap: 5.5px; }
   .card-scroll { gap: 5.5px; }
-  .l1-decide { font-size: 14px; line-height: 1.32; }
-  .l1-row { font-size: 10px; }
+  .l1-decide { font-size: calc(14px * var(--font-scale)); line-height: 1.32; }
+  .l1-row { font-size: calc(10px * var(--font-scale)); }
   .opt { padding: 5.5px 8px; }
   .opt.is-selected { padding: 6.5px 8px; }
   .dock-btn { padding: 0 5px; font-size: 10.5px; }
@@ -128,7 +128,7 @@
     box-shadow: 0 0 60px rgba(0, 0, 0, 0.45);
   }
   .settings-sheet {
-    max-height: min(90dvh, 740px);
+    max-height: min(92dvh, 760px);
   }
 }
 

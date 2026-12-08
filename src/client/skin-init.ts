@@ -2,7 +2,7 @@
 // synchronously in <head>) so the very first paint already wears the chosen color scheme, polarity
 // and density. Single source of truth: every list and color comes from ../shared/themes.
 //
-// Precedence: URL query (?scheme= ?mode= ?density=, custom ?canvas= ?card= ?text= ?accent= ?guard=
+// Precedence: URL query (?scheme= ?mode= ?density= ?fontScale=, custom ?canvas= ?card= ?text= ?accent= ?guard=
 //   ?border= ?opt= ?optsel= ?dock= (strict hex only), legacy ?style= ?skin=)
 //   > localStorage("swipedeck.v2.prefs") (new shape, or migrated legacy { style })
 //   > migrated legacy localStorage("swipedeck.skin") > defaults.
@@ -11,12 +11,15 @@ import {
   cloneCustomStore,
   DEFAULT_CUSTOM_THEME,
   DEFAULT_PREFS,
+  FONT_SCALES,
   isDarkSurface,
   DENSITY_MODES,
   LEGACY_SKIN_KEY,
   LEGACY_SKIN_MAP,
   LEGACY_STYLE_TO_SCHEME,
+  normalizeFontScale,
   PALETTE_CSS_VARS,
+  parseFontScaleParam,
   PREFS_STORAGE_KEY,
   PRESET_SCHEME_IDS,
   SCHEME_ID_ALIASES,
@@ -30,6 +33,7 @@ import {
   type CustomModePalette,
   type CustomThemeStore,
   type DensityMode,
+  type FontScale,
   type PaletteTokens,
   type ThemeMode,
   type ThemePrefs,
@@ -48,6 +52,7 @@ export interface SwipedeckPrefsApi {
   presets: string[];
   modes: ThemeMode[];
   densities: DensityMode[];
+  fontScales: FontScale[];
   get: () => ThemePrefs;
   set: (partial: PrefsPatch, opts?: { animate?: boolean }) => ThemePrefs;
   resolvePalette: (prefs?: Partial<ThemePrefs>) => PaletteTokens;
@@ -89,6 +94,7 @@ function normalize(p: Partial<ThemePrefs> & { style?: unknown }): ThemePrefs {
     scheme,
     mode: normMode(p.mode),
     density: normDensity(p.density),
+    fontScale: normalizeFontScale(p.fontScale, DEFAULT_PREFS.fontScale),
     sound: typeof p.sound === "boolean" ? p.sound : DEFAULT_PREFS.sound,
     custom: sanitizeCustomStore(p.custom, DEFAULT_CUSTOM_THEME),
     customEdited: normEdited(p.customEdited),
@@ -151,6 +157,8 @@ function initialPrefs(): ThemePrefs {
     if (qMode !== null) base.mode = normMode(qMode);
     const qDensity = sp.get("density");
     if (qDensity !== null) base.density = normDensity(qDensity);
+    const qFontScale = parseFontScaleParam(sp.get("fontScale"));
+    if (qFontScale !== null) base.fontScale = qFontScale;
 
     // Custom colors for the active polarity: every hex strictly validated (invalid -> ignored, never injected).
     const target: CustomModePalette = { ...base.custom[base.mode] };
@@ -206,6 +214,7 @@ function apply(prefs: ThemePrefs, animate: boolean): ThemePrefs {
   root.setAttribute("data-scheme", current.scheme);
   root.setAttribute("data-mode", current.mode);
   root.setAttribute("data-density", current.density);
+  root.setAttribute("data-font-scale", current.fontScale);
   root.style.colorScheme = current.mode;
   const palette = resolvePalette(current);
   if (current.scheme === "custom") {
@@ -242,6 +251,7 @@ window.swipedeckPrefs = {
   presets: PRESET_SCHEME_IDS.slice(),
   modes: THEME_MODES.slice(),
   densities: DENSITY_MODES.slice(),
+  fontScales: FONT_SCALES.slice(),
   get: () => snapshot(current),
   set(partial, opts) {
     const pc = partial?.custom;

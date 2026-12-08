@@ -2,7 +2,8 @@
 // overrides), Light / Dark, density, sound, and the glossary entry point.
 
 import { bindBackdropDismiss } from "../backdrop";
-import { cloneCustomStore, contrastRatio, CUSTOM_ADV_KEYS, DEFAULT_CUSTOM_THEME, DEFAULT_PREFS, getSchemeSpec, isPresetScheme, parseStrictHex, presetToCustomPalette, type ColorSchemeId, type CustomAdvKey, type CustomModePalette, type DensityMode, type ThemeMode, type ThemePrefs } from "../../shared/themes";
+import { cloneCustomStore, contrastRatio, CUSTOM_ADV_KEYS, DEFAULT_CUSTOM_THEME, DEFAULT_PREFS, getSchemeSpec, isFontScale, isPresetScheme, parseStrictHex, presetToCustomPalette, type ColorSchemeId, type CustomAdvKey, type CustomModePalette, type DensityMode, type FontScale, type ThemeMode, type ThemePrefs } from "../../shared/themes";
+import { buildHttpMcpSnippet, buildMcpEndpoint, MCP_DOCTOR_CMD } from "../../shared/mcp-guide";
 import type {} from "../skin-init";
 import { $ } from "../dom";
 import type { Fx } from "../fx";
@@ -23,6 +24,60 @@ export interface SettingsDeps {
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
 let lastProviders: { orca: boolean; inbox: boolean } | null = null;
+const copyTimers = new WeakMap<HTMLButtonElement, number>();
+
+function currentOrigin(): string {
+  return typeof window !== "undefined" && window.location?.origin ? window.location.origin : "http://127.0.0.1:4177";
+}
+
+function mcpCopyPayload(kind: string): string | null {
+  const origin = currentOrigin();
+  if (kind === "endpoint") return buildMcpEndpoint(origin);
+  if (kind === "doctor") return MCP_DOCTOR_CMD;
+  if (kind === "json") return buildHttpMcpSnippet(origin);
+  return null;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall back to execCommand for Android WebView / restricted clipboard contexts */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function syncMcpGuide(): void {
+  const origin = currentOrigin();
+  const endpointEl = document.getElementById("mcpEndpointValue");
+  if (endpointEl) endpointEl.textContent = buildMcpEndpoint(origin);
+  const doctorEl = document.getElementById("mcpDoctorCmd");
+  if (doctorEl) doctorEl.textContent = MCP_DOCTOR_CMD;
+  const jsonEl = document.getElementById("mcpHttpJson");
+  if (jsonEl) jsonEl.textContent = buildHttpMcpSnippet(origin);
+  document.querySelectorAll<HTMLButtonElement>("[data-mcp-copy]").forEach((btn) => {
+    btn.textContent = t(btn.dataset.copied === "true" ? "settings.mcpCopied" : "settings.mcpCopy");
+  });
+}
 
 export function currentPrefs(): ThemePrefs {
   return window.swipedeckPrefs?.get() ?? { ...DEFAULT_PREFS, custom: cloneCustomStore(DEFAULT_CUSTOM_THEME), customEdited: {} };
@@ -121,7 +176,13 @@ export function syncSettingsUi(): void {
     el.setAttribute("aria-checked", String(on));
     el.tabIndex = on ? 0 : -1;
   });
+  document.querySelectorAll<HTMLElement>("[data-font-scale-opt]").forEach((el) => {
+    const on = el.dataset.fontScaleOpt === prefs.fontScale;
+    el.setAttribute("aria-pressed", String(on));
+    el.tabIndex = on ? 0 : -1;
+  });
   syncCustomPanel(prefs);
+  syncMcpGuide();
 
   const soundBtn = $("settingsSound");
   soundBtn.setAttribute("aria-checked", String(prefs.sound));
@@ -330,15 +391,43 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     fx.lockTick();
   });
 
-  /** Roving-tabIndex radiogroup arrows (same model as #schemeGrid): moves focus and selects. */
-  function wireRadioArrows(groupId: string, optSelector: string, select: (opt: HTMLElement) => void): void {
+  $("fontScaleSeg").addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-font-scale-opt]");
+    if (!btn || !isFontScale(btn.dataset.fontScaleOpt)) return;
+    window.swipedeckPrefs?.set({ fontScale: btn.dataset.fontScaleOpt as FontScale });
+    fx.lockTick();
+  });
+
+  $("settingsMcpGuide").addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-mcp-copy]");
+    if (!btn) return;
+    const payload = mcpCopyPayload(btn.dataset.mcpCopy ?? "");
+    if (!payload) return;
+    void copyText(payload).then((ok) => {
+      if (!ok) return;
+      const prev = copyTimers.get(btn);
+      if (prev !== undefined) window.clearTimeout(prev);
+      btn.dataset.copied = "true";
+      btn.textContent = t("settings.mcpCopied");
+      fx.lockTick();
+      const timer = window.setTimeout(() => {
+        btn.dataset.copied = "false";
+        btn.textContent = t("settings.mcpCopy");
+        copyTimers.delete(btn);
+      }, 1800);
+      copyTimers.set(btn, timer);
+    });
+  });
+
+  /** Roving-tabIndex group arrows (same model as #schemeGrid): moves focus and selects. */
+  function wireRadioArrows(groupId: string, optSelector: string, select: (opt: HTMLElement) => void, activeAttr: "aria-checked" | "aria-pressed" = "aria-checked"): void {
     $(groupId).addEventListener("keydown", (e) => {
       const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
       const step = keys[e.key];
       if (!step) return;
       e.preventDefault();
       const opts = [...$(groupId).querySelectorAll<HTMLElement>(optSelector)];
-      const at = Math.max(0, opts.findIndex((o) => o.getAttribute("aria-checked") === "true"));
+      const at = Math.max(0, opts.findIndex((o) => o.getAttribute(activeAttr) === "true"));
       const next = opts[(at + step + opts.length) % opts.length]!;
       select(next);
       next.focus();
@@ -352,6 +441,16 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     window.swipedeckPrefs?.set({ density: opt.dataset.densityOpt as DensityMode });
     fx.lockTick();
   });
+  wireRadioArrows(
+    "fontScaleSeg",
+    "[data-font-scale-opt]",
+    (opt) => {
+      if (!isFontScale(opt.dataset.fontScaleOpt)) return;
+      window.swipedeckPrefs?.set({ fontScale: opt.dataset.fontScaleOpt as FontScale });
+      fx.lockTick();
+    },
+    "aria-pressed",
+  );
   wireRadioArrows("languageSeg", "[data-lang-opt]", (opt) => {
     const lang = opt.dataset.langOpt;
     if (lang !== "ja" && lang !== "en") return;

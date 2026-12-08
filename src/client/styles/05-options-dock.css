@@ -70,7 +70,7 @@
 .opt-ar {
   display: inline-block;
   flex: none;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale));
   font-weight: 700;
   color: var(--ink-muted);
 }
@@ -101,7 +101,7 @@
 }
 
 .opt-rec {
-  font-size: 9.5px;
+  font-size: calc(9.5px * var(--font-scale));
   font-weight: 750;
   padding: 1.5px 6px;
   border-radius: 999px;
@@ -115,7 +115,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4.5px;
-  font-size: 9.5px;
+  font-size: calc(9.5px * var(--font-scale));
   font-weight: 650;
   padding: 1.5px 6px;
   border-radius: var(--r-tag);
@@ -158,7 +158,7 @@
 }
 .opt-compact {
   margin: 0;
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale));
   line-height: 1.35;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -173,7 +173,7 @@
   border-radius: var(--r-well);
   background: var(--well);
   border: 1px solid var(--border);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale));
   color: var(--ink-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -288,7 +288,7 @@
 /* Auto-fit density steps (only activated by fitCard if a card is very tall) */
 .card.dense { gap: 6px; padding: 10px 12px 9px; }
 .card.dense .l1 { gap: 4px; }
-.card.dense .l1-decide { font-size: 14.5px; line-height: 1.32; }
+.card.dense .l1-decide { font-size: calc(14.5px * var(--font-scale)); line-height: 1.32; }
 .card.dense .opts { gap: 4px; }
 .card.dense .opt { padding: 5.5px 9px; }
 .card.dense .opt.is-selected { padding: 6.5px 9px; }

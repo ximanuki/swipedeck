@@ -299,13 +299,121 @@ async function main(): Promise<void> {
     expect(await page.locator("[data-testid=opt-left] .opt-compact").count() === 0, "English unselected reversible-only option has no Japanese 戻せる subline");
     await screen(page, "412x915-en-main-card.png");
 
-    // Answer-history sheet can open from Settings; then capture both themes at all required viewports.
+    // Answer-history sheet can open from Settings; then test Font Size Scale & MCP Guide in Settings.
     await page.locator("[data-testid=open-settings-btn]").click();
     await page.locator("[data-testid=lang-opt-ja]").click();
+
+    // Feature A: 4-step font size scale (sm < md < lg < xl), active aria-pressed, persistence, no horizontal overflow, and overflow fit at xl.
+    const fontMetrics: Record<string, { attr: string | null; pressed: string | null; headline: number; opt: number }> = {};
+    for (const scale of ["sm", "md", "lg", "xl"] as const) {
+      await page.locator(`[data-font-scale-opt=${scale}]`).click();
+      await sleep(80);
+      fontMetrics[scale] = await page.evaluate((s) => {
+        const btn = document.querySelector<HTMLElement>(`[data-font-scale-opt="${s}"]`)!;
+        const headline = parseFloat(getComputedStyle(document.querySelector(".l1-decide")!).fontSize);
+        const opt = parseFloat(getComputedStyle(document.querySelector(".opt-label")!).fontSize);
+        return {
+          attr: document.documentElement.getAttribute("data-font-scale"),
+          pressed: btn.getAttribute("aria-pressed"),
+          headline,
+          opt,
+        };
+      }, scale);
+      expect(fontMetrics[scale]!.attr === scale, `html[data-font-scale] is ${scale} (${JSON.stringify(fontMetrics[scale])})`);
+      expect(fontMetrics[scale]!.pressed === "true", `fontScale ${scale} button has aria-pressed=true`);
+    }
+    expect(
+      fontMetrics.sm!.headline < fontMetrics.md!.headline &&
+      fontMetrics.md!.headline < fontMetrics.lg!.headline &&
+      fontMetrics.lg!.headline < fontMetrics.xl!.headline,
+      `.l1-decide fontSize strictly increases sm < md < lg < xl (${JSON.stringify(fontMetrics)})`,
+    );
+    expect(
+      fontMetrics.sm!.opt < fontMetrics.md!.opt &&
+      fontMetrics.md!.opt < fontMetrics.lg!.opt &&
+      fontMetrics.lg!.opt < fontMetrics.xl!.opt,
+      `.opt-label fontSize strictly increases sm < md < lg < xl (${JSON.stringify(fontMetrics)})`,
+    );
+    await page.locator("#settingsClose").click();
+    // Check horizontal overflow at 390x844 and 412x915 while at xl, and verify reload persistence.
+    for (const vp of [{ width: 390, height: 844 }, { width: 412, height: 915 }]) {
+      await page.setViewportSize(vp);
+      await sleep(60);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `fontScale=xl has no horizontal overflow at ${vp.width}x${vp.height}`);
+    }
+    await page.reload({ waitUntil: "load" });
+    await page.waitForFunction(() => document.body.dataset.ready === "1");
+    expect(await page.evaluate(() => document.documentElement.getAttribute("data-font-scale")) === "xl", "fontScale=xl persists across reload");
+    // Tall card at xl cleanly enters overflow scroll mode when space is tight (e.g. 390x844 with tall content / 320x568) without breaking confirm button reachability.
+    await gotoCard(page, created.tall!);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await sleep(80);
+    const xlOverflow = await page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>("[data-testid=deck-card]")!;
+      const scroll = card.querySelector<HTMLElement>(".card-scroll")!;
+      return { overflow: card.dataset.overflow, density: card.dataset.density, scrollH: scroll.scrollHeight, clientH: scroll.clientHeight };
+    });
+    expect(xlOverflow.overflow === "true", `tall card enters overflow scroll mode at fontScale=xl (${JSON.stringify(xlOverflow)})`);
+    const xlConfirmBox = await page.locator("[data-testid=card-confirm-btn]").boundingBox();
+    expect(xlConfirmBox && xlConfirmBox.height >= 34 && xlConfirmBox.y + xlConfirmBox.height <= 568, `confirm button stays reachable at xl (${JSON.stringify(xlConfirmBox)})`);
+    await page.setViewportSize({ width: 412, height: 915 });
+
+    // Feature B: Collapsible MCP Connection Guide inside Settings + copy buttons + live JA/EN switch + 1280x800 & 320x568 scroll reachability.
+    await page.locator("[data-testid=open-settings-btn]").click();
+    await page.waitForSelector("#settingsBackdrop:not([hidden])");
+    expect(await page.locator("#settingsMcpGuide").getAttribute("open") === null, "#settingsMcpGuide is collapsed by default");
+    await page.locator("[data-testid=settings-mcp-guide-summary]").click();
+    expect(await page.locator("#settingsMcpGuide").getAttribute("open") !== null, "#settingsMcpGuide expands on click");
+    const mcpContent = await page.evaluate(() => ({
+      endpoint: document.getElementById("mcpEndpointValue")?.textContent ?? "",
+      doctor: document.getElementById("mcpDoctorCmd")?.textContent ?? "",
+      json: document.getElementById("mcpHttpJson")?.textContent ?? "",
+      origin: window.location.origin,
+    }));
+    expect(mcpContent.endpoint === `${mcpContent.origin}/mcp`, `MCP endpoint matches origin/mcp (${mcpContent.endpoint})`);
+    expect(mcpContent.doctor === "bun src/cli.ts doctor", `MCP doctor cmd rendered (${mcpContent.doctor})`);
+    expect(mcpContent.json.includes("<TOKEN_FROM_~/.swipedeck/inbox-token>"), `MCP JSON snippet shows token placeholder (${mcpContent.json})`);
+    expect(JSON.parse(mcpContent.json).url === `${mcpContent.origin}/mcp`, "MCP JSON snippet is valid JSON with origin/mcp");
+    // Click copy buttons -> コピーしました in JA, then live-switch to EN -> Copied and localized labels.
+    await page.locator("[data-testid=mcp-copy-endpoint]").click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=mcp-copy-endpoint]")?.textContent === "コピーしました");
+    await page.locator("[data-testid=lang-opt-en]").click();
+    expect(await page.textContent("[data-testid=settings-mcp-guide-summary] .mcp-guide-title") === "Connect AI agents (MCP)", "MCP guide summary translates live to EN");
+    expect(await page.textContent("[data-testid=font-scale-xl]") === "XL", "font scale buttons translate live to EN");
+    expect(await page.textContent("[data-testid=mcp-copy-endpoint]") === "Copied", "active copied feedback translates live to EN");
+    await page.locator("[data-testid=mcp-copy-json]").click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=mcp-copy-json]")?.textContent === "Copied");
+    // Expanded Settings sheet reaches the bottom cleanly via scroll at 1280x800 and 320x568 with zero horizontal overflow.
+    for (const vp of [{ width: 1280, height: 800 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(vp);
+      await sleep(80);
+      await page.locator("[data-testid=mcp-http-json]").scrollIntoViewIfNeeded();
+      const mcpLay = await page.evaluate(() => {
+        const sheet = document.getElementById("settingsSheet")!;
+        const body = sheet.querySelector<HTMLElement>(".st-body")!;
+        const jsonBox = document.getElementById("mcpHttpJson")!.getBoundingClientRect();
+        const sheetBox = sheet.getBoundingClientRect();
+        return {
+          docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          sheetOverflow: sheet.scrollWidth - sheet.clientWidth,
+          bodyOverflow: body.scrollWidth - body.clientWidth,
+          jsonVisible: jsonBox.height > 0 && jsonBox.bottom <= sheetBox.bottom + 2,
+        };
+      });
+      expect(mcpLay.docOverflow <= 0 && mcpLay.sheetOverflow <= 0 && mcpLay.bodyOverflow <= 0, `expanded MCP guide has zero horizontal overflow at ${vp.width}x${vp.height} (${JSON.stringify(mcpLay)})`);
+      expect(mcpLay.jsonVisible, `expanded MCP JSON is reachable via scroll at ${vp.width}x${vp.height} (${JSON.stringify(mcpLay)})`);
+    }
+    // Reset to default fontScale=md, collapsed MCP guide, JA locale, and 412x915 before continuing.
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.locator("[data-testid=settings-mcp-guide-summary]").click();
+    await page.locator("[data-font-scale-opt=md]").click();
+    await page.locator("[data-testid=lang-opt-ja]").click();
+
     await page.locator("[data-testid=settings-open-history]").click();
     await page.waitForSelector("#historyBackdrop:not([hidden])");
     await page.waitForSelector("#historyList .hist-row");
     await page.locator("#historyClose").click();
+    await gotoCard(page, codeId);
 
     const testCard = async (id: string) => gotoCard(page, id);
     // At 320×568, the tall specimen keeps its glossary scrollable and still opens the single image.

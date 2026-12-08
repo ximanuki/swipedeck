@@ -19,11 +19,21 @@ export * from "./color-engine";
 export type PresetSchemeId = "smoke" | "sage" | "cobalt" | "sand" | "plum";
 export type ColorSchemeId = PresetSchemeId | "custom";
 export type DensityMode = "standard" | "relaxed";
+export type FontScale = "sm" | "md" | "lg" | "xl";
+
+export const FONT_SCALES = ["sm", "md", "lg", "xl"] as const;
+export const FONT_SCALE_FACTORS: Record<FontScale, number> = {
+  sm: 0.9,
+  md: 1,
+  lg: 1.15,
+  xl: 1.3,
+};
 
 export interface ThemePrefs {
   scheme: ColorSchemeId;
   mode: ThemeMode;
   density: DensityMode;
+  fontScale: FontScale;
   sound: boolean;
   custom: CustomThemeStore;
   /** Per-polarity "the user has made this custom palette their own" flag. */
@@ -46,6 +56,7 @@ export const DEFAULT_PREFS: ThemePrefs = {
   scheme: "smoke",
   mode: "light",
   density: "standard",
+  fontScale: "md",
   sound: true,
   custom: cloneCustomStore(DEFAULT_CUSTOM_THEME),
   customEdited: { light: false, dark: false },
@@ -430,6 +441,18 @@ export const COLOR_SCHEMES: readonly ColorSchemeSpec[] = [
 
 export function isPresetScheme(id: unknown): id is PresetSchemeId {
   return typeof id === "string" && (PRESET_SCHEME_IDS as readonly string[]).includes(id);
+}
+
+export function isFontScale(v: unknown): v is FontScale {
+  return typeof v === "string" && (FONT_SCALES as readonly string[]).includes(v);
+}
+
+export function normalizeFontScale(v: unknown, fallback: FontScale = DEFAULT_PREFS.fontScale): FontScale {
+  return isFontScale(v) ? v : fallback;
+}
+
+export function parseFontScaleParam(raw: string | null | undefined): FontScale | null {
+  return isFontScale(raw) ? raw : null;
 }
 
 export function getSchemeSpec(id: PresetSchemeId): ColorSchemeSpec {
