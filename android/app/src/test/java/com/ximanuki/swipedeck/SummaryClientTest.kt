@@ -83,6 +83,50 @@ class SummaryClientTest {
     }
 
     @Test
+    fun rejectsPartialOrSchemaInvalidPayloadsInsteadOfTreatingAsAllClear() {
+        // Must never treat {"ok":true} or missing required fields as pendingCount = 0 ("All clear").
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":0}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true,"topCards":[]}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"pendingCount":0,"topCards":[]}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":false,"pendingCount":0,"topCards":[]}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":"true","pendingCount":0,"topCards":[]}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":null,"topCards":[]}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":-1,"topCards":[]}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":1.5,"topCards":[]}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":"0","topCards":[]}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":0,"topCards":null}"""))
+        assertNull(SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":0,"topCards":{}}"""))
+
+        // Explicit valid empty summary must still succeed.
+        val validEmpty = SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":0,"topCards":[]}""")
+        assertNotNull(validEmpty)
+        assertTrue(validEmpty!!.ok)
+        assertEquals(0, validEmpty.pendingCount)
+        assertEquals(0, validEmpty.urgentCount)
+        assertTrue(validEmpty.topCards.isEmpty())
+    }
+
+    @Test
+    fun fetchRejectsPartialOkOnlyResponseAsFailure() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/summary") { exchange ->
+            val bytes = """{"ok":true}""".toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val result = SummaryClient.fetch(baseUrl)
+            assertTrue("Expected Failure on partial {\"ok\":true}, got $result", result is SummaryFetchResult.Failure)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun fetchesSummaryOverHttpAndHandles404And500Gracefully() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var statusCode = 200

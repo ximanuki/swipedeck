@@ -85,8 +85,13 @@ class LiveMonitorService : Service() {
         }
     }
 
+    private data class StreamAttemptResult(
+        val connected: Boolean,
+        val openDurationMs: Long,
+    )
+
     private fun runMonitorLoop() {
-        var backoffMs = INITIAL_BACKOFF_MS
+        var backoffMs = 0L
         var lastSyncMs = 0L
 
         while (running.get()) {
@@ -108,8 +113,7 @@ class LiveMonitorService : Service() {
                 if (syncedAt > 0L) lastSyncMs = syncedAt
             }
 
-            val connectedAt = System.currentTimeMillis()
-            val cleanRun = streamEvents(validated.normalizedUrl) {
+            val attempt = streamEvents(validated.normalizedUrl) {
                 val now = System.currentTimeMillis()
                 if (now - lastSyncMs >= EVENT_SYNC_DEBOUNCE_MS) {
                     val syncedAt = syncSummaryThrottled(validated.normalizedUrl, force = false)
@@ -119,12 +123,11 @@ class LiveMonitorService : Service() {
 
             if (!running.get()) break
 
-            val elapsed = System.currentTimeMillis() - connectedAt
-            backoffMs = if (cleanRun || elapsed >= STABLE_CONNECTION_MS) {
-                INITIAL_BACKOFF_MS
-            } else {
-                minOf(backoffMs * 2, MAX_BACKOFF_MS)
-            }
+            backoffMs = computeNextBackoffMs(
+                currentBackoffMs = backoffMs,
+                openDurationMs = attempt.openDurationMs,
+                connected = attempt.connected,
+            )
 
             updateForegroundStatus("再接続待機中 (${backoffMs / 1000}秒)…")
             try {
@@ -135,9 +138,13 @@ class LiveMonitorService : Service() {
         }
     }
 
-    private fun streamEvents(normalizedUrl: String, onEventReceived: () -> Unit): Boolean {
+    private fun streamEvents(
+        normalizedUrl: String,
+        onEventReceived: () -> Unit,
+    ): StreamAttemptResult {
         val eventsUrl = "$normalizedUrl/api/events"
         var conn: HttpURLConnection? = null
+        var openedAtNs = 0L
         return try {
             conn = (URL(eventsUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -153,9 +160,10 @@ class LiveMonitorService : Service() {
 
             val code = conn.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
-                return false
+                return StreamAttemptResult(connected = false, openDurationMs = 0L)
             }
 
+            openedAtNs = System.nanoTime()
             updateForegroundStatus("接続中 — 新着カードを即時通知")
 
             var sawDataLine = false
@@ -175,9 +183,15 @@ class LiveMonitorService : Service() {
                     }
                 }
             }
-            true
+            val openDurationMs = (System.nanoTime() - openedAtNs) / 1_000_000L
+            StreamAttemptResult(connected = true, openDurationMs = maxOf(0L, openDurationMs))
         } catch (_: Exception) {
-            false
+            val openDurationMs = if (openedAtNs > 0L) {
+                maxOf(0L, (System.nanoTime() - openedAtNs) / 1_000_000L)
+            } else {
+                0L
+            }
+            StreamAttemptResult(connected = openedAtNs > 0L, openDurationMs = openDurationMs)
         } finally {
             activeConnection.compareAndSet(conn, null)
             conn?.disconnect()
@@ -201,10 +215,33 @@ class LiveMonitorService : Service() {
         private const val ACTION_STOP = "com.ximanuki.swipedeck.ACTION_STOP_LIVE_MONITOR"
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val READ_TIMEOUT_MS = 75_000
-        private const val INITIAL_BACKOFF_MS = 2_000L
-        private const val MAX_BACKOFF_MS = 60_000L
-        private const val STABLE_CONNECTION_MS = 15_000L
+        internal const val INITIAL_BACKOFF_MS = 2_000L
+        internal const val MAX_BACKOFF_MS = 60_000L
+        internal const val STABLE_CONNECTION_MS = 30_000L
         private const val EVENT_SYNC_DEBOUNCE_MS = 1_500L
+
+        /**
+         * Pure reconnect backoff calculation for SSE streams.
+         * Resets to [initialBackoffMs] only when a connection stayed open and healthy for at least
+         * [stableConnectionMs] (30 s). Short-lived connections—including immediate EOF—back off
+         * exponentially up to [maxBackoffMs].
+         */
+        internal fun computeNextBackoffMs(
+            currentBackoffMs: Long,
+            openDurationMs: Long,
+            connected: Boolean = true,
+            initialBackoffMs: Long = INITIAL_BACKOFF_MS,
+            maxBackoffMs: Long = MAX_BACKOFF_MS,
+            stableConnectionMs: Long = STABLE_CONNECTION_MS,
+        ): Long {
+            if (connected && openDurationMs >= stableConnectionMs) {
+                return initialBackoffMs
+            }
+            if (currentBackoffMs <= 0L) {
+                return initialBackoffMs
+            }
+            return minOf(maxOf(currentBackoffMs, initialBackoffMs) * 2L, maxBackoffMs)
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, LiveMonitorService::class.java)

@@ -159,10 +159,12 @@ private fun CameraQrPreview(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val accepted = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
     var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
+            disposed.set(true)
             runCatching { boundProvider?.unbindAll() }
             analysisExecutor.shutdownNow()
         }
@@ -179,6 +181,10 @@ private fun CameraQrPreview(
                 {
                     runCatching {
                         val cameraProvider = cameraProviderFuture.get()
+                        if (disposed.get()) {
+                            runCatching { cameraProvider.unbindAll() }
+                            return@runCatching
+                        }
                         boundProvider = cameraProvider
 
                         val preview = Preview.Builder().build().also {
@@ -191,9 +197,9 @@ private fun CameraQrPreview(
                                 imageAnalysis.setAnalyzer(
                                     analysisExecutor,
                                     ZxingQrAnalyzer { decodedText ->
-                                        if (accepted.get()) return@ZxingQrAnalyzer
+                                        if (accepted.get() || disposed.get()) return@ZxingQrAnalyzer
                                         mainHandler.post {
-                                            if (accepted.get()) return@post
+                                            if (accepted.get() || disposed.get()) return@post
                                             if (onRawTextDecoded(decodedText)) {
                                                 accepted.set(true)
                                                 runCatching { cameraProvider.unbindAll() }
@@ -203,6 +209,10 @@ private fun CameraQrPreview(
                                 )
                             }
 
+                        if (disposed.get()) {
+                            runCatching { cameraProvider.unbindAll() }
+                            return@runCatching
+                        }
                         cameraProvider.unbindAll()
                         cameraProvider.bindToLifecycle(
                             lifecycleOwner,
@@ -211,7 +221,9 @@ private fun CameraQrPreview(
                             analysis,
                         )
                     }.onFailure { err ->
+                        if (disposed.get()) return@onFailure
                         mainHandler.post {
+                            if (disposed.get()) return@post
                             onCameraFailure(
                                 "カメラを起動できません (${err.message ?: "Camera error"})",
                             )

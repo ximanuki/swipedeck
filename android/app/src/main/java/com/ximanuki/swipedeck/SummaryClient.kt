@@ -104,17 +104,17 @@ object SummaryClient {
             return null
         }
 
-        if (!json.has("pendingCount") && !json.has("topCards") && !json.has("ok")) {
-            return null
-        }
+        if (!json.has("ok") || json.isNull("ok")) return null
+        val ok = json.opt("ok") as? Boolean ?: return null
+        if (!ok) return null
 
-        val ok = json.optBoolean("ok", true)
-        val topCards = parseTopCards(json.optJSONArray("topCards"))
+        val pendingCount = parseNonNegativeInt(json, "pendingCount") ?: return null
+        if (!json.has("topCards") || json.isNull("topCards")) return null
+        val topCardsArray = json.optJSONArray("topCards") ?: return null
+
+        val topCards = parseTopCards(topCardsArray)
         val activeWork = parseActiveWork(json.optJSONArray("activeWork"))
-        val rawPending = json.optInt("pendingCount", topCards.size)
-        val pendingCount = maxOf(0, rawPending)
-        val rawUrgent = json.optInt("urgentCount", topCards.count { it.irreversible })
-        val urgentCount = maxOf(0, rawUrgent)
+        val urgentCount = parseNonNegativeInt(json, "urgentCount") ?: topCards.count { it.irreversible }
         val serverTime = json.optLong("serverTime", 0L)
 
         return SummaryPayload(
@@ -125,6 +125,16 @@ object SummaryClient {
             activeWork = activeWork,
             serverTime = serverTime,
         )
+    }
+
+    private fun parseNonNegativeInt(obj: JSONObject, key: String): Int? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val raw = obj.opt(key) ?: return null
+        return when (raw) {
+            is Int -> raw.takeIf { it >= 0 }
+            is Long -> raw.takeIf { it in 0L..Int.MAX_VALUE.toLong() }?.toInt()
+            else -> null
+        }
     }
 
     private fun parseTopCards(array: JSONArray?): List<SummaryCard> {
