@@ -1,0 +1,186 @@
+package com.ximanuki.swipedeck
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+
+/**
+ * Manages SWIPEDECK notification channels, decision alerts, foreground monitor status notifications,
+ * and background monitoring lifecycle ([PendingCheckWorker] + [LiveMonitorService]).
+ */
+object SwipedeckNotifications {
+
+    const val CHANNEL_PENDING = "swipedeck_pending"
+    const val CHANNEL_URGENT = "swipedeck_urgent"
+    const val CHANNEL_LIVE_STATUS = "swipedeck_live_status"
+
+    const val NOTIF_ID_DECISION = 4101
+    const val NOTIF_ID_LIVE_FOREGROUND = 4102
+
+    private const val COLOR_SMOKED_SLATE = 0xFF14161B.toInt()
+    private const val COLOR_SIGNAL_RED = 0xFFD63626.toInt()
+
+    fun ensureChannels(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+
+        val pendingChannel = NotificationChannel(
+            CHANNEL_PENDING,
+            context.getString(R.string.notif_channel_pending_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = context.getString(R.string.notif_channel_pending_desc)
+        }
+
+        val urgentChannel = NotificationChannel(
+            CHANNEL_URGENT,
+            context.getString(R.string.notif_channel_urgent_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = context.getString(R.string.notif_channel_urgent_desc)
+            enableVibration(true)
+        }
+
+        val liveChannel = NotificationChannel(
+            CHANNEL_LIVE_STATUS,
+            context.getString(R.string.notif_channel_live_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = context.getString(R.string.notif_channel_live_desc)
+            setShowBadge(false)
+        }
+
+        manager.createNotificationChannel(pendingChannel)
+        manager.createNotificationChannel(urgentChannel)
+        manager.createNotificationChannel(liveChannel)
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun createLaunchPendingIntent(context: Context, requestCode: Int = 100): PendingIntent {
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, true)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    fun postDecisionAlert(context: Context, alert: NotificationAlert) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val isUrgent = alert.channel == NotificationChannelKind.URGENT
+        val channelId = if (isUrgent) CHANNEL_URGENT else CHANNEL_PENDING
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_notification_swipedeck)
+            .setColor(if (isUrgent) COLOR_SIGNAL_RED else COLOR_SMOKED_SLATE)
+            .setContentTitle(alert.title)
+            .setContentText(alert.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.body))
+            .setPriority(
+                if (isUrgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT,
+            )
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setNumber(alert.pendingCount)
+            .setContentIntent(createLaunchPendingIntent(context, requestCode = 101))
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_DECISION, notification)
+        }
+    }
+
+    fun cancelDecisionAlert(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(NOTIF_ID_DECISION)
+        }
+    }
+
+    fun buildLiveMonitorNotification(context: Context, statusText: String): Notification {
+        ensureChannels(context)
+        return NotificationCompat.Builder(context, CHANNEL_LIVE_STATUS)
+            .setSmallIcon(R.drawable.ic_notification_swipedeck)
+            .setColor(COLOR_SMOKED_SLATE)
+            .setContentTitle("SWIPEDECK リアルタイム監視")
+            .setContentText(statusText)
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(createLaunchPendingIntent(context, requestCode = 102))
+            .build()
+    }
+
+    fun processSummaryAndNotify(
+        context: Context,
+        result: SummaryFetchResult,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (result !is SummaryFetchResult.Success) return
+        val prefs = NotificationPrefsStore(context)
+        prefs.saveLastSummary(result.rawJson, nowMs)
+        SwipedeckWidgetProvider.updateAllWidgets(context)
+
+        if (!prefs.isNotificationsEnabled()) return
+
+        val outcome = NotificationDeduper.evaluate(
+            payload = result.payload,
+            previouslyNotifiedIds = prefs.getNotifiedCardIds(),
+            nowMs = nowMs,
+        )
+        prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds)
+        if (outcome.shouldCancelNotifications) {
+            cancelDecisionAlert(context)
+        } else if (outcome.alert != null) {
+            postDecisionAlert(context, outcome.alert)
+        }
+    }
+
+    fun syncBackgroundMonitoring(context: Context, triggerImmediateCheck: Boolean = false) {
+        val appContext = context.applicationContext
+        val serverUrl = ServerConfigStore(appContext).getEffectiveUrl()
+        val prefs = NotificationPrefsStore(appContext)
+        val notificationsEnabled = prefs.isNotificationsEnabled()
+        val liveEnabled = prefs.isLiveMonitorEnabled()
+
+        if (serverUrl != null && notificationsEnabled) {
+            ensureChannels(appContext)
+            PendingCheckWorker.schedulePeriodic(appContext)
+            if (triggerImmediateCheck) {
+                PendingCheckWorker.enqueueImmediate(appContext)
+            }
+            if (liveEnabled) {
+                LiveMonitorService.start(appContext)
+            } else {
+                LiveMonitorService.stop(appContext)
+            }
+        } else {
+            PendingCheckWorker.cancelPeriodic(appContext)
+            LiveMonitorService.stop(appContext)
+            cancelDecisionAlert(appContext)
+        }
+    }
+}

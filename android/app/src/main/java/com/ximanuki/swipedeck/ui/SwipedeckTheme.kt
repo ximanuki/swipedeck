@@ -33,17 +33,17 @@ data class SmokedSlatePalette(
 
 val SmokedSlateDark = SmokedSlatePalette(
     isDark = true,
-    canvas = Color(0xFF141416),
-    card = Color(0xFF1E1E21),
-    well = Color(0xFF26262A),
-    border = Color(0xFF333338),
-    borderStrong = Color(0xFF47474F),
-    inkPrimary = Color(0xFFF0F0F2),
-    inkSecondary = Color(0xFFB8B8C0),
-    inkMuted = Color(0xFF8E8E98),
-    ctaBg = Color(0xFFF2F2F2),
-    ctaInk = Color(0xFF141416),
-    signalRed = Color(0xFFEE4B3C),
+    canvas = Color(0xFF0D0E11),
+    card = Color(0xFF14161B),
+    well = Color(0xFF1D2027),
+    border = Color(0xFF2B2E36),
+    borderStrong = Color(0xFF414552),
+    inkPrimary = Color(0xFFF3F4F6),
+    inkSecondary = Color(0xFFB5BAC4),
+    inkMuted = Color(0xFF848A96),
+    ctaBg = Color(0xFFF3F4F6),
+    ctaInk = Color(0xFF0D0E11),
+    signalRed = Color(0xFFD63626),
 )
 
 val SmokedSlateLight = SmokedSlatePalette(
@@ -53,12 +53,12 @@ val SmokedSlateLight = SmokedSlatePalette(
     well = Color(0xFFECECE9),
     border = Color(0xFFD2D2CE),
     borderStrong = Color(0xFFAEAEA8),
-    inkPrimary = Color(0xFF141416),
-    inkSecondary = Color(0xFF46464C),
-    inkMuted = Color(0xFF5E5E66),
-    ctaBg = Color(0xFF1B1B1B),
-    ctaInk = Color(0xFFF4F4F2),
-    signalRed = Color(0xFFD93626),
+    inkPrimary = Color(0xFF14161B),
+    inkSecondary = Color(0xFF46484F),
+    inkMuted = Color(0xFF5E616A),
+    ctaBg = Color(0xFF14161B),
+    ctaInk = Color(0xFFF3F4F6),
+    signalRed = Color(0xFFD63626),
 )
 
 val LocalSmokedSlate = staticCompositionLocalOf { SmokedSlateDark }

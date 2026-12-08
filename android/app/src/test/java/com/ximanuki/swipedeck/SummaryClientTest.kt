@@ -1,0 +1,129 @@
+package com.ximanuki.swipedeck
+
+import com.sun.net.httpserver.HttpServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.net.InetSocketAddress
+
+@RunWith(RobolectricTestRunner::class)
+class SummaryClientTest {
+
+    @Test
+    fun parsesFullSummaryPayloadIncludingUrgentAndActiveWork() {
+        val json = """
+            {
+              "ok": true,
+              "pendingCount": 2,
+              "urgentCount": 1,
+              "topCards": [
+                {
+                  "id": "189:e4068",
+                  "source": "orca",
+                  "bot": "Forge",
+                  "title": "本番 DB マイグレーション実行",
+                  "ask": "DROP COLUMN を含むマイグレーションを適用しますか？",
+                  "irreversible": true,
+                  "expiresAt": 1796715000000,
+                  "updatedAt": 1796714900000
+                },
+                {
+                  "id": "189:e4069",
+                  "source": "linear",
+                  "bot": "Review",
+                  "title": "PR #42 マージ承認",
+                  "ask": "main ブランチへマージしてよろしいですか？",
+                  "irreversible": false,
+                  "expiresAt": null,
+                  "updatedAt": 1796714850000
+                }
+              ],
+              "activeWork": [
+                {
+                  "id": "work-1",
+                  "source": "orca",
+                  "bot": "Builder",
+                  "title": "Android APK ビルド中",
+                  "status": "running",
+                  "updatedAt": 1796714880000
+                }
+              ],
+              "serverTime": 1796714950000
+            }
+        """.trimIndent()
+
+        val payload = SummaryClient.parseSummaryJson(json)
+        assertNotNull(payload)
+        payload!!
+        assertTrue(payload.ok)
+        assertEquals(2, payload.pendingCount)
+        assertEquals(1, payload.urgentCount)
+        assertEquals(1796714950000L, payload.serverTime)
+        assertEquals(2, payload.topCards.size)
+        assertEquals("189:e4068", payload.topCards[0].id)
+        assertEquals("Forge", payload.topCards[0].bot)
+        assertTrue(payload.topCards[0].irreversible)
+        assertEquals(1796715000000L, payload.topCards[0].expiresAt)
+        assertFalse(payload.topCards[1].irreversible)
+        assertNull(payload.topCards[1].expiresAt)
+        assertEquals(1, payload.activeWork.size)
+        assertEquals("Builder", payload.activeWork[0].bot)
+    }
+
+    @Test
+    fun returnsNullOnMalformedOrUnrelatedJson() {
+        assertNull(SummaryClient.parseSummaryJson(""))
+        assertNull(SummaryClient.parseSummaryJson("{not json"))
+        assertNull(SummaryClient.parseSummaryJson("""{"hello":"world"}"""))
+    }
+
+    @Test
+    fun fetchesSummaryOverHttpAndHandles404And500Gracefully() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        var statusCode = 200
+        var responseBody = """{"ok":true,"pendingCount":1,"urgentCount":0,"topCards":[{"id":"c1","source":"orca","bot":"Forge","title":"Confirm deploy","ask":"Deploy build?","irreversible":false,"expiresAt":null,"updatedAt":100}],"activeWork":[],"serverTime":123}"""
+        server.createContext("/api/summary") { exchange ->
+            val bytes = responseBody.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(statusCode, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+
+            // 200 OK
+            val okResult = SummaryClient.fetch(baseUrl)
+            assertTrue("Expected Success, got $okResult", okResult is SummaryFetchResult.Success)
+            okResult as SummaryFetchResult.Success
+            assertEquals(1, okResult.payload.pendingCount)
+            assertEquals("c1", okResult.payload.topCards.single().id)
+
+            // 404 Not Found (older server fallback)
+            statusCode = 404
+            responseBody = """{"error":"not found"}"""
+            val notSupported = SummaryClient.fetch(baseUrl)
+            assertTrue("Expected NotSupported, got $notSupported", notSupported is SummaryFetchResult.NotSupported)
+            assertEquals(404, (notSupported as SummaryFetchResult.NotSupported).httpCode)
+
+            // 500 Internal Server Error
+            statusCode = 500
+            responseBody = """{"error":"boom"}"""
+            val failure = SummaryClient.fetch(baseUrl)
+            assertTrue("Expected Failure, got $failure", failure is SummaryFetchResult.Failure)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun rejectsInvalidServerUrlBeforeOpeningSocket() {
+        val result = SummaryClient.fetch("javascript:alert(1)")
+        assertTrue(result is SummaryFetchResult.Failure)
+    }
+}

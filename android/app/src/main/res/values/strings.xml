@@ -5,4 +5,13 @@
     <string name="shortcut_server_long">サーバー設定 / Server URL</string>
     <string name="voice_prompt_ja">話してください…</string>
     <string name="voice_prompt_en">Speak now…</string>
+    <string name="widget_name">SWIPEDECK 確認待ち</string>
+    <string name="widget_description">確認待ちカード件数と先頭カードを表示します</string>
+    <string name="widget_refresh_cd">最新状態に更新</string>
+    <string name="notif_channel_pending_name">確認待ちカード</string>
+    <string name="notif_channel_pending_desc">新しい判断・確認待ちカードが届いたときに通知します</string>
+    <string name="notif_channel_urgent_name">緊急・不可逆カード</string>
+    <string name="notif_channel_urgent_desc">不可逆操作や期限が近いカードを優先通知します</string>
+    <string name="notif_channel_live_name">リアルタイム監視</string>
+    <string name="notif_channel_live_desc">即時通知のために SWIPEDECK サーバーへ接続中であることを表示します</string>
 </resources>
