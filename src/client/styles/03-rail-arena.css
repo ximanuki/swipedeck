@@ -139,6 +139,10 @@
   touch-action: none;
   overscroll-behavior: none;
 }
+.arena.is-queue-zero,
+.arena:has(> .queue-zero:not([hidden])) {
+  touch-action: pan-y;
+}
 
 /* Stacked rear deck cards behind the active card */
 .card-back-1,

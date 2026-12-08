@@ -27,6 +27,29 @@ export const DEMO_ACTIVE_WORK: readonly SummaryActiveWork[] = [
   },
 ];
 
+/** Strips raw Markdown syntax and collapses newlines/whitespace into clean single-paragraph plain text. */
+export function stripMarkdownToPlainText(raw: string): string {
+  return String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/^[ \t]*(?:```+|~~~+)[^\n]*$/gm, " ")
+    .replace(/^[ \t]*(?:>[ \t]*)+/gm, "")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*[-*+][ \t]+(?:\[[ xX]\][ \t]+)?/gm, "")
+    .replace(/\[([^\]]+)\]\((?:https?:\/\/|\/)[^)\s]+\)/g, "$1")
+    .replace(/\*\*|__/g, "")
+    .replace(/`+/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Plain single-paragraph active-work summary text clipped cleanly to at most `max` characters. */
+export function cleanActiveWorkText(raw: string, max = SUMMARY_ASK_MAX): string {
+  const clean = stripMarkdownToPlainText(raw);
+  if (clean.length <= max) return clean;
+  return max <= 1 ? clean.slice(0, max) : `${clean.slice(0, max - 1)}…`;
+}
+
 /** Single-line text clipped cleanly to at most `max` characters. */
 export function clipSummaryAsk(raw: string, max = SUMMARY_ASK_MAX): string {
   const clean = String(raw ?? "")
@@ -90,7 +113,15 @@ export function buildSummary(opts: BuildSummaryOptions): SummaryResponse {
       updatedAt: opts.updatedAtByCardId?.get(card.id),
     }),
   );
-  const activeWork = (opts.activeWork ?? []).slice(0, SUMMARY_ACTIVE_WORK_MAX).map((item) => ({ ...item }));
+  const activeWork = (opts.activeWork ?? []).slice(0, SUMMARY_ACTIVE_WORK_MAX).map((item) => {
+    const next: SummaryActiveWork = { ...item };
+    if (typeof item.detail === "string") {
+      const normalized = cleanActiveWorkText(item.detail, SUMMARY_ASK_MAX);
+      if (normalized) next.detail = normalized;
+      else delete next.detail;
+    }
+    return next;
+  });
   return {
     ok: true,
     pendingCount: opts.cards.length,

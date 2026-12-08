@@ -9,6 +9,7 @@ import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent } from
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
+import { cleanActiveWorkText } from "./summary";
 import {
   applyAskToCard,
   buildDecisionMessage,
@@ -450,13 +451,6 @@ const SENDER_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
  */
 export const SENT_TTL_MS = 15 * 60_000;
 
-/** Single-line clipped text for active-work summaries. */
-function cleanSummaryText(raw: string, max: number): string {
-  const clean = raw.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
-  if (clean.length <= max) return clean;
-  return max <= 1 ? clean.slice(0, max) : `${clean.slice(0, max - 1)}…`;
-}
-
 /** TTL cache window for read-only active work polling (`GET /api/summary`). */
 export const ACTIVE_WORK_TTL_MS = 12_000;
 
@@ -670,13 +664,13 @@ export class OrcaAdapter {
           const out: SummaryActiveWork[] = [];
           for (const it of list.items ?? []) {
             const n = Number(it?.number);
-            const title = cleanSummaryText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
+            const title = cleanActiveWorkText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
             const rawDetail = typeof it?.description === "string" && it.description.trim()
               ? it.description
               : typeof it?.chat?.title === "string" && it.chat.title.trim()
                 ? it.chat.title
                 : "";
-            const detail = rawDetail ? cleanSummaryText(rawDetail, 120) : "";
+            const detail = rawDetail ? cleanActiveWorkText(rawDetail, 120) : "";
             out.push({
               bot: bot.name,
               ...(Number.isInteger(n) && n > 0 ? { itemNumber: n } : {}),

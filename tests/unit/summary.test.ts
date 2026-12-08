@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../../src/server/index";
 import { OrcaAdapter, type Runner } from "../../src/server/orca-adapter";
-import { buildDemoSummary, buildSummary, clipSummaryAsk, DEMO_ACTIVE_WORK, SUMMARY_ASK_MAX } from "../../src/server/summary";
+import { buildDemoSummary, buildSummary, cleanActiveWorkText, clipSummaryAsk, DEMO_ACTIVE_WORK, stripMarkdownToPlainText, SUMMARY_ASK_MAX } from "../../src/server/summary";
 import type { Card, SummaryResponse } from "../../src/shared/types";
 
 const HOST = "http://127.0.0.1:4177";
@@ -89,6 +89,62 @@ describe("buildSummary & buildDemoSummary", () => {
     expect(clipSummaryAsk("x".repeat(121))).toHaveLength(120);
   });
 
+  test("stripMarkdownToPlainText & cleanActiveWorkText normalize Markdown-heavy descriptions into plain single-paragraph text", () => {
+    const raw = [
+      "## Queue Zero スクロール修正 (#189)",
+      "",
+      "**背景**: `.queue-zero` に `justify-content: center` があり、__上部クリップ__が発生。",
+      "- `src/client/styles/08-overlays.css` を更新",
+      "* `.qz-inner` に `margin: auto 0` を適用",
+      "+ [設計メモ](https://example.com/spec) と `active_work_detail` を検証",
+      "> 補足: 単一アンダースコアの `in_progress` は維持",
+    ].join("\n");
+
+    const plain = stripMarkdownToPlainText(raw);
+    expect(plain).not.toContain("##");
+    expect(plain).not.toContain("**");
+    expect(plain).not.toContain("__");
+    expect(plain).not.toContain("`");
+    expect(plain).not.toContain("\n");
+    expect(plain).toContain("Queue Zero スクロール修正 (#189)");
+    expect(plain).toContain("背景: .queue-zero に justify-content: center があり、上部クリップが発生。");
+    expect(plain).toContain("src/client/styles/08-overlays.css を更新");
+    expect(plain).toContain(".qz-inner に margin: auto 0 を適用");
+    expect(plain).toContain("設計メモ と active_work_detail を検証");
+    expect(plain).toContain("補足: 単一アンダースコアの in_progress は維持");
+
+    const clipped = cleanActiveWorkText(raw, 60);
+    expect(clipped.length).toBeLessThanOrEqual(60);
+    expect(clipped.endsWith("…")).toBe(true);
+
+    // Marker-only input normalizes to empty string
+    expect(stripMarkdownToPlainText("###   \n-  \n**  **\n` `")).toBe("");
+  });
+
+  test("buildSummary normalizes Markdown-heavy activeWork[].detail and drops empty normalized details", () => {
+    const res = buildSummary({
+      cards: [],
+      activeWork: [
+        {
+          bot: "BuildBot",
+          itemNumber: 189,
+          title: "Fix Queue Zero scroll",
+          status: "in_progress",
+          detail: "## 概要\n- **Queue Zero** の `.qz-work-detail` を `2行` に統一\n* __完了条件__ を確認",
+        },
+        {
+          bot: "ReleaseBot",
+          itemNumber: 190,
+          title: "Empty markdown detail",
+          status: "running",
+          detail: "##   \n- ** **",
+        },
+      ],
+    });
+    expect(res.activeWork[0]!.detail).toBe("概要 Queue Zero の .qz-work-detail を 2行 に統一 完了条件 を確認");
+    expect("detail" in res.activeWork[1]!).toBe(false);
+  });
+
   test("buildDemoSummary returns demo cards with source 'demo' and 2 synthetic activeWork entries for BuildBot & ReleaseBot", () => {
     const res = buildDemoSummary(1_700_000_000_000);
     expect(res.ok).toBe(true);
@@ -165,6 +221,50 @@ describe("OrcaAdapter.fetchActiveWork", () => {
     // Total Orca CLI failure -> returns [] gracefully without throwing
     const failingAdapter = new OrcaAdapter(async () => ({ code: 1, stdout: "", stderr: "orca down" }), () => null);
     expect(await failingAdapter.fetchActiveWork()).toEqual([]);
+  });
+
+  test("normalizes Markdown-heavy item descriptions into clean single-paragraph activeWork[].detail", async () => {
+    const mdRunner: Runner = async (args) => {
+      if (args[0] === "bot" && args[1] === "list") {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({ ok: true, result: { bots: [{ id: "b1", name: "ReviewBot", paused: false }] } }),
+        };
+      }
+      if (args[0] === "bot" && args[1] === "item" && args[2] === "list" && args.includes("in-progress")) {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              items: [
+                {
+                  number: 189,
+                  title: "## **SWIPEDECK** `Queue Zero` 修正",
+                  description: [
+                    "### 背景",
+                    "**Queue Zero** で `activeWork[].detail` が折り返される。",
+                    "- `.queue-zero` のスクロール修正",
+                    "* `08-overlays.css` 更新",
+                    "+ __テスト__ 追加",
+                  ].join("\n"),
+                },
+              ],
+            },
+          }),
+        };
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" };
+    };
+
+    const adapter = new OrcaAdapter(mdRunner, () => null);
+    const items = await adapter.fetchActiveWork();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toBe("SWIPEDECK Queue Zero 修正");
+    expect(items[0]!.detail).toBe("背景 Queue Zero で activeWork[].detail が折り返される。 .queue-zero のスクロール修正 08-overlays.css 更新 テスト 追加");
+    expect(items[0]!.detail).not.toMatch(/#{2,}|[*_]{2}|`|\n/);
   });
 });
 

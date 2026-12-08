@@ -310,6 +310,7 @@ function renderQueueZero(): void {
   const qzVisible = !state.current() && loaded;
   renderQueueZeroView(qzEl, state, loaded, awaitingBot, activeWork);
   if (qzVisible && !wasQueueZeroVisible) {
+    qzEl.scrollTop = 0;
     void refreshSummary(true);
   }
   wasQueueZeroVisible = qzVisible;
@@ -712,6 +713,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     refreshBtn.setAttribute("aria-busy", "true");
     showMessage(t("load.queue"));
     qzEl.hidden = true;
+    arena.classList.remove("is-queue-zero");
   }
   try {
     const data = await fetchQueue();
@@ -746,6 +748,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       showMessage(t("load.failed", { err: (e as Error).message }), "error");
       render();
       qzEl.hidden = true;
+      arena.classList.remove("is-queue-zero");
     }
   } finally {
     loading = false;

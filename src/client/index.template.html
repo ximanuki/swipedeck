@@ -56,19 +56,21 @@
     <div class="card-under" id="cardUnder" aria-hidden="true"></div>
     <article class="card" id="card" data-testid="deck-card" role="group" aria-roledescription="判断カード" aria-label="カード" data-i18n-aria="html.cardRole" hidden></article>
     <section class="queue-zero" id="queueZero" data-testid="queue-zero" role="region" aria-label="キューゼロ" data-i18n-aria="html.queueZero" hidden>
-      <div class="qz-mark" aria-hidden="true">0</div>
-      <h2 class="qz-title">QUEUE ZERO</h2>
-      <p class="qz-sub" id="qzSub">判断待ちはすべて片付きました。</p>
-      <button type="button" class="snooze-pill qz-snooze-pill" id="queueZeroSnoozePill" data-testid="qz-snooze-pill" hidden></button>
-      <div class="qz-bots" id="qzBots" aria-hidden="true"></div>
-      <dl class="qz-stats">
-       <div><dt data-i18n="html.processed">処理済み</dt><dd id="qzDone">0</dd></div>
-       <div><dt data-i18n="html.maxCombo">最大コンボ</dt><dd id="qzCombo">0</dd></div>
-      </dl>
-      <section class="qz-active-work" id="activeWorkPanel" data-testid="qz-active-work" hidden></section>
-      <div class="qz-actions">
-        <button type="button" class="btn ink" id="qzRefresh" data-testid="qz-refresh-btn" aria-label="キューを再取得" data-i18n="html.refresh" data-i18n-aria="html.queueRefresh">再取得</button>
-        <button type="button" class="btn paper" id="qzHistory" data-testid="qz-history-btn" aria-label="回答履歴を開く" data-i18n="qz.history" data-i18n-aria="qz.historyAria">回答履歴</button>
+      <div class="qz-inner">
+        <div class="qz-mark" aria-hidden="true">0</div>
+        <h2 class="qz-title">QUEUE ZERO</h2>
+        <p class="qz-sub" id="qzSub">判断待ちはすべて片付きました。</p>
+        <button type="button" class="snooze-pill qz-snooze-pill" id="queueZeroSnoozePill" data-testid="qz-snooze-pill" hidden></button>
+        <div class="qz-bots" id="qzBots" aria-hidden="true"></div>
+        <dl class="qz-stats">
+         <div><dt data-i18n="html.processed">処理済み</dt><dd id="qzDone">0</dd></div>
+         <div><dt data-i18n="html.maxCombo">最大コンボ</dt><dd id="qzCombo">0</dd></div>
+        </dl>
+        <section class="qz-active-work" id="activeWorkPanel" data-testid="qz-active-work" hidden></section>
+        <div class="qz-actions">
+          <button type="button" class="btn ink" id="qzRefresh" data-testid="qz-refresh-btn" aria-label="キューを再取得" data-i18n="html.refresh" data-i18n-aria="html.queueRefresh">再取得</button>
+          <button type="button" class="btn paper" id="qzHistory" data-testid="qz-history-btn" aria-label="回答履歴を開く" data-i18n="qz.history" data-i18n-aria="qz.historyAria">回答履歴</button>
+        </div>
       </div>
     </section>
     <div class="arena-msg" id="arenaMsg" data-testid="arena-message" role="status" aria-label="読み込み状態" hidden></div>

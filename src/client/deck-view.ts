@@ -122,7 +122,9 @@ export function renderQueueZeroView(
   activeWork: readonly SummaryActiveWork[] = [],
 ): void {
   const empty = !state.current();
-  qzEl.hidden = !empty || !loaded;
+  const visible = empty && loaded;
+  qzEl.hidden = !visible;
+  qzEl.parentElement?.classList.toggle("is-queue-zero", visible);
   if (!empty) return;
   $("qzDone").textContent = String(state.processed);
   $("qzCombo").textContent = String(state.maxCombo);

@@ -419,6 +419,10 @@ h1, h2, h3 { font-feature-settings: "palt"; }
   touch-action: none;
   overscroll-behavior: none;
 }
+.arena.is-queue-zero,
+.arena:has(> .queue-zero:not([hidden])) {
+  touch-action: pan-y;
+}
 
 /* Stacked rear deck cards behind the active card */
 .card-back-1,
@@ -2772,19 +2776,40 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   position: relative;
   z-index: 4;
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
   text-align: center;
   border-radius: var(--r-card);
   background: var(--card);
   border: 1px solid var(--border);
   color: var(--ink-primary);
-  padding: 24px 16px;
+  padding: 0 16px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.queue-zero::-webkit-scrollbar { width: 4px; }
+.queue-zero::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+.qz-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: auto 0;
+  padding: 24px 0;
+  flex-shrink: 0;
 }
 .qz-mark {
+  flex-shrink: 0;
   width: 72px;
   height: 72px;
   border-radius: 50%;
@@ -2797,14 +2822,14 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   font-size: 34px;
   font-weight: 800;
 }
-.qz-title { margin: 0; font-family: var(--font-mono); font-size: 20px; letter-spacing: 0.12em; font-weight: 800; }
-.qz-sub { margin: 0; font-size: 12px; color: var(--ink-secondary); }
-.qz-bots { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.qz-stats { display: flex; gap: 8px; margin: 2px 0; }
+.qz-title { flex-shrink: 0; margin: 0; font-family: var(--font-mono); font-size: 20px; letter-spacing: 0.12em; font-weight: 800; }
+.qz-sub { flex-shrink: 0; margin: 0; font-size: 12px; color: var(--ink-secondary); }
+.qz-bots { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.qz-stats { flex-shrink: 0; display: flex; gap: 8px; margin: 2px 0; }
 .qz-stats div { min-width: 96px; text-align: center; padding: 8px 6px; border-radius: var(--r-opt); background: var(--well); border: 1px solid var(--border); }
 .qz-stats dt { font-size: 10px; color: var(--ink-muted); }
 .qz-stats dd { margin: 2px 0 0; font-family: var(--font-mono); font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.qz-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.qz-actions { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 /* Fullscreen Multimedia Viewer (1..N photo / SVG / video / audio, safe navigation gestures only) */
 .fs {
@@ -3840,6 +3865,7 @@ html[data-scheme="plum"][data-mode="dark"] {
   background: var(--option-selected-bg);
 }
 .qz-snooze-pill {
+  flex-shrink: 0;
   height: 30px;
   max-width: 260px;
   padding: 0 12px;
@@ -4090,11 +4116,8 @@ html[data-scheme="plum"][data-mode="dark"] {
 }
 
 /* Queue Zero Active-Work Monitor */
-.queue-zero {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
 .qz-active-work {
+  flex-shrink: 0;
   width: 100%;
   max-width: 360px;
   margin-top: 2px;
@@ -4227,6 +4250,11 @@ html[data-scheme="plum"][data-mode="dark"] {
   color: var(--ink-secondary);
   line-height: 1.35;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* Custom Quick-Reply Chips (Comment Drawer + Clarify Sheet) */

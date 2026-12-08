@@ -10,10 +10,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { encodePng } from "../../scripts/build";
 import { startServer } from "../../src/server/index";
+import type { Runner } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const SHOTS = join(ROOT, ".jade", "web-next-shots");
+const QZ_FIX_SHOTS = join(ROOT, ".jade", "qz-fix-shots");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function chromePath(): string {
@@ -95,8 +97,8 @@ function makeSpecimenPng(variant: "before" | "after" | "alt", width = 640, heigh
   return encodePng(width, height, px);
 }
 
-async function captureRetina(page: Page, filename: string): Promise<void> {
-  const outPath = join(SHOTS, filename);
+async function captureRetina(page: Page, filename: string, dir = SHOTS): Promise<void> {
+  const outPath = join(dir, filename);
   await page.screenshot({ path: outPath, animations: "disabled" });
   const bytes = await Bun.file(outPath).arrayBuffer();
   const view = new DataView(bytes);
@@ -118,6 +120,7 @@ async function setSkin(page: Page, scheme: "smoke", mode: "dark" | "light"): Pro
 
 async function main(): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
+  mkdirSync(QZ_FIX_SHOTS, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), "swipedeck-phase2-"));
   const beforePath = join(tmp, "before-layout.png");
   const afterPath = join(tmp, "after-layout.png");
@@ -145,8 +148,100 @@ async function main(): Promise<void> {
     allowedHosts: buildAllowedHosts(""),
   });
 
+  // Mock Orca runner serving 0 pending cards and 6 realistic Markdown-heavy in-progress items
+  // to verify Queue Zero safe vertical scrolling, zero top/bottom clipping, and plain-text detail clamping.
+  const qzSixRunner: Runner = async (args) => {
+    if (args[0] === "bot" && args[1] === "list") {
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            bots: [
+              { id: "b1", name: "BuildBot", paused: false },
+              { id: "b2", name: "ReleaseBot", paused: false },
+              { id: "b3", name: "ReviewBot", paused: false },
+            ],
+          },
+        }),
+      };
+    }
+    if (args[0] === "bot" && args[1] === "item" && args[2] === "list") {
+      const bot = args[args.indexOf("--bot") + 1] ?? "";
+      if (args.includes("needs-you")) {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({ ok: true, result: { items: [], counts: { needs_you: 0, in_progress: 2 } } }),
+        };
+      }
+      if (args.includes("in-progress")) {
+        const byBot: Record<string, Array<{ number: number; title: string; description: string }>> = {
+          BuildBot: [
+            {
+              number: 189,
+              title: "Queue Zero スクロール安全化と詳細テキスト整形",
+              description: [
+                "## 背景",
+                "**Queue Zero** で `activeWork` が 5 件以上あると上下がクリップする問題を修正。",
+                "- `.queue-zero` に `overflow-y: auto` と `.qz-inner` を導入",
+                "* `.qz-work-detail` を 2 行クランプ",
+              ].join("\n"),
+            },
+            {
+              number: 192,
+              title: "CI ビルドキャッシュと E2E 並列シャーディング検証",
+              description: "### 実施内容\n- `bun.lock` 基準のキャッシュキー検証\n+ **4 スイート** の E2E 実行時間を計測中",
+            },
+          ],
+          ReleaseBot: [
+            {
+              number: 204,
+              title: "v0.3.0 リリースノート下書きとチェックサム生成",
+              description: "## リリース確認\n**SHA-256** チェックサムと `CHANGELOG.md` の差分を自動集計しています。\n- 破壊的変更なし",
+            },
+            {
+              number: 207,
+              title: "PWA マニフェストと Service Worker キャッシュ更新",
+              description: "#### 対象ファイル\n* `public/sw.js` のハッシュ更新\n* __オフライン復旧__ フローの動作確認",
+            },
+          ],
+          ReviewBot: [
+            {
+              number: 215,
+              title: "アクセシビリティ監査・キーボード導線チェック",
+              description: "## 監査項目\n- `aria-label` とフォーカスリングの整合性確認\n- **WCAG AA** コントラスト比の自動検証",
+            },
+            {
+              number: 219,
+              title: "SSE 再接続バックオフと状態同期の負荷テスト",
+              description: "### 検証メモ\n`live-runtime.ts` の再接続タイマーと **summary** ポーリングの競合がないか確認中。",
+            },
+          ],
+        };
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({ ok: true, result: { items: byBot[bot] ?? [] } }),
+        };
+      }
+    }
+    return { code: 0, stderr: "", stdout: JSON.stringify({ ok: true, result: {} }) };
+  };
+  const qzSrv = startServer({
+    host: "127.0.0.1",
+    port: 0,
+    providers: "orca",
+    runner: qzSixRunner,
+    inboxStorePath: null,
+    historyStorePath: null,
+    allowedHosts: buildAllowedHosts(""),
+  });
+
   const liveBase = `http://127.0.0.1:${liveSrv.server.port}`;
   const demoBase = `http://127.0.0.1:${demoSrv.server.port}`;
+  const qzBase = `http://127.0.0.1:${qzSrv.server.port}`;
 
   const postAsk = async (ask: Record<string, unknown>): Promise<string> => {
     const res = await fetch(`${liveBase}/api/inbox/asks`, {
@@ -493,12 +588,144 @@ async function main(): Promise<void> {
     await captureRetina(dPage, "desktop-1280-overview-dark.png");
     await desktopCtx.close();
 
+    // -----------------------------------------------------------------------
+    // 8. Regression: Queue Zero with 6 Markdown-heavy active-work items
+    //    Verifies safe scroll, zero top/bottom clipping, and clean 2-line detail
+    //    on BOTH 1280x800 desktop (light) and 390x844 mobile (dark).
+    // -----------------------------------------------------------------------
+    const verifyQueueZeroSixItems = async (
+      p: Page,
+      label: string,
+      opts: { theme: "light" | "dark"; topShot: string; scrolledShot?: string },
+    ) => {
+      await p.goto(qzBase, { waitUntil: "load" });
+      await p.waitForFunction(() => document.body.dataset.ready === "1");
+      await setSkin(p, "smoke", opts.theme);
+      await p.waitForSelector("#queueZero:not([hidden])");
+      await p.waitForFunction(() => document.querySelectorAll("[data-testid=qz-work-item]").length === 6);
+      await sleep(120);
+
+      const topMetrics = await p.evaluate(() => {
+        const arena = document.getElementById("arena")!;
+        const qz = document.getElementById("queueZero")!;
+        const mark = qz.querySelector<HTMLElement>(".qz-mark")!;
+        const title = qz.querySelector<HTMLElement>(".qz-title")!;
+        const details = [...qz.querySelectorAll<HTMLElement>(".qz-work-detail")];
+        const qzRect = qz.getBoundingClientRect();
+        const markRect = mark.getBoundingClientRect();
+        const titleRect = title.getBoundingClientRect();
+        const qzStyle = getComputedStyle(qz);
+        const arenaStyle = getComputedStyle(arena);
+        return {
+          qzTop: qzRect.top,
+          qzBottom: qzRect.bottom,
+          markTop: markRect.top,
+          titleTop: titleRect.top,
+          scrollHeight: qz.scrollHeight,
+          clientHeight: qz.clientHeight,
+          scrollTop: qz.scrollTop,
+          overflowY: qzStyle.overflowY,
+          qzTouchAction: qzStyle.touchAction,
+          arenaTouchAction: arenaStyle.touchAction,
+          detailTexts: details.map((d) => d.textContent ?? ""),
+          detailClamps: details.map((d) => ({
+            clamp: getComputedStyle(d).webkitLineClamp,
+            overflow: getComputedStyle(d).overflow,
+          })),
+        };
+      });
+
+      expect(topMetrics.detailTexts.length === 6, `${label}: expected 6 active-work details (got ${topMetrics.detailTexts.length})`);
+      expect(topMetrics.scrollHeight > topMetrics.clientHeight, `${label}: Queue Zero overflows and is scrollable (${topMetrics.scrollHeight} > ${topMetrics.clientHeight})`);
+      expect(topMetrics.overflowY === "auto" || topMetrics.overflowY === "scroll", `${label}: .queue-zero overflow-y=${topMetrics.overflowY}`);
+      expect(topMetrics.qzTouchAction === "pan-y", `${label}: .queue-zero touch-action=${topMetrics.qzTouchAction}`);
+      expect(topMetrics.arenaTouchAction === "pan-y", `${label}: .arena touch-action=${topMetrics.arenaTouchAction}`);
+      expect(topMetrics.markTop >= topMetrics.qzTop, `${label}: zero top clipping on .qz-mark (markTop=${topMetrics.markTop} >= qzTop=${topMetrics.qzTop})`);
+      expect(topMetrics.titleTop >= topMetrics.qzTop, `${label}: zero top clipping on .qz-title (titleTop=${topMetrics.titleTop} >= qzTop=${topMetrics.qzTop})`);
+      for (const [idx, text] of topMetrics.detailTexts.entries()) {
+        expect(!text.includes("##"), `${label}: detail[${idx}] has no raw '##': ${text}`);
+        expect(!text.includes("**"), `${label}: detail[${idx}] has no raw '**': ${text}`);
+        expect(!text.includes("__"), `${label}: detail[${idx}] has no raw '__': ${text}`);
+        expect(!text.includes("`"), `${label}: detail[${idx}] has no raw backtick: ${text}`);
+        expect(!text.includes("\n"), `${label}: detail[${idx}] is single-paragraph: ${text}`);
+      }
+      for (const [idx, style] of topMetrics.detailClamps.entries()) {
+        expect(style.clamp === "2" && style.overflow === "hidden", `${label}: detail[${idx}] clamped to 2 lines (${JSON.stringify(style)})`);
+      }
+
+      await captureRetina(p, opts.topShot, QZ_FIX_SHOTS);
+
+      // Scroll to bottom and verify .qz-actions (再取得 / 回答履歴) reaches visible viewport cleanly
+      const bottomMetrics = await p.evaluate(() => {
+        const qz = document.getElementById("queueZero")!;
+        qz.scrollTop = qz.scrollHeight - qz.clientHeight;
+        const qzRect = qz.getBoundingClientRect();
+        const actions = qz.querySelector<HTMLElement>(".qz-actions")!;
+        const actionsRect = actions.getBoundingClientRect();
+        return {
+          scrollTop: qz.scrollTop,
+          qzTop: qzRect.top,
+          qzBottom: qzRect.bottom,
+          actionsTop: actionsRect.top,
+          actionsBottom: actionsRect.bottom,
+        };
+      });
+      await sleep(80);
+      expect(bottomMetrics.scrollTop > 0, `${label}: scrolled down (scrollTop=${bottomMetrics.scrollTop})`);
+      expect(
+        bottomMetrics.actionsTop >= bottomMetrics.qzTop && bottomMetrics.actionsBottom <= bottomMetrics.qzBottom + 1,
+        `${label}: .qz-actions cleanly in view at bottom (actions=[${bottomMetrics.actionsTop}, ${bottomMetrics.actionsBottom}], qz=[${bottomMetrics.qzTop}, ${bottomMetrics.qzBottom}])`,
+      );
+      expect(await p.locator("[data-testid=qz-refresh-btn]").isVisible(), `${label}: 再取得 button visible`);
+      expect(await p.locator("[data-testid=qz-history-btn]").isVisible(), `${label}: 回答履歴 button visible`);
+
+      if (opts.scrolledShot) {
+        await captureRetina(p, opts.scrolledShot, QZ_FIX_SHOTS);
+      }
+    };
+
+    // Desktop 1280x800 Light theme (matching owner's screenshot layout)
+    const qzDesktopCtx = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      screen: { width: 1280, height: 800 },
+      deviceScaleFactor: 2,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+    });
+    const qzDesktopPage = await qzDesktopCtx.newPage();
+    qzDesktopPage.on("pageerror", (e) => pageErrors.push(e.message));
+    await verifyQueueZeroSixItems(qzDesktopPage, "qz-6items-desktop-1280-light", {
+      theme: "light",
+      topShot: "qz-6items-desktop-light.png",
+    });
+    await qzDesktopCtx.close();
+
+    // Mobile 390x844 Dark theme (top + scrolled to bottom)
+    const qzMobileCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      screen: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+    });
+    const qzMobilePage = await qzMobileCtx.newPage();
+    qzMobilePage.on("pageerror", (e) => pageErrors.push(e.message));
+    await verifyQueueZeroSixItems(qzMobilePage, "qz-6items-mobile-390-dark", {
+      theme: "dark",
+      topShot: "qz-6items-mobile-dark.png",
+      scrolledShot: "qz-6items-mobile-dark-scrolled.png",
+    });
+    await qzMobileCtx.close();
+
     expect(pageErrors.length === 0, `zero page errors expected, got: ${pageErrors.join("; ")}`);
-    console.log("✓ phase2-web-ui.e2e.ts passed (all Phase 2 features + 8 retina @2x captures verified)");
+    console.log("✓ phase2-web-ui.e2e.ts passed (all Phase 2 features + 8 retina @2x captures + 3 Queue Zero 6-item captures verified)");
   } finally {
     await browser?.close();
     liveSrv.server.stop(true);
     demoSrv.server.stop(true);
+    qzSrv.server.stop(true);
     rmSync(tmp, { recursive: true, force: true });
   }
 }
