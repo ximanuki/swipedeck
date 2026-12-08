@@ -778,8 +778,10 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   white-space: nowrap;
 }
 .mcp-code-pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .mcp-code-pre > code {
   font-family: inherit;

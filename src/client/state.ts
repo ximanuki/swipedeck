@@ -23,6 +23,12 @@ export interface DeckPosition {
   total: number;
 }
 
+export interface BotRailEntry {
+  bot: BotStatus;
+  /** Unsnoozed pending card count for this bot. */
+  count: number;
+}
+
 export class DeckState {
   mode: RunMode = "live";
   cards: Card[] = [];
@@ -198,16 +204,67 @@ export class DeckState {
     return out;
   }
 
-  /** Distinct bots with unsnoozed pending cards, in deck order. */
-  botFilterEntries(): Array<{ bot: string; count: number }> {
-    const counts = new Map<string, number>();
-    for (const c of this.unsnoozed()) {
-      counts.set(c.botName, (counts.get(c.botName) ?? 0) + 1);
+  /**
+   * Single source of truth for the unified Bot filter bar: stable `state.bots` order first,
+   * followed by any extra bot names present on queued cards or in `filterBot`, with accurate
+   * unsnoozed pending counts.
+   */
+  botRailEntries(): BotRailEntry[] {
+    const counts = this.countsByBot();
+    const seen = new Set<string>();
+    const out: BotRailEntry[] = [];
+    for (const bot of this.bots) {
+      if (seen.has(bot.name)) continue;
+      seen.add(bot.name);
+      out.push({ bot, count: counts[bot.name] ?? 0 });
     }
-    return [...counts.entries()].map(([bot, count]) => ({ bot, count }));
+    for (const c of this.cards) {
+      if (seen.has(c.botName)) continue;
+      seen.add(c.botName);
+      const count = counts[c.botName] ?? 0;
+      out.push({
+        bot: {
+          id: c.botName,
+          name: c.botName,
+          paused: false,
+          chats: 0,
+          needsYou: count,
+          inProgress: 0,
+          led: count > 0 ? "needs-you" : "idle",
+        },
+        count,
+      });
+    }
+    if (this.filterBot && !seen.has(this.filterBot)) {
+      out.push({
+        bot: {
+          id: this.filterBot,
+          name: this.filterBot,
+          paused: false,
+          chats: 0,
+          needsYou: 0,
+          inProgress: 0,
+          led: "idle",
+        },
+        count: 0,
+      });
+    }
+    return out;
   }
 
-  /** Show the monochrome Bot filter chip row when >= 2 unsnoozed cards span >= 2 distinct bots. */
+  /** Show the unified Bot filter bar when >= 2 distinct bots exist (or a bot filter is active). */
+  shouldShowBotRail(): boolean {
+    return this.filterBot !== null || this.botRailEntries().length >= 2;
+  }
+
+  /** Distinct bots with unsnoozed pending cards, in the same stable order as `botRailEntries()`. */
+  botFilterEntries(): Array<{ bot: string; count: number }> {
+    return this.botRailEntries()
+      .filter((e) => e.count > 0)
+      .map((e) => ({ bot: e.bot.name, count: e.count }));
+  }
+
+  /** True when >= 2 unsnoozed cards span >= 2 distinct bots. */
   shouldShowBotFilterChips(): boolean {
     const unsnoozed = this.unsnoozed();
     if (unsnoozed.length < 2) return false;

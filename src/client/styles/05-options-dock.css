@@ -310,7 +310,9 @@
    ========================================================================= */
 .dock {
   flex: none;
-  background: transparent;
+  position: relative;
+  z-index: 20;
+  background: var(--canvas);
   border-top: none;
   padding: 4px 14px calc(10px + var(--sab));
 }

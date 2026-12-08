@@ -3,9 +3,14 @@ import { describe, expect, test } from "bun:test";
 import {
   buildClaudeHookSnippet,
   classifyToolAction,
+  mapResolutionToDecision,
+  OPTION_ALLOW,
+  OPTION_ASK,
+  OPTION_DENY,
   redactSecrets,
   runHook,
 } from "../../src/cli/hook";
+import type { InboxResolution } from "../../src/server/inbox";
 import { createApp } from "../../src/server/index";
 import { CSRF_HEADER } from "../../src/server/security";
 
@@ -581,5 +586,181 @@ describe("swipedeck hook exec & snippet", () => {
     const parsed = JSON.parse(text);
     expect(parsed.hooks.PreToolUse[0].hooks[0].command).toContain("bun /opt/swipedeck/src/cli.ts hook claude");
     expect(buildClaudeHookSnippet("/opt/swipedeck")).toBe(text);
+  });
+});
+
+describe("strict resolution validation & client-side AbortSignal deadline (Lane A P1/P2)", () => {
+  const stdinPayload = JSON.stringify({
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command: "echo test" },
+  });
+
+  test("mapResolutionToDecision requires exact (option, label) pair and never allows malformed payloads", () => {
+    // Valid exact pairs still map accurately
+    expect(
+      mapResolutionToDecision(
+        { status: "answered", summary: "ok", answers: [{ q: 0, prompt: "p", option: 0, label: OPTION_ALLOW, kind: "reply" }], answeredAt: 1 },
+        "deny",
+      ).decision,
+    ).toBe("allow");
+    expect(
+      mapResolutionToDecision(
+        { status: "answered", summary: "no", answers: [{ q: 0, prompt: "p", option: 1, label: OPTION_DENY, kind: "reply" }], answeredAt: 1 },
+        "ask",
+      ).decision,
+    ).toBe("deny");
+    expect(
+      mapResolutionToDecision(
+        { status: "answered", summary: "ask", answers: [{ q: 0, prompt: "p", option: 2, label: OPTION_ASK, kind: "reply" }], answeredAt: 1 },
+        "deny",
+      ).decision,
+    ).toBe("ask");
+
+    // Malformed / mismatched resolutions MUST fail closed to configured fallback and NEVER allow
+    const malformed: unknown[] = [
+      null,
+      undefined,
+      "answered",
+      [],
+      { status: "answered" },
+      { status: "answered", answers: [] },
+      { status: "answered", answers: [null] },
+      { status: "answered", answers: [{ option: 0 }] },
+      { status: "answered", answers: [{ option: 0, label: "" }] },
+      { status: "answered", answers: [{ option: 0, label: OPTION_DENY }] },
+      { status: "answered", answers: [{ option: 1, label: OPTION_ALLOW }] },
+      { status: "answered", answers: [{ option: 2, label: OPTION_ALLOW }] },
+      { status: "answered", answers: [{ label: OPTION_ALLOW }] },
+      { status: "answered", answers: [{ option: "0", label: OPTION_ALLOW }] },
+      { status: "answered", answers: [{ option: 0.5, label: OPTION_ALLOW }] },
+      { status: "answered", answers: [{ option: 0, label: "許可する (extra)" }] },
+      { status: "unknown" },
+    ];
+    for (const payload of malformed) {
+      for (const fallback of ["ask", "deny"] as const) {
+        const res = mapResolutionToDecision(payload as InboxResolution, fallback);
+        expect(res.decision).toBe(fallback);
+        expect(res.decision).not.toBe("allow");
+      }
+    }
+  });
+
+  test("wait endpoint rejects malformed wait envelopes (ask: null, missing/mismatched resolution, missing label) even with --on-timeout deny", async () => {
+    const badWaitBodies: unknown[] = [
+      { ok: true, status: "answered", ask: null },
+      { ok: true, status: "answered", ask: { id: "a", status: "answered", resolution: null } },
+      { ok: true, status: "answered", ask: { id: "a", status: "answered", resolution: { status: "cancelled" } } },
+      { ok: true, status: "answered", ask: { id: "a", status: "answered", resolution: { status: "answered", answers: [] } } },
+      { ok: true, status: "answered", ask: { id: "a", status: "answered", resolution: { status: "answered", answers: [{ option: 0 }] } } },
+      {
+        ok: true,
+        status: "answered",
+        ask: { id: "a", status: "answered", resolution: { status: "answered", answers: [{ option: 0, label: OPTION_DENY }] } },
+      },
+      { ok: true, status: "bogus", ask: { id: "a", status: "bogus", resolution: { status: "bogus" } } },
+    ];
+
+    for (const badBody of badWaitBodies) {
+      const out: string[] = [];
+      const mockFetch = async (_input: string | URL | Request, init?: RequestInit) => {
+        if (init?.method === "POST") return Response.json({ ok: true, id: "abcdef0123456789abcdef01" }, { status: 201 });
+        return Response.json(badBody);
+      };
+      const code = await runHook(["claude", "--url", HOST, "--timeout", "10", "--on-timeout", "deny"], {
+        fetch: mockFetch,
+        readToken: () => INBOX_TOKEN,
+        readStdin: async () => stdinPayload,
+        out: (l) => out.push(l),
+        err: () => {},
+      });
+      expect(code).toBe(0);
+      const parsed = JSON.parse(out[0]!);
+      expect(parsed.hookSpecificOutput.permissionDecision).toBe("deny");
+    }
+  });
+
+  test("client-side AbortSignal aborts hanging create and wait requests cleanly to fallback (and exits 126 in hook exec)", async () => {
+    const makeAbortableHang = (onSignal?: (s: AbortSignal | undefined) => void) =>
+      (_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal ?? undefined;
+          onSignal?.(signal);
+          const fail = () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          };
+          if (signal?.aborted) return fail();
+          signal?.addEventListener("abort", fail, { once: true });
+        });
+
+    // 1. Hanging POST /api/inbox/asks -> aborts swiftly via AbortSignal and falls back to ask / deny
+    for (const onTimeout of ["ask", "deny"] as const) {
+      let createSignal: AbortSignal | undefined;
+      let calls = 0;
+      const t0 = 1_700_000_000_000;
+      const out: string[] = [];
+      const startedAt = Date.now();
+      const code = await runHook(["claude", "--url", HOST, "--timeout", "5", "--on-timeout", onTimeout], {
+        fetch: makeAbortableHang((s) => {
+          createSignal = s;
+        }),
+        readToken: () => INBOX_TOKEN,
+        readStdin: async () => stdinPayload,
+        // First call sets startMs=t0 (deadline=t0+5000); subsequent calls leave 40ms so AbortController fires fast.
+        now: () => (calls++ === 0 ? t0 : t0 + 4_960),
+        out: (l) => out.push(l),
+        err: () => {},
+      });
+      expect(code).toBe(0);
+      expect(Date.now() - startedAt).toBeLessThan(1500);
+      expect(createSignal?.aborted).toBe(true);
+      const parsed = JSON.parse(out[0]!);
+      expect(parsed.hookSpecificOutput.permissionDecision).toBe(onTimeout);
+      expect(parsed.hookSpecificOutput.permissionDecisionReason).toContain("timed out");
+    }
+
+    // 2. Hanging GET /api/inbox/asks/:id/wait in `hook exec` -> aborts via AbortSignal, cancels ask, never spawns, exits 126
+    {
+      let waitSignal: AbortSignal | undefined;
+      let deletedCount = 0;
+      let spawned = false;
+      let calls = 0;
+      const t0 = 1_700_000_000_000;
+      const startedAt = Date.now();
+      const mockFetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        if (init?.method === "POST") {
+          return Promise.resolve(Response.json({ ok: true, id: "abcdef0123456789abcdef01" }, { status: 201 }));
+        }
+        if (init?.method === "DELETE") {
+          deletedCount += 1;
+          return Promise.resolve(Response.json({ ok: true }));
+        }
+        return makeAbortableHang((s) => {
+          waitSignal = s;
+        })(input, init);
+      };
+      const code = await runHook(["exec", "--url", HOST, "--timeout", "5", "--on-timeout", "deny", "--", "echo", "never"], {
+        fetch: mockFetch,
+        readToken: () => INBOX_TOKEN,
+        now: () => {
+          calls += 1;
+          if (calls <= 2) return t0; // startMs & create request
+          return t0 + 4_960; // wait request gets 40ms client-side AbortSignal deadline
+        },
+        spawn: async () => {
+          spawned = true;
+          return 0;
+        },
+        out: () => {},
+        err: () => {},
+      });
+      expect(code).toBe(126);
+      expect(Date.now() - startedAt).toBeLessThan(1500);
+      expect(waitSignal?.aborted).toBe(true);
+      expect(spawned).toBe(false);
+      expect(deletedCount).toBe(1);
+    }
   });
 });

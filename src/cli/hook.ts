@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import type { InboxAskView, InboxResolution, InboxWaitResult } from "../server/inbox";
+import type { InboxResolution } from "../server/inbox";
 import { resolveDataDir } from "../server/security";
 
 export const DEFAULT_HOOK_TIMEOUT_SEC = 120;
@@ -389,40 +389,93 @@ export interface ApprovalOutcome {
   askId?: string;
 }
 
+const VALID_WAIT_STATUSES = new Set(["pending", "answered", "clarify", "comment", "cancelled"]);
+const CLEANUP_TIMEOUT_MS = 2_000;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = (err as { name?: unknown }).name;
+  return name === "AbortError" || name === "TimeoutError";
+}
+
+async function withDeadline<T>(
+  deadlineMs: number,
+  now: () => number,
+  fn: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const remainingMs = deadlineMs - now();
+  if (remainingMs <= 0) {
+    const err = new Error("SWIPEDECK request deadline exceeded");
+    err.name = "AbortError";
+    throw err;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    const err = new Error("SWIPEDECK request deadline exceeded");
+    err.name = "AbortError";
+    controller.abort(err);
+  }, remainingMs);
+  try {
+    return await fn(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function mapResolutionToDecision(
   resolution: InboxResolution | null | undefined,
   fallback: FallbackDecision,
 ): ApprovalOutcome {
-  if (!resolution || typeof resolution !== "object") {
+  if (!isPlainObject(resolution) || typeof resolution.status !== "string") {
     return { decision: fallback, reason: "SWIPEDECK: no resolution returned (fail-safe fallback)" };
   }
   const memo = typeof resolution.note === "string" && resolution.note.trim() ? resolution.note.trim() : "";
 
   if (resolution.status === "answered") {
-    const first = resolution.answers?.[0];
-    if (first && (first.option === 0 || first.label === OPTION_ALLOW)) {
+    const answers = (resolution as { answers?: unknown }).answers;
+    if (!Array.isArray(answers) || answers.length === 0) {
+      return { decision: fallback, reason: "SWIPEDECK: malformed answer list (fail-safe fallback)" };
+    }
+    const first = answers[0];
+    if (
+      !isPlainObject(first) ||
+      typeof first.option !== "number" ||
+      !Number.isInteger(first.option) ||
+      typeof first.label !== "string" ||
+      first.label.length === 0
+    ) {
+      return { decision: fallback, reason: "SWIPEDECK: malformed answer entry (fail-safe fallback)" };
+    }
+    if (first.option === 0 && first.label === OPTION_ALLOW) {
       return {
         decision: "allow",
         reason: memo ? `SWIPEDECK で許可: ${memo}` : "SWIPEDECK で許可されました",
       };
     }
-    if (first && (first.option === 1 || first.label === OPTION_DENY)) {
+    if (first.option === 1 && first.label === OPTION_DENY) {
       return {
         decision: "deny",
         reason: memo ? `SWIPEDECK で拒否: ${memo}` : "SWIPEDECK で拒否されました",
       };
     }
-    if (first && (first.option === 2 || first.label === OPTION_ASK)) {
+    if (first.option === 2 && first.label === OPTION_ASK) {
       return {
         decision: "ask",
         reason: memo ? `SWIPEDECK: 端末側で確認 (${memo})` : "SWIPEDECK: 端末側で確認が選択されました",
       };
     }
-    return { decision: fallback, reason: "SWIPEDECK: unexpected answer option (fail-safe fallback)" };
+    return { decision: fallback, reason: "SWIPEDECK: unexpected or mismatched answer option (fail-safe fallback)" };
   }
 
   if (resolution.status === "clarify") {
-    const detail = resolution.clarify?.note || resolution.clarify?.reasonText || "補足要求";
+    const clarify = isPlainObject(resolution.clarify) ? resolution.clarify : null;
+    const note = typeof clarify?.note === "string" && clarify.note.trim() ? clarify.note.trim() : "";
+    const reasonText = typeof clarify?.reasonText === "string" && clarify.reasonText.trim() ? clarify.reasonText.trim() : "";
+    const detail = note || reasonText || "補足要求";
     return {
       decision: fallback,
       reason: `SWIPEDECK: 分からん（${detail}）のため許可せずフォールバック`,
@@ -430,7 +483,10 @@ export function mapResolutionToDecision(
   }
 
   if (resolution.status === "comment") {
-    const parts = [...(resolution.comment?.chips ?? []), resolution.comment?.text ?? ""].filter((s) => s && s.trim());
+    const comment = isPlainObject(resolution.comment) ? resolution.comment : null;
+    const chips = Array.isArray(comment?.chips) ? comment.chips.filter((c): c is string => typeof c === "string") : [];
+    const text = typeof comment?.text === "string" ? comment.text : "";
+    const parts = [...chips, text].filter((s) => s && s.trim());
     const commentText = parts.join(" / ");
     return {
       decision: fallback === "deny" ? "deny" : "ask",
@@ -516,43 +572,81 @@ async function requestSwipedeckApproval(opts: {
 
   let askId = "";
   try {
-    const createRes = await opts.doFetch(`${opts.baseUrl}/api/inbox/asks`, {
-      method: "POST",
-      headers: { ...authHeader, "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+    const createResult = await withDeadline(deadlineMs, opts.now, async (signal) => {
+      const createRes = await opts.doFetch(`${opts.baseUrl}/api/inbox/asks`, {
+        method: "POST",
+        headers: { ...authHeader, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal,
+      });
+      if (!createRes.ok) {
+        return { ok: false as const, status: createRes.status };
+      }
+      const created = (await createRes.json()) as unknown;
+      return { ok: true as const, created };
     });
-    if (!createRes.ok) {
+    if (!createResult.ok) {
       return {
         decision: opts.fallback,
-        reason: `SWIPEDECK returned HTTP ${createRes.status} on create (fail-safe fallback)`,
+        reason: `SWIPEDECK returned HTTP ${createResult.status} on create (fail-safe fallback)`,
       };
     }
-    const created = (await createRes.json()) as { ok?: boolean; id?: string };
-    if (!created || created.ok !== true || typeof created.id !== "string" || !created.id) {
+    if (
+      !isPlainObject(createResult.created) ||
+      createResult.created.ok !== true ||
+      typeof createResult.created.id !== "string" ||
+      !createResult.created.id
+    ) {
       return { decision: opts.fallback, reason: "SWIPEDECK returned invalid create response (fail-safe fallback)" };
     }
-    askId = created.id;
-  } catch {
+    askId = createResult.created.id;
+  } catch (e) {
+    if (isAbortError(e) || opts.now() >= deadlineMs) {
+      return { decision: opts.fallback, reason: `SWIPEDECK approval timed out after ${opts.timeoutSec}s` };
+    }
     return { decision: opts.fallback, reason: "SWIPEDECK server unreachable (fail-safe fallback)" };
   }
 
-  // Long-poll until resolved or timeout.
+  // Long-poll until resolved or timeout (each wait request bounded by client-side AbortSignal deadline).
+  let timedOut = false;
   try {
     while (opts.now() < deadlineMs) {
-      const remaining = Math.max(1000, Math.min(SINGLE_WAIT_CAP_MS, deadlineMs - opts.now()));
-      const waitRes = await opts.doFetch(`${opts.baseUrl}/api/inbox/asks/${encodeURIComponent(askId)}/wait?timeoutMs=${remaining}`, {
-        method: "GET",
-        headers: { ...authHeader, Accept: "application/json" },
+      const remainingMs = deadlineMs - opts.now();
+      if (remainingMs <= 0) {
+        timedOut = true;
+        break;
+      }
+      const serverWaitMs = Math.max(1, Math.min(SINGLE_WAIT_CAP_MS, remainingMs));
+      const waitResult = await withDeadline(deadlineMs, opts.now, async (signal) => {
+        const waitRes = await opts.doFetch(
+          `${opts.baseUrl}/api/inbox/asks/${encodeURIComponent(askId)}/wait?timeoutMs=${serverWaitMs}`,
+          {
+            method: "GET",
+            headers: { ...authHeader, Accept: "application/json" },
+            signal,
+          },
+        );
+        if (!waitRes.ok) {
+          return { ok: false as const, status: waitRes.status };
+        }
+        const data = (await waitRes.json()) as unknown;
+        return { ok: true as const, data };
       });
-      if (!waitRes.ok) {
+      if (!waitResult.ok) {
         return {
           decision: opts.fallback,
-          reason: `SWIPEDECK returned HTTP ${waitRes.status} while waiting (fail-safe fallback)`,
+          reason: `SWIPEDECK returned HTTP ${waitResult.status} while waiting (fail-safe fallback)`,
           askId,
         };
       }
-      const data = (await waitRes.json()) as Partial<InboxWaitResult> & { ask?: InboxAskView };
-      if (!data || data.ok !== true || typeof data.status !== "string") {
+      const data = waitResult.data;
+      if (
+        !isPlainObject(data) ||
+        data.ok !== true ||
+        typeof data.status !== "string" ||
+        !VALID_WAIT_STATUSES.has(data.status) ||
+        !isPlainObject(data.ask)
+      ) {
         return {
           decision: opts.fallback,
           reason: "SWIPEDECK returned invalid wait response (fail-safe fallback)",
@@ -560,21 +654,41 @@ async function requestSwipedeckApproval(opts: {
         };
       }
       if (data.status !== "pending") {
-        return { ...mapResolutionToDecision(data.ask?.resolution, opts.fallback), askId };
+        const resolution = (data.ask as { resolution?: unknown }).resolution;
+        if (!isPlainObject(resolution) || resolution.status !== data.status) {
+          return {
+            decision: opts.fallback,
+            reason: "SWIPEDECK returned invalid wait resolution (fail-safe fallback)",
+            askId,
+          };
+        }
+        return { ...mapResolutionToDecision(resolution as unknown as InboxResolution, opts.fallback), askId };
       }
     }
-  } catch {
-    return { decision: opts.fallback, reason: "SWIPEDECK wait interrupted or unreachable (fail-safe fallback)", askId };
+    timedOut = true;
+  } catch (e) {
+    if (isAbortError(e) || opts.now() >= deadlineMs) {
+      timedOut = true;
+    } else {
+      return { decision: opts.fallback, reason: "SWIPEDECK wait interrupted or unreachable (fail-safe fallback)", askId };
+    }
   }
 
   // Best-effort cancel timed-out approval card so stale execution prompts don't linger.
-  try {
-    await opts.doFetch(`${opts.baseUrl}/api/inbox/asks/${encodeURIComponent(askId)}`, {
-      method: "DELETE",
-      headers: authHeader,
-    });
-  } catch {
-    /* ignore cleanup errors */
+  if (timedOut) {
+    const cleanupController = new AbortController();
+    const cleanupTimer = setTimeout(() => cleanupController.abort(), CLEANUP_TIMEOUT_MS);
+    try {
+      await opts.doFetch(`${opts.baseUrl}/api/inbox/asks/${encodeURIComponent(askId)}`, {
+        method: "DELETE",
+        headers: authHeader,
+        signal: cleanupController.signal,
+      });
+    } catch {
+      /* ignore cleanup errors */
+    } finally {
+      clearTimeout(cleanupTimer);
+    }
   }
 
   return { decision: opts.fallback, reason: `SWIPEDECK approval timed out after ${opts.timeoutSec}s`, askId };

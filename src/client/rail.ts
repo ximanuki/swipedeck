@@ -44,8 +44,15 @@ export function updateRailFade(): void {
 
 export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void): void {
   const ledbar = $("ledbar");
-  const counts = state.countsByBot();
+  const entries = state.botRailEntries();
+  const show = state.shouldShowBotRail();
+  ledbar.hidden = !show;
   ledbar.replaceChildren();
+  if (!show) {
+    updateRailFade();
+    return;
+  }
+
   const total = state.unsnoozed().length;
   const all = document.createElement("button");
   all.type = "button";
@@ -54,26 +61,30 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   all.setAttribute("data-testid", "bot-led-all");
   all.setAttribute("aria-pressed", String(state.filterBot === null));
   all.setAttribute("aria-label", t("rail.all", { n: total }));
-  const waiting = state.bots.filter((b) => (counts[b.name] ?? 0) > 0);
-  const faces = (waiting.length ? waiting : state.bots).slice(0, 3);
+  const waiting = entries.filter((e) => e.count > 0);
+  const faces = (waiting.length ? waiting : entries).slice(0, 3);
   const cluster = document.createElement("span");
   cluster.className = "av-cluster";
   cluster.dataset.n = String(faces.length);
-  for (const b of faces) cluster.appendChild(avatarImg(b.name, "bot-av-stack", true));
+  for (const { bot } of faces) cluster.appendChild(avatarImg(bot.name, "bot-av-stack", true));
   const allName = document.createElement("span");
   allName.className = "name";
   allName.textContent = "ALL";
   all.append(cluster, allName);
-  if (total) {
-    const c = document.createElement("span");
-    c.className = "cnt";
-    c.textContent = String(total);
-    all.appendChild(c);
+  if (total || state.filterBot === null) {
+    if (total > 0) {
+      const c = document.createElement("span");
+      c.className = "cnt";
+      c.textContent = String(total);
+      all.appendChild(c);
+    }
   }
   all.addEventListener("click", () => onFilter(null));
   ledbar.appendChild(all);
-  for (const bot of state.bots) {
-    const n = counts[bot.name] ?? 0;
+
+  let activeBtn: HTMLButtonElement | null = null;
+  for (const { bot, count: n } of entries) {
+    const isSelected = state.filterBot === bot.name;
     const led = n > 0 ? "needs-you" : bot.paused ? "paused" : bot.inProgress > 0 ? "in-progress" : "idle";
     const b = document.createElement("button");
     b.type = "button";
@@ -81,7 +92,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.classList.toggle("quiet", n === 0);
     b.dataset.led = led;
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
-    b.setAttribute("aria-pressed", String(state.filterBot === bot.name));
+    b.setAttribute("aria-pressed", String(isSelected));
     const ledLabel = t(`rail.status.${led}`);
     b.setAttribute("aria-label", `${bot.name}: ${ledLabel}${n ? ` ${t("rail.count", { n })}` : ""}${t("rail.filterHint")}`);
     const face = document.createElement("span");
@@ -94,7 +105,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     name.className = "name";
     name.textContent = bot.name;
     b.append(face, name);
-    if (n) {
+    if (n > 0 || isSelected) {
       const c = document.createElement("span");
       c.className = "cnt";
       c.textContent = String(n);
@@ -102,6 +113,10 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     }
     b.addEventListener("click", () => onFilter(bot.name));
     ledbar.appendChild(b);
+    if (isSelected) activeBtn = b;
+  }
+  if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+    activeBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   updateRailFade();
 }

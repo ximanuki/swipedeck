@@ -281,20 +281,32 @@ async function main(): Promise<void> {
     await page.waitForSelector("[data-testid=card-media-strip]");
 
     // -----------------------------------------------------------------------
-    // 2. Feature 3: Bot Filter Chips & 30-Minute Local Snooze
+    // 2. Feature 3: Unified Bot Filter Bar & 30-Minute Local Snooze
     // -----------------------------------------------------------------------
-    expect(await page.locator("[data-testid=bot-filter-bar]").isVisible(), "Bot filter chips shown when >=2 cards from >=2 bots");
-    expect((await page.textContent("[data-testid=bot-filter-all]"))?.includes("3"), "All chip shows (3)");
-    expect(await page.locator("[data-testid=bot-filter-DesignBot]").isVisible(), "DesignBot filter chip visible");
-    expect(await page.locator("[data-testid=bot-filter-BuildBot]").isVisible(), "BuildBot filter chip visible");
+    const assertSingleVisibleBotBar = async (p: Page, where: string) => {
+      const visibleNavCount = await p.evaluate(() => {
+        const navs = [...document.querySelectorAll<HTMLElement>("#app > nav")];
+        return navs.filter((el) => !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).display !== "none").length;
+      });
+      expect(visibleNavCount === 1, `${where}: expected exactly 1 visible bot-filter bar, got ${visibleNavCount}`);
+      expect((await p.locator("[data-testid=bot-filter-bar]").count()) === 0, `${where}: duplicate #botFilterBar must not exist`);
+    };
 
-    await page.locator("[data-testid=bot-filter-BuildBot]").click();
+    await assertSingleVisibleBotBar(page, "live multi-bot deck");
+    expect(await page.locator("[data-testid=bot-led-bar]").isVisible(), "Unified bot filter bar shown when >=2 bots");
+    expect((await page.textContent("[data-testid=bot-led-all] .cnt"))?.trim() === "3", "ALL chip shows count 3");
+    expect(await page.locator("[data-testid=bot-led-DesignBot]").isVisible(), "DesignBot filter chip visible");
+    expect(await page.locator("[data-testid=bot-led-BuildBot]").isVisible(), "BuildBot filter chip visible");
+
+    await page.locator("[data-testid=bot-led-BuildBot]").click();
     await sleep(80);
     expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === buildCardId, "BuildBot filter isolates BuildBot card");
     expect((await page.textContent("#qCount")) === "1", "remaining count reflects filtered view");
-    await page.locator("[data-testid=bot-filter-all]").click();
+    expect((await page.getAttribute("[data-testid=bot-led-BuildBot]", "aria-pressed")) === "true", "BuildBot chip active");
+    expect((await page.getAttribute("[data-testid=bot-led-all]", "aria-pressed")) === "false", "ALL chip inactive while filtered");
+    await page.locator("[data-testid=bot-led-all]").click();
     await sleep(80);
-    expect((await page.textContent("#qCount")) === "3", "All filter restores full count");
+    expect((await page.textContent("#qCount")) === "3", "ALL filter restores full count");
 
     // Snooze card 1 locally for 30 minutes (sends NOTHING to server)
     await page.locator("[data-testid=card-snooze-btn]").click();
@@ -306,6 +318,9 @@ async function main(): Promise<void> {
       headers: { authorization: `Bearer ${inboxToken}` },
     }).then((r) => r.json())) as { asks: Array<{ cardId: string }> };
     expect(serverAsksAfterSnooze.asks.length === 3, "snooze sent NOTHING to server (all 3 asks remain pending)");
+    await assertSingleVisibleBotBar(page, "after snooze");
+    const snoozedRailOrder = await page.$$eval("#ledbar .led:not(.led-all) .name", (els) => els.map((e) => e.textContent?.trim()));
+    expect(JSON.stringify(snoozedRailOrder) === JSON.stringify(["DesignBot", "BuildBot"]), `stable bot order preserved after snooze (got ${JSON.stringify(snoozedRailOrder)})`);
 
     // Capture 3: Bot filter chips + snooze button & restore pill (390x844 @2x dark)
     await page.locator("#arenaMsg").evaluate((el) => {
@@ -374,6 +389,16 @@ async function main(): Promise<void> {
     await sleep(80);
     const hookJson = await page.textContent("[data-testid=mcp-claude-hook-json]");
     expect(hookJson?.includes("hook claude") && !hookJson.includes(inboxToken), "Settings MCP guide shows token-free Claude hook snippet");
+    const hookPreCheck = await page.evaluate(() => {
+      const pre = document.querySelector<HTMLElement>("[data-testid=mcp-claude-hook-json]")?.parentElement;
+      return {
+        whiteSpace: pre ? getComputedStyle(pre).whiteSpace : "",
+        overflowX: pre ? getComputedStyle(pre).overflowX : "",
+        pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(hookPreCheck.whiteSpace === "pre" && hookPreCheck.overflowX === "auto", `Claude hook snippet keeps white-space:pre + overflow-x:auto (${JSON.stringify(hookPreCheck)})`);
+    expect(hookPreCheck.pageOverflow <= 0, `zero horizontal page overflow with Settings MCP guide open (${hookPreCheck.pageOverflow}px)`);
 
     // Scroll Settings body so the full QR panel & Claude Hook guide are clearly framed together
     await page.evaluate(() => {
@@ -416,6 +441,21 @@ async function main(): Promise<void> {
     await demoPage.locator("[data-testid=bot-led-BuildBot]").click();
     await demoPage.waitForSelector("#queueZero:not([hidden])");
     await demoPage.waitForSelector("[data-testid=qz-active-work]:not([hidden])");
+    await assertSingleVisibleBotBar(demoPage, "Queue Zero filtered view");
+    const qzFilterState = await demoPage.evaluate(() => {
+      const pressed = [...document.querySelectorAll<HTMLElement>("#ledbar .led[aria-pressed='true']")];
+      const build = document.querySelector<HTMLElement>("[data-testid=bot-led-BuildBot]");
+      return {
+        qCount: document.getElementById("qCount")?.textContent?.trim() ?? "",
+        pressedIds: pressed.map((el) => el.dataset.testid),
+        buildCnt: build?.querySelector(".cnt")?.textContent?.trim() ?? null,
+      };
+    });
+    expect(qzFilterState.qCount === "0", `Queue Zero header count is 0 (got ${qzFilterState.qCount})`);
+    expect(
+      JSON.stringify(qzFilterState.pressedIds) === JSON.stringify(["bot-led-BuildBot"]) && qzFilterState.buildCnt === "0",
+      `Queue Zero active filter highlight matches 残 0 (${JSON.stringify(qzFilterState)})`,
+    );
     const workItems = await demoPage.locator("[data-testid=qz-work-item]").count();
     expect(workItems === 2, `Queue Zero active-work monitor shows 2 demo items (got ${workItems})`);
     const workText = (await demoPage.textContent("[data-testid=qz-active-work]")) ?? "";
@@ -449,6 +489,7 @@ async function main(): Promise<void> {
     await dPage.mouse.move(dSlider.x + dSlider.width * 0.42, dSlider.y + dSlider.height * 0.5, { steps: 6 });
     await dPage.mouse.up();
     await sleep(100);
+    await assertSingleVisibleBotBar(dPage, "desktop 1280x800 overview");
     await captureRetina(dPage, "desktop-1280-overview-dark.png");
     await desktopCtx.close();
 

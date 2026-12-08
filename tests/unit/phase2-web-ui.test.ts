@@ -122,6 +122,45 @@ describe("DeckState Bot filter chips & local snooze integration", () => {
     expect(s.visible().map((c) => c.id)).toEqual(["c2"]);
     expect(s.shouldShowBotFilterChips()).toBe(true);
   });
+
+  test("unified botRailEntries keeps stable order across snooze, hides for <=1 bot, and tracks 0-card active bots", () => {
+    const s = new DeckState();
+    s.load([card("c1", "DesignBot")], [bot("DesignBot")], "live");
+    expect(s.shouldShowBotRail()).toBe(false);
+
+    s.load(
+      [card("c1", "DesignBot"), card("c2", "BuildBot"), card("c3", "DesignBot")],
+      [bot("DesignBot"), bot("BuildBot")],
+      "live",
+    );
+    expect(s.shouldShowBotRail()).toBe(true);
+    expect(s.botRailEntries().map((e) => [e.bot.name, e.count])).toEqual([
+      ["DesignBot", 2],
+      ["BuildBot", 1],
+    ]);
+
+    // Snoozing DesignBot's first card leaves [BuildBot, DesignBot] in deck, but unified rail keeps DesignBot -> BuildBot order
+    s.setSnoozedIds(new Set(["c1"]));
+    expect(s.botRailEntries().map((e) => [e.bot.name, e.count])).toEqual([
+      ["DesignBot", 1],
+      ["BuildBot", 1],
+    ]);
+    expect(s.botFilterEntries()).toEqual([
+      { bot: "DesignBot", count: 1 },
+      { bot: "BuildBot", count: 1 },
+    ]);
+
+    // Selecting a bot with 0 pending cards preserves it in botRailEntries with count 0 (matches 残 0 / Queue Zero)
+    s.setSnoozedIds(new Set());
+    s.load([card("c1", "DesignBot")], [bot("DesignBot"), bot("BuildBot")], "live");
+    s.setFilter("BuildBot");
+    expect(s.remaining()).toBe(0);
+    expect(s.shouldShowBotRail()).toBe(true);
+    expect(s.botRailEntries().map((e) => [e.bot.name, e.count])).toEqual([
+      ["DesignBot", 1],
+      ["BuildBot", 0],
+    ]);
+  });
 });
 
 describe("Custom quick-reply chip store", () => {

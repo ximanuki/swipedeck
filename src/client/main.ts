@@ -37,7 +37,7 @@ import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { UndoQueue } from "./undo";
 import { drawerElements, VoiceDrawer } from "./voice-drawer";
-import { renderBotFilterBar, renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
+import { renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
 import { bindDeckKeys } from "./keyboard";
 
 // ---------------------------------------------------------------------------
@@ -325,8 +325,6 @@ function render(): void {
     render();
   };
   renderLedBar(state, applyFilter);
-  const botFilterBar = document.getElementById("botFilterBar");
-  if (botFilterBar) renderBotFilterBar(botFilterBar, state, applyFilter);
   renderSnoozePills(state.snoozedCount());
   const card = state.current();
   dragUi.renderPills(card);
