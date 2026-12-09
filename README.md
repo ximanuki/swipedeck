@@ -172,7 +172,7 @@ On first start SWIPEDECK mints `~/.swipedeck/inbox-token` (256-bit, `0600`). Thi
 
 **1. Stdio MCP (`swipedeck mcp`).** Exposes 6 tools (`ask_owner`, `get_answer`, `list_asks`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`) and 1 resource (`swipedeck://lexicon`). The bridge reads `~/.swipedeck/inbox-token` directly so no secret needs to be placed in your agent config:
 
-> **180 s MCP host timeout safety (e.g. Antigravity):** On MCP clients with strict tool timeouts (such as Antigravity's 3-minute / 180 s limit), prefer `ask_owner(..., wait: false, idempotencyKey: "<stable-key>")` to receive `askId` immediately, then call `get_answer({ askId, waitSeconds: 110 })` in a loop. Even with `wait: true`, single-call waits cap at **110 s** (while keeping longer `timeoutSeconds` / `expiresAt` card lifetimes up to 3600 s open) and cleanly return `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` before 180 s cutoffs. After any restart or timeout, call `list_asks({ session, status: "pending" })` (or `status: "all"`) to recover `askId` and check answers without creating duplicate cards.
+> **Universal 60 s / 120 s / 180 s MCP client timeout safety (Zed, Claude Code HTTP `/mcp`, Codex, Cursor, Grok Build, OpenCode, Cline, Windsurf, Antigravity, `@modelcontextprotocol/sdk`):** Prefer `ask_owner(..., wait: false, idempotencyKey: "<stable-key>")` to receive `askId` immediately, then call `get_answer({ askId, waitSeconds: 45 })` in a loop. Even with `wait: true`, a single RPC call blocks at most **45 s** (with 15 s `notifications/progress` heartbeats over stdio; override via `SWIPEDECK_MCP_MAX_WAIT_SECONDS`, clamped `5..120`) while keeping the full card lifetime open on the phone (default **300 s** / 5 min, max 3600 s) and cleanly returning `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` without cancelling the card. After any restart or timeout, call `list_asks({ session, status: "pending" })` (or `status: "all"`) to recover `askId` and check answers without creating duplicate cards.
 
 ```bash
 claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/cli.ts mcp
@@ -221,8 +221,8 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 |---|---|
 | 200 pending inbox cards (`429` beyond) | Prevents runaway loops from burying real human decisions. |
 | 500 settled inbox records / 500 history records | Bounds store size on rewrite; pending asks are never dropped. `idempotencyKey` deduplication is scoped per agent and holds across pending and retained settled asks (last 500). |
-| 120 s per HTTP wait call (default 60 s) | Stays under proxy/client idle timeouts; MCP loops in 120 s slices. |
-| `ask_owner` default `timeoutSeconds` 110 s (card lifetime up to 3600 s); single-RPC wait capped at 110 s | Never triggers 180 s MCP host cutoffs; returns `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` cleanly while the card stays open. Continue with `get_answer({ askId, waitSeconds: 110 })` or recover via `list_asks`. |
+| 120 s per HTTP wait call (default 60 s) | Stays under proxy/client idle timeouts; MCP long-polls in 15 s slices (`notifications/progress` heartbeat). |
+| `ask_owner` default `timeoutSeconds` 300 s (5 min card lifetime, max 3600 s); single-RPC wait capped at 45 s (`SWIPEDECK_MCP_MAX_WAIT_SECONDS` 5..120) | Safely below 60 s, 120 s, and 180 s MCP client cutoffs; returns `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` cleanly while the card stays open. Continue with `get_answer({ askId, waitSeconds: 45 })` or recover via `list_asks`. |
 | Title 200 chars · 8 questions · 12 terms · 8 code blocks | Keeps mobile cards scannable and predictable. |
 
 ---
@@ -296,6 +296,7 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_INBOX_STORE` | `<data dir>/inbox.json` | Inbox store (`0600`, atomic temp file + `rename`). |
 | `SWIPEDECK_INBOX_TOKEN` / `SWIPEDECK_INBOX_TOKEN_FILE` | `<data dir>/inbox-token` | Bearer token for `/api/inbox/*` and `/mcp`. Env value must be `≥ 32` chars with no whitespace/control chars; file is minted (256-bit, `0600`) on first start. |
 | `SWIPEDECK_AGENT_NAME` | `Agent` | Default display name for inbox / MCP asks that omit `agent`. |
+| `SWIPEDECK_MCP_MAX_WAIT_SECONDS` | `45` | Optional single-RPC wait cap override for stdio MCP and `/mcp` (clamped `5..120` s; default `45` s stays safely under 60 s / 120 s / 180 s MCP client timeouts). |
 | `SWIPEDECK_LEXICON_PATH` | `~/.swipedeck/lexicon.md` (fallback: existing `~/.agents/owner-lexicon/LEXICON.md`) | Override path for the persistent owner glossary Markdown file (absolute, `.md`, non-symlink, outside credential dirs). |
 | `SWIPEDECK_MEDIA_ROOTS` | `~/.orca`, `~/orca`, `~/Library/Application Support/orca`, OS `tmpdir()` | Allowed canonical directories for LIVE media delivery (platform path delimiter). |
 | `SWIPEDECK_ORCA_BIN` | `orca` on `PATH` | Explicit path to the Orca CLI executable. |
@@ -367,7 +368,7 @@ src/
   cli/     macOS LaunchAgent service manager (service.ts) & fail-safe execution-approval hook bridge (hook.ts)
   client/  modular UI orchestrator, state/sync, SSE client, i18n (JA/EN), speech, media-card, gestures,
            undo queue, fullscreen viewer, voice drawer, styles/ (01..10), sheets/ (settings/history/clarify/lexicon/hold/original)
-  mcp/     zero-dependency MCP protocol handler (5 tools + swipedeck://lexicon) & stdio bridge
+  mcp/     zero-dependency MCP protocol handler (6 tools + swipedeck://lexicon) & stdio bridge
   server/  HTTP server, security, summary (/api/summary), providers/ (QueueProvider registry, Orca, Inbox, Sandbox),
            mcp-http (/mcp), events (SSE), history, config-env, ask/card-core, lexicon, bot-avatars
   shared/  types, qr (zero-dep ISO QR v1–10 M encoder), answers, clarify, links, bot-name, themes, color-engine (OKLCH / WCAG)

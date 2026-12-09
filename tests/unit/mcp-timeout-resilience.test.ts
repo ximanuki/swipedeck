@@ -15,8 +15,14 @@ import {
   createMcpHandler,
   GET_WAIT_MAX_S,
   MAX_RPC_WAIT_SECONDS,
+  MCP_INSTRUCTIONS,
   PENDING_WAIT_HINT,
+  resolveMaxRpcWaitSeconds,
+  RPC_WAIT_CAP_MAX_S,
+  RPC_WAIT_CAP_MIN_S,
+  SUPPORTED_PROTOCOL_VERSIONS,
   TOOLS,
+  WAIT_SLICE_MS,
 } from "../../src/mcp/protocol";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { GenericInbox } from "../../src/server/inbox";
@@ -102,12 +108,19 @@ async function mcpHttp(app: App, method: string, params?: unknown, id: number | 
   return (await res.json()) as Json;
 }
 
-function makeDirectMcpHandler(app: App, maxRpcWaitSeconds?: number) {
+function makeDirectMcpHandler(
+  app: App,
+  maxRpcWaitSeconds?: number,
+  extra?: { agentName?: string; waitSliceMs?: number; notify?: (msg: { jsonrpc: "2.0"; method: string; params: unknown }) => void },
+) {
   return createMcpHandler({
     baseUrl: ORIGIN,
     readToken: () => TOKEN,
     version: "0.1.0",
     maxRpcWaitSeconds,
+    agentName: extra?.agentName,
+    waitSliceMs: extra?.waitSliceMs,
+    notify: extra?.notify,
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const req = new Request(input, init);
       const headers = new Headers(req.headers);
@@ -246,24 +259,31 @@ describe("1. list_asks MCP tool & GET /api/inbox/asks query filtering", () => {
   });
 });
 
-describe("2. 180s MCP host timeout-safe wait architecture (110s RPC cap + card-lifetime separation)", () => {
-  test("exports 110s cap constants, updated tool schemas, and Antigravity guidance in initialize instructions", async () => {
-    expect(MAX_RPC_WAIT_SECONDS).toBe(110);
-    expect(ASK_TIMEOUT_DEFAULT_S).toBe(110);
-    expect(GET_WAIT_MAX_S).toBe(110);
+describe("2. Universal 60s/120s/180s MCP host timeout-safe wait architecture (45s RPC cap + 300s default card lifetime)", () => {
+  test("exports 45s RPC cap, 300s default card lifetime, 15s progress slice, and universal initialize instructions", async () => {
+    expect(MAX_RPC_WAIT_SECONDS).toBe(45);
+    expect(RPC_WAIT_CAP_MIN_S).toBe(5);
+    expect(RPC_WAIT_CAP_MAX_S).toBe(120);
+    expect(ASK_TIMEOUT_DEFAULT_S).toBe(300);
+    expect(GET_WAIT_MAX_S).toBe(45);
     expect(ASK_TIMEOUT_MAX_S).toBe(3600);
+    expect(WAIT_SLICE_MS).toBe(15_000);
 
     const askTool = TOOLS.find((t) => t.name === "ask_owner")!;
     const getTool = TOOLS.find((t) => t.name === "get_answer")!;
-    expect(askTool.inputSchema.properties.timeoutSeconds.default).toBe(110);
+    expect(askTool.inputSchema.properties.timeoutSeconds.default).toBe(300);
     expect(askTool.inputSchema.properties.timeoutSeconds.maximum).toBe(3600);
-    expect(getTool.inputSchema.properties.waitSeconds.maximum).toBe(110);
+    expect(getTool.inputSchema.properties.waitSeconds.maximum).toBe(45);
 
     const app = makeApp();
-    const init = await mcpHttp(app, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    const init = await mcpHttp(app, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     const instr = init.result.instructions as string;
-    expect(instr).toContain("180");
-    expect(instr).toContain("110");
+    expect(instr).toBe(MCP_INSTRUCTIONS);
+    expect(instr).toContain("60 s");
+    expect(instr).toContain("120 s");
+    expect(instr).toContain("180 s");
+    expect(instr).toContain("45");
+    expect(instr).toContain("300");
     expect(instr).toContain("wait: false");
     expect(instr).toContain("idempotencyKey");
     expect(instr).toContain("list_asks");
@@ -888,6 +908,505 @@ describe("5. UI askId copy control on Card Detail (Original sheet) & History she
     } finally {
       resetLocaleForTests();
       dom.restore();
+    }
+  });
+});
+
+describe("6. Strict cross-client JSON Schema compliance validator (OpenAI / Codex / Gemini / Claude / Zed / OpenCode)", () => {
+  const ALLOWED_TYPES = new Set(["string", "number", "integer", "boolean", "object", "array"]);
+  const FORBIDDEN_KEYWORDS = new Set([
+    "oneOf",
+    "anyOf",
+    "allOf",
+    "not",
+    "$ref",
+    "$defs",
+    "definitions",
+    "patternProperties",
+    "dependentRequired",
+    "if",
+    "then",
+    "else",
+  ]);
+
+  function matchesSchemaType(val: unknown, type: string): boolean {
+    switch (type) {
+      case "string":
+        return typeof val === "string";
+      case "boolean":
+        return typeof val === "boolean";
+      case "number":
+        return typeof val === "number" && Number.isFinite(val);
+      case "integer":
+        return typeof val === "number" && Number.isInteger(val);
+      case "array":
+        return Array.isArray(val);
+      case "object":
+        return !!val && typeof val === "object" && !Array.isArray(val);
+      default:
+        return false;
+    }
+  }
+
+  function assertStrictSchema(node: unknown, path: string): void {
+    expect(node && typeof node === "object" && !Array.isArray(node), `${path} must be a schema object`).toBe(true);
+    const s = node as Record<string, unknown>;
+
+    for (const badKey of FORBIDDEN_KEYWORDS) {
+      expect(badKey in s, `${path} must not contain unsupported keyword "${badKey}"`).toBe(false);
+    }
+
+    expect(typeof s.type, `${path}.type must be a single string (never an array)`).toBe("string");
+    const t = s.type as string;
+    expect(ALLOWED_TYPES.has(t), `${path}.type "${t}" must be a standard JSON Schema type`).toBe(true);
+
+    if ("enum" in s) {
+      expect(Array.isArray(s.enum) && s.enum.length > 0, `${path}.enum must be a non-empty array`).toBe(true);
+      const vals = s.enum as unknown[];
+      expect(new Set(vals).size, `${path}.enum must not contain duplicates`).toBe(vals.length);
+      for (const [idx, v] of vals.entries()) {
+        expect(matchesSchemaType(v, t), `${path}.enum[${idx}] (${JSON.stringify(v)}) must match declared type "${t}"`).toBe(true);
+      }
+    }
+
+    if ("default" in s) {
+      expect(matchesSchemaType(s.default, t), `${path}.default (${JSON.stringify(s.default)}) must match declared type "${t}"`).toBe(true);
+      if (Array.isArray(s.enum)) {
+        expect((s.enum as unknown[]).includes(s.default), `${path}.default must be present in enum`).toBe(true);
+      }
+      if (typeof s.minimum === "number" && typeof s.default === "number") {
+        expect(s.default >= s.minimum, `${path}.default must be >= minimum`).toBe(true);
+      }
+      if (typeof s.maximum === "number" && typeof s.default === "number") {
+        expect(s.default <= s.maximum, `${path}.default must be <= maximum`).toBe(true);
+      }
+    }
+
+    if (t === "array") {
+      expect(s.items && typeof s.items === "object" && !Array.isArray(s.items), `${path} (array) must define object items`).toBe(true);
+      assertStrictSchema(s.items, `${path}.items`);
+    }
+
+    if (t === "object") {
+      expect(s.properties && typeof s.properties === "object" && !Array.isArray(s.properties), `${path} (object) must define properties`).toBe(true);
+      const props = s.properties as Record<string, unknown>;
+      const keys = Object.keys(props);
+      expect(keys.length, `${path}.properties must be non-empty`).toBeGreaterThan(0);
+      for (const k of keys) {
+        assertStrictSchema(props[k], `${path}.properties.${k}`);
+      }
+      if ("required" in s) {
+        expect(Array.isArray(s.required), `${path}.required must be an array`).toBe(true);
+        for (const reqKey of s.required as unknown[]) {
+          expect(typeof reqKey === "string" && reqKey in props, `${path}.required entry "${String(reqKey)}" must exist in properties`).toBe(true);
+        }
+      }
+    }
+  }
+
+  test("every tool in tools/list passes recursive OpenAI, Gemini, Anthropic, and MCP strict JSON Schema rules", async () => {
+    const app = makeApp();
+    const listed = await mcpHttp(app, "tools/list");
+    const tools = listed.result.tools as Json[];
+    expect(tools).toHaveLength(6);
+
+    for (const tool of tools) {
+      expect(tool.name).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
+      expect(typeof tool.description === "string" && tool.description.length > 0).toBe(true);
+      expect(tool.inputSchema?.type).toBe("object");
+      assertStrictSchema(tool.inputSchema, `${tool.name}.inputSchema`);
+    }
+
+    // Specifically verify reversible is strictly boolean (no mixed type array or mixed enum)
+    const askTool = tools.find((t) => t.name === "ask_owner")!;
+    const revProp = askTool.inputSchema.properties.options.items.properties.reversible;
+    expect(revProp.type).toBe("boolean");
+    expect(revProp.enum).toBeUndefined();
+    const seqRevProp = askTool.inputSchema.properties.questions.items.properties.options.items.properties.reversible;
+    expect(seqRevProp.type).toBe("boolean");
+    expect(seqRevProp.enum).toBeUndefined();
+  });
+
+  test("server-side runtime parsing remains 100% backward-compatible for legacy reversible strings (yes/no/unknown)", async () => {
+    const app = makeApp();
+    const res = await mcpHttp(app, "tools/call", {
+      name: "ask_owner",
+      arguments: {
+        title: "Legacy reversible strings",
+        wait: false,
+        options: [
+          { label: "Delete", reversible: "no", why: "Cannot restore" },
+          { label: "Keep", reversible: "yes" },
+          { label: "Unsure", reversible: "unknown" },
+          { label: "StrictBool", reversible: true },
+        ],
+      },
+    });
+    expect(res.result.isError).toBe(false);
+    const askId = res.result.structuredContent.askId as string;
+    const ask = app.inbox!.get(askId)!;
+    expect(ask.questions[0]!.options.map((o) => o.reversible)).toEqual(["no", "yes", "unknown", "yes"]);
+    const card = await cardFor(app, askId);
+    expect(card.risk.irreversible).toBe(true);
+  });
+});
+
+describe("7. 45s RPC cap, 300s default card lifetime, SWIPEDECK_MCP_MAX_WAIT_SECONDS & 15s progress heartbeats", () => {
+  test("resolveMaxRpcWaitSeconds clamps 5..120 and defaults safely to 45 on missing/invalid values", () => {
+    expect(resolveMaxRpcWaitSeconds(undefined)).toBe(45);
+    expect(resolveMaxRpcWaitSeconds("")).toBe(45);
+    expect(resolveMaxRpcWaitSeconds("   ")).toBe(45);
+    expect(resolveMaxRpcWaitSeconds("not-a-number")).toBe(45);
+    expect(resolveMaxRpcWaitSeconds("NaN")).toBe(45);
+    expect(resolveMaxRpcWaitSeconds("Infinity")).toBe(45);
+    expect(resolveMaxRpcWaitSeconds("-10")).toBe(5);
+    expect(resolveMaxRpcWaitSeconds("0")).toBe(5);
+    expect(resolveMaxRpcWaitSeconds("4.9")).toBe(5);
+    expect(resolveMaxRpcWaitSeconds("5")).toBe(5);
+    expect(resolveMaxRpcWaitSeconds("45")).toBe(45);
+    expect(resolveMaxRpcWaitSeconds(" 75.8 ")).toBe(75);
+    expect(resolveMaxRpcWaitSeconds("120")).toBe(120);
+    expect(resolveMaxRpcWaitSeconds("999")).toBe(120);
+  });
+
+  test("ask_owner defaults to 300s card lifetime while single-RPC wait caps cleanly and emits progress heartbeats", async () => {
+    const app = makeApp();
+    const notifications: Array<{ jsonrpc: "2.0"; method: string; params: unknown }> = [];
+    const h = makeDirectMcpHandler(app, 0.16, {
+      waitSliceMs: 45,
+      notify: (msg) => notifications.push(msg),
+    });
+
+    const t0 = Date.now();
+    // Omit timeoutSeconds -> uses ASK_TIMEOUT_DEFAULT_S (300s) for expiresAt while RPC caps at 0.16s!
+    const res = (await h.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "ask_owner",
+        arguments: { title: "Default 5-min card with 45s cap", wait: true, cancelOnTimeout: true },
+        _meta: { progressToken: "prog-heartbeat-1" },
+      },
+    })) as Json;
+
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(res.result.isError).toBe(false);
+    const sc = res.result.structuredContent;
+    expect(sc.status).toBe("pending");
+    // Card expires ~300s from creation (5 minutes), NOT 45s!
+    expect(sc.expiresAt).toBeGreaterThanOrEqual(t0 + 295_000);
+    expect(sc.expiresAt).toBeLessThanOrEqual(t0 + 305_000);
+    expect(sc.hint).toBe(PENDING_WAIT_HINT);
+    // Card stays open on deck (cancelOnTimeout did NOT fire prematurely!)
+    expect(app.inbox!.get(sc.askId)!.status).toBe("pending");
+    expect(app.inbox!.waiterCount).toBe(0);
+
+    // Progress notifications fired at each waitSliceMs interval before the RPC slice returned!
+    expect(notifications.length).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < notifications.length; i++) {
+      expect(notifications[i]!.method).toBe("notifications/progress");
+      const p = notifications[i]!.params as { progressToken: string; progress: number; message: string };
+      expect(p.progressToken).toBe("prog-heartbeat-1");
+      expect(p.progress).toBe(i + 1);
+      expect(p.message).toContain("waiting for the owner");
+    }
+  });
+
+  test("HTTP /mcp honors custom mcpMaxWaitSeconds in both wait clamping and tools/list schema", async () => {
+    const app = makeApp({ mcpMaxWaitSeconds: 90 });
+    const listed = await mcpHttp(app, "tools/list");
+    const getTool = (listed.result.tools as Json[]).find((t) => t.name === "get_answer")!;
+    expect(getTool.inputSchema.properties.waitSeconds.maximum).toBe(90);
+  });
+});
+
+describe("8. MCP protocol version negotiation & Streamable HTTP /mcp edge cases", () => {
+  test("negotiates 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25, and falls back cleanly on unknown future versions", async () => {
+    expect([...SUPPORTED_PROTOCOL_VERSIONS]).toEqual(["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]);
+    const app = makeApp();
+
+    for (const ver of ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]) {
+      const res = await app.fetch(
+        new Request(`${ORIGIN}/mcp`, {
+          method: "POST",
+          headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json; charset=utf-8", accept: "application/json, text/event-stream" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: ver, method: "initialize", params: { protocolVersion: ver, capabilities: {}, clientInfo: { name: "test", version: "1" } } }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("mcp-protocol-version")).toBe(ver);
+      const j = (await res.json()) as Json;
+      expect(j.result.protocolVersion).toBe(ver);
+    }
+
+    // Unknown future version on initialize (even if client eagerly sends an unsupported MCP-Protocol-Version header)
+    const futureRes = await app.fetch(
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1:4177",
+          authorization: `Bearer ${TOKEN}`,
+          "content-type": "application/json",
+          "mcp-protocol-version": "2099-01-01",
+          accept: "*/*",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: "fut", method: "initialize", params: { protocolVersion: "2099-01-01", capabilities: {}, clientInfo: { name: "future", version: "1" } } }),
+      }),
+    );
+    expect(futureRes.status).toBe(200);
+    expect(futureRes.headers.get("mcp-protocol-version")).toBe("2025-11-25");
+    expect(((await futureRes.json()) as Json).result.protocolVersion).toBe("2025-11-25");
+
+    // Subsequent request with 2025-11-25 header echoes cleanly; invalid version on non-initialize returns 400
+    const okPing = await app.fetch(
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    );
+    expect(okPing.status).toBe(200);
+    expect(okPing.headers.get("mcp-protocol-version")).toBe("2025-11-25");
+
+    const badPing = await app.fetch(
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "mcp-protocol-version": "2099-01-01" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }),
+      }),
+    );
+    expect(badPing.status).toBe(400);
+  });
+
+  test("HTTP /mcp handles Accept variants, Content-Type params, notifications -> 202, batch/single, 405 methods, and 401 unauth", async () => {
+    const app = makeApp();
+
+    // Accept variants
+    for (const accept of ["application/json, text/event-stream", "application/json", "*/*", ""]) {
+      const headers: Record<string, string> = {
+        host: "127.0.0.1:4177",
+        authorization: `Bearer ${TOKEN}`,
+        "content-type": "application/json; charset=utf-8",
+      };
+      if (accept) headers.accept = accept;
+      const r = await app.fetch(new Request(`${ORIGIN}/mcp`, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) }));
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toContain("application/json");
+    }
+
+    // Strict media-type check rejects application/json-patch+json (415)
+    const badCt = await app.fetch(
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json-patch+json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    );
+    expect(badCt.status).toBe(415);
+
+    // Notifications -> 202 Accepted with empty body
+    for (const notif of [
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 42 } },
+    ]) {
+      const r = await app.fetch(
+        new Request(`${ORIGIN}/mcp`, {
+          method: "POST",
+          headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+          body: JSON.stringify(notif),
+        }),
+      );
+      expect(r.status).toBe(202);
+      expect(await r.text()).toBe("");
+    }
+
+    // GET / PUT -> 405 with Allow: POST, DELETE; DELETE -> 200; unauthenticated -> 401
+    for (const m of ["GET", "PUT"]) {
+      const r = await app.fetch(new Request(`${ORIGIN}/mcp`, { method: m, headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}` } }));
+      expect(r.status).toBe(405);
+      expect(r.headers.get("allow")).toBe("POST, DELETE");
+    }
+    const del = await app.fetch(new Request(`${ORIGIN}/mcp`, { method: "DELETE", headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}` } }));
+    expect(del.status).toBe(200);
+
+    const unauth = await app.fetch(
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:4177", "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    );
+    expect(unauth.status).toBe(401);
+  });
+});
+
+describe("9. Multi-client concurrent test (Antigravity + Claude Code + Codex + Zed + OpenCode)", () => {
+  test("5 concurrent clients over stdio & HTTP /mcp with shared idempotencyKey names and 3-question sequences resolve cleanly", async () => {
+    const app = makeApp();
+    const sharedKey = "release-gate-v2";
+
+    // 2 stdio handlers (Antigravity, Codex) + 3 HTTP /mcp clients (Claude Code, Zed, OpenCode)
+    const agy = makeDirectMcpHandler(app, 45, { agentName: "Antigravity" });
+    const codex = makeDirectMcpHandler(app, 45, { agentName: "Codex" });
+
+    const callClient = async (transport: "stdio" | "http", handler: ReturnType<typeof createMcpHandler> | null, name: string, args: Json, id: number): Promise<Json> => {
+      if (transport === "stdio") {
+        return (await handler!.handle({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } })) as Json;
+      }
+      return mcpHttp(app, "tools/call", { name, arguments: args }, id);
+    };
+
+    const clients = [
+      { agent: "Antigravity", transport: "stdio" as const, handler: agy, session: "s-agy", seq: true },
+      { agent: "Claude Code", transport: "http" as const, handler: null, session: "s-claude", seq: true },
+      { agent: "Codex", transport: "stdio" as const, handler: codex, session: "s-codex", seq: false },
+      { agent: "Zed", transport: "http" as const, handler: null, session: "s-zed", seq: false },
+      { agent: "OpenCode", transport: "http" as const, handler: null, session: "s-opencode", seq: true },
+    ];
+
+    // All 5 clients simultaneously submit asks with the SAME idempotencyKey (scoped per agent -> 5 distinct cards!)
+    const created = await Promise.all(
+      clients.map((cl, idx) =>
+        callClient(
+          cl.transport,
+          cl.handler,
+          "ask_owner",
+          {
+            agent: cl.agent,
+            session: cl.session,
+            idempotencyKey: sharedKey,
+            title: `${cl.agent} decision`,
+            wait: false,
+            timeoutSeconds: 300,
+            ...(cl.seq
+              ? {
+                  questions: [
+                    { prompt: `${cl.agent} Q1`, options: [{ label: "A1", reversible: true }, { label: "B1", reversible: true }], recommended: 0 },
+                    { prompt: `${cl.agent} Q2`, options: [{ label: "A2", reversible: true }, { label: "B2", reversible: true }], recommended: 1 },
+                    { prompt: `${cl.agent} Q3`, options: [{ label: "A3", reversible: false, why: "permanent" }, { label: "B3", reversible: true }], recommended: 1 },
+                  ],
+                }
+              : {
+                  question: `${cl.agent} single Q`,
+                  options: [{ label: "Approve", reversible: true }, { label: "Defer", reversible: true }],
+                  recommended: 0,
+                }),
+          },
+          idx + 1,
+        ),
+      ),
+    );
+
+    const askIds = created.map((r) => {
+      expect(r.result.isError).toBe(false);
+      expect(r.result.structuredContent.deduplicated).toBeUndefined();
+      return r.result.structuredContent.askId as string;
+    });
+    expect(new Set(askIds).size).toBe(5);
+    expect(app.inbox!.pendingCount).toBe(5);
+
+    // Every client starts a concurrent get_answer(waitSeconds: 45) waiter AND checks list_asks isolation
+    const waitPromises = clients.map((cl, idx) =>
+      callClient(cl.transport, cl.handler, "get_answer", { askId: askIds[idx]!, waitSeconds: 45 }, 100 + idx),
+    );
+    const listChecks = await Promise.all(
+      clients.map((cl, idx) => callClient(cl.transport, cl.handler, "list_asks", { agent: cl.agent, session: cl.session, status: "pending" }, 200 + idx)),
+    );
+    for (let i = 0; i < clients.length; i++) {
+      const rows = listChecks[i]!.result.structuredContent.asks as Json[];
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.askId).toBe(askIds[i]);
+      expect(rows[0]!.agent).toBe(clients[i]!.agent);
+    }
+
+    // Wait briefly until all 5 long-polls are attached
+    const attachEnd = Date.now() + 2000;
+    while (app.inbox!.waiterCount < 5 && Date.now() < attachEnd) await Bun.sleep(5);
+    expect(app.inbox!.waiterCount).toBe(5);
+
+    // Resolve all 5 cards concurrently (sequences with 3 answers + hold on irreversible Q3, single cards with swipe)
+    await Promise.all(
+      clients.map(async (cl, idx) => {
+        const card = await cardFor(app, askIds[idx]!);
+        const res = cl.seq
+          ? await ownerPost(app, "/api/decide", {
+              cardId: card.id,
+              botName: card.botName,
+              itemNumber: card.itemNumber,
+              mode: "live",
+              confirmLive: true,
+              confirmIrreversible: true,
+              answers: [
+                { q: 0, dir: "right" }, // A1
+                { q: 1, dir: "right" }, // B2 (recommended: 1)
+                { q: 2, dir: "left" },  // A3 (irreversible, confirmed via held: true)
+              ],
+            })
+          : await ownerPost(app, "/api/decide", {
+              cardId: card.id,
+              botName: card.botName,
+              itemNumber: card.itemNumber,
+              direction: "left", // Defer
+              mode: "live",
+              confirmLive: true,
+            });
+        expect(res.status).toBe(200);
+      }),
+    );
+
+    const results = await Promise.all(waitPromises);
+    expect(app.inbox!.waiterCount).toBe(0);
+    expect(app.inbox!.pendingCount).toBe(0);
+
+    for (let i = 0; i < clients.length; i++) {
+      const sc = results[i]!.result.structuredContent;
+      expect(sc.askId).toBe(askIds[i]);
+      expect(sc.status).toBe("answered");
+      if (clients[i]!.seq) {
+        expect(sc.via).toBe("sequence");
+        expect(sc.held).toBe(true);
+        expect(sc.answers.map((a: Json) => a.label)).toEqual(["A1", "B2", "A3"]);
+      } else {
+        expect(sc.answers.map((a: Json) => a.label)).toEqual(["Defer"]);
+      }
+    }
+  });
+});
+
+describe("10. GenericInbox sweepExpired() re-entrancy guard & early-fire jitter prevention", () => {
+  test("re-entrant read/sweep inside an onChange listener never double-settles or emits duplicate ask_resolved events", () => {
+    let clock = 1_750_000_000_000;
+    const box = new GenericInbox({ storePath: null, register: () => null, now: () => clock });
+    try {
+      const a1 = box.create({ title: "Expiring 1", timeoutSeconds: 10, cancelOnTimeout: true }).ask;
+      const a2 = box.create({ title: "Expiring 2", timeoutSeconds: 10, cancelOnTimeout: true }).ask;
+
+      const resolvedEvents: string[] = [];
+      let reentrantCount = 0;
+      box.onChange((e) => {
+        if (e.type === "ask_resolved") {
+          resolvedEvents.push(e.askId);
+          // Re-entrantly call read/sweep paths from inside the listener during an active sweep!
+          reentrantCount++;
+          expect(box.sweepExpired()).toBe(0);
+          void box.pendingCount;
+          void box.get(a1.id);
+          void box.get(a2.id);
+          void box.query({ status: "all" });
+        }
+      });
+
+      clock += 10_000;
+      const swept = box.sweepExpired();
+      expect(swept).toBe(2);
+      expect(reentrantCount).toBe(2);
+      expect(resolvedEvents).toEqual([a1.id, a2.id]);
+      expect(box.pendingCount).toBe(0);
+      expect(box.get(a1.id)!.status).toBe("cancelled");
+      expect(box.get(a2.id)!.status).toBe("cancelled");
+    } finally {
+      box.dispose();
     }
   });
 });

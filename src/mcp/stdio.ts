@@ -1,10 +1,11 @@
 // SWIPEDECK MCP server over stdio (newline-delimited JSON-RPC 2.0).
 //   stdout: JSON-RPC messages only. Every diagnostic goes to stderr.
 //
-//   SWIPEDECK_URL               SWIPEDECK server (default http://127.0.0.1:4177; http/https only)
-//   SWIPEDECK_INBOX_TOKEN       inbox Bearer token, or
-//   SWIPEDECK_INBOX_TOKEN_FILE  file holding it (default <SWIPEDECK_DATA_DIR or ~/.swipedeck>/inbox-token)
-//   SWIPEDECK_AGENT_NAME        default `agent` label for ask_owner
+//   SWIPEDECK_URL                    SWIPEDECK server (default http://127.0.0.1:4177; http/https only)
+//   SWIPEDECK_INBOX_TOKEN            inbox Bearer token, or
+//   SWIPEDECK_INBOX_TOKEN_FILE       file holding it (default <SWIPEDECK_DATA_DIR or ~/.swipedeck>/inbox-token)
+//   SWIPEDECK_AGENT_NAME             default `agent` label for ask_owner
+//   SWIPEDECK_MCP_MAX_WAIT_SECONDS   optional single-RPC wait cap override (clamped 5..120, default 45)
 //
 // Entry points: `bun src/mcp/index.ts`, `bun run mcp`, or `swipedeck mcp` (src/cli.ts).
 
@@ -12,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import pkg from "../../package.json";
-import { createMcpHandler } from "./protocol";
+import { createMcpHandler, resolveMaxRpcWaitSeconds } from "./protocol";
 
 export function tokenFilePath(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env.SWIPEDECK_INBOX_TOKEN_FILE?.trim();
@@ -46,20 +47,29 @@ export function runStdioMcp(): void {
   const send = (msg: unknown): void => {
     process.stdout.write(JSON.stringify(msg) + "\n");
   };
+  const maxRpcWaitSeconds = resolveMaxRpcWaitSeconds(process.env.SWIPEDECK_MCP_MAX_WAIT_SECONDS);
   const handler = createMcpHandler({
     baseUrl: process.env.SWIPEDECK_URL?.trim() || "http://127.0.0.1:4177",
     readToken: () => readToken(),
     agentName: process.env.SWIPEDECK_AGENT_NAME?.trim() || undefined,
     version: (pkg as { version?: string }).version ?? "0.0.0",
+    maxRpcWaitSeconds,
     notify: send,
     log,
+  });
+
+  process.stdout.on("error", () => {
+    handler.abortAll();
+    process.exit(0);
   });
 
   const pending = new Set<Promise<void>>();
   let buffer = "";
   const decoder = new TextDecoder();
 
-  function onLine(line: string): void {
+  function onLine(rawLine: string): void {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (!line.trim()) return;
     // Requests run concurrently: a long ask_owner wait never blocks ping, tools/list or cancellation.
     const p = handler
       .handleLine(line)
@@ -84,11 +94,16 @@ export function runStdioMcp(): void {
   });
 
   process.stdin.on("end", async () => {
+    buffer += decoder.decode();
     if (buffer.trim()) onLine(buffer);
     buffer = "";
     const all = Promise.allSettled([...pending]);
-    const grace = new Promise<void>((r) => setTimeout(r, SHUTDOWN_GRACE_MS));
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    const grace = new Promise<void>((r) => {
+      graceTimer = setTimeout(r, SHUTDOWN_GRACE_MS);
+    });
     await Promise.race([all, grace]);
+    if (graceTimer !== undefined) clearTimeout(graceTimer);
     // The client is gone: stop every remaining wait, let the aborted calls unwind, then exit.
     handler.abortAll();
     await Promise.allSettled([...pending]);

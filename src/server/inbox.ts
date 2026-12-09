@@ -662,6 +662,7 @@ export class GenericInbox {
   private sweepBackoffMaxMs: number;
   private sweepFailureBackoffMs = 0;
   private sweepBackoffUntil = 0;
+  private sweeping = false;
 
   constructor(opts: GenericInboxOptions) {
     this.storePath = resolveInboxStorePath(opts.storePath);
@@ -704,7 +705,9 @@ export class GenericInbox {
     if (!Number.isFinite(earliest)) return;
     const now = this.now();
     const MAX_DELAY_MS = 2_147_483_647;
-    const delay = Math.min(MAX_DELAY_MS, Math.max(1, earliest - now, this.sweepBackoffUntil - now));
+    const rawDelay = Math.max(earliest - now, this.sweepBackoffUntil - now);
+    // Add a 5 ms cushion/floor so OS timer jitter never wakes 1 ms early and double-fires.
+    const delay = Math.min(MAX_DELAY_MS, Math.max(5, rawDelay > 0 ? rawDelay + 5 : 5));
     const timer = setTimeout(() => {
       this.expiryTimer = null;
       this.sweepExpired();
@@ -723,6 +726,7 @@ export class GenericInbox {
    * nor read paths spin against a failing disk. Asks without `cancelOnExpiry: true` are never auto-cancelled.
    */
   sweepExpired(now = this.now()): number {
+    if (this.sweeping) return 0;
     if (this.storeReadOnly) return 0;
     if (this.sweepBackoffUntil > now) return 0;
     const expired: StoredAsk[] = [];
@@ -740,29 +744,35 @@ export class GenericInbox {
     }
     let count = 0;
     let failed = false;
-    for (const rec of expired) {
-      try {
-        this.settle(rec, {
-          status: "cancelled",
-          summary: "期限切れにより自動的に取り下げられました（オーナーは未回答）。",
-          answeredAt: now,
-        });
-        count++;
-      } catch (e) {
-        failed = true;
-        this.sweepFailureBackoffMs = this.sweepFailureBackoffMs
-          ? Math.min(this.sweepFailureBackoffMs * 2, this.sweepBackoffMaxMs)
-          : this.sweepBackoffBaseMs;
-        this.sweepBackoffUntil = now + this.sweepFailureBackoffMs;
-        this.log(
-          `[inbox] expiry sweep failed for #${rec.itemNumber} (backing off ${this.sweepFailureBackoffMs}ms): ${(e as Error).message.slice(0, 120)}`,
-        );
-        break;
+    this.sweeping = true;
+    try {
+      for (const rec of expired) {
+        if (rec.status !== "pending") continue;
+        try {
+          this.settle(rec, {
+            status: "cancelled",
+            summary: "期限切れにより自動的に取り下げられました（オーナーは未回答）。",
+            answeredAt: now,
+          });
+          count++;
+        } catch (e) {
+          failed = true;
+          this.sweepFailureBackoffMs = this.sweepFailureBackoffMs
+            ? Math.min(this.sweepFailureBackoffMs * 2, this.sweepBackoffMaxMs)
+            : this.sweepBackoffBaseMs;
+          this.sweepBackoffUntil = now + this.sweepFailureBackoffMs;
+          this.log(
+            `[inbox] expiry sweep failed for #${rec.itemNumber} (backing off ${this.sweepFailureBackoffMs}ms): ${(e as Error).message.slice(0, 120)}`,
+          );
+          break;
+        }
       }
-    }
-    if (!failed) {
-      this.sweepFailureBackoffMs = 0;
-      this.sweepBackoffUntil = 0;
+      if (!failed) {
+        this.sweepFailureBackoffMs = 0;
+        this.sweepBackoffUntil = 0;
+      }
+    } finally {
+      this.sweeping = false;
     }
     if (count > 0 || failed) this.armExpiryTimer();
     return count;
@@ -1055,7 +1065,7 @@ export class GenericInbox {
     }
     this.sweepFailureBackoffMs = 0;
     this.sweepBackoffUntil = 0;
-    if (rec.cancelOnExpiry) this.armExpiryTimer();
+    if (rec.cancelOnExpiry && !this.sweeping) this.armExpiryTimer();
     this.emit({ type: "ask_created", askId: id, cardId: `${CARD_PREFIX}${id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title });
     return { ask: this.view(rec), warnings, deduplicated: false };
   }
@@ -1087,7 +1097,7 @@ export class GenericInbox {
       if (built) this.cards.set(rec.id, built);
       throw e;
     }
-    if (rec.cancelOnExpiry) this.armExpiryTimer();
+    if (rec.cancelOnExpiry && !this.sweeping) this.armExpiryTimer();
     this.emit({ type: "ask_resolved", askId: rec.id, cardId: `${CARD_PREFIX}${rec.id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title, status: resolution.status });
     const ws = this.waiters.get(rec.id);
     if (ws) {

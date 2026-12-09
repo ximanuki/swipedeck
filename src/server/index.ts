@@ -263,6 +263,8 @@ export interface AppOptions {
   /** Live stream keepalive / Orca fingerprint poll interval (ms). Defaults 25 s / 10 s. */
   sseKeepaliveMs?: number;
   ssePollMs?: number;
+  /** Optional single-RPC wait cap for Streamable HTTP `/mcp` (defaults to SWIPEDECK_MCP_MAX_WAIT_SECONDS or 45 s). */
+  mcpMaxWaitSeconds?: number;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -718,7 +720,16 @@ export function createApp(opts: AppOptions = {}): App {
       if (!inbox) throw new DispatchError("inbox_disabled", "the inbox is not enabled on this server", 403);
       return handleMcpHttp(
         req,
-        { appFetch: (r) => fetch(r), inboxToken: () => inboxToken || null, version: VERSION, agentName: inboxDefaultAgent, maxBodyBytes: MAX_BODY_BYTES, headers: SECURITY_HEADERS, log },
+        {
+          appFetch: (r) => fetch(r),
+          inboxToken: () => inboxToken || null,
+          version: VERSION,
+          agentName: inboxDefaultAgent,
+          maxBodyBytes: MAX_BODY_BYTES,
+          headers: SECURITY_HEADERS,
+          log,
+          maxRpcWaitSeconds: opts.mcpMaxWaitSeconds,
+        },
         server,
       );
     }

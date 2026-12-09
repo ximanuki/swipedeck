@@ -138,10 +138,12 @@ describe("MCP stdio server (real process)", () => {
     expect(init.result.protocolVersion).toBe("2025-03-26");
     expect(init.result.capabilities).toEqual({ tools: {}, resources: {} });
     expect(init.result.serverInfo).toEqual({ name: "swipedeck", version: "0.1.0" });
+    const latest = await c.request("initialize", { protocolVersion: "2025-11-25" });
+    expect(latest.result.protocolVersion).toBe("2025-11-25");
     const old = await c.request("initialize", { protocolVersion: "2024-11-05" });
     expect(old.result.protocolVersion).toBe("2024-11-05");
     const future = await c.request("initialize", { protocolVersion: "2099-01-01" });
-    expect(future.result.protocolVersion).toBe("2025-06-18");
+    expect(future.result.protocolVersion).toBe("2025-11-25");
     c.notify("notifications/initialized");
     expect((await c.request("ping")).result).toEqual({});
     const list = await c.request("tools/list");
@@ -385,5 +387,62 @@ describe("MCP stdio server (real process)", () => {
     expect(afterList.result.structuredContent.asks[0].askId).toBe(askId);
     expect(afterList.result.structuredContent.asks[0].answerSummary).toBe("案B / 限定 / 来週 — 3問まとめて決定");
     await c.close();
+  });
+
+  test("stdio framing handles blank lines, CRLF (\\r\\n), rapid notifications/cancelled, and SWIPEDECK_MCP_MAX_WAIT_SECONDS cleanly", async () => {
+    const c = new McpClient({
+      SWIPEDECK_URL: base,
+      SWIPEDECK_INBOX_TOKEN: TOKEN,
+      SWIPEDECK_AGENT_NAME: "Zed",
+      SWIPEDECK_MCP_MAX_WAIT_SECONDS: "90",
+    });
+
+    // Blank lines and CRLF-framed ping should be handled without parse errors
+    c.writeRaw("");
+    c.writeRaw("   \r");
+    c.writeRaw(JSON.stringify({ jsonrpc: "2.0", id: 101, method: "initialize", params: { protocolVersion: "2025-11-25" } }) + "\r");
+    c.writeRaw(JSON.stringify({ jsonrpc: "2.0", id: 102, method: "tools/list" }) + "\r");
+    c.writeRaw(JSON.stringify({ jsonrpc: "2.0", id: 103, method: "ping" }) + "\r");
+
+    // Wait for responses 101, 102, 103
+    const waitForId = async (id: number): Promise<Json> => {
+      const end = Date.now() + 5_000;
+      while (Date.now() < end) {
+        const hit = c.lines.map((l) => JSON.parse(l) as Json).find((m) => m.id === id);
+        if (hit) return hit;
+        await Bun.sleep(10);
+      }
+      throw new Error(`timed out waiting for response id=${id}`);
+    };
+    const rInit = await waitForId(101);
+    expect(rInit.result.protocolVersion).toBe("2025-11-25");
+    const rTools = await waitForId(102);
+    const getTool = (rTools.result.tools as Json[]).find((t) => t.name === "get_answer")!;
+    expect(getTool.inputSchema.properties.waitSeconds.maximum).toBe(90);
+    expect((await waitForId(103)).result).toEqual({});
+
+    // Create a pending ask, then start a waiting get_answer and immediately fire rapid notifications/cancelled
+    const created = await c.call("ask_owner", { title: "Cancel race test", wait: false });
+    const askId = created.result.structuredContent.askId as string;
+
+    const cancelReqId = 9001;
+    c.writeRaw(
+      JSON.stringify({ jsonrpc: "2.0", id: cancelReqId, method: "tools/call", params: { name: "get_answer", arguments: { askId, waitSeconds: 45 } } }) +
+        "\r\n" +
+        JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: cancelReqId } }) +
+        "\r\n" +
+        JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: cancelReqId } }) +
+        "\r",
+    );
+    // Server stays responsive and leaks zero waiters
+    expect((await c.request("ping")).result).toEqual({});
+    const waitEnd = Date.now() + 2_000;
+    while (app.inbox!.waiterCount > 0 && Date.now() < waitEnd) await Bun.sleep(10);
+    expect(app.inbox!.waiterCount).toBe(0);
+    // Cancelled request must not produce a response line
+    expect(c.lines.map((l) => JSON.parse(l) as Json).some((m) => m.id === cancelReqId)).toBe(false);
+
+    await c.call("cancel_ask", { askId });
+    expect(await c.close()).toBe(0);
   });
 });

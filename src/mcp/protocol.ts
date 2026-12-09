@@ -5,8 +5,8 @@
 // SWIPEDECK server itself (src/server/mcp-http.ts, which injects an in-process `fetch`).
 //
 // Tools:
-//   ask_owner         — POST /api/inbox/asks, then (wait: true) long-poll /wait (capped at 110 s per RPC).
-//   get_answer        — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0, capped at 110 s).
+//   ask_owner         — POST /api/inbox/asks, then (wait: true) long-poll /wait (capped at 45 s per RPC; override 5..120 s).
+//   get_answer        — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0, capped at 45 s by default).
 //   list_asks         — GET /api/inbox/asks with status/session/agent/limit filtering (newest first).
 //   cancel_ask        — DELETE /api/inbox/asks/:id.
 //   get_lexicon       — GET /api/inbox/lexicon (the owner's word list: gloss "unknown" words).
@@ -24,7 +24,7 @@ export const LEXICON_URI = "swipedeck://lexicon";
 export const RESOURCE_NOT_FOUND = -32002;
 
 /** Newest first; an unknown requested version gets the newest (the client may then disconnect). */
-export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
 
 /** JSON-RPC 2.0 error codes. */
 export const PARSE_ERROR = -32700;
@@ -33,12 +33,15 @@ export const METHOD_NOT_FOUND = -32601;
 export const INVALID_PARAMS = -32602;
 export const INTERNAL_ERROR = -32603;
 
-/** Maximum seconds a single MCP RPC call will block (safely below 180 s host cutoffs like Antigravity). */
-export const MAX_RPC_WAIT_SECONDS = 110;
-/** ask_owner default timeoutSeconds (matches MAX_RPC_WAIT_SECONDS); card lifetime still accepts up to 3600 s. */
-export const ASK_TIMEOUT_DEFAULT_S = MAX_RPC_WAIT_SECONDS;
+/** Bounds for optional SWIPEDECK_MCP_MAX_WAIT_SECONDS env override (5..120 s). */
+export const RPC_WAIT_CAP_MIN_S = 5;
+export const RPC_WAIT_CAP_MAX_S = 120;
+/** Default maximum seconds a single MCP RPC call will block (safely below 60 s / 120 s / 180 s clients). */
+export const MAX_RPC_WAIT_SECONDS = 45;
+/** ask_owner default card lifetime on the phone (5 minutes); card lifetime still accepts 0..3600 s. */
+export const ASK_TIMEOUT_DEFAULT_S = 300;
 export const ASK_TIMEOUT_MAX_S = 3600;
-/** get_answer caps any positive waitSeconds at MAX_RPC_WAIT_SECONDS (call in a loop to keep waiting). */
+/** get_answer default max waitSeconds per RPC call (call in a loop to keep waiting). */
 export const GET_WAIT_MAX_S = MAX_RPC_WAIT_SECONDS;
 /** list_asks default and maximum page size. */
 export const LIST_LIMIT_DEFAULT = 20;
@@ -47,11 +50,33 @@ export const LIST_LIMIT_MAX = 100;
 export const IDEMPOTENCY_KEY_MAX = 128;
 /** ask_owner sets `expiresAt` (card countdown) from timeoutSeconds when it waits at least this long. */
 export const AUTO_EXPIRY_MIN_S = 5;
-/** One HTTP long-poll; matches the server's INBOX_WAIT_MAX_MS (120 s, under common proxy idle timeouts). */
-export const WAIT_CHUNK_MS = 120_000;
+/** Long-poll slice & `notifications/progress` heartbeat interval (15 s: well inside 30 s / 60 s windows). */
+export const WAIT_SLICE_MS = 15_000;
+/** Backward-compatible alias for WAIT_SLICE_MS. */
+export const WAIT_CHUNK_MS = WAIT_SLICE_MS;
 /** Hint returned when a wait slice ends while the card stays open on SWIPEDECK. */
 export const PENDING_WAIT_HINT =
   `Owner has not answered yet. Card remains open on SWIPEDECK. Call get_answer({ askId, waitSeconds: ${MAX_RPC_WAIT_SECONDS} }) to keep waiting without re-sending.`;
+/** Universal MCP initialize instructions returned to every client (60 s / 120 s / 180 s hosts). */
+export const MCP_INSTRUCTIONS =
+  "SWIPEDECK puts your decision questions on the owner's phone as swipe cards. " +
+  "Universal timeout safety (60 s / 120 s / 180 s MCP clients — Zed, Claude Code, Codex, Cursor, Grok Build, OpenCode, Cline, Windsurf, Antigravity, etc.): " +
+  `prefer ask_owner(..., wait: false, idempotencyKey: "...") to receive askId immediately, then call get_answer({ askId, waitSeconds: ${MAX_RPC_WAIT_SECONDS} }) in a loop until settled. ` +
+  `Even with wait: true, a single RPC call blocks at most ${MAX_RPC_WAIT_SECONDS} s (while keeping the full card lifetime, default ${ASK_TIMEOUT_DEFAULT_S} s / max ${ASK_TIMEOUT_MAX_S} s, open on the deck) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
+  'After any restart, disconnect, or timeout, call list_asks({ session, status: "pending" }) (or status: "all") to recover askId and inspect answers without creating duplicate cards.';
+
+/**
+ * Resolves optional `SWIPEDECK_MCP_MAX_WAIT_SECONDS` override (clamped 5..120, default 45).
+ * Missing, blank, or non-numeric values fall back safely to MAX_RPC_WAIT_SECONDS.
+ */
+export function resolveMaxRpcWaitSeconds(raw: string | undefined = process.env.SWIPEDECK_MCP_MAX_WAIT_SECONDS): number {
+  if (raw === undefined || raw === null) return MAX_RPC_WAIT_SECONDS;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return MAX_RPC_WAIT_SECONDS;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) return MAX_RPC_WAIT_SECONDS;
+  return Math.min(Math.max(RPC_WAIT_CAP_MIN_S, Math.floor(n)), RPC_WAIT_CAP_MAX_S);
+}
 
 const ASK_ID_RE = /^[0-9a-f]{24}$/;
 
@@ -84,8 +109,10 @@ export interface McpConfig {
   notify?: (msg: { jsonrpc: "2.0"; method: string; params: unknown }) => void;
   /** Diagnostics (stderr only; never stdout). */
   log?: (msg: string) => void;
-  /** Override MAX_RPC_WAIT_SECONDS (tests only). */
+  /** Override MAX_RPC_WAIT_SECONDS (env SWIPEDECK_MCP_MAX_WAIT_SECONDS or tests). */
   maxRpcWaitSeconds?: number;
+  /** Override WAIT_SLICE_MS long-poll / progress heartbeat interval (tests only). */
+  waitSliceMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +131,7 @@ const OPTION_SCHEMA = {
     effect: { type: "string", description: "What happens if this is chosen." },
     agentDoes: { type: "string", description: "What you (the agent) will do." },
     youDo: { type: "string", description: "What the owner has to do by hand (empty = nothing)." },
-    reversible: { type: ["boolean", "string"], enum: [true, false, "yes", "no", "unknown"], description: "Whether the choice can be undone." },
+    reversible: { type: "boolean", description: "Whether the choice can be undone (true = reversible, false = irreversible)." },
     why: { type: "string", description: "Why it cannot be undone (required for a red, hold-to-confirm card)." },
   },
   required: ["label"],
@@ -137,8 +164,8 @@ export const TOOLS = [
       "Use it whenever you need a human decision: options become swipe edges (option 1 = right/recommended, then left, up, down; 5+ become tap rows). " +
       "Write `decide` (one sentence: what is being decided), `stopped` (what is blocked) and `reassurance` so the card reads without context. " +
       "Supplying `terms: [{ word, note }]` also automatically fills matching pending (（言い直し待ち）) entries in the owner's lexicon. " +
-      "Single-RPC wait safety: even when wait: true and timeoutSeconds > 110 (e.g. 600 keeps the card alive 10 min), one RPC call waits at most 110 s and cleanly returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } before 180 s host timeouts. " +
-      "On strict-timeout MCP hosts (e.g. Antigravity's 3-minute / 180 s limit), prefer ask_owner(..., wait: false, idempotencyKey: \"...\") to get askId immediately, then loop get_answer({ askId, waitSeconds: 110 }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. " +
+      "Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most 45 s (configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } without cancelling the card. " +
+      "Prefer ask_owner(..., wait: false, idempotencyKey: \"...\") to get askId immediately, then loop get_answer({ askId, waitSeconds: 45 }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. " +
       "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again.",
     inputSchema: {
       type: "object",
@@ -188,7 +215,7 @@ export const TOOLS = [
           type: "boolean",
           default: true,
           description:
-            "Wait up to min(timeoutSeconds, 110) s in this call (default true). Set wait: false on strict-timeout hosts to get askId immediately and poll with get_answer({ askId, waitSeconds: 110 }).",
+            "Wait up to min(timeoutSeconds, 45) s in this call (default true; cap configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS). Set wait: false to get askId immediately and poll with get_answer({ askId, waitSeconds: 45 }).",
         },
         timeoutSeconds: {
           type: "number",
@@ -196,13 +223,13 @@ export const TOOLS = [
           minimum: 0,
           maximum: ASK_TIMEOUT_MAX_S,
           description:
-            "Card lifetime / wait window in seconds (default 110, max 3600). Card expiry uses full timeoutSeconds, while a single RPC call blocks at most 110 s and returns status: \"pending\" with askId if still open.",
+            "Card lifetime on the phone in seconds (default 300 = 5 min, max 3600). Card expiry uses full timeoutSeconds, while a single RPC call blocks at most 45 s and cleanly returns status: \"pending\" with askId if still open.",
         },
         cancelOnTimeout: {
           type: "boolean",
           default: false,
           description:
-            "Withdraw the card if the full card timeout elapses unanswered (default false). Never cancels early when a 110 s RPC wait slice ends while expiresAt is still in the future.",
+            "Withdraw the card if the full card timeout (expiresAt) elapses unanswered (default false). Never cancels early when a 45 s RPC wait slice ends while expiresAt is still in the future.",
         },
       },
       required: ["title"],
@@ -213,7 +240,7 @@ export const TOOLS = [
     title: "Get the owner's answer",
     description:
       "Reads the status of an ask created by ask_owner. Non-blocking when waitSeconds is omitted or 0. " +
-      "With waitSeconds > 0 (recommended 110; any value > 110 is capped at 110 s per call so hosts with 180 s timeouts never abort), waits for the owner and returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } cleanly if still unanswered.",
+      "With waitSeconds > 0 (recommended 45; any value above the server's RPC cap — default 45 s, configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS — is capped so 60 s / 120 s / 180 s MCP hosts never abort), waits for the owner and returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } cleanly if still unanswered.",
     inputSchema: {
       type: "object",
       properties: {
@@ -223,7 +250,7 @@ export const TOOLS = [
           default: 0,
           minimum: 0,
           maximum: GET_WAIT_MAX_S,
-          description: "Seconds to wait for an answer (default 0 = immediate read; recommended 110 when polling; capped at 110 s per RPC call).",
+          description: "Seconds to wait for an answer (default 0 = immediate read; recommended 45 when polling; capped at 45 s per RPC call by default).",
         },
       },
       required: ["askId"],
@@ -524,6 +551,7 @@ export function createMcpHandler(cfg: McpConfig) {
   const doFetch = cfg.fetch ?? fetch;
   const log = cfg.log ?? (() => {});
   const rpcWaitCapS = typeof cfg.maxRpcWaitSeconds === "number" && Number.isFinite(cfg.maxRpcWaitSeconds) && cfg.maxRpcWaitSeconds > 0 ? cfg.maxRpcWaitSeconds : MAX_RPC_WAIT_SECONDS;
+  const waitSliceMs = typeof cfg.waitSliceMs === "number" && Number.isFinite(cfg.waitSliceMs) && cfg.waitSliceMs > 0 ? cfg.waitSliceMs : WAIT_SLICE_MS;
   const inflight = new Map<JsonRpcId, AbortController>();
   let warnedPlainHttp = false;
 
@@ -567,18 +595,19 @@ export function createMcpHandler(cfg: McpConfig) {
     return data;
   }
 
-  /** Long-polls in WAIT_CHUNK_MS slices until settled, the deadline passes, or the call is aborted. */
+  /** Long-polls in WAIT_SLICE_MS slices (default 15 s) until settled, the deadline passes, or the call is aborted. */
   async function waitUntil(id: string, deadline: number, signal: AbortSignal, progressToken: unknown): Promise<AskView> {
     let last = (await http("GET", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView;
+    const hasProgressToken = typeof progressToken === "string" || typeof progressToken === "number";
     let round = 0;
     while (last.status === "pending") {
       const remaining = deadline - Date.now();
       if (remaining <= 0 || signal.aborted) break;
-      const slice = Math.min(remaining, WAIT_CHUNK_MS);
+      const slice = Math.min(remaining, waitSliceMs);
       const r = await http("GET", `/api/inbox/asks/${id}/wait?timeoutMs=${Math.ceil(slice)}`, undefined, signal);
       last = r.ask as AskView;
       round++;
-      if (last.status === "pending" && progressToken !== undefined && cfg.notify) {
+      if (last.status === "pending" && !signal.aborted && deadline - Date.now() > 0 && hasProgressToken && cfg.notify) {
         cfg.notify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: round, message: `waiting for the owner (#${last.itemNumber})` } });
       }
     }
@@ -600,7 +629,7 @@ export function createMcpHandler(cfg: McpConfig) {
         if (idempotencyKey !== undefined) body.idempotencyKey = idempotencyKey;
         const agent = typeof args.agent === "string" && args.agent.trim() ? args.agent : cfg.agentName;
         if (agent) body.agent = agent;
-        // Card lifetime uses the full requested timeoutSeconds (even when a single RPC wait caps at 110 s).
+        // Card lifetime uses the full requested timeoutSeconds (default 300 s, even when a single RPC wait caps at 45 s).
         if ((wait || args.timeoutSeconds !== undefined) && (timeoutS >= AUTO_EXPIRY_MIN_S || (cancelOnTimeout && timeoutS > rpcWaitCapS)) && body.expiresAt === undefined) {
           body.expiresAt = Date.now() + Math.round(timeoutS * 1000);
         }
@@ -753,23 +782,37 @@ export function createMcpHandler(cfg: McpConfig) {
     const params = req.params;
     switch (req.method) {
       case "initialize": {
-        const requested = isObject(params) && typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+        const requested = isObject(params) && typeof params.protocolVersion === "string" ? params.protocolVersion.trim() : "";
         const protocolVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0];
         return {
           protocolVersion,
           capabilities: { tools: {}, resources: {} },
           serverInfo: { name: MCP_SERVER_NAME, version: cfg.version },
-          instructions:
-            "SWIPEDECK puts your decision questions on the owner's phone as swipe cards. " +
-            "On MCP clients with strict tool timeouts (such as Antigravity's 3-minute / 180 s limit), prefer ask_owner(..., wait: false, idempotencyKey: \"...\") to receive askId immediately, then call get_answer({ askId, waitSeconds: 110 }) in a loop until settled. " +
-            "Even with wait: true, single-call waits cap at 110 s (while keeping longer timeoutSeconds / expiresAt card lifetimes open) and cleanly return { status: \"pending\", askId, expiresAt, waitedSeconds, hint } before 180 s cutoffs. " +
-            "After any restart or timeout, call list_asks({ session, status: \"pending\" }) (or status: \"all\") to recover askId and inspect answers without creating duplicate cards.",
+          instructions: MCP_INSTRUCTIONS,
         };
       }
       case "ping":
         return {};
-      case "tools/list":
-        return { tools: TOOLS };
+      case "tools/list": {
+        const advertisedMax = rpcWaitCapS >= RPC_WAIT_CAP_MIN_S ? Math.floor(rpcWaitCapS) : GET_WAIT_MAX_S;
+        if (advertisedMax === GET_WAIT_MAX_S) return { tools: TOOLS };
+        return {
+          tools: TOOLS.map((t) =>
+            t.name === "get_answer"
+              ? {
+                  ...t,
+                  inputSchema: {
+                    ...t.inputSchema,
+                    properties: {
+                      ...t.inputSchema.properties,
+                      waitSeconds: { ...t.inputSchema.properties.waitSeconds, maximum: advertisedMax },
+                    },
+                  },
+                }
+              : t,
+          ),
+        };
+      }
       case "resources/list":
         return { resources: RESOURCES };
       case "resources/templates/list":
@@ -843,7 +886,7 @@ export function createMcpHandler(cfg: McpConfig) {
       return { jsonrpc: "2.0", id, error: { code: INTERNAL_ERROR, message: "internal error" } };
     } finally {
       outer?.removeEventListener("abort", onOuter);
-      inflight.delete(id);
+      if (inflight.get(id) === ctl) inflight.delete(id);
     }
   }
 
