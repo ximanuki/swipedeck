@@ -13,8 +13,9 @@
 // generated initial tile, so the phone never shows a broken image.
 //
 // Lookup order for a name: 1. the Orca bot's own look (mascot / upload / emoji from bot.json), 2. a
-// built-in monochrome icon when the name is a known AI agent (Claude, Claude Code, Codex, Cursor,
-// OpenClaw, Hermes, OpenCode, Antigravity, Grok, Muse — generic geometric glyphs, not logos), 3. the
+// built-in official AI agent brand icon (Google Antigravity, Claude / Claude Code, Codex / OpenAI,
+// Gemini, Cursor, Grok / xAI, OpenCode, Orca, GitHub Copilot, Windsurf, Cline, Aider, OpenClaw,
+// Hermes, Muse — self-contained sanitized 128×128 SVGs with Light/Dark contrast plates), 3. the
 // pastel initial tile.
 //   SWIPEDECK_ORCA_BOTS_DIR    default ~/.orca/bots
 //   SWIPEDECK_ORCA_ASSETS_DIR  default /Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets
@@ -25,6 +26,27 @@ import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { isValidBotName } from "../shared/bot-name";
 import type { BotAvatarInfo, BotAvatarKind } from "../shared/types";
+import {
+  AGENT_ICON_BG,
+  AGENT_ICON_KEYS,
+  agentIconColor,
+  agentIconKey,
+  agentIconSvg,
+  agentSlug,
+  normalizeAvatarTheme,
+  type AgentIconTheme,
+} from "./agent-icons";
+
+export {
+  AGENT_ICON_BG,
+  AGENT_ICON_KEYS,
+  agentIconColor,
+  agentIconKey,
+  agentIconSvg,
+  agentSlug,
+  normalizeAvatarTheme,
+  type AgentIconTheme,
+};
 
 export const MASCOT_CODES = ["A1", "B1", "D1", "E1", "F1", "G1", "H1", "H2", "I1", "J1", "K2", "L2", "M1", "N1", "O1", "P3", "Q1", "R3", "S2", "T1"] as const;
 const MASCOT_SET = new Set<string>(MASCOT_CODES);
@@ -131,86 +153,6 @@ export function emojiSvg(emoji: string, color: string): string {
 
 /** Cross-platform sans-serif first (Windows, Android, Linux), then Japanese faces. Attribute-safe (single quotes). */
 export const FALLBACK_FONT_STACK = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans JP', 'Hiragino Sans', sans-serif";
-
-// ---------------------------------------------------------------------------
-// Built-in AI agent icons (128×128, #1B1B1E tile, #F0F0F0 glyph, one accent each)
-// ---------------------------------------------------------------------------
-
-export const AGENT_ICON_BG = "#1b1b1e";
-const FG = "#F0F0F0";
-
-const ray = (deg: number, r0: number, r1: number, cx = 64, cy = 64) => {
-  const a = (deg * Math.PI) / 180;
-  const p = (r: number) => `${(cx + r * Math.cos(a)).toFixed(1)} ${(cy + r * Math.sin(a)).toFixed(1)}`;
-  return `M${p(r0)} L${p(r1)}`;
-};
-const star = (cx: number, cy: number, r0: number, r1: number) => [0, 45, 90, 135, 180, 225, 270, 315].map((d) => ray(d, r0, r1, cx, cy)).join(" ");
-
-/** Agent key -> glyph markup (drawn on top of the dark tile). Generic shapes, never a vendor logo. */
-const AGENT_GLYPHS: Record<string, string> = {
-  // Eight-ray spark.
-  claude: `<path d="${star(64, 64, 10, 38)}" stroke="#E08A66" stroke-width="9" stroke-linecap="round"/><circle cx="64" cy="64" r="7" fill="${FG}"/>`,
-  // Terminal frame with a small spark and a cursor bar.
-  "claude-code": `<rect x="20" y="28" width="88" height="72" rx="12" fill="none" stroke="${FG}" stroke-width="6"/><path d="${star(46, 64, 4, 15)}" stroke="#E08A66" stroke-width="6" stroke-linecap="round"/><path d="M68 80 H92" stroke="${FG}" stroke-width="7" stroke-linecap="round"/>`,
-  // Hexagon with a prompt chevron.
-  codex: `<path d="M64 18 L104 41 L104 87 L64 110 L24 87 L24 41 Z" fill="none" stroke="${FG}" stroke-width="7" stroke-linejoin="round"/><path d="M50 50 L66 64 L50 78" fill="none" stroke="#7FD1B9" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><path d="M70 80 H82" stroke="#7FD1B9" stroke-width="8" stroke-linecap="round"/>`,
-  // Pointer arrow.
-  cursor: `<path d="M40 26 L94 72 L69 76 L83 102 L71 108 L57 82 L40 98 Z" fill="${FG}" stroke="${FG}" stroke-width="4" stroke-linejoin="round"/><circle cx="96" cy="100" r="7" fill="#9AA7FF"/>`,
-  // Three claw marks.
-  openclaw: `<path d="M38 30 Q52 64 36 100 M62 26 Q78 64 62 104 M86 30 Q102 64 86 100" fill="none" stroke="#FF7A66" stroke-width="9" stroke-linecap="round"/>`,
-  // Winged chevron.
-  hermes: `<path d="M24 84 L64 44 L104 84" fill="none" stroke="${FG}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M38 96 L64 70 L90 96" fill="none" stroke="#F2C14E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>`,
-  // Square brackets around a block.
-  opencode: `<path d="M48 28 H32 V100 H48 M80 28 H96 V100 H80" fill="none" stroke="${FG}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><rect x="54" y="54" width="20" height="20" rx="3" fill="#6FD3E0"/>`,
-  // Upward arrow leaving an orbit.
-  antigravity: `<ellipse cx="64" cy="88" rx="40" ry="12" fill="none" stroke="#8AB4F8" stroke-width="6"/><path d="M64 96 V26 M44 46 L64 26 L84 46" fill="none" stroke="${FG}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>`,
-  // Ring crossed by a slash.
-  grok: `<circle cx="64" cy="64" r="34" fill="none" stroke="${FG}" stroke-width="8"/><path d="M30 98 L98 30" stroke="#B8B8C8" stroke-width="9" stroke-linecap="round"/>`,
-  // Wave with a dot.
-  muse: `<path d="M20 70 Q36 40 52 64 T84 60 T108 52" fill="none" stroke="#C792EA" stroke-width="9" stroke-linecap="round"/><circle cx="64" cy="92" r="7" fill="${FG}"/>`,
-};
-
-/** Agent keys in match order (the more specific name first) with their accepted spellings. */
-const AGENT_KEYS: Array<[string, string[]]> = [
-  ["claude-code", ["claude-code", "claudecode"]],
-  ["claude", ["claude"]],
-  ["codex", ["codex"]],
-  ["cursor", ["cursor"]],
-  ["openclaw", ["openclaw", "open-claw"]],
-  ["hermes", ["hermes"]],
-  ["opencode", ["opencode", "open-code"]],
-  ["antigravity", ["antigravity", "anti-gravity"]],
-  ["grok", ["grok"]],
-  ["muse", ["muse"]],
-];
-
-/** Lower-case slug: "Claude Code" -> "claude-code", "OpenCode Go" -> "opencode-go". */
-export function agentSlug(name: string): string {
-  return name
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-/** The built-in icon key for a known AI agent name (exact slug or slug prefix + "-"), else null. */
-export function agentIconKey(name: string): string | null {
-  const slug = agentSlug(name);
-  if (!slug) return null;
-  for (const [key, spellings] of AGENT_KEYS) {
-    if (spellings.some((s) => slug === s || slug.startsWith(`${s}-`))) return key;
-  }
-  return null;
-}
-
-export function agentIconSvg(key: string): string | null {
-  const glyph = AGENT_GLYPHS[key];
-  if (!glyph) return null;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" fill="#1B1B1E"/>${glyph}</svg>`;
-}
-
-/** Every built-in agent key (tests, doctor). */
-export const AGENT_ICON_KEYS: readonly string[] = AGENT_KEYS.map(([k]) => k);
 
 /** A cute initial tile: pastel background picked from the name, never a broken image. */
 export function fallbackSvg(name: string): string {
@@ -375,26 +317,26 @@ export class BotAvatars {
   }
 
   /** Builds (and caches) the image for a bot. Never throws; unknown bots get the initial tile. */
-  asset(name: string): AvatarAsset {
+  asset(name: string, theme: AgentIconTheme = "dark"): AvatarAsset {
     this.refresh();
-    const key = name.toLowerCase();
+    const key = `${name.toLowerCase()}::${theme}`;
     const hit = this.assets.get(key);
     if (hit) return hit;
-    const built = this.build(name);
+    const built = this.build(name, theme);
     this.assets.set(key, built);
     return built;
   }
 
-  /** Built-in icon for a known AI agent name, or null. */
-  private agentAsset(name: string): AvatarAsset | null {
+  /** Built-in official brand icon for a known AI agent name, or null. */
+  private agentAsset(name: string, theme: AgentIconTheme): AvatarAsset | null {
     const key = agentIconKey(name);
-    const svg = key ? agentIconSvg(key) : null;
-    return svg ? svgAsset("agent", AGENT_ICON_BG, svg) : null;
+    const svg = key ? agentIconSvg(key, theme) : null;
+    return svg && key ? svgAsset("agent", agentIconColor(key, theme), svg) : null;
   }
 
-  private build(name: string): AvatarAsset {
+  private build(name: string, theme: AgentIconTheme): AvatarAsset {
     const cfg = this.configs.get(name.toLowerCase());
-    if (!cfg) return this.agentAsset(name) ?? svgAsset("fallback", DEFAULT_AVATAR_BG, fallbackSvg(name));
+    if (!cfg) return this.agentAsset(name, theme) ?? svgAsset("fallback", DEFAULT_AVATAR_BG, fallbackSvg(name));
     const avatar = cfg.avatar ?? "";
     if (avatar.startsWith("mascot:")) {
       const code = avatar.slice("mascot:".length);
@@ -422,7 +364,7 @@ export class BotAvatars {
         }
       }
     }
-    return this.agentAsset(cfg.name) ?? this.agentAsset(name) ?? svgAsset("fallback", cfg.avatarColor, fallbackSvg(cfg.name));
+    return this.agentAsset(cfg.name, theme) ?? this.agentAsset(name, theme) ?? svgAsset("fallback", cfg.avatarColor, fallbackSvg(cfg.name));
   }
 
   /** What the client gets: a same-origin URL (with ?v=hash), the colour and the kind. */
@@ -445,7 +387,12 @@ export class BotAvatars {
 }
 
 /** GET /api/bot-avatar/:bot — `rawParam` is the still percent-encoded path segment. */
-export function serveBotAvatar(rawParam: string, avatars: BotAvatars, baseHeaders: Record<string, string>): Response {
+export function serveBotAvatar(
+  rawParam: string,
+  avatars: BotAvatars,
+  baseHeaders: Record<string, string>,
+  theme: AgentIconTheme = "dark",
+): Response {
   let name: string;
   try {
     name = decodeURIComponent(rawParam);
@@ -458,7 +405,7 @@ export function serveBotAvatar(rawParam: string, avatars: BotAvatars, baseHeader
       headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...baseHeaders, "X-Content-Type-Options": "nosniff" },
     });
   }
-  const a = avatars.asset(name);
+  const a = avatars.asset(name, theme);
   const bytes = a.body.buffer.slice(a.body.byteOffset, a.body.byteOffset + a.body.byteLength) as ArrayBuffer;
   return new Response(bytes, {
     headers: {

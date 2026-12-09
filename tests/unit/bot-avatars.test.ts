@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  AGENT_ICON_KEYS,
+  agentIconKey,
+  agentIconSvg,
   AVATAR_SVG_CSP,
   BotAvatars,
   DEFAULT_AVATAR_BG,
@@ -13,6 +16,7 @@ import {
   isSafeMascotSvg,
   isValidBotParam,
   MASCOT_CODES,
+  normalizeAvatarTheme,
   renderMascot,
   validColor,
 } from "../../src/server/bot-avatars";
@@ -360,5 +364,122 @@ describe("demo preview queue carries the real faces (read only)", () => {
     const j = (await r.json()) as { bots: Array<{ name: string; avatarKind?: string }> };
     expect(j.bots.every((b) => typeof b.avatarKind === "string")).toBe(true);
     expect(j.bots.find((b) => b.name === "BuildBot")!.avatarKind).toBe("mascot");
+  });
+});
+
+describe("official AI agent brand icons & Light/Dark theme variants", () => {
+  test("full alias coverage across Google Antigravity and all supported AI agents", () => {
+    const cases: Array<[string, string]> = [
+      ["Antigravity", "antigravity"],
+      ["antigravity", "antigravity"],
+      ["agy", "antigravity"],
+      ["Antigravity IDE", "antigravity"],
+      ["Antigravity App", "antigravity"],
+      ["Google Antigravity", "antigravity"],
+      ["Claude", "claude"],
+      ["claude", "claude"],
+      ["Anthropic", "claude"],
+      ["Claude Code", "claude-code"],
+      ["claudecode", "claude-code"],
+      ["Codex", "codex"],
+      ["codex", "codex"],
+      ["OpenAI Codex", "codex"],
+      ["OpenAI", "openai"],
+      ["ChatGPT", "openai"],
+      ["GPT", "openai"],
+      ["GPT-5", "openai"],
+      ["Gemini", "gemini"],
+      ["Gemini CLI", "gemini"],
+      ["gemini", "gemini"],
+      ["Cursor", "cursor"],
+      ["cursor", "cursor"],
+      ["Grok", "grok"],
+      ["Grok Bot", "grok"],
+      ["xAI", "grok"],
+      ["grok", "grok"],
+      ["OpenCode", "opencode"],
+      ["OpenCode Go", "opencode"],
+      ["opencode", "opencode"],
+      ["opencode2", "opencode"],
+      ["Orca", "orca"],
+      ["orca", "orca"],
+      ["Copilot", "copilot"],
+      ["GitHub Copilot", "copilot"],
+      ["Windsurf", "windsurf"],
+      ["Cline", "cline"],
+      ["Aider", "aider"],
+      ["OpenClaw", "openclaw"],
+      ["Hermes", "hermes"],
+      ["Hermes Agent", "hermes"],
+      ["Muse", "muse"],
+    ];
+    for (const [alias, expected] of cases) {
+      expect(agentIconKey(alias), alias).toBe(expected);
+    }
+    expect(normalizeAvatarTheme("light")).toBe("light");
+    expect(normalizeAvatarTheme("dark")).toBe("dark");
+    expect(normalizeAvatarTheme(null)).toBe("dark");
+    expect(normalizeAvatarTheme("invalid")).toBe("dark");
+  });
+
+  test("every official SVG passes strict security checks (no scripts, event handlers, or external URLs)", () => {
+    for (const key of AGENT_ICON_KEYS) {
+      for (const theme of ["light", "dark"] as const) {
+        const svg = agentIconSvg(key, theme)!;
+        expect(svg.length, `${key}:${theme}`).toBeGreaterThan(200);
+        expect(svg).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">');
+        expect(svg).toEndWith("</svg>");
+        expect(svg).not.toMatch(/<script|onload=|onerror=|onclick=|href=|javascript:|@import/i);
+        const withoutXmlns = svg.replace(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g, "");
+        expect(withoutXmlns, `${key}:${theme} external URL`).not.toMatch(/https?:\/\//i);
+        expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
+      }
+    }
+  });
+
+  test("GET /api/bot-avatar/:bot?theme=light|dark serves crisp contrast-safe Light and Dark variants", async () => {
+    // Monochrome brand marks invert cleanly between Light (#FFFFFF plate + dark glyph) and Dark (dark plate + light glyph).
+    for (const name of ["OpenAI", "Cursor", "Grok", "GitHub Copilot", "Cline", "Hermes"]) {
+      const lightRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=light`);
+      const darkRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=dark`);
+      expect(lightRes.status, `${name} light`).toBe(200);
+      expect(darkRes.status, `${name} dark`).toBe(200);
+      expect(lightRes.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
+      expect(darkRes.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
+      expect(lightRes.headers.get("content-security-policy")).toBe(AVATAR_SVG_CSP);
+      const lightSvg = await lightRes.text();
+      const darkSvg = await darkRes.text();
+      expect(lightSvg).toContain('fill="#FFFFFF"');
+      expect(lightSvg).toContain('fill="#111114"');
+      expect(darkSvg).toContain('fill="#141418"');
+      expect(darkSvg).toContain('fill="#F5F5F7"');
+      expect(lightSvg).not.toBe(darkSvg);
+    }
+
+    // Multicolor Google Antigravity adapts backdrop plate cleanly while preserving Google 4-color gradient.
+    const agLight = await (await get("/api/bot-avatar/Antigravity?theme=light")).text();
+    const agDark = await (await get("/api/bot-avatar/agy?theme=dark")).text();
+    expect(agLight).toContain('fill="#FFFFFF"');
+    expect(agLight).toContain("#3186FF");
+    expect(agLight).toContain("#FC413D");
+    expect(agLight).toContain("#00B95C");
+    expect(agDark).toContain('fill="#14151A"');
+    expect(agDark).toContain("#3186FF");
+    expect(agLight).not.toBe(agDark);
+  });
+
+  test("Orca custom bot avatars (mascot / emoji / upload) take precedence over built-in brand icons", () => {
+    const d = bot("antigravity-custom", { name: "Antigravity", avatar: "mascot:A1", avatarColor: "#46aa79" });
+    try {
+      const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+      const info = a.info("Antigravity");
+      expect(info.avatarKind).toBe("mascot");
+      expect(info.avatarColor).toBe("#46aa79");
+      expect(svgOf(a, "Antigravity")).toContain('id="A1"');
+      // Another agent without an Orca bot.json still gets the official brand icon.
+      expect(a.info("Gemini CLI").avatarKind).toBe("agent");
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

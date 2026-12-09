@@ -110,7 +110,7 @@
   display: block;
   flex: none;
   object-fit: cover;
-  background: #E8E8E8;
+  background: var(--well);
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -122,6 +122,7 @@
 .bot-av-card { width: 30px; height: 30px; border-radius: 999px; box-shadow: 0 0 0 1px var(--border); }
 .bot-av-sheet { width: 24px; height: 24px; border-radius: 999px; box-shadow: 0 0 0 1px var(--border); }
 .bot-av-mini { width: 24px; height: 24px; border-radius: 999px; box-shadow: 0 0 0 1px var(--border); }
+.bot-av-hist { width: 20px; height: 20px; border-radius: 999px; box-shadow: 0 0 0 1px var(--border); }
 .bot-av-qz { width: 30px; height: 30px; border-radius: 999px; box-shadow: 0 0 0 1px var(--border); }
 
 /* =========================================================================

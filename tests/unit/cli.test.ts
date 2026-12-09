@@ -150,25 +150,38 @@ describe("swipedeck CLI", () => {
 describe("built-in agent icons and fallback font", () => {
   test("known agent names map to icons; others do not", () => {
     expect(agentIconKey("Claude")).toBe("claude");
+    expect(agentIconKey("Anthropic")).toBe("claude");
     expect(agentIconKey("Claude Code")).toBe("claude-code");
     expect(agentIconKey("claude_code")).toBe("claude-code");
     expect(agentIconKey("ClaudeCode")).toBe("claude-code");
     expect(agentIconKey("Codex")).toBe("codex");
+    expect(agentIconKey("OpenAI")).toBe("openai");
+    expect(agentIconKey("Gemini CLI")).toBe("gemini");
     expect(agentIconKey("Cursor Agent")).toBe("cursor");
     expect(agentIconKey("OpenClaw")).toBe("openclaw");
     expect(agentIconKey("Hermes")).toBe("hermes");
     expect(agentIconKey("OpenCode Go")).toBe("opencode");
+    expect(agentIconKey("opencode2")).toBe("opencode");
     expect(agentIconKey("Antigravity")).toBe("antigravity");
+    expect(agentIconKey("agy")).toBe("antigravity");
+    expect(agentIconKey("Antigravity IDE")).toBe("antigravity");
     expect(agentIconKey("Grok Helper")).toBe("grok");
+    expect(agentIconKey("xAI")).toBe("grok");
+    expect(agentIconKey("Orca")).toBe("orca");
+    expect(agentIconKey("GitHub Copilot")).toBe("copilot");
+    expect(agentIconKey("Windsurf")).toBe("windsurf");
+    expect(agentIconKey("Cline")).toBe("cline");
+    expect(agentIconKey("Aider")).toBe("aider");
     expect(agentIconKey("Muse")).toBe("muse");
     for (const n of ["ReleaseBot", "Museum", "Codexy", "Agent", "", "クロード"]) expect(agentIconKey(n)).toBeNull();
-    expect(AGENT_ICON_KEYS).toHaveLength(10);
+    expect(AGENT_ICON_KEYS).toHaveLength(17);
     for (const k of AGENT_ICON_KEYS) {
-      const svg = agentIconSvg(k)!;
-      expect(svg).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">');
-      expect(svg).toContain('fill="#1B1B1E"');
-      // Same safety rules as Orca mascots (minus the CSS variable those carry).
-      expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
+      for (const theme of ["light", "dark"] as const) {
+        const svg = agentIconSvg(k, theme)!;
+        expect(svg).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">');
+        // Same safety rules as Orca mascots (minus the CSS variable those carry).
+        expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
+      }
     }
   });
 
@@ -182,7 +195,7 @@ describe("built-in agent icons and fallback font", () => {
     expect(a.info("Claude").avatarKind).toBe("emoji");
     expect(a.info("Codex").avatarKind).toBe("agent");
     expect(a.info("Cursor").avatarKind).toBe("agent");
-    expect(a.info("Cursor").avatarColor).toBe("#1b1b1e");
+    expect(a.info("Cursor").avatarColor).toBe("#141418");
     expect(a.info("ReleaseBot").avatarKind).toBe("fallback");
   });
 
