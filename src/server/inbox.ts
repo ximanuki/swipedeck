@@ -154,6 +154,8 @@ interface StoredAsk {
   code?: CodeBlock[];
   /** Epoch ms: the agent stops waiting then (countdown on the card). */
   expiresAt?: number;
+  /** When true (from cancelOnTimeout: true with expiresAt), the server withdraws the ask once now >= expiresAt. */
+  cancelOnExpiry?: boolean;
   /** Optional caller-supplied deduplication key (1..128 chars). */
   idempotencyKey?: string;
   status: InboxStatus;
@@ -188,6 +190,7 @@ export interface InboxAskView {
   links: CardLink[];
   session?: string;
   expiresAt?: number;
+  cancelOnExpiry?: boolean;
   idempotencyKey?: string;
   resolution: InboxResolution | null;
 }
@@ -447,6 +450,7 @@ export interface NormalizedAsk {
   doneMeans: string;
   code: CodeBlock[];
   expiresAt?: number;
+  cancelOnExpiry?: boolean;
   idempotencyKey?: string;
   warnings: string[];
 }
@@ -504,6 +508,10 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
   const agent = sanitizeAgentName(optString(b.agent, "agent"), defaultAgent);
   const code = checkCode(b.code);
   const expiresAt = checkExpiry(b.expiresAt, b.timeoutSeconds, now);
+  if (b.cancelOnTimeout !== undefined && b.cancelOnTimeout !== null && typeof b.cancelOnTimeout !== "boolean") {
+    throw bad("cancelOnTimeout must be a boolean");
+  }
+  const cancelOnExpiry = b.cancelOnTimeout === true && expiresAt !== undefined ? true : undefined;
   const idempotencyKey = checkIdempotencyKey(b.idempotencyKey);
   return {
     agent,
@@ -520,6 +528,7 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
     doneMeans: doneMeans.trim(),
     code,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(cancelOnExpiry ? { cancelOnExpiry } : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
     warnings,
   };
@@ -641,6 +650,7 @@ export class GenericInbox {
   private register: InboxRegister;
   private log: (msg: string) => void;
   private now: () => number;
+  private expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(opts: GenericInboxOptions) {
     this.storePath = resolveInboxStorePath(opts.storePath);
@@ -648,6 +658,72 @@ export class GenericInbox {
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? Date.now;
     this.load();
+  }
+
+  /** Stops the background expiry timer (tests / graceful shutdown). */
+  dispose(): void {
+    this.clearExpiryTimer();
+  }
+
+  private clearExpiryTimer(): void {
+    if (this.expiryTimer !== null) {
+      clearTimeout(this.expiryTimer);
+      this.expiryTimer = null;
+    }
+  }
+
+  /** Arms a single unref'd timer for the next-nearest pending ask with cancelOnExpiry: true. */
+  private armExpiryTimer(): void {
+    this.clearExpiryTimer();
+    if (this.storeReadOnly) return;
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const a of this.asks.values()) {
+      if (a.status === "pending" && a.cancelOnExpiry === true && typeof a.expiresAt === "number") {
+        if (a.expiresAt < earliest) earliest = a.expiresAt;
+      }
+    }
+    if (!Number.isFinite(earliest)) return;
+    const MAX_DELAY_MS = 2_147_483_647;
+    const delay = Math.min(MAX_DELAY_MS, Math.max(1, earliest - this.now()));
+    const timer = setTimeout(() => {
+      this.expiryTimer = null;
+      this.sweepExpired();
+      this.armExpiryTimer();
+    }, delay);
+    if (typeof timer === "object" && timer !== null && "unref" in timer && typeof timer.unref === "function") {
+      timer.unref();
+    }
+    this.expiryTimer = timer;
+  }
+
+  /**
+   * Withdraws any pending asks opted into `cancelOnExpiry: true` whose `expiresAt` has passed.
+   * Persists atomically, wakes all waiters with status "cancelled", and emits ask_resolved for SSE.
+   * Asks without `cancelOnExpiry: true` are never auto-cancelled.
+   */
+  sweepExpired(now = this.now()): number {
+    if (this.storeReadOnly) return 0;
+    const expired: StoredAsk[] = [];
+    for (const a of this.asks.values()) {
+      if (a.status === "pending" && a.cancelOnExpiry === true && typeof a.expiresAt === "number" && now >= a.expiresAt) {
+        expired.push(a);
+      }
+    }
+    let count = 0;
+    for (const rec of expired) {
+      try {
+        this.settle(rec, {
+          status: "cancelled",
+          summary: "期限切れにより自動的に取り下げられました（オーナーは未回答）。",
+          answeredAt: now,
+        });
+        count++;
+      } catch (e) {
+        this.log(`[inbox] expiry sweep failed for #${rec.itemNumber}: ${(e as Error).message.slice(0, 120)}`);
+      }
+    }
+    if (count > 0) this.armExpiryTimer();
+    return count;
   }
 
   // ---- persistence ---------------------------------------------------------
@@ -690,6 +766,8 @@ export class GenericInbox {
         doneMeans: String(rec.doneMeans ?? ""),
         code: Array.isArray(rec.code) ? rec.code.filter((c) => c && typeof c.content === "string").slice(0, INBOX_CODE_MAX).map((c) => ({ ...(typeof c.label === "string" ? { label: c.label.slice(0, CODE_LABEL_MAX) } : {}), ...(typeof c.lang === "string" && CODE_LANG_RE.test(c.lang) ? { lang: c.lang } : {}), content: clipCode(c.content) })) : undefined,
         expiresAt: typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt) ? rec.expiresAt : undefined,
+        cancelOnExpiry:
+          rec.cancelOnExpiry === true && typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt) ? true : undefined,
         idempotencyKey:
           typeof rec.idempotencyKey === "string" &&
           rec.idempotencyKey.trim().length >= 1 &&
@@ -707,6 +785,9 @@ export class GenericInbox {
     this.nextItemNumber = Math.max(Number.isInteger(stored) && stored > 0 ? stored : 1, maxItem + 1);
     // Re-register media of pending asks so /api/media/:id keeps working after a restart.
     for (const rec of this.asks.values()) if (rec.status === "pending") this.cards.set(rec.id, buildInboxCard(rec, this.register));
+    // Sweep any cancelOnExpiry asks that expired while the server was down, then arm the next expiry timer.
+    this.sweepExpired();
+    this.armExpiryTimer();
   }
 
   private assertWritable(): void {
@@ -780,24 +861,28 @@ export class GenericInbox {
       links: rec.links.map((l) => ({ ...l })),
       ...(rec.session ? { session: rec.session } : {}),
       ...(typeof rec.expiresAt === "number" ? { expiresAt: rec.expiresAt } : {}),
+      ...(rec.cancelOnExpiry ? { cancelOnExpiry: true } : {}),
       ...(rec.idempotencyKey ? { idempotencyKey: rec.idempotencyKey } : {}),
       resolution: rec.resolution ?? null,
     };
   }
 
   get pendingCount(): number {
+    this.sweepExpired();
     let n = 0;
     for (const a of this.asks.values()) if (a.status === "pending") n++;
     return n;
   }
 
   get(id: string): InboxAskView | null {
+    this.sweepExpired();
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
     return rec ? this.view(rec) : null;
   }
 
   /** Built card for a pending ask, if present. Copy: callers may annotate it. */
   card(id: string): Card | null {
+    this.sweepExpired();
     const built = ID_RE.test(id) ? this.cards.get(id) : undefined;
     return built ? structuredClone(built.card) : null;
   }
@@ -808,6 +893,7 @@ export class GenericInbox {
 
   /** Filtered list of asks for GET /api/inbox/asks and MCP list_asks. */
   query(opts: InboxListOptions = {}): InboxAskView[] {
+    this.sweepExpired();
     const status = opts.status ?? "pending";
     const sessionNeedle = typeof opts.session === "string" ? opts.session.trim().toLowerCase() : "";
     const agentNeedle = typeof opts.agent === "string" ? opts.agent.trim().toLowerCase() : "";
@@ -831,11 +917,13 @@ export class GenericInbox {
     return sliced.map((a) => this.view(a));
   }
 
-  /** Finds the newest non-cancelled ask matching `idempotencyKey` (cancelled asks never block re-creation). */
-  private findActiveByIdempotencyKey(key: string): StoredAsk | undefined {
+  /** Finds the newest non-cancelled ask matching `(idempotencyKey, agent)` (case-insensitive agent; cancelled asks never block re-creation). */
+  private findActiveByIdempotencyKey(key: string, agent: string): StoredAsk | undefined {
+    this.sweepExpired();
+    const normAgent = agent.trim().toLowerCase();
     let found: StoredAsk | undefined;
     for (const a of this.asks.values()) {
-      if (a.idempotencyKey === key && a.status !== "cancelled") {
+      if (a.idempotencyKey === key && a.agent.trim().toLowerCase() === normAgent && a.status !== "cancelled") {
         if (!found || a.itemNumber > found.itemNumber) found = a;
       }
     }
@@ -844,6 +932,7 @@ export class GenericInbox {
 
   /** Cards of every pending ask, oldest first. Copies: callers may annotate them. */
   pendingCards(): Card[] {
+    this.sweepExpired();
     return [...this.asks.values()]
       .filter((a) => a.status === "pending")
       .sort((a, b) => a.itemNumber - b.itemNumber)
@@ -859,6 +948,7 @@ export class GenericInbox {
 
   /** One rail entry per agent that has pending cards (Needs you). */
   bots(): BotStatus[] {
+    this.sweepExpired();
     const counts = new Map<string, number>();
     for (const a of [...this.asks.values()].sort((x, y) => x.itemNumber - y.itemNumber)) {
       if (a.status === "pending") counts.set(a.agent, (counts.get(a.agent) ?? 0) + 1);
@@ -871,7 +961,7 @@ export class GenericInbox {
   create(raw: unknown, defaultAgent?: string): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
     const n = normalizeAskInput(raw, defaultAgent, this.now());
     if (n.idempotencyKey) {
-      const existing = this.findActiveByIdempotencyKey(n.idempotencyKey);
+      const existing = this.findActiveByIdempotencyKey(n.idempotencyKey, n.agent);
       if (existing) return { ask: this.view(existing), warnings: [], deduplicated: true };
     }
     this.assertWritable();
@@ -899,6 +989,7 @@ export class GenericInbox {
       doneMeans: n.doneMeans,
       ...(n.code.length ? { code: n.code } : {}),
       ...(n.expiresAt !== undefined ? { expiresAt: n.expiresAt } : {}),
+      ...(n.cancelOnExpiry ? { cancelOnExpiry: true } : {}),
       ...(n.idempotencyKey ? { idempotencyKey: n.idempotencyKey } : {}),
       status: "pending",
       createdAt: at,
@@ -920,6 +1011,7 @@ export class GenericInbox {
       this.nextItemNumber = prevItemNumber;
       throw e;
     }
+    if (rec.cancelOnExpiry) this.armExpiryTimer();
     this.emit({ type: "ask_created", askId: id, cardId: `${CARD_PREFIX}${id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title });
     return { ask: this.view(rec), warnings, deduplicated: false };
   }
@@ -951,6 +1043,7 @@ export class GenericInbox {
       if (built) this.cards.set(rec.id, built);
       throw e;
     }
+    if (rec.cancelOnExpiry) this.armExpiryTimer();
     this.emit({ type: "ask_resolved", askId: rec.id, cardId: `${CARD_PREFIX}${rec.id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title, status: resolution.status });
     const ws = this.waiters.get(rec.id);
     if (ws) {
@@ -963,6 +1056,7 @@ export class GenericInbox {
 
   /** The pending card a payload points at; botName and itemNumber must match it (same rule as Orca). */
   private pendingFor(p: { cardId: unknown; botName: unknown; itemNumber: unknown }): { rec: StoredAsk; card: Card } {
+    this.sweepExpired();
     const id = typeof p.cardId === "string" ? p.cardId.slice(CARD_PREFIX.length) : "";
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
     if (!rec) throw new DispatchError("unknown_card", "card is not in the current queue; refresh first", 409);
@@ -1037,6 +1131,7 @@ export class GenericInbox {
    * Every path removes its timer, waiter and abort listener. null = unknown id.
    */
   waitForResolution(id: string, timeoutMs: number, signal?: AbortSignal): Promise<InboxWaitResult | null> {
+    this.sweepExpired();
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
     if (!rec) return Promise.resolve(null);
     const snapshot = (): InboxWaitResult => {

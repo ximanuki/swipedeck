@@ -19,6 +19,7 @@ import {
   TOOLS,
 } from "../../src/mcp/protocol";
 import { BotAvatars } from "../../src/server/bot-avatars";
+import { GenericInbox } from "../../src/server/inbox";
 import { createApp, type App, type AppOptions } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import type { Card, HistoryRecord, QueueResponse } from "../../src/shared/types";
@@ -340,6 +341,108 @@ describe("2. 180s MCP host timeout-safe wait architecture (110s RPC cap + card-l
     expect(res.result.structuredContent.timedOut).toBe(true);
     expect(app.inbox!.get(res.result.structuredContent.askId)!.status).toBe("cancelled");
   });
+
+  test("P1-1: cancelOnTimeout:true with timeoutSeconds > cap returns pending at slice end, then server auto-withdraws at expiresAt", async () => {
+    const app = makeApp();
+    const h = makeDirectMcpHandler(app, 1); // 1 s RPC cap
+    const events: Array<{ type: string; askId: string; status?: string }> = [];
+    app.inbox!.onChange((e) => events.push({ type: e.type, askId: e.askId, ...(e.type === "ask_resolved" ? { status: e.status } : {}) }));
+
+    const t0 = Date.now();
+    // timeoutSeconds: 3 > cap (1 s); server clamps expiresAt to >= now + 5000 ms (INBOX_EXPIRY_MIN_MS)
+    const res = (await h.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "ask_owner",
+        arguments: { title: "Auto-withdraw after expiry", timeoutSeconds: 3, wait: true, cancelOnTimeout: true },
+      },
+    })) as Json;
+    const afterSlice = Date.now() - t0;
+    expect(afterSlice).toBeGreaterThanOrEqual(900);
+    expect(afterSlice).toBeLessThan(3000);
+    const sc = res.result.structuredContent;
+    expect(sc.status).toBe("pending");
+    const askId = sc.askId as string;
+    const expiresAt = sc.expiresAt as number;
+    expect(typeof expiresAt).toBe("number");
+    expect(expiresAt).toBeGreaterThan(Date.now() + 2000);
+
+    // Still open ~1.2 s after creation (no premature cancel!)
+    await Bun.sleep(200);
+    const midGet = (await h.handle({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "get_answer", arguments: { askId } },
+    })) as Json;
+    expect(midGet.result.structuredContent.status).toBe("pending");
+
+    // Wait past expiresAt with NO client calls — active server timer must auto-withdraw and emit ask_resolved!
+    const waitMs = Math.max(50, expiresAt - Date.now() + 180);
+    await Bun.sleep(waitMs);
+
+    expect(events.some((e) => e.type === "ask_resolved" && e.askId === askId && e.status === "cancelled")).toBe(true);
+    const afterGet = (await h.handle({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "get_answer", arguments: { askId } },
+    })) as Json;
+    expect(afterGet.result.structuredContent.status).toBe("cancelled");
+
+    const afterList = (await h.handle({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "list_asks", arguments: { status: "all" } },
+    })) as Json;
+    const row = (afterList.result.structuredContent.asks as Json[]).find((a) => a.askId === askId)!;
+    expect(row.status).toBe("cancelled");
+    expect(app.inbox!.pendingCount).toBe(0);
+  }, 15_000);
+
+  test("P1-1: cancelOnExpiry survives store reload/hydrate and cancelOnTimeout:false stays pending past expiresAt", async () => {
+    const storePath = join(dir, "expiry-reload-inbox.json");
+    let clock = 1_700_000_000_000;
+    const box1 = new GenericInbox({ storePath, register: () => null, now: () => clock });
+    const withCancel = box1.create({ title: "Will auto-cancel", timeoutSeconds: 10, cancelOnTimeout: true }).ask;
+    const keepOpen = box1.create({ title: "Stays open past expiry", timeoutSeconds: 10, cancelOnTimeout: false }).ask;
+    expect(withCancel.cancelOnExpiry).toBe(true);
+    expect(keepOpen.cancelOnExpiry).toBeUndefined();
+    expect(withCancel.expiresAt).toBe(clock + 10_000);
+    expect(keepOpen.expiresAt).toBe(clock + 10_000);
+    box1.dispose();
+
+    // Reload BEFORE expiry: both remain pending
+    clock += 5_000;
+    const box2 = new GenericInbox({ storePath, register: () => null, now: () => clock });
+    expect(box2.get(withCancel.id)!.status).toBe("pending");
+    expect(box2.get(keepOpen.id)!.status).toBe("pending");
+
+    // Advance past expiresAt while a waiter is listening on withCancel -> lazy sweep cancels & wakes waiter
+    clock += 6_000;
+    const waited = await box2.waitForResolution(withCancel.id, 100);
+    expect(waited!.status).toBe("cancelled");
+    // cancelOnTimeout: false MUST remain pending past expiresAt!
+    expect(box2.get(keepOpen.id)!.status).toBe("pending");
+    box2.dispose();
+
+    // Also test direct reload AFTER expiry (server was down across expiresAt)
+    const storePath2 = join(dir, "expiry-downtime-inbox.json");
+    let clock2 = 1_700_001_000_000;
+    const down1 = new GenericInbox({ storePath: storePath2, register: () => null, now: () => clock2 });
+    const aCancel = down1.create({ title: "Expires during downtime", timeoutSeconds: 10, cancelOnTimeout: true }).ask;
+    const aKeep = down1.create({ title: "Keep during downtime", timeoutSeconds: 10 }).ask;
+    down1.dispose();
+
+    clock2 += 20_000;
+    const down2 = new GenericInbox({ storePath: storePath2, register: () => null, now: () => clock2 });
+    expect(down2.get(aCancel.id)!.status).toBe("cancelled");
+    expect(down2.get(aKeep.id)!.status).toBe("pending");
+    down2.dispose();
+  });
 });
 
 describe("3. idempotencyKey deduplication across pending / answered / clarify / comment / cancelled / restart", () => {
@@ -425,6 +528,35 @@ describe("3. idempotencyKey deduplication across pending / answered / clarify / 
     expect(c2.result.structuredContent.deduplicated).toBeUndefined();
     expect(c2.result.structuredContent.status).toBe("pending");
     expect(app2.inbox!.pendingCount).toBe(1);
+  });
+
+  test("P2-2: idempotencyKey is scoped per agent (case-insensitive) so distinct agents never collide", async () => {
+    const app = makeApp();
+    const key = "confirm-deploy";
+
+    const claude1 = await mcpHttp(app, "tools/call", {
+      name: "ask_owner",
+      arguments: { agent: "Claude Code", title: "Claude deploy", idempotencyKey: key, wait: false },
+    });
+    const codex1 = await mcpHttp(app, "tools/call", {
+      name: "ask_owner",
+      arguments: { agent: "Codex", title: "Codex deploy", idempotencyKey: key, wait: false },
+    });
+
+    const claudeId = claude1.result.structuredContent.askId as string;
+    const codexId = codex1.result.structuredContent.askId as string;
+    expect(claudeId).not.toBe(codexId);
+    expect(codex1.result.structuredContent.deduplicated).toBeUndefined();
+    expect(app.inbox!.pendingCount).toBe(2);
+
+    // Same agent (different case) deduplicates to Claude's ask
+    const claude2 = await mcpHttp(app, "tools/call", {
+      name: "ask_owner",
+      arguments: { agent: "claude code", title: "Claude deploy retry", idempotencyKey: key, wait: false },
+    });
+    expect(claude2.result.structuredContent.askId).toBe(claudeId);
+    expect(claude2.result.structuredContent.deduplicated).toBe(true);
+    expect(app.inbox!.pendingCount).toBe(2);
   });
 });
 
@@ -643,6 +775,23 @@ describe("5. UI askId copy control on Card Detail (Original sheet) & History she
       };
       const rowOrca = historyRow(orcaHist);
       expect(rowOrca.querySelector(".askid-copy-btn")).toBeNull();
+
+      // 4. P2-4: Clipboard failure shows JA/EN error toast instead of failing silently
+      (globalThis as any).navigator.clipboard = {
+        writeText: async () => {
+          throw new Error("clipboard denied");
+        },
+      };
+      setLocale("en", { persist: false });
+      histBtn!.click();
+      await Bun.sleep(10);
+      expect(toast.hidden).toBe(false);
+      expect(toast.textContent).toBe("Could not copy");
+
+      setLocale("ja", { persist: false });
+      histBtn!.click();
+      await Bun.sleep(10);
+      expect(toast.textContent).toBe("コピーできませんでした");
     } finally {
       resetLocaleForTests();
       dom.restore();

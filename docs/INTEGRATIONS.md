@@ -59,8 +59,8 @@ MCP サーバー（stdio）が読む環境変数：
 Antigravity の 3 分（180 秒）打ち切りなど、厳しいツールタイムアウトを持つ MCP ホストでも `askId` や回答を取りこぼさないよう、SWIPEDECK は **カードの有効期限（`timeoutSeconds` / `expiresAt`、最長 3600 秒）** と **1 回の RPC 待機上限（110 秒）** を分離しています。
 
 - **推奨パターン（Antigravity など厳格なホスト向け）**：`ask_owner(..., wait: false, idempotencyKey: "<安定キー>")` で即座に `askId` を受け取り、`get_answer({ askId, waitSeconds: 110 })` をループ呼び出しする。
-- **`wait: true` でも安全**：`timeoutSeconds: 600`（カード有効期限 10 分）のように 110 秒超を指定しても、1 回の RPC 呼び出しは最長 **110 秒** で正常応答 `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返します（`expiresAt` が未来に残っている間は `cancelOnTimeout: true` でもカードを勝手に消しません）。
-- **中断・再起動後の復旧**：`list_asks({ session, status: "pending" })`（または `status: "all"`）で直近の `askId` と回答要約を新しい順に取得できます。同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`）。
+- **`wait: true` でも安全**：`timeoutSeconds: 600`（カード有効期限 10 分）のように 110 秒超を指定しても、1 回の RPC 呼び出しは最長 **110 秒** で正常応答 `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返します（`expiresAt` が未来に残っている間は `cancelOnTimeout: true` でもカードを消さず、実際に `expiresAt` を過ぎた時点でサーバー側が自動取り下げします）。
+- **中断・再起動後の復旧**：`list_asks({ session, status: "pending" })`（または `status: "all"`、`limit` は `1..100` に丸め）で直近の `askId` と回答要約を新しい順に取得できます。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
 - 1 回の RPC だけで長く待ちたいクライアントはクライアント側のタイムアウトを延ばすこともできます（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）。ただし 1 呼び出しの上限は 110 秒のため、未回答時は `get_answer({ askId, waitSeconds: 110 })` で継続します。
 
 期限切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true`（かつ期限到達時）で取り下げられます。
@@ -75,7 +75,7 @@ stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロト
 |---|---|---|
 | Tool | `ask_owner` | カードを作成してデッキへ載せ、既定（`wait: true`）で待機する（既定 `timeoutSeconds: 110`、カード期限は最長 `3600` 秒、1 回の RPC 待機は最長 `110` 秒）。110 秒経過時にまだ `expiresAt` が未来ならカードを消さず `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返す。`idempotencyKey`（1〜128 文字）で重複作成を防止。`terms: [{ word, note }]` で辞書の `（言い直し待ち）` 欄も自動補完。 |
 | Tool | `get_answer` | `askId` の状態を取得（既定 `waitSeconds: 0` は即時返却）。`waitSeconds > 0`（推奨 `110`、110 超は `110` 秒に丸め）でロングポーリング待機し、未回答時は `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返す。 |
-| Tool | `list_asks` | 最近の問い合わせを新しい順に一覧取得（`status: "pending" \| "answered" \| "all"` 既定 `"all"`、`session`／`agent` 大文字小文字を区別しない部分一致、`limit` 1〜100 既定 20）。タイムアウト・再起動後の `askId` 回収と回答確認に使う。 |
+| Tool | `list_asks` | 最近の問い合わせを新しい順に一覧取得（`status: "pending" \| "answered" \| "all"` 既定 `"all"`、`session`／`agent` 大文字小文字を区別しない部分一致、整数 `limit` は `1..100` に丸め・既定 20）。タイムアウト・再起動後の `askId` 回収と回答確認に使う。 |
 | Tool | `cancel_ask` | 未回答のカードをデッキから取り下げる（`status: "cancelled"`）。回答済みならそのまま返す。 |
 | Tool | `get_lexicon` | オーナーの用語辞書を取得（`section: "all" \| "unknown" \| "known"`）。`unknown` の語は平易に言い換えるか `terms` に注を付ける。 |
 | Tool | `fill_lexicon_note` | 辞書にすでにある語の `（言い直し待ち）` 欄だけへ平易な説明を書き戻す（既存説明の上書き・新規語追加・`known` 変更は行わない）。 |
@@ -376,12 +376,13 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | `context` | 文字列 | 原文（層 3）。```` ``` ```` フェンスブロックは自動で `code` にも抽出される |
 | `code` | `[{ label?, lang?, content }]`（8 個まで） | 折り畳みコード／差分ブロック（純粋テキスト表示） |
 | `expiresAt` / `timeoutSeconds` | 数値（エポック ms / 秒） | カードの残り時間カウントダウン（5 秒〜7 日に丸め） |
+| `cancelOnTimeout` | 真偽値 | `true` かつ期限ありのとき、`expiresAt` 到達後にサーバー側で自動取り下げ（`status: "cancelled"`、既定 `false`） |
 | `question`・`options`・`recommended` | 文字列・`[{ label, detail?, effect?, agentDoes?, botDoes?, youDo?, reversible?, why? }]`・番号 | 問いが 1 つのとき |
 | `questions` | `[{ prompt, options?, recommended? }]`（8 個まで） | 問いが複数のとき（連続質問） |
 | `media` | `[{ path, name? }]` | 手元のファイル（絶対パス）。許可ディレクトリ内の画像・動画・音声・PDF のみ |
 | `links` | `[{ kind?, title?, url }]` | `http(s)` リンク（userinfo 付きや別スキームは除外） |
 | `session` | 文字列 | セッション名ピル（`GET /api/inbox/asks?session=`・`list_asks` で検索可能） |
-| `idempotencyKey` | 文字列（1〜128 文字） | 重複作成を防ぐ任意キー。取り下げ（`cancelled`）以外の既存カードがあれば新規作成せず `200`＋`deduplicated: true` で返す（サーバー再起動後も有効） |
+| `idempotencyKey` | 文字列（1〜128 文字） | 重複作成を防ぐ任意キー（エージェント名ごとに分離、大文字小文字区別なし）。取り下げ（`cancelled`）以外の既存カード（未回答および直近 500 件の保持済み確定カード）があれば新規作成せず `200`＋`deduplicated: true` で返す（サーバー再起動後も有効） |
 | `doneMeans` | 文字列 | 完了の定義 |
 
 `id`・`cardId`・`itemNumber` はサーバーが採番します（送信すると `400`）。載せられなかったメディアやリンクは `warnings` に番号のみ出ます。エラー形式は `{ ok: false, code, error }`（`401 unauthorized`、`403 bad_host`/`bad_origin`、`400`、`404`、`429 inbox_full`、`503 store_readonly`/`store_write_failed`）。

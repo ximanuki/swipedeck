@@ -123,7 +123,10 @@ export function createAskIdCopyButton(
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     void copyText(askId).then((ok) => {
-      if (!ok) return;
+      if (!ok) {
+        showCopyToast(t("askId.copyFailed"));
+        return;
+      }
       const prev = copyBtnTimers.get(btn);
       if (prev !== undefined) clearTimeout(prev);
       btn.dataset.copied = "true";

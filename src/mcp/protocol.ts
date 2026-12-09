@@ -181,7 +181,7 @@ export const TOOLS = [
           minLength: 1,
           maxLength: IDEMPOTENCY_KEY_MAX,
           description:
-            "Optional deduplication key (1..128 chars). Reusing a key returns the existing non-cancelled ask (deduplicated: true) instead of creating a duplicate card; cancelled asks may be re-created.",
+            "Optional deduplication key (1..128 chars), scoped per agent across active and retained settled asks (last 500). Reusing a key returns the existing non-cancelled ask (deduplicated: true) instead of creating a duplicate card; cancelled asks may be re-created.",
         },
         expiresAt: { type: "number", description: "Epoch ms for card expiry (countdown on the card). Default with wait or timeoutSeconds >= 5: now + timeoutSeconds." },
         wait: {
@@ -600,9 +600,10 @@ export function createMcpHandler(cfg: McpConfig) {
         const agent = typeof args.agent === "string" && args.agent.trim() ? args.agent : cfg.agentName;
         if (agent) body.agent = agent;
         // Card lifetime uses the full requested timeoutSeconds (even when a single RPC wait caps at 110 s).
-        if ((wait || args.timeoutSeconds !== undefined) && timeoutS >= AUTO_EXPIRY_MIN_S && body.expiresAt === undefined) {
+        if ((wait || args.timeoutSeconds !== undefined) && (timeoutS >= AUTO_EXPIRY_MIN_S || (cancelOnTimeout && timeoutS > rpcWaitCapS)) && body.expiresAt === undefined) {
           body.expiresAt = Date.now() + Math.round(timeoutS * 1000);
         }
+        if (cancelOnTimeout) body.cancelOnTimeout = true;
         const created = await http("POST", "/api/inbox/asks", body, signal);
         const warnings = Array.isArray(created.warnings) ? created.warnings : [];
         const deduplicated = created.deduplicated === true;

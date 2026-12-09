@@ -201,8 +201,8 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | Endpoint | Auth | Returns |
 |---|---|---|
 | `POST /mcp` | Bearer + Host/Origin | Streamable HTTP MCP (JSON-RPC 2.0 single/batch → `200`, notifications → `202`); `GET /mcp` → `405`, `DELETE /mcp` → `200`. |
-| `POST /api/inbox/asks` | Bearer | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `code[]`, `expiresAt` / `timeoutSeconds`, and optional `idempotencyKey` deduplication returning `200` with `deduplicated: true`) |
-| `GET /api/inbox/asks?status=pending\|answered\|all&session=&agent=&limit=` | Bearer | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment`; `session`/`agent` case-insensitive substring filters; `limit` 1..100) |
+| `POST /api/inbox/asks` | Bearer | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `code[]`, `expiresAt` / `timeoutSeconds`, `cancelOnTimeout`, and optional per-agent `idempotencyKey` deduplication across active & retained settled asks returning `200` with `deduplicated: true`) |
+| `GET /api/inbox/asks?status=pending\|answered\|all&session=&agent=&limit=` | Bearer | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment`; `session`/`agent` case-insensitive substring filters; integer `limit` clamped to `1..100`) |
 | `GET /api/inbox/asks/:id` | Bearer | `{ ok, ask }` / `404` |
 | `GET /api/inbox/asks/:id/wait?timeoutMs=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call) |
 | `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404` |
@@ -220,7 +220,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | Inbox limit | Why |
 |---|---|
 | 200 pending inbox cards (`429` beyond) | Prevents runaway loops from burying real human decisions. |
-| 500 settled inbox records / 500 history records | Bounds store size on rewrite; pending asks are never dropped. |
+| 500 settled inbox records / 500 history records | Bounds store size on rewrite; pending asks are never dropped. `idempotencyKey` deduplication is scoped per agent and holds across pending and retained settled asks (last 500). |
 | 120 s per HTTP wait call (default 60 s) | Stays under proxy/client idle timeouts; MCP loops in 120 s slices. |
 | `ask_owner` default `timeoutSeconds` 110 s (card lifetime up to 3600 s); single-RPC wait capped at 110 s | Never triggers 180 s MCP host cutoffs; returns `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` cleanly while the card stays open. Continue with `get_answer({ askId, waitSeconds: 110 })` or recover via `list_asks`. |
 | Title 200 chars · 8 questions · 12 terms · 8 code blocks | Keeps mobile cards scannable and predictable. |
