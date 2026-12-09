@@ -40,7 +40,7 @@ import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
-import { GenericInbox, parseWaitTimeout } from "./inbox";
+import { GenericInbox, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { InboxProvider } from "./providers/inbox-provider";
@@ -656,7 +656,11 @@ export function createApp(opts: AppOptions = {}): App {
     if (path === "/api/inbox/asks") {
       if (method === "POST") {
         const body = await readJson<unknown>(req);
-        const { ask, warnings } = box.create(body, inboxDefaultAgent);
+        const { ask, warnings, deduplicated } = box.create(body, inboxDefaultAgent);
+        if (deduplicated) {
+          log(`[inbox] deduplicated ask #${ask.itemNumber} (${ask.status}) from ${sanitizeLogValue(ask.agent)}`);
+          return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings, deduplicated: true }, 200);
+        }
         const card = box.card(ask.id);
         if (card) await backfillFromTerms(demoMode ? "sandbox" : "live", card.layers.terms);
         log(`[inbox] ask #${ask.itemNumber} from ${sanitizeLogValue(ask.agent)}${warnings.length ? ` (${warnings.length} warning(s))` : ""}`);
@@ -664,8 +668,18 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (method === "GET") {
         const status = url.searchParams.get("status") ?? "pending";
-        if (status !== "pending" && status !== "all") throw new DispatchError("bad_status", "status must be pending or all");
-        return json({ ok: true, asks: box.list(status) });
+        if (status !== "pending" && status !== "answered" && status !== "all") {
+          throw new DispatchError("bad_status", "status must be pending, answered, or all");
+        }
+        const session = url.searchParams.get("session") ?? undefined;
+        const agent = url.searchParams.get("agent") ?? undefined;
+        const limit = parseInboxListLimit(url.searchParams.get("limit"));
+        const orderParam = url.searchParams.get("order");
+        if (orderParam !== null && orderParam !== "newest" && orderParam !== "oldest") {
+          throw new DispatchError("bad_order", "order must be newest or oldest");
+        }
+        const order = orderParam ?? "newest";
+        return json({ ok: true, asks: box.query({ status: status as InboxListStatus, session, agent, limit, order }) });
       }
       return fail(405, "method", "method not allowed");
     }

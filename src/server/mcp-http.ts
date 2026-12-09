@@ -14,7 +14,7 @@
 // server's own inbox routes directly (no network hop). The HTTP request's AbortSignal is passed down,
 // so a client that disconnects ends its ask_owner long-poll too.
 
-import { ASK_TIMEOUT_MAX_S, createMcpHandler, INVALID_REQUEST, PARSE_ERROR, SUPPORTED_PROTOCOL_VERSIONS, type JsonRpcResponse } from "../mcp/protocol";
+import { createMcpHandler, INVALID_REQUEST, MAX_RPC_WAIT_SECONDS, PARSE_ERROR, SUPPORTED_PROTOCOL_VERSIONS, type JsonRpcResponse } from "../mcp/protocol";
 
 export const MCP_PATH = "/mcp";
 
@@ -78,8 +78,8 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
   const messages = batch ? (msg as unknown[]) : [msg];
   if (messages.length === 0) return json({ jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: "empty batch" } }, 400);
 
-  // ask_owner may wait up to an hour: lift Bun's 10 s idle timeout for tool calls on this connection.
-  if (messages.some((m) => m && typeof m === "object" && (m as { method?: unknown }).method === "tools/call")) server?.timeout?.(req, ASK_TIMEOUT_MAX_S + 60);
+  // Single MCP tool calls wait at most MAX_RPC_WAIT_SECONDS (110 s): lift Bun's 10 s idle timeout with margin.
+  if (messages.some((m) => m && typeof m === "object" && (m as { method?: unknown }).method === "tools/call")) server?.timeout?.(req, MAX_RPC_WAIT_SECONDS + 60);
 
   const handler = createMcpHandler({
     // Never contacted over the network: the fetch below routes straight into the app.

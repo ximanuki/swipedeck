@@ -71,6 +71,11 @@ export const INBOX_CODE_CONTENT_MAX = 32 * 1024;
 /** `expiresAt` / `timeoutSeconds`: raised to at least 5 s ahead, capped at 7 days (a countdown, not a calendar). */
 export const INBOX_EXPIRY_MIN_MS = 5_000;
 export const INBOX_EXPIRY_MAX_MS = 7 * 24 * 3600_000;
+/** Optional deduplication key on POST /api/inbox/asks & MCP ask_owner. */
+export const INBOX_IDEMPOTENCY_KEY_MAX = 128;
+/** Query limit bounds for GET /api/inbox/asks & MCP list_asks. */
+export const INBOX_LIST_LIMIT_DEFAULT = 20;
+export const INBOX_LIST_LIMIT_MAX = 100;
 
 /** Display name when the agent sends none (or nothing usable). */
 export const DEFAULT_AGENT_NAME = "Agent";
@@ -84,6 +89,19 @@ const STORE_VERSION = 1;
 // ---------------------------------------------------------------------------
 
 export type InboxStatus = "pending" | "answered" | "clarify" | "comment" | "cancelled";
+export type InboxListStatus = "pending" | "answered" | "all";
+
+export interface InboxListOptions {
+  status?: InboxListStatus;
+  /** Case-insensitive substring match against the ask's `session`. */
+  session?: string;
+  /** Case-insensitive substring match against the ask's `agent`. */
+  agent?: string;
+  /** Maximum items to return (clamped to 1..100 when supplied). */
+  limit?: number;
+  /** Result order: "newest" (default for HTTP/MCP queries) or "oldest" (default for internal list()). */
+  order?: "newest" | "oldest";
+}
 
 export interface InboxAnswer {
   /** Question index (0-based). */
@@ -136,6 +154,8 @@ interface StoredAsk {
   code?: CodeBlock[];
   /** Epoch ms: the agent stops waiting then (countdown on the card). */
   expiresAt?: number;
+  /** Optional caller-supplied deduplication key (1..128 chars). */
+  idempotencyKey?: string;
   status: InboxStatus;
   createdAt: number;
   updatedAt: number;
@@ -168,6 +188,7 @@ export interface InboxAskView {
   links: CardLink[];
   session?: string;
   expiresAt?: number;
+  idempotencyKey?: string;
   resolution: InboxResolution | null;
 }
 
@@ -328,6 +349,17 @@ function checkRecommended(v: unknown, count: number, field: string): number | un
   return v;
 }
 
+/** Optional `idempotencyKey`: trimmed string, 1..128 chars, no control characters. */
+export function checkIdempotencyKey(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") throw bad("idempotencyKey must be a string");
+  const trimmed = v.trim();
+  if (!trimmed) throw bad(`idempotencyKey must be a non-empty string (1..${INBOX_IDEMPOTENCY_KEY_MAX} chars)`);
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) throw bad("idempotencyKey must not contain control characters");
+  if (trimmed.length > INBOX_IDEMPOTENCY_KEY_MAX) throw bad(`idempotencyKey exceeds ${INBOX_IDEMPOTENCY_KEY_MAX} chars`);
+  return trimmed;
+}
+
 /** Separators of the `用語:` line: a word must not contain them, a note must not split the list. */
 const TERM_WORD_FORBIDDEN = /[／;；＝=：:]/;
 const TERM_NOTE_SEPARATORS = /[／;；]/g;
@@ -415,6 +447,7 @@ export interface NormalizedAsk {
   doneMeans: string;
   code: CodeBlock[];
   expiresAt?: number;
+  idempotencyKey?: string;
   warnings: string[];
 }
 
@@ -471,6 +504,7 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
   const agent = sanitizeAgentName(optString(b.agent, "agent"), defaultAgent);
   const code = checkCode(b.code);
   const expiresAt = checkExpiry(b.expiresAt, b.timeoutSeconds, now);
+  const idempotencyKey = checkIdempotencyKey(b.idempotencyKey);
   return {
     agent,
     title: t,
@@ -486,6 +520,7 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
     doneMeans: doneMeans.trim(),
     code,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(idempotencyKey ? { idempotencyKey } : {}),
     warnings,
   };
 }
@@ -655,6 +690,13 @@ export class GenericInbox {
         doneMeans: String(rec.doneMeans ?? ""),
         code: Array.isArray(rec.code) ? rec.code.filter((c) => c && typeof c.content === "string").slice(0, INBOX_CODE_MAX).map((c) => ({ ...(typeof c.label === "string" ? { label: c.label.slice(0, CODE_LABEL_MAX) } : {}), ...(typeof c.lang === "string" && CODE_LANG_RE.test(c.lang) ? { lang: c.lang } : {}), content: clipCode(c.content) })) : undefined,
         expiresAt: typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt) ? rec.expiresAt : undefined,
+        idempotencyKey:
+          typeof rec.idempotencyKey === "string" &&
+          rec.idempotencyKey.trim().length >= 1 &&
+          rec.idempotencyKey.trim().length <= INBOX_IDEMPOTENCY_KEY_MAX &&
+          !/[\u0000-\u001f\u007f-\u009f]/.test(rec.idempotencyKey.trim())
+            ? rec.idempotencyKey.trim()
+            : undefined,
         status: (["pending", "answered", "clarify", "comment", "cancelled"] as const).includes(rec.status) ? rec.status : "cancelled",
       };
       this.asks.set(fixed.id, fixed);
@@ -738,6 +780,7 @@ export class GenericInbox {
       links: rec.links.map((l) => ({ ...l })),
       ...(rec.session ? { session: rec.session } : {}),
       ...(typeof rec.expiresAt === "number" ? { expiresAt: rec.expiresAt } : {}),
+      ...(rec.idempotencyKey ? { idempotencyKey: rec.idempotencyKey } : {}),
       resolution: rec.resolution ?? null,
     };
   }
@@ -759,11 +802,44 @@ export class GenericInbox {
     return built ? structuredClone(built.card) : null;
   }
 
-  list(status: "pending" | "all" = "pending"): InboxAskView[] {
-    return [...this.asks.values()]
-      .filter((a) => status === "all" || a.status === "pending")
-      .sort((a, b) => a.itemNumber - b.itemNumber)
-      .map((a) => this.view(a));
+  list(status: InboxListStatus = "pending"): InboxAskView[] {
+    return this.query({ status, order: "oldest" });
+  }
+
+  /** Filtered list of asks for GET /api/inbox/asks and MCP list_asks. */
+  query(opts: InboxListOptions = {}): InboxAskView[] {
+    const status = opts.status ?? "pending";
+    const sessionNeedle = typeof opts.session === "string" ? opts.session.trim().toLowerCase() : "";
+    const agentNeedle = typeof opts.agent === "string" ? opts.agent.trim().toLowerCase() : "";
+    const order = opts.order ?? "newest";
+    const matched = [...this.asks.values()].filter((a) => {
+      if (status === "pending" && a.status !== "pending") return false;
+      if (status === "answered" && a.status !== "answered" && a.status !== "clarify" && a.status !== "comment") return false;
+      if (sessionNeedle && !(a.session ?? "").toLowerCase().includes(sessionNeedle)) return false;
+      if (agentNeedle && !a.agent.toLowerCase().includes(agentNeedle)) return false;
+      return true;
+    });
+    if (order === "oldest") {
+      matched.sort((a, b) => a.itemNumber - b.itemNumber);
+    } else {
+      matched.sort((a, b) => b.createdAt - a.createdAt || b.itemNumber - a.itemNumber);
+    }
+    const sliced =
+      typeof opts.limit === "number" && Number.isFinite(opts.limit)
+        ? matched.slice(0, Math.min(Math.max(1, Math.floor(opts.limit)), INBOX_LIST_LIMIT_MAX))
+        : matched;
+    return sliced.map((a) => this.view(a));
+  }
+
+  /** Finds the newest non-cancelled ask matching `idempotencyKey` (cancelled asks never block re-creation). */
+  private findActiveByIdempotencyKey(key: string): StoredAsk | undefined {
+    let found: StoredAsk | undefined;
+    for (const a of this.asks.values()) {
+      if (a.idempotencyKey === key && a.status !== "cancelled") {
+        if (!found || a.itemNumber > found.itemNumber) found = a;
+      }
+    }
+    return found;
   }
 
   /** Cards of every pending ask, oldest first. Copies: callers may annotate them. */
@@ -792,8 +868,12 @@ export class GenericInbox {
 
   // ---- create / cancel -----------------------------------------------------
 
-  create(raw: unknown, defaultAgent?: string): { ask: InboxAskView; warnings: string[] } {
+  create(raw: unknown, defaultAgent?: string): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
     const n = normalizeAskInput(raw, defaultAgent, this.now());
+    if (n.idempotencyKey) {
+      const existing = this.findActiveByIdempotencyKey(n.idempotencyKey);
+      if (existing) return { ask: this.view(existing), warnings: [], deduplicated: true };
+    }
     this.assertWritable();
     if (this.pendingCount >= INBOX_PENDING_MAX) {
       throw new DispatchError("inbox_full", `the inbox already holds ${INBOX_PENDING_MAX} pending asks; cancel or wait for answers first`, 429);
@@ -819,6 +899,7 @@ export class GenericInbox {
       doneMeans: n.doneMeans,
       ...(n.code.length ? { code: n.code } : {}),
       ...(n.expiresAt !== undefined ? { expiresAt: n.expiresAt } : {}),
+      ...(n.idempotencyKey ? { idempotencyKey: n.idempotencyKey } : {}),
       status: "pending",
       createdAt: at,
       updatedAt: at,
@@ -840,7 +921,7 @@ export class GenericInbox {
       throw e;
     }
     this.emit({ type: "ask_created", askId: id, cardId: `${CARD_PREFIX}${id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title });
-    return { ask: this.view(rec), warnings };
+    return { ask: this.view(rec), warnings, deduplicated: false };
   }
 
   /** Withdraws a pending ask (the card leaves the deck). Settled asks are returned unchanged. */
@@ -1002,6 +1083,14 @@ export function parseWaitTimeout(raw: string | null): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) throw new DispatchError("bad_timeout", "timeoutMs must be a number of milliseconds", 400);
   return Math.min(Math.max(0, Math.floor(n)), INBOX_WAIT_MAX_MS);
+}
+
+/** Parse `?limit=` on GET /api/inbox/asks: undefined when omitted, else integer clamped to 1..100. */
+export function parseInboxListLimit(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === "") return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) throw new DispatchError("bad_limit", `limit must be an integer (1..${INBOX_LIST_LIMIT_MAX})`, 400);
+  return Math.min(Math.max(1, n), INBOX_LIST_LIMIT_MAX);
 }
 
 /** Merges Orca bots and inbox agents by name (counts add up), keeping Orca order first. */

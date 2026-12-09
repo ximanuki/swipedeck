@@ -124,7 +124,7 @@ bun install
 bun run build
 bun src/cli.ts start                  # LIVE: HTTP Inbox + /mcp + Orca queue (when `orca` CLI is present)
 bun src/cli.ts start --demo           # optional offline preview: synthetic sample deck, nothing sent
-bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / cancel_ask / get_lexicon / fill_lexicon_note)
+bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / list_asks / cancel_ask / get_lexicon / fill_lexicon_note)
 bun src/cli.ts doctor                 # verify setup & print copy-pasteable MCP client snippets (no raw token)
 bun src/cli.ts token                  # check ~/.swipedeck/inbox-token status (add --print to output token)
 bun src/cli.ts qr [--url <url>]       # print a terminal QR for the sanitized server origin (auto-prefers SWIPEDECK_PUBLIC_URL / Tailscale)
@@ -170,7 +170,9 @@ With the default `SWIPEDECK_PROVIDERS=auto`, `swipedeck start` always serves the
 
 On first start SWIPEDECK mints `~/.swipedeck/inbox-token` (256-bit, `0600`). This **Bearer token** is completely separate from the browser CSRF token: neither credential can access the other's routes.
 
-**1. Stdio MCP (`swipedeck mcp`).** Exposes 5 tools (`ask_owner`, `get_answer`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`) and 1 resource (`swipedeck://lexicon`). The bridge reads `~/.swipedeck/inbox-token` directly so no secret needs to be placed in your agent config:
+**1. Stdio MCP (`swipedeck mcp`).** Exposes 6 tools (`ask_owner`, `get_answer`, `list_asks`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`) and 1 resource (`swipedeck://lexicon`). The bridge reads `~/.swipedeck/inbox-token` directly so no secret needs to be placed in your agent config:
+
+> **180 s MCP host timeout safety (e.g. Antigravity):** On MCP clients with strict tool timeouts (such as Antigravity's 3-minute / 180 s limit), prefer `ask_owner(..., wait: false, idempotencyKey: "<stable-key>")` to receive `askId` immediately, then call `get_answer({ askId, waitSeconds: 110 })` in a loop. Even with `wait: true`, single-call waits cap at **110 s** (while keeping longer `timeoutSeconds` / `expiresAt` card lifetimes up to 3600 s open) and cleanly return `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` before 180 s cutoffs. After any restart or timeout, call `list_asks({ session, status: "pending" })` (or `status: "all"`) to recover `askId` and check answers without creating duplicate cards.
 
 ```bash
 claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/cli.ts mcp
@@ -199,8 +201,8 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | Endpoint | Auth | Returns |
 |---|---|---|
 | `POST /mcp` | Bearer + Host/Origin | Streamable HTTP MCP (JSON-RPC 2.0 single/batch → `200`, notifications → `202`); `GET /mcp` → `405`, `DELETE /mcp` → `200`. |
-| `POST /api/inbox/asks` | Bearer | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `code[]`, `expiresAt` / `timeoutSeconds`) |
-| `GET /api/inbox/asks?status=pending\|all` | Bearer | `{ ok, asks }` (default `pending`) |
+| `POST /api/inbox/asks` | Bearer | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `code[]`, `expiresAt` / `timeoutSeconds`, and optional `idempotencyKey` deduplication returning `200` with `deduplicated: true`) |
+| `GET /api/inbox/asks?status=pending\|answered\|all&session=&agent=&limit=` | Bearer | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment`; `session`/`agent` case-insensitive substring filters; `limit` 1..100) |
 | `GET /api/inbox/asks/:id` | Bearer | `{ ok, ask }` / `404` |
 | `GET /api/inbox/asks/:id/wait?timeoutMs=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call) |
 | `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404` |
@@ -220,7 +222,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | 200 pending inbox cards (`429` beyond) | Prevents runaway loops from burying real human decisions. |
 | 500 settled inbox records / 500 history records | Bounds store size on rewrite; pending asks are never dropped. |
 | 120 s per HTTP wait call (default 60 s) | Stays under proxy/client idle timeouts; MCP loops in 120 s slices. |
-| `ask_owner` waits 300 s default, 3600 s max | One tool call never blocks forever; continue with `get_answer` (up to 300 s per call). |
+| `ask_owner` default `timeoutSeconds` 110 s (card lifetime up to 3600 s); single-RPC wait capped at 110 s | Never triggers 180 s MCP host cutoffs; returns `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` cleanly while the card stays open. Continue with `get_answer({ askId, waitSeconds: 110 })` or recover via `list_asks`. |
 | Title 200 chars · 8 questions · 12 terms · 8 code blocks | Keeps mobile cards scannable and predictable. |
 
 ---

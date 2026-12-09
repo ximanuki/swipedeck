@@ -5,6 +5,7 @@ import type { HistoryKind, HistoryRecord, HistorySource } from "../../shared/typ
 import { fetchHistory } from "../api";
 import { t } from "../i18n";
 import { bindBackdropDismiss } from "../backdrop";
+import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
 import { $ } from "../dom";
 import { hideSheet, registerSheet, showSheet } from "./base";
 
@@ -56,6 +57,15 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
   kind.textContent = t(KIND_KEY[r.kind]);
   sum.append(kind, document.createTextNode(` ${r.summary}`));
   li.append(head, title, sum);
+  if (r.source === "inbox") {
+    const askId = extractInboxAskId(r.cardId);
+    if (askId) {
+      const meta = document.createElement("div");
+      meta.className = "hist-meta";
+      meta.appendChild(createAskIdCopyButton(askId, { testid: `history-askid-copy-${askId}`, style: "compact" }));
+      li.appendChild(meta);
+    }
+  }
   return li;
 }
 

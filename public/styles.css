@@ -2699,6 +2699,57 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
 .hist-kind { font-weight: 750; color: var(--ink-primary); }
 .hist-row.kind-cancelled { opacity: 0.7; }
 .hist-empty { padding: 10px 2px; font-size: 11.5px; color: var(--ink-secondary); }
+.hist-meta { display: flex; align-items: center; justify-content: flex-end; margin-top: 3px; }
+
+/* Smoked-Slate monospace askId copy pill (Original detail sheet & Inbox history rows) */
+.or-askid-bar { display: flex; align-items: center; gap: 6px; margin: 2px 0 8px; }
+.askid-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.or-askid-bar .askid-copy-btn { background: var(--sheet-well-bg); }
+.askid-copy-btn:hover { color: var(--ink-primary); border-color: var(--ink-secondary); }
+.askid-copy-btn:focus-visible { outline: 2px solid var(--selected-accent-bar); outline-offset: 2px; }
+.askid-copy-btn[data-copied="true"] {
+  background: var(--cta-bg);
+  border-color: var(--cta-bg);
+  color: var(--cta-ink);
+}
+.askid-copy-ico { flex: none; opacity: 0.85; }
+.askid-copy-text { font-variant-numeric: tabular-nums; }
+
+/* Floating copy toast (sits above sheets at z-index: 80) */
+.copy-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + var(--sab));
+  transform: translateX(-50%);
+  z-index: 80;
+  padding: 8px 14px;
+  border-radius: var(--r-pill);
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  white-space: nowrap;
+}
 /* =========================================================================
    UNDO TOAST, QUEUE ZERO, FULLSCREEN & OVERLAY FX
    ========================================================================= */

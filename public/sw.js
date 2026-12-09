@@ -1,27 +1,27 @@
-// SWIPEDECK service worker (asset version ffe58f950c, generated from src/client/sw.template.js).
+// SWIPEDECK service worker (asset version b842b97d08, generated from src/client/sw.template.js).
 // - /api/* and /mcp are never cached or intercepted (decisions and MCP traffic must always hit the server).
 // - Install precaches exact ?v=<asset version> URLs with { cache: "reload" } so HTTP max-age=300 cannot poison the cache.
 // - Navigation/HTML and core app bundles (/dist/app.js, /styles.css, /skin-init.js) are network-first
 //   (matching pathname regardless of ?v=...) so upgrades never pair fresh HTML with stale JS/CSS.
 // - Static icons/manifest/media use stale-while-revalidate.
-const CACHE = "swipedeck-ffe58f950c";
+const CACHE = "swipedeck-b842b97d08";
 const SHELL = [
-  "/favicon.svg?v=ffe58f950c",
-  "/skin-init.js?v=ffe58f950c",
-  "/styles.css?v=ffe58f950c",
-  "/dist/app.js?v=ffe58f950c",
-  "/manifest.webmanifest?v=ffe58f950c",
-  "/icons/icon-192.png?v=ffe58f950c",
-  "/icons/icon-512.png?v=ffe58f950c",
+  "/favicon.svg?v=b842b97d08",
+  "/skin-init.js?v=b842b97d08",
+  "/styles.css?v=b842b97d08",
+  "/dist/app.js?v=b842b97d08",
+  "/manifest.webmanifest?v=b842b97d08",
+  "/icons/icon-192.png?v=b842b97d08",
+  "/icons/icon-512.png?v=b842b97d08",
   // Tactile SFX bank (8 mastered cues) precached for offline zero-latency playback.
-  "/sfx/tick.mp3?v=ffe58f950c",
-  "/sfx/slam.mp3?v=ffe58f950c",
-  "/sfx/reject.mp3?v=ffe58f950c",
-  "/sfx/thud.mp3?v=ffe58f950c",
-  "/sfx/undo.mp3?v=ffe58f950c",
-  "/sfx/clear.mp3?v=ffe58f950c",
-  "/sfx/hold-loop.mp3?v=ffe58f950c",
-  "/sfx/sheet.mp3?v=ffe58f950c",
+  "/sfx/tick.mp3?v=b842b97d08",
+  "/sfx/slam.mp3?v=b842b97d08",
+  "/sfx/reject.mp3?v=b842b97d08",
+  "/sfx/thud.mp3?v=b842b97d08",
+  "/sfx/undo.mp3?v=b842b97d08",
+  "/sfx/clear.mp3?v=b842b97d08",
+  "/sfx/hold-loop.mp3?v=b842b97d08",
+  "/sfx/sheet.mp3?v=b842b97d08",
 ];
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/dist/app.js", "/styles.css", "/skin-init.js"]);
 

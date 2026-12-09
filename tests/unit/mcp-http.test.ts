@@ -77,7 +77,7 @@ describe("Streamable HTTP /mcp", () => {
     expect(b.status).toBe(200);
     const arr = (await b.json()) as Json[];
     expect(arr.map((x) => x.id)).toEqual(["a", "b"]);
-    expect(arr[1]!.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "cancel_ask", "get_lexicon", "fill_lexicon_note"]);
+    expect(arr[1]!.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "list_asks", "cancel_ask", "get_lexicon", "fill_lexicon_note"]);
     const parse = await mcp("{nope");
     expect(parse.status).toBe(400);
     expect(((await parse.json()) as Json).error.code).toBe(-32700);

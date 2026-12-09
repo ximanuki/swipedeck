@@ -7,6 +7,7 @@ import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, PlainOption 
 import { choiceForPick, needsHold } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
 import { avatarImg } from "./avatars";
+import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
 import { classifyDiffLine, formatCountdown } from "./feature-utils";
@@ -677,6 +678,13 @@ export function renderOriginal(body: HTMLElement, card: Card): void {
   const h = el("h3", "or-decide");
   appendRichText(h, card.layers.decide || card.question);
   body.appendChild(h);
+  const askId = extractInboxAskId(card.id);
+  if (askId) {
+    const bar = el("div", "or-askid-bar");
+    bar.setAttribute("data-testid", "orig-askid-bar");
+    bar.appendChild(createAskIdCopyButton(askId, { testid: "orig-askid-copy", style: "detail" }));
+    body.appendChild(bar);
+  }
   const sec = (title: string) => {
     const s = el("section", "or-sec");
     s.appendChild(el("h4", "", title));
