@@ -13,10 +13,9 @@
 // generated initial tile, so the phone never shows a broken image.
 //
 // Lookup order for a name: 1. the Orca bot's own look (mascot / upload / emoji from bot.json), 2. a
-// built-in official AI agent brand icon (Google Antigravity, Claude / Claude Code, Codex / OpenAI,
-// Gemini, Cursor, Grok / xAI, OpenCode, Orca, GitHub Copilot, Windsurf, Cline, Aider, OpenClaw,
-// Hermes, Muse — self-contained sanitized 128×128 SVGs with Light/Dark contrast plates), 3. the
-// pastel initial tile.
+// built-in official AI agent brand icon (28 product-native brands grouped by family in
+// src/server/agent-icons.ts — self-contained sanitized 128×128 SVGs with Light/Dark contrast
+// plates), 3. the pastel initial tile.
 //   SWIPEDECK_ORCA_BOTS_DIR    default ~/.orca/bots
 //   SWIPEDECK_ORCA_ASSETS_DIR  default /Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets
 

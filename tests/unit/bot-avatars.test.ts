@@ -369,7 +369,47 @@ describe("demo preview queue carries the real faces (read only)", () => {
 });
 
 describe("official AI agent brand icons & Light/Dark theme variants", () => {
-  test("full alias coverage across Google Antigravity and all 21 supported AI agents", () => {
+  test("brand-family roster order places Google Antigravity and Google Gemini adjacent at top", () => {
+    expect(AGENT_ICON_KEYS).toEqual([
+      // 1. Google
+      "antigravity",
+      "gemini",
+      // 2. Anthropic
+      "claude-code",
+      "claude",
+      // 3. OpenAI
+      "codex",
+      "openai",
+      // 4. xAI / SpaceX
+      "grok-build",
+      "grok-bot",
+      "grok",
+      // 5. Personal / Cloud Autonomous Agents
+      "muse",
+      "hark",
+      "devin",
+      "openclaw",
+      "hermes",
+      // 6. Multi-Agent Orchestrators & Workspaces
+      "orca",
+      "t3-code",
+      "herdr",
+      "conductor",
+      // 7. Coding Agents & AI Editors
+      "opencode",
+      "copilot",
+      "zed",
+      "amp",
+      "factory",
+      "kiro",
+      "goose",
+      "windsurf",
+      "cline",
+      "aider",
+    ]);
+  });
+
+  test("full alias coverage across Google Antigravity and all 28 supported AI agents", () => {
     const cases: Array<[string, string]> = [
       ["Antigravity", "antigravity"],
       ["antigravity", "antigravity"],
@@ -378,22 +418,25 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["Antigravity IDE", "antigravity"],
       ["Antigravity App", "antigravity"],
       ["Google Antigravity", "antigravity"],
-      ["Claude", "claude"],
-      ["claude", "claude"],
-      ["Anthropic", "claude"],
+      ["Gemini", "gemini"],
+      ["Gemini CLI", "gemini"],
+      ["gemini", "gemini"],
       ["Claude Code", "claude-code"],
       ["claudecode", "claude-code"],
+      ["Claude", "claude"],
+      ["claude", "claude"],
+      ["Claude Duet", "claude"],
+      ["Anthropic", "claude"],
       ["Codex", "codex"],
       ["codex", "codex"],
       ["OpenAI Codex", "codex"],
       ["OpenAI", "openai"],
+      ["OpenAI Dots", "openai"],
+      ["ChatGPT Dots", "openai"],
       ["ChatGPT", "openai"],
       ["GPT", "openai"],
       ["GPT-5", "openai"],
       ["GPT-4o", "openai"],
-      ["Gemini", "gemini"],
-      ["Gemini CLI", "gemini"],
-      ["gemini", "gemini"],
       ["Grok Build", "grok-build"],
       ["grokbuild", "grok-build"],
       ["grok-build-tui", "grok-build"],
@@ -407,37 +450,62 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["Muse", "muse"],
       ["Muse Code", "muse"],
       ["Meta Muse Code", "muse"],
-      ["Devin", "devin"],
-      ["Devin Desktop", "devin"],
-      ["Cognition", "devin"],
-      ["T3 Code", "t3-code"],
-      ["t3code", "t3-code"],
-      ["T3", "t3-code"],
       ["Hark", "hark"],
       ["Hark Pro", "hark"],
       ["harkpro", "hark"],
-      ["OpenCode", "opencode"],
-      ["OpenCode Go", "opencode"],
-      ["opencode", "opencode"],
-      ["opencode2", "opencode"],
-      ["Orca", "orca"],
-      ["orca", "orca"],
-      ["Orca CLI", "orca"],
-      ["Copilot", "copilot"],
-      ["GitHub Copilot", "copilot"],
-      ["Windsurf", "windsurf"],
-      ["Cline", "cline"],
-      ["Aider", "aider"],
+      ["Devin", "devin"],
+      ["Devin Desktop", "devin"],
+      ["Devin AI", "devin"],
+      ["Cognition", "devin"],
+      ["Cognition AI", "devin"],
       ["OpenClaw", "openclaw"],
       ["Hermes", "hermes"],
       ["Hermes Agent", "hermes"],
       ["Nous Hermes", "hermes"],
+      ["Orca", "orca"],
+      ["orca", "orca"],
+      ["Orca CLI", "orca"],
+      ["T3 Code", "t3-code"],
+      ["t3code", "t3-code"],
+      ["T3", "t3-code"],
+      ["Herdr", "herdr"],
+      ["herdr-cli", "herdr"],
+      ["herdr-agent", "herdr"],
+      ["Conductor", "conductor"],
+      ["conductor-build", "conductor"],
+      ["OpenCode", "opencode"],
+      ["OpenCode Go", "opencode"],
+      ["opencode", "opencode"],
+      ["opencode2", "opencode"],
+      ["Copilot", "copilot"],
+      ["GitHub Copilot", "copilot"],
+      ["Zed", "zed"],
+      ["Zed IDE", "zed"],
+      ["Zed Editor", "zed"],
+      ["Amp", "amp"],
+      ["Amp Code", "amp"],
+      ["ampcode", "amp"],
+      ["Sourcegraph Amp", "amp"],
+      ["Factory", "factory"],
+      ["Factory AI", "factory"],
+      ["Factory Droid", "factory"],
+      ["Kiro", "kiro"],
+      ["Kiro IDE", "kiro"],
+      ["AWS Kiro", "kiro"],
+      ["Goose", "goose"],
+      ["Goose CLI", "goose"],
+      ["Block Goose", "goose"],
+      ["Windsurf", "windsurf"],
+      ["Cline", "cline"],
+      ["Aider", "aider"],
     ];
     for (const [alias, expected] of cases) {
       expect(agentIconKey(alias), alias).toBe(expected);
     }
-    // Tightened short/generic aliases must not accidentally prefix-match unrelated custom bots.
+    // Tightened short/generic/human-name aliases must not accidentally prefix-match unrelated bots.
     for (const unrelated of [
+      "Devin Johnson",
+      "Cognition-Lab",
       "Museum",
       "Muse-Music",
       "MuseBot",
@@ -447,6 +515,13 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       "T3-Billing",
       "Hark-Monitor",
       "Harkness",
+      "Herdr-Ops",
+      "Conductor-Bus",
+      "Zed-Billing",
+      "Amp-Audio",
+      "Factory-Reset",
+      "Kiro-Test",
+      "Goose-Game",
       "agy-custom",
       "Orca-Release",
       "GPT-Helper",
@@ -476,7 +551,7 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
 
   test("GET /api/bot-avatar/:bot?theme=light|dark serves crisp contrast-safe Light and Dark variants", async () => {
     // Monochrome brand marks invert cleanly between Light (#FFFFFF plate + dark glyph) and Dark (dark plate + light glyph).
-    for (const name of ["OpenAI", "Grok Build", "Cursor", "Grok", "GitHub Copilot", "Cline", "Devin", "Hark Pro"]) {
+    for (const name of ["OpenAI", "Grok Build", "Cursor", "Grok", "GitHub Copilot", "Cline", "Devin", "Hark Pro", "Herdr", "Conductor", "Goose"]) {
       const lightRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=light`);
       const darkRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=dark`);
       expect(lightRes.status, `${name} light`).toBe(200);

@@ -178,11 +178,21 @@ describe("built-in agent icons and fallback font", () => {
     expect(agentIconKey("Muse")).toBe("muse");
     expect(agentIconKey("Devin")).toBe("devin");
     expect(agentIconKey("T3 Code")).toBe("t3-code");
+    expect(agentIconKey("Herdr")).toBe("herdr");
+    expect(agentIconKey("Conductor")).toBe("conductor");
     expect(agentIconKey("Hark Pro")).toBe("hark");
-    for (const n of ["ReleaseBot", "Museum", "Muse-Music", "Hermes-Shipping", "T3-Deploy", "Hark-Monitor", "Codexy", "Agent", "", "クロード"]) {
+    expect(agentIconKey("Zed")).toBe("zed");
+    expect(agentIconKey("Amp")).toBe("amp");
+    expect(agentIconKey("Factory")).toBe("factory");
+    expect(agentIconKey("Kiro")).toBe("kiro");
+    expect(agentIconKey("Goose")).toBe("goose");
+    expect(agentIconKey("Claude Duet")).toBe("claude");
+    expect(agentIconKey("OpenAI Dots")).toBe("openai");
+    for (const n of ["ReleaseBot", "Devin Johnson", "Museum", "Muse-Music", "Hermes-Shipping", "T3-Deploy", "Hark-Monitor", "Factory-Reset", "Codexy", "Agent", "", "クロード"]) {
       expect(agentIconKey(n), n).toBeNull();
     }
-    expect(AGENT_ICON_KEYS).toHaveLength(21);
+    expect(AGENT_ICON_KEYS).toHaveLength(28);
+    expect(AGENT_ICON_KEYS.slice(0, 2)).toEqual(["antigravity", "gemini"]);
     for (const k of AGENT_ICON_KEYS) {
       for (const theme of ["light", "dark"] as const) {
         const svg = agentIconSvg(k, theme)!;
