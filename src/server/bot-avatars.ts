@@ -330,8 +330,20 @@ export class BotAvatars {
   /** Built-in official brand icon for a known AI agent name, or null. */
   private agentAsset(name: string, theme: AgentIconTheme): AvatarAsset | null {
     const key = agentIconKey(name);
-    const svg = key ? agentIconSvg(key, theme) : null;
-    return svg && key ? svgAsset("agent", agentIconColor(key, theme), svg) : null;
+    if (!key) return null;
+    const svg = agentIconSvg(key, theme);
+    if (!svg) return null;
+    // Hash both Light and Dark SVG payloads together so ?v= invalidates whenever either theme variant changes.
+    const lightSvg = theme === "light" ? svg : agentIconSvg(key, "light")!;
+    const darkSvg = theme === "dark" ? svg : agentIconSvg(key, "dark")!;
+    const body = new TextEncoder().encode(svg);
+    return {
+      kind: "agent",
+      color: agentIconColor(key, theme),
+      contentType: "image/svg+xml; charset=utf-8",
+      body,
+      hash: hashOf(`${lightSvg}\0${darkSvg}`),
+    };
   }
 
   private build(name: string, theme: AgentIconTheme): AvatarAsset {

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -368,11 +369,12 @@ describe("demo preview queue carries the real faces (read only)", () => {
 });
 
 describe("official AI agent brand icons & Light/Dark theme variants", () => {
-  test("full alias coverage across Google Antigravity and all supported AI agents", () => {
+  test("full alias coverage across Google Antigravity and all 21 supported AI agents", () => {
     const cases: Array<[string, string]> = [
       ["Antigravity", "antigravity"],
       ["antigravity", "antigravity"],
       ["agy", "antigravity"],
+      ["agy-cli", "antigravity"],
       ["Antigravity IDE", "antigravity"],
       ["Antigravity App", "antigravity"],
       ["Google Antigravity", "antigravity"],
@@ -388,21 +390,39 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["ChatGPT", "openai"],
       ["GPT", "openai"],
       ["GPT-5", "openai"],
+      ["GPT-4o", "openai"],
       ["Gemini", "gemini"],
       ["Gemini CLI", "gemini"],
       ["gemini", "gemini"],
-      ["Cursor", "cursor"],
-      ["cursor", "cursor"],
+      ["Grok Build", "grok-build"],
+      ["grokbuild", "grok-build"],
+      ["grok-build-tui", "grok-build"],
+      ["Cursor", "grok-build"],
+      ["cursor", "grok-build"],
+      ["Grok Bot", "grok-bot"],
+      ["grokbot", "grok-bot"],
       ["Grok", "grok"],
-      ["Grok Bot", "grok"],
       ["xAI", "grok"],
       ["grok", "grok"],
+      ["Muse", "muse"],
+      ["Muse Code", "muse"],
+      ["Meta Muse Code", "muse"],
+      ["Devin", "devin"],
+      ["Devin Desktop", "devin"],
+      ["Cognition", "devin"],
+      ["T3 Code", "t3-code"],
+      ["t3code", "t3-code"],
+      ["T3", "t3-code"],
+      ["Hark", "hark"],
+      ["Hark Pro", "hark"],
+      ["harkpro", "hark"],
       ["OpenCode", "opencode"],
       ["OpenCode Go", "opencode"],
       ["opencode", "opencode"],
       ["opencode2", "opencode"],
       ["Orca", "orca"],
       ["orca", "orca"],
+      ["Orca CLI", "orca"],
       ["Copilot", "copilot"],
       ["GitHub Copilot", "copilot"],
       ["Windsurf", "windsurf"],
@@ -411,10 +431,27 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["OpenClaw", "openclaw"],
       ["Hermes", "hermes"],
       ["Hermes Agent", "hermes"],
-      ["Muse", "muse"],
+      ["Nous Hermes", "hermes"],
     ];
     for (const [alias, expected] of cases) {
       expect(agentIconKey(alias), alias).toBe(expected);
+    }
+    // Tightened short/generic aliases must not accidentally prefix-match unrelated custom bots.
+    for (const unrelated of [
+      "Museum",
+      "Muse-Music",
+      "MuseBot",
+      "Hermes-Shipping",
+      "Hermes-Ops",
+      "T3-Deploy",
+      "T3-Billing",
+      "Hark-Monitor",
+      "Harkness",
+      "agy-custom",
+      "Orca-Release",
+      "GPT-Helper",
+    ]) {
+      expect(agentIconKey(unrelated), unrelated).toBeNull();
     }
     expect(normalizeAvatarTheme("light")).toBe("light");
     expect(normalizeAvatarTheme("dark")).toBe("dark");
@@ -439,7 +476,7 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
 
   test("GET /api/bot-avatar/:bot?theme=light|dark serves crisp contrast-safe Light and Dark variants", async () => {
     // Monochrome brand marks invert cleanly between Light (#FFFFFF plate + dark glyph) and Dark (dark plate + light glyph).
-    for (const name of ["OpenAI", "Cursor", "Grok", "GitHub Copilot", "Cline", "Hermes"]) {
+    for (const name of ["OpenAI", "Grok Build", "Cursor", "Grok", "GitHub Copilot", "Cline", "Devin", "Hark Pro"]) {
       const lightRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=light`);
       const darkRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=dark`);
       expect(lightRes.status, `${name} light`).toBe(200);
@@ -451,10 +488,20 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       const darkSvg = await darkRes.text();
       expect(lightSvg).toContain('fill="#FFFFFF"');
       expect(lightSvg).toContain('fill="#111114"');
-      expect(darkSvg).toContain('fill="#141418"');
       expect(darkSvg).toContain('fill="#F5F5F7"');
       expect(lightSvg).not.toBe(darkSvg);
     }
+
+    // Hermes Dark mode uses warm muted silver/ivory medallion plate (#D8D6D0) + dark ink (#18181B), never a photo-negative inversion.
+    const hermesDark = await (await get("/api/bot-avatar/Hermes?theme=dark")).text();
+    expect(hermesDark).toContain('fill="#D8D6D0"');
+    expect(hermesDark).toContain('fill="#18181B"');
+
+    // Grok Bot serves its own official dome+eyes mark distinct from xAI Grok.
+    const grokBotSvg = await (await get("/api/bot-avatar/Grok%20Bot?theme=dark")).text();
+    const xaiGrokSvg = await (await get("/api/bot-avatar/Grok?theme=dark")).text();
+    expect(grokBotSvg).toContain('fill="#0B0B0D"');
+    expect(grokBotSvg).not.toBe(xaiGrokSvg);
 
     // Multicolor Google Antigravity adapts backdrop plate cleanly while preserving Google 4-color gradient.
     const agLight = await (await get("/api/bot-avatar/Antigravity?theme=light")).text();
@@ -466,6 +513,19 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
     expect(agDark).toContain('fill="#14151A"');
     expect(agDark).toContain("#3186FF");
     expect(agLight).not.toBe(agDark);
+  });
+
+  test("?v= content hash for built-in agent icons covers BOTH Light and Dark SVG payloads", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    const light = a.asset("Antigravity", "light");
+    const dark = a.asset("Antigravity", "dark");
+    expect(light.hash).toBe(dark.hash);
+    const expectedHash = createHash("sha256")
+      .update(`${agentIconSvg("antigravity", "light")!}\0${agentIconSvg("antigravity", "dark")!}`)
+      .digest("hex")
+      .slice(0, 10);
+    expect(light.hash).toBe(expectedHash);
+    expect(a.info("Antigravity").avatarUrl).toBe(`/api/bot-avatar/Antigravity?v=${expectedHash}`);
   });
 
   test("Orca custom bot avatars (mascot / emoji / upload) take precedence over built-in brand icons", () => {

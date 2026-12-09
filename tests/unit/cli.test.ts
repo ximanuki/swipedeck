@@ -157,7 +157,10 @@ describe("built-in agent icons and fallback font", () => {
     expect(agentIconKey("Codex")).toBe("codex");
     expect(agentIconKey("OpenAI")).toBe("openai");
     expect(agentIconKey("Gemini CLI")).toBe("gemini");
-    expect(agentIconKey("Cursor Agent")).toBe("cursor");
+    expect(agentIconKey("Grok Build")).toBe("grok-build");
+    expect(agentIconKey("grok-build-tui")).toBe("grok-build");
+    expect(agentIconKey("Cursor Agent")).toBe("grok-build");
+    expect(agentIconKey("Grok Bot")).toBe("grok-bot");
     expect(agentIconKey("OpenClaw")).toBe("openclaw");
     expect(agentIconKey("Hermes")).toBe("hermes");
     expect(agentIconKey("OpenCode Go")).toBe("opencode");
@@ -173,8 +176,13 @@ describe("built-in agent icons and fallback font", () => {
     expect(agentIconKey("Cline")).toBe("cline");
     expect(agentIconKey("Aider")).toBe("aider");
     expect(agentIconKey("Muse")).toBe("muse");
-    for (const n of ["ReleaseBot", "Museum", "Codexy", "Agent", "", "クロード"]) expect(agentIconKey(n)).toBeNull();
-    expect(AGENT_ICON_KEYS).toHaveLength(17);
+    expect(agentIconKey("Devin")).toBe("devin");
+    expect(agentIconKey("T3 Code")).toBe("t3-code");
+    expect(agentIconKey("Hark Pro")).toBe("hark");
+    for (const n of ["ReleaseBot", "Museum", "Muse-Music", "Hermes-Shipping", "T3-Deploy", "Hark-Monitor", "Codexy", "Agent", "", "クロード"]) {
+      expect(agentIconKey(n), n).toBeNull();
+    }
+    expect(AGENT_ICON_KEYS).toHaveLength(21);
     for (const k of AGENT_ICON_KEYS) {
       for (const theme of ["light", "dark"] as const) {
         const svg = agentIconSvg(k, theme)!;
