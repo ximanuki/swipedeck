@@ -181,7 +181,7 @@ export const TOOLS = [
           minLength: 1,
           maxLength: IDEMPOTENCY_KEY_MAX,
           description:
-            "Optional deduplication key (1..128 chars), scoped per agent across active and retained settled asks (last 500). Reusing a key returns the existing non-cancelled ask (deduplicated: true) instead of creating a duplicate card; cancelled asks may be re-created.",
+            "Optional deduplication key (1..128 chars), scoped per declared agent name (case-insensitive; defaults to SWIPEDECK_AGENT_NAME or \"Agent\") across active and retained settled asks (last 500). Reusing a key returns the existing non-cancelled ask (deduplicated: true) instead of creating a duplicate card; cancelled asks may be re-created.",
         },
         expiresAt: { type: "number", description: "Epoch ms for card expiry (countdown on the card). Default with wait or timeoutSeconds >= 5: now + timeoutSeconds." },
         wait: {
@@ -340,6 +340,7 @@ interface AskView {
   updatedAt?: number;
   session?: string;
   expiresAt?: number;
+  cancelOnExpiry?: boolean;
   idempotencyKey?: string;
   resolution: null | {
     status: string;
@@ -629,7 +630,9 @@ export function createMcpHandler(cfg: McpConfig) {
             const data = structuredFor(ask, { waitedSeconds, hint: PENDING_WAIT_HINT, ...baseExtra });
             return toolResult(data, readableFor(ask, { waitSliceEnded: true }));
           }
-          if (cancelOnTimeout) ask = (await http("DELETE", `/api/inbox/asks/${ask.id}`, undefined, signal)).ask as AskView;
+          if (cancelOnTimeout && (!deduplicated || ask.cancelOnExpiry === true)) {
+            ask = (await http("DELETE", `/api/inbox/asks/${ask.id}`, undefined, signal)).ask as AskView;
+          }
           const data = structuredFor(ask, {
             timedOut: true,
             waitedSeconds,

@@ -6,7 +6,7 @@
 // 5. UI askId copy control on Card Detail (Original sheet) & History sheet (inbox-only, never Orca) + JA/EN toast
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -443,6 +443,62 @@ describe("2. 180s MCP host timeout-safe wait architecture (110s RPC cap + card-l
     expect(down2.get(aKeep.id)!.status).toBe("pending");
     down2.dispose();
   });
+
+  test("P1-1 R2: expiry sweep backs off exponentially on store write failure (no 1ms spin) and auto-cancels after disk recovers", async () => {
+    const sdir = join(dir, "expiry-backoff-ro");
+    mkdirSync(sdir, { recursive: true });
+    const storePath = join(sdir, "inbox.json");
+    let skewMs = 0;
+    const logs: string[] = [];
+    const box = new GenericInbox({
+      storePath,
+      register: () => null,
+      now: () => Date.now() + skewMs,
+      log: (m) => logs.push(m),
+    });
+
+    try {
+      const created = box.create({ title: "Backoff on EACCES", timeoutSeconds: 5, cancelOnTimeout: true }).ask;
+      expect(created.cancelOnExpiry).toBe(true);
+
+      // Simulate disk outage (read-only directory) right as the ask expires
+      chmodSync(sdir, 0o555);
+      skewMs = 5_100;
+
+      // First sweep attempt fails, logs once, and arms exponential backoff (1000 ms -> 2000 ms)
+      expect(box.sweepExpired()).toBe(0);
+      const afterFirstFail = logs.filter((l) => l.includes("expiry sweep failed")).length;
+      expect(afterFirstFail).toBe(1);
+
+      // Read paths during the backoff window must NOT hammer disk or emit extra failure logs
+      for (let i = 0; i < 20; i++) {
+        expect(box.get(created.id)!.status).toBe("pending");
+        expect(box.query({ status: "pending" })).toHaveLength(1);
+        expect(box.pendingCards()).toHaveLength(1);
+        expect(box.pendingCount).toBe(1);
+      }
+      expect(logs.filter((l) => l.includes("expiry sweep failed")).length).toBe(1);
+
+      // Over ~1.5s, timer fires only once more (at ~1000ms) instead of spinning at 1ms (~1500x)
+      await Bun.sleep(1_500);
+      const sweepFails = logs.filter((l) => l.includes("expiry sweep failed")).length;
+      expect(sweepFails).toBeGreaterThanOrEqual(2);
+      expect(sweepFails).toBeLessThanOrEqual(3);
+      expect(box.get(created.id)!.status).toBe("pending");
+
+      // Restore write permissions: the backed-off timer (~2000ms after the 1000ms retry) must auto-cancel without manual calls!
+      chmodSync(sdir, 0o755);
+      const deadline = Date.now() + 4_000;
+      while (Date.now() < deadline && box.get(created.id)!.status === "pending") {
+        await Bun.sleep(50);
+      }
+      expect(box.get(created.id)!.status).toBe("cancelled");
+      expect(box.pendingCount).toBe(0);
+    } finally {
+      chmodSync(sdir, 0o755);
+      box.dispose();
+    }
+  }, 15_000);
 });
 
 describe("3. idempotencyKey deduplication across pending / answered / clarify / comment / cancelled / restart", () => {
@@ -557,6 +613,43 @@ describe("3. idempotencyKey deduplication across pending / answered / clarify / 
     expect(claude2.result.structuredContent.askId).toBe(claudeId);
     expect(claude2.result.structuredContent.deduplicated).toBe(true);
     expect(app.inbox!.pendingCount).toBe(2);
+  });
+
+  test("P2-1 R2: deduplicated retry with cancelOnTimeout:true does not DELETE an ask created without cancelOnTimeout", async () => {
+    const app = makeApp();
+    const h = makeDirectMcpHandler(app, 110);
+
+    const first = (await h.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "ask_owner",
+        arguments: { agent: "Antigravity", title: "Keep open original", idempotencyKey: "no-cancel-orig", wait: false },
+      },
+    })) as Json;
+    const askId = first.result.structuredContent.askId as string;
+
+    const retry = (await h.handle({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "ask_owner",
+        arguments: {
+          agent: "Antigravity",
+          title: "Retry with cancelOnTimeout",
+          idempotencyKey: "no-cancel-orig",
+          wait: true,
+          timeoutSeconds: 0.15,
+          cancelOnTimeout: true,
+        },
+      },
+    })) as Json;
+    expect(retry.result.structuredContent.askId).toBe(askId);
+    expect(retry.result.structuredContent.deduplicated).toBe(true);
+    expect(retry.result.structuredContent.status).toBe("pending");
+    expect(app.inbox!.get(askId)!.status).toBe("pending");
   });
 });
 

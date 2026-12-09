@@ -76,6 +76,9 @@ export const INBOX_IDEMPOTENCY_KEY_MAX = 128;
 /** Query limit bounds for GET /api/inbox/asks & MCP list_asks. */
 export const INBOX_LIST_LIMIT_DEFAULT = 20;
 export const INBOX_LIST_LIMIT_MAX = 100;
+/** Exponential backoff bounds when an expiry sweep fails to persist to disk. */
+export const INBOX_SWEEP_BACKOFF_BASE_MS = 1_000;
+export const INBOX_SWEEP_BACKOFF_MAX_MS = 60_000;
 
 /** Display name when the agent sends none (or nothing usable). */
 export const DEFAULT_AGENT_NAME = "Agent";
@@ -215,6 +218,10 @@ export interface GenericInboxOptions {
   register: InboxRegister;
   log?: (msg: string) => void;
   now?: () => number;
+  /** Initial backoff (ms) after a failed expiry sweep write (default 1000 ms; tests may lower). */
+  sweepBackoffBaseMs?: number;
+  /** Maximum backoff (ms) after repeated failed expiry sweep writes (default 60000 ms). */
+  sweepBackoffMaxMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -651,12 +658,24 @@ export class GenericInbox {
   private log: (msg: string) => void;
   private now: () => number;
   private expiryTimer: ReturnType<typeof setTimeout> | null = null;
+  private sweepBackoffBaseMs: number;
+  private sweepBackoffMaxMs: number;
+  private sweepFailureBackoffMs = 0;
+  private sweepBackoffUntil = 0;
 
   constructor(opts: GenericInboxOptions) {
     this.storePath = resolveInboxStorePath(opts.storePath);
     this.register = opts.register;
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? Date.now;
+    this.sweepBackoffBaseMs =
+      typeof opts.sweepBackoffBaseMs === "number" && Number.isFinite(opts.sweepBackoffBaseMs) && opts.sweepBackoffBaseMs >= 10
+        ? Math.floor(opts.sweepBackoffBaseMs)
+        : INBOX_SWEEP_BACKOFF_BASE_MS;
+    this.sweepBackoffMaxMs =
+      typeof opts.sweepBackoffMaxMs === "number" && Number.isFinite(opts.sweepBackoffMaxMs) && opts.sweepBackoffMaxMs >= this.sweepBackoffBaseMs
+        ? Math.floor(opts.sweepBackoffMaxMs)
+        : Math.max(this.sweepBackoffBaseMs, INBOX_SWEEP_BACKOFF_MAX_MS);
     this.load();
   }
 
@@ -683,8 +702,9 @@ export class GenericInbox {
       }
     }
     if (!Number.isFinite(earliest)) return;
+    const now = this.now();
     const MAX_DELAY_MS = 2_147_483_647;
-    const delay = Math.min(MAX_DELAY_MS, Math.max(1, earliest - this.now()));
+    const delay = Math.min(MAX_DELAY_MS, Math.max(1, earliest - now, this.sweepBackoffUntil - now));
     const timer = setTimeout(() => {
       this.expiryTimer = null;
       this.sweepExpired();
@@ -699,17 +719,27 @@ export class GenericInbox {
   /**
    * Withdraws any pending asks opted into `cancelOnExpiry: true` whose `expiresAt` has passed.
    * Persists atomically, wakes all waiters with status "cancelled", and emits ask_resolved for SSE.
-   * Asks without `cancelOnExpiry: true` are never auto-cancelled.
+   * On store write failure, applies exponential backoff (1s -> 60s) so neither the background timer
+   * nor read paths spin against a failing disk. Asks without `cancelOnExpiry: true` are never auto-cancelled.
    */
   sweepExpired(now = this.now()): number {
     if (this.storeReadOnly) return 0;
+    if (this.sweepBackoffUntil > now) return 0;
     const expired: StoredAsk[] = [];
     for (const a of this.asks.values()) {
       if (a.status === "pending" && a.cancelOnExpiry === true && typeof a.expiresAt === "number" && now >= a.expiresAt) {
         expired.push(a);
       }
     }
+    if (expired.length === 0) {
+      if (this.sweepFailureBackoffMs > 0) {
+        this.sweepFailureBackoffMs = 0;
+        this.sweepBackoffUntil = 0;
+      }
+      return 0;
+    }
     let count = 0;
+    let failed = false;
     for (const rec of expired) {
       try {
         this.settle(rec, {
@@ -719,10 +749,22 @@ export class GenericInbox {
         });
         count++;
       } catch (e) {
-        this.log(`[inbox] expiry sweep failed for #${rec.itemNumber}: ${(e as Error).message.slice(0, 120)}`);
+        failed = true;
+        this.sweepFailureBackoffMs = this.sweepFailureBackoffMs
+          ? Math.min(this.sweepFailureBackoffMs * 2, this.sweepBackoffMaxMs)
+          : this.sweepBackoffBaseMs;
+        this.sweepBackoffUntil = now + this.sweepFailureBackoffMs;
+        this.log(
+          `[inbox] expiry sweep failed for #${rec.itemNumber} (backing off ${this.sweepFailureBackoffMs}ms): ${(e as Error).message.slice(0, 120)}`,
+        );
+        break;
       }
     }
-    if (count > 0) this.armExpiryTimer();
+    if (!failed) {
+      this.sweepFailureBackoffMs = 0;
+      this.sweepBackoffUntil = 0;
+    }
+    if (count > 0 || failed) this.armExpiryTimer();
     return count;
   }
 
@@ -1011,6 +1053,8 @@ export class GenericInbox {
       this.nextItemNumber = prevItemNumber;
       throw e;
     }
+    this.sweepFailureBackoffMs = 0;
+    this.sweepBackoffUntil = 0;
     if (rec.cancelOnExpiry) this.armExpiryTimer();
     this.emit({ type: "ask_created", askId: id, cardId: `${CARD_PREFIX}${id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title });
     return { ask: this.view(rec), warnings, deduplicated: false };
