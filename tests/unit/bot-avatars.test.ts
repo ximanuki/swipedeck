@@ -369,7 +369,8 @@ describe("demo preview queue carries the real faces (read only)", () => {
 });
 
 describe("official AI agent brand icons & Light/Dark theme variants", () => {
-  test("brand-family roster order places Google Antigravity and Google Gemini adjacent at top", () => {
+  test("brand-family roster order has exact 25 official brand sets with Google Antigravity and Google Gemini adjacent at top", () => {
+    expect(AGENT_ICON_KEYS).toHaveLength(25);
     expect(AGENT_ICON_KEYS).toEqual([
       // 1. Google
       "antigravity",
@@ -386,14 +387,12 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       "grok",
       // 5. Personal / Cloud Autonomous Agents
       "muse",
-      "hark",
       "devin",
       "openclaw",
       "hermes",
       // 6. Multi-Agent Orchestrators & Workspaces
       "orca",
       "t3-code",
-      "herdr",
       "conductor",
       // 7. Coding Agents & AI Editors
       "opencode",
@@ -405,11 +404,10 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       "goose",
       "windsurf",
       "cline",
-      "aider",
     ]);
   });
 
-  test("full alias coverage across Google Antigravity and all 28 supported AI agents", () => {
+  test("full alias coverage across all 26 approved tools (25 brand sets) and rejection of removed/unrelated names", () => {
     const cases: Array<[string, string]> = [
       ["Antigravity", "antigravity"],
       ["antigravity", "antigravity"],
@@ -420,19 +418,26 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["Google Antigravity", "antigravity"],
       ["Gemini", "gemini"],
       ["Gemini CLI", "gemini"],
-      ["gemini", "gemini"],
+      ["gemini-cli", "gemini"],
+      ["Google Gemini", "gemini"],
+      ["Google Gemini CLI", "gemini"],
       ["Claude Code", "claude-code"],
       ["claudecode", "claude-code"],
       ["Claude", "claude"],
       ["claude", "claude"],
-      ["Claude Duet", "claude"],
+      ["Claude Desktop", "claude"],
+      ["claude-desktop", "claude"],
       ["Anthropic", "claude"],
       ["Codex", "codex"],
       ["codex", "codex"],
       ["OpenAI Codex", "codex"],
       ["OpenAI", "openai"],
       ["OpenAI Dots", "openai"],
+      ["openai-dots", "openai"],
       ["ChatGPT Dots", "openai"],
+      ["chatgpt-dots", "openai"],
+      ["Dots", "openai"],
+      ["dots", "openai"],
       ["ChatGPT", "openai"],
       ["GPT", "openai"],
       ["GPT-5", "openai"],
@@ -449,12 +454,12 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["grok", "grok"],
       ["Muse", "muse"],
       ["Muse Code", "muse"],
+      ["muse-code", "muse"],
+      ["Meta Muse", "muse"],
       ["Meta Muse Code", "muse"],
-      ["Hark", "hark"],
-      ["Hark Pro", "hark"],
-      ["harkpro", "hark"],
       ["Devin", "devin"],
       ["Devin Desktop", "devin"],
+      ["devin-desktop", "devin"],
       ["Devin AI", "devin"],
       ["Cognition", "devin"],
       ["Cognition AI", "devin"],
@@ -466,11 +471,9 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["orca", "orca"],
       ["Orca CLI", "orca"],
       ["T3 Code", "t3-code"],
+      ["t3-code", "t3-code"],
       ["t3code", "t3-code"],
       ["T3", "t3-code"],
-      ["Herdr", "herdr"],
-      ["herdr-cli", "herdr"],
-      ["herdr-agent", "herdr"],
       ["Conductor", "conductor"],
       ["conductor-build", "conductor"],
       ["OpenCode", "opencode"],
@@ -478,7 +481,11 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["opencode", "opencode"],
       ["opencode2", "opencode"],
       ["Copilot", "copilot"],
+      ["Copilot CLI", "copilot"],
+      ["Copilot Agent", "copilot"],
       ["GitHub Copilot", "copilot"],
+      ["GitHub Copilot CLI", "copilot"],
+      ["gh-copilot", "copilot"],
       ["Zed", "zed"],
       ["Zed IDE", "zed"],
       ["Zed Editor", "zed"],
@@ -489,6 +496,9 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["Factory", "factory"],
       ["Factory AI", "factory"],
       ["Factory Droid", "factory"],
+      ["Droid", "factory"],
+      ["droid", "factory"],
+      ["Droid CLI", "factory"],
       ["Kiro", "kiro"],
       ["Kiro IDE", "kiro"],
       ["AWS Kiro", "kiro"],
@@ -497,13 +507,23 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["Block Goose", "goose"],
       ["Windsurf", "windsurf"],
       ["Cline", "cline"],
-      ["Aider", "aider"],
     ];
     for (const [alias, expected] of cases) {
       expect(agentIconKey(alias), alias).toBe(expected);
     }
-    // Tightened short/generic/human-name aliases must not accidentally prefix-match unrelated bots.
+    // Removed brand IDs and aliases must NOT map to any built-in brand icon.
+    for (const removed of ["hark", "Hark Pro", "harkpro", "herdr", "Herdr", "herdr-cli", "aider", "Aider", "claude-duet", "Claude Duet"]) {
+      expect(agentIconKey(removed), `removed: ${removed}`).toBeNull();
+    }
+    for (const removedKey of ["hark", "herdr", "aider"]) {
+      expect(agentIconSvg(removedKey, "light")).toBeNull();
+      expect(agentIconSvg(removedKey, "dark")).toBeNull();
+    }
+    // Tightened short/generic/human-name/multi-vendor aliases must not accidentally prefix-match unrelated bots.
     for (const unrelated of [
+      "Copilot Studio",
+      "Microsoft Copilot",
+      "copilot-studio",
       "Devin Johnson",
       "Cognition-Lab",
       "Museum",
@@ -513,13 +533,13 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       "Hermes-Ops",
       "T3-Deploy",
       "T3-Billing",
-      "Hark-Monitor",
-      "Harkness",
-      "Herdr-Ops",
       "Conductor-Bus",
       "Zed-Billing",
       "Amp-Audio",
       "Factory-Reset",
+      "Android",
+      "DroidCam",
+      "Dots-Game",
       "Kiro-Test",
       "Goose-Game",
       "agy-custom",
@@ -534,24 +554,27 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
     expect(normalizeAvatarTheme("invalid")).toBe("dark");
   });
 
-  test("every official SVG passes strict security checks (no scripts, event handlers, or external URLs)", () => {
+  test("all 50 official SVGs (25 brands × Light/Dark) pass strict security checks (no scripts, event handlers, foreignObject, or external URLs)", () => {
+    let renderedCount = 0;
     for (const key of AGENT_ICON_KEYS) {
       for (const theme of ["light", "dark"] as const) {
         const svg = agentIconSvg(key, theme)!;
+        renderedCount++;
         expect(svg.length, `${key}:${theme}`).toBeGreaterThan(200);
         expect(svg).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">');
         expect(svg).toEndWith("</svg>");
-        expect(svg).not.toMatch(/<script|onload=|onerror=|onclick=|href=|javascript:|@import/i);
+        expect(svg).not.toMatch(/<script|<foreignObject|<iframe|<object|<embed|<image|<use\b|\son[a-z]+\s*=|href=|javascript:|@import/i);
         const withoutXmlns = svg.replace(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g, "");
         expect(withoutXmlns, `${key}:${theme} external URL`).not.toMatch(/https?:\/\//i);
         expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
       }
     }
+    expect(renderedCount).toBe(50);
   });
 
   test("GET /api/bot-avatar/:bot?theme=light|dark serves crisp contrast-safe Light and Dark variants", async () => {
     // Monochrome brand marks invert cleanly between Light (#FFFFFF plate + dark glyph) and Dark (dark plate + light glyph).
-    for (const name of ["OpenAI", "Grok Build", "Cursor", "Grok", "GitHub Copilot", "Cline", "Devin", "Hark Pro", "Herdr", "Conductor", "Goose"]) {
+    for (const name of ["OpenAI", "OpenAI Dots", "Grok Build", "Cursor", "Grok", "GitHub Copilot", "Cline", "Devin", "Conductor", "Goose"]) {
       const lightRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=light`);
       const darkRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=dark`);
       expect(lightRes.status, `${name} light`).toBe(200);
