@@ -1,8 +1,10 @@
 // 回答履歴 (answer history) — Wave 2 scaffold, wired to a sheet in Wave 3.
 // GET /api/history -> newest-first list of settled cards with a source badge and kind. Text only.
 
+import { isValidBotName } from "../../shared/bot-name";
 import type { HistoryKind, HistoryRecord, HistorySource } from "../../shared/types";
 import { fetchHistory } from "../api";
+import { avatarImg } from "../avatars";
 import { t } from "../i18n";
 import { bindBackdropDismiss } from "../backdrop";
 import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
@@ -36,6 +38,7 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
   li.setAttribute("data-testid", `history-${r.id}`);
   const head = document.createElement("div");
   head.className = "hist-head";
+  if (r.agent && isValidBotName(r.agent)) head.appendChild(avatarImg(r.agent, "bot-av-hist"));
   const badge = document.createElement("span");
   badge.className = `hist-src src-${r.source}`;
   badge.textContent = r.source === "sandbox" ? t("history.source.sandbox") : SOURCE_LABEL[r.source] ?? r.source;

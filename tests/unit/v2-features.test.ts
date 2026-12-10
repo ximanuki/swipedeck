@@ -106,5 +106,82 @@ describe("Wave 3 helpers", () => {
     i18n.setLocale("en", { persist: false });
     history.renderHistoryList(list as unknown as HTMLElement, [record], 1_700_000_000_000);
     expect(list.querySelector(".hist-kind")?.textContent).toBe("Decision");
+    expect(list.querySelector(".bot-av-hist")).not.toBeNull();
+  });
+
+  test("history rows omit avatar image when agent name is empty or invalid (prevents 400 requests)", () => {
+    for (const badAgent of ["", "   ", "-flag", "../passwd", "a<b"]) {
+      const row = history.historyRow(
+        {
+          id: `hist-${badAgent}`,
+          cardId: "inbox:99",
+          source: "inbox",
+          agent: badAgent,
+          itemNumber: 1,
+          title: "Invalid agent test",
+          kind: "decide",
+          summary: "Done",
+          answeredAt: 1_700_000_000_000,
+        },
+        1_700_000_000_000,
+      );
+      expect(row.querySelector("img"), JSON.stringify(badAgent)).toBeNull();
+    }
+    const validRow = history.historyRow(
+      {
+        id: "hist-valid",
+        cardId: "inbox:100",
+        source: "inbox",
+        agent: "Antigravity",
+        itemNumber: 2,
+        title: "Valid agent test",
+        kind: "decide",
+        summary: "Done",
+        answeredAt: 1_700_000_000_000,
+      },
+      1_700_000_000_000,
+    );
+    expect(validRow.querySelector("img.bot-av-hist")).not.toBeNull();
+  });
+
+  test("history rows render official avatar + MCP askId copy pill for inbox items and NEVER copy pill for Orca items", () => {
+    const askHex = "a1b2c3d4e5f60718293a4b5c";
+    const inboxRow = history.historyRow(
+      {
+        id: "hist-inbox-coexist",
+        cardId: `inbox:${askHex}`,
+        source: "inbox",
+        agent: "Google Antigravity",
+        itemNumber: 12,
+        title: "Approve production deploy",
+        kind: "decide",
+        summary: "Shipped",
+        answeredAt: 1_700_000_000_000,
+      },
+      1_700_000_000_000,
+    );
+    const inboxAv = inboxRow.querySelector("img.bot-av-hist") as HTMLImageElement | null;
+    expect(inboxAv).not.toBeNull();
+    expect(inboxAv?.src).toContain("/api/bot-avatar/Google%20Antigravity?theme=");
+    const copyBtn = inboxRow.querySelector(".hist-meta button");
+    expect(copyBtn).not.toBeNull();
+    expect(copyBtn?.getAttribute("data-testid")).toBe(`history-askid-copy-${askHex}`);
+
+    const orcaRow = history.historyRow(
+      {
+        id: "hist-orca-no-copy",
+        cardId: `inbox:${askHex}`,
+        source: "orca",
+        agent: "Orca",
+        itemNumber: 42,
+        title: "Orca orchestration decision",
+        kind: "decide",
+        summary: "Approved",
+        answeredAt: 1_700_000_000_000,
+      },
+      1_700_000_000_000,
+    );
+    expect(orcaRow.querySelector("img.bot-av-hist")).not.toBeNull();
+    expect(orcaRow.querySelector(".hist-meta")).toBeNull();
   });
 });

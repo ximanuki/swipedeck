@@ -34,7 +34,7 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import type { ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
 import { renderQrSvg } from "../shared/qr";
-import { BotAvatars, serveBotAvatar } from "./bot-avatars";
+import { BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
 import { loadConfigEnv } from "./config-env";
 import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
 import { EventHub } from "./events";
@@ -858,7 +858,9 @@ export function createApp(opts: AppOptions = {}): App {
         if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
         return json(demoShare.stop());
       }
-      if (method === "GET" && path.startsWith("/api/bot-avatar/")) return serveBotAvatar(path.slice("/api/bot-avatar/".length), avatars, SECURITY_HEADERS);
+      if (method === "GET" && path.startsWith("/api/bot-avatar/")) {
+        return serveBotAvatar(path.slice("/api/bot-avatar/".length), avatars, SECURITY_HEADERS, normalizeAvatarTheme(url.searchParams.get("theme")));
+      }
       if ((method === "GET" || method === "HEAD") && path.startsWith("/api/media/")) return serveMedia(path.slice("/api/media/".length), req);
       if ((method === "GET" || method === "HEAD") && path.startsWith("/api/sandbox-media/")) {
         return serveSandboxMedia(path.slice("/api/sandbox-media/".length), req, publicDir);

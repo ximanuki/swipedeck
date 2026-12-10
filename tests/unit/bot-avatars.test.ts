@@ -1,8 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  AGENT_ICON_KEYS,
+  agentIconKey,
+  agentIconSvg,
   AVATAR_SVG_CSP,
   BotAvatars,
   DEFAULT_AVATAR_BG,
@@ -13,6 +17,7 @@ import {
   isSafeMascotSvg,
   isValidBotParam,
   MASCOT_CODES,
+  normalizeAvatarTheme,
   renderMascot,
   validColor,
 } from "../../src/server/bot-avatars";
@@ -360,5 +365,279 @@ describe("demo preview queue carries the real faces (read only)", () => {
     const j = (await r.json()) as { bots: Array<{ name: string; avatarKind?: string }> };
     expect(j.bots.every((b) => typeof b.avatarKind === "string")).toBe(true);
     expect(j.bots.find((b) => b.name === "BuildBot")!.avatarKind).toBe("mascot");
+  });
+});
+
+describe("official AI agent brand icons & Light/Dark theme variants", () => {
+  test("brand-family roster order has exact 25 official brand sets with Google Antigravity and Google Gemini adjacent at top", () => {
+    expect(AGENT_ICON_KEYS).toHaveLength(25);
+    expect(AGENT_ICON_KEYS).toEqual([
+      // 1. Google
+      "antigravity",
+      "gemini",
+      // 2. Anthropic
+      "claude-code",
+      "claude",
+      // 3. OpenAI
+      "codex",
+      "openai",
+      // 4. xAI / SpaceX
+      "grok-build",
+      "grok-bot",
+      "grok",
+      // 5. Personal / Cloud Autonomous Agents
+      "muse",
+      "devin",
+      "openclaw",
+      "hermes",
+      // 6. Multi-Agent Orchestrators & Workspaces
+      "orca",
+      "t3-code",
+      "conductor",
+      // 7. Coding Agents & AI Editors
+      "opencode",
+      "copilot",
+      "zed",
+      "amp",
+      "factory",
+      "kiro",
+      "goose",
+      "windsurf",
+      "cline",
+    ]);
+  });
+
+  test("full alias coverage across all 26 approved tools (25 brand sets) and rejection of removed/unrelated names", () => {
+    const cases: Array<[string, string]> = [
+      ["Antigravity", "antigravity"],
+      ["antigravity", "antigravity"],
+      ["agy", "antigravity"],
+      ["agy-cli", "antigravity"],
+      ["Antigravity IDE", "antigravity"],
+      ["Antigravity App", "antigravity"],
+      ["Google Antigravity", "antigravity"],
+      ["Gemini", "gemini"],
+      ["Gemini CLI", "gemini"],
+      ["gemini-cli", "gemini"],
+      ["Google Gemini", "gemini"],
+      ["Google Gemini CLI", "gemini"],
+      ["Claude Code", "claude-code"],
+      ["claudecode", "claude-code"],
+      ["Claude", "claude"],
+      ["claude", "claude"],
+      ["Claude Desktop", "claude"],
+      ["claude-desktop", "claude"],
+      ["Anthropic", "claude"],
+      ["Codex", "codex"],
+      ["codex", "codex"],
+      ["OpenAI Codex", "codex"],
+      ["OpenAI", "openai"],
+      ["OpenAI Dots", "openai"],
+      ["openai-dots", "openai"],
+      ["ChatGPT Dots", "openai"],
+      ["chatgpt-dots", "openai"],
+      ["Dots", "openai"],
+      ["dots", "openai"],
+      ["ChatGPT", "openai"],
+      ["GPT", "openai"],
+      ["GPT-5", "openai"],
+      ["GPT-4o", "openai"],
+      ["Grok Build", "grok-build"],
+      ["grokbuild", "grok-build"],
+      ["grok-build-tui", "grok-build"],
+      ["Cursor", "grok-build"],
+      ["cursor", "grok-build"],
+      ["Grok Bot", "grok-bot"],
+      ["grokbot", "grok-bot"],
+      ["Grok", "grok"],
+      ["xAI", "grok"],
+      ["grok", "grok"],
+      ["Muse", "muse"],
+      ["Muse Code", "muse"],
+      ["muse-code", "muse"],
+      ["Meta Muse", "muse"],
+      ["Meta Muse Code", "muse"],
+      ["Devin", "devin"],
+      ["Devin Desktop", "devin"],
+      ["devin-desktop", "devin"],
+      ["Devin AI", "devin"],
+      ["Cognition", "devin"],
+      ["Cognition AI", "devin"],
+      ["OpenClaw", "openclaw"],
+      ["Hermes", "hermes"],
+      ["Hermes Agent", "hermes"],
+      ["Nous Hermes", "hermes"],
+      ["Orca", "orca"],
+      ["orca", "orca"],
+      ["Orca CLI", "orca"],
+      ["T3 Code", "t3-code"],
+      ["t3-code", "t3-code"],
+      ["t3code", "t3-code"],
+      ["T3", "t3-code"],
+      ["Conductor", "conductor"],
+      ["conductor-build", "conductor"],
+      ["OpenCode", "opencode"],
+      ["OpenCode Go", "opencode"],
+      ["opencode", "opencode"],
+      ["opencode2", "opencode"],
+      ["Copilot", "copilot"],
+      ["Copilot CLI", "copilot"],
+      ["Copilot Agent", "copilot"],
+      ["GitHub Copilot", "copilot"],
+      ["GitHub Copilot CLI", "copilot"],
+      ["gh-copilot", "copilot"],
+      ["Zed", "zed"],
+      ["Zed IDE", "zed"],
+      ["Zed Editor", "zed"],
+      ["Amp", "amp"],
+      ["Amp Code", "amp"],
+      ["ampcode", "amp"],
+      ["Sourcegraph Amp", "amp"],
+      ["Factory", "factory"],
+      ["Factory AI", "factory"],
+      ["Factory Droid", "factory"],
+      ["Droid", "factory"],
+      ["droid", "factory"],
+      ["Droid CLI", "factory"],
+      ["Kiro", "kiro"],
+      ["Kiro IDE", "kiro"],
+      ["AWS Kiro", "kiro"],
+      ["Goose", "goose"],
+      ["Goose CLI", "goose"],
+      ["Block Goose", "goose"],
+      ["Windsurf", "windsurf"],
+      ["Cline", "cline"],
+    ];
+    for (const [alias, expected] of cases) {
+      expect(agentIconKey(alias), alias).toBe(expected);
+    }
+    // Removed brand IDs and aliases must NOT map to any built-in brand icon.
+    for (const removed of ["hark", "Hark Pro", "harkpro", "herdr", "Herdr", "herdr-cli", "aider", "Aider", "claude-duet", "Claude Duet"]) {
+      expect(agentIconKey(removed), `removed: ${removed}`).toBeNull();
+    }
+    for (const removedKey of ["hark", "herdr", "aider"]) {
+      expect(agentIconSvg(removedKey, "light")).toBeNull();
+      expect(agentIconSvg(removedKey, "dark")).toBeNull();
+    }
+    // Tightened short/generic/human-name/multi-vendor aliases must not accidentally prefix-match unrelated bots.
+    for (const unrelated of [
+      "Copilot Studio",
+      "Microsoft Copilot",
+      "copilot-studio",
+      "Devin Johnson",
+      "Cognition-Lab",
+      "Museum",
+      "Muse-Music",
+      "MuseBot",
+      "Hermes-Shipping",
+      "Hermes-Ops",
+      "T3-Deploy",
+      "T3-Billing",
+      "Conductor-Bus",
+      "Zed-Billing",
+      "Amp-Audio",
+      "Factory-Reset",
+      "Android",
+      "DroidCam",
+      "Dots-Game",
+      "Kiro-Test",
+      "Goose-Game",
+      "agy-custom",
+      "Orca-Release",
+      "GPT-Helper",
+    ]) {
+      expect(agentIconKey(unrelated), unrelated).toBeNull();
+    }
+    expect(normalizeAvatarTheme("light")).toBe("light");
+    expect(normalizeAvatarTheme("dark")).toBe("dark");
+    expect(normalizeAvatarTheme(null)).toBe("dark");
+    expect(normalizeAvatarTheme("invalid")).toBe("dark");
+  });
+
+  test("all 50 official SVGs (25 brands × Light/Dark) pass strict security checks (no scripts, event handlers, foreignObject, or external URLs)", () => {
+    let renderedCount = 0;
+    for (const key of AGENT_ICON_KEYS) {
+      for (const theme of ["light", "dark"] as const) {
+        const svg = agentIconSvg(key, theme)!;
+        renderedCount++;
+        expect(svg.length, `${key}:${theme}`).toBeGreaterThan(200);
+        expect(svg).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">');
+        expect(svg).toEndWith("</svg>");
+        expect(svg).not.toMatch(/<script|<foreignObject|<iframe|<object|<embed|<image|<use\b|\son[a-z]+\s*=|href=|javascript:|@import/i);
+        const withoutXmlns = svg.replace(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g, "");
+        expect(withoutXmlns, `${key}:${theme} external URL`).not.toMatch(/https?:\/\//i);
+        expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
+      }
+    }
+    expect(renderedCount).toBe(50);
+  });
+
+  test("GET /api/bot-avatar/:bot?theme=light|dark serves crisp contrast-safe Light and Dark variants", async () => {
+    // Monochrome brand marks invert cleanly between Light (#FFFFFF plate + dark glyph) and Dark (dark plate + light glyph).
+    for (const name of ["OpenAI", "OpenAI Dots", "Grok Build", "Cursor", "Grok", "GitHub Copilot", "Cline", "Devin", "Conductor", "Goose"]) {
+      const lightRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=light`);
+      const darkRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=dark`);
+      expect(lightRes.status, `${name} light`).toBe(200);
+      expect(darkRes.status, `${name} dark`).toBe(200);
+      expect(lightRes.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
+      expect(darkRes.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
+      expect(lightRes.headers.get("content-security-policy")).toBe(AVATAR_SVG_CSP);
+      const lightSvg = await lightRes.text();
+      const darkSvg = await darkRes.text();
+      expect(lightSvg).toContain('fill="#FFFFFF"');
+      expect(lightSvg).toContain('fill="#111114"');
+      expect(darkSvg).toContain('fill="#F5F5F7"');
+      expect(lightSvg).not.toBe(darkSvg);
+    }
+
+    // Hermes Dark mode uses warm muted silver/ivory medallion plate (#D8D6D0) + dark ink (#18181B), never a photo-negative inversion.
+    const hermesDark = await (await get("/api/bot-avatar/Hermes?theme=dark")).text();
+    expect(hermesDark).toContain('fill="#D8D6D0"');
+    expect(hermesDark).toContain('fill="#18181B"');
+
+    // Grok Bot serves its own official dome+eyes mark distinct from xAI Grok.
+    const grokBotSvg = await (await get("/api/bot-avatar/Grok%20Bot?theme=dark")).text();
+    const xaiGrokSvg = await (await get("/api/bot-avatar/Grok?theme=dark")).text();
+    expect(grokBotSvg).toContain('fill="#0B0B0D"');
+    expect(grokBotSvg).not.toBe(xaiGrokSvg);
+
+    // Multicolor Google Antigravity adapts backdrop plate cleanly while preserving Google 4-color gradient.
+    const agLight = await (await get("/api/bot-avatar/Antigravity?theme=light")).text();
+    const agDark = await (await get("/api/bot-avatar/agy?theme=dark")).text();
+    expect(agLight).toContain('fill="#FFFFFF"');
+    expect(agLight).toContain("#3186FF");
+    expect(agLight).toContain("#FC413D");
+    expect(agLight).toContain("#00B95C");
+    expect(agDark).toContain('fill="#14151A"');
+    expect(agDark).toContain("#3186FF");
+    expect(agLight).not.toBe(agDark);
+  });
+
+  test("?v= content hash for built-in agent icons covers BOTH Light and Dark SVG payloads", () => {
+    const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+    const light = a.asset("Antigravity", "light");
+    const dark = a.asset("Antigravity", "dark");
+    expect(light.hash).toBe(dark.hash);
+    const expectedHash = createHash("sha256")
+      .update(`${agentIconSvg("antigravity", "light")!}\0${agentIconSvg("antigravity", "dark")!}`)
+      .digest("hex")
+      .slice(0, 10);
+    expect(light.hash).toBe(expectedHash);
+    expect(a.info("Antigravity").avatarUrl).toBe(`/api/bot-avatar/Antigravity?v=${expectedHash}`);
+  });
+
+  test("Orca custom bot avatars (mascot / emoji / upload) take precedence over built-in brand icons", () => {
+    const d = bot("antigravity-custom", { name: "Antigravity", avatar: "mascot:A1", avatarColor: "#46aa79" });
+    try {
+      const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
+      const info = a.info("Antigravity");
+      expect(info.avatarKind).toBe("mascot");
+      expect(info.avatarColor).toBe("#46aa79");
+      expect(svgOf(a, "Antigravity")).toContain('id="A1"');
+      // Another agent without an Orca bot.json still gets the official brand icon.
+      expect(a.info("Gemini CLI").avatarKind).toBe("agent");
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

@@ -109,7 +109,7 @@ claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
   --header "Authorization: Bearer $(cat ~/.swipedeck/inbox-token)"
 ```
 
-**Cursor（`.cursor/mcp.json`）：**
+**Grok Build（旧 Cursor、`.cursor/mcp.json`）：**
 
 ```json
 {
@@ -142,16 +142,90 @@ curl -sS -X POST http://127.0.0.1:4177/mcp \
 
 ---
 
-## 3. エージェント別 Stdio MCP 設定例
+## 3. 対応 26 ツールの接続ガイド（コピペ設定例）
 
-### 3.1 Claude Code
+SWIPEDECK は公式ブランドアイコン（25 ブランド × Light/Dark ＝ 50 SVG）とあわせて、次の **26 ツール**を接続方式ごとに明確に分けてサポートします。ローカル実行ツールは公開 URL や OAuth なしでそのままつながり、クラウド実行ツールは必要なトンネル要件とセキュリティ注意点を明記しています。
+
+| 区分 | 件数 | 対象ツール | 接続方式・ネットワーク要件 |
+|---|---:|---|---|
+| **Native 統合** | 1 | `Orca` | ローカル `orca` CLI（`SWIPEDECK_PROVIDERS=auto` で自動統合。MCP 設定不要） |
+| **Local Direct MCP** | 21 | `Google Antigravity` / `Google Gemini CLI` / `Claude Code` / `Claude Desktop` / `OpenAI Codex` / `Grok Build` (formerly Cursor) / `Meta Muse` / `Devin` / `OpenClaw` / `Hermes` / `T3 Code` / `Conductor` / `OpenCode` / `GitHub Copilot` / `Zed` / `Amp` / `Factory` / `Kiro` / `Goose` / `Windsurf` / `Cline` | ローカル Stdio MCP（`bun /path/to/swipedeck/src/cli.ts mcp`）またはループバック Streamable HTTP（`http://127.0.0.1:4177/mcp`）。**公開 URL・OAuth 不要** |
+| **Cloud Agents via Tunnel** | 4 | `Grok Bot` / `Grok` / `OpenAI / ChatGPT` / `OpenAI Dots` | クラウド側からローカル SWIPEDECK へ到達するための HTTPS トンネルが必須（下記 3.3 に要件と注意点を明記） |
+
+> **全 26 ツール共通のアイコン自動認識**: `SWIPEDECK_AGENT_NAME`（または `ask_owner` の `agent`）に各ツール名を指定すると、対応する公式 Light/Dark ブランドアイコンが自動適用されます（Orca の `~/.orca/bots/<slug>/bot.json` に独自アバターがある場合はそちらが常に優先されます）。
+
+---
+
+### 3.1 Native 統合（1 ツール）
+
+#### 1. Orca
+
+`orca` CLI が `PATH` に通っている環境で `bun src/cli.ts start` を起動するだけで、Orca Bot の `needs-you` キューと進行中ステータスが自動的に同じデッキへ統合されます（MCP 登録は不要）。
+
+```bash
+# 任意: orca のパスや送信者ハンドルを明示する場合
+SWIPEDECK_ORCA_BIN="$(which orca)" SWIPEDECK_ORCA_FROM="swipedeck" bun src/cli.ts start
+```
+
+- カスタムアバター（`~/.orca/bots/<slug>/bot.json` の `mascot:` / `upload:` / `emoji:`）が常に最優先され、未設定の `Orca` / `orca-cli` には公式 Orca マークが付きます。
+
+---
+
+### 3.2 Local Direct MCP（21 ツール — 公開 URL・OAuth 不要）
+
+すべて手元のマシン上で完結し、`~/.swipedeck/inbox-token` を stdio ブリッジが自動参照するため、設定ファイルに秘密鍵を書かずに接続できます。
+
+#### Google
+
+##### 2. Google Antigravity
+
+エージェント画面の「…」→ **MCP Servers → Manage MCP Servers → View raw config** で `mcp_config.json` を開き、次を追加します。
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Google Antigravity" }
+    }
+  }
+}
+```
+
+保存後、`swipedeck` と 6 つのツール（および `swipedeck://lexicon` リソース）が表示されれば完了です（180 秒タイムアウト下でも 45 秒上限の待機スライスにより安全に継続できます）。
+
+##### 3. Google Gemini CLI
+
+```bash
+gemini mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Gemini CLI" -- bun /path/to/swipedeck/src/cli.ts mcp
+gemini mcp list
+```
+
+`~/.gemini/settings.json`（またはプロジェクトの `.gemini/settings.json`）に直接書く場合：
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Gemini CLI" }
+    }
+  }
+}
+```
+
+#### Anthropic
+
+##### 4. Claude Code
 
 ```bash
 claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/cli.ts mcp
 claude mcp list        # swipedeck: ... - ✓ Connected
 ```
 
-プロジェクトで共有する `.mcp.json`：
+プロジェクト共有の `.mcp.json`（T3 Code や Conductor 等のワークスペース共有でも再利用可）：
 
 ```json
 {
@@ -165,12 +239,30 @@ claude mcp list        # swipedeck: ... - ✓ Connected
 }
 ```
 
-長く待たせる場合は起動シェルで `MCP_TOOL_TIMEOUT`（ミリ秒）を延ばします。
+長く待たせる場合は起動シェルで `MCP_TOOL_TIMEOUT`（ミリ秒）を延ばせます（既定の 45 秒スライス＋`get_answer` ループなら変更不要）。
 
-### 3.2 OpenAI Codex CLI
+##### 5. Claude Desktop
+
+macOS の `~/Library/Application Support/Claude/claude_desktop_config.json`（Windows は `%APPDATA%\Claude\claude_desktop_config.json`）に追加して Claude Desktop を再起動します。
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Claude Desktop" }
+    }
+  }
+}
+```
+
+#### OpenAI
+
+##### 6. OpenAI Codex
 
 ```bash
-codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME=Codex -- bun /path/to/swipedeck/src/cli.ts mcp
+codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME="OpenAI Codex" -- bun /path/to/swipedeck/src/cli.ts mcp
 codex mcp list
 ```
 
@@ -180,32 +272,16 @@ codex mcp list
 [mcp_servers.swipedeck]
 command = "bun"
 args = ["/path/to/swipedeck/src/cli.ts", "mcp"]
-env = { SWIPEDECK_AGENT_NAME = "Codex" }
-# ask_owner の既定の待ち（300 秒）より長くする
+env = { SWIPEDECK_AGENT_NAME = "OpenAI Codex" }
+# 任意: 長時間ツール待機を許可する場合
 tool_timeout_sec = 3700
 ```
 
-### 3.3 Google Antigravity
+#### xAI / SpaceX（ローカルエディタ）
 
-エージェント画面の「…」→ MCP Servers → Manage MCP Servers → View raw config で `mcp_config.json` を開き、次を足します。
+##### 7. Grok Build（旧 Cursor）
 
-```json
-{
-  "mcpServers": {
-    "swipedeck": {
-      "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Antigravity" }
-    }
-  }
-}
-```
-
-保存後、同じ画面に `swipedeck` と 6 つのツール（および `swipedeck://lexicon` リソース）が出れば接続できています。Antigravity（180 秒）や Zed・Cursor・OpenCode（60 秒）を含む全クライアントで、`ask_owner(..., wait: false, idempotencyKey: "...")` → `get_answer({ askId, waitSeconds: 45 })` ループ（復旧時は `list_asks`）を使うと安全です。`wait: true` でも 1 回の待機は 45 秒で正常返却されます（カード自体の期限は既定 300 秒）。
-
-### 3.4 Cursor
-
-`~/.cursor/mcp.json`（全プロジェクト）または `.cursor/mcp.json`：
+`~/.cursor/mcp.json`（全プロジェクト共通）またはプロジェクト直下の `.cursor/mcp.json` に追記します（レガシーの `Cursor` 名でも同じ公式アイコンが付きます）。
 
 ```json
 {
@@ -213,24 +289,80 @@ tool_timeout_sec = 3700
     "swipedeck": {
       "command": "bun",
       "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Cursor" }
+      "env": { "SWIPEDECK_AGENT_NAME": "Grok Build" }
     }
   }
 }
 ```
 
-Settings → MCP で `swipedeck` が緑になり、ツールが 6 つ並べば接続できています。
+Settings → MCP で `swipedeck` が有効になり、6 ツールが並べば完了です。
 
-### 3.5 Meta Muse Code
+#### Personal & Autonomous Agents（ローカル）
+
+##### 8. Meta Muse
 
 ```bash
-muse mcp add swipedeck -e SWIPEDECK_AGENT_NAME=Muse -- bun /path/to/swipedeck/src/cli.ts mcp
+muse mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Meta Muse" -- bun /path/to/swipedeck/src/cli.ts mcp
 muse mcp get swipedeck
 ```
 
-### 3.6 T3 Code
+##### 9. Devin（Devin Desktop / CLI）
 
-Settings → Providers → MCP servers で新しいサーバーを足します。
+Devin CLI で登録する場合：
+
+```bash
+devin mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Devin Desktop" -- bun /path/to/swipedeck/src/cli.ts mcp
+```
+
+Devin Desktop の MCP 設定 JSON（Settings → MCP Servers）に直接追加する場合：
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Devin Desktop" }
+    }
+  }
+}
+```
+
+> クラウド版 Devin から手元の SWIPEDECK へ送る場合は、下記「3.3 Cloud Agents via Tunnel」と同様に HTTPS トンネル＋`POST /mcp`（Bearer 認証）を使用してください。
+
+##### 10. OpenClaw
+
+```bash
+openclaw mcp add swipedeck --command bun --arg /path/to/swipedeck/src/cli.ts --arg mcp --env SWIPEDECK_AGENT_NAME=OpenClaw
+openclaw mcp probe     # swipedeck のツール 6 つが出る
+```
+
+##### 11. Hermes（Nous Research）
+
+`~/.hermes/config.yaml` の `mcp_servers` セクションに追加します（CLI が使える場合は `hermes mcp add` でも登録可）：
+
+```yaml
+mcp_servers:
+  swipedeck:
+    command: bun
+    args:
+      - /path/to/swipedeck/src/cli.ts
+      - mcp
+    env:
+      SWIPEDECK_AGENT_NAME: Hermes
+```
+
+```bash
+# CLI から登録・テストする場合
+hermes mcp add swipedeck --command bun --env SWIPEDECK_AGENT_NAME=Hermes --args /path/to/swipedeck/src/cli.ts mcp
+hermes mcp test swipedeck
+```
+
+#### Multi-Agent Orchestrators & Workspaces（ローカル）
+
+##### 12. T3 Code（ワークスペース共有 MCP）
+
+T3 Code はプロジェクト共有の `.mcp.json`（Claude Code / Codex プロバイダ設定を継承）に加え、**Settings → Providers → MCP servers** からも直接追加できます。
 
 | 欄 | 値 |
 |---|---|
@@ -239,14 +371,46 @@ Settings → Providers → MCP servers で新しいサーバーを足します�
 | Arguments | `/path/to/swipedeck/src/cli.ts mcp` |
 | Environment | `SWIPEDECK_AGENT_NAME=T3 Code` |
 
-### 3.7 OpenCode
+ワークスペース直下の `.mcp.json` で共有する場合：
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "T3 Code" }
+    }
+  }
+}
+```
+
+##### 13. Conductor（ワークスペース共有 MCP）
+
+Conductor は各ワークツリー内でベースエージェント（Claude Code / Codex 等）の MCP 設定をそのまま読み込みます。リポジトリ直下の `.mcp.json`（または `~/.claude.json` / `~/.codex/config.toml`）に `swipedeck` を定義すると、Conductor が起動するすべてのワークスペースへ自動共有されます。
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Conductor" }
+    }
+  }
+}
+```
+
+#### Coding Agents & AI Editors（ローカル）
+
+##### 14. OpenCode
 
 ```bash
 opencode mcp add swipedeck --global --env SWIPEDECK_AGENT_NAME=OpenCode -- bun /path/to/swipedeck/src/cli.ts mcp
 opencode mcp list
 ```
 
-`opencode.json` に直接書く場合：
+`opencode.json`（または `~/.config/opencode/opencode.json`）に直接書く場合：
 
 ```json
 {
@@ -261,21 +425,205 @@ opencode mcp list
 }
 ```
 
-### 3.8 OpenClaw
+##### 15. GitHub Copilot
 
-```bash
-openclaw mcp add swipedeck --command bun --arg /path/to/swipedeck/src/cli.ts --arg mcp --env SWIPEDECK_AGENT_NAME=OpenClaw
-openclaw mcp probe     # swipedeck のツール 6 つが出る
+VS Code のワークスペース `.vscode/mcp.json`（またはユーザー設定の `mcp.json`）に追加します。
+
+```json
+{
+  "servers": {
+    "swipedeck": {
+      "type": "stdio",
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "GitHub Copilot" }
+    }
+  }
+}
 ```
 
-### 3.9 Nous Research Hermes
+##### 16. Zed
 
-```bash
-hermes mcp add swipedeck --command bun --env SWIPEDECK_AGENT_NAME=Hermes --args /path/to/swipedeck/src/cli.ts mcp
-hermes mcp test swipedeck
+`~/.config/zed/settings.json` の `context_servers` に追加します（Zed の 60 秒ツールタイムアウトに対しても、SWIPEDECK 側の 45 秒スライス上限で安全に待機できます）。
+
+```json
+{
+  "context_servers": {
+    "swipedeck": {
+      "source": "custom",
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Zed" }
+    }
+  }
+}
 ```
 
-### 3.10 Stdio MCP サーバー単体で確かめる
+##### 17. Amp（Sourcegraph）
+
+```bash
+amp mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Amp" -- bun /path/to/swipedeck/src/cli.ts mcp
+```
+
+`~/.config/amp/settings.json` に直接書く場合：
+
+```json
+{
+  "amp.mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Amp" }
+    }
+  }
+}
+```
+
+##### 18. Factory（Droid）
+
+```bash
+droid mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Factory Droid" -- bun /path/to/swipedeck/src/cli.ts mcp
+```
+
+`~/.factory/mcp.json`（またはプロジェクトの `.factory/mcp.json`）に直接書く場合：
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "type": "stdio",
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Factory Droid" }
+    }
+  }
+}
+```
+
+##### 19. Kiro（AWS）
+
+`~/.kiro/settings/mcp.json`（またはワークスペースの `.kiro/settings/mcp.json`）に追加します。
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Kiro" }
+    }
+  }
+}
+```
+
+##### 20. Goose（Block）
+
+`~/.config/goose/config.yaml` の `extensions` に追加します。
+
+```yaml
+extensions:
+  swipedeck:
+    name: SWIPEDECK
+    type: stdio
+    enabled: true
+    cmd: bun
+    args:
+      - /path/to/swipedeck/src/cli.ts
+      - mcp
+    envs:
+      SWIPEDECK_AGENT_NAME: Goose
+```
+
+##### 21. Windsurf
+
+`~/.codeium/windsurf/mcp_config.json`（Cascade → MCP Servers → View raw config）に追加します。
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Windsurf" }
+    }
+  }
+}
+```
+
+##### 22. Cline
+
+Cline の **MCP Servers → Configure MCP Servers**（`cline_mcp_settings.json`）に追加します。
+
+```json
+{
+  "mcpServers": {
+    "swipedeck": {
+      "command": "bun",
+      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDECK_AGENT_NAME": "Cline" }
+    }
+  }
+}
+```
+
+---
+
+### 3.3 Cloud Agents via Tunnel（4 ツール — HTTPS トンネル要件あり）
+
+クラウド側で実行されるエージェントは手元の `127.0.0.1:4177` へ直接到達できないため、**暗号化された HTTPS トンネル**経由でローカル SWIPEDECK へ接続します。SWIPEDECK 本体は常にループバック（`127.0.0.1:4177`）にバインドしたままにしてください。
+
+#### 23. Grok Bot & 24. Grok（Remote Streamable HTTP `/mcp` via Cloudflare Tunnel / Tailscale Funnel）
+
+Grok Bot や Grok のカスタム MCP 接続では、SWIPEDECK の Streamable HTTP エンドポイント（`POST /mcp`）を公開 HTTPS トンネル越しに接続し、`Authorization: Bearer <token>` で認証します。
+
+1. **公開ホスト名を許可リストへ追加して SWIPEDECK を起動**（ループバック維持）：
+   ```bash
+   SWIPEDECK_ALLOWED_HOSTS="swipedeck.example.com" bun src/cli.ts start
+   ```
+2. **HTTPS トンネルで `http://127.0.0.1:4177` を転送**（Cloudflare Tunnel または Tailscale Funnel のいずれか）：
+   ```bash
+   # 例 A: Cloudflare Tunnel（Named Tunnel で HTTPS 公開）
+   cloudflared tunnel run --url http://127.0.0.1:4177 <your-tunnel-name>
+
+   # 例 B: Tailscale Funnel（Tailscale の公開 HTTPS URL を使用）
+   tailscale funnel --bg http://127.0.0.1:4177
+   ```
+3. **Grok Bot / Grok の Remote MCP 設定に入力**：
+   - **Endpoint URL**: `https://swipedeck.example.com/mcp`（Tailscale Funnel の場合は `https://<your-node>.<your-tailnet>.ts.net/mcp`）
+   - **Transport**: Streamable HTTP
+   - **Header**: `Authorization: Bearer <OUTPUT_OF_bun_src/cli.ts_token_--print>`
+   - **推奨 Agent 名**: `Grok Bot`（または `Grok` — `ask_owner` の `agent` 引数に指定）
+
+> **セキュリティ上の重要な注意（公開 HTTPS 露出とトークン管理）**:
+> - Cloudflare Tunnel や Tailscale Funnel はインターネットから到達可能な公開 HTTPS エンドポイントを作成します。`/mcp` 以外のブラウザ画面（`/` 等）も同じホストに載るため、**必要なときだけトンネルを有効化する**か、リバースプロキシ／Cloudflare Access 側でパスを **`/mcp` のみに限定**することを強く推奨します。
+> - トークンは必ず 256-bit 以上（`~/.swipedeck/inbox-token` の既定値）を使い、平文 HTTP では決して流さないでください。
+> - トークン漏洩の疑いがある場合やクラウド連携を終了した際は、トンネルを停止したうえで `~/.swipedeck/inbox-token` を削除し `swipedeck start` で再発行（ローテーション）してください。
+
+#### 25. OpenAI / ChatGPT & 26. OpenAI Dots（OpenAI 公式 Secure MCP Tunnel `tunnel-client`）
+
+ChatGPT（Web / Desktop）および OpenAI Dots から手元の SWIPEDECK へ接続する場合、**インバウンドポートを一切開けずに** OpenAI 公式の **Secure MCP Tunnel（`tunnel-client`）** でアウトバウンド HTTPS 中継できます。
+
+1. **ローカル SWIPEDECK をループバックで起動**（公開ホスト設定やポート開放は不要）：
+   ```bash
+   bun src/cli.ts start
+   ```
+2. **OpenAI Secure MCP Tunnel (`tunnel-client`) でローカル MCP を転送**（stdio ブリッジ直結、またはローカル `/mcp` へ転送）：
+   ```bash
+   # 方式 A: ローカル stdio MCP ブリッジへ直接接続（トークンは ~/.swipedeck/inbox-token を自動読込）
+   tunnel-client --agent-name "OpenAI Dots" -- \
+     env SWIPEDECK_AGENT_NAME="OpenAI Dots" bun /path/to/swipedeck/src/cli.ts mcp
+
+   # 方式 B: ローカル Streamable HTTP (http://127.0.0.1:4177/mcp) を転送する場合
+   tunnel-client --target http://127.0.0.1:4177/mcp \
+     --header "Authorization: Bearer $(bun /path/to/swipedeck/src/cli.ts token --print)"
+   ```
+3. **ChatGPT / OpenAI Dots の Connector（MCP）設定で発行されたトンネルを紐付け**ます。
+   - `SWIPEDECK_AGENT_NAME="ChatGPT"`（または `"OpenAI"` / `"OpenAI Dots"` / `"Dots"`）を設定すると、公式 OpenAI ブランドアイコンが表示されます。
+   - すべての通信はローカルマシンからのアウトバウンド HTTPS で張られるため、ルーターのポート開放や公開ドメインは不要です。利用しないときは `tunnel-client` プロセスを終了しておけば接続を即座に閉じられます。
+
+---
+
+### 3.4 Stdio MCP サーバー単体で確かめる
 
 stdout には JSON-RPC 行だけが出ます（ログは stderr）。
 
@@ -371,7 +719,7 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | 欄 | 型 | 意味 |
 |---|---|---|
 | `title` | 文字列（必須・200 字まで） | カードの見出し |
-| `agent` | 文字列 | 表示名（既定 `SWIPEDECK_AGENT_NAME` または `Agent`）。既知のエージェント名にはモノクロアイコンが付く |
+| `agent` | 文字列 | 表示名（既定 `SWIPEDECK_AGENT_NAME` または `Agent`）。対応 26 ツール（25 ブランド）には Light/Dark 両対応の公式 SVG ブランドアイコンが付く |
 | `decide`・`stopped`・`reassurance` | 文字列 | 決めること・止まっているもの・安心材料（層 1） |
 | `terms` | `[{ word, note }]`（12 個まで） | 用語の注（辞書に `（言い直し待ち）` で入っている語と一致すると自動で説明を埋める） |
 | `context` | 文字列 | 原文（層 3）。```` ``` ```` フェンスブロックは自動で `code` にも抽出される |

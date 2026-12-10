@@ -22,7 +22,7 @@
 
 ### 導入すると何が変わるか
 
-- **Orca も Claude Code・Codex・Cursor も 1 つのデッキへ集約**: Stdio MCP（`swipedeck mcp`）、本体組み込みの **Streamable HTTP MCP（`/mcp`）**、HTTP Inbox（`POST /api/inbox/asks`）、そしてローカル Orca CLI をモジュラーな `QueueProvider` で統一。よく使う AI エージェントにはモノクロのビルトインアイコンを自動付与。
+- **Orca も Antigravity・Claude Code・Codex・Gemini・Cursor も 1 つのデッキへ集約**: Stdio MCP（`swipedeck mcp`）、本体組み込みの **Streamable HTTP MCP（`/mcp`）**、HTTP Inbox（`POST /api/inbox/asks`）、そしてローカル Orca CLI をモジュラーな `QueueProvider` で統一。よく使う AI エージェントには Light / Dark 両対応の公式ブランドアイコンをオフライン内蔵で自動付与。
 - **長い報告を「決めること・影響・原文」の 3 層＋コード差分へ即整理**: 結論・止まっているもの・安心材料・用語注・構造化選択肢（日英テキスト記法または JSON フィールド）・折り畳み式コード／差分ブロック・タップ可能 URL ピル・残り時間カウントダウン・連続質問（`問い 1 / N`）を一貫表示。
 - **ライブ SSE 自動着信と操作状態の維持**: `GET /api/events` の Server-Sent Events とタブ復帰時の自動更新が差分マージ（`DeckState.sync()`）で新着カードを即時反映。選択中の選択肢・書きかけメモ・連続回答状態を壊さず、アプリアイコンバッジと任意のブラウザ通知にも対応。
 - **誤スワイプと誤送信を防ぐ 2 段の安全機構**: 不可逆な選択肢（`戻せない`＋理由付き）は `0.65s` 長押しで確定し、送信確定後も `8` 秒間のカウントダウン・キュー（`取り消す` / `今すぐ送る`）でキャンセル可能。バックグラウンドタブ切替で勝手に早期確定せず、復帰時に残り時間を再計算。
@@ -104,8 +104,8 @@ Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics
 - **Lower Thumb-Zone Controls & Clarify Voice Input**
   - **分からん / Unclear (Clarify):** Send structured feedback (`言葉が分からない` / `結果が分からない` / `背景が見えない` / `実物を見たい`) with optional **Web Speech API voice dictation** (automatically matched to the active JA/EN UI locale) and grow your owner glossary (`lexicon.md`).
   - **コメント / Comment Drawer:** Attach a memo (`メモとして添える`) that combines quick chips + text on your next decision, or reply directly with chips, text, or voice dictation.
-- **Built-in Monochrome Agent Icons & Orca Avatars**
-  - Known AI agent names (`Claude`, `Claude Code`, `Codex`, `Cursor`, `OpenClaw`, `Hermes`, `OpenCode`, `Antigravity`, `Grok`, `Muse`) automatically receive crisp 128×128 monochrome geometric icons when no Orca mascot is configured, falling back to deterministic pastel initial tiles.
+- **Built-in Official AI Agent Icons & Orca Avatars**
+  - 25 official brand mark sets (50 Light/Dark SVGs) covering all 26 supported tools — organized by brand family (**Google**: `Google Antigravity` / `agy`, `Google Gemini CLI`; **Anthropic**: `Claude Code`, `Claude Desktop`; **OpenAI**: `OpenAI Codex`, `OpenAI / ChatGPT` & `OpenAI Dots`; **xAI / SpaceX**: `Grok Build` / `Cursor`, `Grok Bot`, `Grok`; **Personal / Cloud**: `Meta Muse`, `Devin`, `OpenClaw`, `Hermes`; **Orchestrators**: `Orca`, `T3 Code`, `Conductor`; **Coding & Editors**: `OpenCode`, `GitHub Copilot`, `Zed`, `Amp`, `Factory` / `Droid`, `Kiro`, `Goose`, `Windsurf`, `Cline`) — automatically render as self-contained, sanitized 128×128 official SVGs tuned for both Light and Dark themes (`?theme=light|dark`, zero CDN fetches), while Orca custom bot avatars (`mascot:` / `upload:` / `emoji:`) always take precedence and unknown bots fall back to deterministic pastel initial tiles.
   - Side-chat / session context appears as a clean `セッション: …` / `Session: …` pill; Unicode bot names (`BOT_NAME_RE`) work end-to-end.
 - **Unified Single/Multi Media Viewer & Offline Tactile Sound Bank**
   - Single audio attachments render directly as an inline player (play/pause, timestamp, expand); single images/videos open fullscreen in one tap; multi-item attachments render in a horizontally scrollable strip with fullscreen horizontal flick, downward-flick dismiss, double-tap / pinch zoom (`1.0×`–`3.5×`), and rotation.
@@ -186,7 +186,7 @@ claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
   --header "Authorization: Bearer $(cat ~/.swipedeck/inbox-token)"
 ```
 
-Run `bun src/cli.ts doctor` to print ready-to-paste stdio and Streamable HTTP configs for Claude Code, Codex, and Cursor (with a safe token placeholder). Full client setup guides for Claude Code, Codex, Antigravity, Cursor, Muse Code, T3 Code, OpenCode, OpenClaw, and Hermes are in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+Run `bun src/cli.ts doctor` to print ready-to-paste stdio and Streamable HTTP configs for Claude Code, Codex, and Cursor / Grok Build (with a safe token placeholder). Full copy-paste setup guides for all **26 supported tools** — **1 Native** (`Orca`), **21 Local Direct MCP** (`Google Antigravity`, `Google Gemini CLI`, `Claude Code`, `Claude Desktop`, `OpenAI Codex`, `Grok Build`, `Meta Muse`, `Devin`, `OpenClaw`, `Hermes`, `T3 Code`, `Conductor`, `OpenCode`, `GitHub Copilot`, `Zed`, `Amp`, `Factory`, `Kiro`, `Goose`, `Windsurf`, `Cline` — zero public URL or OAuth needed), and **4 Cloud Agents via Tunnel** (`Grok Bot`, `Grok`, `OpenAI / ChatGPT`, `OpenAI Dots` — with explicit HTTPS tunnel and token-hygiene requirements) — are in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 **3. HTTP Inbox (`curl` / CI / Webhooks).**
 
@@ -370,7 +370,7 @@ src/
            undo queue, fullscreen viewer, voice drawer, styles/ (01..10), sheets/ (settings/history/clarify/lexicon/hold/original)
   mcp/     zero-dependency MCP protocol handler (6 tools + swipedeck://lexicon) & stdio bridge
   server/  HTTP server, security, summary (/api/summary), providers/ (QueueProvider registry, Orca, Inbox, Sandbox),
-           mcp-http (/mcp), events (SSE), history, config-env, ask/card-core, lexicon, bot-avatars
+           mcp-http (/mcp), events (SSE), history, config-env, ask/card-core, lexicon, bot-avatars, agent-icons
   shared/  types, qr (zero-dep ISO QR v1–10 M encoder), answers, clarify, links, bot-name, themes, color-engine (OKLCH / WCAG)
 tests/
   unit/      bun test suites (providers, inbox resilience, MCP HTTP/stdio, CLI, i18n, build, security)
@@ -385,6 +385,10 @@ tests/
 - **HTTPS relay guide for cloud agents:** a documented, authenticated way for cloud agents to reach a local SWIPEDECK instance over Streamable HTTP `/mcp`.
 
 See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) for setup, [docs/ASKING.md](docs/ASKING.md) for writing asks, and [SECURITY.md](SECURITY.md) for the security model.
+
+## Third-Party Trademarks
+
+Product names, brand marks, and product-native logos bundled as local static SVGs in `src/server/agent-icons.ts` (25 brand marks covering 26 supported products) are trademarks or registered trademarks of their respective owners (Google LLC for Google Antigravity and Google Gemini CLI; Anthropic, PBC for Claude Code and Claude Desktop; OpenAI, Inc. for OpenAI Codex, OpenAI, ChatGPT, and OpenAI Dots; xAI / SpaceX for Grok Build / Cursor, Grok Bot, and Grok; Meta Platforms, Inc. for Meta Muse; Cognition AI, Inc. for Devin; OpenClaw; Nous Research, Inc. for Hermes; Orca; Ping Labs for T3 Code; Melty Labs / Conductor for Conductor; Anomaly for OpenCode; GitHub, Inc. for GitHub Copilot; Zed Industries, Inc. for Zed; Sourcegraph, Inc. for Amp; Factory AI, Inc. for Factory / Droid; Amazon Web Services, Inc. for Kiro; Block, Inc. for Goose; Exafunction / Windsurf for Windsurf; and Cline Bot Inc. for Cline). They are used solely to identify connected AI agents inside SWIPEDECK and do not imply endorsement or affiliation.
 
 ## License
 
