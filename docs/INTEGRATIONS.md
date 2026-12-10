@@ -142,17 +142,17 @@ curl -sS -X POST http://127.0.0.1:4177/mcp \
 
 ---
 
-## 3. 対応 26 ツールの接続ガイド（コピペ設定例）
+## 3. 対応 27 ツールの接続ガイド（コピペ設定例）
 
-SWIPEDECK は公式ブランドアイコン（25 ブランド × Light/Dark ＝ 50 SVG）とあわせて、次の **26 ツール**を接続方式ごとに明確に分けてサポートします。ローカル実行ツールは公開 URL や OAuth なしでそのままつながり、クラウド実行ツールは必要なトンネル要件とセキュリティ注意点を明記しています。
+SWIPEDECK は公式ブランドアイコン（26 ブランド × Light/Dark ＝ 52 SVG）とあわせて、次の **27 ツール**を接続方式ごとに明確に分けてサポートします。ローカル実行ツールは公開 URL や OAuth なしでそのままつながり、クラウド／VM 実行ツールは必要な Tailscale Serve（tailnet 限定）や HTTPS トンネル要件とセキュリティ注意点を明記しています。
 
 | 区分 | 件数 | 対象ツール | 接続方式・ネットワーク要件 |
 |---|---:|---|---|
 | **Native 統合** | 1 | `Orca` | ローカル `orca` CLI（`SWIPEDECK_PROVIDERS=auto` で自動統合。MCP 設定不要） |
-| **Local Direct MCP** | 21 | `Google Antigravity` / `Google Gemini CLI` / `Claude Code` / `Claude Desktop` / `OpenAI Codex` / `Grok Build` (formerly Cursor) / `Meta Muse` / `Devin` / `OpenClaw` / `Hermes` / `T3 Code` / `Conductor` / `OpenCode` / `GitHub Copilot` / `Zed` / `Amp` / `Factory` / `Kiro` / `Goose` / `Windsurf` / `Cline` | ローカル Stdio MCP（`bun /path/to/swipedeck/src/cli.ts mcp`）またはループバック Streamable HTTP（`http://127.0.0.1:4177/mcp`）。**公開 URL・OAuth 不要** |
-| **Cloud Agents via Tunnel** | 4 | `Grok Bot` / `Grok` / `OpenAI / ChatGPT` / `OpenAI Dots` | クラウド側からローカル SWIPEDECK へ到達するための HTTPS トンネルが必須（下記 3.3 に要件と注意点を明記） |
+| **Local Direct MCP** | 21 | `Google Antigravity` / `Google Gemini CLI` / `Claude Code` / `Claude Desktop` / `OpenAI Codex` / `Grok Build` (formerly Cursor) / `Meta Muse`（ローカル CLI ＋ Cloud/VM は Tailscale Serve 対応） / `Devin` / `OpenClaw` / `Hermes` / `T3 Code` / `Conductor` / `OpenCode` / `GitHub Copilot` / `Zed` / `Amp` / `Factory` / `Kiro` / `Goose` / `Windsurf` / `Cline` | ローカル Stdio MCP（`bun /path/to/swipedeck/src/cli.ts mcp`）またはループバック Streamable HTTP（`http://127.0.0.1:4177/mcp`）。**公開 URL・OAuth 不要** |
+| **Cloud Agents via Tunnel / Tailscale** | 5 | `Hark / Hark Pro`（Tailscale Serve・`tailnet only`） / `Grok Bot` / `Grok` / `OpenAI / ChatGPT` / `OpenAI Dots` | クラウド／VM 側からローカル SWIPEDECK へ到達するための Tailscale Serve（private tailnet）または HTTPS トンネルが必要（下記 3.3 に要件と注意点を明記） |
 
-> **全 26 ツール共通のアイコン自動認識**: `SWIPEDECK_AGENT_NAME`（または `ask_owner` の `agent`）に各ツール名を指定すると、対応する公式 Light/Dark ブランドアイコンが自動適用されます（Orca の `~/.orca/bots/<slug>/bot.json` に独自アバターがある場合はそちらが常に優先されます）。
+> **全 27 ツール共通のアイコン自動認識**: `SWIPEDECK_AGENT_NAME`（または `ask_owner` の `agent`）に各ツール名を指定すると、対応する公式 Light/Dark ブランドアイコンが自動適用されます（Orca の `~/.orca/bots/<slug>/bot.json` に独自アバターがある場合はそちらが常に優先されます）。
 
 ---
 
@@ -299,11 +299,71 @@ Settings → MCP で `swipedeck` が有効になり、6 ツールが並べば完
 
 #### Personal & Autonomous Agents（ローカル）
 
-##### 8. Meta Muse
+##### 8. Meta Muse（ローカル `muse` CLI ＋ Cloud/VM via Tailscale Serve）
+
+**方式 A — ローカル `muse` CLI（Stdio MCP、公開 URL・OAuth 不要）：**
 
 ```bash
 muse mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Meta Muse" -- bun /path/to/swipedeck/src/cli.ts mcp
 muse mcp get swipedeck
+```
+
+**方式 B — Cloud / VM 環境から Tailscale Serve（`tailnet only`）経由で接続（疎通検証済み）：**
+
+ローカル側で SWIPEDECK をループバック起動したまま Tailscale Serve（公開 Funnel ではなく同一 tailnet 内限定）を張り、Cloud/VM 上の Meta Muse から **HTTP Inbox** または **Streamable HTTP MCP** で直接呼び出します。
+
+```bash
+# ローカル Mac / ホスト側（tailnet のみへ HTTPS 公開・インターネット非公開）
+tailscale serve --bg --https=7443 http://127.0.0.1:4177
+SWIPEDECK_PUBLIC_URL="https://<your-host>.ts.net:7443" bun src/cli.ts start
+```
+
+- **HTTP Inbox（`POST /api/inbox/asks` ＋ `GET .../wait`）：**
+
+```bash
+BASE="https://<your-host>.ts.net:7443"
+TOKEN="<token>"
+
+ASK_ID="$(curl -sS -X POST "$BASE/api/inbox/asks" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "agent": "Meta Muse",
+    "title": "本番マイグレーションを実行しますか？",
+    "decide": "ステージング検証済みのスキーマ変更を本番へ適用するか",
+    "question": "このまま進めますか？",
+    "options": [
+      { "label": "今すぐ適用", "effect": "本番 DB へマイグレーション実行", "reversible": false, "why": "カラム削除を伴うためロールバック不可" },
+      { "label": "いったん保留", "effect": "ステージングのまま待機", "reversible": true }
+    ]
+  }' | jq -r '.id')"
+
+curl -sS "$BASE/api/inbox/asks/$ASK_ID/wait?timeoutMs=60000" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+- **Streamable HTTP MCP（`POST /mcp`）：**
+
+```bash
+curl -sS -X POST "https://<your-host>.ts.net:7443/mcp" \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2025-06-18" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "ask_owner",
+      "arguments": {
+        "agent": "Meta Muse",
+        "title": "リリース確認",
+        "decide": "v1.5 を公開するか",
+        "question": "公開してよいですか？",
+        "options": [{ "label": "公開する" }, { "label": "待つ" }],
+        "wait": false
+      }
+    }
+  }'
 ```
 
 ##### 9. Devin（Devin Desktop / CLI）
@@ -568,11 +628,84 @@ Cline の **MCP Servers → Configure MCP Servers**（`cline_mcp_settings.json`�
 
 ---
 
-### 3.3 Cloud Agents via Tunnel（4 ツール — HTTPS トンネル要件あり）
+### 3.3 Cloud Agents via Tunnel / Tailscale（5 ツール — HTTPS トンネル／Tailscale 要件あり）
 
-クラウド側で実行されるエージェントは手元の `127.0.0.1:4177` へ直接到達できないため、**暗号化された HTTPS トンネル**経由でローカル SWIPEDECK へ接続します。SWIPEDECK 本体は常にループバック（`127.0.0.1:4177`）にバインドしたままにしてください。
+クラウドやリモート VM 上で実行されるエージェントは手元の `127.0.0.1:4177` へ直接到達できないため、**Tailscale Serve（`tailnet only`）** または **暗号化された HTTPS トンネル**経由でローカル SWIPEDECK へ接続します。SWIPEDECK 本体は常にループバック（`127.0.0.1:4177`）にバインドしたままにしてください。
 
-#### 23. Grok Bot & 24. Grok（Remote Streamable HTTP `/mcp` via Cloudflare Tunnel / Tailscale Funnel）
+#### 23. Hark / Hark Pro（Cloud/VM via Tailscale Serve — `tailnet only`・疎通検証済み）
+
+Hark / Hark Pro のクラウド／VM エージェント環境では、ローカル SWIPEDECK を **Tailscale Serve（同一 tailnet 内のみ到達可能、インターネット非公開）** で終端し、**HTTP Inbox** または **Streamable HTTP MCP（`/mcp`）** から `Authorization: Bearer <token>` で接続します（`agent` に `"Hark"` / `"Hark Pro"` / `"hark-pro"` / `"Hark Agent"` を指定すると、Light / Dark 両対応の公式 Hark マークが自動表示されます）。
+
+1. **ローカル側で Tailscale Serve（`tailnet only`）と SWIPEDECK を起動**：
+   ```bash
+   # 同一 tailnet の端末・VM からのみ HTTPS 到達（公開 Funnel は不要）
+   tailscale serve --bg --https=7443 http://127.0.0.1:4177
+
+   # ホスト名を SWIPEDECK_PUBLIC_URL に渡すと allowedHosts へ自動登録される
+   SWIPEDECK_PUBLIC_URL="https://<your-host>.ts.net:7443" bun src/cli.ts start
+   ```
+2. **Hark / Hark Pro 側から HTTP Inbox で送信・待機**：
+   ```bash
+   BASE="https://<your-host>.ts.net:7443"
+   TOKEN="<token>"
+
+   ASK_ID="$(curl -sS -X POST "$BASE/api/inbox/asks" \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{
+       "agent": "Hark",
+       "title": "依存パッケージ更新 PR をマージしますか？",
+       "decide": "セキュリティ修正パッチの PR #108 を本番ブランチへ取り込むか",
+       "question": "マージしてよいですか？",
+       "options": [
+         { "label": "マージする", "effect": "CI 通過済みの PR #108 を main へ統合", "reversible": true },
+         { "label": "明朝まで待つ", "effect": "PR を Open のまま保留", "reversible": true }
+       ]
+     }' | jq -r '.id')"
+
+   curl -sS "$BASE/api/inbox/asks/$ASK_ID/wait?timeoutMs=60000" \
+     -H "Authorization: Bearer $TOKEN"
+   ```
+3. **Hark / Hark Pro 側から Streamable HTTP MCP（`/mcp`）で接続**：
+   ```bash
+   curl -sS -X POST "https://<your-host>.ts.net:7443/mcp" \
+     -H "Authorization: Bearer <token>" \
+     -H "Content-Type: application/json" \
+     -H "MCP-Protocol-Version: 2025-06-18" \
+     -d '{
+       "jsonrpc": "2.0",
+       "id": 1,
+       "method": "tools/call",
+       "params": {
+         "name": "ask_owner",
+         "arguments": {
+           "agent": "Hark",
+           "title": "夜間バッチの実行許可",
+           "decide": "キャッシュ再構築ジョブを開始するか",
+           "question": "開始しますか？",
+           "options": [{ "label": "開始する" }, { "label": "スキップ" }],
+           "wait": false
+         }
+       }
+     }'
+   ```
+
+   リモート MCP クライアント設定（JSON）で登録する場合：
+   ```json
+   {
+     "mcpServers": {
+       "swipedeck": {
+         "url": "https://<your-host>.ts.net:7443/mcp",
+         "headers": {
+           "Authorization": "Bearer <token>"
+         }
+       }
+     }
+   }
+   ```
+
+> **Tailscale Serve（`tailnet only`）の利点**: `tailscale funnel` と異なりインターネットへ公開されないため、同じ tailnet に所属する自分の端末・Cloud/VM からのみ HTTPS 到達できます。トークンは `~/.swipedeck/inbox-token`（256-bit、`0600`）を環境変数・シークレットマネージャ経由で渡し、リポジトリやログには決して保存しないでください（**Meta Muse の Cloud/VM 環境**でも `"agent": "Meta Muse"` として同一手順が利用できます）。
+
+#### 24. Grok Bot & 25. Grok（Remote Streamable HTTP `/mcp` via Cloudflare Tunnel / Tailscale Funnel）
 
 Grok Bot や Grok のカスタム MCP 接続では、SWIPEDECK の Streamable HTTP エンドポイント（`POST /mcp`）を公開 HTTPS トンネル越しに接続し、`Authorization: Bearer <token>` で認証します。
 
@@ -599,7 +732,7 @@ Grok Bot や Grok のカスタム MCP 接続では、SWIPEDECK の Streamable HT
 > - トークンは必ず 256-bit 以上（`~/.swipedeck/inbox-token` の既定値）を使い、平文 HTTP では決して流さないでください。
 > - トークン漏洩の疑いがある場合やクラウド連携を終了した際は、トンネルを停止したうえで `~/.swipedeck/inbox-token` を削除し `swipedeck start` で再発行（ローテーション）してください。
 
-#### 25. OpenAI / ChatGPT & 26. OpenAI Dots（OpenAI 公式 Secure MCP Tunnel `tunnel-client`）
+#### 26. OpenAI / ChatGPT & 27. OpenAI Dots（OpenAI 公式 Secure MCP Tunnel `tunnel-client`）
 
 ChatGPT（Web / Desktop）および OpenAI Dots から手元の SWIPEDECK へ接続する場合、**インバウンドポートを一切開けずに** OpenAI 公式の **Secure MCP Tunnel（`tunnel-client`）** でアウトバウンド HTTPS 中継できます。
 
@@ -719,7 +852,7 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | 欄 | 型 | 意味 |
 |---|---|---|
 | `title` | 文字列（必須・200 字まで） | カードの見出し |
-| `agent` | 文字列 | 表示名（既定 `SWIPEDECK_AGENT_NAME` または `Agent`）。対応 26 ツール（25 ブランド）には Light/Dark 両対応の公式 SVG ブランドアイコンが付く |
+| `agent` | 文字列 | 表示名（既定 `SWIPEDECK_AGENT_NAME` または `Agent`）。対応 27 ツール（26 ブランド）には Light/Dark 両対応の公式 SVG ブランドアイコンが付く |
 | `decide`・`stopped`・`reassurance` | 文字列 | 決めること・止まっているもの・安心材料（層 1） |
 | `terms` | `[{ word, note }]`（12 個まで） | 用語の注（辞書に `（言い直し待ち）` で入っている語と一致すると自動で説明を埋める） |
 | `context` | 文字列 | 原文（層 3）。```` ``` ```` フェンスブロックは自動で `code` にも抽出される |

@@ -369,8 +369,8 @@ describe("demo preview queue carries the real faces (read only)", () => {
 });
 
 describe("official AI agent brand icons & Light/Dark theme variants", () => {
-  test("brand-family roster order has exact 25 official brand sets with Google Antigravity and Google Gemini adjacent at top", () => {
-    expect(AGENT_ICON_KEYS).toHaveLength(25);
+  test("brand-family roster order has exact 26 official brand sets with Google Antigravity and Google Gemini adjacent at top", () => {
+    expect(AGENT_ICON_KEYS).toHaveLength(26);
     expect(AGENT_ICON_KEYS).toEqual([
       // 1. Google
       "antigravity",
@@ -387,6 +387,7 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       "grok",
       // 5. Personal / Cloud Autonomous Agents
       "muse",
+      "hark",
       "devin",
       "openclaw",
       "hermes",
@@ -407,7 +408,7 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
     ]);
   });
 
-  test("full alias coverage across all 26 approved tools (25 brand sets) and rejection of removed/unrelated names", () => {
+  test("full alias coverage across all 27 supported tools (26 brand sets) and rejection of removed/unrelated names", () => {
     const cases: Array<[string, string]> = [
       ["Antigravity", "antigravity"],
       ["antigravity", "antigravity"],
@@ -457,6 +458,14 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       ["muse-code", "muse"],
       ["Meta Muse", "muse"],
       ["Meta Muse Code", "muse"],
+      ["Hark", "hark"],
+      ["Hark Pro", "hark"],
+      ["hark", "hark"],
+      ["hark-pro", "hark"],
+      ["harkpro", "hark"],
+      ["Hark Agent", "hark"],
+      ["Hark AI", "hark"],
+      ["Hark Pro Cloud", "hark"],
       ["Devin", "devin"],
       ["Devin Desktop", "devin"],
       ["devin-desktop", "devin"],
@@ -512,15 +521,18 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
       expect(agentIconKey(alias), alias).toBe(expected);
     }
     // Removed brand IDs and aliases must NOT map to any built-in brand icon.
-    for (const removed of ["hark", "Hark Pro", "harkpro", "herdr", "Herdr", "herdr-cli", "aider", "Aider", "claude-duet", "Claude Duet"]) {
+    for (const removed of ["herdr", "Herdr", "herdr-cli", "aider", "Aider", "claude-duet", "Claude Duet"]) {
       expect(agentIconKey(removed), `removed: ${removed}`).toBeNull();
     }
-    for (const removedKey of ["hark", "herdr", "aider"]) {
+    for (const removedKey of ["herdr", "aider"]) {
       expect(agentIconSvg(removedKey, "light")).toBeNull();
       expect(agentIconSvg(removedKey, "dark")).toBeNull();
     }
     // Tightened short/generic/human-name/multi-vendor aliases must not accidentally prefix-match unrelated bots.
     for (const unrelated of [
+      "Shark",
+      "Harken",
+      "Clark",
       "Copilot Studio",
       "Microsoft Copilot",
       "copilot-studio",
@@ -554,7 +566,7 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
     expect(normalizeAvatarTheme("invalid")).toBe("dark");
   });
 
-  test("all 50 official SVGs (25 brands × Light/Dark) pass strict security checks (no scripts, event handlers, foreignObject, or external URLs)", () => {
+  test("all 52 official SVGs (26 brands × Light/Dark) pass strict security checks (no scripts, event handlers, foreignObject, or external URLs)", () => {
     let renderedCount = 0;
     for (const key of AGENT_ICON_KEYS) {
       for (const theme of ["light", "dark"] as const) {
@@ -569,12 +581,12 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
         expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
       }
     }
-    expect(renderedCount).toBe(50);
+    expect(renderedCount).toBe(52);
   });
 
   test("GET /api/bot-avatar/:bot?theme=light|dark serves crisp contrast-safe Light and Dark variants", async () => {
     // Monochrome brand marks invert cleanly between Light (#FFFFFF plate + dark glyph) and Dark (dark plate + light glyph).
-    for (const name of ["OpenAI", "OpenAI Dots", "Grok Build", "Cursor", "Grok", "GitHub Copilot", "Cline", "Devin", "Conductor", "Goose"]) {
+    for (const name of ["OpenAI", "OpenAI Dots", "Grok Build", "Cursor", "Grok", "Hark", "Hark Pro", "GitHub Copilot", "Cline", "Devin", "Conductor", "Goose"]) {
       const lightRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=light`);
       const darkRes = await get(`/api/bot-avatar/${encodeURIComponent(name)}?theme=dark`);
       expect(lightRes.status, `${name} light`).toBe(200);
@@ -615,15 +627,20 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
 
   test("?v= content hash for built-in agent icons covers BOTH Light and Dark SVG payloads", () => {
     const a = new BotAvatars({ botsDir: bots, assetsDir: assets });
-    const light = a.asset("Antigravity", "light");
-    const dark = a.asset("Antigravity", "dark");
-    expect(light.hash).toBe(dark.hash);
-    const expectedHash = createHash("sha256")
-      .update(`${agentIconSvg("antigravity", "light")!}\0${agentIconSvg("antigravity", "dark")!}`)
-      .digest("hex")
-      .slice(0, 10);
-    expect(light.hash).toBe(expectedHash);
-    expect(a.info("Antigravity").avatarUrl).toBe(`/api/bot-avatar/Antigravity?v=${expectedHash}`);
+    for (const [label, key] of [
+      ["Antigravity", "antigravity"],
+      ["Hark", "hark"],
+    ] as const) {
+      const light = a.asset(label, "light");
+      const dark = a.asset(label, "dark");
+      expect(light.hash).toBe(dark.hash);
+      const expectedHash = createHash("sha256")
+        .update(`${agentIconSvg(key, "light")!}\0${agentIconSvg(key, "dark")!}`)
+        .digest("hex")
+        .slice(0, 10);
+      expect(light.hash).toBe(expectedHash);
+      expect(a.info(label).avatarUrl).toBe(`/api/bot-avatar/${label}?v=${expectedHash}`);
+    }
   });
 
   test("Orca custom bot avatars (mascot / emoji / upload) take precedence over built-in brand icons", () => {

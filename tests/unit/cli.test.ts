@@ -175,6 +175,11 @@ describe("built-in agent icons and fallback font", () => {
     expect(agentIconKey("Windsurf")).toBe("windsurf");
     expect(agentIconKey("Cline")).toBe("cline");
     expect(agentIconKey("Muse")).toBe("muse");
+    expect(agentIconKey("Hark")).toBe("hark");
+    expect(agentIconKey("Hark Pro")).toBe("hark");
+    expect(agentIconKey("hark-pro")).toBe("hark");
+    expect(agentIconKey("harkpro")).toBe("hark");
+    expect(agentIconKey("Hark Agent")).toBe("hark");
     expect(agentIconKey("Devin")).toBe("devin");
     expect(agentIconKey("T3 Code")).toBe("t3-code");
     expect(agentIconKey("Conductor")).toBe("conductor");
@@ -187,10 +192,10 @@ describe("built-in agent icons and fallback font", () => {
     expect(agentIconKey("Claude Desktop")).toBe("claude");
     expect(agentIconKey("OpenAI Dots")).toBe("openai");
     expect(agentIconKey("Dots")).toBe("openai");
-    for (const n of ["ReleaseBot", "Devin Johnson", "Copilot Studio", "Hark Pro", "Herdr", "Aider", "Claude Duet", "Museum", "Muse-Music", "Hermes-Shipping", "T3-Deploy", "Factory-Reset", "Codexy", "Agent", "", "クロード"]) {
+    for (const n of ["ReleaseBot", "Devin Johnson", "Copilot Studio", "Shark", "Harken", "Clark", "Herdr", "Aider", "Claude Duet", "Museum", "Muse-Music", "Hermes-Shipping", "T3-Deploy", "Factory-Reset", "Codexy", "Agent", "", "クロード"]) {
       expect(agentIconKey(n), n).toBeNull();
     }
-    expect(AGENT_ICON_KEYS).toHaveLength(25);
+    expect(AGENT_ICON_KEYS).toHaveLength(26);
     expect(AGENT_ICON_KEYS.slice(0, 2)).toEqual(["antigravity", "gemini"]);
     for (const k of AGENT_ICON_KEYS) {
       for (const theme of ["light", "dark"] as const) {
