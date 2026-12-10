@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=4ca6227869" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=4ca6227869" />
-<link rel="apple-touch-icon" href="/icons/icon-192.png?v=4ca6227869" />
-<script src="/skin-init.js?v=4ca6227869"></script>
-<link rel="stylesheet" href="/styles.css?v=4ca6227869" />
-<script type="module" src="/dist/app.js?v=4ca6227869"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=c438a067c3" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=c438a067c3" />
+<link rel="apple-touch-icon" href="/icons/icon-192.png?v=c438a067c3" />
+<script src="/skin-init.js?v=c438a067c3"></script>
+<link rel="stylesheet" href="/styles.css?v=c438a067c3" />
+<script type="module" src="/dist/app.js?v=c438a067c3"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -529,6 +529,7 @@
       </div>
     </header>
     <p class="dr-target" id="drawerTarget" data-testid="comment-target" role="note" aria-label="コメント・メモの宛先"></p>
+    <div class="target-stale" id="drawerStale" data-testid="comment-stale" role="status" hidden></div>
     <div class="dr-chips" id="drawerChips" role="group" aria-label="クイック指示" data-i18n-aria="drawer.quickActions"></div>
     <label class="dr-label" for="commentInput" data-i18n="drawer.label">コメント・メモ（決定に添えるか、そのまま返信できます）</label>
     <textarea id="commentInput" data-testid="comment-input" rows="3" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文" data-i18n-placeholder="drawer.placeholder" data-i18n-aria="drawer.inputAria"></textarea>
@@ -576,7 +577,8 @@
       <button type="button" class="btn paper sm" id="clarifyClose" data-testid="clarify-close-btn" aria-label="閉じる" data-i18n="drawer.close" data-i18n-aria="html.drawerClose">閉じる</button>
     </header>
     <div class="cv-sheet-body" id="clarifyBody">
-      <p class="dr-target" id="clarifyTarget" data-testid="clarify-target"></p>
+      <p class="dr-target" id="clarifyTarget" data-testid="clarify-target" role="note"></p>
+      <div class="target-stale" id="clarifyStale" data-testid="clarify-stale" role="status" hidden></div>
       <div class="reasons" id="clarifyReasons" role="radiogroup" aria-label="分からない理由" data-i18n-aria="clarify.reasonsAria"></div>
       <section class="term-pick" id="termPick" data-testid="term-pick" hidden>
         <h3 data-i18n="clarify.termsTitle">知らない言葉（いくつでも）</h3>

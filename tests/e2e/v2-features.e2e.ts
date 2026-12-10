@@ -540,7 +540,17 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
+// The cross-item misdelivery regression (target lock) runs as part of this suite.
+/** The misdelivery target-lock regression, in its own process (own server + browser). */
+async function runTargetLock(): Promise<void> {
+  const proc = Bun.spawn(["bun", join(import.meta.dir, "target-lock.e2e.ts")], { stdout: "inherit", stderr: "inherit" });
+  const code = await proc.exited;
+  if (code !== 0) throw new Error(`target-lock E2E failed (exit ${code})`);
+}
+
+main()
+  .then(() => (process.exitCode ? undefined : runTargetLock()))
+  .catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

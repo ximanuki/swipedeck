@@ -8,7 +8,7 @@ import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
 import { choiceForPick, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
-import { fetchQueue, fetchSummary, postAction } from "./api";
+import { ApiError, fetchQueue, fetchSummary, postAction } from "./api";
 import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { activeChoices, fitCard, isSequence, newCardUi, renderCardContent, type CardUi } from "./card-view";
@@ -25,8 +25,8 @@ import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindV
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
 import { attachDragScroll, bindPointer, type PointerInfo } from "./pointer";
 import { initSheets, hideSheet, sheetOpen } from "./sheets/base";
-import { closeClarifySheet, initClarifySheet } from "./sheets/clarify";
-import { closeHold, initHoldSheet, openHold } from "./sheets/hold";
+import { clarifyTarget, closeClarifySheet, initClarifySheet, refreshClarifyTarget } from "./sheets/clarify";
+import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { initOriginalSheet, openOriginal } from "./sheets/original";
 import { initSettingsSheet, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
@@ -39,6 +39,7 @@ import { UndoQueue } from "./undo";
 import { drawerElements, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
 import { bindDeckKeys } from "./keyboard";
+import { expectationOf, payloadTarget, snapshotOf, targetStatus, type TargetSnapshot, type TargetStatus } from "./target";
 
 // ---------------------------------------------------------------------------
 // DOM + services
@@ -76,6 +77,8 @@ let wasQueueZeroVisible = false;
 let snoozeTimer: number | null = null;
 /** "x" while a horizontally-arbitrated swipe runs inside the scrollable card body (no up/down edges). */
 let axisLock: "x" | null = null;
+/** Stable id of the card under the finger when the current card gesture started (swipe / tap guard). */
+let gestureCardId: string | null = null;
 const countdown = createCountdownTicker({ cardEl, currentCardId: () => state.current()?.id });
 
 /** Sequence step, answers, selected option per step, ひとこと and drawer draft, per card (kept across undo / refresh). */
@@ -177,6 +180,12 @@ const undoQ = new UndoQueue<Pending>({
       if (p.kind === "clarify") void loadLexicon();
       if (res && !res.sandbox && res.sent) showMessage(res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber }), "ok", 3500);
     } catch (e) {
+      if (isTargetRejection(e)) {
+        // The server refused because the snapshotted card left the queue (or its ask changed): nothing
+        // was sent anywhere. Do not resurrect the card; give the owner their words back on that target.
+        handleTargetRejection(p);
+        throw e;
+      }
       state.restore(p.entry);
       showMessage(t("send.failed", { err: (e as Error).message }), "error");
       render();
@@ -189,12 +198,34 @@ const undoQ = new UndoQueue<Pending>({
   },
 });
 
+/** 409 `target_mismatch` / `stale_target` from the server-side target integrity guard. */
+function isTargetRejection(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 409 && (e.code === "stale_target" || e.code === "target_mismatch" || e.code === "unknown_card" || e.code === "already_resolved");
+}
+
+function handleTargetRejection(p: Pending): void {
+  const snap = p.target;
+  showMessage(t("send.staleRejected", { bot: snap.bot, n: snap.itemNumber }), "error");
+  if (p.kind === "comment" && p.draft) {
+    // Reopen the drawer locked on the original target with the exact words, in the stale state.
+    const holder = { note: "", draftNote: p.draft.text, draftChips: p.draft.chips };
+    if (!sheetOpen() && !drawer.isOpen) {
+      drawer.open(snap, holder);
+      setSheetAvatar(document.querySelector("#drawer > .dr-head"), snap.bot);
+      drawer.setTargetStatus("gone");
+    }
+  }
+  render();
+}
+
 const drawer = new VoiceDrawer(
   drawerElements(),
-  (s) => submitComment(s.text, s.chips),
+  (s) => submitComment(drawer.target, s.text, s.chips),
   () => {},
   (noteText) => {
-    const card = state.current();
+    // The memo belongs to the snapshotted card, never to whatever card is in view now.
+    const snap = drawer.target;
+    const card = snap ? state.byId(snap.cardId) : undefined;
     if (!card) return;
     uiOf(card).note = noteText.slice(0, NOTE_MAX).trim();
     render();
@@ -210,6 +241,21 @@ function openDrawer(): void {
   const card = state.current();
   drawer.open(card, card ? uiOf(card) : "");
   setSheetAvatar(document.querySelector("#drawer > .dr-head"), card?.botName);
+}
+
+/** Status of a snapshotted target against the full queue (snoozed / filtered-out cards still count). */
+const statusOf = (snap: TargetSnapshot): TargetStatus => targetStatus(snap, state.cards);
+
+/** After every live refresh: open sheets keep their locked target and only learn whether it is still live. */
+function syncOpenTargets(): void {
+  const dSnap = drawer.isOpen ? drawer.target : null;
+  if (dSnap) drawer.setTargetStatus(statusOf(dSnap));
+  refreshClarifyTarget();
+  const hSnap = holdTarget();
+  if (hSnap && statusOf(hSnap) !== "live") {
+    closeHold();
+    showMessage(t("decide.stale", { bot: hSnap.bot, n: hSnap.itemNumber }), "error");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -230,6 +276,7 @@ const lexBackdrop = initLexiconSheet({
 });
 const clarifyBackdrop = initClarifySheet({
   current: () => state.current(),
+  status: statusOf,
   isBusy: () => busy,
   knownWords: () => lexiconEntries().filter((e) => e.known).map((e) => e.word),
   closeViewer: () => {
@@ -341,6 +388,11 @@ function render(): void {
 function commit(dir: Direction, inFs: boolean): void {
   const card = state.current();
   if (!card || busy || !choicesOf(card)?.[dir]) return;
+  // A swipe started on one card never lands on another that a live refresh slid into its place.
+  if (!inFs && gestureCardId !== null && gestureCardId !== card.id) {
+    dragUi.snapBack(false, true);
+    return;
+  }
   pickAnswer(card, { q: uiOf(card).step, dir }, dir, inFs, false);
 }
 
@@ -379,8 +431,16 @@ function finalize(card: Card, picks: AnswerPick[], flyDir: Direction, inFs: bool
 
 function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean, held: boolean): void {
   cancelActiveHold();
-  if (busy || state.current() !== card || picks.length === 0) return;
-  const entry = state.take("decide", dir);
+  if (busy || picks.length === 0) return;
+  // Bound to the card the gesture / hold started on, looked up by stable id (never by position).
+  const snap = snapshotOf(card);
+  if (statusOf(snap) !== "live") {
+    dragUi.snapBack(inFs, false);
+    showMessage(t("decide.stale", { bot: snap.bot, n: snap.itemNumber }), "error");
+    render();
+    return;
+  }
+  const entry = state.take("decide", dir, snap.cardId);
   if (!entry) return;
   busy = true;
   dragUi.clear();
@@ -391,7 +451,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
   const source = inFs ? $("fsFrame") : cardEl;
   fx.decision(dir, s.text, { combo: state.combo, source: dir === "left" ? source : null, ...(multi ?? s.sub ? { sub: (multi ?? s.sub)! } : {}) });
   if (dir === "left") source.style.opacity = "0";
-  const payload: DecisionPayload = { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", confirmLive: true };
+  const payload: DecisionPayload = { ...payloadTarget(snap), mode: "live", confirmLive: true };
   if (picks.length === 1 && picks[0]!.q === 0 && picks[0]!.dir) payload.direction = picks[0]!.dir;
   else payload.answers = picks;
   if (held) payload.confirmIrreversible = true;
@@ -402,6 +462,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
     path: "/api/decide",
     body: payload,
     entry,
+    target: snap,
     label: `${s.text.replace(/!+$/, "")}${what ? ` ${what}` : ""}${payload.note ? ` ${t("main.noteTag")}` : ""} ${t("main.toArrow")} ${card.botName} #${card.itemNumber}`,
   });
   render();
@@ -417,44 +478,59 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
   });
 }
 
-function submitComment(text: string, chips: string[]): void {
-  const card = state.current();
-  if (!card) return;
+/**
+ * Sends the drawer's comment to its snapshotted target only. Returns false (drawer stays open, draft
+ * intact, inline notice shown) when that card left the queue or now carries a different ask.
+ */
+function submitComment(target: TargetSnapshot | null, text: string, chips: string[]): boolean {
+  if (!target) return false;
+  const status = statusOf(target);
+  if (status !== "live") {
+    drawer.setTargetStatus(status);
+    fx.wallThud();
+    return false;
+  }
   const inFs = fs.isOpen;
-  const entry = state.take("comment", null);
-  if (!entry) return;
+  const entry = state.take("comment", null, target.cardId);
+  if (!entry) return false;
   fx.stamp(t("main.commentSent"), "var(--ink-primary)", chips[0] ?? text.slice(0, 24));
   fx.tone("slam");
   fx.tone("combo", state.combo);
   fx.vibrate(24);
-  const body: CommentPayload = { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, text, chips, mode: "live", confirmLive: true };
+  const body: CommentPayload = { ...payloadTarget(target), text, chips, mode: "live", confirmLive: true };
   entry.pendingId = undoQ.schedule({
     kind: "comment",
     path: "/api/comment",
     body,
     entry,
-    label: t("main.commentPending", { bot: card.botName, n: card.itemNumber }),
+    target,
+    draft: { text, chips },
+    label: t("main.commentPending", { bot: target.bot, n: target.itemNumber }),
   });
   if (inFs) fs.close();
   render();
   if (!state.current()) celebrateClear(fx);
+  return true;
 }
 
-function sendClarify(card: Card, body: ClarifyPayload, reasonTitle: string): void {
-  const entry = state.take("comment", null);
-  if (!entry) return;
+function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: string): boolean {
+  if (statusOf(target) !== "live") return false;
+  const entry = state.take("comment", null, target.cardId);
+  if (!entry) return false;
   fx.stamp(t("main.clarify"), "var(--ink-primary)", reasonTitle);
   fx.tone("slam");
   fx.vibrate(18);
   entry.pendingId = undoQ.schedule({
     kind: "clarify",
     path: "/api/clarify",
-    body,
+    body: { ...body, ...expectationOf(target) },
     entry,
-    label: t("main.clarifyPending", { reason: reasonTitle, bot: card.botName, n: card.itemNumber }),
+    target,
+    label: t("main.clarifyPending", { reason: reasonTitle, bot: target.bot, n: target.itemNumber }),
   });
   render();
   if (!state.current()) celebrateClear(fx);
+  return true;
 }
 
 function undoLatest(): void {
@@ -605,6 +681,7 @@ bindPointer(
   },
   {
     onDown: (target) => {
+      gestureCardId = state.current()?.id ?? null;
       if (target.closest("[data-act='prev-card'], [data-act='next-card']")) cancelActiveHold();
     },
     skip: (target) => !!target.closest(".card-media-strip, .cmp-slider, .cmp-pair-bar, .cm-mode-toggle, [data-compare-surface], a[href], .card-links, button:not([data-tap]), [data-hold-confirm], .card-code-block summary, .card-code-block .code-pre"),
@@ -729,8 +806,17 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       const delta = state.sync(data.cards, data.bots, "live", data.errors, pending);
       added = delta.added;
       // Keep per-card UI (step, picks, note, draft, codeOpen) for cards still queued or inside the undo window.
-      for (const id of [...uiByCard.keys()]) if (!pending.has(id) && !state.cards.some((c) => c.id === id)) uiByCard.delete(id);
+      // Never drop the owner's words: a card locked in an open sheet, or one holding an unsent draft,
+      // keeps its per-card UI even while it is out of "Needs you" (it may come back).
+      const locked = new Set([drawer.isOpen ? drawer.target?.cardId : undefined, clarifyTarget()?.cardId].filter((v): v is string => !!v));
+      for (const [id, ui] of [...uiByCard]) {
+        if (pending.has(id) || locked.has(id) || state.cards.some((c) => c.id === id)) continue;
+        if (ui.draftNote?.trim() || ui.draftChips?.length) continue;
+        uiByCard.delete(id);
+      }
       if (fs.isOpen && state.current()?.id !== viewing) fs.close();
+      // A refresh may slide another card into view; open sheets stay locked on their own target.
+      if (delta.activeLeft) cancelActiveHold();
     }
     loaded = true;
     state.setSnoozedIds(snoozeStore.activeIds());
@@ -739,6 +825,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     if (data.errors.length) showMessage(t("load.partial", { err: data.errors[0]! }), "error");
     else if (!background) showMessage(null);
     render();
+    syncOpenTargets();
     if (!state.current()) void refreshSummary(true);
     if (background && added.length) notifyArrival(fx, added);
     document.body.dataset.ready = "1";

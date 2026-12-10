@@ -5,6 +5,7 @@ import type { ActionPath } from "./api";
 import { avatarImg } from "./avatars";
 import { $ } from "./dom";
 import type { HistoryEntry } from "./state";
+import type { TargetSnapshot } from "./target";
 import type { UndoQueue } from "./undo";
 import { t } from "./i18n";
 
@@ -15,6 +16,10 @@ export interface Pending {
   body: DecisionPayload | CommentPayload | ClarifyPayload;
   entry: HistoryEntry;
   label: string;
+  /** Immutable destination captured when the action started (the body's target fields come from it). */
+  target: TargetSnapshot;
+  /** Comment words, kept so a 409 stale-target refusal can hand them back to the owner. */
+  draft?: { text: string; chips: string[] };
 }
 
 let toastRaf = 0;

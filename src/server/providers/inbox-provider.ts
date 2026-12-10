@@ -4,7 +4,7 @@
 
 import { isInboxCardId, type GenericInbox, type InboxAskView } from "../inbox";
 import { clipSummary } from "../history";
-import type { ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryKind, HistoryRecord } from "../../shared/types";
+import type { Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryKind, HistoryRecord } from "../../shared/types";
 import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
 
 const KIND: Record<string, HistoryKind> = { answered: "decide", clarify: "clarify", comment: "comment", cancelled: "cancelled" };
@@ -82,6 +82,14 @@ export class InboxProvider implements QueueProvider {
 
   comment(p: CommentPayload): DispatchResult {
     return this.box().comment(p);
+  }
+
+  /** The pending card behind an id (null once answered, withdrawn or expired). */
+  peekCard(cardId: string): Card | null {
+    if (!this.inbox || !isInboxCardId(cardId)) return null;
+    const id = cardId.slice("inbox:".length);
+    if (this.inbox.get(id)?.status !== "pending") return null;
+    return this.inbox.card(id) ?? this.inbox.pendingCards().find((c) => c.id === cardId) ?? null;
   }
 
   onChange(cb: (event: ProviderChangeEvent) => void): () => void {

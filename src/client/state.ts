@@ -67,7 +67,7 @@ export class DeckState {
     mode: RunMode,
     errors: string[] = [],
     pendingCardIds?: ReadonlySet<string>,
-  ): { added: Card[]; removedIds: string[] } {
+  ): { added: Card[]; removedIds: string[]; activeLeft: string | null } {
     const incoming = pendingCardIds?.size ? cards.filter((c) => !pendingCardIds.has(c.id)) : cards.slice();
     const before = new Set(this.cards.map((c) => c.id));
     const after = new Set(incoming.map((c) => c.id));
@@ -82,9 +82,15 @@ export class DeckState {
     if (this.filterBot && !bots.some((b) => b.name === this.filterBot) && !incoming.some((c) => c.botName === this.filterBot)) this.filterBot = null;
     const vis = this.visible();
     const keep = activeBefore ?? this.activeCardId;
+    // The viewed card is tracked by stable id. Only when it left the queue does the deck show the
+    // neighbour that now sits in its slot; `activeLeft` reports that so open sheets never follow it.
+    let activeLeft: string | null = null;
     if (keep && vis.some((c) => c.id === keep)) this.activeCardId = keep;
-    else this.activeCardId = vis.length ? vis[Math.min(activeIdxBefore, vis.length - 1)]!.id : null;
-    return { added, removedIds };
+    else {
+      if (keep && !incoming.some((c) => c.id === keep)) activeLeft = keep;
+      this.activeCardId = vis.length ? vis[Math.min(activeIdxBefore, vis.length - 1)]!.id : null;
+    }
+    return { added, removedIds, activeLeft };
   }
 
   /** Updates the active client-side snoozed card IDs (purely local; never touches server state). */
@@ -167,17 +173,31 @@ export class DeckState {
     this.activeCardId = null;
   }
 
-  /** Removes the current card. Returns the history entry, or null when the queue is empty. */
-  take(kind: DecisionKind, dir: Direction | null): HistoryEntry | null {
+  /** The queued card with this stable id (snoozed / filtered-out cards included). */
+  byId(id: string): Card | undefined {
+    return this.cards.find((c) => c.id === id);
+  }
+
+  /**
+   * Removes a card. With `cardId` it removes exactly that card (by stable id, wherever it sits) and
+   * returns null when it is no longer queued — never a neighbour. Without it, removes the current card.
+   * Returns the history entry, or null when there is nothing to take.
+   */
+  take(kind: DecisionKind, dir: Direction | null, cardId?: string): HistoryEntry | null {
     const vis = this.visible();
     const curVisIdx = this.activeIndex();
-    const card = curVisIdx >= 0 ? vis[curVisIdx] : undefined;
+    const active = curVisIdx >= 0 ? vis[curVisIdx] : undefined;
+    const card = cardId !== undefined ? this.byId(cardId) : active;
     if (!card) return null;
-    const nextVis = vis.filter((c) => c !== card);
-    const nextCard = nextVis[curVisIdx] ?? nextVis[0] ?? null;
     const index = this.cards.indexOf(card);
     this.cards.splice(index, 1);
-    this.activeCardId = nextCard ? nextCard.id : null;
+    if (card === active) {
+      const nextVis = vis.filter((c) => c !== card);
+      const nextCard = nextVis[curVisIdx] ?? nextVis[0] ?? null;
+      this.activeCardId = nextCard ? nextCard.id : null;
+    } else if (active) {
+      this.activeCardId = active.id;
+    }
     const entry: HistoryEntry = { card, index, kind, dir, comboBefore: this.combo, pendingId: null };
     this.combo += 1;
     this.maxCombo = Math.max(this.maxCombo, this.combo);

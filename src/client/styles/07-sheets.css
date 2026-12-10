@@ -352,3 +352,82 @@
   pointer-events: none;
   white-space: nowrap;
 }
+
+/* Target Identity Pill: the locked destination of the Comment drawer / 分からん sheet (snapshot on open). */
+.dr-target.target-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px 8px 8px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--sheet-well-bg);
+  color: var(--ink-primary);
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1.3;
+}
+.dr-target.target-pill[data-state="none"] { color: var(--ink-secondary); }
+.dr-target.target-pill[data-state="gone"],
+.dr-target.target-pill[data-state="changed"] { border-style: dashed; border-color: var(--border-strong); }
+.bot-av-pill { width: 30px; height: 30px; border-radius: 999px; flex: none; box-shadow: 0 0 0 1px var(--border); }
+.tp-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.tp-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.tp-kicker {
+  flex: none;
+  font-size: calc(10px * var(--font-scale));
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+.tp-bot { font-weight: 750; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tp-sep { color: var(--ink-muted); flex: none; }
+.tp-num { flex: none; font-weight: 750; font-variant-numeric: tabular-nums; }
+.tp-title {
+  color: var(--ink-secondary);
+  font-size: calc(11.5px * var(--font-scale));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.tp-lock {
+  flex: none;
+  align-self: center;
+  padding: 3px 8px;
+  border-radius: var(--r-tag);
+  background: var(--tag-neutral-bg);
+  color: var(--tag-neutral-ink);
+  font-size: calc(10.5px * var(--font-scale));
+  font-weight: 700;
+}
+
+/* Stale-target notice: the card left "Needs you" mid-composition. Calm slate panel, one 2px Signal tick. */
+.target-stale {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--well);
+  box-shadow: inset 2px 0 0 var(--signal-red);
+  color: var(--ink-primary);
+}
+.target-stale[hidden] { display: none; }
+.target-stale .ts-head {
+  grid-column: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: calc(12.5px * var(--font-scale));
+  font-weight: 750;
+}
+.target-stale .ts-msg { grid-column: 1; font-size: calc(11.5px * var(--font-scale)); line-height: 1.5; color: var(--ink-secondary); }
+.target-stale .ts-copy { grid-column: 2; grid-row: 1 / span 2; white-space: nowrap; }
+@media (max-width: 360px) {
+  .target-stale { grid-template-columns: minmax(0, 1fr); }
+  .target-stale .ts-copy { grid-column: 1; grid-row: auto; justify-self: start; }
+}
+.dr-actions .btn.paper:disabled { opacity: 0.45; cursor: default; }

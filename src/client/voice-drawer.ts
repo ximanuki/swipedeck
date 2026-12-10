@@ -8,6 +8,8 @@ import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, 
 import { $ } from "./dom";
 import { speechLang, t } from "./i18n";
 import { SpeechController, type SpeechCtor } from "./speech";
+import { snapshotOf, type TargetSnapshot, type TargetStatus } from "./target";
+import { renderStaleNotice, renderTargetPill } from "./target-pill";
 
 export { getSpeechCtor } from "./speech";
 
@@ -39,6 +41,8 @@ export interface DrawerEls {
   noteClear: HTMLButtonElement;
   send: HTMLButtonElement;
   close: HTMLButtonElement;
+  /** Inline stale-target notice host (optional for embedders / unit tests). */
+  stale?: HTMLElement | null;
 }
 
 /** The drawer's elements from index.html. */
@@ -56,6 +60,7 @@ export function drawerElements(): DrawerEls {
     noteClear: $("noteClear") as HTMLButtonElement,
     send: $("commentSend") as HTMLButtonElement,
     close: $("drawerClose") as HTMLButtonElement,
+    stale: document.getElementById("drawerStale"),
   };
 }
 
@@ -79,11 +84,14 @@ export class VoiceDrawer {
   private addError: string | null = null;
   private speech: SpeechController;
   private cardState: DrawerCardState | null = null;
-  private currentCard: Card | undefined;
+  /** Immutable destination captured on open; submissions are bound to it, never to "the current card". */
+  private snap: TargetSnapshot | null = null;
+  private status: TargetStatus = "live";
 
   constructor(
     private els: DrawerEls,
-    private onSubmit: (s: DrawerSubmit) => void,
+    /** Return false to keep the drawer open with the draft intact (e.g. the target went stale). */
+    private onSubmit: (s: DrawerSubmit) => boolean | void,
     private onClose: () => void,
     private onSaveNote?: (text: string) => void,
     private onOpen?: () => void,
@@ -122,6 +130,32 @@ export class VoiceDrawer {
 
   get isOpen(): boolean {
     return !this.els.backdrop.hidden;
+  }
+
+  /** The snapshotted destination of the open (or last opened) drawer. */
+  get target(): TargetSnapshot | null {
+    return this.snap;
+  }
+
+  get targetStatus(): TargetStatus {
+    return this.status;
+  }
+
+  /**
+   * Live refresh hook: "gone" / "changed" keeps the target locked, keeps every typed character, shows
+   * the inline notice and blocks Send / memo save. "live" lifts the block again.
+   */
+  setTargetStatus(status: TargetStatus): void {
+    if (!this.snap) return;
+    this.status = status;
+    this.renderTarget();
+    this.els.noteSave.disabled = status !== "live";
+    this.refreshSend();
+  }
+
+  private renderTarget(): void {
+    renderTargetPill(this.els.target, this.snap, this.status);
+    renderStaleNotice(this.els.stale, this.snap ? this.status : "live", () => mergeNote(this.selectedChips(), this.els.input.value), "comment-stale");
   }
 
   private allLabels(): string[] {
@@ -282,13 +316,7 @@ export class VoiceDrawer {
       ...selectedCustom.filter((v) => this.customLabels.includes(v)),
     ]);
     this.renderChips();
-    if (this.currentCard) {
-      this.els.target.textContent = t("drawer.target", {
-        bot: this.currentCard.botName,
-        n: this.currentCard.itemNumber,
-        title: this.currentCard.title,
-      });
-    }
+    this.renderTarget();
     this.speech.refreshIdle();
   }
 
@@ -301,8 +329,9 @@ export class VoiceDrawer {
    * Opens for `card`. `state` is the card's CardUi (or just a saved memo string): an unsaved draft
    * (draftNote / draftChips) wins over the saved memo.
    */
-  open(card: Card | undefined, state: DrawerCardState | string = ""): void {
-    this.currentCard = card;
+  open(card: Card | TargetSnapshot | undefined, state: DrawerCardState | string = ""): void {
+    this.snap = !card ? null : "cardId" in card ? card : snapshotOf(card);
+    this.status = "live";
     this.customLabels = loadCustomChips();
     this.addFormOpen = false;
     this.addError = null;
@@ -314,7 +343,7 @@ export class VoiceDrawer {
     this.els.input.value = st.draftNote ?? st.note;
     this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
     this.els.noteSave.disabled = !card;
-    this.els.target.textContent = card ? t("drawer.target", { bot: card.botName, n: card.itemNumber, title: card.title }) : t("drawer.noTarget");
+    this.renderTarget();
     this.speech.refreshIdle();
     const wasHidden = this.els.backdrop.hidden;
     this.els.backdrop.hidden = false;
@@ -337,6 +366,7 @@ export class VoiceDrawer {
   }
 
   private saveNote(): void {
+    if (this.status !== "live") return;
     const text = mergeNote(this.selectedChips(), this.els.input.value);
     this.clearDraft();
     this.hide();
@@ -344,6 +374,7 @@ export class VoiceDrawer {
   }
 
   private clearNote(): void {
+    if (this.status !== "live") return;
     this.els.input.value = "";
     this.selected.clear();
     this.saveNote();
@@ -374,16 +405,23 @@ export class VoiceDrawer {
 
   private refreshSend(): void {
     const empty = !this.els.input.value.trim() && this.selected.size === 0;
-    this.els.send.disabled = empty;
-    this.els.send.setAttribute("aria-disabled", String(empty));
+    const blocked = empty || this.status !== "live";
+    this.els.send.disabled = blocked;
+    this.els.send.setAttribute("aria-disabled", String(blocked));
   }
 
   private submit(): void {
     const text = this.els.input.value.trim();
     const chips = this.selectedChips();
     if (!text && chips.length === 0) return;
+    if (this.status !== "live") {
+      // Re-assert the block (and the notice) even if something re-enabled the button.
+      this.setTargetStatus(this.status);
+      return;
+    }
+    // The owner's words leave the drawer only once the bound target accepted them.
+    if (this.onSubmit({ text, chips }) === false) return;
     this.clearDraft();
     this.hide();
-    this.onSubmit({ text, chips });
   }
 }

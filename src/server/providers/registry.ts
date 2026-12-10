@@ -14,6 +14,7 @@ import { buildDecisionMessage, checkDecisionShape, DispatchError } from "../card
 import { clarifySummary, HistoryStore } from "../history";
 import { mergeBots } from "../inbox";
 import type { BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryRecord } from "../../shared/types";
+import { readExpectedTarget, verifyTarget } from "../target-guard";
 import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
 
 /** Summary of a decision for the history: the chosen labels (and the note). */
@@ -193,6 +194,18 @@ export class ProviderRegistry {
     });
   }
 
+  /**
+   * Target integrity guard: when the client sent expected-target fields, the payload and the card the
+   * source resolves for its id must match them, or the answer is refused (409) before dispatch.
+   * The peek and the provider's own validation run in the same tick (no await in between).
+   */
+  private guard(p: QueueProvider, payload: DecisionPayload | ClarifyPayload | CommentPayload): Card | null {
+    const expected = readExpectedTarget(payload);
+    const card = p.peekCard ? p.peekCard(String(payload.cardId)) : undefined;
+    verifyTarget(payload, expected, card);
+    return card ?? null;
+  }
+
   /** Sources without push notifications announce their own answers on the live stream. */
   private announce(p: QueueProvider, reason: string): void {
     if (!p.onChange) this.emit({ type: "queue_changed", source: p.id, reason });
@@ -200,7 +213,7 @@ export class ProviderRegistry {
 
   async decide(payload: DecisionPayload): Promise<{ provider: QueueProvider; result: DispatchResult }> {
     const p = this.route(payload.cardId);
-    const card = p.peekCard?.(String(payload.cardId)) ?? null;
+    const card = this.guard(p, payload);
     const result = await p.decide(payload);
     if (result.ok) {
       this.record(p, card, String(payload.cardId), "decide", decisionSummary(card, payload));
@@ -211,7 +224,7 @@ export class ProviderRegistry {
 
   async clarify(payload: ClarifyPayload): Promise<{ provider: QueueProvider } & ClarifyOutcome> {
     const p = this.route(payload.cardId);
-    const peeked = p.peekCard?.(String(payload.cardId)) ?? null;
+    const peeked = this.guard(p, payload);
     const out = await p.clarify(payload);
     if (out.result.ok) {
       this.record(p, out.card ?? peeked, String(payload.cardId), "clarify", clarifySummary(out.request.reason, out.request.unknownTerms));
@@ -222,7 +235,7 @@ export class ProviderRegistry {
 
   async comment(payload: CommentPayload): Promise<{ provider: QueueProvider; result: DispatchResult }> {
     const p = this.route(payload.cardId);
-    const card = p.peekCard?.(String(payload.cardId)) ?? null;
+    const card = this.guard(p, payload);
     const result = await p.comment(payload);
     if (result.ok) {
       const chips = Array.isArray(payload.chips) ? payload.chips.filter((c) => typeof c === "string") : [];

@@ -232,7 +232,21 @@ export interface AnswerPick {
   more?: number;
 }
 
-export interface DecisionPayload {
+/**
+ * Optional target integrity fields (captured when the owner opened the sheet / started the gesture).
+ * The server refuses the answer with 409 `target_mismatch` / `stale_target` when they disagree with
+ * the payload or the card it resolves. Older clients and CLI callers may omit them.
+ */
+export interface TargetExpectation {
+  expectedCardId?: string;
+  expectedBot?: string;
+  expectedItemNumber?: number;
+  /** Inbox ask id (`inbox:<id>` suffix) or Orca ask event id. */
+  expectedAskId?: string;
+  expectedAskEventId?: string;
+}
+
+export interface DecisionPayload extends TargetExpectation {
   cardId: string;
   botName: string;
   itemNumber: number;
@@ -251,7 +265,7 @@ export interface DecisionPayload {
 /** Max length of the "ひとこと" note sent with a decision. */
 export const NOTE_MAX = 1000;
 
-export interface CommentPayload {
+export interface CommentPayload extends TargetExpectation {
   cardId: string;
   botName: string;
   itemNumber: number;
@@ -282,7 +296,7 @@ export const CLARIFY_REASONS: readonly ClarifyReason[] = ["term", "consequence",
 /** Max words per "分からん" request. */
 export const UNKNOWN_TERMS_MAX = 20;
 
-export interface ClarifyPayload {
+export interface ClarifyPayload extends TargetExpectation {
   cardId: string;
   botName: string;
   itemNumber: number;

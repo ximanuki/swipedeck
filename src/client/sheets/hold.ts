@@ -8,6 +8,7 @@ import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { t } from "../i18n";
+import { snapshotOf, type TargetSnapshot } from "../target";
 
 export interface HoldDeps {
   fx: Fx;
@@ -30,6 +31,11 @@ function resetHold(): void {
   $("holdFill").style.transform = "scaleX(0)";
   $("holdBtn").dataset.state = "idle";
   $("holdBtnText").textContent = t("hold.prompt", { seconds: (HOLD_MS / 1000).toFixed(2) });
+}
+
+/** The card the open 押さえて確定 sheet is about (null when closed). */
+export function holdTarget(): TargetSnapshot | null {
+  return holdCtx && holdBackdrop && !holdBackdrop.hidden ? snapshotOf(holdCtx.card) : null;
 }
 
 export function closeHold(): void {

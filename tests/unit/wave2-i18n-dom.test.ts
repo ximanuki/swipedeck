@@ -128,7 +128,9 @@ function makeDrawer() {
   const notes: string[] = [];
   const d = new drawerMod.VoiceDrawer(
     els as unknown as import("../../src/client/voice-drawer").DrawerEls,
-    (s) => submits.push(s),
+    (s) => {
+      submits.push(s);
+    },
     () => {},
     (n) => notes.push(n),
     undefined,

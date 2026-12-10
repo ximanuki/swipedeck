@@ -12,6 +12,8 @@ import { hideSheet, registerSheet, showSheet } from "./base";
 import { SpeechController } from "../speech";
 import { speechLang, t } from "../i18n";
 import { quickChips } from "../voice-drawer";
+import { payloadTarget, snapshotOf, type TargetSnapshot, type TargetStatus } from "../target";
+import { renderStaleNotice, renderTargetPill } from "../target-pill";
 
 export interface ClarifyDeps {
   current: () => Card | undefined;
@@ -19,13 +21,21 @@ export interface ClarifyDeps {
   knownWords: () => string[];
   /** Closes the fullscreen viewer if open. */
   closeViewer: () => void;
-  /** Takes the card off the deck and schedules POST /api/clarify through the undo pipeline. */
-  send: (card: Card, body: ClarifyPayload, reasonTitle: string) => void;
+  /** Where the snapshotted target stands against the latest deck (looked up by stable id). */
+  status: (snap: TargetSnapshot) => TargetStatus;
+  /**
+   * Takes exactly the snapshotted card off the deck and schedules POST /api/clarify through the undo
+   * pipeline. Returns false when that card can no longer be answered (nothing is sent anywhere).
+   */
+  send: (snap: TargetSnapshot, body: ClarifyPayload, reasonTitle: string) => boolean;
 }
 
 let deps: ClarifyDeps | null = null;
 let clarifyBackdrop: HTMLElement | null = null;
 let clarifyCard: Card | null = null;
+/** Immutable destination captured on open: the send button is bound to it, never to "the current card". */
+let clarifySnap: TargetSnapshot | null = null;
+let clarifyStatus: TargetStatus = "live";
 let clarifyReason: ClarifyReason | null = null;
 let clarifyWords: string[] = [];
 let clarifyPicked = new Set<string>();
@@ -224,7 +234,32 @@ function renderClarify(): void {
   }
   const note = ($("clarifyNote") as HTMLTextAreaElement).value.trim();
   const ok = clarifyReason !== null && (clarifyReason !== "term" || clarifyPicked.size > 0 || !!note);
-  ($("clarifySend") as HTMLButtonElement).disabled = !ok;
+  ($("clarifySend") as HTMLButtonElement).disabled = !ok || clarifyStatus !== "live";
+}
+
+function renderClarifyTarget(): void {
+  renderTargetPill($("clarifyTarget"), clarifySnap, clarifyStatus);
+  renderStaleNotice(document.getElementById("clarifyStale"), clarifySnap ? clarifyStatus : "live", () => ($("clarifyNote") as HTMLTextAreaElement).value, "clarify-stale");
+}
+
+/** The snapshotted target of the open 分からん sheet (null when closed / never opened). */
+export function clarifyTarget(): TargetSnapshot | null {
+  return clarifyBackdrop && !clarifyBackdrop.hidden ? clarifySnap : null;
+}
+
+/**
+ * Live refresh hook: re-checks the open sheet's snapshotted card. When it left the queue (or its ask
+ * changed) the sheet stays open, the target stays locked, the typed note is untouched, an inline
+ * notice explains why and 送る is blocked.
+ */
+export function refreshClarifyTarget(): void {
+  const d = deps;
+  if (!d || !clarifySnap || !clarifyBackdrop || clarifyBackdrop.hidden) return;
+  const next = d.status(clarifySnap);
+  if (next === clarifyStatus) return;
+  clarifyStatus = next;
+  renderClarifyTarget();
+  renderClarify();
 }
 
 export function openClarify(): void {
@@ -233,6 +268,8 @@ export function openClarify(): void {
   const card = d.current();
   if (!card || d.isBusy()) return;
   clarifyCard = card;
+  clarifySnap = snapshotOf(card);
+  clarifyStatus = "live";
   clarifyReason = null;
   clarifyPicked = new Set();
   clarifyWords = termCandidates(card, d.knownWords());
@@ -241,7 +278,7 @@ export function openClarify(): void {
   ($("clarifyNote") as HTMLTextAreaElement).value = "";
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), card.botName);
-  $("clarifyTarget").textContent = t("clarify.target", { bot: card.botName, n: card.itemNumber });
+  renderClarifyTarget();
   renderClarify();
   renderClarifyQuickChips();
   d.closeViewer();
@@ -296,30 +333,39 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   });
   $("clarifyNote").addEventListener("input", () => renderClarify());
   $("clarifySend").addEventListener("click", () => {
-    const card = clarifyCard;
-    if (!card || !clarifyReason || d.current() !== card) {
-      closeClarifySheet();
+    const snap = clarifySnap;
+    if (!clarifyCard || !snap || !clarifyReason) return;
+    // Bound to the snapshot taken on open; a refresh that slid another card into view changes nothing here.
+    const status = d.status(snap);
+    if (status !== "live") {
+      clarifyStatus = status;
+      renderClarifyTarget();
+      renderClarify();
       return;
     }
     const reason = clarifyReason;
     const words = reason === "term" ? [...clarifyPicked] : [];
     const note = ($("clarifyNote") as HTMLTextAreaElement).value.trim().slice(0, NOTE_MAX);
-    closeClarifySheet();
     const body: ClarifyPayload = {
-      cardId: card.id,
-      botName: card.botName,
-      itemNumber: card.itemNumber,
+      ...payloadTarget(snap),
       mode: "live",
       confirmLive: true,
       reason,
       unknownTerms: words,
       ...(note ? { note } : {}),
     };
-    d.send(card, body, t(`clarify.reason.${reason}.title`));
+    if (!d.send(snap, body, t(`clarify.reason.${reason}.title`))) {
+      clarifyStatus = d.status(snap) === "live" ? "gone" : d.status(snap);
+      renderClarifyTarget();
+      renderClarify();
+      return;
+    }
+    closeClarifySheet();
   });
   document.addEventListener("swipedeck:locale", () => {
     clarifySpeech?.refreshIdle();
     renderClarifyQuickChips();
+    if (clarifySnap) renderClarifyTarget();
   });
   document.addEventListener("swipedeck:custom-chips", () => {
     if (clarifyBackdrop && !clarifyBackdrop.hidden) renderClarifyQuickChips();
