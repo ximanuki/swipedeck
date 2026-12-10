@@ -317,3 +317,57 @@ describe("comment drawer stale lock", () => {
     expect(els.input.value).toBe("please slow the lighthouse scene narration a little");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Round 2: server queue-read ordering and ask-round reset of multi-question state.
+// ---------------------------------------------------------------------------
+describe("Orca answer-target cache ordering", () => {
+  test("an older queue read that finishes late never resurrects a card that left Needs you", async () => {
+    const { OrcaAdapter } = await import("../../src/server/orca-adapter");
+    let waiting = true;
+    let releaseSlow: (() => void) | null = null;
+    let slowNext = false;
+    const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+    const r: Runner = async (args) => {
+      if (args[0] === "bot") {
+        if (args[1] === "list") return ok({ bots: [{ id: "1", name: "Storyteller", paused: false, chats: { count: 1 } }] });
+        if (args[2] === "list") {
+          const items = waiting ? [{ number: 155, title: "t", question: { eventId: "evt-a1" } }] : [];
+          if (slowNext) {
+            slowNext = false;
+            await new Promise<void>((res) => (releaseSlow = res));
+          }
+          return ok({ items, counts: { needs_you: items.length } });
+        }
+        if (args[2] === "show") return ok({ item: { number: 155, owner: { name: "Storyteller" }, title: "t", question: { eventId: "evt-a1" } }, events: [] });
+      }
+      return ok({});
+    };
+    const a = new OrcaAdapter(r, () => null as never);
+    slowNext = true;
+    const slow = a.fetchQueue(); // started while #155 still waits, stalls in the list call
+    await Bun.sleep(5);
+    waiting = false;
+    const fast = await a.fetchQueue(); // newer read: #155 is gone
+    expect(fast.cards).toEqual([]);
+    releaseSlow!();
+    await slow;
+    expect(a.peekCard("orca:Storyteller:155")).toBeNull();
+  });
+});
+
+describe("ask round reset (multi-question picks / step)", () => {
+  test("a new askEventId on the same card id resets step, picks and selections", async () => {
+    const { newCardUi, reconcileAskRound } = await import("../../src/client/card-view");
+    const ui = newCardUi();
+    expect(reconcileAskRound(ui, { eventId: "evt-1" })).toBe(false);
+    ui.step = 2;
+    ui.picks = [{ q: 0, dir: "right" }, { q: 1, dir: "left" }];
+    ui.selected = [{ q: 0, dir: "right" }];
+    ui.armedMore = 4;
+    expect(reconcileAskRound(ui, { eventId: "evt-1" })).toBe(false);
+    expect(ui.step).toBe(2);
+    expect(reconcileAskRound(ui, { eventId: "evt-2" })).toBe(true);
+    expect(ui).toMatchObject({ step: 0, picks: [], selected: [], armedMore: null, askEventId: "evt-2" });
+  });
+});

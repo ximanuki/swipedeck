@@ -87,6 +87,8 @@ export class VoiceDrawer {
   /** Immutable destination captured on open; submissions are bound to it, never to "the current card". */
   private snap: TargetSnapshot | null = null;
   private status: TargetStatus = "live";
+  /** Called whenever the drawer hides (close, send, memo save, 消す). */
+  onHidden: (() => void) | null = null;
 
   constructor(
     private els: DrawerEls,
@@ -357,6 +359,7 @@ export class VoiceDrawer {
     this.speech.stop();
     this.els.backdrop.hidden = true;
     document.body.classList.remove("sheet-open");
+    this.onHidden?.();
   }
 
   private clearDraft(): void {

@@ -11,7 +11,7 @@ import type {} from "./skin-init";
 import { ApiError, fetchQueue, fetchSummary, postAction } from "./api";
 import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
-import { activeChoices, fitCard, isSequence, newCardUi, renderCardContent, type CardUi } from "./card-view";
+import { activeChoices, fitCard, isSequence, newCardUi, reconcileAskRound, renderCardContent, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
 import { attachDirectConfirm, cancelActiveHold, initConfirm } from "./confirm";
 import { $ } from "./dom";
@@ -24,8 +24,8 @@ import { applyI18n, getLocale, t } from "./i18n";
 import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, notifyArrival, stampForChoice, updateAppBadge } from "./live-runtime";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
 import { attachDragScroll, bindPointer, type PointerInfo } from "./pointer";
-import { initSheets, hideSheet, sheetOpen } from "./sheets/base";
-import { clarifyTarget, closeClarifySheet, initClarifySheet, refreshClarifyTarget } from "./sheets/clarify";
+import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
+import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { initOriginalSheet, openOriginal } from "./sheets/original";
@@ -77,8 +77,14 @@ let wasQueueZeroVisible = false;
 let snoozeTimer: number | null = null;
 /** "x" while a horizontally-arbitrated swipe runs inside the scrollable card body (no up/down edges). */
 let axisLock: "x" | null = null;
-/** Stable id of the card under the finger when the current card gesture started (swipe / tap guard). */
+/**
+ * Stable id of the card under the finger while a card pointer gesture is in progress (swipe / tap
+ * guard). Set on pointerdown, cleared when the press ends, on browse and when the viewed card changes
+ * outside a press. Keyboard commits never consult it.
+ */
 let gestureCardId: string | null = null;
+let pointerPressed = false;
+let lastRenderedCardId: string | null = null;
 const countdown = createCountdownTicker({ cardEl, currentCardId: () => state.current()?.id });
 
 /** Sequence step, answers, selected option per step, ひとこと and drawer draft, per card (kept across undo / refresh). */
@@ -89,6 +95,8 @@ function uiOf(card: Card): CardUi {
     ui = newCardUi();
     uiByCard.set(card.id, ui);
   }
+  // A newer ask on the same card id must not inherit an older round's step / picks.
+  reconcileAskRound(ui, card);
   return ui;
 }
 const choicesOf = (card: Card | undefined) => (card ? activeChoices(card, uiOf(card).step) : null);
@@ -203,19 +211,65 @@ function isTargetRejection(e: unknown): boolean {
   return e instanceof ApiError && e.status === 409 && (e.code === "stale_target" || e.code === "target_mismatch" || e.code === "unknown_card" || e.code === "already_resolved");
 }
 
+/** A refused comment / 分からん waiting to be handed back once no drawer or sheet is open. */
+type DeferredRejection =
+  | { kind: "comment"; target: TargetSnapshot }
+  | { kind: "clarify"; target: TargetSnapshot; note: string; reason: ClarifyPayload["reason"] | null; words: string[] };
+
+/** FIFO, one entry per card id (the latest refusal wins). */
+const deferredRejections: DeferredRejection[] = [];
+
+function enqueueRejection(r: DeferredRejection): void {
+  const i = deferredRejections.findIndex((x) => x.target.cardId === r.target.cardId);
+  if (i >= 0) deferredRejections.splice(i, 1);
+  deferredRejections.push(r);
+}
+
+const sheetsIdle = (): boolean => !sheetOpen() && !drawer.isOpen;
+
+/** Opens the next refused draft locked on its original target (stale state), only when nothing is open. */
+function surfaceNextRejection(): void {
+  if (!sheetsIdle()) return;
+  const r = deferredRejections.shift();
+  if (!r) return;
+  const snap = r.target;
+  const live = statusOf(snap);
+  const status = live === "live" ? "gone" : live;
+  if (r.kind === "comment") {
+    const ui = uiByCard.get(snap.cardId) ?? newCardUi();
+    uiByCard.set(snap.cardId, ui);
+    drawer.open(snap, ui);
+    setSheetAvatar(document.querySelector("#drawer > .dr-head"), snap.bot);
+    drawer.setTargetStatus(status);
+  } else {
+    openClarifyRecovered(snap, state.byId(snap.cardId) ?? null, { note: r.note, reason: r.reason, words: r.words }, status);
+  }
+}
+
+const scheduleSurface = (): void => queueMicrotask(surfaceNextRejection);
+
 function handleTargetRejection(p: Pending): void {
   const snap = p.target;
-  showMessage(t("send.staleRejected", { bot: snap.bot, n: snap.itemNumber }), "error");
   if (p.kind === "comment" && p.draft) {
-    // Reopen the drawer locked on the original target with the exact words, in the stale state.
-    const holder = { note: "", draftNote: p.draft.text, draftChips: p.draft.chips };
-    if (!sheetOpen() && !drawer.isOpen) {
-      drawer.open(snap, holder);
-      setSheetAvatar(document.querySelector("#drawer > .dr-head"), snap.bot);
-      drawer.setTargetStatus("gone");
-    }
+    // Hand the exact words back to the original card's draft (kept through sync pruning).
+    const ui = uiByCard.get(snap.cardId) ?? newCardUi();
+    ui.draftNote = p.draft.text;
+    ui.draftChips = p.draft.chips.slice();
+    uiByCard.set(snap.cardId, ui);
+    enqueueRejection({ kind: "comment", target: snap });
+  } else if (p.kind === "clarify") {
+    const body = p.body as ClarifyPayload;
+    enqueueRejection({ kind: "clarify", target: snap, note: p.clarifyDraft ?? body.note ?? "", reason: body.reason ?? null, words: (body.unknownTerms ?? []).slice() });
+  }
+  const deferred = (p.kind === "comment" && !!p.draft) || p.kind === "clarify";
+  if (deferred && !sheetsIdle()) {
+    // Never disturb what the owner is typing right now; the refused draft surfaces once it closes.
+    showMessage(t("send.staleDeferred", { bot: snap.bot, n: snap.itemNumber }), "error");
+  } else {
+    showMessage(t("send.staleRejected", { bot: snap.bot, n: snap.itemNumber }), "error");
   }
   render();
+  scheduleSurface();
 }
 
 const drawer = new VoiceDrawer(
@@ -233,6 +287,8 @@ const drawer = new VoiceDrawer(
   },
   () => fx.sheetOpen(),
 );
+drawer.onHidden = scheduleSurface;
+onSheetHidden(scheduleSurface);
 
 function openDrawer(): void {
   cancelActiveHold();
@@ -375,6 +431,11 @@ function render(): void {
   renderLedBar(state, applyFilter);
   renderSnoozePills(state.snoozedCount());
   const card = state.current();
+  const cardId = card?.id ?? null;
+  // Outside a press, a change of viewed card drops any leftover gesture card (mid-press it is kept, so
+  // a drag that started on another card still snaps back instead of committing).
+  if (cardId !== lastRenderedCardId && !pointerPressed) gestureCardId = null;
+  lastRenderedCardId = cardId;
   dragUi.renderPills(card);
   if (!busy) renderCard(card);
   renderQueueZero();
@@ -385,11 +446,12 @@ function render(): void {
 // ---------------------------------------------------------------------------
 // Decisions
 // ---------------------------------------------------------------------------
-function commit(dir: Direction, inFs: boolean): void {
+function commit(dir: Direction, inFs: boolean, source: "pointer" | "keyboard" = "pointer"): void {
   const card = state.current();
   if (!card || busy || !choicesOf(card)?.[dir]) return;
   // A swipe started on one card never lands on another that a live refresh slid into its place.
-  if (!inFs && gestureCardId !== null && gestureCardId !== card.id) {
+  // Keyboard commits act on the card in view and never consult the pointer gesture's card.
+  if (source === "pointer" && !inFs && gestureCardId !== null && gestureCardId !== card.id) {
     dragUi.snapBack(false, true);
     return;
   }
@@ -526,6 +588,7 @@ function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: 
     body: { ...body, ...expectationOf(target) },
     entry,
     target,
+    clarifyDraft: body.note ?? "",
     label: t("main.clarifyPending", { reason: reasonTitle, bot: target.bot, n: target.itemNumber }),
   });
   render();
@@ -544,6 +607,7 @@ function undoLatest(): void {
 }
 
 function navigateCard(delta: -1 | 1): void {
+  if (!pointerPressed) gestureCardId = null;
   cancelActiveHold();
   stopInlineAudio();
   if (busy || !state.stepCard(delta)) return;
@@ -681,6 +745,7 @@ bindPointer(
   },
   {
     onDown: (target) => {
+      pointerPressed = true;
       gestureCardId = state.current()?.id ?? null;
       if (target.closest("[data-act='prev-card'], [data-act='next-card']")) cancelActiveHold();
     },
@@ -688,6 +753,10 @@ bindPointer(
     arbitrate: (target) => (cardEl.dataset.overflow === "true" ? target.closest<HTMLElement>(".card-scroll") : null),
     onAxis: (axis) => {
       axisLock = axis;
+    },
+    onEnd: () => {
+      pointerPressed = false;
+      gestureCardId = null;
     },
   },
 );
@@ -732,7 +801,7 @@ bindDeckKeys({
   fs,
   fx,
   hasChoice: (dir) => !!choicesOf(state.current())?.[dir],
-  commit: (dir) => commit(dir, false),
+  commit: (dir) => commit(dir, false, "keyboard"),
   openViewer: () => {
     const card = state.current();
     if (!card) return false;
@@ -812,7 +881,12 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       for (const [id, ui] of [...uiByCard]) {
         if (pending.has(id) || locked.has(id) || state.cards.some((c) => c.id === id)) continue;
         if (ui.draftNote?.trim() || ui.draftChips?.length) continue;
+        if (deferredRejections.some((r) => r.target.cardId === id)) continue;
         uiByCard.delete(id);
+      }
+      for (const c of state.cards) {
+        const ui = uiByCard.get(c.id);
+        if (ui) reconcileAskRound(ui, c);
       }
       if (fs.isOpen && state.current()?.id !== viewing) fs.close();
       // A refresh may slide another card into view; open sheets stay locked on their own target.

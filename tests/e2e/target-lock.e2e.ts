@@ -250,6 +250,147 @@ export async function runTargetLockE2E(): Promise<void> {
 
     expect(pageErrors.length === 0, `browser errors: ${pageErrors.join("; ")}`);
     await context.close();
+
+    // =============================================================================================
+    // Round 2 regressions: deferred 409 drafts (comment + 分からん) and keyboard / pointer commits.
+    // =============================================================================================
+    aWaiting = true;
+    const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, screen: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "ja-JP", serviceWorkers: "block" });
+    await ctx2.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    const p2 = await ctx2.newPage();
+    const errors2: string[] = [];
+    p2.on("pageerror", (e) => errors2.push(e.message));
+    await p2.goto(base, { waitUntil: "load" });
+    await p2.waitForFunction(() => document.body.dataset.ready === "1");
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "2", null, { timeout: 10000 });
+    const goTo = async (id: string) => {
+      for (let i = 0; i < 4 && (await viewedCard(p2)) !== id; i++) {
+        await p2.locator("[data-testid=deck-card] [data-act=next-card]").evaluate((el) => (el as HTMLButtonElement).click());
+        await sleep(60);
+      }
+      expect((await viewedCard(p2)) === id, `browsed to ${id}`);
+    };
+    /** Forces the server to re-read the fake Orca queue (its answer-target cache). */
+    const refreshServer = () => p2.evaluate(async () => void (await fetch("/api/queue?mode=live", { cache: "no-store" })).json());
+    const sendNow = () => p2.locator("#sendNowBtn").evaluate((el) => (el as HTMLButtonElement).click());
+    const baseSends = sends.length;
+    const DRAFT2 = "A への合成コメント（送信は 409 で止まる想定）";
+
+    // ---- P1-2: 409 on A while B's drawer is open -------------------------------------------
+    await goTo(A_ID);
+    await p2.locator("[data-testid=dock-comment-btn]").click();
+    await p2.waitForSelector("#drawerBackdrop:not([hidden])");
+    await p2.locator("[data-testid=comment-input]").fill(DRAFT2);
+    await p2.locator("[data-testid=comment-send-btn]").click();
+    await p2.waitForSelector("#undoToast:not([hidden])");
+    await p2.waitForFunction((id) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") === id, B_ID);
+    // At 390px the undo toast's 今すぐ送る overlaps the dock while A is pending; open B's drawer directly.
+    await p2.locator("[data-testid=dock-comment-btn]").evaluate((el) => (el as HTMLButtonElement).click());
+    await p2.waitForSelector("#drawerBackdrop:not([hidden])");
+    expect((await p2.getAttribute("#drawerTarget", "data-card-id")) === B_ID, "B's drawer is open on B");
+    await p2.locator("[data-testid=comment-input]").fill("typing to B");
+    aWaiting = false;
+    await refreshServer();
+    await sendNow();
+    await p2.waitForFunction(() => /保存してあり|draft is saved/.test(document.querySelector("#arenaMsg")?.textContent ?? ""), null, { timeout: 8000 });
+    expect((await p2.getAttribute("#drawerTarget", "data-card-id")) === B_ID, "B's drawer was not disturbed by A's 409");
+    expect((await p2.inputValue("[data-testid=comment-input]")) === "typing to B", "B's text intact");
+    expect(await p2.locator("#drawerStale").isHidden(), "B shows no stale notice");
+    expect(sends.length === baseSends, "nothing was dispatched (A refused, B untouched)");
+    await p2.locator("[data-testid=comment-close-btn]").click();
+    await p2.waitForFunction((id) => !document.getElementById("drawerBackdrop")!.hidden && document.getElementById("drawerTarget")?.getAttribute("data-card-id") === id, A_ID, { timeout: 4000 });
+    expect((await p2.getAttribute("#drawerTarget", "data-state")) === "gone", "A's recovered drawer is in the stale state");
+    expect((await p2.inputValue("[data-testid=comment-input]")) === DRAFT2, "A's refused draft came back intact");
+    expect(await p2.locator("[data-testid=comment-stale-copy]").isVisible(), "1-tap Copy is offered");
+    expect(await p2.locator("[data-testid=comment-send-btn]").isDisabled(), "Send stays blocked for A");
+    await p2.locator("[data-testid=comment-close-btn]").click();
+    await p2.waitForSelector("#drawerBackdrop", { state: "hidden" });
+    await p2.locator("[data-testid=dock-comment-btn]").click();
+    expect((await p2.inputValue("[data-testid=comment-input]")) === "typing to B", "B's own draft survived too");
+    await p2.locator("[data-testid=comment-close-btn]").click();
+
+    // ---- P2-1: 409 on a 分からん is handed back in the 分からん sheet ---------------------------
+    aWaiting = true;
+    await refreshServer();
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "2", null, { timeout: 10000 });
+    await goTo(A_ID);
+    await p2.locator("[data-testid=open-clarify-btn]").click();
+    await p2.waitForSelector("#clarifyBackdrop:not([hidden])");
+    await p2.locator("[data-testid=clarify-reason-context]").click();
+    await p2.locator("[data-testid=clarify-note]").fill(NOTE);
+    await p2.locator("[data-testid=clarify-send-btn]").click();
+    await p2.waitForSelector("#undoToast:not([hidden])");
+    aWaiting = false;
+    await refreshServer();
+    await sendNow();
+    await p2.waitForSelector("#clarifyBackdrop:not([hidden])", { timeout: 6000 });
+    expect((await p2.getAttribute("#clarifyTarget", "data-card-id")) === A_ID, "recovered 分からん locked on A");
+    expect((await p2.inputValue("[data-testid=clarify-note]")) === NOTE, "refused 分からん note intact");
+    expect((await p2.getAttribute("[data-testid=clarify-reason-context]", "aria-checked")) === "true", "refused reason restored");
+    expect(await p2.locator("#clarifyStale").isVisible(), "stale notice shown");
+    expect(await p2.locator("[data-testid=clarify-stale-copy]").isVisible(), "Copy offered for the note");
+    expect(await p2.locator("[data-testid=clarify-send-btn]").isDisabled(), "clarify send blocked");
+    expect(sends.length === baseSends, "the refused 分からん dispatched nothing");
+    await p2.locator("#clarifyClose").click();
+
+    // ---- P1-1: keyboard commits after a tap / a mouse swipe on another card -------------------
+    aWaiting = true;
+    await refreshServer();
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "2", null, { timeout: 10000 });
+    await goTo(A_ID);
+    const blur = () => p2.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+    const box = (await p2.locator("[data-testid=deck-card]").boundingBox())!;
+    const cx = box.x + box.width / 2;
+    const cy = box.y + Math.min(box.height / 2, 300);
+    // (a) tap A, `]` to B, ArrowRight commits B.
+    await p2.mouse.click(cx, cy);
+    await sleep(120);
+    await blur();
+    await p2.keyboard.press("]");
+    await p2.waitForFunction((id) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") === id, B_ID);
+    await p2.keyboard.press("ArrowRight");
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "1", null, { timeout: 4000 });
+    expect((await p2.textContent("#undoToast")) ?.includes("#197"), "ArrowRight committed B after a tap on A");
+    await p2.locator("[data-testid=undo-btn]").click();
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "2");
+    // (b) mouse-swipe A (commits A), then ArrowRight commits B.
+    await goTo(A_ID);
+    await p2.mouse.move(cx, cy);
+    await p2.mouse.down();
+    for (let i = 1; i <= 8; i++) await p2.mouse.move(cx + i * 30, cy, { steps: 2 });
+    await p2.mouse.up();
+    await p2.waitForFunction((id) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") === id, B_ID, { timeout: 4000 });
+    await sleep(700);
+    await blur();
+    await p2.keyboard.press("ArrowRight");
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "0", null, { timeout: 4000 });
+    await p2.locator("[data-testid=undo-btn]").click();
+    await p2.locator("[data-testid=undo-btn]").click();
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "2");
+    // (c) a drag that started on A while a refresh swaps B into view still snaps back.
+    await goTo(A_ID);
+    await p2.mouse.move(cx, cy);
+    await p2.mouse.down();
+    await p2.mouse.move(cx + 30, cy, { steps: 3 });
+    aWaiting = false;
+    await p2.waitForFunction((id) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") === id, B_ID, { timeout: 10000 });
+    for (let i = 2; i <= 9; i++) await p2.mouse.move(cx + i * 30, cy, { steps: 2 });
+    await p2.mouse.up();
+    await sleep(500);
+    expect((await viewedCard(p2)) === B_ID, "B is still in view (not committed by A's drag)");
+    expect((await p2.textContent("#qCount")) === "1", "B was not taken by a drag that started on A");
+    expect(await p2.locator("#undoToast").isHidden(), "nothing was scheduled for B");
+    // And the very next keyboard commit on B is not blocked by that gesture.
+    await blur();
+    await p2.keyboard.press("ArrowRight");
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "0", null, { timeout: 4000 });
+    await p2.locator("[data-testid=undo-btn]").click();
+    await p2.waitForFunction(() => document.querySelector("#qCount")?.textContent === "1");
+
+    await sleep(8600);
+    expect(sends.length === baseSends, `round 2 dispatched nothing (${sends.length - baseSends})`);
+    expect(errors2.length === 0, `browser errors (round 2): ${errors2.join("; ")}`);
+    await ctx2.close();
     console.log(`Target-lock (misdelivery) E2E passed; screenshots: ${SHOTS}`);
   } finally {
     await browser?.close();

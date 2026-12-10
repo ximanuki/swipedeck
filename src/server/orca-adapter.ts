@@ -464,6 +464,9 @@ export interface AdapterOptions {
 
 export class OrcaAdapter {
   private liveBots = new Set<string>();
+  /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
+  private queueStarted = 0;
+  private queueApplied = 0;
   private cards = new Map<string, Card>();
   /** card.id -> the ask it answered and until when it stays hidden. */
   private sent = new Map<string, { eventId: string | null; until: number }>();
@@ -581,6 +584,7 @@ export class OrcaAdapter {
   }
 
   async fetchQueue(): Promise<{ bots: BotStatus[]; cards: Card[]; errors: string[]; awaitingBot: number }> {
+    const gen = ++this.queueStarted;
     const bots = await this.fetchBots();
     const listed = new Set<string>();
     // Stage 1: every bot's needs-you list in parallel (bounded). Results stay in `bots` order.
@@ -629,12 +633,18 @@ export class OrcaAdapter {
     });
     // The guard is released once the bot moved the item out of needs-you (listed, absent).
     const present = new Set(all.map((c) => c.id));
-    for (const id of [...this.sent.keys()]) {
-      const bot = id.split(":")[1] ?? "";
-      if (!present.has(id) && listed.has(bot)) this.sent.delete(id);
+    const newest = gen > this.queueApplied;
+    if (newest) {
+      this.queueApplied = gen;
+      for (const id of [...this.sent.keys()]) {
+        const bot = id.split(":")[1] ?? "";
+        if (!present.has(id) && listed.has(bot)) this.sent.delete(id);
+      }
     }
     const shown = all.filter((c) => !this.isSuppressed(c));
-    this.cards = new Map(shown.map((c) => [c.id, c]));
+    // Only the newest read replaces the answer-target cache (a slow older read must not resurrect a
+    // card that already left "Needs you").
+    if (newest) this.cards = new Map(shown.map((c) => [c.id, c]));
     return { bots, cards: shown, errors, awaitingBot: this.sent.size };
   }
 

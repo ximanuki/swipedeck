@@ -286,6 +286,34 @@ export function openClarify(): void {
   $("clarifyBody").scrollTop = 0;
 }
 
+/**
+ * Reopens the sheet locked on `snap` after the server refused its 分からん (409): the owner's note and
+ * reason come back exactly, the stale notice explains why, 送る stays blocked and the note can be copied.
+ * `card` is the queued card when it is still known (term candidates), else null.
+ */
+export function openClarifyRecovered(snap: TargetSnapshot, card: Card | null, draft: { note: string; reason: ClarifyReason | null; words: string[] }, status: TargetStatus): void {
+  const d = deps;
+  if (!d || !clarifyBackdrop) return;
+  clarifyCard = card;
+  clarifySnap = snap;
+  clarifyStatus = status;
+  clarifyReason = draft.reason;
+  clarifyWords = card ? termCandidates(card, d.knownWords()) : [];
+  for (const w of draft.words) if (!clarifyWords.some((x) => sameWord(x, w))) clarifyWords.push(w);
+  clarifyPicked = new Set(draft.words.slice(0, UNKNOWN_TERMS_MAX));
+  clarifyChipFormOpen = false;
+  clarifyChipError = null;
+  ($("clarifyNote") as HTMLTextAreaElement).value = draft.note;
+  ($("termInput") as HTMLInputElement).value = "";
+  setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), snap.bot);
+  renderClarifyTarget();
+  renderClarify();
+  renderClarifyQuickChips();
+  d.closeViewer();
+  showSheet(clarifyBackdrop);
+  $("clarifyBody").scrollTop = 0;
+}
+
 function addTypedTerm(): void {
   const inp = $("termInput") as HTMLInputElement;
   const w = cleanWord(inp.value);
@@ -334,7 +362,7 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   $("clarifyNote").addEventListener("input", () => renderClarify());
   $("clarifySend").addEventListener("click", () => {
     const snap = clarifySnap;
-    if (!clarifyCard || !snap || !clarifyReason) return;
+    if (!snap || !clarifyReason) return;
     // Bound to the snapshot taken on open; a refresh that slid another card into view changes nothing here.
     const status = d.status(snap);
     if (status !== "live") {

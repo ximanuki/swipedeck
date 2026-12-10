@@ -40,6 +40,8 @@ export interface BindPointerOptions {
   onAxis?: (axis: "x" | null) => void;
   /** Runs before skip(): e.g. cancel an in-flight hold when a nav control is pressed. */
   onDown?: (target: HTMLElement) => void;
+  /** Runs after a press ends (pointerup / pointercancel / native vertical scroll took over). */
+  onEnd?: () => void;
 }
 
 export function bindPointer(
@@ -105,6 +107,7 @@ export function bindPointer(
           // Native vertical scroll owns it: drop the press so it never becomes a tap or a swipe.
           live.delete(e.pointerId);
           handle(tracker.cancel(e.pointerId), downTarget, { maxTravel: Infinity, durationMs: 0, x: e.clientX, y: e.clientY });
+          opts.onEnd?.();
           return;
         }
         capture(e.pointerId);
@@ -117,15 +120,23 @@ export function bindPointer(
   el.addEventListener("pointerup", (e) => {
     if (isCompareDragging() && !live.has(e.pointerId)) return;
     const a = endArb(e.pointerId);
-    if (a?.axis === "y") return;
+    if (a?.axis === "y") {
+      opts.onEnd?.();
+      return;
+    }
     const info = infoOf(e, true);
     handle(tracker.up(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, info);
+    opts.onEnd?.();
   });
   el.addEventListener("pointercancel", (e) => {
     const a = endArb(e.pointerId);
-    if (a?.axis === "y") return;
+    if (a?.axis === "y") {
+      opts.onEnd?.();
+      return;
+    }
     const info = infoOf(e, true);
     handle(tracker.cancel(e.pointerId), downTarget, { ...info, maxTravel: Infinity });
+    opts.onEnd?.();
   });
 }
 

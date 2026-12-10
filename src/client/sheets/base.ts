@@ -40,8 +40,16 @@ export function showSheet(b: HTMLElement): void {
   else document.body.classList.add("sheet-open");
 }
 
+const hiddenListeners = new Set<() => void>();
+
+/** Registers a callback that runs after any sheet hides (e.g. to surface deferred work once idle). */
+export function onSheetHidden(cb: () => void): void {
+  hiddenListeners.add(cb);
+}
+
 export function hideSheet(b: HTMLElement): void {
   b.hidden = true;
+  for (const cb of hiddenListeners) cb();
   if (b === settingsBackdrop) {
     $("openSettings").setAttribute("aria-expanded", "false");
     $("openSettings").classList.remove("is-active");

@@ -32,6 +32,25 @@ export interface CardUi {
   compareB?: number;
   /** Current comparison slider split percentage (0..100). */
   comparePct?: number;
+  /** Ask event id the step / picks / selections belong to (a newer ask on the same card resets them). */
+  askEventId?: string;
+}
+
+/**
+ * Binds `ui` to `card`'s current ask round. When the same card id now carries a different ask event
+ * id, the multi-question step, picks, selections and armed "more" option are reset so answers from
+ * an older round can never be sent with the new question. Returns true when it reset anything.
+ */
+export function reconcileAskRound(ui: CardUi, card: Pick<Card, "eventId">): boolean {
+  const next = card.eventId || undefined;
+  const prev = ui.askEventId;
+  ui.askEventId = next;
+  if (prev === undefined || prev === next) return false;
+  ui.step = 0;
+  ui.picks = [];
+  ui.selected = [];
+  ui.armedMore = null;
+  return true;
 }
 
 export function newCardUi(): CardUi {

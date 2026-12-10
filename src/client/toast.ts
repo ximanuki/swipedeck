@@ -20,6 +20,8 @@ export interface Pending {
   target: TargetSnapshot;
   /** Comment words, kept so a 409 stale-target refusal can hand them back to the owner. */
   draft?: { text: string; chips: string[] };
+  /** 分からん note as typed, kept so a 409 refusal can hand it back on the original card. */
+  clarifyDraft?: string;
 }
 
 let toastRaf = 0;
