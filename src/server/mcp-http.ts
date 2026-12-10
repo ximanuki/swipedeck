@@ -1,4 +1,4 @@
-// Streamable HTTP MCP endpoint on the SWIPEDECK server: `/mcp` (MCP 2025-03-26 / 2025-06-18 transport,
+// Streamable HTTP MCP endpoint on the SWIPEDECK server: `/mcp` (MCP 2025-11-25 / 2025-06-18 / 2025-03-26 / 2024-11-05,
 // stateless, JSON responses only — no SSE stream on this endpoint).
 //
 //   POST   /mcp  one JSON-RPC 2.0 message or a batch -> 200 JSON, or 202 (no body) when it held only
@@ -14,7 +14,14 @@
 // server's own inbox routes directly (no network hop). The HTTP request's AbortSignal is passed down,
 // so a client that disconnects ends its ask_owner long-poll too.
 
-import { ASK_TIMEOUT_MAX_S, createMcpHandler, INVALID_REQUEST, PARSE_ERROR, SUPPORTED_PROTOCOL_VERSIONS, type JsonRpcResponse } from "../mcp/protocol";
+import {
+  createMcpHandler,
+  INVALID_REQUEST,
+  PARSE_ERROR,
+  resolveMaxRpcWaitSeconds,
+  SUPPORTED_PROTOCOL_VERSIONS,
+  type JsonRpcResponse,
+} from "../mcp/protocol";
 
 export const MCP_PATH = "/mcp";
 
@@ -31,6 +38,8 @@ export interface McpHttpOptions {
   maxBodyBytes: number;
   headers: Record<string, string>;
   log?: (msg: string) => void;
+  /** Optional single-RPC wait cap override (defaults to SWIPEDECK_MCP_MAX_WAIT_SECONDS or 45 s). */
+  maxRpcWaitSeconds?: number;
 }
 
 type ServerHandle = { timeout?: (req: Request, seconds: number) => void };
@@ -59,12 +68,10 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
   if (method === "DELETE") return json({ ok: true });
   if (method !== "POST") return json({ ok: false, code: "method", error: "method not allowed (POST, DELETE)" }, 405, { Allow: "POST, DELETE" });
 
-  const requested = req.headers.get("mcp-protocol-version");
-  if (requested !== null && !(SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested.trim())) {
-    return json({ jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: `unsupported MCP-Protocol-Version (supported: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")})` } }, 400);
-  }
-  const ct = (req.headers.get("content-type") ?? "").toLowerCase();
-  if (!ct.startsWith("application/json")) return json({ ok: false, code: "content_type", error: "Content-Type must be application/json" }, 415);
+  const requestedHeader = req.headers.get("mcp-protocol-version");
+  const requested = requestedHeader !== null ? requestedHeader.trim() : null;
+  const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (mediaType !== "application/json") return json({ ok: false, code: "content_type", error: "Content-Type must be application/json" }, 415);
   if (Number(req.headers.get("content-length") ?? "0") > opts.maxBodyBytes) return json({ ok: false, code: "too_large", error: "body too large" }, 413);
   const buf = await req.arrayBuffer();
   if (buf.byteLength > opts.maxBodyBytes) return json({ ok: false, code: "too_large", error: "body too large" }, 413);
@@ -78,8 +85,19 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
   const messages = batch ? (msg as unknown[]) : [msg];
   if (messages.length === 0) return json({ jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: "empty batch" } }, 400);
 
-  // ask_owner may wait up to an hour: lift Bun's 10 s idle timeout for tool calls on this connection.
-  if (messages.some((m) => m && typeof m === "object" && (m as { method?: unknown }).method === "tools/call")) server?.timeout?.(req, ASK_TIMEOUT_MAX_S + 60);
+  const isInitOnly = messages.every((m) => m && typeof m === "object" && (m as { method?: unknown }).method === "initialize");
+  if (requested !== null && !isInitOnly && !(SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)) {
+    return json({ jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: `unsupported MCP-Protocol-Version (supported: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")})` } }, 400);
+  }
+
+  const rpcWaitCapS =
+    typeof opts.maxRpcWaitSeconds === "number" && Number.isFinite(opts.maxRpcWaitSeconds) && opts.maxRpcWaitSeconds > 0
+      ? opts.maxRpcWaitSeconds
+      : resolveMaxRpcWaitSeconds();
+  // Single MCP tool calls wait at most rpcWaitCapS (default 45 s): lift Bun's 10 s idle timeout with margin.
+  if (messages.some((m) => m && typeof m === "object" && (m as { method?: unknown }).method === "tools/call")) {
+    server?.timeout?.(req, Math.ceil(rpcWaitCapS) + 30);
+  }
 
   const handler = createMcpHandler({
     // Never contacted over the network: the fetch below routes straight into the app.
@@ -87,6 +105,7 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
     readToken: opts.inboxToken,
     agentName: opts.agentName,
     version: opts.version,
+    maxRpcWaitSeconds: rpcWaitCapS,
     log: opts.log,
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const inner = new Request(input, init);
@@ -102,7 +121,7 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
   const initResult = init >= 0 ? out.find((r) => r.id === (messages[init] as { id?: unknown }).id)?.result : undefined;
   const negotiated = initResult && typeof initResult === "object" ? (initResult as { protocolVersion?: unknown }).protocolVersion : undefined;
   if (typeof negotiated === "string") extra["MCP-Protocol-Version"] = negotiated;
-  else if (requested !== null) extra["MCP-Protocol-Version"] = requested.trim();
+  else if (requested !== null) extra["MCP-Protocol-Version"] = requested;
 
   if (out.length === 0) return new Response(null, { status: 202, headers: { "Cache-Control": "no-store", ...opts.headers, ...extra } });
   return json(batch ? out : out[0], 200, extra);

@@ -65,9 +65,15 @@ export function applyAskToCard(card: Card, ask: RawAsk | null, hasMedia: boolean
     card.kind = parts.kind;
     card.risk = parts.risk;
     const first = parts.questions[0]!;
+    const fallback = hasMedia ? FIXED_CHOICES : OPEN_CHOICES;
+    if (parts.questions.length >= 2) {
+      for (const q of parts.questions) {
+        if (!q.choices.right && q.more.length === 0) q.choices = cloneMap(fallback);
+      }
+    }
     const hasReplies = !!first.choices.right;
     card.mode = hasReplies ? "dynamic" : "fixed";
-    card.choices = hasReplies ? first.choices : cloneMap(hasMedia ? FIXED_CHOICES : OPEN_CHOICES);
+    card.choices = hasReplies ? first.choices : cloneMap(fallback);
     card.question = first.prompt;
   } else {
     card.choices = cloneMap(hasMedia ? FIXED_CHOICES : OPEN_CHOICES);

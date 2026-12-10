@@ -40,7 +40,7 @@ import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
-import { GenericInbox, parseWaitTimeout } from "./inbox";
+import { GenericInbox, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { InboxProvider } from "./providers/inbox-provider";
@@ -263,6 +263,8 @@ export interface AppOptions {
   /** Live stream keepalive / Orca fingerprint poll interval (ms). Defaults 25 s / 10 s. */
   sseKeepaliveMs?: number;
   ssePollMs?: number;
+  /** Optional single-RPC wait cap for Streamable HTTP `/mcp` (defaults to SWIPEDECK_MCP_MAX_WAIT_SECONDS or 45 s). */
+  mcpMaxWaitSeconds?: number;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -656,7 +658,11 @@ export function createApp(opts: AppOptions = {}): App {
     if (path === "/api/inbox/asks") {
       if (method === "POST") {
         const body = await readJson<unknown>(req);
-        const { ask, warnings } = box.create(body, inboxDefaultAgent);
+        const { ask, warnings, deduplicated } = box.create(body, inboxDefaultAgent);
+        if (deduplicated) {
+          log(`[inbox] deduplicated ask #${ask.itemNumber} (${ask.status}) from ${sanitizeLogValue(ask.agent)}`);
+          return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings, deduplicated: true }, 200);
+        }
         const card = box.card(ask.id);
         if (card) await backfillFromTerms(demoMode ? "sandbox" : "live", card.layers.terms);
         log(`[inbox] ask #${ask.itemNumber} from ${sanitizeLogValue(ask.agent)}${warnings.length ? ` (${warnings.length} warning(s))` : ""}`);
@@ -664,8 +670,18 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (method === "GET") {
         const status = url.searchParams.get("status") ?? "pending";
-        if (status !== "pending" && status !== "all") throw new DispatchError("bad_status", "status must be pending or all");
-        return json({ ok: true, asks: box.list(status) });
+        if (status !== "pending" && status !== "answered" && status !== "all") {
+          throw new DispatchError("bad_status", "status must be pending, answered, or all");
+        }
+        const session = url.searchParams.get("session") ?? undefined;
+        const agent = url.searchParams.get("agent") ?? undefined;
+        const limit = parseInboxListLimit(url.searchParams.get("limit"));
+        const orderParam = url.searchParams.get("order");
+        if (orderParam !== null && orderParam !== "newest" && orderParam !== "oldest") {
+          throw new DispatchError("bad_order", "order must be newest or oldest");
+        }
+        const order = orderParam ?? "newest";
+        return json({ ok: true, asks: box.query({ status: status as InboxListStatus, session, agent, limit, order }) });
       }
       return fail(405, "method", "method not allowed");
     }
@@ -704,7 +720,16 @@ export function createApp(opts: AppOptions = {}): App {
       if (!inbox) throw new DispatchError("inbox_disabled", "the inbox is not enabled on this server", 403);
       return handleMcpHttp(
         req,
-        { appFetch: (r) => fetch(r), inboxToken: () => inboxToken || null, version: VERSION, agentName: inboxDefaultAgent, maxBodyBytes: MAX_BODY_BYTES, headers: SECURITY_HEADERS, log },
+        {
+          appFetch: (r) => fetch(r),
+          inboxToken: () => inboxToken || null,
+          version: VERSION,
+          agentName: inboxDefaultAgent,
+          maxBodyBytes: MAX_BODY_BYTES,
+          headers: SECURITY_HEADERS,
+          log,
+          maxRpcWaitSeconds: opts.mcpMaxWaitSeconds,
+        },
         server,
       );
     }

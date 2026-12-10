@@ -464,6 +464,10 @@ export const JA = {
   "settings.qrError": "QR コードを取得できませんでした",
   "settings.mcpHookLabel": "Claude Code 実行許可フック（swipedeck hook claude）",
   "settings.mcpHookNote": "トークンは ~/.swipedeck/inbox-token を自動参照するため、設定ファイルへの記載不要です。",
+  "askId.copied": "ID をコピーしました",
+  "askId.copyFailed": "コピーできませんでした",
+  "askId.copyAria": "askId {id} をコピー",
+  "askId.copyTitle": "クリックで askId ({id}) をコピー",
 } as const;
 
 export type I18nKey = keyof typeof JA;
@@ -926,6 +930,10 @@ export const EN: Record<I18nKey, string> = {
   "settings.qrError": "Could not load QR code",
   "settings.mcpHookLabel": "Claude Code approval hook (swipedeck hook claude)",
   "settings.mcpHookNote": "Reads ~/.swipedeck/inbox-token automatically—never paste a token into settings.json.",
+  "askId.copied": "Copied askId",
+  "askId.copyFailed": "Could not copy",
+  "askId.copyAria": "Copy askId {id}",
+  "askId.copyTitle": "Click to copy askId ({id})",
 };
 
 const DICTS: Record<Locale, Record<string, string>> = { ja: JA, en: EN };

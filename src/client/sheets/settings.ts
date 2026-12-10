@@ -15,7 +15,10 @@ import type { ConnectQrReachability, DemoShareStatusResponse } from "../../share
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
+import { copyText } from "../clipboard";
 import { openHistory } from "./history";
+
+export { copyText };
 
 export interface SettingsDeps {
   fx: Fx;
@@ -50,35 +53,6 @@ function mcpCopyPayload(kind: string): string | null {
   if (kind === "json") return buildHttpMcpSnippet(origin);
   if (kind === "claude-hook") return buildClaudeHookSettingsSnippet();
   return null;
-}
-
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    /* fall back to execCommand for Android WebView / restricted clipboard contexts */
-  }
-  let ta: HTMLTextAreaElement | null = null;
-  try {
-    ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.top = "-9999px";
-    ta.style.left = "-9999px";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    ta.setSelectionRange(0, text.length);
-    return typeof document.execCommand === "function" ? document.execCommand("copy") : false;
-  } catch {
-    return false;
-  } finally {
-    ta?.remove();
-  }
 }
 
 function flashCopyButton(btn: HTMLButtonElement): void {

@@ -2,7 +2,7 @@
 
 SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
 
-- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note` の 5 つ、リソースは `swipedeck://lexicon`（Markdown）です。
+- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`list_asks`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note` の 6 つ、リソースは `swipedeck://lexicon`（Markdown）です。
 - **MCP（Streamable HTTP）**：起動中の SWIPEDECK の `POST /mcp` に `Authorization: Bearer <inbox-token>` を付けて直接つなぎます（別プロセス不要）。
 - **HTTP Inbox**：MCP を使わない環境（CI・Webhook・シェル）は `POST /api/inbox/asks` に直接送ります。
 
@@ -53,26 +53,30 @@ MCP サーバー（stdio）が読む環境変数：
 | `SWIPEDECK_INBOX_TOKEN` | なし | トークン本体（32 文字以上、空白・制御文字不可） |
 | `SWIPEDECK_INBOX_TOKEN_FILE` | `~/.swipedeck/inbox-token` | トークンファイル（`SWIPEDECK_DATA_DIR` に追従） |
 | `SWIPEDECK_AGENT_NAME` | `Agent` | カードに出す名前（`ask_owner` の `agent` を省いたとき） |
+| `SWIPEDECK_MCP_MAX_WAIT_SECONDS` | `45` | 1 回の MCP RPC 待機上限（`5..120` 秒に丸め。既定 `45` 秒は 60 秒／120 秒／180 秒のあらゆる MCP クライアントで安全） |
 
-### 長く待つときの注意
+### 長く待つときの注意（60 秒／120 秒／180 秒 全 MCP クライアント共通タイムアウト耐性）
 
-`ask_owner` は既定で 300 秒（最長 3600 秒）、オーナーのスワイプを待ちます。クライアント側が短い時間でツール呼び出しを打ち切る場合は次のどちらかを使います。
+Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／OpenCode／Cline／`@modelcontextprotocol/sdk`（60 秒）・Codex（60〜120 秒）・Antigravity（180 秒）など、あらゆる MCP クライアントで `askId` や回答を取りこぼさないよう、SWIPEDECK は **カードの有効期限（`timeoutSeconds` / `expiresAt`、既定 300 秒・最長 3600 秒）** と **1 回の RPC 待機上限（既定 45 秒、`SWIPEDECK_MCP_MAX_WAIT_SECONDS` で 5〜120 秒に変更可）** を分離しています。
 
-- クライアント側のツール待ち時間を延ばす（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）。
-- `ask_owner` を `wait: false` で呼んで `askId` を受け取り、`get_answer`（`waitSeconds` 最長 300）を繰り返す。
+- **推奨パターン（全クライアント共通）**：`ask_owner(..., wait: false, idempotencyKey: "<安定キー>")` で即座に `askId` を受け取り、`get_answer({ askId, waitSeconds: 45 })` をループ呼び出しする。
+- **`wait: true` でも安全**：既定の `timeoutSeconds: 300`（5 分）や `timeoutSeconds: 600`（10 分）を指定しても、1 回の RPC 呼び出しは最長 **45 秒** で正常応答 `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返します（stdio では 15 秒ごとに `notifications/progress` ハートビートも送信。`expiresAt` が未来に残っている間は `cancelOnTimeout: true` でもカードを消さず、実際に `expiresAt` を過ぎた時点でサーバー側が自動取り下げします）。
+- **中断・再起動後の復旧**：`list_asks({ session, status: "pending" })`（または `status: "all"`、`limit` は `1..100` に丸め）で直近の `askId` と回答要約を新しい順に取得できます。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
+- クライアント側のタイムアウトを明示的に延ばしている場合（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）は、`SWIPEDECK_MCP_MAX_WAIT_SECONDS` を最大 `120` まで引き上げることもできます。未回答時は `get_answer({ askId, waitSeconds: 45 })`（または設定した上限値）で継続します。
 
-時間切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true` を付けて呼びます。
+期限切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true`（かつ期限到達時）で取り下げられます。
 
 ---
 
 ## 1. MCP ツール・リソースとカード拡張
 
-stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 5 ツールと 1 リソースを提供します。
+stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 6 ツールと 1 リソースを提供します。
 
 | 種別 | 名前 / URI | 役割 |
 |---|---|---|
-| Tool | `ask_owner` | カードを作成してデッキへ載せ、既定（`wait: true`）で回答まで待機する（既定 300 秒、最長 3600 秒）。待ち時間 5 秒以上なら自動で `expiresAt`（残り時間カウントダウン）を付与。`terms: [{ word, note }]` を渡すと辞書の `（言い直し待ち）` 欄も自動で埋まる。 |
-| Tool | `get_answer` | `askId` の状態を取得。`waitSeconds > 0`（最長 300 秒）でロングポーリング待機。 |
+| Tool | `ask_owner` | カードを作成してデッキへ載せ、既定（`wait: true`）で待機する（既定のカード期限 `timeoutSeconds: 300`＝5 分・最長 `3600` 秒、1 回の RPC 待機は既定最長 `45` 秒・`SWIPEDECK_MCP_MAX_WAIT_SECONDS` で `5..120` 秒）。45 秒経過時にまだ `expiresAt` が未来ならカードを消さず `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返す。`idempotencyKey`（1〜128 文字）で重複作成を防止。`terms: [{ word, note }]` で辞書の `（言い直し待ち）` 欄も自動補完。 |
+| Tool | `get_answer` | `askId` の状態を取得（既定 `waitSeconds: 0` は即時返却）。`waitSeconds > 0`（推奨 `45`、既定では `45` 秒または `SWIPEDECK_MCP_MAX_WAIT_SECONDS` に丸め）でロングポーリング待機し、未回答時は `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返す。 |
+| Tool | `list_asks` | 最近の問い合わせを新しい順に一覧取得（`status: "pending" \| "answered" \| "all"` 既定 `"all"`、`session`／`agent` 大文字小文字を区別しない部分一致、整数 `limit` は `1..100` に丸め・既定 20）。タイムアウト・再起動後の `askId` 回収と回答確認に使う。 |
 | Tool | `cancel_ask` | 未回答のカードをデッキから取り下げる（`status: "cancelled"`）。回答済みならそのまま返す。 |
 | Tool | `get_lexicon` | オーナーの用語辞書を取得（`section: "all" \| "unknown" \| "known"`）。`unknown` の語は平易に言い換えるか `terms` に注を付ける。 |
 | Tool | `fill_lexicon_note` | 辞書にすでにある語の `（言い直し待ち）` 欄だけへ平易な説明を書き戻す（既存説明の上書き・新規語追加・`known` 変更は行わない）。 |
@@ -80,7 +84,7 @@ stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロト
 
 ### カードに渡せる構造化フィールド
 
-- **構造化選択肢（`options[]`）**：従来の `detail` 文字列（日本語 `起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）`、英語 `Effect: … ／ Agent: … ／ You: … ／ Irreversible (reason)`）に加えて、各選択肢オブジェクトに `effect`・`agentDoes`（`botDoes` 別名あり）・`youDo`・`reversible`（`true | false | "yes" | "no" | "unknown"`）・`why` を直接渡せます。`reversible: false` かつ `why` ありで赤い長押し保護カードになります（`why` が無い場合は注意印のみで赤くなりません）。
+- **構造化選択肢（`options[]`）**：従来の `detail` 文字列（日本語 `起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）`、英語 `Effect: … ／ Agent: … ／ You: … ／ Irreversible (reason)`）に加えて、各選択肢オブジェクトに `effect`・`agentDoes`（`botDoes` 別名あり）・`youDo`・`reversible`（MCP スキーマでは厳格な `boolean`、サーバー側では互換のため `"yes" | "no" | "unknown"` も受理）・`why` を直接渡せます。`reversible: false` かつ `why` ありで赤い長押し保護カードになります（`why` が無い場合は注意印のみで赤くなりません）。
 - **コード・差分ブロック（`code[]`）**：`code: [{ label?, lang?, content }]`（最大 8 ブロック、各 8,000 文字で丸め）。`context` 内の ```` ``` ```` / `~~~` フェンスブロックも自動抽出されます。画面上では折り畳み `<details>` として純粋テキスト（`textContent`）で表示され、HTML としては解釈されません。
 - **期限カウントダウン（`expiresAt` / `timeoutSeconds`）**：エポックミリ秒（`expiresAt`）または秒数（`timeoutSeconds`）を指定するとカード上部に残り時間バッジが出ます（5 秒〜7 日に丸め、残り 60 秒以下で強調表示）。
 
@@ -88,7 +92,7 @@ stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロト
 
 ## 2. Streamable HTTP MCP（`/mcp`）
 
-SWIPEDECK サーバー自身が MCP Streamable HTTP（対応バージョン `2025-06-18`・`2025-03-26`・`2024-11-05`、ステートレス JSON 応答）を `/mcp` で提供しています。
+SWIPEDECK サーバー自身が MCP Streamable HTTP（対応バージョン `2025-11-25`・`2025-06-18`・`2025-03-26`・`2024-11-05`、ステートレス JSON 応答）を `/mcp` で提供しています。
 
 - **`POST /mcp`**：単一またはバッチの JSON-RPC 2.0 メッセージを受け付け、`200 application/json`（通知・レスポンスのみの場合は空ボディ `202`）を返します。`initialize` でネゴシエートしたバージョン（またはリクエストの `MCP-Protocol-Version`）をレスポンスヘッダ `MCP-Protocol-Version` に返します。未対応バージョンは `400`、`Content-Type: application/json` 以外は `415`、64 KiB 超は `413`。クライアント切断（`AbortSignal`）は待機中の `ask_owner` ロングポーリングにも即伝播します。
 - **`GET /mcp`**：サーバー起点のストリームを提供しないため `405 Method Not Allowed`（`Allow: POST, DELETE`）。
@@ -197,7 +201,7 @@ tool_timeout_sec = 3700
 }
 ```
 
-保存後、同じ画面に `swipedeck` と 5 つのツール（および `swipedeck://lexicon` リソース）が出れば接続できています。
+保存後、同じ画面に `swipedeck` と 6 つのツール（および `swipedeck://lexicon` リソース）が出れば接続できています。Antigravity（180 秒）や Zed・Cursor・OpenCode（60 秒）を含む全クライアントで、`ask_owner(..., wait: false, idempotencyKey: "...")` → `get_answer({ askId, waitSeconds: 45 })` ループ（復旧時は `list_asks`）を使うと安全です。`wait: true` でも 1 回の待機は 45 秒で正常返却されます（カード自体の期限は既定 300 秒）。
 
 ### 3.4 Cursor
 
@@ -215,7 +219,7 @@ tool_timeout_sec = 3700
 }
 ```
 
-Settings → MCP で `swipedeck` が緑になり、ツールが 5 つ並べば接続できています。
+Settings → MCP で `swipedeck` が緑になり、ツールが 6 つ並べば接続できています。
 
 ### 3.5 Meta Muse Code
 
@@ -261,7 +265,7 @@ opencode mcp list
 
 ```bash
 openclaw mcp add swipedeck --command bun --arg /path/to/swipedeck/src/cli.ts --arg mcp --env SWIPEDECK_AGENT_NAME=OpenClaw
-openclaw mcp probe     # swipedeck のツール 5 つが出る
+openclaw mcp probe     # swipedeck のツール 6 つが出る
 ```
 
 ### 3.9 Nous Research Hermes
@@ -343,9 +347,9 @@ curl -sS -X POST "$BASE/api/inbox/asks" \
 # 決まった瞬間に返る（1 回上限 120 秒。pending なら繰り返す）
 curl -sS "$BASE/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H "Authorization: Bearer $TOKEN"
 
-# 1 件取得 / 一覧取得
+# 1 件取得 / フィルタ付き一覧取得（新しい順）
 curl -sS "$BASE/api/inbox/asks/<askId>" -H "Authorization: Bearer $TOKEN"
-curl -sS "$BASE/api/inbox/asks?status=all" -H "Authorization: Bearer $TOKEN"
+curl -sS "$BASE/api/inbox/asks?status=all&session=release&limit=20" -H "Authorization: Bearer $TOKEN"
 
 # 未回答の取り下げ
 curl -sS -X DELETE "$BASE/api/inbox/asks/<askId>" -H "Authorization: Bearer $TOKEN"
@@ -373,11 +377,13 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | `context` | 文字列 | 原文（層 3）。```` ``` ```` フェンスブロックは自動で `code` にも抽出される |
 | `code` | `[{ label?, lang?, content }]`（8 個まで） | 折り畳みコード／差分ブロック（純粋テキスト表示） |
 | `expiresAt` / `timeoutSeconds` | 数値（エポック ms / 秒） | カードの残り時間カウントダウン（5 秒〜7 日に丸め） |
+| `cancelOnTimeout` | 真偽値 | `true` かつ期限ありのとき、`expiresAt` 到達後にサーバー側で自動取り下げ（`status: "cancelled"`、既定 `false`） |
 | `question`・`options`・`recommended` | 文字列・`[{ label, detail?, effect?, agentDoes?, botDoes?, youDo?, reversible?, why? }]`・番号 | 問いが 1 つのとき |
 | `questions` | `[{ prompt, options?, recommended? }]`（8 個まで） | 問いが複数のとき（連続質問） |
 | `media` | `[{ path, name? }]` | 手元のファイル（絶対パス）。許可ディレクトリ内の画像・動画・音声・PDF のみ |
 | `links` | `[{ kind?, title?, url }]` | `http(s)` リンク（userinfo 付きや別スキームは除外） |
-| `session` | 文字列 | セッション名ピル |
+| `session` | 文字列 | セッション名ピル（`GET /api/inbox/asks?session=`・`list_asks` で検索可能） |
+| `idempotencyKey` | 文字列（1〜128 文字） | 重複作成を防ぐ任意キー（エージェント名ごとに分離、大文字小文字区別なし）。取り下げ（`cancelled`）以外の既存カード（未回答および直近 500 件の保持済み確定カード）があれば新規作成せず `200`＋`deduplicated: true` で返す（サーバー再起動後も有効） |
 | `doneMeans` | 文字列 | 完了の定義 |
 
 `id`・`cardId`・`itemNumber` はサーバーが採番します（送信すると `400`）。載せられなかったメディアやリンクは `warnings` に番号のみ出ます。エラー形式は `{ ok: false, code, error }`（`401 unauthorized`、`403 bad_host`/`bad_origin`、`400`、`404`、`429 inbox_full`、`503 store_readonly`/`store_write_failed`）。

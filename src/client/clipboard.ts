@@ -1,0 +1,142 @@
+// Clipboard utility + Smoked-Slate askId copy pill and floating copy toast (visible above sheets).
+// Strictly textContent / SVG DOM nodes — never innerHTML.
+
+import { t } from "./i18n";
+
+const INBOX_ASK_ID_RE = /^inbox:([0-9a-f]{24})$/;
+const copyBtnTimers = new WeakMap<HTMLButtonElement, number>();
+let copyToastTimer = 0;
+
+/** Extracts the 24-char hex askId from an inbox cardId (`inbox:<24-hex>`). Returns null for Orca / sandbox cards. */
+export function extractInboxAskId(cardId: string | undefined | null): string | null {
+  if (typeof cardId !== "string") return null;
+  const m = INBOX_ASK_ID_RE.exec(cardId);
+  return m ? m[1]! : null;
+}
+
+/** Formats an askId for compact display while keeping the full 24-char id in attributes / clipboard. */
+export function formatShortAskId(askId: string, style: "compact" | "detail" = "compact"): string {
+  if (style === "detail" && askId.length > 14) return `ID: ${askId.slice(0, 8)}…${askId.slice(-4)}`;
+  return `ID: ${askId.slice(0, 8)}…`;
+}
+
+/** Copies plain text via navigator.clipboard.writeText with a safe hidden-textarea fallback. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall back to execCommand for Android WebView / restricted clipboard contexts */
+  }
+  let ta: HTMLTextAreaElement | null = null;
+  try {
+    ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    return typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+  } catch {
+    return false;
+  } finally {
+    ta?.remove();
+  }
+}
+
+/** Shows a brief floating Smoked-Slate toast above any open sheet (z-index > sheet backdrop). */
+export function showCopyToast(message: string, durationMs = 2200): void {
+  if (typeof document === "undefined") return;
+  let toast = document.getElementById("copyToast");
+  if (!toast && document.body) {
+    toast = document.createElement("div");
+    toast.id = "copyToast";
+    toast.className = "copy-toast";
+    toast.setAttribute("data-testid", "copy-toast");
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    document.body.appendChild(toast);
+  }
+  if (!toast) return;
+  if (copyToastTimer) {
+    clearTimeout(copyToastTimer);
+    copyToastTimer = 0;
+  }
+  toast.textContent = message;
+  toast.hidden = false;
+  copyToastTimer = setTimeout(() => {
+    copyToastTimer = 0;
+    toast.hidden = true;
+  }, durationMs) as unknown as number;
+}
+
+function copyIconSvg(): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "askid-copy-ico");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const rect = document.createElementNS(NS, "rect");
+  rect.setAttribute("x", "9");
+  rect.setAttribute("y", "9");
+  rect.setAttribute("width", "13");
+  rect.setAttribute("height", "13");
+  rect.setAttribute("rx", "2");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1");
+  svg.append(rect, path);
+  return svg;
+}
+
+/** Builds a Smoked-Slate monospace pill button that copies the full 24-char askId and shows an i18n toast. */
+export function createAskIdCopyButton(
+  askId: string,
+  opts: { testid: string; style?: "compact" | "detail" },
+): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "askid-copy-btn";
+  btn.dataset.askId = askId;
+  btn.dataset.copied = "false";
+  btn.setAttribute("data-testid", opts.testid);
+  btn.setAttribute("aria-label", t("askId.copyAria", { id: askId }));
+  btn.title = t("askId.copyTitle", { id: askId });
+
+  const label = document.createElement("span");
+  label.className = "askid-copy-text";
+  label.textContent = formatShortAskId(askId, opts.style ?? "compact");
+
+  btn.append(copyIconSvg(), label);
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void copyText(askId).then((ok) => {
+      if (!ok) {
+        showCopyToast(t("askId.copyFailed"));
+        return;
+      }
+      const prev = copyBtnTimers.get(btn);
+      if (prev !== undefined) clearTimeout(prev);
+      btn.dataset.copied = "true";
+      showCopyToast(t("askId.copied"));
+      const timer = setTimeout(() => {
+        btn.dataset.copied = "false";
+        copyBtnTimers.delete(btn);
+      }, 1800) as unknown as number;
+      copyBtnTimers.set(btn, timer);
+    });
+  });
+  return btn;
+}
