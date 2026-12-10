@@ -5,8 +5,12 @@
 // SWIPEDECK server itself (src/server/mcp-http.ts, which injects an in-process `fetch`).
 //
 // Tools:
-//   ask_owner         — POST /api/inbox/asks, then (wait: true) long-poll /wait (capped at 45 s per RPC; override 5..120 s).
-//   get_answer        — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0, capped at 45 s by default).
+//   ask_owner         — POST /api/inbox/asks, then (wait: true) long-poll /wait (capped per RPC: default 45 s, override 5..120 s).
+//   get_answer        — GET /api/inbox/asks/:id (or /wait when waitSeconds > 0, capped at the same per-RPC limit).
+//
+// Every piece of model-facing prose that mentions the per-RPC cap (initialize instructions, tool descriptions,
+// the pending hint, readable results) is built from the handler's resolved cap, so an overridden
+// SWIPEDECK_MCP_MAX_WAIT_SECONDS never contradicts the advertised schema `maximum` or the runtime wait.
 //   list_asks         — GET /api/inbox/asks with status/session/agent/limit filtering (newest first).
 //   cancel_ask        — DELETE /api/inbox/asks/:id.
 //   get_lexicon       — GET /api/inbox/lexicon (the owner's word list: gloss "unknown" words).
@@ -54,29 +58,43 @@ export const AUTO_EXPIRY_MIN_S = 5;
 export const WAIT_SLICE_MS = 15_000;
 /** Backward-compatible alias for WAIT_SLICE_MS. */
 export const WAIT_CHUNK_MS = WAIT_SLICE_MS;
-/** Hint returned when a wait slice ends while the card stays open on SWIPEDECK. */
-export const PENDING_WAIT_HINT =
-  `Owner has not answered yet. Card remains open on SWIPEDECK. Call get_answer({ askId, waitSeconds: ${MAX_RPC_WAIT_SECONDS} }) to keep waiting without re-sending.`;
-/** Universal MCP initialize instructions returned to every client (60 s / 120 s / 180 s hosts). */
-export const MCP_INSTRUCTIONS =
-  "SWIPEDECK puts your decision questions on the owner's phone as swipe cards. " +
-  "Universal timeout safety (60 s / 120 s / 180 s MCP clients — Zed, Claude Code, Codex, Cursor, Grok Build, OpenCode, Cline, Windsurf, Antigravity, etc.): " +
-  `prefer ask_owner(..., wait: false, idempotencyKey: "...") to receive askId immediately, then call get_answer({ askId, waitSeconds: ${MAX_RPC_WAIT_SECONDS} }) in a loop until settled. ` +
-  `Even with wait: true, a single RPC call blocks at most ${MAX_RPC_WAIT_SECONDS} s (while keeping the full card lifetime, default ${ASK_TIMEOUT_DEFAULT_S} s / max ${ASK_TIMEOUT_MAX_S} s, open on the deck) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
-  'After any restart, disconnect, or timeout, call list_asks({ session, status: "pending" }) (or status: "all") to recover askId and inspect answers without creating duplicate cards.';
 
 /**
- * Resolves optional `SWIPEDECK_MCP_MAX_WAIT_SECONDS` override (clamped 5..120, default 45).
- * Missing, blank, or non-numeric values fall back safely to MAX_RPC_WAIT_SECONDS.
+ * Resolves the per-RPC wait cap from `SWIPEDECK_MCP_MAX_WAIT_SECONDS` (string) or a programmatic number
+ * (`createApp({ mcpMaxWaitSeconds })`): floored and clamped to 5..120, default 45.
+ * Missing, blank, non-numeric, or non-finite values fall back safely to MAX_RPC_WAIT_SECONDS.
  */
-export function resolveMaxRpcWaitSeconds(raw: string | undefined = process.env.SWIPEDECK_MCP_MAX_WAIT_SECONDS): number {
+export function resolveMaxRpcWaitSeconds(raw: string | number | null | undefined = process.env.SWIPEDECK_MCP_MAX_WAIT_SECONDS): number {
   if (raw === undefined || raw === null) return MAX_RPC_WAIT_SECONDS;
+  if (typeof raw !== "number" && typeof raw !== "string") return MAX_RPC_WAIT_SECONDS;
   const trimmed = String(raw).trim();
   if (!trimmed) return MAX_RPC_WAIT_SECONDS;
   const n = Number(trimmed);
   if (!Number.isFinite(n)) return MAX_RPC_WAIT_SECONDS;
   return Math.min(Math.max(RPC_WAIT_CAP_MIN_S, Math.floor(n)), RPC_WAIT_CAP_MAX_S);
 }
+
+/** Hint returned when a wait slice ends while the card stays open on SWIPEDECK (built from the resolved cap). */
+export function pendingWaitHint(capS: number = MAX_RPC_WAIT_SECONDS): string {
+  return `Owner has not answered yet. Card remains open on SWIPEDECK. Call get_answer({ askId, waitSeconds: ${capS} }) to keep waiting without re-sending.`;
+}
+
+/** Universal MCP initialize instructions (60 s / 120 s / 180 s hosts), built from the resolved per-RPC cap. */
+export function mcpInstructions(capS: number = MAX_RPC_WAIT_SECONDS): string {
+  return (
+    "SWIPEDECK puts your decision questions on the owner's phone as swipe cards. " +
+    "Universal timeout safety (60 s / 120 s / 180 s MCP clients — Zed, Claude Code, Codex, Cursor, Grok Build, OpenCode, Cline, Windsurf, Antigravity, etc.): " +
+    `prefer ask_owner(..., wait: false, idempotencyKey: "...") to receive askId immediately, then call get_answer({ askId, waitSeconds: ${capS} }) in a loop until settled. ` +
+    `Even with wait: true, a single RPC call blocks at most ${capS} s (while keeping the full card lifetime, default ${ASK_TIMEOUT_DEFAULT_S} s / max ${ASK_TIMEOUT_MAX_S} s, open on the deck) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
+    'After any restart, disconnect, or timeout, call list_asks({ session, status: "pending" }) (or status: "all") to recover askId and inspect answers without creating duplicate cards. ' +
+    "If a call fails because SWIPEDECK is temporarily unreachable (restart, sleep/wake), retry it after a few seconds with the same idempotencyKey; it never creates a duplicate card."
+  );
+}
+
+/** Default-cap (45 s) hint, kept for callers that do not hold a handler instance. */
+export const PENDING_WAIT_HINT = pendingWaitHint(MAX_RPC_WAIT_SECONDS);
+/** Default-cap (45 s) initialize instructions, kept for callers that do not hold a handler instance. */
+export const MCP_INSTRUCTIONS = mcpInstructions(MAX_RPC_WAIT_SECONDS);
 
 const ASK_ID_RE = /^[0-9a-f]{24}$/;
 
@@ -155,7 +173,9 @@ const TERM_SCHEMA = {
 
 const ASK_ID_SCHEMA = { type: "string", description: "The askId returned by ask_owner.", pattern: "^[0-9a-f]{24}$" } as const;
 
-export const TOOLS = [
+/** Tool definitions whose wait-cap prose and get_answer `waitSeconds.maximum` use `capS` (the resolved per-RPC cap). */
+export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
+  return [
   {
     name: "ask_owner",
     title: "Ask the owner on SWIPEDECK",
@@ -164,8 +184,8 @@ export const TOOLS = [
       "Use it whenever you need a human decision: options become swipe edges (option 1 = right/recommended, then left, up, down; 5+ become tap rows). " +
       "Write `decide` (one sentence: what is being decided), `stopped` (what is blocked) and `reassurance` so the card reads without context. " +
       "Supplying `terms: [{ word, note }]` also automatically fills matching pending (（言い直し待ち）) entries in the owner's lexicon. " +
-      "Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most 45 s (configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } without cancelling the card. " +
-      "Prefer ask_owner(..., wait: false, idempotencyKey: \"...\") to get askId immediately, then loop get_answer({ askId, waitSeconds: 45 }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. " +
+      `Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most ${capS} s (server cap; configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
+      `Prefer ask_owner(..., wait: false, idempotencyKey: "...") to get askId immediately, then loop get_answer({ askId, waitSeconds: ${capS} }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. ` +
       "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again.",
     inputSchema: {
       type: "object",
@@ -214,22 +234,19 @@ export const TOOLS = [
         wait: {
           type: "boolean",
           default: true,
-          description:
-            "Wait up to min(timeoutSeconds, 45) s in this call (default true; cap configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS). Set wait: false to get askId immediately and poll with get_answer({ askId, waitSeconds: 45 }).",
+          description: `Wait up to min(timeoutSeconds, ${capS}) s in this call (default true; cap configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS). Set wait: false to get askId immediately and poll with get_answer({ askId, waitSeconds: ${capS} }).`,
         },
         timeoutSeconds: {
           type: "number",
           default: ASK_TIMEOUT_DEFAULT_S,
           minimum: 0,
           maximum: ASK_TIMEOUT_MAX_S,
-          description:
-            "Card lifetime on the phone in seconds (default 300 = 5 min, max 3600). Card expiry uses full timeoutSeconds, while a single RPC call blocks at most 45 s and cleanly returns status: \"pending\" with askId if still open.",
+          description: `Card lifetime on the phone in seconds (default 300 = 5 min, max 3600; 0 = no card expiry and cannot be combined with cancelOnTimeout: true). Card expiry uses full timeoutSeconds, while a single RPC call blocks at most ${capS} s and cleanly returns status: "pending" with askId if still open.`,
         },
         cancelOnTimeout: {
           type: "boolean",
           default: false,
-          description:
-            "Withdraw the card if the full card timeout (expiresAt) elapses unanswered (default false). Never cancels early when a 45 s RPC wait slice ends while expiresAt is still in the future.",
+          description: `Withdraw the card if the full card timeout (expiresAt) elapses unanswered (default false; needs timeoutSeconds > 0). Never cancels early when a ${capS} s RPC wait slice ends while expiresAt is still in the future.`,
         },
       },
       required: ["title"],
@@ -240,7 +257,7 @@ export const TOOLS = [
     title: "Get the owner's answer",
     description:
       "Reads the status of an ask created by ask_owner. Non-blocking when waitSeconds is omitted or 0. " +
-      "With waitSeconds > 0 (recommended 45; any value above the server's RPC cap — default 45 s, configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS — is capped so 60 s / 120 s / 180 s MCP hosts never abort), waits for the owner and returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } cleanly if still unanswered.",
+      `With waitSeconds > 0 (recommended ${capS}; any value above the server's RPC cap — ${capS} s on this server, configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS — is capped so 60 s / 120 s / 180 s MCP hosts never abort), waits for the owner and returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } cleanly if still unanswered.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -249,8 +266,8 @@ export const TOOLS = [
           type: "number",
           default: 0,
           minimum: 0,
-          maximum: GET_WAIT_MAX_S,
-          description: "Seconds to wait for an answer (default 0 = immediate read; recommended 45 when polling; capped at 45 s per RPC call by default).",
+          maximum: capS,
+          description: `Seconds to wait for an answer (default 0 = immediate read; recommended ${capS} when polling; capped at ${capS} s per RPC call on this server).`,
         },
       },
       required: ["askId"],
@@ -261,6 +278,7 @@ export const TOOLS = [
     title: "List SWIPEDECK asks",
     description:
       "Lists recent SWIPEDECK asks newest-first so you can recover askId or inspect answers after any timeout, disconnect, or server restart without re-sending duplicate cards. " +
+      `Follow up with get_answer({ askId, waitSeconds: ${capS} }) to wait for (at most ${capS} s per call) or read any ask in full. ` +
       "Supports filtering by status (\"pending\" | \"answered\" | \"all\", default \"all\"), session (case-insensitive substring match), agent (case-insensitive substring match), and limit (1..100, default 20).",
     inputSchema: {
       type: "object",
@@ -308,7 +326,11 @@ export const TOOLS = [
       required: ["word", "note"],
     },
   },
-] as const;
+  ] as const;
+}
+
+/** Default-cap (45 s) tool list, kept for callers that do not hold a handler instance. */
+export const TOOLS = buildTools(MAX_RPC_WAIT_SECONDS);
 
 export const RESOURCES = [
   {
@@ -336,6 +358,24 @@ export class RpcError extends Error {
 
 /** A tool execution failure: returned as a tool result with isError: true (the model can read it). */
 export class ToolError extends Error {}
+
+/**
+ * A transient SWIPEDECK outage (connection refused / reset, DNS hiccup, HTTP 502/503/504 while the server
+ * restarts or the machine wakes from sleep). Reported as isError: true with `retryable: true`; long-polls
+ * retry it internally until their deadline instead of failing the whole call.
+ */
+export class TransientToolError extends ToolError {}
+
+/** HTTP statuses that mean "SWIPEDECK (or a proxy in front of it) is momentarily unavailable". */
+export const TRANSIENT_HTTP_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+/** Delay between internal retries of a transiently failing long-poll slice. */
+export const TRANSIENT_RETRY_MS = 1_000;
+
+/** Model-facing recovery guidance appended to every transient failure. */
+export const TRANSIENT_RETRY_GUIDANCE =
+  "This is usually temporary (SWIPEDECK restarting, or the machine waking from sleep). Retry the same call in a few seconds: " +
+  "ask_owner is safe to retry with the same idempotencyKey (it never creates a duplicate card), and " +
+  'list_asks({ status: "pending" }) recovers the askId of any card that was already created.';
 
 /** Validates SWIPEDECK_URL: http(s) only, no user:password. Returns the base without a trailing slash. */
 export function parseBaseUrl(raw: string): string {
@@ -438,7 +478,8 @@ export function structuredFor(ask: AskView, extra: Record<string, unknown> = {})
   };
 }
 
-export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceEnded?: boolean } = {}): string {
+export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceEnded?: boolean; capS?: number } = {}): string {
+  const capS = opts.capS ?? MAX_RPC_WAIT_SECONDS;
   const head = `SWIPEDECK ask #${ask.itemNumber} "${ask.title}" (askId ${ask.id})`;
   const r = ask.resolution;
   switch (ask.status) {
@@ -465,11 +506,11 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
       return `${head}: withdrawn (the card was removed without an answer).`;
     default:
       if (opts.waitSliceEnded) {
-        return `${head}: still pending after the ${MAX_RPC_WAIT_SECONDS}s RPC wait slice. The card remains open on SWIPEDECK; call get_answer({ askId: "${ask.id}", waitSeconds: ${MAX_RPC_WAIT_SECONDS} }) to keep waiting without re-sending.`;
+        return `${head}: still pending after the ${capS}s RPC wait slice. The card remains open on SWIPEDECK; call get_answer({ askId: "${ask.id}", waitSeconds: ${capS} }) to keep waiting without re-sending.`;
       }
       return opts.timedOut
-        ? `${head}: still waiting for the owner (timed out). The card stays on the deck; call get_answer({ askId: "${ask.id}", waitSeconds: ${MAX_RPC_WAIT_SECONDS} }) to keep waiting without re-sending, or cancel_ask to withdraw it.`
-        : `${head}: waiting for the owner. Call get_answer({ askId: "${ask.id}", waitSeconds: ${GET_WAIT_MAX_S} }) to read or wait for the answer.`;
+        ? `${head}: still waiting for the owner (timed out). The card stays on the deck; call get_answer({ askId: "${ask.id}", waitSeconds: ${capS} }) to keep waiting without re-sending, or cancel_ask to withdraw it.`
+        : `${head}: waiting for the owner. Call get_answer({ askId: "${ask.id}", waitSeconds: ${capS} }) to read or wait for the answer.`;
   }
 }
 
@@ -489,10 +530,24 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
+function describeValue(v: unknown): string {
+  if (typeof v === "string") return `string ${JSON.stringify(v.length > 40 ? `${v.slice(0, 40)}…` : v)}`;
+  if (typeof v === "number") return String(v);
+  if (Array.isArray(v)) return "array";
+  return typeof v;
+}
+
+/**
+ * Seconds argument: omitted / null -> `def`; a finite number >= 0 is capped at `max`.
+ * Strings (even numeric ones like "30"), booleans, non-finite and negative numbers are rejected with a readable error.
+ */
 function clampSeconds(v: unknown, def: number, max: number, field: string): number {
   if (v === undefined || v === null) return def;
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new RpcError(INVALID_PARAMS, `${field} must be a number`);
-  return Math.min(Math.max(0, v), max);
+  if (typeof v !== "number" || !Number.isFinite(v)) {
+    throw new RpcError(INVALID_PARAMS, `${field} must be a finite number of seconds (0..${max}), not ${describeValue(v)}`);
+  }
+  if (v < 0) throw new RpcError(INVALID_PARAMS, `${field} must be >= 0 seconds (got ${v})`);
+  return Math.min(v, max);
 }
 
 function clampLimit(v: unknown): number {
@@ -547,12 +602,33 @@ export function lexiconMarkdown(entries: LexiconEntry[]): string {
   return formatLexicon({ preamble: DEFAULT_PREAMBLE, entries });
 }
 
+/**
+ * The handler's effective per-RPC cap. Values >= RPC_WAIT_CAP_MIN_S go through resolveMaxRpcWaitSeconds
+ * (floored, <= 120) so the runtime cap equals the advertised schema maximum. Positive values below
+ * RPC_WAIT_CAP_MIN_S are a test-only hook (sub-second waits) and are kept as is; production entry points
+ * (stdio env, createApp) always pass a value already clamped to 5..120.
+ */
+function effectiveCapS(raw: number | undefined): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return MAX_RPC_WAIT_SECONDS;
+  return raw >= RPC_WAIT_CAP_MIN_S ? resolveMaxRpcWaitSeconds(raw) : raw;
+}
+
 export function createMcpHandler(cfg: McpConfig) {
   const doFetch = cfg.fetch ?? fetch;
   const log = cfg.log ?? (() => {});
-  const rpcWaitCapS = typeof cfg.maxRpcWaitSeconds === "number" && Number.isFinite(cfg.maxRpcWaitSeconds) && cfg.maxRpcWaitSeconds > 0 ? cfg.maxRpcWaitSeconds : MAX_RPC_WAIT_SECONDS;
+  const rpcWaitCapS = effectiveCapS(cfg.maxRpcWaitSeconds);
+  /** Cap as advertised to the model (schema maximum and every prose mention); equals rpcWaitCapS in production. */
+  const advertisedCapS = rpcWaitCapS >= RPC_WAIT_CAP_MIN_S ? rpcWaitCapS : MAX_RPC_WAIT_SECONDS;
+  const tools = buildTools(advertisedCapS);
+  const instructions = mcpInstructions(advertisedCapS);
+  const pendingHint = pendingWaitHint(advertisedCapS);
+  const readable = (ask: AskView, opts: { timedOut?: boolean; waitSliceEnded?: boolean } = {}) => readableFor(ask, { ...opts, capS: advertisedCapS });
   const waitSliceMs = typeof cfg.waitSliceMs === "number" && Number.isFinite(cfg.waitSliceMs) && cfg.waitSliceMs > 0 ? cfg.waitSliceMs : WAIT_SLICE_MS;
-  const inflight = new Map<JsonRpcId, AbortController>();
+  /**
+   * In-flight requests by JSON-RPC id. A Set per id: a (buggy) client that reuses an id still in flight gets
+   * every matching call aborted by notifications/cancelled, and each call removes only its own controller.
+   */
+  const inflight = new Map<JsonRpcId, Set<AbortController>>();
   let warnedPlainHttp = false;
 
   async function http(method: string, path: string, body: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
@@ -578,37 +654,94 @@ export function createMcpHandler(cfg: McpConfig) {
       });
     } catch (e) {
       if (signal.aborted) throw e;
-      throw new ToolError(`SWIPEDECK is not reachable at ${base} (${(e as Error).message}). Start it with \`bun run start\` in the swipedeck checkout, or set SWIPEDECK_URL to where it runs.`);
+      const code = (e as { code?: unknown })?.code;
+      const message = (e as Error)?.message || String(e);
+      const detail = typeof code === "string" && code && !message.includes(code) ? `${code}: ${message}` : message;
+      throw new TransientToolError(
+        `SWIPEDECK is not reachable at ${base} (${detail.slice(0, 160)}). If it is not running, start it with \`bun run start\` in the swipedeck checkout, or set SWIPEDECK_URL to where it runs. ${TRANSIENT_RETRY_GUIDANCE}`,
+      );
     }
     let data: Record<string, unknown> = {};
     try {
       data = (await res.json()) as Record<string, unknown>;
     } catch {
-      /* non-JSON error page */
+      /* non-JSON error page, or the connection dropped mid-body */
+      if (signal.aborted) throw signal.reason ?? new Error("aborted");
     }
     if (!res.ok) {
       const code = typeof data.code === "string" ? data.code : "error";
       const msg = typeof data.error === "string" ? data.error : res.statusText;
+      if (TRANSIENT_HTTP_STATUSES.has(res.status)) {
+        throw new TransientToolError(`SWIPEDECK is temporarily unavailable (${res.status} ${code}): ${msg}. ${TRANSIENT_RETRY_GUIDANCE}`);
+      }
       const hint = res.status === 401 ? " Check that SWIPEDECK_INBOX_TOKEN / the token file matches the server's ~/.swipedeck/inbox-token." : "";
       throw new ToolError(`SWIPEDECK refused the request (${res.status} ${code}): ${msg}.${hint}`);
     }
     return data;
   }
 
-  /** Long-polls in WAIT_SLICE_MS slices (default 15 s) until settled, the deadline passes, or the call is aborted. */
+  /** Resolves after `ms`, or early when `signal` aborts. */
+  function pause(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted || ms <= 0) return resolve();
+      const done = () => {
+        clearTimeout(t);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const t = setTimeout(done, ms);
+      signal.addEventListener("abort", done, { once: true });
+    });
+  }
+
+  /**
+   * Long-polls in WAIT_SLICE_MS slices (default 15 s) until settled, the deadline passes, or the call is aborted.
+   * Sends MCP `notifications/progress` after each unsettled slice (with a fixed `total` of planned slices and a
+   * readable `message`) so clients using resetTimeoutOnProgress refresh their request timers.
+   * A transient outage during a slice (server restart, sleep/wake) is retried until the deadline; the last
+   * known pending view is then returned so the caller answers with the usual pending hint.
+   */
   async function waitUntil(id: string, deadline: number, signal: AbortSignal, progressToken: unknown): Promise<AskView> {
-    let last = (await http("GET", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView;
+    const startedAt = Date.now();
+    const totalS = roundSeconds(deadline - startedAt);
+    const totalSlices = Math.max(1, Math.ceil((deadline - startedAt) / waitSliceMs));
     const hasProgressToken = typeof progressToken === "string" || typeof progressToken === "number";
+    let last: AskView | null = null;
+    let lastTransient: TransientToolError | null = null;
     let round = 0;
-    while (last.status === "pending") {
+    while (last === null || last.status === "pending") {
       const remaining = deadline - Date.now();
-      if (remaining <= 0 || signal.aborted) break;
+      if (last !== null && (remaining <= 0 || signal.aborted)) break;
+      if (last === null && (remaining <= 0 || signal.aborted) && lastTransient) throw lastTransient;
       const slice = Math.min(remaining, waitSliceMs);
-      const r = await http("GET", `/api/inbox/asks/${id}/wait?timeoutMs=${Math.ceil(slice)}`, undefined, signal);
-      last = r.ask as AskView;
+      try {
+        // First read is immediate (an already-settled ask returns at once); later reads long-poll one slice.
+        const path = last === null ? `/api/inbox/asks/${id}` : `/api/inbox/asks/${id}/wait?timeoutMs=${Math.ceil(slice)}`;
+        const r = await http("GET", path, undefined, signal);
+        const wasInitial = last === null;
+        last = r.ask as AskView;
+        lastTransient = null;
+        if (wasInitial) continue;
+      } catch (e) {
+        if (!(e instanceof TransientToolError) || signal.aborted) throw e;
+        lastTransient = e;
+        log(`[swipedeck-mcp] wait slice for ${id} hit a transient outage; retrying: ${e.message.slice(0, 120)}`);
+        await pause(Math.min(TRANSIENT_RETRY_MS, Math.max(0, deadline - Date.now())), signal);
+        continue;
+      }
       round++;
-      if (last.status === "pending" && !signal.aborted && deadline - Date.now() > 0 && hasProgressToken && cfg.notify) {
-        cfg.notify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: round, message: `waiting for the owner (#${last.itemNumber})` } });
+      if (last.status === "pending" && !signal.aborted && deadline - Date.now() > 0 && round < totalSlices && hasProgressToken && cfg.notify) {
+        const elapsed = Math.round((Date.now() - startedAt) / 1000);
+        cfg.notify({
+          jsonrpc: "2.0",
+          method: "notifications/progress",
+          params: {
+            progressToken,
+            progress: round,
+            total: totalSlices,
+            message: `Waiting for owner response on SWIPEDECK (${elapsed}s / ${totalS}s)...`,
+          },
+        });
       }
     }
     return last;
@@ -623,13 +756,17 @@ export function createMcpHandler(cfg: McpConfig) {
         const cancelOnTimeout = args.cancelOnTimeout ?? false;
         if (typeof cancelOnTimeout !== "boolean") throw new RpcError(INVALID_PARAMS, "cancelOnTimeout must be a boolean");
         const timeoutS = clampSeconds(args.timeoutSeconds, ASK_TIMEOUT_DEFAULT_S, ASK_TIMEOUT_MAX_S, "timeoutSeconds");
+        if (cancelOnTimeout && timeoutS === 0) {
+          // 0 means "no card expiry"; combined with cancelOnTimeout it would create and immediately withdraw the card.
+          throw new RpcError(INVALID_PARAMS, "timeoutSeconds: 0 means no card expiry and cannot be combined with cancelOnTimeout: true (use timeoutSeconds > 0, or cancelOnTimeout: false)");
+        }
         const idempotencyKey = optionalIdempotencyKey(args.idempotencyKey);
         const body: Record<string, unknown> = {};
         for (const f of ASK_FIELDS) if (args[f] !== undefined) body[f] = args[f];
         if (idempotencyKey !== undefined) body.idempotencyKey = idempotencyKey;
         const agent = typeof args.agent === "string" && args.agent.trim() ? args.agent : cfg.agentName;
         if (agent) body.agent = agent;
-        // Card lifetime uses the full requested timeoutSeconds (default 300 s, even when a single RPC wait caps at 45 s).
+        // Card lifetime uses the full requested timeoutSeconds (default 300 s), even when a single RPC wait is capped lower.
         if ((wait || args.timeoutSeconds !== undefined) && (timeoutS >= AUTO_EXPIRY_MIN_S || (cancelOnTimeout && timeoutS > rpcWaitCapS)) && body.expiresAt === undefined) {
           body.expiresAt = Date.now() + Math.round(timeoutS * 1000);
         }
@@ -641,11 +778,11 @@ export function createMcpHandler(cfg: McpConfig) {
         const baseExtra = { ...(deduplicated ? { deduplicated: true } : {}), ...(warnings.length ? { warnings } : {}) };
         // Already settled (e.g. deduplicated via idempotencyKey): return immediately without waiting.
         if (ask.status !== "pending") {
-          return toolResult(structuredFor(ask, baseExtra), readableFor(ask));
+          return toolResult(structuredFor(ask, baseExtra), readable(ask));
         }
         if (!wait) {
           const data = structuredFor(ask, { waiting: false, ...baseExtra });
-          return toolResult(data, readableFor(ask));
+          return toolResult(data, readable(ask));
         }
         const rpcWaitS = Math.min(timeoutS, rpcWaitCapS);
         const waitStart = Date.now();
@@ -656,8 +793,8 @@ export function createMcpHandler(cfg: McpConfig) {
           const sliceEndedBeforeExpiry =
             timeoutS > rpcWaitCapS || (typeof ask.expiresAt === "number" && ask.expiresAt > Date.now() + 1000);
           if (sliceEndedBeforeExpiry) {
-            const data = structuredFor(ask, { waitedSeconds, hint: PENDING_WAIT_HINT, ...baseExtra });
-            return toolResult(data, readableFor(ask, { waitSliceEnded: true }));
+            const data = structuredFor(ask, { waitedSeconds, hint: pendingHint, ...baseExtra });
+            return toolResult(data, readable(ask, { waitSliceEnded: true }));
           }
           if (cancelOnTimeout && (!deduplicated || ask.cancelOnExpiry === true)) {
             ask = (await http("DELETE", `/api/inbox/asks/${ask.id}`, undefined, signal)).ask as AskView;
@@ -665,28 +802,28 @@ export function createMcpHandler(cfg: McpConfig) {
           const data = structuredFor(ask, {
             timedOut: true,
             waitedSeconds,
-            ...(ask.status === "pending" ? { hint: PENDING_WAIT_HINT } : {}),
+            ...(ask.status === "pending" ? { hint: pendingHint } : {}),
             ...baseExtra,
           });
-          return toolResult(data, readableFor(ask, { timedOut: true }));
+          return toolResult(data, readable(ask, { timedOut: true }));
         }
-        return toolResult(structuredFor(ask, baseExtra), readableFor(ask));
+        return toolResult(structuredFor(ask, baseExtra), readable(ask));
       }
       case "get_answer": {
         const id = askIdArg(args);
         const waitS = clampSeconds(args.waitSeconds, 0, rpcWaitCapS, "waitSeconds");
         if (waitS <= 0) {
           const ask = (await http("GET", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView;
-          const extra = ask.status === "pending" ? { hint: PENDING_WAIT_HINT } : {};
-          return toolResult(structuredFor(ask, extra), readableFor(ask));
+          const extra = ask.status === "pending" ? { hint: pendingHint } : {};
+          return toolResult(structuredFor(ask, extra), readable(ask));
         }
         const waitStart = Date.now();
         const ask = await waitUntil(id, waitStart + waitS * 1000, signal, progressToken);
         const waitedSeconds = roundSeconds(Date.now() - waitStart);
         if (ask.status === "pending") {
-          return toolResult(structuredFor(ask, { waitedSeconds, hint: PENDING_WAIT_HINT }), readableFor(ask, { timedOut: true }));
+          return toolResult(structuredFor(ask, { waitedSeconds, hint: pendingHint }), readable(ask, { timedOut: true }));
         }
-        return toolResult(structuredFor(ask), readableFor(ask));
+        return toolResult(structuredFor(ask), readable(ask));
       }
       case "list_asks": {
         const status = args.status ?? "all";
@@ -727,7 +864,7 @@ export function createMcpHandler(cfg: McpConfig) {
           lines.push(`- #${it.itemNumber} [${meta}] "${it.title}" (askId ${it.askId})${it.answerSummary ? ` — ${it.answerSummary}` : ""}`);
         }
         if (!items.length) lines.push("(no matching asks)");
-        else lines.push(`Call get_answer({ askId, waitSeconds: ${MAX_RPC_WAIT_SECONDS} }) to wait for or inspect any ask in full.`);
+        else lines.push(`Call get_answer({ askId, waitSeconds: ${advertisedCapS} }) to wait for or inspect any ask in full.`);
         return toolResult(
           {
             count: items.length,
@@ -740,7 +877,7 @@ export function createMcpHandler(cfg: McpConfig) {
       case "cancel_ask": {
         const id = askIdArg(args);
         const ask = (await http("DELETE", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView;
-        return toolResult(structuredFor(ask), readableFor(ask));
+        return toolResult(structuredFor(ask), readable(ask));
       }
       case "get_lexicon": {
         const section = args.section ?? "all";
@@ -788,31 +925,13 @@ export function createMcpHandler(cfg: McpConfig) {
           protocolVersion,
           capabilities: { tools: {}, resources: {} },
           serverInfo: { name: MCP_SERVER_NAME, version: cfg.version },
-          instructions: MCP_INSTRUCTIONS,
+          instructions,
         };
       }
       case "ping":
         return {};
-      case "tools/list": {
-        const advertisedMax = rpcWaitCapS >= RPC_WAIT_CAP_MIN_S ? Math.floor(rpcWaitCapS) : GET_WAIT_MAX_S;
-        if (advertisedMax === GET_WAIT_MAX_S) return { tools: TOOLS };
-        return {
-          tools: TOOLS.map((t) =>
-            t.name === "get_answer"
-              ? {
-                  ...t,
-                  inputSchema: {
-                    ...t.inputSchema,
-                    properties: {
-                      ...t.inputSchema.properties,
-                      waitSeconds: { ...t.inputSchema.properties.waitSeconds, maximum: advertisedMax },
-                    },
-                  },
-                }
-              : t,
-          ),
-        };
-      }
+      case "tools/list":
+        return { tools };
       case "resources/list":
         return { resources: RESOURCES };
       case "resources/templates/list":
@@ -837,6 +956,7 @@ export function createMcpHandler(cfg: McpConfig) {
         try {
           return await callTool(params.name, args, signal, meta.progressToken);
         } catch (e) {
+          if (e instanceof TransientToolError) return toolResult({ error: e.message, retryable: true }, e.message, true);
           if (e instanceof ToolError) return toolResult({ error: e.message }, e.message, true);
           throw e;
         }
@@ -862,7 +982,9 @@ export function createMcpHandler(cfg: McpConfig) {
     if (isNotification) {
       if (req.method === "notifications/cancelled" && isObject(req.params)) {
         const rid = req.params.requestId;
-        if (typeof rid === "string" || typeof rid === "number") inflight.get(rid)?.abort();
+        if (typeof rid === "string" || typeof rid === "number") {
+          for (const c of inflight.get(rid) ?? []) c.abort();
+        }
       }
       // notifications/initialized and any other notification: nothing to answer.
       return null;
@@ -870,7 +992,12 @@ export function createMcpHandler(cfg: McpConfig) {
     const id = req.id as JsonRpcId;
     if (typeof id !== "string" && typeof id !== "number") return { jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: "id must be a string or number" } };
     const ctl = new AbortController();
-    inflight.set(id, ctl);
+    let mine = inflight.get(id);
+    if (!mine) {
+      mine = new Set();
+      inflight.set(id, mine);
+    }
+    mine.add(ctl);
     const onOuter = () => ctl.abort();
     if (outer?.aborted) ctl.abort();
     else outer?.addEventListener("abort", onOuter, { once: true });
@@ -886,7 +1013,11 @@ export function createMcpHandler(cfg: McpConfig) {
       return { jsonrpc: "2.0", id, error: { code: INTERNAL_ERROR, message: "internal error" } };
     } finally {
       outer?.removeEventListener("abort", onOuter);
-      if (inflight.get(id) === ctl) inflight.delete(id);
+      const set = inflight.get(id);
+      if (set) {
+        set.delete(ctl);
+        if (set.size === 0) inflight.delete(id);
+      }
     }
   }
 
@@ -910,10 +1041,25 @@ export function createMcpHandler(cfg: McpConfig) {
   }
 
   function abortAll(): void {
-    for (const c of inflight.values()) c.abort();
+    for (const set of inflight.values()) for (const c of set) c.abort();
   }
 
-  return { handle, handleLine, abortAll, get inflightCount() {
-    return inflight.size;
-  } };
+  return {
+    handle,
+    handleLine,
+    abortAll,
+    /** Number of in-flight requests (counting every controller, including ones sharing a reused id). */
+    get inflightCount() {
+      let n = 0;
+      for (const set of inflight.values()) n += set.size;
+      return n;
+    },
+    /** Number of distinct JSON-RPC ids currently tracked (tests prove empty sets are removed). */
+    get inflightIdCount() {
+      return inflight.size;
+    },
+    /** The cap this handler enforces per RPC (seconds) and advertises to the model. */
+    rpcWaitCapS,
+    advertisedCapS,
+  };
 }

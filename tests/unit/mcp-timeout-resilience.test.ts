@@ -1,6 +1,6 @@
 // Comprehensive tests for SWIPEDECK MCP 180s Timeout Resilience:
 // 1. list_asks MCP tool (stdio handler + Streamable HTTP /mcp) & GET /api/inbox/asks query filtering + restart persistence
-// 2. 110s single-RPC wait cap + card-lifetime separation (no premature cancelOnTimeout) + updated instructions
+// 2. 45 s (configurable 5..120 s) single-RPC wait cap + card-lifetime separation (no premature cancelOnTimeout) + updated instructions
 // 3. idempotencyKey deduplication across pending / answered / clarify / comment / cancelled / restart
 // 4. 3-question sequence card live long-poll resolution (ask_owner wait:true + get_answer waitSeconds) & empty-option hardening
 // 5. UI askId copy control on Card Detail (Original sheet) & History sheet (inbox-only, never Orca) + JA/EN toast
@@ -291,7 +291,7 @@ describe("2. Universal 60s/120s/180s MCP host timeout-safe wait architecture (45
 
   test("ask_owner caps single RPC wait while preserving longer card expiresAt and NOT cancelling early", async () => {
     const app = makeApp();
-    const h = makeDirectMcpHandler(app, 0.15); // 150ms stand-in for 110s cap
+    const h = makeDirectMcpHandler(app, 0.15); // 150 ms stand-in for the 45 s cap
     const t0 = Date.now();
     const res = (await h.handle({
       jsonrpc: "2.0",
@@ -303,7 +303,7 @@ describe("2. Universal 60s/120s/180s MCP host timeout-safe wait architecture (45
           title: "Long card lifetime",
           timeoutSeconds: 600,
           wait: true,
-          cancelOnTimeout: true, // MUST NOT cancel when only the 110s RPC slice ends!
+          cancelOnTimeout: true, // MUST NOT cancel when only the 45 s RPC slice ends!
         },
       },
     })) as Json;
@@ -1104,13 +1104,18 @@ describe("7. 45s RPC cap, 300s default card lifetime, SWIPEDECK_MCP_MAX_WAIT_SEC
 
     // Progress notifications fired at each waitSliceMs interval before the RPC slice returned!
     expect(notifications.length).toBeGreaterThanOrEqual(2);
+    const totals = new Set<number>();
     for (let i = 0; i < notifications.length; i++) {
       expect(notifications[i]!.method).toBe("notifications/progress");
-      const p = notifications[i]!.params as { progressToken: string; progress: number; message: string };
+      const p = notifications[i]!.params as { progressToken: string; progress: number; total: number; message: string };
       expect(p.progressToken).toBe("prog-heartbeat-1");
       expect(p.progress).toBe(i + 1);
-      expect(p.message).toContain("waiting for the owner");
+      expect(p.progress).toBeLessThan(p.total);
+      totals.add(p.total);
+      expect(p.message).toMatch(/^Waiting for owner response on SWIPEDECK \(\d+s \/ [\d.]+s\)\.\.\.$/);
     }
+    // total (planned slices) is fixed for the whole wait: ceil(160 ms / 45 ms) = 4.
+    expect([...totals]).toEqual([4]);
   });
 
   test("HTTP /mcp honors custom mcpMaxWaitSeconds in both wait clamping and tools/list schema", async () => {

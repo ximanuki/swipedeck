@@ -773,8 +773,10 @@ export class GenericInbox {
       }
     } finally {
       this.sweeping = false;
+      // Re-arm for the next-nearest expiry (or the backoff deadline) on every exit path, including an
+      // unexpected throw, so a settled or failed sweep never leaves remaining asks without a timer.
+      if (count > 0 || failed) this.armExpiryTimer();
     }
-    if (count > 0 || failed) this.armExpiryTimer();
     return count;
   }
 
@@ -1102,7 +1104,15 @@ export class GenericInbox {
     const ws = this.waiters.get(rec.id);
     if (ws) {
       this.waiters.delete(rec.id);
-      for (const w of ws) w();
+      // The resolution is already committed: a throwing waiter must never be reported as a store write
+      // failure (which would trigger sweep backoff or roll-back logic) nor stop the remaining waiters.
+      for (const w of ws) {
+        try {
+          w();
+        } catch (e) {
+          this.log(`[inbox] waiter callback failed for #${rec.itemNumber}: ${(e as Error)?.message?.slice(0, 120) ?? String(e)}`);
+        }
+      }
     }
   }
 

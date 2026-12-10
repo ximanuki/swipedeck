@@ -38,7 +38,11 @@ export interface McpHttpOptions {
   maxBodyBytes: number;
   headers: Record<string, string>;
   log?: (msg: string) => void;
-  /** Optional single-RPC wait cap override (defaults to SWIPEDECK_MCP_MAX_WAIT_SECONDS or 45 s). */
+  /**
+   * Optional single-RPC wait cap override (defaults to SWIPEDECK_MCP_MAX_WAIT_SECONDS or 45 s). Always passed
+   * through resolveMaxRpcWaitSeconds (floored, clamped 5..120; invalid -> 45) exactly like the env var, so the
+   * schema maximum, the prose and the runtime wait can never diverge.
+   */
   maxRpcWaitSeconds?: number;
 }
 
@@ -57,6 +61,11 @@ export function sameOriginAsHost(origin: string | null, host: string | null): bo
   }
 }
 
+/** The per-RPC cap `/mcp` enforces: a programmatic override when given, else the env var; both clamped 5..120. */
+export function mcpHttpRpcWaitCapS(override: number | undefined): number {
+  return override !== undefined && override !== null ? resolveMaxRpcWaitSeconds(override) : resolveMaxRpcWaitSeconds();
+}
+
 export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?: ServerHandle): Promise<Response> {
   const json = (data: unknown, status = 200, extra: Record<string, string> = {}) =>
     new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...opts.headers, ...extra } });
@@ -68,8 +77,9 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
   if (method === "DELETE") return json({ ok: true });
   if (method !== "POST") return json({ ok: false, code: "method", error: "method not allowed (POST, DELETE)" }, 405, { Allow: "POST, DELETE" });
 
+  // Trimmed before validation: a stray space / tab from a hand-written client config must not fail the check.
   const requestedHeader = req.headers.get("mcp-protocol-version");
-  const requested = requestedHeader !== null ? requestedHeader.trim() : null;
+  const requested = requestedHeader !== null ? requestedHeader.trim() || null : null;
   const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (mediaType !== "application/json") return json({ ok: false, code: "content_type", error: "Content-Type must be application/json" }, 415);
   if (Number(req.headers.get("content-length") ?? "0") > opts.maxBodyBytes) return json({ ok: false, code: "too_large", error: "body too large" }, 413);
@@ -90,10 +100,7 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
     return json({ jsonrpc: "2.0", id: null, error: { code: INVALID_REQUEST, message: `unsupported MCP-Protocol-Version (supported: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")})` } }, 400);
   }
 
-  const rpcWaitCapS =
-    typeof opts.maxRpcWaitSeconds === "number" && Number.isFinite(opts.maxRpcWaitSeconds) && opts.maxRpcWaitSeconds > 0
-      ? opts.maxRpcWaitSeconds
-      : resolveMaxRpcWaitSeconds();
+  const rpcWaitCapS = mcpHttpRpcWaitCapS(opts.maxRpcWaitSeconds);
   // Single MCP tool calls wait at most rpcWaitCapS (default 45 s): lift Bun's 10 s idle timeout with margin.
   if (messages.some((m) => m && typeof m === "object" && (m as { method?: unknown }).method === "tools/call")) {
     server?.timeout?.(req, Math.ceil(rpcWaitCapS) + 30);
@@ -114,7 +121,10 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
       return opts.appFetch(new Request(inner, { headers }));
     }) as typeof fetch,
   });
+  // req.signal fires when the HTTP client disconnects or aborts: handle() links it to each call's own
+  // AbortController, which reaches the in-process /wait long-poll, so no idle waiter outlives the client.
   const out = (await Promise.all(messages.map((m) => handler.handle(m, req.signal)))).filter((r): r is JsonRpcResponse => r !== null);
+  if (req.signal.aborted) return new Response(null, { status: 499, headers: { "Cache-Control": "no-store", ...opts.headers } });
 
   const extra: Record<string, string> = {};
   const init = messages.findIndex((m) => m && typeof m === "object" && (m as { method?: unknown }).method === "initialize");

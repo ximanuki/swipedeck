@@ -58,6 +58,15 @@ export function runStdioMcp(): void {
     log,
   });
 
+  // The bridge is long-lived (one process per MCP client session): a stray rejection or exception from a
+  // transient network failure (server restart, sleep/wake) is logged to stderr and never kills it.
+  process.on("unhandledRejection", (reason) => {
+    log(`[swipedeck-mcp] unhandled rejection (ignored): ${String((reason as Error)?.message ?? reason).slice(0, 200)}`);
+  });
+  process.on("uncaughtException", (err) => {
+    log(`[swipedeck-mcp] uncaught exception (ignored): ${String(err?.message ?? err).slice(0, 200)}`);
+  });
+
   process.stdout.on("error", () => {
     handler.abortAll();
     process.exit(0);
