@@ -4,7 +4,7 @@
 // gesture tracker so a swipe starting on a card control still swipes cleanly.
 
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, PlainOption } from "../shared/types";
-import { choiceForPick, needsHold } from "../shared/answer";
+import { choiceForPick, isCommentPick, needsHold } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
 import { avatarImg } from "./avatars";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
@@ -34,6 +34,18 @@ export interface CardUi {
   comparePct?: number;
   /** Ask event id the step / picks / selections belong to (a newer ask on the same card resets them). */
   askEventId?: string;
+  /**
+   * Per-question 「コメントで答える」 drawer state, by step: `note` is the saved comment answer (if any),
+   * draftNote / draftChips the unsaved words (same lifetime rules as the card's comment draft).
+   */
+  answerDrafts?: Array<AnswerDraft | undefined>;
+}
+
+/** The drawer slice for one question's free-comment answer (shape of voice-drawer's DrawerCardState). */
+export interface AnswerDraft {
+  note: string;
+  draftNote?: string;
+  draftChips?: string[];
 }
 
 /**
@@ -50,6 +62,7 @@ export function reconcileAskRound(ui: CardUi, card: Pick<Card, "eventId">): bool
   ui.picks = [];
   ui.selected = [];
   ui.armedMore = null;
+  ui.answerDrafts = [];
   return true;
 }
 
@@ -114,11 +127,50 @@ export function listStepOptions(card: Card, step: number): OptionItem[] {
 
 export function samePick(a: AnswerPick | undefined, b: AnswerPick | undefined): boolean {
   if (!a || !b) return false;
+  if (isCommentPick(a) || isCommentPick(b)) return a.q === b.q && isCommentPick(a) && isCommentPick(b);
   return a.q === b.q && a.dir === b.dir && a.more === b.more;
+}
+
+/** True when the card offers the per-question 「コメントで答える」 row (multi-question cards only). */
+export function offersAnswerComment(card: Card): boolean {
+  return isSequence(card);
+}
+
+/** The saved free-comment answer of `step` (null when that step has none). */
+export function commentAnswerOf(ui: CardUi, step: number): (AnswerPick & { comment: string }) | null {
+  const p = ui.picks[step];
+  return isCommentPick(p) && p.q === step ? p : null;
+}
+
+/**
+ * The saved comment answer when the 「コメントで答える」 row is the selection of the step on screen
+ * (the confirm pill then keeps it and moves on); null when an option row is selected instead.
+ */
+export function selectedCommentPick(card: Card, ui: CardUi): (AnswerPick & { comment: string }) | null {
+  if (!offersAnswerComment(card)) return null;
+  const saved = commentAnswerOf(ui, ui.step);
+  return saved && isCommentPick(ui.selected[ui.step]) ? saved : null;
+}
+
+/** True when every question except `step` already has an answer (saving `step` completes the card). */
+export function completesAllWith(card: Card, ui: CardUi, step: number): boolean {
+  for (let i = 0; i < card.questions.length; i++) if (i !== step && !ui.picks[i]) return false;
+  return true;
+}
+
+/** The next step without an answer after `from` (wrapping around), or null when every step has one. */
+export function nextUnansweredStep(card: Card, ui: CardUi, from: number): number | null {
+  const n = card.questions.length;
+  for (let k = 1; k <= n; k++) {
+    const i = (from + k) % n;
+    if (!ui.picks[i]) return i;
+  }
+  return null;
 }
 
 /** Resolves the currently selected option for the card's current step (defaults to first/recommended). */
 export function selectedOptionFor(card: Card, ui: CardUi): OptionItem | null {
+  if (selectedCommentPick(card, ui)) return null;
   const items = listStepOptions(card, ui.step);
   if (!items.length) return null;
   const saved = ui.selected[ui.step];
@@ -132,6 +184,11 @@ export type ConfirmMode = "next" | "review-hold" | "direct-hold" | "tap";
 
 /** Determines how the primary confirm trigger behaves for the active card/step. */
 export function confirmModeFor(card: Card, ui: CardUi): ConfirmMode {
+  if (selectedCommentPick(card, ui)) {
+    if (ui.step < card.questions.length - 1) return "next";
+    const earlierHard = ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
+    return earlierHard ? "review-hold" : "tap";
+  }
   const sel = selectedOptionFor(card, ui);
   if (!sel) return "tap";
   if (isSequence(card)) {
@@ -364,7 +421,77 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
     li.appendChild(btn);
     ol.appendChild(li);
   }
+  if (offersAnswerComment(card)) ol.appendChild(answerCommentRow(card, ui));
   return ol;
+}
+
+function commentIcon(): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.9");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("oc-icon");
+  for (const d of ["M20 12.5a7.5 7.5 0 0 1-11.2 6.5L4 20l1.1-4.3A7.5 7.5 0 1 1 20 12.5Z", "M9 11h6", "M9 14.2h3.6"]) {
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+/** One line preview of a saved comment answer (whitespace collapsed). */
+export function commentPreview(text: string, max = 80): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length <= max ? one : `${one.slice(0, max - 1)}…`;
+}
+
+/**
+ * 「コメントで答える」: the last row of a multi-question card's option list. Tapping it opens the
+ * comment drawer in per-question answer mode. Once answered it shows a preview and an edit cue.
+ * It is a tap row only: swipes and arrow keys always pick the 4 edge options.
+ */
+function answerCommentRow(card: Card, ui: CardUi): HTMLElement {
+  const saved = commentAnswerOf(ui, ui.step);
+  const selected = !!selectedCommentPick(card, ui);
+  const li = el("li", "opt-item opt-item-comment");
+  const btn = el("button", `opt opt-comment${saved ? " is-answered" : ""}${selected ? " is-selected" : ""}`);
+  btn.type = "button";
+  btn.dataset.tap = "";
+  btn.dataset.act = "answer-comment";
+  btn.dataset.q = String(ui.step);
+  btn.setAttribute("role", "option");
+  btn.setAttribute("aria-selected", String(selected));
+  btn.setAttribute("data-testid", "opt-comment");
+  btn.dataset.answered = String(!!saved);
+  const step = ui.step + 1;
+  btn.setAttribute("aria-label", saved ? t("card.answerCommentEditAria", { step, text: commentPreview(saved.comment, 120) }) : t("card.answerCommentAria", { step }));
+  const head = el("div", "opt-head");
+  const left = el("div", "opt-head-l");
+  left.append(commentIcon(), el("span", "opt-label oc-label", t("card.answerComment")));
+  const right = el("div", "opt-head-r");
+  if (saved) {
+    const badge = el("span", "oc-badge", t("card.answerCommentDone"));
+    badge.setAttribute("data-testid", "opt-comment-badge");
+    right.append(badge, el("span", "oc-edit", t("card.answerCommentEdit")));
+  }
+  head.append(left, right);
+  btn.appendChild(head);
+  if (saved) {
+    const pv = el("p", "oc-preview", commentPreview(saved.comment));
+    pv.setAttribute("data-testid", "opt-comment-preview");
+    btn.appendChild(pv);
+  } else {
+    btn.appendChild(el("p", "opt-compact oc-hint", t("card.answerCommentHint")));
+  }
+  li.appendChild(btn);
+  return li;
 }
 
 function layerOne(card: Card, compact: boolean): HTMLElement {
@@ -428,12 +555,24 @@ function sequenceBar(card: Card, ui: CardUi): HTMLElement {
   step.setAttribute("data-testid", "seq-step");
   const dots = el("span", "seq-dots");
   dots.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < n; i++) dots.appendChild(el("i", i < ui.step ? "done" : i === ui.step ? "now" : ""));
+  for (let i = 0; i < n; i++) {
+    const answered = !!ui.picks[i];
+    dots.appendChild(el("i", `${i === ui.step ? "now" : answered ? "done" : ""}${isCommentPick(ui.picks[i]) ? " via-comment" : ""}`.trim()));
+  }
   bar.append(step, dots);
   if (ui.step > 0) bar.appendChild(tapButton("back", "seq-back", t("card.previousQuestion"), t("card.previousQuestionAria")));
   wrap.appendChild(bar);
   for (let i = 0; i < ui.step; i++) {
     const pick = ui.picks[i];
+    if (isCommentPick(pick)) {
+      // Answered in the owner's own words: a compact badge + one-line preview.
+      const done = el("p", "seq-done is-comment");
+      done.setAttribute("data-testid", `seq-done-${i}`);
+      done.dataset.via = "comment";
+      done.append(el("span", "sd-num", `${i + 1}.`), el("span", "sd-badge", t("card.seqDoneComment")), el("span", "sd-text", commentPreview(pick.comment, 60)));
+      wrap.appendChild(done);
+      continue;
+    }
     const c = pick ? choiceForPick(card, pick) : null;
     const done = el("p", "seq-done", `${i + 1}. ${c?.label ?? "—"}`);
     done.setAttribute("data-testid", `seq-done-${i}`);

@@ -58,6 +58,7 @@ async function setSkin(page: Page, mode: "light" | "dark"): Promise<void> {
 /** Mutable fake Orca: one bot, items #42 / #43 with three reversible replies each. */
 function fakeOrca() {
   const s = { ev42: "evt-42a", ev43: "evt-43a", wait43: true, sends: [] as string[][] };
+  const C44_ITEM = { number: 44, owner: { name: "Lighthouse" }, title: "Pier 点検日程の調整", status: "needs_you", question: { eventId: "evt-44a", text: "点検日程の案です。", decisions: [] as unknown[] } };
   const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
   const decisions = [
     {
@@ -69,8 +70,11 @@ function fakeOrca() {
       ],
     },
   ];
-  const item = (n: number) =>
-    n === 42
+  C44_ITEM.question.decisions = decisions;
+  const item = (n: number): Record<string, unknown> =>
+    n === 44
+      ? C44_ITEM
+      : n === 42
       ? { number: 42, owner: { name: "Lighthouse" }, title: "Beacon 当番表の確定", status: "needs_you", question: { eventId: s.ev42, text: "当番表の案です。", decisions } }
       : { number: 43, owner: { name: "Lighthouse" }, title: "Harbor 掲示の文面確認", status: s.wait43 ? "needs_you" : "in_progress", question: { eventId: s.ev43, text: "掲示の文面です。", decisions } };
   const runner: Runner = async (args) => {
@@ -81,7 +85,7 @@ function fakeOrca() {
     }
     if (args[2] === "list") {
       if (args.includes("in-progress")) return ok({ items: [], counts: {} });
-      const items = [item(42), ...(s.wait43 ? [item(43)] : [])];
+      const items = [item(42), ...(s.wait43 ? [item(43)] : []), item(44)];
       return ok({ items, counts: { needs_you: items.length } });
     }
     if (args[2] === "show") return ok({ item: item(Number(args[3])), events: [] });
@@ -212,6 +216,27 @@ export async function runScotomaE2E(): Promise<void> {
     expect((await msg(page)).includes("問いが更新されました"), "M1 tap: owner is told the question changed");
     console.log("  ✓ M1 tap: option press begun on the old ask is ignored");
 
+    // ---- M1 (keyboard): ArrowRight right after a same-card ask swap is blocked --------------------
+    await clearMsg(page);
+    s.ev42 = "evt-42k";
+    await waitAsk(page, "evt-42k");
+    await page.keyboard.press("ArrowRight"); // well inside the 600 ms settle window (<100 ms)
+    await sleep(150);
+    expect(!(await toastVisible(page)), "M1 keyboard: ArrowRight right after the ask swap schedules nothing");
+    expect((await viewed(page)) === C42, "M1 keyboard: #42 stays in view");
+    expect((await msg(page)).includes("問いが更新されました"), `M1 keyboard: ask-updated notice shown (${await msg(page)})`);
+    await sleep(650);
+    await page.keyboard.press("ArrowRight");
+    await page.waitForSelector("#undoToast:not([hidden])", { timeout: 3000 });
+    await page.waitForFunction((id) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") !== id, C42, { timeout: 3000 });
+    const pendingFor = await page.evaluate(() => document.getElementById("undoLabel")?.textContent ?? "");
+    expect(pendingFor.includes("#42"), `M1 keyboard: ArrowRight after the settle window decides #42 normally (${pendingFor})`);
+    await sleep(420); // toast touch guard
+    await page.locator("[data-testid=undo-btn]").click();
+    await page.waitForSelector("#undoToast", { state: "hidden", timeout: 3000 });
+    await page.waitForFunction((id) => document.querySelector("[data-testid=deck-card]")?.getAttribute("data-card-id") === id, C42);
+    console.log("  ✓ M1 keyboard: ArrowRight inside the settle window is blocked with the notice; after it, decides normally");
+
     // ---- M1 (confirm): 600 ms settle window after the ask swap ------------------------------------
     s.ev42 = "evt-42d";
     await waitAsk(page, "evt-42d");
@@ -240,6 +265,7 @@ export async function runScotomaE2E(): Promise<void> {
     await setSkin(page, "light");
     for (const [w, h] of [
       [412, 915],
+      [360, 780],
       [360, 740],
     ] as const) {
       await page.setViewportSize({ width: w, height: h });
@@ -247,7 +273,7 @@ export async function runScotomaE2E(): Promise<void> {
       expect(await toastVisible(page), `toast still open at ${w}px`);
       await dockUncovered(page, `${w}px`);
     }
-    console.log("  ✓ M7: toast above the dock; 4 dock buttons + card confirm uncovered at 390 / 412 / 360 px; guard 350 ms");
+    console.log("  ✓ M7: toast above the dock; 4 dock buttons + card confirm uncovered at 390x844 / 412x915 / 360x780 / 360x740; guard 350 ms");
     // Let #42's decision go out (8 s window) so the desktop pass starts clean.
     await page.waitForSelector("#undoToast", { state: "hidden", timeout: 12_000 });
     expect(s.sends.length === sendsBefore + 1, "the accepted confirm sent exactly one answer");
@@ -259,6 +285,17 @@ export async function runScotomaE2E(): Promise<void> {
     await page.keyboard.press("ArrowRight");
     await page.waitForSelector("#undoToast:not([hidden])", { timeout: 3000 });
     await sleep(450);
+    // Card 2 (#44) stays on screen next to the toast: its confirm pill and the dock are unobstructed.
+    expect((await viewed(page)) === "orca:Lighthouse:44", "desktop: the next card (#44) is active beside the toast");
+    expect((await page.textContent("[data-testid=card-confirm-btn]"))?.includes("この選択で決定"), "desktop: confirm pill visible");
+    await dockUncovered(page, "1280px");
+    const clipped = await page.evaluate(() => {
+      const c = document.querySelector("[data-testid=card-confirm-btn]")!.getBoundingClientRect();
+      const t = document.getElementById("undoToast")!.getBoundingClientRect();
+      return { overlap: c.bottom > t.top, offscreen: c.bottom > innerHeight || c.top < 0 };
+    });
+    expect(!clipped.overlap && !clipped.offscreen, `desktop: confirm pill unclipped (${JSON.stringify(clipped)})`);
+    await page.evaluate(() => ((document.getElementById("arenaMsg") as HTMLElement).hidden = true));
     await shot(page, "undo-toast-desktop-light@2x.png");
     await sleep(500); // let any queue read triggered by the decision itself settle
     const queueRead = page.waitForRequest((r) => r.url().includes("/api/queue"), { timeout: 1500 });

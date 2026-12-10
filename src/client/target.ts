@@ -5,7 +5,7 @@
 // those flows re-reads "the current card" at submit / voice-end time, because a live refresh can
 // slide a different card into the viewed slot while the owner is typing or dictating.
 
-import type { Card, TargetExpectation } from "../shared/types";
+import type { Card, QuestionContext, TargetExpectation } from "../shared/types";
 
 export interface TargetSnapshot {
   readonly cardId: string;
@@ -17,6 +17,11 @@ export interface TargetSnapshot {
   /** Ask event id (Orca comment event / inbox ask record), when the card carries one. */
   readonly askEventId?: string;
   readonly title: string;
+  /**
+   * Multi-question cards only: the question the drawer was opened on (0-based `index` of `total`,
+   * with its prompt), frozen with the rest of the snapshot.
+   */
+  readonly question?: Readonly<QuestionContext> & { readonly prompt: string };
 }
 
 /** Where a snapshotted target stands against the latest deck. */
@@ -34,6 +39,23 @@ export function snapshotOf(card: Card): TargetSnapshot {
   if (card.id.startsWith("inbox:")) snap.askId = card.id.slice("inbox:".length);
   if (typeof card.eventId === "string" && card.eventId) snap.askEventId = card.eventId;
   return Object.freeze(snap);
+}
+
+/**
+ * `snap` plus the question on screen (`step`), only when `card` has 2+ questions; single-question
+ * cards return `snap` unchanged (no 1/1 noise anywhere).
+ */
+export function withQuestion(snap: TargetSnapshot, card: Card, step: number): TargetSnapshot {
+  const total = card.questions.length;
+  if (total <= 1 || step < 0 || step >= total) return snap;
+  const question = Object.freeze({ index: step, total, prompt: card.questions[step]?.prompt ?? "" });
+  return Object.freeze({ ...snap, question });
+}
+
+/** The optional `questionContext` of a comment payload (omitted for single-question cards). */
+export function questionContextOf(snap: TargetSnapshot): QuestionContext | undefined {
+  const q = snap.question;
+  return q && q.total > 1 ? { index: q.index, total: q.total, prompt: q.prompt } : undefined;
 }
 
 /** The card the snapshot points at, looked up by stable id (never by position). */

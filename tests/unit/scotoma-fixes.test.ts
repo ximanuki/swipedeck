@@ -31,7 +31,9 @@ const sends: string[][] = [];
 const shows: string[][] = [];
 let listEvent = "evt-42a";
 let liveStatus: string | undefined = "needs_you";
-let liveEvent = "evt-42a";
+let liveEvent: string | undefined = "evt-42a";
+/** Event history returned by `item show` (null = empty history, legacy item.question only). */
+let liveEvents: unknown[] | null = null;
 let showFails = false;
 let sendDelayMs = 0;
 
@@ -48,7 +50,7 @@ const runner: Runner = async (args) => {
     // Queue reads (fetchQueue) and live checks share `item show`; only the live check sees the flip.
     if (showFails) return { code: 1, stdout: "", stderr: "orca: timed out" };
     const item = { number: 42, owner: { name: "Lighthouse" }, title: "Beacon rota draft", status: liveStatus, question: { eventId: liveEvent, decisions: [] } };
-    return ok({ item, events: [] });
+    return ok({ item, events: liveEvents ?? [] });
   }
   return ok({});
 };
@@ -91,6 +93,7 @@ function reset(): void {
   liveEvent = "evt-42a";
   showFails = false;
   sendDelayMs = 0;
+  liveEvents = null;
 }
 async function freshTarget() {
   reset();
@@ -129,6 +132,25 @@ describe("M2: in-flight lock (one answer per card at a time)", () => {
   });
 });
 
+describe("M2: mixed concurrent answers share one lock per card", () => {
+  test("decide + clarify + comment at once -> exactly 1x200, 2x409 already_sending, 1 Orca send", async () => {
+    const snap = await freshTarget();
+    sendDelayMs = 60;
+    const before = sends.length;
+    const t = payloadTarget(snap);
+    const rs = await Promise.all([
+      post("/api/decide", JSON.stringify({ ...t, direction: "right", ...live })),
+      post("/api/clarify", JSON.stringify({ ...t, reason: "visual", unknownTerms: [], ...live })),
+      post("/api/comment", JSON.stringify({ ...t, text: "Keep the current rota", chips: [], ...live })),
+    ]);
+    const codes = await Promise.all(rs.map(async (r) => ({ status: r.status, code: ((await r.json()) as { code?: string }).code })));
+    expect(codes.filter((c) => c.status === 200)).toHaveLength(1);
+    expect(codes.filter((c) => c.status === 409 && c.code === "already_sending")).toHaveLength(2);
+    expect(codes).toHaveLength(3);
+    expect(sends.length).toBe(before + 1);
+  });
+});
+
 describe("M3: live re-check right before every LIVE send", () => {
   for (const path of ["/api/comment", "/api/clarify", "/api/decide"] as const) {
     const extra = path === "/api/comment" ? { text: "late words", chips: [] } : path === "/api/clarify" ? { reason: "visual", unknownTerms: [] } : { direction: "right" };
@@ -152,6 +174,37 @@ describe("M3: live re-check right before every LIVE send", () => {
     expect(((await r.json()) as { code: string }).code).toBe("stale_target");
     const again = await post("/api/comment", body);
     expect(again.status).toBe(409);
+    expect(sends.length).toBe(before);
+  });
+  test("P2-2: ask events prove the ask was answered -> 409 stale_target (no item.question fallback)", async () => {
+    const snap = await freshTarget();
+    const ask = { id: "evt-42a", data: { ask: { questions: [{ question: "Which rota?" }] } } };
+    // Still pending in the history: sends.
+    liveEvents = [ask];
+    const before = sends.length;
+    const okRes = await post("/api/comment", JSON.stringify({ ...payloadTarget(snap), text: "pending ask", chips: [], ...live }));
+    expect(okRes.status).toBe(200);
+    expect(sends.length).toBe(before + 1);
+    // Answered in the history while item.question still names it: stale.
+    const snap2 = await freshTarget();
+    liveEvents = [ask, { id: "evt-42r", data: { answers: "evt-42a" } }];
+    const r = await post("/api/comment", JSON.stringify({ ...payloadTarget(snap2), text: "already answered", chips: [], ...live }));
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { code: string }).code).toBe("stale_target");
+    expect(sends.length).toBe(before + 1);
+  });
+  test("P2-1: a card captured without an ask id is stale once the item carries a pending ask", async () => {
+    reset();
+    liveEvent = undefined;
+    app = createApp({ ...baseOpts(), runner, providers: "orca", assetVersion: "srv-v2" });
+    const card = (await queue()).find((c) => c.itemNumber === 42)!;
+    expect(card.eventId).toBeUndefined();
+    const snap = snapshotOf(card);
+    liveEvents = [{ id: "evt-42n", data: { ask: { questions: [{ question: "New question" }] } } }];
+    const before = sends.length;
+    const r = await post("/api/decide", JSON.stringify({ ...payloadTarget(snap), direction: "right", ...live }));
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { code: string }).code).toBe("stale_target");
     expect(sends.length).toBe(before);
   });
   test("transient CLI failure on the live read -> non-409 error, nothing sent, card kept", async () => {

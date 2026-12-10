@@ -7,11 +7,19 @@ import { copyText } from "./clipboard";
 import { t } from "./i18n";
 import type { TargetSnapshot, TargetStatus } from "./target";
 
+function span(cls: string, text?: string): HTMLSpanElement {
+  const s = document.createElement("span");
+  s.className = cls;
+  if (text !== undefined) s.textContent = text;
+  return s;
+}
+
 /** Renders the pill into `el` (textContent only; no HTML from card data). */
 export function renderTargetPill(el: HTMLElement, snap: TargetSnapshot | null, status: TargetStatus = "live"): void {
   el.replaceChildren();
   el.classList.add("target-pill");
   if (!snap) {
+    el.removeAttribute("data-step");
     el.dataset.state = "none";
     el.removeAttribute("data-card-id");
     el.textContent = t("drawer.noTarget");
@@ -47,6 +55,24 @@ export function renderTargetPill(el: HTMLElement, snap: TargetSnapshot | null, s
   title.setAttribute("data-testid", "target-pill-title");
   title.textContent = snap.title;
   body.append(line, title);
+  if (snap.question && snap.question.total > 1) {
+    // Multi-question card: which question this comment is about (frozen with the snapshot).
+    const q = snap.question;
+    const stepRow = span("tp-qrow");
+    const badge = span("tp-step", t("target.step", { step: q.index + 1, n: q.total }));
+    badge.setAttribute("data-testid", "target-pill-step");
+    stepRow.appendChild(badge);
+    if (q.prompt) {
+      const prompt = span("tp-prompt", q.prompt.replace(/\s+/g, " ").trim());
+      prompt.setAttribute("data-testid", "target-pill-prompt");
+      stepRow.appendChild(prompt);
+    }
+    body.appendChild(stepRow);
+    el.dataset.step = String(q.index + 1);
+    el.setAttribute("aria-label", `${t("target.aria", { bot: snap.bot, n: snap.itemNumber, title: snap.title })} · ${t("target.stepAria", { step: q.index + 1, n: q.total, prompt: q.prompt })}`);
+  } else {
+    el.removeAttribute("data-step");
+  }
   const lock = document.createElement("span");
   lock.className = "tp-lock";
   lock.textContent = t("target.locked");

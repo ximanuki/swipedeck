@@ -10,7 +10,7 @@
 // `<id>_disabled`. Every answer is recorded in the history (sources that keep their own, the inbox,
 // are read from there) and announced on the live stream.
 
-import { buildDecisionMessage, checkDecisionShape, DispatchError } from "../card-core";
+import { answerLabelOf, buildDecisionMessage, checkDecisionShape, DispatchError } from "../card-core";
 import { clarifySummary, HistoryStore } from "../history";
 import { mergeBots } from "../inbox";
 import type { BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryRecord } from "../../shared/types";
@@ -23,7 +23,7 @@ export function decisionSummary(card: Card | null, p: DecisionPayload): string {
     try {
       const note = checkDecisionShape(p);
       const built = buildDecisionMessage(card, p, note);
-      const labels = built.answers.map((a) => a.choice.label).join(" / ");
+      const labels = built.answers.map(answerLabelOf).join(" / ");
       if (labels) return note ? `${labels} — ${note}` : labels;
     } catch {
       /* fall through to the raw payload */

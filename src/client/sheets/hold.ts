@@ -3,7 +3,7 @@
 
 import { bindBackdropDismiss } from "../backdrop";
 import type { AnswerPick, Card, Direction } from "../../shared/types";
-import { choiceForPick, HOLD_MS, needsHold } from "../../shared/answer";
+import { choiceForPick, HOLD_MS, isCommentPick, needsHold } from "../../shared/answer";
 import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
@@ -88,7 +88,7 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
     li.className = needsHold(c) ? "hard" : "";
     const prompt = card.questions[p.q]?.prompt;
     const b = document.createElement("b");
-    b.textContent = c.label;
+    b.textContent = isCommentPick(p) ? `[${t("card.commentTag")}] ${c.label}` : c.label;
     li.appendChild(b);
     if (picks.length > 1 && prompt) {
       const sm = document.createElement("small");

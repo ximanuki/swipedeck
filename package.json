@@ -28,7 +28,7 @@
     "build": "bun scripts/build.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test tests/unit",
-    "test:e2e": "bun run build && bun tests/e2e/mobile.e2e.ts && bun tests/e2e/themes-v2.e2e.ts && bun tests/e2e/v2-features.e2e.ts && bun tests/e2e/phase2-web-ui.e2e.ts",
+    "test:e2e": "bun run build && bun tests/e2e/mobile.e2e.ts && bun tests/e2e/themes-v2.e2e.ts && bun tests/e2e/v2-features.e2e.ts && bun tests/e2e/phase2-web-ui.e2e.ts && bun tests/e2e/sequence-comment.e2e.ts",
     "cli": "bun src/cli.ts"
   },
   "dependencies": {},

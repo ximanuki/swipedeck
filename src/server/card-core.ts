@@ -2,9 +2,9 @@
 // No I/O: the Orca CLI bridge and the inbox both build cards and owner-answer messages here.
 
 import { askToCardParts, type RawAsk } from "./ask";
-import { checkPickShape, needsHold, resolvePicks, viaFor } from "../shared/answer";
+import { checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
 import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
-import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset } from "../shared/types";
+import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, QuestionContext } from "../shared/types";
 import { CLARIFY_REASONS, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
 
 // ---------------------------------------------------------------------------
@@ -97,13 +97,58 @@ export const COMMENT_MAX = 4000;
 export const COMMENT_CHIPS_MAX = 12;
 export const COMMENT_CHIP_LEN = 60;
 
+/** Max length of a client-sent question prompt (it is only checked; the card's own prompt is what is sent). */
+export const QUESTION_CONTEXT_PROMPT_MAX = 2000;
+
+/** Shape of an optional `questionContext` (no card needed). Throws 400 `bad_question_context`; null when omitted. */
+export function checkQuestionContextShape(raw: unknown): { index: number; total?: number } | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = (why: string) => new DispatchError("bad_question_context", `questionContext ${why}`, 400);
+  if (typeof raw !== "object" || Array.isArray(raw)) throw bad("must be an object { index, total, prompt? }");
+  const r = raw as Record<string, unknown>;
+  if (typeof r.index !== "number" || !Number.isInteger(r.index) || r.index < 0) throw bad("index must be a non-negative integer");
+  let total: number | undefined;
+  if (r.total !== undefined) {
+    if (typeof r.total !== "number" || !Number.isInteger(r.total) || r.total < 1) throw bad("total must be a positive integer");
+    if (r.index >= r.total) throw bad("index must be below total");
+    total = r.total;
+  }
+  if (r.prompt !== undefined && (typeof r.prompt !== "string" || r.prompt.length > QUESTION_CONTEXT_PROMPT_MAX)) throw bad(`prompt must be a string of at most ${QUESTION_CONTEXT_PROMPT_MAX} chars`);
+  return total === undefined ? { index: r.index } : { index: r.index, total };
+}
+
+/**
+ * The authoritative question context for a comment on `card`: index from the client, total and prompt
+ * from the card itself (a client cannot forge another question's text). Single-question cards drop it
+ * (null, legacy wording); an index outside the card's questions is a 400.
+ */
+export function resolveQuestionContext(card: Pick<Card, "questions">, shape: { index: number; total?: number } | null): QuestionContext | null {
+  if (!shape) return null;
+  const total = card.questions.length;
+  if (total <= 1) return null;
+  if (shape.index >= total) throw new DispatchError("bad_question_context", `questionContext.index must be below ${total}`, 400);
+  return { index: shape.index, total, prompt: card.questions[shape.index]?.prompt ?? "" };
+}
+
 /** Validated comment: text within COMMENT_MAX, string chips only (bounded), never both empty. */
-export function checkComment(p: CommentPayload): { text: string; chips: string[] } {
+export function checkComment(p: CommentPayload): { text: string; chips: string[]; questionContext: { index: number; total?: number } | null } {
   const text = typeof p.text === "string" ? p.text : "";
   const chips = Array.isArray(p.chips) ? p.chips.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, COMMENT_CHIP_LEN)).slice(0, COMMENT_CHIPS_MAX) : [];
   if (!text.trim() && chips.length === 0) throw new DispatchError("empty", "comment is empty");
   if (text.length > COMMENT_MAX) throw new DispatchError("too_long", `comment exceeds ${COMMENT_MAX} chars`);
-  return { text, chips };
+  const questionContext = checkQuestionContextShape((p as { questionContext?: unknown }).questionContext);
+  return { text, chips, questionContext };
+}
+
+/** One line for a question prompt inside 「…」 (whitespace collapsed, control chars removed, capped). */
+export function promptOneLine(prompt: string, max = 160): string {
+  return clip(String(prompt ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim(), max);
+}
+
+/** `対象: 2/3 問目「<prompt>」` — the header an immediate comment on a multi-question card carries. */
+export function questionContextHeader(ctx: QuestionContext): string {
+  const prompt = promptOneLine(ctx.prompt ?? "");
+  return `対象: ${ctx.index + 1}/${ctx.total} 問目${prompt ? `「${prompt}」` : ""}`;
 }
 
 /**
@@ -140,7 +185,8 @@ export interface SwipeDeckLine {
   v: 1;
   item: number;
   ask: string | null;
-  answers: Array<{ q: number; option: number | null; label: string }>;
+  /** `via: "comment"` marks a per-question free-comment answer (`option` is then null). */
+  answers: Array<{ q: number; option: number | null; label: string; via?: "comment" }>;
   via: string;
   note: string | null;
 }
@@ -206,27 +252,47 @@ function howJa(via: string, count: number): string {
   if (via.startsWith("swipe-")) return `${DIR_JA[via.slice(6) as Direction] ?? ""}スワイプ`;
   if (via === "tap") return "行をタップ";
   if (via === "sequence") return `順番に ${count} 問`;
+  if (via === "comment") return "コメントで回答";
   return via;
+}
+
+/** Marker in front of a free-comment answer, so a bot sees at a glance it is not one of its options. */
+export const COMMENT_ANSWER_TAG = "[コメント]";
+
+/** Short label of an answer (subject, directive, history): the option label or `[コメント] <text>`. */
+export function answerLabelOf(a: ResolvedAnswer): string {
+  return a.comment !== undefined ? `${COMMENT_ANSWER_TAG} ${promptOneLine(a.comment, 120)}` : a.choice.label;
 }
 
 export function formatAnswerMessage(
   card: Card,
-  answers: Array<{ q: number; choice: ChoiceOption }>,
+  answers: ResolvedAnswer[],
   via: string,
   note?: string,
   opts: { held?: boolean } & MessageAudience = {},
 ): { subject: string; body: string } {
   const lines: string[] = [];
-  for (const { q, choice } of answers) {
+  // A reply that mixes options and the owner's own words numbers every question, so the bot can tell
+  // which step was answered how ("1. Q1 → [コメント] …", "2. Q2 → 選択肢A"). Pure option replies keep
+  // Orca's own "問い → 答え" wording.
+  const numbered = answers.some((a) => a.comment !== undefined);
+  for (const a of answers) {
+    const { q, choice } = a;
     const prompt = card.questions[q]?.prompt || card.question || card.title;
+    if (a.comment !== undefined) {
+      const [first = "", ...rest] = a.comment.split(/\r?\n/);
+      lines.push(`${q + 1}. ${prompt} → ${COMMENT_ANSWER_TAG} ${first}`);
+      for (const r of rest) lines.push(`   ${r}`);
+      continue;
+    }
     const answer = choice.kind === "reply" ? choice.label : KIND_ANSWER[choice.kind as keyof typeof KIND_ANSWER] ?? choice.label;
-    lines.push(`${prompt} → ${answer}`);
+    lines.push(numbered ? `${q + 1}. ${prompt} → ${answer}` : `${prompt} → ${answer}`);
   }
   const n = (note ?? "").trim();
   if (n) lines.push("", `ひとこと: ${n}`);
   const how = howJa(via, answers.length) + (opts.held ? "・押さえて確定" : "");
   lines.push("", `（SWIPEDECK から · ${how}${n ? "＋ひとこと" : ""}）`);
-  const summary = answers.map(({ choice }) => choice.label).join(" / ");
+  const summary = answers.map(answerLabelOf).join(" / ");
   if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, summary, "answer"));
   lines.push(
     "",
@@ -234,12 +300,12 @@ export function formatAnswerMessage(
       v: 1,
       item: card.itemNumber,
       ask: card.eventId ?? null,
-      answers: answers.map(({ q, choice }) => ({ q, option: choice.replyIndex, label: choice.label })),
+      answers: answers.map((a) => (a.comment !== undefined ? { q: a.q, option: null, label: a.comment, via: "comment" as const } : { q: a.q, option: a.choice.replyIndex, label: a.choice.label })),
       via,
       note: n || null,
     }),
   );
-  const first = answers[0]?.choice.label ?? "";
+  const first = answers[0] ? answerLabelOf(answers[0]) : "";
   const subject = clip(`SWIPEDECK 回答 #${card.itemNumber}: ${first}`, SUBJECT_MAX);
   return { subject, body: lines.join("\n") + "\n" };
 }
@@ -252,7 +318,7 @@ export type BuiltDecision = { kind: "send"; subject: string; body: string; via: 
  * - `answers`: tap rows / sequences, all answers in one message.
  * - An irreversible choice (戻せない＋理由) is refused unless the owner held 押さえて確定.
  */
-export function buildDecisionMessage(card: Card, p: DecisionPayload, note: string, opts: MessageAudience = {}): BuiltDecision & { answers: Array<{ q: number; choice: ChoiceOption }> } {
+export function buildDecisionMessage(card: Card, p: DecisionPayload, note: string, opts: MessageAudience = {}): BuiltDecision & { answers: ResolvedAnswer[] } {
   let picks: AnswerPick[];
   if (p.answers === undefined) {
     const dir = p.direction as Direction;
@@ -335,13 +401,26 @@ export function formatClarifyMessage(card: Card, r: ClarifyRequest, opts: Messag
   return { subject: clip(`SWIPEDECK 分からん #${card.itemNumber}: ${ja.title}`, SUBJECT_MAX), body: lines.join("\n") + "\n" };
 }
 
-export function formatCommentMessage(card: Card, text: string, chips: string[], opts: MessageAudience = {}): { subject: string; body: string } {
-  const subject = clip(`SWIPEDECK コメント #${card.itemNumber}`, SUBJECT_MAX);
+/**
+ * An immediate comment. With a question context (multi-question cards only, see resolveQuestionContext)
+ * it starts with `対象: 2/3 問目「<prompt>」` and ends with a machine line carrying `questionContext`;
+ * without one the wording is exactly the legacy message.
+ */
+export function formatCommentMessage(card: Card, text: string, chips: string[], opts: MessageAudience & { questionContext?: QuestionContext | null } = {}): { subject: string; body: string } {
+  const ctx = opts.questionContext && opts.questionContext.total > 1 ? opts.questionContext : null;
+  const subject = clip(`SWIPEDECK コメント #${card.itemNumber}${ctx ? ` (${ctx.index + 1}/${ctx.total} 問目)` : ""}`, SUBJECT_MAX);
   const lines = [`オーナーが SWIPEDECK で #${card.itemNumber}「${card.title}」にコメントしました。`, ""];
+  if (ctx) lines.push(questionContextHeader(ctx), "");
   if (chips.length) lines.push(`- クイック指示: ${chips.join(" / ")}`);
   if (text.trim()) lines.push("", text.trim());
   if (card.eventId) lines.push("", `対象の問い: ${card.eventId}`);
-  const summary = [...chips, text.trim()].filter(Boolean).join(" ");
+  const summary = [ctx ? `${ctx.index + 1}/${ctx.total}問目` : "", ...chips, text.trim()].filter(Boolean).join(" ");
   if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, summary, "comment"));
+  if (ctx) {
+    lines.push(
+      "",
+      `swipedeck: ${JSON.stringify({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "comment", questionContext: { index: ctx.index, total: ctx.total, prompt: ctx.prompt ?? "" } })}`,
+    );
+  }
   return { subject, body: lines.join("\n") + "\n" };
 }

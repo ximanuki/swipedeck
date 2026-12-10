@@ -21,6 +21,7 @@ import {
   FIXED_CHOICES,
   formatClarifyMessage,
   formatCommentMessage,
+  resolveQuestionContext,
   guessAspect,
   mediaKind,
   type ClarifyRequest,
@@ -42,6 +43,7 @@ export {
   formatAnswerMessage,
   formatClarifyMessage,
   formatCommentMessage,
+  resolveQuestionContext,
   formatDecisionMessage,
   machineLine,
   mediaKind,
@@ -792,10 +794,15 @@ export class OrcaAdapter {
     const open = !!item && (status === undefined || /^needs[-_]you$/.test(String(status)));
     const owner = item?.owner?.name;
     let stale = !open || (typeof owner === "string" && owner.length > 0 && owner !== card.botName);
-    if (!stale && card.eventId) {
-      const pending = findPendingAsk(shown.events);
-      const liveEventId = pending?.eventId ?? item?.question?.eventId ?? null;
-      stale = liveEventId !== card.eventId;
+    if (!stale) {
+      // When the event history carries asks, it is the only authority: an answered newest ask means
+      // nothing is pending (never fall back to item.question then). Without ask events (empty or
+      // legacy history) the item's own question is the pending ask.
+      const events = shown.events ?? [];
+      const hasAskEvents = events.some((ev) => Array.isArray(ev.data?.ask?.questions) && ev.data!.ask!.questions.length > 0);
+      const liveEventId = hasAskEvents ? (findPendingAsk(events)?.eventId ?? null) : (item?.question?.eventId ?? null);
+      // A card answered without an ask id is stale once the item carries a pending ask (and vice versa).
+      stale = (card.eventId ?? null) !== liveEventId;
     }
     if (stale) {
       this.cards.delete(card.id);
@@ -855,7 +862,7 @@ export class OrcaAdapter {
   }
 
   async dispatchComment(p: CommentPayload, runMode: RunMode): Promise<DispatchResult> {
-    const { text, chips } = checkComment(p);
+    const { text, chips, questionContext } = checkComment(p);
     if (runMode === "sandbox" || p.mode !== "live") {
       return { ok: true, sent: false, sandbox: true, message: "SANDBOX: コメント送信はシミュレーションのみ" };
     }
@@ -864,7 +871,8 @@ export class OrcaAdapter {
     this.claim(card);
     let msg: { subject: string; body: string };
     try {
-      msg = formatCommentMessage(card, text, chips);
+      // Index from the client, total + prompt from the card (single-question cards keep the legacy wording).
+      msg = formatCommentMessage(card, text, chips, { questionContext: resolveQuestionContext(card, questionContext) });
     } catch (e) {
       this.inflight.delete(card.id);
       throw e;

@@ -3,7 +3,7 @@
 
 import type { AnswerPick, Card, Direction } from "../shared/types";
 import { HOLD_MS } from "../shared/answer";
-import { confirmModeFor, selectedOptionFor, type CardUi } from "./card-view";
+import { confirmModeFor, selectedCommentPick, selectedOptionFor, type CardUi } from "./card-view";
 import type { Fx } from "./fx";
 
 export interface ConfirmDeps {
@@ -221,6 +221,12 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
     const card = d.current();
     if (!card || d.isBusy() || !btn.isConnected) return;
     const ui = uiOf(card);
+    // The 「コメントで答える」 row is selected: keep that saved comment answer and move on / send.
+    const commentPick = selectedCommentPick(card, ui);
+    if (commentPick) {
+      d.pickAnswer(card, commentPick, "right", false, false);
+      return;
+    }
     const sel = selectedOptionFor(card, ui);
     if (!sel) return;
     if (confirmModeFor(card, ui) === "direct-hold") return;

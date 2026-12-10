@@ -186,7 +186,8 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       "Supplying `terms: [{ word, note }]` also automatically fills matching pending (（言い直し待ち）) entries in the owner's lexicon. " +
       `Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most ${capS} s (server cap; configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
       `Prefer ask_owner(..., wait: false, idempotencyKey: "...") to get askId immediately, then loop get_answer({ askId, waitSeconds: ${capS} }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. ` +
-      "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again.",
+      "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again. " +
+      "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }.",
     inputSchema: {
       type: "object",
       properties: {
@@ -412,9 +413,9 @@ interface AskView {
   resolution: null | {
     status: string;
     summary: string;
-    answers?: Array<{ q: number; prompt: string; option: number | null; label: string; kind: string }>;
+    answers?: Array<{ q: number; prompt: string; option: number | null; label: string; kind: string; via?: string; comment?: string }>;
     clarify?: { reason: string; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
-    comment?: { text: string; chips: string[] };
+    comment?: { text: string; chips: string[]; questionContext?: { index: number; total: number; prompt?: string } };
     note?: string | null;
     held?: boolean;
     via?: string;
@@ -443,7 +444,8 @@ export function answerSummaryFor(ask: AskView): string | null {
     }
     case "comment": {
       const c = r.comment;
-      text = [...(c?.chips ?? []), c?.text ?? ""].filter(Boolean).join(" / ") || r.summary;
+      const qc = c?.questionContext && c.questionContext.total > 1 ? `Q${c.questionContext.index + 1}/${c.questionContext.total}` : "";
+      text = [qc, ...(c?.chips ?? []), c?.text ?? ""].filter(Boolean).join(" / ") || r.summary;
       break;
     }
     case "cancelled":
@@ -485,7 +487,14 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
   switch (ask.status) {
     case "answered": {
       const lines = [`${head}: the owner answered.`];
-      for (const a of r?.answers ?? []) lines.push(`- ${a.prompt} → ${a.label}${a.option !== null ? ` (option ${a.option})` : ` (${a.kind})`}`);
+      for (const a of r?.answers ?? []) {
+        // A per-question free comment: the owner's own words, not one of your options.
+        if (a.via === "comment" || a.kind === "comment") lines.push(`- ${a.prompt} → [free comment] ${a.comment ?? a.label}`);
+        else lines.push(`- ${a.prompt} → ${a.label}${a.option !== null ? ` (option ${a.option})` : ` (${a.kind})`}`);
+      }
+      if ((r?.answers ?? []).some((a) => a.via === "comment" || a.kind === "comment")) {
+        lines.push("Some questions were answered in the owner's own words ([free comment]); treat that text as the answer to that question.");
+      }
       if (r?.note) lines.push(`Owner's note: ${r.note}`);
       if (r?.held) lines.push("The owner confirmed an irreversible choice with the hold.");
       return lines.join("\n");
@@ -500,8 +509,11 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
       lines.push("Rewrite the question in plainer words and call ask_owner again.");
       return lines.join("\n");
     }
-    case "comment":
-      return `${head}: the owner replied with a comment instead of choosing.\n${r?.comment?.chips.length ? `Quick instructions: ${r.comment.chips.join(" / ")}\n` : ""}${r?.comment?.text ?? ""}`.trim();
+    case "comment": {
+      const qc = r?.comment?.questionContext;
+      const about = qc && qc.total > 1 ? `About question ${qc.index + 1}/${qc.total}${qc.prompt ? ` "${qc.prompt}"` : ""}.\n` : "";
+      return `${head}: the owner replied with a comment instead of choosing.\n${about}${r?.comment?.chips.length ? `Quick instructions: ${r.comment.chips.join(" / ")}\n` : ""}${r?.comment?.text ?? ""}`.trim();
+    }
     case "cancelled":
       return `${head}: withdrawn (the card was removed without an answer).`;
     default:
