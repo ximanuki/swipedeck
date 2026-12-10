@@ -224,7 +224,8 @@ describe("Round 18 color schemes: 5 curated presets × Light/Dark + Custom", () 
     for (const d of ["height: 44px;", "border-radius: 999px;", "grid-template-columns: 0.85fr 0.85fr 1.05fr 1.25fr;", "grid-template-rows: 1fr;"]) expect(grid).toContain(d);
     expect(css).not.toMatch(/grid-template-rows: 3[48]px auto/);
     const toast = cssBlock(css, ".undo-toast")!;
-    for (const d of ["bottom: calc(6px + var(--sab));", "padding: 7px 10px 6px;", "gap: 5px 8px;", "border-radius: 16px;", "grid-template-columns: minmax(0, 1fr) auto;"]) expect(toast).toContain(d);
+    // M7: the toast floats above the dock capsule (never over its buttons).
+    for (const d of ["bottom: calc(66px + var(--sab));", "padding: 7px 10px 6px;", "gap: 5px 8px;", "border-radius: 16px;", "grid-template-columns: minmax(0, 1fr) auto;"]) expect(toast).toContain(d);
     expect(css).toContain(".led, .led-face { overflow: visible; }");
   });
 });

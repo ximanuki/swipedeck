@@ -7,8 +7,11 @@ import { renderOriginal } from "../card-view";
 import { $ } from "../dom";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { t } from "../i18n";
+import { snapshotOf, type TargetSnapshot } from "../target";
 
 let origBackdrop: HTMLElement | null = null;
+/** The card + ask the open sheet shows; a live refresh closes it when that ask is gone or replaced. */
+let origSnap: TargetSnapshot | null = null;
 
 export function initOriginalSheet(): HTMLElement {
   origBackdrop = registerSheet($("origBackdrop"));
@@ -23,5 +26,16 @@ export function openOriginal(card: Card): void {
   setSheetAvatar(document.querySelector("#origSheet > .dr-head"), card.botName);
   renderOriginal($("origBody"), card);
   $("origBody").scrollTop = 0;
+  origSnap = snapshotOf(card);
   showSheet(origBackdrop);
+}
+
+/** The snapshotted target of the open 原文 sheet, or null when it is closed. */
+export function originalTarget(): TargetSnapshot | null {
+  return origBackdrop && !origBackdrop.hidden ? origSnap : null;
+}
+
+export function closeOriginal(): void {
+  if (origBackdrop && !origBackdrop.hidden) hideSheet(origBackdrop);
+  origSnap = null;
 }

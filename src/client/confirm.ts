@@ -12,6 +12,30 @@ export interface ConfirmDeps {
   isBusy: () => boolean;
   uiOf: (card: Card) => CardUi;
   pickAnswer: (card: Card, pick: AnswerPick, flyDir: Direction, inFs: boolean, alreadyHeld: boolean) => void;
+  /** The card in view kept its id but now carries a different ask: the press was dropped. */
+  onAskChanged?: () => void;
+}
+
+/** After the card in view swaps its ask, the confirm pill ignores presses for this long. */
+export const CONFIRM_SETTLE_MS = 600;
+const askKey = (card: Card): string => card.eventId ?? "";
+let seenAsk: { id: string; eventId: string } | null = null;
+let askChangedAt = -Infinity;
+
+/**
+ * Called on every card render: when the same card id now shows a different ask (eventId), a press
+ * that lands within CONFIRM_SETTLE_MS is ignored so a stale tap never confirms the new question.
+ */
+export function noteActiveAsk(card: Card | undefined, now = performance.now()): void {
+  if (!card) return;
+  const eventId = askKey(card);
+  if (seenAsk && seenAsk.id === card.id && seenAsk.eventId !== eventId) askChangedAt = now;
+  seenAsk = { id: card.id, eventId };
+}
+
+/** True while the confirm pill is still settling after an ask swap. */
+export function confirmSettling(now = performance.now()): boolean {
+  return now - askChangedAt < CONFIRM_SETTLE_MS;
 }
 
 let deps: ConfirmDeps | null = null;
@@ -50,12 +74,14 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
   let suppressNextPointerClick = false;
   let suppressNextKeyboardClick = false;
   let pointerDownCardId: string | null = null;
+  let pointerDownEventId: string | null = null;
   let activePointerId: number | null = null;
   let keyClearTimer = 0;
 
   const startHoldGesture = (e: Event, source: "pointer" | "keyboard") => {
     const card = d.current();
     if (!card || d.isBusy() || !btn.isConnected) return;
+    if (confirmSettling()) return;
     const ui = uiOf(card);
     const sel = selectedOptionFor(card, ui);
     if (!sel) return;
@@ -94,8 +120,10 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
         cancelDirectHold();
         fx.vibrate([18, 28, 36]);
         const cur = d.current();
-        if (cur && cur.id === card.id) {
+        if (cur && cur.id === card.id && askKey(cur) === askKey(card)) {
           d.pickAnswer(cur, sel.pick, sel.dir ?? "right", false, true);
+        } else if (cur && cur.id === card.id) {
+          d.onAskChanged?.();
         }
         return;
       }
@@ -127,12 +155,14 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     suppressNextPointerClick = false;
     const card = d.current();
-    if (!card || d.isBusy() || btn.disabled) {
+    if (!card || d.isBusy() || btn.disabled || confirmSettling()) {
       pointerDownCardId = null;
+      pointerDownEventId = null;
       activePointerId = null;
       return;
     }
     pointerDownCardId = card.id;
+    pointerDownEventId = askKey(card);
     if (confirmModeFor(card, uiOf(card)) !== "direct-hold") return;
     activePointerId = e.pointerId;
     try {
@@ -169,12 +199,24 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
         return;
       }
       const downId = pointerDownCardId;
+      const downEventId = pointerDownEventId;
       pointerDownCardId = null;
+      pointerDownEventId = null;
       const card = d.current();
       if (!card || downId === null || downId !== card.id) {
         e.preventDefault();
         return;
       }
+      if (downEventId !== askKey(card)) {
+        // Same card, new question: the press began on the old ask. Never confirm the new one.
+        e.preventDefault();
+        d.onAskChanged?.();
+        return;
+      }
+    }
+    if (confirmSettling()) {
+      e.preventDefault();
+      return;
     }
     const card = d.current();
     if (!card || d.isBusy() || !btn.isConnected) return;

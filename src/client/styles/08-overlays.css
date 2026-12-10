@@ -7,7 +7,8 @@
   transform: translateX(-50%);
   width: calc(100% - 28px);
   max-width: 432px;
-  bottom: calc(6px + var(--sab));
+  /* Sits ABOVE the dock capsule (dock = 4px + 44px + 10px + safe area), never over its buttons. */
+  bottom: calc(66px + var(--sab));
   z-index: 45;
   padding: 7px 10px 6px;
   border-radius: 16px;
@@ -36,6 +37,11 @@
 .ut-actions { grid-column: 2; grid-row: 1; display: flex; gap: 5px; }
 .ut-actions button { height: 32px; padding: 0 9px; border-radius: var(--r-btn); font-size: 11px; font-weight: 750; border: none; white-space: nowrap; }
 .ut-undo { background: var(--card); color: var(--ink-primary); }
+/* While the toast floats above the dock, the arena reserves its height so the card's own controls
+   (confirm pill, card switcher) stay uncovered and tappable during the undo window. */
+body.undo-open .arena { padding-bottom: 66px; }
+/* Fresh toast: its buttons ignore touches for 350 ms so the tap that sent the action can't land on them. */
+.undo-toast[data-guard="1"] .ut-actions button { pointer-events: none; }
 .ut-send { background: transparent; color: var(--cta-ink); border: 1px solid rgba(128, 128, 128, 0.45) !important; }
 
 /* Above .card (2) and .queue-zero (4), below .fs (55) and the sheets: a failed send stays visible. */

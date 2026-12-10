@@ -20,6 +20,20 @@ function defaultStorage(): SnoozeStorage | null {
 
 export type SnoozeMap = Record<string, number>;
 
+/**
+ * Snooze entries are keyed by card id AND ask (`<cardId>|<eventId>`), so a new question on the same
+ * card is never hidden by the snooze of the previous one. A legacy plain `<cardId>` entry (written
+ * before this format) still hides the card until it expires.
+ */
+export function snoozeKey(card: { id: string; eventId?: string | undefined }): string {
+  return `${card.id}|${card.eventId ?? ""}`;
+}
+
+/** True when the card is hidden by a snooze key set (current `<id>|<eventId>` or legacy `<id>`). */
+export function isSnoozedBy(keys: ReadonlySet<string>, card: { id: string; eventId?: string | undefined }): boolean {
+  return keys.size > 0 && (keys.has(snoozeKey(card)) || keys.has(card.id));
+}
+
 /** Parses a raw JSON snooze map, retaining only finite future timestamps (> now). */
 export function parseSnoozeMap(raw: string | null | undefined, now = Date.now()): { map: SnoozeMap; pruned: boolean } {
   if (!raw) return { map: {}, pruned: false };

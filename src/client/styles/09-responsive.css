@@ -70,11 +70,12 @@
   .dock-grid { height: 40px; grid-template-rows: 1fr; }
   .undo-toast {
     width: calc(100% - 16px);
-    bottom: calc(4px + var(--sab));
+    bottom: calc(58px + var(--sab));
     padding: 5px 8px 5px;
     gap: 4px 6px;
     border-radius: 13px;
   }
+  body.undo-open .arena { padding-bottom: 60px; }
   .undo-toast .ut-av { display: none; }
   .undo-toast .ut-label b { font-size: 10.5px; }
   .undo-toast .ut-label small { font-size: 9.5px; }

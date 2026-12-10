@@ -21,7 +21,7 @@ export { SSE_MAX_CLIENTS };
 export const SSE_KEEPALIVE_MS = 25_000;
 export const SSE_POLL_MS = 10_000;
 
-export type LiveEvent = ProviderChangeEvent | { type: "connected"; at: number } | { type: "ping"; at: number };
+export type LiveEvent = ProviderChangeEvent | { type: "connected"; at: number; assetVersion?: string } | { type: "ping"; at: number };
 
 /** One SSE frame. `data` is JSON on a single line (JSON.stringify never emits raw newlines). */
 export function sseFrame(event: string, data: unknown): string {
@@ -40,6 +40,8 @@ export interface EventHubOptions {
   /** When false the Orca fingerprint poller never runs (demo mode, LIVE off). */
   pollEnabled?: boolean;
   log?: (msg: string) => void;
+  /** Client bundle hash advertised in the `connected` event (stale PWAs reload on mismatch). */
+  assetVersion?: string;
 }
 
 export class EventHub {
@@ -49,6 +51,7 @@ export class EventHub {
   private pollMs: number;
   private pollEnabled: boolean;
   private log: (msg: string) => void;
+  private readonly assetVersion: string | undefined;
   private unsubscribe: (() => void) | null = null;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   /** True while a poller loop of the current generation is alive (armed or in flight). */
@@ -63,6 +66,7 @@ export class EventHub {
     this.pollMs = opts.pollMs ?? SSE_POLL_MS;
     this.pollEnabled = opts.pollEnabled ?? true;
     this.log = opts.log ?? (() => {});
+    this.assetVersion = opts.assetVersion;
   }
 
   get clientCount(): number {
@@ -161,7 +165,7 @@ export class EventHub {
         client = c;
         this.clients.add(c);
         controller.enqueue(enc.encode(`retry: 3000\n\n`));
-        c.send({ type: "connected", at: Date.now() });
+        c.send(this.assetVersion ? { type: "connected", at: Date.now(), assetVersion: this.assetVersion } : { type: "connected", at: Date.now() });
         keepalive = setInterval(() => c.send({ type: "ping", at: Date.now() }), this.keepaliveMs);
         if (signal?.aborted) {
           onAbort();

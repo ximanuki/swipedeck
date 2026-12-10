@@ -224,7 +224,10 @@ describe("server", () => {
     expect(calls).toHaveLength(0);
     const r = await postJson("/api/decide", { ...base, confirmLive: true });
     expect(r.status).toBe(200);
-    expect(calls[0]!.slice(0, 6)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:BuildBot"]);
+    // M3: the item is re-read once right before the single send.
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.slice(0, 4)).toEqual(["bot", "item", "show", "5"]);
+    expect(calls[1]!.slice(0, 6)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:BuildBot"]);
   });
   test("after a LIVE send the same ask is not listed again (二重表示ガード)", async () => {
     const j = (await (await get("/api/queue?mode=live")).json()) as { cards: unknown[]; awaitingBot: number };

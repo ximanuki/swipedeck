@@ -136,6 +136,8 @@ export interface RawItem {
     decisions?: RawDecision[];
   } | null;
   links?: Array<{ kind?: string; ref?: string; title?: string; url?: string }>;
+  /** Newest event id on the item, when `bot item list --json` reports it (fingerprint only). */
+  lastEventId?: string | null;
 }
 
 export interface RawEvent extends RawAskEvent {
@@ -468,6 +470,8 @@ export class OrcaAdapter {
   private queueStarted = 0;
   private queueApplied = 0;
   private cards = new Map<string, Card>();
+  /** Card ids with a LIVE send in flight: a second answer to the same card is refused (409). */
+  private readonly inflight = new Set<string>();
   /** card.id -> the ask it answered and until when it stays hidden. */
   private sent = new Map<string, { eventId: string | null; until: number }>();
   private activeWorkCache: { items: SummaryActiveWork[]; expiresAt: number } | null = null;
@@ -644,8 +648,12 @@ export class OrcaAdapter {
     const shown = all.filter((c) => !this.isSuppressed(c));
     // Only the newest read replaces the answer-target cache (a slow older read must not resurrect a
     // card that already left "Needs you").
-    if (newest) this.cards = new Map(shown.map((c) => [c.id, c]));
-    return { bots, cards: shown, errors, awaitingBot: this.sent.size };
+    if (newest) {
+      this.cards = new Map(shown.map((c) => [c.id, c]));
+      return { bots, cards: shown, errors, awaitingBot: this.sent.size };
+    }
+    // A newer read already applied: answer with that fresher cache instead of this stale snapshot.
+    return { bots, cards: [...this.cards.values()].filter((c) => !this.isSuppressed(c)), errors, awaitingBot: this.sent.size };
   }
 
   /** The cached card a payload points at (read only; used for the answer history). */
@@ -712,7 +720,7 @@ export class OrcaAdapter {
     const parts = await mapBounded(bots, QUEUE_CONCURRENCY, async (b) => {
       try {
         const list = await this.fetchBotNeedsYou(b.name);
-        return [b.name, b.paused, (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null])];
+        return [b.name, b.paused, (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null, it.lastEventId ?? null])];
       } catch {
         return [b.name, "error"];
       }
@@ -756,6 +764,57 @@ export class OrcaAdapter {
     }
   }
 
+  /**
+   * Claims the in-flight slot for a card. Must be called synchronously right after `validate()` so
+   * two concurrent requests can never both pass (no await between the check and the add).
+   */
+  private claim(card: Card): void {
+    if (this.inflight.has(card.id)) {
+      throw new DispatchError("already_sending", "an answer for this card is already being sent", 409);
+    }
+    this.inflight.add(card.id);
+  }
+
+  /**
+   * Re-reads the item right before a LIVE send. A definitive stale state (the item left needs-you,
+   * changed owner, or its pending ask moved on) evicts the card and refuses with 409 `stale_target`;
+   * a CLI failure is transient and surfaces as a non-409 error (nothing is sent either way).
+   */
+  private async assertLive(card: Card): Promise<void> {
+    let shown: RawItemShow;
+    try {
+      shown = await this.fetchItemWithEvents(card.itemNumber);
+    } catch (e) {
+      throw new DispatchError("orca_unavailable", `live check failed: ${(e as Error).message.slice(0, 200)}`, 503);
+    }
+    const item = shown.item;
+    const status = item?.status;
+    const open = !!item && (status === undefined || /^needs[-_]you$/.test(String(status)));
+    const owner = item?.owner?.name;
+    let stale = !open || (typeof owner === "string" && owner.length > 0 && owner !== card.botName);
+    if (!stale && card.eventId) {
+      const pending = findPendingAsk(shown.events);
+      const liveEventId = pending?.eventId ?? item?.question?.eventId ?? null;
+      stale = liveEventId !== card.eventId;
+    }
+    if (stale) {
+      this.cards.delete(card.id);
+      throw new DispatchError("stale_target", "the item is no longer waiting on this question; refresh first", 409);
+    }
+  }
+
+  /** Live check + send + sent-guard for a card already claimed with `claim()`. Always releases it. */
+  private async deliverClaimed(card: Card, subject: string, body: string): Promise<void> {
+    try {
+      await this.assertLive(card);
+      await this.send(card.botName, card.itemNumber, subject, body);
+      this.markSent(card);
+      this.cards.delete(card.id);
+    } finally {
+      this.inflight.delete(card.id);
+    }
+  }
+
   async dispatchDecision(p: DecisionPayload, runMode: RunMode): Promise<DispatchResult> {
     const note = checkDecisionShape(p);
     if (runMode === "sandbox" || p.mode !== "live") {
@@ -763,10 +822,15 @@ export class OrcaAdapter {
     }
     if (p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs confirmLive: true");
     const card = this.validate(p);
-    const built = buildDecisionMessage(card, p, note);
-    await this.send(card.botName, card.itemNumber, built.subject, built.body);
-    this.markSent(card);
-    this.cards.delete(card.id);
+    this.claim(card);
+    let built: { subject: string; body: string };
+    try {
+      built = buildDecisionMessage(card, p, note);
+    } catch (e) {
+      this.inflight.delete(card.id);
+      throw e;
+    }
+    await this.deliverClaimed(card, built.subject, built.body);
     return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
   }
 
@@ -778,10 +842,15 @@ export class OrcaAdapter {
     }
     if (p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs confirmLive: true");
     const card = this.validate(p);
-    const msg = formatClarifyMessage(card, request);
-    await this.send(card.botName, card.itemNumber, msg.subject, msg.body);
-    this.markSent(card);
-    this.cards.delete(card.id);
+    this.claim(card);
+    let msg: { subject: string; body: string };
+    try {
+      msg = formatClarifyMessage(card, request);
+    } catch (e) {
+      this.inflight.delete(card.id);
+      throw e;
+    }
+    await this.deliverClaimed(card, msg.subject, msg.body);
     return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へ言い直しを頼みました`, request, card };
   }
 
@@ -792,10 +861,15 @@ export class OrcaAdapter {
     }
     if (p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs confirmLive: true");
     const card = this.validate(p);
-    const msg = formatCommentMessage(card, text, chips);
-    await this.send(card.botName, card.itemNumber, msg.subject, msg.body);
-    this.markSent(card);
-    this.cards.delete(card.id);
+    this.claim(card);
+    let msg: { subject: string; body: string };
+    try {
+      msg = formatCommentMessage(card, text, chips);
+    } catch (e) {
+      this.inflight.delete(card.id);
+      throw e;
+    }
+    await this.deliverClaimed(card, msg.subject, msg.body);
     return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へコメントを送信しました` };
   }
 }

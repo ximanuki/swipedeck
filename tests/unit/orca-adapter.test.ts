@@ -225,8 +225,10 @@ describe("OrcaAdapter dispatch", () => {
     });
     const r = await a.dispatchDecision({ ...base, direction: "right", mode: "live", confirmLive: true }, "live");
     expect(r.sent).toBe(true);
-    expect(calls).toHaveLength(1);
-    const args = calls[0]!;
+    // M3: exactly one live re-read of the item, then exactly one send.
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual(["bot", "item", "show", "89", "--json"]);
+    const args = calls[1]!;
     expect(args.slice(0, 11)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:ReleaseBot", "--item", "89", "--type", "handoff", "--subject"]);
     expect(args[12]).toBe("--body-file");
     expect(seen!.mode).toBe(0o600);
@@ -283,7 +285,9 @@ describe("OrcaAdapter dispatch", () => {
     await expect(a.dispatchComment({ ...base, text: "x".repeat(4001), chips: [], mode: "live", confirmLive: true }, "live")).rejects.toMatchObject({ code: "too_long" });
     const r = await a.dispatchComment({ ...base, text: "もう少し詰めて", chips: ["急ぎで"], mode: "live", confirmLive: true }, "live");
     expect(r.sent).toBe(true);
-    expect(calls[0]!.slice(0, 6)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:ReleaseBot"]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual(["bot", "item", "show", "89", "--json"]);
+    expect(calls[1]!.slice(0, 6)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:ReleaseBot"]);
   });
 
   test("--from sender: opts.from, then SWIPEDECK_ORCA_FROM, then the default", async () => {
@@ -299,7 +303,8 @@ describe("OrcaAdapter dispatch", () => {
       await a.fetchQueue();
       calls.length = 0;
       await a.dispatchDecision({ ...base, direction: "right", mode: "live", confirmLive: true }, "live");
-      expect(calls[0]!.slice(0, 4)).toEqual(["orchestration", "send", "--from", "deck-bridge.1"]);
+      expect(calls[0]!.slice(0, 3)).toEqual(["bot", "item", "show"]);
+      expect(calls[1]!.slice(0, 4)).toEqual(["orchestration", "send", "--from", "deck-bridge.1"]);
 
       process.env.SWIPEDECK_ORCA_FROM = "term_abc:1";
       expect(new OrcaAdapter(fakeRunner([]), register).sender).toBe("term_abc:1");

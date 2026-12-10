@@ -59,7 +59,11 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement | null)?.closest?.("a[href], button, input, textarea, select, [data-tap], [data-hold-confirm]")) return;
     const dir = ARROWS[e.key];
     if (dir) {
+      // ⌘← / Ctrl+→ / Alt+← are OS / browser shortcuts, never a decision: leave them untouched.
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       e.preventDefault();
+      // A held arrow auto-repeats: only the first press may decide (never a second card).
+      if (e.repeat) return;
       if (d.hasChoice(dir)) d.commit(dir);
     } else if (e.key === "Enter" || e.key === " ") {
       if (d.openViewer()) e.preventDefault();

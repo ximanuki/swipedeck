@@ -25,6 +25,21 @@ export interface Pending {
 }
 
 let toastRaf = 0;
+/** Toast action buttons ignore pointer input for this long after a new action appears. */
+export const TOAST_TOUCH_GUARD_MS = 350;
+let guardTimer = 0;
+/** Highest pending id the guard has armed for: revealing an OLDER action after an undo never re-arms. */
+let guardedUpTo = 0;
+
+function armTouchGuard(toast: HTMLElement, id: number): void {
+  if (id <= guardedUpTo) return;
+  guardedUpTo = id;
+  toast.dataset.guard = "1";
+  window.clearTimeout(guardTimer);
+  guardTimer = window.setTimeout(() => {
+    delete toast.dataset.guard;
+  }, TOAST_TOUCH_GUARD_MS);
+}
 
 function setToastHidden(hidden: boolean): void {
   $("undoToast").hidden = hidden;
@@ -40,6 +55,7 @@ export function updateToast(undoQ: UndoQueue<Pending>): void {
     return;
   }
   setToastHidden(false);
+  armTouchGuard(toast, p.id);
   toast.dataset.pendingId = String(p.id);
   toast.dataset.mode = p.payload.body.mode;
   const cut = p.payload.label.lastIndexOf("→");

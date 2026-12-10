@@ -13,7 +13,9 @@ import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { activeChoices, fitCard, isSequence, newCardUi, reconcileAskRound, renderCardContent, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
-import { attachDirectConfirm, cancelActiveHold, initConfirm } from "./confirm";
+import { attachDirectConfirm, cancelActiveHold, initConfirm, noteActiveAsk } from "./confirm";
+import { AssetVersionGuard } from "./asset-guard";
+import { ASSET_VERSION } from "./build-meta";
 import { $ } from "./dom";
 import { DragUi } from "./drag-ui";
 import type { FullscreenOpenOptions } from "./fullscreen";
@@ -28,11 +30,11 @@ import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
 import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
-import { initOriginalSheet, openOriginal } from "./sheets/original";
+import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
 import { initSettingsSheet, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
 import { initHistorySheet } from "./sheets/history";
 import { renderLedBar, updateRailFade } from "./rail";
-import { SnoozeStore } from "./snooze";
+import { SnoozeStore, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { UndoQueue } from "./undo";
@@ -78,11 +80,47 @@ let snoozeTimer: number | null = null;
 /** "x" while a horizontally-arbitrated swipe runs inside the scrollable card body (no up/down edges). */
 let axisLock: "x" | null = null;
 /**
- * Stable id of the card under the finger while a card pointer gesture is in progress (swipe / tap
- * guard). Set on pointerdown, cleared when the press ends, on browse and when the viewed card changes
- * outside a press. Keyboard commits never consult it.
+ * Stable id AND ask (eventId) of the card under the finger while a card pointer gesture is in
+ * progress (swipe / tap guard). Set on pointerdown, cleared when the press ends, on browse and when
+ * the viewed card changes outside a press. Keyboard commits never consult it.
  */
-let gestureCardId: string | null = null;
+let gesture: { id: string; eventId: string } | null = null;
+
+/** Why the press no longer matches the card in view: another card, or the same card with a new ask. */
+function gestureMismatch(card: Card): "card" | "ask" | null {
+  if (gesture === null) return null;
+  if (gesture.id !== card.id) return "card";
+  return gesture.eventId !== (card.eventId ?? "") ? "ask" : null;
+}
+
+function notifyAskUpdated(): void {
+  fx.wallThud();
+  showMessage(t("ask.updated"), "error", 3200);
+}
+
+/**
+ * M4: true only when reloading loses nothing: no sheet / drawer / viewer, no press or fly-out, no
+ * action inside the undo window, no refused draft waiting, and no unsent draft or memo on any card.
+ */
+function reloadSafe(): boolean {
+  if (busy || pointerPressed || loading) return false;
+  if (sheetOpen() || drawer.isOpen || fs.isOpen) return false;
+  if (undoQ.pendingCount() > 0 || deferredRejections.length > 0) return false;
+  for (const ui of uiByCard.values()) {
+    if (ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim()) return false;
+  }
+  return true;
+}
+
+/** Reloads a stale PWA bundle once per server version, deferred until reloadSafe(). */
+const assetGuard = new AssetVersionGuard({
+  current: ASSET_VERSION,
+  isIdle: reloadSafe,
+  reload: () => location.reload(),
+  onDeferred: () => {
+    document.body.dataset.reloadPending = "1";
+  },
+});
 let pointerPressed = false;
 let lastRenderedCardId: string | null = null;
 const countdown = createCountdownTicker({ cardEl, currentCardId: () => state.current()?.id });
@@ -142,7 +180,7 @@ function snoozeCurrentCard(card: Card): void {
   if (busy) return;
   cancelActiveHold();
   stopInlineAudio();
-  snoozeStore.snooze(card.id);
+  snoozeStore.snooze(snoozeKey(card));
   state.setSnoozedIds(snoozeStore.activeIds());
   scheduleSnoozeExpiry();
   fx.lockTick();
@@ -202,13 +240,20 @@ const undoQ = new UndoQueue<Pending>({
   },
   onChange: () => {
     updateToast(undoQ);
+    // The toast reserves arena space while open (M7): re-fit the card to the new height.
+    if (!cardEl.hidden) fitCard(cardEl);
     syncDockControls();
+    queueMicrotask(() => assetGuard.check());
   },
 });
 
-/** 409 `target_mismatch` / `stale_target` from the server-side target integrity guard. */
+/** 409 `target_mismatch` / `stale_target` / `already_sending` (another send for that card in flight). */
 function isTargetRejection(e: unknown): boolean {
-  return e instanceof ApiError && e.status === 409 && (e.code === "stale_target" || e.code === "target_mismatch" || e.code === "unknown_card" || e.code === "already_resolved");
+  return (
+    e instanceof ApiError &&
+    e.status === 409 &&
+    (e.code === "stale_target" || e.code === "target_mismatch" || e.code === "unknown_card" || e.code === "already_resolved" || e.code === "already_sending")
+  );
 }
 
 /** A refused comment / 分からん waiting to be handed back once no drawer or sheet is open. */
@@ -246,7 +291,11 @@ function surfaceNextRejection(): void {
   }
 }
 
-const scheduleSurface = (): void => queueMicrotask(surfaceNextRejection);
+const scheduleSurface = (): void =>
+  queueMicrotask(() => {
+    surfaceNextRejection();
+    assetGuard.check();
+  });
 
 function handleTargetRejection(p: Pending): void {
   const snap = p.target;
@@ -312,6 +361,12 @@ function syncOpenTargets(): void {
     closeHold();
     showMessage(t("decide.stale", { bot: hSnap.bot, n: hSnap.itemNumber }), "error");
   }
+  // 原文 shows one ask's words: once that ask is gone or replaced it would mislead, so close it.
+  const oSnap = originalTarget();
+  if (oSnap && statusOf(oSnap) !== "live") {
+    closeOriginal();
+    showMessage(t("original.stale", { bot: oSnap.bot, n: oSnap.itemNumber }), "error");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -340,7 +395,7 @@ const clarifyBackdrop = initClarifySheet({
   },
   send: sendClarify,
 });
-initConfirm({ fx, current: () => state.current(), isBusy: () => busy, uiOf, pickAnswer });
+initConfirm({ fx, current: () => state.current(), isBusy: () => busy, uiOf, pickAnswer, onAskChanged: notifyAskUpdated });
 bindBanner();
 
 // ---------------------------------------------------------------------------
@@ -397,11 +452,12 @@ function renderCard(card: Card | undefined): void {
   if (strip) attachDragScroll(strip);
   cardUnder.classList.toggle("text", card.media.length === 0);
   arena.classList.toggle("text-card", card.media.length === 0);
+  noteActiveAsk(card);
   const confirmBtn = cardEl.querySelector<HTMLButtonElement>("[data-hold-confirm='card']");
   if (confirmBtn) attachDirectConfirm(confirmBtn);
   syncDockControls();
   fitCard(cardEl);
-  const key = `${card.id}|${uiOf(card).step}`;
+  const key = `${card.id}|${card.eventId ?? ""}|${uiOf(card).step}`;
   if (cardEl.dataset.renderKey === key) return;
   cardEl.dataset.renderKey = key;
   cardEl.classList.remove("enter");
@@ -434,7 +490,7 @@ function render(): void {
   const cardId = card?.id ?? null;
   // Outside a press, a change of viewed card drops any leftover gesture card (mid-press it is kept, so
   // a drag that started on another card still snaps back instead of committing).
-  if (cardId !== lastRenderedCardId && !pointerPressed) gestureCardId = null;
+  if (cardId !== lastRenderedCardId && !pointerPressed) gesture = null;
   lastRenderedCardId = cardId;
   dragUi.renderPills(card);
   if (!busy) renderCard(card);
@@ -451,8 +507,11 @@ function commit(dir: Direction, inFs: boolean, source: "pointer" | "keyboard" = 
   if (!card || busy || !choicesOf(card)?.[dir]) return;
   // A swipe started on one card never lands on another that a live refresh slid into its place.
   // Keyboard commits act on the card in view and never consult the pointer gesture's card.
-  if (source === "pointer" && !inFs && gestureCardId !== null && gestureCardId !== card.id) {
+  // The same holds for the same card when its ask was replaced mid-press (eventId changed).
+  const mismatch = source === "pointer" && !inFs ? gestureMismatch(card) : null;
+  if (mismatch) {
     dragUi.snapBack(false, true);
+    if (mismatch === "ask") notifyAskUpdated();
     return;
   }
   pickAnswer(card, { q: uiOf(card).step, dir }, dir, inFs, false);
@@ -604,10 +663,12 @@ function undoLatest(): void {
   fx.vibrate(10);
   showMessage(null);
   render();
+  // The restored card may have moved on server-side while it sat in the undo window: re-check now.
+  liveSync.schedule(0);
 }
 
 function navigateCard(delta: -1 | 1): void {
-  if (!pointerPressed) gestureCardId = null;
+  if (!pointerPressed) gesture = null;
   cancelActiveHold();
   stopInlineAudio();
   if (busy || !state.stepCard(delta)) return;
@@ -726,6 +787,11 @@ bindPointer(
         break;
       case "tap": {
         dragUi.snapBack(false, false);
+        const why = gestureMismatch(card);
+        if (why) {
+          if (why === "ask") notifyAskUpdated();
+          break;
+        }
         const btn = downTarget?.closest<HTMLElement>("[data-tap]");
         if (btn && cardEl.contains(btn)) cardAction(btn);
         else if (card.media.length > 0 && downTarget?.closest("[data-testid=card-media]")) openViewer(card, 0);
@@ -736,9 +802,11 @@ bindPointer(
         break;
       case "wall-bounce":
       case "snap-back": {
-        const btn = recoverableTap(downTarget, info);
+        const why = gestureMismatch(card);
+        const btn = why ? null : recoverableTap(downTarget, info);
         dragUi.snapBack(false, ev.kind === "wall-bounce" && !btn);
         if (btn) cardAction(btn);
+        else if (why === "ask") notifyAskUpdated();
         break;
       }
     }
@@ -746,7 +814,8 @@ bindPointer(
   {
     onDown: (target) => {
       pointerPressed = true;
-      gestureCardId = state.current()?.id ?? null;
+      const down = state.current();
+      gesture = down ? { id: down.id, eventId: down.eventId ?? "" } : null;
       if (target.closest("[data-act='prev-card'], [data-act='next-card']")) cancelActiveHold();
     },
     skip: (target) => !!target.closest(".card-media-strip, .cmp-slider, .cmp-pair-bar, .cm-mode-toggle, [data-compare-surface], a[href], .card-links, button:not([data-tap]), [data-hold-confirm], .card-code-block summary, .card-code-block .code-pre"),
@@ -756,7 +825,7 @@ bindPointer(
     },
     onEnd: () => {
       pointerPressed = false;
-      gestureCardId = null;
+      gesture = null;
     },
   },
 );
@@ -766,6 +835,7 @@ const priorFsClose = fs.onClose;
 fs.onClose = () => {
   priorFsClose?.();
   countdown.start(state.current());
+  queueMicrotask(() => assetGuard.check());
 };
 
 // ---------------------------------------------------------------------------
@@ -826,14 +896,19 @@ const liveSync = createLiveSync({
   onSummaryEvent: () => {
     if (!state.current() && loaded) void refreshSummary(true);
   },
+  onAssetVersion: (v) => assetGuard.observe(v),
 });
 
 bindLifecycle({
   onPageHide: () => void undoQ.flushAll(),
   onVisible: () => {
-    void undoQ.reconcileNow();
+    // Refresh the queue FIRST so an action whose undo window ran out while hidden is reconciled
+    // against what is waiting now (the server re-checks the item live before any send as well).
+    void load({ background: true }).finally(() => {
+      void undoQ.reconcileNow();
+    });
     syncSnoozedState();
-    liveSync.schedule(1500);
+    assetGuard.check();
     countdown.start(state.current());
     if (!state.current() && loaded) void refreshSummary(true);
   },

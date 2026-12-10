@@ -21,6 +21,8 @@ export interface SpeechRecognitionLike {
   onend: (() => void) | null;
   start(): void;
   stop(): void;
+  /** Drops pending results immediately (preferred over stop() when the session is discarded). */
+  abort?(): void;
 }
 export type SpeechCtor = new () => SpeechRecognitionLike;
 
@@ -212,7 +214,10 @@ export class SpeechController {
       rec.interimResults = true;
       const cur = this.o.inputEl.value;
       this.baseText = cur ? cur.replace(/\s*$/, "") + " " : "";
+      // Every handler belongs to THIS session: a late event from a stopped / replaced recognizer
+      // (drawer closed, target switched, new session started) never writes into the field.
       rec.onresult = (e) => {
+        if (this.rec !== rec) return;
         let finalText = "";
         let interim = "";
         for (let i = 0; i < e.results.length; i++) {
@@ -224,30 +229,40 @@ export class SpeechController {
         this.o.onTranscript?.(this.o.inputEl.value);
       };
       rec.onerror = (e) => {
+        if (this.rec !== rec) return;
         this.o.statusEl.textContent = speechErrorText(e.error);
         this.setListening(false);
       };
       rec.onend = () => {
+        if (this.rec !== rec) return;
+        this.rec = null;
         if (this.listening) this.setListening(false);
       };
-      rec.start();
       this.rec = rec;
+      rec.start();
       this.setListening(true);
       this.o.statusEl.textContent = t("voice.speak");
     } catch (e) {
+      this.rec = null;
       this.o.statusEl.textContent = t("voice.cannotStart", { msg: (e as Error).message });
       this.setListening(false);
     }
   }
 
   stop(): void {
-    if (this.rec) {
+    const rec = this.rec;
+    if (rec) {
+      // Detach first: whatever the recognizer still delivers after this point is discarded.
+      this.rec = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
       try {
-        this.rec.stop();
+        if (typeof rec.abort === "function") rec.abort();
+        else rec.stop();
       } catch {
         /* already stopped */
       }
-      this.rec = null;
     }
     if (this.listening) this.setListening(false);
   }

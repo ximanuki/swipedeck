@@ -72,6 +72,8 @@ export function createLiveSync(opts: {
   isLoaded: () => boolean;
   onHealth?: (health: HealthResponse) => void;
   onSummaryEvent?: () => void;
+  /** Server-advertised client bundle hash (health + SSE `connected`): a stale PWA reloads itself. */
+  onAssetVersion?: (version: unknown) => void;
 }): LiveSyncController {
   let refreshTimer: number | null = null;
   let automaticRefreshAllowed = false;
@@ -87,6 +89,9 @@ export function createLiveSync(opts: {
 
   const liveEvents = new LiveEventClient({
     onEvent: (ev) => {
+      if (ev.type === "connected" && ev.data && typeof ev.data === "object") {
+        opts.onAssetVersion?.((ev.data as { assetVersion?: unknown }).assetVersion);
+      }
       if (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved") {
         if (automaticRefreshAllowed) schedule();
         opts.onSummaryEvent?.();
@@ -100,6 +105,7 @@ export function createLiveSync(opts: {
     void fetchHealth()
       .then((health) => {
         opts.onHealth?.(health);
+        opts.onAssetVersion?.(health.assetVersion);
         automaticRefreshAllowed = health.demoMode !== true;
         if (automaticRefreshAllowed && opts.isLoaded()) schedule(0);
       })

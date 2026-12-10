@@ -29,6 +29,7 @@
 // into a real queue by accident.
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
@@ -223,6 +224,8 @@ const STATIC_TYPES: Record<string, string> = {
 
 export interface AppOptions {
   publicDir?: string;
+  /** Overrides the advertised client bundle hash (tests); defaults to the built ASSET_VERSION. */
+  assetVersion?: string;
   runner?: Runner;
   mediaPolicy?: MediaPolicy;
   allowedHosts?: Set<string> | Iterable<string>;
@@ -369,18 +372,28 @@ function fail(status: number, code: string, error: string, extra: Record<string,
   return json({ ok: false, code, error }, status, extra);
 }
 
-async function readJson<T>(req: Request): Promise<T> {
+/**
+ * Reads a JSON object body. A top-level array, primitive or null is a 400 `bad_body` (never a 500
+ * from a handler dereferencing it); `allowNull` keeps an explicit `null` for optional bodies.
+ */
+async function readJson<T>(req: Request, allowNull = false): Promise<T> {
   const ct = req.headers.get("content-type") ?? "";
   if (!ct.toLowerCase().startsWith("application/json")) throw new DispatchError("content_type", "Content-Type must be application/json", 415);
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > MAX_BODY_BYTES) throw new DispatchError("too_large", "body too large", 413);
   const buf = await req.arrayBuffer();
   if (buf.byteLength > MAX_BODY_BYTES) throw new DispatchError("too_large", "body too large", 413);
+  let value: unknown;
   try {
-    return JSON.parse(new TextDecoder().decode(buf)) as T;
+    value = JSON.parse(new TextDecoder().decode(buf));
   } catch {
     throw new DispatchError("bad_json", "invalid JSON body", 400);
   }
+  if (value === null && allowNull) return value as T;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new DispatchError("bad_body", "body must be a JSON object", 400);
+  }
+  return value as T;
 }
 
 
@@ -470,7 +483,8 @@ export function createApp(opts: AppOptions = {}): App {
   const providerRegistry = demoMode
     ? new ProviderRegistry([new SandboxProvider(adapter, sandboxLog)], { history, log })
     : new ProviderRegistry([new OrcaProvider(adapter, providers.orca), new InboxProvider(inbox, inboxDisabledReason)], { history, log, fallbackId: "orca" });
-  const events = new EventHub({ registry: providerRegistry, keepaliveMs: opts.sseKeepaliveMs, pollMs: opts.ssePollMs, pollEnabled: liveEnabled && !demoMode, log });
+  const assetVersion = opts.assetVersion ?? ASSET_VERSION;
+  const events = new EventHub({ registry: providerRegistry, assetVersion, keepaliveMs: opts.sseKeepaliveMs, pollMs: opts.ssePollMs, pollEnabled: liveEnabled && !demoMode, log });
   const lexiconFor = (mode: RunMode): Lexicon => {
     if (mode === "sandbox") return sandboxLexicon;
     if (!lexicon) throw new DispatchError("lexicon_unavailable", lexiconError || "lexicon unavailable", 503);
@@ -738,6 +752,8 @@ export function createApp(opts: AppOptions = {}): App {
         return json({
           ok: selfTest.ok,
           version: VERSION,
+          // Client bundle hash this server serves: a PWA running an older bundle reloads itself.
+          assetVersion,
           selfTest,
           liveEnabled,
           demoMode,
@@ -836,7 +852,7 @@ export function createApp(opts: AppOptions = {}): App {
           let minutes: number | undefined;
           const ct = req.headers.get("content-type") ?? "";
           if (ct.toLowerCase().startsWith("application/json")) {
-            const raw = await readJson<unknown>(req);
+            const raw = await readJson<unknown>(req, true);
             if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) {
               throw new DispatchError("bad_body", "body must be a JSON object", 400);
             }

@@ -1,6 +1,7 @@
 // Deck state (pure, no DOM): queue order, filter, combo, history for undo.
 
 import type { BotStatus, Card, Direction, RunMode } from "../shared/types";
+import { isSnoozedBy } from "./snooze";
 
 export type DecisionKind = "decide" | "comment";
 
@@ -93,7 +94,7 @@ export class DeckState {
     return { added, removedIds, activeLeft };
   }
 
-  /** Updates the active client-side snoozed card IDs (purely local; never touches server state). */
+  /** Updates the active client-side snooze keys (`<id>|<eventId>`, or legacy `<id>`; purely local). */
   setSnoozedIds(ids: ReadonlySet<string>): void {
     const activeBefore = this.current()?.id ?? null;
     const activeIdxBefore = Math.max(0, this.activeIndex());
@@ -108,14 +109,14 @@ export class DeckState {
 
   /** Cards not currently hidden by local 30-minute snooze. */
   unsnoozed(): Card[] {
-    return this.snoozedIds.size ? this.cards.filter((c) => !this.snoozedIds.has(c.id)) : this.cards;
+    return this.snoozedIds.size ? this.cards.filter((c) => !isSnoozedBy(this.snoozedIds, c)) : this.cards;
   }
 
   /** Count of currently queued cards hidden by local snooze. */
   snoozedCount(): number {
     if (!this.snoozedIds.size) return 0;
     let n = 0;
-    for (const c of this.cards) if (this.snoozedIds.has(c.id)) n++;
+    for (const c of this.cards) if (isSnoozedBy(this.snoozedIds, c)) n++;
     return n;
   }
 
