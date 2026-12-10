@@ -6,12 +6,12 @@
 import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, SummaryActiveWork } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
-import { choiceForPick, needsHold } from "../shared/answer";
+import { choiceForPick, isCommentPick, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
 import { ApiError, fetchQueue, fetchSummary, postAction } from "./api";
 import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
-import { activeChoices, fitCard, isSequence, newCardUi, reconcileAskRound, renderCardContent, type CardUi } from "./card-view";
+import { activeChoices, commentAnswerOf, completesAllWith, fitCard, isSequence, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
 import { attachDirectConfirm, cancelActiveHold, initConfirm } from "./confirm";
 import { $ } from "./dom";
@@ -36,10 +36,10 @@ import { SnoozeStore } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { UndoQueue } from "./undo";
-import { drawerElements, VoiceDrawer } from "./voice-drawer";
+import { drawerElements, mergeNote, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
 import { bindDeckKeys } from "./keyboard";
-import { expectationOf, payloadTarget, snapshotOf, targetStatus, type TargetSnapshot, type TargetStatus } from "./target";
+import { expectationOf, payloadTarget, questionContextOf, snapshotOf, targetStatus, withQuestion, type TargetSnapshot, type TargetStatus } from "./target";
 
 // ---------------------------------------------------------------------------
 // DOM + services
@@ -250,6 +250,7 @@ const scheduleSurface = (): void => queueMicrotask(surfaceNextRejection);
 
 function handleTargetRejection(p: Pending): void {
   const snap = p.target;
+  const answerWords = p.kind === "decide" ? commentAnswersDraft(p.body as DecisionPayload) : "";
   if (p.kind === "comment" && p.draft) {
     // Hand the exact words back to the original card's draft (kept through sync pruning).
     const ui = uiByCard.get(snap.cardId) ?? newCardUi();
@@ -257,11 +258,19 @@ function handleTargetRejection(p: Pending): void {
     ui.draftChips = p.draft.chips.slice();
     uiByCard.set(snap.cardId, ui);
     enqueueRejection({ kind: "comment", target: snap });
+  } else if (answerWords) {
+    // A refused combined answer carried the owner's own words for some questions: surface them on
+    // the original card's comment draft (stale notice + Copy), so nothing written is ever lost.
+    const ui = uiByCard.get(snap.cardId) ?? newCardUi();
+    ui.draftNote = ui.draftNote?.trim() ? `${ui.draftNote}\n\n${answerWords}` : answerWords;
+    ui.draftChips = ui.draftChips ?? [];
+    uiByCard.set(snap.cardId, ui);
+    enqueueRejection({ kind: "comment", target: snap });
   } else if (p.kind === "clarify") {
     const body = p.body as ClarifyPayload;
     enqueueRejection({ kind: "clarify", target: snap, note: p.clarifyDraft ?? body.note ?? "", reason: body.reason ?? null, words: (body.unknownTerms ?? []).slice() });
   }
-  const deferred = (p.kind === "comment" && !!p.draft) || p.kind === "clarify";
+  const deferred = (p.kind === "comment" && !!p.draft) || p.kind === "clarify" || !!answerWords;
   if (deferred && !sheetsIdle()) {
     // Never disturb what the owner is typing right now; the refused draft surfaces once it closes.
     showMessage(t("send.staleDeferred", { bot: snap.bot, n: snap.itemNumber }), "error");
@@ -272,9 +281,21 @@ function handleTargetRejection(p: Pending): void {
   scheduleSurface();
 }
 
+/**
+ * The free-comment answers of a refused decision, as one draft: the text alone for one comment,
+ * `Q1/3: …` blocks when several questions were answered in the owner's words. "" when none.
+ */
+function commentAnswersDraft(body: DecisionPayload): string {
+  const comments = (body.answers ?? []).filter(isCommentPick);
+  if (comments.length === 0) return "";
+  if (comments.length === 1) return comments[0]!.comment.trim();
+  const total = body.answers?.length ?? comments.length;
+  return comments.map((c) => `${t("target.step", { step: c.q + 1, n: total })}: ${c.comment.trim()}`).join("\n\n");
+}
+
 const drawer = new VoiceDrawer(
   drawerElements(),
-  (s) => submitComment(drawer.target, s.text, s.chips),
+  (s) => (drawer.mode === "answer" ? submitAnswerComment(drawer.target, mergeNote(s.chips, s.text)) : submitComment(drawer.target, s.text, s.chips)),
   () => {},
   (noteText) => {
     // The memo belongs to the snapshotted card, never to whatever card is in view now.
@@ -295,8 +316,73 @@ function openDrawer(): void {
   fs.stopActiveMedia();
   stopInlineAudio();
   const card = state.current();
-  drawer.open(card, card ? uiOf(card) : "");
-  setSheetAvatar(document.querySelector("#drawer > .dr-head"), card?.botName);
+  if (!card) {
+    drawer.open(undefined, "");
+    setSheetAvatar(document.querySelector("#drawer > .dr-head"), undefined);
+    return;
+  }
+  // Multi-question cards: the snapshot also freezes the question on screen (`2/3 問目` + prompt),
+  // which the comment carries as questionContext. Single-question cards stay exactly as before.
+  const ui = uiOf(card);
+  drawer.open(withQuestion(snapshotOf(card), card, ui.step), ui);
+  setSheetAvatar(document.querySelector("#drawer > .dr-head"), card.botName);
+}
+
+/**
+ * 「コメントで答える」: opens the drawer in per-question answer mode for `step`, locked on a snapshot of
+ * the card + that question. A saved comment answer pre-fills it (unless an unsaved draft is newer).
+ */
+function openAnswerComment(card: Card, step: number): void {
+  if (!offersAnswerComment(card) || !card.questions[step]) return;
+  cancelActiveHold();
+  fs.stopActiveMedia();
+  stopInlineAudio();
+  const ui = uiOf(card);
+  ui.answerDrafts ??= [];
+  const slot = (ui.answerDrafts[step] ??= { note: "" });
+  slot.note = commentAnswerOf(ui, step)?.comment ?? "";
+  drawer.open(withQuestion(snapshotOf(card), card, step), slot, { answer: { final: completesAllWith(card, ui, step) }, staleSink: ui });
+  setSheetAvatar(document.querySelector("#drawer > .dr-head"), card.botName);
+}
+
+/**
+ * Saves the drawer's words as the answer to its snapshotted question, then moves to the next open
+ * question, or sends every answer as one message (8 s undo) when this was the last one. Returns false
+ * (drawer stays open, words intact, Send blocked with the notice) when the target went stale.
+ */
+function submitAnswerComment(target: TargetSnapshot | null, text: string): boolean {
+  const q = target?.question;
+  if (!target || !q || !text.trim()) return false;
+  const status = statusOf(target);
+  if (status !== "live") {
+    drawer.setTargetStatus(status);
+    fx.wallThud();
+    return false;
+  }
+  const card = state.byId(target.cardId);
+  if (!card || busy || card.questions.length !== q.total) return false;
+  const ui = uiOf(card);
+  const pick: AnswerPick = { q: q.index, comment: text.trim() };
+  ui.armedMore = null;
+  ui.picks[q.index] = pick;
+  ui.picks.length = card.questions.length;
+  ui.selected[q.index] = pick;
+  if (ui.answerDrafts) ui.answerDrafts[q.index] = undefined;
+  const next = nextUnansweredStep(card, ui, q.index);
+  if (next === null) {
+    ui.step = card.questions.length - 1;
+    const picks = ui.picks.filter((p): p is AnswerPick => !!p);
+    const inFs = fs.isOpen;
+    // Runs once the drawer has closed, so a 押さえて確定 review sheet (earlier irreversible pick)
+    // never opens underneath it. deliver() re-checks the target before anything is queued.
+    queueMicrotask(() => finalize(card, picks, "right", inFs));
+    return true;
+  }
+  ui.step = next;
+  fx.lockTick();
+  fx.vibrate(8);
+  render();
+  return true;
 }
 
 /** Status of a snapshotted target against the full queue (snoozed / filtered-out cards still count). */
@@ -462,8 +548,10 @@ function pickAnswer(card: Card, pick: AnswerPick, flyDir: Direction, inFs: boole
   const ui = uiOf(card);
   ui.armedMore = null;
   if (isSequence(card)) {
+    // An option (swipe / tap / arrow key) replaces a saved comment answer for this question cleanly.
     ui.picks[ui.step] = pick;
     ui.picks.length = card.questions.length;
+    ui.selected[ui.step] = pick;
     if (ui.step < card.questions.length - 1) {
       ui.step += 1;
       dragUi.snapBack(inFs, false);
@@ -560,6 +648,8 @@ function submitComment(target: TargetSnapshot | null, text: string, chips: strin
   fx.tone("combo", state.combo);
   fx.vibrate(24);
   const body: CommentPayload = { ...payloadTarget(target), text, chips, mode: "live", confirmLive: true };
+  const questionContext = questionContextOf(target);
+  if (questionContext) body.questionContext = questionContext;
   entry.pendingId = undoQ.schedule({
     kind: "comment",
     path: "/api/comment",
@@ -648,6 +738,9 @@ function cardAction(btn: HTMLElement): void {
       break;
     case "note":
       openDrawer();
+      break;
+    case "answer-comment":
+      openAnswerComment(card, ui.step);
       break;
     case "prev-card":
     case "next-card":

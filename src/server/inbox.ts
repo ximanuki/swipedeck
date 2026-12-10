@@ -23,6 +23,7 @@ import {
   FIXED_CHOICES,
   formatClarifyMessage,
   formatCommentMessage,
+  resolveQuestionContext,
   guessAspect,
   mediaKind,
   OPEN_CHOICES,
@@ -32,7 +33,7 @@ import { isValidBotName } from "../shared/bot-name";
 import { REASON_JA } from "../shared/clarify";
 import { sanitizeHttpUrl } from "../shared/links";
 import { MAX_ANSWERS } from "../shared/answer";
-import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, Reversible, Term } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, QuestionContext, Reversible, Term } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
 
 // ---------------------------------------------------------------------------
@@ -113,8 +114,14 @@ export interface InboxAnswer {
   /** Index into that question's `options`; null for the built-in review / open choices. */
   option: number | null;
   label: string;
-  /** "reply" for the agent's own options; go / reject / god for the built-in choices. */
-  kind: ChoiceKind;
+  /**
+   * "reply" for the agent's own options; go / reject / god for the built-in choices; "comment" when
+   * the owner answered this question in their own words (multi-question asks only).
+   */
+  kind: ChoiceKind | "comment";
+  /** "comment" for a free-comment answer (then `option` is null and `label` / `comment` hold the text). */
+  via?: "comment";
+  comment?: string;
 }
 
 export interface InboxResolution {
@@ -123,7 +130,8 @@ export interface InboxResolution {
   summary: string;
   answers?: InboxAnswer[];
   clarify?: { reason: ClarifyReason; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
-  comment?: { text: string; chips: string[] };
+  /** `questionContext`: the question of a multi-question ask the comment was written on (server-resolved). */
+  comment?: { text: string; chips: string[]; questionContext?: QuestionContext };
   note?: string | null;
   /** True when an irreversible choice was confirmed with the 0.65 s hold. */
   held?: boolean;
@@ -1147,13 +1155,12 @@ export class GenericInbox {
     this.settle(rec, {
       status: "answered",
       summary: built.body.trim(),
-      answers: built.answers.map(({ q, choice }) => ({
-        q,
-        prompt: card.questions[q]?.prompt || card.question || card.title,
-        option: choice.replyIndex,
-        label: choice.label,
-        kind: choice.kind,
-      })),
+      answers: built.answers.map(({ q, choice, comment }): InboxAnswer => {
+        const prompt = card.questions[q]?.prompt || card.question || card.title;
+        // A per-question free comment: the owner's own words instead of one of the agent's options.
+        if (comment !== undefined) return { q, prompt, option: null, label: comment, kind: "comment", via: "comment", comment };
+        return { q, prompt, option: choice.replyIndex, label: choice.label, kind: choice.kind };
+      }),
       note: note || null,
       held: built.held,
       via: built.via,
@@ -1179,11 +1186,18 @@ export class GenericInbox {
   }
 
   comment(p: CommentPayload): DispatchResult {
-    const { text, chips } = checkComment(p);
+    const { text, chips, questionContext: shape } = checkComment(p);
     GenericInbox.confirmLive(p);
     const { rec, card } = this.pendingFor(p);
-    const msg = formatCommentMessage(card, text, chips, { audience: "agent" });
-    this.settle(rec, { status: "comment", summary: msg.body.trim(), comment: { text: text.trim(), chips }, note: text.trim() || null, answeredAt: this.now() });
+    const questionContext = resolveQuestionContext(card, shape);
+    const msg = formatCommentMessage(card, text, chips, { audience: "agent", questionContext });
+    this.settle(rec, {
+      status: "comment",
+      summary: msg.body.trim(),
+      comment: { text: text.trim(), chips, ...(questionContext ? { questionContext } : {}) },
+      note: text.trim() || null,
+      answeredAt: this.now(),
+    });
     return { ok: true, sent: true, sandbox: false, message: `${rec.agent} #${rec.itemNumber} へコメントを返しました` };
   }
 

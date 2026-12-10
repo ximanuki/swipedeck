@@ -16,13 +16,17 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
   let summary: string;
   switch (r.status) {
     case "answered":
-      summary = (r.answers ?? []).map((x) => x.label).join(" / ") + (r.note ? ` — ${r.note}` : "");
+      summary = (r.answers ?? []).map((x) => (x.via === "comment" ? `[コメント] ${x.label}` : x.label)).join(" / ") + (r.note ? ` — ${r.note}` : "");
       break;
     case "clarify":
       summary = `分からん: ${r.clarify?.reasonText ?? ""}${r.clarify?.unknownTerms.length ? `（${r.clarify.unknownTerms.join("、")}）` : ""}`;
       break;
     case "comment":
-      summary = [...(r.comment?.chips ?? []), r.comment?.text ?? ""].filter(Boolean).join(" / ");
+      summary = [
+        r.comment?.questionContext && r.comment.questionContext.total > 1 ? `${r.comment.questionContext.index + 1}/${r.comment.questionContext.total} 問目` : "",
+        ...(r.comment?.chips ?? []),
+        r.comment?.text ?? "",
+      ].filter(Boolean).join(" / ");
       break;
     default:
       summary = "取り下げ（未回答）";

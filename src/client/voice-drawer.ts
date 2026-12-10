@@ -43,6 +43,9 @@ export interface DrawerEls {
   close: HTMLButtonElement;
   /** Inline stale-target notice host (optional for embedders / unit tests). */
   stale?: HTMLElement | null;
+  /** Sheet heading and textarea label (retitled in per-question answer mode; optional for tests). */
+  title?: HTMLElement | null;
+  label?: HTMLElement | null;
 }
 
 /** The drawer's elements from index.html. */
@@ -61,7 +64,27 @@ export function drawerElements(): DrawerEls {
     send: $("commentSend") as HTMLButtonElement,
     close: $("drawerClose") as HTMLButtonElement,
     stale: document.getElementById("drawerStale"),
+    title: document.getElementById("drawerTitle"),
+    label: document.querySelector<HTMLElement>("#drawer .dr-label"),
   };
+}
+
+/**
+ * Per-question answer mode (「コメントで答える」 on a multi-question card): the words become the answer
+ * to the snapshotted question (`target.question`) instead of a comment. `final` = saving it answers the
+ * last open question, so the primary button reads 全問まとめて送信 instead of この問いに確定して次へ.
+ */
+export interface DrawerAnswerMode {
+  final: boolean;
+}
+
+export interface DrawerOpenOptions {
+  answer?: DrawerAnswerMode;
+  /**
+   * Answer mode: where the words go when the drawer is closed while its target is stale (the
+   * question's own draft slot may belong to an older ask round by then), so nothing typed is lost.
+   */
+  staleSink?: DrawerCardState;
 }
 
 export interface DrawerSubmit {
@@ -87,6 +110,8 @@ export class VoiceDrawer {
   /** Immutable destination captured on open; submissions are bound to it, never to "the current card". */
   private snap: TargetSnapshot | null = null;
   private status: TargetStatus = "live";
+  private answerMode: DrawerAnswerMode | null = null;
+  private staleSink: DrawerCardState | null = null;
   /** Called whenever the drawer hides (close, send, memo save, 消す). */
   onHidden: (() => void) | null = null;
 
@@ -141,6 +166,28 @@ export class VoiceDrawer {
 
   get targetStatus(): TargetStatus {
     return this.status;
+  }
+
+  /** "answer" while open for a per-question free-comment answer, else "comment". */
+  get mode(): "comment" | "answer" {
+    return this.answerMode ? "answer" : "comment";
+  }
+
+  /** Retitles the sheet for the current mode (comment & memo vs per-question answer). */
+  private applyMode(): void {
+    const a = this.answerMode;
+    const e = this.els;
+    e.drawer.dataset.mode = a ? "answer" : "comment";
+    if (e.title) e.title.textContent = t(a ? "drawer.answerTitle" : "drawer.title");
+    if (e.label) e.label.textContent = t(a ? "drawer.answerLabel" : "drawer.label");
+    e.input.placeholder = t(a ? "drawer.answerPlaceholder" : "drawer.placeholder");
+    const sendText = a ? t(a.final ? "drawer.answerSendAll" : "drawer.answerNext") : t("drawer.send");
+    e.send.textContent = sendText;
+    e.send.setAttribute("aria-label", sendText);
+    e.send.dataset.final = a ? String(a.final) : "";
+    // The memo (ひとこと) belongs to the whole decision, not to one question's answer.
+    e.noteSave.hidden = !!a;
+    if (a) e.noteClear.hidden = true;
   }
 
   /**
@@ -319,6 +366,7 @@ export class VoiceDrawer {
     ]);
     this.renderChips();
     this.renderTarget();
+    if (this.isOpen) this.applyMode();
     this.speech.refreshIdle();
   }
 
@@ -331,9 +379,12 @@ export class VoiceDrawer {
    * Opens for `card`. `state` is the card's CardUi (or just a saved memo string): an unsaved draft
    * (draftNote / draftChips) wins over the saved memo.
    */
-  open(card: Card | TargetSnapshot | undefined, state: DrawerCardState | string = ""): void {
+  open(card: Card | TargetSnapshot | undefined, state: DrawerCardState | string = "", opts: DrawerOpenOptions = {}): void {
     this.snap = !card ? null : "cardId" in card ? card : snapshotOf(card);
     this.status = "live";
+    // Answer mode needs a frozen question on the target; without one the drawer is a plain comment.
+    this.answerMode = opts.answer && this.snap?.question ? { ...opts.answer } : null;
+    this.staleSink = this.answerMode ? (opts.staleSink ?? null) : null;
     this.customLabels = loadCustomChips();
     this.addFormOpen = false;
     this.addError = null;
@@ -345,6 +396,7 @@ export class VoiceDrawer {
     this.els.input.value = st.draftNote ?? st.note;
     this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
     this.els.noteSave.disabled = !card;
+    this.applyMode();
     this.renderTarget();
     this.speech.refreshIdle();
     const wasHidden = this.els.backdrop.hidden;
@@ -385,7 +437,16 @@ export class VoiceDrawer {
 
   /** Closes without sending; keeps what was typed / picked as this card's draft. */
   close(): void {
-    if (this.cardState) {
+    if (this.answerMode && this.status !== "live" && this.staleSink) {
+      // The question's own slot may already belong to a newer ask: park the words on the card's
+      // comment draft instead (shown with the stale notice + Copy when the drawer opens again).
+      const value = mergeNote(this.selectedChips(), this.els.input.value);
+      if (value.trim()) {
+        this.staleSink.draftNote = value;
+        this.staleSink.draftChips = [];
+      }
+      this.clearDraft();
+    } else if (this.cardState) {
       const value = this.els.input.value;
       const chips = this.selectedChips();
       if (value !== this.cardState.note || chips.length) {

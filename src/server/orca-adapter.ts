@@ -21,6 +21,7 @@ import {
   FIXED_CHOICES,
   formatClarifyMessage,
   formatCommentMessage,
+  resolveQuestionContext,
   guessAspect,
   mediaKind,
   type ClarifyRequest,
@@ -42,6 +43,7 @@ export {
   formatAnswerMessage,
   formatClarifyMessage,
   formatCommentMessage,
+  resolveQuestionContext,
   formatDecisionMessage,
   machineLine,
   mediaKind,
@@ -786,13 +788,14 @@ export class OrcaAdapter {
   }
 
   async dispatchComment(p: CommentPayload, runMode: RunMode): Promise<DispatchResult> {
-    const { text, chips } = checkComment(p);
+    const { text, chips, questionContext } = checkComment(p);
     if (runMode === "sandbox" || p.mode !== "live") {
       return { ok: true, sent: false, sandbox: true, message: "SANDBOX: コメント送信はシミュレーションのみ" };
     }
     if (p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs confirmLive: true");
     const card = this.validate(p);
-    const msg = formatCommentMessage(card, text, chips);
+    // Index from the client, total + prompt from the card (single-question cards keep the legacy wording).
+    const msg = formatCommentMessage(card, text, chips, { questionContext: resolveQuestionContext(card, questionContext) });
     await this.send(card.botName, card.itemNumber, msg.subject, msg.body);
     this.markSent(card);
     this.cards.delete(card.id);

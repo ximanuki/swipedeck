@@ -223,13 +223,29 @@ export interface QueueResponse {
 }
 
 /**
- * One answer inside a decision: question `q` answered by a swipe edge (`dir`) or by a tap row
- * (`more`, index into that question's `more`). Exactly one of `dir` / `more` is set.
+ * One answer inside a decision: question `q` answered by a swipe edge (`dir`), by a tap row
+ * (`more`, index into that question's `more`) or, on multi-question cards only, by the owner's own
+ * words (`comment`, 「コメントで答える」). Exactly one of `dir` / `more` / `comment` is set.
  */
 export interface AnswerPick {
   q: number;
   dir?: Direction;
   more?: number;
+  /** Free-text answer for question `q` (multi-question cards; 1..ANSWER_COMMENT_MAX chars after trim). */
+  comment?: string;
+}
+
+/** Max length of one per-question free-comment answer (same budget as a comment). */
+export const ANSWER_COMMENT_MAX = 4000;
+
+/**
+ * Which question of a multi-question card an immediate comment is about (0-based `index` of `total`).
+ * The server re-reads `prompt` and `total` from the card, so a client cannot forge another question's text.
+ */
+export interface QuestionContext {
+  index: number;
+  total: number;
+  prompt?: string;
 }
 
 /**
@@ -273,6 +289,8 @@ export interface CommentPayload extends TargetExpectation {
   chips: string[];
   mode: RunMode;
   confirmLive?: boolean;
+  /** Multi-question cards: the question on screen when the comment drawer opened (omitted otherwise). */
+  questionContext?: QuestionContext;
 }
 
 export interface DispatchResult {
