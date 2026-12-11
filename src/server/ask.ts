@@ -290,10 +290,12 @@ export function buildQuestionCard(q: RawAskQuestion, index: number): AskQuestion
       }
     }
   }
-  // Single select: the recommended (or the first) reply goes on the right. Multi-select keeps the
-  // asker's checklist order and only badges an explicit recommendation (never a guessed one).
-  const rec = multi ? explicitRec : (explicitRec ?? options[0]?.i);
-  const ordered = multi || rec === undefined ? options : [options.find(({ i }) => i === rec)!, ...options.filter(({ i }) => i !== rec)];
+  // Single select: the recommended (or the first) reply goes on the right. Only an asker's explicit
+  // `multi: true` keeps the checklist order with an explicit-only recommendation. A wording hint is a
+  // guess, so its card keeps the single-select layout (legacy `direction` payloads mean exactly what they
+  // meant before, and 単一に戻す lands on 右 = 推奨); the client shows multi rows in agent order instead.
+  const rec = multi === "ask" ? explicitRec : (explicitRec ?? options[0]?.i);
+  const ordered = multi === "ask" || rec === undefined ? options : [options.find(({ i }) => i === rec)!, ...options.filter(({ i }) => i !== rec)];
   const choices: ChoiceMap = { right: null, left: null, up: null, down: null };
   const more: ChoiceOption[] = [];
   ordered.forEach(({ o, i }, slot) => {
@@ -321,6 +323,7 @@ export function buildQuestionCard(q: RawAskQuestion, index: number): AskQuestion
     more,
     ...(multi ? { multi } : {}),
     ...(multi === "hint" && hintPhrase ? { multiHintPhrase: hintPhrase } : {}),
+    ...(multi === "hint" && explicitRec === undefined && rec !== undefined ? { implicitRecommended: true as const } : {}),
   };
 }
 

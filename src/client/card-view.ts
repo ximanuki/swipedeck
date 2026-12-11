@@ -210,6 +210,19 @@ export function checkedChoices(card: Card, ui: CardUi, step: number): ChoiceOpti
   return replyOptionsOf(card, step).filter((c) => set.has(c.replyIndex!));
 }
 
+/**
+ * Rows of a step in multi mode: the agent's reply options in agent order (replyIndex ascending).
+ * Rendering, ↑/↓ focus, number keys and x / Space all use this order.
+ */
+export function multiRowsOf(card: Card, step: number): ChoiceOption[] {
+  return replyOptionsOf(card, step);
+}
+
+/** True when a multi row shows 推奨: never for a wording-hint question whose 推奨 was only the default. */
+export function multiShowsRecommended(card: Card, step: number, c: ChoiceOption): boolean {
+  return !!c.recommended && !card.questions[step]?.implicitRecommended;
+}
+
 /** The multi pick of the step in view, or null when nothing is checked. */
 export function multiPickOf(card: Card, ui: CardUi, step: number): (AnswerPick & { options: number[] }) | null {
   const options = checkedOf(card, ui, step);
@@ -258,15 +271,21 @@ export function toggleMultiMode(card: Card, ui: CardUi, step: number): boolean {
   const turnOn = !multiActive(card, ui, step);
   ui.multiOn ??= [];
   ui.multiOn[step] = turnOn;
+  // A saved comment answer is the owner's own words: flipping the mode never replaces or clears it.
+  // Only a real checkbox press (toggleChecked → syncStepPick) switches the step back to options.
+  const commentSaved = isCommentPick(ui.picks[step]);
   if (!turnOn) {
-    const set = new Set(checkedOf(card, ui, step));
-    const first = listStepOptions(card, step).find((it) => typeof it.choice.replyIndex === "number" && set.has(it.choice.replyIndex));
-    if (first) ui.selected[step] = first.pick;
-    else if (isMultiPick(ui.selected[step])) ui.selected[step] = undefined;
+    if (!commentSaved) {
+      // The first checked option (agent order, lowest replyIndex) becomes the single selection.
+      const firstIdx = checkedOf(card, ui, step)[0];
+      const first = firstIdx === undefined ? undefined : listStepOptions(card, step).find((it) => it.choice.replyIndex === firstIdx);
+      if (first) ui.selected[step] = first.pick;
+      else if (isMultiPick(ui.selected[step])) ui.selected[step] = undefined;
+    }
     // A saved multi answer of this step no longer matches a single-select step: it becomes unanswered.
     if (isMultiPick(ui.picks[step])) ui.picks[step] = undefined;
-  } else {
-    if (isSequence(card) && ui.picks[step] && !isCommentPick(ui.picks[step])) ui.picks[step] = undefined;
+  } else if (!commentSaved) {
+    if (isSequence(card) && ui.picks[step]) ui.picks[step] = undefined;
     syncStepPick(card, ui, step);
   }
   return true;
@@ -552,7 +571,7 @@ export function optionsHead(card: Card, ui: CardUi): HTMLElement | null {
 
 /** Multi-select rows: check boxes (no swipe arrows), any number checked, the focused row shows its details. */
 function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
-  const items = listStepOptions(card, ui.step).filter((it) => typeof it.choice.replyIndex === "number");
+  const rows = multiRowsOf(card, ui.step);
   const checked = new Set(checkedOf(card, ui, ui.step));
   const focus = ui.focus?.[ui.step];
   const ol = el("ol", `opts${compact ? " compact" : ""}`);
@@ -560,9 +579,9 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
   ol.setAttribute("data-testid", "layer2");
   ol.setAttribute("role", "group");
   ol.setAttribute("aria-label", t("card.multiListAria"));
-  items.forEach((item, idx) => {
-    const c = item.choice;
+  rows.forEach((c, idx) => {
     const on = checked.has(c.replyIndex!);
+    const showRec = multiShowsRecommended(card, ui.step, c);
     const focused = focus === idx;
     const li = el("li", "opt-item");
     const btn = el("button", `opt multi${needsHold(c) ? " hard" : ""}${on ? " is-checked" : ""}${focused ? " is-focused" : ""}`);
@@ -576,7 +595,7 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     btn.setAttribute("data-testid", `opt-check-${c.replyIndex}`);
     btn.setAttribute(
       "aria-label",
-      `${String(idx + 1).padStart(2, "0")} ${c.label}${c.recommended ? ` (${t("card.recommended")})` : ""}${needsHold(c) ? ` (${t("common.reversible.no")})` : ""}`,
+      `${String(idx + 1).padStart(2, "0")} ${c.label}${showRec ? ` (${t("card.recommended")})` : ""}${needsHold(c) ? ` (${t("common.reversible.no")})` : ""}`,
     );
     const head = el("div", "opt-head");
     const left = el("div", "opt-head-l");
@@ -587,7 +606,7 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
       left.appendChild(dot);
     }
     const right = el("div", "opt-head-r");
-    if (c.recommended) right.appendChild(el("span", "opt-rec", t("card.recommended")));
+    if (showRec) right.appendChild(el("span", "opt-rec", t("card.recommended")));
     const rev = reversibleText(c.plain);
     if (rev) {
       const isNo = c.plain!.reversible === "no";
@@ -863,7 +882,7 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   const showDot = mode === "direct-hold" || mode === "review-hold";
   const multi = multiActive(card, ui, ui.step) && !selectedCommentPick(card, ui);
   const n = multi ? checkedOf(card, ui, ui.step).length : 0;
-  const rec = multi ? listStepOptions(card, ui.step).find((it) => it.choice.recommended)?.choice.label : undefined;
+  const rec = multi ? multiRowsOf(card, ui.step).find((c) => multiShowsRecommended(card, ui.step, c))?.label : undefined;
   const label =
     mode === "multi-empty"
       ? rec

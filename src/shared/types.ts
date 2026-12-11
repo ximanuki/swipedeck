@@ -102,6 +102,11 @@ export interface AskQuestionCard {
   multi?: MultiSource;
   /** The matched wording (multi === "hint" only). */
   multiHintPhrase?: string;
+  /**
+   * Wording-hint questions only: the 推奨 mark comes from the single-select default (the first option),
+   * not from the asker. Multi rows then show no 推奨 badge; single mode keeps it (same as before).
+   */
+  implicitRecommended?: true;
 }
 
 /** Layer 1: the part of the card that must be readable without opening anything. */

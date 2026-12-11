@@ -207,6 +207,19 @@ export async function runMultiSelectE2E(): Promise<void> {
     [128, { title: "Field Notes v3: 実験の対象", eventId: "evt-128a", questions: [multiQ("実験に入れる機能はどれですか？")] }],
     [129, { title: "Field Notes v3: β版の範囲", eventId: "evt-129", questions: [multiQ("β版に入れる機能はどれですか？")] }],
     [130, { title: "Field Notes v3: 移行の範囲", eventId: "evt-130", questions: [multiQ("移行に含める機能はどれですか？")] }],
+    [133, { title: "Field Notes v3: 公開の判断", eventId: "evt-133", questions: [{ prompt: "どうしますか？（複数選択可）", options: [{ label: "公開する" }, { label: "やめる" }, { label: "延期" }], recommended: 1 }] }],
+    [
+      134,
+      {
+        title: "Field Notes v3: リリース告知の手順",
+        eventId: "evt-134",
+        questions: [
+          { prompt: "公開日はいつにしますか？", options: [{ label: "今月末" }, { label: "来月頭" }], recommended: 0 },
+          { prompt: "告知先はどこにしますか？", options: [{ label: "ブログ" }, { label: "メール" }, { label: "フォーラム" }], recommended: 0 },
+          { prompt: "旧版はどうしますか？", options: [{ label: "残す" }, { label: "止める" }], recommended: 0 },
+        ],
+      },
+    ],
   ]);
   const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
   const runner: Runner = async (args) => {
@@ -339,16 +352,67 @@ export async function runMultiSelectE2E(): Promise<void> {
     expect((await cardId(page)) === orca(120) && !(await toastVisible(page)), "E3: left swipe bounces");
     expect(JSON.stringify(await checked(page)) === "[0,2]", "E3: checks kept after the wall");
     expect((await msg(page)).includes("右スワイプで決定"), `E3: guide says right swipe (${await msg(page)})`);
-    // Wall-left shot: mid-drag towards the wall.
-    await touch(cdp, "touchStart", [c0]);
-    for (let i = 1; i <= 8; i++) {
-      await sleep(22);
-      await touch(cdp, "touchMove", [{ x: c0.x - i * 14, y: c0.y }]);
-    }
-    await bothSkins(page, "m04-multi-wall-left", { animations: "allow", redMax: 0.005 });
-    await touch(cdp, "touchEnd", []);
-    await sleep(400);
-    pass("E3 2 checked + left swipe: bounce, checks kept, 右スワイプで決定 guide");
+    // Wall-left shot (m04): release the left swipe, let the card bounce back to rest, verify the
+    // steady-state guidance toast (opacity === 1) and M7 zero-overlap with the confirm CTA and dock
+    // in both Light and Dark modes before capturing @2x Retina PNGs.
+    const captureWallLeftToast = async (mode: "light" | "dark", filename: string) => {
+      await setSkin(page, mode);
+      await sleep(1100); // wait past guide throttle / previous toast
+      await clearMsg(page);
+      await swipe(cdp, c0.x, c0.y, -240, 0);
+      await page.waitForFunction(() => {
+        const toast = document.getElementById("arenaMsg") as HTMLElement | null;
+        const card = document.querySelector("[data-testid=deck-card]") as HTMLElement | null;
+        const wall = document.getElementById("wallBump") as HTMLElement | null;
+        if (!toast || toast.hidden || !card) return false;
+        const text = toast.textContent ?? "";
+        if (!text.includes("右スワイプで決定")) return false;
+        const op = parseFloat(getComputedStyle(toast).opacity);
+        const tr = getComputedStyle(card).transform;
+        const settled = tr === "none" || tr === "matrix(1, 0, 0, 1, 0, 0)";
+        const wallGone = !wall || wall.hidden;
+        return op >= 0.99 && settled && wallGone;
+      }, null, { timeout: 3000 });
+      const m7 = await page.evaluate(() => {
+        const toast = document.getElementById("arenaMsg")!;
+        const cta = document.querySelector("[data-testid=card-confirm-btn]")!;
+        const dock = document.getElementById("dock")!;
+        const tr = toast.getBoundingClientRect();
+        const cr = cta.getBoundingClientRect();
+        const dr = dock.getBoundingClientRect();
+        return {
+          text: toast.textContent ?? "",
+          opacity: parseFloat(getComputedStyle(toast).opacity),
+          toast: { top: tr.top, bottom: tr.bottom, width: tr.width, height: tr.height },
+          ctaTop: cr.top,
+          dockTop: dr.top,
+        };
+      });
+      expect(m7.opacity === 1, `m04 (${mode}): guidance toast steady opacity === 1 (got ${m7.opacity})`);
+      expect(m7.text.includes("右スワイプで決定"), `m04 (${mode}): guidance toast text (${m7.text})`);
+      expect(m7.toast.height > 0 && m7.toast.width > 0, `m04 (${mode}): guidance toast has layout box`);
+      expect(m7.toast.bottom <= m7.ctaTop, `m04 (${mode}) M7: toast bottom (${m7.toast.bottom}) <= CTA top (${m7.ctaTop})`);
+      expect(m7.toast.bottom <= m7.dockTop, `m04 (${mode}) M7: toast bottom (${m7.toast.bottom}) <= dock top (${m7.dockTop})`);
+      await shot(page, filename, { animations: "allow", redMax: 0.005 });
+    };
+    await captureWallLeftToast("light", "m04-multi-wall-left-light.png");
+    await captureWallLeftToast("dark", "m04-multi-wall-left-dark.png");
+    await setSkin(page, "light");
+    await page.evaluate(() => ((document.getElementById("arenaMsg") as HTMLElement).hidden = true));
+    pass("E3 2 checked + left swipe: bounce, checks kept, steady 右スワイプで決定 toast & M7 zero-overlap (Light/Dark)");
+
+    const waitStampSteady = async () => {
+      await page.waitForFunction(() => {
+        const st = document.querySelector("[data-testid=decision-stamp]") as HTMLElement | null;
+        const ut = document.getElementById("undoToast") as HTMLElement | null;
+        if (!st || !ut || ut.hidden) return false;
+        const stOp = parseFloat(getComputedStyle(st).opacity);
+        const utOp = parseFloat(getComputedStyle(ut).opacity);
+        const anim = st.getAnimations()[0];
+        const t = typeof anim?.currentTime === "number" ? anim.currentTime : 350;
+        return stOp >= 0.99 && utOp >= 0.99 && t >= 260 && t <= 500;
+      }, null, { timeout: 2000 });
+    };
 
     // ---- E4: right swipe commits the set (stamp), E6: undo restores the checks ----------------
     await touch(cdp, "touchStart", [c0]);
@@ -363,10 +427,10 @@ export async function runMultiSelectE2E(): Promise<void> {
       await touch(cdp, "touchMove", [{ x: c0.x + i * 14, y: c0.y }]);
     }
     await touch(cdp, "touchEnd", []);
-    await page.waitForSelector("[data-testid=decision-stamp]", { timeout: 2000 });
+    await waitStampSteady();
     expect((await page.textContent("[data-testid=decision-stamp]"))?.includes("2件で決定"), "E4: stamp 2件で決定");
     expect((await page.textContent("[data-testid=decision-stamp]"))?.includes("オフライン同期 他1件"), "E4: stamp sub names the first + 他1件");
-    await shot(page, "m09-stamp-light.png", { animations: "allow" });
+    await shot(page, "m09-stamp-light.png", { animations: "allow", redMax: 0.005 });
     await page.waitForSelector("#undoToast:not([hidden])");
     expect((sent.length as number) === 0, "E4: nothing sent inside the undo window");
     await sleep(420);
@@ -379,8 +443,8 @@ export async function runMultiSelectE2E(): Promise<void> {
     // ---- E5: confirm pill sends the same set ---------------------------------------------------
     await setSkin(page, "dark");
     await click(page, "[data-testid=card-confirm-btn]");
-    await page.waitForSelector("[data-testid=decision-stamp]", { timeout: 2000 });
-    await shot(page, "m09-stamp-dark.png", { animations: "allow" });
+    await waitStampSteady();
+    await shot(page, "m09-stamp-dark.png", { animations: "allow", redMax: 0.005 });
     await setSkin(page, "light");
     await sendNowAndWait(1);
     const m1 = sent[0]!;
@@ -441,6 +505,7 @@ export async function runMultiSelectE2E(): Promise<void> {
     expect((await page.textContent("[data-testid=opts-multi-badge]"))?.includes("文面から判定"), "E9: badge says the wording made it multi");
     expect((await page.textContent("[data-testid=opts-multi-toggle]"))?.includes("単一に戻す"), "E9: 単一に戻す switch");
     await click(page, "[data-testid=opt-check-0]");
+    expect((await page.textContent("[data-testid=opts-multi-badge]")) === "複数選択（文面から判定） · 1/3", `E9: symmetric middot spacing (${await page.textContent("[data-testid=opts-multi-badge]")})`);
     await bothSkins(page, "m06-hint-default");
     await click(page, "[data-testid=opts-multi-toggle]");
     await page.waitForFunction(() => !document.querySelector("[data-select=multi]"));
@@ -448,9 +513,93 @@ export async function runMultiSelectE2E(): Promise<void> {
     await swipe(cdp, c9.x, c9.y, 240, 0);
     await sendNowAndWait(4);
     expect(sent[3]!.item === 122 && sent[3]!.body.includes("→ 検索の高速化") && trailer(sent[3]!.body).via === "swipe-right", `E9: single swipe after 単一に戻す:\n${sent[3]!.body}`);
-    pass("E9 hint: multi by default (文面から判定), 単一に戻す restores a normal swipe");
+    pass("E9 hint: multi by default (文面から判定 · 1/3), 単一に戻す restores a normal swipe");
+
+    // ---- F1 E2E: hint card with recommended: 1 -> 単一に戻す restores 右 = 推奨 (index 1) -----
+    await view(orca(133));
+    await page.waitForSelector("[data-select=multi]");
+    const f1MultiOrder = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-testid^=opt-check-]")].map((b) => ({
+        reply: Number(b.getAttribute("data-reply")),
+        label: b.querySelector(".opt-label")?.textContent ?? "",
+        rec: (b.textContent ?? "").includes("推奨"),
+      })),
+    );
+    expect(
+      JSON.stringify(f1MultiOrder) ===
+        JSON.stringify([
+          { reply: 0, label: "公開する", rec: false },
+          { reply: 1, label: "やめる", rec: true },
+          { reply: 2, label: "延期", rec: false },
+        ]),
+      `F1: hint multi rows keep agent order [0,1,2] with explicit 推奨 in place (${JSON.stringify(f1MultiOrder)})`,
+    );
+    await click(page, "[data-testid=opts-multi-toggle]");
+    await page.waitForFunction(() => !document.querySelector("[data-select=multi]"));
+    const f1Top = await page.evaluate(() => {
+      const first = document.querySelector("[data-testid=layer2] [role=option]") as HTMLElement | null;
+      return { testid: first?.getAttribute("data-testid"), text: first?.textContent ?? "" };
+    });
+    expect(
+      f1Top.testid === "opt-right" && f1Top.text.includes("→") && f1Top.text.includes("推奨") && f1Top.text.includes("やめる"),
+      `F1: 単一に戻す puts やめる (index 1) at top with → + 推奨 (${JSON.stringify(f1Top)})`,
+    );
+    const beforeF1 = sent.length;
+    const cf1 = await cardCenter(page);
+    await swipe(cdp, cf1.x, cf1.y, 240, 0);
+    await sendNowAndWait(beforeF1 + 1);
+    const sf1 = sent.at(-1)!;
+    const tf1 = trailer(sf1.body);
+    expect(
+      sf1.item === 133 && sf1.body.includes("どうしますか？（複数選択可） → やめる") && !sf1.body.includes("→ 公開する"),
+      `F1: right swipe sends → やめる (not option 0):\n${sf1.body}`,
+    );
+    expect(tf1.via === "swipe-right" && tf1.answers[0].option === 1 && tf1.answers[0].label === "やめる", `F1: trailer option 1 (${JSON.stringify(tf1)})`);
+    pass("F1 hint + recommended: 1: multi keeps agent order [0,1,2], 単一に戻す moves → やめる (推奨) to top, right swipe sends option 1");
+
+    // ---- F3 E2E (Probe B): multi pill ON -> OFF preserves a saved comment answer ----------------
+    await view(orca(134));
+    await blur(page);
+    await page.keyboard.press("ArrowRight"); // Q1 -> 今月末
+    await page.waitForFunction(() => document.querySelector("[data-testid=seq-step]")?.textContent?.includes("2 / 3"));
+    await click(page, "[data-testid=opts-multi-toggle]");
+    await page.waitForSelector("[data-select=multi]");
+    await click(page, "[data-testid=opt-check-1]");
+    expect(JSON.stringify(await checked(page)) === "[1]", "F3: row 1 checked on Q2");
+    await click(page, "[data-testid=opt-check-1]");
+    expect((await checked(page)).length === 0, "F3: row 1 unchecked on Q2");
+    await click(page, "[data-testid=opts-multi-toggle]");
+    await page.waitForFunction(() => !document.querySelector("[data-select=multi]"));
+    await click(page, "[data-testid=opt-comment]");
+    await page.waitForSelector("#drawerBackdrop:not([hidden])");
+    await page.fill("[data-testid=comment-input]", "自分の言葉の回答");
+    await click(page, "[data-testid=comment-send-btn]");
+    await page.waitForSelector("#drawerBackdrop", { state: "hidden" });
+    await page.waitForFunction(() => document.querySelector("[data-testid=seq-step]")?.textContent?.includes("3 / 3"));
+    await click(page, "[data-testid=card-back-btn]");
+    await page.waitForFunction(() => document.querySelector("[data-testid=seq-step]")?.textContent?.includes("2 / 3"));
+    expect((await page.getAttribute("[data-testid=opt-comment]", "data-answered")) === "true", "F3: Q2 comment answer saved before pill toggle");
+    await click(page, "[data-testid=opts-multi-toggle]");
+    await page.waitForSelector("[data-select=multi]");
+    expect((await page.getAttribute("[data-testid=opt-comment]", "data-answered")) === "true", "F3: multi pill ON keeps saved comment answer");
+    await click(page, "[data-testid=opts-multi-toggle]");
+    await page.waitForFunction(() => !document.querySelector("[data-select=multi]"));
+    expect((await page.getAttribute("[data-testid=opt-comment]", "data-answered")) === "true", "F3: multi pill OFF keeps saved comment answer");
+    await click(page, "[data-testid=card-confirm-btn]");
+    await page.waitForFunction(() => document.querySelector("[data-testid=seq-step]")?.textContent?.includes("3 / 3"));
+    expect((await page.getAttribute("[data-testid=seq-done-1]", "data-via")) === "comment", "F3: Q2 summary remains comment on Q3");
+    const beforeF3 = sent.length;
+    await blur(page);
+    await page.keyboard.press("ArrowRight"); // Q3 -> 残す
+    await sendNowAndWait(beforeF3 + 1);
+    const sf3 = sent.at(-1)!;
+    const tf3 = trailer(sf3.body);
+    expect(sf3.item === 134 && sf3.body.includes("2. 告知先はどこにしますか？ → [コメント] 自分の言葉の回答"), `F3: final message preserves Q2 comment:\n${sf3.body}`);
+    expect(tf3.via === "sequence" && tf3.answers[1].via === "comment" && tf3.answers[1].label === "自分の言葉の回答", `F3: trailer preserves comment (${JSON.stringify(tf3.answers)})`);
+    pass("F3 sequence (Probe B): multi pill ON/OFF preserves saved comment answer and delivers it intact");
 
     // ---- E10 / E11: sequence with a multi step -------------------------------------------------
+    const before10 = sent.length;
     await view(orca(123));
     await blur(page);
     await page.keyboard.press("ArrowRight"); // Q1 -> 今月末
@@ -465,7 +614,7 @@ export async function runMultiSelectE2E(): Promise<void> {
     const done1 = await page.textContent("[data-testid=seq-done-1]");
     expect(done1?.includes("2. 2件: ブログ, フォーラム"), `E10: step summary (${done1})`);
     expect((await page.getAttribute("[data-testid=seq-done-1]", "data-via")) === "multi", "E10: summary marked multi");
-    expect((sent.length as number) === 4, "E10: nothing sent before the last step");
+    expect((sent.length as number) === before10, "E10: nothing sent before the last step");
     // E11: back to Q2, answer it by comment, then a checkbox switches it back to the checked set.
     await click(page, "[data-testid=card-back-btn]");
     await page.waitForFunction(() => document.querySelector("[data-testid=seq-step]")?.textContent?.includes("2 / 3"));
@@ -498,8 +647,8 @@ export async function runMultiSelectE2E(): Promise<void> {
     await page.waitForFunction(() => document.querySelector("[data-testid=seq-step]")?.textContent?.includes("3 / 3"));
     await blur(page);
     await page.keyboard.press("ArrowRight"); // Q3 -> 3か月残す
-    await sendNowAndWait(5);
-    const s5 = sent[4]!;
+    await sendNowAndWait(before10 + 1);
+    const s5 = sent.at(-1)!;
     expect(s5.item === 123 && s5.body.includes("告知に使う場所はどれですか？ → ニュースレター") && !s5.body.includes("告知はブログだけで十分"), `E11: final message uses the checked set:\n${s5.body}`);
     const t5 = trailer(s5.body);
     expect(t5.via === "sequence" && JSON.stringify(t5.answers[1].options) === "[1]" && t5.answers[1].multiBy === "ask", `E10: trailer ${JSON.stringify(t5.answers)}`);
@@ -522,6 +671,7 @@ export async function runMultiSelectE2E(): Promise<void> {
     pass("2-option opt-in: vertical full-width checkbox rows at 390×844");
 
     // ---- E12: irreversible option in the set -> 確認して確定 sheet, hold sends -----------------
+    const before12 = sent.length;
     await view(orca(126));
     await click(page, "[data-testid=opt-check-0]");
     await click(page, "[data-testid=opt-check-5]");
@@ -540,12 +690,13 @@ export async function runMultiSelectE2E(): Promise<void> {
     await touch(cdp, "touchEnd", []);
     await sleep(200);
     expect(await page.locator("#holdBackdrop").isVisible(), "E12: a short press keeps the sheet");
-    expect((sent.length as number) === 5, "E12: a short press sends nothing");
+    expect((sent.length as number) === before12, "E12: a short press sends nothing");
     await touch(cdp, "touchStart", [hc]);
     await sleep(850);
     await touch(cdp, "touchEnd", []);
-    await sendNowAndWait(6);
-    expect(sent[5]!.item === 126 && sent[5]!.body.includes("押さえて確定") && JSON.stringify(trailer(sent[5]!.body).answers[0].options) === "[0,5]", `E12: held send:\n${sent[5]!.body}`);
+    await sendNowAndWait(before12 + 1);
+    const s12 = sent.at(-1)!;
+    expect(s12.item === 126 && s12.body.includes("押さえて確定") && JSON.stringify(trailer(s12.body).answers[0].options) === "[0,5]", `E12: held send:\n${s12.body}`);
     pass("E12 irreversible in the set: 確認して確定 sheet (2 rows, 1 hard + why), 0.65 s hold sends options [0,5]");
 
     // ---- E13 (M1): the ask changes while 2 are checked -----------------------------------------
@@ -562,9 +713,10 @@ export async function runMultiSelectE2E(): Promise<void> {
     await sleep(80);
     expect((await checked(page)).length === 0, "E13: checks cleared on the new ask; a key inside the settle window toggles nothing");
     expect((await msg(page)).includes("問いが更新されました"), `E13: ask-updated notice (${await msg(page)})`);
+    const before13 = sent.length;
     await click(page, "[data-testid=card-confirm-btn]");
     await sleep(100);
-    expect(!(await toastVisible(page)) && (sent.length as number) === 6, "E13: nothing queued or sent");
+    expect(!(await toastVisible(page)) && (sent.length as number) === before13, "E13: nothing queued or sent");
     await sleep(650);
     await page.keyboard.press("1");
     expect(JSON.stringify(await checked(page)) === "[0]", "E13: after the settle window the key toggles");

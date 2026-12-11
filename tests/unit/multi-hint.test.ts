@@ -58,6 +58,29 @@ const NEGATIVES: readonly string[] = [
   "We found a multiple selection regression; revert?",
 ];
 
+// Round 2 audit (Lane A F2): plausible prompts that must stay single-select.
+const AUDIT_NEGATIVES: readonly string[] = [
+  "複数選択できるようにしますか?",
+  "複数選択可能性の調査はどれから?",
+  "必要な権限をすべて削除しますか?",
+  "欲しいのは全部ですか?",
+  "複数選択 OK ボタンのラベルはどれ?",
+  "Is select all that apply a good label?",
+  "multi-select: which component library?",
+];
+
+// Instruction forms that must keep matching after the tightening.
+const STILL_POSITIVE: readonly string[] = [
+  "Select all that apply",
+  "ＳＥＬＥＣＴ　ＡＬＬ　ＴＨＡＴ　ＡＰＰＬＹ",
+  "Which regions? (multi-select)",
+  "Choose all that apply:",
+  "Which tags should we keep? Please select all that apply.",
+  "対象の端末（複数選択できます）",
+  "複数選択できます。",
+  "入れたい機能を全部チェックしてください",
+];
+
 describe("multiHint corpus", () => {
   test("corpus sizes match the spec (23 positives, 27 negatives)", () => {
     expect(POSITIVES).toHaveLength(23);
@@ -71,6 +94,12 @@ describe("multiHint corpus", () => {
   });
   test.each(NEGATIVES.map((p, i) => [`N${i + 1}`, p] as const))("%s misses: %s", (_id, p) => {
     expect(multiHint(p)).toEqual({ hit: false });
+  });
+  test.each(AUDIT_NEGATIVES.map((p, i) => [`A${i + 1}`, p] as const))("audit %s misses: %s", (_id, p) => {
+    expect(multiHint(p)).toEqual({ hit: false });
+  });
+  test.each(STILL_POSITIVE.map((p, i) => [`S${i + 1}`, p] as const))("instruction %s still hits: %s", (_id, p) => {
+    expect(multiHint(p).hit).toBe(true);
   });
   // P24: a bare (full-width) MULTI-SELECT without brackets or a leading colon is indistinguishable from
   // the feature name; the spec accepts missing it.

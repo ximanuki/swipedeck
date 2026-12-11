@@ -11,7 +11,7 @@ import type {} from "./skin-init";
 import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
 import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
-import { activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
+import { activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, initConfirm, noteActiveAsk } from "./confirm";
 import { AssetVersionGuard } from "./asset-guard";
@@ -164,7 +164,7 @@ function multiGuide(card: Card | undefined): void {
   const now = performance.now();
   if (now - lastMultiGuide < 1000) return;
   lastMultiGuide = now;
-  showMessage(t(n === 0 ? "multi.guideEmpty" : "multi.guideRightOnly"), "info", 1600);
+  showMessage(t(n === 0 ? "multi.guideEmpty" : "multi.guideRightOnly"), "ok", 1600);
 }
 function edgesOf(card: Card | undefined): EdgeAvailability {
   const c = choicesOf(card);
@@ -1166,7 +1166,7 @@ bindDeckKeys({
 
 /** The multi-select rows of the step in view, display order (the agent's reply options only). */
 function multiRows(card: Card, ui: CardUi) {
-  return listStepOptions(card, ui.step).filter((it) => typeof it.choice.replyIndex === "number");
+  return multiRowsOf(card, ui.step);
 }
 
 /** Keyboard: toggles the n-th multi-select row (display order) and focuses it. */
@@ -1179,7 +1179,7 @@ function toggleMultiRow(idx: number): void {
   if (!row) return;
   ui.focus ??= [];
   ui.focus[ui.step] = idx;
-  toggleChecked(card, ui, ui.step, row.choice.replyIndex!);
+  toggleChecked(card, ui, ui.step, row.replyIndex!);
   fx.lockTick();
   render();
 }

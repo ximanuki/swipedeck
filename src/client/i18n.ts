@@ -199,7 +199,7 @@ export const JA = {
   "card.confirmHold": "長押しで確定",
   "card.confirmChoice": "この選択で決定",
   "card.multiBadge": "複数選択 · {n}/{total}",
-  "card.multiBadgeHint": "複数選択（文面から判定）· {n}/{total}",
+  "card.multiBadgeHint": "複数選択（文面から判定） · {n}/{total}",
   "card.multiToggle": "複数選択",
   "card.multiToggleAria": "複数選択に切り替える",
   "card.multiToggleOffAria": "単一選択に戻す",

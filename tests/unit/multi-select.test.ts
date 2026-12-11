@@ -64,6 +64,25 @@ describe("legacy answers stay byte-identical", () => {
     ["seq-mixed", seq, { answers: [{ q: 0, dir: "right" }, { q: 1, dir: "left" }] }, ""],
     ["seq-comment", seq, { answers: [{ q: 0, comment: "第3週で" }, { q: 1, dir: "right" }] }, "メモ"],
   ];
+  // Wording-hint cards (no `multi: true`): legacy direction payloads mean what they meant on main.
+  const HINT_OPTS = [{ label: "公開する" }, { label: "やめる" }, { label: "延期" }];
+  const hintCard = (recommended?: number) => (): Card => ({
+    ...inboxCard({ agent: "PlannerBot", title: "Field Notes v3", question: "どうしますか？（複数選択可）", options: HINT_OPTS, ...(recommended !== undefined ? { recommended } : {}) }),
+    eventId: "evt-hint",
+    itemNumber: 777,
+    id: "inbox:hint",
+  });
+  for (const dir of ["right", "left", "up"] as const) {
+    cases.push([`hint3-${dir}`, hintCard(1), { direction: dir }, ""]);
+    cases.push([`hint3-norec-${dir}`, hintCard(), { direction: dir }, ""]);
+  }
+  test("hint3-right sends → やめる (the explicit recommendation), exactly as main", () => {
+    const card = hintCard(1)();
+    expect(card.questions[0]!.multi).toBe("hint");
+    const b = buildDecisionMessage(card, { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", direction: "right" }, "");
+    expect(b.body).toContain("どうしますか？（複数選択可） → やめる");
+    expect(b.body).toBe(snaps["hint3-right"]!.body);
+  });
   test.each(cases.map(([n, ...rest]) => [n, ...rest] as const))("%s", (name, mk, p, note) => {
     const card = mk();
     const b = buildDecisionMessage(card, { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", ...p } as never, note);
@@ -95,8 +114,18 @@ describe("card build: multi source, agent order, no guessed 推奨", () => {
     const h = buildQuestionCard({ prompt: "入れたい機能は？（複数選択可）", options: OPTS }, 0);
     expect(h.multi).toBe("hint");
     expect(h.multiHintPhrase).toContain("複数選択");
+    // A hint keeps the single-select layout (右 = 推奨); without an explicit recommendation the
+    // default one is marked implicit so multi rows never badge it.
     expect(h.choices.right!.replyIndex).toBe(0);
-    expect(h.choices.right!.recommended).toBe(false);
+    expect(h.choices.right!.recommended).toBe(true);
+    expect(h.implicitRecommended).toBe(true);
+    const hr = buildQuestionCard({ prompt: "どうしますか？（複数選択可）", options: [{ label: "公開する" }, { label: "やめる" }, { label: "延期" }], recommended: 1 }, 0);
+    expect([hr.choices.right, hr.choices.left, hr.choices.up].map((c) => c!.replyIndex)).toEqual([1, 0, 2]);
+    expect(hr.choices.right!.recommended).toBe(true);
+    expect(hr.implicitRecommended).toBeUndefined();
+    // multi: true keeps agent order with the explicit mark in place.
+    const ask = buildQuestionCard({ prompt: "どうしますか？", options: [{ label: "公開する" }, { label: "やめる" }, { label: "延期" }], recommended: 1, multi: true }, 0);
+    expect([ask.choices.right, ask.choices.left, ask.choices.up].map((c) => [c!.replyIndex, c!.recommended])).toEqual([[0, false], [1, true], [2, false]]);
     expect(buildQuestionCard({ prompt: "（複数選択可）", options: OPTS.slice(0, 1) }, 0).multi).toBeUndefined();
     expect(buildQuestionCard({ prompt: "どれか1つ選んでください（複数選択可）", options: OPTS }, 0).multi).toBeUndefined();
     expect(buildQuestionCard({ prompt: "x", options: OPTS.slice(0, 1), multi: true }, 0).multi).toBeUndefined();
@@ -182,6 +211,11 @@ describe("Orca message: multiBy notes, subject, trailer", () => {
     expect(machine(owner.body).answers[0].multiBy).toBe("owner");
     const hint = decide(inboxCard({ question: "入れたい機能は？（複数選択可）", options: OPTS.slice(0, 3) }), [{ q: 0, options: [1, 2] }]);
     expect(hint.body).toContain("は multi 指定がありませんでしたが、文面（複数選択可）に従って複数を選びました（2 件）。");
+    // The note quotes the wording that actually matched (asker's casing, one line).
+    const en = decide(inboxCard({ question: "Which add-ons ship next? Select all that apply.", options: OPTS.slice(0, 3) }), [{ q: 0, options: [0, 1] }]);
+    expect(en.body).toContain("文面（Select all that apply）に従って複数を選びました（2 件）。");
+    const ja = decide(inboxCard({ question: "残したい機能をいくつでも選んでください", options: OPTS.slice(0, 3) }), [{ q: 0, options: [0, 2] }]);
+    expect(ja.body).toContain("文面（いくつでも）に従って複数を選びました（2 件）。");
     expect(machine(hint.body).answers[0].multiBy).toBe("hint");
     // A single checked option on an owner opt-in needs no note.
     expect(decide(singleCard(), [{ q: 0, options: [1] }]).body).not.toContain("※");
@@ -415,6 +449,56 @@ describe("client multi helpers (card-view)", () => {
     cv.toggleChecked(card, ui, 0, 0);
     expect(ui.picks[0]).toEqual({ q: 0, options: [0, 1] });
     expect(cv.selectedCommentPick(card, ui)).toBeNull();
+  });
+
+  test("hint card: multi rows in agent order, no implicit 推奨, 単一に戻す lands on 右 = 推奨", () => {
+    const opts = [{ label: "公開する" }, { label: "やめる" }, { label: "延期" }];
+    const card = inboxCard({ question: "どうしますか？（複数選択可）", options: opts, recommended: 1 });
+    const ui = cv.newCardUi();
+    expect(cv.multiActive(card, ui, 0)).toBe(true);
+    expect(cv.multiRowsOf(card, 0).map((c) => c.replyIndex)).toEqual([0, 1, 2]);
+    expect(cv.multiRowsOf(card, 0).map((c) => cv.multiShowsRecommended(card, 0, c))).toEqual([false, true, false]);
+    // Back to single without checks: the default selection is the right edge = 推奨 (やめる).
+    cv.toggleMultiMode(card, ui, 0);
+    expect(cv.selectedOptionFor(card, ui)!.choice.label).toBe("やめる");
+    expect(card.choices.right!.label).toBe("やめる");
+    // With checks [2, 0]: the lowest replyIndex (公開する) becomes the single selection.
+    const u2 = cv.newCardUi();
+    cv.toggleChecked(card, u2, 0, 2);
+    cv.toggleChecked(card, u2, 0, 0);
+    cv.toggleMultiMode(card, u2, 0);
+    expect(cv.selectedOptionFor(card, u2)!.choice.label).toBe("公開する");
+    // No explicit recommended: rows show no 推奨 badge; single mode keeps the default one on the right.
+    const plain = inboxCard({ question: "どうしますか？（複数選択可）", options: opts });
+    expect(cv.multiRowsOf(plain, 0).some((c) => cv.multiShowsRecommended(plain, 0, c))).toBe(false);
+    expect(plain.choices.right!.recommended).toBe(true);
+  });
+
+  test("sequence: the multi pill never replaces a saved comment answer (ON → OFF keeps it)", () => {
+    const card = inboxCard({ questions: [{ prompt: "公開日は？", options: [{ label: "今週" }, { label: "来週" }] }, { prompt: "告知先は？", options: [{ label: "ブログ" }, { label: "メール" }, { label: "フォーラム" }] }, { prompt: "旧版は？", options: [{ label: "残す" }, { label: "止める" }] }] });
+    const ui = cv.newCardUi();
+    ui.picks[0] = { q: 0, dir: "right" };
+    ui.step = 1;
+    // Owner opted in, checked row 1, unchecked it, then answered the step in words.
+    cv.toggleMultiMode(card, ui, 1);
+    cv.toggleChecked(card, ui, 1, 1);
+    cv.toggleChecked(card, ui, 1, 1);
+    cv.toggleChecked(card, ui, 1, 1);
+    cv.toggleMultiMode(card, ui, 1);
+    const pick: AnswerPick = { q: 1, comment: "自分の言葉の回答" };
+    ui.picks[1] = pick;
+    ui.selected[1] = pick;
+    // Pill ON → OFF without touching a checkbox: the comment answer stays saved and selected.
+    cv.toggleMultiMode(card, ui, 1);
+    expect(ui.picks[1]).toEqual(pick);
+    expect(cv.commentAnswerOf(ui, 1)).toEqual(pick as never);
+    cv.toggleMultiMode(card, ui, 1);
+    expect(ui.picks[1]).toEqual(pick);
+    expect(cv.selectedCommentPick(card, ui)).toEqual(pick as never);
+    // A real checkbox press in multi mode does switch the step back to options.
+    cv.toggleMultiMode(card, ui, 1);
+    cv.toggleChecked(card, ui, 1, 2);
+    expect(ui.picks[1]).toEqual({ q: 1, options: [1, 2] });
   });
 
   test("reconcileAskRound resets multi state on a new ask", () => {

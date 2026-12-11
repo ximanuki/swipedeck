@@ -279,12 +279,13 @@ export function answerShortLabelOf(a: ResolvedAnswer): string {
  * The line telling the bot that a multi-select answer came to a question it asked as single select
  * (only for 2+ picks; an asker who set `multi: true` needs no note).
  */
-export function multiNoteLine(prompt: string, a: ResolvedAnswer): string | null {
+export function multiNoteLine(prompt: string, a: ResolvedAnswer, hintPhrase?: string): string | null {
   if (!a.multi || a.multi.length < 2 || !a.multiBy || a.multiBy === "ask") return null;
   const p = promptOneLine(prompt, 80);
-  return a.multiBy === "owner"
-    ? `※ 「${p}」は単一選択として出されましたが、オーナーが複数を選びました（${a.multi.length} 件）。`
-    : `※ 「${p}」は multi 指定がありませんでしたが、文面（複数選択可）に従って複数を選びました（${a.multi.length} 件）。`;
+  if (a.multiBy === "owner") return `※ 「${p}」は単一選択として出されましたが、オーナーが複数を選びました（${a.multi.length} 件）。`;
+  // The wording that made it multi, as matched (one line, no control characters, bounded).
+  const phrase = promptOneLine(hintPhrase ?? "", 40) || "複数選択可";
+  return `※ 「${p}」は multi 指定がありませんでしたが、文面（${phrase}）に従って複数を選びました（${a.multi.length} 件）。`;
 }
 
 export function formatAnswerMessage(
@@ -312,7 +313,7 @@ export function formatAnswerMessage(
     lines.push(numbered ? `${q + 1}. ${prompt} → ${answer}` : `${prompt} → ${answer}`);
   }
   const multiNotes = answers.flatMap((a) => {
-    const line = multiNoteLine(card.questions[a.q]?.prompt || card.question || card.title, a);
+    const line = multiNoteLine(card.questions[a.q]?.prompt || card.question || card.title, a, card.questions[a.q]?.multiHintPhrase);
     return line ? [line] : [];
   });
   if (multiNotes.length) lines.push(...multiNotes);

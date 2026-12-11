@@ -1,7 +1,8 @@
 // Deck keyboard map: Esc closes the top sheet / drawer / viewer; arrows decide (or page the viewer);
 // Enter / Space open the viewer unless a control has focus; [ ] switch cards; ⌘Z / Ctrl+Z / u undo.
-// Multi-select steps: 1-8 toggle the n-th option, x toggles the focused row, ↑ / ↓ move the focus,
-// → commits the checked set, ← only explains; m toggles multi mode (single-select steps too).
+// Multi-select steps: 1–9 toggle rows in on-screen order (agent order), x / Space toggle the focused row,
+// ↑ / ↓ move the focus, → commits the checked set, ← only explains; m toggles multi mode (single-select
+// steps too).
 
 import type { Direction } from "../shared/types";
 import type { FullscreenController } from "./fullscreen";
@@ -74,7 +75,8 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     const dir = ARROWS[e.key];
     const m = d.multi;
     const multiOn = !!m && m.active();
-    const multiKey = /^[1-8]$/.test(e.key) || e.key === "x" || e.key === "X" || e.key === "m" || e.key === "M";
+    // Number keys follow the rows on screen (agent order); Space toggles the focused row in multi mode only.
+    const multiKey = /^[1-9]$/.test(e.key) || e.key === "x" || e.key === "X" || e.key === "m" || e.key === "M" || (multiOn && e.key === " ");
     if (m && (multiKey || (multiOn && dir))) {
       // ⌘ / Ctrl / Alt combos are OS / browser shortcuts; a held key auto-repeats (never flicker a check).
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -94,7 +96,7 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
         if (d.hasChoice("right")) d.commit("right");
         else m.guide();
       } else if (dir === "left") m.guide();
-      else if (e.key === "x" || e.key === "X") m.toggleFocused();
+      else if (e.key === "x" || e.key === "X" || e.key === " ") m.toggleFocused();
       else m.toggleOption(Number(e.key) - 1);
       return;
     }
