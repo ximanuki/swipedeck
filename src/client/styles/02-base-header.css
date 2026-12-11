@@ -112,6 +112,7 @@ h1, h2, h3 { font-feature-settings: "palt"; }
   min-height: 36px;
   padding: 0;
   border-radius: var(--r-pill);
+  corner-shape: round;
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--ink-secondary);

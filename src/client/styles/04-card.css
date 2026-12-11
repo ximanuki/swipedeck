@@ -13,7 +13,8 @@
   background: var(--card);
   color: var(--ink-primary);
   border: 1px solid var(--border);
-  border-radius: var(--r-card);
+  border-radius: calc(var(--r-card) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   box-shadow: var(--card-shadow);
   touch-action: none;
   cursor: grab;
@@ -75,6 +76,7 @@
   align-items: center;
   padding: 1.5px 7px;
   border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border-strong);
   font-family: var(--font-mono);
   font-size: 9px;
@@ -90,6 +92,7 @@
   height: 4px;
   flex: none;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--needs-you-orange);
 }
 .card-countdown[data-expired="true"] { border-style: dashed; }
@@ -117,6 +120,7 @@
   height: 15px;
   padding: 0 6px;
   border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border);
   background: var(--well);
   color: var(--ink-secondary);
@@ -159,6 +163,7 @@
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border);
   background: var(--well);
   color: var(--ink-secondary);
@@ -191,7 +196,8 @@
   justify-content: space-between;
   gap: 8px;
   padding: 5.5px 10px;
-  border-radius: var(--r-well);
+  border-radius: calc(var(--r-well) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--well);
   border: 1px solid var(--border);
   color: var(--ink-primary);
@@ -208,7 +214,8 @@
 .signal-dot {
   width: 5.5px;
   height: 5.5px;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   background: var(--signal-red);
   display: inline-block;
   flex: none;
@@ -227,7 +234,8 @@
   min-height: 76px;
   max-height: 36%;
   width: 100%;
-  border-radius: var(--r-opt);
+  border-radius: calc(var(--r-opt) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   overflow: hidden;
   background: var(--well);
   border: 1px solid var(--border);
@@ -246,6 +254,7 @@
   bottom: 7px;
   padding: 2.5px 8px;
   border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
   background: rgba(20, 20, 20, 0.78);
   color: #F4F4F4;
   font-size: 9.5px;
@@ -301,7 +310,8 @@
   flex: none;
   width: 126px;
   height: 94px;
-  border-radius: var(--r-opt);
+  border-radius: calc(var(--r-opt) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--well);
   border: 1px solid var(--border);
   overflow: hidden;
@@ -342,7 +352,8 @@
   bottom: 6px;
   z-index: 2;
   padding: 2px 6.5px;
-  border-radius: var(--r-tag);
+  border-radius: calc(var(--r-tag) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: rgba(14, 14, 14, 0.86);
   color: #F4F4F4;
   font-family: var(--font-mono);
@@ -363,7 +374,8 @@
   transform: translate(-50%, -50%);
   width: 30px;
   height: 30px;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   background: rgba(20, 20, 20, 0.82);
   color: #F4F4F4;
   border: 1px solid rgba(255, 255, 255, 0.28);
@@ -384,7 +396,8 @@
   width: 38px;
   height: 38px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   border: none;
   background: var(--cta-bg);
   color: var(--cta-ink);
@@ -421,6 +434,7 @@
   height: 30px;
   padding: 0 9px;
   border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border-strong);
   background: var(--card);
   color: var(--ink-primary);
@@ -470,6 +484,7 @@
   min-height: 28px;
   padding: 4px 10px;
   border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
   background: var(--well);
   border: 1px solid var(--border);
   color: var(--ink-primary);
@@ -519,7 +534,8 @@
   font-size: calc(9.2px * var(--font-scale));
   font-weight: 700;
   padding: 1.5px 5.5px;
-  border-radius: var(--r-tag);
+  border-radius: calc(var(--r-tag) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--tag-neutral-bg);
   color: var(--tag-neutral-ink);
   line-height: 1.35;
@@ -540,7 +556,8 @@
 .l1-terms {
   margin: 0;
   padding: 6px 9.5px;
-  border-radius: var(--r-well);
+  border-radius: calc(var(--r-well) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--well);
   border: 1px solid var(--border);
   display: flex;
@@ -574,7 +591,8 @@
   display: inline-block;
   margin-right: 4px;
   padding: 0.5px 5px;
-  border-radius: var(--r-tag);
+  border-radius: calc(var(--r-tag) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--tag-neutral-bg);
   color: var(--tag-neutral-ink);
   font-size: calc(9px * var(--font-scale));
@@ -585,6 +603,7 @@
   height: 20px;
   padding: 0 7px;
   border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border-strong);
   background: var(--card);
   color: var(--ink-primary);
@@ -604,7 +623,8 @@
 .seq-bar { display: flex; align-items: center; gap: 7px; }
 .seq-step {
   padding: 2px 8px;
-  border-radius: var(--r-tag);
+  border-radius: calc(var(--r-tag) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--cta-bg);
   color: var(--cta-ink);
   font-family: var(--font-mono);
@@ -613,7 +633,7 @@
   font-variant-numeric: tabular-nums;
 }
 .seq-dots { display: flex; gap: 4px; }
-.seq-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+.seq-dots i { width: 6px; height: 6px; border-radius: 50%; corner-shape: round; background: var(--border-strong); }
 .seq-dots i.done { background: var(--ink-secondary); }
 .seq-dots i.now { background: var(--ink-primary); }
 .seq-back {
@@ -621,6 +641,7 @@
   height: 24px;
   padding: 0 8px;
   border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border);
   background: var(--well);
   color: var(--ink-secondary);
@@ -635,7 +656,8 @@
 .seq-done .sd-badge {
   flex: none;
   padding: 0.5px 5px;
-  border-radius: var(--r-tag);
+  border-radius: calc(var(--r-tag) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--tag-neutral-bg);
   color: var(--tag-neutral-ink);
   font-size: calc(9px * var(--font-scale));
@@ -675,7 +697,8 @@
 .card-code-block {
   flex: none;
   min-width: 0;
-  border-radius: var(--r-opt);
+  border-radius: calc(var(--r-opt) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border);
   background: var(--well);
   overflow: hidden;
@@ -696,7 +719,7 @@
 .code-summary::-webkit-details-marker { display: none; }
 .code-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-lang, .code-count { flex: none; }
-.code-lang { padding: 1px 5px; border: 1px solid var(--border); border-radius: var(--r-tag); }
+.code-lang { padding: 1px 5px; border: 1px solid var(--border); border-radius: calc(var(--r-tag) * var(--corner-k)); corner-shape: var(--corner-curve, round); }
 .card-code-block[open] .code-summary { border-bottom: 1px solid var(--border); }
 .code-pre {
   margin: 0;
@@ -726,5 +749,5 @@
 .code-pre .diff-add { color: var(--ink-primary); background: color-mix(in srgb, var(--ink-primary) 7%, transparent); }
 .code-pre .diff-del { color: var(--ink-secondary); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-secondary) 45%, transparent); }
 .code-pre .diff-hunk { color: var(--ink-muted); }
-.seq-dots i.via-multi { border-radius: 2px; }
+.seq-dots i.via-multi { border-radius: calc(2px * var(--corner-k)); corner-shape: var(--corner-curve, round); }
 .seq-done.is-multi { font-variant-numeric: tabular-nums; }

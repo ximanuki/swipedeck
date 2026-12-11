@@ -9,6 +9,7 @@
   width: 28px;
   min-width: 28px;
   padding: 0;
+  corner-shape: round;
 }
 .pill-snooze svg {
   display: block;
@@ -20,6 +21,7 @@
   max-width: 196px;
   padding: 0 9px;
   border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border-strong);
   background: var(--card);
   color: var(--ink-primary);
@@ -50,7 +52,8 @@
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: calc(7px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--well);
   border: 1px solid var(--border);
   flex: none;
@@ -59,7 +62,8 @@
   height: 21px;
   padding: 0 8px;
   border: none;
-  border-radius: 5px;
+  border-radius: calc(5px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: transparent;
   color: var(--ink-secondary);
   font-size: 9.5px;
@@ -75,7 +79,8 @@
 .cmp-slider {
   position: relative;
   width: 100%;
-  border-radius: var(--r-opt);
+  border-radius: calc(var(--r-opt) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border-strong);
   background: var(--well);
   overflow: hidden;
@@ -142,7 +147,8 @@
   transform: translate(-50%, -50%);
   width: 34px;
   height: 34px;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   background: #17171a;
   color: #f4f4f4;
   border: 1.5px solid rgba(255, 255, 255, 0.9);
@@ -169,6 +175,7 @@
   max-width: 46%;
   padding: 2.5px 9px;
   border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
   background: rgba(16, 16, 18, 0.8);
   color: #f4f4f4;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -194,6 +201,7 @@
   height: 25px;
   padding: 0 8px;
   border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid rgba(255, 255, 255, 0.24);
   background: rgba(16, 16, 18, 0.84);
   color: #f4f4f4;
@@ -217,7 +225,8 @@
   gap: 4px;
   min-width: 0;
   padding: 2px 6px 2px 7px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border);
   background: var(--well);
 }
@@ -260,7 +269,8 @@
 .cmp-pair-select:focus-visible {
   outline: 2px solid var(--selected-accent-bar);
   outline-offset: 1px;
-  border-radius: 4px;
+  border-radius: calc(4px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
 }
 
 .fs-compare-shell {
@@ -294,7 +304,8 @@
   max-width: 360px;
   margin-top: 2px;
   padding: 10px 11px;
-  border-radius: var(--r-opt);
+  border-radius: calc(var(--r-opt) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--well);
   border: 1px solid var(--border);
   text-align: left;
@@ -321,6 +332,7 @@
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
   border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
   background: var(--card);
   border: 1px solid var(--border);
   color: var(--ink-primary);
@@ -338,7 +350,8 @@
   align-items: flex-start;
   gap: 8px;
   padding: 7px 9px;
-  border-radius: 9px;
+  border-radius: calc(9px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--card);
   border: 1px solid var(--border);
 }
@@ -355,6 +368,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--ink-primary);
   box-shadow: 0 0 0 1.5px var(--card);
   animation: qz-work-pulse 2.2s ease-in-out infinite;
@@ -404,6 +418,7 @@
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
   background: var(--well);
   border: 1px solid var(--border);
   color: var(--ink-secondary);
@@ -434,6 +449,7 @@
   display: inline-flex;
   align-items: center;
   border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border);
   background: var(--sheet-well-bg);
   overflow: hidden;
@@ -497,7 +513,8 @@
   min-width: 0;
   height: 32px;
   padding: 0 9px;
-  border-radius: var(--r-opt);
+  border-radius: calc(var(--r-input) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border-strong);
   background: var(--card);
   color: var(--ink-primary);
@@ -525,7 +542,8 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 4px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: calc(var(--r-control) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: var(--well);
   border: 1px solid var(--border);
 }
@@ -534,7 +552,8 @@
   height: 31px;
   padding: 0 8px;
   border: none;
-  border-radius: 7px;
+  border-radius: calc(7px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   background: transparent;
   color: var(--ink-secondary);
   font-size: 10.5px;
@@ -577,6 +596,7 @@
   max-width: 100%;
   padding: 3px 9px;
   border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border-strong);
   background: var(--card);
   color: var(--ink-primary);
@@ -590,7 +610,8 @@
   flex: none;
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: 50%;
+  corner-shape: round;
   background: var(--ink-primary);
 }
 .qr-status-pill[data-reachability="local_only"]::before {
@@ -601,7 +622,8 @@
 .qr-notice {
   margin: 0;
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: calc(9px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--ink-primary);
@@ -615,7 +637,8 @@
   flex-direction: column;
   gap: 3px;
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: calc(9px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border-strong);
   border-left: 3px solid var(--ink-primary);
   background: var(--well);
@@ -644,7 +667,8 @@
   justify-content: center;
   min-height: 152px;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: calc(var(--r-control) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border-strong);
   background: #ffffff;
   color: #141414;
@@ -681,7 +705,8 @@
   width: 100%;
   min-height: 38px;
   padding: 8px 14px;
-  border-radius: 10px;
+  border-radius: calc(var(--r-control) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--cta-bg);
   background: var(--cta-bg);
   color: var(--cta-ink);
@@ -700,7 +725,8 @@
 .qr-demo-error {
   margin: 0;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border-strong);
   background: var(--well);
   color: var(--ink-secondary);
@@ -717,7 +743,8 @@
   justify-content: space-between;
   gap: 8px;
   padding: 7px 9px;
-  border-radius: 9px;
+  border-radius: calc(9px * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border);
   background: var(--card);
 }
@@ -733,6 +760,7 @@
   height: 28px;
   padding: 0 11px;
   border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
   border: 1px solid var(--border-strong);
   background: var(--well);
   color: var(--ink-primary);

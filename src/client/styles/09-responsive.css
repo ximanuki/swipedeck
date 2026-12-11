@@ -73,7 +73,7 @@
     bottom: calc(58px + var(--sab));
     padding: 5px 8px 5px;
     gap: 4px 6px;
-    border-radius: 13px;
+    border-radius: calc(13px * var(--corner-k));
   }
   body.undo-open .arena { padding-bottom: 60px; }
   .undo-toast .ut-av { display: none; }
@@ -104,7 +104,7 @@
   .fs-video-shell { padding-top: calc(50px + var(--sat)); padding-bottom: calc(134px + var(--sab)); gap: 6px; }
   .fs-video { max-height: calc(100dvh - 246px); }
   .fs-audio-shell { padding-top: calc(50px + var(--sat)); padding-bottom: calc(134px + var(--sab)); }
-  .au-panel { padding: 11px 12px 10px; gap: 7px; border-radius: 14px; }
+  .au-panel { padding: 11px 12px 10px; gap: 7px; border-radius: calc(14px * var(--corner-k)); }
   .au-name { font-size: 13px; }
   .au-wave { height: 36px; padding: 6px 8px; }
   .au-time { font-size: 11px; }

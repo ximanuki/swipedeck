@@ -58,6 +58,15 @@
   --r-tag: 6px;
   --r-btn: 999px;
   --r-sheet: 22px;
+  --r-toast: 16px;
+  --r-check: 4px;
+  --r-control: 10px;
+  --r-badge: 6px;
+  --r-input: 12px;
+  --r-dock: 999px;
+  --corner-k: 1;
+  --corner-curve: round;
+  --corner-curve-pill: round;
   --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 10px 26px rgba(0, 0, 0, 0.10);
   --opt-shadow: none;
   --opt-sel-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
@@ -136,5 +145,16 @@ html[data-scheme="custom"][data-surface="light"] {
   --cta-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
   --dock-shadow: 0 8px 22px rgba(0, 0, 0, 0.10);
   --scrim: linear-gradient(180deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.36) 44%, rgba(0, 0, 0, 0.48) 100%);
+}
+
+/* Native CSS continuous curvature corners (Apple kCACornerCurveContinuous calibration).
+   Fallback browsers keep --corner-k: 1 and round corners with identical diagonal inset (~0.293r).
+   Supporting engines upgrade to superellipse(1.4) x 1.26 (rectangles) and superellipse(1.25) (pills). */
+@supports (corner-shape: superellipse(2)) {
+  :root {
+    --corner-k: 1.26;
+    --corner-curve: superellipse(1.4);
+    --corner-curve-pill: superellipse(1.25);
+  }
 }
 
