@@ -1,6 +1,6 @@
 // SANDBOX deck: 100% synthetic OSS demo asks illustrating every SWIPEDECK card shape
 // (3-layer plain summary, irreversible hold-to-confirm, 6-item mixed multimedia, 2- and 4-step
-// sequences, and 2/3/4-option layouts). Nothing here is ever sent anywhere.
+// sequences, 2/3/4-option layouts and a multi-select checklist). Nothing here is ever sent anywhere.
 
 import type { BotStatus, Card, MediaAsset } from "../shared/types";
 import { mapItemToCard, type RawEvent, type RawItem } from "./orca-adapter";
@@ -9,6 +9,7 @@ import editorial100Seq from "./demo-asks/editorial-100-seq.json";
 import editorial100 from "./demo-asks/editorial-100.json";
 import ops14 from "./demo-asks/ops-14.json";
 import release93 from "./demo-asks/release-93.json";
+import multiSelect120 from "./demo-asks/multi-select-120.json";
 
 interface DemoAsk {
   botName: string;
@@ -146,6 +147,7 @@ const DECK: Array<{ key: string; src: DemoAsk; media?: MediaAsset[] }> = [
   { key: "ops-14", src: ops14 as DemoAsk },
   { key: "editorial-100", src: editorial100 as DemoAsk },
   { key: "editorial-100-seq", src: editorial100Seq as DemoAsk },
+  { key: "multi-select-120", src: multiSelect120 as DemoAsk },
 ];
 
 export const SANDBOX_BOTS: BotStatus[] = [
@@ -153,6 +155,7 @@ export const SANDBOX_BOTS: BotStatus[] = [
   { id: "sandbox-design", name: "DesignBot", paused: false, chats: 2, needsYou: 2, inProgress: 0, led: "needs-you" },
   { id: "sandbox-ops", name: "OpsBot", paused: false, chats: 4, needsYou: 1, inProgress: 1, led: "needs-you" },
   { id: "sandbox-editorial", name: "EditorialBot", paused: false, chats: 2, needsYou: 2, inProgress: 0, led: "needs-you" },
+  { id: "sandbox-planner", name: "PlannerBot", paused: false, chats: 1, needsYou: 1, inProgress: 0, led: "needs-you" },
   { id: "sandbox-build", name: "BuildBot", paused: false, chats: 1, needsYou: 0, inProgress: 1, led: "in-progress" },
 ];
 

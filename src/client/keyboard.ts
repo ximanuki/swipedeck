@@ -1,5 +1,7 @@
 // Deck keyboard map: Esc closes the top sheet / drawer / viewer; arrows decide (or page the viewer);
 // Enter / Space open the viewer unless a control has focus; [ ] switch cards; ⌘Z / Ctrl+Z / u undo.
+// Multi-select steps: 1-8 toggle the n-th option, x toggles the focused row, ↑ / ↓ move the focus,
+// → commits the checked set, ← only explains; m toggles multi mode (single-select steps too).
 
 import type { Direction } from "../shared/types";
 import type { FullscreenController } from "./fullscreen";
@@ -16,6 +18,18 @@ export interface DeckKeyDeps {
   openViewer: () => boolean;
   navigate: (delta: -1 | 1) => void;
   undo: () => void;
+  /** Multi-select keys (all optional: without them the deck keys behave exactly as before). */
+  multi?: {
+    active: () => boolean;
+    /** True right after the card in view swapped its ask (M1 settle window): keys are refused. */
+    settling: () => boolean;
+    onSettling: () => void;
+    toggleOption: (displayIndex: number) => void;
+    toggleFocused: () => void;
+    moveFocus: (delta: -1 | 1) => void;
+    toggleMode: () => boolean;
+    guide: () => void;
+  };
 }
 
 const ARROWS: Record<string, Direction> = { ArrowRight: "right", ArrowLeft: "left", ArrowUp: "up", ArrowDown: "down" };
@@ -58,6 +72,32 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     // Enter / Space on a focused control is that control's own action, never "open the viewer".
     if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement | null)?.closest?.("a[href], button, input, textarea, select, [data-tap], [data-hold-confirm]")) return;
     const dir = ARROWS[e.key];
+    const m = d.multi;
+    const multiOn = !!m && m.active();
+    const multiKey = /^[1-8]$/.test(e.key) || e.key === "x" || e.key === "X" || e.key === "m" || e.key === "M";
+    if (m && (multiKey || (multiOn && dir))) {
+      // ⌘ / Ctrl / Alt combos are OS / browser shortcuts; a held key auto-repeats (never flicker a check).
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "m" || e.key === "M") {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (m.settling()) return m.onSettling();
+        m.toggleMode();
+        return;
+      }
+      if (!multiOn) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (m.settling()) return m.onSettling();
+      if (dir === "up" || dir === "down") m.moveFocus(dir === "up" ? -1 : 1);
+      else if (dir === "right") {
+        if (d.hasChoice("right")) d.commit("right");
+        else m.guide();
+      } else if (dir === "left") m.guide();
+      else if (e.key === "x" || e.key === "X") m.toggleFocused();
+      else m.toggleOption(Number(e.key) - 1);
+      return;
+    }
     if (dir) {
       // ⌘← / Ctrl+→ / Alt+← are OS / browser shortcuts, never a decision: leave them untouched.
       if (e.metaKey || e.ctrlKey || e.altKey) return;

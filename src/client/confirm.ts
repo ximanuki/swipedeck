@@ -3,7 +3,7 @@
 
 import type { AnswerPick, Card, Direction } from "../shared/types";
 import { HOLD_MS } from "../shared/answer";
-import { confirmModeFor, selectedCommentPick, selectedOptionFor, type CardUi } from "./card-view";
+import { confirmModeFor, multiActive, multiPickOf, selectedCommentPick, selectedOptionFor, type CardUi } from "./card-view";
 import type { Fx } from "./fx";
 
 export interface ConfirmDeps {
@@ -14,6 +14,8 @@ export interface ConfirmDeps {
   pickAnswer: (card: Card, pick: AnswerPick, flyDir: Direction, inFs: boolean, alreadyHeld: boolean) => void;
   /** The card in view kept its id but now carries a different ask: the press was dropped. */
   onAskChanged?: () => void;
+  /** Multi-select with nothing checked: the press only explains what to do. */
+  onMultiEmpty?: () => void;
 }
 
 /** After the card in view swaps its ask, the confirm pill ignores presses for this long. */
@@ -225,6 +227,14 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
     const commentPick = selectedCommentPick(card, ui);
     if (commentPick) {
       d.pickAnswer(card, commentPick, "right", false, false);
+      return;
+    }
+    // Multi-select: every checked option of the step goes as one answer (an irreversible one routes
+    // through the 押さえて確定 sheet in finalize); nothing checked never sends.
+    if (multiActive(card, ui, ui.step)) {
+      const pick = multiPickOf(card, ui, ui.step);
+      if (!pick) d.onMultiEmpty?.();
+      else d.pickAnswer(card, pick, "right", false, false);
       return;
     }
     const sel = selectedOptionFor(card, ui);

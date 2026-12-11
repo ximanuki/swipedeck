@@ -33,7 +33,7 @@ import { isValidBotName } from "../shared/bot-name";
 import { REASON_JA } from "../shared/clarify";
 import { sanitizeHttpUrl } from "../shared/links";
 import { MAX_ANSWERS } from "../shared/answer";
-import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, QuestionContext, Reversible, Term } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, MultiBy, QuestionContext, Reversible, Term } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
 
 // ---------------------------------------------------------------------------
@@ -122,6 +122,14 @@ export interface InboxAnswer {
   /** "comment" for a free-comment answer (then `option` is null and `label` / `comment` hold the text). */
   via?: "comment";
   comment?: string;
+  /** Multi-select answer: `option` is null, `label` joins the labels with ", ". */
+  multi?: true;
+  /** Multi-select: the chosen option indices, agent order. */
+  options?: number[];
+  /** Multi-select: the chosen labels, same order as `options`. */
+  labels?: string[];
+  /** Who made it multi: "ask" (multi: true), "hint" (the prompt's wording) or "owner" (the owner's toggle). */
+  multiBy?: MultiBy;
 }
 
 export interface InboxResolution {
@@ -196,7 +204,7 @@ export interface InboxAskView {
   status: InboxStatus;
   createdAt: number;
   updatedAt: number;
-  questions: Array<{ prompt: string; options: InboxOptionView[]; recommended?: number }>;
+  questions: Array<{ prompt: string; options: InboxOptionView[]; recommended?: number; multi?: true }>;
   media: Array<{ name: string; attached: boolean }>;
   links: CardLink[];
   session?: string;
@@ -361,6 +369,14 @@ function checkExpiry(expiresAt: unknown, timeoutSeconds: unknown, now: number): 
   return undefined;
 }
 
+/** `multi`: true (2+ options) or absent; false / null mean single select. */
+function checkMulti(v: unknown, count: number, field: string): true | undefined {
+  if (v === undefined || v === null || v === false) return undefined;
+  if (v !== true) throw bad(`${field} must be a boolean`);
+  if (count < 2) throw bad(`${field} needs at least 2 options`);
+  return true;
+}
+
 function checkRecommended(v: unknown, count: number, field: string): number | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v >= count) throw bad(`${field} must be an option index (0..${Math.max(0, count - 1)})`);
@@ -490,11 +506,11 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
   const reassurance = reassuranceRaw && oneLine(reassuranceRaw) ? oneLine(reassuranceRaw) : undefined;
   const terms = checkTerms(b.terms);
 
-  const hasSingle = b.question !== undefined || b.options !== undefined || b.recommended !== undefined;
-  if (hasSingle && b.questions !== undefined) throw bad("send either question/options/recommended or questions, not both");
+  const hasSingle = b.question !== undefined || b.options !== undefined || b.recommended !== undefined || b.multi !== undefined;
+  if (hasSingle && b.questions !== undefined) throw bad("send either question/options/recommended/multi or questions, not both");
   const questions: RawAskQuestion[] = [];
   if (b.questions !== undefined && b.questions !== null) {
-    if (!Array.isArray(b.questions)) throw bad("questions must be an array of { prompt, options?, recommended? }");
+    if (!Array.isArray(b.questions)) throw bad("questions must be an array of { prompt, options?, recommended?, multi? }");
     if (b.questions.length > INBOX_QUESTIONS_MAX) throw bad(`questions: at most ${INBOX_QUESTIONS_MAX} per card`);
     b.questions.forEach((q, i) => {
       if (!q || typeof q !== "object") throw bad(`questions[${i}] must be an object`);
@@ -502,15 +518,17 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
       if (typeof r.prompt !== "string" || !r.prompt.trim()) throw bad(`questions[${i}].prompt must be a non-empty string`);
       const options = checkOptions(r.options, `questions[${i}].options`);
       const recommended = checkRecommended(r.recommended, options.length, `questions[${i}].recommended`);
-      questions.push({ prompt: r.prompt.trim(), options, ...(recommended !== undefined ? { recommended } : {}) });
+      const multi = checkMulti(r.multi, options.length, `questions[${i}].multi`);
+      questions.push({ prompt: r.prompt.trim(), options, ...(recommended !== undefined ? { recommended } : {}), ...(multi ? { multi } : {}) });
     });
   } else if (hasSingle) {
     const prompt = optString(b.question, "question");
     const options = checkOptions(b.options, "options");
     const recommended = checkRecommended(b.recommended, options.length, "recommended");
+    const multi = checkMulti(b.multi, options.length, "multi");
     // Options without a question: the card asks the decision itself (or the title).
     const p = (prompt ?? "").trim() || decide || t;
-    questions.push({ prompt: p, options, ...(recommended !== undefined ? { recommended } : {}) });
+    questions.push({ prompt: p, options, ...(recommended !== undefined ? { recommended } : {}), ...(multi ? { multi } : {}) });
   }
 
   const media = checkMediaInput(b.media);
@@ -820,7 +838,14 @@ export class GenericInbox {
         ...rec,
         agent: sanitizeAgentName(rec.agent),
         terms: Array.isArray(rec.terms) ? rec.terms : [],
-        questions: Array.isArray(rec.questions) ? rec.questions.slice(0, INBOX_QUESTIONS_MAX) : [],
+        // `multi` survives only as `true` (never trust the file more than a request).
+        questions: Array.isArray(rec.questions)
+          ? rec.questions.slice(0, INBOX_QUESTIONS_MAX).map((q) => {
+              if (!q || typeof q !== "object" || !("multi" in q) || q.multi === true) return q;
+              const { multi: _drop, ...rest } = q;
+              return rest;
+            })
+          : [],
         media: Array.isArray(rec.media) ? rec.media.filter((m) => m && typeof m.path === "string") : [],
         // Links are re-sanitized: the file is ours, but never trust it more than a request.
         links: Array.isArray(rec.links) ? rec.links.flatMap((l) => (l && typeof l.url === "string" && sanitizeHttpUrl(l.url) ? [{ kind: String(l.kind ?? "link"), title: String(l.title ?? ""), url: sanitizeHttpUrl(l.url)! }] : [])) : [],
@@ -917,6 +942,7 @@ export class GenericInbox {
         prompt: String(q.prompt ?? ""),
         options: (q.options ?? []).map((o) => optionView(o)),
         ...(q.recommended !== undefined ? { recommended: q.recommended } : {}),
+        ...(q.multi === true ? { multi: true as const } : {}),
       })),
       // Pending: whether each file passed the media policy. Settled: no longer served.
       media: rec.media.map((m, i) => ({ name: m.name, attached: rec.status === "pending" && attached?.[i] === true })),
@@ -1155,10 +1181,14 @@ export class GenericInbox {
     this.settle(rec, {
       status: "answered",
       summary: built.body.trim(),
-      answers: built.answers.map(({ q, choice, comment }): InboxAnswer => {
+      answers: built.answers.map(({ q, choice, comment, multi, multiBy }): InboxAnswer => {
         const prompt = card.questions[q]?.prompt || card.question || card.title;
         // A per-question free comment: the owner's own words instead of one of the agent's options.
         if (comment !== undefined) return { q, prompt, option: null, label: comment, kind: "comment", via: "comment", comment };
+        // Several options at once: `label` is Orca's own "A, B" wording; the arrays are authoritative.
+        if (multi) {
+          return { q, prompt, option: null, label: choice.label, kind: "reply", multi: true, options: multi.map((c) => c.replyIndex!), labels: multi.map((c) => c.label), ...(multiBy ? { multiBy } : {}) };
+        }
         return { q, prompt, option: choice.replyIndex, label: choice.label, kind: choice.kind };
       }),
       note: note || null,

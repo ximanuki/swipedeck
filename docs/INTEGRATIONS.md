@@ -86,6 +86,7 @@ stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロト
 
 - **構造化選択肢（`options[]`）**：従来の `detail` 文字列（日本語 `起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）`、英語 `Effect: … ／ Agent: … ／ You: … ／ Irreversible (reason)`）に加えて、各選択肢オブジェクトに `effect`・`agentDoes`（`botDoes` 別名あり）・`youDo`・`reversible`（MCP スキーマでは厳格な `boolean`、サーバー側では互換のため `"yes" | "no" | "unknown"` も受理）・`why` を直接渡せます。`reversible: false` かつ `why` ありで赤い長押し保護カードになります（`why` が無い場合は注意印のみで赤くなりません）。
 - **コード・差分ブロック（`code[]`）**：`code: [{ label?, lang?, content }]`（最大 8 ブロック、各 8,000 文字で丸め）。`context` 内の ```` ``` ```` / `~~~` フェンスブロックも自動抽出されます。画面上では折り畳み `<details>` として純粋テキスト（`textContent`）で表示され、HTML としては解釈されません。
+- **複数選択（`multi: true`）**：`ask_owner` と `POST /api/inbox/asks` の最上位（`question`/`options` と同じ階層）または `questions[i]` に `multi: true` を付けると、オーナーは選択肢をいくつでもチェックして 1 つの答えとして返せます（選択肢 2 個以上が必要。`false`／省略は単一選択）。選択肢はエージェントが渡した順のまま並び、`recommended` を明示したときだけ推奨バッジが付きます。文面に「（複数選択可）」「select all that apply」などと書かれた問いも複数選択で始まり、単一選択の問いでもオーナーが自分で複数選択に切り替えられます。
 - **期限カウントダウン（`expiresAt` / `timeoutSeconds`）**：エポックミリ秒（`expiresAt`）または秒数（`timeoutSeconds`）を指定するとカード上部に残り時間バッジが出ます（5 秒〜7 日に丸め、残り 60 秒以下で強調表示）。
 
 ---
@@ -784,6 +785,15 @@ printf '%s\n' \
 
 `status` は `answered`／`clarify`／`comment`／`cancelled`／`pending` のいずれかです。
 
+複数選択の答えは、既存の項目を変えずに項目を足す形で返ります。`option` は `null`、`label` は選んだ選択肢を `, ` でつないだ文字列です。追加の `multi: true`、`options`（選択肢の番号。エージェントが渡した順）、`labels`、`multiBy` を読めば、どれが選ばれたかを判別できます。`multiBy` は複数選択にした主体を表し、`ask`（`multi: true` 指定）、`hint`（文面から判定）、`owner`（オーナーが切り替え）のいずれかです。`hint`／`owner` のときは、Orca 向けの本文にも注記が 1 行入ります。
+
+```json
+{
+  "answers": [{ "q": 0, "prompt": "次のリリースに入れる機能は？", "option": null, "label": "オフライン同期, タグの一括編集", "kind": "reply", "multi": true, "options": [0, 2], "labels": ["オフライン同期", "タグの一括編集"], "multiBy": "ask" }],
+  "via": "multi"
+}
+```
+
 ---
 
 ## 4. HTTP Inbox & 追加 API
@@ -820,6 +830,14 @@ curl -sS -X POST "$BASE/api/inbox/asks" \
     "session": "release v1.4"
   }'
 # -> 201 {"ok":true,"id":"<askId>","cardId":"inbox:<askId>","itemNumber":1,"ask":{...},"warnings":[]}
+```
+
+複数選択のカードを積む（選んだ選択肢は `answers[0].options` / `labels` で返る）：
+
+```bash
+curl -sS -X POST "$BASE/api/inbox/asks" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"agent":"PlannerBot","title":"次のリリースの範囲","question":"入れる機能はどれですか？","options":[{"label":"オフライン同期"},{"label":"共有リンク"},{"label":"タグの一括編集"}],"multi":true}'
 ```
 
 答えを待つ・読む・取り下げる・用語辞書を読む：

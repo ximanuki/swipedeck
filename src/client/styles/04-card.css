@@ -726,3 +726,5 @@
 .code-pre .diff-add { color: var(--ink-primary); background: color-mix(in srgb, var(--ink-primary) 7%, transparent); }
 .code-pre .diff-del { color: var(--ink-secondary); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-secondary) 45%, transparent); }
 .code-pre .diff-hunk { color: var(--ink-muted); }
+.seq-dots i.via-multi { border-radius: 2px; }
+.seq-done.is-multi { font-variant-numeric: tabular-nums; }

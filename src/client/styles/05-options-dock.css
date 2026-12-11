@@ -467,3 +467,97 @@
   background: var(--cta-signal-red);
 }
 
+
+/* =========================================================================
+   MULTI-SELECT (check boxes, hairline opt-in pill, count badge). Monochrome only:
+   no Signal Red beyond the existing irreversible tick / dot.
+   ========================================================================= */
+.opts-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 22px;
+  margin: 0 0 calc(var(--opt-gap) * 0.5);
+}
+.opts-multi-badge {
+  margin-right: auto;
+  font-size: calc(10.5px * var(--font-scale));
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--ink-secondary);
+}
+.opts-multi-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ink-muted);
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: calc(10.5px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+/* 44×44 hit target without growing the hairline pill. */
+.opts-multi-pill::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, 44px);
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+.opts-multi-pill .opt-check { width: 11px; height: 11px; border-radius: 3px; }
+.opts-multi-pill.is-on { color: var(--ink-primary); border-color: var(--selected-accent-bar); }
+.opts-multi-pill.is-on .opt-check { background: var(--cta-bg); border-color: var(--cta-bg); }
+.opts-multi-pill.is-on .opt-check svg { opacity: 1; }
+.opts-multi-pill:focus-visible { outline: 2px solid var(--selected-accent-bar); outline-offset: 2px; }
+
+/* Multi rows are always vertical, full width (a 2-option opt-in never squeezes side by side). */
+.opts[data-select="multi"] { display: flex; flex-direction: column; }
+.opts[data-select="multi"] > .opt-item { width: 100%; min-width: 0; }
+.opts[data-select="multi"] .opt-ar { display: none; }
+.opt-check {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1.25px solid var(--ink-muted);
+  background: transparent;
+  box-sizing: border-box;
+}
+.opt-check svg { width: 10px; height: 10px; stroke: var(--cta-ink); stroke-width: 3; opacity: 0; }
+.opt.multi.is-checked {
+  padding: 8px 10px;
+  border: 1.5px solid var(--selected-accent-bar);
+  background: var(--option-selected-bg);
+  box-shadow: var(--opt-sel-shadow);
+}
+.opt.multi.is-checked .opt-check { background: var(--cta-bg); border-color: var(--cta-bg); }
+.opt.multi.is-checked .opt-check svg { opacity: 1; }
+.opt.multi.is-checked .opt-label { font-weight: 750; }
+.opt.multi.is-checked .opt-sel-dot { display: inline-block; }
+.opt.multi.is-focused:not(.is-checked) { border-color: var(--ink-muted); }
+.opt.multi.is-focused .opt-label { white-space: normal; }
+
+/* 0 checked: the confirm pill explains instead of confirming (still focusable, never `disabled`). */
+.card-confirm-bar[aria-disabled="true"] {
+  background: transparent;
+  color: var(--ink-secondary);
+  box-shadow: inset 0 0 0 1px var(--ink-muted);
+}
+.card-confirm-bar[aria-disabled="true"] .cc-label,
+.card-confirm-bar[aria-disabled="true"] .cc-hint { color: var(--ink-secondary); opacity: 1; }
+
+/* Edge pill under the card in multi mode. */
+.dir-pill.multi .tx { font-variant-numeric: tabular-nums; }

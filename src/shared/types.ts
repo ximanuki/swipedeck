@@ -75,6 +75,17 @@ export interface Term {
  * confirm (2 short) > review (0 options + media) > open (0 options, no media).
  */
 export type CardKind = "sequence" | "multi" | "ab-media" | "ab-text" | "confirm" | "review" | "open";
+// Naming note: CardKind "multi" is a LAYOUT (3+ options stacked, or a multi-select question); whether a
+// question accepts several picks is `AskQuestionCard.multi` (MultiSource), never the card kind.
+
+/**
+ * Why a question accepts several options in one reply: "ask" = the asker said so (`multi: true`),
+ * "hint" = the prompt says so in words (shared/multi-hint.ts).
+ */
+export type MultiSource = "ask" | "hint";
+
+/** Who made an answer multi-select: the asker, the prompt wording, or the owner's own toggle. */
+export type MultiBy = MultiSource | "owner";
 
 /** One question of an ask. A card with 2+ questions is a `sequence`. */
 export interface AskQuestionCard {
@@ -84,6 +95,13 @@ export interface AskQuestionCard {
   choices: ChoiceMap;
   /** 5th option onwards: chosen by tapping the row, not by swiping. */
   more: ChoiceOption[];
+  /**
+   * Set when the question accepts several options (only with 2+ reply options; fixed go / reject /
+   * god choices never become multi). Absent = single select.
+   */
+  multi?: MultiSource;
+  /** The matched wording (multi === "hint" only). */
+  multiHintPhrase?: string;
 }
 
 /** Layer 1: the part of the card that must be readable without opening anything. */
@@ -225,7 +243,8 @@ export interface QueueResponse {
 /**
  * One answer inside a decision: question `q` answered by a swipe edge (`dir`), by a tap row
  * (`more`, index into that question's `more`) or, on multi-question cards only, by the owner's own
- * words (`comment`, 「コメントで答える」). Exactly one of `dir` / `more` / `comment` is set.
+ * words (`comment`, 「コメントで答える」) or, on a multi-select question, by several options at once
+ * (`options`). Exactly one of `dir` / `more` / `comment` / `options` is set.
  */
 export interface AnswerPick {
   q: number;
@@ -233,7 +252,18 @@ export interface AnswerPick {
   more?: number;
   /** Free-text answer for question `q` (multi-question cards; 1..ANSWER_COMMENT_MAX chars after trim). */
   comment?: string;
+  /**
+   * Several options of question `q` in one answer: indices into the question's ORIGINAL options
+   * (ChoiceOption.replyIndex), 1..MULTI_PICK_MAX, unique. Exactly one of dir / more / comment / options.
+   */
+  options?: number[];
 }
+
+/**
+ * Shape-only sanity cap on `AnswerPick.options` (Orca allows 8 options; the inbox has no option-count
+ * cap). The real bound is the question's own reply options, checked in resolvePicks.
+ */
+export const MULTI_PICK_MAX = 64;
 
 /** Max length of one per-question free-comment answer (same budget as a comment). */
 export const ANSWER_COMMENT_MAX = 4000;

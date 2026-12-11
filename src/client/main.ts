@@ -6,12 +6,12 @@
 import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, SummaryActiveWork } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
-import { choiceForPick, isCommentPick, needsHold } from "../shared/answer";
+import { choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
 import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
 import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
-import { activeChoices, commentAnswerOf, completesAllWith, fitCard, isSequence, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, type CardUi } from "./card-view";
+import { activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, initConfirm, noteActiveAsk } from "./confirm";
 import { AssetVersionGuard } from "./asset-guard";
@@ -112,6 +112,8 @@ function reloadSafe(): boolean {
     if (ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim()) return false;
     // Unsent multi-question progress: picked answers (incl. per-question comment answers) and drafts.
     if (ui.picks.some((p) => !!p) || ui.answerDrafts?.some((d) => !!d?.note?.trim() || !!d?.draftNote?.trim())) return false;
+    // Unsent multi-select checks are owner input too (multi mode alone, with nothing checked, is not).
+    if (ui.checked?.some((c) => !!c?.length)) return false;
   }
   return true;
 }
@@ -141,14 +143,36 @@ function uiOf(card: Card): CardUi {
   reconcileAskRound(ui, card);
   return ui;
 }
-const choicesOf = (card: Card | undefined) => (card ? activeChoices(card, uiOf(card).step) : null);
+/** The 4 edges of the step in view; in multi mode right commits the checked set and the rest are walls. */
+const choicesOf = (card: Card | undefined) => {
+  if (!card) return null;
+  const ui = uiOf(card);
+  return multiActive(card, ui, ui.step) ? multiEdges(card, ui) : activeChoices(card, ui.step);
+};
+/** Checked count of the step in view, or null when it is not in multi mode. */
+const multiCountOf = (card: Card | undefined): number | null => {
+  if (!card) return null;
+  const ui = uiOf(card);
+  return multiActive(card, ui, ui.step) ? checkedOf(card, ui, ui.step).length : null;
+};
+let lastMultiGuide = 0;
+/** Multi mode: a wall / empty commit explains what to do (at most once a second). */
+function multiGuide(card: Card | undefined): void {
+  const n = multiCountOf(card);
+  if (n === null) return;
+  fx.wallThud();
+  const now = performance.now();
+  if (now - lastMultiGuide < 1000) return;
+  lastMultiGuide = now;
+  showMessage(t(n === 0 ? "multi.guideEmpty" : "multi.guideRightOnly"), "info", 1600);
+}
 function edgesOf(card: Card | undefined): EdgeAvailability {
   const c = choicesOf(card);
   const vertical = axisLock !== "x";
   return { right: !!c?.right, left: !!c?.left, up: vertical && !!c?.up, down: vertical && !!c?.down };
 }
 
-const dragUi = new DragUi({ fs, fx, choicesOf, stepOf: (card) => uiOf(card).step });
+const dragUi = new DragUi({ fs, fx, choicesOf, stepOf: (card) => uiOf(card).step, multiCountOf });
 const stopInlineAudio = (except?: HTMLMediaElement | null): void => stopInlineAudioIn(cardEl, except);
 
 function openViewer(card: Card, startIndex = 0, opts?: FullscreenOpenOptions): void {
@@ -558,7 +582,7 @@ const clarifyBackdrop = initClarifySheet({
   },
   send: sendClarify,
 });
-initConfirm({ fx, current: () => state.current(), isBusy: () => busy, uiOf, pickAnswer, onAskChanged: notifyAskUpdated });
+initConfirm({ fx, current: () => state.current(), isBusy: () => busy, uiOf, pickAnswer, onAskChanged: notifyAskUpdated, onMultiEmpty: () => multiGuide(state.current()) });
 bindBanner();
 
 // ---------------------------------------------------------------------------
@@ -667,7 +691,9 @@ function render(): void {
 // ---------------------------------------------------------------------------
 function commit(dir: Direction, inFs: boolean, source: "pointer" | "keyboard" = "pointer"): void {
   const card = state.current();
-  if (!card || busy || !choicesOf(card)?.[dir]) return;
+  if (!card || busy) return;
+  const multi = multiActive(card, uiOf(card), uiOf(card).step);
+  if (!multi && !choicesOf(card)?.[dir]) return;
   // A swipe started on one card never lands on another that a live refresh slid into its place.
   // Keyboard commits act on the card in view and never consult the pointer gesture's card.
   // The same holds for the same card when its ask was replaced mid-press (eventId changed).
@@ -681,6 +707,17 @@ function commit(dir: Direction, inFs: boolean, source: "pointer" | "keyboard" = 
   if (mismatch) {
     dragUi.snapBack(false, true);
     if (mismatch === "ask") notifyAskUpdated();
+    return;
+  }
+  if (multi) {
+    // Multi mode: only a right commit with 1+ checked decides; anything else keeps every check.
+    const pick = dir === "right" ? multiPickOf(card, uiOf(card), uiOf(card).step) : null;
+    if (!pick) {
+      dragUi.snapBack(inFs, true);
+      multiGuide(card);
+      return;
+    }
+    pickAnswer(card, pick, "right", inFs, false);
     return;
   }
   pickAnswer(card, { q: uiOf(card).step, dir }, dir, inFs, false);
@@ -737,8 +774,15 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
   busy = true;
   dragUi.clear();
   const ui = uiOf(card);
-  const lastChoice = choiceForPick(card, picks[picks.length - 1]!)!;
-  const s = stampForChoice(lastChoice);
+  const lastPick = picks[picks.length - 1]!;
+  const lastChoice = choiceForPick(card, lastPick)!;
+  const multiSet = picks.length === 1 && isMultiPick(lastPick) ? (multiSetOf(card, lastPick) ?? []) : null;
+  const s = multiSet
+    ? {
+        text: t("main.stampMulti", { n: multiSet.length }),
+        sub: multiSet.length > 1 ? t("main.stampMultiSub", { first: multiSet[0]!.label, rest: multiSet.length - 1 }) : `✓ ${multiSet[0]?.label ?? ""}`,
+      }
+    : stampForChoice(lastChoice);
   const multi = picks.length > 1 ? t("main.multiQuestion", { n: picks.length }) : null;
   const source = inFs ? $("fsFrame") : cardEl;
   fx.decision(dir, s.text, { combo: state.combo, source: dir === "left" ? source : null, ...(multi ?? s.sub ? { sub: (multi ?? s.sub)! } : {}) });
@@ -907,6 +951,31 @@ function cardAction(btn: HTMLElement): void {
         render();
       }
       break;
+    case "toggle-check": {
+      // M1: a tap meant for the question that was just replaced never checks the new one.
+      if (confirmSettling()) {
+        notifyAskUpdated();
+        break;
+      }
+      const reply = Number(btn.dataset.reply);
+      if (!Number.isInteger(reply) || !multiActive(card, ui, ui.step)) break;
+      ui.focus ??= [];
+      ui.focus[ui.step] = Number(btn.dataset.idx ?? "0");
+      toggleChecked(card, ui, ui.step, reply);
+      fx.lockTick();
+      render();
+      break;
+    }
+    case "toggle-multi":
+      if (confirmSettling()) {
+        notifyAskUpdated();
+        break;
+      }
+      if (toggleMultiMode(card, ui, ui.step)) {
+        fx.lockTick();
+        render();
+      }
+      break;
     case "select-opt": {
       const q = Number(btn.dataset.q ?? ui.step);
       const moreRaw = btn.dataset.more;
@@ -983,6 +1052,7 @@ bindPointer(
         dragUi.snapBack(false, ev.kind === "wall-bounce" && !btn);
         if (btn) cardAction(btn);
         else if (why === "ask") notifyAskUpdated();
+        else if (ev.kind === "wall-bounce") multiGuide(card);
         break;
       }
     }
@@ -1056,7 +1126,63 @@ bindDeckKeys({
   },
   navigate: navigateCard,
   undo: undoLatest,
+  multi: {
+    active: () => {
+      const card = state.current();
+      return !!card && !busy && multiActive(card, uiOf(card), uiOf(card).step);
+    },
+    settling: () => confirmSettling(),
+    onSettling: notifyAskUpdated,
+    toggleOption: (idx) => toggleMultiRow(idx),
+    toggleFocused: () => {
+      const card = state.current();
+      if (card) toggleMultiRow(uiOf(card).focus?.[uiOf(card).step] ?? 0);
+    },
+    moveFocus: (delta) => {
+      const card = state.current();
+      if (!card || busy) return;
+      const ui = uiOf(card);
+      const n = multiRows(card, ui).length;
+      if (!n) return;
+      ui.focus ??= [];
+      const cur = ui.focus[ui.step];
+      ui.focus[ui.step] = cur === undefined ? (delta > 0 ? 0 : n - 1) : Math.min(n - 1, Math.max(0, cur + delta));
+      fx.lockTick();
+      render();
+    },
+    toggleMode: () => {
+      const card = state.current();
+      if (!card || busy) return false;
+      const ok = toggleMultiMode(card, uiOf(card), uiOf(card).step);
+      if (ok) {
+        fx.lockTick();
+        render();
+      }
+      return ok;
+    },
+    guide: () => multiGuide(state.current()),
+  },
 });
+
+/** The multi-select rows of the step in view, display order (the agent's reply options only). */
+function multiRows(card: Card, ui: CardUi) {
+  return listStepOptions(card, ui.step).filter((it) => typeof it.choice.replyIndex === "number");
+}
+
+/** Keyboard: toggles the n-th multi-select row (display order) and focuses it. */
+function toggleMultiRow(idx: number): void {
+  const card = state.current();
+  if (!card || busy) return;
+  const ui = uiOf(card);
+  if (!multiActive(card, ui, ui.step)) return;
+  const row = multiRows(card, ui)[idx];
+  if (!row) return;
+  ui.focus ??= [];
+  ui.focus[ui.step] = idx;
+  toggleChecked(card, ui, ui.step, row.choice.replyIndex!);
+  fx.lockTick();
+  render();
+}
 
 (window as Window & { __swipedeckAndroidCanClose?: () => boolean }).__swipedeckAndroidCanClose = () =>
   sheetOpen() || drawer.isOpen || fs.isOpen;
@@ -1155,6 +1281,8 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     else if (!background) showMessage(null);
     render();
     syncOpenTargets();
+    // A sync may drop the UI state of delivered cards (unsent checks / picks): a deferred reload can run now.
+    queueMicrotask(() => assetGuard.check());
     if (!state.current()) void refreshSummary(true);
     if (background && added.length) notifyArrival(fx, added);
     document.body.dataset.ready = "1";

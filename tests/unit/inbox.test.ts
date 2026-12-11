@@ -604,7 +604,7 @@ describe("providers", () => {
     expect(((await r.json()) as Json).code).toBe("inbox_disabled");
     const demo = makeApp({ providers: "all", demoMode: true });
     expect(demo.providers).toEqual({ orca: false, inbox: false });
-    expect(((await (await browserGet(demo, "/api/queue")).json()) as Json).cards).toHaveLength(7);
+    expect(((await (await browserGet(demo, "/api/queue")).json()) as Json).cards).toHaveLength(8);
     const all = makeApp({ providers: "all" });
     expect(all.providers).toEqual({ orca: true, inbox: true });
   });

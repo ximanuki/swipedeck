@@ -155,6 +155,13 @@ const OPTION_SCHEMA = {
   required: ["label"],
 } as const;
 
+const MULTI_SCHEMA = {
+  type: "boolean",
+  description:
+    "Let the owner pick several options in one reply (checkboxes; needs at least 2 options). " +
+    "That answer then has option: null, label = the labels joined with \", \", plus multi: true, options: number[] (agent order) and labels: string[].",
+} as const;
+
 const CODE_SCHEMA = {
   type: "object",
   properties: {
@@ -187,7 +194,8 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       `Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most ${capS} s (server cap; configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
       `Prefer ask_owner(..., wait: false, idempotencyKey: "...") to get askId immediately, then loop get_answer({ askId, waitSeconds: ${capS} }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. ` +
       "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again. " +
-      "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }.",
+      "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }. " +
+      "With multi: true (top level or per question) the owner may check several options; that answer has option: null, label \"A, B\", multi: true, options and labels (multiBy says who made it multi: ask / hint / owner).",
     inputSchema: {
       type: "object",
       properties: {
@@ -201,13 +209,14 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
         question: { type: "string", description: "Single question prompt (use with options)." },
         options: { type: "array", items: OPTION_SCHEMA, description: "Answer options for the single question." },
         recommended: { type: "integer", minimum: 0, description: "Index of the recommended option (placed on the right edge)." },
+        multi: MULTI_SCHEMA,
         questions: {
           type: "array",
           maxItems: 8,
           description: "Multiple questions answered in one go (sequence card). Use instead of question/options.",
           items: {
             type: "object",
-            properties: { prompt: { type: "string" }, options: { type: "array", items: OPTION_SCHEMA }, recommended: { type: "integer", minimum: 0 } },
+            properties: { prompt: { type: "string" }, options: { type: "array", items: OPTION_SCHEMA }, recommended: { type: "integer", minimum: 0 }, multi: MULTI_SCHEMA },
             required: ["prompt"],
           },
         },
@@ -413,7 +422,7 @@ interface AskView {
   resolution: null | {
     status: string;
     summary: string;
-    answers?: Array<{ q: number; prompt: string; option: number | null; label: string; kind: string; via?: string; comment?: string }>;
+    answers?: Array<{ q: number; prompt: string; option: number | null; label: string; kind: string; via?: string; comment?: string; multi?: boolean; options?: number[]; labels?: string[]; multiBy?: string }>;
     clarify?: { reason: string; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
     comment?: { text: string; chips: string[]; questionContext?: { index: number; total: number; prompt?: string } };
     note?: string | null;
@@ -490,7 +499,10 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
       for (const a of r?.answers ?? []) {
         // A per-question free comment: the owner's own words, not one of your options.
         if (a.via === "comment" || a.kind === "comment") lines.push(`- ${a.prompt} → [free comment] ${a.comment ?? a.label}`);
-        else lines.push(`- ${a.prompt} → ${a.label}${a.option !== null ? ` (option ${a.option})` : ` (${a.kind})`}`);
+        else if (a.multi && Array.isArray(a.options)) {
+          const by = a.multiBy === "owner" ? " chosen by the owner — the question was single-select" : a.multiBy === "hint" ? " — the prompt's wording allowed several" : "";
+          lines.push(`- ${a.prompt} → ${a.label} (options ${a.options.join(", ")}; multi-select${by})`);
+        } else lines.push(`- ${a.prompt} → ${a.label}${a.option !== null ? ` (option ${a.option})` : ` (${a.kind})`}`);
       }
       if ((r?.answers ?? []).some((a) => a.via === "comment" || a.kind === "comment")) {
         lines.push("Some questions were answered in the owner's own words ([free comment]); treat that text as the answer to that question.");
@@ -594,7 +606,7 @@ function askIdArg(args: Record<string, unknown>): string {
 }
 
 /** Fields of ask_owner that are forwarded to POST /api/inbox/asks as is (the server validates them). */
-const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "questions", "media", "links", "session", "doneMeans", "code", "expiresAt", "idempotencyKey"] as const;
+const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "multi", "questions", "media", "links", "session", "doneMeans", "code", "expiresAt", "idempotencyKey"] as const;
 
 interface LexiconView {
   persistent: boolean;

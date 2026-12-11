@@ -4,7 +4,7 @@
 // gesture tracker so a swipe starting on a card control still swipes cleanly.
 
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, PlainOption } from "../shared/types";
-import { choiceForPick, isCommentPick, needsHold } from "../shared/answer";
+import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsHold, replyOptionsOf } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
 import { avatarImg } from "./avatars";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
@@ -39,6 +39,15 @@ export interface CardUi {
    * draftNote / draftChips the unsaved words (same lifetime rules as the card's comment draft).
    */
   answerDrafts?: Array<AnswerDraft | undefined>;
+  /**
+   * Multi-select mode per step: true = on (owner opt-in), false = the owner switched a hint default
+   * off, undefined = the question's own default (multi "ask" / "hint" = on).
+   */
+  multiOn?: Array<boolean | undefined>;
+  /** Checked replyIndex values per step (kept while the owner flips multi mode off and on). */
+  checked?: Array<number[] | undefined>;
+  /** Focused row (display index) per step in multi mode: which row shows its details / takes `x`. */
+  focus?: Array<number | undefined>;
 }
 
 /** The drawer slice for one question's free-comment answer (shape of voice-drawer's DrawerCardState). */
@@ -63,6 +72,9 @@ export function reconcileAskRound(ui: CardUi, card: Pick<Card, "eventId">): bool
   ui.selected = [];
   ui.armedMore = null;
   ui.answerDrafts = [];
+  ui.multiOn = [];
+  ui.checked = [];
+  ui.focus = [];
   return true;
 }
 
@@ -168,9 +180,102 @@ export function nextUnansweredStep(card: Card, ui: CardUi, from: number): number
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Multi-select (several options of one question in one answer)
+// ---------------------------------------------------------------------------
+
+/** True when the step offers multi-select at all: 2+ of the agent's own reply options. */
+export function canMulti(card: Card, step: number): boolean {
+  return replyOptionsOf(card, step).length >= 2;
+}
+
+/** Effective multi mode of a step: the owner's toggle first, then the question's own default (ask / hint). */
+export function multiActive(card: Card, ui: CardUi, step: number): boolean {
+  if (!canMulti(card, step)) return false;
+  const o = ui.multiOn?.[step];
+  if (o !== undefined) return o;
+  const src = card.questions[step]?.multi;
+  return src === "ask" || src === "hint";
+}
+
+/** Checked replyIndex values of `step`, agent order, limited to the step's real reply options. */
+export function checkedOf(card: Card, ui: CardUi, step: number): number[] {
+  const valid = new Set(replyOptionsOf(card, step).map((c) => c.replyIndex!));
+  return [...new Set(ui.checked?.[step] ?? [])].filter((i) => valid.has(i)).sort((a, b) => a - b);
+}
+
+/** The checked options of `step` as choices, agent order. */
+export function checkedChoices(card: Card, ui: CardUi, step: number): ChoiceOption[] {
+  const set = new Set(checkedOf(card, ui, step));
+  return replyOptionsOf(card, step).filter((c) => set.has(c.replyIndex!));
+}
+
+/** The multi pick of the step in view, or null when nothing is checked. */
+export function multiPickOf(card: Card, ui: CardUi, step: number): (AnswerPick & { options: number[] }) | null {
+  const options = checkedOf(card, ui, step);
+  return options.length ? { q: step, options } : null;
+}
+
+/** Edges while the step is in multi mode: right = commit the checked set, every other edge is a wall. */
+export function multiEdges(card: Card, ui: CardUi): ChoiceMap {
+  const set = checkedChoices(card, ui, ui.step);
+  return { right: set.length ? multiChoice(set) : null, left: null, up: null, down: null };
+}
+
+/**
+ * Sequence invariant: once a step has an answer (options or comment), toggling its checkboxes keeps
+ * that answer in sync — 1+ checked → `{ q, options }`, 0 checked → the step is unanswered again — so an
+ * earlier pick can never be sent stale. Unanswered steps only change `checked` (the CTA / swipe saves).
+ */
+export function syncStepPick(card: Card, ui: CardUi, step: number): void {
+  if (!isSequence(card) || !ui.picks[step]) return;
+  const pick = multiPickOf(card, ui, step);
+  ui.picks[step] = pick ?? undefined;
+  ui.selected[step] = pick ?? undefined;
+  ui.picks.length = card.questions.length;
+}
+
+/** Toggles one reply option (by replyIndex) of `step`; returns the new checked state. */
+export function toggleChecked(card: Card, ui: CardUi, step: number, replyIndex: number): boolean {
+  if (!replyOptionsOf(card, step).some((c) => c.replyIndex === replyIndex)) return false;
+  ui.checked ??= [];
+  const cur = new Set(ui.checked[step] ?? []);
+  const on = !cur.has(replyIndex);
+  if (on) cur.add(replyIndex);
+  else cur.delete(replyIndex);
+  ui.checked[step] = [...cur].sort((a, b) => a - b);
+  syncStepPick(card, ui, step);
+  return on;
+}
+
+/**
+ * Flips the owner's multi mode for `step`. Turning it off keeps the checks (they come back when it is
+ * turned on again) and makes the first checked row (display order) the single selection. Nothing is sent.
+ * Returns false when the step cannot be multi or the asker fixed it (`multi: true`).
+ */
+export function toggleMultiMode(card: Card, ui: CardUi, step: number): boolean {
+  if (!canMulti(card, step) || card.questions[step]?.multi === "ask") return false;
+  const turnOn = !multiActive(card, ui, step);
+  ui.multiOn ??= [];
+  ui.multiOn[step] = turnOn;
+  if (!turnOn) {
+    const set = new Set(checkedOf(card, ui, step));
+    const first = listStepOptions(card, step).find((it) => typeof it.choice.replyIndex === "number" && set.has(it.choice.replyIndex));
+    if (first) ui.selected[step] = first.pick;
+    else if (isMultiPick(ui.selected[step])) ui.selected[step] = undefined;
+    // A saved multi answer of this step no longer matches a single-select step: it becomes unanswered.
+    if (isMultiPick(ui.picks[step])) ui.picks[step] = undefined;
+  } else {
+    if (isSequence(card) && ui.picks[step] && !isCommentPick(ui.picks[step])) ui.picks[step] = undefined;
+    syncStepPick(card, ui, step);
+  }
+  return true;
+}
+
 /** Resolves the currently selected option for the card's current step (defaults to first/recommended). */
 export function selectedOptionFor(card: Card, ui: CardUi): OptionItem | null {
   if (selectedCommentPick(card, ui)) return null;
+  if (multiActive(card, ui, ui.step)) return null;
   const items = listStepOptions(card, ui.step);
   if (!items.length) return null;
   const saved = ui.selected[ui.step];
@@ -180,7 +285,7 @@ export function selectedOptionFor(card: Card, ui: CardUi): OptionItem | null {
   return chosen;
 }
 
-export type ConfirmMode = "next" | "review-hold" | "direct-hold" | "tap";
+export type ConfirmMode = "next" | "review-hold" | "direct-hold" | "tap" | "multi-empty";
 
 /** Determines how the primary confirm trigger behaves for the active card/step. */
 export function confirmModeFor(card: Card, ui: CardUi): ConfirmMode {
@@ -188,6 +293,14 @@ export function confirmModeFor(card: Card, ui: CardUi): ConfirmMode {
     if (ui.step < card.questions.length - 1) return "next";
     const earlierHard = ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
     return earlierHard ? "review-hold" : "tap";
+  }
+  if (multiActive(card, ui, ui.step)) {
+    const set = checkedChoices(card, ui, ui.step);
+    if (!set.length) return "multi-empty";
+    if (isSequence(card) && ui.step < card.questions.length - 1) return "next";
+    const earlierHard = isSequence(card) && ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
+    // A checked irreversible option is listed with the whole set on the 押さえて確定 sheet.
+    return earlierHard || set.some(needsHold) ? "review-hold" : "tap";
   }
   const sel = selectedOptionFor(card, ui);
   if (!sel) return "tap";
@@ -381,8 +494,135 @@ function optionHead(item: OptionItem, selected: boolean): HTMLElement {
   return head;
 }
 
+function checkSvg(): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const poly = document.createElementNS(NS, "polyline");
+  poly.setAttribute("points", "5 12.5 10 17.5 19 7");
+  poly.setAttribute("stroke-linecap", "round");
+  poly.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(poly);
+  return svg;
+}
+
+/** 14px rounded-square check box (filled with a check when checked). */
+function checkBox(): HTMLElement {
+  const box = el("span", "opt-check");
+  box.setAttribute("aria-hidden", "true");
+  box.appendChild(checkSvg());
+  return box;
+}
+
+/**
+ * The hairline row above the option list: the multi-select badge (`複数選択 · 2/6`), the 単一に戻す
+ * switch for a wording-based default, or the owner's opt-in `複数選択` pill on a single-select step.
+ * Null (nothing rendered) when the step has fewer than 2 reply options.
+ */
+export function optionsHead(card: Card, ui: CardUi): HTMLElement | null {
+  if (!canMulti(card, ui.step)) return null;
+  const src = card.questions[ui.step]?.multi;
+  const active = multiActive(card, ui, ui.step);
+  const head = el("div", `opts-head${active ? " is-multi" : ""}`);
+  head.setAttribute("data-testid", "opts-head");
+  if (active) {
+    const n = checkedOf(card, ui, ui.step).length;
+    const total = listStepOptions(card, ui.step).filter((it) => typeof it.choice.replyIndex === "number").length;
+    const badge = el("span", "opts-multi-badge", t(src === "hint" && ui.multiOn?.[ui.step] === undefined ? "card.multiBadgeHint" : "card.multiBadge", { n, total }));
+    badge.setAttribute("data-testid", "opts-multi-badge");
+    if (src === "hint" && card.questions[ui.step]?.multiHintPhrase) badge.title = card.questions[ui.step]!.multiHintPhrase!;
+    badge.setAttribute("aria-live", "polite");
+    head.appendChild(badge);
+    if (src !== "ask") {
+      const back = tapButton("toggle-multi", "opts-multi-pill is-on", t(src === "hint" ? "card.multiBackToSingle" : "card.multiToggle"), t("card.multiToggleOffAria"), "opts-multi-toggle");
+      back.setAttribute("aria-pressed", "true");
+      back.prepend(checkBox());
+      head.appendChild(back);
+    }
+    return head;
+  }
+  const pill = tapButton("toggle-multi", "opts-multi-pill", t("card.multiToggle"), t("card.multiToggleAria"), "opts-multi-toggle");
+  pill.setAttribute("aria-pressed", "false");
+  pill.prepend(checkBox());
+  head.appendChild(pill);
+  return head;
+}
+
+/** Multi-select rows: check boxes (no swipe arrows), any number checked, the focused row shows its details. */
+function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
+  const items = listStepOptions(card, ui.step).filter((it) => typeof it.choice.replyIndex === "number");
+  const checked = new Set(checkedOf(card, ui, ui.step));
+  const focus = ui.focus?.[ui.step];
+  const ol = el("ol", `opts${compact ? " compact" : ""}`);
+  ol.dataset.select = "multi";
+  ol.setAttribute("data-testid", "layer2");
+  ol.setAttribute("role", "group");
+  ol.setAttribute("aria-label", t("card.multiListAria"));
+  items.forEach((item, idx) => {
+    const c = item.choice;
+    const on = checked.has(c.replyIndex!);
+    const focused = focus === idx;
+    const li = el("li", "opt-item");
+    const btn = el("button", `opt multi${needsHold(c) ? " hard" : ""}${on ? " is-checked" : ""}${focused ? " is-focused" : ""}`);
+    btn.type = "button";
+    btn.dataset.tap = "";
+    btn.dataset.act = "toggle-check";
+    btn.dataset.reply = String(c.replyIndex);
+    btn.dataset.idx = String(idx);
+    btn.setAttribute("role", "checkbox");
+    btn.setAttribute("aria-checked", String(on));
+    btn.setAttribute("data-testid", `opt-check-${c.replyIndex}`);
+    btn.setAttribute(
+      "aria-label",
+      `${String(idx + 1).padStart(2, "0")} ${c.label}${c.recommended ? ` (${t("card.recommended")})` : ""}${needsHold(c) ? ` (${t("common.reversible.no")})` : ""}`,
+    );
+    const head = el("div", "opt-head");
+    const left = el("div", "opt-head-l");
+    left.append(checkBox(), el("span", "opt-label", c.label));
+    if (needsHold(c) && on) {
+      const dot = el("span", "opt-sel-dot");
+      dot.setAttribute("aria-hidden", "true");
+      left.appendChild(dot);
+    }
+    const right = el("div", "opt-head-r");
+    if (c.recommended) right.appendChild(el("span", "opt-rec", t("card.recommended")));
+    const rev = reversibleText(c.plain);
+    if (rev) {
+      const isNo = c.plain!.reversible === "no";
+      const badge = el("span", `opt-rev ${isNo ? "no" : "yes"}`);
+      if (isNo) {
+        const tick = el("span", "rev-tick");
+        tick.setAttribute("aria-hidden", "true");
+        badge.appendChild(tick);
+      }
+      badge.appendChild(document.createTextNode(rev));
+      right.appendChild(badge);
+    }
+    head.append(left, right);
+    btn.appendChild(head);
+    if (focused) {
+      const lines = plainLines(c);
+      if (lines.length) {
+        const details = el("div", "opt-details");
+        details.append(...lines);
+        btn.appendChild(details);
+      }
+    } else {
+      const summary = compactSummaryText(c);
+      if (summary) btn.appendChild(el("p", "opt-compact", summary));
+    }
+    li.appendChild(btn);
+    ol.appendChild(li);
+  });
+  if (offersAnswerComment(card)) ol.appendChild(answerCommentRow(card, ui));
+  return ol;
+}
+
 /** Layer 2 for the question on screen: selectable option rows (arrow + mono index 01-04). */
 function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
+  if (multiActive(card, ui, ui.step)) return multiOptionList(card, ui, compact);
   const items = listStepOptions(card, ui.step);
   const active = selectedOptionFor(card, ui);
   const ol = el("ol", `opts${compact ? " compact" : ""}`);
@@ -557,7 +797,7 @@ function sequenceBar(card: Card, ui: CardUi): HTMLElement {
   dots.setAttribute("aria-hidden", "true");
   for (let i = 0; i < n; i++) {
     const answered = !!ui.picks[i];
-    dots.appendChild(el("i", `${i === ui.step ? "now" : answered ? "done" : ""}${isCommentPick(ui.picks[i]) ? " via-comment" : ""}`.trim()));
+    dots.appendChild(el("i", `${i === ui.step ? "now" : answered ? "done" : ""}${isCommentPick(ui.picks[i]) ? " via-comment" : ""}${isMultiPick(ui.picks[i]) ? " via-multi" : ""}`.trim()));
   }
   bar.append(step, dots);
   if (ui.step > 0) bar.appendChild(tapButton("back", "seq-back", t("card.previousQuestion"), t("card.previousQuestionAria")));
@@ -570,6 +810,14 @@ function sequenceBar(card: Card, ui: CardUi): HTMLElement {
       done.setAttribute("data-testid", `seq-done-${i}`);
       done.dataset.via = "comment";
       done.append(el("span", "sd-num", `${i + 1}.`), el("span", "sd-badge", t("card.seqDoneComment")), el("span", "sd-text", commentPreview(pick.comment, 60)));
+      wrap.appendChild(done);
+      continue;
+    }
+    if (isMultiPick(pick)) {
+      const labels = (multiSetOf(card, pick) ?? []).map((c) => c.label);
+      const done = el("p", "seq-done is-multi", `${i + 1}. ${t("card.seqDoneMulti", { n: labels.length, labels: commentPreview(labels.join(", "), 60) })}`);
+      done.setAttribute("data-testid", `seq-done-${i}`);
+      done.dataset.via = "multi";
       wrap.appendChild(done);
       continue;
     }
@@ -613,8 +861,26 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   const mode = confirmModeFor(card, ui);
   const hard = mode === "direct-hold";
   const showDot = mode === "direct-hold" || mode === "review-hold";
-  const label = mode === "next" ? t("card.confirmNext") : mode === "review-hold" ? t("card.confirmReview") : hard ? t("card.confirmHold") : t("card.confirmChoice");
-  const hintText = mode === "next" ? "NEXT" : mode === "review-hold" ? "REVIEW" : hard ? "HOLD 0.65s" : "TAP";
+  const multi = multiActive(card, ui, ui.step) && !selectedCommentPick(card, ui);
+  const n = multi ? checkedOf(card, ui, ui.step).length : 0;
+  const rec = multi ? listStepOptions(card, ui.step).find((it) => it.choice.recommended)?.choice.label : undefined;
+  const label =
+    mode === "multi-empty"
+      ? rec
+        ? t("card.confirmMultiEmptyRec", { label: rec })
+        : t("card.confirmMultiEmpty")
+      : multi && mode === "next"
+        ? t("card.confirmMultiNext", { n })
+        : multi && mode === "tap"
+          ? t("card.confirmMulti", { n })
+          : mode === "next"
+            ? t("card.confirmNext")
+            : mode === "review-hold"
+              ? t("card.confirmReview")
+              : hard
+                ? t("card.confirmHold")
+                : t("card.confirmChoice");
+  const hintText = mode === "multi-empty" ? "SELECT" : mode === "next" ? "NEXT" : mode === "review-hold" ? "REVIEW" : hard ? "HOLD 0.65s" : "TAP";
 
   const btn = el("button", "card-confirm-bar");
   btn.type = "button";
@@ -623,6 +889,8 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   btn.dataset.confirmMode = mode;
   btn.setAttribute("data-testid", "card-confirm-btn");
   btn.setAttribute("aria-label", hard ? t("card.holdAria") : label);
+  // 0 checked: still focusable and announced (never `disabled`); a press only explains what to do.
+  if (mode === "multi-empty") btn.setAttribute("aria-disabled", "true");
 
   const sweep = el("span", "hold-sweep");
   sweep.setAttribute("aria-hidden", "true");
@@ -814,6 +1082,8 @@ export function renderCardContent(
   const links = cardLinksStrip(card);
   if (links) scroll.appendChild(links);
   if (isSequence(card)) scroll.appendChild(sequenceBar(card, ui));
+  const optsHead = optionsHead(card, ui);
+  if (optsHead) scroll.appendChild(optsHead);
   scroll.appendChild(optionList(card, ui, compact));
 
   if (ui.note) {

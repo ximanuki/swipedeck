@@ -20,6 +20,8 @@ export interface DragUiDeps {
   fx: Fx;
   choicesOf: (card: Card | undefined) => ChoiceMap | null;
   stepOf: (card: Card) => number;
+  /** Checked count of the step in view in multi-select mode; null (or absent) when single select. */
+  multiCountOf?: (card: Card | undefined) => number | null;
 }
 
 export class DragUi {
@@ -38,7 +40,9 @@ export class DragUi {
     for (const dir of DIRECTIONS) {
       const p = this.pills[dir];
       const c = this.d.choicesOf(card)?.[dir] ?? null;
+      const multi = this.d.multiCountOf?.(card) ?? null;
       p.classList.toggle("wall", !c);
+      p.classList.toggle("multi", multi !== null);
       p.classList.toggle("rec", !!c?.recommended);
       p.classList.remove("lit");
       const ar = document.createElement("span");
@@ -46,9 +50,14 @@ export class DragUi {
       ar.textContent = ARROW[dir];
       const tx = document.createElement("span");
       tx.className = "tx";
-      tx.textContent = c ? c.label : "—";
+      // Multi mode: right reads `✓ 2件で決定` (or `項目を選択` while nothing is checked); others are walls.
+      const multiText = multi !== null && dir === "right" ? (multi > 0 ? t("drag.multiCommit", { n: multi }) : t("drag.multiSelect")) : null;
+      tx.textContent = multiText ?? (c ? c.label : "—");
       p.replaceChildren(ar, tx);
-      p.setAttribute("aria-label", c ? `${dirName(dir)} swipe: ${c.label}${c.recommended ? ` (${t("card.recommended")})` : ""}` : `${dirName(dir)}: ${t("drag.noChoice")}`);
+      p.setAttribute(
+        "aria-label",
+        multiText ? `${dirName(dir)} swipe: ${multiText}` : c ? `${dirName(dir)} swipe: ${c.label}${c.recommended ? ` (${t("card.recommended")})` : ""}` : `${dirName(dir)}: ${t("drag.noChoice")}`,
+      );
       p.hidden = !card;
     }
   }
@@ -73,7 +82,9 @@ export class DragUi {
     spotlight.classList.toggle("bottom", dir === "up");
     spotlight.classList.toggle("locked", view.locked);
     $("spArrow").textContent = ARROW[dir];
-    $("spKind").textContent = seq + (c.kind === "reply" ? (c.recommended ? t("card.recommended") : t("drag.option", { n: (c.replyIndex ?? 0) + 1 })) : t("drag.fixed")) + hold;
+    const multi = this.d.multiCountOf?.(card) ?? null;
+    $("spKind").textContent =
+      seq + (multi !== null ? t("drag.multiCommit", { n: multi }) : c.kind === "reply" ? (c.recommended ? t("card.recommended") : t("drag.option", { n: (c.replyIndex ?? 0) + 1 })) : t("drag.fixed")) + hold;
     const last = !isSequence(card) || step >= card.questions.length - 1;
     $("spState").textContent = view.locked ? (last ? t("drag.releaseDecide") : t("drag.releaseNext")) : t("drag.more");
     $("spLabel").textContent = c.label;

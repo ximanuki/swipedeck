@@ -18,6 +18,8 @@ import type {
   Term,
 } from "../shared/types";
 import { allChoices } from "../shared/types";
+import type { MultiSource } from "../shared/types";
+import { multiHint } from "../shared/multi-hint";
 
 export interface RawAskOption {
   label?: string;
@@ -40,6 +42,8 @@ export interface RawAskQuestion {
   prompt?: string;
   options?: RawAskOption[];
   recommended?: number;
+  /** Orca `--multi` / inbox / MCP: the owner may pick several options in one reply. */
+  multi?: boolean;
 }
 
 export interface RawAsk {
@@ -272,8 +276,24 @@ export function buildQuestionCard(q: RawAskQuestion, index: number): AskQuestion
   const options = (q.options ?? [])
     .map((o, i) => ({ o, i }))
     .filter(({ o }) => typeof o?.label === "string" && o.label.trim());
-  const rec = Number.isInteger(q.recommended) && options.some(({ i }) => i === q.recommended) ? q.recommended! : options[0]?.i;
-  const ordered = rec === undefined ? options : [options.find(({ i }) => i === rec)!, ...options.filter(({ i }) => i !== rec)];
+  const explicitRec = Number.isInteger(q.recommended) && options.some(({ i }) => i === q.recommended) ? q.recommended! : undefined;
+  // Multi-select: the asker's flag first, then the prompt's own wording (needs 2+ real options).
+  let multi: MultiSource | undefined;
+  let hintPhrase: string | undefined;
+  if (options.length >= 2) {
+    if (q.multi === true) multi = "ask";
+    else {
+      const h = multiHint(String(q.prompt ?? ""));
+      if (h.hit) {
+        multi = "hint";
+        hintPhrase = h.phrase;
+      }
+    }
+  }
+  // Single select: the recommended (or the first) reply goes on the right. Multi-select keeps the
+  // asker's checklist order and only badges an explicit recommendation (never a guessed one).
+  const rec = multi ? explicitRec : (explicitRec ?? options[0]?.i);
+  const ordered = multi || rec === undefined ? options : [options.find(({ i }) => i === rec)!, ...options.filter(({ i }) => i !== rec)];
   const choices: ChoiceMap = { right: null, left: null, up: null, down: null };
   const more: ChoiceOption[] = [];
   ordered.forEach(({ o, i }, slot) => {
@@ -294,7 +314,14 @@ export function buildQuestionCard(q: RawAskQuestion, index: number): AskQuestion
     if (dir) choices[dir] = opt;
     else more.push(opt);
   });
-  return { index, prompt: String(q.prompt ?? "").trim(), choices, more };
+  return {
+    index,
+    prompt: String(q.prompt ?? "").trim(),
+    choices,
+    more,
+    ...(multi ? { multi } : {}),
+    ...(multi === "hint" && hintPhrase ? { multiHintPhrase: hintPhrase } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -308,7 +335,7 @@ export function decideKind(questions: AskQuestionCard[], hasMedia: boolean): Car
   if (questions.length >= 2) return "sequence";
   const q = questions[0];
   const opts = q ? allChoices(q.choices, q.more) : [];
-  if (opts.length >= 3) return "multi";
+  if (opts.length >= 3 || (q?.multi && opts.length >= 2)) return "multi";
   if (opts.length === 2) {
     if (hasMedia) return "ab-media";
     if (opts.every((o) => o.label.length >= AB_TEXT_MIN)) return "ab-text";

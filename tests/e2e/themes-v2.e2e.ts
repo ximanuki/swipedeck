@@ -695,24 +695,24 @@ async function run() {
       assert((await page.getAttribute("[data-testid=dock-comment-btn]", "data-has-note")) === "false", `${style}: initial data-has-note=false`);
 
       // Verify ALL view navigation (mouse click + CDP touch tap + wrap-around, non-destructive)
-      assert((await page.textContent(posSel))?.trim() === "1 / 7", `${style}: initial pos 1 / 7`);
+      assert((await page.textContent(posSel))?.trim() === "1 / 8", `${style}: initial pos 1 / 8`);
       await page.click(nextSel);
       await sleep(120);
-      assert((await page.textContent(posSel))?.trim() === "2 / 7", `${style}: click next -> 2 / 7`);
+      assert((await page.textContent(posSel))?.trim() === "2 / 8", `${style}: click next -> 2 / 8`);
       assert((await page.getAttribute("#card", "data-card-id")) === "sandbox:release-93", `${style}: card 2 active`);
       assert(await page.locator("[data-testid=undo-toast]").isHidden(), `${style}: switching never submits`);
 
-      // CDP touch tap back to 1 / 7, then wrap to 7 / 7, then wrap back to 1 / 7
+      // CDP touch tap back to 1 / 8, then wrap to 8 / 8, then wrap back to 1 / 8
       await touchTapCenter(prevSel);
       await sleep(120);
-      assert((await page.textContent(posSel))?.trim() === "1 / 7", `${style}: touch prev -> 1 / 7`);
+      assert((await page.textContent(posSel))?.trim() === "1 / 8", `${style}: touch prev -> 1 / 8`);
       await touchTapCenter(prevSel);
       await sleep(120);
-      assert((await page.textContent(posSel))?.trim() === "7 / 7", `${style}: touch prev wrap -> 7 / 7`);
-      assert((await page.getAttribute("#card", "data-card-id")) === "sandbox:editorial-100-seq", `${style}: card 7 active on wrap`);
+      assert((await page.textContent(posSel))?.trim() === "8 / 8", `${style}: touch prev wrap -> 8 / 8`);
+      assert((await page.getAttribute("#card", "data-card-id")) === "sandbox:multi-select-120", `${style}: card 8 active on wrap`);
       await touchTapCenter(nextSel);
       await sleep(120);
-      assert((await page.textContent(posSel))?.trim() === "1 / 7", `${style}: touch next wrap -> 1 / 7`);
+      assert((await page.textContent(posSel))?.trim() === "1 / 8", `${style}: touch next wrap -> 1 / 8`);
       assert((await page.getAttribute("#card", "data-card-id")) === firstCardId, `${style}: back to card 1`);
     }
 
@@ -763,7 +763,7 @@ async function run() {
     await sleep(150);
     assert((await page.getAttribute("#card", "data-card-id")) === "sandbox:release-93", "mid-hold switch landed on card 2");
     assert(await page.locator("[data-testid=undo-toast]").isHidden(), "mid-hold switch cancelled hold (no undo toast)");
-    assert(Number(await page.textContent("#qCount")) === 7, "mid-hold switch did not submit card 1 (count stays 7)");
+    assert(Number(await page.textContent("#qCount")) === 8, "mid-hold switch did not submit card 1 (count stays 8)");
     await page.click("[data-testid=card-in-prev-btn]");
     await sleep(120);
     assert((await page.getAttribute("#card", "data-card-id")) === firstCardId, "back on card 1 after mid-hold test");
@@ -787,7 +787,7 @@ async function run() {
     assert(await page.locator("[data-testid=card-in-next-btn]").isDisabled(), "OpsBot single card next disabled");
     await page.click("[data-testid=bot-led-all]");
     await sleep(120);
-    assert((await page.textContent("[data-testid=card-in-pos]"))?.trim() === "1 / 7", "ALL filter restored 1 / 7");
+    assert((await page.textContent("[data-testid=card-in-pos]"))?.trim() === "1 / 8", "ALL filter restored 1 / 8");
     console.log("  ✓ Verified Round 12 E2E (lower コメント + ‹ 1/N › switcher across all 5 schemes, touch/mouse, filter scoping, note/option preservation, mid-hold cancel)");
 
     // -----------------------------------------------------------------------
@@ -875,7 +875,7 @@ async function run() {
     await page.click("[data-testid=card-in-next-btn]");
     await sleep(220);
     assert((await page.getAttribute("#card", "data-card-id")) === "sandbox:design-103-v2", "Part B: navigated to 6-media card");
-    assert((await page.textContent("[data-testid=card-in-pos]"))?.trim() === "3 / 7", "Part B: position is 3 / 7");
+    assert((await page.textContent("[data-testid=card-in-pos]"))?.trim() === "3 / 8", "Part B: position is 3 / 8");
 
     // Verify 6 tiles rendered inside horizontally scrollable strip with zero page horizontal overflow
     const stripMetrics = await page.evaluate(() => {

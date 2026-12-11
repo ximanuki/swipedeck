@@ -170,22 +170,22 @@ describe("DeckState", () => {
   test("stepCard wraps cleanly 1 <-> N in ALL view without modifying queue", () => {
     const s = fresh();
     const ids = s.visible().map((c) => c.id);
-    expect(s.filteredPosition()).toEqual({ index: 1, total: 7 });
+    expect(s.filteredPosition()).toEqual({ index: 1, total: 8 });
     expect(s.current()!.id).toBe(ids[0]!);
-    // Wrap backward 1 -> 7
+    // Wrap backward 1 -> 8
     expect(s.stepCard(-1)).toBe(true);
-    expect(s.filteredPosition()).toEqual({ index: 7, total: 7 });
-    expect(s.current()!.id).toBe(ids[6]!);
-    // Wrap forward 7 -> 1
+    expect(s.filteredPosition()).toEqual({ index: 8, total: 8 });
+    expect(s.current()!.id).toBe(ids[7]!);
+    // Wrap forward 8 -> 1
     expect(s.stepCard(1)).toBe(true);
-    expect(s.filteredPosition()).toEqual({ index: 1, total: 7 });
+    expect(s.filteredPosition()).toEqual({ index: 1, total: 8 });
     expect(s.current()!.id).toBe(ids[0]!);
-    // Forward to 2 / 7
+    // Forward to 2 / 8
     expect(s.stepCard(1)).toBe(true);
-    expect(s.filteredPosition()).toEqual({ index: 2, total: 7 });
+    expect(s.filteredPosition()).toEqual({ index: 2, total: 8 });
     expect(s.current()!.id).toBe(ids[1]!);
     // Non-destructive: count and processed unchanged
-    expect(s.cards).toHaveLength(7);
+    expect(s.cards).toHaveLength(8);
     expect(s.processed).toBe(0);
     expect(s.history).toHaveLength(0);
   });
@@ -216,31 +216,31 @@ describe("DeckState", () => {
   test("take from middle/tail and restore preserve clean cursor bounds", () => {
     const s = fresh();
     const ids = s.visible().map((c) => c.id);
-    // Move to 3 / 7
+    // Move to 3 / 8
     s.stepCard(1);
     s.stepCard(1);
-    expect(s.filteredPosition()).toEqual({ index: 3, total: 7 });
+    expect(s.filteredPosition()).toEqual({ index: 3, total: 8 });
     expect(s.current()!.id).toBe(ids[2]!);
-    // Answer card 3 -> total becomes 6, cursor lands on old card 4 (new 3 / 6)
+    // Answer card 3 -> total becomes 7, cursor lands on old card 4 (new 3 / 7)
     const e3 = s.take("decide", "right")!;
-    expect(s.filteredPosition()).toEqual({ index: 3, total: 6 });
-    expect(s.current()!.id).toBe(ids[3]!);
-    // Undo restores card 3 directly back to active position (3 / 7)
-    s.restore(e3);
     expect(s.filteredPosition()).toEqual({ index: 3, total: 7 });
+    expect(s.current()!.id).toBe(ids[3]!);
+    // Undo restores card 3 directly back to active position (3 / 8)
+    s.restore(e3);
+    expect(s.filteredPosition()).toEqual({ index: 3, total: 8 });
     expect(s.current()!.id).toBe(ids[2]!);
 
-    // Move to last card (7 / 7) and answer -> wraps smoothly to 1 / 6
+    // Move to last card (8 / 8) and answer -> wraps smoothly to 1 / 7
     s.setFilter(null);
     s.stepCard(-1);
-    expect(s.filteredPosition()).toEqual({ index: 7, total: 7 });
+    expect(s.filteredPosition()).toEqual({ index: 8, total: 8 });
     const lastId = s.current()!.id;
     const eLast = s.take("decide", "right")!;
-    expect(s.filteredPosition()).toEqual({ index: 1, total: 6 });
+    expect(s.filteredPosition()).toEqual({ index: 1, total: 7 });
     expect(s.current()!.id).toBe(ids[0]!);
-    // Restore brings last card back to active 7 / 7
+    // Restore brings last card back to active 8 / 8
     s.restore(eLast);
-    expect(s.filteredPosition()).toEqual({ index: 7, total: 7 });
+    expect(s.filteredPosition()).toEqual({ index: 8, total: 8 });
     expect(s.current()!.id).toBe(lastId);
   });
   test("drafted note and selected option persist per card.id across stepCard round-trip", () => {
@@ -279,10 +279,10 @@ describe("DeckState", () => {
 });
 
 describe("sandbox deck", () => {
-  test("7 cards built from synthetic OSS demo asks, text-first, no inline SVG art", () => {
+  test("8 cards built from synthetic OSS demo asks, text-first, no inline SVG art", () => {
     const d = buildSandboxDeck();
     expect(d.map((c) => c.id)).toEqual([
-      "sandbox:release-93-v2", "sandbox:release-93", "sandbox:design-103-v2", "sandbox:design-103", "sandbox:ops-14", "sandbox:editorial-100", "sandbox:editorial-100-seq",
+      "sandbox:release-93-v2", "sandbox:release-93", "sandbox:design-103-v2", "sandbox:design-103", "sandbox:ops-14", "sandbox:editorial-100", "sandbox:editorial-100-seq", "sandbox:multi-select-120",
     ]);
     for (const c of d) {
       expect(c.source).toBe("sandbox");
@@ -291,8 +291,11 @@ describe("sandbox deck", () => {
       expect(c.media.every((m) => !m.inlineSvg)).toBe(true);
       expect(c.questions.length).toBeGreaterThan(0);
     }
-    expect(d.map((c) => c.kind)).toEqual(["multi", "multi", "ab-media", "sequence", "multi", "confirm", "sequence"]);
-    expect(d.filter((c) => c.choices.down).map((c) => c.id)).toEqual(["sandbox:release-93-v2"]);
+    expect(d.map((c) => c.kind)).toEqual(["multi", "multi", "ab-media", "sequence", "multi", "confirm", "sequence", "multi"]);
+    expect(d.filter((c) => c.choices.down).map((c) => c.id)).toEqual(["sandbox:release-93-v2", "sandbox:multi-select-120"]);
+    // The multi-select checklist keeps the agent order and badges no guessed recommendation.
+    expect(d[7]!.questions[0]!.multi).toBe("ask");
+    expect(d[7]!.choices.right).toMatchObject({ label: "オフライン同期", replyIndex: 0, recommended: false });
     expect(d[0]!.choices.down).toMatchObject({ kind: "reply", label: "ログイン不要の自動公開にする", replyIndex: 3 });
     expect(d[0]!.risk).toMatchObject({ irreversible: true });
     expect(d[1]!.risk).toMatchObject({ irreversible: false, suspected: true });

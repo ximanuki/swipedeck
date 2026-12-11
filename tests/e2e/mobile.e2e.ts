@@ -794,7 +794,7 @@ async function main(): Promise<number> {
       assert((await cardId(page)) === "sandbox:ops-14", "closing the drawer keeps the card");
     });
 
-    await step("R3 remaining cards + confirm card (up wall) and sequence -> QUEUE ZERO", async () => {
+    await step("R3 remaining cards + confirm card (up wall), sequence and multi-select -> QUEUE ZERO", async () => {
       let c = center(await rect(page, "#card"));
       await drag(cdp, c.x, c.y, 170, 0);
       await waitFor(() => cardId(page), (v) => v === "sandbox:editorial-100", "advances to the confirm card");
@@ -815,11 +815,17 @@ async function main(): Promise<number> {
         if (i < 4) await waitFor(() => page.textContent("[data-testid=seq-step]"), (t) => t === `問い ${i + 1} / 4`, `step ${i + 1}`);
         await sleep(120);
       }
+      // The multi-select demo card (#120): check one option and confirm with the pill.
+      await waitFor(() => cardId(page), (v) => v === "sandbox:multi-select-120", "advances to the multi-select card");
+      await flushPending(page);
+      await waitIdle(page);
+      await page.locator("[data-testid=opt-check-0]").evaluate((el) => (el as HTMLElement).click());
+      await page.locator("[data-testid=card-confirm-btn]").evaluate((el) => (el as HTMLElement).click());
       await waitFor(() => visible(page, "[data-testid=queue-zero]"), Boolean, "QUEUE ZERO");
       await flushPending(page);
       await waitIdle(page);
       await sleep(400);
-      assert((await page.textContent("#qzDone")) === "7", `7 processed (got ${await page.textContent("#qzDone")})`);
+      assert((await page.textContent("#qzDone")) === "8", `8 processed (got ${await page.textContent("#qzDone")})`);
       const qz = await page.$eval("[data-testid=queue-zero]", (q) => ({ dts: [...q.querySelectorAll(".qz-stats dt")].map((d) => d.textContent), text: q.textContent ?? "" }));
       assert(JSON.stringify(qz.dts) === JSON.stringify(["処理済み", "最大コンボ"]) && !qz.text.includes("あとで"), `2-stat Queue Zero, no あとで (${JSON.stringify(qz.dts)})`);
       // Idle bots (no cards, no background work) show neither a dot nor an orbit; in-progress bots orbit.

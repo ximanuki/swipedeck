@@ -3,7 +3,7 @@
 
 import { bindBackdropDismiss } from "../backdrop";
 import type { AnswerPick, Card, Direction } from "../../shared/types";
-import { choiceForPick, HOLD_MS, isCommentPick, needsHold } from "../../shared/answer";
+import { choiceForPick, HOLD_MS, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../../shared/answer";
 import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
@@ -82,6 +82,32 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
   const list = $("holdList");
   list.replaceChildren();
   for (const p of picks) {
+    // A multi-select answer lists every checked option on its own row (irreversible ones marked).
+    if (isMultiPick(p)) {
+      const set = multiSetOf(card, p) ?? [];
+      const prompt = card.questions[p.q]?.prompt;
+      set.forEach((c, i) => {
+        const li = document.createElement("li");
+        li.className = `multi${needsHold(c) ? " hard" : ""}`;
+        li.dataset.q = String(p.q);
+        const b = document.createElement("b");
+        b.textContent = c.label;
+        li.appendChild(b);
+        if (i === 0 && picks.length > 1 && prompt) {
+          const sm = document.createElement("small");
+          sm.textContent = prompt;
+          li.prepend(sm);
+        }
+        if (needsHold(c)) {
+          const w = document.createElement("span");
+          w.className = "why";
+          w.textContent = t("hold.irreversibleWhy", { why: c.plain!.why ?? "" });
+          li.appendChild(w);
+        }
+        list.appendChild(li);
+      });
+      continue;
+    }
     const c = choiceForPick(card, p);
     if (!c) continue;
     const li = document.createElement("li");

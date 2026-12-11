@@ -91,10 +91,10 @@ describe("server", () => {
     expect(demo.demoMode).toBe(true);
     const j = (await (await get("/api/queue", {}, demo)).json()) as { cards: Array<{ id: string }>; mode: string };
     expect(j.mode).toBe("live");
-    expect(j.cards).toHaveLength(7);
+    expect(j.cards).toHaveLength(8);
     expect(j.cards.every((c) => c.id.startsWith("sandbox:"))).toBe(true);
     // An explicit ?mode=live still answers from the sample deck in demo mode.
-    expect(((await (await get("/api/queue?mode=live", {}, demo)).json()) as { cards: unknown[] }).cards).toHaveLength(7);
+    expect(((await (await get("/api/queue?mode=live", {}, demo)).json()) as { cards: unknown[] }).cards).toHaveLength(8);
     expect(((await (await get("/api/bots", {}, demo)).json()) as { mode: string }).mode).toBe("live");
     const lx = (await (await get("/api/lexicon", {}, demo)).json()) as { mode: string; persistent: boolean };
     expect([lx.mode, lx.persistent]).toEqual(["live", false]);

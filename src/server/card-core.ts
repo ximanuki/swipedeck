@@ -4,7 +4,7 @@
 import { askToCardParts, type RawAsk } from "./ask";
 import { checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
 import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
-import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, QuestionContext } from "../shared/types";
+import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext } from "../shared/types";
 import { CLARIFY_REASONS, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
 
 // ---------------------------------------------------------------------------
@@ -185,8 +185,12 @@ export interface SwipeDeckLine {
   v: 1;
   item: number;
   ask: string | null;
-  /** `via: "comment"` marks a per-question free-comment answer (`option` is then null). */
-  answers: Array<{ q: number; option: number | null; label: string; via?: "comment" }>;
+  /**
+   * `via: "comment"` marks a per-question free-comment answer (`option` is then null). A multi-select
+   * answer has `option: null`, `label` = the labels joined with ", " (Orca's own wording) and the
+   * additive `multi` / `options` (agent order) / `labels` / `multiBy`.
+   */
+  answers: Array<{ q: number; option: number | null; label: string; via?: "comment"; multi?: true; options?: number[]; labels?: string[]; multiBy?: MultiBy }>;
   via: string;
   note: string | null;
 }
@@ -253,6 +257,7 @@ function howJa(via: string, count: number): string {
   if (via === "tap") return "行をタップ";
   if (via === "sequence") return `順番に ${count} 問`;
   if (via === "comment") return "コメントで回答";
+  if (via === "multi") return `複数選択 ${count} 件`;
   return via;
 }
 
@@ -262,6 +267,24 @@ export const COMMENT_ANSWER_TAG = "[コメント]";
 /** Short label of an answer (subject, directive, history): the option label or `[コメント] <text>`. */
 export function answerLabelOf(a: ResolvedAnswer): string {
   return a.comment !== undefined ? `${COMMENT_ANSWER_TAG} ${promptOneLine(a.comment, 120)}` : a.choice.label;
+}
+
+/** Subject-sized label: a multi-select answer reads `<first> 他N件`; everything else is answerLabelOf. */
+export function answerShortLabelOf(a: ResolvedAnswer): string {
+  if (a.multi && a.multi.length >= 2) return `${a.multi[0]!.label} 他${a.multi.length - 1}件`;
+  return answerLabelOf(a);
+}
+
+/**
+ * The line telling the bot that a multi-select answer came to a question it asked as single select
+ * (only for 2+ picks; an asker who set `multi: true` needs no note).
+ */
+export function multiNoteLine(prompt: string, a: ResolvedAnswer): string | null {
+  if (!a.multi || a.multi.length < 2 || !a.multiBy || a.multiBy === "ask") return null;
+  const p = promptOneLine(prompt, 80);
+  return a.multiBy === "owner"
+    ? `※ 「${p}」は単一選択として出されましたが、オーナーが複数を選びました（${a.multi.length} 件）。`
+    : `※ 「${p}」は multi 指定がありませんでしたが、文面（複数選択可）に従って複数を選びました（${a.multi.length} 件）。`;
 }
 
 export function formatAnswerMessage(
@@ -288,9 +311,14 @@ export function formatAnswerMessage(
     const answer = choice.kind === "reply" ? choice.label : KIND_ANSWER[choice.kind as keyof typeof KIND_ANSWER] ?? choice.label;
     lines.push(numbered ? `${q + 1}. ${prompt} → ${answer}` : `${prompt} → ${answer}`);
   }
+  const multiNotes = answers.flatMap((a) => {
+    const line = multiNoteLine(card.questions[a.q]?.prompt || card.question || card.title, a);
+    return line ? [line] : [];
+  });
+  if (multiNotes.length) lines.push(...multiNotes);
   const n = (note ?? "").trim();
   if (n) lines.push("", `ひとこと: ${n}`);
-  const how = howJa(via, answers.length) + (opts.held ? "・押さえて確定" : "");
+  const how = howJa(via, via === "multi" ? (answers[0]?.multi?.length ?? 1) : answers.length) + (opts.held ? "・押さえて確定" : "");
   lines.push("", `（SWIPEDECK から · ${how}${n ? "＋ひとこと" : ""}）`);
   const summary = answers.map(answerLabelOf).join(" / ");
   if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, summary, "answer"));
@@ -300,12 +328,26 @@ export function formatAnswerMessage(
       v: 1,
       item: card.itemNumber,
       ask: card.eventId ?? null,
-      answers: answers.map((a) => (a.comment !== undefined ? { q: a.q, option: null, label: a.comment, via: "comment" as const } : { q: a.q, option: a.choice.replyIndex, label: a.choice.label })),
+      answers: answers.map((a) =>
+        a.comment !== undefined
+          ? { q: a.q, option: null, label: a.comment, via: "comment" as const }
+          : a.multi
+            ? {
+                q: a.q,
+                option: null,
+                label: a.choice.label,
+                multi: true as const,
+                options: a.multi.map((c) => c.replyIndex!),
+                labels: a.multi.map((c) => c.label),
+                ...(a.multiBy ? { multiBy: a.multiBy } : {}),
+              }
+            : { q: a.q, option: a.choice.replyIndex, label: a.choice.label },
+      ),
       via,
       note: n || null,
     }),
   );
-  const first = answers[0] ? answerLabelOf(answers[0]) : "";
+  const first = answers[0] ? answerShortLabelOf(answers[0]) : "";
   const subject = clip(`SWIPEDECK 回答 #${card.itemNumber}: ${first}`, SUBJECT_MAX);
   return { subject, body: lines.join("\n") + "\n" };
 }

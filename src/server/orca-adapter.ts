@@ -127,6 +127,8 @@ export interface RawReply {
 export interface RawDecision {
   question?: string;
   replies?: RawReply[];
+  /** Orca `item.question.decisions[i].multi` (pick several in one reply). */
+  multi?: boolean;
 }
 
 export interface RawItem {
@@ -200,13 +202,14 @@ export function buildChoices(decisions: RawDecision[] | undefined): { mode: "fix
   return { mode: "dynamic", choices: q.choices, more: q.more };
 }
 
-function legacyQuestion(d: RawDecision): { prompt: string; options: Array<{ label?: string; detail?: string }>; recommended?: number } {
+function legacyQuestion(d: RawDecision): { prompt: string; options: Array<{ label?: string; detail?: string }>; recommended?: number; multi?: boolean } {
   const replies = d.replies ?? [];
   const rec = replies.findIndex((r) => r?.recommended === true);
   return {
     prompt: String(d.question ?? ""),
     options: replies.map((r) => ({ ...(r?.label !== undefined ? { label: r.label } : {}), ...(r?.detail !== undefined ? { detail: r.detail } : {}) })),
     ...(rec >= 0 ? { recommended: rec } : {}),
+    ...(d.multi === true ? { multi: true } : {}),
   };
 }
 
