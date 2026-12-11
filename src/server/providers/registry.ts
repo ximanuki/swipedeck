@@ -9,11 +9,17 @@
 // does, so unknown ids keep their old 409 unknown_card. A matching source that is off is a 403
 // `<id>_disabled`. Every answer is recorded in the history (sources that keep their own, the inbox,
 // are read from there) and announced on the live stream.
+// Idempotency: an answer may carry a client-generated `requestId`. Its outcome is kept in an
+// OutcomeStore (and durably in the history file), so a retry of a delivered action replays the saved
+// result instead of sending twice, a concurrent duplicate waits for the first, and a key reused for
+// another card or endpoint is refused (409 request_id_conflict). `outcome()` backs GET /api/outcome.
 
-import { answerLabelOf, buildDecisionMessage, checkDecisionShape, DispatchError } from "../card-core";
+import { answerLabelOf, buildDecisionMessage, checkClarify, checkDecisionShape, DispatchError } from "../card-core";
 import { clarifySummary, HistoryStore } from "../history";
 import { mergeBots } from "../inbox";
-import type { BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryRecord } from "../../shared/types";
+import { REQUEST_ID_RE } from "../../shared/types";
+import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryRecord, OutcomeResponse } from "../../shared/types";
+import { OutcomeStore } from "../outcome-store";
 import { readExpectedTarget, verifyTarget } from "../target-guard";
 import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
 
@@ -32,16 +38,40 @@ export function decisionSummary(card: Card | null, p: DecisionPayload): string {
   return p.answers ? `${p.answers.length} answer(s)` : String(p.direction ?? "");
 }
 
+/** `requestId` of an answer payload: null when absent; 400 `bad_request_id` when malformed. */
+export function readRequestId(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const v = (payload as Record<string, unknown>).requestId;
+  if (v === undefined) return null;
+  return checkRequestId(v);
+}
+
+/** Validates a request id (any type) against REQUEST_ID_RE; 400 `bad_request_id` otherwise. */
+export function checkRequestId(v: unknown): string {
+  if (typeof v !== "string" || !REQUEST_ID_RE.test(v)) {
+    throw new DispatchError("bad_request_id", "requestId must be 8-64 characters of A-Z, a-z, 0-9, '_' or '-'", 400);
+  }
+  return v;
+}
+
+const SEND_UNKNOWN_MESSAGE = "the send may already have reached the bot; it was not repeated (check the item before answering again)";
+
+/** What a replay returns instead of running the action again. */
+type Lookup = { result: DispatchResult } | { wait: Promise<unknown> } | null;
+
 export interface RegistryOptions {
   /** Answers on unmatched card ids go here (default: the first registered source). */
   fallbackId?: string;
   history: HistoryStore;
   log?: (msg: string) => void;
+  /** Injected in tests (bounds / TTL / clock). */
+  outcomes?: OutcomeStore;
 }
 
 export class ProviderRegistry {
   readonly providers: QueueProvider[];
   readonly history: HistoryStore;
+  readonly outcomes: OutcomeStore;
   private fallbackId: string | undefined;
   private log: (msg: string) => void;
   private listeners = new Set<(e: ProviderChangeEvent) => void>();
@@ -49,6 +79,7 @@ export class ProviderRegistry {
   constructor(providers: QueueProvider[], opts: RegistryOptions) {
     this.providers = providers;
     this.history = opts.history;
+    this.outcomes = opts.outcomes ?? new OutcomeStore();
     this.fallbackId = opts.fallbackId ?? providers[0]?.id;
     this.log = opts.log ?? (() => {});
     for (const p of providers) if (p.enabled && p.onChange) p.onChange((e) => this.emit(e));
@@ -181,8 +212,12 @@ export class ProviderRegistry {
     return p;
   }
 
-  private record(p: QueueProvider, card: Card | null, cardId: string, kind: HistoryRecord["kind"], summary: string): void {
-    if (p.ownsHistory) return;
+  private record(p: QueueProvider, card: Card | null, cardId: string, kind: HistoryRecord["kind"], summary: string, requestId: string | null, result: DispatchResult): void {
+    if (p.ownsHistory) {
+      // The source keeps its own history rows; a receipt still lets the key be confirmed after a restart.
+      if (requestId) this.history.addReceipt({ requestId, cardId, action: kind as ActionKind, state: "sent", result });
+      return;
+    }
     this.history.add({
       cardId,
       source: p.historySource,
@@ -191,6 +226,7 @@ export class ProviderRegistry {
       title: card?.title ?? "",
       kind,
       summary,
+      ...(requestId ? { requestId } : {}),
     });
   }
 
@@ -211,38 +247,149 @@ export class ProviderRegistry {
     if (!p.onChange) this.emit({ type: "queue_changed", source: p.id, reason });
   }
 
-  async decide(payload: DecisionPayload): Promise<{ provider: QueueProvider; result: DispatchResult }> {
-    const p = this.route(payload.cardId);
-    const card = this.guard(p, payload);
-    const result = await p.decide(payload);
-    if (result.ok) {
-      this.record(p, card, String(payload.cardId), "decide", decisionSummary(card, payload));
-      this.announce(p, "decide");
-    }
-    return { provider: p, result };
+  // ---- idempotency ---------------------------------------------------------
+
+  private conflict(): DispatchError {
+    return new DispatchError("request_id_conflict", "requestId was already used for another card or action; nothing was sent", 409);
   }
 
-  async clarify(payload: ClarifyPayload): Promise<{ provider: QueueProvider } & ClarifyOutcome> {
-    const p = this.route(payload.cardId);
-    const peeked = this.guard(p, payload);
-    const out = await p.clarify(payload);
-    if (out.result.ok) {
-      this.record(p, out.card ?? peeked, String(payload.cardId), "clarify", clarifySummary(out.request.reason, out.request.unknownTerms));
-      this.announce(p, "clarify");
+  /**
+   * What an earlier request with the same key says about this one (synchronous: called before any
+   * await so a concurrent duplicate always sees the first request's in-flight entry).
+   */
+  private lookup(requestId: string | null, action: ActionKind, cardId: string): Lookup {
+    if (!requestId) return null;
+    const e = this.outcomes.get(requestId);
+    if (e) {
+      if (e.cardId !== cardId || e.action !== action) throw this.conflict();
+      switch (e.state) {
+        case "sent":
+          return e.result ? { result: e.result } : null;
+        case "inflight":
+          return e.inflightPromise ? { wait: e.inflightPromise } : null;
+        case "rejected":
+          throw new DispatchError(e.code ?? "stale_target", e.message ?? "the answer was refused; nothing was sent", e.status ?? 409);
+        case "unknown_after_send":
+          throw new DispatchError("send_unknown", e.message ?? SEND_UNKNOWN_MESSAGE, 504);
+        case "failed":
+          return null; // a definitive failure before sending: run again
+      }
     }
-    return { provider: p, ...out };
+    const persisted = this.history.findByRequestId(requestId);
+    if (!persisted) return null;
+    if (persisted.cardId !== cardId || persisted.action !== action) throw this.conflict();
+    if (persisted.state === "unknown_after_send") throw new DispatchError("send_unknown", SEND_UNKNOWN_MESSAGE, 504);
+    return { result: persisted.result ?? { ok: true, sent: true, sandbox: false, message: "送信済みです（再送はしていません）" } };
   }
 
-  async comment(payload: CommentPayload): Promise<{ provider: QueueProvider; result: DispatchResult }> {
-    const p = this.route(payload.cardId);
-    const card = this.guard(p, payload);
-    const result = await p.comment(payload);
-    if (result.ok) {
-      const chips = Array.isArray(payload.chips) ? payload.chips.filter((c) => typeof c === "string") : [];
-      this.record(p, card, String(payload.cardId), "comment", [...chips, String(payload.text ?? "")].filter((s) => s.trim()).join(" / "));
-      this.announce(p, "comment");
+  /** Runs an action under its key: in-flight while it runs, then sent / rejected / failed / unknown_after_send. */
+  private async track<T extends { result: DispatchResult }>(requestId: string | null, action: ActionKind, cardId: string, run: () => Promise<T>): Promise<T> {
+    if (!requestId) return run();
+    let settle!: { resolve: (v: T) => void; reject: (e: unknown) => void };
+    const inflightPromise = new Promise<T>((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    inflightPromise.catch(() => {}); // only joiners observe it; never an unhandled rejection
+    this.outcomes.set(requestId, { cardId, action, state: "inflight", inflightPromise });
+    try {
+      const out = await run();
+      this.outcomes.set(requestId, { cardId, action, state: "sent", result: out.result });
+      settle.resolve(out);
+      return out;
+    } catch (e) {
+      if (e instanceof DispatchError && e.code === "send_unknown") {
+        this.outcomes.set(requestId, { cardId, action, state: "unknown_after_send", status: e.status, code: e.code, message: e.message });
+        this.history.addReceipt({ requestId, cardId, action, state: "unknown_after_send" });
+      } else if (e instanceof DispatchError && e.status === 409) {
+        this.outcomes.set(requestId, { cardId, action, state: "rejected", status: e.status, code: e.code, message: e.message });
+      } else {
+        const de = e instanceof DispatchError ? e : null;
+        this.outcomes.set(requestId, { cardId, action, state: "failed", status: de?.status ?? 500, code: de?.code ?? "internal", message: de ? de.message : "internal error" });
+      }
+      settle.reject(e);
+      throw e;
     }
-    return { provider: p, result };
+  }
+
+  /** GET /api/outcome: the state of a key (memory first, then the history file); "unknown" when never seen. */
+  outcome(requestId: string): OutcomeResponse {
+    const key = checkRequestId(requestId);
+    const e = this.outcomes.get(key);
+    if (e) {
+      const out: OutcomeResponse = { ok: true, state: e.state };
+      if (e.result) out.result = e.result;
+      if (e.status !== undefined) out.status = e.status;
+      if (e.code !== undefined) out.code = e.code;
+      if (e.message !== undefined) out.message = e.message;
+      return out;
+    }
+    const persisted = this.history.findByRequestId(key);
+    if (persisted) {
+      return persisted.state === "sent"
+        ? { ok: true, state: "sent", ...(persisted.result ? { result: persisted.result } : {}) }
+        : { ok: true, state: "unknown_after_send", status: 504, code: "send_unknown", message: SEND_UNKNOWN_MESSAGE };
+    }
+    return { ok: true, state: "unknown" };
+  }
+
+  // ---- answers (with idempotency) -------------------------------------------
+
+  async decide(payload: DecisionPayload): Promise<{ provider: QueueProvider; result: DispatchResult; replayed?: boolean }> {
+    const requestId = readRequestId(payload);
+    const cardId = String(payload.cardId);
+    const hit = this.lookup(requestId, "decide", cardId);
+    if (hit && "wait" in hit) return { ...((await hit.wait) as { provider: QueueProvider; result: DispatchResult }), replayed: true };
+    if (hit) return { provider: this.route(payload.cardId), result: { ...hit.result, replayed: true }, replayed: true };
+    return this.track(requestId, "decide", cardId, async () => {
+      const p = this.route(payload.cardId);
+      const card = this.guard(p, payload);
+      const result = await p.decide(payload);
+      if (result.ok) {
+        this.record(p, card, cardId, "decide", decisionSummary(card, payload), requestId, result);
+        this.announce(p, "decide");
+      }
+      return { provider: p, result };
+    });
+  }
+
+  async clarify(payload: ClarifyPayload): Promise<{ provider: QueueProvider; replayed?: boolean } & ClarifyOutcome> {
+    const requestId = readRequestId(payload);
+    const cardId = String(payload.cardId);
+    const hit = this.lookup(requestId, "clarify", cardId);
+    if (hit && "wait" in hit) return { ...((await hit.wait) as { provider: QueueProvider } & ClarifyOutcome), replayed: true };
+    if (hit) {
+      const p = this.route(payload.cardId);
+      return { provider: p, result: { ...hit.result, replayed: true }, request: checkClarify(payload), card: p.peekCard?.(cardId) ?? null, replayed: true };
+    }
+    return this.track(requestId, "clarify", cardId, async () => {
+      const p = this.route(payload.cardId);
+      const peeked = this.guard(p, payload);
+      const out = await p.clarify(payload);
+      if (out.result.ok) {
+        this.record(p, out.card ?? peeked, cardId, "clarify", clarifySummary(out.request.reason, out.request.unknownTerms), requestId, out.result);
+        this.announce(p, "clarify");
+      }
+      return { provider: p, ...out };
+    });
+  }
+
+  async comment(payload: CommentPayload): Promise<{ provider: QueueProvider; result: DispatchResult; replayed?: boolean }> {
+    const requestId = readRequestId(payload);
+    const cardId = String(payload.cardId);
+    const hit = this.lookup(requestId, "comment", cardId);
+    if (hit && "wait" in hit) return { ...((await hit.wait) as { provider: QueueProvider; result: DispatchResult }), replayed: true };
+    if (hit) return { provider: this.route(payload.cardId), result: { ...hit.result, replayed: true }, replayed: true };
+    return this.track(requestId, "comment", cardId, async () => {
+      const p = this.route(payload.cardId);
+      const card = this.guard(p, payload);
+      const result = await p.comment(payload);
+      if (result.ok) {
+        const chips = Array.isArray(payload.chips) ? payload.chips.filter((c) => typeof c === "string") : [];
+        this.record(p, card, cardId, "comment", [...chips, String(payload.text ?? "")].filter((s) => s.trim()).join(" / "), requestId, result);
+        this.announce(p, "comment");
+      }
+      return { provider: p, result };
+    });
   }
 
   // ---- history -------------------------------------------------------------

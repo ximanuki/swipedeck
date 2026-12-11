@@ -880,6 +880,7 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | `POST /api/demo-share/stop` | Host + Origin + `X-SwipeDeck-Token` | 起動中の LAN 体験デモリスナーを即時停止する（`{ ok: true, active: false }`）。 |
 | `GET /api/events` | Host + Origin（LIVE 時） | Server-Sent Events ストリーム。`connected`・`queue_changed`・`ask_created`・`ask_resolved`・`ping`（25 秒間隔）を配信。同時接続は最大 32（超過時 `429 too_many_streams`）。Orca が有効な間は接続クライアントが 1 件以上ある間だけ 10 秒ごとに軽量フィンガープリントをポーリングし、0 件で停止。 |
 | `GET /api/history?limit=` | Host + Origin（LIVE / Demo） | 最近の回答履歴を新しい順に返す（`{ ok: true, items: HistoryRecord[] }`）。`limit` は 1〜100（既定 20）。Orca 履歴（`~/.swipedeck/history.json`、最大 500 件）と Inbox 確定済み記録を統合。 |
+| `GET /api/outcome?requestId=` | Host + Origin | 回答の結果を、任意の冪等キーで照会する。冪等キーは `POST /api/decide`・`/api/clarify`・`/api/comment` の `requestId`（`^[A-Za-z0-9_-]{8,64}$`、不正な値は `400 bad_request_id`）。返り値は `{ ok, state, result?, status?, code?, message? }`。`state` は `sent`・`inflight`・`rejected`・`failed`・`unknown_after_send`・`unknown`（未受信）のいずれか。同じキーの再送は保存済みの結果を `replayed: true` で返し、二重送信しない。別のカードや別の操作に同じキーを使うと `409 request_id_conflict`。Orca 送信が 20 秒タイムアウトで打ち切られた場合は `504 send_unknown` を返し、再送はしない。確認結果は `history.json` に残るため、サーバー再起動後も照会できる。 |
 | `POST /api/test-card` | Host + Origin + `X-SwipeDeck-Token` | 疎通確認用の無害なテストカードを 1 枚 Inbox に投入し、SSE へ即通知（`201 { ok, ask, cardId }`）。Inbox 無効時や Demo モード時は `409 inbox_disabled`。 |
 
 ---

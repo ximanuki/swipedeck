@@ -16,7 +16,11 @@ export const realTimers: Timers = {
   now: () => Date.now(),
 };
 
-export type PendingState = "pending" | "sending" | "sent" | "failed" | "undone";
+/**
+ * verifying: the POST ended ambiguously (no usable response) and the client is confirming the outcome
+ * with the server (GET /api/outcome). Like "sending", the card stays out of the deck meanwhile.
+ */
+export type PendingState = "pending" | "sending" | "verifying" | "sent" | "failed" | "undone";
 
 export interface PendingEntry<T> {
   id: number;
@@ -28,8 +32,11 @@ export interface PendingEntry<T> {
 }
 
 export interface UndoQueueOptions<T> {
-  /** Performs the actual delivery. Only ever called after the window elapses or on flush. */
-  deliver: (payload: T) => Promise<void>;
+  /**
+   * Performs the actual delivery. Only ever called after the window elapses or on flush. Resolving
+   * with "verifying" keeps the entry in flight until `settle()` is called with the confirmed state.
+   */
+  deliver: (payload: T, id: number) => Promise<void | "verifying">;
   delayMs?: number;
   timers?: Timers;
   onChange?: (q: UndoQueue<T>) => void;
@@ -70,6 +77,20 @@ export class UndoQueue<T> {
     return this.entries.filter((e) => e.state === "pending").length;
   }
 
+  /** Entries not settled yet: inside the undo window, being sent, or being verified. */
+  activeCount(): number {
+    return this.entries.filter((e) => isActive(e.state)).length;
+  }
+
+  /** Ends a "verifying" entry with the confirmed outcome. No-op for any other state. */
+  settle(id: number, state: "sent" | "failed", error?: string): void {
+    const entry = this.get(id);
+    if (!entry || entry.state !== "verifying") return;
+    entry.state = state;
+    if (error !== undefined) entry.error = error;
+    this.changed();
+  }
+
   get(id: number): PendingEntry<T> | undefined {
     return this.entries.find((e) => e.id === id);
   }
@@ -108,7 +129,7 @@ export class UndoQueue<T> {
   pendingCardIds(): Set<string> {
     const out = new Set<string>();
     for (const e of this.entries) {
-      if (e.state !== "pending" && e.state !== "sending") continue;
+      if (!isActive(e.state)) continue;
       const id = payloadCardId(e.payload);
       if (id) out.add(id);
     }
@@ -144,16 +165,16 @@ export class UndoQueue<T> {
     entry.state = "sending";
     this.changed();
     try {
-      await this.opts.deliver(entry.payload);
-      entry.state = "sent";
+      const r = await this.opts.deliver(entry.payload, id);
+      entry.state = r === "verifying" ? "verifying" : "sent";
     } catch (e) {
       entry.state = "failed";
       entry.error = (e as Error).message;
     }
     this.changed();
     // Keep memory bounded: once there are more than 50 entries, settled ones are dropped
-    // (pending / sending entries are always kept).
-    if (this.entries.length > 50) this.entries = this.entries.filter((e) => e.state === "pending" || e.state === "sending");
+    // (pending / sending / verifying entries are always kept).
+    if (this.entries.length > 50) this.entries = this.entries.filter((e) => isActive(e.state));
   }
 
   all(): readonly PendingEntry<T>[] {
@@ -163,6 +184,10 @@ export class UndoQueue<T> {
   private changed(): void {
     this.opts.onChange?.(this);
   }
+}
+
+function isActive(s: PendingState): boolean {
+  return s === "pending" || s === "sending" || s === "verifying";
 }
 
 function payloadCardId(p: unknown): string | null {

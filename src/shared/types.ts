@@ -276,6 +276,8 @@ export interface DecisionPayload extends TargetExpectation {
   confirmIrreversible?: boolean;
   /** "ひとこと足す": a short note sent together with the choice (max NOTE_MAX chars). */
   note?: string;
+  /** Idempotency key (REQUEST_ID_RE): a retry with the same key never sends twice. */
+  requestId?: string;
 }
 
 /** Max length of the "ひとこと" note sent with a decision. */
@@ -291,6 +293,8 @@ export interface CommentPayload extends TargetExpectation {
   confirmLive?: boolean;
   /** Multi-question cards: the question on screen when the comment drawer opened (omitted otherwise). */
   questionContext?: QuestionContext;
+  /** Idempotency key (REQUEST_ID_RE): a retry with the same key never sends twice. */
+  requestId?: string;
 }
 
 export interface DispatchResult {
@@ -299,6 +303,37 @@ export interface DispatchResult {
   sent: boolean;
   sandbox: boolean;
   message: string;
+  /** true when this is the saved result of an earlier request with the same `requestId` (nothing re-sent). */
+  replayed?: boolean;
+}
+
+/**
+ * Idempotency key of one owner action (decide / clarify / comment). Generated once by the client per
+ * action and reused on every retry of that action.
+ */
+export const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** Which answer endpoint a `requestId` belongs to. */
+export type ActionKind = "decide" | "clarify" | "comment";
+
+/**
+ * Server-side outcome of a `requestId`:
+ * - inflight: being handled right now.
+ * - sent: delivered (or settled, for the inbox); `result` is what the POST returned.
+ * - rejected: refused with a 409 target rejection (nothing was sent).
+ * - failed: a definitive failure before anything was sent; a retry with the same key runs again.
+ * - unknown_after_send: the send command timed out after it may have been accepted (never re-sent).
+ * - unknown: this server has never seen the key (safe to send again with the same key).
+ */
+export type OutcomeState = "inflight" | "sent" | "rejected" | "failed" | "unknown_after_send" | "unknown";
+
+export interface OutcomeResponse {
+  ok: true;
+  state: OutcomeState;
+  result?: DispatchResult;
+  status?: number;
+  code?: string;
+  message?: string;
 }
 
 export interface ApiError {
@@ -324,6 +359,8 @@ export interface ClarifyPayload extends TargetExpectation {
   /** Words the owner did not know (reason "term"; allowed with other reasons too). */
   unknownTerms?: string[];
   note?: string;
+  /** Idempotency key (REQUEST_ID_RE): a retry with the same key never sends twice. */
+  requestId?: string;
 }
 
 /** One word of the owner's lexicon (~/.swipedeck/lexicon.md, or a legacy LEXICON.md). */
@@ -367,6 +404,8 @@ export interface HistoryRecord {
   /** One line: the chosen labels, the clarify reason or the comment (max 200 chars). */
   summary: string;
   answeredAt: number;
+  /** Idempotency key of the action that produced this record (lets a retry be confirmed after a restart). */
+  requestId?: string;
 }
 
 export interface HistoryResponse {

@@ -59,6 +59,8 @@ export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** true when the runner killed the command at its timeout (it may still have done its work). */
+  timedOut?: boolean;
 }
 
 /** Runs the Orca CLI with an argv array. Injected so tests never touch the real CLI. */
@@ -81,14 +83,18 @@ export function bunRunner(orcaBin: string, timeoutMs = ORCA_TIMEOUT_MS): Runner 
       stderr: "pipe",
       env: process.env,
     });
-    const timer = setTimeout(() => proc.kill(), timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill();
+    }, timeoutMs);
     try {
       const [stdout, stderr, code] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
         proc.exited,
       ]);
-      return { code, stdout, stderr };
+      return { code, stdout, stderr, timedOut };
     } finally {
       clearTimeout(timer);
     }
@@ -760,6 +766,9 @@ export class OrcaAdapter {
         "--subject", subject,
         "--body-file", file,
       ]);
+      // Killed at the timeout: Orca may already have accepted the message, so the outcome is unknown
+      // (504, never retried). Any other non-zero exit is a definitive failure (502).
+      if (res.timedOut) throw new DispatchError("send_unknown", "orca send timed out; the message may already have been delivered (it was not repeated)", 504);
       if (res.code !== 0) throw new DispatchError("orca_failed", `orca send failed: ${res.stderr.trim().slice(0, 300)}`, 502);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -814,7 +823,16 @@ export class OrcaAdapter {
   private async deliverClaimed(card: Card, subject: string, body: string): Promise<void> {
     try {
       await this.assertLive(card);
-      await this.send(card.botName, card.itemNumber, subject, body);
+      try {
+        await this.send(card.botName, card.itemNumber, subject, body);
+      } catch (e) {
+        // Possibly delivered: guard the card like a sent one so a re-answer cannot deliver twice.
+        if (e instanceof DispatchError && e.code === "send_unknown") {
+          this.markSent(card);
+          this.cards.delete(card.id);
+        }
+        throw e;
+      }
       this.markSent(card);
       this.cards.delete(card.id);
     } finally {

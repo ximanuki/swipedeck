@@ -215,6 +215,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `POST /api/demo-share/stop` | Browser CSRF | Immediately stops the isolated LAN guest demo listener (`{ ok: true, active: false }`). |
 | `GET /api/events` | Browser guard | Live SSE stream (`connected`, `queue_changed`, `ask_created`, `ask_resolved`, `ping`; max 32 clients) |
 | `GET /api/history?limit=` | Browser guard | Recent answers across Orca & Inbox (`limit` 1..100, default 20) |
+| `GET /api/outcome?requestId=` | Browser guard | Outcome of an answer by its optional idempotency key (`requestId` on `POST /api/decide` / `clarify` / `comment`, `^[A-Za-z0-9_-]{8,64}$`): `{ ok, state: sent \| inflight \| rejected \| failed \| unknown_after_send \| unknown, result?, status?, code?, message? }`. A retry with the same key replays the saved result (`replayed: true`) instead of sending twice; a key reused for another card or action is `409 request_id_conflict`. |
 | `POST /api/test-card` | Browser CSRF | Dispatches one harmless sample card (`201 { ok, ask, cardId }`; `409` if inbox off) |
 
 | Inbox limit | Why |

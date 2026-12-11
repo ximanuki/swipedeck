@@ -8,7 +8,7 @@ import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
 import { choiceForPick, isCommentPick, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
-import { ApiError, fetchQueue, fetchSummary, postAction } from "./api";
+import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
 import { setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { activeChoices, commentAnswerOf, completesAllWith, fitCard, isSequence, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, type CardUi } from "./card-view";
@@ -37,7 +37,8 @@ import { renderLedBar, updateRailFade } from "./rail";
 import { SnoozeStore, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
-import { UndoQueue } from "./undo";
+import { realTimers, UndoQueue } from "./undo";
+import { OutcomeVerifier, type VerifyEnd } from "./send-outcome";
 import { drawerElements, mergeNote, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
 import { bindDeckKeys } from "./keyboard";
@@ -105,7 +106,8 @@ function notifyAskUpdated(): void {
 function reloadSafe(): boolean {
   if (busy || pointerPressed || loading) return false;
   if (sheetOpen() || drawer.isOpen || fs.isOpen) return false;
-  if (undoQ.pendingCount() > 0 || deferredRejections.length > 0) return false;
+  // Inside the undo window, being sent, or being verified after a lost response (never reload then).
+  if (undoQ.activeCount() > 0 || deferredRejections.length > 0) return false;
   for (const ui of uiByCard.values()) {
     if (ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim()) return false;
     // Unsent multi-question progress: picked answers (incl. per-question comment answers) and drafts.
@@ -222,7 +224,7 @@ async function refreshSummary(force = false): Promise<void> {
 }
 
 const undoQ = new UndoQueue<Pending>({
-  deliver: async (p) => {
+  deliver: async (p, id) => {
     try {
       const res = await postAction(p.path, p.body);
       if (p.kind === "clarify") void loadLexicon();
@@ -233,6 +235,19 @@ const undoQ = new UndoQueue<Pending>({
         // was sent anywhere. Do not resurrect the card; give the owner their words back on that target.
         handleTargetRejection(p);
         throw e;
+      }
+      if (e instanceof AmbiguousSendError) {
+        if (e.kind === "send_unknown") {
+          // The server's send may have reached the bot: never restore (a re-answer could deliver twice).
+          showMessage(t("send.unknown", { bot: p.body.botName, n: p.body.itemNumber }), "error");
+          liveSync.schedule(0);
+          throw e;
+        }
+        if (typeof p.body.requestId === "string") {
+          // No usable response: the answer may well have been delivered. Confirm before deciding.
+          startVerifying(p, id);
+          return "verifying";
+        }
       }
       state.restore(p.entry);
       showMessage(t("send.failed", { err: (e as Error).message }), "error");
@@ -248,6 +263,66 @@ const undoQ = new UndoQueue<Pending>({
     queueMicrotask(() => assetGuard.check());
   },
 });
+
+/** Outcome checks running for actions whose response was lost (poked when the page is visible / online). */
+const verifiers = new Set<OutcomeVerifier>();
+
+function startVerifying(p: Pending, id: number): void {
+  showMessage(t("send.verifying", { bot: p.body.botName, n: p.body.itemNumber }), "info");
+  const v: OutcomeVerifier = new OutcomeVerifier({
+    requestId: String(p.body.requestId),
+    check: (requestId) => fetchOutcome(requestId),
+    resend: () => postAction(p.path, p.body),
+    timers: realTimers,
+    onEnd: (end) => {
+      verifiers.delete(v);
+      finishVerifying(p, id, end);
+    },
+  });
+  verifiers.add(v);
+  v.start();
+}
+
+function pokeVerifiers(): void {
+  for (const v of verifiers) v.poke();
+}
+
+function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
+  const who = { bot: p.body.botName, n: p.body.itemNumber };
+  switch (end.kind) {
+    case "sent":
+      undoQ.settle(id, "sent");
+      if (p.kind === "clarify") void loadLexicon();
+      showMessage(t("send.confirmed", who), "ok", 3500);
+      liveSync.schedule(0);
+      return;
+    case "rejected":
+      undoQ.settle(id, "failed", end.error.message);
+      if (isTargetRejection(end.error)) {
+        handleTargetRejection(p);
+        return;
+      }
+      state.restore(p.entry);
+      showMessage(t("send.failed", { err: end.error.message }), "error");
+      render();
+      return;
+    case "unknown_after_send":
+    case "give_up_unreachable":
+      // Possibly delivered: the card stays out; the next refresh shows it again if it is still waiting.
+      undoQ.settle(id, "failed", end.kind);
+      showMessage(t("send.unknown", who), "error");
+      liveSync.schedule(0);
+      return;
+    case "failed":
+    case "give_up_unknown":
+      // Confirmed by the server: nothing was delivered.
+      undoQ.settle(id, "failed", end.kind === "failed" ? end.message : "not received");
+      state.restore(p.entry);
+      showMessage(t("send.failed", { err: end.kind === "failed" ? end.message : t("send.notReceived") }), "error");
+      render();
+      return;
+  }
+}
 
 /** 409 `target_mismatch` / `stale_target` / `already_sending` (another send for that card in flight). */
 function isTargetRejection(e: unknown): boolean {
@@ -668,7 +743,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
   const source = inFs ? $("fsFrame") : cardEl;
   fx.decision(dir, s.text, { combo: state.combo, source: dir === "left" ? source : null, ...(multi ?? s.sub ? { sub: (multi ?? s.sub)! } : {}) });
   if (dir === "left") source.style.opacity = "0";
-  const payload: DecisionPayload = { ...payloadTarget(snap), mode: "live", confirmLive: true };
+  const payload: DecisionPayload = { ...payloadTarget(snap), mode: "live", confirmLive: true, requestId: newRequestId() };
   if (picks.length === 1 && picks[0]!.q === 0 && picks[0]!.dir) payload.direction = picks[0]!.dir;
   else payload.answers = picks;
   if (held) payload.confirmIrreversible = true;
@@ -714,7 +789,7 @@ function submitComment(target: TargetSnapshot | null, text: string, chips: strin
   fx.tone("slam");
   fx.tone("combo", state.combo);
   fx.vibrate(24);
-  const body: CommentPayload = { ...payloadTarget(target), text, chips, mode: "live", confirmLive: true };
+  const body: CommentPayload = { ...payloadTarget(target), text, chips, mode: "live", confirmLive: true, requestId: newRequestId() };
   const questionContext = questionContextOf(target);
   if (questionContext) body.questionContext = questionContext;
   entry.pendingId = undoQ.schedule({
@@ -742,7 +817,7 @@ function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: 
   entry.pendingId = undoQ.schedule({
     kind: "clarify",
     path: "/api/clarify",
-    body: { ...body, ...expectationOf(target) },
+    body: { ...body, ...expectationOf(target), requestId: newRequestId() },
     entry,
     target,
     clarifyDraft: body.note ?? "",
@@ -1000,9 +1075,13 @@ const liveSync = createLiveSync({
   onAssetVersion: (v) => assetGuard.observe(v),
 });
 
+// Back online: confirm lost-response answers right away instead of waiting for the next backoff step.
+window.addEventListener("online", pokeVerifiers);
+
 bindLifecycle({
   onPageHide: () => void undoQ.flushAll(),
   onVisible: () => {
+    pokeVerifiers();
     // Refresh the queue FIRST so an action whose undo window ran out while hidden is reconciled
     // against what is waiting now (the server re-checks the item live before any send as well).
     void load({ background: true }).finally(() => {

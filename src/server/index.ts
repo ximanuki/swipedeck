@@ -781,6 +781,11 @@ export function createApp(opts: AppOptions = {}): App {
           headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no", ...SECURITY_HEADERS },
         });
       }
+      if (path === "/api/outcome") {
+        // What happened to an answer whose response was lost (same host / origin guard as every route).
+        if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+        return json(providerRegistry.outcome(url.searchParams.get("requestId") ?? ""));
+      }
       if (method === "GET" && path === "/api/history") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
         const body: HistoryResponse = { ok: true, items: providerRegistry.historyItems(parseHistoryLimit(url.searchParams.get("limit"))) };
@@ -887,8 +892,8 @@ export function createApp(opts: AppOptions = {}): App {
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: DecisionPayload = { ...raw, mode: runMode };
         // Routed by card id: inbox:* -> the inbox, orca:* (and unknown ids) -> Orca, demo -> the sample deck.
-        const { provider, result } = await providerRegistry.decide(p);
-        log(`[decide] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(p.answers ? "answers" : p.direction)} sent=${result.sent}`);
+        const { provider, result, replayed } = await providerRegistry.decide(p);
+        log(`[decide] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(p.answers ? "answers" : p.direction)} sent=${result.sent}${replayed ? " replayed" : ""}`);
         return json(result);
       }
       if (method === "POST" && path === "/api/clarify") {
@@ -897,8 +902,13 @@ export function createApp(opts: AppOptions = {}): App {
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: ClarifyPayload = { ...raw, mode: runMode };
         if (runMode === "live" && !lexicon) throw new DispatchError("lexicon_unavailable", lexiconError, 503);
-        const { provider, result, request, card } = await providerRegistry.clarify(p);
+        const { provider, result, request, card, replayed } = await providerRegistry.clarify(p);
         let lexiconAdded: string[] = [];
+        if (replayed) {
+          // Already handled by the first request with this requestId: never count the words twice.
+          log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent} replayed`);
+          return json({ ...result, lexiconAdded });
+        }
         if (request.unknownTerms.length) {
           if (runMode === "sandbox") {
             // SANDBOX: same message rules, logged; words go to the memory lexicon only.
@@ -955,8 +965,8 @@ export function createApp(opts: AppOptions = {}): App {
         const runMode = backendFor(raw.mode);
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: CommentPayload = { ...raw, mode: runMode };
-        const { provider, result } = await providerRegistry.comment(p);
-        log(`[comment] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} sent=${result.sent}`);
+        const { provider, result, replayed } = await providerRegistry.comment(p);
+        log(`[comment] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} sent=${result.sent}${replayed ? " replayed" : ""}`);
         return json(result);
       }
       return fail(404, "not_found", "unknown API route");
@@ -1012,12 +1022,20 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
         `and add the exact public hostname via SWIPEDECK_ALLOWED_HOSTS.`,
     );
   }
-  const server = Bun.serve({
-    hostname,
-    port: opts.port ?? Number(process.env.SWIPEDECK_PORT ?? 4177),
-    fetch: app.fetch,
-  });
+  const server = Bun.serve(serveOptions(app, hostname, opts.port ?? Number(process.env.SWIPEDECK_PORT ?? 4177)));
   return { app, server };
+}
+
+/**
+ * Seconds a connection may stay idle (Bun's default is 10). Bun only applies it while a request is
+ * not fully received or a response stream is idle; the live stream and long polls extend it per
+ * request with `server.timeout(req, …)`.
+ */
+export const SERVER_IDLE_TIMEOUT_S = 30;
+
+/** The Bun.serve options of the HTTP server (exported for tests). */
+export function serveOptions(app: Pick<App, "fetch">, hostname: string, port: number) {
+  return { hostname, port, idleTimeout: SERVER_IDLE_TIMEOUT_S, fetch: app.fetch };
 }
 
 /** Startup used by `bun src/server/index.ts` and `swipedeck start`: config.env, env checks, listen, report. */

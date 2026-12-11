@@ -6,7 +6,7 @@ import { avatarImg } from "./avatars";
 import { $ } from "./dom";
 import type { HistoryEntry } from "./state";
 import type { TargetSnapshot } from "./target";
-import type { UndoQueue } from "./undo";
+import type { PendingState, UndoQueue } from "./undo";
 import { t } from "./i18n";
 
 /** One decision / comment / clarify held in the undo window. */
@@ -44,6 +44,14 @@ function armTouchGuard(toast: HTMLElement, id: number): void {
 function setToastHidden(hidden: boolean): void {
   $("undoToast").hidden = hidden;
   document.body.classList.toggle("undo-open", !hidden);
+}
+
+/**
+ * The toast shows only actions still inside their undo window. "sending" and "verifying" (a lost
+ * response being confirmed with GET /api/outcome) look the same: no toast, card out of the deck.
+ */
+export function toastShows(state: PendingState): boolean {
+  return state === "pending";
 }
 
 export function updateToast(undoQ: UndoQueue<Pending>): void {

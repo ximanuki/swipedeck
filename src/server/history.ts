@@ -6,12 +6,15 @@
 //   0700 directory) so Orca answers survive restarts like inbox ones; `path: null` keeps it in memory
 //   (tests, SWIPEDECK_DEMO=1). An unreadable file is moved aside, or, when that fails too, left alone
 //   and the history stays in memory only (never overwritten).
+// - Idempotency: records carry the action's optional `requestId`, and `receipts` keep the outcome of
+//   answers that are not history rows here (inbox answers, sends whose result is unknown). Both let
+//   `findByRequestId` confirm an action after a server restart.
 
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { REASON_JA } from "../shared/clarify";
-import type { HistoryKind, HistoryRecord, HistorySource } from "../shared/types";
+import { REQUEST_ID_RE, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
 import { writeFileAtomic } from "./inbox";
 
@@ -47,6 +50,49 @@ export function clarifySummary(reason: keyof typeof REASON_JA, unknownTerms: str
   return `分からん: ${REASON_JA[reason]?.title ?? reason}${unknownTerms.length ? `（${unknownTerms.join("、")}）` : ""}`;
 }
 
+/** Outcome of a `requestId` that is not (or not only) a history row: inbox answers, unknown sends. */
+export interface RequestReceipt {
+  requestId: string;
+  cardId: string;
+  action: ActionKind;
+  state: "sent" | "unknown_after_send";
+  at: number;
+  result?: DispatchResult;
+}
+
+/** What `findByRequestId` knows about a key that survived in the history file. */
+export interface PersistedOutcome {
+  cardId: string;
+  action: ActionKind;
+  state: "sent" | "unknown_after_send";
+  at: number;
+  result?: DispatchResult;
+}
+
+const ACTIONS: readonly ActionKind[] = ["decide", "clarify", "comment"];
+const RECEIPT_STATES: readonly RequestReceipt["state"][] = ["sent", "unknown_after_send"];
+
+function cleanResult(r: unknown): DispatchResult | undefined {
+  if (!r || typeof r !== "object") return undefined;
+  const x = r as Record<string, unknown>;
+  if (typeof x.ok !== "boolean" || typeof x.sent !== "boolean" || typeof x.sandbox !== "boolean" || typeof x.message !== "string") return undefined;
+  return { ok: x.ok, sent: x.sent, sandbox: x.sandbox, message: x.message.slice(0, 300) };
+}
+
+function validReceipt(r: unknown): r is RequestReceipt {
+  if (!r || typeof r !== "object") return false;
+  const x = r as Record<string, unknown>;
+  return (
+    typeof x.requestId === "string" &&
+    REQUEST_ID_RE.test(x.requestId) &&
+    typeof x.cardId === "string" &&
+    ACTIONS.includes(x.action as ActionKind) &&
+    RECEIPT_STATES.includes(x.state as RequestReceipt["state"]) &&
+    typeof x.at === "number" &&
+    Number.isFinite(x.at)
+  );
+}
+
 function validRecord(r: unknown): r is HistoryRecord {
   if (!r || typeof r !== "object") return false;
   const x = r as Record<string, unknown>;
@@ -67,6 +113,8 @@ function validRecord(r: unknown): r is HistoryRecord {
 export class HistoryStore {
   readonly path: string | null;
   private records: HistoryRecord[] = [];
+  /** Newest first, at most HISTORY_KEEP. */
+  private receipts: RequestReceipt[] = [];
   /** True when the file exists but could not be read or moved aside: memory only from then on. */
   readOnly = false;
   private log: (msg: string) => void;
@@ -83,10 +131,22 @@ export class HistoryStore {
     if (!this.path || !existsSync(this.path)) return;
     try {
       if (lstatSync(this.path).isSymbolicLink()) throw new Error("history store is a symlink");
-      const data = JSON.parse(readFileSync(this.path, "utf8")) as { items?: unknown[] };
-      this.records = (Array.isArray(data.items) ? data.items : []).filter(validRecord).map((r) => ({ ...r, summary: clipSummary(r.summary) }));
+      const data = JSON.parse(readFileSync(this.path, "utf8")) as { items?: unknown[]; receipts?: unknown[] };
+      this.records = (Array.isArray(data.items) ? data.items : []).filter(validRecord).map((r) => {
+        const rec: HistoryRecord = { ...r, summary: clipSummary(r.summary) };
+        if (rec.requestId !== undefined && (typeof rec.requestId !== "string" || !REQUEST_ID_RE.test(rec.requestId))) delete rec.requestId;
+        return rec;
+      });
       this.records.sort((a, b) => b.answeredAt - a.answeredAt);
       this.records = this.records.slice(0, HISTORY_KEEP);
+      this.receipts = (Array.isArray(data.receipts) ? data.receipts : [])
+        .filter(validReceipt)
+        .map((r) => {
+          const result = cleanResult(r.result);
+          return { requestId: r.requestId, cardId: r.cardId, action: r.action, state: r.state, at: r.at, ...(result ? { result } : {}) };
+        })
+        .sort((a, b) => b.at - a.at)
+        .slice(0, HISTORY_KEEP);
     } catch (e) {
       try {
         renameSync(this.path, `${this.path}.unreadable-${this.now()}`);
@@ -101,16 +161,48 @@ export class HistoryStore {
   /** Records one answer (newest first). A failed write keeps the record in memory and is only logged. */
   add(r: Omit<HistoryRecord, "id" | "answeredAt" | "summary"> & { summary: string; answeredAt?: number }): HistoryRecord {
     const rec: HistoryRecord = { ...r, id: `${r.source}:${randomBytes(8).toString("hex")}`, summary: clipSummary(r.summary), answeredAt: r.answeredAt ?? this.now() };
+    if (rec.requestId === undefined || !REQUEST_ID_RE.test(rec.requestId)) delete rec.requestId;
     this.records.unshift(rec);
     if (this.records.length > HISTORY_KEEP) this.records.length = HISTORY_KEEP;
-    if (this.path && !this.readOnly) {
-      try {
-        writeFileAtomic(this.path, JSON.stringify({ v: 1, items: this.records }, null, 1) + "\n");
-      } catch (e) {
-        this.log(`[history] write failed: ${(e as Error).message.slice(0, 120)}`);
-      }
-    }
+    this.persist();
     return rec;
+  }
+
+  /** Records the outcome of a `requestId` that has no history row of its own here. */
+  addReceipt(r: Omit<RequestReceipt, "at"> & { at?: number }): void {
+    if (!REQUEST_ID_RE.test(r.requestId)) return;
+    const result = cleanResult(r.result);
+    const rec: RequestReceipt = { requestId: r.requestId, cardId: r.cardId, action: r.action, state: r.state, at: r.at ?? this.now(), ...(result ? { result } : {}) };
+    this.receipts = [rec, ...this.receipts.filter((x) => x.requestId !== r.requestId)].slice(0, HISTORY_KEEP);
+    this.persist();
+  }
+
+  /** The persisted outcome of a `requestId` (receipt first, then a history row carrying it), or null. */
+  findByRequestId(requestId: string): PersistedOutcome | null {
+    if (!REQUEST_ID_RE.test(requestId)) return null;
+    const receipt = this.receipts.find((r) => r.requestId === requestId);
+    if (receipt) return { cardId: receipt.cardId, action: receipt.action, state: receipt.state, at: receipt.at, ...(receipt.result ? { result: receipt.result } : {}) };
+    const rec = this.records.find((r) => r.requestId === requestId);
+    if (!rec || !ACTIONS.includes(rec.kind as ActionKind)) return null;
+    const sandbox = rec.source === "sandbox";
+    return {
+      cardId: rec.cardId,
+      action: rec.kind as ActionKind,
+      state: "sent",
+      at: rec.answeredAt,
+      result: { ok: true, sent: !sandbox, sandbox, message: sandbox ? "SANDBOX: 送信はシミュレーションのみ" : `${rec.agent} #${rec.itemNumber} への送信を確認しました` },
+    };
+  }
+
+  private persist(): void {
+    if (!this.path || this.readOnly) return;
+    try {
+      const body: { v: 1; items: HistoryRecord[]; receipts?: RequestReceipt[] } = { v: 1, items: this.records };
+      if (this.receipts.length) body.receipts = this.receipts;
+      writeFileAtomic(this.path, JSON.stringify(body, null, 1) + "\n");
+    } catch (e) {
+      this.log(`[history] write failed: ${(e as Error).message.slice(0, 120)}`);
+    }
   }
 
   list(limit = HISTORY_LIMIT_DEFAULT): HistoryRecord[] {

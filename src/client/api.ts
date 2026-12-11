@@ -11,6 +11,7 @@ import type {
   HistoryResponse,
   LexiconOpPayload,
   LexiconResponse,
+  OutcomeResponse,
   QueueResponse,
   SummaryResponse,
 } from "../shared/types";
@@ -24,6 +25,42 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/**
+ * An answer POST whose outcome is not known: the request may have been delivered although no usable
+ * response came back. The client must confirm it with GET /api/outcome instead of assuming failure.
+ * - network: fetch rejected (connection dropped, app suspended, offline).
+ * - proxy_5xx: a 5xx that is not a SWIPEDECK JSON error (e.g. a reverse proxy's 502 / 503 / 504 page).
+ * - send_unknown: the server's own 504: the send command timed out after it may have been accepted.
+ */
+export class AmbiguousSendError extends Error {
+  constructor(
+    readonly kind: "network" | "proxy_5xx" | "send_unknown",
+    message: string,
+    readonly status?: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "AmbiguousSendError";
+  }
+}
+
+/** Bodies above this many UTF-8 bytes are sent without `keepalive` (browsers reject keepalive bodies over 64 KiB). */
+export const KEEPALIVE_MAX_BYTES = 48_000;
+
+/** A fresh idempotency key for one owner action (REQUEST_ID_RE-compatible). */
+export function newRequestId(): string {
+  const c = (globalThis as { crypto?: Crypto }).crypto;
+  try {
+    if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  } catch {
+    /* insecure context: fall through */
+  }
+  const bytes = new Uint8Array(16);
+  if (c && typeof c.getRandomValues === "function") c.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 const TOKEN_RE = /name="swipedeck-token" content="([^"]+)"/;
@@ -69,20 +106,42 @@ export async function apiGet<T>(path: string, opts: { signal?: AbortSignal; fetc
 
 export async function apiPost<T = unknown>(path: string, body: unknown, opts: PostOptions = {}): Promise<T> {
   const f = opts.fetchImpl ?? fetch;
-  const res = await f(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": getToken() },
-    body: JSON.stringify(body),
-    keepalive: opts.keepalive ?? true,
-    credentials: "same-origin",
-  });
-  const data = (await res.json().catch(() => ({}))) as T & Json;
-  if (res.status === 403 && data.code === "csrf" && (opts.retry ?? true)) {
+  const payload = JSON.stringify(body);
+  const keepalive = (opts.keepalive ?? true) && new TextEncoder().encode(payload).length <= KEEPALIVE_MAX_BYTES;
+  let res: Response;
+  try {
+    res = await f(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": getToken() },
+      body: payload,
+      keepalive,
+      credentials: "same-origin",
+    });
+  } catch (e) {
+    // The request may or may not have reached the server.
+    throw new AmbiguousSendError("network", (e as Error)?.message || "network error");
+  }
+  const raw = await res.text().catch(() => null);
+  let data: (T & Json) | null = null;
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object") data = parsed as T & Json;
+  } catch {
+    data = null;
+  }
+  if (res.status === 403 && data?.code === "csrf" && (opts.retry ?? true)) {
     await refreshToken(f);
     return apiPost<T>(path, body, { ...opts, retry: false });
   }
-  if (!res.ok || data.ok === false) throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data.code);
-  return data;
+  if (!res.ok) {
+    const code = typeof data?.code === "string" ? data.code : undefined;
+    if (res.status === 504 && code === "send_unknown") throw new AmbiguousSendError("send_unknown", data?.error ?? "send outcome unknown", 504, code);
+    if (res.status >= 500 && !code) throw new AmbiguousSendError("proxy_5xx", `HTTP ${res.status}`, res.status);
+    throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, code);
+  }
+  const ok = (data ?? {}) as T & Json;
+  if (ok.ok === false) throw new ApiError(ok.error ?? `HTTP ${res.status}`, res.status, ok.code);
+  return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -122,6 +181,10 @@ export const postTestCard = (): Promise<TestCardResponse> => apiPost<TestCardRes
 export const postDecide = (p: DecisionPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/decide", p);
 export const postComment = (p: CommentPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/comment", p);
 export const postClarify = (p: ClarifyPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/clarify", p);
+
+/** GET /api/outcome: what the server knows about an action's `requestId`. */
+export const fetchOutcome = (requestId: string, opts: { fetchImpl?: typeof fetch } = {}): Promise<OutcomeResponse> =>
+  apiGet<OutcomeResponse>(`/api/outcome?requestId=${encodeURIComponent(requestId)}`, opts);
 
 export type ActionPath = "/api/decide" | "/api/comment" | "/api/clarify";
 
