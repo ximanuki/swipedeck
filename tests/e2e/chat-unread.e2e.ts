@@ -589,9 +589,10 @@ async function main(): Promise<void> {
     const unreadOnHistory = await page.evaluate(async () => (await (await fetch("/api/agent/unread?sync=0")).json()).totalUnread as number);
     assert.equal(unreadOnHistory, 1, "SSE reply arriving on History tab must NOT be auto-marked read");
 
-    // Immediately switch to Messages tab (well before 3s poll) -> fresh thread fetched, reply rendered & unread cleared!
+    // Immediately switch back to Messages view via top-right history icon (well before 3s poll) -> fresh thread fetched, reply rendered & unread cleared!
     const switchT0 = Date.now();
-    await page.locator("#agentMessages").tap();
+    await page.locator("#agentHistory").tap();
+    assert.equal(await page.locator("#agentHistory").getAttribute("aria-pressed"), "false");
     await page.getByText("30日間で設定案を用意しました。", { exact: true }).waitFor({ timeout: 2_000 });
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="bot-unread-badge"]').length === 0, { timeout: 2_000 });
     const unreadAfterSwitch = await page.evaluate(async () => (await (await fetch("/api/agent/unread?sync=0")).json()).totalUnread as number);

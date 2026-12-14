@@ -454,7 +454,10 @@ export function refreshHistoryDetailLocale(): void {
 }
 
 /** Wires the Back and Close buttons inside #historyDetailView. */
-export function initHistoryDetailControls(onCloseSheet: () => void): void {
-  $("historyDetailBack").addEventListener("click", () => closeHistoryDetail({ restoreFocus: true }));
+export function initHistoryDetailControls(onCloseSheet: () => void, onBack?: () => boolean): void {
+  $("historyDetailBack").addEventListener("click", () => {
+    if (onBack?.()) return;
+    closeHistoryDetail({ restoreFocus: true });
+  });
   $("historyDetailClose").addEventListener("click", onCloseSheet);
 }

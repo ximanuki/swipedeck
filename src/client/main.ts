@@ -45,7 +45,7 @@ import { initReader } from "./reader";
 import { bindSheetPull, initEvidence } from "./sheets/mobile";
 import { initNavigator } from "./navigator";
 import { showLatestReceipt } from "./codex-receipt";
-import { initHistorySheet, openHistory, updateHistoryReceipts } from "./sheets/history";
+import { initHistorySheet, openAgentHistoryDetail, openHistory, updateHistoryReceipts } from "./sheets/history";
 import { latestUnreadChannelForAgent } from "../shared/chat-unread";
 import { createChatUnreadController } from "./chat-unread";
 import { renderLedBar, updateRailFade } from "./rail";
@@ -707,6 +707,7 @@ const conversations = initAgentDialog({
   },
   sound: () => fx.sheetOpen(),
   openMedia: openChatMedia,
+  openHistoryDetail: (record, onClosed) => void openAgentHistoryDetail(record, onClosed),
   getUnread: () => chatUnread.getSummary(),
   onViewedChannel: (channelKey) => chatUnread.noteChannelViewed(channelKey),
   onHistorySync: () => void chatUnread.refresh({ sync: false }),

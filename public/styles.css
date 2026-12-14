@@ -9811,12 +9811,6 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 #agentDialog .thread-queue::before{content:"";position:absolute;inset:-6px 0}
 #agentDialog .thread-close{display:grid;place-items:center;width:38px;height:42px;color:var(--ink-secondary)}
 #agentDialog .thread-close .line-icon{width:19px;height:19px}
-#agentDialog .thread-tabs {display:flex;gap:21px;align-items:stretch;border-bottom:1px solid var(--chat-edge);padding:0 19px;flex:none}
-#agentDialog .thread-tabs button{display:flex;align-items:center;justify-content:center;gap:5px;min-height:40px;position:relative;font-size:12.5px;font-weight:540;color:var(--ink-muted)}
-#agentDialog .thread-tabs button[aria-pressed=true]{color:var(--ink-primary);font-weight:640}
-#agentDialog .thread-tabs button[aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;border-radius:2px;background:var(--chat-accent)}
-#agentDialog .thread-update {margin-inline-start:auto;min-width:36px}
-#agentDialog .thread-update .line-icon{width:15px;height:15px}
 #agentDialog .thread-feed{
   flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
   display:flex;flex-direction:column;gap:14px;padding:18px 18px 14px;user-select:text;-webkit-user-select:text;
@@ -9862,7 +9856,6 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
   #agentDialog .thread-top{padding:8px 8px 5px 13px;gap:8px}
   #agentDialog .thread-feed{padding:12px;gap:11px}
   #agentDialog .thread-line{max-width:94%}
-  #agentDialog .thread-tabs{padding-inline:14px}
 }
 
 #agentDialog [hidden]{display:none}
@@ -9880,7 +9873,6 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 #agentDialog .thread-queue:disabled,#agentDialog select:disabled{cursor:default}
 #agentDialog :is(button,select):focus-visible{outline:2px solid var(--chat-accent);outline-offset:1px}
 #agentDialog .thread-close:focus:not(:focus-visible){outline:none}
-#agentDialog .thread-update[aria-busy=true] svg{animation:orbit-spin 1.1s ease infinite}
 @media(max-width:899px){
   #agentDialog{bottom:var(--keyboard,0px);min-height:min(442px,calc(var(--viewport,100dvh) - 10px));max-height:calc(var(--viewport,100dvh) - max(10px,env(safe-area-inset-top)))}
 }
@@ -9895,8 +9887,6 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
   body:not([data-user-motion="off"]) #agentDialog[open] {animation-name:agent-slide}
 }
 @keyframes agent-slide{from{opacity:.42;transform:translateX(21px) scale(.992)}}
-@media(prefers-reduced-motion:reduce){#agentDialog .thread-update[aria-busy=true] svg{animation:none}}
-body[data-user-motion=off] #agentDialog .thread-update[aria-busy=true] svg{animation:none}
 
 #agentDialog #agentName:focus,#origSheet:focus,#origSheet .orig-body:focus {outline:none}
 #agentDialog .thread-close{border-radius:50%}
@@ -13916,4 +13906,299 @@ html[data-design="terminal"] #agentDialog :is(.worker-banner-pill, .worker-banne
     flex-wrap: wrap;
     gap: 4px 6px;
   }
+}
+/* =========================================================================
+   ITEM #382: AGENT CHAT HEADER HISTORY ICON (OPTION 3)
+   Replaces the ~41px "メッセージ | 回答履歴" tab bar with a minimal 44x44px
+   top-right history icon next to Close, giving +41-42px vertical breathing
+   room to the message feed and wiring Bot history rows directly into
+   Item #372's Markdown history detail sheet.
+   Honors all 15 themes (16 variants, incl. 8-Bit / Terminal 0px sharp),
+   WCAG AA >= 4.5:1 contrast, and 0px horizontal overflow (360/393/1440px).
+   ========================================================================= */
+
+#agentDialog .thread-top {
+  padding: 12px 10px 10px 16px;
+  gap: 8px;
+  border-bottom: 1px solid var(--chat-edge);
+}
+
+#agentDialog .thread-queue {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 112px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 44x44px top-right history toggle button (Option 3: left of Close) */
+#agentDialog .thread-history-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  corner-shape: round;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--chat-bg));
+  background: color-mix(in srgb, var(--ink-primary) 5.5%, var(--chat-bg));
+  color: var(--ink-primary);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+#agentDialog .thread-history-btn .line-icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.85;
+}
+
+#agentDialog .thread-history-btn[aria-pressed="true"] {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: var(--chat-bg);
+}
+
+#agentDialog .thread-history-btn:focus-visible {
+  outline: 2px solid var(--chat-accent);
+  outline-offset: 2px;
+}
+
+#agentDialog .thread-history-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Match close button optical alignment and comfortable tap area */
+#agentDialog .thread-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  color: color-mix(in srgb, var(--ink-primary) 86%, var(--chat-bg));
+}
+
+@media (hover: hover) {
+  #agentDialog .thread-history-btn:hover {
+    background: color-mix(in srgb, var(--ink-primary) 11%, var(--chat-bg));
+    border-color: color-mix(in srgb, var(--ink-primary) 28%, var(--chat-bg));
+  }
+  #agentDialog .thread-history-btn[aria-pressed="true"]:hover {
+    background: color-mix(in srgb, var(--ink-primary) 88%, var(--chat-bg));
+  }
+  #agentDialog .thread-close:hover {
+    background: color-mix(in srgb, var(--ink-primary) 7%, var(--chat-bg));
+    color: var(--ink-primary);
+  }
+}
+
+/* Contextual bar shown ONLY while viewing Bot history (0px height in chat view) */
+#agentDialog .thread-history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  flex: none;
+  min-width: 0;
+  border-bottom: 1px solid var(--chat-edge);
+  background: color-mix(in srgb, var(--ink-primary) 3%, var(--chat-bg));
+}
+
+#agentDialog .thread-history-bar[hidden] {
+  display: none;
+}
+
+#agentDialog .thread-history-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 68%;
+  padding: 0 12px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--chat-bg));
+  border-radius: calc(var(--r-opt, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 5.5%, var(--chat-bg));
+  color: var(--ink-primary);
+  font: 560 12.5px/1.2 var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#agentDialog .thread-history-back[hidden] {
+  display: none;
+}
+
+#agentDialog .thread-history-back .line-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+
+#agentDialog .thread-history-title {
+  margin-inline-start: auto;
+  min-width: 0;
+  font: 580 12px/1.3 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--ink-primary) 90%, var(--chat-bg));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  #agentDialog .thread-history-back:hover {
+    background: color-mix(in srgb, var(--ink-primary) 11%, var(--chat-bg));
+  }
+}
+
+/* Interactive Bot history rows (>= 44px tap area + drill-down chevron) */
+#agentDialog[data-view="history"] .thread-feed {
+  gap: 0;
+  padding: 6px 12px 14px;
+}
+
+#agentDialog .thread-record {
+  padding: 0;
+  border-bottom: 1px solid var(--chat-edge);
+}
+
+#agentDialog .thread-record:last-child {
+  border-bottom: 0;
+}
+
+#agentDialog .thread-record-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 52px;
+  padding: 11px 8px 12px;
+  text-align: start;
+  border-radius: calc(var(--r-opt, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  color: inherit;
+  transition: background-color 140ms ease;
+}
+
+#agentDialog .thread-record-btn:active {
+  background: color-mix(in srgb, var(--ink-primary) 9%, transparent);
+}
+
+#agentDialog .thread-record-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+#agentDialog .thread-record .thread-meta {
+  color: color-mix(in srgb, var(--ink-primary) 90%, var(--chat-bg));
+  font-size: 11px;
+  margin: 0;
+}
+
+#agentDialog .thread-record .thread-subject {
+  color: var(--ink-primary);
+  margin: 0;
+}
+
+#agentDialog .thread-record .thread-answer {
+  color: color-mix(in srgb, var(--ink-primary) 90%, var(--chat-bg));
+}
+
+#agentDialog .thread-record-chevron {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: color-mix(in srgb, var(--ink-primary) 90%, var(--chat-bg));
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+#agentDialog .thread-record-chevron .line-icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.9;
+}
+
+@media (hover: hover) {
+  #agentDialog .thread-record-btn:hover {
+    background: color-mix(in srgb, var(--ink-primary) 5.5%, transparent);
+  }
+  #agentDialog .thread-record-btn:hover .thread-record-chevron {
+    color: var(--ink-primary);
+    transform: translateX(2px);
+  }
+}
+
+/* Inline retry action inside #agentStatus on load failure / uncertain delivery */
+#agentDialog .thread-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 12px;
+  margin-inline-start: 8px;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 22%, var(--chat-bg));
+  border-radius: calc(var(--r-tag, 8px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 6%, var(--chat-bg));
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+/* Keep 360px compact mobile screens strictly at 0px horizontal overflow */
+@media (max-width: 360px), (max-height: 550px) {
+  #agentDialog .thread-top {
+    padding: 8px 6px 8px 12px;
+    gap: 5px;
+  }
+  #agentDialog .thread-face {
+    width: 32px;
+    height: 32px;
+  }
+  #agentDialog .thread-queue {
+    padding: 0 8px;
+    font-size: 11px;
+    max-width: 86px;
+  }
+  #agentDialog .thread-history-bar {
+    padding: 5px 10px;
+  }
+}
+
+/* Preserve 0px sharp corners strictly on 8-Bit & Terminal retro themes */
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(
+  .thread-history-btn,
+  .thread-close,
+  .thread-history-back,
+  .thread-record-btn,
+  .thread-retry
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agentDialog :is(.thread-history-btn, .thread-record-btn, .thread-record-chevron) {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-record-btn, .thread-record-chevron) {
+  transition: none;
 }

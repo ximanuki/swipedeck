@@ -104,8 +104,7 @@ try {
     assert.equal((await rpc({channelId:otherChannel})).messages?.length,0);
     const reply="プレビューを送ります。 "+width;
     await rpc({action:"reply",replyTo:pending[0]!.id,text:reply,requestId:randomUUID()});
-    await hit("#agentRefresh");
-    await p.getByText(reply,{exact:true}).waitFor();
+    await p.getByText(reply,{exact:true}).waitFor({timeout:6000});
     assert.equal(await p.locator("#agentFeed b").count(),0,"plain text only");
     assert.equal(app.inbox!.pendingCount,2);
     assert.equal(await p.locator("#card").getAttribute("data-card-id"),activeId);

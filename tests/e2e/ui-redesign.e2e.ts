@@ -970,8 +970,7 @@ async function run(): Promise<void> {
       requestId: randomUUID(),
       text: "スマホ幅のプレビューを4枚、カードに添付しました。",
     });
-    await page.locator("#agentRefresh").click();
-    await page.getByText("スマホ幅のプレビューを4枚、カードに添付しました。", { exact: true }).waitFor();
+    await page.getByText("スマホ幅のプレビューを4枚、カードに添付しました。", { exact: true }).waitFor({ timeout: 6000 });
 
     const chatCorners = await page.evaluate(() => {
       const cs = (sel: string) => getComputedStyle(document.querySelector(sel)!).getPropertyValue("corner-shape").trim();
@@ -1003,7 +1002,7 @@ async function run(): Promise<void> {
     await page.waitForSelector(".thread-record");
     const p09Path = await saveShot(page, "p09-agent-dialog-history.png");
 
-    await page.locator("#agentMessages").click();
+    await page.locator("#agentHistoryBack").click();
     await setSkin(page, "cobalt", "light");
     const lightCompColors = await page.evaluate(() => ({
       border: getComputedStyle(document.querySelector("#agentDialog .thread-input")!).borderColor,
