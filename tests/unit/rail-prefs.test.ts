@@ -12,6 +12,7 @@ import {
   moveRailAgent,
   RAIL_PREFS_MAX_BYTES,
   RAIL_PREFS_MAX_ITEMS,
+  reorderRailAgent,
   resolveRailEntries,
   sanitizeRailPrefs,
   toggleRailAgentHidden,
@@ -129,11 +130,17 @@ describe("custom rail order merge & reset", () => {
     expect(reset.map((b) => b.name)).toEqual(["BotA", "BotB", "BotC", "Claude Code", "Codex", "Cursor"]);
   });
 
-  test("moveRailAgent and toggleRailAgentHidden produce clean deterministic updates", () => {
+  test("moveRailAgent, reorderRailAgent and toggleRailAgentHidden produce clean deterministic updates", () => {
     const names = ["BotA", "BotB", "Claude Code", "Cursor"];
     expect(moveRailAgent(names, "Claude Code", -1)).toEqual(["BotA", "Claude Code", "BotB", "Cursor"]);
     expect(moveRailAgent(names, "BotA", -1)).toEqual(names);
     expect(moveRailAgent(names, "Cursor", 1)).toEqual(names);
+
+    expect(reorderRailAgent(names, 3, 0)).toEqual(["Cursor", "BotA", "BotB", "Claude Code"]);
+    expect(reorderRailAgent(names, 0, 2)).toEqual(["BotB", "Claude Code", "BotA", "Cursor"]);
+    expect(reorderRailAgent(names, 1, 1)).toEqual(names);
+    expect(reorderRailAgent(names, -1, 2)).toEqual(names);
+    expect(reorderRailAgent(names, 1, 99)).toEqual(names);
 
     const h1 = toggleRailAgentHidden([], "BotB");
     expect(h1).toEqual(["BotB"]);

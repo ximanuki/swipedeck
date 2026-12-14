@@ -375,11 +375,19 @@ export function moveRailAgent(currentNames: readonly string[], targetName: strin
   const key = normalizeAgentKey(targetName);
   const idx = list.findIndex((n) => normalizeAgentKey(n) === key);
   if (idx < 0) return list;
-  const next = idx + delta;
-  if (next < 0 || next >= list.length) return list;
+  return reorderRailAgent(list, idx, idx + delta);
+}
+
+/** Reorders an item from `fromIndex` to `toIndex` inside `currentNames`, returning a new array. */
+export function reorderRailAgent(currentNames: readonly string[], fromIndex: number, toIndex: number): string[] {
+  const list = dedupeNames(currentNames);
+  if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex)) return list;
+  if (fromIndex < 0 || fromIndex >= list.length || toIndex < 0 || toIndex >= list.length || fromIndex === toIndex) {
+    return list;
+  }
   const copy = list.slice();
-  const [moved] = copy.splice(idx, 1);
-  copy.splice(next, 0, moved!);
+  const [moved] = copy.splice(fromIndex, 1);
+  copy.splice(toIndex, 0, moved!);
   return copy;
 }
 

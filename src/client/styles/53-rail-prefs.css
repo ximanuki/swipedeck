@@ -27,9 +27,16 @@
 }
 
 #settingsSheet .rp-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+#settingsSheet .rp-list.is-dragging-list {
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .rp-empty {
@@ -43,26 +50,93 @@
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   min-height: 58px;
   min-width: 0;
-  padding: 7px 10px 7px 14px;
+  padding: 7px 12px 7px 4px;
   color: var(--panel-ink);
+  background: transparent;
+  transition: transform 0.16s cubic-bezier(0.2, 0.85, 0.25, 1), background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .rp-row + .rp-row::before {
   content: "";
   position: absolute;
   top: 0;
-  left: 14px;
-  right: 14px;
+  left: 48px;
+  right: 12px;
   height: 1px;
   background: var(--panel-line);
 }
 
+.rp-list.is-dragging-list .rp-row.is-dragging {
+  z-index: 2;
+  transition: none;
+  background: var(--sheet-bg);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22), 0 0 0 1.5px var(--panel-active);
+}
+
+.rp-list.is-dragging-list .rp-row.is-dragging::before,
+.rp-list.is-dragging-list .rp-row.is-dragging + .rp-row::before {
+  opacity: 0;
+}
+
+.rp-drop-indicator {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--panel-active);
+  pointer-events: none;
+  z-index: 3;
+}
+
 .rp-row[data-hidden="true"][data-temp-visible="false"] .rp-info {
   opacity: 0.68;
+}
+
+/* Dedicated 44x44px left-edge drag grip handle: touch-action: none ONLY on handle so body scroll stays native */
+.rp-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: transparent;
+  color: color-mix(in srgb, var(--panel-ink) 78%, var(--sheet-bg));
+  cursor: grab;
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.rp-handle:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.rp-row.is-dragging .rp-handle {
+  cursor: grabbing;
+  color: var(--panel-ink);
+}
+
+.rp-grip-icon {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  display: block;
 }
 
 .rp-info {
@@ -129,21 +203,15 @@
   white-space: nowrap;
 }
 
-.rp-controls {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
-/* 44x44px one-handed mobile tap targets */
-.rp-move-btn,
+/* 48x44px one-handed mobile toggle target */
 .rp-toggle-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 44px;
+  min-width: 48px;
   min-height: 44px;
+  width: 48px;
+  height: 44px;
   padding: 0;
   border: 1px solid transparent;
   background: transparent;
@@ -154,31 +222,7 @@
   corner-shape: var(--corner-curve, round);
 }
 
-.rp-move-btn {
-  width: 44px;
-  height: 44px;
-  border-color: var(--panel-line);
-  background: color-mix(in srgb, var(--panel-ink) 5%, transparent);
-}
-
-.rp-move-btn .line-icon {
-  width: 17px;
-  height: 17px;
-  stroke-width: 2;
-}
-
-.rp-move-btn:disabled {
-  opacity: 0.32;
-  cursor: default;
-}
-
-.rp-toggle-btn {
-  width: 48px;
-  height: 44px;
-  margin-left: 2px;
-}
-
-.rp-move-btn:focus-visible,
+.rp-handle:focus-visible,
 .rp-toggle-btn:focus-visible,
 .rp-reset-btn:focus-visible {
   outline: 2px solid var(--panel-active);
@@ -186,7 +230,7 @@
 }
 
 @media (hover: hover) {
-  .rp-move-btn:not(:disabled):hover,
+  .rp-handle:not(:disabled):hover,
   .rp-toggle-btn:hover {
     background: var(--panel-hit);
   }
@@ -241,8 +285,8 @@
 
 @media (max-width: 374px) {
   .rp-row {
-    padding: 6px 6px 6px 10px;
-    gap: 4px;
+    padding: 6px 6px 6px 2px;
+    gap: 5px;
   }
   .rp-info {
     gap: 8px;
@@ -252,7 +296,17 @@
   }
   .rp-toggle-btn {
     width: 44px;
+    min-width: 44px;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-row {
+    transition: none;
+  }
+}
+body[data-user-motion="off"] .rp-row {
+  transition: none;
 }
 
 /* Offline external agent read-only dialog state */
@@ -277,8 +331,8 @@
 }
 
 /* Sharp corners preserved on 8-Bit & Terminal themes */
-html[data-design="eight"] #pref-rail :is(.rp-list, .rp-move-btn, .rp-toggle-btn, .rp-reset-btn, .rp-origin, .rp-temp-badge),
-html[data-design="terminal"] #pref-rail :is(.rp-list, .rp-move-btn, .rp-toggle-btn, .rp-reset-btn, .rp-origin, .rp-temp-badge),
+html[data-design="eight"] #pref-rail :is(.rp-list, .rp-row.is-dragging, .rp-handle, .rp-toggle-btn, .rp-reset-btn, .rp-origin, .rp-temp-badge, .rp-drop-indicator),
+html[data-design="terminal"] #pref-rail :is(.rp-list, .rp-row.is-dragging, .rp-handle, .rp-toggle-btn, .rp-reset-btn, .rp-origin, .rp-temp-badge, .rp-drop-indicator),
 html[data-design="eight"] #agentDialog[data-offline-external="true"] .thread-status,
 html[data-design="terminal"] #agentDialog[data-offline-external="true"] .thread-status {
   border-radius: 0;

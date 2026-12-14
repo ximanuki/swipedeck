@@ -1,10 +1,10 @@
 // E2E verification for Item #373:
 // - Permanent external agents at tail of top rail (#ledbar) in first-contact ascending order with official brand logos
 // - Offline external agent read-only dialog (history readable, input disabled & clearly labelled)
-// - Settings UI for Bot/Agent order & visibility (44px one-handed ↑/↓ + ON/OFF + reset) persisted to server
+// - Settings UI for Bot/Agent order & visibility (44px Pointer Events touch/mouse drag handle + keyboard ArrowUp/Down + ON/OFF + reset) persisted to server
 // - Two-client / reload sync via GET/PUT /api/rail-prefs
 // - Safety rule: hidden bot temporarily reappears with count badge while pending > 0, hides again at pending === 0
-// - All 15 themes + Light/Dark WCAG AA >= 4.5:1 contrast, 0px horizontal overflow, 44px tap targets, 8-Bit/Terminal sharp corners
+// - All 15 themes + Light/Dark WCAG AA >= 4.5:1 contrast (>= 5.0:1 offline rail label), 0px horizontal overflow, 44px tap targets, 8-Bit/Terminal sharp corners
 // - 5 @2x PNG screenshots in .jade/rail-prefs-shots/ with strictly IHDR/IDAT/IEND chunks and zero PII.
 
 import { chromium, type Page } from "playwright-core";
@@ -225,44 +225,51 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
     const originEl = sec.querySelector(".rp-origin")!;
     const resetEl = document.getElementById("railPrefsReset")!;
     const tempEl = sec.querySelector(".rp-temp-badge");
-    const upEl = sec.querySelector<HTMLElement>(".rp-move-btn")!;
+    const handleEl = sec.querySelector<HTMLElement>(".rp-handle")!;
     const toggleEl = sec.querySelector<HTMLElement>(".rp-toggle-btn")!;
     const listEl = document.getElementById("railPrefsList")!;
     const ledEl = document.querySelector<HTMLElement>("#ledbar .led:not(.led-all)")!;
     const offlineLedNameEl = document.querySelector<HTMLElement>('#ledbar .led[data-offline="true"] .name');
 
-    const upRect = upEl.getBoundingClientRect();
+    const handleRect = handleEl.getBoundingClientRect();
     const togRect = toggleEl.getBoundingClientRect();
     const resetRect = resetEl.getBoundingClientRect();
+    const handleCs = getComputedStyle(handleEl);
 
     return {
       docOverflow,
       secOverflow,
+      oldMoveBtns: sec.querySelectorAll(".rp-move-btn").length,
       nameContrast: ratio(nameEl),
       originContrast: ratio(originEl),
+      handleContrast: ratio(handleEl),
       resetContrast: ratio(resetEl),
       tempContrast: tempEl ? ratio(tempEl) : null,
       offlineRailNameContrast: offlineLedNameEl ? ratio(offlineLedNameEl) : null,
-      upW: upRect.width,
-      upH: upRect.height,
+      handleW: handleRect.width,
+      handleH: handleRect.height,
+      handleTouchAction: handleCs.touchAction,
       togW: togRect.width,
       togH: togRect.height,
       resetH: resetRect.height,
-      moveRadius: getComputedStyle(upEl).borderRadius,
-      moveShape: getComputedStyle(upEl).getPropertyValue("corner-shape").trim(),
+      handleRadius: handleCs.borderRadius,
+      handleShape: handleCs.getPropertyValue("corner-shape").trim(),
       listRadius: getComputedStyle(listEl).borderRadius,
       ledRadius: getComputedStyle(ledEl).borderRadius,
       ledShape: getComputedStyle(ledEl).getPropertyValue("corner-shape").trim(),
     };
   });
 
+  expect(res.oldMoveBtns === 0, `${label}: legacy up/down move buttons should be removed, found ${res.oldMoveBtns}`);
   expect(res.docOverflow === 0, `${label}: document horizontal overflow ${res.docOverflow}px`);
   expect(res.secOverflow === 0, `${label}: #pref-rail horizontal overflow ${res.secOverflow}px`);
-  expect(res.upW >= 44 && res.upH >= 44, `${label}: move button tap target ${res.upW}x${res.upH} < 44x44`);
+  expect(res.handleW >= 44 && res.handleH >= 44, `${label}: drag handle tap target ${res.handleW}x${res.handleH} < 44x44`);
+  expect(res.handleTouchAction === "none", `${label}: drag handle must have touch-action: none, got ${res.handleTouchAction}`);
   expect(res.togW >= 44 && res.togH >= 44, `${label}: toggle button tap target ${res.togW}x${res.togH} < 44x44`);
   expect(res.resetH >= 44, `${label}: reset button height ${res.resetH} < 44`);
   expect(res.nameContrast >= 4.5, `${label}: .rp-name contrast ${res.nameContrast.toFixed(2)} < 4.5`);
   expect(res.originContrast >= 4.5, `${label}: .rp-origin contrast ${res.originContrast.toFixed(2)} < 4.5`);
+  expect(res.handleContrast >= 4.5, `${label}: .rp-handle contrast ${res.handleContrast.toFixed(2)} < 4.5`);
   expect(res.resetContrast >= 4.5, `${label}: .rp-reset-btn contrast ${res.resetContrast.toFixed(2)} < 4.5`);
   if (res.tempContrast !== null) {
     expect(res.tempContrast >= 4.5, `${label}: .rp-temp-badge contrast ${res.tempContrast.toFixed(2)} < 4.5`);
@@ -275,12 +282,59 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
   }
   if (expectSharp) {
     const isRound = (s: string) => s === "round" || s === "superellipse(1)" || s === "";
-    expect(res.moveRadius === "0px", `${label}: expected sharp 0px move button radius, got ${res.moveRadius}`);
+    expect(res.handleRadius === "0px", `${label}: expected sharp 0px handle radius, got ${res.handleRadius}`);
     expect(res.listRadius === "0px", `${label}: expected sharp 0px list radius, got ${res.listRadius}`);
     expect(res.ledRadius === "0px", `${label}: expected sharp 0px rail pill radius, got ${res.ledRadius}`);
-    expect(isRound(res.moveShape), `${label}: expected round corner-shape, got ${res.moveShape}`);
+    expect(isRound(res.handleShape), `${label}: expected round corner-shape on handle, got ${res.handleShape}`);
     expect(isRound(res.ledShape), `${label}: expected round corner-shape on rail pill, got ${res.ledShape}`);
   }
+}
+
+/** Real touch drag via CDP Input.dispatchTouchEvent (exercises Android touch pointer events + touch-action: none). */
+async function touchDragHandle(page: Page, fromAgent: string, toAgent: string): Promise<{ draggingObserved: boolean }> {
+  const fromBox = await page.locator(`[data-testid="rail-pref-handle-${fromAgent}"]`).boundingBox();
+  const toRowBox = await page.locator(`[data-testid="rail-pref-row-${toAgent}"]`).boundingBox();
+  expect(fromBox && toRowBox, `Missing bounding boxes for touch drag ${fromAgent} -> ${toAgent}`);
+  const x = Math.round(fromBox.x + fromBox.width / 2);
+  const startY = Math.round(fromBox.y + fromBox.height / 2);
+  const goingUp = toRowBox.y < fromBox.y;
+  const endY = Math.round(goingUp ? toRowBox.y + 8 : toRowBox.y + toRowBox.height - 8);
+  const cdp = await page.context().newCDPSession(page);
+  let draggingObserved = false;
+  try {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: startY, id: 1 }] });
+    const steps = 10;
+    for (let i = 1; i <= steps; i++) {
+      const y = Math.round(startY + ((endY - startY) * i) / steps);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y, id: 1 }] });
+      if (i === 5) {
+        draggingObserved = await page.locator(`[data-testid="rail-pref-row-${fromAgent}"].is-dragging`).count() === 1;
+      }
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } finally {
+    await cdp.detach();
+  }
+  return { draggingObserved };
+}
+
+/** Real mouse drag on a handle (desktop interaction). */
+async function mouseDragHandle(page: Page, fromAgent: string, toAgent: string): Promise<{ draggingObserved: boolean }> {
+  const fromBox = await page.locator(`[data-testid="rail-pref-handle-${fromAgent}"]`).boundingBox();
+  const toRowBox = await page.locator(`[data-testid="rail-pref-row-${toAgent}"]`).boundingBox();
+  expect(fromBox && toRowBox, `Missing bounding boxes for mouse drag ${fromAgent} -> ${toAgent}`);
+  const x = fromBox.x + fromBox.width / 2;
+  const startY = fromBox.y + fromBox.height / 2;
+  const goingUp = toRowBox.y < fromBox.y;
+  const endY = goingUp ? toRowBox.y + 8 : toRowBox.y + toRowBox.height - 8;
+  await page.mouse.move(x, startY);
+  await page.mouse.down();
+  await page.mouse.move(x, (startY + endY) / 2, { steps: 5 });
+  const draggingObserved = (await page.locator(`[data-testid="rail-pref-row-${fromAgent}"].is-dragging`).count()) === 1;
+  await page.mouse.move(x, endY, { steps: 5 });
+  await page.mouse.up();
+  return { draggingObserved };
 }
 
 const tmpDir = mkdtempSync(join(tmpdir(), "swipedeck-e2e-rail-prefs-"));
@@ -407,14 +461,68 @@ try {
   await page.waitForSelector("#agentDialog", { state: "hidden" });
   console.log("  ✓ Offline external agent opens read-only history view with disabled composer");
 
-  // Check 3: Open Settings, reorder Cursor above Claude Code, hide BotB & Cursor -> server persisted
+  // Check 3: Open Settings, touch-drag Cursor above Claude Code, verify cancel rollback, keyboard reorder, & hide -> server persisted
   await page.locator("[data-testid='open-settings-btn']").tap();
   await page.waitForSelector("#settingsBackdrop:not([hidden])");
   await page.locator("#pref-rail").scrollIntoViewIfNeeded();
   expect(JSON.stringify(await getSettingsOrder(page)) === JSON.stringify(["BotA", "BotB", "Claude Code", "Cursor"]), "Settings initial order mismatch");
 
-  // Move Cursor up above Claude Code
-  await page.locator('[data-testid="rail-pref-up-Cursor"]').tap();
+  // Track PUT /api/rail-prefs requests to prove pointercancel & non-handle drags send zero unnecessary PUTs
+  let railPrefsPutCount = 0;
+  page.on("request", (req) => {
+    if (req.method() === "PUT" && new URL(req.url()).pathname === "/api/rail-prefs") railPrefsPutCount++;
+  });
+
+  // 3a. Non-handle touch drag on BotA's name area must NOT reorder (preserves native vertical scroll)
+  const infoBox = await page.locator('[data-testid="rail-pref-row-BotA"] .rp-info').boundingBox();
+  expect(!!infoBox, "Missing BotA .rp-info box");
+  const cdpScroll = await page.context().newCDPSession(page);
+  try {
+    const sx = Math.round(infoBox.x + infoBox.width / 2);
+    const sy = Math.round(infoBox.y + infoBox.height / 2);
+    await cdpScroll.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: sx, y: sy, id: 9 }] });
+    await cdpScroll.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: sx, y: sy + 90, id: 9 }] });
+    await cdpScroll.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } finally {
+    await cdpScroll.detach();
+  }
+  await page.waitForTimeout(100);
+  expect(JSON.stringify(await getSettingsOrder(page)) === JSON.stringify(["BotA", "BotB", "Claude Code", "Cursor"]), "Non-handle drag must not reorder rows");
+  expect(railPrefsPutCount === 0, `Non-handle drag should trigger 0 PUTs, got ${railPrefsPutCount}`);
+
+  // 3b. Pointer cancel mid-drag must safely roll back without sending PUT
+  const botAHandleBox = await page.locator('[data-testid="rail-pref-handle-BotA"]').boundingBox();
+  expect(!!botAHandleBox, "Missing BotA handle box");
+  await page.evaluate(
+    ({ x, y }) => {
+      const handle = document.querySelector<HTMLElement>('[data-testid="rail-pref-handle-BotA"]')!;
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, isPrimary: true, pointerId: 77, pointerType: "touch", clientX: x, clientY: y }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, isPrimary: true, pointerId: 77, pointerType: "touch", clientX: x, clientY: y + 120 }));
+      window.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, cancelable: true, isPrimary: true, pointerId: 77, pointerType: "touch", clientX: x, clientY: y + 120 }));
+    },
+    { x: botAHandleBox.x + botAHandleBox.width / 2, y: botAHandleBox.y + botAHandleBox.height / 2 },
+  );
+  await page.waitForTimeout(80);
+  expect(JSON.stringify(await getSettingsOrder(page)) === JSON.stringify(["BotA", "BotB", "Claude Code", "Cursor"]), "pointercancel must roll back order");
+  expect(railPrefsPutCount === 0, `pointercancel must trigger 0 PUTs, got ${railPrefsPutCount}`);
+
+  // 3c. Real touch drag on Cursor's handle up above Claude Code
+  await page.locator("#pref-rail").scrollIntoViewIfNeeded();
+  const touchRes = await touchDragHandle(page, "Cursor", "Claude Code");
+  expect(touchRes.draggingObserved, "Expected .is-dragging visual state during mobile touch drag");
+  await page.waitForFunction(() => {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")).map((r) => r.dataset.agent);
+    return rows.join(",") === "BotA,BotB,Cursor,Claude Code";
+  });
+
+  // 3d. Keyboard ArrowUp / ArrowDown on focused handle
+  await page.locator('[data-testid="rail-pref-handle-Claude Code"]').focus();
+  await page.keyboard.press("ArrowUp");
+  await page.waitForFunction(() => {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")).map((r) => r.dataset.agent);
+    return rows.join(",") === "BotA,BotB,Claude Code,Cursor";
+  });
+  await page.keyboard.press("ArrowDown");
   await page.waitForFunction(() => {
     const rows = Array.from(document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")).map((r) => r.dataset.agent);
     return rows.join(",") === "BotA,BotB,Cursor,Claude Code";
@@ -444,7 +552,7 @@ try {
   const syncedRail = await getRailOrder(syncPage);
   expect(JSON.stringify(syncedRail) === JSON.stringify(["BotA", "Claude Code"]), `Second client did not sync rail prefs: ${syncedRail.join(", ")}`);
   await syncPage.close();
-  console.log("  ✓ Settings reorder & hide persisted (0o600) and synced to second client");
+  console.log("  ✓ Mobile touch drag, pointercancel rollback, keyboard ArrowUp/Down & hide persisted (0o600) and synced");
 
   // Check 4: Hidden bot safety rule — new pending ask for hidden Cursor temporarily re-shows Cursor with count badge!
   const pendingAsk = app.inbox!.create({
@@ -534,6 +642,22 @@ try {
   await dPage.waitForTimeout(200);
   await auditRailPrefsTheme(dPage, "Desktop Standard Light", false);
   await captureShot(dPage, "rp04-settings-rail-prefs-desktop-light.png");
+
+  // Verify real PC mouse drag-and-drop reorder & persistence on desktop (1440x900)
+  const mouseRes = await mouseDragHandle(dPage, "Claude Code", "Cursor");
+  expect(mouseRes.draggingObserved, "Expected .is-dragging visual state during desktop mouse drag");
+  await dPage.waitForFunction(() => {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")).map((r) => r.dataset.agent);
+    return rows.join(",") === "BotA,BotB,Claude Code,Cursor";
+  });
+  // Drag back to restore [BotA, BotB, Cursor, Claude Code] before continuing mobile assertions
+  await mouseDragHandle(dPage, "Cursor", "Claude Code");
+  await dPage.waitForFunction(() => {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")).map((r) => r.dataset.agent);
+    return rows.join(",") === "BotA,BotB,Cursor,Claude Code";
+  });
+  await dPage.waitForTimeout(180);
+  console.log("  ✓ Desktop mouse drag-and-drop reorder verified & persisted");
   await desktopCtx.close();
 
   // -------------------------------------------------------------------------
