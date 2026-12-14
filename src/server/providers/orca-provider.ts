@@ -1,6 +1,7 @@
 // Orca bots as a card source: the queue comes from the Orca CLI (OrcaAdapter) and answers go back as
 // `orca orchestration send` hand-offs. Card ids look like `orca:<bot>:<item number>`.
 
+import type { ResolvedChatAttachment } from "../chat-attachments";
 import type { OrcaAdapter } from "../orca-adapter";
 import type { BotStatus, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult } from "../../shared/types";
 import type { ClarifyOutcome, ProviderQueue, QueueProvider } from "./types";
@@ -45,8 +46,8 @@ export class OrcaProvider implements QueueProvider {
     return { result, request, card: card ?? null };
   }
 
-  comment(p: CommentPayload): Promise<DispatchResult> {
-    return this.adapter.dispatchComment(p, "live");
+  comment(p: CommentPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<DispatchResult> {
+    return this.adapter.dispatchComment(p, "live", attachments);
   }
 
   fingerprint(): Promise<string> {

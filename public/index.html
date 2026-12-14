@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=eb7b03bdfb" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=eb7b03bdfb" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=eb7b03bdfb" />
-<script src="/skin-init.js?v=eb7b03bdfb"></script>
-<link rel="stylesheet" href="/styles.css?v=eb7b03bdfb" />
-<script type="module" src="/dist/app.js?v=eb7b03bdfb"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=18c5d4b9a5" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=18c5d4b9a5" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=18c5d4b9a5" />
+<script src="/skin-init.js?v=18c5d4b9a5"></script>
+<link rel="stylesheet" href="/styles.css?v=18c5d4b9a5" />
+<script type="module" src="/dist/app.js?v=18c5d4b9a5"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -911,7 +911,15 @@
     <div class="target-stale" id="drawerStale" data-testid="comment-stale" role="status" hidden></div>
     <div class="dr-chips" id="drawerChips" role="group" aria-label="クイック指示" data-i18n-aria="drawer.quickActions"></div>
     <label class="dr-label" for="commentInput" data-i18n="drawer.label">コメント・メモ（決定に添えるか、そのまま返信できます）</label>
-    <textarea id="commentInput" data-testid="comment-input" rows="3" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文" data-i18n-placeholder="drawer.placeholder" data-i18n-aria="drawer.inputAria"></textarea>
+    <p class="dr-attach-status" id="commentAttachStatus" data-testid="comment-attach-status" role="status" aria-live="polite" hidden></p>
+    <div class="dr-staging" id="commentStaging" data-testid="comment-staging" role="list" data-i18n-aria="chat.attachList" aria-label="添付ファイル" hidden></div>
+    <div class="dr-composer" id="commentComposer" data-multiline="false">
+      <label id="commentAttach" class="dr-attach" data-testid="comment-attach-btn">
+        <span data-icon="plus"></span>
+        <input type="file" id="commentAttachInput" class="dr-attach-input" data-testid="comment-attach-input" multiple accept="image/*,application/pdf,text/plain,.md,.json" data-i18n-aria="chat.attach" aria-label="ファイルを添付" />
+      </label>
+      <textarea id="commentInput" data-testid="comment-input" rows="1" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文" data-i18n-placeholder="drawer.placeholder" data-i18n-aria="drawer.inputAria"></textarea>
+    </div>
     <div class="dr-voice">
       <button type="button" class="voice-btn" id="voiceBtn" data-testid="voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="voiceBtnText" data-i18n="voice.label">音声入力</span></button>
       <span class="voice-status" id="voiceStatus" data-testid="voice-status" role="status" aria-label="音声入力の状態" data-i18n="voice.idle" data-i18n-aria="drawer.voiceStatusAria">日本語（ja-JP）で聞き取ります</span>
@@ -1017,6 +1025,21 @@
         </button>
       </header>
       <div class="cv-sheet-body hd-body" id="historyDetailBody" data-testid="history-detail-body" tabindex="0"></div>
+    </div>
+    <div id="historyTextPreview" class="chat-text-preview" data-testid="history-text-preview" role="dialog" aria-modal="true" aria-labelledby="historyTextTitle" hidden>
+      <div class="chat-text-card">
+        <header class="chat-text-head">
+          <div class="chat-text-meta">
+            <span class="chat-text-badge" id="historyTextBadge">TXT</span>
+            <h3 class="chat-text-title" id="historyTextTitle"></h3>
+          </div>
+          <div class="chat-text-actions">
+            <a class="chat-text-dl" id="historyTextDownload" data-testid="history-text-download" data-i18n="chat.attachDownload">ダウンロード</a>
+            <button type="button" class="chat-text-close" id="historyTextClose" data-testid="history-text-close" data-i18n-aria="chat.attachClosePreview" aria-label="プレビューを閉じる"><span data-icon="close"></span></button>
+          </div>
+        </header>
+        <pre class="chat-text-body" id="historyTextBody" data-testid="history-text-body" tabindex="0"></pre>
+      </div>
     </div>
   </section>
 </div>

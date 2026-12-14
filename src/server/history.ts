@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { REASON_JA } from "../shared/clarify";
 import { REQUEST_ID_RE, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
+import { sanitizeAttachmentList } from "./chat-attachments";
 import { writeFileAtomic } from "./inbox";
 import { sanitizeSnapshot } from "./history-detail";
 
@@ -139,6 +140,9 @@ export class HistoryStore {
         const snap = sanitizeSnapshot(rec.snapshot);
         if (snap) rec.snapshot = snap;
         else delete rec.snapshot;
+        const atts = sanitizeAttachmentList(rec.attachments);
+        if (atts.length) rec.attachments = atts;
+        else delete rec.attachments;
         delete rec.hasDetail;
         return rec;
       });
@@ -170,6 +174,9 @@ export class HistoryStore {
     const snap = sanitizeSnapshot(rec.snapshot);
     if (snap) rec.snapshot = snap;
     else delete rec.snapshot;
+    const atts = sanitizeAttachmentList(rec.attachments);
+    if (atts.length) rec.attachments = atts;
+    else delete rec.attachments;
     delete rec.hasDetail;
     this.records.unshift(rec);
     if (this.records.length > HISTORY_KEEP) this.records.length = HISTORY_KEEP;

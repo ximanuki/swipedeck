@@ -35,8 +35,10 @@ import { REASON_JA } from "../shared/clarify";
 import { fromErabo } from "./erabo";
 import type { EraboBrief } from "../shared/types";
 import { sanitizeHttpUrl } from "../shared/links";
+import type { ChatAttachment } from "../shared/agent-chat";
 import { MAX_ANSWERS } from "../shared/answer";
 import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, MediaAsset, MultiBy, QuestionContext, Reversible, Term } from "../shared/types";
+import { attachmentView, sanitizeAttachmentList, type ResolvedChatAttachment } from "./chat-attachments";
 import { checkStatePath, resolveDataDir } from "./security";
 import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot, buildInboxSnapshotFromStored, sanitizeSnapshot } from "./history-detail";
 
@@ -144,7 +146,7 @@ export interface InboxResolution {
   answers?: InboxAnswer[];
   clarify?: { reason: ClarifyReason; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
   /** `questionContext`: the question of a multi-question ask the comment was written on (server-resolved). */
-  comment?: { text: string; chips: string[]; questionContext?: QuestionContext };
+  comment?: { text: string; chips: string[]; questionContext?: QuestionContext; attachments?: ChatAttachment[] };
   note?: string | null;
   /** True when an irreversible choice was confirmed with the 0.65 s hold. */
   held?: boolean;
@@ -888,6 +890,19 @@ export class GenericInbox {
             ? rec.idempotencyKey.trim()
             : undefined,
         status: (["pending", "answered", "clarify", "comment", "cancelled"] as const).includes(rec.status) ? rec.status : "cancelled",
+        ...(rec.resolution
+          ? {
+              resolution: rec.resolution.comment?.attachments
+                ? {
+                    ...rec.resolution,
+                    comment: {
+                      ...rec.resolution.comment,
+                      attachments: sanitizeAttachmentList(rec.resolution.comment.attachments),
+                    },
+                  }
+                : rec.resolution,
+            }
+          : {}),
         snapshot: sanitizeSnapshot(rec.snapshot),
       };
       this.asks.set(fixed.id, fixed);
@@ -1272,17 +1287,28 @@ export class GenericInbox {
     return { result: { ok: true, sent: true, sandbox: false, message: `${rec.agent} #${rec.itemNumber} へ言い直しを頼みました` }, request, card };
   }
 
-  comment(p: CommentPayload): DispatchResult {
-    const { text, chips, questionContext: shape } = checkComment(p);
+  comment(p: CommentPayload, attachments: readonly ResolvedChatAttachment[] = []): DispatchResult {
+    const { text, chips, questionContext: shape } = checkComment(p, { attachmentCount: attachments.length });
     GenericInbox.confirmLive(p);
     const { rec, card } = this.pendingFor(p);
     const questionContext = resolveQuestionContext(card, shape);
-    const msg = formatCommentMessage(card, text, chips, { audience: "agent", questionContext });
-    const snapshot = buildCommentSnapshot(card, p);
+    const publicAttachments = attachments.length ? attachments.map((a) => attachmentView(a, "/api/comment/attachment")) : undefined;
+    const msg = formatCommentMessage(card, text, chips, {
+      audience: "agent",
+      questionContext,
+      attachments,
+      attachmentBaseUrl: "/api/comment/attachment",
+    });
+    const snapshot = buildCommentSnapshot(card, p, publicAttachments);
     this.settle(rec, {
       status: "comment",
       summary: msg.body.trim(),
-      comment: { text: text.trim(), chips, ...(questionContext ? { questionContext } : {}) },
+      comment: {
+        text: text.trim(),
+        chips,
+        ...(questionContext ? { questionContext } : {}),
+        ...(publicAttachments ? { attachments: publicAttachments } : {}),
+      },
       note: text.trim() || null,
       answeredAt: this.now(),
     }, snapshot);

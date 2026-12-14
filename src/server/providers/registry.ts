@@ -14,10 +14,12 @@
 // result instead of sending twice, a concurrent duplicate waits for the first, and a key reused for
 // another card or endpoint is refused (409 request_id_conflict). `outcome()` backs GET /api/outcome.
 
-import { answerLabelOf, buildDecisionMessage, checkClarify, checkDecisionShape, DispatchError } from "../card-core";
+import { answerLabelOf, attachmentOnlyCommentText, buildDecisionMessage, checkClarify, checkDecisionShape, DispatchError } from "../card-core";
+import { attachmentView, parseAttachmentIds, resolveAttachmentIds, type ChatAttachmentStore } from "../chat-attachments";
 import { clarifySummary, HistoryStore } from "../history";
 import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot } from "../history-detail";
 import { mergeBots } from "../inbox";
+import type { ChatAttachment } from "../../shared/agent-chat";
 import { REQUEST_ID_RE } from "../../shared/types";
 import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, HistoryRecord, OutcomeResponse } from "../../shared/types";
 import { OutcomeStore } from "../outcome-store";
@@ -67,12 +69,15 @@ export interface RegistryOptions {
   log?: (msg: string) => void;
   /** Injected in tests (bounds / TTL / clock). */
   outcomes?: OutcomeStore;
+  /** Shared attachment store for card comments (disk in live mode, memory-only in demo mode). */
+  attachments?: ChatAttachmentStore | null;
 }
 
 export class ProviderRegistry {
   readonly providers: QueueProvider[];
   readonly history: HistoryStore;
   readonly outcomes: OutcomeStore;
+  private attachments: ChatAttachmentStore | null;
   private fallbackId: string | undefined;
   private log: (msg: string) => void;
   private listeners = new Set<(e: ProviderChangeEvent) => void>();
@@ -81,6 +86,7 @@ export class ProviderRegistry {
     this.providers = providers;
     this.history = opts.history;
     this.outcomes = opts.outcomes ?? new OutcomeStore();
+    this.attachments = opts.attachments ?? null;
     this.fallbackId = opts.fallbackId ?? providers[0]?.id;
     this.log = opts.log ?? (() => {});
     for (const p of providers) if (p.enabled && p.onChange) p.onChange((e) => this.emit(e));
@@ -213,7 +219,17 @@ export class ProviderRegistry {
     return p;
   }
 
-  private record(p: QueueProvider, card: Card | null, cardId: string, kind: HistoryRecord["kind"], summary: string, requestId: string | null, result: DispatchResult, snapshot?: HistoryCardSnapshot): void {
+  private record(
+    p: QueueProvider,
+    card: Card | null,
+    cardId: string,
+    kind: HistoryRecord["kind"],
+    summary: string,
+    requestId: string | null,
+    result: DispatchResult,
+    snapshot?: HistoryCardSnapshot,
+    attachments?: ChatAttachment[],
+  ): void {
     if (p.ownsHistory) {
       // The source keeps its own history rows; a receipt still lets the key be confirmed after a restart.
       if (requestId) this.history.addReceipt({ requestId, cardId, action: kind as ActionKind, state: "sent", result });
@@ -229,6 +245,7 @@ export class ProviderRegistry {
       summary,
       ...(requestId ? { requestId } : {}),
       ...(snapshot ? { snapshot } : {}),
+      ...(attachments?.length ? { attachments } : {}),
     });
   }
 
@@ -378,6 +395,7 @@ export class ProviderRegistry {
 
   async comment(payload: CommentPayload): Promise<{ provider: QueueProvider; result: DispatchResult; replayed?: boolean }> {
     const requestId = readRequestId(payload);
+    const attachmentIds = parseAttachmentIds(payload.attachmentIds);
     const cardId = String(payload.cardId);
     const hit = this.lookup(requestId, "comment", cardId);
     if (hit && "wait" in hit) return { ...((await hit.wait) as { provider: QueueProvider; result: DispatchResult }), replayed: true };
@@ -385,10 +403,31 @@ export class ProviderRegistry {
     return this.track(requestId, "comment", cardId, async () => {
       const p = this.route(payload.cardId);
       const card = this.guard(p, payload);
-      const result = await p.comment(payload);
+      const resolvedAttachments = resolveAttachmentIds(attachmentIds, this.attachments);
+      const result = await p.comment(payload, resolvedAttachments);
       if (result.ok) {
+        if (attachmentIds.length > 0) this.attachments?.markReferenced(attachmentIds);
+        const publicAttachments = resolvedAttachments.length
+          ? resolvedAttachments.map((a) => attachmentView(a, "/api/comment/attachment"))
+          : undefined;
         const chips = Array.isArray(payload.chips) ? payload.chips.filter((c) => typeof c === "string") : [];
-        this.record(p, card, cardId, "comment", [...chips, String(payload.text ?? "")].filter((s) => s.trim()).join(" / "), requestId, result, buildCommentSnapshot(card, payload));
+        const parts = [...chips, String(payload.text ?? "")].filter((s) => s.trim());
+        const summary = parts.length
+          ? parts.join(" / ")
+          : publicAttachments?.length
+            ? attachmentOnlyCommentText(publicAttachments.length)
+            : "";
+        this.record(
+          p,
+          card,
+          cardId,
+          "comment",
+          summary,
+          requestId,
+          result,
+          buildCommentSnapshot(card, payload, publicAttachments),
+          publicAttachments,
+        );
         this.announce(p, "comment");
       }
       return { provider: p, result };

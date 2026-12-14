@@ -6,6 +6,7 @@
 // QueueProvider and register in createApp; nothing else in the server needs to know them.
 
 import type { ClarifyRequest } from "../card-core";
+import type { ResolvedChatAttachment } from "../chat-attachments";
 import type { BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryRecord, HistorySource } from "../../shared/types";
 
 export type ProviderId = "orca" | "inbox" | "sandbox" | (string & {});
@@ -52,7 +53,7 @@ export interface QueueProvider {
   fetchBots?(): Promise<{ bots: BotStatus[]; errors?: string[] }>;
   decide(payload: DecisionPayload): Promise<DispatchResult> | DispatchResult;
   clarify(payload: ClarifyPayload): Promise<ClarifyOutcome> | ClarifyOutcome;
-  comment(payload: CommentPayload): Promise<DispatchResult> | DispatchResult;
+  comment(payload: CommentPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<DispatchResult> | DispatchResult;
   /** Push notifications of changes (inbox). Returns the unsubscribe function. */
   onChange?(cb: (event: ProviderChangeEvent) => void): () => void;
   /** Cheap change detector polled while a live stream is open (Orca has no push channel). */

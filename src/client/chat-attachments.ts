@@ -77,7 +77,7 @@ export function extBadgeLabel(name: string, kind: ChatAttachmentKind): string {
   return "TXT";
 }
 
-function resolveClientFile(file: File): { file: File; kind: ChatAttachmentKind; mime: string; maxBytes: number } | null {
+export function resolveClientFile(file: File): { file: File; kind: ChatAttachmentKind; mime: string; maxBytes: number } | null {
   const rawMime = (file.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
   if (rawMime && FORBIDDEN_MIMES.has(rawMime)) return null;
 
@@ -97,10 +97,10 @@ function resolveClientFile(file: File): { file: File; kind: ChatAttachmentKind; 
   return { file: uploadFile, ...info };
 }
 
-export async function uploadChatAttachment(file: File, retry = true): Promise<ChatAttachment> {
+export async function uploadAttachment(file: File, endpoint: string, retry = true): Promise<ChatAttachment> {
   const form = new FormData();
   form.append("file", file, file.name || "attachment");
-  const res = await fetch("/api/agent/attachment", {
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "X-SwipeDeck-Token": getToken() },
     body: form,
@@ -109,12 +109,162 @@ export async function uploadChatAttachment(file: File, retry = true): Promise<Ch
   const data = (await res.json().catch(() => null)) as { ok?: boolean; attachment?: ChatAttachment; code?: string; error?: string } | null;
   if (res.status === 403 && data?.code === "csrf" && retry) {
     await refreshToken();
-    return uploadChatAttachment(file, false);
+    return uploadAttachment(file, endpoint, false);
   }
   if (!res.ok || data?.ok !== true || !data.attachment) {
     throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, data?.code);
   }
   return data.attachment;
+}
+
+export function uploadChatAttachment(file: File, retry = true): Promise<ChatAttachment> {
+  return uploadAttachment(file, "/api/agent/attachment", retry);
+}
+
+const SAFE_ATTACH_URL_RE = /^\/api\/(?:agent|comment)\/attachment\/[0-9a-f]{32}$/;
+
+export function isServerAttachmentUrl(url: string): boolean {
+  return SAFE_ATTACH_URL_RE.test(url);
+}
+
+export function renderStagedStrip(
+  stagingEl: HTMLElement,
+  list: readonly StagedAttachment[],
+  onRemove: (localId: string) => void,
+): void {
+  if (!list.length) {
+    stagingEl.hidden = true;
+    stagingEl.replaceChildren();
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const item of list) {
+    const card = document.createElement("div");
+    card.className = `staged-item kind-${item.kind}`;
+    card.setAttribute("role", "listitem");
+    card.setAttribute("data-testid", `staged-item-${item.kind}`);
+    if (item.status === "uploading") card.dataset.uploading = "true";
+
+    if (item.kind === "image" && item.previewUrl) {
+      const thumb = document.createElement("img");
+      thumb.className = "staged-thumb";
+      thumb.src = item.previewUrl;
+      thumb.alt = item.name;
+      thumb.decoding = "async";
+      thumb.draggable = false;
+      card.appendChild(thumb);
+    } else {
+      const badge = document.createElement("span");
+      badge.className = "staged-badge";
+      badge.textContent = extBadgeLabel(item.name, item.kind);
+      const meta = document.createElement("span");
+      meta.className = "staged-meta";
+      const nameEl = document.createElement("span");
+      nameEl.className = "staged-name";
+      nameEl.textContent = item.name;
+      const sizeEl = document.createElement("span");
+      sizeEl.className = "staged-size";
+      sizeEl.textContent = item.status === "uploading" ? t("chat.attachUploading") : formatAttachSize(item.size);
+      meta.append(nameEl, sizeEl);
+      card.append(badge, meta);
+    }
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "staged-remove";
+    removeBtn.setAttribute("data-testid", "staged-remove");
+    removeBtn.setAttribute("aria-label", t("chat.attachRemove", { name: item.name }));
+    removeBtn.appendChild(icon("close"));
+    removeBtn.addEventListener("click", () => onRemove(item.localId));
+    card.appendChild(removeBtn);
+    frag.appendChild(card);
+  }
+  stagingEl.replaceChildren(frag);
+  stagingEl.hidden = false;
+}
+
+export interface PlainTextPreviewEls {
+  previewEl: HTMLElement;
+  badgeEl: HTMLElement;
+  titleEl: HTMLElement;
+  bodyEl: HTMLElement;
+  downloadEl: HTMLAnchorElement;
+  closeEl: HTMLButtonElement;
+  getDemoText?: (id: string) => string | undefined;
+}
+
+/** Shared XSS-safe plain-text modal controller (strictly textContent, never innerHTML). */
+export class PlainTextPreviewController {
+  private seq = 0;
+  private activeObjectUrl: string | null = null;
+
+  constructor(private readonly els: PlainTextPreviewEls) {
+    this.els.closeEl.addEventListener("click", () => this.close());
+    this.els.previewEl.addEventListener("click", (event) => {
+      if (event.target === this.els.previewEl) this.close();
+    });
+  }
+
+  get isOpen(): boolean {
+    return !this.els.previewEl.hidden;
+  }
+
+  open(att: ChatAttachment): void {
+    const seq = ++this.seq;
+    if (this.activeObjectUrl) {
+      URL.revokeObjectURL(this.activeObjectUrl);
+      this.activeObjectUrl = null;
+    }
+    this.els.badgeEl.textContent = extBadgeLabel(att.name, att.kind);
+    this.els.titleEl.textContent = att.name;
+    this.els.bodyEl.textContent = t("chat.attachPreviewLoading");
+    this.els.downloadEl.textContent = t("chat.attachDownload");
+    this.els.downloadEl.setAttribute("download", att.name);
+
+    const demoText = this.els.getDemoText?.(att.id);
+    if (demoText !== undefined) {
+      const blob = new Blob([demoText], { type: "text/plain;charset=utf-8" });
+      this.activeObjectUrl = URL.createObjectURL(blob);
+      this.els.downloadEl.href = this.activeObjectUrl;
+      this.els.bodyEl.textContent = demoText;
+      this.els.previewEl.hidden = false;
+      this.els.closeEl.focus?.({ preventScroll: true });
+      return;
+    }
+
+    const rawUrl = att.url ?? `/api/agent/attachment/${att.id}`;
+    const url = isServerAttachmentUrl(rawUrl) ? rawUrl : `/api/agent/attachment/${att.id}`;
+    this.els.downloadEl.href = url;
+    this.els.previewEl.hidden = false;
+    this.els.closeEl.focus?.({ preventScroll: true });
+
+    void fetch(url, { cache: "no-store", credentials: "same-origin" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.text();
+      })
+      .then((content) => {
+        if (seq !== this.seq || this.els.previewEl.hidden) return;
+        // Strictly plain text via textContent — zero HTML parsing, zero XSS.
+        this.els.bodyEl.textContent = content;
+      })
+      .catch(() => {
+        if (seq !== this.seq || this.els.previewEl.hidden) return;
+        this.els.bodyEl.textContent = t("chat.attachPreviewError");
+      });
+  }
+
+  close(): boolean {
+    if (this.els.previewEl.hidden) return false;
+    ++this.seq;
+    this.els.previewEl.hidden = true;
+    this.els.bodyEl.textContent = "";
+    if (this.activeObjectUrl) {
+      URL.revokeObjectURL(this.activeObjectUrl);
+      this.activeObjectUrl = null;
+    }
+    return true;
+  }
 }
 
 export function attachmentsToMediaAssets(attachments: readonly ChatAttachment[]): MediaAsset[] {
@@ -200,7 +350,7 @@ export function renderBubbleAttachments(
         thumb.className = "chat-att-pdf-thumb";
         thumb.setAttribute("aria-hidden", "true");
         const url = att.url ?? `/api/agent/attachment/${att.id}`;
-        if (url.startsWith("/api/agent/attachment/")) {
+        if (isServerAttachmentUrl(url)) {
           const img = document.createElement("img");
           img.src = `${url}/pdf/page/1?thumb=1`;
           img.alt = "";
@@ -264,18 +414,11 @@ export class ChatAttachmentsController {
   private readonly attachBtn: HTMLElement;
   private readonly fileInput: HTMLInputElement;
   private readonly stagingEl: HTMLElement;
-  private readonly previewEl: HTMLElement;
-  private readonly previewBadge: HTMLElement;
-  private readonly previewTitle: HTMLElement;
-  private readonly previewBody: HTMLElement;
-  private readonly previewDownload: HTMLAnchorElement;
-  private readonly previewClose: HTMLButtonElement;
+  private readonly textPreview: PlainTextPreviewController;
 
   private readonly staged = new Map<string, StagedAttachment[]>();
   private readonly demoTextContent = new Map<string, string>();
   private dragDepth = 0;
-  private previewSeq = 0;
-  private activePreviewObjectUrl: string | null = null;
   private pointerAttachPending = false;
   private pointerFocusTimer: number | null = null;
 
@@ -283,12 +426,15 @@ export class ChatAttachmentsController {
     this.attachBtn = $("agentAttach");
     this.fileInput = $("agentAttachInput") as HTMLInputElement;
     this.stagingEl = $("agentStaging");
-    this.previewEl = $("chatTextPreview");
-    this.previewBadge = $("chatTextBadge");
-    this.previewTitle = $("chatTextTitle");
-    this.previewBody = $("chatTextBody");
-    this.previewDownload = $("chatTextDownload") as HTMLAnchorElement;
-    this.previewClose = $("chatTextClose") as HTMLButtonElement;
+    this.textPreview = new PlainTextPreviewController({
+      previewEl: $("chatTextPreview"),
+      badgeEl: $("chatTextBadge"),
+      titleEl: $("chatTextTitle"),
+      bodyEl: $("chatTextBody"),
+      downloadEl: $("chatTextDownload") as HTMLAnchorElement,
+      closeEl: $("chatTextClose") as HTMLButtonElement,
+      getDemoText: (id) => this.demoTextContent.get(id),
+    });
 
     const clearPointerAttachTimer = () => {
       if (this.pointerFocusTimer !== null) {
@@ -409,12 +555,8 @@ export class ChatAttachmentsController {
       if (files.length > 0) void this.addFiles(files);
     });
 
-    this.previewClose.addEventListener("click", () => this.closeTextPreview());
-    this.previewEl.addEventListener("click", (event) => {
-      if (event.target === this.previewEl) this.closeTextPreview();
-    });
     this.opts.dialog.addEventListener("cancel", (event) => {
-      if (!this.previewEl.hidden) {
+      if (this.textPreview.isOpen) {
         event.preventDefault();
         this.closeTextPreview();
       }
@@ -597,106 +739,16 @@ export class ChatAttachmentsController {
       return;
     }
 
-    const frag = document.createDocumentFragment();
-    for (const item of list) {
-      const card = document.createElement("div");
-      card.className = `staged-item kind-${item.kind}`;
-      card.setAttribute("role", "listitem");
-      card.setAttribute("data-testid", `staged-item-${item.kind}`);
-      if (item.status === "uploading") card.dataset.uploading = "true";
-
-      if (item.kind === "image" && item.previewUrl) {
-        const thumb = document.createElement("img");
-        thumb.className = "staged-thumb";
-        thumb.src = item.previewUrl;
-        thumb.alt = item.name;
-        thumb.decoding = "async";
-        thumb.draggable = false;
-        card.appendChild(thumb);
-      } else {
-        const badge = document.createElement("span");
-        badge.className = "staged-badge";
-        badge.textContent = extBadgeLabel(item.name, item.kind);
-        const meta = document.createElement("span");
-        meta.className = "staged-meta";
-        const nameEl = document.createElement("span");
-        nameEl.className = "staged-name";
-        nameEl.textContent = item.name;
-        const sizeEl = document.createElement("span");
-        sizeEl.className = "staged-size";
-        sizeEl.textContent = item.status === "uploading" ? t("chat.attachUploading") : formatAttachSize(item.size);
-        meta.append(nameEl, sizeEl);
-        card.append(badge, meta);
-      }
-
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.className = "staged-remove";
-      removeBtn.setAttribute("data-testid", "staged-remove");
-      removeBtn.setAttribute("aria-label", t("chat.attachRemove", { name: item.name }));
-      removeBtn.appendChild(icon("close"));
-      removeBtn.addEventListener("click", () => {
-        if (key) this.removeItem(key, item.localId);
-      });
-      card.appendChild(removeBtn);
-      frag.appendChild(card);
-    }
-
-    this.stagingEl.replaceChildren(frag);
-    this.stagingEl.hidden = false;
+    renderStagedStrip(this.stagingEl, list, (localId) => {
+      if (key) this.removeItem(key, localId);
+    });
   }
 
   openTextPreview(att: ChatAttachment): void {
-    const seq = ++this.previewSeq;
-    if (this.activePreviewObjectUrl) {
-      URL.revokeObjectURL(this.activePreviewObjectUrl);
-      this.activePreviewObjectUrl = null;
-    }
-    this.previewBadge.textContent = extBadgeLabel(att.name, att.kind);
-    this.previewTitle.textContent = att.name;
-    this.previewBody.textContent = t("chat.attachPreviewLoading");
-    this.previewDownload.textContent = t("chat.attachDownload");
-    this.previewDownload.setAttribute("download", att.name);
-
-    const demoText = this.demoTextContent.get(att.id);
-    if (demoText !== undefined) {
-      const blob = new Blob([demoText], { type: "text/plain;charset=utf-8" });
-      this.activePreviewObjectUrl = URL.createObjectURL(blob);
-      this.previewDownload.href = this.activePreviewObjectUrl;
-      this.previewBody.textContent = demoText;
-      this.previewEl.hidden = false;
-      this.previewClose.focus({ preventScroll: true });
-      return;
-    }
-
-    const url = att.url ?? `/api/agent/attachment/${att.id}`;
-    this.previewDownload.href = url;
-    this.previewEl.hidden = false;
-    this.previewClose.focus({ preventScroll: true });
-
-    void fetch(url, { cache: "no-store", credentials: "same-origin" })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.text();
-      })
-      .then((content) => {
-        if (seq !== this.previewSeq || this.previewEl.hidden) return;
-        // Strictly plain text via textContent — zero HTML parsing, zero XSS.
-        this.previewBody.textContent = content;
-      })
-      .catch(() => {
-        if (seq !== this.previewSeq || this.previewEl.hidden) return;
-        this.previewBody.textContent = t("chat.attachPreviewError");
-      });
+    this.textPreview.open(att);
   }
 
   closeTextPreview(): void {
-    ++this.previewSeq;
-    this.previewEl.hidden = true;
-    this.previewBody.textContent = "";
-    if (this.activePreviewObjectUrl) {
-      URL.revokeObjectURL(this.activePreviewObjectUrl);
-      this.activePreviewObjectUrl = null;
-    }
+    this.textPreview.close();
   }
 }

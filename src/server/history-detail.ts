@@ -21,9 +21,11 @@ import type {
   HistorySnapshotOption,
   HistorySnapshotQuestion,
 } from "../shared/types";
+import type { ChatAttachment } from "../shared/agent-chat";
 import { sanitizeHttpUrl } from "../shared/links";
 import { composeDetail, hasStructuredFields, plainForOption, type RawAskOption, type RawAskQuestion } from "./ask";
 import { answerLabelOf, buildDecisionMessage, checkDecisionShape } from "./card-core";
+import { sanitizeAttachmentList } from "./chat-attachments";
 import type { HistoryStore } from "./history";
 import type { GenericInbox, InboxResolution } from "./inbox";
 import { parseJson, stripInlineMediaMentions, type RawEvent, type RawItemShow, type Runner } from "./orca-adapter";
@@ -146,7 +148,8 @@ export function hasSnapshotContent(s: HistoryCardSnapshot | null | undefined): b
       s.note ||
       (s.options && s.options.length > 0) ||
       (s.questions && s.questions.length > 0) ||
-      (s.links && s.links.length > 0),
+      (s.links && s.links.length > 0) ||
+      (s.attachments && s.attachments.length > 0),
   );
 }
 
@@ -181,6 +184,8 @@ export function sanitizeSnapshot(raw: unknown): HistoryCardSnapshot | undefined 
     const v = clipText(r.note, SNAPSHOT_NOTE_MAX, true);
     if (v) out.note = v;
   }
+  const attachments = sanitizeAttachmentList(r.attachments);
+  if (attachments.length) out.attachments = attachments;
   return hasSnapshotContent(out) ? out : undefined;
 }
 
@@ -188,6 +193,7 @@ export function sanitizeSnapshot(raw: unknown): HistoryCardSnapshot | undefined 
 export function hasHistoryDetail(record: HistoryRecord): boolean {
   if (record.hasDetail === true) return true;
   if (hasSnapshotContent(record.snapshot)) return true;
+  if (record.attachments && record.attachments.length > 0) return true;
   if (record.source === "inbox") return true;
   if (record.source === "orca" && isValidOrcaItemNumber(record.itemNumber)) return true;
   return false;
@@ -336,12 +342,19 @@ export function buildClarifySnapshot(
 }
 
 /** Captures the full card snapshot when the owner replies with a free comment. */
-export function buildCommentSnapshot(card: Card | null, payload: CommentPayload): HistoryCardSnapshot | undefined {
-  if (!card) return undefined;
+export function buildCommentSnapshot(
+  card: Card | null,
+  payload: CommentPayload,
+  attachments?: readonly ChatAttachment[],
+): HistoryCardSnapshot | undefined {
+  const safeAtts = sanitizeAttachmentList(attachments);
+  if (!card) return safeAtts.length ? { attachments: safeAtts } : undefined;
   const chips = Array.isArray(payload.chips) ? payload.chips.filter((c): c is string => typeof c === "string" && c.trim().length > 0) : [];
   const text = typeof payload.text === "string" ? payload.text.trim() : "";
   const note = [...chips, text].filter(Boolean).join(" / ") || undefined;
-  return buildUnselectedCardSnapshot(card, note);
+  const snap = buildUnselectedCardSnapshot(card, note);
+  if (!safeAtts.length) return snap;
+  return sanitizeSnapshot({ ...(snap ?? {}), attachments: safeAtts });
 }
 
 /** Raw stored inbox ask subset needed to reconstruct a snapshot for legacy settled inbox items. */
@@ -396,6 +409,8 @@ export function buildInboxSnapshotFromStored(rec: StoredInboxAskLike): HistoryCa
   const links = mapCardLinks(rec.links);
   if (links.length) snap.links = links;
   if (note) snap.note = note;
+  const commentAtts = sanitizeAttachmentList(res?.comment?.attachments);
+  if (commentAtts.length) snap.attachments = commentAtts;
 
   if (rec.questions.length > 1) {
     snap.question = rec.decide || rec.questions[0]?.prompt || rec.title;

@@ -2,6 +2,8 @@
 // `inbox:<24 hex>`. Answers settle the stored ask (the agent reads them back over HTTP / MCP), and the
 // inbox store doubles as the answer history for these cards.
 
+import { attachmentOnlyCommentText } from "../card-core";
+import { sanitizeAttachmentList, type ResolvedChatAttachment } from "../chat-attachments";
 import { isInboxCardId, type GenericInbox, type InboxAskView } from "../inbox";
 import { clipSummary } from "../history";
 import type { Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryKind, HistoryRecord } from "../../shared/types";
@@ -21,16 +23,20 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
     case "clarify":
       summary = `分からん: ${r.clarify?.reasonText ?? ""}${r.clarify?.unknownTerms.length ? `（${r.clarify.unknownTerms.join("、")}）` : ""}`;
       break;
-    case "comment":
-      summary = [
+    case "comment": {
+      const attCount = r.comment?.attachments?.length ?? 0;
+      const parts = [
         r.comment?.questionContext && r.comment.questionContext.total > 1 ? `${r.comment.questionContext.index + 1}/${r.comment.questionContext.total} 問目` : "",
         ...(r.comment?.chips ?? []),
         r.comment?.text ?? "",
-      ].filter(Boolean).join(" / ");
+      ].filter(Boolean);
+      summary = parts.length ? parts.join(" / ") : attCount > 0 ? attachmentOnlyCommentText(attCount) : "";
       break;
+    }
     default:
       summary = "取り下げ（未回答）";
   }
+  const safeAttachments = r.status === "comment" ? sanitizeAttachmentList(r.comment?.attachments) : [];
   return {
     id: `inbox:${a.id}`,
     cardId: a.cardId,
@@ -41,6 +47,7 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
     kind: KIND[r.status] ?? "cancelled",
     summary: clipSummary(summary),
     answeredAt: r.answeredAt,
+    ...(safeAttachments.length ? { attachments: safeAttachments } : {}),
   };
 }
 
@@ -84,8 +91,8 @@ export class InboxProvider implements QueueProvider {
     return this.box().clarify(p);
   }
 
-  comment(p: CommentPayload): DispatchResult {
-    return this.box().comment(p);
+  comment(p: CommentPayload, attachments?: readonly ResolvedChatAttachment[]): DispatchResult {
+    return this.box().comment(p, attachments);
   }
 
   /** The pending card behind an id (null once answered, withdrawn or expired). */

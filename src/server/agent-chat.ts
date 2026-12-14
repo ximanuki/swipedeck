@@ -1,6 +1,4 @@
 import {
-  CHAT_ATTACH_ID_RE,
-  CHAT_ATTACH_MAX_COUNT,
   matchesMessagePreview,
   PREVIEW_ASKED_MAX,
   type AgentThread,
@@ -14,9 +12,10 @@ import { DispatchError } from "./card-core";
 import {
   attachmentView,
   buildWireText,
+  parseAttachmentIds,
+  resolveAttachmentIds,
   stripWireAttachmentBlock,
   type ChatAttachmentStore,
-  type ResolvedChatAttachment,
 } from "./chat-attachments";
 import { ChatLog, messageView, type ChatRow } from "./chat-log";
 import { checkRequestId, type ProviderRegistry } from "./providers/registry";
@@ -32,23 +31,6 @@ function name(value: unknown) {
 function key(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new DispatchError("bad_channel","invalid channel");
   return value;
-}
-function parseAttachmentIds(value: unknown): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new DispatchError("bad_attachments", "attachmentIds must be an array");
-  if (value.length > CHAT_ATTACH_MAX_COUNT) {
-    throw new DispatchError("too_many_attachments", `at most ${CHAT_ATTACH_MAX_COUNT} attachments per message`);
-  }
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const entry of value) {
-    if (typeof entry !== "string" || !CHAT_ATTACH_ID_RE.test(entry) || seen.has(entry)) {
-      throw new DispatchError("bad_attachments", "invalid attachment id");
-    }
-    seen.add(entry);
-    out.push(entry);
-  }
-  return out;
 }
 function sameAttachmentIds(prev: readonly ChatAttachment[] | undefined, ids: readonly string[]): boolean {
   const existing = prev?.map((a) => a.id) ?? [];
@@ -164,16 +146,8 @@ export class AgentChat {
     const replay = existing();
     if (replay) return replay;
 
-    const resolvedAttachments: ResolvedChatAttachment[] = [];
-    if (attachmentIds.length > 0) {
-      if (!this.attachments) throw new DispatchError("attachments_unavailable", "attachments unavailable", 400);
-      for (const attId of attachmentIds) {
-        const resolved = this.attachments.resolve(attId);
-        if (!resolved) throw new DispatchError("unknown_attachment", "attachment not found or expired", 400);
-        resolvedAttachments.push(resolved);
-      }
-    }
-    const publicAttachments = resolvedAttachments.length ? resolvedAttachments.map(attachmentView) : undefined;
+    const resolvedAttachments = resolveAttachmentIds(attachmentIds, this.attachments);
+    const publicAttachments = resolvedAttachments.length ? resolvedAttachments.map((a) => attachmentView(a)) : undefined;
     const wireText = resolvedAttachments.length ? buildWireText(text, resolvedAttachments) : text;
 
     let target: Destination | undefined = this.inbox?.list(agent).find(r => r.channel.key === channel);

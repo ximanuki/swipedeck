@@ -7,6 +7,7 @@ import { checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } 
 import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext } from "../shared/types";
 import { CLARIFY_REASONS, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
+import { formatAttachmentBytes, formatAttachmentWireBlock, type ResolvedChatAttachment } from "./chat-attachments";
 
 // ---------------------------------------------------------------------------
 // Card mapping
@@ -137,14 +138,23 @@ export function resolveQuestionContext(card: Pick<Card, "questions">, shape: { i
   return { index: shape.index, total, prompt: card.questions[shape.index]?.prompt ?? "" };
 }
 
-/** Validated comment: text within COMMENT_MAX, string chips only (bounded), never both empty. */
-export function checkComment(p: CommentPayload): { text: string; chips: string[]; questionContext: { index: number; total?: number } | null } {
+/** Validated comment: text within COMMENT_MAX, string chips only (bounded), never all empty (text / chips / attachments). */
+export function checkComment(
+  p: CommentPayload,
+  opts: { attachmentCount?: number } = {},
+): { text: string; chips: string[]; questionContext: { index: number; total?: number } | null } {
   const text = typeof p.text === "string" ? p.text : "";
   const chips = Array.isArray(p.chips) ? p.chips.filter((c): c is string => typeof c === "string").map((c) => c.slice(0, COMMENT_CHIP_LEN)).slice(0, COMMENT_CHIPS_MAX) : [];
-  if (!text.trim() && chips.length === 0) throw new DispatchError("empty", "comment is empty");
+  const attachmentCount = opts.attachmentCount ?? 0;
+  if (!text.trim() && chips.length === 0 && attachmentCount === 0) throw new DispatchError("empty", "comment is empty");
   if (text.length > COMMENT_MAX) throw new DispatchError("too_long", `comment exceeds ${COMMENT_MAX} chars`);
   const questionContext = checkQuestionContextShape((p as { questionContext?: unknown }).questionContext);
   return { text, chips, questionContext };
+}
+
+/** Human-readable fallback text when the owner sends attachments with empty text & chips. */
+export function attachmentOnlyCommentText(count: number): string {
+  return `添付ファイル ${count} 件を送信しました`;
 }
 
 /** One line for a question prompt inside 「…」 (whitespace collapsed, control chars removed, capped). */
@@ -456,17 +466,44 @@ export function formatClarifyMessage(card: Card, r: ClarifyRequest, opts: Messag
 /**
  * An immediate comment. With a question context (multi-question cards only, see resolveQuestionContext)
  * it starts with `対象: 2/3 問目「<prompt>」` and ends with a machine line carrying `questionContext`;
- * without one the wording is exactly the legacy message.
+ * without one (and without attachments) the wording is exactly the legacy message.
  */
-export function formatCommentMessage(card: Card, text: string, chips: string[], opts: MessageAudience & { questionContext?: QuestionContext | null } = {}): { subject: string; body: string } {
+export function formatCommentMessage(
+  card: Card,
+  text: string,
+  chips: string[],
+  opts: MessageAudience & {
+    questionContext?: QuestionContext | null;
+    attachments?: readonly ResolvedChatAttachment[];
+    attachmentBaseUrl?: string;
+  } = {},
+): { subject: string; body: string } {
   const ctx = opts.questionContext && opts.questionContext.total > 1 ? opts.questionContext : null;
+  const attachments = opts.attachments ?? [];
+  const baseUrl = opts.attachmentBaseUrl ?? "/api/comment/attachment";
   const subject = clip(`SWIPEDECK コメント #${card.itemNumber}${ctx ? ` (${ctx.index + 1}/${ctx.total} 問目)` : ""}`, SUBJECT_MAX);
   const lines = [`オーナーが SWIPEDECK で #${card.itemNumber}「${card.title}」にコメントしました。`, ""];
   if (ctx) lines.push(questionContextHeader(ctx), "");
   if (chips.length) lines.push(`- クイック指示: ${chips.join(" / ")}`);
-  if (text.trim()) lines.push("", text.trim());
+  const trimmed = text.trim();
+  if (trimmed) lines.push("", trimmed);
+  else if (!chips.length && attachments.length > 0) lines.push("", attachmentOnlyCommentText(attachments.length));
+  if (attachments.length > 0) {
+    if (opts.audience === "agent") {
+      const safeLines = attachments.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${baseUrl}/${a.id}`);
+      lines.push("", `[添付ファイル]\n${safeLines.join("\n")}`);
+    } else {
+      lines.push("", formatAttachmentWireBlock(attachments));
+    }
+  }
   if (card.eventId) lines.push("", `対象の問い: ${card.eventId}`);
-  const summary = [ctx ? `${ctx.index + 1}/${ctx.total}問目` : "", ...chips, text.trim()].filter(Boolean).join(" ");
+  const attSummary =
+    !chips.length && !trimmed && attachments.length > 0
+      ? attachmentOnlyCommentText(attachments.length)
+      : attachments.length > 0
+        ? `(添付${attachments.length}件)`
+        : "";
+  const summary = [ctx ? `${ctx.index + 1}/${ctx.total}問目` : "", ...chips, trimmed, attSummary].filter(Boolean).join(" ");
   if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, summary, "comment"));
   if (ctx) {
     lines.push(

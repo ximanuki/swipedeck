@@ -27,6 +27,7 @@ import {
   mediaKind,
   type ClarifyRequest,
 } from "./card-core";
+import type { ResolvedChatAttachment } from "./chat-attachments";
 import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, RunMode, SummaryActiveWork } from "../shared/types";
 
 // Re-exported so existing imports from "./orca-adapter" keep working after the pure helpers moved to card-core.ts.
@@ -935,9 +936,13 @@ export class OrcaAdapter {
     }
   }
 
-  private async send(botName: string, itemNumber: number, subject: string, body: string): Promise<void> {
+  private async send(botName: string, itemNumber: number, subject: string, body: string, files: readonly string[] = []): Promise<void> {
+    const fileArgs: string[] = [];
+    for (const f of files) {
+      if (f && !f.startsWith("-")) fileArgs.push("--file", f);
+    }
     const res = await this.sendBody(body, [
-      "--to", `bot:${botName}`, "--item", String(itemNumber), "--type", "handoff", "--subject", subject,
+      "--to", `bot:${botName}`, "--item", String(itemNumber), "--type", "handoff", "--subject", subject, ...fileArgs,
     ]);
     // Killed at the timeout: Orca may already have accepted the message, so the outcome is unknown
     // (504, never retried). Any other non-zero exit is a definitive failure (502).
@@ -990,11 +995,11 @@ export class OrcaAdapter {
   }
 
   /** Live check + send + sent-guard for a card already claimed with `claim()`. Always releases it. */
-  private async deliverClaimed(card: Card, subject: string, body: string): Promise<void> {
+  private async deliverClaimed(card: Card, subject: string, body: string, files: readonly string[] = []): Promise<void> {
     try {
       await this.assertLive(card);
       try {
-        await this.send(card.botName, card.itemNumber, subject, body);
+        await this.send(card.botName, card.itemNumber, subject, body, files);
       } catch (e) {
         // Possibly delivered: guard the card like a sent one so a re-answer cannot deliver twice.
         if (e instanceof DispatchError && e.code === "send_unknown") {
@@ -1049,8 +1054,12 @@ export class OrcaAdapter {
     return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へ言い直しを頼みました`, request, card };
   }
 
-  async dispatchComment(p: CommentPayload, runMode: RunMode): Promise<DispatchResult> {
-    const { text, chips, questionContext } = checkComment(p);
+  async dispatchComment(
+    p: CommentPayload,
+    runMode: RunMode,
+    attachments: readonly ResolvedChatAttachment[] = [],
+  ): Promise<DispatchResult> {
+    const { text, chips, questionContext } = checkComment(p, { attachmentCount: attachments.length });
     if (runMode === "sandbox" || p.mode !== "live") {
       return { ok: true, sent: false, sandbox: true, message: "SANDBOX: コメント送信はシミュレーションのみ" };
     }
@@ -1060,12 +1069,18 @@ export class OrcaAdapter {
     let msg: { subject: string; body: string };
     try {
       // Index from the client, total + prompt from the card (single-question cards keep the legacy wording).
-      msg = formatCommentMessage(card, text, chips, { questionContext: resolveQuestionContext(card, questionContext) });
+      msg = formatCommentMessage(card, text, chips, {
+        questionContext: resolveQuestionContext(card, questionContext),
+        attachments,
+      });
     } catch (e) {
       this.inflight.delete(card.id);
       throw e;
     }
-    await this.deliverClaimed(card, msg.subject, msg.body);
+    const files = attachments
+      .map((a) => a.realPath)
+      .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
+    await this.deliverClaimed(card, msg.subject, msg.body, files);
     return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へコメントを送信しました` };
   }
 }

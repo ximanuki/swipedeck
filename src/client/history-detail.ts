@@ -3,6 +3,7 @@
 // and the original text formatted via Item #368's XSS-safe Markdown renderer (`./markdown`).
 // Strictly DOM APIs (ZERO innerHTML).
 
+import type { ChatAttachment } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import { sanitizeHttpUrl } from "../shared/links";
 import type {
@@ -13,9 +14,11 @@ import type {
   HistoryRecord,
   HistorySnapshotOption,
   HistorySource,
+  MediaAsset,
 } from "../shared/types";
 import { fetchHistoryDetail } from "./api";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
+import { PlainTextPreviewController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { receiptView } from "./codex-receipt";
 import { $ } from "./dom";
@@ -45,6 +48,7 @@ export interface HistoryDetailRenderState {
   snapshot?: HistoryCardSnapshot | null;
   error?: string;
   onRetry?: () => void;
+  attachmentHandlers?: BubbleAttachmentHandlers;
 }
 
 function renderOptionRow(opt: HistorySnapshotOption): HTMLLIElement {
@@ -174,6 +178,22 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
     answerSec.appendChild(noteBox);
   }
   if (record.codexReceipt) answerSec.appendChild(receiptView(record.codexReceipt));
+  const attachments: ChatAttachment[] = snapshot?.attachments?.length
+    ? snapshot.attachments
+    : record.attachments?.length
+      ? record.attachments
+      : [];
+  if (attachments.length > 0) {
+    const attBox = document.createElement("div");
+    attBox.className = "hd-attachments";
+    attBox.setAttribute("data-testid", "history-detail-attachments");
+    const handlers: BubbleAttachmentHandlers = state.attachmentHandlers ?? {
+      onOpenMedia: () => {},
+      onOpenText: () => {},
+    };
+    attBox.appendChild(renderBubbleAttachments(attachments, handlers));
+    answerSec.appendChild(attBox);
+  }
   container.appendChild(answerSec);
 
   // 3. Loading / Error / Summary-only / Detail sections
@@ -361,6 +381,25 @@ let detailGen = 0;
 let activeAbort: AbortController | null = null;
 let activeReturnFocus: HTMLElement | null = null;
 let activeState: HistoryDetailRenderState | null = null;
+let historyTextPreview: PlainTextPreviewController | null = null;
+let openMediaCallback: ((agent: string, assets: MediaAsset[], startIndex: number) => void) | null = null;
+
+function detailAttachmentHandlers(agent: string): BubbleAttachmentHandlers {
+  return {
+    onOpenMedia: (assets, startIndex) => {
+      if (!assets.length || !openMediaCallback) return;
+      openMediaCallback(agent, assets, startIndex);
+    },
+    onOpenText: (att) => {
+      historyTextPreview?.open(att);
+    },
+  };
+}
+
+/** Closes the History Detail plain-text preview modal if open; returns true when it was open. */
+export function closeHistoryTextPreview(): boolean {
+  return historyTextPreview?.close() ?? false;
+}
 
 function sheetEls() {
   return {
@@ -393,7 +432,8 @@ export async function openHistoryDetail(record: HistoryRecord, triggerEl?: HTMLE
   detailView.hidden = false;
   detailBody.scrollTop = 0;
 
-  const loadingState: HistoryDetailRenderState = { record, status: "loading" };
+  const handlers = detailAttachmentHandlers(record.agent || record.source);
+  const loadingState: HistoryDetailRenderState = { record, status: "loading", attachmentHandlers: handlers };
   activeState = loadingState;
   renderHistoryDetailBody(detailBody, loadingState);
   if (backBtn && typeof backBtn.focus === "function") backBtn.focus();
@@ -407,6 +447,7 @@ export async function openHistoryDetail(record: HistoryRecord, triggerEl?: HTMLE
         status: "ready",
         detailSource: res.detailSource,
         snapshot: res.snapshot,
+        attachmentHandlers: detailAttachmentHandlers(res.item.agent || res.item.source),
       };
       activeState = readyState;
       renderHistoryDetailBody(detailBody, readyState);
@@ -419,6 +460,7 @@ export async function openHistoryDetail(record: HistoryRecord, triggerEl?: HTMLE
         onRetry: () => {
           void openHistoryDetail(record, activeReturnFocus);
         },
+        attachmentHandlers: handlers,
       };
       activeState = errState;
       renderHistoryDetailBody(detailBody, errState);
@@ -430,6 +472,7 @@ export async function openHistoryDetail(record: HistoryRecord, triggerEl?: HTMLE
 /** Returns #historySheet to list view, cancelling any in-flight detail fetch. */
 export function closeHistoryDetail(opts: { restoreFocus?: boolean } = {}): void {
   const { sheet, listView, detailView } = sheetEls();
+  historyTextPreview?.close();
   detailGen++;
   activeAbort?.abort();
   activeAbort = null;
@@ -453,9 +496,31 @@ export function refreshHistoryDetailLocale(): void {
   renderHistoryDetailBody(detailBody, activeState);
 }
 
-/** Wires the Back and Close buttons inside #historyDetailView. */
-export function initHistoryDetailControls(onCloseSheet: () => void, onBack?: () => boolean): void {
+/** Wires the Back, Close, and attachment preview/viewer controls inside #historyDetailView. */
+export function initHistoryDetailControls(
+  onCloseSheet: () => void,
+  onBack?: () => boolean,
+  onOpenMedia?: (agent: string, assets: MediaAsset[], startIndex: number) => void,
+): void {
+  openMediaCallback = onOpenMedia ?? null;
+  const previewEl = document.getElementById("historyTextPreview");
+  const badgeEl = document.getElementById("historyTextBadge");
+  const titleEl = document.getElementById("historyTextTitle");
+  const bodyEl = document.getElementById("historyTextBody");
+  const downloadEl = document.getElementById("historyTextDownload") as HTMLAnchorElement | null;
+  const closeEl = document.getElementById("historyTextClose") as HTMLButtonElement | null;
+  if (previewEl && badgeEl && titleEl && bodyEl && downloadEl && closeEl) {
+    historyTextPreview = new PlainTextPreviewController({
+      previewEl,
+      badgeEl,
+      titleEl,
+      bodyEl,
+      downloadEl,
+      closeEl,
+    });
+  }
   $("historyDetailBack").addEventListener("click", () => {
+    if (closeHistoryTextPreview()) return;
     if (onBack?.()) return;
     closeHistoryDetail({ restoreFocus: true });
   });

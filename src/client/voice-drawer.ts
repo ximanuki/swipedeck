@@ -2,8 +2,16 @@
 // through the shared SpeechController (language follows the UI locale). Per-card unsaved drafts
 // survive close / backdrop tap and are cleared only by submit, memo save or 消す.
 
-import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
+import { CHAT_ATTACH_MAX_COUNT } from "../shared/agent-chat";
 import type { Card } from "../shared/types";
+import { ApiError, newRequestId } from "./api";
+import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
+import {
+  renderStagedStrip,
+  resolveClientFile,
+  uploadAttachment,
+  type StagedAttachment,
+} from "./chat-attachments";
 import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "./custom-chips";
 import { $ } from "./dom";
 import { speechLang, t } from "./i18n";
@@ -46,6 +54,12 @@ export interface DrawerEls {
   /** Sheet heading and textarea label (retitled in per-question answer mode; optional for tests). */
   title?: HTMLElement | null;
   label?: HTMLElement | null;
+  /** Comment attachment & composer controls (optional for embedders / unit tests). */
+  composer?: HTMLElement | null;
+  attachBtn?: HTMLElement | null;
+  attachInput?: HTMLInputElement | null;
+  staging?: HTMLElement | null;
+  attachStatus?: HTMLElement | null;
 }
 
 /** The drawer's elements from index.html. */
@@ -66,6 +80,11 @@ export function drawerElements(): DrawerEls {
     stale: document.getElementById("drawerStale"),
     title: document.getElementById("drawerTitle"),
     label: document.querySelector<HTMLElement>("#drawer .dr-label"),
+    composer: document.getElementById("commentComposer"),
+    attachBtn: document.getElementById("commentAttach"),
+    attachInput: document.getElementById("commentAttachInput") as HTMLInputElement | null,
+    staging: document.getElementById("commentStaging"),
+    attachStatus: document.getElementById("commentAttachStatus"),
   };
 }
 
@@ -90,6 +109,7 @@ export interface DrawerOpenOptions {
 export interface DrawerSubmit {
   text: string;
   chips: string[];
+  attachmentIds?: string[];
 }
 
 /** The per-card slice of CardUi the drawer reads and writes (saved memo + unsaved draft). */
@@ -112,6 +132,10 @@ export class VoiceDrawer {
   private status: TargetStatus = "live";
   private answerMode: DrawerAnswerMode | null = null;
   private staleSink: DrawerCardState | null = null;
+  private staged: StagedAttachment[] = [];
+  private attachGen = 0;
+  private dragDepth = 0;
+  private submitting = false;
   /** Called whenever the drawer hides (close, send, memo save, 消す). */
   onHidden: (() => void) | null = null;
 
@@ -132,8 +156,19 @@ export class VoiceDrawer {
     els.noteSave.addEventListener("click", () => this.saveNote());
     els.noteClear.addEventListener("click", () => this.clearNote());
     els.send.addEventListener("click", () => this.submit());
-    els.input.addEventListener("input", () => this.refreshSend());
+    els.input.addEventListener("input", () => {
+      this.fitInput();
+      this.refreshSend();
+    });
+    els.input.addEventListener("paste", () => {
+      queueMicrotask(() => this.fitInput());
+    });
     els.input.addEventListener("keydown", (e) => this.handleShortcut(e));
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("resize", () => {
+        if (this.isOpen) this.fitInput();
+      });
+    }
     els.drawer.addEventListener("keydown", (e) => {
       if (!this.isOpen) return;
       const target = e.target as Element | null;
@@ -154,9 +189,286 @@ export class VoiceDrawer {
       textEl: els.voiceText,
       inputEl: els.input,
       getLang: speechLang,
-      onTranscript: () => this.refreshSend(),
+      onTranscript: () => {
+        this.fitInput();
+        this.refreshSend();
+      },
       ...(speechCtor !== undefined ? { ctor: speechCtor } : {}),
     });
+    this.bindAttachments();
+  }
+
+  /**
+   * Auto-grows `#commentInput` cleanly from 1 line (44px) up to 4 lines (then scrolls inside).
+   * Toggles `data-multiline="true"` on `#commentComposer` once content exceeds 1 line so the
+   * composer switches from a vertically centered 1-line capsule to a bottom-aligned multi-line box.
+   */
+  fitInput(): void {
+    const inp = this.els.input;
+    const composer = this.els.composer ?? inp.closest?.<HTMLElement>(".dr-composer") ?? null;
+    if (!inp.style) return;
+
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(inp) : null;
+    const lineH = Number.parseFloat(cs?.lineHeight ?? "") || 24;
+    const padTop = Number.parseFloat(cs?.paddingTop ?? "") || 10;
+    const padBot = Number.parseFloat(cs?.paddingBottom ?? "") || 10;
+    const padY = padTop + padBot;
+    const oneLine = Math.max(44, Math.round(lineH + padY));
+    const max4Lines = Math.round(lineH * 4 + padY);
+
+    if (!inp.value) {
+      inp.style.height = `${oneLine}px`;
+      inp.style.overflowY = "hidden";
+      if (composer) composer.dataset.multiline = "false";
+      return;
+    }
+
+    inp.style.height = "auto";
+    const measured = typeof inp.scrollHeight === "number" && inp.scrollHeight > 0 ? inp.scrollHeight : oneLine;
+    const clamped = Math.max(oneLine, Math.min(measured, max4Lines));
+    const isMultiline = clamped > oneLine + 4 || inp.value.includes("\n");
+    inp.style.height = `${clamped}px`;
+    inp.style.overflowY = measured > max4Lines + 1 ? "auto" : "hidden";
+    if (composer) composer.dataset.multiline = isMultiline ? "true" : "false";
+  }
+
+  private canAttach(): boolean {
+    return this.isOpen && !this.answerMode && this.status === "live" && !this.submitting && !!this.els.attachInput;
+  }
+
+  private setAttachStatus(message: string): void {
+    const el = this.els.attachStatus;
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = !message;
+  }
+
+  private clearDragState(): void {
+    this.dragDepth = 0;
+    delete this.els.drawer.dataset.dragOver;
+  }
+
+  private bindAttachments(): void {
+    const input = this.els.attachInput;
+    if (!input) return;
+
+    const releaseAttachFocus = () => {
+      if (typeof input.blur === "function") input.blur();
+      // Native OS file pickers on macOS/Android can restore focus to <input type="file">
+      // one frame after change/cancel; blur again on the next frame so no ring lingers.
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (typeof document !== "undefined" && document.activeElement === input && typeof input.blur === "function") {
+            input.blur();
+          }
+        });
+      }
+    };
+
+    input.addEventListener("change", () => {
+      const files = input.files ? Array.from(input.files) : [];
+      input.value = "";
+      releaseAttachFocus();
+      if (files.length > 0) void this.addFiles(files);
+    });
+
+    input.addEventListener("cancel", () => {
+      releaseAttachFocus();
+    });
+
+    const onPaste = (event: ClipboardEvent) => {
+      if (!this.canAttach()) return;
+      const dt = event.clipboardData;
+      if (!dt) return;
+      const files: File[] = [];
+      for (const item of Array.from(dt.items ?? [])) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (!files.length && dt.files?.length) {
+        files.push(...Array.from(dt.files));
+      }
+      if (!files.length) return;
+      const hasPlainText = Boolean(dt.getData("text/plain"));
+      if (!hasPlainText) event.preventDefault();
+      void this.addFiles(files);
+    };
+    this.els.input.addEventListener("paste", onPaste);
+    this.els.drawer.addEventListener("paste", (event) => {
+      if (event.target === this.els.input) return;
+      onPaste(event as ClipboardEvent);
+    });
+
+    const hasDraggedFiles = (dt: DataTransfer | null): boolean =>
+      !!dt && Array.from(dt.types ?? []).includes("Files");
+
+    this.els.drawer.addEventListener("dragenter", (event) => {
+      const de = event as DragEvent;
+      if (!this.canAttach() || !hasDraggedFiles(de.dataTransfer)) return;
+      de.preventDefault();
+      this.dragDepth++;
+      this.els.drawer.dataset.dragOver = "1";
+    });
+    this.els.drawer.addEventListener("dragover", (event) => {
+      const de = event as DragEvent;
+      if (!this.canAttach() || !hasDraggedFiles(de.dataTransfer)) return;
+      de.preventDefault();
+      if (de.dataTransfer) de.dataTransfer.dropEffect = "copy";
+      this.els.drawer.dataset.dragOver = "1";
+    });
+    this.els.drawer.addEventListener("dragleave", (event) => {
+      const de = event as DragEvent;
+      if (!hasDraggedFiles(de.dataTransfer)) return;
+      this.dragDepth = Math.max(0, this.dragDepth - 1);
+      if (this.dragDepth === 0) delete this.els.drawer.dataset.dragOver;
+    });
+    this.els.drawer.addEventListener("drop", (event) => {
+      const de = event as DragEvent;
+      if (!hasDraggedFiles(de.dataTransfer)) return;
+      de.preventDefault();
+      this.clearDragState();
+      if (!this.canAttach()) return;
+      const files = de.dataTransfer?.files ? Array.from(de.dataTransfer.files) : [];
+      if (files.length > 0) void this.addFiles(files);
+    });
+  }
+
+  private readyAttachmentIds(): string[] {
+    return this.staged
+      .filter((item): item is StagedAttachment & { attachment: NonNullable<StagedAttachment["attachment"]> } => item.status === "ready" && !!item.attachment)
+      .map((item) => item.attachment.id);
+  }
+
+  private isUploadingAttachments(): boolean {
+    return this.staged.some((item) => item.status === "uploading");
+  }
+
+  private clearAttachments(): void {
+    this.attachGen++;
+    for (const item of this.staged) {
+      if (item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+    }
+    this.staged = [];
+    this.clearDragState();
+    this.setAttachStatus("");
+    this.renderAttachments();
+  }
+
+  private removeAttachment(localId: string): void {
+    const idx = this.staged.findIndex((i) => i.localId === localId);
+    if (idx < 0) return;
+    const [removed] = this.staged.splice(idx, 1);
+    if (removed?.objectUrl) URL.revokeObjectURL(removed.objectUrl);
+    this.setAttachStatus("");
+    this.renderAttachments();
+    this.refreshSend();
+  }
+
+  private renderAttachments(): void {
+    const btn = this.els.attachBtn;
+    const input = this.els.attachInput;
+    const staging = this.els.staging;
+    if (!btn || !input || !staging) return;
+    const inAnswerMode = !!this.answerMode;
+    btn.hidden = inAnswerMode;
+    if (inAnswerMode) {
+      input.disabled = true;
+      btn.dataset.disabled = "true";
+      btn.setAttribute("aria-disabled", "true");
+      staging.hidden = true;
+      staging.replaceChildren();
+      this.setAttachStatus("");
+      return;
+    }
+    const disabled = this.status !== "live" || this.submitting || this.staged.length >= CHAT_ATTACH_MAX_COUNT;
+    input.disabled = disabled;
+    input.setAttribute("aria-label", t("chat.attach"));
+    btn.dataset.disabled = String(disabled);
+    btn.setAttribute("aria-disabled", String(disabled));
+    btn.title = t("chat.attach");
+    renderStagedStrip(staging, this.staged, (localId) => this.removeAttachment(localId));
+  }
+
+  async addFiles(files: readonly File[]): Promise<void> {
+    if (!this.canAttach()) return;
+    const gen = this.attachGen;
+    this.setAttachStatus("");
+
+    for (const rawFile of files) {
+      if (this.staged.length >= CHAT_ATTACH_MAX_COUNT) {
+        this.setAttachStatus(t("chat.attachLimit", { max: CHAT_ATTACH_MAX_COUNT }));
+        break;
+      }
+      const checked = resolveClientFile(rawFile);
+      if (!checked) {
+        this.setAttachStatus(t("chat.attachUnsupported"));
+        continue;
+      }
+      if (checked.file.size === 0) {
+        this.setAttachStatus(t("chat.attachFailed"));
+        continue;
+      }
+      if (checked.file.size > checked.maxBytes) {
+        this.setAttachStatus(t("chat.attachTooLarge"));
+        continue;
+      }
+
+      const localId = newRequestId();
+      const objectUrl =
+        checked.kind === "image" && typeof URL.createObjectURL === "function"
+          ? URL.createObjectURL(checked.file)
+          : undefined;
+      const entry: StagedAttachment = {
+        localId,
+        name: checked.file.name || "attachment",
+        size: checked.file.size,
+        kind: checked.kind,
+        status: "uploading",
+        previewUrl: objectUrl,
+        objectUrl,
+      };
+      this.staged.push(entry);
+      this.renderAttachments();
+      this.refreshSend();
+
+      void uploadAttachment(checked.file, "/api/comment/attachment")
+        .then((uploaded) => {
+          if (gen !== this.attachGen) {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            return;
+          }
+          const slot = this.staged.find((s) => s.localId === localId);
+          if (!slot) {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            return;
+          }
+          slot.attachment = uploaded;
+          slot.name = uploaded.name;
+          slot.size = uploaded.size;
+          slot.status = "ready";
+          if (!slot.previewUrl && uploaded.kind === "image") {
+            slot.previewUrl = uploaded.url ?? `/api/comment/attachment/${uploaded.id}`;
+          }
+          this.renderAttachments();
+          this.refreshSend();
+        })
+        .catch((err) => {
+          if (gen !== this.attachGen) {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            return;
+          }
+          this.removeAttachment(localId);
+          if (err instanceof ApiError && err.status === 413) {
+            this.setAttachStatus(t("chat.attachTooLarge"));
+          } else if (err instanceof ApiError && err.status === 415) {
+            this.setAttachStatus(t("chat.attachUnsupported"));
+          } else {
+            this.setAttachStatus(t("chat.attachFailed"));
+          }
+        });
+    }
   }
 
   get supported(): boolean {
@@ -196,6 +508,7 @@ export class VoiceDrawer {
     // The memo (ひとこと) belongs to the whole decision, not to one question's answer.
     e.noteSave.hidden = !!a;
     if (a) e.noteClear.hidden = true;
+    this.renderAttachments();
   }
 
   /**
@@ -207,6 +520,7 @@ export class VoiceDrawer {
     this.status = status;
     this.renderTarget();
     this.els.noteSave.disabled = status !== "live";
+    this.renderAttachments();
     this.refreshSend();
   }
 
@@ -374,6 +688,7 @@ export class VoiceDrawer {
     ]);
     this.renderChips();
     this.renderTarget();
+    this.renderAttachments();
     if (this.isOpen) this.applyMode();
     this.speech.refreshIdle();
   }
@@ -390,12 +705,14 @@ export class VoiceDrawer {
   open(card: Card | TargetSnapshot | undefined, state: DrawerCardState | string = "", opts: DrawerOpenOptions = {}): void {
     this.snap = !card ? null : "cardId" in card ? card : snapshotOf(card);
     this.status = "live";
+    this.submitting = false;
     // Answer mode needs a frozen question on the target; without one the drawer is a plain comment.
     this.answerMode = opts.answer && this.snap?.question ? { ...opts.answer } : null;
     this.staleSink = this.answerMode ? (opts.staleSink ?? null) : null;
     this.customLabels = loadCustomChips();
     this.addFormOpen = false;
     this.addError = null;
+    this.clearAttachments();
     const st: DrawerCardState = typeof state === "string" ? { note: state } : state;
     this.cardState = typeof state === "string" ? null : state;
     const valid = this.allLabels();
@@ -412,6 +729,12 @@ export class VoiceDrawer {
     markBackdropOpened(this.els.backdrop);
     if (wasHidden) this.onOpen?.();
     document.body.classList.add("sheet-open");
+    this.fitInput();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (this.isOpen) this.fitInput();
+      });
+    }
     this.refreshSend();
   }
 
@@ -431,6 +754,7 @@ export class VoiceDrawer {
   private saveNote(): void {
     if (this.status !== "live") return;
     const text = mergeNote(this.selectedChips(), this.els.input.value);
+    this.clearAttachments();
     this.clearDraft();
     this.hide();
     this.onSaveNote?.(text);
@@ -440,11 +764,15 @@ export class VoiceDrawer {
     if (this.status !== "live") return;
     this.els.input.value = "";
     this.selected.clear();
+    this.clearAttachments();
+    this.fitInput();
     this.saveNote();
   }
 
-  /** Closes without sending; keeps what was typed / picked as this card's draft. */
+  /** Closes without sending; keeps what was typed / picked as this card's draft and clears staged attachments. */
   close(): void {
+    this.clearAttachments();
+    this.submitting = false;
     if (this.answerMode && this.status !== "live" && this.staleSink) {
       // The question's own slot may already belong to a newer ask: park the words on the card's
       // comment draft instead (shown with the stale notice + Copy when the drawer opens again).
@@ -472,12 +800,15 @@ export class VoiceDrawer {
     if (this.selected.has(label)) this.selected.delete(label);
     else this.selected.add(label);
     btn.setAttribute("aria-pressed", String(this.selected.has(label)));
+    this.fitInput();
     this.refreshSend();
   }
 
   private refreshSend(): void {
-    const empty = !this.els.input.value.trim() && this.selected.size === 0;
-    const blocked = empty || this.status !== "live";
+    const uploading = !this.answerMode && this.isUploadingAttachments();
+    const readyCount = this.answerMode ? 0 : this.readyAttachmentIds().length;
+    const empty = !this.els.input.value.trim() && this.selected.size === 0 && readyCount === 0;
+    const blocked = empty || uploading || this.submitting || this.status !== "live";
     this.els.send.disabled = blocked;
     this.els.send.setAttribute("aria-disabled", String(blocked));
   }
@@ -492,17 +823,33 @@ export class VoiceDrawer {
   }
 
   private submit(): void {
+    if (this.submitting) return;
     const text = this.els.input.value.trim();
     const chips = this.selectedChips();
-    if (!text && chips.length === 0) return;
+    const attachmentIds = this.answerMode ? [] : this.readyAttachmentIds();
+    if (!this.answerMode && this.isUploadingAttachments()) return;
+    if (!text && chips.length === 0 && attachmentIds.length === 0) return;
     if (this.status !== "live") {
       // Re-assert the block (and the notice) even if something re-enabled the button.
       this.setTargetStatus(this.status);
       return;
     }
+    this.submitting = true;
+    this.renderAttachments();
+    this.refreshSend();
     // The owner's words leave the drawer only once the bound target accepted them.
-    if (this.onSubmit({ text, chips }) === false) return;
+    const payload: DrawerSubmit = attachmentIds.length > 0 ? { text, chips, attachmentIds } : { text, chips };
+    if (this.onSubmit(payload) === false) {
+      this.submitting = false;
+      this.renderAttachments();
+      this.refreshSend();
+      return;
+    }
+    this.clearAttachments();
     this.clearDraft();
+    this.els.input.value = "";
+    this.fitInput();
+    this.submitting = false;
     this.hide();
   }
 }
