@@ -19,7 +19,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
-import { cleanNote, cleanWord, LEX_NOTE_MAX, sameWord, WORD_MAX } from "../shared/clarify";
+import { cleanNote, cleanWord, LEX_NOTE_MAX, WORD_MAX } from "../shared/clarify";
 import type { LexiconEntry } from "../shared/types";
 import { DENIED_HOME_DIRS, resolveDataDir } from "./security";
 
@@ -124,6 +124,7 @@ export class LexiconError extends Error {
 }
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const FORMAT_CHARS = /\p{Cf}/u;
 const ENTRY_DELIMITERS = /[*〔〕]/;
 const FIELD_LIMITS = { word: WORD_MAX, note: LEX_NOTE_MAX, source: WORD_MAX };
 type AddWordInput = { word: unknown; note: unknown; source?: unknown };
@@ -135,11 +136,17 @@ function normalizeField(text: string): string {
 function validateField(value: unknown, field: keyof AddWordInput): string {
   const code = `bad_${field}`;
   if (typeof value !== "string") throw new LexiconError(code, `${field} must be a string`);
-  if (CONTROL_CHARS.test(value)) throw new LexiconError(code, `${field} must be a single line without control characters`);
+  if (CONTROL_CHARS.test(value) || FORMAT_CHARS.test(value)) {
+    throw new LexiconError(code, `${field} must be a single line without control characters`);
+  }
   if (/[\uD800-\uDFFF]/u.test(value)) throw new LexiconError(code, `${field} must contain valid Unicode`);
-  const cleaned = normalizeField(value);
+  const normalized = normalizeField(value);
+  const cleaned = field === "word" ? normalized.replace(/\s+/g, " ") : normalized;
   const max = FIELD_LIMITS[field];
   if (!cleaned || Array.from(cleaned).length > max) throw new LexiconError(code, `${field} must be 1..${max} characters`);
+  if (field !== "source" && !/[\p{L}\p{N}]/u.test(cleaned)) {
+    throw new LexiconError(code, `${field} must contain a letter or number`);
+  }
   if (ENTRY_DELIMITERS.test(cleaned) || (field === "word" && cleaned.includes("—")) || (field === "source" && cleaned.includes("·"))) {
     throw new LexiconError(code, `${field} contains a disallowed delimiter`);
   }
@@ -175,7 +182,7 @@ export function defaultMcpLexiconSource(configured: string | undefined): string 
 }
 
 function fallbackLexiconSource(fallback: string): string {
-  if (sourceContainsSecret(fallback)) return "API";
+  if (FORMAT_CHARS.test(fallback) || sourceContainsSecret(fallback)) return "API";
   const stripped = normalizeField(fallback.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029*〔〕·]/g, ""));
   // Check before slicing as stripping delimiters can join parts of a credential.
   const source = Array.from(stripped).slice(0, WORD_MAX).join("").trim();
@@ -290,8 +297,9 @@ export function parseLexicon(md: string): ParsedLexicon {
     if (!m) continue;
     const readField = canonical ? storedField : cleanWord;
     const word = readField(m[1], WORD_MAX);
-    if (!word || seen.has(word.toLowerCase())) continue;
-    seen.add(word.toLowerCase());
+    const key = lexiconWordKey(word);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
     const note = readField(m[2], LEX_NOTE_MAX);
     entries.push({
       word,
@@ -382,7 +390,8 @@ export class Lexicon {
   }
 
   private find(word: string): LexiconEntry | undefined {
-    return this.data.entries.find((e) => sameWord(e.word, word));
+    const key = lexiconWordKey(word);
+    return this.data.entries.find((e) => lexiconWordKey(e.word) === key);
   }
 
   private mutate<T>(reason: string, fn: () => T): Promise<T> {
@@ -428,8 +437,7 @@ export class Lexicon {
       const source = explicitSource ?? fallbackLexiconSource(fallbackSource);
       rejectLexiconSecrets(word, note, source);
 
-      const key = lexiconWordKey(word);
-      const existing = this.data.entries.find((entry) => lexiconWordKey(entry.word) === key);
+      const existing = this.find(word);
       if (existing) {
         const status = existing.known
           ? "already_exists_known"
@@ -463,20 +471,24 @@ export class Lexicon {
 
   /** "分からん" words: new ones are added as 知らない, known ones move back, counts go up. */
   addUnknown(words: string[], source: string): Promise<string[]> {
-    const clean: string[] = [];
-    for (const w of words.map((x) => cleanWord(x))) if (w && !clean.some((c) => sameWord(c, w))) clean.push(w);
+    const candidates = words.map((raw) => ({ raw, word: cleanWord(raw) }));
     return this.mutate("addUnknown", () => {
+      const seen = new Set<string>();
       const touched: string[] = [];
-      for (const w of clean) {
-        const e = this.find(w);
+      for (const { raw, word } of candidates) {
+        if (!word) continue;
+        const e = this.find(raw) ?? this.find(word);
+        const key = lexiconWordKey(e?.word ?? word);
+        if (seen.has(key)) continue;
+        seen.add(key);
         if (e) {
           e.count = Math.min(9999, e.count + 1);
           e.known = false;
         } else {
           if (this.data.entries.length >= LEXICON_MAX_ENTRIES) throw new LexiconError("lexicon_full", `lexicon has ${LEXICON_MAX_ENTRIES} words`);
-          this.data.entries.push({ word: w, note: "", added: today(this.now()), count: 1, source: cleanWord(source) || "不明", known: false });
+          this.data.entries.push({ word, note: "", added: today(this.now()), count: 1, source: cleanWord(source) || "不明", known: false });
         }
-        touched.push(w);
+        touched.push(word);
       }
       return touched;
     });
@@ -520,29 +532,33 @@ export class Lexicon {
    * Avoids touching disk whenever no entry would change.
    */
   backfillNotes(terms: ReadonlyArray<{ word: string; note: string }>): Promise<{ updated: string[]; skipped: string[] }> {
-    const batch: Array<{ word: string; note: string }> = [];
+    const candidates: Array<{ raw: string; word: string; note: string }> = [];
     for (const t of terms) {
       const w = cleanWord(t?.word);
       if (!w) continue;
       const cleaned = cleanNote(t?.note);
-      const n = cleaned && !isPendingNote(cleaned) ? cleaned : "";
-      const prev = batch.find((b) => sameWord(b.word, w));
-      if (!prev) batch.push({ word: w, note: n });
-      else if (!prev.note && n) prev.note = n;
+      candidates.push({ raw: t.word, word: w, note: isPendingNote(cleaned) ? "" : cleaned });
     }
-    if (batch.length === 0) return Promise.resolve({ updated: [], skipped: [] });
+    if (candidates.length === 0) return Promise.resolve({ updated: [], skipped: [] });
 
     return this.mutate("backfillNotes", () => {
+      const batch = new Map<string, { word: string; note: string; entry: LexiconEntry | undefined }>();
+      for (const { raw, word, note } of candidates) {
+        const entry = this.find(raw) ?? this.find(word);
+        const key = lexiconWordKey(entry?.word ?? word);
+        const prev = batch.get(key);
+        if (!prev) batch.set(key, { word, note, entry });
+        else if (!prev.note && note) prev.note = note;
+      }
       const updated: string[] = [];
       const skipped: string[] = [];
-      for (const item of batch) {
-        const e = this.find(item.word);
-        if (!item.note || !e || e.note) {
-          skipped.push(e ? e.word : item.word);
+      for (const { word, note, entry } of batch.values()) {
+        if (!note || !entry || entry.note) {
+          skipped.push(entry?.word ?? word);
           continue;
         }
-        e.note = item.note;
-        updated.push(e.word);
+        entry.note = note;
+        updated.push(entry.word);
       }
       return { updated, skipped };
     });

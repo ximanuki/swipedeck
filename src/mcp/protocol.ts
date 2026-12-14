@@ -989,9 +989,13 @@ export function createMcpHandler(cfg: McpConfig) {
         const { word, note } = input;
         const source = input.source ?? defaultMcpLexiconSource(cfg.agentName);
         const response = await httpResponse("POST", "/api/inbox/lexicon", { word, note, source }, signal, true);
-        const { status, entry, hint } = response.data;
+        const { status, entry, hint, persistent } = response.data;
         if (response.status === 201 && status === "added" && entry) {
-          return toolResult({ ok: true, added: true, status, entry }, `Added "${word}" to the owner's lexicon as an unknown word.`);
+          const lexicon = persistent === false ? "the in-memory (non-persistent) lexicon" : "the owner's lexicon";
+          return toolResult(
+            { ok: true, added: true, status, entry, ...(typeof persistent === "boolean" ? { persistent } : {}) },
+            `Added "${word}" to ${lexicon} as an unknown word.`,
+          );
         }
         if (response.status === 409 && entry) {
           const skipped = `Skipped "${word}": `;

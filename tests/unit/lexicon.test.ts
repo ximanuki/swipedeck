@@ -61,6 +61,10 @@ describe("lexicon: Markdown parser / writer", () => {
       ["b2", true, 9999],
     ]);
   });
+  test("the parser keeps the first entry for each NFKC word key across sections", () => {
+    const entries = [entry("Foo　Bar"), entry("Foo\u00A0Bar"), entry("ｆｏｏ bar", { known: true }), entry("ﬁle"), entry("file")];
+    expect(parseLexicon(formatLexicon({ preamble: DEFAULT_PREAMBLE, entries })).entries).toEqual([entries[0]!, entries[3]!]);
+  });
   test("words and notes are sanitised: control chars, line breaks, markup and length", () => {
     expect(cleanWord("np\nm\u0000** x")).toBe("np m x");
     expect(cleanWord("a〔登録〕b")).toBe("a登録b");
@@ -140,6 +144,21 @@ describe("lexicon: path and atomic save", () => {
 });
 
 describe("lexicon: unknown ⇄ known, notes, caps", () => {
+  for (const [label, word] of [["ideographic space", "Foo　Bar"], ["NBSP", "Foo\u00A0Bar"]] as const) {
+    test(`existing canonical words with ${label} can be counted and backfilled`, async () => {
+      const path = join(dir, `legacy-${label}.md`);
+      const initial = entry(word);
+      const md = formatLexicon({ preamble: DEFAULT_PREAMBLE, entries: [initial] });
+      expect(parseLexicon(md).entries).toEqual([initial]);
+      writeFileSync(path, md);
+      const lex = new Lexicon(path, fixedNow);
+      await lex.addUnknown([word, "Foo Bar", "ＦＯＯ bar"], "Agent#1");
+      expect(lex.entries()).toEqual([{ ...initial, count: 2 }]);
+      expect(await lex.backfillNotes([{ word, note: "説明A" }])).toEqual({ updated: [word], skipped: [] });
+      expect(lex.entries()).toEqual([{ ...initial, count: 2, note: "説明A" }]);
+    });
+  }
+
   test("addUnknown adds, counts up, and moves a known word back", async () => {
     const p = join(dir, "ops", "LEXICON.md");
     const lex = new Lexicon(p, fixedNow);
@@ -273,13 +292,53 @@ describe("lexicon: strict addWord API", () => {
     await expect(add(lex, "D1", "重複")).resolves.toMatchObject({ added: false, status: "already_exists_with_note" });
   });
 
+  test("addUnknown increments compatibility spellings without writing duplicate Markdown rows", async () => {
+    const path = join(dir, "add-compatibility.md");
+    const lex = new Lexicon(path, fixedNow);
+    await add(lex, "ｌｉｇ", "説明A");
+    await add(lex, "ﬁle", "説明B");
+    await lex.addUnknown(["lig", "file", "ｌｉｇ", "ＦＩＬＥ"], "Agent#1");
+    const md = readFileSync(path, "utf8");
+    expect(md.split("\n").filter((line) => line.startsWith("- **"))).toHaveLength(2);
+    expect(parseLexicon(md).entries).toMatchObject([
+      { word: "ｌｉｇ", note: "説明A", count: 2 },
+      { word: "ﬁle", note: "説明B", count: 2 },
+    ]);
+    // Cross-repository verification can supply the actual llm-wiki parser from a temp export.
+    const wikiModule = process.env.SWIPEDECK_TEST_LLM_WIKI_LEXICON_MODULE;
+    if (wikiModule) {
+      const { parseLexicon: parseWikiLexicon } = await import(wikiModule);
+      expect(parseWikiLexicon(md)).toMatchObject({ ok: true, errors: [], entries: [{ word: "ｌｉｇ" }, { word: "ﬁle" }] });
+    }
+  });
+
+  test("a pending NFKC conflict can be backfilled once and edited through equivalent spellings", async () => {
+    const path = join(dir, "add-pending-compatibility.md");
+    writeFileSync(path, formatLexicon({ preamble: DEFAULT_PREAMBLE, entries: [entry("ＣＩ２")] }));
+    const lex = new Lexicon(path, fixedNow);
+    await expect(add(lex, "CI2", "説明B")).resolves.toMatchObject({ added: false, status: "already_exists_pending" });
+    expect(await lex.backfillNotes([
+      { word: "ＣＩ２", note: "言い直し待ち" },
+      { word: "CI2", note: "説明B" },
+      { word: "ci２", note: "上書きしない" },
+    ])).toEqual({ updated: ["ＣＩ２"], skipped: [] });
+    expect(lex.entries()).toEqual([entry("ＣＩ２", { note: "説明B" })]);
+
+    await lex.add("ci2", "オーナーの説明");
+    await lex.setKnown("CI２", true);
+    await lex.setNote("ｃｉ2", "追記した説明");
+    expect(lex.entries()).toEqual([entry("ＣＩ２", { note: "追記した説明", known: true })]);
+    await lex.remove("cI2");
+    expect(lex.entries()).toEqual([]);
+  });
+
   test("strict Unicode fields round-trip across writes and can be edited by the owner", async () => {
     const path = join(dir, "add-unicode.md");
     const lex = new Lexicon(path, fixedNow);
-    const word = "🧩".repeat(38) + "　é";
-    const note = "🧩".repeat(198) + "　・";
+    const word = "🧩".repeat(38) + " é";
+    const note = "🧩".repeat(198) + "　1";
     const source = "🧩".repeat(39) + "#";
-    expect(await add(lex, ` ${word.replace("é", "e\u0301")}  `, `  ${note} `, source)).toEqual({
+    expect(await add(lex, ` ${word.replace(" é", "　\u00A0e\u0301")}  `, `  ${note} `, source)).toEqual({
       added: true, status: "added", entry: entry(word, { note, source }),
     });
     await add(lex, " next   word ", "two   spaces", "aunn.jp/項目・#3_a-b");
@@ -287,7 +346,7 @@ describe("lexicon: strict addWord API", () => {
       entry(word, { note, source }),
       entry("next word", { note: "two spaces", source: "aunn.jp/項目・#3_a-b" }),
     ]);
-    await expect(add(lex, word.replace("　", " "), "replacement")).resolves.toMatchObject({ status: "already_exists_with_note" });
+    await expect(add(lex, word.replace(" ", "\u00A0"), "replacement")).resolves.toMatchObject({ status: "already_exists_with_note" });
     await lex.setKnown(word, true);
     expect(lex.entries().find((item) => item.word === word)).toEqual(entry(word, { note, source, known: true }));
     await lex.remove(word);
@@ -343,6 +402,20 @@ describe("lexicon: strict addWord API", () => {
       await lexiconError(add(lex, "word", placeholder), "bad_note");
     }
     expect((await add(lex, "Cloudflare Turnstile", "Bot・人の操作を見分ける"))).toMatchObject({ added: true });
+  });
+
+  test("strict validation rejects Unicode format controls and symbol-only words and notes", async () => {
+    const lex = new Lexicon(null, fixedNow);
+    for (const value of ["\u200B", "zw\u200Bsp", "bidi\u202Eabc", "\uFEFFtest"]) {
+      await lexiconError(add(lex, value, "説明"), "bad_word");
+      await lexiconError(add(lex, "word", value), "bad_note");
+      await lexiconError(add(lex, "word", "説明", value), "bad_source");
+    }
+    await lexiconError(add(lex, "…！？🧩", "説明"), "bad_word");
+    await lexiconError(add(lex, "word", "…！？🧩"), "bad_note");
+    expect(lex.entries()).toEqual([]);
+    const added = await lex.addWord({ word: "word", note: "説明" }, "bidi\u202Eabc");
+    expect(added.entry.source).toBe("API");
   });
 
   test("all llm-wiki secret patterns and JWTs are rejected without echoing secret values", async () => {

@@ -214,9 +214,10 @@ describe("Streamable HTTP /mcp", () => {
     });
     expect(added.result.isError).toBe(false);
     expect(added.result.structuredContent).toMatchObject({
-      ok: true, added: true, status: "added", entry: { word: "HttpMcpTerm", note: "HTTP MCP から追加した説明", source: "MCP" },
+      ok: true, added: true, status: "added", persistent: true,
+      entry: { word: "HttpMcpTerm", note: "HTTP MCP から追加した説明", source: "MCP" },
     });
-    await app.lexicon!.addUnknown(["HttpMcpPending"], "seed");
+    await app.lexicon!.addUnknown(["HttpMcpＰending"], "seed");
     const pending = await rpc("tools/call", {
       name: "add_lexicon_word",
       arguments: { word: "HttpMcpPending", note: "説明" },
@@ -224,6 +225,11 @@ describe("Streamable HTTP /mcp", () => {
     expect(pending.result.isError).toBe(false);
     expect(pending.result.structuredContent).toMatchObject({ ok: true, added: false, status: "already_exists_pending", hint: expect.stringContaining("fill_lexicon_note") });
     expect(pending.result.content[0].text).toContain("fill_lexicon_note");
+    const filled = await rpc("tools/call", {
+      name: "fill_lexicon_note",
+      arguments: { word: "HttpMcpPending", note: "説明" },
+    });
+    expect(filled.result.structuredContent).toMatchObject({ updated: ["HttpMcpＰending"], skipped: [] });
     expect((await rpc("tools/call", {
       name: "add_lexicon_word",
       arguments: { word: "HttpMcpTerm", note: "上書きしない" },
@@ -277,6 +283,7 @@ describe("Streamable HTTP /mcp", () => {
       [{ note }, "bad_word"],
       [{ word }, "bad_note"],
       [{ word: "bad\nword", note }, "bad_word"],
+      [{ word: "bad\u200Bword", note }, "bad_word"],
       [{ word, note, source: "" }, "bad_source"],
     ]) {
       const invalid = await inboxLexiconPost(app, body);
@@ -306,6 +313,14 @@ describe("Streamable HTTP /mcp", () => {
     expect(method.headers.get("allow")).toBe("GET, POST, PATCH");
   });
 
+  test("Inbox POST accepts JSON media type parameters and rejects lookalike media types", async () => {
+    const body = { word: "HttpJsonMediaType", note: "説明" };
+    const jsonp = await inboxLexiconPost(app, body, { "content-type": "application/jsonp" });
+    expect(jsonp.status).toBe(415);
+    expect(await jsonp.json()).toMatchObject({ code: "content_type" });
+    expect((await inboxLexiconPost(app, body, { "content-type": "application/json; charset=utf-8" })).status).toBe(201);
+  });
+
   test("Inbox POST uses the configured agent label and returns 503 for an unavailable lexicon", async () => {
     const options = {
       publicDir: resolve(import.meta.dir, "../../public"),
@@ -324,45 +339,49 @@ describe("Streamable HTTP /mcp", () => {
     expect(await unavailableRes.json()).toMatchObject({ code: "lexicon_unavailable" });
   });
 
-  test("demo Inbox POST requires an explicit Bearer token and writes only to memory", async () => {
+  test("offline demo disables all inbox lexicon methods while browser lexicon writes stay in memory", async () => {
     const demoPath = join(dir, "http-demo-lexicon-not-created.md");
-    const options = { allowedHosts: buildAllowedHosts(""), lexiconPath: demoPath };
-    const env = process.env;
-    const oldDemo = env.SWIPEDECK_DEMO;
-    const oldToken = env.SWIPEDECK_INBOX_TOKEN;
-    env.SWIPEDECK_DEMO = "1";
-    delete env.SWIPEDECK_INBOX_TOKEN;
-    let demo: App;
-    try {
-      expect((await inboxLexiconPost(createApp(options), { word: "HttpDemoWord", note: "説明" })).status).toBe(403);
-      env.SWIPEDECK_INBOX_TOKEN = TOKEN;
-      demo = createApp(options);
-    } finally {
-      if (oldDemo === undefined) delete env.SWIPEDECK_DEMO;
-      else env.SWIPEDECK_DEMO = oldDemo;
-      if (oldToken === undefined) delete env.SWIPEDECK_INBOX_TOKEN;
-      else env.SWIPEDECK_INBOX_TOKEN = oldToken;
-    }
+    const demo = createApp({ demoMode: true, providers: "inbox", inboxToken: TOKEN, allowedHosts: buildAllowedHosts(""), lexiconPath: demoPath });
     expect(demo.providers.inbox).toBe(false);
     expect(demo.lexiconSync.getStatus().enabled).toBe(false);
-    expect((await inboxLexiconPost(demo, { word: "HttpDemoWord", note: "説明" }, { authorization: "" })).status).toBe(401);
-    expect((await inboxLexiconPost(demo, { word: "HttpDemoWord", note: "説明" }, { origin: "https://untrusted.example" })).status).toBe(403);
-    const demoRes = await inboxLexiconPost(demo, { word: "HttpDemoWord", note: "デモの説明" });
-    expect(demoRes.status).toBe(201);
-    expect(await demoRes.json()).toMatchObject({ persistent: false, path: null, unknown: ["HttpDemoWord"] });
-    expect(demo.sandboxLexicon.entries()).toMatchObject([{ word: "HttpDemoWord", note: "デモの説明" }]);
-    expect(existsSync(demoPath)).toBe(false);
-    for (const [path, method] of [["/api/inbox/lexicon", "GET"], ["/api/inbox/lexicon", "PATCH"], ["/api/inbox/asks", "GET"], ["/mcp", "POST"]]) {
+    for (const [path, method] of [["/api/inbox/lexicon", "GET"], ["/api/inbox/lexicon", "POST"], ["/api/inbox/lexicon", "PATCH"], ["/api/inbox/asks", "GET"], ["/mcp", "POST"]]) {
       const res = await demo.fetch(new Request(`${ORIGIN}${path}`, {
-        method, headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}` },
+        method,
+        headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        ...(method === "GET" ? {} : { body: JSON.stringify({ word: "HttpDemoWord", note: "説明" }) }),
       }));
       expect(res.status).toBe(403);
       expect(await res.json()).toMatchObject({ code: "inbox_disabled" });
     }
+    expect(demo.sandboxLexicon.entries()).toEqual([]);
+
+    const browserRes = await demo.fetch(new Request(`${ORIGIN}/api/lexicon`, {
+      method: "POST",
+      headers: { host: "127.0.0.1:4177", origin: ORIGIN, "x-swipedeck-token": demo.token, "content-type": "application/json" },
+      body: JSON.stringify({ op: "add", word: "HttpDemoWord", note: "デモの説明" }),
+    }));
+    expect(browserRes.status).toBe(200);
+    expect(await browserRes.json()).toMatchObject({ persistent: false, path: null, entries: [{ word: "HttpDemoWord", note: "デモの説明" }] });
+    expect(demo.sandboxLexicon.entries()).toMatchObject([{ word: "HttpDemoWord", note: "デモの説明" }]);
+    expect(existsSync(demoPath)).toBe(false);
   });
 });
 
 describe("MCP handler (stdio side)", () => {
+  test("add_lexicon_word reports in-memory success as non-persistent", async () => {
+    const entry = { word: "term", note: "説明" };
+    const fakeFetch = (async () => Response.json({ ok: true, added: true, status: "added", entry, persistent: false, path: null }, { status: 201 })) as unknown as typeof fetch;
+    const handler = createMcpHandler({ baseUrl: ORIGIN, readToken: () => TOKEN, version: "test", fetch: fakeFetch });
+    const result = await handler.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+      name: "add_lexicon_word", arguments: entry,
+    } });
+    expect(result).toMatchObject({ result: {
+      isError: false,
+      content: [{ text: expect.stringContaining('Added "term" to the in-memory (non-persistent) lexicon as an unknown word.') }],
+      structuredContent: { ok: true, added: true, status: "added", entry, persistent: false },
+    } });
+  });
+
   test("add_lexicon_word reports refused requests and treats only the expected 409 as a skip", async () => {
     for (const [status, code] of [
       [400, "secret_detected"], [401, "unauthorized"], [409, "conflict"],

@@ -294,7 +294,7 @@ describe("MCP stdio server (real process)", () => {
     });
     expect(added.result.isError).toBe(false);
     expect(added.result.structuredContent).toMatchObject({
-      ok: true, added: true, status: "added", entry: { word: "StdioAddedWord", source: "LexiconAgent" },
+      ok: true, added: true, status: "added", persistent: true, entry: { word: "StdioAddedWord", source: "LexiconAgent" },
     });
 
     await app.lexicon!.addUnknown(["StdioPending"], "seed");
@@ -316,6 +316,10 @@ describe("MCP stdio server (real process)", () => {
       { word: "Bad\nWord", note: "説明" }, { word: "Bad—Word", note: "説明" },
       { word: "BadNote", note: "（言い直し待ち）" }, { word: "BadNote", note: "n".repeat(201) },
       { word: "BadSource", note: "説明", source: "part·part" }, { word: "BadSource", note: "説明", source: null },
+      { word: "zw\u200Bsp", note: "説明" }, { word: "bidi\u202Eabc", note: "説明" },
+      { word: "\u200B", note: "説明" }, { word: "BadNote", note: "\u200B" },
+      { word: "BadSource", note: "説明", source: "\uFEFFtest" },
+      { word: "…！？", note: "説明" }, { word: "BadNote", note: "…！？" },
       { word: "ExtraArg", note: "説明", extra: true },
     ]) {
       expect((await c.call("add_lexicon_word", args)).error.code).toBe(-32602);

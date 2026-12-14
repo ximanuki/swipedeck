@@ -410,8 +410,8 @@ function fail(status: number, code: string, error: string, extra: Record<string,
  * from a handler dereferencing it); `allowNull` keeps an explicit `null` for optional bodies.
  */
 async function readJson<T>(req: Request, allowNull = false): Promise<T> {
-  const ct = req.headers.get("content-type") ?? "";
-  if (!ct.toLowerCase().startsWith("application/json")) throw new DispatchError("content_type", "Content-Type must be application/json", 415);
+  const mediaType = (req.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  if (mediaType !== "application/json") throw new DispatchError("content_type", "Content-Type must be application/json", 415);
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > MAX_BODY_BYTES) throw new DispatchError("too_large", "body too large", 413);
   const buf = await req.arrayBuffer();
@@ -508,11 +508,6 @@ export function createApp(opts: AppOptions = {}): App {
       log(`[inbox] disabled: ${inboxError}`);
     }
   }
-  // The demo POST uses an explicitly configured token. It never reads or creates a token file.
-  const demoEnvToken = demoMode ? process.env.SWIPEDECK_INBOX_TOKEN?.trim() : undefined;
-  const demoLexiconToken = demoMode
-    ? opts.inboxToken || (demoEnvToken && !checkInboxTokenValue(demoEnvToken) ? demoEnvToken : "")
-    : "";
   const inboxDefaultAgent = opts.inboxDefaultAgent ?? process.env.SWIPEDECK_AGENT_NAME;
   const avatars = opts.botAvatars ?? new BotAvatars();
 
@@ -1232,7 +1227,7 @@ export function createApp(opts: AppOptions = {}): App {
   async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
     // /api/inbox/* and /mcp are for programmatic agents: Bearer inbox token instead of the browser CSRF token.
     const reqPath = safePathname(req.url);
-    const denied = isInboxPath(reqPath) || isMcpPath(reqPath) ? guardInbox(req, reqPath) : guardRequest(req, allowed, token);
+    const denied = isInboxPath(reqPath) || isMcpPath(reqPath) ? guardInbox(req) : guardRequest(req, allowed, token);
     if (denied) {
       log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
       return fail(denied.status, denied.code, denied.error);
@@ -1249,10 +1244,7 @@ export function createApp(opts: AppOptions = {}): App {
     }
   }
 
-  function guardInbox(req: Request, path: string) {
-    if (demoLexiconToken && path === "/api/inbox/lexicon" && req.method === "POST") {
-      return guardInboxRequest(req, allowed, demoLexiconToken);
-    }
+  function guardInbox(req: Request) {
     if (!inbox) {
       if (!isAllowedHost(req.headers.get("host"), allowed)) return { status: 403, code: "bad_host", error: "Host is not allowed" };
       return { status: 403, code: "inbox_disabled", error: "the inbox is not enabled on this server" };
