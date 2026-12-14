@@ -1,5 +1,6 @@
-// Item #384 E2E Verification & @2x Screenshot Capture:
-// Traditional card "Comment" sheet ("#drawer") "+" media attachments (PNG / 3-page PDF / Markdown),
+// Item #384 Round 2 E2E Verification & @2x Screenshot Capture:
+// Clean 1-line initial comment composer (~50px) that progressively auto-grows across 1->2->3->4 lines
+// (then scrolls internally from line 5+), resets cleanly to 1 line on clear/send/reopen, keeps the
 // Android APK v0.4.0 native <label> + full-bleed <input type="file"> elementFromPoint & filechooser,
 // pre-send staging strip with individual "x" removal, inline error (no alert), PC paste & drag-drop,
 // attachments-only send, cancel queue clear, Orca --file + wire-path handoff, History Detail (#372)
@@ -7,10 +8,10 @@
 // across 360px / 393px / 1440px.
 //
 // Ephemeral 127.0.0.1:0 server + isolated temp data dir + mock Orca CLI only.
-// Captures 4 @2x PNGs (strictly IHDR,IDAT,IEND) into .jade/comment-attach-shots/.
+// Captures 5 @2x PNGs (strictly IHDR,IDAT,IEND) into .jade/comment-attach-shots/.
 
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
@@ -124,7 +125,7 @@ function verifyCoreChunksAndRedBudget(path: string): number {
   return Math.round(pct * 1000) / 1000;
 }
 
-async function saveShot(page: Page, name: string): Promise<{ path: string; redPct: number }> {
+async function saveShot(page: Page, name: string): Promise<{ path: string; redPct: number; buf: Buffer }> {
   await sleep(140);
   const out = join(SHOTS, name);
   const raw = await page.screenshot({ animations: "disabled" });
@@ -134,7 +135,206 @@ async function saveShot(page: Page, name: string): Promise<{ path: string; redPc
   const view = new DataView(clean.buffer, clean.byteOffset, clean.byteLength);
   const expectedW = (await page.evaluate(() => innerWidth)) * 2;
   assert.equal(view.getUint32(16, false), expectedW, `${name}: expected @2x width ${expectedW}`);
-  return { path: out, redPct };
+  return { path: out, redPct, buf: clean };
+}
+
+async function captureCleanPng(page: Page): Promise<Buffer> {
+  await sleep(140);
+  const raw = await page.screenshot({ animations: "disabled" });
+  return stripPngToCoreChunks(Buffer.from(raw));
+}
+
+async function measureComposer(page: Page) {
+  return page.evaluate(() => {
+    const comp = document.getElementById("commentComposer")!;
+    const inp = document.getElementById("commentInput") as HTMLTextAreaElement;
+    const btn = document.getElementById("commentAttach")!;
+    const stg = document.getElementById("commentStaging")!;
+    const compRect = comp.getBoundingClientRect();
+    const inpRect = inp.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const stgRect = stg.getBoundingClientRect();
+    return {
+      compH: Math.round(compRect.height),
+      inpH: Math.round(inpRect.height),
+      btnH: Math.round(btnRect.height),
+      btnCenterY: Math.round(btnRect.top + btnRect.height / 2),
+      inpCenterY: Math.round(inpRect.top + inpRect.height / 2),
+      stagingHidden: stg.hidden,
+      stagingH: Math.round(stgRect.height),
+      multiline: comp.dataset.multiline ?? "",
+      overflowY: getComputedStyle(inp).overflowY,
+      scrollHeight: inp.scrollHeight,
+      clientHeight: inp.clientHeight,
+    };
+  });
+}
+
+async function renderGrowthCompareBoard(
+  browser: Browser,
+  panels: Array<{ badge: string; title: string; detail: string; png: Buffer }>,
+): Promise<number> {
+  const ctx = await browser.newContext({
+    viewport: { width: 1320, height: 1040 },
+    screen: { width: 1320, height: 1040 },
+    deviceScaleFactor: 2,
+    locale: "ja-JP",
+    serviceWorkers: "block",
+    reducedMotion: "reduce",
+  });
+  try {
+    const p = await ctx.newPage();
+    const html = `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1320px;
+    height: 1040px;
+    background: #F4F6F9;
+    color: #161C26;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+    overflow: hidden;
+  }
+  .board {
+    height: 100%;
+    padding: 22px 28px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .head h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: #141A24;
+  }
+  .head .sub {
+    margin: 0;
+    font-size: 13px;
+    color: #4D596A;
+  }
+  .grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    min-height: 0;
+  }
+  .cap {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: #FFFFFF;
+    border: 1px solid #DCE3EC;
+  }
+  .cap-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge {
+    display: inline-grid;
+    place-items: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: #1B4B91;
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .title {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: #161C26;
+  }
+  .detail {
+    font-size: 12px;
+    color: #4D596A;
+    font-variant-numeric: tabular-nums;
+  }
+  .frame {
+    flex: 1;
+    min-height: 0;
+    aspect-ratio: 393 / 852;
+    max-width: 100%;
+    border-radius: 22px;
+    border: 1px solid #CFD8E3;
+    background: #FFFFFF;
+    overflow: hidden;
+    box-shadow: 0 8px 24px rgb(15 23 42 / 8%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #FFFFFF;
+  }
+</style>
+</head>
+<body>
+  <div class="board">
+    <div class="head">
+      <h1>コメント入力欄の段階伸長（1行 → 2〜3行＋添付 → 4行上限）</h1>
+      <p class="sub">実画面 393×852（Light / Cobalt）・空欄時は1行カプセル、入力に合わせて最大4行まで自動伸長</p>
+    </div>
+    <div class="grid">
+      ${panels
+        .map(
+          (item) => `<div class="col">
+        <div class="cap">
+          <div class="cap-top">
+            <span class="badge">${item.badge}</span>
+            <span class="title">${item.title}</span>
+          </div>
+          <div class="detail">${item.detail}</div>
+        </div>
+        <div class="frame">
+          <img src="data:image/png;base64,${item.png.toString("base64")}" alt="${item.title}" />
+        </div>
+      </div>`,
+        )
+        .join("\n")}
+    </div>
+  </div>
+</body>
+</html>`;
+    await p.setContent(html, { waitUntil: "load" });
+    await p.waitForFunction(() =>
+      Array.from(document.querySelectorAll<HTMLImageElement>("img")).every((img) => img.complete && img.naturalWidth > 0),
+    );
+    const shot = await saveShot(p, "cm02-comment-growth-3states-compare.png");
+    return shot.redPct;
+  } finally {
+    await ctx.close();
+  }
 }
 
 /** Crisp synthetic UI card specimen PNG (320×220, zero PII). */
@@ -314,6 +514,10 @@ async function measureDrawerThemeAudit(page: Page) {
 
 async function run(): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
+  // Remove obsolete Round 1 screenshots so only the 5 Round 2 shots remain.
+  for (const f of readdirSync(SHOTS)) {
+    if (f.endsWith(".png")) rmSync(join(SHOTS, f), { force: true });
+  }
   const tmp = mkdtempSync(join(tmpdir(), "sd-comment-attach-e2e-"));
   const fixtureDir = join(tmp, "fixtures");
   mkdirSync(fixtureDir, { recursive: true });
@@ -501,6 +705,18 @@ async function run(): Promise<void> {
     await page.locator('[data-testid="dock-comment-btn"]').tap();
     await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
 
+    // Verify clean 1-line initial composer (empty state, ~50px total, centered "+", staging hidden)
+    const m0 = await measureComposer(page);
+    assert(m0.compH <= 58, `initial 1-line composer must be compact (<=58px): ${JSON.stringify(m0)}`);
+    assert(m0.inpH <= 48, `initial 1-line textarea must be <=48px: ${JSON.stringify(m0)}`);
+    assert.equal(m0.multiline, "false", `initial composer must have data-multiline="false": ${JSON.stringify(m0)}`);
+    assert.equal(m0.stagingHidden, true, `staging strip must be hidden when empty: ${JSON.stringify(m0)}`);
+    assert.equal(m0.stagingH, 0, `staging strip height must be 0 when empty: ${JSON.stringify(m0)}`);
+    assert(
+      Math.abs(m0.btnCenterY - m0.inpCenterY) <= 2,
+      `+ button and 1-line input must be vertically centered: ${JSON.stringify(m0)}`,
+    );
+
     // Verify native <label> + full-bleed <input type="file"> & exact elementFromPoint hit test (Android APK v0.4.0)
     const attachBox = await page.evaluate(() => {
       const comp = document.getElementById("commentComposer")!.getBoundingClientRect();
@@ -536,6 +752,60 @@ async function run(): Promise<void> {
     assert.equal(attachBox.fileMultiple, true, "file input must allow multiple files");
     assert.equal(attachBox.fileAccept, "image/*,application/pdf,text/plain,.md,.json");
 
+    // Capture cm01: clean empty 1-line comment sheet on mobile light (+ keep for 3-state compare)
+    const shot1 = await saveShot(page, "cm01-comment-1line-empty-mobile-light.png");
+    redReport["cm01-comment-1line-empty-mobile-light.png"] = shot1.redPct;
+
+    // Progressive auto-growth assertions: 1 -> 2 -> 3 -> 4 lines, then capped + scroll at 6 lines
+    const commentInput = page.locator('[data-testid="comment-input"]');
+    await commentInput.fill("見出しの上下余白を調整して");
+    const m1 = await measureComposer(page);
+    assert(m1.compH <= 58, `1-line text must remain compact: ${JSON.stringify(m1)}`);
+    assert.equal(m1.multiline, "false", `1-line text must keep data-multiline="false": ${JSON.stringify(m1)}`);
+
+    await commentInput.fill("見出しの上下余白を調整して\nモバイルのボタン幅も揃えて");
+    const m2 = await measureComposer(page);
+    assert(m2.compH > m1.compH + 12, `2 lines must grow taller than 1 line: m1=${m1.compH}, m2=${m2.compH}`);
+    assert.equal(m2.multiline, "true", `2 lines must switch to data-multiline="true": ${JSON.stringify(m2)}`);
+    assert.equal(m2.overflowY, "hidden", `2 lines must not show scrollbar: ${JSON.stringify(m2)}`);
+
+    await commentInput.fill("見出しの上下余白を調整して\nモバイルのボタン幅も揃えて\n配色はコバルト系で統一希望");
+    const m3 = await measureComposer(page);
+    assert(m3.compH > m2.compH + 12, `3 lines must grow taller than 2 lines: m2=${m2.compH}, m3=${m3.compH}`);
+    assert.equal(m3.overflowY, "hidden", `3 lines must not show scrollbar: ${JSON.stringify(m3)}`);
+
+    const fourLines = [
+      "見出しの上下余白を調整して",
+      "モバイルのボタン幅も揃えて",
+      "配色はコバルト系で統一希望",
+      "ライト・ダーク両方で確認希望",
+    ].join("\n");
+    await commentInput.fill(fourLines);
+    const m4 = await measureComposer(page);
+    assert(m4.compH > m3.compH + 12, `4 lines must grow taller than 3 lines: m3=${m3.compH}, m4=${m4.compH}`);
+    assert.equal(m4.multiline, "true");
+
+    // Capture State 3 (4-line max grown state) for 3-state compare board
+    const shot3Buf = await captureCleanPng(page);
+
+    const sixLines = [
+      fourLines,
+      "5行目からは枠内スクロール",
+      "6行目も上限を超えず確認可能",
+    ].join("\n");
+    await commentInput.fill(sixLines);
+    const m6 = await measureComposer(page);
+    assert(Math.abs(m6.compH - m4.compH) <= 2, `6 lines must stay capped at 4-line height: m4=${m4.compH}, m6=${m6.compH}`);
+    assert.equal(m6.overflowY, "auto", `6 lines must enable internal vertical scroll: ${JSON.stringify(m6)}`);
+    assert(m6.scrollHeight > m6.clientHeight + 10, `6 lines must actually be scrollable: ${JSON.stringify(m6)}`);
+
+    // Clearing all text immediately resets composer cleanly back to 1 line
+    await commentInput.fill("");
+    const mReset = await measureComposer(page);
+    assert.equal(mReset.compH, m0.compH, `clearing text must restore initial 1-line height: ${JSON.stringify(mReset)}`);
+    assert.equal(mReset.multiline, "false", `clearing text must reset data-multiline="false": ${JSON.stringify(mReset)}`);
+    assert.equal(mReset.overflowY, "hidden");
+
     // Verify unsupported file shows inline error (NEVER window.alert)
     await page.evaluate(() => {
       const file = new File(["<svg/>"], "evil.svg", { type: "image/svg+xml" });
@@ -566,20 +836,86 @@ async function run(): Promise<void> {
       );
     });
 
+    // Verify NO lingering focus ring on "+" button after pointer file selection (change) or cancel
+    await sleep(60);
+    const afterChangeFocus = await page.evaluate(() => {
+      const btn = document.getElementById("commentAttach")!;
+      return {
+        activeId: document.activeElement?.id ?? "",
+        outlineStyle: getComputedStyle(btn).outlineStyle,
+      };
+    });
+    assert.notEqual(
+      afterChangeFocus.activeId,
+      "commentAttachInput",
+      `file input must blur after file selection: ${JSON.stringify(afterChangeFocus)}`,
+    );
+    assert.equal(
+      afterChangeFocus.outlineStyle,
+      "none",
+      `"+" button must not keep a focus outline after file selection: ${JSON.stringify(afterChangeFocus)}`,
+    );
+
+    // Also verify cancel event blurs and leaves zero outline on "+"
+    const afterCancelFocus = await page.evaluate(() => {
+      const input = document.getElementById("commentAttachInput") as HTMLInputElement;
+      const btn = document.getElementById("commentAttach")!;
+      input.focus();
+      input.dispatchEvent(new Event("cancel"));
+      return {
+        activeId: document.activeElement?.id ?? "",
+        outlineStyle: getComputedStyle(btn).outlineStyle,
+      };
+    });
+    assert.notEqual(
+      afterCancelFocus.activeId,
+      "commentAttachInput",
+      `file input must blur after cancel: ${JSON.stringify(afterCancelFocus)}`,
+    );
+    assert.equal(
+      afterCancelFocus.outlineStyle,
+      "none",
+      `"+" button must not keep a focus outline after cancel: ${JSON.stringify(afterCancelFocus)}`,
+    );
+
     // Remove the 2nd image via individual "x" button -> 3 staged items remain (PNG + PDF + MD)
     await page.locator("#commentStaging .staged-item").nth(1).locator('[data-testid="staged-remove"]').tap();
     await page.waitForFunction(() => document.querySelectorAll("#commentStaging .staged-item").length === 3);
 
-    // Fill comment text and capture cm01 (Light) & cm02 (Dark)
-    await page.locator('[data-testid="comment-input"]').fill("添付のモックと仕様PDF・メモに沿って余白を調整してください。");
-    redReport["cm01-comment-attach-mobile-light.png"] = (await saveShot(page, "cm01-comment-attach-mobile-light.png")).redPct;
+    // Fill 2-line comment text -> capture State 2 (Light) for 3-state compare & cm03 (Dark)
+    await commentInput.fill("添付のモックと仕様PDFに沿って\n余白とボタン幅を調整してください。");
+    const mMid = await measureComposer(page);
+    assert(mMid.compH > m0.compH + 12 && mMid.compH < m4.compH, `2-3 line state must sit cleanly between 1 and 4 lines: ${JSON.stringify(mMid)}`);
+    assert.equal(mMid.multiline, "true");
+    const shot2Buf = await captureCleanPng(page);
+
+    redReport["cm02-comment-growth-3states-compare.png"] = await renderGrowthCompareBoard(browser, [
+      {
+        badge: "①",
+        title: "初期状態（1行・未入力）",
+        detail: `入力バー高さ ${m0.compH}px・＋中央揃え・添付ストリップ非表示`,
+        png: shot1.buf,
+      },
+      {
+        badge: "②",
+        title: "2〜3行入力＋添付あり",
+        detail: `入力バー高さ ${mMid.compH}px・画像/PDF/MD 添付＋段階伸長`,
+        png: shot2Buf,
+      },
+      {
+        badge: "③",
+        title: "4行上限まで伸長",
+        detail: `入力バー高さ ${m4.compH}px・4行で上限キャップ（5行目〜枠内スクロール）`,
+        png: shot3Buf,
+      },
+    ]);
 
     await page.evaluate(() => {
       const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme: string; mode: string }) => void } };
       w.swipedeckPrefs?.set({ scheme: "cobalt", mode: "dark" });
     });
     await sleep(160);
-    redReport["cm02-comment-attach-mobile-dark.png"] = (await saveShot(page, "cm02-comment-attach-mobile-dark.png")).redPct;
+    redReport["cm03-comment-attach-mobile-dark.png"] = (await saveShot(page, "cm03-comment-attach-mobile-dark.png")).redPct;
 
     await page.evaluate(() => {
       const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme: string; mode: string }) => void } };
@@ -622,8 +958,8 @@ async function run(): Promise<void> {
     assert(!detailText.includes("/Users/"), "home path must never appear in History Detail");
     assert(!detailText.includes("[添付ファイル]"), "wire marker must never appear in History Detail");
 
-    // Capture cm03-comment-history-detail-light.png
-    redReport["cm03-comment-history-detail-light.png"] = (await saveShot(page, "cm03-comment-history-detail-light.png")).redPct;
+    // Capture cm04-comment-history-detail-light.png
+    redReport["cm04-comment-history-detail-light.png"] = (await saveShot(page, "cm04-comment-history-detail-light.png")).redPct;
 
     // 1) Tap image thumbnail -> fullscreen zoom viewer -> close returns to History Detail
     await page.locator('#historyDetailBody [data-testid="chat-att-image"]').first().tap();
@@ -678,6 +1014,8 @@ async function run(): Promise<void> {
     await page.waitForSelector("#card:visible");
     await page.locator('[data-testid="dock-comment-btn"]').tap();
     await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
+    const mCard2 = await measureComposer(page);
+    assert(mCard2.compH <= 58 && mCard2.multiline === "false", `fresh card drawer must reopen at 1-line height: ${JSON.stringify(mCard2)}`);
     assert.equal(await page.locator('[data-testid="comment-send-btn"]').isDisabled(), true, "empty comment send must start disabled");
 
     const img2B64 = readFileSync(img2Path).toString("base64");
@@ -710,7 +1048,7 @@ async function run(): Promise<void> {
     assert.equal(sentHandoffs[1]!.item, 42);
     assert(sentHandoffs[1]!.body.includes("添付ファイル 1 件を送信しました"), "fallback text must appear in attachments-only body");
 
-    // Card #43: Cancel clears staged attachments cleanly
+    // Card #43: Cancel clears staged attachments cleanly + Quick-chip memo save/reopen/clear resets to 1 line
     await page.waitForSelector("#card:visible");
     await page.locator('[data-testid="dock-comment-btn"]').tap();
     await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
@@ -727,6 +1065,27 @@ async function run(): Promise<void> {
     await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
     const afterCancelCount = await page.locator("#commentStaging .staged-item").count();
     assert.equal(afterCancelCount, 0, "cancel/close must clear the staged attachment queue");
+
+    // Quick-chip + Save Memo -> Reopen expands cleanly -> Clear Memo resets back to 1 line
+    await page.locator('[data-testid="quick-chip-0"]').tap();
+    await commentInput.fill("ヒーロー余白を広めに調整\nダークモードも確認してください");
+    await page.locator('[data-testid="note-save-btn"]').tap();
+    await page.waitForSelector('[data-testid="comment-drawer"]', { state: "hidden" });
+
+    await page.locator('[data-testid="dock-comment-btn"]').tap();
+    await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
+    const mSaved = await measureComposer(page);
+    assert(mSaved.compH > m0.compH + 12, `reopening saved multi-line memo must auto-grow: ${JSON.stringify(mSaved)}`);
+    assert.equal(mSaved.multiline, "true");
+
+    await page.locator('[data-testid="note-clear-btn"]').tap();
+    await page.waitForSelector('[data-testid="comment-drawer"]', { state: "hidden" });
+    await page.locator('[data-testid="dock-comment-btn"]').tap();
+    await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
+    const mCleared = await measureComposer(page);
+    assert.equal(mCleared.compH, m0.compH, `clearing memo and reopening must return to 1-line height: ${JSON.stringify(mCleared)}`);
+    assert.equal(mCleared.multiline, "false");
+
     await page.locator('[data-testid="comment-close-btn"]').tap();
     await page.waitForSelector('[data-testid="comment-drawer"]', { state: "hidden" });
 
@@ -769,9 +1128,9 @@ async function run(): Promise<void> {
         assert.equal(audit.composerRadius, "0px", `8-Bit composer radius must stay sharp: ${JSON.stringify(audit)}`);
       }
       if (target.id === "terminal") {
-        assert.equal(audit.chipRadius, "2px", `Terminal chip radius must stay sharp: ${JSON.stringify(audit)}`);
-        assert.equal(audit.attachRadius, "2px", `Terminal attach radius must stay sharp: ${JSON.stringify(audit)}`);
-        assert.equal(audit.composerRadius, "2px", `Terminal composer radius must stay sharp: ${JSON.stringify(audit)}`);
+        assert.equal(audit.chipRadius, "0px", `Terminal chip radius must stay sharp (0px): ${JSON.stringify(audit)}`);
+        assert.equal(audit.attachRadius, "0px", `Terminal attach radius must stay sharp (0px): ${JSON.stringify(audit)}`);
+        assert.equal(audit.composerRadius, "0px", `Terminal composer radius must stay sharp (0px): ${JSON.stringify(audit)}`);
       }
     }
 
@@ -794,7 +1153,7 @@ async function run(): Promise<void> {
     await mCtx.close();
 
     // =========================================================================
-    // 4. Desktop 1440×900 @2x Light — Drag & Drop + cm04
+    // 4. Desktop 1440×900 @2x Light — 1-line Initial + Drag & Drop + Growth + cm05
     // =========================================================================
     const dCtx = await browser.newContext({
       viewport: { width: 1440, height: 900 },
@@ -816,6 +1175,40 @@ async function run(): Promise<void> {
     await dPage.evaluate(() => document.fonts.ready);
     await dPage.locator('[data-testid="dock-comment-btn"]').click();
     await dPage.locator('[data-testid="comment-drawer"]:visible').waitFor();
+
+    const dEmpty = await measureComposer(dPage);
+    assert(dEmpty.compH <= 58 && dEmpty.multiline === "false", `desktop initial 1-line check failed: ${JSON.stringify(dEmpty)}`);
+
+    // Keyboard navigation (Shift+Tab from textarea -> #commentAttachInput) shows :focus-visible outline
+    await dPage.locator('[data-testid="comment-input"]').focus();
+    await dPage.keyboard.press("Shift+Tab");
+    const kbFocus = await dPage.evaluate(() => {
+      const btn = document.getElementById("commentAttach")!;
+      const st = getComputedStyle(btn);
+      return {
+        activeId: document.activeElement?.id ?? "",
+        outlineStyle: st.outlineStyle,
+        outlineWidth: st.outlineWidth,
+      };
+    });
+    assert.equal(kbFocus.activeId, "commentAttachInput", `Shift+Tab from input should focus #commentAttachInput: ${JSON.stringify(kbFocus)}`);
+    assert.equal(kbFocus.outlineStyle, "solid", `keyboard :focus-visible should still show accessible outline: ${JSON.stringify(kbFocus)}`);
+    assert.equal(kbFocus.outlineWidth, "2px", `keyboard :focus-visible outline width: ${JSON.stringify(kbFocus)}`);
+    await dPage.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+    // Desktop click on "+" -> select file -> verify no lingering ring remains
+    const [dChooser] = await Promise.all([
+      dPage.waitForEvent("filechooser"),
+      dPage.locator('[data-testid="comment-attach-btn"]').click(),
+    ]);
+    await dChooser.setFiles([]);
+    await sleep(60);
+    const dAfterClick = await dPage.evaluate(() => ({
+      activeId: document.activeElement?.id ?? "",
+      outlineStyle: getComputedStyle(document.getElementById("commentAttach")!).outlineStyle,
+    }));
+    assert.notEqual(dAfterClick.activeId, "commentAttachInput", `desktop file input must blur after picker closes: ${JSON.stringify(dAfterClick)}`);
+    assert.equal(dAfterClick.outlineStyle, "none", `desktop "+" must not keep a ring after mouse picker closes: ${JSON.stringify(dAfterClick)}`);
 
     // Drag & drop PNG + PDF + MD onto #drawer
     const imgB64 = readFileSync(img1Path).toString("base64");
@@ -844,25 +1237,28 @@ async function run(): Promise<void> {
       const items = document.querySelectorAll("#commentStaging .staged-item");
       return items.length === 3 && Array.from(items).every((el) => el.getAttribute("data-uploading") !== "true");
     });
-    await dPage.locator('[data-testid="comment-input"]').fill("デスクトップからもドラッグ＆ドロップで資料を添付できます。");
+    await dPage.locator('[data-testid="comment-input"]').fill("デスクトップからもドラッグ＆ドロップで資料を添付できます。\n入力に合わせて4行まで自動で広がります。");
+    const dGrown = await measureComposer(dPage);
+    assert(dGrown.compH > dEmpty.compH + 12 && dGrown.multiline === "true", `desktop auto-grow failed: ${JSON.stringify(dGrown)}`);
     const dAudit = await measureDrawerThemeAudit(dPage);
     assert(dAudit.overflowDrawer <= 1 && dAudit.overflowDoc <= 1, `1440px overflow: ${JSON.stringify(dAudit)}`);
-    redReport["cm04-comment-attach-desktop-light.png"] = (await saveShot(dPage, "cm04-comment-attach-desktop-light.png")).redPct;
+    redReport["cm05-comment-attach-desktop-light.png"] = (await saveShot(dPage, "cm05-comment-attach-desktop-light.png")).redPct;
 
     assert.deepEqual(dErrors, [], `desktop errors: ${dErrors.join(" | ")}`);
     await dCtx.close();
 
     for (const file of [
-      "cm01-comment-attach-mobile-light.png",
-      "cm02-comment-attach-mobile-dark.png",
-      "cm03-comment-history-detail-light.png",
-      "cm04-comment-attach-desktop-light.png",
+      "cm01-comment-1line-empty-mobile-light.png",
+      "cm02-comment-growth-3states-compare.png",
+      "cm03-comment-attach-mobile-dark.png",
+      "cm04-comment-history-detail-light.png",
+      "cm05-comment-attach-desktop-light.png",
     ]) {
       const p = join(SHOTS, file);
       assert(existsSync(p), `missing shot ${file}`);
     }
 
-    console.log("Comment attachments E2E passed! Audited 16 theme variants (360/393/1440px) & captured 4 @2x PNGs:");
+    console.log("Comment attachments Round 2 E2E passed! Audited 16 theme variants (360/393/1440px) & captured 5 @2x PNGs:");
     console.log("Signal-Red %:", JSON.stringify(redReport));
   } finally {
     await browser?.close();

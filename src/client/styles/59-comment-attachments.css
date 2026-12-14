@@ -30,14 +30,18 @@
   display: none;
 }
 
-/* Pre-send staging strip above comment composer */
+/* Pre-send staging strip above comment composer (completely absent when empty) */
 #drawer .dr-staging {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 2px 2px;
+  gap: 10px;
+  padding: 8px 12px 4px 2px;
   overflow-x: auto;
   overflow-y: visible;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scroll-padding-inline: 8px;
   scrollbar-width: none;
   -ms-overflow-style: none;
   max-width: 100%;
@@ -86,8 +90,8 @@
 
 #drawer .staged-item:not(.kind-image) {
   height: 46px;
-  max-width: min(192px, 60vw);
-  padding: 0 26px 0 7px;
+  max-width: min(196px, 60vw);
+  padding: 0 28px 0 8px;
   gap: 7px;
 }
 
@@ -133,15 +137,16 @@
 
 #drawer .staged-remove {
   position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 22px;
-  height: 22px;
+  top: -7px;
+  right: -7px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   corner-shape: round;
   background: var(--cta-bg);
   color: var(--cta-ink);
-  border: 1.5px solid var(--sheet-bg);
+  border: 2px solid var(--sheet-bg);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -160,22 +165,29 @@
   stroke-width: 2.5;
 }
 
-/* Composer box: left-edge 44px "+" native file label + textarea */
+/* Composer bar: sleek 1-line capsule (~50px) that smoothly auto-grows up to 4 lines */
 #drawer .dr-composer {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 4px;
   width: 100%;
   min-width: 0;
-  padding: 4px 6px 4px 4px;
+  min-height: 50px;
+  padding: 2px 10px 2px 2px;
   box-sizing: border-box;
-  border-radius: calc(var(--r-input, 12px) * var(--corner-k, 1));
+  border-radius: calc(25px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border);
   background: var(--sheet-well-bg);
+  transition: border-radius 0.14s ease, border-color 0.14s ease;
 }
 
-#drawer .dr-composer:focus-within {
+#drawer .dr-composer[data-multiline="true"] {
+  align-items: flex-end;
+  border-radius: calc(18px * var(--corner-k, 1));
+}
+
+#drawer .dr-composer:has(> textarea:focus) {
   outline: 1.5px solid var(--selected-accent-bar, var(--ink-primary));
   outline-offset: 0;
 }
@@ -210,7 +222,7 @@
   background: color-mix(in srgb, var(--ink-primary) 16%, transparent);
 }
 
-#drawer .dr-attach:focus-within {
+#drawer .dr-attach:has(> input:focus-visible) {
   outline: 2px solid var(--selected-accent-bar, var(--ink-primary));
   outline-offset: 1px;
 }
@@ -253,11 +265,29 @@
 #drawer .dr-composer textarea {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 44px;
+  max-height: 116px;
+  height: 44px;
   border: 0;
   background: transparent;
-  padding: 6px 4px;
+  padding: 10px 2px;
+  margin: 0;
+  box-sizing: border-box;
+  font: 450 16px/24px var(--font-ui, var(--font-sans));
+  letter-spacing: 0;
   border-radius: 0;
   outline: none;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#drawer .dr-composer textarea::placeholder {
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--ink-muted);
+  opacity: 1;
 }
 
 #drawer .dr-composer textarea:focus {
@@ -265,7 +295,7 @@
 }
 
 #drawer[data-mode="answer"] .dr-composer {
-  padding: 4px 6px;
+  padding: 2px 10px;
 }
 
 /* =========================================================================
@@ -566,20 +596,10 @@
   -webkit-user-select: text;
 }
 
-/* Sharp-corner theme overrides: 8-Bit & Terminal */
+/* Sharp-corner theme overrides: 8-Bit & Terminal (strict 0px corners) */
 html[data-design]:is([data-design="eight"], [data-design="terminal"]) #drawer :is(
   .dr-composer,
-  .dr-attach,
-  .dr-attach-status,
-  .staged-item,
-  .staged-badge,
-  .staged-remove
-) {
-  corner-shape: round;
-}
-
-html[data-design="eight"] #drawer :is(
-  .dr-composer,
+  .dr-composer[data-multiline="true"],
   .dr-attach,
   .dr-attach-status,
   .staged-item,
@@ -587,17 +607,7 @@ html[data-design="eight"] #drawer :is(
   .staged-remove
 ) {
   border-radius: 0;
-}
-
-html[data-design="terminal"] #drawer :is(
-  .dr-composer,
-  .dr-attach,
-  .dr-attach-status,
-  .staged-item,
-  .staged-badge,
-  .staged-remove
-) {
-  border-radius: 2px;
+  corner-shape: round;
 }
 
 html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(

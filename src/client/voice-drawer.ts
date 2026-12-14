@@ -54,7 +54,8 @@ export interface DrawerEls {
   /** Sheet heading and textarea label (retitled in per-question answer mode; optional for tests). */
   title?: HTMLElement | null;
   label?: HTMLElement | null;
-  /** Comment attachment controls (optional for embedders / unit tests). */
+  /** Comment attachment & composer controls (optional for embedders / unit tests). */
+  composer?: HTMLElement | null;
   attachBtn?: HTMLElement | null;
   attachInput?: HTMLInputElement | null;
   staging?: HTMLElement | null;
@@ -79,6 +80,7 @@ export function drawerElements(): DrawerEls {
     stale: document.getElementById("drawerStale"),
     title: document.getElementById("drawerTitle"),
     label: document.querySelector<HTMLElement>("#drawer .dr-label"),
+    composer: document.getElementById("commentComposer"),
     attachBtn: document.getElementById("commentAttach"),
     attachInput: document.getElementById("commentAttachInput") as HTMLInputElement | null,
     staging: document.getElementById("commentStaging"),
@@ -154,8 +156,19 @@ export class VoiceDrawer {
     els.noteSave.addEventListener("click", () => this.saveNote());
     els.noteClear.addEventListener("click", () => this.clearNote());
     els.send.addEventListener("click", () => this.submit());
-    els.input.addEventListener("input", () => this.refreshSend());
+    els.input.addEventListener("input", () => {
+      this.fitInput();
+      this.refreshSend();
+    });
+    els.input.addEventListener("paste", () => {
+      queueMicrotask(() => this.fitInput());
+    });
     els.input.addEventListener("keydown", (e) => this.handleShortcut(e));
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("resize", () => {
+        if (this.isOpen) this.fitInput();
+      });
+    }
     els.drawer.addEventListener("keydown", (e) => {
       if (!this.isOpen) return;
       const target = e.target as Element | null;
@@ -176,10 +189,47 @@ export class VoiceDrawer {
       textEl: els.voiceText,
       inputEl: els.input,
       getLang: speechLang,
-      onTranscript: () => this.refreshSend(),
+      onTranscript: () => {
+        this.fitInput();
+        this.refreshSend();
+      },
       ...(speechCtor !== undefined ? { ctor: speechCtor } : {}),
     });
     this.bindAttachments();
+  }
+
+  /**
+   * Auto-grows `#commentInput` cleanly from 1 line (44px) up to 4 lines (then scrolls inside).
+   * Toggles `data-multiline="true"` on `#commentComposer` once content exceeds 1 line so the
+   * composer switches from a vertically centered 1-line capsule to a bottom-aligned multi-line box.
+   */
+  fitInput(): void {
+    const inp = this.els.input;
+    const composer = this.els.composer ?? inp.closest?.<HTMLElement>(".dr-composer") ?? null;
+    if (!inp.style) return;
+
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(inp) : null;
+    const lineH = Number.parseFloat(cs?.lineHeight ?? "") || 24;
+    const padTop = Number.parseFloat(cs?.paddingTop ?? "") || 10;
+    const padBot = Number.parseFloat(cs?.paddingBottom ?? "") || 10;
+    const padY = padTop + padBot;
+    const oneLine = Math.max(44, Math.round(lineH + padY));
+    const max4Lines = Math.round(lineH * 4 + padY);
+
+    if (!inp.value) {
+      inp.style.height = `${oneLine}px`;
+      inp.style.overflowY = "hidden";
+      if (composer) composer.dataset.multiline = "false";
+      return;
+    }
+
+    inp.style.height = "auto";
+    const measured = typeof inp.scrollHeight === "number" && inp.scrollHeight > 0 ? inp.scrollHeight : oneLine;
+    const clamped = Math.max(oneLine, Math.min(measured, max4Lines));
+    const isMultiline = clamped > oneLine + 4 || inp.value.includes("\n");
+    inp.style.height = `${clamped}px`;
+    inp.style.overflowY = measured > max4Lines + 1 ? "auto" : "hidden";
+    if (composer) composer.dataset.multiline = isMultiline ? "true" : "false";
   }
 
   private canAttach(): boolean {
@@ -202,10 +252,28 @@ export class VoiceDrawer {
     const input = this.els.attachInput;
     if (!input) return;
 
+    const releaseAttachFocus = () => {
+      if (typeof input.blur === "function") input.blur();
+      // Native OS file pickers on macOS/Android can restore focus to <input type="file">
+      // one frame after change/cancel; blur again on the next frame so no ring lingers.
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (typeof document !== "undefined" && document.activeElement === input && typeof input.blur === "function") {
+            input.blur();
+          }
+        });
+      }
+    };
+
     input.addEventListener("change", () => {
       const files = input.files ? Array.from(input.files) : [];
       input.value = "";
+      releaseAttachFocus();
       if (files.length > 0) void this.addFiles(files);
+    });
+
+    input.addEventListener("cancel", () => {
+      releaseAttachFocus();
     });
 
     const onPaste = (event: ClipboardEvent) => {
@@ -661,6 +729,12 @@ export class VoiceDrawer {
     markBackdropOpened(this.els.backdrop);
     if (wasHidden) this.onOpen?.();
     document.body.classList.add("sheet-open");
+    this.fitInput();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (this.isOpen) this.fitInput();
+      });
+    }
     this.refreshSend();
   }
 
@@ -691,6 +765,7 @@ export class VoiceDrawer {
     this.els.input.value = "";
     this.selected.clear();
     this.clearAttachments();
+    this.fitInput();
     this.saveNote();
   }
 
@@ -725,6 +800,7 @@ export class VoiceDrawer {
     if (this.selected.has(label)) this.selected.delete(label);
     else this.selected.add(label);
     btn.setAttribute("aria-pressed", String(this.selected.has(label)));
+    this.fitInput();
     this.refreshSend();
   }
 
@@ -771,6 +847,8 @@ export class VoiceDrawer {
     }
     this.clearAttachments();
     this.clearDraft();
+    this.els.input.value = "";
+    this.fitInput();
     this.submitting = false;
     this.hide();
   }

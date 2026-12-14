@@ -551,7 +551,7 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
     }
   });
 
-  test("Built index.html has native <label> + full-bleed <input type=file> for #commentAttach (Android APK v0.4.0 safe)", () => {
+  test("Built index.html has native <label> + full-bleed <input type=file> for #commentAttach (Android APK v0.4.0 safe) and 1-line initial composer", () => {
     const root = resolve(import.meta.dir, "../..");
     const html = readFileSync(join(root, "public/index.html"), "utf8");
     const match = /<label id="commentAttach"[^>]*>([\s\S]*?)<\/label>/.exec(html);
@@ -562,6 +562,173 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
     expect(inner).toContain("multiple");
     expect(inner).toContain('accept="image/*,application/pdf,text/plain,.md,.json"');
     expect(inner).not.toMatch(/\bhidden\b/);
+    expect(html).toContain('<div class="dr-composer" id="commentComposer" data-multiline="false">');
+    expect(html).toMatch(/<textarea id="commentInput"[^>]*rows="1"/);
+
+    // Built CSS uses keyboard-only :has(> input:focus-visible) instead of :focus-within on #drawer .dr-attach
+    const css = readFileSync(join(root, "public/styles.css"), "utf8");
+    expect(css).toContain("#drawer .dr-attach:has(> input:focus-visible)");
+    expect(css).not.toContain("#drawer .dr-attach:focus-within");
+  });
+
+  test("VoiceDrawer blurs #commentAttachInput on file picker change and cancel so no focus ring lingers", async () => {
+    const dom = installMiniDom({ language: "ja-JP" });
+    try {
+      const { VoiceDrawer } = await import("../../src/client/voice-drawer");
+      const mk = (tag: string) => dom.document.createElement(tag) as any;
+      const attachBtn = mk("label");
+      const attachInput = mk("input");
+      let blurCount = 0;
+      attachInput.blur = () => {
+        blurCount++;
+      };
+      attachInput.files = [];
+      attachBtn.append(attachInput);
+      const backdrop = mk("div");
+      backdrop.hidden = true;
+      const drawerEl = mk("div");
+      backdrop.append(drawerEl);
+
+      new VoiceDrawer(
+        {
+          backdrop,
+          drawer: drawerEl,
+          title: mk("h2"),
+          label: mk("label"),
+          target: mk("div"),
+          stale: mk("div"),
+          chips: mk("div"),
+          input: mk("textarea"),
+          voiceBtn: mk("button"),
+          voiceText: mk("span"),
+          voiceStatus: mk("div"),
+          noteSave: mk("button"),
+          noteClear: mk("button"),
+          send: mk("button"),
+          close: mk("button"),
+          attachBtn,
+          attachInput,
+        },
+        () => {},
+        () => {},
+        () => {},
+        undefined,
+        null,
+      );
+
+      attachInput.dispatchEvent({ type: "change" });
+      expect(blurCount).toBe(1);
+      attachInput.dispatchEvent({ type: "cancel" });
+      expect(blurCount).toBe(2);
+    } finally {
+      dom.restore();
+    }
+  });
+
+  test("VoiceDrawer.fitInput() starts at 1 line, grows progressively up to 4 lines, scrolls past 4 lines, and resets on clear", async () => {
+    const dom = installMiniDom({ language: "ja-JP" });
+    try {
+      const { VoiceDrawer } = await import("../../src/client/voice-drawer");
+      const mk = (tag: string) => dom.document.createElement(tag) as any;
+      const composer = mk("div");
+      composer.className = "dr-composer";
+      composer.dataset.multiline = "false";
+      const input = mk("textarea");
+      input.value = "";
+      let simScrollHeight = 44;
+      Object.defineProperty(input, "scrollHeight", {
+        get: () => simScrollHeight,
+        configurable: true,
+      });
+      composer.append(input);
+      const backdrop = mk("div");
+      backdrop.hidden = true;
+      const drawerEl = mk("div");
+      drawerEl.append(composer);
+      backdrop.append(drawerEl);
+
+      const drawer = new VoiceDrawer(
+        {
+          backdrop,
+          drawer: drawerEl,
+          title: mk("h2"),
+          label: mk("label"),
+          target: mk("div"),
+          stale: mk("div"),
+          chips: mk("div"),
+          composer,
+          input,
+          voiceBtn: mk("button"),
+          voiceText: mk("span"),
+          voiceStatus: mk("div"),
+          noteSave: mk("button"),
+          noteClear: mk("button"),
+          send: mk("button"),
+          close: mk("button"),
+        },
+        () => {},
+        () => {},
+        () => {},
+        undefined,
+        null,
+      );
+
+      // 1) Empty initial open -> 1-line 44px, multiline=false
+      drawer.open(undefined, "");
+      expect(input.style.height).toBe("44px");
+      expect(input.style.overflowY).toBe("hidden");
+      expect(composer.dataset.multiline).toBe("false");
+
+      // 2) Single short line -> stays 44px, multiline=false
+      input.value = "短いコメント";
+      simScrollHeight = 44;
+      drawer.fitInput();
+      expect(input.style.height).toBe("44px");
+      expect(input.style.overflowY).toBe("hidden");
+      expect(composer.dataset.multiline).toBe("false");
+
+      // 3) 2 lines -> 68px, multiline=true, overflow hidden
+      input.value = "1行目\n2行目";
+      simScrollHeight = 68;
+      drawer.fitInput();
+      expect(input.style.height).toBe("68px");
+      expect(input.style.overflowY).toBe("hidden");
+      expect(composer.dataset.multiline).toBe("true");
+
+      // 4) 3 lines -> 92px, multiline=true, overflow hidden
+      input.value = "1行目\n2行目\n3行目";
+      simScrollHeight = 92;
+      drawer.fitInput();
+      expect(input.style.height).toBe("92px");
+      expect(input.style.overflowY).toBe("hidden");
+      expect(composer.dataset.multiline).toBe("true");
+
+      // 5) 4 lines -> 116px cap, overflow hidden
+      input.value = "1行目\n2行目\n3行目\n4行目";
+      simScrollHeight = 116;
+      drawer.fitInput();
+      expect(input.style.height).toBe("116px");
+      expect(input.style.overflowY).toBe("hidden");
+      expect(composer.dataset.multiline).toBe("true");
+
+      // 6) 6 lines -> stays capped at 116px and enables internal scroll
+      input.value = "1\n2\n3\n4\n5\n6";
+      simScrollHeight = 164;
+      drawer.fitInput();
+      expect(input.style.height).toBe("116px");
+      expect(input.style.overflowY).toBe("auto");
+      expect(composer.dataset.multiline).toBe("true");
+
+      // 7) Clearing value -> immediately resets back to 1-line 44px
+      input.value = "";
+      simScrollHeight = 44;
+      drawer.fitInput();
+      expect(input.style.height).toBe("44px");
+      expect(input.style.overflowY).toBe("hidden");
+      expect(composer.dataset.multiline).toBe("false");
+    } finally {
+      dom.restore();
+    }
   });
 
   test("History Detail DOM renderer displays path-free attachments and routes image/PDF/text clicks safely", async () => {
