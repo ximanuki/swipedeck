@@ -2,7 +2,7 @@
 
 import { bindBackdropDismiss } from "../backdrop";
 import type { Card } from "../../shared/types";
-import { setSheetAvatar } from "../avatars";
+import { resolveAgentDisplayName, setSheetAvatar } from "../avatars";
 import { renderOriginal, type SourceSelection } from "../card-view";
 import { $ } from "../dom";
 import { hideSheet, registerSheet, showSheet } from "./base";
@@ -28,7 +28,7 @@ export function openOriginal(card: Card): void {
   sheet.style.transform = "";
   sheet.style.transition = "";
   sheet.style.removeProperty("translate");
-  $("origTitle").textContent = t("original.title", { bot: card.botName, n: card.itemNumber });
+  $("origTitle").textContent = t("original.title", { bot: resolveAgentDisplayName(card.botName), n: card.itemNumber });
   setSheetAvatar(document.querySelector("#origSheet > .dr-head"), card.botName);
   renderOriginal($("origBody"), card, selection);
   $("origBody").scrollTop = 0;

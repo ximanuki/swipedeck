@@ -5,7 +5,7 @@ import { bindBackdropDismiss } from "../backdrop";
 import type { AnswerPick, Card, Direction } from "../../shared/types";
 import { choiceForPick, HOLD_MS, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../../shared/answer";
 import { $ } from "../dom";
-import { avatarImg } from "../avatars";
+import { avatarImg, resolveAgentDisplayName } from "../avatars";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { t } from "../i18n";
@@ -87,7 +87,7 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
   recipient.replaceChildren();
   if (!recipient.hidden) {
     const name = document.createElement("b");
-    name.textContent = card.botName;
+    name.textContent = resolveAgentDisplayName(card.botName);
     recipient.append(avatarImg(card.botName, "bot-av-sheet"), name, "#" + card.itemNumber);
   }
   const list = $("holdList");

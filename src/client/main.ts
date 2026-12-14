@@ -9,7 +9,7 @@ import { annotateTerms } from "../shared/clarify";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
 import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
-import { setAvatars, setSheetAvatar } from "./avatars";
+import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
@@ -47,6 +47,7 @@ import { initNavigator } from "./navigator";
 import { showLatestReceipt } from "./codex-receipt";
 import { initHistorySheet, openHistory, updateHistoryReceipts } from "./sheets/history";
 import { renderLedBar, updateRailFade } from "./rail";
+import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initAgentDialog } from "./agent-dialog";
 import { SnoozeStore, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
@@ -674,7 +675,24 @@ function syncOpenTargets(): void {
 // Sheets
 // ---------------------------------------------------------------------------
 initSheets({ fx, drawerOpen: () => drawer.isOpen });
-const settingsBackdrop = initSettingsSheet({ fx, lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0), openLexicon });
+const railPrefsUi = initRailPrefsUi({
+  state,
+  fx,
+  isDemo: () => summaryMode === "demo",
+  onChange: () => {
+    if (loaded) render();
+  },
+});
+const settingsBackdrop = initSettingsSheet({
+  fx,
+  lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0),
+  openLexicon,
+  onSettingsOpen: () => {
+    railPrefsUi.render();
+    void railPrefsUi.syncFromServer();
+  },
+  onSettingsSync: () => railPrefsUi.render(),
+});
 const historyBackdrop = initHistorySheet();
 initThemeEditor(fx);
 const conversations = initAgentDialog({
@@ -843,7 +861,7 @@ function renderCard(card: Card | undefined): void {
   cardBack2.hidden = state.remaining() < 3;
   cardEl.dataset.cardId = card.id;
   cardEl.dataset.mode = card.mode;
-  cardEl.setAttribute("aria-label", t("card.tapDecisionAria", { bot: card.botName, n: card.itemNumber, title: card.title }));
+  cardEl.setAttribute("aria-label", t("card.tapDecisionAria", { bot: resolveAgentDisplayName(card.botName), n: card.itemNumber, title: card.title }));
   const key = [card.id, card.eventId ?? "", uiOf(card).step].join("|");
   const sameView = cardEl.dataset.renderKey === key;
   const focused = sameView && cardEl.contains(document.activeElement)
@@ -1416,6 +1434,7 @@ $("refreshQueue").addEventListener("click", () => {
   cancelActiveHold();
   stopInlineAudio();
   fx.lockTick();
+  void railPrefsUi.syncFromServer();
   void load();
 });
 document.getElementById("headerSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
@@ -1602,6 +1621,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     for (const incoming of data.cards) annotateTerms(incoming, lexiconEntries());
     if (data.demoMode !== undefined) summaryMode = data.demoMode ? "demo" : "live";
     awaitingBot = data.awaitingBot ?? 0;
+    if (data.railPrefs) railPrefsUi.applyQueuePrefs(data.railPrefs);
     setAvatars(data.bots, data.botAvatars);
     let added: Card[] = [];
     if (!loaded) {
@@ -1684,4 +1704,5 @@ document.addEventListener("swipedeck:locale", () => {
   syncSettingsUi();
 });
 
+void railPrefsUi.syncFromServer();
 void load();

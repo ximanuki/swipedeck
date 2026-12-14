@@ -15,7 +15,7 @@ import type {
   HistorySource,
 } from "../shared/types";
 import { fetchHistoryDetail } from "./api";
-import { avatarImg } from "./avatars";
+import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { receiptView } from "./codex-receipt";
 import { $ } from "./dom";
@@ -123,7 +123,7 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
   src.textContent = record.source === "sandbox" ? t("history.source.sandbox") : (SOURCE_LABEL[record.source] ?? record.source);
   const who = document.createElement("b");
   who.className = "hd-who";
-  who.textContent = record.agent ? `${record.agent} #${record.itemNumber}` : `#${record.itemNumber}`;
+  who.textContent = record.agent ? `${resolveAgentDisplayName(record.agent)} #${record.itemNumber}` : `#${record.itemNumber}`;
   const kind = document.createElement("span");
   kind.className = `hd-kind-badge kind-${record.kind}`;
   kind.textContent = t(KIND_KEY[record.kind]);

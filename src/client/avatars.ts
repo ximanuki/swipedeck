@@ -1,13 +1,22 @@
-// Bot pictures: Orca mascots, official AI agent logos (theme-aware via ?theme=light|dark),
-// and fallback initial tiles, served same-origin by /api/bot-avatar/<name>.
-// The server answers every valid name with an image (mascot, upload, emoji, official agent icon,
-// or an initial tile), so an <img> here never shows a broken picture.
+// Bot pictures & display-name resolution: user-customized avatars/names (from rail-prefs overrides),
+// Orca mascots, official AI agent logos (theme-aware via ?theme=light|dark), and fallback initial tiles.
+// Never uses innerHTML; custom avatar load errors fall back safely to the built-in avatar.
 
+import {
+  cloneOverrides,
+  normalizeAgentKey,
+  resolveCustomAvatarUrl,
+  resolveDisplayName,
+  type RailAgentOverride,
+} from "../shared/rail-prefs";
 import type { BotAvatarInfo, BotAvatarKind, BotStatus } from "../shared/types";
 
 export type AvatarTheme = "dark" | "light";
 
 const known = new Map<string, BotAvatarInfo>();
+let overridesMap: Record<string, RailAgentOverride> = {};
+/** In-memory local avatar overrides used strictly in isolated demo mode (never touches server disk). */
+const demoLocalAvatars = new Map<string, string>();
 let themeListenerBound = false;
 
 /** Active UI surface polarity for theme-aware official AI agent logos. */
@@ -36,6 +45,71 @@ function bindThemeSync(): void {
   });
 }
 
+/** Returns user-customized display name for `name` if set, else the original `name` (plain text only). */
+export function resolveAgentDisplayName(name: string): string {
+  return resolveDisplayName(name, overridesMap);
+}
+
+/** Returns true when a custom avatar image (server or demo-local) is currently active for `name`. */
+export function hasCustomAgentAvatar(name: string): boolean {
+  const key = normalizeAgentKey(name);
+  if (demoLocalAvatars.has(key)) return true;
+  return resolveCustomAvatarUrl(name, overridesMap) !== null;
+}
+
+/** Built-in default avatar URL for `name` (ignoring user custom avatar overrides; used as onerror fallback). */
+export function defaultAvatarUrl(name: string, theme: AvatarTheme = currentAvatarTheme()): string {
+  const hit = known.get(name);
+  const base = hit?.avatarUrl ?? `/api/bot-avatar/${encodeURIComponent(name)}`;
+  const kind: BotAvatarKind | undefined = hit?.avatarKind;
+  if (kind && kind !== "agent") return base;
+  return appendTheme(base, theme);
+}
+
+export function avatarUrl(name: string, theme: AvatarTheme = currentAvatarTheme()): string {
+  const key = normalizeAgentKey(name);
+  const demoUrl = demoLocalAvatars.get(key);
+  if (demoUrl) return demoUrl;
+  const custom = resolveCustomAvatarUrl(name, overridesMap);
+  if (custom) return custom;
+  return defaultAvatarUrl(name, theme);
+}
+
+function syncMountedAvatars(): void {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+  const theme = currentAvatarTheme();
+  for (const img of document.querySelectorAll<HTMLImageElement>("img.bot-av[data-bot]")) {
+    const name = img.dataset.bot;
+    if (!name) continue;
+    const isCustom = hasCustomAgentAvatar(name);
+    delete img.dataset.customFallback;
+    if (isCustom) {
+      img.dataset.kind = "custom";
+    } else {
+      const info = known.get(name);
+      if (info) img.dataset.kind = info.avatarKind;
+      else delete img.dataset.kind;
+    }
+    const next = avatarUrl(name, theme);
+    if (img.getAttribute("src") !== next) img.src = next;
+  }
+}
+
+/** Applies persisted or local per-agent displayName / avatarId overrides and updates mounted avatars in place. */
+export function setAgentOverrides(overrides: Readonly<Record<string, RailAgentOverride>> | undefined): void {
+  overridesMap = cloneOverrides(overrides) ?? {};
+  syncMountedAvatars();
+}
+
+/** Demo-mode only: binds or clears a local data URL avatar without touching the server. */
+export function setDemoLocalAvatar(name: string, dataUrl: string | null): void {
+  const key = normalizeAgentKey(name);
+  if (!key) return;
+  if (dataUrl) demoLocalAvatars.set(key, dataUrl);
+  else demoLocalAvatars.delete(key);
+  syncMountedAvatars();
+}
+
 /** Re-points mounted theme-aware agent avatars when the user toggles Light/Dark mode. */
 export function refreshAgentAvatars(theme: AvatarTheme = currentAvatarTheme()): void {
   if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
@@ -45,7 +119,7 @@ export function refreshAgentAvatars(theme: AvatarTheme = currentAvatarTheme()): 
     if (kind && kind !== "agent") continue;
     const name = img.dataset.bot;
     if (!name) continue;
-    const next = avatarUrl(name, theme);
+    const next = img.dataset.customFallback === "1" ? defaultAvatarUrl(name, theme) : avatarUrl(name, theme);
     if (img.getAttribute("src") !== next) img.src = next;
   }
 }
@@ -58,41 +132,50 @@ export function setAvatars(bots: BotStatus[], extra: Record<string, BotAvatarInf
   // A user may change an avatar without editing their question. Update
   // existing images in place so a queue refresh never cancels a hold.
   if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+  const theme = currentAvatarTheme();
   for (const img of document.querySelectorAll<HTMLImageElement>("img.bot-av[data-bot]")) {
     const name = img.dataset.bot;
-    const info = name && known.get(name);
-    if (!name || !info) continue; // a pending reply may already have left the queue
+    if (!name) continue;
+    if (hasCustomAgentAvatar(name) && img.dataset.customFallback !== "1") {
+      img.dataset.kind = "custom";
+      const nextCustom = avatarUrl(name, theme);
+      if (img.getAttribute("src") !== nextCustom) img.src = nextCustom;
+      continue;
+    }
+    const info = known.get(name);
+    if (!info) continue; // a pending reply may already have left the queue
     img.dataset.kind = info.avatarKind;
-    const next = avatarUrl(name);
+    const next = defaultAvatarUrl(name, theme);
     if (img.getAttribute("src") !== next) img.src = next;
   }
-}
-
-export function avatarUrl(name: string, theme: AvatarTheme = currentAvatarTheme()): string {
-  const hit = known.get(name);
-  const base = hit?.avatarUrl ?? `/api/bot-avatar/${encodeURIComponent(name)}`;
-  const kind: BotAvatarKind | undefined = hit?.avatarKind;
-  // Orca mascots, uploads, emojis, and pastel fallbacks are theme-independent; official agent icons adapt to Light/Dark.
-  if (kind && kind !== "agent") return base;
-  return appendTheme(base, theme);
 }
 
 /**
  * A decorative bot picture. `cls` sets the size (bot-av-rail / -card / -sheet / -mini / -hist / -qz).
  * `stacked` pictures overlap each other (ALL cluster) and carry no alt, only aria-hidden.
+ * If a custom avatar image fails to load, falls back cleanly to the built-in default avatar.
  */
 export function avatarImg(name: string, cls: string, stacked = false): HTMLImageElement {
   bindThemeSync();
   const img = document.createElement("img");
   img.className = `bot-av ${cls}`;
+  const isCustom = hasCustomAgentAvatar(name);
   img.src = avatarUrl(name);
   if (!stacked) img.alt = "";
   img.setAttribute("aria-hidden", "true");
   img.decoding = "async";
   img.draggable = false;
   img.dataset.bot = name;
-  const kind = known.get(name)?.avatarKind;
+  const kind = isCustom ? "custom" : known.get(name)?.avatarKind;
   if (kind) img.dataset.kind = kind;
+  img.addEventListener("error", () => {
+    if (img.dataset.kind !== "custom" || img.dataset.customFallback === "1") return;
+    img.dataset.customFallback = "1";
+    const fallbackKind = known.get(name)?.avatarKind;
+    if (fallbackKind) img.dataset.kind = fallbackKind;
+    else delete img.dataset.kind;
+    img.src = defaultAvatarUrl(name);
+  });
   return img;
 }
 

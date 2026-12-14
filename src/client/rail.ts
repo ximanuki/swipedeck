@@ -3,7 +3,7 @@
 // with edge fades while it overflows horizontally. DOM only (createElement / NS).
 
 import { resolveBotMotion } from "../shared/rail-motion";
-import { avatarImg } from "./avatars";
+import { avatarImg, avatarUrl, resolveAgentDisplayName } from "./avatars";
 import { $ } from "./dom";
 import { getLocale, t } from "./i18n";
 import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
@@ -58,9 +58,10 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   const snapshot: RailSnapshot = railSnapshots.get(ledbar) ?? { key: "", filter: onFilter };
   snapshot.contact = contact;
   snapshot.filter = onFilter;
-  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, entries.map(({ bot, count }) => {
+  const total = state.unsnoozed().length;
+  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
     const m = resolveBotMotion(bot);
-    return [bot.name, bot.paused, bot.inProgress, m.kind, m.workerCount, count, bot.avatarUrl, bot.avatarKind];
+    return [bot.name, resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible];
   })]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
@@ -74,7 +75,6 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     return;
   }
 
-  const total = state.unsnoozed().length;
   const all = document.createElement("button");
   all.type = "button";
   all.className = "led led-all";
@@ -100,7 +100,8 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   ledbar.appendChild(all);
 
   let activeBtn: HTMLButtonElement | null = null;
-  for (const { bot, count: n } of entries) {
+  for (const entry of entries) {
+    const { bot, count: n, origin, offline, temporarilyVisible } = entry;
     const isSelected = state.filterBot === bot.name;
     const motion = resolveBotMotion(bot);
     const working = motion.working;
@@ -114,6 +115,9 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.dataset.working = String(working);
     b.dataset.motion = motion.kind;
     b.dataset.workers = String(motion.workerCount);
+    b.dataset.origin = origin;
+    if (offline) b.dataset.offline = "true";
+    if (temporarilyVisible) b.dataset.tempVisible = "true";
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
     b.setAttribute("aria-pressed", String(isSelected));
     const statuses: string[] = [];
@@ -122,7 +126,10 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     else if (motion.kind === "worker") statuses.push(t("rail.status.worker", { n: motion.workerCount }));
     else if (motion.kind === "self") statuses.push(t("rail.status.self"));
     if (bot.paused) statuses.push(t("rail.status.paused"));
-    const title = bot.name + " · " + (statuses.join(" · ") || t("rail.status.idle"));
+    if (offline && n === 0) statuses.push(t("rail.status.offline"));
+    if (temporarilyVisible) statuses.push(t("rail.status.tempVisible"));
+    const displayName = resolveAgentDisplayName(bot.name);
+    const title = displayName + " · " + (statuses.join(" · ") || t("rail.status.idle"));
     b.title = title;
     b.setAttribute("aria-label", title + t(contact ? "chat.hint" : "rail.filterHint"));
     if (contact) {
@@ -140,7 +147,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     else if (motion.kind === "both") face.appendChild(bothOrbitSvg());
     const name = document.createElement("span");
     name.className = "name";
-    name.textContent = bot.name;
+    name.textContent = displayName;
     b.append(face, name);
     if (n > 0 || isSelected) {
       const c = document.createElement("span");

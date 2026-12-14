@@ -1,6 +1,6 @@
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import type { Card } from "../shared/types";
-import { avatarImg } from "./avatars";
+import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { $ } from "./dom";
 import { t } from "./i18n";
 import { icon, sourceIcon } from "./icons";
@@ -81,7 +81,7 @@ export function initNavigator(d: Navigation) {
       if (card.risk.irreversible) head.append(icon("lock"));
       const info = label("nav-info", "");
       const meta = label("nav-preview", "");
-      meta.append(label("nav-name", card.botName), label("nav-number", "#" + card.itemNumber));
+      meta.append(label("nav-name", resolveAgentDisplayName(card.botName)), label("nav-number", "#" + card.itemNumber));
       info.append(head, meta);
       b.title = preview(card);
       const face = avatarImg(card.botName, "nav-av");

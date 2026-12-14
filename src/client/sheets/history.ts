@@ -5,7 +5,7 @@ import { isValidBotName } from "../../shared/bot-name";
 import type { HistoryKind, HistoryRecord, HistorySource } from "../../shared/types";
 import { receiptView } from "../codex-receipt";
 import { fetchHistory } from "../api";
-import { avatarImg } from "../avatars";
+import { avatarImg, resolveAgentDisplayName } from "../avatars";
 import { t } from "../i18n";
 import { bindBackdropDismiss } from "../backdrop";
 import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
@@ -67,7 +67,7 @@ export function historyRow(
   badge.textContent = r.source === "sandbox" ? t("history.source.sandbox") : SOURCE_LABEL[r.source] ?? r.source;
   const who = document.createElement("b");
   who.className = "hist-who";
-  who.textContent = `${r.agent} #${r.itemNumber}`;
+  who.textContent = `${resolveAgentDisplayName(r.agent)} #${r.itemNumber}`;
   const when = document.createElement("time");
   when.className = "hist-time";
   when.dateTime = new Date(r.answeredAt).toISOString();

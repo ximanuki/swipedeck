@@ -16,7 +16,7 @@ import {
 import { resolveBotMotion, type RailMotionKind } from "../shared/rail-motion";
 import type { Card, HistoryResponse, MediaAsset } from "../shared/types";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
-import { avatarImg } from "./avatars";
+import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { $ } from "./dom";
@@ -107,6 +107,11 @@ export function initAgentDialog(d: DialogOptions) {
   let lastFaceRingKind: RailMotionKind | "" = "";
   let lastWorkerListSig = "";
   const channel = () => data?.channels.find(c => c.key === data?.selected);
+  const isOfflineExternal = () => {
+    if (viewing !== "live" || !origin) return false;
+    const bot = d.state.bots.find(b => b.name === origin!.agent);
+    return bot?.origin === "external" && bot.offline === true && channel()?.state !== "open";
+  };
   const draftKey = () => data?.selected && JSON.stringify([viewing,data.agent,data.selected]);
   const attachments = new ChatAttachmentsController({
     dialog,
@@ -149,27 +154,35 @@ export function initAgentDialog(d: DialogOptions) {
   };
   const enable = () => {
     const key = draftKey();
+    const offlineExt = isOfflineExternal();
     const lock = !key || pending.has(key);
     const lost = key && uncertain.get(key);
     const readyIds = attachments.readyIds(key);
     const uploading = attachments.isUploading(key);
     const hasContent = Boolean(draft.value.trim()) || readyIds.length > 0;
     const sameLost = Boolean(lost && draft.value.trim() === lost.text && sameIds(lost.attachmentIds, readyIds));
-    draft.readOnly = !!lock;
-    send.disabled = !!lock || uploading || !hasContent || sameLost || channel()?.state !== "open";
-    attachments.render(!!lock);
+    draft.disabled = offlineExt;
+    draft.readOnly = offlineExt || !!lock;
+    send.disabled = offlineExt || !!lock || uploading || !hasContent || sameLost || channel()?.state !== "open";
+    attachments.render(offlineExt || !!lock);
   };
   const editor = () => {
     const target = channel();
     const key = draftKey();
+    const offlineExt = isOfflineExternal();
     const blocked = !key || target?.state !== "open";
-    $("agentInput").hidden = blocked;
-    const agent = origin?.agent ?? "";
-    draft.placeholder = t("chat.draft",{agent});
+    const inputWrap = $("agentInput");
+    inputWrap.hidden = blocked && !offlineExt;
+    inputWrap.classList.toggle("is-offline-readonly", offlineExt);
+    if (offlineExt) dialog.dataset.offlineExternal = "true";
+    else delete dialog.dataset.offlineExternal;
+    const agent = origin?.agent ? resolveAgentDisplayName(origin.agent) : "";
+    draft.placeholder = offlineExt ? t("chat.offlineDraftPlaceholder") : t("chat.draft",{agent});
     draft.setAttribute("aria-label",draft.placeholder);
     send.setAttribute("aria-label",t("chat.send",{agent}));
     send.title = t("chat.send",{agent}) + " · " + t("chat.keyboard");
-    if (key && uncertain.has(key)) status.textContent = t("chat.unknown");
+    if (offlineExt) status.textContent = t("chat.offlineReadOnlyStatus");
+    else if (key && uncertain.has(key)) status.textContent = t("chat.unknown");
     else if (target?.state === "paused") status.textContent = t("chat.paused");
     else if (target?.state === "offline" || (!target && data?.unavailable)) status.textContent = t("chat.offline");
     else if (blocked) status.textContent = t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose");
@@ -274,8 +287,9 @@ export function initAgentDialog(d: DialogOptions) {
   const syncCount = () => {
     if (!dialog.open || !origin) return;
     const n = d.state.unsnoozed().filter(card => card.botName === origin!.agent).length;
-    queue.textContent = t("chat.queue",{n});
-    if (!n) queue.textContent = t("chat.activity");
+    const offlineExt = isOfflineExternal();
+    queue.disabled = offlineExt && n === 0;
+    queue.textContent = n ? t("chat.queue",{n}) : offlineExt ? t("rail.status.offline") : t("chat.activity");
     syncWorkerBar();
   };
   const paintFeed = (follow = false) => {
@@ -370,7 +384,7 @@ export function initAgentDialog(d: DialogOptions) {
         const order = same.map(o => o.key).sort().indexOf(c.key) + 1;
         return name + " · " + (c.home ? t("chat.home") : order);
       };
-      $("agentChannelTitle").textContent = target ? label(target) : (choose ? t("chat.choose") : t("qz.history"));
+      $("agentChannelTitle").textContent = target ? label(target) : (choose ? t("chat.choose") : isOfflineExternal() ? t("chat.offlineReadOnlyTitle") : t("qz.history"));
       if (!select.matches(":focus") || !background) {
         select.replaceChildren();
         if (choose) select.append(new Option(t("chat.choose"),""));
@@ -501,7 +515,7 @@ export function initAgentDialog(d: DialogOptions) {
     lastFaceRingKind = "";
     lastWorkerListSig = "";
     viewing = d.demo() ? "sample" : "live";
-    $("agentName").textContent = agent;
+    $("agentName").textContent = resolveAgentDisplayName(agent);
     $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
     $("agentMessages").setAttribute("aria-pressed","true");
     $("agentHistory").setAttribute("aria-pressed","false");
@@ -538,6 +552,9 @@ export function initAgentDialog(d: DialogOptions) {
     workerBar.hidden = true;
     workerList.hidden = true;
     workerList.replaceChildren();
+    delete dialog.dataset.offlineExternal;
+    draft.disabled = false;
+    $("agentInput").classList.remove("is-offline-readonly");
     draft.value = "";
     feed.replaceChildren();
   });

@@ -1,6 +1,8 @@
 // Shared types between the Bun server and the browser client.
 // Keep this file free of runtime imports so both sides can use it.
 
+import type { RailPrefs } from "./rail-prefs";
+
 /** How a card's 4 edges are assigned. */
 export type Mode = "fixed" | "dynamic";
 
@@ -258,6 +260,12 @@ export interface BotStatus {
   avatarUrl?: string;
   avatarColor?: string;
   avatarKind?: BotAvatarKind;
+  /** Rail origin: Orca bot vs external MCP / HTTP inbox agent. */
+  origin?: "orca" | "external";
+  /** Earliest contact epoch ms for external agent first-come-first-served ordering. */
+  firstSeenAt?: number;
+  /** True when a known external agent is currently offline (read-only history view). */
+  offline?: boolean;
 }
 
 export interface QueueResponse {
@@ -268,6 +276,8 @@ export interface QueueResponse {
   bots: BotStatus[];
   /** Pictures for every bot name on screen (bots + card owners), keyed by name. */
   botAvatars?: Record<string, BotAvatarInfo>;
+  /** Server-persisted bot rail ordering & visibility preferences. */
+  railPrefs?: RailPrefs;
   fetchedAt: number;
   errors: string[];
   /** LIVE: answered asks hidden until their bot moves them on (二重表示ガード). */

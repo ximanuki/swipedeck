@@ -11633,6 +11633,526 @@ html:is([data-design="eight"], [data-design="terminal"]) body :is(#origBody, #re
   border-radius: 0;
   corner-shape: round;
 }
+/* =========================================================================
+   ITEM #373: AGENT RAIL, DISPLAY/AVATAR CUSTOMIZATION & SETTINGS UI
+   ========================================================================= */
+
+/* Top rail: subtle offline & temporary-reappearance affordances (WCAG AA >= 5.0:1 across all themes) */
+#app > #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) {
+  opacity: 1;
+  color: color-mix(in srgb, var(--ink-primary) 82%, var(--canvas));
+  border: 1px dashed color-mix(in srgb, var(--border-strong) 82%, transparent);
+}
+#app > #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) .led-face {
+  opacity: 0.76;
+}
+#app > #ledbar .led[data-temp-visible="true"] {
+  border-color: color-mix(in srgb, var(--needs-you-orange) 62%, var(--border));
+}
+
+/* Custom uploaded avatar images fit cleanly and inherit container shape */
+.bot-av[data-kind="custom"] {
+  object-fit: cover;
+  display: block;
+}
+
+/* Settings section: Bot & Agent rail order, visibility, display name & avatar */
+#pref-rail .rp-intro {
+  margin: 0;
+  padding-inline: 5px;
+  font: 430 12.5px/1.55 var(--panel-type);
+  color: var(--panel-ink);
+  opacity: 0.78;
+  word-break: auto-phrase;
+  text-wrap: pretty;
+}
+
+#settingsSheet .rp-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#settingsSheet .rp-list.is-dragging-list {
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.rp-empty {
+  padding: 16px 15px;
+  font: 430 13px/1.5 var(--panel-type);
+  color: var(--panel-ink);
+  opacity: 0.76;
+}
+
+.rp-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--panel-ink);
+  background: transparent;
+  transition: transform 0.16s cubic-bezier(0.2, 0.85, 0.25, 1), background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.rp-row-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 58px;
+  min-width: 0;
+  padding: 7px 12px 7px 4px;
+}
+
+.rp-row + .rp-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 48px;
+  right: 12px;
+  height: 1px;
+  background: var(--panel-line);
+}
+
+.rp-list.is-dragging-list .rp-row.is-dragging {
+  z-index: 2;
+  transition: none;
+  background: var(--sheet-bg);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22), 0 0 0 1.5px var(--panel-active);
+}
+
+.rp-list.is-dragging-list .rp-row.is-dragging::before,
+.rp-list.is-dragging-list .rp-row.is-dragging + .rp-row::before {
+  opacity: 0;
+}
+
+.rp-drop-indicator {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--panel-active);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.rp-row[data-hidden="true"][data-temp-visible="false"] .rp-info {
+  opacity: 0.68;
+}
+
+/* Dedicated 44x44px left-edge drag grip handle: touch-action: none ONLY on handle so body scroll stays native */
+.rp-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: transparent;
+  color: color-mix(in srgb, var(--panel-ink) 78%, var(--sheet-bg));
+  cursor: grab;
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.rp-handle:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.rp-row.is-dragging .rp-handle {
+  cursor: grabbing;
+  color: var(--panel-ink);
+}
+
+.rp-grip-icon {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  display: block;
+}
+
+.rp-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rp-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rp-name {
+  font: 560 14px/1.3 var(--panel-type);
+  color: var(--panel-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rp-sub {
+  font: 500 11px/1.35 var(--panel-type);
+  color: var(--panel-ink);
+  opacity: 0.82;
+  white-space: nowrap;
+}
+
+.rp-temp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--panel-active);
+  color: var(--panel-label);
+  font: 650 10.5px/1.4 var(--panel-type);
+  white-space: nowrap;
+}
+
+/* 44x44px pencil edit trigger button */
+.rp-edit-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: transparent;
+  color: color-mix(in srgb, var(--panel-ink) 80%, var(--sheet-bg));
+  cursor: pointer;
+  flex: none;
+}
+
+.rp-edit-trigger[aria-expanded="true"] {
+  background: var(--panel-hit);
+  color: var(--panel-ink);
+  border-color: var(--panel-line);
+}
+
+.rp-edit-icon {
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  display: block;
+}
+
+/* 48x44px one-handed mobile toggle target */
+.rp-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 44px;
+  width: 48px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--panel-ink);
+  cursor: pointer;
+  flex: none;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+
+.rp-handle:focus-visible,
+.rp-edit-trigger:focus-visible,
+.rp-toggle-btn:focus-visible,
+.rp-reset-btn:focus-visible,
+.rp-edit-btn:focus-visible,
+.rp-name-input:focus-visible {
+  outline: 2px solid var(--panel-active);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .rp-handle:not(:disabled):hover,
+  .rp-edit-trigger:hover,
+  .rp-toggle-btn:hover {
+    background: var(--panel-hit);
+  }
+}
+
+/* Compact inline per-row edit panel (never a nested modal) */
+.rp-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 2px 12px 12px 14px;
+  padding: 12px;
+  border: 1px solid var(--panel-line);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--sheet-bg) 82%, var(--panel-well));
+  min-width: 0;
+}
+
+.rp-edit-avatar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rp-edit-preview {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--panel-line);
+  object-fit: cover;
+  flex: none;
+}
+
+.rp-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rp-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rp-edit-label {
+  font: 560 12px/1.35 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+.rp-name-input {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--panel-line);
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--panel-ink);
+  font: 460 14px/1.4 var(--panel-type);
+}
+
+.rp-name-input::placeholder {
+  color: color-mix(in srgb, var(--panel-ink) 56%, var(--sheet-bg));
+  opacity: 1;
+}
+
+.rp-edit-orig {
+  margin: -4px 0 0;
+  font: 450 11.5px/1.4 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 78%, var(--sheet-bg));
+  overflow-wrap: anywhere;
+}
+
+.rp-edit-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--signal-red) 14%, var(--sheet-bg));
+  color: var(--panel-ink);
+  border: 1px solid color-mix(in srgb, var(--signal-red) 45%, transparent);
+  font: 550 12px/1.45 var(--panel-type);
+}
+
+.rp-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rp-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 13px;
+  border: 1px solid var(--panel-line);
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--panel-well);
+  color: var(--panel-ink);
+  font: 560 13px/1.3 var(--panel-type);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rp-edit-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rp-edit-btn.rp-edit-save {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  border-color: var(--panel-active);
+}
+
+.rp-edit-btn.rp-edit-reset-one {
+  margin-inline-start: auto;
+}
+
+@media (hover: hover) {
+  .rp-edit-btn:not(:disabled):not(.rp-edit-save):hover {
+    background: var(--panel-hit);
+  }
+}
+
+.rp-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding-inline: 2px;
+}
+
+.rp-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 500 12px/1.4 var(--panel-type);
+  color: var(--panel-ink);
+  opacity: 0.82;
+}
+
+.rp-status[data-state="error"] {
+  color: var(--signal-red);
+  opacity: 1;
+}
+
+.rp-reset-btn {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--panel-line);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--panel-well);
+  color: var(--panel-ink);
+  font: 550 13px/1.3 var(--panel-type);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rp-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .rp-reset-btn:not(:disabled):hover {
+    background: var(--panel-hit);
+  }
+}
+
+@media (max-width: 374px) {
+  .rp-row-main {
+    padding: 6px 6px 6px 2px;
+    gap: 3px;
+  }
+  .rp-info {
+    gap: 8px;
+  }
+  .rp-name {
+    font-size: 13px;
+  }
+  .rp-toggle-btn {
+    width: 44px;
+    min-width: 44px;
+  }
+  .rp-editor {
+    margin: 2px 8px 10px 8px;
+    padding: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-row {
+    transition: none;
+  }
+}
+body[data-user-motion="off"] .rp-row {
+  transition: none;
+}
+
+/* Offline read-only dialog state */
+#agentDialog[data-offline-external="true"] .thread-input.is-offline-readonly {
+  opacity: 0.74;
+  border-style: dashed;
+  background: color-mix(in srgb, var(--ink-primary) 4%, transparent);
+}
+
+#agentDialog[data-offline-external="true"] .thread-input.is-offline-readonly textarea {
+  cursor: not-allowed;
+  color: var(--ink-secondary);
+}
+
+#agentDialog[data-offline-external="true"] .thread-status {
+  color: var(--ink-primary);
+  font-weight: 560;
+  padding: 6px 10px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--chat-low);
+}
+
+/* Sharp corners preserved on 8-Bit & Terminal themes */
+html[data-design="eight"] #pref-rail :is(.rp-list, .rp-row.is-dragging, .rp-handle, .rp-edit-trigger, .rp-toggle-btn, .rp-reset-btn, .rp-temp-badge, .rp-drop-indicator, .rp-editor, .rp-name-input, .rp-edit-btn, .rp-edit-error, .rp-edit-preview),
+html[data-design="terminal"] #pref-rail :is(.rp-list, .rp-row.is-dragging, .rp-handle, .rp-edit-trigger, .rp-toggle-btn, .rp-reset-btn, .rp-temp-badge, .rp-drop-indicator, .rp-editor, .rp-name-input, .rp-edit-btn, .rp-edit-error, .rp-edit-preview),
+html[data-design="eight"] .bot-av[data-kind="custom"],
+html[data-design="terminal"] .bot-av[data-kind="custom"],
+html[data-design="eight"] #agentDialog[data-offline-external="true"] .thread-status,
+html[data-design="terminal"] #agentDialog[data-offline-external="true"] .thread-status {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+html[data-design="eight"] #app > #ledbar .led,
+html[data-design="terminal"] #app > #ledbar .led,
+html[data-design="eight"] #app > #ledbar .led .cnt,
+html[data-design="terminal"] #app > #ledbar .led .cnt {
+  border-radius: 0;
+  corner-shape: round;
+}
 /* Theme editor keep-open footer status strip: always visible above .te-actions
    regardless of .te-controls scroll depth, with high-contrast theme tokens and
    zero button width shift across all themes. */
