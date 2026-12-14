@@ -3,7 +3,7 @@
 import {
   MessageCircle, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Disc3, PartyPopper, Spline, Images, Split, TvMinimalPlay, Coffee, CloudOff, Clock3, Timer, Radio, CircleAlert, ListFilter, Keyboard, Hand, MousePointerClick, Palette, Paintbrush, Type, AlignLeft, Activity, AudioLines, Languages, Bell, Unplug, Inbox, Volume2, BookOpen, Box, CloudUpload, Layers2, FlaskConical, Zap, Circle, Hexagon, Diamond, Square, Check, ChevronDown, ChevronRight, CircleHelp, FileText, History, Layers,
   Gamepad2, Orbit, MoonStar, CloudFog, Sunrise, Waves, CircleDot, CloudSun, Book, Flower2, DiamondPlus, PanelsTopLeft,
-  List, SlidersHorizontal, LockKeyhole, Search, Undo2, X, RefreshCw, PenTool, Terminal, Cloud, NotebookPen, Layers3,
+  List, SlidersHorizontal, LockKeyhole, Search, Undo2, X, Plus, RefreshCw, PenTool, Terminal, Cloud, NotebookPen, Layers3,
 } from "lucide";
 
 const tea = [
@@ -26,7 +26,7 @@ export const icons = {
   record: Disc3, party: PartyPopper, spring: Spline, images: Images, split: Split, onair: TvMinimalPlay, eight: Gamepad2, terminal: Terminal, halo: Orbit, night: MoonStar, mist: CloudFog, dawn: Sunrise, marine: Waves, carbon: CircleDot, sky: CloudSun,
   daily: Book, bloom: Flower2, porcelain: DiamondPlus, stack: Layers, standard: PanelsTopLeft,
   release: CloudUpload, batch: Layers2, test: FlaskConical, auto: Zap, circle: Circle, square: Square, diamond: Diamond, hexagon: Hexagon,
-  sound: Volume2, adjust: SlidersHorizontal, refresh: RefreshCw, list: List, search: Search, close: X, lock: LockKeyhole, page: FileText,
+  sound: Volume2, adjust: SlidersHorizontal, refresh: RefreshCw, list: List, search: Search, close: X, plus: Plus, lock: LockKeyhole, page: FileText,
   history: History, help: CircleHelp, book: BookOpen, back: Undo2, done: Layers,
   down: ChevronDown, chevronRight: ChevronRight, check: Check, box: Box, pen: PenTool, code: Terminal, cloud: Cloud, notes: NotebookPen, layers: Layers3,
 } as const;

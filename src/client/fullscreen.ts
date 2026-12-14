@@ -597,6 +597,7 @@ export class FullscreenController {
   rotated = false;
   onSlideChange?: () => void;
   onClose?: () => void;
+  onAfterClose?: () => void;
 
   constructor(private els: FullscreenEls) {
     window.addEventListener("resize", () => {
@@ -1175,6 +1176,7 @@ export class FullscreenController {
     this.index = 0;
     document.body.classList.remove("fs-open");
     this.onClose?.();
+    this.onAfterClose?.();
   }
 
   toggleRotate(): void {

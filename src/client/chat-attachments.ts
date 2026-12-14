@@ -1,0 +1,643 @@
+// Agent Chat media attachments UI: picker ("+"), clipboard paste, drag & drop,
+// pre-send thumbnail/chip staging strip, message bubble rendering, fullscreen viewer
+// handoff (images + PDF), and XSS-safe plain-text preview modal.
+
+import {
+  CHAT_ATTACH_IMAGE_MAX_BYTES,
+  CHAT_ATTACH_MAX_COUNT,
+  CHAT_ATTACH_PDF_MAX_BYTES,
+  CHAT_ATTACH_TEXT_MAX_BYTES,
+  type ChatAttachment,
+  type ChatAttachmentKind,
+} from "../shared/agent-chat";
+import type { MediaAsset } from "../shared/types";
+import { ApiError, getToken, newRequestId, refreshToken } from "./api";
+import { $ } from "./dom";
+import { t } from "./i18n";
+import { icon } from "./icons";
+
+export interface StagedAttachment {
+  localId: string;
+  name: string;
+  size: number;
+  kind: ChatAttachmentKind;
+  status: "uploading" | "ready";
+  attachment?: ChatAttachment;
+  previewUrl?: string;
+  objectUrl?: string;
+}
+
+const EXT_INFO: Record<string, { kind: ChatAttachmentKind; mime: string; maxBytes: number }> = {
+  ".png": { kind: "image", mime: "image/png", maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES },
+  ".jpg": { kind: "image", mime: "image/jpeg", maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES },
+  ".jpeg": { kind: "image", mime: "image/jpeg", maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES },
+  ".webp": { kind: "image", mime: "image/webp", maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES },
+  ".pdf": { kind: "pdf", mime: "application/pdf", maxBytes: CHAT_ATTACH_PDF_MAX_BYTES },
+  ".txt": { kind: "text", mime: "text/plain", maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES },
+  ".md": { kind: "text", mime: "text/markdown", maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES },
+  ".json": { kind: "text", mime: "application/json", maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES },
+};
+
+const MIME_TO_EXT: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+  "application/pdf": ".pdf",
+  "text/plain": ".txt",
+  "text/markdown": ".md",
+  "application/json": ".json",
+};
+
+const FORBIDDEN_MIMES = new Set([
+  "image/svg+xml",
+  "text/html",
+  "application/xhtml+xml",
+  "application/javascript",
+  "text/javascript",
+  "application/xml",
+  "text/xml",
+]);
+
+export function formatAttachSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function extBadgeLabel(name: string, kind: ChatAttachmentKind): string {
+  if (kind === "pdf") return "PDF";
+  if (kind === "image") return "IMG";
+  const dot = name.lastIndexOf(".");
+  const ext = dot >= 0 ? name.slice(dot + 1).toUpperCase() : "";
+  if (ext === "MD" || ext === "JSON" || ext === "TXT") return ext;
+  return "TXT";
+}
+
+function resolveClientFile(file: File): { file: File; kind: ChatAttachmentKind; mime: string; maxBytes: number } | null {
+  const rawMime = (file.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (rawMime && FORBIDDEN_MIMES.has(rawMime)) return null;
+
+  const rawName = (file.name || "").trim();
+  const dot = rawName.lastIndexOf(".");
+  let ext = dot >= 0 ? rawName.slice(dot).toLowerCase() : "";
+  let uploadFile = file;
+
+  if (!ext && rawMime && MIME_TO_EXT[rawMime]) {
+    ext = MIME_TO_EXT[rawMime]!;
+    uploadFile = new File([file], `pasted${ext}`, { type: rawMime });
+  }
+
+  const info = EXT_INFO[ext];
+  if (!info) return null;
+  return { file: uploadFile, ...info };
+}
+
+export async function uploadChatAttachment(file: File, retry = true): Promise<ChatAttachment> {
+  const form = new FormData();
+  form.append("file", file, file.name || "attachment");
+  const res = await fetch("/api/agent/attachment", {
+    method: "POST",
+    headers: { "X-SwipeDeck-Token": getToken() },
+    body: form,
+    credentials: "same-origin",
+  });
+  const data = (await res.json().catch(() => null)) as { ok?: boolean; attachment?: ChatAttachment; code?: string; error?: string } | null;
+  if (res.status === 403 && data?.code === "csrf" && retry) {
+    await refreshToken();
+    return uploadChatAttachment(file, false);
+  }
+  if (!res.ok || data?.ok !== true || !data.attachment) {
+    throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, data?.code);
+  }
+  return data.attachment;
+}
+
+export function attachmentsToMediaAssets(attachments: readonly ChatAttachment[]): MediaAsset[] {
+  const assets: MediaAsset[] = [];
+  for (const att of attachments) {
+    if (att.kind !== "image" && att.kind !== "pdf") continue;
+    const url = att.url ?? `/api/agent/attachment/${att.id}`;
+    assets.push({
+      id: att.id,
+      kind: att.kind === "pdf" ? "pdf" : "image",
+      name: att.name,
+      aspect: att.kind === "pdf" ? 0.707 : 1,
+      mime: att.mime,
+      url,
+      bytes: att.size,
+    });
+  }
+  return assets;
+}
+
+export interface BubbleAttachmentHandlers {
+  onOpenMedia: (assets: MediaAsset[], startIndex: number) => void;
+  onOpenText: (attachment: ChatAttachment) => void;
+}
+
+/** Renders clean, path-free thumbnails and file chips inside a chat message bubble. */
+export function renderBubbleAttachments(
+  attachments: readonly ChatAttachment[],
+  handlers: BubbleAttachmentHandlers,
+): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "thread-attachments";
+  wrap.setAttribute("data-testid", "thread-attachments");
+
+  const viewerAssets = attachmentsToMediaAssets(attachments);
+  const viewerIndexById = new Map<string, number>();
+  viewerAssets.forEach((asset, idx) => viewerIndexById.set(asset.id, idx));
+
+  const images = attachments.filter((a) => a.kind === "image");
+  const files = attachments.filter((a) => a.kind !== "image");
+
+  if (images.length > 0) {
+    const grid = document.createElement("div");
+    grid.className = "chat-att-images";
+    grid.dataset.count = images.length === 1 ? "1" : images.length === 2 ? "2" : "many";
+    for (const att of images) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chat-att-img-btn";
+      btn.setAttribute("data-testid", "chat-att-image");
+      btn.setAttribute("aria-label", t("chat.attachOpenImage", { name: att.name }));
+      btn.title = att.name;
+      const img = document.createElement("img");
+      img.src = att.url ?? `/api/agent/attachment/${att.id}`;
+      img.alt = att.name;
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.draggable = false;
+      btn.appendChild(img);
+      const startIdx = viewerIndexById.get(att.id) ?? 0;
+      btn.addEventListener("click", () => handlers.onOpenMedia(viewerAssets, startIdx));
+      grid.appendChild(btn);
+    }
+    wrap.appendChild(grid);
+  }
+
+  if (files.length > 0) {
+    const list = document.createElement("div");
+    list.className = "chat-att-chips";
+    for (const att of files) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `chat-att-chip kind-${att.kind}`;
+      btn.setAttribute("data-testid", att.kind === "pdf" ? "chat-att-pdf" : "chat-att-text");
+      btn.setAttribute(
+        "aria-label",
+        t(att.kind === "pdf" ? "chat.attachOpenPdf" : "chat.attachOpenText", { name: att.name }),
+      );
+      btn.title = att.name;
+
+      if (att.kind === "pdf") {
+        const thumb = document.createElement("span");
+        thumb.className = "chat-att-pdf-thumb";
+        thumb.setAttribute("aria-hidden", "true");
+        const url = att.url ?? `/api/agent/attachment/${att.id}`;
+        if (url.startsWith("/api/agent/attachment/")) {
+          const img = document.createElement("img");
+          img.src = `${url}/pdf/page/1?thumb=1`;
+          img.alt = "";
+          img.loading = "lazy";
+          img.decoding = "async";
+          img.draggable = false;
+          img.addEventListener("error", () => {
+            thumb.classList.add("is-fallback");
+            thumb.replaceChildren(document.createTextNode("PDF"));
+          });
+          thumb.appendChild(img);
+        } else {
+          thumb.classList.add("is-fallback");
+          thumb.textContent = "PDF";
+        }
+        btn.appendChild(thumb);
+      } else {
+        const badge = document.createElement("span");
+        badge.className = "chat-att-badge";
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = extBadgeLabel(att.name, att.kind);
+        btn.appendChild(badge);
+      }
+
+      const info = document.createElement("span");
+      info.className = "chat-att-info";
+      const nameEl = document.createElement("span");
+      nameEl.className = "chat-att-name";
+      nameEl.textContent = att.name;
+      const metaEl = document.createElement("span");
+      metaEl.className = "chat-att-size";
+      metaEl.textContent = `${extBadgeLabel(att.name, att.kind)} · ${formatAttachSize(att.size)}`;
+      info.append(nameEl, metaEl);
+      btn.appendChild(info);
+
+      if (att.kind === "pdf") {
+        const startIdx = viewerIndexById.get(att.id) ?? 0;
+        btn.addEventListener("click", () => handlers.onOpenMedia(viewerAssets, startIdx));
+      } else {
+        btn.addEventListener("click", () => handlers.onOpenText(att));
+      }
+      list.appendChild(btn);
+    }
+    wrap.appendChild(list);
+  }
+
+  return wrap;
+}
+
+export interface ChatAttachmentsOptions {
+  dialog: HTMLDialogElement;
+  draft: HTMLTextAreaElement;
+  status: HTMLElement;
+  getKey: () => string | undefined;
+  isDemo: () => boolean;
+  isOpenAndWritable: () => boolean;
+  onChange: () => void;
+}
+
+export class ChatAttachmentsController {
+  private readonly attachBtn: HTMLButtonElement;
+  private readonly fileInput: HTMLInputElement;
+  private readonly stagingEl: HTMLElement;
+  private readonly previewEl: HTMLElement;
+  private readonly previewBadge: HTMLElement;
+  private readonly previewTitle: HTMLElement;
+  private readonly previewBody: HTMLElement;
+  private readonly previewDownload: HTMLAnchorElement;
+  private readonly previewClose: HTMLButtonElement;
+
+  private readonly staged = new Map<string, StagedAttachment[]>();
+  private readonly demoTextContent = new Map<string, string>();
+  private dragDepth = 0;
+  private previewSeq = 0;
+  private activePreviewObjectUrl: string | null = null;
+
+  constructor(private readonly opts: ChatAttachmentsOptions) {
+    this.attachBtn = $("agentAttach") as HTMLButtonElement;
+    this.fileInput = $("agentAttachInput") as HTMLInputElement;
+    this.stagingEl = $("agentStaging");
+    this.previewEl = $("chatTextPreview");
+    this.previewBadge = $("chatTextBadge");
+    this.previewTitle = $("chatTextTitle");
+    this.previewBody = $("chatTextBody");
+    this.previewDownload = $("chatTextDownload") as HTMLAnchorElement;
+    this.previewClose = $("chatTextClose") as HTMLButtonElement;
+
+    this.attachBtn.addEventListener("click", () => {
+      if (this.attachBtn.disabled) return;
+      this.fileInput.click();
+    });
+
+    this.fileInput.addEventListener("change", () => {
+      const files = this.fileInput.files ? Array.from(this.fileInput.files) : [];
+      this.fileInput.value = "";
+      if (files.length > 0) void this.addFiles(files);
+    });
+
+    const onPaste = (event: ClipboardEvent) => {
+      if (!this.opts.isOpenAndWritable()) return;
+      const dt = event.clipboardData;
+      if (!dt) return;
+      const files: File[] = [];
+      for (const item of Array.from(dt.items ?? [])) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (!files.length && dt.files?.length) {
+        files.push(...Array.from(dt.files));
+      }
+      if (!files.length) return;
+      const hasPlainText = Boolean(dt.getData("text/plain"));
+      if (!hasPlainText) event.preventDefault();
+      void this.addFiles(files);
+    };
+    this.opts.draft.addEventListener("paste", onPaste);
+    this.opts.dialog.addEventListener("paste", (event) => {
+      if (event.target === this.opts.draft) return;
+      onPaste(event);
+    });
+
+    const hasDraggedFiles = (dt: DataTransfer | null): boolean =>
+      !!dt && Array.from(dt.types ?? []).includes("Files");
+
+    this.opts.dialog.addEventListener("dragenter", (event) => {
+      if (!this.opts.isOpenAndWritable() || !hasDraggedFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      this.dragDepth++;
+      this.opts.dialog.dataset.dragOver = "1";
+    });
+    this.opts.dialog.addEventListener("dragover", (event) => {
+      if (!this.opts.isOpenAndWritable() || !hasDraggedFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      this.opts.dialog.dataset.dragOver = "1";
+    });
+    this.opts.dialog.addEventListener("dragleave", (event) => {
+      if (!hasDraggedFiles(event.dataTransfer)) return;
+      this.dragDepth = Math.max(0, this.dragDepth - 1);
+      if (this.dragDepth === 0) delete this.opts.dialog.dataset.dragOver;
+    });
+    this.opts.dialog.addEventListener("drop", (event) => {
+      if (!hasDraggedFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      this.dragDepth = 0;
+      delete this.opts.dialog.dataset.dragOver;
+      if (!this.opts.isOpenAndWritable()) return;
+      const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+      if (files.length > 0) void this.addFiles(files);
+    });
+
+    this.previewClose.addEventListener("click", () => this.closeTextPreview());
+    this.previewEl.addEventListener("click", (event) => {
+      if (event.target === this.previewEl) this.closeTextPreview();
+    });
+    this.opts.dialog.addEventListener("cancel", (event) => {
+      if (!this.previewEl.hidden) {
+        event.preventDefault();
+        this.closeTextPreview();
+      }
+    });
+  }
+
+  private listFor(key: string): StagedAttachment[] {
+    let list = this.staged.get(key);
+    if (!list) {
+      list = [];
+      this.staged.set(key, list);
+    }
+    return list;
+  }
+
+  isUploading(key: string | undefined): boolean {
+    if (!key) return false;
+    return (this.staged.get(key) ?? []).some((item) => item.status === "uploading");
+  }
+
+  readyAttachments(key: string | undefined): ChatAttachment[] {
+    if (!key) return [];
+    return (this.staged.get(key) ?? [])
+      .filter((item): item is StagedAttachment & { attachment: ChatAttachment } => item.status === "ready" && !!item.attachment)
+      .map((item) => item.attachment);
+  }
+
+  readyIds(key: string | undefined): string[] {
+    return this.readyAttachments(key).map((a) => a.id);
+  }
+
+  hasAnyStaged(): boolean {
+    for (const list of this.staged.values()) {
+      if (list.length > 0) return true;
+    }
+    return false;
+  }
+
+  clearDragState(): void {
+    this.dragDepth = 0;
+    delete this.opts.dialog.dataset.dragOver;
+  }
+
+  clearChannel(key: string): void {
+    const list = this.staged.get(key);
+    if (list) {
+      for (const item of list) {
+        if (item.objectUrl && item.attachment?.url !== item.objectUrl) {
+          URL.revokeObjectURL(item.objectUrl);
+        }
+      }
+      this.staged.delete(key);
+    }
+    this.render();
+    this.opts.onChange();
+  }
+
+  removeItem(key: string, localId: string): void {
+    const list = this.staged.get(key);
+    if (!list) return;
+    const idx = list.findIndex((i) => i.localId === localId);
+    if (idx < 0) return;
+    const [removed] = list.splice(idx, 1);
+    if (removed?.objectUrl) URL.revokeObjectURL(removed.objectUrl);
+    if (list.length === 0) this.staged.delete(key);
+    this.render();
+    this.opts.onChange();
+  }
+
+  async addFiles(files: readonly File[]): Promise<void> {
+    const key = this.opts.getKey();
+    if (!key || !this.opts.isOpenAndWritable()) return;
+    const demo = this.opts.isDemo();
+    const list = this.listFor(key);
+
+    for (const rawFile of files) {
+      if (list.length >= CHAT_ATTACH_MAX_COUNT) {
+        this.opts.status.textContent = t("chat.attachLimit", { max: CHAT_ATTACH_MAX_COUNT });
+        break;
+      }
+      const checked = resolveClientFile(rawFile);
+      if (!checked) {
+        this.opts.status.textContent = t("chat.attachUnsupported");
+        continue;
+      }
+      if (checked.file.size === 0) {
+        this.opts.status.textContent = t("chat.attachFailed");
+        continue;
+      }
+      if (checked.file.size > checked.maxBytes) {
+        this.opts.status.textContent = t("chat.attachTooLarge");
+        continue;
+      }
+
+      const localId = newRequestId();
+      const objectUrl = checked.kind === "image" || (demo && checked.kind === "pdf") ? URL.createObjectURL(checked.file) : undefined;
+      const entry: StagedAttachment = {
+        localId,
+        name: checked.file.name || "attachment",
+        size: checked.file.size,
+        kind: checked.kind,
+        status: "uploading",
+        previewUrl: objectUrl,
+        objectUrl,
+      };
+      list.push(entry);
+      this.render();
+      this.opts.onChange();
+
+      if (demo) {
+        try {
+          const demoId = localId.replace(/[^0-9a-f]/g, "0").padEnd(32, "0").slice(0, 32);
+          if (checked.kind === "text") {
+            const content = await checked.file.text();
+            this.demoTextContent.set(demoId, content);
+          }
+          entry.attachment = {
+            id: demoId,
+            name: entry.name,
+            mime: checked.mime,
+            kind: checked.kind,
+            size: checked.file.size,
+            url: objectUrl,
+          };
+          entry.status = "ready";
+        } catch {
+          this.removeItem(key, localId);
+          this.opts.status.textContent = t("chat.attachFailed");
+        }
+        this.render();
+        this.opts.onChange();
+        continue;
+      }
+
+      void uploadChatAttachment(checked.file)
+        .then((uploaded) => {
+          const cur = this.staged.get(key);
+          const slot = cur?.find((s) => s.localId === localId);
+          if (!slot) {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            return;
+          }
+          slot.attachment = uploaded;
+          slot.name = uploaded.name;
+          slot.size = uploaded.size;
+          slot.status = "ready";
+          if (!slot.previewUrl && uploaded.kind === "image") {
+            slot.previewUrl = uploaded.url ?? `/api/agent/attachment/${uploaded.id}`;
+          }
+          this.render();
+          this.opts.onChange();
+        })
+        .catch((err) => {
+          this.removeItem(key, localId);
+          if (err instanceof ApiError && err.status === 413) {
+            this.opts.status.textContent = t("chat.attachTooLarge");
+          } else if (err instanceof ApiError && err.status === 415) {
+            this.opts.status.textContent = t("chat.attachUnsupported");
+          } else {
+            this.opts.status.textContent = t("chat.attachFailed");
+          }
+        });
+    }
+  }
+
+  render(locked = false): void {
+    const key = this.opts.getKey();
+    const list = key ? (this.staged.get(key) ?? []) : [];
+    const writable = this.opts.isOpenAndWritable();
+    this.attachBtn.disabled = locked || !writable || list.length >= CHAT_ATTACH_MAX_COUNT;
+    this.attachBtn.setAttribute("aria-label", t("chat.attach"));
+    this.attachBtn.title = t("chat.attach");
+
+    if (!list.length || !writable) {
+      this.stagingEl.hidden = true;
+      this.stagingEl.replaceChildren();
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const item of list) {
+      const card = document.createElement("div");
+      card.className = `staged-item kind-${item.kind}`;
+      card.setAttribute("role", "listitem");
+      card.setAttribute("data-testid", `staged-item-${item.kind}`);
+      if (item.status === "uploading") card.dataset.uploading = "true";
+
+      if (item.kind === "image" && item.previewUrl) {
+        const thumb = document.createElement("img");
+        thumb.className = "staged-thumb";
+        thumb.src = item.previewUrl;
+        thumb.alt = item.name;
+        thumb.decoding = "async";
+        thumb.draggable = false;
+        card.appendChild(thumb);
+      } else {
+        const badge = document.createElement("span");
+        badge.className = "staged-badge";
+        badge.textContent = extBadgeLabel(item.name, item.kind);
+        const meta = document.createElement("span");
+        meta.className = "staged-meta";
+        const nameEl = document.createElement("span");
+        nameEl.className = "staged-name";
+        nameEl.textContent = item.name;
+        const sizeEl = document.createElement("span");
+        sizeEl.className = "staged-size";
+        sizeEl.textContent = item.status === "uploading" ? t("chat.attachUploading") : formatAttachSize(item.size);
+        meta.append(nameEl, sizeEl);
+        card.append(badge, meta);
+      }
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "staged-remove";
+      removeBtn.setAttribute("data-testid", "staged-remove");
+      removeBtn.setAttribute("aria-label", t("chat.attachRemove", { name: item.name }));
+      removeBtn.appendChild(icon("close"));
+      removeBtn.addEventListener("click", () => {
+        if (key) this.removeItem(key, item.localId);
+      });
+      card.appendChild(removeBtn);
+      frag.appendChild(card);
+    }
+
+    this.stagingEl.replaceChildren(frag);
+    this.stagingEl.hidden = false;
+  }
+
+  openTextPreview(att: ChatAttachment): void {
+    const seq = ++this.previewSeq;
+    if (this.activePreviewObjectUrl) {
+      URL.revokeObjectURL(this.activePreviewObjectUrl);
+      this.activePreviewObjectUrl = null;
+    }
+    this.previewBadge.textContent = extBadgeLabel(att.name, att.kind);
+    this.previewTitle.textContent = att.name;
+    this.previewBody.textContent = t("chat.attachPreviewLoading");
+    this.previewDownload.textContent = t("chat.attachDownload");
+    this.previewDownload.setAttribute("download", att.name);
+
+    const demoText = this.demoTextContent.get(att.id);
+    if (demoText !== undefined) {
+      const blob = new Blob([demoText], { type: "text/plain;charset=utf-8" });
+      this.activePreviewObjectUrl = URL.createObjectURL(blob);
+      this.previewDownload.href = this.activePreviewObjectUrl;
+      this.previewBody.textContent = demoText;
+      this.previewEl.hidden = false;
+      this.previewClose.focus({ preventScroll: true });
+      return;
+    }
+
+    const url = att.url ?? `/api/agent/attachment/${att.id}`;
+    this.previewDownload.href = url;
+    this.previewEl.hidden = false;
+    this.previewClose.focus({ preventScroll: true });
+
+    void fetch(url, { cache: "no-store", credentials: "same-origin" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.text();
+      })
+      .then((content) => {
+        if (seq !== this.previewSeq || this.previewEl.hidden) return;
+        // Strictly plain text via textContent — zero HTML parsing, zero XSS.
+        this.previewBody.textContent = content;
+      })
+      .catch(() => {
+        if (seq !== this.previewSeq || this.previewEl.hidden) return;
+        this.previewBody.textContent = t("chat.attachPreviewError");
+      });
+  }
+
+  closeTextPreview(): void {
+    ++this.previewSeq;
+    this.previewEl.hidden = true;
+    this.previewBody.textContent = "";
+    if (this.activePreviewObjectUrl) {
+      URL.revokeObjectURL(this.activePreviewObjectUrl);
+      this.activePreviewObjectUrl = null;
+    }
+  }
+}

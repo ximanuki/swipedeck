@@ -2,6 +2,21 @@ import type { HistoryRecord } from "./types";
 
 /** Messages have their own receipt and never participate in the answer queue. */
 export const CHAT_TEXT_MAX = 2000;
+export const CHAT_ATTACH_MAX_COUNT = 6;
+export const CHAT_ATTACH_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
+export const CHAT_ATTACH_PDF_MAX_BYTES = 15 * 1024 * 1024;
+export const CHAT_ATTACH_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+export const CHAT_ATTACH_ID_RE = /^[0-9a-f]{32}$/;
+export type ChatAttachmentKind = "image" | "pdf" | "text";
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  kind: ChatAttachmentKind;
+  size: number;
+  /** Same-origin URL (`/api/agent/attachment/<id>`) or client-local preview URL in demo mode. Never a filesystem path. */
+  url?: string;
+}
 export type ChatSource = "orca" | "inbox" | "demo";
 export type ChatStatus = "sending" | "queued" | "accepted" | "received" | "unknown" | "demo";
 export interface ChatMessage {
@@ -10,6 +25,7 @@ export interface ChatMessage {
   text: string;
   at: number;
   status: ChatStatus;
+  attachments?: ChatAttachment[];
 }
 export interface ChatChannel {
   /** Server-issued opaque key. A display name or chat title is never an address. */
@@ -83,6 +99,11 @@ export interface ChatSend {
   text: string;
   requestId: string;
   confirmSend: true;
+  attachmentIds?: string[];
+}
+export interface ChatAttachmentUploadResponse {
+  ok: true;
+  attachment: ChatAttachment;
 }
 export interface ChatReceipt {
   ok: true;

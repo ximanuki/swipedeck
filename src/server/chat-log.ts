@@ -1,7 +1,14 @@
 // The direct-message ledger is deliberately separate from answer history and pending cards.
 // Reserve a request before external I/O. A crash leaves an uncertain send, never an automatic retry.
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { CHAT_TEXT_MAX, type ChatMessage, type ChatSource } from "../shared/agent-chat";
+import {
+  CHAT_ATTACH_ID_RE,
+  CHAT_ATTACH_MAX_COUNT,
+  CHAT_TEXT_MAX,
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatSource,
+} from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import { REQUEST_ID_RE } from "../shared/types";
 import { DispatchError } from "./card-core";
@@ -9,6 +16,7 @@ import { writeFileAtomic } from "./inbox";
 import { checkStatePath } from "./security";
 
 export type ChatTransport = "agent" | "orchestration";
+export const CHAT_WIRE_TEXT_MAX = CHAT_TEXT_MAX + 4096;
 
 export interface ChatRow extends ChatMessage {
   agent: string;
@@ -21,7 +29,26 @@ export interface ChatRow extends ChatMessage {
   replyTo?: string;
   transport?: ChatTransport;
   priorMatches?: number;
+  /** Server-only wire payload sent to Orca (may include local attachment paths). Never exposed by messageView(). */
+  wireText?: string;
 }
+
+const isAttachmentMeta = (a: ChatAttachment) =>
+  !!a &&
+  typeof a === "object" &&
+  typeof a.id === "string" &&
+  CHAT_ATTACH_ID_RE.test(a.id) &&
+  typeof a.name === "string" &&
+  a.name.length > 0 &&
+  a.name.length <= 160 &&
+  typeof a.mime === "string" &&
+  a.mime.length > 0 &&
+  a.mime.length <= 80 &&
+  (a.kind === "image" || a.kind === "pdf" || a.kind === "text") &&
+  typeof a.size === "number" &&
+  Number.isInteger(a.size) &&
+  a.size > 0 &&
+  (a.url === undefined || (typeof a.url === "string" && a.url === `/api/agent/attachment/${a.id}`));
 
 const LIMIT = 500;
 const isRow = (r: ChatRow) =>
@@ -31,10 +58,28 @@ const isRow = (r: ChatRow) =>
   ["sending","queued","accepted","received","unknown"].includes(r.status) &&
   typeof r.text === "string" && r.text.length <= CHAT_TEXT_MAX && Number.isFinite(r.at) &&
   (r.transport === undefined || r.transport === "agent" || r.transport === "orchestration") &&
-  (r.priorMatches === undefined || (typeof r.priorMatches === "number" && Number.isInteger(r.priorMatches) && r.priorMatches >= 0));
+  (r.priorMatches === undefined || (typeof r.priorMatches === "number" && Number.isInteger(r.priorMatches) && r.priorMatches >= 0)) &&
+  (r.wireText === undefined || (typeof r.wireText === "string" && r.wireText.length <= CHAT_WIRE_TEXT_MAX)) &&
+  (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta)));
 
-export function messageView({id, text, at, role, status}: ChatRow): ChatMessage {
-  return {id, text, at, role, status};
+export function messageView({id, text, at, role, status, attachments}: ChatRow): ChatMessage {
+  return attachments?.length
+    ? {
+        id,
+        text,
+        at,
+        role,
+        status,
+        attachments: attachments.map((a) => ({
+          id: a.id,
+          name: a.name,
+          mime: a.mime,
+          kind: a.kind,
+          size: a.size,
+          url: `/api/agent/attachment/${a.id}`,
+        })),
+      }
+    : {id, text, at, role, status};
 }
 
 export class ChatLog {

@@ -1,8 +1,23 @@
-import type { AgentThread, ChatReceipt } from "../shared/agent-chat";
+import {
+  CHAT_ATTACH_ID_RE,
+  CHAT_ATTACH_MAX_COUNT,
+  matchesMessagePreview,
+  PREVIEW_ASKED_MAX,
+  type AgentThread,
+  type ChatAttachment,
+  type ChatReceipt,
+} from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import type { Card, HistoryRecord } from "../shared/types";
-import { type Destination, InboxChats, messageText, normChatText, OrcaChats } from "./agent-channels";
+import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats } from "./agent-channels";
 import { DispatchError } from "./card-core";
+import {
+  attachmentView,
+  buildWireText,
+  stripWireAttachmentBlock,
+  type ChatAttachmentStore,
+  type ResolvedChatAttachment,
+} from "./chat-attachments";
 import { ChatLog, messageView, type ChatRow } from "./chat-log";
 import { checkRequestId, type ProviderRegistry } from "./providers/registry";
 
@@ -18,6 +33,27 @@ function key(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new DispatchError("bad_channel","invalid channel");
   return value;
 }
+function parseAttachmentIds(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new DispatchError("bad_attachments", "attachmentIds must be an array");
+  if (value.length > CHAT_ATTACH_MAX_COUNT) {
+    throw new DispatchError("too_many_attachments", `at most ${CHAT_ATTACH_MAX_COUNT} attachments per message`);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !CHAT_ATTACH_ID_RE.test(entry) || seen.has(entry)) {
+      throw new DispatchError("bad_attachments", "invalid attachment id");
+    }
+    seen.add(entry);
+    out.push(entry);
+  }
+  return out;
+}
+function sameAttachmentIds(prev: readonly ChatAttachment[] | undefined, ids: readonly string[]): boolean {
+  const existing = prev?.map((a) => a.id) ?? [];
+  return existing.length === ids.length && existing.every((v, i) => v === ids[i]);
+}
 function receipt(row: ChatRow): ChatReceipt {
   return {ok:true, agent:row.agent,channel:row.channel,message:messageView(row)};
 }
@@ -29,6 +65,7 @@ export class AgentChat {
     private orca: OrcaChats | null,
     readonly inbox: InboxChats | null,
     private withReceipt: (item: HistoryRecord) => HistoryRecord,
+    private attachments: ChatAttachmentStore | null = null,
   ) {}
 
   /** Resolve a card to its current source. A stale tap must not become a Home Chat send. */
@@ -81,9 +118,25 @@ export class AgentChat {
       catch { /* The ledger and the agent's latest preview are still readable. */ }
     }
     const selected = choice?.channel.key;
-    const messages = selected ? this.log.forChannel(selected).sort((a,b) => a.at-b.at).slice(-100).map(messageView) : [];
+    const channelRows = selected ? this.log.forChannel(selected).sort((a,b) => a.at-b.at) : [];
+    const messages = channelRows.slice(-100).map(messageView);
+    let recent = choice?.recent;
+    if (recent?.asked) {
+      const wireMessages = channelRows.map((r) => ({ text: r.wireText ?? r.text }));
+      const matchedAsked = matchesMessagePreview(wireMessages, recent.asked, PREVIEW_ASKED_MAX);
+      const safeAsked = matchedAsked ? "" : stripWireAttachmentBlock(recent.asked);
+      if (!safeAsked && !recent.said) {
+        recent = undefined;
+      } else {
+        recent = {
+          ...(safeAsked ? { asked: safeAsked } : {}),
+          ...(recent.said ? { said: recent.said } : {}),
+          at: recent.at,
+        };
+      }
+    }
     const history = this.registry.historyItems(100,agent,source).map(this.withReceipt);
-    return {ok:true,agent,channels:available.map(r => r.channel),selected,messages,history,recent:choice?.recent,...(working ? { working: true } : {}),unavailable};
+    return {ok:true,agent,channels:available.map(r => r.channel),selected,messages,history,recent,...(working ? { working: true } : {}),unavailable};
   }
 
   async send(raw: unknown): Promise<ChatReceipt> {
@@ -91,18 +144,38 @@ export class AgentChat {
     if (query.confirmSend !== true) throw new DispatchError("confirm_required","explicit send required",403);
     const agent = name(query.agent);
     const channel = key(query.channel);
-    const text = messageText(query.text);
+    const attachmentIds = parseAttachmentIds(query.attachmentIds);
+    const text = attachmentIds.length > 0 ? optionalMessageText(query.text) : messageText(query.text);
     const id = checkRequestId(query.requestId);
     const existing = () => {
       const previous = this.log.find(id);
       if (!previous) return;
-      if (previous.agent !== agent || previous.channel !== channel || previous.role !== "owner" || previous.text !== text) {
+      if (
+        previous.agent !== agent ||
+        previous.channel !== channel ||
+        previous.role !== "owner" ||
+        previous.text !== text ||
+        !sameAttachmentIds(previous.attachments, attachmentIds)
+      ) {
         throw new DispatchError("request_id_conflict","message id already used",409);
       }
       return receipt(previous);
     };
     const replay = existing();
     if (replay) return replay;
+
+    const resolvedAttachments: ResolvedChatAttachment[] = [];
+    if (attachmentIds.length > 0) {
+      if (!this.attachments) throw new DispatchError("attachments_unavailable", "attachments unavailable", 400);
+      for (const attId of attachmentIds) {
+        const resolved = this.attachments.resolve(attId);
+        if (!resolved) throw new DispatchError("unknown_attachment", "attachment not found or expired", 400);
+        resolvedAttachments.push(resolved);
+      }
+    }
+    const publicAttachments = resolvedAttachments.length ? resolvedAttachments.map(attachmentView) : undefined;
+    const wireText = resolvedAttachments.length ? buildWireText(text, resolvedAttachments) : text;
+
     let target: Destination | undefined = this.inbox?.list(agent).find(r => r.channel.key === channel);
     if (!target && this.orca) {
       try { target = (await this.orca.list(agent)).find(r => r.channel.key === channel); }
@@ -111,19 +184,19 @@ export class AgentChat {
     const afterLookup = existing();
     if (afterLookup) return afterLookup;
     if (!target || target.channel.state !== "open") throw new DispatchError("chat_closed","conversation no longer available",409);
-    const journalMatches = target.chatId && this.orca ? await this.orca.countPriorMatches(target.chatId, text) : undefined;
+    const journalMatches = target.chatId && this.orca ? await this.orca.countPriorMatches(target.chatId, wireText) : undefined;
     const afterAnchor = existing();
     if (afterAnchor) return afterAnchor;
     let priorMatches: number | undefined;
     if (target.chatId && journalMatches !== undefined) {
-      const normalized = normChatText(text);
+      const normalized = normChatText(wireText);
       let prevMax = -1;
       for (const r of this.log.forChannel(channel)) {
         if (
           r.role === "owner" &&
           r.transport === "agent" &&
           (r.status === "sending" || r.status === "accepted" || r.status === "unknown") &&
-          normChatText(r.text) === normalized &&
+          normChatText(r.wireText ?? r.text) === normalized &&
           r.priorMatches !== undefined &&
           r.priorMatches > prevMax
         ) {
@@ -135,15 +208,17 @@ export class AgentChat {
     const row: ChatRow = {
       id,agent,channel,text,at:Date.now(),role:"owner",title:target.channel.title,
       source:target.channel.source,status:target.chatId ? "sending" : "queued",
+      ...(publicAttachments ? { attachments: publicAttachments, wireText } : {}),
     };
     if (target.chatId) {
       row.transport = "agent";
       if (priorMatches !== undefined) row.priorMatches = priorMatches;
     }
     this.log.save(row);
+    if (attachmentIds.length > 0) this.attachments?.markReferenced(attachmentIds);
     if (!target.chatId) return receipt(row);
     try {
-      const mailId = await this.orca!.adapter.message(agent,target.chatId,text);
+      const mailId = await this.orca!.adapter.message(agent,target.chatId,wireText);
       const delivered: ChatRow = {...row,status:"accepted",mailId};
       this.log.save(delivered);
       return receipt(delivered);

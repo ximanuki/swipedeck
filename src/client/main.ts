@@ -3,7 +3,7 @@
 // Feature modules: api, i18n, sse, speech, media-card, rail, drag-ui, confirm, pointer, toast, banner,
 // sheets/{settings,lexicon,clarify,history,hold,original}.
 
-import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, SummaryActiveWork, SummaryResponse } from "../shared/types";
+import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, MediaAsset, SummaryActiveWork, SummaryResponse } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../shared/answer";
@@ -215,8 +215,45 @@ function openViewer(card: Card, startIndex = 0, opts?: FullscreenOpenOptions): v
   countdown.stop();
   stopInlineAudio();
   fsTracker.resetZoom();
+  fs.onAfterClose = undefined;
+  $("fsComment").hidden = false;
   setSheetAvatar($("fsHudTop"), card.source === "live" ? card.botName : null);
   fs.open(card, startIndex, opts);
+}
+
+function openChatMedia(agent: string, assets: MediaAsset[], startIndex: number, onClosed: () => void): void {
+  cancelActiveHold();
+  countdown.stop();
+  stopInlineAudio();
+  fsTracker.resetZoom();
+  $("fsComment").hidden = true;
+  setSheetAvatar($("fsHudTop"), agent);
+  const chatCard: Card = {
+    id: `chat-attach:${agent}`,
+    source: "live",
+    botName: agent,
+    itemNumber: 0,
+    title: agent,
+    gist: "",
+    body: "",
+    doneMeans: "",
+    mode: "fixed",
+    question: "",
+    choices: { right: null, left: null, up: null, down: null },
+    media: assets,
+    links: [],
+    status: "open",
+    kind: "review",
+    layers: { plain: false, decide: agent, terms: [], original: "" },
+    questions: [],
+    risk: { irreversible: false, suspected: false },
+  };
+  fs.onAfterClose = () => {
+    fs.onAfterClose = undefined;
+    $("fsComment").hidden = false;
+    onClosed();
+  };
+  fs.open(chatCard, startIndex);
 }
 
 function scheduleSnoozeExpiry(): void {
@@ -649,6 +686,7 @@ const conversations = initAgentDialog({
     render();
   },
   sound: () => fx.sheetOpen(),
+  openMedia: openChatMedia,
 });
 const navigation = initNavigator({
   state,
@@ -1595,7 +1633,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
         const ui = uiByCard.get(c.id);
         if (ui) reconcileAskRound(ui, c);
       }
-      if (fs.isOpen && state.current()?.id !== viewing) fs.close();
+      if (fs.isOpen && !fs.currentCard?.id.startsWith("chat-attach:") && state.current()?.id !== viewing) fs.close();
       // A refresh may slide another card into view; open sheets stay locked on their own target.
       if (delta.activeLeft) cancelActiveHold();
     }

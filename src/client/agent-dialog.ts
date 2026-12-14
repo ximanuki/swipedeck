@@ -13,10 +13,11 @@ import {
   type ChatReceipt,
   type ChatSend,
 } from "../shared/agent-chat";
-import type { Card, HistoryResponse } from "../shared/types";
+import type { Card, HistoryResponse, MediaAsset } from "../shared/types";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
+import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { $ } from "./dom";
 import { t } from "./i18n";
 import { receiptView } from "./codex-receipt";
@@ -28,6 +29,7 @@ interface DialogOptions {
   demo: () => boolean;
   filter: (agent: string) => void;
   sound: () => void;
+  openMedia?: (agent: string, assets: MediaAsset[], startIndex: number, onClosed: () => void) => void;
 }
 const text = (cls: string, value: string) => {
   const node = document.createElement("div");
@@ -36,16 +38,28 @@ const text = (cls: string, value: string) => {
   return node;
 };
 const note = (value: string) => text("thread-note",value);
+const sameIds = (a: readonly string[] | undefined, b: readonly string[] | undefined) => {
+  const x = a ?? [];
+  const y = b ?? [];
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+};
 
-function bubble(message: ChatMessage) {
+function bubble(message: ChatMessage, handlers: BubbleAttachmentHandlers) {
   const mine = message.role === "owner";
   const row = document.createElement("div");
   row.className = "thread-line" + (mine ? " out" : "");
   row.dataset.state = message.status;
-  const body = text("thread-copy",message.text);
-  body.dir = "auto";
+  if (message.attachments?.length) {
+    row.classList.add("has-attachments");
+    row.append(renderBubbleAttachments(message.attachments, handlers));
+  }
+  if (message.text || !message.attachments?.length) {
+    const body = text("thread-copy",message.text);
+    body.dir = "auto";
+    row.append(body);
+  }
   const status = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
-  row.append(body,text("thread-meta",formatAnsweredAt(message.at)+status));
+  row.append(text("thread-meta",formatAnsweredAt(message.at)+status));
   return row;
 }
 
@@ -77,9 +91,39 @@ export function initAgentDialog(d: DialogOptions) {
   let timer: number | undefined;
   let lastFeed = "";
   let fetching = false;
+  let suspended = false;
   let viewing: "sample" | "live" = "live";
   const channel = () => data?.channels.find(c => c.key === data?.selected);
   const draftKey = () => data?.selected && JSON.stringify([viewing,data.agent,data.selected]);
+  const attachments = new ChatAttachmentsController({
+    dialog,
+    draft,
+    status,
+    getKey: draftKey,
+    isDemo: () => viewing === "sample",
+    isOpenAndWritable: () => dialog.open && !suspended && channel()?.state === "open" && !$("agentInput").hidden,
+    onChange: () => enable(),
+  });
+  const bubbleHandlers: BubbleAttachmentHandlers = {
+    onOpenMedia: (assets, startIndex) => {
+      if (!data || !assets.length || !d.openMedia) return;
+      const agent = data.agent;
+      const savedScroll = feed.scrollTop;
+      suspended = true;
+      dialog.close();
+      d.openMedia(agent, assets, startIndex, () => {
+        suspended = false;
+        if (origin && !dialog.open) {
+          dialog.dataset.resuming = "1";
+          dialog.showModal();
+          delete dialog.dataset.resuming;
+          adjustHeight();
+          feed.scrollTop = savedScroll;
+        }
+      });
+    },
+    onOpenText: (att) => attachments.openTextPreview(att),
+  };
   const keep = () => {
     const key = draftKey();
     if (!key) return;
@@ -94,8 +138,13 @@ export function initAgentDialog(d: DialogOptions) {
     const key = draftKey();
     const lock = !key || pending.has(key);
     const lost = key && uncertain.get(key);
+    const readyIds = attachments.readyIds(key);
+    const uploading = attachments.isUploading(key);
+    const hasContent = Boolean(draft.value.trim()) || readyIds.length > 0;
+    const sameLost = Boolean(lost && draft.value.trim() === lost.text && sameIds(lost.attachmentIds, readyIds));
     draft.readOnly = !!lock;
-    send.disabled = !!lock || !draft.value.trim() || (lost && draft.value.trim() === lost.text) || channel()?.state !== "open";
+    send.disabled = !!lock || uploading || !hasContent || sameLost || channel()?.state !== "open";
+    attachments.render(!!lock);
   };
   const editor = () => {
     const target = channel();
@@ -160,7 +209,7 @@ export function initAgentDialog(d: DialogOptions) {
       };
       const showFirst = !!recent && shouldShowRecentFirst(recent.at, messages);
       if (showFirst) showRecent();
-      for (const m of messages) content.append(bubble(m));
+      for (const m of messages) content.append(bubble(m, bubbleHandlers));
       if (!showFirst) showRecent();
     }
     if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
@@ -177,27 +226,28 @@ export function initAgentDialog(d: DialogOptions) {
       messages:samples.get(name) ?? [],history:recent.items.filter(item => item.agent === name)};
   };
   async function read(key?: string, background = false) {
-    if (!origin || !dialog.open) return;
+    if (!origin || (!dialog.open && !suspended)) return;
     const version = ++generation;
     const query: ChatQuery = {...origin,channel:key};
     clearTimeout(timer);
     fetching = true;
-    if (!background) {
-      keep();
-      data = undefined;
-      draft.value = "";
-      lastFeed = "";
-      $("agentInput").hidden = true;
-      $("agentChannelTitle").textContent = t("chat.loading");
-      $("agentChannelArrow").hidden = select.hidden = true;
-      status.textContent = "";
-      feed.replaceChildren();
-      refresh.setAttribute("aria-busy","true");
-    }
-    try {
-      const result = viewing === "sample" ? await openSample(query) :
-        await apiPost<AgentThread>("/api/agent/thread",query,{keepalive:false});
-      if (!dialog.open || generation !== version || origin.agent !== query.agent) return;
+      if (!background) {
+        keep();
+        data = undefined;
+        draft.value = "";
+        lastFeed = "";
+        $("agentInput").hidden = true;
+        attachments.render(true);
+        $("agentChannelTitle").textContent = t("chat.loading");
+        $("agentChannelArrow").hidden = select.hidden = true;
+        status.textContent = "";
+        feed.replaceChildren();
+        refresh.setAttribute("aria-busy","true");
+      }
+      try {
+        const result = viewing === "sample" ? await openSample(query) :
+          await apiPost<AgentThread>("/api/agent/thread",query,{keepalive:false});
+        if ((!dialog.open && !suspended) || generation !== version || origin.agent !== query.agent) return;
       if (result.agent !== query.agent || (key && result.selected && key !== result.selected)) throw Error();
       const oldKey = draftKey();
       data = result;
@@ -226,7 +276,11 @@ export function initAgentDialog(d: DialogOptions) {
       const check = k && uncertain.get(k);
       if (check && k && result.messages.some(m => m.id === check.requestId && (m.status === "received" || m.status === "accepted" || m.status === "queued"))) {
         uncertain.delete(k);
-        if (draft.value.trim() === check.text) { draft.value = ""; drafts.delete(k); }
+        if (draft.value.trim() === check.text && sameIds(check.attachmentIds, attachments.readyIds(k))) {
+          draft.value = "";
+          drafts.delete(k);
+          attachments.clearChannel(k);
+        }
       }
       editor();
       fitInput();
@@ -249,7 +303,7 @@ export function initAgentDialog(d: DialogOptions) {
       if (version === generation) {
         fetching = false;
         refresh.removeAttribute("aria-busy");
-        if (dialog.open && viewing === "live" && data?.selected && !document.hidden) {
+        if ((dialog.open || suspended) && viewing === "live" && data?.selected && !document.hidden) {
           const wait = nextPollDelayMs(data);
           timer = window.setTimeout(()=>void read(data?.selected,true),wait);
         }
@@ -260,8 +314,18 @@ export function initAgentDialog(d: DialogOptions) {
   async function submit() {
     const target = channel();
     const key = draftKey();
-    if (!data || !key || !target || target.state !== "open" || pending.has(key) || send.disabled || !draft.value.trim()) return;
-    const payload: ChatSend = {agent:data.agent,channel:target.key,text:draft.value.trim(),requestId:newRequestId(),confirmSend:true};
+    const readyAtts = attachments.readyAttachments(key);
+    const readyIds = readyAtts.map((a) => a.id);
+    const trimmed = draft.value.trim();
+    if (!data || !key || !target || target.state !== "open" || pending.has(key) || send.disabled || attachments.isUploading(key) || (!trimmed && !readyIds.length)) return;
+    const payload: ChatSend = {
+      agent: data.agent,
+      channel: target.key,
+      text: trimmed,
+      requestId: newRequestId(),
+      confirmSend: true,
+      ...(readyIds.length ? { attachmentIds: readyIds } : {}),
+    };
     keep();
     pending.add(key);
     enable();
@@ -269,13 +333,25 @@ export function initAgentDialog(d: DialogOptions) {
     let result: ChatMessage | undefined;
     try {
       if (target.source === "demo") {
-        result = {id:payload.requestId,role:"owner",text:payload.text,at:Date.now(),status:"demo"};
+        result = {
+          id: payload.requestId,
+          role: "owner",
+          text: payload.text,
+          at: Date.now(),
+          status: "demo",
+          ...(readyAtts.length ? { attachments: readyAtts } : {}),
+        };
         const messages = [...(samples.get(payload.agent) ?? []),result].slice(-100);
         samples.set(payload.agent,messages);
       } else {
         const response = await apiPost<ChatReceipt>("/api/agent/message",payload);
-        if (response.agent !== payload.agent || response.channel !== payload.channel ||
-          response.message?.id !== payload.requestId || response.message.text !== payload.text) throw new AmbiguousSendError("network","unverified receipt");
+        if (
+          response.agent !== payload.agent ||
+          response.channel !== payload.channel ||
+          response.message?.id !== payload.requestId ||
+          response.message.text !== payload.text ||
+          (response.message.attachments?.length ?? 0) !== readyIds.length
+        ) throw new AmbiguousSendError("network","unverified receipt");
         result = response.message;
       }
       if (result.status === "unknown" || result.status === "sending") {
@@ -283,6 +359,7 @@ export function initAgentDialog(d: DialogOptions) {
       }
       drafts.delete(key);
       uncertain.delete(key);
+      attachments.clearChannel(key);
       if (draftKey() !== key || !data || !dialog.open) return;
       draft.value = "";
       fitInput();
@@ -332,10 +409,12 @@ export function initAgentDialog(d: DialogOptions) {
   window.visualViewport?.addEventListener("scroll",adjustHeight);
   bindBackdropDismiss(dialog,()=>dialog.close());
   dialog.addEventListener("close",()=>{
-    if (dialog.open) return;
+    if (dialog.open || suspended) return;
     keep();
     ++generation;
     clearTimeout(timer);
+    attachments.closeTextPreview();
+    attachments.clearDragState();
     data = origin = undefined;
     draft.value = "";
     feed.replaceChildren();
@@ -364,5 +443,5 @@ export function initAgentDialog(d: DialogOptions) {
     if (document.hidden) clearTimeout(timer);
     else if (dialog.open && !fetching) void read(data?.selected,!!data);
   });
-  return {open, syncCount, hasUnsent: () => !!(drafts.size || pending.size || uncertain.size)};
+  return {open, syncCount, hasUnsent: () => !!(drafts.size || pending.size || uncertain.size || attachments.hasAnyStaged())};
 }
