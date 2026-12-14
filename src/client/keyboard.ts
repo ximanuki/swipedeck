@@ -46,7 +46,10 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     // A focused original can change the highlighted row, never dispatch an answer.
     if (origin?.closest?.("#reader") && !/^[1-9]$/.test(e.key)) return;
     if (d.sheetOpen()) {
-      if (e.key === "Escape") d.closeTopSheet();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        d.closeTopSheet();
+      }
       return;
     }
     if (d.drawer.isOpen) {

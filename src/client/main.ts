@@ -45,7 +45,7 @@ import { initReader } from "./reader";
 import { bindSheetPull, initEvidence } from "./sheets/mobile";
 import { initNavigator } from "./navigator";
 import { showLatestReceipt } from "./codex-receipt";
-import { initHistorySheet, openHistory, updateHistoryReceipts } from "./sheets/history";
+import { initHistorySheet, openAgentHistoryDetail, openHistory, updateHistoryReceipts } from "./sheets/history";
 import { renderLedBar, updateRailFade } from "./rail";
 import { initAgentDialog } from "./agent-dialog";
 import { SnoozeStore, snoozeKey } from "./snooze";
@@ -687,6 +687,7 @@ const conversations = initAgentDialog({
   },
   sound: () => fx.sheetOpen(),
   openMedia: openChatMedia,
+  openHistoryDetail: (record, onClosed) => void openAgentHistoryDetail(record, onClosed),
 });
 const navigation = initNavigator({
   state,

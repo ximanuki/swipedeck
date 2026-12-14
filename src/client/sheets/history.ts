@@ -23,6 +23,7 @@ const KIND_KEY: Record<HistoryKind, string> = {
 };
 let historyBackdrop: HTMLElement | null = null;
 let historyItems: HistoryRecord[] = [];
+let agentReturnCallback: (() => void) | null = null;
 
 /** "HH:MM" for today, else "M/D HH:MM" (local time). */
 export function formatAnsweredAt(ms: number, now = Date.now()): string {
@@ -176,6 +177,7 @@ function showResults(): void {
 
 export async function openHistory(): Promise<void> {
   if (!historyBackdrop) return;
+  agentReturnCallback = null;
   closeHistoryDetail({ restoreFocus: false });
   const generation = ++request;
   const input = $("historySearch") as HTMLInputElement;
@@ -225,18 +227,55 @@ export async function updateHistoryReceipts(): Promise<void> {
   } catch { /* Keep the last confirmed receipt. Reconnect will refresh it. */ }
 }
 
+/**
+ * Opens Item #372's detail view directly for one agent history record (from #agentDialog),
+ * bypassing the global history list. Any close action (Back, ×, backdrop, Escape) hides
+ * #historySheet and invokes `onReturn` so #agentDialog resumes on its Bot History list.
+ */
+export async function openAgentHistoryDetail(record: HistoryRecord, onReturn: () => void): Promise<void> {
+  if (!historyBackdrop) {
+    onReturn();
+    return;
+  }
+  agentReturnCallback = onReturn;
+  const sheet = document.getElementById("historySheet");
+  const listView = document.getElementById("historyListView");
+  const detailView = document.getElementById("historyDetailView");
+  if (sheet) sheet.dataset.view = "detail";
+  if (listView) listView.hidden = true;
+  if (detailView) detailView.hidden = false;
+  if (historyBackdrop.hidden) showSheet(historyBackdrop);
+  await openHistoryDetail(record);
+}
+
 export function initHistorySheet(): HTMLElement {
   historyBackdrop = registerSheet($("historyBackdrop"));
   $("historySearch").addEventListener("input", showResults);
   $("qzHistory").addEventListener("click", () => void openHistory());
   $("historyClose").addEventListener("click", () => hideSheet(historyBackdrop!));
-  initHistoryDetailControls(() => hideSheet(historyBackdrop!));
+  initHistoryDetailControls(
+    () => hideSheet(historyBackdrop!),
+    () => {
+      if (!agentReturnCallback) return false;
+      hideSheet(historyBackdrop!);
+      return true;
+    },
+  );
   bindBackdropDismiss(historyBackdrop, () => hideSheet(historyBackdrop!));
   onSheetHidden(() => {
-    if (historyBackdrop?.hidden) closeHistoryDetail({ restoreFocus: false });
+    if (historyBackdrop?.hidden) {
+      closeHistoryDetail({ restoreFocus: false });
+      if (agentReturnCallback) {
+        const cb = agentReturnCallback;
+        agentReturnCallback = null;
+        setTimeout(() => {
+          if (historyBackdrop?.hidden) cb();
+        }, 0);
+      }
+    }
   });
   document.addEventListener("swipedeck:locale", () => {
-    if (!historyBackdrop?.hidden && !($("historySearch") as HTMLInputElement).disabled) showResults();
+    if (!historyBackdrop?.hidden && !agentReturnCallback && !($("historySearch") as HTMLInputElement).disabled) showResults();
     refreshHistoryDetailLocale();
   });
   return historyBackdrop;

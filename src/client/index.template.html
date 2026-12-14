@@ -327,7 +327,7 @@
     </div>
   </div>
 </dialog>
-<dialog id="agentDialog" aria-labelledby="agentName">
+<dialog id="agentDialog" aria-labelledby="agentName" data-view="messages">
   <div class="thread-top">
     <span id="agentFace" aria-hidden="true"></span>
     <div class="thread-title">
@@ -339,12 +339,15 @@
       </label>
     </div>
     <button type="button" class="thread-queue" id="agentQueue"></button>
+    <button type="button" class="thread-history-btn" id="agentHistory" data-testid="agent-history-btn" aria-pressed="false" aria-label="回答履歴を開く" data-i18n-aria="chat.historyOpen" title="回答履歴を開く"><span data-icon="history"></span></button>
     <button type="button" class="thread-close" id="agentClose" data-i18n-aria="drawer.close" aria-label="閉じる"><span data-icon="close"></span></button>
   </div>
-  <div class="thread-tabs">
-    <button type="button" aria-pressed="true" id="agentMessages" data-i18n="chat.messages">メッセージ</button>
-    <button type="button" aria-pressed="false" id="agentHistory"><span data-i18n="qz.history">回答履歴</span><span id="agentHistoryN"></span></button>
-    <button type="button" class="thread-update" id="agentRefresh" aria-label="会話を更新" data-i18n-aria="chat.refresh"><span data-icon="refresh"></span></button>
+  <div class="thread-history-bar" id="agentHistoryBar" data-testid="agent-history-bar" hidden>
+    <button type="button" class="thread-history-back" id="agentHistoryBack" data-testid="agent-history-back" aria-label="チャットへ戻る" data-i18n-aria="chat.backToMessages">
+      <span data-icon="swipeLeft"></span>
+      <span data-i18n="chat.backToMessages">チャットへ戻る</span>
+    </button>
+    <span class="thread-history-title" id="agentHistoryTitle" data-testid="agent-history-title"></span>
   </div>
   <div class="thread-feed" id="agentFeed" tabindex="0" role="region" data-i18n-aria="chat.messages" aria-label="メッセージ"></div>
   <form class="thread-editor" id="agentEditor">

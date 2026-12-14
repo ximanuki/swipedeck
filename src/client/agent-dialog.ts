@@ -13,13 +13,14 @@ import {
   type ChatReceipt,
   type ChatSend,
 } from "../shared/agent-chat";
-import type { Card, HistoryResponse, MediaAsset } from "../shared/types";
+import type { Card, HistoryRecord, HistoryResponse, MediaAsset } from "../shared/types";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { $ } from "./dom";
 import { t } from "./i18n";
+import { icon } from "./icons";
 import { receiptView } from "./codex-receipt";
 import { formatAnsweredAt } from "./sheets/history";
 import type { DeckState } from "./state";
@@ -30,6 +31,7 @@ interface DialogOptions {
   filter: (agent: string) => void;
   sound: () => void;
   openMedia?: (agent: string, assets: MediaAsset[], startIndex: number, onClosed: () => void) => void;
+  openHistoryDetail?: (record: HistoryRecord, onClosed: () => void) => void;
 }
 const text = (cls: string, value: string) => {
   const node = document.createElement("div");
@@ -78,7 +80,10 @@ export function initAgentDialog(d: DialogOptions) {
   const send = $("agentSend") as HTMLButtonElement;
   const form = $("agentEditor") as HTMLFormElement;
   const queue = $("agentQueue") as HTMLButtonElement;
-  const refresh = $("agentRefresh") as HTMLButtonElement;
+  const historyBtn = $("agentHistory") as HTMLButtonElement;
+  const historyBar = $("agentHistoryBar");
+  const historyBack = $("agentHistoryBack") as HTMLButtonElement;
+  const historyTitle = $("agentHistoryTitle");
   const status = $("agentStatus");
   const drafts = new Map<string,string>();
   const pending = new Set<string>();
@@ -115,6 +120,7 @@ export function initAgentDialog(d: DialogOptions) {
         suspended = false;
         if (origin && !dialog.open) {
           dialog.dataset.resuming = "1";
+          markBackdropOpened(dialog);
           dialog.showModal();
           delete dialog.dataset.resuming;
           adjustHeight();
@@ -146,7 +152,67 @@ export function initAgentDialog(d: DialogOptions) {
     send.disabled = !!lock || uploading || !hasContent || sameLost || channel()?.state !== "open";
     attachments.render(!!lock);
   };
+  const setStatus = (message: string, withRetry = false) => {
+    if (!withRetry || !message) {
+      status.textContent = message;
+      return;
+    }
+    const textNode = document.createTextNode(message);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "thread-retry";
+    btn.setAttribute("data-testid", "agent-retry-btn");
+    btn.textContent = t("chat.retry");
+    btn.addEventListener("click", () => {
+      if (!fetching) void read(data?.selected, !!data);
+    });
+    status.replaceChildren(textNode, btn);
+  };
+  const syncHistoryChrome = () => {
+    dialog.dataset.view = history ? "history" : "messages";
+    historyBtn.setAttribute("aria-pressed", String(history));
+    const canReturn = Boolean(data?.channels.length);
+    const label = history && canReturn ? t("chat.historyClose") : t("chat.historyOpen");
+    historyBtn.setAttribute("aria-label", label);
+    historyBtn.title = label;
+    historyBar.hidden = !history;
+    historyBack.hidden = !canReturn;
+    const count = data?.history.length ?? 0;
+    historyTitle.textContent = count > 0 ? t("chat.historyCount", { n: count }) : t("chat.historyTitle");
+  };
+  const openRecordDetail = (item: HistoryRecord) => {
+    if (!d.openHistoryDetail) return;
+    const savedScroll = feed.scrollTop;
+    const savedId = item.id;
+    suspended = true;
+    dialog.close();
+    d.openHistoryDetail(item, () => {
+      suspended = false;
+      if (origin && !dialog.open) {
+        dialog.dataset.resuming = "1";
+        markBackdropOpened(dialog);
+        dialog.showModal();
+        delete dialog.dataset.resuming;
+        adjustHeight();
+        feed.scrollTop = savedScroll;
+        const rowBtn = Array.from(feed.querySelectorAll<HTMLButtonElement>("button[data-history-id]")).find(
+          (el) => el.dataset.historyId === savedId,
+        );
+        if (rowBtn && typeof rowBtn.focus === "function") rowBtn.focus();
+      }
+    });
+  };
   const editor = () => {
+    if (history) {
+      $("agentInput").hidden = true;
+      attachments.render(true);
+      if (!data?.channels.length && !data?.history.length) {
+        setStatus(t(data?.unavailable ? "chat.offline" : "chat.unsupported"));
+      } else {
+        setStatus("");
+      }
+      return;
+    }
     const target = channel();
     const key = draftKey();
     const blocked = !key || target?.state !== "open";
@@ -156,12 +222,12 @@ export function initAgentDialog(d: DialogOptions) {
     draft.setAttribute("aria-label",draft.placeholder);
     send.setAttribute("aria-label",t("chat.send",{agent}));
     send.title = t("chat.send",{agent}) + " · " + t("chat.keyboard");
-    if (key && uncertain.has(key)) status.textContent = t("chat.unknown");
-    else if (target?.state === "paused") status.textContent = t("chat.paused");
-    else if (target?.state === "offline" || (!target && data?.unavailable)) status.textContent = t("chat.offline");
-    else if (blocked) status.textContent = t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose");
-    else if (data?.working) status.textContent = t("chat.working", { agent });
-    else status.textContent = viewing === "sample" ? t("chat.sample") : "";
+    if (key && uncertain.has(key)) setStatus(t("chat.unknown"), true);
+    else if (target?.state === "paused") setStatus(t("chat.paused"));
+    else if (target?.state === "offline" || (!target && data?.unavailable)) setStatus(t("chat.offline"));
+    else if (blocked) setStatus(t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose"));
+    else if (data?.working) setStatus(t("chat.working", { agent }));
+    else setStatus(viewing === "sample" ? t("chat.sample") : "");
     enable();
   };
   const syncCount = () => {
@@ -172,9 +238,7 @@ export function initAgentDialog(d: DialogOptions) {
   };
   const paintFeed = (follow = false) => {
     if (!data) return;
-    $("agentMessages").setAttribute("aria-pressed",String(!history));
-    $("agentHistory").setAttribute("aria-pressed",String(history));
-    $("agentHistoryN").textContent = String(data.history.length);
+    syncHistoryChrome();
     feed.setAttribute("aria-label",t(history ? "qz.history" : "chat.messages"));
     const key = JSON.stringify([data.agent,data.selected,history,history ? data.history : [data.messages,data.recent,Boolean(data.working)]]);
     if (key === lastFeed && !follow) return;
@@ -186,10 +250,31 @@ export function initAgentDialog(d: DialogOptions) {
       for (const item of data.history) {
         const record = document.createElement("article");
         record.className = "thread-record";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "thread-record-btn";
+        btn.dataset.historyId = item.id;
+        btn.setAttribute("data-testid", `agent-history-row-${item.id}`);
+        btn.setAttribute(
+          "aria-label",
+          t("history.openDetailAria", { agent: item.agent || item.source, n: item.itemNumber, title: item.title || `#${item.itemNumber}` }),
+        );
+        const main = document.createElement("div");
+        main.className = "thread-record-main";
         const kind = t("history.kind." + item.kind);
-        record.append(text("thread-meta","#"+item.itemNumber+"　"+kind+"　"+formatAnsweredAt(item.answeredAt)),
-          text("thread-subject",item.title),text("thread-answer",item.summary));
-        if (item.codexReceipt) record.append(receiptView(item.codexReceipt));
+        main.append(
+          text("thread-meta", "#" + item.itemNumber + "　" + kind + "　" + formatAnsweredAt(item.answeredAt)),
+          text("thread-subject", item.title),
+          text("thread-answer", item.summary),
+        );
+        if (item.codexReceipt) main.append(receiptView(item.codexReceipt));
+        const chev = document.createElement("span");
+        chev.className = "thread-record-chevron";
+        chev.setAttribute("aria-hidden", "true");
+        chev.appendChild(icon("chevronRight"));
+        btn.append(main, chev);
+        btn.addEventListener("click", () => openRecordDetail(item));
+        record.append(btn);
         content.append(record);
       }
     } else {
@@ -242,7 +327,7 @@ export function initAgentDialog(d: DialogOptions) {
         $("agentChannelArrow").hidden = select.hidden = true;
         status.textContent = "";
         feed.replaceChildren();
-        refresh.setAttribute("aria-busy","true");
+        dialog.dataset.busy = "true";
       }
       try {
         const result = viewing === "sample" ? await openSample(query) :
@@ -282,12 +367,13 @@ export function initAgentDialog(d: DialogOptions) {
           attachments.clearChannel(k);
         }
       }
+      syncHistoryChrome();
       editor();
       fitInput();
       paintFeed(!background);
     } catch {
       if (generation !== version || !dialog.open) return;
-      status.textContent = t("chat.failed");
+      setStatus(t("chat.failed"), true);
       if (!background) {
         $("agentChannelTitle").textContent = t("qz.history");
         // An older answer-only server can still show the selected agent's records.
@@ -296,13 +382,15 @@ export function initAgentDialog(d: DialogOptions) {
           if (generation !== version || !dialog.open) return;
           data = {ok:true,agent:query.agent,channels:[],history:fallback.items.filter(r=>r.agent===query.agent),messages:[]};
           history = true;
+          syncHistoryChrome();
           paintFeed(true);
-        } catch { /* Keep refresh and the filter available. */ }
+          setStatus(t("chat.failed"), true);
+        } catch { /* Keep retry and the filter available. */ }
       }
     } finally {
       if (version === generation) {
         fetching = false;
-        refresh.removeAttribute("aria-busy");
+        delete dialog.dataset.busy;
         if ((dialog.open || suspended) && viewing === "live" && data?.selected && !document.hidden) {
           const wait = nextPollDelayMs(data);
           timer = window.setTimeout(()=>void read(data?.selected,true),wait);
@@ -366,12 +454,15 @@ export function initAgentDialog(d: DialogOptions) {
       history = false;
       if (!data.messages.some(m=>m.id===result!.id)) data.messages.push(result);
       paintFeed(true);
-      status.textContent = t(result.status === "demo" ? "chat.sample" : "chat."+result.status);
+      setStatus(t(result.status === "demo" ? "chat.sample" : "chat."+result.status));
     } catch (e) {
       if (e instanceof AmbiguousSendError) uncertain.set(key,payload);
       if (draftKey() !== key || !dialog.open) return;
-      status.textContent = t(e instanceof AmbiguousSendError ? "chat.unknown" :
-        e instanceof ApiError && e.code === "chat_closed" ? "chat.offline" : "chat.error");
+      setStatus(
+        t(e instanceof AmbiguousSendError ? "chat.unknown" :
+          e instanceof ApiError && e.code === "chat_closed" ? "chat.offline" : "chat.error"),
+        e instanceof AmbiguousSendError,
+      );
     } finally {
       pending.delete(key);
       if (dialog.open && draftKey() === key) {
@@ -388,9 +479,7 @@ export function initAgentDialog(d: DialogOptions) {
     viewing = d.demo() ? "sample" : "live";
     $("agentName").textContent = agent;
     $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
-    $("agentMessages").setAttribute("aria-pressed","true");
-    $("agentHistory").setAttribute("aria-pressed","false");
-    $("agentHistoryN").textContent = "";
+    syncHistoryChrome();
     markBackdropOpened(dialog);
     dialog.showModal();
     d.sound();
@@ -416,6 +505,9 @@ export function initAgentDialog(d: DialogOptions) {
     attachments.closeTextPreview();
     attachments.clearDragState();
     data = origin = undefined;
+    history = false;
+    dialog.dataset.view = "messages";
+    historyBar.hidden = true;
     draft.value = "";
     feed.replaceChildren();
   });
@@ -426,10 +518,34 @@ export function initAgentDialog(d: DialogOptions) {
     dialog.close();
     d.filter(agent);
   });
-  refresh.addEventListener("click",()=>{if (!fetching) void read(data?.selected,!!data);});
-  select.addEventListener("change",()=>{if (select.value) void read(select.value);});
-  $("agentHistory").addEventListener("click",()=>{history=true;paintFeed(true);});
-  $("agentMessages").addEventListener("click",()=>{history=false;paintFeed(true);});
+  select.addEventListener("change",()=>{
+    if (!select.value) return;
+    history = false;
+    syncHistoryChrome();
+    void read(select.value);
+  });
+  const toggleView = (nextHistory: boolean) => {
+    if (!data) return;
+    if (!nextHistory && !data.channels.length) return;
+    if (history === nextHistory) return;
+    history = nextHistory;
+    syncHistoryChrome();
+    editor();
+    fitInput();
+    paintFeed(true);
+    if (viewing === "live" && !fetching && data.selected) {
+      void read(data.selected, true);
+    }
+  };
+  historyBtn.addEventListener("click", () => toggleView(!history));
+  historyBack.addEventListener("click", () => toggleView(false));
+  document.addEventListener("swipedeck:locale", () => {
+    if (!dialog.open || !data) return;
+    syncHistoryChrome();
+    editor();
+    lastFeed = "";
+    paintFeed(false);
+  });
   draft.maxLength = CHAT_TEXT_MAX;
   draft.addEventListener("input",()=>{keep();fitInput();enable();});
   draft.addEventListener("keydown",event=>{
