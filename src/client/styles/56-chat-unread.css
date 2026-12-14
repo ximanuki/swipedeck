@@ -1,0 +1,109 @@
+/* =========================================================================
+   CHAT UNREAD INDICATORS (Item #375 Round 3 — Approved Option B)
+   1. Rail Option 1 + Option B glyph:
+      - Rounded capsule outline-only speech bubble + two tiny dots (••)
+      - Zero circular container; interior knocked out in `--bubble-bg` so
+        avatar letters never bleed through, plus thin outer contour halo
+      - 8-Bit / Terminal: sharp rectangular outline + two square pixel dots
+   2. Agent Chat: Quiet `●` dot on session switcher ONLY when another session
+      has unread replies.
+   Full 15-theme Light/Dark support (16 variants) + WCAG 2.1 AA >= 4.5:1.
+   ========================================================================= */
+
+/* 1. Bot Rail bottom-right Option B outline-only capsule bubble with `••` */
+.led[data-unread="true"] {
+  --bubble-bg: var(--canvas);
+  opacity: 1;
+}
+
+.led[data-unread="true"][aria-pressed="true"] {
+  --bubble-bg: var(--active-surface, var(--option-selected-bg));
+}
+
+.led[data-unread="true"] .led-face {
+  margin-inline-end: 3.5px;
+}
+
+.led-face .led-unread-bubble {
+  position: absolute;
+  z-index: 4;
+  right: -5.5px;
+  bottom: -3.5px;
+  width: 14.5px;
+  height: 13.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--ink-primary);
+  pointer-events: none;
+}
+
+.led-face .led-unread-bubble svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  flex: none;
+}
+
+.led-face .led-unread-bubble .bb-halo {
+  fill: var(--bubble-bg);
+  stroke: var(--bubble-bg);
+}
+
+.led-face .led-unread-bubble .bb-stroke {
+  fill: var(--bubble-bg);
+  stroke: currentColor;
+}
+
+.led-face .led-unread-bubble .bb-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.led-face .led-unread-bubble .bubble-sharp {
+  display: none;
+}
+
+/* Keep needs-you / paused dot cleanly separated at top-right (>= 2px clearance) */
+.led[data-unread="true"] .dot {
+  top: -2px;
+  bottom: auto;
+  right: -2px;
+}
+
+/* 2. Agent Chat session switcher quiet `●` dot (visible only when another session has unread replies) */
+#agentDialog .thread-unread-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--ink-primary);
+  box-shadow: 0 0 0 1.5px var(--chat-bg);
+  display: inline-block;
+  margin-inline: 2px;
+}
+
+/* Retro sharp-corner themes (8-Bit & Terminal): rectangular outline + 2 square dots + accent tint */
+html:is([data-design="eight"], [data-design="terminal"]) .led-face .led-unread-bubble {
+  color: var(--cta-bg);
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .led-face .led-unread-bubble .bubble-round {
+  display: none;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .led-face .led-unread-bubble .bubble-sharp {
+  display: inline;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-unread-dot {
+  border-radius: 0;
+  corner-shape: round;
+  background: var(--cta-bg);
+}

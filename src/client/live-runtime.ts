@@ -72,6 +72,7 @@ export function createLiveSync(opts: {
   isLoaded: () => boolean;
   onHealth?: (health: HealthResponse) => void;
   onSummaryEvent?: () => void;
+  onChatUnreadEvent?: () => void;
   /** Server-advertised client bundle hash (health + SSE `connected`): a stale PWA reloads itself. */
   onAssetVersion?: (version: unknown) => void;
 }): LiveSyncController {
@@ -114,8 +115,14 @@ export function createLiveSync(opts: {
       if (ev.type === "connected" && ev.data && typeof ev.data === "object") {
         opts.onAssetVersion?.((ev.data as { assetVersion?: unknown }).assetVersion);
         // The event stream has no replay log. A fresh snapshot closes the gap.
-        if (hadStream) void probe();
+        if (hadStream) {
+          void probe();
+          opts.onChatUnreadEvent?.();
+        }
         hadStream = true;
+      }
+      if (ev.type === "chat_unread_changed") {
+        opts.onChatUnreadEvent?.();
       }
       if (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved") {
         if (automaticRefreshAllowed) schedule();

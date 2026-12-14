@@ -21,7 +21,11 @@ export { SSE_MAX_CLIENTS };
 export const SSE_KEEPALIVE_MS = 25_000;
 export const SSE_POLL_MS = 10_000;
 
-export type LiveEvent = ProviderChangeEvent | { type: "connected"; at: number; assetVersion?: string } | { type: "ping"; at: number };
+export type LiveEvent =
+  | ProviderChangeEvent
+  | { type: "connected"; at: number; assetVersion?: string }
+  | { type: "chat_unread_changed"; at: number; reason?: string }
+  | { type: "ping"; at: number };
 
 /** One SSE frame. `data` is JSON on a single line (JSON.stringify never emits raw newlines). */
 export function sseFrame(event: string, data: unknown): string {
@@ -42,6 +46,8 @@ export interface EventHubOptions {
   log?: (msg: string) => void;
   /** Client bundle hash advertised in the `connected` event (stale PWAs reload on mismatch). */
   assetVersion?: string;
+  /** Optional lightweight hook executed alongside each non-overlapping poll cycle. */
+  onPoll?: () => Promise<void>;
 }
 
 export class EventHub {
@@ -52,6 +58,7 @@ export class EventHub {
   private pollEnabled: boolean;
   private log: (msg: string) => void;
   private readonly assetVersion: string | undefined;
+  private readonly onPoll?: () => Promise<void>;
   private unsubscribe: (() => void) | null = null;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   /** True while a poller loop of the current generation is alive (armed or in flight). */
@@ -67,6 +74,7 @@ export class EventHub {
     this.pollEnabled = opts.pollEnabled ?? true;
     this.log = opts.log ?? (() => {});
     this.assetVersion = opts.assetVersion;
+    this.onPoll = opts.onPoll;
   }
 
   get clientCount(): number {
@@ -117,6 +125,7 @@ export class EventHub {
       if (gen !== this.generation) return;
       if (this.lastFingerprint !== null && fp !== this.lastFingerprint) this.publish({ type: "queue_changed", source: "orca", reason: "poll" });
       this.lastFingerprint = fp;
+      if (this.onPoll) await this.onPoll();
     } catch (e) {
       this.log(`[events] poll failed: ${(e as Error).message.slice(0, 120)}`);
     }

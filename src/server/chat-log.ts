@@ -98,6 +98,7 @@ export class ChatLog {
     } catch { this.blocked = true; }
   }
 
+  all(): readonly ChatRow[] { return this.rows.slice(); }
   find(id: string) { return this.rows.find(r => r.id === id); }
   forAgent(agent: string) { return this.rows.filter(r => r.agent === agent); }
   forChannel(key: string) { return this.rows.filter(r => r.channel === key); }

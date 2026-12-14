@@ -3,7 +3,9 @@
 // with edge fades while it overflows horizontally. DOM only (createElement / NS).
 
 import { resolveBotMotion } from "../shared/rail-motion";
+import { agentUnreadCount, type ChatUnreadSummary } from "../shared/chat-unread";
 import { avatarImg, avatarUrl, resolveAgentDisplayName } from "./avatars";
+import { createUnreadBubbleBadge } from "./chat-unread";
 import { $ } from "./dom";
 import { getLocale, t } from "./i18n";
 import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
@@ -51,7 +53,7 @@ export function updateRailFade(): void {
 type RailSnapshot = { key: string; filter: (name: string | null) => void; contact?: (agent: string) => void };
 const railSnapshots = new WeakMap<HTMLElement, RailSnapshot>();
 
-export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void, contact?: (agent:string) => void): void {
+export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void, contact?: (agent:string) => void, unread?: ChatUnreadSummary): void {
   const ledbar = $("ledbar");
   const entries = state.botRailEntries();
   const show = state.shouldShowBotRail();
@@ -61,7 +63,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   const total = state.unsnoozed().length;
   const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
     const m = resolveBotMotion(bot);
-    return [bot.name, resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible];
+    return [bot.name, resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible, agentUnreadCount(unread, bot.name)];
   })]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
@@ -110,7 +112,8 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.type = "button";
     b.className = "led";
     // A bot can have a pending question in one session and work in another.
-    b.classList.toggle("quiet", n === 0 && !working);
+    const unreadN = agentUnreadCount(unread, bot.name);
+    b.classList.toggle("quiet", n === 0 && !working && unreadN === 0);
     b.dataset.led = led;
     b.dataset.working = String(working);
     b.dataset.motion = motion.kind;
@@ -118,6 +121,10 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.dataset.origin = origin;
     if (offline) b.dataset.offline = "true";
     if (temporarilyVisible) b.dataset.tempVisible = "true";
+    if (unreadN > 0) {
+      b.dataset.unread = "true";
+      b.dataset.unreadCount = String(unreadN);
+    }
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
     b.setAttribute("aria-pressed", String(isSelected));
     const statuses: string[] = [];
@@ -125,6 +132,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     if (motion.kind === "both") statuses.push(t("rail.status.both", { n: motion.workerCount }));
     else if (motion.kind === "worker") statuses.push(t("rail.status.worker", { n: motion.workerCount }));
     else if (motion.kind === "self") statuses.push(t("rail.status.self"));
+    if (unreadN > 0) statuses.push(t("chat.unreadRail", { n: unreadN }));
     if (bot.paused) statuses.push(t("rail.status.paused"));
     if (offline && n === 0) statuses.push(t("rail.status.offline"));
     if (temporarilyVisible) statuses.push(t("rail.status.tempVisible"));
@@ -145,6 +153,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     if (motion.kind === "self") face.appendChild(orbitArc());
     else if (motion.kind === "worker") face.appendChild(workerOrbitSvg());
     else if (motion.kind === "both") face.appendChild(bothOrbitSvg());
+    if (unreadN > 0) face.appendChild(createUnreadBubbleBadge());
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = displayName;
