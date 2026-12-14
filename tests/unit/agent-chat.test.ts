@@ -220,6 +220,156 @@ describe("direct agent messages",()=>{
     app.inbox?.dispose();
   });
 
+  test("rapid consecutive identical sends before Turn 1 appears in agent read never steal Turn 1's reply on subsequent polls", async()=>{
+    const {read,post,fixture,app}=local();
+    const channel=(await read()).selected;
+    const text="同じ確認です";
+
+    // Journal is still empty when both identical messages are sent back-to-back.
+    fixture.reads["private-home"]={orcaSessionId:"private-home",kind:"chat",state:"done",entries:[]};
+    await post({channel,text,requestId:"req-rapid-001"});
+    await post({channel,text,requestId:"req-rapid-002"});
+
+    // Poll 1: Turn 1 completes; 1st becomes received, 2nd stays accepted.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",
+      entries:[
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"Rapid Reply 1"},
+      ],
+    };
+    const poll1=await read({channel});
+    expect(poll1.messages.find(m=>m.id==="req-rapid-001")?.status).toBe("received");
+    expect(poll1.messages.find(m=>m.id==="req-rapid-002")?.status).toBe("accepted");
+    expect(poll1.messages.filter(m=>m.role==="agent")).toHaveLength(1);
+
+    // Poll 2 (Turn 2 still not in journal): 2nd must stay accepted and NEVER steal Rapid Reply 1.
+    const poll2=await read({channel});
+    expect(poll2.messages.find(m=>m.id==="req-rapid-002")?.status).toBe("accepted");
+    expect(poll2.messages.filter(m=>m.role==="agent").map(m=>m.text)).toEqual(["Rapid Reply 1"]);
+
+    // Poll 3: Turn 2 completes -> 2nd receives Rapid Reply 2 cleanly.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",
+      entries:[
+        ...fixture.reads["private-home"].entries!,
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"Rapid Reply 2"},
+      ],
+    };
+    const poll3=await read({channel});
+    expect(poll3.messages.find(m=>m.id==="req-rapid-002")?.status).toBe("received");
+    expect(poll3.messages.filter(m=>m.role==="agent").map(m=>m.text)).toEqual(["Rapid Reply 1","Rapid Reply 2"]);
+    app.inbox?.dispose();
+  });
+
+  test("2nd identical send after 1st is already visible in agent read (still accepted) does not double-count priorMatches", async()=>{
+    const {read,post,fixture,app}=local();
+    const channel=(await read()).selected;
+    const text="そのまま進めて";
+
+    fixture.reads["private-home"]={orcaSessionId:"private-home",kind:"chat",state:"done",entries:[]};
+    await post({channel,text,requestId:"req-nodbl-001"});
+
+    // 1st message is already in journal and bot is working on it (still accepted in SwipeDeck).
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"working",
+      entries:[{kind:"message",role:"user",text}],
+    };
+    await post({channel,text,requestId:"req-nodbl-002"});
+
+    // Both turns finish -> priorMatches must be 0 and 1 (not 0 and 2), so both receive their exact replies.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",
+      entries:[
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"Reply A"},
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"Reply B"},
+      ],
+    };
+    const res=await read({channel});
+    expect(res.messages.find(m=>m.id==="req-nodbl-001")?.status).toBe("received");
+    expect(res.messages.find(m=>m.id==="req-nodbl-002")?.status).toBe("received");
+    expect(res.messages.filter(m=>m.role==="agent").map(m=>m.text)).toEqual(["Reply A","Reply B"]);
+    app.inbox?.dispose();
+  });
+
+  test("transient countPriorMatches failure (priorMatches undefined) reserves Turn 1 so unlanded 2nd send cannot steal Reply 1", async()=>{
+    const {read,post,fixture,app}=local();
+    const channel=(await read()).selected;
+    const text="進捗どう？";
+
+    fixture.reads["private-home"]={orcaSessionId:"private-home",kind:"chat",state:"done",entries:[]};
+    await post({channel,text,requestId:"req-fb-00001"});
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",
+      entries:[
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"Fallback Reply 1"},
+      ],
+    };
+    expect((await read({channel})).messages.find(m=>m.id==="req-fb-00001")?.status).toBe("received");
+
+    // Transient pre-send agent read outage leaves req-fb-00002 with priorMatches === undefined.
+    fixture.readError=true;
+    await post({channel,text,requestId:"req-fb-00002"});
+    fixture.readError=false;
+
+    // Immediately after send (Turn 2 not yet in journal): Turn 1 must be reserved, 2nd stays accepted.
+    const before2=await read({channel});
+    expect(before2.messages.find(m=>m.id==="req-fb-00002")?.status).toBe("accepted");
+    expect(before2.messages.filter(m=>m.role==="agent").map(m=>m.text)).toEqual(["Fallback Reply 1"]);
+
+    // Once Turn 2 lands, 2nd receives Fallback Reply 2.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",
+      entries:[
+        ...fixture.reads["private-home"].entries!,
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"Fallback Reply 2"},
+      ],
+    };
+    const after2=await read({channel});
+    expect(after2.messages.find(m=>m.id==="req-fb-00002")?.status).toBe("received");
+    expect(after2.messages.filter(m=>m.role==="agent").map(m=>m.text)).toEqual(["Fallback Reply 1","Fallback Reply 2"]);
+    app.inbox?.dispose();
+  });
+
+  test("scrolled-off older received turn on a limited window does not block a new send with identical text and reply", async()=>{
+    const {read,post,fixture,app}=local();
+    const channel=(await read()).selected;
+    const text="了解したら進めて";
+
+    fixture.reads["private-home"]={orcaSessionId:"private-home",kind:"chat",state:"done",entries:[]};
+    await post({channel,text,requestId:"req-evict-001"});
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",
+      entries:[
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"了解"},
+      ],
+    };
+    expect((await read({channel})).messages.find(m=>m.id==="req-evict-001")?.status).toBe("received");
+
+    // Older turn scrolled off the 100-entry limited window before the 2nd send.
+    fixture.reads["private-home"]={orcaSessionId:"private-home",kind:"chat",state:"done",limited:true,entries:[]};
+    await Bun.sleep(5);
+    await post({channel,text,requestId:"req-evict-002"});
+
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",limited:true,
+      entries:[
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"了解"},
+      ],
+    };
+    const res=await read({channel});
+    expect(res.messages.find(m=>m.id==="req-evict-002")?.status).toBe("received");
+    expect(res.messages.filter(m=>m.role==="agent").map(m=>m.text)).toEqual(["了解","了解"]);
+    app.inbox?.dispose();
+  });
+
   test("inter-agent mail arriving after our completed turn does not stall our turn when chat state is working", async()=>{
     const {read,post,fixture,app}=local();
     const channel=(await read()).selected;
@@ -429,6 +579,9 @@ describe("agent-chat pure helpers (preview dedup, ordering, polling, turn extrac
     const longReply = { text: "長文の返信テストです。".repeat(120) };
     const clippedPreview = longReply.text.slice(0, 1000);
     expect(matchesMessagePreview([longReply], clippedPreview, PREVIEW_SAID_MAX)).toBe(true);
+    expect(matchesMessagePreview([longReply], longReply.text.slice(0, 80) + "…", PREVIEW_SAID_MAX)).toBe(true);
+    expect(matchesMessagePreview([longReply], longReply.text.slice(0, 80) + "...", PREVIEW_SAID_MAX)).toBe(true);
+    expect(matchesMessagePreview([longReply], longReply.text.slice(0, 10) + "...", PREVIEW_SAID_MAX)).toBe(false);
     expect(matchesMessagePreview([multiline], "まったく別の会話の抜粋", PREVIEW_ASKED_MAX)).toBe(false);
     expect(isMailHeaderPreview("──── From: ORCA_SESSION_ID:abc (question) ────")).toBe(true);
     expect(isMailHeaderPreview("普通のメッセージ")).toBe(false);

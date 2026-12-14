@@ -57,11 +57,13 @@ export function isMailHeaderPreview(value: string): boolean {
 export function matchesMessagePreview(messages: readonly Pick<ChatMessage, "text">[], preview: string, max: number): boolean {
   const needle = normPreview(preview, max);
   if (!needle) return true;
+  const trimmed = needle.replace(/(?:\u2026|\.{3})$/, "").trimEnd();
   return messages.some((m) => {
     const hay = normPreview(m.text, max);
     if (hay === needle) return true;
-    const minPrefix = Math.min(20, needle.length, hay.length);
-    return minPrefix >= 20 && (hay.startsWith(needle) || needle.startsWith(hay));
+    const target = trimmed || needle;
+    const minPrefix = Math.min(20, target.length, hay.length);
+    return minPrefix >= 20 && (hay.startsWith(target) || target.startsWith(hay));
   });
 }
 

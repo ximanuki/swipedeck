@@ -1002,16 +1002,28 @@ describe("OrcaAdapter.message() via orca agent send", () => {
     }
   });
 
-  test("timeout, truncated stdout and missing requestId surface as 504 send_unknown (never retried)", async () => {
+  test("timeout, truncated stdout, missing ok:true, primitive/array JSON and missing requestId surface as 504 send_unknown (never TypeError)", async () => {
     const scenarios: RunResult[] = [
       { code: 1, timedOut: true, stdout: "", stderr: "" },
       { code: 0, stdout: "{\"ok\":true", stderr: "" },
+      { code: 0, stdout: "null", stderr: "" },
+      { code: 0, stdout: "123", stderr: "" },
+      { code: 0, stdout: "\"accepted\"", stderr: "" },
+      { code: 0, stdout: "[]", stderr: "" },
+      { code: 0, stdout: JSON.stringify({ result: { status: "accepted", receipt: { requestId: "req-missing-ok" } } }), stderr: "" },
+      { code: 0, stdout: JSON.stringify({ ok: "true", result: { status: "accepted", receipt: { requestId: "req-string-ok" } } }), stderr: "" },
+      { code: 0, stdout: JSON.stringify({ ok: true, result: null }), stderr: "" },
+      { code: 0, stdout: JSON.stringify({ ok: true, result: [] }), stderr: "" },
       ok({ status: "accepted", receipt: {} }),
     ];
     for (const res of scenarios) {
       const calls: string[][] = [];
       const adapter = new OrcaAdapter(async (args) => { calls.push(args); return res; }, register);
-      await expect(adapter.message("ReleaseBot", "chat-session-01", "hello")).rejects.toMatchObject({ code: "send_unknown", status: 504 });
+      await expect(adapter.message("ReleaseBot", "chat-session-01", "hello")).rejects.toMatchObject({
+        name: "Error",
+        code: "send_unknown",
+        status: 504,
+      });
       expect(calls).toHaveLength(1);
     }
   });

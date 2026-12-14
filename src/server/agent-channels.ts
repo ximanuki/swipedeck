@@ -177,25 +177,25 @@ export class OrcaChats {
     const turns = extractAgentTurns(read.entries);
     const claimed = new Set<number>();
 
-    // When any pending row lacked a pre-send anchor (e.g. transient pre-send read failure),
-    // reserve already-received rows' turns first so older replies are not stolen.
-    if (pending.some(r => r.priorMatches === undefined)) {
-      const pendingByText = new Map<string, number>();
-      for (const p of pending) {
-        const key = normChatText(p.text);
-        pendingByText.set(key, (pendingByText.get(key) ?? 0) + 1);
+    // Always reserve turns already consumed by received rows whose saved reply text matches
+    // verbatim, so rapid consecutive sends or transient pre-send read failures never steal them.
+    // On a limited window, skip an older received row only if a later pending row with the same
+    // text explicitly measured 0 matches at send time (meaning that older turn had already scrolled off).
+    const received = owners.filter(r => r.status === "received");
+    for (const done of received) {
+      const saved = log.find(digest("agent-reply", route.channel.key, done.id));
+      if (!saved) continue;
+      const doneKey = normChatText(done.text);
+      if (read.limited === true && pending.some(p => normChatText(p.text) === doneKey && p.priorMatches === 0 && done.at < p.at)) {
+        continue;
       }
-      const received = owners.filter(r => r.status === "received");
-      for (const done of received) {
-        const key = normChatText(done.text);
-        const candidates = turns.filter(t => !claimed.has(t.userIndex) && matchesUserTurn(done.text, t));
-        if (candidates.length <= (pendingByText.get(key) ?? 0)) continue;
-        const saved = log.find(digest("agent-reply", route.channel.key, done.id));
-        const match = (saved
-          ? candidates.find(t => t.assistantTexts.join("\n\n").slice(0, CHAT_TEXT_MAX) === saved.text)
-          : undefined) ?? candidates[0];
-        if (match) claimed.add(match.userIndex);
-      }
+      const matching = turns.filter(t => matchesUserTurn(done.text, t));
+      const minOcc = done.priorMatches ?? 0;
+      const matchesSaved = (t: AgentTurn) => t.assistantTexts.join("\n\n").slice(0, CHAT_TEXT_MAX) === saved.text;
+      const match =
+        matching.find((t, occ) => occ >= minOcc && !claimed.has(t.userIndex) && matchesSaved(t)) ??
+        (read.limited === true ? matching.find(t => !claimed.has(t.userIndex) && matchesSaved(t)) : undefined);
+      if (match) claimed.add(match.userIndex);
     }
 
     const updates = new Map<string, ChatRow>();

@@ -1,7 +1,7 @@
 import type { AgentThread, ChatReceipt } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import type { Card, HistoryRecord } from "../shared/types";
-import { type Destination, InboxChats, messageText, OrcaChats } from "./agent-channels";
+import { type Destination, InboxChats, messageText, normChatText, OrcaChats } from "./agent-channels";
 import { DispatchError } from "./card-core";
 import { ChatLog, messageView, type ChatRow } from "./chat-log";
 import { checkRequestId, type ProviderRegistry } from "./providers/registry";
@@ -111,9 +111,27 @@ export class AgentChat {
     const afterLookup = existing();
     if (afterLookup) return afterLookup;
     if (!target || target.channel.state !== "open") throw new DispatchError("chat_closed","conversation no longer available",409);
-    const priorMatches = target.chatId && this.orca ? await this.orca.countPriorMatches(target.chatId, text) : undefined;
+    const journalMatches = target.chatId && this.orca ? await this.orca.countPriorMatches(target.chatId, text) : undefined;
     const afterAnchor = existing();
     if (afterAnchor) return afterAnchor;
+    let priorMatches: number | undefined;
+    if (target.chatId && journalMatches !== undefined) {
+      const normalized = normChatText(text);
+      let prevMax = -1;
+      for (const r of this.log.forChannel(channel)) {
+        if (
+          r.role === "owner" &&
+          r.transport === "agent" &&
+          (r.status === "sending" || r.status === "accepted" || r.status === "unknown") &&
+          normChatText(r.text) === normalized &&
+          r.priorMatches !== undefined &&
+          r.priorMatches > prevMax
+        ) {
+          prevMax = r.priorMatches;
+        }
+      }
+      priorMatches = Math.max(journalMatches, prevMax + 1);
+    }
     const row: ChatRow = {
       id,agent,channel,text,at:Date.now(),role:"owner",title:target.channel.title,
       source:target.channel.source,status:target.chatId ? "sending" : "queued",
