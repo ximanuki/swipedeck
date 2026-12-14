@@ -200,7 +200,7 @@ export function renderBubbleAttachments(
         thumb.className = "chat-att-pdf-thumb";
         thumb.setAttribute("aria-hidden", "true");
         const url = att.url ?? `/api/agent/attachment/${att.id}`;
-        if (url.startsWith("/api/agent/attachment/")) {
+        if (url.startsWith("/api/agent/attachment/") || url.startsWith("/api/sandbox-media/")) {
           const img = document.createElement("img");
           img.src = `${url}/pdf/page/1?thumb=1`;
           img.alt = "";

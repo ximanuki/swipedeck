@@ -1,19 +1,20 @@
 import {
-  CHAT_ATTACH_ID_RE,
-  CHAT_ATTACH_MAX_COUNT,
   matchesMessagePreview,
   PREVIEW_ASKED_MAX,
+  PREVIEW_SAID_MAX,
   type AgentThread,
-  type ChatAttachment,
   type ChatReceipt,
 } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import type { Card, HistoryRecord } from "../shared/types";
 import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats } from "./agent-channels";
+import { stripLocalMediaPreviewNoise } from "./bot-reply-attachments";
 import { DispatchError } from "./card-core";
 import {
   attachmentView,
   buildWireText,
+  parseAttachmentIds,
+  sameAttachmentIds,
   stripWireAttachmentBlock,
   type ChatAttachmentStore,
   type ResolvedChatAttachment,
@@ -32,27 +33,6 @@ function name(value: unknown) {
 function key(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new DispatchError("bad_channel","invalid channel");
   return value;
-}
-function parseAttachmentIds(value: unknown): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new DispatchError("bad_attachments", "attachmentIds must be an array");
-  if (value.length > CHAT_ATTACH_MAX_COUNT) {
-    throw new DispatchError("too_many_attachments", `at most ${CHAT_ATTACH_MAX_COUNT} attachments per message`);
-  }
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const entry of value) {
-    if (typeof entry !== "string" || !CHAT_ATTACH_ID_RE.test(entry) || seen.has(entry)) {
-      throw new DispatchError("bad_attachments", "invalid attachment id");
-    }
-    seen.add(entry);
-    out.push(entry);
-  }
-  return out;
-}
-function sameAttachmentIds(prev: readonly ChatAttachment[] | undefined, ids: readonly string[]): boolean {
-  const existing = prev?.map((a) => a.id) ?? [];
-  return existing.length === ids.length && existing.every((v, i) => v === ids[i]);
 }
 function receipt(row: ChatRow): ChatReceipt {
   return {ok:true, agent:row.agent,channel:row.channel,message:messageView(row)};
@@ -121,16 +101,26 @@ export class AgentChat {
     const channelRows = selected ? this.log.forChannel(selected).sort((a,b) => a.at-b.at) : [];
     const messages = channelRows.slice(-100).map(messageView);
     let recent = choice?.recent;
-    if (recent?.asked) {
+    if (recent) {
       const wireMessages = channelRows.map((r) => ({ text: r.wireText ?? r.text }));
-      const matchedAsked = matchesMessagePreview(wireMessages, recent.asked, PREVIEW_ASKED_MAX);
-      const safeAsked = matchedAsked ? "" : stripWireAttachmentBlock(recent.asked);
-      if (!safeAsked && !recent.said) {
+      let safeAsked = recent.asked ?? "";
+      if (safeAsked) {
+        const matchedAsked = matchesMessagePreview(wireMessages, safeAsked, PREVIEW_ASKED_MAX);
+        safeAsked = matchedAsked ? "" : stripWireAttachmentBlock(safeAsked);
+      }
+      let safeSaid = recent.said ?? "";
+      if (safeSaid) {
+        const matchedSaid =
+          matchesMessagePreview(wireMessages, safeSaid, PREVIEW_SAID_MAX) ||
+          matchesMessagePreview(messages, safeSaid, PREVIEW_SAID_MAX);
+        safeSaid = matchedSaid ? "" : stripLocalMediaPreviewNoise(safeSaid);
+      }
+      if (!safeAsked && !safeSaid) {
         recent = undefined;
       } else {
         recent = {
           ...(safeAsked ? { asked: safeAsked } : {}),
-          ...(recent.said ? { said: recent.said } : {}),
+          ...(safeSaid ? { said: safeSaid } : {}),
           at: recent.at,
         };
       }

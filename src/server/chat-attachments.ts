@@ -26,6 +26,7 @@ import { extname, join } from "node:path";
 import {
   CHAT_ATTACH_ID_RE,
   CHAT_ATTACH_IMAGE_MAX_BYTES,
+  CHAT_ATTACH_MAX_COUNT,
   CHAT_ATTACH_PDF_MAX_BYTES,
   CHAT_ATTACH_TEXT_MAX_BYTES,
   type ChatAttachment,
@@ -147,6 +148,10 @@ export interface ResolvedChatAttachment extends StoredChatAttachment {
   memoryBytes?: Uint8Array;
 }
 
+export interface AttachmentResolver {
+  resolve(id: string): ResolvedChatAttachment | null;
+}
+
 export interface ChatAttachmentStoreOptions {
   dir: string | null;
   totalMaxBytes?: number;
@@ -252,6 +257,31 @@ export function validateAttachmentUpload(input: {
   }
 
   return { spec, safeName: sanitizeAttachmentName(rawLeaf, spec.ext) };
+}
+
+/** Validates an optional `attachmentIds` array (unique 32-hex IDs, bounded by CHAT_ATTACH_MAX_COUNT). */
+export function parseAttachmentIds(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new DispatchError("bad_attachments", "attachmentIds must be an array");
+  if (value.length > CHAT_ATTACH_MAX_COUNT) {
+    throw new DispatchError("too_many_attachments", `at most ${CHAT_ATTACH_MAX_COUNT} attachments per message`);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !CHAT_ATTACH_ID_RE.test(entry) || seen.has(entry)) {
+      throw new DispatchError("bad_attachments", "invalid attachment id");
+    }
+    seen.add(entry);
+    out.push(entry);
+  }
+  return out;
+}
+
+/** True when an existing message's attachment list has the exact same IDs in the same order. */
+export function sameAttachmentIds(prev: readonly ChatAttachment[] | undefined, ids: readonly string[]): boolean {
+  const existing = prev?.map((a) => a.id) ?? [];
+  return existing.length === ids.length && existing.every((v, i) => v === ids[i]);
 }
 
 /** Public view of an attachment returned to the browser. Never contains filesystem paths. */
@@ -591,7 +621,7 @@ export async function handleAttachmentUpload(req: Request, store: ChatAttachment
 }
 
 /** Serves `GET/HEAD /api/agent/attachment/:id` with strict non-executing headers. */
-export function serveChatAttachment(id: string, req: Request, store: ChatAttachmentStore): Response {
+export function serveChatAttachment(id: string, req: Request, store: AttachmentResolver): Response {
   const resolved = store.resolve(id);
   if (!resolved) return failResp(404, "not_found", "unknown attachment id");
 
@@ -650,7 +680,7 @@ export function serveChatAttachment(id: string, req: Request, store: ChatAttachm
 export async function serveChatAttachmentPdfInfo(
   id: string,
   req: Request,
-  store: ChatAttachmentStore,
+  store: AttachmentResolver,
   pdfRenderer: PdfRenderer,
 ): Promise<Response> {
   const resolved = store.resolve(id);
@@ -675,7 +705,7 @@ export async function serveChatAttachmentPdfPage(
   pageParam: string,
   url: URL,
   req: Request,
-  store: ChatAttachmentStore,
+  store: AttachmentResolver,
   pdfRenderer: PdfRenderer,
 ): Promise<Response> {
   const resolved = store.resolve(id);

@@ -14242,3 +14242,109 @@ html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(
 body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-record-btn, .thread-record-chevron) {
   transition: none;
 }
+/* =========================================================================
+   ITEM #386: BOT-SIDE (role: "agent") CHAT REPLY ATTACHMENTS
+   Refines left-aligned Bot reply bubbles carrying single/multi image grids,
+   PDF chips (with page-1 thumbnails & fullscreen PDF viewer), and text chips,
+   both alongside Bot text and as attachment-only replies.
+   Honors all 15 themes (16 variants, incl. 8-Bit / Terminal sharp corners),
+   WCAG 2.1 AA >= 4.5:1 contrast, and 0px horizontal overflow (360/393/1440px).
+   ========================================================================= */
+
+#agentDialog .thread-line[data-role="agent"].has-attachments {
+  align-items: flex-start;
+  max-width: min(88%, 340px);
+}
+
+#agentDialog .thread-line[data-role="agent"] .thread-attachments {
+  align-items: flex-start;
+  width: 100%;
+  max-width: 100%;
+  margin-bottom: 0;
+}
+
+#agentDialog .thread-line[data-role="agent"] .thread-copy + .thread-attachments {
+  margin-top: 6px;
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-images {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-images[data-count="1"] {
+  width: fit-content;
+  max-width: min(224px, 100%);
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-images[data-count="2"] {
+  width: min(264px, 100%);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-images[data-count="many"] {
+  width: min(276px, 100%);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-img-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 76px;
+  border-color: color-mix(in srgb, var(--ink-primary) 18%, var(--card));
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-images[data-count="1"] .chat-att-img-btn {
+  width: auto;
+  max-width: min(224px, 100%);
+  max-height: 156px;
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-images[data-count="1"] .chat-att-img-btn img {
+  max-height: 156px;
+}
+
+@media (hover: hover) {
+  #agentDialog .thread-line[data-role="agent"] .chat-att-img-btn:hover {
+    border-color: color-mix(in srgb, var(--ink-primary) 38%, var(--card));
+  }
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-chips {
+  width: min(276px, 100%);
+  max-width: 100%;
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-chip {
+  width: 100%;
+  background: var(--card);
+  border-color: color-mix(in srgb, var(--ink-primary) 18%, var(--card));
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-name {
+  color: var(--ink-primary);
+}
+
+#agentDialog .thread-line[data-role="agent"] .chat-att-size {
+  color: color-mix(in srgb, var(--ink-primary) 84%, var(--card));
+}
+
+@media (max-width: 360px), (max-height: 550px) {
+  #agentDialog .thread-line[data-role="agent"].has-attachments {
+    max-width: 94%;
+  }
+  #agentDialog .thread-line[data-role="agent"] .chat-att-img-btn {
+    min-height: 64px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agentDialog .thread-line[data-role="agent"] .chat-att-img-btn {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] #agentDialog .thread-line[data-role="agent"] .chat-att-img-btn {
+  transition: none;
+}
