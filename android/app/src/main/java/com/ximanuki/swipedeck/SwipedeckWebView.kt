@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class WebViewCallbacks(
     val onOpenExternalUrl: (Uri) -> Unit,
-    val onPickBackground: (WebView, ValueCallback<Array<Uri>>) -> Boolean = { _, _ -> false },
+    val onShowFileChooser: (WebView, ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _, _ -> false },
     val onMainFrameError: (detail: String) -> Unit,
     val onMainFrameReady: () -> Unit,
     val onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
@@ -136,10 +136,12 @@ object SwipedeckWebView {
                     val request = fileChooserParams ?: return false
                     val result = filePathCallback ?: return false
                     if (!OriginGuard.isSameOrigin(caller.url, configuredServerUrlProvider())) return false
-                    if (request.mode != FileChooserParams.MODE_OPEN || request.isCaptureEnabled) return false
-                    val accepted = request.acceptTypes.flatMap { it.split(",") }.map { it.trim().lowercase() }
-                    if (accepted.isEmpty() || !accepted.all { it in backgroundTypes }) return false
-                    return callbacks.onPickBackground(caller, result)
+                    val spec = WebFileChooser.parseRequest(
+                        mode = request.mode,
+                        acceptTypes = request.acceptTypes,
+                        isCaptureEnabled = request.isCaptureEnabled,
+                    ) ?: return false
+                    return callbacks.onShowFileChooser(caller, result, spec)
                 }
 
                 override fun onCreateWindow(

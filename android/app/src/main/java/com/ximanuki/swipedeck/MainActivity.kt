@@ -8,6 +8,7 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.webkit.ValueCallback
 import android.speech.RecognizerIntent
 import android.webkit.WebView
@@ -79,37 +80,69 @@ class MainActivity : ComponentActivity() {
     private var chromeCanvasColor by mutableStateOf<Color?>(null)
     private var lastLoadedUrl: String? = null
 
-    // Request a single explicit image from the system picker. No storage
-    // permissions, no file:// URIs and no persisted document grants.
-    private var photoOwner: WebView? = null
-    private var pendingPhoto: ValueCallback<Array<Uri>>? = null
-    private val backgroundPicker = registerForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        val request = pendingPhoto
-        val owner = photoOwner
-        pendingPhoto = null
-        photoOwner = null
-        val allowed = request != null && owner != null && owner === webView &&
-            OriginGuard.isSameOrigin(owner.url, activeServerUrl) &&
-            uri?.scheme == "content" &&
-            runCatching { contentResolver.getType(uri) in SwipedeckWebView.backgroundTypes }.getOrDefault(false)
-        request?.onReceiveValue(if (allowed) arrayOf(uri) else null)
+    // Request explicit user-selected documents via Android SAF (`ACTION_OPEN_DOCUMENT`).
+    // No storage permissions, no file:// URIs and no persisted document grants.
+    private val pendingFileChooser = PendingFileChooserSlot<WebView, Array<Uri>>()
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { activityResult ->
+        val owner = pendingFileChooser.owner
+        val spec = pendingFileChooser.spec
+        if (owner == null || spec == null || owner !== webView ||
+            !OriginGuard.isSameOrigin(owner.url, activeServerUrl)
+        ) {
+            pendingFileChooser.cancel()
+            return@registerForActivityResult
+        }
+        val selected = WebFileChooser.extractSelectedUris(
+            resultCode = activityResult.resultCode,
+            data = activityResult.data,
+            allowMultiple = spec.allowMultiple,
+        )
+        val valid = selected.filter { uri ->
+            val mimeType = runCatching { contentResolver.getType(uri) }.getOrNull()
+            val displayName = queryDisplayName(uri)
+            WebFileChooser.isAllowedSelection(
+                scheme = uri.scheme,
+                mimeType = mimeType,
+                displayName = displayName,
+                spec = spec,
+            )
+        }
+        if (valid.isNotEmpty()) {
+            pendingFileChooser.complete(webView, valid.toTypedArray())
+        } else {
+            pendingFileChooser.cancel()
+        }
     }
 
-    private fun pickBackground(owner: WebView, result: ValueCallback<Array<Uri>>): Boolean {
-        if (pendingPhoto != null || webView !== owner || isFinishing || isDestroyed) return false
-        pendingPhoto = result
-        photoOwner = owner
+    private fun launchFileChooser(
+        owner: WebView,
+        result: ValueCallback<Array<Uri>>,
+        spec: FileChooserSpec,
+    ): Boolean {
+        if (webView !== owner || isFinishing || isDestroyed) return false
+        pendingFileChooser.begin(owner, spec) { uris -> result.onReceiveValue(uris) }
+        val intent = WebFileChooser.buildOpenDocumentIntent(spec)
         return runCatching {
-            backgroundPicker.launch(SwipedeckWebView.backgroundTypes.toTypedArray())
+            fileChooserLauncher.launch(intent)
             true
         }.getOrElse {
-            photoOwner = null
-            pendingPhoto = null
+            pendingFileChooser.abortWithoutDelivery()
             false
         }
     }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
 
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -332,7 +365,7 @@ class MainActivity : ComponentActivity() {
                                         voiceBridge = voiceBridge,
                                         configuredServerUrlProvider = { activeServerUrl },
                                         callbacks = WebViewCallbacks(
-                                            onPickBackground = ::pickBackground,
+                                            onShowFileChooser = ::launchFileChooser,
                                             onOpenExternalUrl = { uri ->
                                                 if (createdRef != null && webView === createdRef) {
                                                     SwipedeckWebView.openExternally(this@MainActivity, uri)
@@ -464,6 +497,7 @@ class MainActivity : ComponentActivity() {
         healthCheckSeq.incrementAndGet()
         ioExecutor.shutdownNow()
         webView?.let { releaseWebView(it) }
+        pendingFileChooser.cancel()
         super.onDestroy()
     }
 
@@ -506,12 +540,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releaseWebView(view: WebView) {
-        if (photoOwner === view) {
-            val request = pendingPhoto
-            pendingPhoto = null
-            photoOwner = null
-            request?.onReceiveValue(null)
-        }
+        pendingFileChooser.cancel(forOwner = view)
         if (destroyedWebViews.add(view)) {
             view.stopLoading()
             view.removeJavascriptInterface(AndroidVoiceBridge.JS_INTERFACE_NAME)
