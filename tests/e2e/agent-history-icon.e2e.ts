@@ -225,6 +225,7 @@ async function auditAgentDialog(page: Page, themeId: string): Promise<{
     const retroRadii: Record<string, string> = {};
     for (const [k, sel] of Object.entries({
       historyBtn: "#agentHistory",
+      closeBtn: "#agentClose",
       historyBack: "#agentHistoryBack",
       recordBtn: "#agentFeed .thread-record-btn",
     })) {
@@ -590,12 +591,29 @@ try {
   await page.waitForSelector("#historyBackdrop[hidden]", { state: "hidden" });
   await page.waitForSelector('#agentDialog[open][data-view="history"] .thread-record-btn');
 
-  // Verify staged Escape close: Detail -> History List -> Dialog closed
+  // Verify full 3-stage Escape chain: Detail -> History List -> Chat Messages -> Dialog closed
   await page.locator("#agentFeed .thread-record-btn").first().tap();
   await page.waitForSelector('#historyBackdrop:not([hidden]) #historyDetailView:not([hidden]) [data-testid="history-detail-markdown"]');
+
+  // Escape #1: Detail sheet -> History List (focus restored inside dialog on clicked row)
   await page.keyboard.press("Escape");
   await page.waitForSelector("#historyBackdrop[hidden]", { state: "hidden" });
   await page.waitForSelector('#agentDialog[open][data-view="history"]');
+  const focusAfterEsc1 = await page.evaluate(() => ({
+    inDialog: Boolean(document.activeElement?.closest("#agentDialog")),
+    isHistoryRow: Boolean(document.activeElement?.matches("button[data-history-id]")),
+  }));
+  assert.equal(focusAfterEsc1.inDialog, true, "Escape #1 must keep focus inside #agentDialog");
+  assert.equal(focusAfterEsc1.isHistoryRow, true, "Escape #1 must restore focus to the clicked history row");
+
+  // Escape #2: History List -> Chat Messages (dialog stays open, focus moves to #agentHistory)
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+  assert.equal(await page.getAttribute("#agentHistory", "aria-pressed"), "false");
+  const focusAfterEsc2 = await page.evaluate(() => document.activeElement?.id ?? "");
+  assert.equal(focusAfterEsc2, "agentHistory", "Escape #2 must return to chat and focus #agentHistory");
+
+  // Escape #3: Chat Messages -> Dialog closed
   await page.keyboard.press("Escape");
   await page.waitForSelector("#agentDialog", { state: "hidden" });
 
@@ -603,8 +621,15 @@ try {
   await page.locator("#card .bot-chip").tap();
   await page.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
   assert.equal(await page.getAttribute("#agentHistory", "aria-pressed"), "false");
+  assert.equal(await page.getAttribute("#agentHistory", "aria-disabled"), null);
 
-  // Verify both return mechanisms from history view: (a) clicking #agentHistory toggle again, (b) clicking #agentHistoryBack
+  // Verify direct Chat -> History -> Escape steps back to Chat without closing dialog
+  await page.locator("#agentHistory").tap();
+  await page.waitForSelector('#agentDialog[open][data-view="history"]');
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+
+  // Verify both tap return mechanisms from history view: (a) clicking #agentHistory toggle again, (b) clicking #agentHistoryBack
   await page.locator("#agentHistory").tap();
   await page.waitForSelector('#agentDialog[data-view="history"]');
   await page.locator("#agentHistory").tap();
@@ -618,11 +643,15 @@ try {
   await page.locator("#agentClose").tap();
   await page.waitForSelector("#agentDialog", { state: "hidden" });
 
-  // Verify read-only/offline agent (ArchiveBot: 0 channels, 1 history record) opens cleanly in history view & links to #372
+  // Verify read-only/offline agent (ArchiveBot: 0 channels, 1 history record) opens cleanly in history view,
+  // exposes contextual read-only aria-label/aria-disabled, links to #372, and closes directly on Escape from history
   await page.locator('[data-testid="bot-led-ArchiveBot"]').tap();
   await page.waitForSelector('#agentDialog[open][data-view="history"]');
   assert.equal(await page.locator("#agentHistoryBack").isHidden(), true, "read-only agent hides back-to-chat button");
   assert.equal(await page.locator("#agentInput").isHidden(), true, "read-only agent hides chat input");
+  assert.equal(await page.getAttribute("#agentHistory", "aria-pressed"), "true");
+  assert.equal(await page.getAttribute("#agentHistory", "aria-label"), "回答履歴");
+  assert.equal(await page.getAttribute("#agentHistory", "aria-disabled"), "true");
   await page.locator("#agentFeed .thread-record-btn").first().tap();
   await page.waitForSelector('#historyBackdrop:not([hidden]) #historyDetailView:not([hidden]) [data-testid="history-detail-markdown"]');
   await page.locator("#historyDetailClose").tap();
@@ -752,7 +781,7 @@ try {
   const ah05Dim = saveCleanPng(ah05Path, await dPage.screenshot({ type: "png" }));
   assert.deepEqual(ah05Dim, { width: 2880, height: 1800 });
 
-  // Desktop drill-down to #372 detail & back
+  // Desktop drill-down to #372 detail & full 3-stage Escape chain
   await dPage.locator("#agentHistory").click();
   await dPage.waitForSelector('#agentDialog[data-view="history"] .thread-record-btn');
   await dPage.locator("#agentFeed .thread-record-btn").first().click();
@@ -760,6 +789,10 @@ try {
   await dPage.keyboard.press("Escape");
   await dPage.waitForSelector("#historyBackdrop[hidden]", { state: "hidden" });
   await dPage.waitForSelector('#agentDialog[open][data-view="history"]');
+  await dPage.keyboard.press("Escape");
+  await dPage.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+  await dPage.keyboard.press("Escape");
+  await dPage.waitForSelector("#agentDialog", { state: "hidden" });
 
   // Verify Signal-Red <= 0.50% across ALL 5 captured screenshots
   const redReport: Record<string, number> = {};

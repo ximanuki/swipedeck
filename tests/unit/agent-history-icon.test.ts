@@ -47,15 +47,19 @@ describe("Item #382: Agent Chat header history icon structure & i18n", () => {
     expect(dialogHtml).toContain('id="agentHistoryBack"');
   });
 
-  test("58-agent-history-icon.css enforces 44x44px hit target and 8-Bit/Terminal sharp 0px corners", () => {
+  test("58-agent-history-icon.css enforces 44x44px hit target and 8-Bit/Terminal sharp 0px corners, and 47-agent.css removes dead tab rules", () => {
     const css = readFileSync(resolve(ROOT, "src/client/styles/58-agent-history-icon.css"), "utf8");
+    const agentCss = readFileSync(resolve(ROOT, "src/client/styles/47-agent.css"), "utf8");
     expect(css).toContain("#agentDialog .thread-history-btn");
     expect(css).toContain("width: 44px");
     expect(css).toContain("height: 44px");
     expect(css).toContain("min-width: 44px");
     expect(css).toContain("min-height: 44px");
     expect(css).toContain('html:is([data-design="eight"], [data-design="terminal"])');
+    expect(css).toContain(".thread-close");
     expect(css).toContain("border-radius: 0");
+    expect(agentCss).not.toContain(".thread-tabs");
+    expect(agentCss).not.toContain(".thread-update");
   });
 
   test("JA and EN i18n keys for agent history icon are present and balanced", () => {

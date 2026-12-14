@@ -172,9 +172,16 @@ export function initAgentDialog(d: DialogOptions) {
     dialog.dataset.view = history ? "history" : "messages";
     historyBtn.setAttribute("aria-pressed", String(history));
     const canReturn = Boolean(data?.channels.length);
-    const label = history && canReturn ? t("chat.historyClose") : t("chat.historyOpen");
+    const readOnlyHistory = history && !canReturn;
+    const label = readOnlyHistory
+      ? t("chat.historyTitle")
+      : history
+        ? t("chat.historyClose")
+        : t("chat.historyOpen");
     historyBtn.setAttribute("aria-label", label);
     historyBtn.title = label;
+    if (readOnlyHistory) historyBtn.setAttribute("aria-disabled", "true");
+    else historyBtn.removeAttribute("aria-disabled");
     historyBar.hidden = !history;
     historyBack.hidden = !canReturn;
     const count = data?.history.length ?? 0;
@@ -539,6 +546,14 @@ export function initAgentDialog(d: DialogOptions) {
   };
   historyBtn.addEventListener("click", () => toggleView(!history));
   historyBack.addEventListener("click", () => toggleView(false));
+  dialog.addEventListener("cancel", (event) => {
+    if (event.defaultPrevented) return;
+    if (history && data?.channels.length) {
+      event.preventDefault();
+      toggleView(false);
+      if (typeof historyBtn.focus === "function") historyBtn.focus();
+    }
+  });
   document.addEventListener("swipedeck:locale", () => {
     if (!dialog.open || !data) return;
     syncHistoryChrome();
