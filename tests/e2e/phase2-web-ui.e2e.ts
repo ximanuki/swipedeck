@@ -356,14 +356,16 @@ async function main(): Promise<void> {
     // 1. Feature 1: Before/After Image Comparison Slider + Gesture Arbitration
     // -----------------------------------------------------------------------
     expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === compareCardId, "card 1 is compare card");
-    expect(await page.locator("[data-testid=media-view-toggle]").isVisible(), "media mode toggle visible for >=2 images");
-    await page.locator("[data-testid=media-view-compare]").click();
-    await page.waitForSelector("[data-testid=compare-slider]");
-    expect((await page.getAttribute("[data-testid=compare-slider]", "data-pct")) === "50", "slider starts at 50%");
-    expect(await page.locator("[data-testid=compare-pair-bar]").isVisible(), "3+ images show pair selector");
+    expect(await page.locator("[data-testid=media-view-toggle], .cm-strip-meta").count() === 0, "the card only shows thumbnails");
+    expect(await page.getByTestId("card-media-strip").getAttribute("aria-label") !== null, "attachment count available to screen readers");
+    await page.getByTestId("card-media-open-0").click();
+    await page.locator("[data-testid=fs-compare-btn]").click();
+    await page.waitForSelector("[data-testid=fs-compare-slider]");
+    expect((await page.getAttribute("[data-testid=fs-compare-slider]", "data-pct")) === "50", "slider starts at 50%");
+    expect(await page.locator("[data-testid=fs-compare-pair-bar]").isVisible(), "3+ images show pair selector");
 
     // Horizontal drag across slider MUST NOT swipe/commit the card
-    const sliderBox = (await page.locator("[data-testid=compare-slider]").boundingBox())!;
+    const sliderBox = (await page.locator("[data-testid=fs-compare-slider]").boundingBox())!;
     expect(sliderBox && sliderBox.width > 120, "slider has non-trivial width");
     await page.mouse.move(sliderBox.x + sliderBox.width * 0.5, sliderBox.y + sliderBox.height * 0.5);
     await page.mouse.down();
@@ -371,7 +373,7 @@ async function main(): Promise<void> {
     await page.mouse.up();
     await sleep(120);
 
-    const draggedPct = Number(await page.getAttribute("[data-testid=compare-slider]", "data-pct"));
+    const draggedPct = Number(await page.getAttribute("[data-testid=fs-compare-slider]", "data-pct"));
     expect(draggedPct >= 28 && draggedPct <= 44, `slider moved mid-drag (got ${draggedPct}%)`);
     expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === compareCardId, "slider drag did NOT commit/swipe card");
     expect(await page.locator("#undoToast").isHidden(), "slider drag triggered zero undo toast / decision");
@@ -383,21 +385,21 @@ async function main(): Promise<void> {
     await setSkin(page, "smoke", "dark");
 
     // Keyboard ArrowRight / ArrowLeft adjusts handle without committing card
-    await page.locator("[data-testid=compare-handle]").focus();
-    const beforeKeyPct = Number(await page.getAttribute("[data-testid=compare-slider]", "data-pct"));
+    await page.locator("[data-testid=fs-compare-handle]").focus();
+    const beforeKeyPct = Number(await page.getAttribute("[data-testid=fs-compare-slider]", "data-pct"));
     await page.keyboard.press("ArrowRight");
     await sleep(60);
-    const afterRightPct = Number(await page.getAttribute("[data-testid=compare-slider]", "data-pct"));
+    const afterRightPct = Number(await page.getAttribute("[data-testid=fs-compare-slider]", "data-pct"));
     expect(afterRightPct > beforeKeyPct, `ArrowRight moved handle (${beforeKeyPct} -> ${afterRightPct})`);
     expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === compareCardId, "ArrowRight on slider did NOT commit card");
 
     // 3+ image pair selector switches After image cleanly
-    await page.locator("[data-testid=compare-select-after]").selectOption("2");
+    await page.locator("[data-testid=fs-compare-select-after]").selectOption("2");
     await sleep(80);
-    expect((await page.textContent("[data-testid=compare-pill-after]"))?.includes("alt-layout.png"), "3+ pair selector updated After image");
+    expect((await page.textContent("[data-testid=fs-compare-pill-after]"))?.includes("alt-layout.png"), "3+ pair selector updated After image");
 
     // Fullscreen comparison slider
-    await page.locator("[data-testid=compare-expand-btn]").click();
+    expect(await page.locator("#fs").isVisible(), "comparison lives in the viewer");
     await page.waitForSelector("[data-testid=fs-compare-slider]");
     const fsBox = (await page.locator("[data-testid=fs-compare-slider]").boundingBox())!;
     await page.mouse.move(fsBox.x + fsBox.width * 0.5, fsBox.y + fsBox.height * 0.5);
@@ -411,8 +413,7 @@ async function main(): Promise<void> {
     await page.locator("[data-testid=fs-close-btn]").click();
     await page.waitForSelector("#fs", { state: "hidden" });
 
-    // Switch back to side-by-side strip to verify toggle works both ways
-    await page.locator("[data-testid=media-view-strip]").click();
+    // Closing the viewer returns directly to the strip.
     await page.waitForSelector("[data-testid=card-media-strip]");
 
     // -----------------------------------------------------------------------
@@ -429,11 +430,13 @@ async function main(): Promise<void> {
 
     await assertSingleVisibleBotBar(page, "live multi-bot deck");
     expect(await page.locator("[data-testid=bot-led-bar]").isVisible(), "Unified bot filter bar shown when >=2 bots");
+    expect((await page.textContent("[data-testid=bot-led-all] .name")) === "ALL", "ALL filter label matches the dashboard");
     expect((await page.textContent("[data-testid=bot-led-all] .cnt"))?.trim() === "3", "ALL chip shows count 3");
     expect(await page.locator("[data-testid=bot-led-DesignBot]").isVisible(), "DesignBot filter chip visible");
     expect(await page.locator("[data-testid=bot-led-BuildBot]").isVisible(), "BuildBot filter chip visible");
 
     await page.locator("[data-testid=bot-led-BuildBot]").click();
+    await page.locator("#agentDialog[open] #agentQueue").click();
     await sleep(80);
     expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === buildCardId, "BuildBot filter isolates BuildBot card");
     expect((await page.textContent("#qCount")) === "1", "remaining count reflects filtered view");
@@ -664,6 +667,7 @@ async function main(): Promise<void> {
     await setSkin(demoPage, "smoke", "dark");
     // Filter to BuildBot (0 pending cards in demo deck) -> Queue Zero renders immediately & fetches /api/summary?mode=demo
     await demoPage.locator("[data-testid=bot-led-BuildBot]").click();
+    await demoPage.locator("#agentDialog[open] #agentQueue").click();
     await demoPage.waitForSelector("#queueZero:not([hidden])");
     await demoPage.waitForSelector("[data-testid=qz-active-work]:not([hidden])");
     await assertSingleVisibleBotBar(demoPage, "Queue Zero filtered view");
@@ -682,9 +686,13 @@ async function main(): Promise<void> {
       `Queue Zero active filter highlight matches 残 0 (${JSON.stringify(qzFilterState)})`,
     );
     const workItems = await demoPage.locator("[data-testid=qz-work-item]").count();
-    expect(workItems === 2, `Queue Zero active-work monitor shows 2 demo items (got ${workItems})`);
+    const summary = await demoPage.evaluate(async () =>
+      (await (await fetch("/api/summary?mode=demo")).json()).activeWork.map((w: {bot:string}) => w.bot));
+    expect(summary.length === 2 && summary.includes("BuildBot") && summary.includes("ReleaseBot"),
+      "The combined queue retains activity for both bots");
+    expect(workItems === 1, `BuildBot filter shows only its active item (got ${workItems})`);
     const workText = (await demoPage.textContent("[data-testid=qz-active-work]")) ?? "";
-    expect(workText.includes("BuildBot") && workText.includes("ReleaseBot"), "Active-work monitor renders BuildBot & ReleaseBot");
+    expect(workText.includes("BuildBot") && !workText.includes("ReleaseBot"), "An active filter excludes other bots' work");
 
     // Capture 4: Queue Zero with active-work monitor populated (390x844 @2x dark)
     await captureRetina(demoPage, "queue-zero-active-work-dark.png");
@@ -706,14 +714,18 @@ async function main(): Promise<void> {
     await dPage.goto(liveBase, { waitUntil: "load" });
     await dPage.waitForFunction(() => document.body.dataset.ready === "1");
     await setSkin(dPage, "smoke", "dark");
-    await dPage.locator("[data-testid=media-view-compare]").click();
-    await dPage.waitForSelector("[data-testid=compare-slider]");
-    const dSlider = (await dPage.locator("[data-testid=compare-slider]").boundingBox())!;
+    await dPage.getByTestId("card-media-open-0").click();
+    await dPage.getByTestId("fs-compare-btn").click();
+    await dPage.waitForSelector("[data-testid=fs-compare-slider]");
+    const dSlider = (await dPage.locator("[data-testid=fs-compare-slider]").boundingBox())!;
     await dPage.mouse.move(dSlider.x + dSlider.width * 0.5, dSlider.y + dSlider.height * 0.5);
     await dPage.mouse.down();
     await dPage.mouse.move(dSlider.x + dSlider.width * 0.42, dSlider.y + dSlider.height * 0.5, { steps: 6 });
     await dPage.mouse.up();
     await sleep(100);
+    await dPage.getByTestId("fs-compare-btn").click();
+    expect(await dPage.getByTestId("fs-compare-slider").count() === 0, "single image view restored");
+    await dPage.getByTestId("fs-close-btn").click();
     await assertSingleVisibleBotBar(dPage, "desktop 1280x800 overview");
     await captureRetina(dPage, "desktop-1280-overview-dark.png");
     await desktopCtx.close();

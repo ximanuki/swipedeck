@@ -82,6 +82,20 @@ describe("GestureTracker (compact card)", () => {
     const t = new GestureTracker({ edges: () => ALL, zoomable: false });
     expect(drag(t, line(0, -40, 10), 60).at(-1)!.kind).toBe("snap-back");
   });
+  test("pulling back quickly across the threshold cancels rather than firing a reverse flick", () => {
+    const tracker = new GestureTracker({ edges: () => ALL, zoomable: false });
+    tracker.down(1, 200, 400, 0);
+    tracker.move(1, 93, 400, 16);
+    expect(tracker.move(1, 140, 400, 22)).toMatchObject({ kind: "drag", view: { returning: true } });
+    expect(tracker.up(1, 140, 400, 25).kind).toBe("snap-back");
+    expect(drag(tracker, line(-60, 0, 4), 8).at(-1)?.kind).toBe("commit");
+  });
+  test("a flick must still be moving outward on release", () => {
+    const tracker = new GestureTracker({ edges: () => ALL, zoomable: false });
+    tracker.down(1, 0, 0, 0);
+    tracker.move(1, 66, 0, 12);
+    expect(tracker.up(1, 64, 0, 460).kind).toBe("snap-back");
+  });
   test("fast flick commits from 48px", () => {
     const t = new GestureTracker({ edges: () => ALL, zoomable: false });
     expect(drag(t, line(-60, 0, 4), 8).at(-1)).toMatchObject({ kind: "commit", dir: "left" });

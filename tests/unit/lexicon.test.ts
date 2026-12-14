@@ -256,6 +256,52 @@ describe("card annotation", () => {
     expect(containsWord("sample-cli の版", "sample-cli")).toBe(true);
     expect(containsWord("ワーカーが動く", "ワーカー")).toBe(true);
   });
+  test("suggests terms in a structured ask, including the original, mixed Japanese and short plan names", () => {
+    const card = structuredClone(deck().find((c) => c.id === "sandbox:release-93-v2")!);
+    card.layers.terms = [{ word: "OIDC", note: "注釈" }];
+    card.layers.decide = "冪等性キーをA案とB案のどちらに入れますか？";
+    card.layers.original = "署名検証には `OpenID Connect` と WorkloadIdentity を使います。";
+    card.body = "補足は ServerSide のみです。";
+    const terms = termCandidates(card, ["GitHub"], 50);
+    expect(terms[0]).toBe("OIDC");
+    expect(terms).toEqual(expect.arrayContaining(["冪等性キー", "A案", "B案", "OpenID Connect", "WorkloadIdentity", "署名検証", "ServerSide"]));
+    expect(terms).not.toContain("GitHub");
+    expect(termCandidates(card, ["oidc", "冪等性キー", "B案"])).not.toContain("OIDC");
+    expect(termCandidates(card, ["冪等性キー"])).not.toContain("冪等性キー");
+    expect(termCandidates(card, [], 1)).toEqual(["OIDC"]);
+    expect(termCandidates(card, [], 0)).toEqual([]);
+  });
+  test("deduplicates original-only terms and leaves URLs, addresses, partial verbs and long opaque ids out", () => {
+    const card = structuredClone(deck()[0]!);
+    card.layers.terms = [];
+    card.layers.original = "xidLookup xidlookup https://notacandidate.invalid/abc team@notacandidate.local\n画像を見比べる。長押し。複数選んで。 " + "Q".repeat(72);
+    const terms = termCandidates(card, [], 90);
+    expect(terms.filter((s) => s.toLowerCase() === "xidlookup")).toEqual(["xidLookup"]);
+    for (const word of ["notacandidate", "team", "見比", "長押", "複数選", "Q".repeat(40)]) expect(terms).not.toContain(word);
+  });
+  test("the current step has priority, even after a page of unrelated terms", () => {
+    const card = structuredClone(deck().find((c) => c.id === "sandbox:release-93-v2")!);
+    card.layers.terms = Array.from({length: 12}, (_, i) => ({ word: "Legacy" + i, note: "古い用語" }));
+    const step = {...structuredClone(card.questions[0]!), index: 1, prompt: "再試行には冪等性キーを付けますか？"};
+    step.choices.down = {kind: "reply", label: "別のWebhookを使う", replyIndex: 3};
+    card.questions.push(step);
+    const short = termCandidates(card, [], 4, 1);
+    expect(short).toContain("冪等性キー");
+    expect(short.some(s => s.includes("Webhook"))).toBe(true);
+  });
+  test("no prepared vocabulary is required for a fresh question", () => {
+    const card = structuredClone(deck()[0]!);
+    card.layers.terms = [];
+    card.layers.original = "候補は「View Transitions API」です。";
+    card.layers.decide = "画面遷移を試作しますか？";
+    expect(termCandidates(card, [], 40)).toEqual(expect.arrayContaining(["View Transitions API", "画面遷移"]));
+    card.questions = [];
+    card.choices = {right:null, left:null, down:null, up:null};
+    card.title = card.layers.decide = card.body = card.layers.original = card.gist = card.question = "いつにしましょうか？";
+    delete card.layers.stopped;
+    delete card.layers.reassurance;
+    expect(termCandidates(card).length).toBeGreaterThan(0);
+  });
   test("option 4 (choices.down) is scanned like options 1-3: glossary + unknown-word chips, incl. sequence steps and question-less cards", () => {
     const opt4 = (word: string) => ({ kind: "reply" as const, label: `${word} で配る`, detail: `\`${word}Cli\` を使う`, replyIndex: 3 });
     // 1-question card: the word lives ONLY in the 4th option.

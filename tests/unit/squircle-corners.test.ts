@@ -13,7 +13,7 @@ const css = readFileSync(join(ROOT, "public/styles.css"), "utf8");
 
 function cssBlock(source: string, selector: string): string | null {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([\\s\\S]*?)\\n\\}`, "g");
+  const re = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, "g");
   const parts: string[] = [];
   for (const m of source.matchAll(re)) parts.push(m[1]!);
   return parts.length ? parts.join("\n") : null;
@@ -108,12 +108,10 @@ describe("Apple continuous curvature corners (public/styles.css build integrity)
       ".icon-btn",
       ".led .dot",
       ".signal-dot",
-      ".signal-dot-inline",
       ".opt-sel-dot",
       ".in-sw-btn",
       ".cc-dot",
       ".note-dot",
-      ".cta-dot",
       ".st-close",
       ".st-sw",
       ".st-sw i",

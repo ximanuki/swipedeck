@@ -64,6 +64,7 @@
 }
 .led .dot {
   position: absolute;
+  z-index: 1;
   right: -1px;
   bottom: -1px;
   width: 6.5px;
@@ -76,7 +77,7 @@
 .led[aria-pressed="true"] .dot {
   box-shadow: 0 0 0 1.5px var(--option-selected-bg);
 }
-/* Bot rail 3 states: cards left -> amber dot; working with 0 cards -> orbiting arc, no dot; idle -> nothing. */
+/* The waiting dot and the working ring are independent, including concurrent sessions. */
 .led[data-led="needs-you"] .dot { background: var(--needs-you-orange); }
 .led[data-led="in-progress"] .dot, .led[data-led="idle"] .dot { display: none; }
 .led[data-led="paused"] .dot { background: var(--well); box-shadow: 0 0 0 1.5px var(--well), inset 0 0 0 1.5px var(--border-strong); }
@@ -84,6 +85,8 @@
 .led, .led-face { overflow: visible; }
 .led .orbit-arc { position: absolute; left: -3px; top: -3px; width: 27px; height: 27px; pointer-events: none; display: block; }
 .led .orbit-arc-rot { transform-origin: 14px 14px; animation: orbit-spin 2.4s linear infinite; }
+.led[data-working="true"] { opacity: 1; }
+body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
 @keyframes orbit-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .led .orbit-arc-rot { animation: none; } }
 
@@ -181,6 +184,11 @@
   z-index: 1;
 }
 .card-under { display: none; }
+#arena .card-under.card {
+  display: flex; position: absolute; z-index: 1;
+  pointer-events: none; user-select: none; contain: layout paint;
+  opacity: 0; will-change: transform, clip-path, opacity;
+}
 
 /* Direction edge pills: tucked cleanly out of sight during idle text reading, revealed on media/drag */
 .dir-pill {

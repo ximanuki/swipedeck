@@ -5,6 +5,8 @@ import type { SummaryActiveWork } from "../shared/types";
 import { avatarImg } from "./avatars";
 import { $ } from "./dom";
 import { t } from "./i18n";
+import { icon, type icons } from "./icons";
+import { queueStage, selectedCount, type QueueContext, type QueueStage } from "./queue-status";
 import type { DeckState } from "./state";
 
 /** The floating capsule dock: 戻す · 辞書 · 分からん · コメント (switching + confirm live inside #card). */
@@ -114,25 +116,96 @@ export function renderActiveWorkList(container: HTMLElement, items: readonly Sum
   container.append(head, ul);
 }
 
+const marks: Record<QueueStage, keyof typeof icons> = {
+  loading: "layers", offline: "disconnect", partial: "warn", welcome: "inbox", later: "clock",
+  filtered: "filter", pending: "timer", sending: "release", verifying: "signal", uncertain: "warn",
+  changed: "refresh", working: "motion", done: "check",
+};
+
+function statusCopy(stage: QueueStage, state: DeckState, ctx: QueueContext): [string, string] {
+  switch (stage) {
+    case "loading": return [t("load.queue"), ""];
+    case "offline": return [t("queue.offline"), t("queue.offlineBody")];
+    case "partial": return [t("queue.partial"), t("queue.partialBody")];
+    case "welcome": return [t("nav.emptyTitle"), t(ctx.hasInbox && !ctx.demo ? "queue.practiceHint" : "nav.emptyBody")];
+    case "later": return [t("nav.laterTitle"), t("nav.laterBody")];
+    case "filtered": {
+      const current = state.bots.find(b => b.name === state.filterBot);
+      if (current?.paused) return [t("qz.agentPaused", { bot: current.name }), t("nav.idle")];
+      if (current && current.inProgress > 0) {
+        return [t("qz.agentWorking", { bot: current.name, n: current.inProgress }), t("nav.idle")];
+      }
+      return [t("nav.idle"), t("qz.filtered", { bot: state.filterBot ?? "" })];
+    }
+    case "pending": return [t("queue.pending"), t(ctx.demo ? "queue.demoPending" : "queue.pendingBody")];
+    case "sending": return [t(ctx.demo ? "queue.busy" : "queue.sending"), ""];
+    case "verifying": return [t("queue.verifying"), t("queue.verifyingBody")];
+    case "uncertain": return [t("queue.unknown"), t("queue.unknownBody")];
+    case "changed": return [t("queue.changed"), t("queue.changedBody")];
+    case "working": return [t("queue.working"), ctx.awaitingBot
+      ? t("qz.awaiting", { n: ctx.awaitingBot }).trim() : t("queue.workingBody")];
+    case "done": return ctx.demo ? [t("queue.demoDone"), t("queue.demoHint")] : [t("queue.done"), t("queue.doneBody")];
+  }
+}
+
+function setText(el: HTMLElement, value: string) {
+  // Avoid announcing identical text to a screen reader on every SSE refresh.
+  if (el.textContent !== value) el.textContent = value;
+}
+
 export function renderQueueZeroView(
-  qzEl: HTMLElement,
+  el: HTMLElement,
   state: DeckState,
-  loaded: boolean,
-  awaitingBot: number,
-  activeWork: readonly SummaryActiveWork[] = [],
+  ctx: QueueContext,
+  activeWork: readonly SummaryActiveWork[],
+  failure: string,
 ): void {
   const empty = !state.current();
-  const visible = empty && loaded;
-  qzEl.hidden = !visible;
-  qzEl.parentElement?.classList.toggle("is-queue-zero", visible);
+  const partial = state.errors.length > 0;
+  const retry = $("queueRetry");
+  retry.hidden = empty || !(ctx.disconnected || partial);
+  if (!retry.hidden) setText($("queueWarning"), t(ctx.disconnected ? "queue.stale" : "queue.partial"));
+  el.hidden = !empty;
+  el.parentElement?.classList.toggle("is-queue-zero", empty);
   if (!empty) return;
-  $("qzDone").textContent = String(state.processed);
-  $("qzCombo").textContent = String(state.maxCombo);
-  $("qzSub").textContent = state.filterBot
-    ? t("qz.filtered", { bot: state.filterBot })
-    : `${t("qz.all")}${awaitingBot ? t("qz.awaiting", { n: awaitingBot }) : ""}`;
-  const faces = (state.filterBot ? state.bots.filter((b) => b.name === state.filterBot) : state.bots).slice(0, 6);
-  $("qzBots").replaceChildren(...faces.map((b) => avatarImg(b.name, "bot-av-qz")));
-  const workEl = document.getElementById("activeWorkPanel");
-  if (workEl) renderActiveWorkList(workEl, activeWork);
+
+  const stage = queueStage(state, ctx);
+  const [title, body] = statusCopy(stage, state, ctx);
+  const waiting = stage === "loading" || stage === "verifying" || stage === "pending" || stage === "sending";
+  const problem = stage === "offline" || stage === "partial";
+  const welcome = stage === "welcome";
+  const practice = welcome && ctx.hasInbox && !ctx.demo;
+  if (el.dataset.stage !== stage) {
+    el.dataset.stage = stage;
+    $("statusSymbol").replaceChildren(icon(marks[stage]));
+  }
+  const drawing = $("emptyDrawing") as HTMLImageElement;
+  drawing.hidden = stage !== "done" || document.documentElement.dataset.design !== "daily";
+  if (!drawing.hidden && !drawing.getAttribute("src")) drawing.src = "/brand/clear.webp";
+  setText($("emptyTitle"), title);
+  setText($("qzSub"), body);
+  $("qzSub").hidden = !body;
+  el.setAttribute("aria-labelledby", "emptyTitle");
+  const reason = stage === "offline" ? failure : stage === "partial" ? state.errors.join("\n") : "";
+  const cause = $("emptyCause") as HTMLDetailsElement;
+  cause.hidden = !reason;
+  if (!reason) cause.open = false;
+  setText($("emptyReason"), reason);
+  setText($("qzDone"), String(selectedCount(state)));
+  setText($("qzCombo"), String(state.maxCombo));
+  const hasStats = stage === "done" || (stage === "working" && state.processed > 0);
+  el.dataset.fresh = String(!hasStats);
+  $("tryInbox").hidden = !practice;
+  $("emptyGuide").hidden = !welcome;
+  $("emptyAll").hidden = stage !== "filtered";
+  $("qzHistory").hidden = waiting || problem;
+  const refresh = $("qzRefresh");
+  refresh.hidden = waiting || practice || stage === "filtered";
+  const refreshLabel = problem ? t("queue.retry") : stage === "done" && ctx.demo ? t("queue.demoAgain") : t("html.refresh");
+  setText(refresh, refreshLabel);
+  refresh.setAttribute("aria-label", refreshLabel);
+  // Preserve the slot for older shells, but don't fetch invisible avatars.
+  $("qzBots").hidden = true;
+  const matching = state.filterBot ? activeWork.filter(item => item.bot === state.filterBot) : activeWork;
+  renderActiveWorkList($("activeWorkPanel"), problem || waiting || stage === "done" ? [] : matching);
 }

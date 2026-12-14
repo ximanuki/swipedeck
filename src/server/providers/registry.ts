@@ -395,9 +395,12 @@ export class ProviderRegistry {
   // ---- history -------------------------------------------------------------
 
   /** Newest first, across the registry's own log and every source that keeps its own. */
-  historyItems(limit: number): HistoryRecord[] {
-    const all = [...this.history.list(limit)];
-    for (const p of this.providers) if (p.ownsHistory && p.settledHistory) all.push(...p.settledHistory(limit));
-    return all.sort((a, b) => b.answeredAt - a.answeredAt).slice(0, limit);
+  historyItems(limit: number, agent?: string, source?: HistoryRecord["source"]): HistoryRecord[] {
+    // Filter before the page limit, even if the last 100 answers all belong to another bot.
+    const scan = agent || source ? Number.MAX_SAFE_INTEGER : limit;
+    const all = this.history.list(scan);
+    for (const p of this.providers) if (p.ownsHistory && p.settledHistory) all.push(...p.settledHistory(scan));
+    return all.filter(r => (!agent || r.agent === agent) && (!source || source === r.source))
+      .sort((a, b) => b.answeredAt - a.answeredAt).slice(0, limit);
   }
 }

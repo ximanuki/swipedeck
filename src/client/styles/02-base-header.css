@@ -133,9 +133,14 @@ h1, h2, h3 { font-feature-settings: "palt"; }
   border-color: var(--cta-bg);
 }
 .icon-btn:disabled { cursor: progress; }
+/* Manual feedback completes a turn independently of request duration.
+   An initial load still stops the moment its result arrives. */
+#refreshQueue[data-turn] svg,
 #refreshQueue.is-spinning svg { animation: spin 0.9s linear infinite; }
+#refreshQueue[data-turn] svg { animation-timing-function: cubic-bezier(.29,.16,.22,1); }
+body[data-user-motion="off"] #refreshQueue svg { animation: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  #refreshQueue.is-spinning svg { animation: none; }
+  #refreshQueue[data-turn] svg, #refreshQueue.is-spinning svg { animation: none; }
 }
 

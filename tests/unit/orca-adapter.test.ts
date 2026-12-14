@@ -953,3 +953,22 @@ describe("Round 19: bounded parallel fetchQueue", () => {
     expect(a.awaitingBot).toBe(1);
   });
 });
+
+test("working count alone invalidates a live queue fingerprint without fetching private event bodies", async () => {
+  const calls: string[][] = [];
+  let count = 0;
+  const adapter = new OrcaAdapter(fakeRunner(calls, args => {
+    if (args.slice(0, 3).join(" ") === "bot item list") return Promise.resolve(ok({ items: [], counts: { needs_you: 0, in_progress: count } }));
+    return undefined;
+  }), register);
+  const idle = await adapter.fingerprint();
+  count = 1;
+  const working = await adapter.fingerprint();
+  expect(working).not.toBe(idle);
+  expect(await adapter.fingerprint()).toBe(working);
+  count = 2;
+  expect(await adapter.fingerprint()).not.toBe(working);
+  count = 0;
+  expect(await adapter.fingerprint()).toBe(idle);
+  expect(calls.some(argv => argv.includes("show") || argv.includes("send"))).toBe(false);
+});

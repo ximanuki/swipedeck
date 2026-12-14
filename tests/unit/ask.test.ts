@@ -131,13 +131,13 @@ describe("demo asks", () => {
   });
   test("ReleaseBot #93 written per docs/ASKING.md: plain layers, youDo, red with the reason", () => {
     const c = card(RELEASE_93_V2);
-    expect(c.layers).toMatchObject({ plain: true, stopped: "npm にログインしていないので、誰も公開できない" });
+    expect(c.layers).toMatchObject({ plain: true, stopped: "npm のログイン待ち" });
     expect(c.layers.terms.map((t) => t.word)).toEqual(["npm", "ENEEDAUTH", "OIDC"]);
-    expect(c.choices.right?.plain).toMatchObject({ youDo: "Mac で npm login（2 段階認証）", reversible: "no" });
+    expect(c.choices.right?.plain).toMatchObject({ youDo: "npm にログイン", reversible: "no" });
     expect(c.choices.up?.plain?.youDo).toBe("何もしない");
     expect(c.choices.down?.label).toBe("ログイン不要の自動公開にする");
     expect(c.questions[0]!.more).toEqual([]);
-    expect(c.risk).toMatchObject({ irreversible: true, why: "npm は一度使った版番号を二度と使えない" });
+    expect(c.risk).toMatchObject({ irreversible: true, why: "同じバージョン番号は再利用できません" });
   });
   test("EditorialBot #100: 2 short options -> confirm; the long report stays in layer 3", () => {
     const c = card(editorial100);

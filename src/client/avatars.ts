@@ -13,6 +13,8 @@ let themeListenerBound = false;
 /** Active UI surface polarity for theme-aware official AI agent logos. */
 export function currentAvatarTheme(): AvatarTheme {
   if (typeof document === "undefined") return "dark";
+  const personal = document.body?.dataset;
+  if (personal?.ownBg !== undefined) return personal.ownDark !== undefined ? "dark" : "light";
   const ds = document.documentElement?.dataset;
   if (ds?.surface === "dark" || ds?.surface === "light") return ds.surface;
   if (ds?.mode === "light") return "light";
@@ -52,6 +54,18 @@ export function setAvatars(bots: BotStatus[], extra: Record<string, BotAvatarInf
   known.clear();
   for (const [name, info] of Object.entries(extra ?? {})) known.set(name, info);
   for (const b of bots) if (b.avatarUrl) known.set(b.name, { avatarUrl: b.avatarUrl, avatarColor: b.avatarColor ?? "#b3dbf4", avatarKind: b.avatarKind ?? "fallback" });
+
+  // A user may change an avatar without editing their question. Update
+  // existing images in place so a queue refresh never cancels a hold.
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+  for (const img of document.querySelectorAll<HTMLImageElement>("img.bot-av[data-bot]")) {
+    const name = img.dataset.bot;
+    const info = name && known.get(name);
+    if (!name || !info) continue; // a pending reply may already have left the queue
+    img.dataset.kind = info.avatarKind;
+    const next = avatarUrl(name);
+    if (img.getAttribute("src") !== next) img.src = next;
+  }
 }
 
 export function avatarUrl(name: string, theme: AvatarTheme = currentAvatarTheme()): string {

@@ -73,6 +73,8 @@ export interface DragView {
   /** 0..1 progress toward the commit distance. */
   progress: number;
   locked: boolean;
+  /** The user pulled back from the commit line. */
+  returning?: boolean;
   wall: boolean;
 }
 
@@ -145,6 +147,7 @@ export class GestureTracker {
   private pts = new Map<number, Pt>();
   private phase: "idle" | "press" | "drag" | "pinch" | "pan" = "idle";
   private lastLocked: Direction | null = null;
+  private crossed = false;
   private bumped = false;
   private lastTapAt = -Infinity;
   private samples: Array<{ x: number; y: number; t: number }> = [];
@@ -191,6 +194,7 @@ export class GestureTracker {
     this.pts.set(id, { x, y, sx: x, sy: y, t0: t });
     if (this.pts.size === 1) {
       this.lastLocked = null;
+      this.crossed = false;
       this.bumped = false;
       this.samples = [{ x, y, t }];
       if (this.opts.zoomable && this.isZoomed) {
@@ -251,6 +255,8 @@ export class GestureTracker {
       this.phase = "drag";
     }
     const view = resolveDrag(dx, dy, this.opts.edges(), this.cfg);
+    if (view.locked) this.crossed = true;
+    view.returning = this.crossed && !view.locked;
     const lockedDir = view.locked ? view.dir : null;
     const lockChanged = lockedDir !== null && lockedDir !== this.lastLocked;
     this.lastLocked = lockedDir;
@@ -267,13 +273,17 @@ export class GestureTracker {
     return { kind: "drag", view, lockChanged, bump };
   }
 
-  private velocity(): number {
+  // Project velocity onto the final edge. A fast pull back is not
+  // a flick. Include release time so resting on a short swipe cancels it.
+  private velocity(dir: Direction, x: number, y: number, time: number): number {
     const s = this.samples;
     if (s.length < 2) return 0;
     const a = s[0]!;
-    const b = s[s.length - 1]!;
-    const dt = Math.max(1, b.t - a.t);
-    return Math.hypot(b.x - a.x, b.y - a.y) / dt;
+    const projection = (px: number, py: number) =>
+      dir === "left" ? -px : dir === "right" ? px : dir === "up" ? -py : py;
+    const end = projection(x, y);
+    if (s.some((p) => projection(p.x, p.y) - end > this.cfg.tapTravel)) return 0;
+    return (end - projection(a.x, a.y)) / Math.max(1, time - a.t);
   }
 
   up(id: number, x: number, y: number, t: number): GestureEvent {
@@ -331,7 +341,7 @@ export class GestureTracker {
       return main >= this.cfg.wallBumpAt ? { kind: "wall-bounce", dir: view.dir } : { kind: "snap-back" };
     }
     const main = view.dir === "left" || view.dir === "right" ? Math.abs(dx) : Math.abs(dy);
-    const flick = main >= this.cfg.flickMinDistance && this.velocity() >= this.cfg.flickVelocity;
+    const flick = !this.crossed && main >= this.cfg.flickMinDistance && this.velocity(view.dir, x, y, t) >= this.cfg.flickVelocity;
     if (view.locked || flick) return { kind: "commit", dir: view.dir, view };
     return { kind: "snap-back" };
   }

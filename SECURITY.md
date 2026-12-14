@@ -48,7 +48,7 @@ Because it bridges a browser UI to local CLI execution, agent RPCs, and filesyst
 ### 5. Client Rendering & Service Worker Hygiene
 - Client card rendering — including card prose, glossary terms, links, and **collapsible code/diff blocks** (`renderCodeBlock` in `src/client/card-view.ts`) — constructs every node with `document.createElement` and `textContent`. Untrusted agent content, diff lines, and user notes are never parsed via `innerHTML`.
 - Links are sanitized on both server and client: only `http:` / `https:` URLs without embedded `user:password@` credentials become clickable links (`target="_blank" rel="noopener noreferrer"`).
-- The PWA Service Worker (`public/sw.js`, versioned with a deterministic content hash `swipedeck-<hash>`) never caches or intercepts `/api/*` or `/mcp` traffic.
+- The PWA Service Worker (`public/sw.js`, versioned with a deterministic content hash `swipedeck-<hash>`) never caches or intercepts `/api/*` or `/mcp` traffic. It stores a version-matched application shell without the CSRF meta tag. Offline launch offers a retry. A live queue is fetched before any cards are shown. The worker bypasses unknown pages, authenticated requests and byte ranges. It only removes older caches matching the SwipeDeck version pattern.
 
 ### 6. Agent Inbox (`/api/inbox/*`) and Streamable HTTP MCP (`/mcp`)
 SWIPEDECK separates browser UI credentials from programmatic agent credentials:

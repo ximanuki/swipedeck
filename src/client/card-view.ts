@@ -6,7 +6,9 @@
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, PlainOption } from "../shared/types";
 import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsHold, replyOptionsOf } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
+import { icon, sourceIcon, directionIcon } from "./icons";
 import { avatarImg } from "./avatars";
+import { setHeading, typesetCard } from "./typography";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
@@ -14,6 +16,7 @@ import { classifyDiffLine, formatCountdown } from "./feature-utils";
 
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
 export interface CardUi {
+  showFullExplanation?: boolean;
   step: number;
   picks: Array<AnswerPick | undefined>;
   selected: Array<AnswerPick | undefined>;
@@ -25,13 +28,8 @@ export interface CardUi {
   draftChips?: string[];
   /** Per-block <details class="card-code-block"> open state (index 0 defaults open across re-renders). */
   codeOpen?: Record<number, boolean>;
-  /** Multi-image view mode ("strip" side-by-side vs "compare" Before/After slider). */
-  mediaView?: "strip" | "compare";
-  /** Indices into comparable image attachments for Before/After comparison. */
-  compareA?: number;
-  compareB?: number;
-  /** Current comparison slider split percentage (0..100). */
-  comparePct?: number;
+  termsOpen?: boolean;
+  evidenceOpen?: boolean;
   /** Ask event id the step / picks / selections belong to (a newer ask on the same card resets them). */
   askEventId?: string;
   /**
@@ -72,6 +70,9 @@ export function reconcileAskRound(ui: CardUi, card: Pick<Card, "eventId">): bool
   ui.selected = [];
   ui.armedMore = null;
   ui.answerDrafts = [];
+  ui.termsOpen = undefined;
+  ui.evidenceOpen = false;
+  ui.codeOpen = {};
   ui.multiOn = [];
   ui.checked = [];
   ui.focus = [];
@@ -186,6 +187,8 @@ export function nextUnansweredStep(card: Card, ui: CardUi, from: number): number
 
 /** True when the step offers multi-select at all: 2+ of the agent's own reply options. */
 export function canMulti(card: Card, step: number): boolean {
+  // Opposing review verdicts have to remain mutually exclusive.
+  if (card.erabo || card.links?.some(link => link.kind === "creative-review")) return false;
   return replyOptionsOf(card, step).length >= 2;
 }
 
@@ -299,6 +302,7 @@ export function selectedOptionFor(card: Card, ui: CardUi): OptionItem | null {
   if (!items.length) return null;
   const saved = ui.selected[ui.step];
   const found = saved ? items.find((it) => samePick(it.pick, saved)) : undefined;
+  if (!found && card.erabo?.requireExplicit) return null;
   const chosen = found ?? items[0]!;
   ui.selected[ui.step] = chosen.pick;
   return chosen;
@@ -436,7 +440,7 @@ export function cardLinksStrip(card: Card): HTMLElement | null {
     a.href = u.href;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
-    a.title = u.href;
+    a.title = u.href.includes("#t=") ? u.label : u.href;
     a.setAttribute("data-testid", "card-link-pill");
     a.setAttribute("aria-label", `${u.label} (${t("common.openNewTab")})`);
     a.append(externalIcon(), el("span", "clp-text", u.label));
@@ -469,15 +473,16 @@ function plainLines(c: ChoiceOption): HTMLElement[] {
   const out: HTMLElement[] = [];
   const p = c.plain;
   const line = (k: string, v: string, cls = "") => {
-    const row = el("p", `opt-line${cls}`);
+    const extra = cls.trim();
+    const row = el("p", extra ? `opt-line ${extra}` : "opt-line");
     row.append(el("strong", "opt-k", k), document.createTextNode(v));
     out.push(row);
   };
-  if (p?.effect) line(t("card.effect"), p.effect);
-  else if (!p && c.detail) line(t("card.effect"), c.detail);
+  if (p?.effect) line(t("card.effect"), p.effect, "effect-line");
+  else if (!p && c.detail) line(t("card.effect"), c.detail, "effect-line");
   if (p?.botDoes) line("Bot", p.botDoes);
-  if (p?.youDo) line(t("card.you"), p.youDo, /何もしない|nothing/i.test(p.youDo) ? " none" : " you");
-  if (p?.reversible === "no" && p.why) line(t("card.reason"), p.why, " why");
+  if (p?.youDo) line(t("card.you"), p.youDo, /何もしない|nothing/i.test(p.youDo) ? "none" : "you");
+  if (p?.reversible === "no" && p.why) line(t("card.reason"), p.why, "why");
   return out;
 }
 
@@ -485,11 +490,11 @@ function optionHead(item: OptionItem, selected: boolean): HTMLElement {
   const c = item.choice;
   const head = el("div", "opt-head");
   const left = el("div", "opt-head-l");
-  left.append(
-    el("span", "opt-num", item.num),
-    el("span", `opt-ar${item.dir ? ` d-${item.dir}` : " tap"}`, item.arrow),
-    el("span", "opt-label", c.label),
-  );
+  const marker = el("span", item.dir ? "opt-ar d-" + item.dir : "opt-more");
+  marker.setAttribute("aria-hidden", "true");
+  if (item.dir) marker.appendChild(directionIcon(item.dir, item.arrow));
+  else marker.textContent = item.arrow;
+  left.append(el("span", "opt-num", item.num), marker, el("span", "opt-label", c.label));
   if (needsHold(c) && selected) {
     const dot = el("span", "opt-sel-dot");
     dot.setAttribute("aria-hidden", "true");
@@ -504,12 +509,16 @@ function optionHead(item: OptionItem, selected: boolean): HTMLElement {
     if (isNo) {
       const tick = el("span", "rev-tick");
       tick.setAttribute("aria-hidden", "true");
-      badge.appendChild(tick);
+      badge.append(tick, icon("lock"));
+      badge.title = rev;
     }
     badge.appendChild(document.createTextNode(rev));
     right.appendChild(badge);
   }
-  head.append(left, right);
+  const radio = el("span", "opt-radio");
+  radio.setAttribute("aria-hidden", "true");
+  if (selected) radio.appendChild(icon("check"));
+  head.append(left, right, radio);
   return head;
 }
 
@@ -549,7 +558,10 @@ export function optionsHead(card: Card, ui: CardUi): HTMLElement | null {
   if (active) {
     const n = checkedOf(card, ui, ui.step).length;
     const total = listStepOptions(card, ui.step).filter((it) => typeof it.choice.replyIndex === "number").length;
-    const badge = el("span", "opts-multi-badge", t(src === "hint" && ui.multiOn?.[ui.step] === undefined ? "card.multiBadgeHint" : "card.multiBadge", { n, total }));
+    const hint = src === "hint" && ui.multiOn?.[ui.step] === undefined;
+    const badge = el("span", "opts-multi-badge", !hint && src !== "ask" && !isSequence(card) && total <= 4
+      ? n + "/" + total
+      : t(hint ? "card.multiBadgeHint" : "card.multiBadge", { n, total }));
     badge.setAttribute("data-testid", "opts-multi-badge");
     if (src === "hint" && card.questions[ui.step]?.multiHintPhrase) badge.title = card.questions[ui.step]!.multiHintPhrase!;
     badge.setAttribute("aria-live", "polite");
@@ -569,6 +581,15 @@ export function optionsHead(card: Card, ui: CardUi): HTMLElement | null {
   return head;
 }
 
+/** Keep the outcome of every option legible in both modes. Extra cost and
+ * reversibility fields still use the full selected-option rendering. */
+function appendImpact(btn: HTMLElement, c: ChoiceOption): void {
+  const impact = c.plain?.effect || (!c.plain && c.detail) || "";
+  if (!impact || impact === c.label) return;
+  btn.append(el("span", "choice-impact", impact));
+  btn.setAttribute("aria-label", btn.getAttribute("aria-label") + " " + impact);
+}
+
 /** Multi-select rows: check boxes (no swipe arrows), any number checked, the focused row shows its details. */
 function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
   const rows = multiRowsOf(card, ui.step);
@@ -576,6 +597,10 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
   const focus = ui.focus?.[ui.step];
   const ol = el("ol", `opts${compact ? " compact" : ""}`);
   ol.dataset.select = "multi";
+  const compare = !isSequence(card) && rows.length <= 4;
+  if (compare) {
+    ol.classList.add("direction-set");
+  }
   ol.setAttribute("data-testid", "layer2");
   ol.setAttribute("role", "group");
   ol.setAttribute("aria-label", t("card.multiListAria"));
@@ -599,7 +624,7 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     );
     const head = el("div", "opt-head");
     const left = el("div", "opt-head-l");
-    left.append(checkBox(), el("span", "opt-label", c.label));
+    left.append(checkBox(), el("span", "opt-num", String(idx + 1).padStart(2, "0")), el("span", "opt-label", c.label));
     if (needsHold(c) && on) {
       const dot = el("span", "opt-sel-dot");
       dot.setAttribute("aria-hidden", "true");
@@ -614,13 +639,19 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
       if (isNo) {
         const tick = el("span", "rev-tick");
         tick.setAttribute("aria-hidden", "true");
-        badge.appendChild(tick);
+        badge.append(tick, icon("lock"));
+        badge.title = rev;
       }
       badge.appendChild(document.createTextNode(rev));
       right.appendChild(badge);
     }
     head.append(left, right);
     btn.appendChild(head);
+    if (compare) {
+      const box = btn.querySelector(".opt-check");
+      if (box) btn.prepend(box);
+      appendImpact(btn, c);
+    }
     if (focused) {
       const lines = plainLines(c);
       if (lines.length) {
@@ -649,6 +680,9 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
   ol.setAttribute("role", "listbox");
   ol.setAttribute("aria-label", t("card.optionsAria"));
 
+  const compare = !card.erabo && !isSequence(card) && (!compact || items.length <= 4);
+  if (compare) ol.classList.add("direction-set");
+
   for (const item of items) {
     const selected = !!active && samePick(active.pick, item.pick);
     const li = el("li", "opt-item");
@@ -664,7 +698,20 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
     btn.setAttribute("data-testid", item.dir ? `opt-${item.dir}` : `opt-more-${item.moreIndex}`);
     btn.setAttribute("aria-label", `${item.num} ${item.choice.label}${item.choice.recommended ? ` (${t("card.recommended")})` : ""}${needsHold(item.choice) ? ` (${t("common.reversible.no")})` : ""}`);
     btn.appendChild(optionHead(item, selected));
+    if (item.dir) btn.setAttribute("aria-label", t("drag." + item.dir) + " " + btn.getAttribute("aria-label"));
+    if (compare) {
+      const key = btn.querySelector(".opt-ar, .opt-more");
+      if (key) btn.prepend(key);
+      appendImpact(btn, item.choice);
+    }
 
+    const copy = item.choice.replyIndex==null ? undefined : card.erabo?.options[item.choice.replyIndex];
+    if(copy && card.erabo){
+      const full = showFullExplanation(card,ui);
+      const subtitle = el("span","erabo-copy",full ? copy.source : copy.summary);
+      btn.append(subtitle);
+      btn.setAttribute("aria-label",btn.getAttribute("aria-label")+"　"+subtitle.textContent);
+    }
     if (selected) {
       const lines = plainLines(item.choice);
       if (lines.length) {
@@ -753,16 +800,29 @@ function answerCommentRow(card: Card, ui: CardUi): HTMLElement {
   return li;
 }
 
-function layerOne(card: Card, compact: boolean): HTMLElement {
+export function showFullExplanation(card:Card,ui:CardUi):boolean {
+  return ui.showFullExplanation ?? !!(card.erabo?.showFull && (typeof matchMedia==="undefined" || !matchMedia("(max-height:670px), (max-height:785px) and (max-width:600px)").matches));
+}
+
+function explanationMode(card:Card,ui:CardUi):HTMLElement {
+  const group=el("div","erabo-mode");
+  group.setAttribute("role","group");
+  group.setAttribute("aria-label",t("erabo.mode"));
+  const full=showFullExplanation(card,ui);
+  for(const [value,key] of [["summary","erabo.summary"],["full","erabo.full"]] as const) {
+    const b=tapButton("explanation","erabo-tab",t(key),t(key),"erabo-"+value);
+    b.dataset.mode=value;
+    b.setAttribute("aria-pressed",String(full===(value==="full")));
+    group.append(b);
+  }
+  return group;
+}
+
+function layerOne(card: Card, compact: boolean, ui: CardUi): HTMLElement {
   const L = card.layers;
   const sec = el("section", "l1");
   sec.setAttribute("data-testid", "layer1");
   const seqRaw = !L.plain && isSequence(card);
-  if (!L.plain) {
-    const np = el("p", "l1-noplain", t(seqRaw ? "card.noPlain.sequence" : "card.noPlain"));
-    np.setAttribute("data-testid", "no-plain");
-    sec.appendChild(np);
-  }
   if (!seqRaw) {
     const h = el("h2", "l1-decide");
     h.setAttribute("data-testid", "card-decide");
@@ -781,9 +841,27 @@ function layerOne(card: Card, compact: boolean): HTMLElement {
   };
   row("stopped", t("card.stopped"), L.stopped, "card-stopped");
   row("reassure", t("card.reassurance"), L.reassurance, "card-reassurance");
+  // Inline a short owner-only glossary. A mixed glossary is opt-in so that
+  // an unrelated note arriving over SSE cannot silently turn a swipe into scroll.
+  const termsOpen = ui.termsOpen ?? (L.terms.length <= 4 && L.terms.every((term) => term.source === "lexicon"));
+  const links = cardLinksStrip(card);
+  if (links || L.terms.length) {
+    const bar = el("div", "context-bar");
+    if (L.terms.length) {
+      const toggle = tapButton("terms", "terms-toggle", "", t("card.terms"), "terms-toggle");
+      toggle.setAttribute("aria-expanded", String(termsOpen));
+      toggle.setAttribute("aria-controls", "activeTerms");
+      toggle.append(icon("down"), el("span", "", t("card.terms")), el("span", "term-count", String(L.terms.length)));
+      bar.appendChild(toggle);
+    }
+    if (links) bar.appendChild(links);
+    sec.appendChild(bar);
+  }
   if (L.terms.length) {
     const dl = el("dl", "l1-terms");
     dl.setAttribute("data-testid", "card-terms");
+    dl.id = "activeTerms";
+    dl.hidden = !termsOpen;
     dl.setAttribute("aria-label", t("card.terms"));
     L.terms.forEach((term, i) => {
       const d = el("div", `term${term.source === "lexicon" ? " lex" : ""}`);
@@ -883,9 +961,10 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   const multi = multiActive(card, ui, ui.step) && !selectedCommentPick(card, ui);
   const n = multi ? checkedOf(card, ui, ui.step).length : 0;
   const rec = multi ? multiRowsOf(card, ui.step).find((c) => multiShowsRecommended(card, ui.step, c))?.label : undefined;
-  const label =
+  const empty = card.erabo?.requireExplicit && !selectedOptionFor(card,ui);
+  const label = empty ? t("erabo.pick") :
     mode === "multi-empty"
-      ? rec
+      ? rec && Array.from(rec).length <= 10
         ? t("card.confirmMultiEmptyRec", { label: rec })
         : t("card.confirmMultiEmpty")
       : multi && mode === "next"
@@ -899,13 +978,14 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
               : hard
                 ? t("card.confirmHold")
                 : t("card.confirmChoice");
-  const hintText = mode === "multi-empty" ? "SELECT" : mode === "next" ? "NEXT" : mode === "review-hold" ? "REVIEW" : hard ? "HOLD 0.65s" : "TAP";
+  const hintText = mode === "multi-empty" ? "SELECT" : mode === "next" ? "NEXT" : mode === "review-hold" ? "REVIEW" : hard ? "0.65s" : "TAP";
 
   const btn = el("button", "card-confirm-bar");
   btn.type = "button";
   btn.dataset.holdConfirm = "card";
   btn.dataset.irreversible = String(hard);
   btn.dataset.confirmMode = mode;
+  if (empty) btn.disabled = true;
   btn.setAttribute("data-testid", "card-confirm-btn");
   btn.setAttribute("aria-label", hard ? t("card.holdAria") : label);
   // 0 checked: still focusable and announced (never `disabled`); a press only explains what to do.
@@ -918,7 +998,7 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   if (showDot) {
     const dot = el("span", "cc-dot");
     dot.setAttribute("aria-hidden", "true");
-    left.appendChild(dot);
+    left.append(dot, icon("lock"));
   }
   left.appendChild(el("span", "cc-label", label));
 
@@ -938,6 +1018,10 @@ function inCardBottomRow(card: Card, ui: CardUi, pos: CardPosition): HTMLElement
   sw.setAttribute("aria-label", t("card.switcherAria"));
 
   const single = pos.total <= 1;
+  if (single && card.erabo?.questionId === "owner-decision") {
+    sw.hidden = true;
+    row.classList.add("desk-single");
+  }
   const prev = el("button", "in-sw-btn");
   prev.type = "button";
   prev.dataset.tap = "";
@@ -959,7 +1043,14 @@ function inCardBottomRow(card: Card, ui: CardUi, pos: CardPosition): HTMLElement
   next.disabled = single;
   next.appendChild(chevronSvg("next"));
 
-  sw.append(prev, counter, next);
+  sw.append(prev, counter);
+  if (document.documentElement?.getAttribute?.("data-design") === "sky" && pos.total > 1 && pos.total <= 12) {
+    const dots = el("span", "page-dots");
+    dots.setAttribute("aria-hidden", "true");
+    for (let i = 1; i <= pos.total; i++) dots.appendChild(el("i", i === pos.index ? "now" : ""));
+    sw.appendChild(dots);
+  }
+  sw.appendChild(next);
   row.append(sw, inCardConfirmBar(card, ui));
   return row;
 }
@@ -986,17 +1077,14 @@ function clockIcon(): SVGSVGElement {
   return svg;
 }
 
-export interface RenderCardCallbacks {
-  onMediaChange?: () => void;
-}
+export const LANDSCAPE_QUERY = "(min-width: 540px) and (max-width: 899px) and (max-height: 540px) and (orientation: landscape)";
 
-/** Fills `root` (the #card article) with the architectural card. */
+/** Renders the current question on the live decision surface. */
 export function renderCardContent(
   root: HTMLElement,
   card: Card,
   ui: CardUi,
   pos: CardPosition = { index: 1, total: 1 },
-  callbacks?: RenderCardCallbacks,
 ): void {
   const media = card.media[0];
   const compact = card.media.length > 0;
@@ -1004,15 +1092,17 @@ export function renderCardContent(
   root.classList.toggle("risk-hard", card.risk.irreversible);
   root.classList.toggle("risk-soft", !card.risk.irreversible && card.risk.suspected);
   root.dataset.kind = card.kind;
-
-  // Card Meta Header: Bot avatar + Name + #issue + compact 原文 pill only (Comment moved to lower thumb zone)
+  // Keep the source reachable above long or media-heavy prompts.
   const head = el("header", "card-head");
+  if (card.links?.some(link => link.kind === "creative-review")) head.classList.add("review-head");
   const idm = /^([A-Z][A-Z0-9]*-\d+)[:：]?\s+(.+)$/.exec(card.title);
   const title = el("span", "card-title", idm ? idm[2] : card.title);
   title.setAttribute("data-testid", "card-title");
   title.title = card.title;
 
   const who = el("div", "card-who");
+  const name = el("span", "bot-chip");
+  name.append(el("span", "agent-name", card.botName), icon("message"));
   const meta = el("div", "who-meta");
   meta.append(el("span", "item-no", `#${card.itemNumber}`));
   if (idm) meta.append(el("span", "card-id", idm[1]));
@@ -1020,13 +1110,14 @@ export function renderCardContent(
   if (card.chatTitle) {
     // Side-chat source: one-line pill beside the bot name (Home cards keep the plain name row).
     const top = el("div", "who-top");
-    const pill = el("span", "chat-pill", card.chatTitle);
+    const dedicated = card.erabo?.questionId === "owner-decision" && card.chatTitle === "SwipeDeck 専用";
+    const pill = el("span", "chat-pill", dedicated ? t("receipt.dedicated") : card.chatTitle);
     pill.setAttribute("data-testid", "card-chat-pill");
     pill.title = t("card.session", { title: card.chatTitle });
-    top.append(el("span", "bot-chip", card.botName), pill);
+    top.append(name, pill);
     who.append(top, meta);
   } else {
-    who.append(el("span", "bot-chip", card.botName), meta);
+    who.append(name, meta);
   }
 
   const face = avatarImg(card.botName, "bot-av-card");
@@ -1036,10 +1127,9 @@ export function renderCardContent(
   const snoozeBtn = tapButton("snooze", "pill-act pill-snooze", "", t("card.snoozeAria"), "card-snooze-btn");
   snoozeBtn.title = t("card.snooze30m");
   snoozeBtn.appendChild(clockIcon());
-  actions.append(
-    snoozeBtn,
-    tapButton("original", "pill-act", t("card.original"), t("card.originalAria"), "card-original-btn"),
-  );
+  const original = tapButton("original", "pill-act", t("card.original"), t("card.originalAria"), "card-original-btn");
+  original.prepend(icon("sourceSheet"));
+  actions.append(snoozeBtn, original);
 
   const metaWrap = el("div", "card-meta-wrap");
   metaWrap.appendChild(who);
@@ -1050,14 +1140,29 @@ export function renderCardContent(
     updateCountdownBadge(countdown, card.expiresAt);
     metaWrap.appendChild(countdown);
   }
-  head.append(face, metaWrap, actions);
+  const contact = tapButton("agent-chat","agent-contact","",t("chat.open",{agent:card.botName}),"card-agent-chat");
+  contact.setAttribute("aria-haspopup","dialog");
+  contact.setAttribute("aria-controls","agentDialog");
+  contact.dataset.owner = card.botName;
+  contact.dataset.cardId = card.id;
+  contact.dataset.eventId = card.eventId ?? "";
+  contact.title = t("chat.open",{agent:card.botName});
+  if (card.source === "sandbox" && face.dataset.kind === "fallback") {
+    face.classList.add("sample-avatar");
+    const mark = el("span", "agent-symbol");
+    mark.setAttribute("aria-hidden", "true");
+    mark.appendChild(sourceIcon(card.botName));
+    contact.appendChild(mark);
+  }
+  contact.append(face, metaWrap);
+  head.append(contact, actions);
   root.appendChild(head);
 
   // Middle scrollable container (overflow stays hidden on normal screens; enables vertical scroll ONLY on constrained screens like 320×568)
   const scroll = el("div", "card-scroll");
   scroll.setAttribute("data-testid", "card-scroll");
 
-  // Surgical Minimal Signal Red Notice Strip (Zero pink/red background wash!)
+  let risk: HTMLElement | undefined;
   if (card.risk.irreversible) {
     const r = el("div", "risk-band");
     r.setAttribute("data-testid", "risk-banner");
@@ -1065,45 +1170,101 @@ export function renderCardContent(
     const left = el("span", "risk-left");
     const dot = el("span", "signal-dot");
     dot.setAttribute("aria-hidden", "true");
-    left.append(dot, el("span", "", t("card.irreversibleOptions")));
+    left.append(dot, icon("lock"), el("span", "", t("card.irreversibleOptions")));
     r.append(left, el("span", "risk-hint", t("card.riskHint")));
-    scroll.appendChild(r);
+    risk = r;
   } else if (card.risk.suspected) {
     const r = el("div", "risk-note", t("card.riskSuspected"));
     r.setAttribute("data-testid", "risk-note");
-    scroll.appendChild(r);
+    risk = r;
   }
 
-  const mediaBlock = renderCardMedia(card, {
-    viewMode: ui.mediaView,
-    compareA: ui.compareA,
-    compareB: ui.compareB,
-    comparePct: ui.comparePct,
-    onPctChange: (pct) => {
-      ui.comparePct = pct;
-    },
-    onPairChange: (beforeIdx, afterIdx) => {
-      ui.compareA = beforeIdx;
-      ui.compareB = afterIdx;
-      callbacks?.onMediaChange?.();
-    },
-  });
+  const mediaBlock = renderCardMedia(card);
   if (mediaBlock) {
     if (card.media.length === 1 && media && media.kind !== "audio" && media.aspect < 1) root.classList.add("has-portrait");
     scroll.appendChild(mediaBlock);
   }
 
-  scroll.appendChild(layerOne(card, false));
+  const overview = layerOne(card, false, ui);
+  scroll.appendChild(overview);
   (card.layers.codeBlocks ?? []).forEach((block, idx) => {
     const isOpen = ui.codeOpen?.[idx] ?? idx === 0;
     scroll.appendChild(renderCodeBlock(block, idx, isOpen));
   });
-  const links = cardLinksStrip(card);
-  if (links) scroll.appendChild(links);
   if (isSequence(card)) scroll.appendChild(sequenceBar(card, ui));
+  // One vertical scroller and one set of live controls in both orientations.
+  // Keeping the question before the attachments prevents a strip of media
+  // from taking the entire first screen in a short, landscape viewport.
+  const widePhone = typeof matchMedia === "function" && matchMedia(LANDSCAPE_QUERY).matches;
+  const briefing = widePhone ? [...scroll.children] : null;
   const optsHead = optionsHead(card, ui);
-  if (optsHead) scroll.appendChild(optsHead);
-  scroll.appendChild(optionList(card, ui, compact));
+  // Preserve the one real Source control and its selection/focus handling.
+  // The phone uses the row before the choices. Desktops keep the header trigger.
+  const tools = optsHead ?? el("div", "opts-head");
+  tools.classList.add("decision-tools");
+  if (risk) overview.prepend(risk);
+  if (typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches) tools.prepend(original);
+  scroll.appendChild(tools);
+  if (card.erabo?.options.some(item=>item.summary!==item.source)) scroll.append(explanationMode(card,ui));
+  const choices = optionList(card, ui, compact);
+  if (card.erabo) choices.classList.add("erabo-choices");
+  if (card.erabo?.questionId === "owner-decision") choices.classList.add("desk-choices");
+  scroll.appendChild(choices);
+  // Compact review mode keeps the consequence of a selection next to the
+  // confirm key. No answer is generated when evidence is opened or closed.
+  if (document.documentElement?.hasAttribute?.("data-design") && !compact && !isSequence(card) && !multiActive(card, ui, ui.step)) {
+    root.classList.add("focused");
+    const details = choices.querySelector<HTMLElement>(".is-selected .opt-details");
+    const source = overview.querySelector<HTMLElement>(".context-bar");
+    const extra = el("div", "evidence-tools");
+    extra.id = "askEvidence";
+    const kinds: string[] = [];
+    if (card.layers.terms.length) kinds.push(t("card.terms") + " " + card.layers.terms.length);
+    const small = typeof matchMedia === "function" && matchMedia("(max-height: 650px) and (max-width: 899px)").matches;
+    if (small && overview.querySelector(".l1-row")) kinds.push(t("detail.context"));
+    const name = kinds.join(getLocale() === "ja" ? "・" : " · ") || t("detail.context");
+    const disclosure = tapButton("evidence", "evidence-toggle", name, name, "evidence-toggle");
+    disclosure.appendChild(icon("down"));
+    disclosure.setAttribute("aria-expanded", String(!!ui.evidenceOpen));
+    disclosure.setAttribute("aria-controls", extra.id);
+    extra.hidden = !ui.evidenceOpen;
+    if (source) {
+      // Each reference remains reachable from the card. A tap on the terms
+      // control opens the definitions themselves, never another disclosure.
+      const links = source.querySelector(".card-links");
+      if (links) overview.appendChild(links);
+      const terms = overview.querySelector<HTMLElement>(".l1-terms");
+      if (terms) {
+        terms.hidden = false;
+        extra.appendChild(terms);
+      }
+      source.remove();
+    }
+    // Switching selection mode is an action, never supporting evidence.
+    // Keep it next to the options in both single and multiple modes.
+    if (small) {
+      // Keep the whole question, choices and irreversible consequence together.
+      // Relocate supporting text so there is one accessible copy in Details.
+      extra.prepend(...overview.querySelectorAll<HTMLElement>(".l1-row"));
+    }
+    if (extra.childElementCount) {
+      if (tools.childElementCount) {
+        const multi = tools.querySelector(".opts-multi-pill");
+        if (multi) tools.insertBefore(disclosure, multi);
+        else tools.appendChild(disclosure);
+        overview.appendChild(extra);
+      } else overview.append(disclosure, extra);
+    }
+    if (details) {
+      const why = details.querySelector<HTMLElement>(".why");
+      if (why) {
+        why.prepend(icon("lock"));
+        why.setAttribute("role", "note");
+      }
+      details.classList.add("consequence");
+      scroll.appendChild(details);
+    }
+  } else root.classList.remove("focused");
 
   if (ui.note) {
     const n = el("p", "note-chip");
@@ -1113,17 +1274,38 @@ export function renderCardContent(
     scroll.appendChild(n);
   }
 
+  if (briefing) {
+    const question = el("div", "split-question");
+    const response = el("div", "split-response");
+    question.append(...briefing);
+    if (mediaBlock) question.append(mediaBlock);
+    response.append(...scroll.children);
+    scroll.append(question, response);
+  }
   root.appendChild(scroll);
 
   // In-card bottom action row (switcher + confirm pill), pinned outside the scroll area.
-  root.appendChild(inCardBottomRow(card, ui, pos));
+  const bottom = inCardBottomRow(card, ui, pos);
+  root.appendChild(bottom);
 }
 
 /** Layer 3: the bot's original text, every option in full, and the links. */
-export function renderOriginal(body: HTMLElement, card: Card): void {
+export interface SourceSelection {
+  ui: (card: Card) => CardUi;
+  choose: (source: Card, step: number, row: number, many: boolean) => boolean;
+}
+
+export function sourceState(card: Card, ui: CardUi): string {
+  return JSON.stringify([ui.step, multiActive(card, ui, ui.step), ui.selected[ui.step], ui.checked?.[ui.step]]);
+}
+
+/** Source views are wired only to choice edits. They never arm or submit an answer. */
+export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceSelection): void {
   body.replaceChildren();
+  if (card.layers.plain) body.appendChild(el("div", "or-summary-label", t("original.summary")));
   const h = el("h3", "or-decide");
   appendRichText(h, card.layers.decide || card.question);
+  setHeading(h);
   body.appendChild(h);
   const askId = extractInboxAskId(card.id);
   if (askId) {
@@ -1148,30 +1330,60 @@ export function renderOriginal(body: HTMLElement, card: Card): void {
   const qs = card.questions.length ? card.questions : [{ index: 0, prompt: card.question, choices: card.choices, more: [] }];
   const s2 = sec(t("original.options"));
   qs.forEach((q, qi) => {
-    if (qs.length > 1 || q.prompt) {
+    // Avoid making the owner read a verbatim copy of the headline twice.
+    if (qs.length > 1 || (q.prompt && q.prompt.trim() !== (card.layers.decide || card.question).trim())) {
       const qp = el("p", "or-q", qs.length > 1 ? `${t("card.questionStep", { step: qi + 1, n: qs.length })}: ` : "");
       appendRichText(qp, q.prompt);
       s2.appendChild(qp);
     }
     const ul = el("ul", "or-opts");
-    const all: Array<[string, ChoiceOption]> = [];
-    for (const d of ["right", "left", "up", "down"] as Direction[]) {
-      const c = qi === 0 ? card.choices[d] : q.choices[d];
-      if (c) all.push([ARROW[d], c]);
-    }
-    q.more.forEach((c) => all.push([MORE_GLYPH, c]));
-    for (const [mark, c] of all) {
+    const ui = controls?.ui(card);
+    const active = !!ui && qi === ui.step;
+    const many = !!ui && multiActive(card, ui, qi);
+    const rows: Array<{ mark: string; choice: ChoiceOption }> = many
+      ? multiRowsOf(card, qi).map((choice) => ({ mark: "", choice }))
+      : listStepOptions(card, qi).map((it) => ({ mark: it.arrow, choice: it.choice }));
+    const selected = active && !many ? selectedOptionFor(card, ui)?.choice : undefined;
+    const checked = ui && many ? checkedOf(card, ui, qi) : [];
+    ul.dataset.question = String(qi);
+    if (active) ul.dataset.mode = many ? "multi" : "single";
+    rows.forEach(({ mark, choice: c }, index) => {
       const li = el("li");
-      const b = el("b", "", `${mark} `);
-      appendRichText(b, `${c.label}${c.recommended ? ` (${t("card.recommended")})` : ""}`);
-      li.append(b);
+      const text = el("div", "or-copy");
+      const b = el("b", "opt-label", mark ? `${mark} ` : "");
+      const recommended = many ? multiShowsRecommended(card, qi, c) : c.recommended;
+      appendRichText(b, c.label + (recommended ? " (" + t("card.recommended") + ")" : ""));
+      text.append(b);
       if (c.detail) {
         const d = el("span");
         appendRichText(d, c.detail);
-        li.appendChild(d);
+        text.appendChild(d);
+      }
+      li.appendChild(text);
+      if (controls && active) {
+        const marker = el("button", "or-pick");
+        marker.type = "button";
+        marker.dataset.sourceChoice = String(index);
+        marker.setAttribute("data-testid", `orig-choice-${index}`);
+        marker.setAttribute("aria-label", c.label + (needsHold(c) ? " · " + t("common.reversible.no") : ""));
+        if (many) marker.setAttribute("role", "checkbox");
+        marker.appendChild(icon("check"));
+        const mark = (on: boolean) => {
+          marker.setAttribute(many ? "aria-checked" : "aria-pressed", String(on));
+          li.classList.toggle("is-picked", on);
+        };
+        mark(many ? checked.includes(c.replyIndex!) : c === selected);
+        li.appendChild(marker);
+        li.addEventListener("click", (event) => {
+          const target = event.target as Element;
+          if (target.closest("a[href]") || !li.isConnected) return;
+          if (!target.closest("button") && window.getSelection()?.type === "Range") return;
+          if (!controls.choose(card, qi, index, many)) return;
+          if (many) mark(checkedOf(card, ui, qi).includes(c.replyIndex!));
+        });
       }
       ul.appendChild(li);
-    }
+    });
     s2.appendChild(ul);
   });
 
@@ -1191,25 +1403,43 @@ export function renderOriginal(body: HTMLElement, card: Card): void {
     sec(t("original.doneMeans")).appendChild(done);
   }
 
-  const s4 = sec(t("original.links"));
-  const ul = el("ul", "or-links");
-  ul.setAttribute("data-testid", "orig-links");
-  if (!card.links.length) ul.appendChild(el("li", "none", t("original.noLinks")));
-  for (const l of card.links) {
+  const extractedUrls = extractCardUrls(card);
+  const seenHrefs = new Set<string>();
+  const linkItems: HTMLLIElement[] = [];
+  for (const u of extractedUrls) {
+    seenHrefs.add(u.href);
     const li = el("li");
+    const a = el("a", "", u.label || u.href);
+    a.href = u.href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    li.appendChild(a);
+    linkItems.push(li);
+  }
+  for (const l of card.links) {
     const href = sanitizeHttpUrl(l.url);
     if (href) {
+      if (seenHrefs.has(href)) continue;
+      seenHrefs.add(href);
+      const li = el("li");
       const a = el("a", "", l.title || href);
       a.href = href;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       li.appendChild(a);
+      linkItems.push(li);
     } else {
-      li.textContent = `${l.kind}: ${l.title}`;
+      linkItems.push(el("li", "", `${l.kind}: ${l.title}`));
     }
-    ul.appendChild(li);
   }
-  s4.appendChild(ul);
+  if (linkItems.length) {
+    const s4 = sec(t("original.links"));
+    const ul = el("ul", "or-links");
+    ul.setAttribute("data-testid", "orig-links");
+    ul.append(...linkItems);
+    s4.appendChild(ul);
+  }
+  typesetCard(body);
 }
 
 /**
@@ -1224,6 +1454,25 @@ export function fitCard(root: HTMLElement): number {
   root.classList.remove(...levels);
   root.dataset.overflow = "false";
   const sc = root.querySelector<HTMLElement>(".card-scroll");
+  // A tall question can put the toolbar below the fold. Keep the same controls
+  // reachable next to confirm, without cloning buttons or disconnecting events.
+  const controls = root.querySelector<HTMLElement>(".decision-tools");
+  const source = root.querySelector<HTMLElement>('[data-act="original"]');
+  const bar = root.querySelector<HTMLElement>(".card-bottom-row");
+  const phone = typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
+  if (controls && source && sc && bar) {
+    const options = sc.querySelector<HTMLElement>(".opts");
+    if (phone && source.parentElement !== controls) controls.prepend(source);
+    else if (!phone && source.parentElement === controls) root.querySelector(".head-actions")?.appendChild(source);
+    const group = sc.querySelector<HTMLElement>(".decision-pair");
+    if (group && group.firstElementChild) {
+      group.replaceWith(group.firstElementChild);
+    }
+    if (options && (group || controls.classList.contains("pinned-tools") || controls.parentElement !== options.parentElement)) {
+      options.parentElement?.insertBefore(controls, options);
+    }
+    controls.classList.remove("pinned-tools");
+  }
   for (const lex of root.querySelectorAll<HTMLElement>(".l1-terms .term.lex")) lex.hidden = false;
   const over = () => root.scrollHeight > root.clientHeight + 1 || (!!sc && sc.scrollHeight > sc.clientHeight + 1);
   let level = 0;

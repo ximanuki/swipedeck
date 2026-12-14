@@ -1,0 +1,265 @@
+/* Make comparison possible before a selection. Swipe targets are properties
+   of a reply, never dependent on its displayed index or its recommendation. */
+.choice-impact{display:none}
+#app .card .opt .opt-ar,#app .card .opt .opt-more{
+  display:inline-grid;place-items:center;position:static;flex:none;width:17px;height:19px;
+  color:var(--ink-secondary);border:none;background:none;box-shadow:none;padding:0;margin:0;opacity:1;
+}
+#app .card .opt.is-selected .opt-ar,#app .card .opt.is-checked .opt-ar{color:inherit}
+#app .card .opt .opt-ar .line-icon{width:15px;height:15px;stroke-width:2.1}
+#app .card .opt .opt-more{font-size:20px;line-height:1}
+#app .card .opts[data-select=multi] .opt-ar{display:none}
+#app :is(#card,#cardUnder) .direction-set{
+  --decision-gap:clamp(6px,var(--opt-gap,7px),12px);
+  --decision-key:17px;
+  --decision-backing:color-mix(in srgb,var(--ink-primary) 4%,transparent);
+  margin-block:2px 0;width:100%;align-self:stretch;flex:none;
+}
+#app :is(#card,#cardUnder) .direction-set .opt-label{
+  display:block;min-width:0;max-width:100%;margin:0;
+  font-size:var(--fs-opt);font-weight:530;line-height:1.45;
+  white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-break:strict;text-wrap:pretty;
+}
+#app :is(#card,#cardUnder) .direction-set .opt-item{min-width:0}
+#app :is(#card,#cardUnder) .direction-set .opt{
+  position:relative;text-align:start;align-items:stretch;gap:5px;white-space:normal;overflow-wrap:anywhere;
+}
+#app :is(#card,#cardUnder) .direction-set :is(.opt-num,.opt-compact){display:none}
+#app :is(#card,#cardUnder) .direction-set .choice-impact{
+  display:block;margin:0;min-width:0;max-width:100%;white-space:normal;
+  font:430 calc(11.5px * var(--font-scale))/1.5 var(--panel-type,var(--font-sans));
+  letter-spacing:.004em;text-align:start;text-wrap:pretty;overflow-wrap:anywhere;line-break:strict;color:var(--ink-secondary);
+}
+#app :is(#card,#cardUnder) .direction-set .opt.is-selected .choice-impact{color:inherit;opacity:.9}
+#app :is(#card,#cardUnder) .direction-set .opt-head-r{position:static;margin:0;gap:5px;align-self:center}
+#app :is(#card,#cardUnder) .direction-set .opt-rec{
+  padding:2px 6px;border-radius:999px;background:color-mix(in srgb,currentColor 9%,transparent);
+  color:inherit;font:640 calc(9.5px * var(--font-scale))/1.24 var(--panel-type,var(--font-sans));letter-spacing:.005em;
+}
+/* If a selected effect is already under its label, keep only additional
+   consequences below. Safety text is never moved into a closed disclosure. */
+#app :is(#card,#cardUnder):has(.direction-set .is-selected .choice-impact) .opt-details .effect-line,
+#app :is(#card,#cardUnder):has(.direction-set .is-selected .choice-impact) .opt-details:not(:has(.opt-line:not(.effect-line))){display:none}
+#app :is(#card,#cardUnder) .direction-set .opt-head-l{
+  flex:1 1 0;min-width:0;align-items:flex-start;justify-content:flex-start;flex-direction:row;gap:6px
+}
+#app :is(#card,#cardUnder) .direction-set .opt-head{
+  display:flex;min-width:0;flex-direction:row;align-items:flex-start;text-align:start;gap:6px;justify-content:space-between
+}
+#app :is(#card,#cardUnder) .direction-set .opt-radio{position:static;flex:none;margin:0;align-self:center}
+
+#app :is(#card,#cardUnder) .direction-set :is(.opt.is-selected,.opt.is-checked) .opt-rec {
+  background:var(--cta-bg);color:var(--cta-ink);font-weight:660
+}
+/* The same column is reserved for the swipe arrow or the checkbox. */
+#app :is(#card,#cardUnder) .direction-set{
+  display:flex;flex-direction:column;gap:var(--decision-gap);
+}
+#app :is(#card,#cardUnder) .direction-set .opt{
+  display:grid;grid-template-columns:var(--decision-key) minmax(0,1fr);
+  grid-auto-flow:row;align-content:center;min-height:46px;height:auto;padding:9px 11px;
+  gap:3px 6px;overflow:visible;backdrop-filter:none;
+  border-radius:calc(13px * var(--corner-k,1));corner-shape:var(--corner-curve,round);
+}
+html[data-design] #app :is(#card,#cardUnder) .direction-set .opt:not(.is-selected):not(.is-checked){
+  border:1px solid color-mix(in srgb,var(--ink-primary) 13%,transparent);background:var(--decision-backing)
+}
+#app :is(#card,#cardUnder) .direction-set :is(.opt-ar,.opt-more){grid-column:1;grid-row:1;justify-self:center}
+#app :is(#card,#cardUnder) .direction-set .opt-head{grid-column:2;grid-row:1;align-self:center}
+#app :is(#card,#cardUnder) .direction-set :is(.choice-impact,.opt-details){grid-column:2}
+html[data-design] #app :is(#card,#cardUnder) .direction-set .opt.is-selected{border:1px solid color-mix(in srgb,currentColor 57%,transparent)}
+
+/* Main question and decisions share an axis and priority. */
+#app .card:has(.direction-set) .l1{align-items:stretch;text-align:start;margin-top:0;gap:6px}
+#app .card:has(.direction-set) .l1-decide{margin-block:3px 4px;line-height:1.47;text-wrap:pretty}
+#app .card:has(.direction-set) .l1-row{text-align:start;line-height:1.6}
+#app .card:has(.direction-set) .card-scroll{justify-content:flex-start;gap:10px}
+#app .card:has(.direction-set) .card-scroll>.l1{margin-block:6px 0}
+#app .card:has(.direction-set) .opts-head{min-height:40px;margin:0;align-items:center;flex:none}
+#app .card:has(.direction-set) .evidence-toggle{margin-right:auto;font:500 12px/1.36 var(--font-ui)}
+#app .card:has(.direction-set) .opts-multi-pill{
+  color:var(--ink-primary);min-height:32px;font:480 12px/1.2 var(--font-ui);padding:0 10px;border-color:var(--border-strong)
+}
+#app .card:has(.direction-set) .risk-note{
+  margin:2px 0 4px;background:color-mix(in srgb,var(--ink-primary) 5%,transparent);
+  padding:6px 10px;border-radius:10px;font-size:calc(11.5px * var(--font-scale));font-weight:500;text-align:left
+}
+#app .card:has(.direction-set) .card-head .pill-act[data-act=original]{
+  width:auto;min-width:46px;padding-inline:8px;gap:4px;font:500 calc(12px * var(--font-scale))/1.3 var(--font-ui)
+}
+#app .card:has(.direction-set) .card-head .pill-act[data-act=original] svg{display:none}
+#app .card:has(.direction-set) .card-head .who-meta .card-title:not([hidden]){display:block;min-width:0;max-width:100%;font-size:11px}
+#app .card:has(.direction-set) .card-head .who-meta .meta-sep{display:inline-flex}
+#app .card:has(.direction-set) .card-head .who-meta{min-width:0;gap:5px}
+#app .card:has(.direction-set) .card-head .who-top{gap:7px;min-width:0}
+#app .card:has(.direction-set) .card-who{align-items:stretch;min-width:0;gap:3px;flex-direction:column}
+#app .card:has(.direction-set) .card-meta-wrap{min-width:0;flex:1}
+#app .card:has(.direction-set) .who-top .chat-pill{max-width:65%}
+#app .card:has(.direction-set) .card-head{gap:9px}
+#app .card:has(.direction-set) .card-bottom-row{flex-direction:row;align-items:center;gap:10px;padding:1px 0}
+#app .card:has(.direction-set) .card-confirm-bar{min-height:51px;margin:0;flex:1;max-width:100%;width:auto}
+#app .card:has(.direction-set) .card-confirm-bar .cc-label{font-size:calc(14px * var(--font-scale))}
+#app .card:has(.direction-set) .card-in-switcher{height:46px;flex:none;width:auto;margin-block:0}
+#app .card:has(.direction-set) .card-in-switcher:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled){display:none}
+@media (max-width:899px){
+  #app:has(> .ledbar:not([hidden])) .top{margin-bottom:1px}
+  #app>.ledbar:not([hidden]){height:44px;min-height:44px;display:flex;gap:6px;padding:0 14px;margin:0 0 3px;border:0}
+  #app>.ledbar .led{height:32px;min-width:44px;padding:0 8.5px 0 4.5px;gap:5.5px;border:1px solid transparent;font:540 11.5px/1.25 var(--font-ui);letter-spacing:normal;color:var(--ink-secondary);border-radius:32px}
+  #app>.ledbar .led[aria-pressed=true]{background:var(--glass-active,var(--well));border-color:var(--glass-stroke,var(--border));color:var(--ink-primary)}
+  #app>.ledbar .led-all{padding-inline:9px}
+  #app>.ledbar .led .cnt{font:570 9.5px/1.3 var(--font-ui);font-variant-numeric:tabular-nums;min-width:1ch}
+  #app>.ledbar .led .led-face{display:grid}
+}
+@media(max-width:400px){
+  #app>.ledbar:not([hidden]){padding-inline:12px;gap:5px}
+  #app>.ledbar.fade-r{--fade-r:22px}
+  #app>.ledbar .led{padding-inline:4px 7.5px;gap:4.5px;font-size:11px}
+  #app>.ledbar .led-all{padding-inline:8px}
+}
+@media(max-width:360px){
+  #app>.ledbar:not([hidden]){padding-inline:10px}
+}
+@media (min-width:900px){
+  #app>.ledbar:not([hidden]){gap:6px}
+  #app>.ledbar .led{padding-inline:7px 9px;font-size:11.5px;gap:5.5px;letter-spacing:normal}
+  #app>.ledbar .cnt{font-size:10px;min-width:1ch}
+  #app .card:has(.direction-set) .card-scroll{gap:13px}
+  #app .card:has(.direction-set) .card-confirm-bar{max-width:380px}
+  #app .card:has(.direction-set) .card-bottom-row{justify-content:space-between}
+  #app .card:has(.direction-set) .card-bottom-row:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled){justify-content:center}
+  #app :is(#card,#cardUnder) .direction-set .opt{padding:13px 17px}
+}
+@media(max-height:670px){
+  #app .card:has(.direction-set) .card-scroll{gap:5px}
+  #app .card:has(.direction-set) .card-bottom-row .card-confirm-bar{min-height:45px}
+  #app .card:has(.direction-set) .opts-head{min-height:35px}
+}
+@media(max-height:460px) and (orientation:landscape){
+  #app>.ledbar:not([hidden]){height:36px;min-height:36px;margin:0}
+  #app>.ledbar .led{height:32px}
+}
+#app #card[data-swipe-target=left] .direction-set .d-left.opt,
+#app #card[data-swipe-target=right] .direction-set .d-right.opt,
+#app #card[data-swipe-target=up] .direction-set .d-up.opt,
+#app #card[data-swipe-target=down] .direction-set .d-down.opt{
+  box-shadow:inset 0 0 0 1.5px var(--ink-primary);background:var(--glass-active,var(--well))
+}
+
+/* A single thumb row, not a modal just to change the selection mode. */
+.decision-tools:empty{display:none}
+#app .card .decision-tools:not(:empty){display:flex;min-width:0;align-items:center;gap:5px 10px;min-height:42px;flex-wrap:wrap;margin:0;flex:none}
+#app .card .decision-tools .pill-act[data-act=original]{
+  position:relative;display:inline-flex;align-items:center;justify-content:flex-start;align-self:center;
+  width:auto;min-width:0;height:40px;min-height:40px;gap:0;padding:4px 5px 4px 1px;margin:0 auto 0 0;
+  text-align:left;letter-spacing:0;font:510 calc(12.5px * var(--font-scale))/1.45 var(--font-ui);
+  color:var(--ink-primary);border:0;box-shadow:none;background:none;border-radius:10px
+}
+#app .card .decision-tools .pill-act[data-act=original]::after{inset:-2px}
+#app .card .decision-tools .pill-act[data-act=original] .line-icon{display:block;width:16px;height:16px;margin-right:6px;opacity:.88}
+#app .card .decision-tools .pill-act[data-act=original]:active{opacity:.63}
+#app .card .decision-tools .evidence-toggle{font:480 calc(12px * var(--font-scale))/1.42 var(--font-ui);padding:3px;min-height:43px;margin-right:auto}
+#app .card .decision-tools .opts-multi-pill{font-size:calc(12px * var(--font-scale));min-height:32px}
+#app .card .decision-tools .opts-multi-badge{margin-inline:0;font-size:calc(11.5px * var(--font-scale))}
+#app .card .decision-tools.pinned-tools{border-top:1px solid var(--border);padding-top:2px;position:relative}
+#app .card .decision-tools.pinned-tools .evidence-toggle{min-height:40px}
+#app .card:has(.direction-set) .decision-tools + .opts{margin-top:0}
+#app .card:has(.direction-set) .card-scroll{gap:7px}
+#app :is(#card,#cardUnder) .direction-set .opt-head-r:has(.opt-rec) + .opt-radio{display:none}
+#app :is(#card,#cardUnder) .direction-set .opt-radio:empty{display:none}
+#app :is(#card,#cardUnder) .direction-set .opt-radio{width:16px;height:20px;flex:none}
+#app :is(#card,#cardUnder) .direction-set .opt{column-gap:7px}
+#app :is(#card,#cardUnder) .direction-set .opt-label{font-size:var(--fs-opt);line-height:1.45;line-break:strict}
+#app .card:has(.direction-set) .card-head .item-no{font-size:11px;white-space:nowrap}
+#app .card:has(.direction-set) .card-head .who-meta .card-title:empty{display:none}
+@media(max-width:899px){
+ #app .card:has(.direction-set) .card-head{margin-block:0 1px;padding-block:3px;min-height:44px}
+ #app .card .decision-tools + .opts.multi{margin-top:0}
+ #app .card .decision-tools+ .opts-head{min-height:0}
+ #app .card .decision-tools .opts-multi-badge{margin-inline:auto 0}
+ #app .card:has(.direction-set) .card-scroll>.l1{margin-top:0}
+}
+@media(max-width:360px){
+ #app .card .decision-tools:not(:empty){gap:2px 6px}
+ #app .card .decision-tools .pill-act[data-act=original]{padding-right:1px}
+ #app .card .decision-tools .pill-act[data-act=original] .line-icon{width:14px;height:14px;margin-right:4px}
+ #app .card .decision-tools .opts-multi-pill{padding-inline:6px;font-size:11.5px}
+}
+/* A mode change swaps the direction key for a checkbox, not the context. */
+#app :is(#card,#cardUnder) .direction-set[data-select=multi] .multi .opt-check{
+  position:absolute;inset-inline-start:15px;top:13px;width:18px;height:18px;margin:0;
+}
+html[data-design] #app :is(#card,#cardUnder) .direction-set[data-select=multi] .multi.is-checked{
+  background:var(--glass-active,var(--active-surface));border-color:var(--glass-stroke,var(--border-strong))
+}
+#app :is(#card,#cardUnder) .direction-set[data-select=multi] .multi:not(.is-focused) .opt-label{white-space:normal;overflow:visible}
+#app :is(#card,#cardUnder) .direction-set .multi:has(.choice-impact) .effect-line,
+#app :is(#card,#cardUnder) .direction-set .multi:has(.choice-impact) .opt-details:not(:has(.opt-line:not(.effect-line))){display:none}
+#app .card:has(.direction-set) .decision-tools.is-multi .opts-multi-badge{color:var(--ink-secondary);font:500 calc(12px * var(--font-scale))/1.4 var(--font-ui)}
+#app .card:has(.direction-set) .decision-tools .opts-multi-pill{min-width:88px;justify-content:flex-end}
+#app .card:has(.direction-set) .decision-tools .evidence-toggle{letter-spacing:0}
+/* Before enabling scrolling, reclaim spacing around the comparison instead
+   of hiding a candidate or the warning. Text continues to respect user scale. */
+@media (max-width:899px){
+  html body #app :is(#card,#cardUnder).dense:has(.direction-set) .card-scroll{gap:5px}
+  html body #app :is(#card,#cardUnder).dense:has(.direction-set) .l1{gap:4px}
+  html body #app :is(#card,#cardUnder).dense:has(.direction-set) .l1-decide{font-size:calc(16px * var(--font-scale));line-height:1.43;margin:1px 0}
+  html body #app :is(#card,#cardUnder).dense:has(.direction-set) .l1-row{line-height:1.48}
+  html body #app :is(#card,#cardUnder).dense .direction-set{gap:6px;--decision-key:23px}
+  html body #app :is(#card,#cardUnder).dense .direction-set .opt{min-height:46px;padding:8px 10px;gap:3px 7px}
+  html body #app :is(#card,#cardUnder).dense .direction-set .opt-label{font-size:calc(13.5px * var(--font-scale));line-height:1.46}
+  html body #app :is(#card,#cardUnder).dense .direction-set .choice-impact{font-size:calc(11.5px * var(--font-scale));line-height:1.5}
+  html body #app :is(#card,#cardUnder).tight .direction-set .choice-impact{grid-column:1/-1}
+  html body #app :is(#card,#cardUnder).tight .direction-set .opt{padding-block:6px}
+  html body #app :is(#card,#cardUnder).tight .direction-set[data-select=multi] .multi .opt-check{inset-inline-start:12px;top:8px}
+  html body #app :is(#card,#cardUnder).tight:has(.direction-set) .risk-note{margin:0 0 1px;padding:4px 8px}
+}
+@media(max-height:800px) and (max-width:899px){
+  html[data-design] body #app:has(>.ledbar:not([hidden])) .top{height:43px;margin-block:0}
+  #app>.ledbar:not([hidden]){margin-bottom:0}
+  #app .card:has(.direction-set) .card-bottom-row .card-confirm-bar{min-height:46px;padding-block:7px}
+}
+
+/* Keep the attachment controls in rhythm with the question. */
+#app .card:has(.direction-set) .l1-decide{font-weight:680;letter-spacing:-.016em}
+#app .card:has(.direction-set) .decision-tools{column-gap:6px}
+#app .card .decision-tools .evidence-toggle{gap:3px;min-width:0;flex:0 1 auto;letter-spacing:-.01em}
+#app .card:has(.direction-set) .decision-tools .opts-multi-pill{min-width:0;padding-inline:5px}
+#app .card:has(.direction-set) .decision-tools .pill-act[data-act=original]{padding-right:1px}
+#app :is(#card,#cardUnder) .direction-set .multi .opt-check{left:12px;top:11px}
+#app .card:has(.direction-set) .context-bar{padding-block:1px;border-bottom:0;margin-bottom:0}
+#app .card:has(.direction-set) .card-link-pill{
+  min-height:32px;border-radius:10px;padding-inline:9px;
+  background:color-mix(in srgb,var(--ink-primary) 6%,transparent);font:480 12px/1.2 var(--font-ui);
+}
+#app .card:has(.direction-set) .card-link-pill .clp-text{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#app .card:has(.direction-set) .card-links{gap:6px}
+@media(max-width:899px){
+  #app:has(.direction-set) .top{height:44px;margin-block:2px 3px}
+  #app .card:has(.direction-set) .card-scroll{gap:6px}
+  #app .card:has(.direction-set) .l1{gap:4px}
+  #app .card:has(.direction-set) .l1-decide{margin-block:1px 4px}
+  html body #app :is(#card,#cardUnder):has(.direction-set) .card-scroll .l1-decide{
+    font-size:calc(var(--headline-size) * var(--font-scale));line-height:1.47;margin:1px 0 3px
+  }
+  html body #app :is(#card,#cardUnder):has(.direction-set) .direction-set.compact .opt{
+    min-height:44px;padding-block:7px;height:auto;gap:3px 7px
+  }
+  html body #app :is(#card,#cardUnder):has(.direction-set) .l1-row{font-size:calc(11.5px * var(--font-scale));line-height:1.5}
+  #app .card:has(.direction-set) .card-bottom-row .card-confirm-bar{min-height:48px;padding:7px 10px}
+  #app .card:has(.direction-set) .card-bottom-row .cc-label{font-size:calc(13px * var(--font-scale))}
+  #app .card:has(.direction-set) .card-bottom-row .cc-hint{font-size:11px}
+  html body #app :is(#card,#cardUnder).tight:has(.direction-set) .card-scroll .l1-decide{font-size:calc(15px * var(--font-scale));line-height:1.42}
+  #app .card:has(.direction-set) .direction-set.compact .opt-label{font-weight:540}
+  #app .card:has(.direction-set) .card-media-strip-wrap{gap:5px}
+  #app .card:has(.direction-set) .card-media-strip .cm-tile:not(.kind-audio){width:clamp(105px,30vw,132px);height:clamp(75px,10.3dvh,96px)}
+  #app .card.dense:has(.direction-set) .card-media-strip .cm-tile:not(.kind-audio){height:72px;width:105px}
+}
+@media(prefers-reduced-motion:no-preference){
+  body:not([data-user-motion="off"]) #app .direction-set .opt-ar{transition:translate .33s cubic-bezier(.21,.73,.14,1)}
+  #card[data-swipe-target=left] .d-left .opt-ar{translate:-3px 0}
+  #card[data-swipe-target=right] .d-right .opt-ar{translate:3px 0}
+  #card[data-swipe-target=up] .d-up .opt-ar{translate:0 -3px}
+  #card[data-swipe-target=down] .d-down .opt-ar{translate:0 3px}
+}
+
+.card .sd-quantity{white-space:nowrap;overflow-wrap:normal;word-break:keep-all}

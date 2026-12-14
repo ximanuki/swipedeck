@@ -5,6 +5,7 @@ import { bindBackdropDismiss } from "../backdrop";
 import type { AnswerPick, Card, Direction } from "../../shared/types";
 import { choiceForPick, HOLD_MS, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../../shared/answer";
 import { $ } from "../dom";
+import { avatarImg } from "../avatars";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { t } from "../i18n";
@@ -29,6 +30,7 @@ function resetHold(): void {
   holdStart = 0;
   holdPointerId = null;
   $("holdFill").style.transform = "scaleX(0)";
+  $("holdBtn").style.removeProperty("--charge");
   $("holdBtn").dataset.state = "idle";
   $("holdBtnText").textContent = t("hold.prompt", { seconds: (HOLD_MS / 1000).toFixed(2) });
 }
@@ -56,6 +58,7 @@ function startHold(): void {
   const tick = () => {
     if (!holdStart || !holdCtx) return;
     const t = Math.min(1, (performance.now() - holdStart) / HOLD_MS);
+    holdBtn.style.setProperty("--charge", String(t));
     $("holdFill").style.transform = `scaleX(${t})`;
     if (t >= 1) {
       const ctx = holdCtx;
@@ -79,6 +82,14 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
   const d = deps;
   if (!d || !holdBackdrop) return;
   holdCtx = { card, picks, dir };
+  const recipient = $("holdRecipient");
+  recipient.hidden = card.source !== "live";
+  recipient.replaceChildren();
+  if (!recipient.hidden) {
+    const name = document.createElement("b");
+    name.textContent = card.botName;
+    recipient.append(avatarImg(card.botName, "bot-av-sheet"), name, "#" + card.itemNumber);
+  }
   const list = $("holdList");
   list.replaceChildren();
   for (const p of picks) {
@@ -133,7 +144,7 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
   $("holdNote").hidden = !note;
   $("holdNote").textContent = note ? t("hold.note", { note }) : "";
   resetHold();
-  d.fx.wallThud();
+  // Review is a new sheet, not a failed action. Let the sheet play just one cue.
   showSheet(holdBackdrop);
 }
 

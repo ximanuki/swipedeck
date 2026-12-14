@@ -1,6 +1,6 @@
 // Build (deterministic, zero runtime deps). Steps, in order:
 //   1. src/client/styles/*.css (sorted by filename)        -> public/styles.css
-//   2. PWA icons                                             -> public/icons/icon-192.png, icon-512.png
+//   2. PWA icons                                             -> public/icons/icon-{192,512}.png (transparent), icon-maskable-{192,512}.png (opaque)
 //   3. ASSET_VERSION = 10-hex sha256 of src/client/** (minus build-meta.ts), public/styles.css,
 //      public/sfx/*.mp3, public/favicon.svg, public/manifest.webmanifest
 //   4. src/client/build-meta.ts (ASSET_VERSION), written BEFORE bundling so fx.ts / SFX URLs agree
@@ -66,15 +66,20 @@ export function encodePng(width: number, height: number, rgba: Uint8Array): Buff
 
 // ---------------------------------------------------------------------------
 // Icon artwork: C1 Stacked Aperture monochrome hardware identity.
-// Matches public/favicon.svg (viewBox="0 0 32 32") scaled 0.72x around center
-// so every bar & dot stays comfortably inside Android's 80% maskable safe zone.
+// Matches public/favicon.svg (viewBox="0 0 32 32"):
+//   - renderIcon (purpose="any", Android PWA splash): transparent background, 0.78x mark scale,
+//     premultiplied-alpha supersampling so edges stay fringe-free on #080809 and any backdrop.
+//   - renderMaskableIcon (purpose="maskable" + iOS apple-touch-icon): opaque matte graphite
+//     background (#1B1B1E -> #111113) with 0.72x mark scale inside Android's 80% safe zone.
 // ---------------------------------------------------------------------------
 type RGB = [number, number, number];
+type RGBA = [number, number, number, number];
 const BG_TOP: RGB = [0x1b, 0x1b, 0x1e];
 const BG_BOT: RGB = [0x11, 0x11, 0x13];
 const BAR_LIGHT: RGB = [0xf0, 0xf0, 0xf0];
 const SIGNAL_RED: RGB = [0xee, 0x4b, 0x3c];
-const MARK_SCALE = 0.72;
+const MARK_SCALE_ANY = 0.78;
+const MARK_SCALE_MASKABLE = 0.72;
 const MUTED_BAR_ALPHA = 0.34;
 
 function lerpRGB(a: RGB, b: RGB, t: number): RGB {
@@ -93,32 +98,79 @@ function sdRoundRect(px: number, py: number, hx: number, hy: number, r: number):
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
 
-function shade(u: number, v: number): RGB {
-  const bg = lerpRGB(BG_TOP, BG_BOT, v);
-  const mx = 16 + ((u - 0.5) * 32) / MARK_SCALE;
-  const my = 16 + ((v - 0.5) * 32) / MARK_SCALE;
+function shadeMark(u: number, v: number, scale: number): RGBA {
+  const mx = 16 + ((u - 0.5) * 32) / scale;
+  const my = 16 + ((v - 0.5) * 32) / scale;
 
   // Top muted bar: x=4..22.5, y=5.5..10.7, rx=2.6 (opacity 0.34)
   if (sdRoundRect(mx - 13.25, my - 8.1, 9.25, 2.6, 2.6) <= 0) {
-    return blendRGB(bg, BAR_LIGHT, MUTED_BAR_ALPHA);
+    return [BAR_LIGHT[0], BAR_LIGHT[1], BAR_LIGHT[2], MUTED_BAR_ALPHA];
   }
   // Middle hero bar: x=10..28, y=13.4..18.6, rx=2.6 (#F0F0F0)
   if (sdRoundRect(mx - 19.0, my - 16.0, 9.0, 2.6, 2.6) <= 0) {
-    return BAR_LIGHT;
+    return [BAR_LIGHT[0], BAR_LIGHT[1], BAR_LIGHT[2], 1];
   }
   // Signal Red aperture dot: cx=6.2, cy=16, r=2.5 (#EE4B3C)
   if (Math.hypot(mx - 6.2, my - 16.0) <= 2.5) {
-    return SIGNAL_RED;
+    return [SIGNAL_RED[0], SIGNAL_RED[1], SIGNAL_RED[2], 1];
   }
   // Bottom muted bar: x=4..22.5, y=21.3..26.5, rx=2.6 (opacity 0.34)
   if (sdRoundRect(mx - 13.25, my - 23.9, 9.25, 2.6, 2.6) <= 0) {
-    return blendRGB(bg, BAR_LIGHT, MUTED_BAR_ALPHA);
+    return [BAR_LIGHT[0], BAR_LIGHT[1], BAR_LIGHT[2], MUTED_BAR_ALPHA];
   }
-  return bg;
+  return [0, 0, 0, 0];
 }
 
+function shadeMaskable(u: number, v: number): RGB {
+  const bg = lerpRGB(BG_TOP, BG_BOT, v);
+  const fg = shadeMark(u, v, MARK_SCALE_MASKABLE);
+  if (fg[3] <= 0) return bg;
+  if (fg[3] >= 1) return [fg[0], fg[1], fg[2]];
+  return blendRGB(bg, [fg[0], fg[1], fg[2]], fg[3]);
+}
+
+/** Transparent-background C1 Stacked Aperture PNG (purpose: "any" / Android PWA splash). */
 export function renderIcon(size: number, ss = 4): Buffer {
   const px = new Uint8Array(size * size * 4);
+  const n = ss * ss;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let pr = 0;
+      let pg = 0;
+      let pb = 0;
+      let aSum = 0;
+      for (let sy = 0; sy < ss; sy++) {
+        for (let sx = 0; sx < ss; sx++) {
+          const c = shadeMark((x + (sx + 0.5) / ss) / size, (y + (sy + 0.5) / ss) / size, MARK_SCALE_ANY);
+          if (c[3] > 0) {
+            pr += c[0] * c[3];
+            pg += c[1] * c[3];
+            pb += c[2] * c[3];
+            aSum += c[3];
+          }
+        }
+      }
+      const i = (y * size + x) * 4;
+      if (aSum <= 0) {
+        px[i] = 0;
+        px[i + 1] = 0;
+        px[i + 2] = 0;
+        px[i + 3] = 0;
+      } else {
+        px[i] = Math.round(pr / aSum);
+        px[i + 1] = Math.round(pg / aSum);
+        px[i + 2] = Math.round(pb / aSum);
+        px[i + 3] = Math.round((aSum / n) * 255);
+      }
+    }
+  }
+  return encodePng(size, size, px);
+}
+
+/** Opaque matte-graphite C1 Stacked Aperture PNG (purpose: "maskable" + iOS apple-touch-icon). */
+export function renderMaskableIcon(size: number, ss = 4): Buffer {
+  const px = new Uint8Array(size * size * 4);
+  const n = ss * ss;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       let r = 0;
@@ -126,13 +178,12 @@ export function renderIcon(size: number, ss = 4): Buffer {
       let b = 0;
       for (let sy = 0; sy < ss; sy++) {
         for (let sx = 0; sx < ss; sx++) {
-          const c = shade((x + (sx + 0.5) / ss) / size, (y + (sy + 0.5) / ss) / size);
+          const c = shadeMaskable((x + (sx + 0.5) / ss) / size, (y + (sy + 0.5) / ss) / size);
           r += c[0];
           g += c[1];
           b += c[2];
         }
       }
-      const n = ss * ss;
       const i = (y * size + x) * 4;
       px[i] = Math.round(r / n);
       px[i + 1] = Math.round(g / n);
@@ -170,6 +221,13 @@ function walk(dir: string, out: string[] = []): string[] {
 export function assetHashInputs(base = root): string[] {
   const files = walk(resolve(base, "src/client")).filter((f) => !f.endsWith("/build-meta.ts"));
   files.push(resolve(base, "public/styles.css"));
+  // Shared client modules, bundled libraries, self-hosted fonts and artwork
+  // must invalidate the shell even when no client entrypoint changed.
+  for (const dir of ["src/shared", "public/brand", "public/foley", "public/voice"]) {
+    const full = resolve(base, dir);
+    if (existsSync(full)) files.push(...walk(full));
+  }
+  if (existsSync(resolve(base, "bun.lock"))) files.push(resolve(base, "bun.lock"));
   const sfx = resolve(base, "public/sfx");
   if (existsSync(sfx)) for (const f of readdirSync(sfx).sort()) if (f.endsWith(".mp3")) files.push(resolve(sfx, f));
   files.push(resolve(base, "public/favicon.svg"), resolve(base, "public/manifest.webmanifest"));
@@ -193,6 +251,12 @@ export function buildMetaSource(version: string): string {
 }
 
 export function renderTemplate(template: string, version: string): string {
+  if (template.includes("__FOLEY_ASSETS__")) {
+    const assets = ["foley", "voice"].flatMap((folder) => readdirSync(resolve(root, "public", folder)).sort()
+      .filter((name) => /^[a-z-]+\.wav$/.test(name))
+      .map((name) => "/" + folder + "/" + name + "?v=" + version));
+    template = template.replace("__FOLEY_ASSETS__", JSON.stringify(assets, null, 2));
+  }
   return template.split(ASSET_PLACEHOLDER).join(version);
 }
 
@@ -211,12 +275,15 @@ if (import.meta.main) {
   const css = concatStyles();
   writeIfChanged(resolve(root, "public/styles.css"), css);
   console.log(`public/styles.css  ${Buffer.byteLength(css)} bytes`);
-  // 2. icons
+  // 2. icons (transparent "any" + opaque matte-graphite "maskable")
   mkdirSync(resolve(root, "public/icons"), { recursive: true });
   for (const size of [192, 512]) {
-    const png = renderIcon(size);
-    writeIfChanged(resolve(root, `public/icons/icon-${size}.png`), png);
-    console.log(`icon-${size}.png  ${png.length} bytes`);
+    const anyPng = renderIcon(size);
+    writeIfChanged(resolve(root, `public/icons/icon-${size}.png`), anyPng);
+    console.log(`icon-${size}.png  ${anyPng.length} bytes`);
+    const maskPng = renderMaskableIcon(size);
+    writeIfChanged(resolve(root, `public/icons/icon-maskable-${size}.png`), maskPng);
+    console.log(`icon-maskable-${size}.png  ${maskPng.length} bytes`);
   }
   // 3 + 4. content hash -> build-meta.ts (before bundling)
   const version = computeAssetVersion();

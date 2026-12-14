@@ -1,0 +1,72 @@
+/* The question and the selected reply carry the visual weight.
+   Only the small control row uses the caption scale. */
+#app {--ask-size:17px;--answer-size:13.5px;--answer-active:14px;--aside-size:12px;--answer-line:1.44}
+@media(max-width:899px) {
+  #app {--ask-size:15px;--answer-size:12.5px;--answer-active:12.75px;--aside-size:11.5px;--answer-line:1.4}
+}
+@media(max-width:360px) {
+  #app {--ask-size:14.5px;--answer-size:12px;--answer-active:12.5px;--aside-size:11.5px}
+}
+html[data-design="mist"] body:not([data-user-heading]) #app {
+  --heading:"SD Inter","SD bold","Hiragino Sans",sans-serif;
+  --ed-jp:"SD bold","Hiragino Sans",sans-serif;
+}
+/* Restore the native sans stack to Standard, including its real weight range. */
+html:not([data-design]) body #app {
+  --native-text:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
+  --font-sans:var(--native-text);--font-ui:var(--native-text);--font-display:var(--native-text);
+}
+html:not([data-design]) body:not([data-user-heading]) #app #arena :is(.l1-decide,.seq-prompt),
+html:not([data-design]) body:not([data-user-copy]) #app #arena :is(.bot-chip,.opt-label,.card-link-pill,.cc-label){
+  font-family:var(--native-text)
+}
+#app #arena :is(#card,#cardUnder).card .card-scroll :is(.l1-decide,.seq-prompt) {
+  font-size:calc(var(--ask-size) * var(--font-scale));
+  font-weight:var(--own-heading-weight,710);letter-spacing:normal;
+  line-height:1.42;line-break:strict;overflow-wrap:anywhere;
+  margin-block:2px 3px;font-feature-settings:"palt" 0, "kern" 1;
+}
+#app #arena .card .sd-optical {text-wrap:balance;word-break:keep-all}
+.sd-optical .sd-phrase {
+  display:inline;white-space:nowrap;word-break:keep-all;line-break:strict;
+}
+.sd-optical .sd-latin {
+  font-kerning:normal;font-variant-ligatures:common-ligatures;font-variant-numeric:proportional-nums;
+  font-feature-settings:"kern" 1, "liga" 1,"pnum" 1;letter-spacing:normal;
+}
+#app #arena :is(#card,#cardUnder) .card-head .bot-chip{font-size:calc(12px * var(--font-scale));font-weight:650}
+#app #arena .card-head .bot-chip .line-icon{width:12px;height:12px;stroke-width:1.8;opacity:.7}
+#app #arena .card-head .who-top .chat-pill{font-size:calc(9.5px * var(--font-scale));font-weight:510;line-height:1.32;padding:1px 6px}
+#app #arena .card-head .who-meta :is(.item-no,.card-title,.meta-sep){font-size:calc(10px * var(--font-scale));font-weight:450;opacity:.92}
+#app #arena .card-head .head-actions .pill-snooze svg{width:16px;height:16px}
+#app #arena :is(#card,#cardUnder) .direction-set .opt .opt-label {
+  font-size:calc(var(--answer-size) * var(--font-scale));
+  font-weight:var(--own-copy-weight,535);line-height:var(--answer-line);letter-spacing:0;
+}
+#app #arena :is(#card,#cardUnder) .direction-set :is(.opt.is-selected,.opt.is-checked) .opt-label {
+  font-weight:var(--own-copy-weight,690);font-size:calc(var(--answer-active) * var(--font-scale));
+}
+html[data-design=mist] body:not([data-user-copy]) #app #arena .direction-set .opt .opt-label{
+  font-family:"SD Inter","SD zen","Hiragino Sans",sans-serif;
+}
+html[data-design=mist] body:not([data-user-copy]) #app #arena .direction-set :is(.is-selected,.is-checked) .opt-label {
+  font-family:"SD Inter","SD plex-strong","Hiragino Sans",sans-serif;
+}
+#app #arena :is(#card,#cardUnder) .direction-set .choice-impact{font-size:calc(var(--aside-size) * var(--font-scale));line-height:1.48}
+#app #arena :is(#card,#cardUnder) .direction-set .opt .opt-head-r {align-self:center}
+#app #arena :is(#card,#cardUnder) .direction-set .opt .opt-ar{align-self:center}
+#app #arena .card :is(.direction-set .opt.is-selected,.direction-set .opt.is-checked) .opt-rec{background:var(--cta-bg);color:var(--cta-ink)}
+#app #arena .card .card-bottom-row .cc-label{font-size:calc(12.5px * var(--font-scale));font-weight:630;letter-spacing:.005em}
+@media(max-width:899px) {
+  #app #arena :is(#card,#cardUnder) .direction-set .opt {
+    min-height:38px;padding:7px 10px;gap:3px 6px;
+  }
+  #app #arena :is(#card,#cardUnder) .direction-set .opt .opt-ar{width:17px;height:17px}
+  #app #arena :is(#card,#cardUnder) .direction-set .opt .opt-ar .line-icon{width:14px;height:14px;stroke-width:2.2}
+  #app #arena :is(#card,#cardUnder) .direction-set .opt .opt-rec{font:650 calc(9.5px * var(--font-scale))/1.24 var(--font-ui);padding:2px 6px}
+  #app #arena :is(#card,#cardUnder) .direction-set[data-select=multi] .multi .opt-check {position:static;grid-column:1;grid-row:1;justify-self:center;align-self:center;width:14px;height:14px}
+  #app #arena :is(#card,#cardUnder) .direction-set[data-select=multi] .multi .opt-head{padding-inline:0}
+  #app #arena .card .card-bottom-row .card-confirm-bar{min-height:44px;padding-block:6px}
+  #app #arena .card .card-bottom-row .in-sw-pos{font-size:11.5px}
+  #app #arena .card .decision-tools .opts-multi-pill {padding-inline-end:8px}
+}

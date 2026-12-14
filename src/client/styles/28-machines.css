@@ -1,0 +1,139 @@
+@font-face {
+  font-family: "SD dot"; src: url("/brand/dot.woff2") format("woff2"); font-weight: 400; font-display: swap;
+}
+@font-face {
+  font-family: "SD pixel"; src: url("/brand/pixel.woff2") format("woff2"); font-weight: 400; font-display: swap;
+}
+@font-face {
+  font-family: "SD terminal"; src: url("/brand/terminal.woff2") format("woff2"); font-weight: 100 800; font-display: swap;
+}
+[data-logo="eight"] { --logo-font: 400 12px/1.3 "SD pixel",monospace; --logo-case:uppercase; --logo-space:0; }
+[data-logo="terminal"] { --logo-font: 650 18px/1.2 "SD terminal",monospace; --logo-case:lowercase; --logo-space:-.055em; }
+#logoPreview[data-logo="eight"] { font-size: 10px !important; }
+:is([data-design-choice="eight"], [data-preview="eight"]) .design-swatch { background:#3B2B72; color:#FFDD62 !important; }
+:is([data-design-choice="terminal"], [data-preview="terminal"]) .design-swatch { background:#10241C; color:#89FFB5 !important; }
+
+/* The same positions and actions as the other themes, on stepped keycaps.
+   The stepped cutout leaves the full hit area around the key. */
+html[data-design="eight"][data-scheme="ink"][data-mode="dark"] {
+  --canvas: #17142C;
+  --material: linear-gradient(180deg,#211D43,#151329 74%);
+  --ink-primary: #FFFAF1;
+  --ink-secondary: #D7D1F7;
+  --ink-muted: #B9B4DE;
+  --selection: #FFDE68;
+  --cta-bg: #FFDC5F;
+  --cta-ink: #211C3B;
+  --card: #241F42;
+  --glass: #312C51;
+  --glass-active: #45375B;
+  --glass-stroke: #FFDC5F;
+  --option-bg: #312C51;
+  --option-selected-bg: #493E59;
+  --surface-rail: #191631;
+  --active-surface: #403765;
+  --well: #342C56;
+  --border: #4C456F;
+  --border-strong: #837BAD;
+  --sheet-bg: #242040;
+  --sheet-well-bg: #352E59;
+  --focus-ring: #72EECE;
+  --heading: "SD dot",var(--face-jp);
+  --copy: "SD dot",var(--face-jp);
+  --font-sans: var(--copy);
+  --font-ui: var(--copy);
+  --small-numbers: "SD dot",monospace;
+  --font-mono: var(--small-numbers);
+  --headline-size: clamp(26px,7.3vw,32px);
+  --heading-weight: 400;
+  --opt-weight: 400;
+  --radius-control: 3px;
+  --radius-paper: 8px;
+  --opt-gap: 9px;
+  --card-gap: 10px;
+  --motion-depth: 1;
+  --motion-time: 125ms;
+  --motion-offset: 8px;
+  --step-edge: polygon(6px 0,calc(100% - 6px) 0,calc(100% - 6px) 3px,calc(100% - 3px) 3px,calc(100% - 3px) 6px,100% 6px,100% calc(100% - 6px),calc(100% - 3px) calc(100% - 6px),calc(100% - 3px) calc(100% - 3px),calc(100% - 6px) calc(100% - 3px),calc(100% - 6px) 100%,6px 100%,6px calc(100% - 3px),3px calc(100% - 3px),3px calc(100% - 6px),0 calc(100% - 6px),0 6px,3px 6px,3px 3px,6px 3px);
+  .app {
+    --key-light: var(--personal-cta,var(--cta-bg));
+    --key-edge: color-mix(in srgb, var(--key-light) 50%, transparent);
+    --key-well: var(--personal-selection, #FFDE68);
+    --key-surface: color-mix(in srgb,var(--personal-bg,#211B42) 86%, white);
+    --key-depth: color-mix(in srgb,var(--personal-bg,#211B42) 57%, black);
+  }
+  .app .wordmark[data-logo="eight"] { color: var(--key-light); text-shadow: 0 3px 0 var(--key-depth); }
+  .app .top .q-count b, .app .item-no { font: 400 11px/1.4 "SD pixel",monospace; letter-spacing: 0; }
+  .app .top .sample-tag { font-size: 13px; }
+  .app .top { margin-bottom: 3px; }
+  .app .card .card-head { min-height: 41px; border-block: 2px solid var(--border); margin: 0; }
+  .app .card .bot-chip { font-size: 16px; line-height: 1.4; }
+  .app .card .item-no { color: var(--key-light); font-size: 10px; }
+  .app .card .l1-decide { line-height: 1.36; letter-spacing: 0; margin: 5px 0 14px; }
+  .app .card .l1-row { line-height: 1.55; letter-spacing: .01em; }
+  .app .card .evidence-toggle,.app .card .consequence { font-size: 14px; }
+  .app .card.focused .opts { margin-block: auto; }
+  .app .card .opts .opt {
+    border-radius: 0;
+    border: 0;
+    padding: 11px 14px 14px;
+    background: var(--key-surface);
+    clip-path: var(--step-edge);
+    box-shadow: inset 0 2px #FFFFFF21, inset 0 -4px var(--key-depth);
+    transition: transform 65ms steps(2),background-color 65ms steps(2);
+  }
+  .app .card .opts .opt:is(.is-selected,.is-checked) {
+    color: var(--key-well);
+    background: color-mix(in srgb,var(--key-well) 10%,var(--key-depth));
+    box-shadow: inset 0 0 0 2px currentColor, inset 0 -4px var(--key-edge);
+  }
+  .app .card .opts .opt:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -4px; }
+  .app .card .opts .opt .opt-num { display: inline-flex; font: 400 10px/1.4 "SD pixel", monospace; letter-spacing: 0; opacity: .78; }
+  .app .card .opts .opt .opt-label { letter-spacing: 0; line-height: 1.4; }
+  .app .card .opt .opt-rec { font-size: 12px; }
+  .app .card .opt .opt-head-r { margin-left: auto; margin-right: 0; }
+  .app .card .opt .opt-radio { margin-left: 0; }
+  .app .card .opts .opt.is-selected :is(.opt-num,.opt-rec,.opt-radio,.opt-label) { color: inherit; opacity: 1; }
+  .app .card .opts .opt.is-selected .opt-radio { border-radius: 0; width: 13px; height: 13px; position: relative; }
+  .app .card .opts .opt.is-selected .opt-radio svg { display:none; }
+  .app .card .opts .opt.is-selected .opt-radio::before {
+    content:""; position:absolute; top:5px; left:0; width:3px; height:3px; background:currentColor;
+    box-shadow: 3px 3px, 6px 0,9px -3px,12px -6px;
+  }
+  .app .card .card-bottom-row .card-confirm-bar {
+    border: 0; border-radius: 0; clip-path: var(--step-edge);
+    box-shadow: inset 0 3px #FFFFFF5C,inset 0 -5px #08051045;
+    padding-bottom: 13px;
+    transition: transform 65ms steps(2);
+  }
+  .app .card .card-confirm-bar.is-holding .hold-sweep { opacity: .3; }
+  .app .card :is(.opt:active,.card-confirm-bar:active,.card-confirm-bar.is-holding) { transform: translateY(3px); }
+  .app .card .cc-label { font-size: 17px; letter-spacing: .03em; font-weight: 400; }
+  .app .card .in-sw-pos { font: 400 11px/1.5 "SD pixel",monospace; }
+  .app .dock-btn { font-size: 12px; }
+  .app .line-icon { stroke-linecap: square; stroke-linejoin: miter; stroke-width: 2; }
+  .app .dock-grid { border-top: 2px solid var(--border); border-radius: 0; }
+  .app .navigator .nav-row[aria-current="true"] { background: var(--key-surface); clip-path: var(--step-edge); }
+  .app .nav-find { border-radius: 0; }
+  .app .card.enter { animation-timing-function: steps(4); }
+  :is(.theme-editor,.settings-sheet,.design-menu,.hold-sheet,.desk-dialog) { font-family: var(--copy); }
+  @media (min-width:900px) {
+    --headline-size: clamp(32px,4.7vh,48px);
+    .app .card .opts .opt { min-height: 61px; }
+    .app .card .bot-chip { font-size: 18px; }
+    .app .top .wordmark[data-logo="eight"] { font-size: 14px; }
+    .app .dock-btn { font-size: 14px; }
+  }
+  @media (max-height:750px) {
+    --headline-size: 24px;
+    --opt-gap:6px;
+    .app .card .opts .opt { min-height:44px; padding-block:7px 10px; }
+    .app .card .l1-decide { margin-block:2px 6px; }
+  }
+  @media (max-width:360px) {
+    .app .card .opts .opt { padding-inline:10px; }
+    .app .card .opts .opt .opt-num { font-size: 8px; }
+    .app .card .in-sw-pos { font-size: 9px; min-width: 30px; }
+    .app .card .cc-label { font-size: 14px; }
+  }
+}

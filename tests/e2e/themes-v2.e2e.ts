@@ -1,6 +1,6 @@
 // Headless Chrome E2E QA & @2x Retina Screenshot Capture for the SWIPEDECK Smoked Slate shell.
 // Verifies an ephemeral demo server (startServer({ port: 0, demoMode: true }); set SWIPEDECK_URL to
-// point it at a running server instead) across all 5 color schemes × Light/Dark (10 presets) + the live
+// point it at a running server instead) across all 6 color schemes × Light/Dark (12 presets) + the live
 // OKLCH Custom scheme, C1 icon/favicon, Settings Sheet persistence/dismiss, option tap + 650ms in-card
 // hold-to-confirm + Undo, drawers, Bot pills, signal-red pixel ratio <= 0.50%; captures @2x PNGs into
 // tmp/round11-shots/ and the Round 18 set (14 shots + board-light/board-dark) into tmp/round18-shots/.
@@ -154,6 +154,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
       hasU2699: html.outerHTML.includes("\u2699"),
       brokenImgs,
       imgCount: imgs.length,
+      symbols: document.querySelectorAll(".agent-symbol .line-icon").length,
       cardOverflowY: card.hidden ? 0 : card.scrollHeight - card.clientHeight,
       dockConfirmExists,
       cardConfirmVis,
@@ -180,7 +181,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
   assert(m.scheme === expectedScheme && m.legacyStyleAttr === null, `${label}: expected scheme ${expectedScheme}, got ${m.scheme} (data-style=${m.legacyStyleAttr})`);
   assert(m.mode === expectedMode, `${label}: expected mode ${expectedMode}, got ${m.mode}`);
   assert(m.overflowX <= 0, `${label}: horizontal overflow ${m.overflowX}px`);
-  assert(m.headerH === 44, `${label}: header height expected 44px, got ${m.headerH}px`);
+  assert(m.headerH === (m.viewportW >= 900 ? 60 : m.viewportH <= 620 ? 40 : 44), `${label}: header height inconsistent with breakpoint, got ${m.headerH}px`);
   assert(m.settingsTop < 50, `${label}: Settings Gear must remain in top header (y=${m.settingsTop})`);
   assert(!m.hasTopCommentHeader, `${label}: top-right #openCommentHeader must be removed (only Refresh + Settings Gear remain)`);
   assert(m.refreshLeftOfGear && m.topRightButtons === 2, `${label}: top-right must hold Refresh (left) + Settings Gear only (${m.topRightButtons} buttons, refreshLeftOfGear=${m.refreshLeftOfGear})`);
@@ -193,7 +194,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
   }
   assert(m.markWrapW === 26 && m.markWrapH === 26 && m.markFits, `${label}: C1 SVG fits 26x26 wrapper (${JSON.stringify(m)})`);
   assert(!m.hasU2699, `${label}: found forbidden U+2699 glyph in DOM`);
-  assert(m.brokenImgs.length === 0 && m.imgCount >= 4, `${label}: brokenImgs=${JSON.stringify(m.brokenImgs)} count=${m.imgCount}`);
+  assert(m.brokenImgs.length === 0 && (expectedScheme === "ink" ? m.symbols === 1 : m.imgCount >= 4), `${label}: brokenImgs=${JSON.stringify(m.brokenImgs)} count=${m.imgCount}`);
   assert(m.cardOverflowY <= 1, `${label}: card vertical overflow ${m.cardOverflowY}px`);
   // Unified Smoked Slate shell in EVERY scheme: stacked rear cards, in-card switcher + confirm, 4-button capsule.
   assert(m.backs.every(Boolean), `${label}: stacked rear cards .card-back-1/.card-back-2 must be visible (${JSON.stringify(m.backs)})`);
@@ -216,8 +217,8 @@ async function setPresetViaSettings(page: Page, scheme: ColorSchemeId, mode: The
 async function run() {
   assert(existsSync(CHROME), `Chrome not found at ${CHROME}`);
 
-  // Print programmatic WCAG/OKLCH summary across all 10 presets
-  console.log("=== Programmatic 10-Preset WCAG 2.1 & OKLCH Audit (5 color schemes × Light/Dark) ===");
+  // Print programmatic WCAG/OKLCH summary across all 12 presets
+  console.log("=== Programmatic 10-Preset WCAG 2.1 & OKLCH Audit (6 color schemes × Light/Dark) ===");
   for (const spec of COLOR_SCHEMES) {
     for (const mode of THEME_MODES) {
       const t = spec[mode];
@@ -298,13 +299,13 @@ async function run() {
     await page.waitForFunction(() => document.body.dataset.ready === "1");
     await sleep(300);
 
-    // Default: smoke / light
-    await checkDomInvariants(page, "default-braun-light", "smoke", "light");
-    const shot01 = join(SHOTS_DIR, "01-mobile-smoke-light.png");
+    // Default: ink / dark
+    await checkDomInvariants(page, "default-ink-dark", "ink", "dark");
+    const shot01 = join(SHOTS_DIR, "01-mobile-ink-dark.png");
     await page.screenshot({ path: shot01 });
-    console.log("  ✓ Captured 01-mobile-smoke-light.png");
+    console.log("  ✓ Captured 01-mobile-ink-dark.png");
 
-    // Verify ALL 10 presets via Settings Sheet
+    // Verify ALL 12 presets via Settings Sheet
     for (const scheme of PRESET_SCHEME_IDS) {
       for (const mode of THEME_MODES) {
         await setPresetViaSettings(page, scheme, mode);
@@ -313,7 +314,7 @@ async function run() {
         assert((await page.getAttribute('meta[name="theme-color"]', "content")) === want, `${scheme}/${mode} theme-color ${want}`);
       }
     }
-    console.log("  ✓ Verified all 10 presets (5 color schemes × Light/Dark) via Settings Sheet");
+    console.log("  ✓ Verified all 12 presets (6 color schemes × Light/Dark) via Settings Sheet");
 
     // Capture the 4 additional hero mobile theme views
     await setPresetViaSettings(page, "sage", "dark");
@@ -770,6 +771,7 @@ async function run() {
 
     // Verify Bot-filtered switcher scoping (ReleaseBot: 1/2 <-> 2/2; OpsBot: 1/1 disabled)
     await page.click("[data-testid=bot-led-ReleaseBot]");
+    await page.locator("#agentDialog[open] #agentQueue").click();
     await sleep(120);
     assert((await page.textContent("[data-testid=card-in-pos]"))?.trim() === "1 / 2", "ReleaseBot filter starts 1 / 2");
     await touchTapCenter("[data-testid=card-in-next-btn]");
@@ -781,6 +783,7 @@ async function run() {
     assert((await page.textContent("[data-testid=card-in-pos]"))?.trim() === "1 / 2", "ReleaseBot filter wraps -> 1 / 2");
 
     await page.click("[data-testid=bot-led-OpsBot]");
+    await page.locator("#agentDialog[open] #agentQueue").click();
     await sleep(120);
     assert((await page.textContent("[data-testid=card-in-pos]"))?.trim() === "1 / 1", "OpsBot single card -> 1 / 1");
     assert(await page.locator("[data-testid=card-in-prev-btn]").isDisabled(), "OpsBot single card prev disabled");
@@ -788,7 +791,7 @@ async function run() {
     await page.click("[data-testid=bot-led-all]");
     await sleep(120);
     assert((await page.textContent("[data-testid=card-in-pos]"))?.trim() === "1 / 8", "ALL filter restored 1 / 8");
-    console.log("  ✓ Verified Round 12 E2E (lower コメント + ‹ 1/N › switcher across all 5 schemes, touch/mouse, filter scoping, note/option preservation, mid-hold cancel)");
+    console.log("  ✓ Verified Round 12 E2E (lower コメント + ‹ 1/N › switcher across all 6 schemes, touch/mouse, filter scoping, note/option preservation, mid-hold cancel)");
 
     // -----------------------------------------------------------------------
     // Round 12b Part A: Hold-to-confirm center-text (50%, 50%) hit-target & CDP touch hold
@@ -1099,9 +1102,11 @@ async function run() {
 
     // Switch Bot pills
     await page.click("[data-testid=bot-led-DesignBot]");
+    await page.locator("#agentDialog[open] #agentQueue").click();
     await sleep(200);
     assert((await page.getAttribute("#card", "data-card-id"))!.includes("design"), "Bot pill filtered to DesignBot");
     await page.click("[data-testid=bot-led-OpsBot]");
+    await page.locator("#agentDialog[open] #agentQueue").click();
     await sleep(200);
     assert((await page.getAttribute("#card", "data-card-id"))!.includes("ops"), "Bot pill filtered to OpsBot");
     await page.click("[data-testid=bot-led-all]");
@@ -1112,7 +1117,7 @@ async function run() {
     // Measure rendered signal-red pixel ratios on all 5 theme shots (<= 0.50%)
     console.log("=== Rendered Signal-Red Pixel Ratio Audit (Gate: <= 0.50%) ===");
     for (const [name, p] of [
-      ["01-mobile-smoke-light", shot01],
+      ["01-mobile-ink-dark", shot01],
       ["02-mobile-sage-dark", shot02],
       ["03-mobile-cobalt-dark", shot03],
       ["04-mobile-sand-dark", shot04],
@@ -1126,7 +1131,7 @@ async function run() {
     await mobileCtx.close();
 
     // -----------------------------------------------------------------------
-    // 1b. Round 12c Small Viewport (320×568 @2x) Comprehensive Audit across all 5 schemes + Video/Audio Viewer + Smoked Toast
+    // 1b. Round 12c Small Viewport (320×568 @2x) Comprehensive Audit across all 6 schemes + Video/Audio Viewer + Smoked Toast
     // -----------------------------------------------------------------------
     const seCtx = await browser.newContext({
       viewport: { width: 320, height: 568 },
@@ -1247,7 +1252,7 @@ async function run() {
     assert(au320.panelTop >= au320.topBot - 1 && au320.panelBot <= au320.botTop + 1, `320x568 audio panel collision (${JSON.stringify(au320)})`);
     await sePage.screenshot({ path: join(R12C_SHOTS_DIR, "08-mobile-320-viewer-audio.png") });
     await seCtx.close();
-    console.log("  ✓ Verified Round 12c 320×568 small-viewport audit (all 5 schemes, toast, video & audio viewer zero-collision)");
+    console.log("  ✓ Verified Round 12c 320×568 small-viewport audit (all 6 schemes, toast, video & audio viewer zero-collision)");
 
     // -----------------------------------------------------------------------
     // 2. Desktop 1280×860 @2x QA & 1440×900 Rotated Photo + Mouse Drag-Scroll Audit
@@ -1310,7 +1315,7 @@ async function run() {
     await desktopCtx.close();
 
     // -----------------------------------------------------------------------
-    // 4. Round 18: 5 color schemes + Custom × Light/Dark — Settings switching + reload persistence,
+    // 4. Round 18: 6 color schemes + Custom × Light/Dark — Settings switching + reload persistence,
     //    live OKLCH customizer (color inputs, tint slider, quick chips, reset), 14 @2x shots + 2 contact boards
     // -----------------------------------------------------------------------
     mkdirSync(R18_SHOTS_DIR, { recursive: true });
@@ -1424,7 +1429,7 @@ async function run() {
       const MINE: CustomModePalette = { canvas: "#E9EEF5", card: "#FFFFFF", text: "#0E1B2E", accent: "#144B3C", autoGuard: false };
       const full = (c: CustomModePalette) => sanitizeCustomStore({ light: c, dark: c }).light;
       if (mode === "light") {
-        // First trip into Custom from 05 Plum seeds BOTH un-edited polarities from that preset (the deck does not jump).
+        // First trip into Custom from 06 Ink seeds BOTH un-edited polarities from that preset (the deck does not jump).
         await openSettings18();
         assert(await rp.locator("[data-testid=custom-scheme-panel]").isHidden(), "customizer hidden while a preset is active");
         await rp.click("[data-testid=scheme-opt-custom]");
@@ -1432,11 +1437,11 @@ async function run() {
         assert(await rp.locator("[data-testid=custom-scheme-panel]").isVisible(), "customizer opens on Custom");
         const seeded = await painted();
         assert(
-          JSON.stringify(seeded.stored.custom) === JSON.stringify({ light: presetToCustomPalette("plum", "light"), dark: presetToCustomPalette("plum", "dark") }) &&
+          JSON.stringify(seeded.stored.custom) === JSON.stringify({ light: presetToCustomPalette("ink", "light"), dark: presetToCustomPalette("ink", "dark") }) &&
             seeded.stored.customEdited.light === false,
-          `seeded from plum: ${JSON.stringify(seeded.stored)}`,
+          `seeded from ink: ${JSON.stringify(seeded.stored)}`,
         );
-        await expectPainted("custom seeded from plum", deriveCustomPalette(presetToCustomPalette("plum", "light"), "light"), true);
+        await expectPainted("custom seeded from ink", deriveCustomPalette(presetToCustomPalette("ink", "light"), "light"), true);
         assert((await rp.textContent("#settingsPresetMeta"))?.trim() === "Custom · LIGHT", "meta reads Custom · LIGHT");
 
         // Live edits through the 4 direct rows (pickers) — instant, no transition class.
@@ -1476,7 +1481,7 @@ async function run() {
         await rp.reload({ waitUntil: "networkidle" });
         await ready();
         await checkDomInvariants(rp, "round18 custom/dark after reload", "custom", "dark");
-        await expectPainted("custom/dark (re-seeded from 05 Plum)", deriveCustomPalette(presetToCustomPalette("plum", "dark"), "dark"), true);
+        await expectPainted("custom/dark (re-seeded from 06 Ink)", deriveCustomPalette(presetToCustomPalette("ink", "dark"), "dark"), true);
         await r18Shot(`${pad(shotNo++)}-custom-dark.png`);
         await openSettings18();
         await r18Shot("14-settings-customizer-dark.png", false);
@@ -1502,21 +1507,21 @@ async function run() {
         await expectPainted("smoke/dark final", specOf("smoke").dark, false);
       }
     }
-    console.log("  ✓ Verified Round 18: 5 schemes × Light/Dark via Settings + reload, live OKLCH customizer (inputs, slider, chips, persistence, reset, preset round-trip)");
+    console.log("  ✓ Verified Round 18: 6 schemes × Light/Dark via Settings + reload, live OKLCH customizer (inputs, slider, chips, persistence, reset, preset round-trip)");
 
-    // Contact boards: all 5 presets + Custom + Settings, side by side with clear labels (@2x).
+    // Contact boards: all 6 presets + Custom + Settings, side by side with clear labels (@2x).
     const boardItems = (mode: ThemeMode) => {
-      const offset = mode === "light" ? 0 : 6;
+      const offset = mode === "light" ? 0 : PRESET_SCHEME_IDS.length + 1;
       const cells = PRESET_SCHEME_IDS.map((id, i) => {
         const spec = specOf(id);
         const pal = spec[mode];
         return { code: spec.code, title: spec.label, sub: mode.toUpperCase(), chips: [pal.canvas, pal.card, pal.ctaBg], file: `${pad(offset + i + 1)}-${id}-${mode}.png` };
       });
-      const cust = mode === "light" ? deriveCustomPalette({ canvas: "#E9EEF5", card: "#FFFFFF", text: "#0E1B2E", accent: "#144B3C", autoGuard: false }, mode) : deriveCustomPalette(presetToCustomPalette("plum", "dark"), mode);
-      cells.push({ code: "+", title: "Custom", sub: mode === "light" ? "4 色 · 直接指定" : "Plum から複製", chips: [cust.canvas, cust.card, cust.ctaBg], file: `${pad(offset + 6)}-custom-${mode}.png` });
+      const cust = mode === "light" ? deriveCustomPalette({ canvas: "#E9EEF5", card: "#FFFFFF", text: "#0E1B2E", accent: "#144B3C", autoGuard: false }, mode) : deriveCustomPalette(presetToCustomPalette("ink", "dark"), mode);
+      cells.push({ code: "+", title: "Custom", sub: mode === "light" ? "4 色 · 直接指定" : "Ink から複製", chips: [cust.canvas, cust.card, cust.ctaBg], file: `${pad(offset + PRESET_SCHEME_IDS.length + 1)}-custom-${mode}.png` });
       cells.push(
         mode === "light"
-          ? { code: "SET", title: "設定シート", sub: "5 案 + Custom · 3×2", chips: [], file: "13-settings-presets-light.png" }
+          ? { code: "SET", title: "設定シート", sub: "6 案 + Custom", chips: [], file: "13-settings-presets-light.png" }
           : { code: "SET", title: "Custom 調整", sub: "背景 · カード · 文字 · アクセント", chips: [], file: "14-settings-customizer-dark.png" },
       );
       return cells;
@@ -1540,7 +1545,7 @@ async function run() {
         header { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid ${dark ? "#3A3A3A" : "#C8C8C8"}; padding-bottom: 12px; }
         h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.01em; }
         header span { font-family: "SF Mono", ui-monospace, monospace; font-size: 12px; opacity: 0.7; }
-        .row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 18px; }
+        .row { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 18px; }
         figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
         figcaption { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; min-width: 0; overflow: hidden; }
         figcaption b { font-family: "SF Mono", ui-monospace, monospace; font-size: 12px; padding: 2px 7px; border-radius: 999px; background: ${dark ? "#F2F2F2" : "#1B1B1B"}; color: ${dark ? "#141414" : "#F2F2F2"}; }
@@ -1551,7 +1556,7 @@ async function run() {
         .chips i { width: 12px; height: 12px; border-radius: 4px; border: 1px solid rgba(128,128,128,.5); display: inline-block; }
         .chips code { margin-right: 4px; opacity: 0.8; }
       </style></head><body>
-        <header><h1>SWIPEDECK Round 18c · 5 カラースキーム + Custom · ${dark ? "DARK" : "LIGHT"}</h1><span>Smoked Slate shell only · OKLCH customizer · WCAG 2.1 auto-corrected · 390×844 @2x</span></header>
+        <header><h1>SWIPEDECK · 6 カラースキーム + Custom · ${dark ? "DARK" : "LIGHT"}</h1><span>Smoked Slate shell only · OKLCH customizer · WCAG 2.1 auto-corrected · 390×844 @2x</span></header>
         <div class="row">${cells}</div>
       </body></html>`;
       const bCtx = await browser.newContext({ viewport: { width: 2000, height: 820 }, deviceScaleFactor: 2 });
@@ -1565,7 +1570,7 @@ async function run() {
       console.log(`  ✓ Composed tmp/round18-shots/board-${mode}.png (2000×820 @2x)`);
     }
     for (const f of [
-      ...THEME_MODES.flatMap((mode, mi) => [...PRESET_SCHEME_IDS.map((id, i) => `${pad(mi * 6 + i + 1)}-${id}-${mode}.png`), `${pad(mi * 6 + 6)}-custom-${mode}.png`]),
+      ...THEME_MODES.flatMap((mode, mi) => [...PRESET_SCHEME_IDS.map((id, i) => `${pad(mi * (PRESET_SCHEME_IDS.length + 1) + i + 1)}-${id}-${mode}.png`), `${pad((mi + 1) * (PRESET_SCHEME_IDS.length + 1))}-custom-${mode}.png`]),
       "13-settings-presets-light.png",
       "14-settings-customizer-dark.png",
     ]) {
@@ -1602,10 +1607,11 @@ async function run() {
       await q.waitForFunction(() => document.body.dataset.ready === "1");
       await sleep(260);
     };
-    await q.goto(BASE_URL, { waitUntil: "networkidle" });
+    await q.goto(BASE_URL + "/?scheme=smoke&mode=light", { waitUntil: "networkidle" });
     await q.evaluate(() => localStorage.clear());
     await q.reload({ waitUntil: "networkidle" });
     await q19Ready();
+    await q.evaluate(() => history.replaceState(null, "", "/"));
     const rgb19 = (hex: string) => {
       const n = parseInt(hex.slice(1), 16);
       return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
@@ -1944,12 +1950,12 @@ async function run() {
     // -----------------------------------------------------------------------
     const toDataUri = (p: string) => `data:image/png;base64,${readFileSync(p).toString("base64")}`;
     const items = [
-      { code: "01", title: "Smoke", sub: "Light", src: toDataUri(shot01) },
+      { code: "06", title: "Ink", sub: "Dark", src: toDataUri(shot01) },
       { code: "02", title: "Sage", sub: "Dark", src: toDataUri(shot02) },
       { code: "03", title: "Cobalt", sub: "Dark", src: toDataUri(shot03) },
       { code: "04", title: "Sand", sub: "Dark", src: toDataUri(shot04) },
       { code: "05", title: "Plum", sub: "Dark", src: toDataUri(shot05) },
-      { code: "SET", title: "設定シート", sub: "5 案 + Custom × Light/Dark", src: toDataUri(shot06) },
+      { code: "SET", title: "設定シート", sub: "6 案 + Custom × Light/Dark", src: toDataUri(shot06) },
     ];
     const overviewHtml = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><style>
       * { box-sizing: border-box; }
@@ -2027,7 +2033,7 @@ async function run() {
     // Verify all 8 baseline files + Round 12b media viewer shots exist and are non-empty
     const expectedFiles = [
       "00-all-5-schemes-overview.png",
-      "01-mobile-smoke-light.png",
+      "01-mobile-ink-dark.png",
       "02-mobile-sage-dark.png",
       "03-mobile-cobalt-dark.png",
       "04-mobile-sand-dark.png",
@@ -2039,7 +2045,7 @@ async function run() {
       const sz = statSync(join(SHOTS_DIR, f)).size;
       assert(sz > 10_000, `Screenshot ${f} too small (${sz} bytes)`);
     }
-    for (const f of ["01-mobile-smoke-light.png", "03-mobile-cobalt-dark.png", "06-mobile-settings-sheet-open.png", "07-desktop-multi-theme.png"]) {
+    for (const f of ["01-mobile-ink-dark.png", "03-mobile-cobalt-dark.png", "06-mobile-settings-sheet-open.png", "07-desktop-multi-theme.png"]) {
       copyFileSync(join(SHOTS_DIR, f), join(R12B_SHOTS_DIR, f));
     }
     for (const f of [
@@ -2051,9 +2057,9 @@ async function run() {
       const sz = statSync(join(R12B_SHOTS_DIR, f)).size;
       assert(sz > 10_000, `Round 12b screenshot ${f} too small (${sz} bytes)`);
     }
-    copyFileSync(join(SHOTS_DIR, "01-mobile-smoke-light.png"), join(R12C_SHOTS_DIR, "01-mobile-smoke-light.png"));
+    copyFileSync(join(SHOTS_DIR, "01-mobile-ink-dark.png"), join(R12C_SHOTS_DIR, "01-mobile-ink-dark.png"));
     for (const f of [
-      "01-mobile-smoke-light.png",
+      "01-mobile-ink-dark.png",
       "02-mobile-320-cobalt.png",
       "03-mobile-320-cobalt-toast.png",
       "04-mobile-unified-comment-drawer.png",

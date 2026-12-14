@@ -18,6 +18,7 @@ export interface LexiconDeps {
 let deps: LexiconDeps | null = null;
 let lexBackdrop: HTMLElement | null = null;
 let lexEntries: LexiconEntry[] = [];
+let lexFingerprint = "[]";
 let lexPersistent = false;
 let lexPath: string | null = null;
 let lexEditing: string | null = null;
@@ -42,10 +43,13 @@ function lexMessage(text: string | null): void {
 }
 
 function setLexicon(r: LexiconResponse): void {
+  const nextFingerprint = JSON.stringify(r.entries);
+  const changed = nextFingerprint !== lexFingerprint;
+  lexFingerprint = nextFingerprint;
   lexEntries = r.entries;
   lexPersistent = r.persistent;
   lexPath = r.path ?? null;
-  deps?.onChange(lexEntries);
+  if (changed) deps?.onChange(lexEntries);
   if (lexBackdrop && !lexBackdrop.hidden) renderLexicon();
 }
 

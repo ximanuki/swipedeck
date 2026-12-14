@@ -38,6 +38,8 @@ const POSITIVE: readonly RegExp[] = [
   new RegExp(String.raw`(?:当て|あて)はまる(?:もの|項目|ところ)?(?:を|は)?(?:すべて|全て|全部)${PICK_VERB}`),
   new RegExp(String.raw`該当する(?:もの|項目)?(?:を|は)?(?:すべて|全て|全部)${PICK_VERB}`),
   new RegExp(String.raw`(?:入れたい|欲しい|ほしい|必要な|使いたい|含めたい|やりたい|気になる)[^\s、。?？]{0,8}?(?:を|は)?(?:すべて|全て|全部)${PICK_VERB}`),
+  // A mixed-script instruction, not a reference to a multi-select component.
+  /\bmulti[- ]?select\s*で\s*(?:選んで|選択して)(?:ください|下さい)(?:[。.!！?？]|$)/,
   /いくつでも/,
   /何個でも|なんこでも|いくつ選んでも/,
   /(?:選択肢を)?(?:すべて|全て)選んで(?:ok|可|も(?:よい|いい))/,

@@ -31,6 +31,8 @@ import {
 } from "./card-core";
 import { isValidBotName } from "../shared/bot-name";
 import { REASON_JA } from "../shared/clarify";
+import { fromErabo } from "./erabo";
+import type { EraboBrief } from "../shared/types";
 import { sanitizeHttpUrl } from "../shared/links";
 import { MAX_ANSWERS } from "../shared/answer";
 import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, MultiBy, QuestionContext, Reversible, Term } from "../shared/types";
@@ -108,6 +110,7 @@ export interface InboxListOptions {
 }
 
 export interface InboxAnswer {
+  erabo?: {questionId: string; optionId: string};
   /** Question index (0-based). */
   q: number;
   prompt: string;
@@ -154,7 +157,10 @@ interface StoredMedia {
 }
 
 interface StoredAsk {
+  erabo?: EraboBrief;
   id: string;
+  /** Only set by the local practice route, never copied from an ask payload. */
+  practice?: true;
   itemNumber: number;
   agent: string;
   title: string;
@@ -467,6 +473,7 @@ export function composeContext(f: { context?: string; decide?: string; stopped?:
 }
 
 export interface NormalizedAsk {
+  erabo?: EraboBrief;
   agent: string;
   title: string;
   context: string;
@@ -489,7 +496,10 @@ export interface NormalizedAsk {
 /** Validates `POST /api/inbox/asks`. Throws DispatchError(400) with a field-level message. */
 export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAME, now: number = Date.now()): NormalizedAsk {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("body must be a JSON object");
-  const b = raw as Record<string, unknown>;
+  let incoming;
+  try { incoming = fromErabo(raw as Record<string, unknown>); }
+  catch (err) { throw bad(err instanceof Error ? err.message : "Invalid Erabo chapter"); }
+  const {ask:b, brief} = incoming;
   for (const forbidden of ["id", "cardId", "itemNumber"]) {
     if (forbidden in b) throw bad(`${forbidden} is assigned by the server and must not be sent`);
   }
@@ -550,6 +560,7 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
     agent,
     title: t,
     context: composeContext({ context, decide, stopped, reassurance, terms }),
+    ...(brief ? {erabo: brief} : {}),
     ...(decide ? { decide } : {}),
     ...(stopped ? { stopped } : {}),
     ...(reassurance ? { reassurance } : {}),
@@ -598,7 +609,7 @@ export function buildInboxCard(rec: StoredAsk, register: InboxRegister): { card:
     if (!entry) return false;
     if (!seenIds.has(entry.id)) {
       seenIds.add(entry.id);
-      media.push({ id: entry.id, kind: mediaKind(entry.mime), name: m.name, aspect: guessAspect(m.name), mime: entry.mime, url: `/api/media/${entry.id}`, bytes: entry.size });
+      media.push({ id: entry.id, kind: mediaKind(entry.mime), name: m.name, aspect: guessAspect(m.name, entry.mime), mime: entry.mime, url: `/api/media/${entry.id}`, bytes: entry.size });
     }
     return true;
   });
@@ -630,6 +641,16 @@ export function buildInboxCard(rec: StoredAsk, register: InboxRegister): { card:
   applyAskToCard(card, ask, media.length > 0, original);
   overrideLayers(card, rec);
   if (!ask) card.question = card.layers.decide;
+  if (rec.erabo) card.erabo = structuredClone(rec.erabo);
+  if (rec.links.some(link => link.kind === "creative-review") || (rec.erabo && rec.questions[0]?.recommended===undefined)) {
+    for (const choice of Object.values(card.choices)) if (choice) delete choice.recommended;
+    for (const choice of Object.values(card.questions[0]?.choices ?? {})) if (choice) delete choice.recommended;
+  }
+  if (rec.practice === true) {
+    card.practice = true;
+    // The first row is selected by default. Neither drink is recommended.
+    if (card.choices.right) delete card.choices.right.recommended;
+  }
   if (rec.session) {
     card.chatTitle = rec.session;
     card.chatKind = "inbox";
@@ -1046,7 +1067,7 @@ export class GenericInbox {
 
   // ---- create / cancel -----------------------------------------------------
 
-  create(raw: unknown, defaultAgent?: string): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
+  create(raw: unknown, defaultAgent?: string, practice = false): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
     const n = normalizeAskInput(raw, defaultAgent, this.now());
     if (n.idempotencyKey) {
       const existing = this.findActiveByIdempotencyKey(n.idempotencyKey, n.agent);
@@ -1062,10 +1083,12 @@ export class GenericInbox {
     const prevItemNumber = this.nextItemNumber;
     const rec: StoredAsk = {
       id,
+      ...(practice ? { practice: true as const } : {}),
       itemNumber: this.nextItemNumber++,
       agent: n.agent,
       title: n.title,
       context: n.context,
+      ...(n.erabo ? {erabo:n.erabo} : {}),
       ...(n.decide ? { decide: n.decide } : {}),
       ...(n.stopped ? { stopped: n.stopped } : {}),
       ...(n.reassurance ? { reassurance: n.reassurance } : {}),
@@ -1189,7 +1212,9 @@ export class GenericInbox {
         if (multi) {
           return { q, prompt, option: null, label: choice.label, kind: "reply", multi: true, options: multi.map((c) => c.replyIndex!), labels: multi.map((c) => c.label), ...(multiBy ? { multiBy } : {}) };
         }
-        return { q, prompt, option: choice.replyIndex, label: choice.label, kind: choice.kind };
+        const original = choice.replyIndex==null ? undefined : rec.erabo?.options[choice.replyIndex];
+        return { q, prompt, option: choice.replyIndex, label: choice.label, kind: choice.kind,
+          ...(original && rec.erabo ? {erabo:{questionId:rec.erabo.questionId,optionId:original.id}} : {}) };
       }),
       note: note || null,
       held: built.held,

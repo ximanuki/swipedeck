@@ -1,0 +1,146 @@
+/* The frame and the moving layer are one surface. The shallow rims stand
+   for real remaining cards and are removed as the filtered queue drains. */
+#app #arena{
+  --deck-inset:clamp(9px,2.8vw,14px);
+  --deck-radius:calc(21px * var(--corner-k,1));
+  --deck-rim:color-mix(in srgb,var(--ink-primary) 18%,transparent);
+  --deck-sheet:color-mix(in srgb,var(--card) 91%,transparent);
+  --deck-lift:0 6px 17px -10px rgb(4 13 22 / .22),0 1px 3px rgb(4 13 22 / .04);
+  --rim-start:2px;
+}
+html[data-mode=dark] #app #arena{
+  --deck-rim:color-mix(in srgb,var(--ink-primary) 22%,transparent);
+  --deck-lift:0 8px 22px -14px #05071087,inset 0 1px 0 #ffffff0a;
+}
+html[data-design=mist] #app #arena{
+  --deck-rim:rgb(231 247 242 / 29%);
+  --deck-sheet:linear-gradient(164deg,rgba(247,255,253,.045),rgba(218,246,237,.004) 60%),color-mix(in srgb,var(--card) 69%,transparent);
+  --deck-lift:inset 0 1px 0 #effff91a,0 8px 24px -14px #07161299;
+}
+html[data-design=night] #app #arena{
+  --deck-sheet:linear-gradient(162deg,#bfeffa0e,transparent 46%),color-mix(in srgb,var(--card) 55%,transparent);
+  --deck-rim:rgb(211 253 255 / 26%);
+}
+html[data-design=sky] #app #arena{--deck-sheet:color-mix(in srgb,var(--card) 81%,transparent)}
+html[data-design=bloom] #app #arena{--deck-sheet:color-mix(in srgb,var(--card) 78%,transparent);--deck-rim:#49536326}
+html[data-design=terminal] #app #arena{--deck-radius:7px;--deck-lift:none}
+html[data-design=eight] #app #arena{--deck-radius:2px;--deck-rim:var(--ink-primary);--deck-lift:0 3px 0 var(--ink-primary)}
+html[data-design=porcelain] #app #arena{--deck-rim:color-mix(in srgb,var(--ink-primary) 12%,transparent);--deck-lift:inset 0 1px 0 white,0 6px 22px -10px #04244926}
+
+html[data-design] #app #arena:not(.is-queue-zero){
+  padding-inline:var(--deck-inset);padding-top:3px;
+}
+html[data-design] #app #arena:has(> #cardBack1:not([hidden])){padding-top:10px}
+html[data-design] #app #arena:has(> #cardBack2:not([hidden])){padding-top:14px}
+html[data-design]:not([data-design=onair],[data-design=dawn]) #app #arena :is(#card,#cardUnder){
+  background:var(--deck-sheet);border:1px solid var(--deck-rim);
+  border-radius:var(--deck-radius);corner-shape:var(--corner-curve,round);
+  box-shadow:var(--deck-lift);padding:6px 11px 11px;
+}
+html[data-design] #app #arena :is(#cardBack1,#cardBack2):not([hidden]){
+  display:block;position:absolute;pointer-events:none;top:var(--rim-start);
+  height:21px;background:color-mix(in srgb,var(--card) 89%,transparent);
+  border:1px solid var(--deck-rim);border-bottom:0;opacity:.65;
+  border-radius:calc(var(--deck-radius)*.93) calc(var(--deck-radius)*.93) 0 0;
+  corner-shape:var(--corner-curve,round);
+  inset-inline:calc(var(--deck-inset) + 21px);
+  mask-image:linear-gradient(black 0 6px,transparent 11px)
+}
+html[data-design] #app #arena #cardBack1:not([hidden]){
+  top:calc(var(--rim-start) + 5px);
+  opacity:.94;inset-inline:calc(var(--deck-inset) + 10px)
+}
+html[data-design] #app #arena #cardBack2[hidden]+#cardBack1:not([hidden]){top:4px}
+html[data-design] #app #arena :is(#cardBack1,#cardBack2)[hidden]{display:none}
+#app .card .card-head{cursor:grab}
+#app .arena.dragging .card-head{cursor:grabbing}
+#app .card .card-links{
+  display:flex;align-items:center;min-height:32px;gap:6px;margin:0;max-width:100%;
+  padding-block:2px;scrollbar-width:none;scroll-padding-inline:3px
+}
+#app .card .context-bar:has(.card-links){border:0;margin:0;padding-block:0}
+#app .card :is(.l1,.context-bar) .card-links .card-link-pill{
+  display:inline-flex;flex:0 0 auto;align-items:center;gap:5px;
+  border:1px solid color-mix(in srgb,var(--ink-primary) 16%,transparent);
+  min-height:27px;height:auto;max-width:min(230px,80vw);padding:3px 9px;
+  border-radius:999px;corner-shape:round;
+  color:var(--ink-secondary);background:color-mix(in srgb,var(--ink-primary) 4%,transparent);
+  text-decoration:none;font:560 calc(10.75px * var(--font-scale))/1.28 var(--panel-type,var(--font-sans));
+  transition:background-color .25s ease-out,transform .26s cubic-bezier(.18,.8,.24,1)
+}
+/* Keep one or two references in the card. Larger galleries pan independently. */
+#app .card :is(.l1,.context-bar) .card-links:not(:has(> :nth-child(3))) .card-link-pill{
+  flex:0 1 auto;min-width:0;max-width:100%
+}
+#app .card :is(.l1,.context-bar) .card-links .card-link-pill .clp-text{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#app .card .card-link-pill svg{width:12px;height:12px;flex:none;opacity:.85}
+#app .card .card-links .card-link-pill:active{transform:scale(.975);background:var(--glass-active,var(--active-surface))}
+#app .card .card-links .card-link-pill:focus-visible{outline:2px solid var(--ink-primary);outline-offset:-2px}
+#app .card .decision-tools .evidence-toggle{font-size:calc(11.5px * var(--font-scale));gap:3px;padding-inline:3px}
+#app .card .decision-tools .evidence-toggle svg{width:14px;height:14px}
+#app .card .decision-tools .opts-multi-pill{padding-inline:6px}
+#app .card .decision-tools .opts-multi-pill:hover{color:var(--ink-primary)}
+@media(min-width:900px){
+ html[data-design] #app #arena{--deck-inset:14px;--deck-radius:calc(var(--corner-k,1) * 23px)}
+ html[data-design]:not([data-design=onair],[data-design=dawn]) #app #arena :is(#card,#cardUnder){padding:14px 20px 18px}
+}
+@media(max-width:899px){
+ html[data-design] #app #arena :is(#card,#cardUnder) .card-head{padding-block:1px;margin:0;min-height:43px}
+ #app #arena .card .decision-tools{min-height:40px;gap:2px 6px}
+ #app #arena .card .decision-tools .evidence-toggle{font-size:11.5px;padding-inline:1px}
+ #app #arena .card .decision-tools .pill-act[data-act=original]{padding-inline:8px}
+ #app #arena .card .decision-tools .opts-multi-pill{min-height:32px}
+ html body #app :is(#card,#cardUnder).dense .card-scroll .l1-decide{margin-block:1px;line-height:1.42}
+ html body #app :is(#card,#cardUnder).dense:has(.direction-set) .card-scroll .l1-row{margin-block:0}
+ html body #app :is(#card,#cardUnder).dense:has(.direction-set) .card-scroll .l1{gap:3px}
+ html body #app :is(#card,#cardUnder).dense .direction-set .opt{min-height:44px}
+}
+@media(max-width:365px),(max-height:740px){
+ html[data-design] #app #arena{--deck-inset:8px;--deck-radius:calc(18px * var(--corner-k,1))}
+ html[data-design]:not([data-design=onair],[data-design=dawn]) #app #arena :is(#card,#cardUnder){padding-block:4px 8px}
+ #app #arena .card .decision-tools{column-gap:4px}
+ #app #arena .card .decision-tools .pill-act[data-act=original]{padding-inline:6px;font-size:12px}
+}
+@media (max-height:530px) and (orientation:landscape){
+ html[data-design] #app #arena:has(> #card:not([hidden])){padding-top:3px}
+ html[data-design] #app #arena :is(#cardBack1,#cardBack2):not([hidden]){display:none}
+}
+
+/* The deck edge already separates the queue from its filters. */
+html body #app>.top{border-bottom:0}
+@media(max-width:899px){
+  html body #app>.top,html body #app>.ledbar{border-block:none}
+  html body #app>.ledbar .led {position:relative}
+  html body #app>.ledbar .led::after{content:"";position:absolute;inset:-7px -1px}
+  html body #app>.ledbar .led[aria-pressed=true]{box-shadow:none}
+}
+@media(min-width:900px){
+  #app #arena .card .card-media-strip:has(>.cm-tile:nth-child(4)) .cm-tile:not(.kind-audio){
+    width:calc((100% - 3 * 14px) / 4);
+    height:clamp(78px,11dvh,112px)
+  }
+  #app #arena .card.dense .card-scroll:has(.card-media-strip){gap:7px}
+  #app #arena .card.dense .direction-set.compact .opt{min-height:44px;padding-block:9px}
+}
+@media(max-width:899px) and (max-height:800px){
+  html body #app #arena .card.tight:has(.direction-set) {gap:4px}
+  html body #app #arena .card.tight .direction-set{gap:4px}
+  html body #app #arena .card.tight .direction-set .opt{padding-block:5.5px}
+  html body #app #arena .card.tight .direction-set.compact .opt{padding-block:5px}
+  html body #app #arena .card.tight .direction-set.compact .opt-label{font-size:calc(13px * var(--font-scale));line-height:1.4}
+  html body #app #arena .card.tight .card-media-strip-wrap{gap:2px}
+  html body #app #arena .card.tight .card-media-strip .cm-tile:not(.kind-audio){width:96px;height:64px}
+  html body #app #arena .card.tight .card-scroll{gap:4px}
+  html body #app #arena .card.tight .card-head{min-height:40px}
+  html body #app #arena .card.tight .card-links{min-height:32px;padding:0}
+  html body #app #arena .card.tight .card-bottom-row{padding:0}
+}
+@media(max-width:899px){
+  html:not([data-design]) #app #arena:has(> #cardBack1[hidden]):has(.direction-set){padding-top:6px}
+  html:not([data-design]) #app #arena .card:has(.direction-set){padding-top:9px;padding-bottom:10px}
+  html body #app #arena .card.terse:has(.card-media-strip) .direction-set.compact{gap:4px}
+  html body #app #arena .card.terse:has(.card-media-strip) .direction-set.compact .opt{padding-block:4px}
+  html body #app #arena .card.terse:has(.card-media-strip) .card-media-strip .cm-tile:not(.kind-audio){height:56px;width:84px}
+}

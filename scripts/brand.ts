@@ -1,0 +1,93 @@
+// Render repository art from the actual demo. Never read a live queue or a
+// personal browser profile. Run "bun run brand" with a local Chromium browser.
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { chromium } from "playwright-core";
+import { startPreview } from "./demo";
+
+const root = resolve(import.meta.dir, "..");
+const assets = resolve(root, "assets");
+const brand = resolve(assets, "brand");
+mkdirSync(brand, { recursive: true });
+const executablePath = [process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((f): f is string => !!f && existsSync(f));
+if (!executablePath) throw Error("Set SWIPEDECK_CHROME to a local Chrome or Chromium executable.");
+const browser = await chromium.launch({ executablePath, headless: true });
+const { server } = startPreview(0);
+const origin = "http://127.0.0.1:" + server.port;
+const font = (name: string) => "data:font/woff2;base64," + readFileSync(resolve(root, "public/brand", name + ".woff2")).toString("base64");
+const symbol = readFileSync(resolve(root, "public/favicon.svg"), "utf8")
+  .replace(/\s*<style>[\s\S]*?<\/style>/, "").replace('width="32" height="32"', 'width="128" height="128"');
+const styles = `
+  @font-face{font-family:Deck;src:url("${font("mist")}") format("woff2");font-weight:530}
+  @font-face{font-family:Copy;src:url("${font("zen")}") format("woff2");font-weight:400}
+  *{box-sizing:border-box}
+  html,body{margin:0;overflow:hidden}
+  .logo{color:var(--ink);display:inline-flex;align-items:center;gap:24px;font:530 120px/1 Deck,sans-serif;letter-spacing:-.065em;padding-right:12px}
+  .logo svg{width:112px;height:112px;margin-top:4px}
+  .logo span{padding-bottom:5px}
+`;
+
+try {
+  for (const tone of ["dark", "light"] as const) {
+    const dark = tone === "dark";
+    const ink = dark ? "#F7F8FE" : "#15171C";
+    const dot = dark ? "#FF685B" : "#D93626";
+    const mark = symbol.replaceAll('class="bar"', `fill="${ink}"`).replace('class="dot"', `fill="${dot}"`);
+    const use = dark ? "on-dark" : "on-light";
+    await Bun.write(resolve(brand, "mark-" + use + ".svg"), mark);
+    const p = await browser.newPage({ viewport: { width: 393, height: 852 }, hasTouch: true,
+      isMobile: true, deviceScaleFactor: 2, reducedMotion: "reduce", locale: "ja-JP", serviceWorkers: "block" });
+    await p.goto(origin + (dark ? "/?theme=mist&variant=Iris" : "/?theme=bloom"), { waitUntil: "domcontentloaded" });
+    await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
+    await p.evaluate(() => document.fonts.ready);
+    if (!(await p.locator("#sampleTag").isVisible())) throw Error("Only the synthetic deck may be captured.");
+    const screen = "data:image/png;base64," + (await p.screenshot()).toString("base64");
+    await p.context().close();
+
+    const art = await browser.newPage({ viewport: { width: 1600, height: 800 }, deviceScaleFactor: 1.5, colorScheme: tone });
+    const wordmark = `<div class="logo">${mark}<span>SwipeDeck</span></div>`;
+    await art.setContent(`<style>${styles}body{--ink:${ink}}</style>${wordmark}`);
+    await art.evaluate(() => document.fonts.ready);
+    await art.locator(".logo").screenshot({ path: resolve(brand,"lockup-" + use + ".png"), omitBackground: true });
+    const design = dark ? {
+      base:"#0E0F15", aura:"#646C995E", glow:"#888CFF69", haze:"#57466E90",
+      face:"#B9CBFF18", edge:"#DEDFFF57", rim:"#DDE7FF91", key:"#0B0D1655", trace:"#C6D0FF1F",
+    } : {
+      base:"#F5F5F6", aura:"#B3D3F099", glow:"#D2D1FABB", haze:"#FBD8CD99",
+      face:"#FFFFFF66", edge:"#FFFFFFEF", rim:"#FFFFFF", key:"#35466016", trace:"#626B881F",
+    };
+    const glass = [0,1,2].map((i) => `<div class="layer l${i}"></div>`).join("");
+    await art.setContent(`<!DOCTYPE html><html lang="ja"><meta charset="utf-8"><style>${styles}
+      body{--ink:${ink};position:relative;color:var(--ink);width:1600px;height:800px;
+        background:radial-gradient(ellipse 530px 680px at 83% 82%,${design.haze},transparent),
+                   radial-gradient(ellipse 830px 790px at 76% 26%,${design.aura},transparent),${design.base}}
+      .identity{position:absolute;left:111px;top:312px;z-index:4}
+      p{margin:36px 0 0 143px;font:400 29px/1.6 Copy,sans-serif;letter-spacing:.03em;opacity:.84}
+      .spectrum{position:absolute;top:102px;left:882px;width:520px;height:590px;transform:rotate(21deg);
+        background:radial-gradient(ellipse closest-side,${design.glow},transparent)}
+      .stack{position:absolute;top:61px;left:984px;height:678px;width:313px;isolation:isolate}
+      .layer,.view{position:absolute;inset:0;border-radius:41px;corner-shape:superellipse(1.6)}
+      .layer{background:linear-gradient(147deg,${design.face} 19%,transparent 70%,${design.face}),
+              linear-gradient(12deg,transparent,${design.trace});border:1.5px solid ${design.edge};
+        backdrop-filter:blur(16px);box-shadow:inset 1.5px 1px 1px ${design.rim}, 0 40px 60px -33px ${design.key};
+        transform-origin:49% 70%;isolation:isolate}
+      .layer::before{content:"";position:absolute;inset:0;border-radius:inherit;corner-shape:inherit;opacity:.9;
+        background:linear-gradient(157deg,transparent 4%,${design.face} 20%,transparent 25%,transparent 60%,${design.face} 96%)}
+      .l0{transform:translate(122px,27px) rotate(15deg) scale(.89)}
+      .l1{transform:translate(84px,15px) rotate(9deg) scale(.93)}
+      .l2{transform:translate(46px,6px) rotate(4deg) scale(.97)}
+      .view{overflow:hidden;box-shadow:0 31px 64px ${design.key},0 5px 19px ${design.key},0 0 0 1.5px ${design.rim}}
+      .view img{display:block;width:100%;height:100%}
+      .view::after{content:"";position:absolute;inset:0;border:1px solid ${design.edge};border-radius:inherit;corner-shape:inherit}
+    </style><main class="identity">${wordmark}<p>AIの問いに、ひとつずつ答える。</p></main>
+    <div class="spectrum"></div><div class="stack">${glass}<div class="view"><img alt="" src="${screen}"></div></div></html>`);
+    await art.evaluate(async () => { await document.fonts.ready; await document.images[0]!.decode(); });
+    await art.screenshot({ path: resolve(assets,"hero-banner-" + tone + ".png") });
+    await art.context().close();
+    console.log("Rendered", tone, "from sample cards");
+  }
+} finally {
+  await browser.close();
+  server.stop(true);
+}

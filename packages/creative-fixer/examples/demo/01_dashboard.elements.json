@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "image": "01_dashboard.png",
+  "width": 1440,
+  "height": 900,
+  "scale": 1,
+  "elements": [
+    {
+      "id": "link-1",
+      "role": "link",
+      "subrole": "",
+      "label": "O Overview",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        14,
+        126.5,
+        203,
+        38
+      ]
+    },
+    {
+      "id": "link-2",
+      "role": "link",
+      "subrole": "",
+      "label": "D Deployments",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        14,
+        168.5,
+        203,
+        38
+      ]
+    },
+    {
+      "id": "link-3",
+      "role": "link",
+      "subrole": "",
+      "label": "P Projects",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        14,
+        210.5,
+        203,
+        38
+      ]
+    },
+    {
+      "id": "link-4",
+      "role": "link",
+      "subrole": "",
+      "label": "A Analytics",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        14,
+        252.5,
+        203,
+        38
+      ]
+    },
+    {
+      "id": "link-5",
+      "role": "link",
+      "subrole": "",
+      "label": "E Environments",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        14,
+        345,
+        203,
+        38
+      ]
+    },
+    {
+      "id": "link-6",
+      "role": "link",
+      "subrole": "",
+      "label": "B Builds",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        14,
+        387,
+        203,
+        38
+      ]
+    },
+    {
+      "id": "link-7",
+      "role": "link",
+      "subrole": "",
+      "label": "M Monitoring",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        14,
+        429,
+        203,
+        38
+      ]
+    },
+    {
+      "id": "heading-8",
+      "role": "heading",
+      "subrole": "",
+      "label": "Engineering overview",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        266,
+        97,
+        252.28125,
+        27.59375
+      ]
+    },
+    {
+      "id": "button-9",
+      "role": "button",
+      "subrole": "",
+      "label": "Last 7 days",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        1168.6875,
+        102.484375,
+        87.984375,
+        38
+      ]
+    },
+    {
+      "id": "button-10",
+      "role": "button",
+      "subrole": "",
+      "label": "New deployment",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        1266.671875,
+        102.484375,
+        139.328125,
+        38
+      ]
+    },
+    {
+      "id": "heading-11",
+      "role": "heading",
+      "subrole": "",
+      "label": "Build performance",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        285,
+        327.734375,
+        180.203125,
+        17.390625
+      ]
+    },
+    {
+      "id": "img-12",
+      "role": "img",
+      "subrole": "",
+      "label": "Build performance chart",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        285,
+        383.625,
+        703.828125,
+        196
+      ]
+    },
+    {
+      "id": "heading-13",
+      "role": "heading",
+      "subrole": "",
+      "label": "Recent deployments",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        1042.828125,
+        327.734375,
+        123.421875,
+        17.390625
+      ]
+    },
+    {
+      "id": "heading-14",
+      "role": "heading",
+      "subrole": "",
+      "label": "Activity",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        285,
+        664.125,
+        204.390625,
+        17.390625
+      ]
+    },
+    {
+      "id": "heading-15",
+      "role": "heading",
+      "subrole": "",
+      "label": "Environments",
+      "title": "",
+      "value": "",
+      "identifier": "",
+      "frame": [
+        1042.828125,
+        664.125,
+        107.109375,
+        17.390625
+      ]
+    }
+  ]
+}

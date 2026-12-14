@@ -1,0 +1,49 @@
+/* Preserve the original 32-unit drawing, including its muted outside bars.
+   A theme may tint the dot. Live status belongs exclusively to the agent rail. */
+#showDesign {
+  display:inline-flex;flex:none;min-width:44px;min-height:44px;align-items:center;justify-content:center;gap:5px;
+  padding:0 4px;margin:0 -5px;border:0;border-radius:13px;color:var(--ink-primary);background:transparent;
+  cursor:pointer;touch-action:manipulation;
+}
+#showDesign:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+#showDesign:active{background:color-mix(in srgb,currentColor 7%,transparent)}
+#showDesign .hdr-mark {display:block;width:26px;height:26px;flex:none;padding:0;color:inherit}
+.hdr-mark circle {fill:var(--brand-point,var(--signal-red))}
+html[data-design="mist"]{--brand-point:#9ee6ce}
+html[data-design="night"]{--brand-point:#a0e7ff}
+html[data-design="daily"]{--brand-point:#e02950}
+html[data-design="dawn"]{--brand-point:#1767ce}
+html[data-design="marine"]{--brand-point:#68c7ff}
+html[data-design="carbon"]{--brand-point:#d3ed87}
+html[data-design="sky"]{--brand-point:#fff5aa}
+html[data-design="bloom"]{--brand-point:#078b93}
+html[data-design="porcelain"]{--brand-point:#006abb}
+html[data-design="halo"]{--brand-point:#c6b2ff}
+html[data-design="stack"]{--brand-point:#0079ac}
+html[data-design="eight"]{--brand-point:#ffe966}
+html[data-design="terminal"]{--brand-point:var(--cursor,#72f7a6)}
+html[data-design="onair"]{--brand-point:#db272b}
+html[data-design] body[data-variant] .hdr-mark {--brand-point:var(--personal-accent)}
+/* New visitors see the name in the built-in sample. A chosen typeface
+   overrides the default, and an explicit symbol-only preference always wins. */
+body:not([data-user-logo]) #app .top-left:has(#sampleTag[hidden]) #headerWordmark,
+body[data-user-logo="symbol"] #app #headerWordmark{display:none}
+@media(max-width:899px){
+  #app .top{justify-content:flex-start}
+  #app .top{gap:0}
+  #app #openQueue{margin-inline-start:auto;padding:0;gap:0}
+  #app .top-right{margin-inline-start:0;gap:0}
+  #app .top-left{gap:8px}
+  #app #openQueue,#app .top .icon-btn{min-height:44px;width:44px;flex:none}
+  #app .top .icon-btn::after{inset:0}
+}
+@media(max-width:375px){
+  #app #showDesign{margin-inline:-4px;gap:3px}
+  #app .top-left{gap:4px}
+  #app .top-left:has(#sampleTag:not([hidden])) #headerWordmark {display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+  body:not([data-user-motion="off"]) #showDesign .hdr-mark {transition:scale .32s cubic-bezier(.18,.76,.23,1)}
+  body:not([data-user-motion="off"]) #showDesign:active .hdr-mark {scale:.92}
+  body:not([data-user-motion="off"]) #showDesign .hdr-mark circle {transition:fill .38s ease}
+}

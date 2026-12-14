@@ -20,7 +20,7 @@ interface DemoAsk {
 /** #93 as ReleaseBot would write it following docs/ASKING.md (4 options, irreversible demo + glossary). */
 export const RELEASE_93_V2: DemoAsk = {
   botName: "ReleaseBot",
-  item: { number: 93, title: "Sample CLI v0.2.0: ESM デュアルランタイム・2オリジン分離・CI チェック修正", status: "needs_you" },
+  item: { number: 93, title: "Sample CLI", status: "needs_you" },
   events: [
     {
       id: "sandbox-v2-93",
@@ -28,9 +28,9 @@ export const RELEASE_93_V2: DemoAsk = {
       data: {
         ask: {
           context: [
-            "決めること: Sample CLI 0.2.0 を今 npm に出すか、0.2.1 を待ってまとめて出すか",
-            "止まっているもの: npm にログインしていないので、誰も公開できない",
-            "安心材料: テスト 9 本中 8 本合格。残り 1 本は GitHub 側の Mac の空き不足で動かなかっただけ（コードの問題ではない）",
+            "決めること: バージョン 0.2.0 を今すぐ公開しますか？",
+            "止まっているもの: npm のログイン待ち",
+            "安心材料: テストは 9 件中 8 件が合格。残り 1 件は未実行。",
             "用語: npm＝JavaScript の部品を配る公開の置き場 ／ ENEEDAUTH＝npm にログインしていない状態 ／ OIDC＝パスワードなしで GitHub から公開できる仕組み",
             "",
             "（以下、原文）",
@@ -40,7 +40,7 @@ export const RELEASE_93_V2: DemoAsk = {
             {
               prompt: "Sample CLI 0.2.0 を今 npm に出すか、0.2.1 を待ってまとめて出すか",
               options: [
-                { label: "今 0.2.0 を出す", detail: "Bot: 落ちた 1 本を回し直して公開 ／ あなた: Mac で npm login（2 段階認証） ／ 戻せない（npm は一度使った版番号を二度と使えない）" },
+                { label: "今 0.2.0 を出す", detail: "あなた: npm にログイン ／ 戻せない（同じバージョン番号は再利用できません）" },
                 { label: "0.2.1 と一緒に出す", detail: "起きること: 仕上げ中の 0.2.1 が通ってから 1 回で公開。今日は出ない ／ あなた: そのときに npm login ／ 戻せる" },
                 { label: "テストだけ回し直す", detail: "起きること: 公開は 9/9 が揃ってから改めて聞く ／ あなた: 何もしない ／ 戻せる" },
                 { label: "ログイン不要の自動公開にする", detail: "起きること: 原文の「OIDC」。以後は GitHub から自動で公開 ／ あなた: npm のサイトで 1 回設定 ／ 戻せる" },

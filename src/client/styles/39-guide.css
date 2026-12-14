@@ -1,0 +1,100 @@
+#sampleTag { background: none; border: 0; padding: 0; height: 42px; }
+.queue-sr { position: absolute; height: 1px; width: 1px; margin: -1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+#keyGuide { border: none; background: transparent; color: var(--ink-secondary); padding: 6px; margin-inline-start: auto; order: 1; gap: 6px; }
+#keyGuide svg { width: 18px; height: 18px; }
+#keyGuide:focus-visible, #keyGuide:hover { color: var(--ink-primary); }
+#navigator .desk-keys { gap: 12px; flex-wrap: wrap; padding-top: 8px; }
+#queueItems button.nav-row:focus-visible {
+  outline: 1.5px solid var(--ink-primary); outline-offset: -3px;
+  background-color: var(--panel-hit);
+}
+#navigator .nav-find:focus-within { outline: 1.5px solid var(--ink-primary); outline-offset: 2px; }
+#navigator .nav-find input:focus-visible { outline: none; }
+@media (max-width:1199px) { #navigator .desk-keys .browse-hint { display:none; } }
+@media (min-width:1200px) and (max-width:1350px) { #keyGuide svg { display:none; } }
+
+#guideDialog {
+  --snap: cubic-bezier(.18,.84,.26,1);
+  padding: 0; width: min(100%, 510px); max-height: min(90dvh, 840px);
+  margin: auto; overscroll-behavior: contain;
+}
+#guideDialog::backdrop { background: #090B1344; backdrop-filter: blur(2px); }
+#guideDialog .guide-frame { display: flex; flex-direction: column; max-height: calc(min(90dvh, 840px) - 2px); }
+#guideDialog header { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 18px 20px 12px 24px; }
+#guideDialog h2 { font: 560 calc(17px * var(--font-scale))/1.35 var(--panel-title); margin: 0; letter-spacing: -.015em; }
+#guideClose {
+  padding: 0; border-radius: 50%; color: var(--panel-ink); background: var(--panel-well);
+  width: 36px; height: 36px; min-width: 36px; position: relative;
+}
+#guideClose::before { content: ""; position: absolute; inset: -5px; }
+#guideClose svg { width: 16px; height: 16px; }
+.guide-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 23px 20px; }
+#guideDialog h3 { font: 560 calc(13.5px * var(--font-scale))/1.5 var(--panel-title); color: var(--panel-ink); margin: 0; }
+#guideDialog p {
+  font: 420 calc(12.5px * var(--font-scale))/1.75 var(--panel-type); margin: 4px 0 0;
+  color: var(--panel-sub); text-wrap: pretty; line-break: strict;
+}
+.guide-play { border-radius: var(--panel-radius); corner-shape: var(--corner-curve,round); background: var(--panel-well); padding: 17px; margin-bottom: 8px; }
+#practicePad {
+  position: relative; height: 112px; display: flex; align-items: center; justify-content: space-between;
+  touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+#practicePad[data-drag] { cursor: grabbing; }
+#practicePad button {
+  border: 1px solid transparent; background: none; border-radius: var(--panel-radius); corner-shape: var(--corner-curve,round);
+  font: 450 calc(12px * var(--font-scale))/1.3 var(--panel-type); color: var(--panel-sub); padding: 10px 3px;
+  width: 27%; min-height: 65px; display: grid; place-items: center; gap: 5px;
+}
+#practicePad:not([data-drag]) button[aria-pressed="true"], #practicePad[data-preview="left"] [data-practice="left"],
+#practicePad[data-preview="right"] [data-practice="right"] { color: var(--panel-ink); background:var(--panel-hit); border-color:var(--panel-line); }
+.practice-tile {
+  width: 68px; height: 83px; border-radius: var(--panel-radius); corner-shape: var(--corner-curve,round);
+  color: var(--cta-ink); background: var(--cta-bg); display: grid; place-items: center; pointer-events:none;
+  box-shadow:0 6px 16px -7px #121A2538;
+}
+#practicePad:not([data-drag]) .practice-tile { transition: transform .6s var(--snap); }
+.practice-tile svg { width: 25px; height: 25px; stroke-width: 1.5; }
+#guideDialog #practiceChoice { text-align: center; font-weight: 550; color: var(--panel-ink); margin: 0 auto 14px; }
+.guide-tips > div { display:flex; gap:16px; padding:15px 0; }
+.guide-tips > div + div { border-top:1px solid var(--panel-line); }
+.guide-tips svg { width:19px; height:19px; margin-top:1px; }
+.guide-shortcuts { display: none; }
+.guide-shortcuts dl { padding: 5px 0; margin: 0; }
+.guide-shortcuts dl > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 39px; }
+.guide-shortcuts dt { font: 420 calc(13px * var(--font-scale))/1.4 var(--panel-type); }
+.guide-shortcuts dd { display: flex; gap: 5px; margin: 0; align-items: center; }
+.guide-shortcuts kbd {
+  font: 520 12px/1.2 var(--font-mono); padding: 4px 7px; border-radius: calc(var(--panel-radius) * .4);
+  min-width: 25px; text-align: center; background: var(--panel-well); border:1px solid var(--panel-line); box-shadow:0 1.5px var(--panel-line);
+}
+@media (min-width:900px) {
+  #guideDialog { width: min(780px, 90vw); }
+  .guide-body { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; grid-template-rows: auto 1fr; }
+  .guide-shortcuts { display: block; grid-area: 1 / 2 / 3; padding: 10px 0 0 25px; border-left:1px solid var(--panel-line); }
+  .guide-tips > div { padding: 11px 0; }
+  .guide-shortcuts dl > div { min-height: 43px; }
+}
+@media (max-width:600px) {
+  #guideDialog { margin: auto auto 0; border-radius: var(--panel-cap) var(--panel-cap) 0 0; }
+  .guide-body { padding: 4px 20px calc(16px + var(--sab)); }
+}
+@media (max-height: 710px) and (max-width: 899px) {
+  #guideDialog header { padding-block: 10px 6px; }
+  #practicePad { height: 84px; }
+  .guide-play { padding: 12px 14px; margin-bottom: 4px; }
+  .guide-tips > div { padding-block: 10px; }
+  .guide-body { padding-bottom: calc(8px + var(--sab)); }
+  #guideDialog #practiceChoice { margin-block: 1px 7px; }
+  .practice-tile { width: 56px; height: 68px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #guideDialog[open] { animation: none !important; }
+  #practicePad .practice-tile { transition: none !important; }
+}
+body[data-user-motion="off"] #guideDialog { animation: none; }
+
+@media (max-width:899px) {
+  :is(#guideDialog,#designMenu) header, :is(#queueDialog,#pendingDialog) .nav-heading {
+    touch-action: none; user-select: none; -webkit-user-select:none; cursor: grab;
+  }
+}

@@ -3,6 +3,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Fx, HOLD_RELEASE_S, SFX_CUES, SFX_VERSION, sfxUrl } from "../../src/client/fx";
+import { chimes, PREVIEW_SPACING } from "../../src/client/score";
+import { timbres } from "../../src/client/sound-bank";
 import { createApp } from "../../src/server/index";
 import { ASSET_VERSION } from "../../src/client/build-meta";
 import { buildAllowedHosts } from "../../src/server/security";
@@ -330,6 +332,59 @@ describe("Fx sound bank", () => {
     n = ctx.sources.length;
     fx.decision("down", "決裁", { combo: 0 });
     expect(ctx.sources.slice(n).map((s) => (s.buffer as { bytes?: number } | null)?.bytes !== undefined ? "buffer" : s.kind)).toEqual(["buffer"]); // down = slam punch, not a muffled defer
+  });
+
+  test("all voices retain the rising response and stop preview cancels scheduled notes", async () => {
+    installDom(true);
+    const fx = newFx();
+    await fx.preload();
+    const ctx = FakeCtx.last!;
+    for (const name of timbres) {
+      fx.configure(name, 100, false);
+      const start = ctx.sources.length;
+      expect(await fx.previewRun()).toBe(true);
+      const played = ctx.sources.slice(start);
+      const hits = played.filter(s => s.kind === "buffer");
+      const notes = played.filter(s => s.kind === "osc");
+      expect(hits.length).toBe(6);
+      expect(notes.length).toBe(name === "original" ? 10 : 11);
+      const pitch = (n: number) => chimes(name, n)[0]!.hz;
+      expect(chimes(name, 1)).toEqual([]);
+      expect(pitch(3) / pitch(2)).toBeCloseTo(2 ** (1/12), 8);
+      expect(pitch(24)).toBe(pitch(25));
+      for (let n = 0; n < hits.length; n++) {
+        const at = hits[n]!.started!;
+        expect(at).toBeCloseTo(ctx.currentTime + PREVIEW_SPACING*n, 5);
+        const after = notes.filter(o => o.started! >= at && o.started! < at + PREVIEW_SPACING);
+        expect(after.length).toBe(chimes(name,n+1).length);
+        if (n) {
+          expect(after[0]!.started! - at).toBeGreaterThanOrEqual(.099);
+          expect(after[0]!.frequency.value).toBeCloseTo(pitch(n+1),5);
+        }
+      }
+      fx.cancelPreview();
+      expect(played.every(s => s.stopped !== null && s.stopped < ctx.currentTime + .1)).toBe(true);
+    }
+    expect(chimes("original",2).map(n=>n.delay)).toEqual([.12,.18]);
+    expect(chimes("original",2)[0]!.hz).toBeCloseTo(987.767,2);
+    expect(chimes("original",2)[1]!.hz).toBeCloseTo(1244.508,2);
+  });
+
+  test("a muted choice never leaks a chime, including an individually muted left swipe", async () => {
+    installDom(true);
+    const fx = newFx();
+    await fx.preload();
+    const ctx = FakeCtx.last!;
+    fx.configure("pearl", 100, false, { slam: "off" });
+    const before = ctx.sources.length;
+    expect(await fx.previewRun()).toBe(false);
+    fx.decision("right", "right", { combo: 5 });
+    expect(ctx.sources.length).toBe(before);
+    fx.configure("original", 100, false, { reject: "off" });
+    fx.decision("left", "left", { combo: 6 });
+    expect(ctx.sources.length).toBe(before);
+    fx.decision("up", "yes", { combo: 3 });
+    expect(ctx.sources.length).toBe(before + 3);
   });
 
   test("sheetOpen plays the sheet cue; holdStart plays hold-loop and holdStop ramps gain to 0 over 25 ms before stop()", async () => {

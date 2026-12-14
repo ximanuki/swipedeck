@@ -40,10 +40,13 @@ export interface UndoQueueOptions<T> {
   delayMs?: number;
   timers?: Timers;
   onChange?: (q: UndoQueue<T>) => void;
+  /** A group of overlapping sends finished without failure. Never fired on Undo. */
+  onDelivered?: () => void;
 }
 
 export class UndoQueue<T> {
   private seq = 0;
+  private sendFailed = false;
   private entries: PendingEntry<T>[] = [];
   private handles = new Map<number, unknown>();
   readonly delayMs: number;
@@ -56,6 +59,7 @@ export class UndoQueue<T> {
 
   /** Schedules delivery; returns the entry id. */
   schedule(payload: T): number {
+    if (this.activeCount() === 0) this.sendFailed = false;
     const id = ++this.seq;
     const now = this.timers.now();
     const entry: PendingEntry<T> = { id, payload, createdAt: now, deadline: now + this.delayMs, state: "pending" };
@@ -88,7 +92,7 @@ export class UndoQueue<T> {
     if (!entry || entry.state !== "verifying") return;
     entry.state = state;
     if (error !== undefined) entry.error = error;
-    this.changed();
+    this.finished(entry);
   }
 
   get(id: number): PendingEntry<T> | undefined {
@@ -171,7 +175,7 @@ export class UndoQueue<T> {
       entry.state = "failed";
       entry.error = (e as Error).message;
     }
-    this.changed();
+    this.finished(entry);
     // Keep memory bounded: once there are more than 50 entries, settled ones are dropped
     // (pending / sending / verifying entries are always kept).
     if (this.entries.length > 50) this.entries = this.entries.filter((e) => isActive(e.state));
@@ -179,6 +183,12 @@ export class UndoQueue<T> {
 
   all(): readonly PendingEntry<T>[] {
     return this.entries;
+  }
+
+  private finished(entry: PendingEntry<T>): void {
+    if (entry.state === "failed") this.sendFailed = true;
+    this.changed();
+    if (entry.state === "sent" && !this.sendFailed && this.activeCount() === 0) this.opts.onDelivered?.();
   }
 
   private changed(): void {

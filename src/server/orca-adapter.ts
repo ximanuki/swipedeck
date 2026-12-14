@@ -285,7 +285,7 @@ export function collectMedia(events: RawEvent[] | undefined, register: RegisterM
         id: entry.id,
         kind: mediaKind(entry.mime),
         name,
-        aspect: guessAspect(name),
+        aspect: guessAspect(name, entry.mime),
         mime: entry.mime,
         url: `/api/media/${entry.id}`,
         bytes: entry.size,
@@ -365,6 +365,10 @@ function mapLinks(item: RawItem): CardLink[] {
   });
 }
 
+export function chatReference(bot: string, chatId: string): string {
+  return createHash("sha256").update(JSON.stringify([bot, chatId])).digest("hex").slice(0, 32);
+}
+
 export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[] | undefined, register: RegisterMedia): Card {
   const number = Number(item.number);
   // A bot that received a SWIPEDECK answer moves the item to in-progress; Orca never marks
@@ -411,6 +415,7 @@ export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[]
   // Side-chat source pill: only for a real non-home chat with a title (control chars stripped, bounded).
   const chatKind = typeof item.chat?.kind === "string" ? item.chat.kind.trim() : "";
   const chatTitle = typeof item.chat?.title === "string" ? item.chat.title.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, 120) : "";
+  if (typeof item.chat?.id === "string" && item.chat.id) card.chatRef = chatReference(botName, item.chat.id);
   if (chatKind && chatKind !== "home" && chatTitle) {
     card.chatTitle = chatTitle;
     card.chatKind = chatKind.slice(0, 32);
@@ -486,6 +491,7 @@ export class OrcaAdapter {
   /** card.id -> the ask it answered and until when it stays hidden. */
   private sent = new Map<string, { eventId: string | null; until: number }>();
   private activeWorkCache: { items: SummaryActiveWork[]; expiresAt: number } | null = null;
+  private activitySignature: string | null = null;
   private now: () => number;
   readonly sentTtlMs: number;
   readonly activeWorkTtlMs: number;
@@ -679,6 +685,7 @@ export class OrcaAdapter {
    */
   async fetchActiveWork(limit = 8): Promise<SummaryActiveWork[]> {
     const cap = Math.max(0, Math.floor(limit));
+    const snapshot = this.activitySignature;
     if (cap === 0) return [];
     const now = this.now();
     if (this.activeWorkCache && now < this.activeWorkCache.expiresAt) {
@@ -714,7 +721,8 @@ export class OrcaAdapter {
         }
       });
       const items = perBot.flat();
-      this.activeWorkCache = { items, expiresAt: this.now() + this.activeWorkTtlMs };
+      // Don't let an older, in-flight summary overwrite a newer activity snapshot.
+      if (snapshot === this.activitySignature) this.activeWorkCache = { items, expiresAt: this.now() + this.activeWorkTtlMs };
       return items.slice(0, cap).map((item) => ({ ...item }));
     } catch {
       return [];
@@ -722,7 +730,7 @@ export class OrcaAdapter {
   }
 
   /**
-   * Cheap change detector for the live stream: bot list + every bot's needs-you item numbers and ask
+   * Cheap change detector for the live stream: paused/working state + needs-you item numbers and ask
    * event ids (no `item show`, no media). A bot whose list fails contributes "error" so a recovery
    * also counts as a change.
    */
@@ -731,11 +739,16 @@ export class OrcaAdapter {
     const parts = await mapBounded(bots, QUEUE_CONCURRENCY, async (b) => {
       try {
         const list = await this.fetchBotNeedsYou(b.name);
-        return [b.name, b.paused, (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null, it.lastEventId ?? null])];
+        return [b.name, b.paused, Number(list.counts?.in_progress ?? 0), (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null, it.lastEventId ?? null])];
       } catch {
         return [b.name, "error"];
       }
     });
+    const activity = JSON.stringify(parts.map(part => part.slice(0, 3)));
+    if (activity !== this.activitySignature) {
+      this.activitySignature = activity;
+      this.activeWorkCache = null;
+    }
     return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
   }
 
@@ -753,29 +766,44 @@ export class OrcaAdapter {
     return card;
   }
 
-  private async send(botName: string, itemNumber: number, subject: string, body: string): Promise<void> {
+  /** A question is delivered to one open chat. It does not claim, answer or suppress an item. */
+  async message(botName: string, chatId: string, body: string, thread: string): Promise<string | undefined> {
+    const result = await this.sendBody(body, [
+      "--to", "bot:" + botName, "--chat", chatId, "--type", "question",
+      "--thread-id", thread, "--subject", "SwipeDeck", "--json", "--full",
+    ]);
+    if (result.timedOut) throw new DispatchError("send_unknown", "delivery unconfirmed", 504);
+    if (result.code !== 0) throw new DispatchError("chat_rejected", "Orca refused the message", 502);
+    // The process can exit after handing the message off but before writing its receipt.
+    try {
+      const value = parseJson<{ id?: string; message?: { id?: string }; messageId?: string }>(result.stdout);
+      const id = value.message?.id ?? value.messageId ?? value.id;
+      if (typeof id === "string" && id) return id;
+    } catch { /* No verifiable receipt. Never retry automatically. */ }
+    throw new DispatchError("send_unknown", "delivery unconfirmed", 504);
+  }
+
+  private async sendBody(body: string, args: string[]): Promise<RunResult> {
     if (!SENDER_RE.test(this.sender)) throw new DispatchError("bad_sender", "invalid sender handle", 500);
     const dir = await mkdtemp(join(tmpdir(), "swipedeck-"));
     const file = join(dir, "body.md");
     try {
       await writeFile(file, body, { mode: 0o600 });
       await chmod(file, 0o600);
-      const res = await this.runner([
-        "orchestration", "send",
-        "--from", this.sender,
-        "--to", `bot:${botName}`,
-        "--item", String(itemNumber),
-        "--type", "handoff",
-        "--subject", subject,
-        "--body-file", file,
-      ]);
-      // Killed at the timeout: Orca may already have accepted the message, so the outcome is unknown
-      // (504, never retried). Any other non-zero exit is a definitive failure (502).
-      if (res.timedOut) throw new DispatchError("send_unknown", "orca send timed out; the message may already have been delivered (it was not repeated)", 504);
-      if (res.code !== 0) throw new DispatchError("orca_failed", `orca send failed: ${res.stderr.trim().slice(0, 300)}`, 502);
+      return await this.runner(["orchestration", "send", "--from", this.sender, ...args, "--body-file", file]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  private async send(botName: string, itemNumber: number, subject: string, body: string): Promise<void> {
+    const res = await this.sendBody(body, [
+      "--to", `bot:${botName}`, "--item", String(itemNumber), "--type", "handoff", "--subject", subject,
+    ]);
+    // Killed at the timeout: Orca may already have accepted the message, so the outcome is unknown
+    // (504, never retried). Any other non-zero exit is a definitive failure (502).
+    if (res.timedOut) throw new DispatchError("send_unknown", "orca send timed out; the message may already have been delivered (it was not repeated)", 504);
+    if (res.code !== 0) throw new DispatchError("orca_failed", `orca send failed: ${res.stderr.trim().slice(0, 300)}`, 502);
   }
 
   /**

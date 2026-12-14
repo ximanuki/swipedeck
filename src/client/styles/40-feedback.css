@@ -1,0 +1,175 @@
+/* Transient feedback belongs to the current material. Timers remain legible
+   in every edition without a second accent colour or a warning stripe. */
+#undoToast {
+  --on-toast: var(--cta-ink);
+  --on-toast-line: color-mix(in srgb, var(--on-toast) 22%, transparent);
+  font-family: var(--panel-type); color: var(--on-toast);
+  padding: 6px 9px 7px 12px; gap: 4px 10px;
+  border-radius: calc(var(--panel-radius) * 1.16);
+  border: 1px solid color-mix(in srgb, var(--on-toast) 9%, transparent);
+  box-shadow: 0 10px 25px -10px #01051036, 0 3px 8px #0105140A;
+}
+/* A normal row on phones: it takes exactly its own height even when the
+   bottom safe inset, keyboard, text size or dock height changes. */
+@media (max-width: 899px) {
+  html body.undo-open #app #arena { padding-bottom: 0; }
+  #app #undoToast {
+    position: relative; inset: auto; margin: 6px auto 4px;
+    transform: none; flex: none; max-width: 550px; animation: outbox-reveal .38s cubic-bezier(.2,.86,.3,1);
+  }
+}
+@media (min-width: 900px) {
+  #app #undoToast { position: relative; inset: auto; grid-area: 4 / 3 / 5 / 4; justify-self: center; align-self: end;
+    transform: none; margin-bottom: 3px; animation: outbox-reveal .38s cubic-bezier(.2,.86,.3,1); }
+  html body.undo-open #app #arena { padding-bottom: 72px; }
+}
+@keyframes outbox-reveal { from { transform: translateY(9px); opacity: .52; } }
+@media (prefers-reduced-motion: reduce) { #app #undoToast { animation: none; } }
+body[data-user-motion="off"] #app #undoToast { animation:none; }
+#undoToast .ut-row { gap: 8px; }
+#undoLabel {
+  text-align: start; align-items: stretch; justify-content: center;
+  background: transparent; border: 0; height: 42px; min-width: 0; padding: 0; gap: 2px;
+  font-family: inherit; border-radius: 6px;
+}
+#undoToast .ut-label b { font-size: 12.5px; line-height: 1.3; font-weight: 590; letter-spacing: -.01em; }
+#undoToast .ut-label small { font-size: 11px; line-height: 1.45; font-weight: 440; opacity: .84; }
+#undoToast .ut-secs { font: 520 12px var(--panel-type); font-variant-numeric: tabular-nums; }
+#undoToast .ut-actions { gap: 4px; }
+#undoToast .ut-actions button, #undoToast #pendingMore {
+  background: transparent; border: none !important;
+  border-radius: calc(var(--panel-radius) * .67); corner-shape: var(--corner-curve,round);
+  font: 540 12px/1.25 var(--panel-type); color: var(--on-toast); padding-inline: 12px;
+  height: 42px; min-width: 42px; white-space: nowrap;
+}
+#undoToast #undoBtn { color: var(--cta-bg); background: var(--on-toast); }
+#undoToast #sendNowBtn { padding-inline: 9px; }
+#undoToast #pendingMore { padding: 0 7px; min-width: 36px; background: color-mix(in srgb,var(--on-toast) 8%, transparent); }
+#undoToast button:focus-visible { outline: 2px solid var(--on-toast); }
+#undoToast .ut-bar { background: var(--on-toast-line); height: 2px; margin-inline: 4px; }
+#undoToast .ut-bar i { background: var(--on-toast); }
+#undoToast[data-guard] #undoLabel { pointer-events: none; }
+@media (max-width: 540px) {
+  #undoToast { padding: 5px 6px 6px 13px; gap: 3px 10px; }
+  #undoToast[data-source="sandbox"] .ut-av { display: none; }
+  #undoToast[data-source="live"] .ut-av { display: flex; }
+  #undoToast .bot-av-mini { width: 22px; height: 22px; box-shadow: none; }
+  #undoToast[data-source="live"] .ut-row { gap: 5px; }
+  #undoToast .ut-secs { font-size: 0; }
+  #undoToast .ut-secs::after { content: attr(data-short); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #undoToast .ut-actions button { padding-inline: 10px; }
+}
+@media (max-width: 374px) {
+  #undoToast { padding-inline: 9px 4px; gap: 3px 6px; }
+  #undoToast .ut-row { gap: 5px; }
+  #undoToast .ut-actions button, #undoToast #sendNowBtn { padding-inline: 7px; font-size: 11px; }
+  #undoToast #pendingMore { padding: 0 5px; min-width: 31px; }
+}
+@media (max-height: 520px) {
+  #undoToast :is(.ut-actions button,#undoLabel,#pendingMore) { height: 36px; min-height: 36px; }
+  #undoToast { padding-block: 3px; }
+}
+@media (hover:hover) {
+  #undoLabel:hover b { text-decoration: underline; text-underline-offset: 3px; }
+  #undoToast #sendNowBtn:hover { background: var(--on-toast-line); }
+}
+#historyBackdrop, #pendingDialog::backdrop, #queueDialog::backdrop {
+  background: rgb(8 11 18 / 24%); backdrop-filter: blur(2px);
+}
+#pendingDialog .navigator, #historySheet {
+  color: var(--panel-ink); font-family: var(--panel-type);
+  background: color-mix(in srgb,var(--sheet-bg) 97%,transparent);
+}
+#historySheet {
+  width: min(100%, 550px); min-height: min(43dvh, 340px); max-height: min(84dvh, 785px);
+  padding: 16px 20px calc(16px + var(--sab)); border-color: var(--panel-line); gap: 14px;
+}
+#historySheet .dr-head { padding: 0; flex: none; gap: 10px; border: 0; }
+#historySheet .dr-head h2, #pendingDialog .nav-heading h2 {
+  flex: none; margin: 0; font: 560 calc(17px * var(--font-scale))/1.4 var(--panel-title);
+  color: var(--panel-ink); letter-spacing: -.025em;
+}
+#historyCount { font: 440 12px var(--panel-type); font-variant-numeric: tabular-nums; color:var(--panel-sub); }
+#historySheet #historyClose, #pendingDialog #pendingClose {
+  min-height: 40px; margin-inline-start: auto; padding: 0 14px;
+  border: none; border-radius: var(--panel-radius); font: 510 12px var(--panel-type);
+  color: var(--panel-ink); background: var(--panel-well);
+}
+#historySheet .nav-find { border-radius: var(--panel-radius); corner-shape: var(--corner-curve); border-color: var(--panel-line); background: var(--panel-well); }
+#historySheet .nav-find input { font-family: var(--panel-type); }
+#historySheet .cv-sheet-body { min-height: 0; flex: 1; scrollbar-width: thin; }
+#historySheet .hist-list { flex: 1; gap: 0; }
+#historySheet .hist-row {
+  display: flex; align-items: stretch; border: 0; border-radius: 0;
+  gap: 6px; background: none; padding: 14px 2px 16px;
+}
+#historySheet .hist-row + .hist-row { border-block-start: 1px solid var(--panel-line); }
+#historySheet .hist-time, #historySheet .hist-src { font: 480 11px/1.4 var(--panel-type); color: var(--panel-sub); font-variant-numeric: tabular-nums; }
+#historySheet .hist-src { border: none; background: var(--panel-well); padding: 3px 7px; }
+#historySheet .hist-head { margin-bottom: 4px; }
+#historySheet .hist-who { font: 520 12px/1.4 var(--panel-type); }
+#historySheet .hist-title { font: 530 calc(14px * var(--font-scale))/1.58 var(--panel-title); }
+#historySheet .hist-summary { font: 420 calc(12.5px * var(--font-scale))/1.65 var(--panel-type); color: var(--panel-sub); }
+#historySheet .hist-kind { font-weight: 550; margin-right: 4px; }
+#historySheet .hist-empty {
+  margin: auto 0; padding: 28px 10px; text-align: center; color: var(--panel-sub);
+  font: 420 calc(13px * var(--font-scale))/1.7 var(--panel-type);
+  display: grid; place-items: center; gap: 14px; overflow-wrap: anywhere;
+}
+#historySheet .hist-empty svg { width: 28px; height: 28px; stroke-width: 1.4; }
+#historySheet .hist-empty .btn { font: 520 13px var(--panel-type); min-height: 44px; }
+#pendingDialog .navigator { padding: 16px 20px calc(12px + var(--sab)); }
+#pendingDialog .nav-heading { margin: 0; min-height: 40px; }
+#pendingDialog #pendingClose { border-radius: 50%; padding: 0; }
+#pendingDialog .pending-caption { margin: 7px 0 10px; color: var(--panel-sub); font: 420 12px/1.6 var(--panel-type); }
+#pendingItems { margin: 0; padding: 0; }
+#pendingItems .pending-row { border-radius: 0; background: none; padding: 15px 0; gap: 12px; cursor: auto; }
+#pendingItems .pending-row + .pending-row { border-block-start: 1px solid var(--panel-line); }
+#pendingItems .pending-meta { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+#pendingItems .nav-name, #pendingItems .nav-time { font: 480 12px/1.5 var(--panel-type); color: var(--panel-sub); }
+#pendingItems .nav-time { flex: none; font-variant-numeric: tabular-nums; }
+#pendingItems .nav-agent { font: 500 13px/1.6 var(--panel-type); color: var(--panel-ink); white-space: normal; }
+#pendingItems button { background: var(--panel-well); color: var(--panel-ink); border: none; border-radius: var(--panel-radius); min-height: 44px; font: 510 13px var(--panel-type); }
+@media (max-width: 410px) {
+  #pendingItems [data-source="sandbox"] .nav-av { display:none; }
+  #pendingItems [data-source="live"] .nav-av { width: 24px; height: 24px; }
+  #pendingItems [data-source="live"] { gap: 8px; }
+  #pendingItems [data-source="live"] .pending-meta { flex-wrap:wrap; gap: 2px 8px; }
+}
+@media (min-width: 900px) {
+  #historySheet, #pendingDialog .navigator { padding: 22px 26px; }
+  #historySearch { font-size: 14px; }
+}
+#settingsSheet .st-sections { overflow-y: auto; min-height: 0; scrollbar-width: thin; overscroll-behavior: contain; }
+#settingsSheet .st-sections > button { flex-shrink: 0; }
+#settingsSheet .st-status-value, #settingsSheet .conn-status { font: 500 12px/1.5 var(--panel-type); color:var(--panel-ink); }
+#settingsSheet .prefs-feedback, #statusRetry {
+  color: var(--panel-ink); background: var(--panel-well); border-radius: var(--panel-radius); border: 1px solid var(--panel-line);
+  font: 440 12px/1.7 var(--panel-type); padding: 12px 15px; margin: 0; overflow-wrap: anywhere;
+}
+#statusRetry { display: flex; align-items: center; gap: 10px; justify-content:space-between; text-align: start; }
+#statusRetry strong { flex-shrink: 0; font-weight: 550; }
+#settingsSheet .st-body { scroll-padding-block: 8px 18px; }
+
+/* The live sender stays visible through review and the undo window. */
+.hold-recipient {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  font: 450 13px/1.4 var(--panel-type); color: var(--ink-secondary);
+}
+.hold-recipient b { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 550; color: var(--ink-primary); }
+#reader .dr-head > .bot-av { width: 22px; height: 22px; }
+@media (max-width: 374px) {
+  #undoToast[data-source="live"] .bot-av-mini { width: 19px; height: 19px; }
+}
+
+/* A review already has a session label in the viewer. Keep the sender and countdown readable. */
+@media(max-width:540px) {
+  html body #app .card .review-head .chat-pill {display:none;}
+  html body #app .card .review-head .bot-chip {max-width:100%;font-size:13px;}
+  html body #app .card .review-head .card-countdown {font-size:11px;padding-inline:5px;}
+}
+html body #app .card:has(.review-head) .l1 > .card-links {display:flex; margin-top:4px;}
+html body #app .card:has(.review-head) .l1 > .card-links .card-link-pill {
+  display:inline-flex;gap:7px;align-items:center;font-weight:580;line-height:1.4;color:var(--ink-primary);
+  min-height:38px;border:1px solid var(--study-edge,var(--border));border-radius:12px;padding:6px 11px;background:var(--glass,var(--card));
+}

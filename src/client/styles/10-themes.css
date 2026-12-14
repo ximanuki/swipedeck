@@ -1,5 +1,5 @@
 /* =========================================================================
-   5 COLOR SCHEMES × 2 MODES = 10 PRESETS (1:1 with COLOR_SCHEMES in src/shared/themes.ts)
+   6 COLOR SCHEMES × 2 MODES = 12 PRESETS (1:1 with COLOR_SCHEMES in src/shared/themes.ts)
    Custom paints the same 27 custom properties inline on <html> (skin-init.js).
    ========================================================================= */
 
@@ -313,3 +313,64 @@ html[data-scheme="plum"][data-mode="dark"] {
   --option-signal-red: #EE4B3C;
 }
 
+/* 06 · Ink · Light */
+html[data-scheme="ink"][data-mode="light"] {
+  --canvas: #ECEBE8;
+  --card: #FAF9F6;
+  --card-back-1: #F5F4F1;
+  --card-back-2: #F1F0ED;
+  --well: #F3F2EF;
+  --option-bg: #F3F2EF;
+  --option-selected-bg: #EAE8F4;
+  --border: #DEDDDC;
+  --border-strong: #C4C3C6;
+  --selected-accent-bar: #242329;
+  --ink-primary: #19181B;
+  --ink-secondary: #413F45;
+  --ink-muted: #5A5860;
+  --tag-neutral-bg: #EAE9E7;
+  --tag-neutral-ink: #201E23;
+  --tag-soft-bg: #EDECE9;
+  --tag-soft-ink: #424046;
+  --cta-bg: #242329;
+  --cta-ink: #F9F8F4;
+  --dock-bg: #F8F7F4;
+  --dock-btn-bg: #EDECE9;
+  --dock-btn-ink: #19181B;
+  --sheet-bg: #FAF9F6;
+  --sheet-well-bg: #F1F0ED;
+  --signal-red: #D93626;
+  --cta-signal-red: #FF6B5B;
+  --option-signal-red: #D93626;
+}
+
+/* 06 · Ink · Dark */
+html[data-scheme="ink"][data-mode="dark"] {
+  --canvas: #080809;
+  --card: #101012;
+  --card-back-1: #161618;
+  --card-back-2: #111113;
+  --well: #141415;
+  --option-bg: #19191B;
+  --option-selected-bg: #242434;
+  --border: #2A292D;
+  --border-strong: #414045;
+  --selected-accent-bar: #F5EFE6;
+  --ink-primary: #F7F3ED;
+  --ink-secondary: #D2CFCC;
+  --ink-muted: #ADAAAF;
+  --tag-neutral-bg: #303033;
+  --tag-neutral-ink: #F5F2EE;
+  --tag-soft-bg: #29292E;
+  --tag-soft-ink: #E0DDE0;
+  --cta-bg: #F5EFE6;
+  --cta-ink: #191719;
+  --dock-bg: #101012;
+  --dock-btn-bg: #202023;
+  --dock-btn-ink: #F5F2EE;
+  --sheet-bg: #151517;
+  --sheet-well-bg: #202023;
+  --signal-red: #FF7169;
+  --cta-signal-red: #B81D13;
+  --option-signal-red: #FF7169;
+}

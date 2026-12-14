@@ -1,4 +1,4 @@
-// SWIPEDECK color schemes: 5 curated presets × Light / Dark + a live OKLCH "custom" scheme.
+// SWIPEDECK color schemes: 6 curated presets × Light / Dark + a live OKLCH "custom" scheme.
 // Pure data + re-exported color math (./color-engine), zero DOM dependencies.
 // Every preset value below is mirrored 1:1 by html[data-scheme][data-mode] blocks in public/styles.css
 // (tests/unit/themes.test.ts enforces the parity and every WCAG 2.1 threshold).
@@ -16,13 +16,14 @@ import {
 
 export * from "./color-engine";
 
-export type PresetSchemeId = "smoke" | "sage" | "cobalt" | "sand" | "plum";
+export type PresetSchemeId = "smoke" | "sage" | "cobalt" | "sand" | "plum" | "ink";
 export type ColorSchemeId = PresetSchemeId | "custom";
 export type DensityMode = "standard" | "relaxed";
-export type FontScale = "sm" | "md" | "lg" | "xl";
+export type FontScale = "xs" | "sm" | "md" | "lg" | "xl";
 
-export const FONT_SCALES = ["sm", "md", "lg", "xl"] as const;
+export const FONT_SCALES = ["xs", "sm", "md", "lg", "xl"] as const;
 export const FONT_SCALE_FACTORS: Record<FontScale, number> = {
+  xs: 0.82,
   sm: 0.9,
   md: 1,
   lg: 1.15,
@@ -43,7 +44,7 @@ export interface ThemePrefs {
 export interface ColorSchemeSpec {
   id: PresetSchemeId;
   code: string;
-  /** Display name (Smoke / Sage / Cobalt / Sand / Plum). */
+  /** Display name (Smoke / Sage / Cobalt / Sand / Plum / Ink). */
   label: string;
   subtitle: string;
   /** Upper bound for OKLCH chroma on every non-red token (smoke is pure neutral; tinted presets keep surfaces <= 0.035). */
@@ -53,8 +54,8 @@ export interface ColorSchemeSpec {
 }
 
 export const DEFAULT_PREFS: ThemePrefs = {
-  scheme: "smoke",
-  mode: "light",
+  scheme: "ink",
+  mode: "dark",
   density: "standard",
   fontScale: "md",
   sound: true,
@@ -65,7 +66,7 @@ export const DEFAULT_PREFS: ThemePrefs = {
 export const PREFS_STORAGE_KEY = "swipedeck.v2.prefs";
 export const LEGACY_SKIN_KEY = "swipedeck.skin";
 
-export const PRESET_SCHEME_IDS: readonly PresetSchemeId[] = ["smoke", "sage", "cobalt", "sand", "plum"] as const;
+export const PRESET_SCHEME_IDS: readonly PresetSchemeId[] = ["smoke", "sage", "cobalt", "sand", "plum", "ink"] as const;
 export const SCHEME_IDS: readonly ColorSchemeId[] = [...PRESET_SCHEME_IDS, "custom"] as const;
 /** Custom scheme display name. */
 export const CUSTOM_SCHEME_LABEL = "Custom";
@@ -435,6 +436,73 @@ export const COLOR_SCHEMES: readonly ColorSchemeSpec[] = [
       signalRed: "#EE4B3C",
       ctaSignalRed: "#B81D13",
       optionSignalRed: "#EE4B3C",
+    },
+  },
+  {
+    id: "ink",
+    code: "06",
+    label: "Ink",
+    subtitle: "Obsidian glass and porcelain",
+    maxAllowedChroma: 0.22,
+    light: {
+      mode: "light",
+      canvas: "#ECEBE8",
+      card: "#FAF9F6",
+      cardBack1: "#F5F4F1",
+      cardBack2: "#F1F0ED",
+      well: "#F3F2EF",
+      optionBg: "#F3F2EF",
+      optionSelectedBg: "#EAE8F4",
+      border: "#DEDDDC",
+      borderStrong: "#C4C3C6",
+      selectedAccentBar: "#242329",
+      inkPrimary: "#19181B",
+      inkSecondary: "#413F45",
+      inkMuted: "#5A5860",
+      tagNeutralBg: "#EAE9E7",
+      tagNeutralInk: "#201E23",
+      tagSoftBg: "#EDECE9",
+      tagSoftInk: "#424046",
+      ctaBg: "#242329",
+      ctaInk: "#F9F8F4",
+      dockBg: "#F8F7F4",
+      dockBtnBg: "#EDECE9",
+      dockBtnInk: "#19181B",
+      sheetBg: "#FAF9F6",
+      sheetWellBg: "#F1F0ED",
+      signalRed: "#D93626",
+      ctaSignalRed: "#FF6B5B",
+      optionSignalRed: "#D93626",
+    },
+    dark: {
+      mode: "dark",
+      canvas: "#080809",
+      card: "#101012",
+      cardBack1: "#161618",
+      cardBack2: "#111113",
+      well: "#141415",
+      optionBg: "#19191B",
+      optionSelectedBg: "#242434",
+      border: "#2A292D",
+      borderStrong: "#414045",
+      selectedAccentBar: "#F5EFE6",
+      inkPrimary: "#F7F3ED",
+      inkSecondary: "#D2CFCC",
+      inkMuted: "#ADAAAF",
+      tagNeutralBg: "#303033",
+      tagNeutralInk: "#F5F2EE",
+      tagSoftBg: "#29292E",
+      tagSoftInk: "#E0DDE0",
+      ctaBg: "#F5EFE6",
+      ctaInk: "#191719",
+      dockBg: "#101012",
+      dockBtnBg: "#202023",
+      dockBtnInk: "#F5F2EE",
+      sheetBg: "#151517",
+      sheetWellBg: "#202023",
+      signalRed: "#FF7169",
+      ctaSignalRed: "#B81D13",
+      optionSignalRed: "#FF7169",
     },
   },
 ] as const;

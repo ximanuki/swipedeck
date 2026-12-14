@@ -1,4 +1,4 @@
-// Settings sheet: 5 color schemes + Custom (4 verbatim colors per polarity, auto-guard, detail
+// Settings sheet: themes, 6 standard palettes + Custom (4 verbatim colors per polarity, auto-guard, detail
 // overrides), Light / Dark, density, sound, and the glossary entry point.
 
 import { bindBackdropDismiss } from "../backdrop";
@@ -16,7 +16,11 @@ import { getNotificationPreference, setNotificationPreference } from "../feature
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
 import { copyText } from "../clipboard";
+import { findSurface } from "../surfaces";
+import { materialSwatch } from "../material-swatch";
+import { variationsFor } from "../variants";
 import { openHistory } from "./history";
+import { reduced } from "../motion";
 
 export { copyText };
 
@@ -29,7 +33,8 @@ export interface SettingsDeps {
 
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
-let lastProviders: { orca: boolean; inbox: boolean } | null = null;
+let lastProviders: { orca: boolean; inbox: boolean; demo: boolean } | null = null;
+let connectionCheck = 0;
 let lastQrUrl: string | null = null;
 let lastQrReachability: ConnectQrReachability = "tailscale";
 let qrLoading = false;
@@ -378,6 +383,13 @@ export function syncSettingsUi(): void {
   if (!fx) return;
   const prefs = currentPrefs();
   const modeLabel = prefs.mode.toUpperCase();
+  const theme = document.documentElement.dataset.design ?? "standard";
+  $("themeChoiceName").textContent = findSurface(theme)?.name ?? "Standard";
+  const hero = $("settingsThemes");
+  hero.dataset.preview = theme;
+  const id = findSurface(theme)?.id ?? "standard";
+  hero.querySelector(".design-swatch")?.replaceChildren(materialSwatch(id, variationsFor(id).find(v => v.name === document.body.dataset.variant)));
+  $("themeChoiceName").dataset.logo = id;
   $("settingsPresetMeta").textContent = isPresetScheme(prefs.scheme)
     ? `${getSchemeSpec(prefs.scheme).code} ${getSchemeSpec(prefs.scheme).label} · ${modeLabel}`
     : `Custom · ${modeLabel}`;
@@ -444,32 +456,55 @@ function editCustom(patch: Partial<CustomModePalette>, animate = false): void {
 }
 
 export function openSettings(): void {
+  $("notifyFeedback").hidden = $("testFeedback").hidden = true;
   syncSettingsUi();
   $("openSettings").setAttribute("aria-expanded", "true");
   $("openSettings").classList.add("is-active");
+  const custom = $("colorTools") as HTMLDetailsElement;
+  custom.open = !document.documentElement.dataset.design;
   showSheet(settingsBackdrop);
+  settingsBackdrop.querySelector<HTMLElement>(".st-body")!.scrollTop = 0;
   void refreshSettingsStatus();
 }
 
 function renderProviderStatus(): void {
-  if (!lastProviders) return;
+  const demo = lastProviders?.demo === true;
+  $("settingsDemo").hidden = !demo;
+  $("settingsOrcaStatus").parentElement!.hidden = demo;
+  $("settingsInboxStatus").parentElement!.hidden = demo;
+  if (!lastProviders) {
+    $("settingsInboxStatus").textContent = $("settingsOrcaStatus").textContent = t("settings.unknown");
+    return;
+  }
   $("settingsOrcaStatus").textContent = lastProviders.orca ? t("settings.connected") : t("settings.notDetected");
   $("settingsInboxStatus").textContent = lastProviders.inbox ? t("settings.active") : t("settings.off");
 }
 
 async function refreshSettingsStatus(): Promise<void> {
-  const orca = $("settingsOrcaStatus");
-  const inbox = $("settingsInboxStatus");
-  orca.textContent = "…";
-  inbox.textContent = "…";
+  const generation = ++connectionCheck;
+  const status = $("settingsStatus");
+  const retry = $("statusRetry") as HTMLButtonElement;
+  status.setAttribute("aria-busy", "true");
+  retry.disabled = true;
   try {
     const health = await fetchHealth();
+    if (generation !== connectionCheck) return;
+    if (!health.ok) throw new Error("Missing health status");
     const providers = health.providers as { orca?: boolean; inbox?: boolean } | undefined;
-    lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox };
+    lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox, demo: health.demoMode === true };
+    $("settingsTestCard").hidden = !lastProviders.inbox || lastProviders.demo;
+    retry.hidden = true;
   } catch {
-    lastProviders = { orca: false, inbox: false };
+    if (generation !== connectionCheck) return;
+    lastProviders = null;
+    retry.hidden = false;
+  } finally {
+    if (generation === connectionCheck) {
+      retry.disabled = false;
+      status.removeAttribute("aria-busy");
+      renderProviderStatus();
+    }
   }
-  renderProviderStatus();
 }
 
 export function updateLiveConnectionStatus(status: "connected" | "connecting" | "offline"): void {
@@ -489,7 +524,45 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   deps = d;
   const fx = d.fx;
   settingsBackdrop = registerSheet($("settingsBackdrop"), "settings");
+  const body = settingsBackdrop.querySelector<HTMLElement>(".st-body")!;
+  const nav = settingsBackdrop.querySelector<HTMLElement>(".st-sections")!;
+  $("statusRetry").addEventListener("click", () => void refreshSettingsStatus());
+  function feedback(id: "notifyFeedback" | "testFeedback", message: string) {
+    if (settingsBackdrop.hidden) { showMessage(message, "error"); return; }
+    const el = $(id);
+    el.textContent = message;
+    el.hidden = false;
+    el.scrollIntoView({ block: "nearest" });
+  }
+  const library = $("pref-library");
+  const desktop = matchMedia("(min-width: 900px)");
+  const placeLibrary = () => {
+    if (desktop.matches) nav.append(library);
+    else body.insertBefore(library, $("pref-connection"));
+  };
+  placeLibrary();
+  desktop.addEventListener("change", placeLibrary);
+  const links = Array.from(nav.querySelectorAll<HTMLButtonElement>("[data-section]"));
+  const sections = links.map(link => $("pref-" + link.dataset.section));
+  const select = (current: number) => links.forEach((link, i) => {
+    if (i === current) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  });
+  links.forEach((link, i) => link.addEventListener("click", () => {
+    const y = sections[i]!.getBoundingClientRect().top - sections[0]!.getBoundingClientRect().top;
+    body.scrollTo({ top: Math.max(0, y), behavior: reduced() ? "instant" : "smooth" });
+    select(i);
+  }));
+  let lastTop = 0;
+  body.addEventListener("scroll", () => {
+    if (body.scrollTop === lastTop) return;
+    lastTop = body.scrollTop;
+    const y = body.getBoundingClientRect().top + 64;
+    const current = sections.findLastIndex(section => section.getBoundingClientRect().top <= y);
+    select(body.scrollTop + body.clientHeight >= body.scrollHeight - 2 ? sections.length - 1 : Math.max(current, 0));
+  }, { passive: true });
   $("openSettings").addEventListener("click", () => {
+    select(0);
     if (!settingsBackdrop.hidden) closeSettings();
     else openSettings();
   });
@@ -726,7 +799,6 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     }
   });
   $("settingsOpenLexicon").addEventListener("click", () => {
-    closeSettings();
     d.openLexicon();
   });
   $("languageSeg").addEventListener("click", (e) => {
@@ -735,30 +807,39 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     setLocale(opt as Locale);
     fx.lockTick();
   });
-  $("settingsTestCard").addEventListener("click", async () => {
+  const receiveCard = async (practice: boolean) => {
     const btn = $("settingsTestCard") as HTMLButtonElement;
     const label = $("settingsTestCardLabel");
-    btn.disabled = true;
-    label.textContent = t("settings.testCardSending");
+    const quick = $("tryInbox") as HTMLButtonElement;
+    if (btn.disabled || quick.disabled) return;
+    $("testFeedback").hidden = true;
+    quick.disabled = btn.disabled = true;
+    quick.textContent = label.textContent = t("settings.testCardSending");
     try {
-      await postTestCard();
-      closeSettings();
-      showMessage(t("settings.testCardSent"), "ok", 3500);
+      await postTestCard(practice ? getLocale() : undefined);
+      if (!practice) {
+        closeSettings();
+        showMessage(t("settings.testCardSent"), "ok", 3500);
+      }
       window.dispatchEvent(new CustomEvent("swipedeck:queue-refresh"));
     } catch (e) {
-      showMessage(t("settings.testCardFailed", { err: (e as Error).message }), "error");
+      feedback("testFeedback", t("settings.testCardFailed", { err: (e as Error).message }));
     } finally {
-      btn.disabled = false;
+      quick.disabled = btn.disabled = false;
+      quick.textContent = t("queue.practice");
       label.textContent = t("settings.testCard");
     }
-  });
+  };
+  $("settingsTestCard").addEventListener("click", () => void receiveCard(false));
+  $("tryInbox").addEventListener("click", () => void receiveCard(true));
   $("settingsNotify").addEventListener("click", async () => {
+    $("notifyFeedback").hidden = true;
     const currentlyOn = getNotificationPreference();
     if (currentlyOn) {
       setNotificationPreference(false);
     } else {
       if (typeof Notification === "undefined") {
-        showMessage(t("settings.notifyUnsupported"), "error");
+        feedback("notifyFeedback", t("settings.notifyUnsupported"));
         return;
       }
       let permission = Notification.permission;
@@ -770,7 +851,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
         }
       }
       if (permission !== "granted") {
-        showMessage(permission === "denied" ? t("settings.notifyDenied") : t("settings.permissionRequired"), "error");
+        feedback("notifyFeedback", t(permission === "denied" ? "settings.notifyDenied" : "settings.permissionRequired"));
         return;
       }
       setNotificationPreference(true);
@@ -779,7 +860,6 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     fx.lockTick();
   });
   $("settingsOpenHistory").addEventListener("click", () => {
-    closeSettings();
     void openHistory();
   });
   document.addEventListener("swipedeck:locale", () => {

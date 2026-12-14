@@ -19,6 +19,8 @@ export interface DeckKeyDeps {
   openViewer: () => boolean;
   navigate: (delta: -1 | 1) => void;
   undo: () => void;
+  /** Select a visible single-choice row, without submitting it. */
+  selectRow?: (index: number) => boolean;
   /** Multi-select keys (all optional: without them the deck keys behave exactly as before). */
   multi?: {
     active: () => boolean;
@@ -37,6 +39,12 @@ const ARROWS: Record<string, Direction> = { ArrowRight: "right", ArrowLeft: "lef
 
 export function bindDeckKeys(d: DeckKeyDeps): void {
   document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing) return;
+    // Native dialogs own Escape. Arrow keys in the navigator never answer the open card.
+    const origin = e.target as HTMLElement | null;
+    if (origin?.closest?.("dialog[open], #navigator, [contenteditable=true]")) return;
+    // A focused original can change the highlighted row, never dispatch an answer.
+    if (origin?.closest?.("#reader") && !/^[1-9]$/.test(e.key)) return;
     if (d.sheetOpen()) {
       if (e.key === "Escape") d.closeTopSheet();
       return;
@@ -57,10 +65,10 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
       if (e.key === "Escape") {
         e.preventDefault();
         fs.close();
-      } else if (e.key === "ArrowRight") {
+      } else if (e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
         if (fs.next()) d.fx.lockTick();
-      } else if (e.key === "ArrowLeft") {
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
         e.preventDefault();
         if (fs.prev()) d.fx.lockTick();
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -69,9 +77,9 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
       return;
     }
     // Focused comparison slider or form inputs own arrow keys and Enter/Space.
-    if ((e.target as HTMLElement | null)?.closest?.("[data-compare-surface], [role=slider], input, textarea, select")) return;
+    if ((e.target as HTMLElement | null)?.closest?.("[data-compare-surface], [role=slider], .evidence-tools, input, textarea, select")) return;
     // Enter / Space on a focused control is that control's own action, never "open the viewer".
-    if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement | null)?.closest?.("a[href], button, input, textarea, select, [data-tap], [data-hold-confirm]")) return;
+    if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement | null)?.closest?.("a[href], summary, button, input, textarea, select, [data-tap], [data-hold-confirm]")) return;
     const dir = ARROWS[e.key];
     const m = d.multi;
     const multiOn = !!m && m.active();
@@ -79,7 +87,7 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     const multiKey = /^[1-9]$/.test(e.key) || e.key === "x" || e.key === "X" || e.key === "m" || e.key === "M" || (multiOn && e.key === " ");
     if (m && (multiKey || (multiOn && dir))) {
       // ⌘ / Ctrl / Alt combos are OS / browser shortcuts; a held key auto-repeats (never flicker a check).
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || (dir && e.shiftKey)) return;
       if (e.key === "m" || e.key === "M") {
         e.preventDefault();
         if (e.repeat) return;
@@ -87,7 +95,13 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
         m.toggleMode();
         return;
       }
-      if (!multiOn) return;
+      if (!multiOn) {
+        if (!e.shiftKey && !e.repeat && /^[1-9]$/.test(e.key) && d.selectRow) {
+          if (m.settling()) return m.onSettling();
+          if (d.selectRow(Number(e.key) - 1)) e.preventDefault();
+        }
+        return;
+      }
       e.preventDefault();
       if (e.repeat) return;
       if (m.settling()) return m.onSettling();
@@ -102,19 +116,22 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     }
     if (dir) {
       // ⌘← / Ctrl+→ / Alt+← are OS / browser shortcuts, never a decision: leave them untouched.
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || (dir && e.shiftKey)) return;
       e.preventDefault();
       // A held arrow auto-repeats: only the first press may decide (never a second card).
       if (e.repeat) return;
       if (d.hasChoice(dir)) d.commit(dir);
     } else if (e.key === "Enter" || e.key === " ") {
       if (d.openViewer()) e.preventDefault();
-    } else if (e.key === "[") {
+    } else if (e.key === "[" && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       d.navigate(-1);
-    } else if (e.key === "]") {
+    } else if (e.key === "]" && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       d.navigate(1);
-    } else if ((e.key === "z" || e.key === "u") && (e.metaKey || e.ctrlKey || e.key === "u")) d.undo();
+    } else if (!e.repeat && !e.altKey && !e.shiftKey && ((e.key === "z" && (e.metaKey || e.ctrlKey)) || (e.key === "u" && !e.metaKey && !e.ctrlKey))) {
+      e.preventDefault();
+      d.undo();
+    }
   });
 }

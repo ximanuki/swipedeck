@@ -1,5 +1,7 @@
 # AI エージェントとつなぐ（MCP ＆ HTTP Inbox）
 
+質問への回答と別にメッセージを受け取るには、[エージェントへのメッセージ](AGENT-MESSAGES.md)の Inbox 接続を参照してください。
+
 SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
 
 - **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`list_asks`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note` の 6 つ、リソースは `swipedeck://lexicon`（Markdown）です。
@@ -16,7 +18,7 @@ SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP�
 
 ```bash
 cd /path/to/swipedeck
-bun install
+bun install --frozen-lockfile
 bun run build
 bun src/cli.ts start                  # http://127.0.0.1:4177（Orca が無いマシンでも Inbox + /mcp だけで動く）
 bun src/cli.ts doctor                 # 環境診断 & MCP スニペット出力（トークン本体は出さない）
@@ -261,6 +263,8 @@ macOS の `~/Library/Application Support/Claude/claude_desktop_config.json`（Wi
 #### OpenAI
 
 ##### 6. OpenAI Codex
+
+通常のMCPでは、回答を待っている呼び出しに結果が返ります。待機を終えた会話は自動で再開しません。長い待ち時間には同じ `askId` で `get_answer` を繰り返すか、後で回答を読み直します。開発版の[専用会話での再開](CODEX-DESK.md)は、明示的に作成した一問だけが対象です。
 
 ```bash
 codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME="OpenAI Codex" -- bun /path/to/swipedeck/src/cli.ts mcp

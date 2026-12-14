@@ -3,7 +3,7 @@
 
 import { avatarImg } from "./avatars";
 import { $ } from "./dom";
-import { t } from "./i18n";
+import { getLocale, t } from "./i18n";
 import type { DeckState } from "./state";
 
 /** The quiet "working in the background" ring around a bot's avatar (SVG via createElementNS only). */
@@ -42,10 +42,25 @@ export function updateRailFade(): void {
   ledbar.classList.toggle("fade-r", ledbar.scrollLeft + ledbar.clientWidth < ledbar.scrollWidth - 2 && max > 2);
 }
 
-export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void): void {
+// Preserve the running SVG animation and focus across ordinary card renders.
+// A new filter callback can still take ownership without rebuilding its DOM.
+type RailSnapshot = { key: string; filter: (name: string | null) => void; contact?: (agent: string) => void };
+const railSnapshots = new WeakMap<HTMLElement, RailSnapshot>();
+
+export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void, contact?: (agent:string) => void): void {
   const ledbar = $("ledbar");
   const entries = state.botRailEntries();
   const show = state.shouldShowBotRail();
+  const snapshot: RailSnapshot = railSnapshots.get(ledbar) ?? { key: "", filter: onFilter };
+  snapshot.contact = contact;
+  snapshot.filter = onFilter;
+  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, entries.map(({bot,count}) =>
+    [bot.name, bot.paused, bot.inProgress, count, bot.avatarUrl, bot.avatarKind])]);
+  if (snapshot.key === key) { updateRailFade(); return; }
+  snapshot.key = key;
+  railSnapshots.set(ledbar, snapshot);
+  const oldScroll = ledbar.scrollLeft;
+  const focus = ledbar.contains(document.activeElement) ? document.activeElement?.getAttribute("data-testid") : null;
   ledbar.hidden = !show;
   ledbar.replaceChildren();
   if (!show) {
@@ -60,7 +75,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   all.dataset.led = total ? "needs-you" : "idle";
   all.setAttribute("data-testid", "bot-led-all");
   all.setAttribute("aria-pressed", String(state.filterBot === null));
-  all.setAttribute("aria-label", t("rail.all", { n: total }));
+  all.setAttribute("aria-label", "ALL · " + t("rail.all", { n: total }));
   const waiting = entries.filter((e) => e.count > 0);
   const faces = (waiting.length ? waiting : entries).slice(0, 3);
   const cluster = document.createElement("span");
@@ -71,15 +86,11 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   allName.className = "name";
   allName.textContent = "ALL";
   all.append(cluster, allName);
-  if (total || state.filterBot === null) {
-    if (total > 0) {
-      const c = document.createElement("span");
-      c.className = "cnt";
-      c.textContent = String(total);
-      all.appendChild(c);
-    }
-  }
-  all.addEventListener("click", () => onFilter(null));
+  const totalLabel = document.createElement("span");
+  totalLabel.className = "cnt";
+  totalLabel.textContent = String(total);
+  all.appendChild(totalLabel);
+  all.addEventListener("click", () => snapshot.filter(null));
   ledbar.appendChild(all);
 
   let activeBtn: HTMLButtonElement | null = null;
@@ -89,18 +100,30 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     const b = document.createElement("button");
     b.type = "button";
     b.className = "led";
-    b.classList.toggle("quiet", n === 0);
+    // A bot can have a pending question in one session and work in another.
+    const working = !bot.paused && bot.inProgress > 0;
+    b.classList.toggle("quiet", n === 0 && !working);
     b.dataset.led = led;
+    b.dataset.working = String(working);
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
     b.setAttribute("aria-pressed", String(isSelected));
-    const ledLabel = t(`rail.status.${led}`);
-    b.setAttribute("aria-label", `${bot.name}: ${ledLabel}${n ? ` ${t("rail.count", { n })}` : ""}${t("rail.filterHint")}`);
+    const statuses = [];
+    if (n) statuses.push(t("rail.status.needs-you") + " " + t("rail.count", { n }));
+    if (working) statuses.push(t("rail.status.in-progress") + " " + t("rail.count", { n: bot.inProgress }));
+    if (bot.paused) statuses.push(t("rail.status.paused"));
+    b.title = bot.name + " · " + (statuses.join(" · ") || t("rail.status.idle"));
+    b.setAttribute("aria-label", b.title + t(contact ? "chat.hint" : "rail.filterHint"));
+    if (contact) {
+      b.setAttribute("aria-haspopup","dialog");
+      b.setAttribute("aria-controls","agentDialog");
+      b.title += t("chat.hint");
+    }
     const face = document.createElement("span");
     face.className = "led-face";
     const dot = document.createElement("span");
     dot.className = "dot";
     face.append(avatarImg(bot.name, "bot-av-rail"), dot);
-    if (led === "in-progress") face.appendChild(orbitArc());
+    if (working) face.appendChild(orbitArc());
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = bot.name;
@@ -111,10 +134,15 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
       c.textContent = String(n);
       b.appendChild(c);
     }
-    b.addEventListener("click", () => onFilter(bot.name));
+    b.addEventListener("click", () => {
+      if (snapshot.contact) snapshot.contact(bot.name);
+      else snapshot.filter(bot.name);
+    });
     ledbar.appendChild(b);
     if (isSelected) activeBtn = b;
   }
+  ledbar.scrollLeft = oldScroll;
+  if (focus) Array.from(ledbar.querySelectorAll("button")).find(b => b.dataset.testid === focus)?.focus({preventScroll: true});
   if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
     activeBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
   }

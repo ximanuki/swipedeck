@@ -32,7 +32,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
-import type { ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
+import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
 import { renderQrSvg } from "../shared/qr";
 import { BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
@@ -44,7 +44,7 @@ import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexicon
 import { GenericInbox, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
-import { InboxProvider } from "./providers/inbox-provider";
+import { inboxHistoryRecord, InboxProvider } from "./providers/inbox-provider";
 import { OrcaProvider } from "./providers/orca-provider";
 import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
@@ -72,6 +72,11 @@ import {
   SECURITY_HEADERS,
   type MediaPolicy,
 } from "./security";
+
+import { AgentChat } from "./agent-chat";
+import { InboxChats, OrcaChats } from "./agent-channels";
+import { ChatLog } from "./chat-log";
+import { PdfRenderer } from "./pdf-render";
 
 export const VERSION = "0.1.0";
 /** JSON request bodies are tiny; 64 KiB leaves room for a long comment in UTF-8. */
@@ -212,6 +217,9 @@ const STATIC_TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
   ".json": "application/json",
   ".png": "image/png",
+  ".woff2": "font/woff2",
+  ".webp": "image/webp",
+  ".txt": "text/plain; charset=utf-8",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".svg": "image/svg+xml",
@@ -263,11 +271,15 @@ export interface AppOptions {
    * demo mode and when the inbox store is memory only (inboxStorePath: null), unless set explicitly.
    */
   historyStorePath?: string | null;
+  /** Read-only, in-process projection. Only installed for an explicitly started Codex desk. */
+  codexReceipt?: (item: HistoryRecord) => CodexReceipt | undefined;
   /** Live stream keepalive / Orca fingerprint poll interval (ms). Defaults 25 s / 10 s. */
   sseKeepaliveMs?: number;
   ssePollMs?: number;
   /** Optional single-RPC wait cap for Streamable HTTP `/mcp` (defaults to SWIPEDECK_MCP_MAX_WAIT_SECONDS or 45 s). */
   mcpMaxWaitSeconds?: number;
+  /** Optional PDF renderer override (defaults to system Poppler -> Ghostscript auto-detection). */
+  pdfRenderer?: PdfRenderer;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -358,6 +370,21 @@ export const TEST_CARD_ASK = {
   code: [{ label: "example.diff", lang: "diff", content: "- deck: polling\n+ deck: live (SSE)" }],
 } as const;
 
+// The first in-app practice asks one short, harmless question in the UI
+// language. Keep the detailed integration sample for callers of /api/test-card.
+function practiceAsk(locale: string | null) {
+  if (locale !== "ja" && locale !== "en") return structuredClone(TEST_CARD_ASK);
+  const ja = locale === "ja";
+  return {
+    agent: "SWIPEDECK",
+    title: ja ? "テストカード" : "Test card",
+    decide: ja ? "ひと息つくなら、どちらにしますか？" : "What would you like on your break?",
+    stopped: ja ? "練習用のカードです。回答はエージェントに届きません。" : "Practice card. Your answer won't go to an agent.",
+    reassurance: ja ? "選んで確定したあとも、8秒間は取り消せます。" : "Choose a drink and confirm. You have 8 seconds to undo.",
+    options: (ja ? ["コーヒー", "紅茶"] : ["Coffee", "Tea"]).map((label) => ({ label, reversible: true })),
+  };
+}
+
 /** Bun's server handle, when the app runs under Bun.serve (lets a long-poll extend its idle timeout). */
 type ServerHandle = { timeout?: (req: Request, seconds: number) => void };
 
@@ -412,6 +439,7 @@ export function createApp(opts: AppOptions = {}): App {
   const token = opts.token ?? mintToken();
   const policy = opts.mediaPolicy ?? buildMediaPolicy();
   const registry = new MediaRegistry(policy);
+  const pdfRenderer = opts.pdfRenderer ?? new PdfRenderer();
   const runner = opts.runner ?? bunRunner(resolveOrcaBin());
   const adapter = new OrcaAdapter(runner, (p, name) => registry.register(p, name), opts.adapterOptions);
   const liveEnabled = opts.liveEnabled ?? process.env.SWIPEDECK_LIVE !== "0";
@@ -483,6 +511,38 @@ export function createApp(opts: AppOptions = {}): App {
   const providerRegistry = demoMode
     ? new ProviderRegistry([new SandboxProvider(adapter, sandboxLog)], { history, log })
     : new ProviderRegistry([new OrcaProvider(adapter, providers.orca), new InboxProvider(inbox, inboxDisabledReason)], { history, log, fallbackId: "orca" });
+  function withReceipt(row: HistoryRecord): HistoryRecord {
+    if (!opts.codexReceipt || row.source !== "inbox" || row.agent !== "Codex" || row.kind === "cancelled") return row;
+    const r = opts.codexReceipt(row);
+    if (!r || r.savedAt !== row.answeredAt) return row;
+    // Explicit allow-list. Don't expose internal state, thread ids or RPC errors.
+    const { savedAt, receivedAt, resumedAt, completedAt, issue, response, preview } = r;
+    return { ...row, codexReceipt: { savedAt, receivedAt, resumedAt, completedAt, issue, response, preview } };
+  }
+  // Inbox cards say who is waiting. Only a confirmed turn supplies working
+  // status for the dedicated desk. A saved reply alone is not activity.
+  function withDeskStatus(bots: BotStatus[]): BotStatus[] {
+    if (!opts.codexReceipt) return bots;
+    const last = providerRegistry.historyItems(1)[0];
+    const r = last && withReceipt(last).codexReceipt;
+    if (!r || !last || bots.some(b => b.name === last.agent)) return bots;
+    const active = !!r.resumedAt && !r.completedAt && !r.issue;
+    return [...bots, { id: "codex-desk", name: last.agent, paused: false, chats: 1, needsYou: 0,
+      inProgress: active ? 1 : 0, led: active ? "in-progress" : "idle" }];
+  }
+  function acknowledge(result: DispatchResult, cardId: string): DispatchResult {
+    if (!opts.codexReceipt || !inbox || !result.sent || !cardId.startsWith("inbox:")) return result;
+    const a = inbox.get(cardId.slice(6));
+    const row = a && inboxHistoryRecord(a);
+    if (!row || !withReceipt(row).codexReceipt) return result;
+    return { ...result, awaitingReceipt: true, message: "回答を保存しました" };
+  }
+  // A distinct, bounded log. Answer-only APIs and demo servers cannot dispatch a message.
+  const messageLog = new ChatLog(!demoMode && liveEnabled && history.path ? history.path + ".messages" : null);
+  const agentChat = new AgentChat(messageLog, providerRegistry,
+    providers.orca ? new OrcaChats(adapter, runner) : null,
+    inbox ? new InboxChats(inbox, messageLog) : null, withReceipt);
+  const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({ registry: providerRegistry, assetVersion, keepaliveMs: opts.sseKeepaliveMs, pollMs: opts.ssePollMs, pollEnabled: liveEnabled && !demoMode, log });
   const lexiconFor = (mode: RunMode): Lexicon => {
@@ -567,11 +627,16 @@ export function createApp(opts: AppOptions = {}): App {
   function serveMedia(id: string, req: Request): Response {
     const entry = registry.resolve(id);
     if (!entry) return fail(404, "not_found", "unknown media id");
+    const isPdf = entry.mime === "application/pdf";
     const headers: Record<string, string> = {
       "Content-Type": entry.mime,
       "Accept-Ranges": "bytes",
       "Cache-Control": "private, max-age=600",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+      // Raw PDF opens in a browser tab without `sandbox` (which blocks Chromium's PDF viewer);
+      // SVG and all other media keep strict sandbox CSP.
+      "Content-Security-Policy": isPdf
+        ? "default-src 'none'; object-src 'self'; frame-ancestors 'none'"
+        : "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
       "Content-Disposition": "inline",
       ...SECURITY_HEADERS,
     };
@@ -581,12 +646,51 @@ export function createApp(opts: AppOptions = {}): App {
     }
     const file = Bun.file(entry.realPath);
     if (range) {
-      return new Response(file.slice(range.start, range.end + 1), {
-        status: 206,
-        headers: { ...headers, "Content-Range": `bytes ${range.start}-${range.end}/${entry.size}`, "Content-Length": String(range.end - range.start + 1) },
-      });
+      const len = range.end - range.start + 1;
+      const rangeHeaders = { ...headers, "Content-Range": `bytes ${range.start}-${range.end}/${entry.size}`, "Content-Length": String(len) };
+      if (req.method === "HEAD") return new Response(null, { status: 206, headers: rangeHeaders });
+      return new Response(file.slice(range.start, range.end + 1), { status: 206, headers: rangeHeaders });
     }
-    return new Response(file, { headers: { ...headers, "Content-Length": String(entry.size) } });
+    const fullHeaders = { ...headers, "Content-Length": String(entry.size) };
+    if (req.method === "HEAD") return new Response(null, { status: 200, headers: fullHeaders });
+    return new Response(file, { headers: fullHeaders });
+  }
+
+  async function servePdfInfo(id: string, req: Request): Promise<Response> {
+    const entry = registry.resolve(id);
+    if (!entry || entry.mime !== "application/pdf") return fail(404, "not_found", "unknown pdf media id");
+    const info = await pdfRenderer.getInfo(entry.realPath);
+    const body = JSON.stringify(info);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "private, max-age=300",
+      "Content-Length": String(Buffer.byteLength(body)),
+      ...SECURITY_HEADERS,
+    };
+    if (req.method === "HEAD") return new Response(null, { status: 200, headers });
+    return new Response(body, { status: 200, headers });
+  }
+
+  async function servePdfPage(id: string, pageParam: string, url: URL, req: Request): Promise<Response> {
+    const entry = registry.resolve(id);
+    if (!entry || entry.mime !== "application/pdf") return fail(404, "not_found", "unknown pdf media id");
+    if (!/^[1-9]\d*$/.test(pageParam)) return fail(404, "not_found", "invalid pdf page number");
+    const page = Number(pageParam);
+    const variant = url.searchParams.get("thumb") === "1" ? "thumb" : "full";
+    const res = await pdfRenderer.renderPage(entry.realPath, page, variant);
+    if (!res.ok) {
+      return fail(res.status, res.code, res.message);
+    }
+    const headers: Record<string, string> = {
+      "Content-Type": "image/png",
+      "Cache-Control": "private, max-age=600",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Disposition": "inline",
+      "Content-Length": String(res.png.byteLength),
+      ...SECURITY_HEADERS,
+    };
+    if (req.method === "HEAD") return new Response(null, { status: 200, headers });
+    return new Response(res.png, { status: 200, headers });
   }
 
   async function queue(backend: RunMode): Promise<Response> {
@@ -601,11 +705,11 @@ export function createApp(opts: AppOptions = {}): App {
     const entries = entriesFor(backend);
     // Copies: the adapter's cache (used to build messages) keeps the bot's own terms.
     const cards = q.cards.map((c) => annotateTerms(structuredClone(c), entries));
-    const bots = avatars.decorate(q.bots);
+    const bots = avatars.decorate(withChats(withDeskStatus(q.bots)));
     const botAvatars = avatars.infoMap([...bots.map((b) => b.name), ...cards.map((c) => c.botName)]);
     const body: QueueResponse =
       backend === "sandbox"
-        ? { mode, cards, bots, botAvatars, fetchedAt: Date.now(), errors: [] }
+        ? { mode, demoMode: true, cards, bots, botAvatars, fetchedAt: Date.now(), errors: [] }
         : { mode, cards, bots, botAvatars, fetchedAt: Date.now(), errors: q.errors, awaitingBot: q.awaitingBot };
     return json(body);
   }
@@ -623,6 +727,10 @@ export function createApp(opts: AppOptions = {}): App {
     const box = requireInbox();
     const path = url.pathname;
     const method = req.method.toUpperCase();
+    if (path === "/api/inbox/chat") {
+      if (method !== "POST") return fail(405, "method", "method not allowed");
+      return json(agentChat.inbox!.handle(await readJson(req)));
+    }
     if (path === "/api/inbox/lexicon") {
       if (method === "GET") {
         const lex = lexiconFor(demoMode ? "sandbox" : "live");
@@ -769,7 +877,7 @@ export function createApp(opts: AppOptions = {}): App {
         if (backend === "sandbox") return json({ mode: "live", bots: avatars.decorate(SANDBOX_BOTS) });
         if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled");
         const { bots } = await providerRegistry.fetchBots(path);
-        return json({ mode: "live", bots: avatars.decorate(bots) });
+        return json({ mode: "live", bots: avatars.decorate(withChats(withDeskStatus(bots))) });
       }
       if (method === "GET" && path === "/api/events") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -786,9 +894,15 @@ export function createApp(opts: AppOptions = {}): App {
         if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
         return json(providerRegistry.outcome(url.searchParams.get("requestId") ?? ""));
       }
+      if (path === "/api/agent/thread" || path === "/api/agent/message") {
+        if (method !== "POST") return fail(405, "method", "method not allowed");
+        if (demoMode || !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
+        const body = await readJson(req);
+        return json(path === "/api/agent/thread" ? await agentChat.read(body) : await agentChat.send(body));
+      }
       if (method === "GET" && path === "/api/history") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
-        const body: HistoryResponse = { ok: true, items: providerRegistry.historyItems(parseHistoryLimit(url.searchParams.get("limit"))) };
+        const body: HistoryResponse = { ok: true, items: providerRegistry.historyItems(parseHistoryLimit(url.searchParams.get("limit")),url.searchParams.get("agent") || undefined).map(withReceipt) };
         return json(body);
       }
       if (method === "POST" && path === "/api/test-card") {
@@ -796,7 +910,8 @@ export function createApp(opts: AppOptions = {}): App {
         if (!inbox) {
           throw new DispatchError("inbox_disabled", demoMode ? "the sample deck already shows test cards (SWIPEDECK_DEMO=1)" : "test cards use the inbox, which is off on this server", 409);
         }
-        const { ask } = inbox.create(structuredClone(TEST_CARD_ASK));
+        const language = url.searchParams.get("practice");
+        const { ask } = inbox.create(practiceAsk(language), undefined, language === "ja" || language === "en");
         log(`[test-card] #${ask.itemNumber}`);
         return json({ ok: true, ask, cardId: ask.cardId }, 201);
       }
@@ -822,7 +937,13 @@ export function createApp(opts: AppOptions = {}): App {
           for (const ask of inbox.list("pending")) updatedAtByCardId.set(ask.cardId, ask.updatedAt);
         }
         const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
-        return json(buildSummary({ cards, activeWork, updatedAtByCardId, serverTime: Date.now() }));
+        const summary: SummaryResponse = buildSummary({ cards, activeWork, updatedAtByCardId, serverTime: Date.now() });
+        if (opts.codexReceipt) {
+          const latest = providerRegistry.historyItems(1)[0];
+          const receipt = latest && withReceipt(latest).codexReceipt;
+          if (latest && receipt) summary.latestCodex = { itemNumber: latest.itemNumber, title: latest.title, receipt };
+        }
+        return json(summary);
       }
       if (method === "GET" && path === "/api/connect-qr") {
         const rawUrl = url.searchParams.has("url") ? (url.searchParams.get("url") ?? "") : null;
@@ -882,7 +1003,14 @@ export function createApp(opts: AppOptions = {}): App {
       if (method === "GET" && path.startsWith("/api/bot-avatar/")) {
         return serveBotAvatar(path.slice("/api/bot-avatar/".length), avatars, SECURITY_HEADERS, normalizeAvatarTheme(url.searchParams.get("theme")));
       }
-      if ((method === "GET" || method === "HEAD") && path.startsWith("/api/media/")) return serveMedia(path.slice("/api/media/".length), req);
+      if ((method === "GET" || method === "HEAD") && path.startsWith("/api/media/")) {
+        const rest = path.slice("/api/media/".length);
+        const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
+        if (pdfInfoMatch) return await servePdfInfo(pdfInfoMatch[1]!, req);
+        const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
+        if (pdfPageMatch) return await servePdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req);
+        return serveMedia(rest, req);
+      }
       if ((method === "GET" || method === "HEAD") && path.startsWith("/api/sandbox-media/")) {
         return serveSandboxMedia(path.slice("/api/sandbox-media/".length), req, publicDir);
       }
@@ -894,7 +1022,7 @@ export function createApp(opts: AppOptions = {}): App {
         // Routed by card id: inbox:* -> the inbox, orca:* (and unknown ids) -> Orca, demo -> the sample deck.
         const { provider, result, replayed } = await providerRegistry.decide(p);
         log(`[decide] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(p.answers ? "answers" : p.direction)} sent=${result.sent}${replayed ? " replayed" : ""}`);
-        return json(result);
+        return json(acknowledge(result, p.cardId));
       }
       if (method === "POST" && path === "/api/clarify") {
         const raw = await readJson<ClarifyPayload>(req);
@@ -907,7 +1035,7 @@ export function createApp(opts: AppOptions = {}): App {
         if (replayed) {
           // Already handled by the first request with this requestId: never count the words twice.
           log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent} replayed`);
-          return json({ ...result, lexiconAdded });
+          return json({ ...acknowledge(result, p.cardId), lexiconAdded });
         }
         if (request.unknownTerms.length) {
           if (runMode === "sandbox") {
@@ -919,12 +1047,12 @@ export function createApp(opts: AppOptions = {}): App {
             } catch (e) {
               // The hand-off already went out (or the ask is resolved); report the dictionary failure without failing it.
               log(`[lexicon] ${(e as Error).message}`);
-              return json({ ...result, lexiconAdded, lexiconError: (e as Error).message });
+              return json({ ...acknowledge(result, p.cardId), lexiconAdded, lexiconError: (e as Error).message });
             }
           }
         }
         log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent}`);
-        return json({ ...result, lexiconAdded });
+        return json({ ...acknowledge(result, p.cardId), lexiconAdded });
       }
       if (method === "GET" && path === "/api/lexicon") {
         const backend = backendParam(url);
@@ -967,7 +1095,7 @@ export function createApp(opts: AppOptions = {}): App {
         const p: CommentPayload = { ...raw, mode: runMode };
         const { provider, result, replayed } = await providerRegistry.comment(p);
         log(`[comment] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} sent=${result.sent}${replayed ? " replayed" : ""}`);
-        return json(result);
+        return json(acknowledge(result, p.cardId));
       }
       return fail(404, "not_found", "unknown API route");
     }

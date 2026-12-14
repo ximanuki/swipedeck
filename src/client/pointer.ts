@@ -80,7 +80,7 @@ export function bindPointer(
     const target = e.target as HTMLElement;
     opts.onDown?.(target);
     // Native details toggling, horizontal code scrolling, and image comparison sliders own these gestures; never start a card swipe.
-    if (target.closest(".card-code-block summary, .card-code-block .code-pre, [data-compare-surface], .cmp-slider, .cmp-pair-bar, .cm-mode-toggle")) return;
+    if (target.closest(".card-code-block summary, .card-code-block .code-pre, [data-compare-surface], .cmp-slider, .cmp-pair-bar")) return;
     if (opts.skip?.(target, e)) return;
     downTarget = target;
     if (e.pointerType === "mouse" && e.button !== 0) return;

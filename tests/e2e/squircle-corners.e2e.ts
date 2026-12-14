@@ -6,7 +6,7 @@
 //      .hold-sheet, .drawer (voice drawer), .settings-sheet, .arena-msg, .undo-toast
 //   3. Computed cornerShape is strictly "round" on Bot avatars and Signal-Red / brand / status dots
 //   4. Real @2x pixel diff > 0 vs forced corner-shape: round (--corner-k: 1) on card, option & checkbox
-//   5. All 10 preset themes (5 schemes x Light/Dark), zero horizontal overflow, Signal-Red <= 0.50%, M7 zero overlap
+//   5. All Standard schemes in Light and Dark, zero horizontal overflow, Signal-Red <= 0.50%, M7 zero overlap
 //   6. Captures 13 @2x PNGs into .jade/squircle-shots/ containing ONLY IHDR/IDAT/IEND chunks and zero PII.
 
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -422,7 +422,7 @@ export async function runSquircleE2E(): Promise<void> {
     await page.locator("[data-testid=comment-close-btn]").click();
     await page.waitForSelector("#drawerBackdrop", { state: "hidden" });
 
-    // 4. Settings & Themes Sheet Light & Dark + verify all 10 preset themes
+    // 4. Settings & Themes Sheet Light & Dark + verify all Standard schemes
     await page.locator("[data-testid=open-settings-btn]").click();
     await page.waitForSelector("#settingsBackdrop:not([hidden])");
     const settingsShape = await getCornerShape(page, ".settings-sheet");
@@ -440,7 +440,7 @@ export async function runSquircleE2E(): Promise<void> {
     await page.locator("[data-testid=settings-close-btn]").click();
     await page.waitForSelector("#settingsBackdrop", { state: "hidden" });
 
-    // All 10 preset themes compatibility check
+    // Check each Standard scheme in both modes
     for (const scheme of PRESET_SCHEME_IDS) {
       for (const mode of THEME_MODES) {
         await setSkin(page, scheme, mode);
@@ -450,7 +450,149 @@ export async function runSquircleE2E(): Promise<void> {
       }
     }
     await setSkin(page, "smoke", "light");
-    console.log("  ✓ All 10 preset themes (5 schemes x Light/Dark) verified with continuous corners & 0 overflow");
+    console.log("  ✓ All Standard schemes in Light and Dark verified with continuous corners & 0 overflow");
+
+    // 4b. Retro themes (8-Bit & Terminal): .opt-rec badge must remain sharp (border-radius: 0px, corner-shape: round)
+    //     for BOTH selected and unselected recommended rows (Round 8.2 P1-1 regression guard).
+    for (const retro of ["eight", "terminal"] as const) {
+      await page.evaluate((design) => {
+        document.documentElement.setAttribute("data-design", design);
+        document.documentElement.setAttribute("data-scheme", "ink");
+        document.documentElement.setAttribute("data-mode", "dark");
+      }, retro);
+      await sleep(80);
+      const selRec = await page.evaluate(() => {
+        const parse = (s: string): [number, number, number] => {
+          const m = s.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+          return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+        };
+        const lum = (rgb: [number, number, number]) => {
+          const c = rgb.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+          return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+        };
+        const cr = (a: [number, number, number], b: [number, number, number]) => {
+          const l1 = lum(a), l2 = lum(b);
+          return Number(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)).toFixed(2));
+        };
+        const opt = document.querySelector("#card .opt.is-selected");
+        const el = opt?.querySelector(".opt-rec");
+        if (!opt || !el) return null;
+        const ocs = getComputedStyle(opt);
+        const cs = getComputedStyle(el);
+        const rowRgb = parse(ocs.backgroundColor);
+        const boxRgb = parse(cs.backgroundColor);
+        const fgRgb = parse(cs.color);
+        return {
+          radius: cs.borderRadius,
+          shape: cs.getPropertyValue("corner-shape").trim(),
+          rowBg: ocs.backgroundColor,
+          recBg: cs.backgroundColor,
+          recFg: cs.color,
+          boxVsRowCR: cr(boxRgb, rowRgb),
+          textVsBoxCR: cr(fgRgb, boxRgb),
+        };
+      });
+      expect(selRec, `${retro}: selected .opt-rec missing`);
+      expect(selRec!.radius === "0px", `${retro}: selected .opt-rec expected borderRadius=0px, got ${selRec!.radius}`);
+      expect(isRoundShape(selRec!.shape), `${retro}: selected .opt-rec expected round corner-shape, got ${selRec!.shape}`);
+      expect(selRec!.recBg !== selRec!.rowBg, `${retro}: selected .opt-rec bg (${selRec!.recBg}) must not blend into selected row bg (${selRec!.rowBg})`);
+      if (retro === "terminal") {
+        expect(selRec!.boxVsRowCR >= 7, `terminal: selected .opt-rec boxVsRowCR expected >= 7, got ${selRec!.boxVsRowCR}`);
+        expect(selRec!.textVsBoxCR >= 7, `terminal: selected .opt-rec textVsBoxCR expected >= 7, got ${selRec!.textVsBoxCR}`);
+      }
+
+      // Select option 2 so option 1's .opt-rec becomes unselected
+      await page.locator("#card .opt").nth(1).click();
+      await sleep(80);
+      const unselRec = await page.evaluate(() => {
+        const el = document.querySelector("#card .opt:not(.is-selected) .opt-rec");
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return { radius: cs.borderRadius, shape: cs.getPropertyValue("corner-shape").trim() };
+      });
+      expect(unselRec, `${retro}: unselected .opt-rec missing`);
+      expect(unselRec!.radius === "0px", `${retro}: unselected .opt-rec expected borderRadius=0px, got ${unselRec!.radius}`);
+      expect(isRoundShape(unselRec!.shape), `${retro}: unselected .opt-rec expected round corner-shape, got ${unselRec!.shape}`);
+
+      // Restore option 1 selection
+      await page.locator("#card .opt").nth(0).click();
+      await sleep(60);
+    }
+    await page.evaluate(() => document.documentElement.removeAttribute("data-design"));
+    await setSkin(page, "smoke", "light");
+    console.log("  ✓ 8-Bit & Terminal selected/unselected .opt-rec verified sharp (borderRadius=0px, cornerShape=round)");
+
+    // 4c. Round 9 regression guard: All 16 canonical theme variants (393x852) must share a tight, uniform
+    //     card-to-dock gap (6..18px, spread <= 6px), uniform CTA bottom alignment (spread <= 8px),
+    //     zero idle #cardUnder bottom overhang, single-layer On Air card drop-edge (no stacked bands),
+    //     single-row dock, single-row bottom bar, and zero horizontal overflow.
+    const r9Themes: Array<{ id: string; design: string | null; scheme: string; mode: string }> = [
+      { id: "standard-light", design: null, scheme: "cobalt", mode: "light" },
+      { id: "standard-dark", design: null, scheme: "cobalt", mode: "dark" },
+      { id: "daily", design: "daily", scheme: "ink", mode: "light" },
+      { id: "mist", design: "mist", scheme: "ink", mode: "dark" },
+      { id: "bloom", design: "bloom", scheme: "ink", mode: "light" },
+      { id: "night", design: "night", scheme: "ink", mode: "dark" },
+      { id: "dawn", design: "dawn", scheme: "ink", mode: "light" },
+      { id: "marine", design: "marine", scheme: "ink", mode: "dark" },
+      { id: "carbon", design: "carbon", scheme: "ink", mode: "dark" },
+      { id: "sky", design: "sky", scheme: "ink", mode: "dark" },
+      { id: "porcelain", design: "porcelain", scheme: "ink", mode: "light" },
+      { id: "halo", design: "halo", scheme: "ink", mode: "dark" },
+      { id: "stack", design: "stack", scheme: "ink", mode: "light" },
+      { id: "eight", design: "eight", scheme: "ink", mode: "dark" },
+      { id: "onair", design: "onair", scheme: "ink", mode: "light" },
+      { id: "terminal", design: "terminal", scheme: "ink", mode: "dark" },
+    ];
+    const r9Metrics: Array<{ id: string; cardToDock: number; ctaToDock: number; underOver: number; dockH: number; shadowLayers: number; rowDir: string; overflowX: number }> = [];
+    for (const th of r9Themes) {
+      await page.evaluate((t) => {
+        const h = document.documentElement;
+        if (t.design) h.setAttribute("data-design", t.design);
+        else h.removeAttribute("data-design");
+        h.setAttribute("data-scheme", t.scheme);
+        h.setAttribute("data-mode", t.mode);
+      }, th);
+      await sleep(50);
+      const m = await page.evaluate(() => {
+        const card = document.getElementById("card")!;
+        const under = document.getElementById("cardUnder");
+        const cta = card.querySelector(".card-confirm-bar")!;
+        const row = card.querySelector(".card-bottom-row")!;
+        const dock = document.querySelector(".dock")!;
+        const cr = card.getBoundingClientRect();
+        const ur = under && !under.hidden ? under.getBoundingClientRect() : null;
+        const ctar = cta.getBoundingClientRect();
+        const dr = dock.getBoundingClientRect();
+        const ccs = getComputedStyle(card);
+        const layers = ccs.boxShadow === "none" ? 0 : ccs.boxShadow.split(/,(?![^(]*\))/).length;
+        return {
+          cardToDock: Number((dr.top - cr.bottom).toFixed(2)),
+          ctaToDock: Number((dr.top - ctar.bottom).toFixed(2)),
+          underOver: ur ? Number((ur.bottom - cr.bottom).toFixed(2)) : 0,
+          dockH: Number(dr.height.toFixed(2)),
+          shadowLayers: layers,
+          rowDir: getComputedStyle(row).flexDirection,
+          overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      r9Metrics.push({ id: th.id, ...m });
+      expect(m.cardToDock >= 6 && m.cardToDock <= 18, `R9 ${th.id}: cardToDock=${m.cardToDock}px out of [6, 18]`);
+      expect(m.underOver <= 2, `R9 ${th.id}: #cardUnder protrudes ${m.underOver}px below #card`);
+      expect(m.dockH >= 43 && m.dockH <= 46, `R9 ${th.id}: dockH=${m.dockH}px expected 44-45px single row`);
+      expect(m.rowDir === "row", `R9 ${th.id}: .card-bottom-row expected row, got ${m.rowDir}`);
+      expect(m.overflowX <= 0, `R9 ${th.id}: horizontal overflow ${m.overflowX}px`);
+      if (th.id === "onair") {
+        expect(m.shadowLayers <= 1, `R9 onair: expected <= 1 drop-edge shadow layer (no stacked bottom bands), got ${m.shadowLayers}`);
+      }
+    }
+    const cardGapSpread = Math.max(...r9Metrics.map((r) => r.cardToDock)) - Math.min(...r9Metrics.map((r) => r.cardToDock));
+    const ctaDistSpread = Math.max(...r9Metrics.map((r) => r.ctaToDock)) - Math.min(...r9Metrics.map((r) => r.ctaToDock));
+    expect(cardGapSpread <= 6, `R9 cardToDock spread=${cardGapSpread}px > 6px`);
+    expect(ctaDistSpread <= 8, `R9 ctaToDock spread=${ctaDistSpread}px > 8px`);
+    await page.evaluate(() => document.documentElement.removeAttribute("data-design"));
+    await setSkin(page, "smoke", "light");
+    console.log(`  ✓ Round 9 16-theme bottom alignment verified (cardToDock spread=${cardGapSpread.toFixed(1)}px, ctaToDock spread=${ctaDistSpread.toFixed(1)}px)`);
 
     // 5. Switch to Multi-Select card (#102), check 2 options -> s02-multi-two-light/dark + checkbox pixel diff
     await page.locator("[data-testid=card-in-next-btn]").click();
@@ -477,10 +619,17 @@ export async function runSquircleE2E(): Promise<void> {
     await page.waitForSelector("#holdBackdrop:not([hidden])", { timeout: 5000 });
     const holdShape = await getCornerShape(page, ".hold-sheet");
     const holdBtnShape = await getCornerShape(page, ".hold-btn");
-    const holdDotShape = await getCornerShape(page, ".signal-dot-inline");
+    const holdRowShape = await getCornerShape(page, "#holdList li");
     expect(isContinuousShape(holdShape), `.hold-sheet expected continuous superellipse, got ${holdShape}`);
     expect(isContinuousShape(holdBtnShape), `.hold-btn expected continuous superellipse, got ${holdBtnShape}`);
-    expect(isRoundShape(holdDotShape), `.signal-dot-inline expected round/superellipse(1), got ${holdDotShape}`);
+    expect(isContinuousShape(holdRowShape), `#holdList li expected continuous corners, got ${holdRowShape}`);
+    expect(await page.locator("#holdBtn svg.line-icon").isVisible(), "Lock remains visible on the hold button");
+    expect(await page.locator("#holdSheet .signal-dot-inline").count() === 0, "Retired warning dot stays removed");
+    const edge = await page.locator("#holdList li").first().evaluate((el) => {
+      const style = getComputedStyle(el);
+      return style.borderLeftWidth === style.borderRightWidth && style.borderLeftColor === style.borderRightColor;
+    });
+    expect(edge, "No coloured edge on the left of a confirmation");
     await setSkin(page, "smoke", "light");
     await checkNoOverflow(page, "s03-hold-sheet-light");
     await shot(page, "s03-hold-sheet-light.png");

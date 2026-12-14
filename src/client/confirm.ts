@@ -2,6 +2,7 @@
 // hold (pointer or keyboard); reversible picks, sequence "next" and review confirm on a plain click.
 
 import type { AnswerPick, Card, Direction } from "../shared/types";
+import { t as translate } from "./i18n";
 import { HOLD_MS } from "../shared/answer";
 import { confirmModeFor, multiActive, multiPickOf, selectedCommentPick, selectedOptionFor, type CardUi } from "./card-view";
 import type { Fx } from "./fx";
@@ -62,6 +63,7 @@ function cancelDirectHold(): void {
   directHoldStart = 0;
   if (activeHoldBtn) {
     activeHoldBtn.classList.remove("is-holding");
+    activeHoldBtn.style?.removeProperty?.("--charge");
     const sweep = activeHoldBtn.querySelector<HTMLElement>(".hold-sweep");
     if (sweep) sweep.style.transform = "scaleX(0)";
     activeHoldBtn = null;
@@ -79,6 +81,14 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
   let pointerDownEventId: string | null = null;
   let activePointerId: number | null = null;
   let keyClearTimer = 0;
+  let feedbackTimer = 0;
+  const label = btn.querySelector<HTMLElement>(".cc-label");
+  const original = label?.textContent;
+  const resetLabel = () => {
+    window.clearTimeout(feedbackTimer);
+    if (label && original && btn.dataset.interrupted) label.textContent = original;
+    delete btn.dataset.interrupted;
+  };
 
   const startHoldGesture = (e: Event, source: "pointer" | "keyboard") => {
     const card = d.current();
@@ -91,6 +101,7 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
 
     e.preventDefault();
     cancelDirectHold();
+    resetLabel();
     activeHoldBtn = btn;
     activeCancel = cancelDirectHold;
     directHoldStart = performance.now();
@@ -104,6 +115,7 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
         return;
       }
       const t = Math.min(1, (performance.now() - directHoldStart) / HOLD_MS);
+      btn.style?.setProperty?.("--charge", String(t));
       if (sweep) sweep.style.transform = `scaleX(${t})`;
       if (t >= 1) {
         if (!btn.isConnected) {
@@ -137,7 +149,14 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
   const stop = (pointerId?: number) => {
     if (pointerId !== undefined && activePointerId !== null && pointerId !== activePointerId) return;
     activePointerId = null;
-    if (activeHoldBtn === btn) cancelDirectHold();
+    if (activeHoldBtn === btn) {
+      cancelDirectHold();
+      if (label && btn.isConnected) {
+        btn.dataset.interrupted = "true";
+        label.textContent = translate("detail.partial");
+        feedbackTimer = window.setTimeout(resetLabel, 1300);
+      }
+    }
   };
 
   // Prevent touch text-selection / callout hijack ONLY during direct-hold mode (keep tap mode click intact).
@@ -174,6 +193,16 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
     }
     startHoldGesture(e, "pointer");
   });
+  btn.addEventListener("pointermove", (event) => {
+    if (activeHoldBtn !== btn || activePointerId !== event.pointerId) return;
+    const r = btn.getBoundingClientRect();
+    if (event.clientX < r.left - 12 || event.clientX > r.right + 12 ||
+        event.clientY < r.top - 12 || event.clientY > r.bottom + 12) {
+      pointerDownCardId = null;
+      stop(event.pointerId);
+    }
+  });
+  btn.addEventListener("blur", () => stop());
   btn.addEventListener("pointerup", (e) => stop(e.pointerId));
   btn.addEventListener("pointercancel", (e) => {
     pointerDownCardId = null;

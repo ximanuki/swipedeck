@@ -103,7 +103,12 @@ describe("multiHint corpus", () => {
   });
   // P24: a bare (full-width) MULTI-SELECT without brackets or a leading colon is indistinguishable from
   // the feature name; the spec accepts missing it.
-  test.todo("P24 (accepted miss): ＭＵＬＴＩ－ＳＥＬＥＣＴ で選んでください");
+  test("P24: explicit mixed-script instruction still respects the one-choice veto", () => {
+    expect(multiHint("ＭＵＬＴＩ－ＳＥＬＥＣＴ で選んでください").hit).toBe(true);
+    expect(multiHint("MULTI-SELECT で選択してください。").hit).toBe(true);
+    expect(multiHint("multi-select で選んでください、と表示しますか？").hit).toBe(false);
+    expect(multiHint("1つだけ。multi-select で選んでください").hit).toBe(false);
+  });
 });
 
 describe("multiHint normalization and veto", () => {

@@ -123,10 +123,12 @@ describe("DeckState Bot filter chips & local snooze integration", () => {
     expect(s.shouldShowBotFilterChips()).toBe(true);
   });
 
-  test("unified botRailEntries keeps stable order across snooze, hides for <=1 bot, and tracks 0-card active bots", () => {
+  test("unified botRailEntries stays visible for one sender and keeps stable order across snooze", () => {
     const s = new DeckState();
-    s.load([card("c1", "DesignBot")], [bot("DesignBot")], "live");
     expect(s.shouldShowBotRail()).toBe(false);
+    s.load([card("c1", "DesignBot")], [bot("DesignBot")], "live");
+    expect(s.shouldShowBotRail()).toBe(true);
+    expect(s.botRailEntries().map(e => [e.bot.name, e.count])).toEqual([["DesignBot", 1]]);
 
     s.load(
       [card("c1", "DesignBot"), card("c2", "BuildBot"), card("c3", "DesignBot")],

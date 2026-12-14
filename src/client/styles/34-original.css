@@ -1,0 +1,50 @@
+/* Option text remains selectable. Links and the large press target are siblings,
+   so a link in a detail never changes the pending answer. */
+.or-opts .or-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+:where(#origSheet,#reader) .or-opts .or-copy b { font:540 calc(13px * var(--font-scale))/1.52 var(--panel-type); overflow-wrap:anywhere; }
+:where(#origSheet,#reader) .or-opts .or-copy > span { font:410 calc(12px * var(--font-scale))/1.58 var(--panel-type); }
+:is(#origBody,#readerBody) .or-opts[data-mode] { gap:6px; margin:7px 0 12px; }
+:is(#origBody,#readerBody) .or-opts[data-mode] li {
+  display:flex; flex-direction:row; align-items:center; cursor:pointer; gap:12px;
+  padding:9px 12px; min-height:46px;
+  border:1px solid transparent; color:var(--ink-primary); border-radius:var(--panel-radius);
+  background:var(--panel-well); transition:background-color .14s ease;
+}
+:is(#origBody,#readerBody) .or-opts[data-mode] li.is-picked { background:var(--panel-hit); border-color:color-mix(in srgb,var(--ink-primary) 40%,transparent); }
+:is(#origBody,#readerBody) .or-pick {
+  position:relative; flex:none; padding:0; background:none; width:19px; height:19px;
+  display:grid; place-items:center; border:1px solid var(--border-strong); border-radius:50%;
+}
+:is(#origBody,#readerBody) .or-pick::after { content:""; position:absolute; inset:-11px; }
+:is(#origBody,#readerBody) .or-pick[role=checkbox] { border-radius:6px; }
+:is(#origBody,#readerBody) .or-pick .line-icon { visibility:hidden; width:12px; height:12px; stroke-width:2.4; }
+:is(#origBody,#readerBody) .is-picked .or-pick { background:var(--panel-active); color:var(--panel-label); border-color:transparent; }
+:is(#origBody,#readerBody) .is-picked .or-pick .line-icon { visibility:visible; }
+:is(#origBody,#readerBody) .or-opts li:focus-within { outline:2px solid var(--focus-ring); outline-offset:-2px; }
+:is(#origBody,#readerBody) .or-opts li .or-pick:focus-visible { outline:none; }
+#origSheet { color:var(--panel-ink); background:var(--panel); backdrop-filter:blur(36px); }
+html body #origSheet .dr-head #origTitle, html body #app #reader .dr-head h2 {
+  font:570 calc(14px * var(--font-scale))/1.36 var(--panel-type);letter-spacing:-.012em;
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+html body #origSheet .dr-head > .bot-av {width:22px;height:22px}
+html body #origSheet #origBody .or-decide,html body #app #reader .or-decide {
+  font:580 calc(14px * var(--font-scale))/1.5 var(--panel-type);
+  letter-spacing:-.012em;line-break:strict;overflow-wrap:anywhere;
+}
+html body #origSheet #origBody .or-copy b,html body #app #reader .or-copy b {
+  font:550 calc(13px * var(--font-scale))/1.5 var(--panel-type);
+}
+html body :is(#origBody,#readerBody) .or-opts .or-copy > span {font:420 calc(12px * var(--font-scale))/1.55 var(--panel-type)}
+html body :is(#origBody,#readerBody) .or-askid-bar {margin-block:2px 6px}
+html body :is(#origBody,#readerBody) .or-askid-bar .askid-copy-btn {
+  font-size:10.5px;font-weight:500;color:var(--ink-secondary);
+  border-color:var(--border);background:none;min-height:27px;
+}
+html body :is(#origBody,#readerBody) .or-text { font:420 calc(12.5px * var(--font-scale))/1.66 var(--panel-type); }
+html body :is(#origBody,#readerBody) :is(.or-sec h4,.or-summary-label) {font:550 calc(11px * var(--font-scale))/1.45 var(--panel-type);color:var(--ink-muted);margin:0 0 5px;letter-spacing:.018em}
+html body :is(#origBody,#readerBody) .or-q {font:550 calc(13px * var(--font-scale))/1.5 var(--panel-type);margin:8px 0 5px}
+html body :is(#origBody,#readerBody) .or-sec {border:0;padding-top:0;margin-top:15px}
+@media(hover:hover) {
+  :is(#origBody,#readerBody) .or-opts[data-mode] li:not(.is-picked):hover { background:var(--panel-hit); }
+}

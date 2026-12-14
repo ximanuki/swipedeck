@@ -38,6 +38,8 @@ export function mediaKindLabel(kind: MediaKind): string {
       return t("fullscreen.kind.video");
     case "audio":
       return t("fullscreen.kind.audio");
+    case "pdf":
+      return t("fullscreen.kind.pdf");
     default:
       return t("fullscreen.kind.file");
   }
@@ -453,6 +455,30 @@ export function renderMedia(asset: MediaAsset, onAspect?: (aspect: number) => vo
     box.append(mediaIconSvg("audio", 20), document.createTextNode(asset.name));
     return box;
   }
+  if (asset.kind === "pdf" && asset.url && !opts.interactive) {
+    const wrap = document.createElement("div");
+    wrap.className = "pdf-thumb";
+    const img = document.createElement("img");
+    img.src = `${asset.url}/pdf/page/1?thumb=1`;
+    img.alt = asset.name;
+    img.decoding = "async";
+    img.draggable = false;
+    img.addEventListener("load", () => {
+      if (img.naturalWidth && img.naturalHeight) onAspect?.(img.naturalWidth / img.naturalHeight);
+    });
+    img.addEventListener("error", () => {
+      wrap.classList.add("is-fallback");
+      const fb = document.createElement("div");
+      fb.className = "file-box pdf-thumb-fallback";
+      const badge = document.createElement("span");
+      badge.className = "pdf-thumb-badge";
+      badge.textContent = t("fullscreen.kind.pdf");
+      fb.append(mediaIconSvg("file", 20), badge, document.createTextNode(asset.name));
+      wrap.replaceChildren(fb);
+    });
+    wrap.appendChild(img);
+    return wrap;
+  }
   if ((asset.kind === "image" || asset.kind === "svg") && asset.url) {
     const img = document.createElement("img");
     img.src = asset.url;
@@ -530,6 +556,20 @@ export interface FullscreenEls {
   compareBtn?: HTMLButtonElement | null;
   zoomResetBtn: HTMLButtonElement;
   zoomVal: HTMLElement;
+  pdfBar?: HTMLElement | null;
+  pdfPrevBtn?: HTMLButtonElement | null;
+  pdfNextBtn?: HTMLButtonElement | null;
+  pdfPageLabel?: HTMLElement | null;
+  pdfOpenLink?: HTMLAnchorElement | null;
+}
+
+interface PdfMetaPayload {
+  ok?: boolean;
+  pages?: number;
+  totalPages?: number;
+  truncated?: boolean;
+  renderer?: string;
+  aspect?: number;
 }
 
 export interface FullscreenOpenOptions {
@@ -547,6 +587,11 @@ export class FullscreenController {
   private compareA = 0;
   private compareB = 1;
   private comparePct = 50;
+  private pdfPage = 1;
+  private pdfTotalPages = 0;
+  private pdfFallback = false;
+  private pdfLoadSeq = 0;
+  private pdfPreloaded = new Set<string>();
   /** User override from 縦横切替. null = automatic. */
   private manualRotate: boolean | null = null;
   rotated = false;
@@ -568,6 +613,17 @@ export class FullscreenController {
     this.els.nextBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       this.next();
+    });
+    this.els.pdfPrevBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.prevPdfPage();
+    });
+    this.els.pdfNextBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.nextPdfPage();
+    });
+    this.els.pdfOpenLink?.addEventListener("click", (e) => {
+      e.stopPropagation();
     });
   }
 
@@ -591,18 +647,36 @@ export class FullscreenController {
     return this.card?.media[this.index] ?? null;
   }
 
+  get isPdfMode(): boolean {
+    if (this.compareMode) return false;
+    const m = this.currentMedia;
+    return !!m && m.kind === "pdf" && !!m.url;
+  }
+
+  get currentPdfPage(): number {
+    return this.pdfPage;
+  }
+
+  get currentPdfTotalPages(): number {
+    return this.pdfTotalPages;
+  }
+
   get hasPrev(): boolean {
+    if (this.isPdfMode && !this.pdfFallback && this.pdfPage > 1) return true;
     return this.totalMedia > 1 && this.index > 0;
   }
 
   get hasNext(): boolean {
+    if (this.isPdfMode && !this.pdfFallback && this.pdfTotalPages > 1 && this.pdfPage < this.pdfTotalPages) return true;
     return this.totalMedia > 1 && this.index < this.totalMedia - 1;
   }
 
   get isZoomableMedia(): boolean {
     if (this.compareMode) return false;
     const m = this.currentMedia;
-    return !!m && (m.kind === "image" || m.kind === "svg" || m.kind === "animated-svg");
+    if (!m) return false;
+    if (m.kind === "pdf") return !this.pdfFallback && !!m.url;
+    return m.kind === "image" || m.kind === "svg" || m.kind === "animated-svg";
   }
 
   get isCompareMode(): boolean {
@@ -664,6 +738,16 @@ export class FullscreenController {
     if (!this.canCompare) return;
     resetCompareDrag();
     this.compareMode = !this.compareMode;
+    if (this.compareMode && this.card) {
+      // Start with the image the owner actually opened, even in a mixed strip.
+      const images = comparableImages(this.card.media);
+      const active = images.findIndex(entry => entry.mediaIndex === this.index);
+      if (active >= 0 && active !== this.compareA && active !== this.compareB) {
+        this.compareA = active;
+        this.compareB = (active + 1) % images.length;
+        this.comparePct = 50;
+      }
+    }
     this.manualRotate = null;
     this.renderSlide();
     this.onSlideChange?.();
@@ -682,11 +766,202 @@ export class FullscreenController {
   }
 
   prev(): boolean {
+    if (this.isPdfMode && !this.pdfFallback && this.pdfPage > 1) {
+      return this.goPdfPage(this.pdfPage - 1);
+    }
     return this.go(this.index - 1);
   }
 
   next(): boolean {
+    if (this.isPdfMode && !this.pdfFallback && this.pdfTotalPages > 1 && this.pdfPage < this.pdfTotalPages) {
+      return this.goPdfPage(this.pdfPage + 1);
+    }
     return this.go(this.index + 1);
+  }
+
+  prevPdfPage(): boolean {
+    if (!this.isPdfMode || this.pdfFallback || this.pdfPage <= 1) return false;
+    return this.goPdfPage(this.pdfPage - 1);
+  }
+
+  nextPdfPage(): boolean {
+    if (!this.isPdfMode || this.pdfFallback || this.pdfTotalPages <= 1 || this.pdfPage >= this.pdfTotalPages) return false;
+    return this.goPdfPage(this.pdfPage + 1);
+  }
+
+  goPdfPage(targetPage: number): boolean {
+    const media = this.currentMedia;
+    if (!this.isPdfMode || this.pdfFallback || !media || !media.url) return false;
+    const total = Math.max(1, this.pdfTotalPages);
+    const clamped = Math.max(1, Math.min(total, targetPage));
+    if (clamped === this.pdfPage) return false;
+    this.pdfPage = clamped;
+    const seq = ++this.pdfLoadSeq;
+    this.mountPdfPageImage(media, clamped, seq, false);
+    this.syncPdfBar(media);
+    this.syncNavButtons();
+    this.setZoom(1, 0, 0);
+    this.setStage(0, 0, 0, false);
+    this.onSlideChange?.();
+    this.preloadPdfPage(media, clamped + 1);
+    return true;
+  }
+
+  private hidePdfBar(): void {
+    if (this.els.pdfBar) this.els.pdfBar.hidden = true;
+    this.pdfFallback = false;
+    this.pdfPage = 1;
+    this.pdfTotalPages = 0;
+  }
+
+  private syncPdfBar(media: MediaAsset, loading = false): void {
+    const bar = this.els.pdfBar;
+    if (!bar) return;
+    bar.hidden = false;
+    if (this.els.pdfOpenLink && media.url) {
+      this.els.pdfOpenLink.href = media.url;
+      this.els.pdfOpenLink.textContent = t("fullscreen.pdfOpen");
+    }
+    if (this.els.pdfPageLabel) {
+      if (loading) {
+        this.els.pdfPageLabel.textContent = t("fullscreen.pdfLoading");
+      } else if (this.pdfFallback || this.pdfTotalPages <= 0) {
+        this.els.pdfPageLabel.textContent = t("fullscreen.kind.pdf");
+      } else {
+        this.els.pdfPageLabel.textContent = t("fullscreen.pdfPageOf", { page: this.pdfPage, total: this.pdfTotalPages });
+      }
+    }
+    const disableNav = loading || this.pdfFallback || this.pdfTotalPages <= 1;
+    if (this.els.pdfPrevBtn) this.els.pdfPrevBtn.disabled = disableNav || this.pdfPage <= 1;
+    if (this.els.pdfNextBtn) this.els.pdfNextBtn.disabled = disableNav || this.pdfPage >= this.pdfTotalPages;
+    this.els.root.dataset.pdfPage = String(this.pdfPage);
+    this.els.root.dataset.pdfPages = String(this.pdfTotalPages);
+  }
+
+  private syncNavButtons(): void {
+    this.els.prevBtn.disabled = !this.hasPrev;
+    this.els.nextBtn.disabled = !this.hasNext;
+  }
+
+  private preloadPdfPage(media: MediaAsset, page: number): void {
+    if (!media.url || page < 1 || page > this.pdfTotalPages) return;
+    const url = `${media.url}/pdf/page/${page}`;
+    if (this.pdfPreloaded.has(url)) return;
+    if (this.pdfPreloaded.size > 64) this.pdfPreloaded.clear();
+    this.pdfPreloaded.add(url);
+    const img = new Image();
+    img.decoding = "async";
+    img.src = url;
+  }
+
+  private showPdfFallback(media: MediaAsset, reason: string): void {
+    this.pdfFallback = true;
+    this.pdfTotalPages = 0;
+    const box = document.createElement("div");
+    box.className = "fs-pdf-fallback";
+    box.setAttribute("data-testid", "fs-pdf-fallback");
+    const iconWrap = document.createElement("div");
+    iconWrap.className = "fs-pdf-fallback-ico";
+    iconWrap.appendChild(mediaIconSvg("file", 32));
+    const title = document.createElement("h3");
+    title.className = "fs-pdf-fallback-name";
+    title.textContent = media.name;
+    const msg = document.createElement("p");
+    msg.className = "fs-pdf-fallback-msg";
+    const key =
+      reason === "none"
+        ? "fullscreen.pdfFallback.none"
+        : reason === "too_large"
+          ? "fullscreen.pdfFallback.too_large"
+          : reason === "encrypted"
+            ? "fullscreen.pdfFallback.encrypted"
+            : "fullscreen.pdfFallback.error";
+    msg.textContent = t(key);
+    box.append(iconWrap, title, msg);
+    if (media.url) {
+      const link = document.createElement("a");
+      link.className = "fs-pill accent fs-pdf-fallback-link";
+      link.href = media.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = t("fullscreen.pdfOpen");
+      link.addEventListener("click", (e) => e.stopPropagation());
+      box.appendChild(link);
+    }
+    this.els.frame.replaceChildren(box);
+    this.syncPdfBar(media, false);
+    this.syncNavButtons();
+    this.setZoom(1, 0, 0);
+    this.applyRotation();
+  }
+
+  private mountPdfPageImage(media: MediaAsset, page: number, seq: number, isInitialLoad: boolean): { isLoaded: () => boolean } {
+    let loaded = false;
+    const wrap = document.createElement("div");
+    wrap.className = "fs-pdf-page-wrap";
+    const img = document.createElement("img");
+    img.className = "fs-pdf-page-img";
+    img.src = `${media.url}/pdf/page/${page}`;
+    img.alt = `${media.name} (${page})`;
+    img.decoding = "async";
+    img.draggable = false;
+    img.addEventListener("load", () => {
+      if (seq !== this.pdfLoadSeq || !this.isOpen || this.currentMedia !== media) return;
+      loaded = true;
+      if (img.naturalWidth && img.naturalHeight) {
+        this.aspect = img.naturalWidth / img.naturalHeight;
+        this.applyRotation();
+      }
+    });
+    img.addEventListener("error", () => {
+      if (seq !== this.pdfLoadSeq || !this.isOpen || this.currentMedia !== media) return;
+      if (isInitialLoad && this.pdfFallback) return;
+      this.showPdfFallback(media, "error");
+    });
+    wrap.appendChild(img);
+    this.els.frame.replaceChildren(wrap);
+    return { isLoaded: () => loaded };
+  }
+
+  private openPdfSlide(media: MediaAsset): void {
+    const seq = ++this.pdfLoadSeq;
+    this.pdfPage = 1;
+    this.pdfTotalPages = 1;
+    this.pdfFallback = false;
+    this.syncPdfBar(media, true);
+    const page1 = this.mountPdfPageImage(media, 1, seq, true);
+    void fetch(`${media.url}/pdf`, { headers: { Accept: "application/json" } })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as PdfMetaPayload;
+      })
+      .then((meta) => {
+        if (seq !== this.pdfLoadSeq || !this.isOpen || this.currentMedia !== media) return;
+        const renderer = String(meta.renderer ?? "");
+        const pages = Number(meta.pages ?? 0);
+        if (renderer === "none" || renderer === "too_large" || renderer === "encrypted" || renderer === "invalid" || !Number.isInteger(pages) || pages <= 0) {
+          this.showPdfFallback(media, renderer || "error");
+          return;
+        }
+        this.pdfTotalPages = pages;
+        if (typeof meta.aspect === "number" && Number.isFinite(meta.aspect) && meta.aspect > 0 && !page1.isLoaded()) {
+          this.aspect = meta.aspect;
+          this.applyRotation();
+        }
+        this.syncPdfBar(media, false);
+        this.syncNavButtons();
+        this.updateRotBounds();
+        this.preloadPdfPage(media, 2);
+      })
+      .catch(() => {
+        if (seq !== this.pdfLoadSeq || !this.isOpen || this.currentMedia !== media) return;
+        if (!page1.isLoaded()) {
+          this.showPdfFallback(media, "error");
+        } else {
+          this.syncPdfBar(media, false);
+          this.syncNavButtons();
+        }
+      });
   }
 
   private renderSlide(): void {
@@ -702,7 +977,9 @@ export class FullscreenController {
       this.els.compareBtn.textContent = this.compareMode && canCmp ? t("fullscreen.single") : t("fullscreen.compare");
     }
     this.els.frame.replaceChildren();
+    ++this.pdfLoadSeq;
     if (this.compareMode && canCmp) {
+      this.hidePdfBar();
       const [aIdx, bIdx] = resolveComparePair(cmpImgs.length, this.compareA, this.compareB);
       this.compareA = aIdx;
       this.compareB = bIdx;
@@ -758,29 +1035,46 @@ export class FullscreenController {
       return;
     }
     if (media) {
-      const canRotate = media.kind === "image" || media.kind === "svg" || media.kind === "animated-svg";
-      this.aspect = media.aspect;
-      this.els.frame.appendChild(
-        renderMedia(
-          media,
-          (a) => {
-            this.aspect = a;
-            this.applyRotation();
-          },
-          { interactive: true },
-        ),
-      );
-      this.els.frame.setAttribute("aria-label", `${card.title}（${media.name}）`);
-      this.els.frame.dataset.kind = media.kind;
-      this.els.root.dataset.mediaKind = media.kind;
-      this.els.counter.textContent = `${this.index + 1} / ${total}`;
-      this.els.counter.hidden = false;
-      this.els.kindBadge.textContent = mediaKindLabel(media.kind);
-      this.els.kindBadge.hidden = false;
-      this.els.title.textContent = media.name;
-      this.els.rotateBtn.hidden = !canRotate;
-      this.els.hint.textContent = total > 1 ? t("fullscreen.hintMulti") : canRotate ? t("fullscreen.hintRotate") : t("fullscreen.hintClose");
+      if (media.kind === "pdf" && media.url) {
+        this.aspect = media.aspect;
+        this.els.frame.setAttribute("aria-label", `${card.title}（${media.name}）`);
+        this.els.frame.dataset.kind = "pdf";
+        this.els.root.dataset.mediaKind = "pdf";
+        this.els.counter.textContent = `${this.index + 1} / ${total}`;
+        this.els.counter.hidden = false;
+        this.els.kindBadge.textContent = mediaKindLabel(media.kind);
+        this.els.kindBadge.hidden = false;
+        this.els.title.textContent = media.name;
+        this.els.rotateBtn.hidden = false;
+        this.els.hint.textContent = t("fullscreen.pdfHint");
+        this.openPdfSlide(media);
+      } else {
+        this.hidePdfBar();
+        const canRotate = media.kind === "image" || media.kind === "svg" || media.kind === "animated-svg";
+        this.aspect = media.aspect;
+        this.els.frame.appendChild(
+          renderMedia(
+            media,
+            (a) => {
+              this.aspect = a;
+              this.applyRotation();
+            },
+            { interactive: true },
+          ),
+        );
+        this.els.frame.setAttribute("aria-label", `${card.title}（${media.name}）`);
+        this.els.frame.dataset.kind = media.kind;
+        this.els.root.dataset.mediaKind = media.kind;
+        this.els.counter.textContent = `${this.index + 1} / ${total}`;
+        this.els.counter.hidden = false;
+        this.els.kindBadge.textContent = mediaKindLabel(media.kind);
+        this.els.kindBadge.hidden = false;
+        this.els.title.textContent = media.name;
+        this.els.rotateBtn.hidden = !canRotate;
+        this.els.hint.textContent = total > 1 ? t("fullscreen.hintMulti") : canRotate ? t("fullscreen.hintRotate") : t("fullscreen.hintClose");
+      }
     } else {
+      this.hidePdfBar();
       this.aspect = window.innerWidth / Math.max(1, window.innerHeight);
       this.els.frame.appendChild(textSheet(card));
       this.els.frame.setAttribute("aria-label", t("fullscreen.frameText", { title: card.title }));
@@ -830,6 +1124,16 @@ export class FullscreenController {
         img.decoding = "async";
         img.draggable = false;
         btn.appendChild(img);
+      } else if (m.kind === "pdf" && m.url) {
+        const img = document.createElement("img");
+        img.src = `${m.url}/pdf/page/1?thumb=1`;
+        img.alt = "";
+        img.decoding = "async";
+        img.draggable = false;
+        img.addEventListener("error", () => {
+          img.replaceWith(mediaIconSvg("file", 15));
+        });
+        btn.appendChild(img);
       } else {
         const iconKind = m.kind === "video" ? "video" : m.kind === "audio" ? "audio" : "file";
         btn.appendChild(mediaIconSvg(iconKind, 15));
@@ -858,6 +1162,8 @@ export class FullscreenController {
   }
 
   close(): void {
+    ++this.pdfLoadSeq;
+    this.hidePdfBar();
     this.stopActiveMedia();
     resetCompareDrag();
     this.compareMode = false;
@@ -873,7 +1179,8 @@ export class FullscreenController {
 
   toggleRotate(): void {
     const kind = this.els.frame.dataset.kind;
-    if (kind !== "image" && kind !== "svg" && kind !== "animated-svg") return;
+    const canRotate = kind === "image" || kind === "svg" || kind === "animated-svg" || (kind === "pdf" && !this.pdfFallback);
+    if (!canRotate) return;
     this.manualRotate = !this.rotated;
     const f = this.els.frame;
     f.classList.add("turning");
@@ -907,7 +1214,7 @@ export class FullscreenController {
 
   private applyRotation(): void {
     const kind = this.els.frame.dataset.kind;
-    const canRotate = kind === "image" || kind === "svg" || kind === "animated-svg";
+    const canRotate = kind === "image" || kind === "svg" || kind === "animated-svg" || (kind === "pdf" && !this.pdfFallback);
     const auto = canRotate && shouldRotate(this.aspect, window.innerWidth, window.innerHeight);
     this.rotated = canRotate ? (this.manualRotate ?? auto) : false;
     this.els.frame.classList.toggle("rot", this.rotated);

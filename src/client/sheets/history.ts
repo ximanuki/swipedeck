@@ -3,12 +3,14 @@
 
 import { isValidBotName } from "../../shared/bot-name";
 import type { HistoryKind, HistoryRecord, HistorySource } from "../../shared/types";
+import { receiptView } from "../codex-receipt";
 import { fetchHistory } from "../api";
 import { avatarImg } from "../avatars";
 import { t } from "../i18n";
 import { bindBackdropDismiss } from "../backdrop";
 import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
 import { $ } from "../dom";
+import { icon } from "../icons";
 import { hideSheet, registerSheet, showSheet } from "./base";
 
 const SOURCE_LABEL: Record<HistorySource, string> = { orca: "Orca", inbox: "Inbox", sandbox: "" };
@@ -60,6 +62,7 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
   kind.textContent = t(KIND_KEY[r.kind]);
   sum.append(kind, document.createTextNode(` ${r.summary}`));
   li.append(head, title, sum);
+  if (r.codexReceipt) li.append(receiptView(r.codexReceipt));
   if (r.source === "inbox") {
     const askId = extractInboxAskId(r.cardId);
     if (askId) {
@@ -74,7 +77,6 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
 
 /** Fills `list` with the records (or an empty-state row). */
 export function renderHistoryList(list: HTMLElement, items: HistoryRecord[], now = Date.now()): void {
-  historyItems = items;
   list.replaceChildren();
   if (!items.length) {
     const li = document.createElement("li");
@@ -86,40 +88,112 @@ export function renderHistoryList(list: HTMLElement, items: HistoryRecord[], now
   for (const r of items) list.appendChild(historyRow(r, now));
 }
 
-/** Loads and renders; returns the records (empty on failure, with the error shown in `list`). */
-export async function loadHistoryInto(list: HTMLElement, limit = 20): Promise<HistoryRecord[]> {
-  try {
-    const { items } = await fetchHistory(limit);
-    renderHistoryList(list, items);
-    return items;
-  } catch (e) {
-    const li = document.createElement("li");
-    li.className = "hist-empty";
-    li.textContent = t("history.failed", { err: (e as Error).message });
-    list.replaceChildren(li);
-    return [];
+let request = 0;
+
+export function filterHistory(items: HistoryRecord[], query: string): HistoryRecord[] {
+  const terms = query.normalize("NFKC").toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return items;
+  return items.filter((r) => {
+    const s = [r.agent, "#" + r.itemNumber, r.title, r.summary, r.codexReceipt?.response, r.cardId, t(KIND_KEY[r.kind])].join(" ").normalize("NFKC").toLowerCase();
+    return terms.every((term) => s.includes(term));
+  });
+}
+
+function historyNotice(kind: "busy" | "failed" | "empty" | "noMatch", note?: string) {
+  const list = $("historyList");
+  const message = document.createElement("li");
+  message.className = "hist-empty";
+  message.setAttribute("role", kind === "failed" ? "alert" : "status");
+  const caption = document.createElement("span");
+  caption.textContent = kind === "failed" ? t("history.failed", { err: note ?? "" })
+    : t(kind === "empty" ? "history.empty" : kind === "busy" ? "history.loading" : "history.noMatch");
+  message.append(icon(kind === "failed" ? "disconnect" : kind === "noMatch" ? "search" : "history"), caption);
+  if (kind === "failed" || kind === "noMatch") {
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "btn paper";
+    action.textContent = t(kind === "failed" ? "queue.retry" : "history.removeSearch");
+    action.addEventListener("click", () => {
+      if (kind === "failed") { void openHistory(); return; }
+      const input = $("historySearch") as HTMLInputElement;
+      input.value = "";
+      input.focus();
+      showResults();
+    });
+    message.append(action);
   }
+  list.replaceChildren(message);
+}
+
+function showResults(): void {
+  const list = $("historyList");
+  const matches = filterHistory(historyItems, ($("historySearch") as HTMLInputElement).value);
+  $("historyCount").textContent = t("history.count", { n: matches.length });
+  $("historyCount").hidden = !historyItems.length;
+  $("historySearch").parentElement!.hidden = !historyItems.length;
+  if (matches.length) renderHistoryList(list, matches);
+  else historyNotice(historyItems.length ? "noMatch" : "empty");
+  if (list.parentElement) list.parentElement.scrollTop = 0;
 }
 
 export async function openHistory(): Promise<void> {
   if (!historyBackdrop) return;
-  showSheet(historyBackdrop);
-  const list = $("historyList");
-  list.replaceChildren();
-  const loading = document.createElement("li");
-  loading.className = "hist-empty";
-  loading.textContent = t("load.queue");
-  list.appendChild(loading);
-  await loadHistoryInto(list);
+  const generation = ++request;
+  const input = $("historySearch") as HTMLInputElement;
+  input.value = "";
+  input.disabled = true;
+  historyItems = [];
+  if (historyBackdrop.hidden) showSheet(historyBackdrop);
+  input.parentElement!.hidden = true;
+  $("historyCount").hidden = true;
+  historyNotice("busy");
+  try {
+    const { items } = await fetchHistory(100);
+    if (generation !== request || historyBackdrop.hidden) return;
+    historyItems = items;
+    input.disabled = false;
+    showResults();
+    // A receipt may have advanced while the first request was in flight.
+    if (items.some(r => r.codexReceipt && !r.codexReceipt.completedAt && !r.codexReceipt.issue)) void updateHistoryReceipts();
+  } catch (e) {
+    if (generation === request && !historyBackdrop.hidden) historyNotice("failed", (e as Error).message);
+  }
+}
+
+let update = 0;
+/** Refresh just the changing rows. Keep query, keyboard focus and scroll position. */
+export async function updateHistoryReceipts(): Promise<void> {
+  if (!historyBackdrop || historyBackdrop.hidden || !historyItems.some(r => r.codexReceipt)) return;
+  const version = ++update, generation = request;
+  try {
+    const { items } = await fetchHistory(100);
+    if (generation !== request || version !== update || historyBackdrop.hidden) return;
+    const latest = new Map(items.map(row => [row.id, row.codexReceipt]));
+    const list = $("historyList");
+    const search = ($("historySearch") as HTMLInputElement).value;
+    const before = filterHistory(historyItems, search);
+    for (const [index, row] of before.entries()) {
+      const r = latest.get(row.id);
+      if (!r || JSON.stringify(row.codexReceipt) === JSON.stringify(r)) continue;
+      const current = list.children[index]?.querySelector(".codex-receipt");
+      current?.replaceWith(receiptView(r));
+    }
+    for (const row of historyItems) {
+      const r = latest.get(row.id);
+      if (r) row.codexReceipt = r;
+    }
+    if (filterHistory(historyItems, search).length !== before.length) showResults();
+  } catch { /* Keep the last confirmed receipt. Reconnect will refresh it. */ }
 }
 
 export function initHistorySheet(): HTMLElement {
   historyBackdrop = registerSheet($("historyBackdrop"));
+  $("historySearch").addEventListener("input", showResults);
   $("qzHistory").addEventListener("click", () => void openHistory());
   $("historyClose").addEventListener("click", () => hideSheet(historyBackdrop!));
   bindBackdropDismiss(historyBackdrop, () => hideSheet(historyBackdrop!));
   document.addEventListener("swipedeck:locale", () => {
-    if (!historyBackdrop?.hidden) renderHistoryList($("historyList"), historyItems);
+    if (!historyBackdrop?.hidden && !($("historySearch") as HTMLInputElement).disabled) showResults();
   });
   return historyBackdrop;
 }

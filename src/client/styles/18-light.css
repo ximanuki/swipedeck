@@ -1,0 +1,191 @@
+/* C · Dawn. A milky sheet refracts the warmer light behind the controls. */
+html[data-design="dawn"][data-scheme="ink"][data-mode="light"] {
+  --canvas: #E3EBF2;
+  --ink-primary: #16171A;
+  --ink-secondary: #42444A;
+  --ink-muted: #555963;
+  --card: #FAFAFB;
+  --cta-ink: #FEFEFF;
+  --cta-bg: #181A20;
+  --glass: rgb(250 251 253 / 65%);
+  --glass-active: rgb(255 255 255 / 74%);
+  --glass-stroke: rgb(255 255 255 / 82%);
+  --active-surface: #D8DFE8;
+  --surface-rail: #E8EBEF;
+  --selection: #0F55B2;
+  --material: radial-gradient(ellipse 56% 37% at 69% 89%,#E39A60 0%,#EAB088 38%,transparent 91%),
+    radial-gradient(ellipse 67% 45% at 23% 49%,#ABBFC1 0%,transparent 87%),
+    linear-gradient(155deg, #DFE4EC 0%,#CAD0D8 64%,#BAB3AE 100%);
+  --card-pad: 17px 21px;
+  --opt-gap: 8px;
+  --headline-size: clamp(23px,6.2vw,31px);
+  .app .card, .app .queue-zero {
+    border-radius: calc(32px * var(--corner-k));
+    corner-shape: var(--corner-curve);
+    border: 1px solid rgb(255 255 255 / 70%);
+    background: linear-gradient(176deg,rgb(255 255 255 / 78%) 0%, rgb(253 253 254 / 66%) 48%, rgb(251 249 247 / 38%) 95%);
+    backdrop-filter: blur(28px) saturate(105%);
+    box-shadow: inset 0 1px 1px rgb(255 255 255 / 90%), inset 1px 1px 5px rgb(255 255 255 / 70%), 0 15px 48px rgb(41 49 73 / 13%);
+  }
+  .app .arena { padding: 9px 16px 16px; }
+  .app .top { margin-bottom: 0; padding-inline: 16px; }
+  .card-head .agent-symbol {
+    display: grid; height: 40px; width: 40px; corner-shape: var(--corner-curve);
+    border-radius: calc(12px * var(--corner-k)); color: white;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 50%), 0 3px 8px rgb(0 69 168 / 12%);
+    background: linear-gradient(155deg,#65ADFF,#2377E3);
+  }
+  .agent-symbol .line-icon { width: 23px; height: 23px; }
+  .card-head .bot-chip { font-size: 14px; font-weight: 540; }
+  .card .l1-decide { margin-top: 12px; font-weight: 570; line-height: 1.38; }
+  .card .l1-row { line-height: 1.48; color: #42454A; }
+  .card.focused .opts { margin-top: auto; gap: 8px; }
+  .card.focused .opt {
+    min-height: 47px; padding-block: 10px; padding-inline: 10px;
+    background: rgb(44 53 65 / 9%);
+    border: 1px solid transparent; border-radius: 100px; corner-shape: var(--corner-curve-pill);
+    position: relative;
+  }
+  .card.focused .opt .opt-label { font-weight: 490; font-size: calc(15px * var(--font-scale)); }
+  .card.focused .opt.is-selected {
+    color: #111519; background: var(--glass-active);
+    border: 1px solid #FFFFFF; box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 6px 12px rgb(40 43 53 / 6%);
+  }
+  .card.focused .opt-head { justify-content: center; text-align: center; }
+  .card.focused .opt-head-r { margin: 0; }
+  .card.focused .opt-head-r:not(:has(.no,.opt-rec)) { display: none; }
+  .card.focused .opt-radio { position: absolute; right: 14px; color: var(--selection); }
+  .card.focused .opt.is-selected { padding-inline: 34px; }
+  .card .card-confirm-bar { box-shadow: 0 4px 12px rgb(16 28 51 / 14%); }
+  .card .card-in-switcher { height: 30px; }
+  .app .dock-grid { border-radius: 60px; background: rgb(251 251 252 / 49%); padding: 5px; height: 59px; backdrop-filter: blur(23px); box-shadow: inset 0 1px 0 rgb(255 255 255 / 63%); }
+  .app .dock-btn { color: #24272A; }
+  .app .dock-btn:enabled:hover { border-radius: 100px; background: rgb(255 255 255 / 52%); }
+  .top .sample-tag { color: var(--ink-secondary); }
+  .undo-toast { bottom: calc(78px + var(--sab)); }
+  body.undo-open .app .arena { padding-bottom: 78px; }
+  @media (min-width: 900px) {
+    --card-pad: 29px 34px;
+    --headline-size: clamp(31px,4.35vh,42px);
+    --material: radial-gradient(ellipse 36% 61% at 80% 103%,#D18A59,#EDBA9D 42%,transparent 81%), radial-gradient(ellipse 49% 57% at 34% 30%,#ACC3C9 0%,transparent 87%), linear-gradient(155deg, #DCE3EF,#CBCFD9 64%,#B5ACAC);
+    --deck-width: min(753px, var(--work-area) - 88px);
+    --foot-space: 25px;
+    --top-space: 22px;
+    .app .top { padding-inline: 24px; }
+    .app .card.focused .opt { min-height: 52px; }
+    .app .card.focused .opt .opt-label { font-size: 17px; }
+    .app .card.dense { --card-pad: 16px 28px; }
+    .app .dock { padding-top: 5px; }
+    .app .dock-grid { height: 53px; max-width: 515px; }
+    .undo-toast { bottom: calc(var(--dock-height) + var(--foot-space) + 2px); }
+  }
+  @media (max-height: 780px) {
+    --card-pad: 12px 16px;
+    --top-space: 8px;
+    .app .card.focused .opts { gap: 5px; }
+    .app .card.focused .opt { min-height: 43px; padding-block: 6px; }
+    .app .arena { padding: 6px 12px 12px; }
+  }
+}
+
+/* D · Marine. Selection and confirmation share one clear blue signal. */
+html[data-design="marine"][data-scheme="ink"][data-mode="dark"] {
+  --canvas: #334D64;
+  --card: #1E2D41;
+  --material: linear-gradient(174deg,#42596D 0%,#2C4055 34%,#17283E 76%,#091323 100%);
+  --surface-rail: #172638;
+  --ink-primary: #F7FAFF;
+  --ink-secondary: #D6E0EB;
+  --ink-muted: #C0CDDB;
+  --cta-bg: #2670D2;
+  --cta-ink: #FFFFFF;
+  --selection: #90CAFF;
+  --focus-ring: #A4DAFF;
+  --selected-accent-bar: #A4DAFF;
+  --glass: rgb(15 29 44 / 50%);
+  --glass-active: #204D81;
+  --glass-stroke: #66ABFF;
+  --sheet-bg: #17263A;
+  --sheet-well-bg: #21364B;
+  --option-bg: #27384D;
+  --active-surface: #285188;
+  --option-selected-bg: #244C77;
+  --border: #374D64;
+  --border-strong: #62809E;
+  --well: #243A52;
+  --headline-size: clamp(24px,6.7vw,32px);
+  .card .card-head .bot-chip { font-weight: 580; }
+  .card-head .agent-symbol { display: grid; border: 1px solid rgb(255 255 255 / 59%); border-radius: 50%; height: 32px; width: 32px; background: rgb(18 52 107 / 59%); }
+  .card-head .agent-symbol .line-icon { height: 18px; width: 18px; }
+  .card .l1-decide { font-weight: 570; letter-spacing: -.04em; }
+  .card .l1-row { font-size: calc(14px * var(--font-scale)); }
+  .card .l1 { gap: 2px; }
+  .card .opt {
+    min-height: 59px; background: rgb(120 143 166 / 19%); border: 1px solid rgb(224 237 255 / 25%);
+    padding: 16px; border-radius: calc(18px * var(--corner-k));
+  }
+  .card.focused .opts { gap: 9px; margin-top: auto; }
+  .card .opt .opt-label { font-weight: 500; }
+  .card .opt.is-selected { border: 1px solid var(--glass-stroke); background: rgb(30 95 174 / 52%); box-shadow: inset 0 0 0 1px #548FF2; }
+  .card .opt .opt-head-r { margin: 0 0 0 auto; }
+  .card .opt .opt-rec { padding: 3px 8px; font-size: 11px; font-weight: 500; border-radius: 20px; background: rgb(103 178 255 / 28%); color: #CAEEFF; }
+  .card .opt.is-selected .opt-radio { margin-left: 0; }
+  .card .card-bottom-row .card-confirm-bar { background: linear-gradient(#307DEC,#246AD6); color: white; box-shadow: inset 0 1px 0 #A3CEFF,0 7px 21px rgb(3 41 97 / 25%); }
+  .card .cc-label { font-weight: 540; }
+  .app .dock-grid { border-top: 1px solid var(--study-edge); border-radius: 0; padding-top: 7px; }
+  @media (min-width: 900px) {
+    --headline-size: clamp(34px,4.65vh,49px);
+    --deck-width: min(780px, var(--work-area) - 90px);
+    .app .dock-grid { max-width: 560px; }
+    .app .card.focused .opts { margin: auto 0; }
+  }
+  @media (max-height: 775px) {
+    .card.focused .opts { gap: 5px; }
+    .app .card.focused .opt { min-height: 46px; padding-block: 7px; }
+  }
+}
+
+/* E · Carbon. A single plane; changes to text and weight carry the interaction. */
+html[data-design="carbon"][data-scheme="ink"][data-mode="dark"] {
+  --material: radial-gradient(ellipse 105% 50% at 100% 0%,#202123,#111214 63%,#0E0F10);
+  --surface-rail: #131416;
+  --ink-primary: #F5F5F5;
+  --ink-secondary: #BBBDC2;
+  --ink-muted: #9C9FA4;
+  --cta-bg: #F4F5F6;
+  --cta-ink: #151617;
+  --selection: #F5F6F8;
+  --card-pad: 0 5px;
+  --headline-size: clamp(26px,7.2vw,34px);
+  .top .wordmark { text-transform: uppercase; font: 500 15px/1 "SD UI",sans-serif; letter-spacing: .15em; }
+  .app .card-head { padding-bottom: 5px; border-bottom: 1px solid var(--study-edge); }
+  .card-head .item-no, .in-sw-pos, .top .q-count b { font: 400 13px "SD Departure",monospace; }
+  .card .l1-decide { font-weight: 390; letter-spacing: -.024em; }
+  .card.focused .opts { gap: 0; margin-top: auto; padding-block: 0; border-top: 1px solid var(--study-edge); }
+  .card.focused .opt { background: transparent; border: 0; border-bottom: 1px solid var(--study-edge); border-radius: 0; min-height: 59px; padding-inline: 4px; }
+  .card.focused .opt .opt-label { color: var(--ink-secondary); font-weight: 400; }
+  .card.focused .opt.is-selected .opt-label { color: var(--ink-primary); font-weight: 560; }
+  .card.focused .opt .opt-head-l::before { content: ""; height: 8px; width: 8px; border-radius: 50%; border: 1px solid #919497; flex: none; margin-right: 5px; }
+  .card.focused .opt.is-selected .opt-head-l::before { background: white; border-color: white; box-shadow: 0 0 8px #FFFFFF4D; }
+  .card.focused .opt.is-selected .opt-radio { display: none; }
+  .card.focused .opt .opt-head-r { margin-left: auto; margin-right: 0; }
+  .card .card-bottom-row .card-confirm-bar { border-radius: calc(13px * var(--corner-k)); corner-shape: var(--corner-curve, round); }
+  .card .card-bottom-row .cc-hint { margin-left: auto; font: 400 13px "SD Departure",monospace; }
+  .card .card-bottom-row .card-confirm-bar { padding-inline: 20px; }
+  .card .consequence { margin-bottom: auto; }
+  .app .dock .dock-btn { flex-direction: row; gap: 6px; font-size: 12px; }
+  .app .dock .dock-btn svg { width: 17px; height: 17px; }
+  @media (min-width: 900px) {
+    --headline-size: clamp(34px,4.8vh,52px);
+    --deck-width: min(740px, var(--work-area) - 110px);
+    .card.focused .opt { min-height: 64px; }
+    .app .dock-grid { max-width: 100%; }
+  }
+  @media (max-width: 420px) {
+    .app .dock .dock-btn { flex-direction: column; font-size: 11px; }
+  }
+  @media (max-height: 780px) {
+    .app .card.focused .opt { min-height: 47px; }
+    .card .card-bottom-row .card-confirm-bar { padding-inline: 10px; }
+  }
+}

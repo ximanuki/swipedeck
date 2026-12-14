@@ -413,6 +413,8 @@ async function main(): Promise<void> {
     await page.waitForSelector("#historyBackdrop:not([hidden])");
     await page.waitForSelector("#historyList .hist-row");
     await page.locator("#historyClose").click();
+    expect(await page.locator("#settingsSheet").isVisible(), "History returns to Settings when opened from there");
+    await page.locator("#settingsClose").click();
     await gotoCard(page, codeId);
 
     const testCard = async (id: string) => gotoCard(page, id);
@@ -483,6 +485,7 @@ async function main(): Promise<void> {
         expect(await page.evaluate(() => getComputedStyle(document.getElementById("card")!).visibility !== "hidden"), `${prefix}: card visible behind History scrim`);
         await screen(page, `${prefix}-history.png`);
         await page.locator("#historyClose").click();
+        await page.locator("#settingsClose").click();
       }
     }
 
@@ -490,7 +493,11 @@ async function main(): Promise<void> {
     await testCard(created.tall!);
     await page.locator("[data-testid=card-media]").click();
     await page.waitForSelector("#fs:not([hidden])");
-    expect(await page.locator("#fs img").count() === 1, "single attached image opens in fullscreen");
+    expect(await page.locator("#fsFrame img").count() === 1, "single attached image opens in fullscreen");
+    const owner = page.locator("#fsHudTop img.bot-av");
+    expect(await owner.count() === 1 && await owner.isVisible(), "fullscreen identifies the agent separately from the attachment");
+    expect(await owner.getAttribute("data-bot") === await page.locator("#card .bot-av-card").getAttribute("data-bot"), "fullscreen sender matches the card");
+    expect(await page.locator("#fs img").count() === 2, "only the attachment and its sender are mounted");
     await page.locator("[data-testid=fs-close-btn]").click();
     expect((await page.getAttribute("[data-testid=deck-card]", "data-card-id")) === created.tall, "fullscreen close leaves card selected");
     const cdp = await context.newCDPSession(page);

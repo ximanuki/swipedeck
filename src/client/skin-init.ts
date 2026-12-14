@@ -7,6 +7,7 @@
 //   > localStorage("swipedeck.v2.prefs") (new shape, or migrated legacy { style })
 //   > migrated legacy localStorage("swipedeck.skin") > defaults.
 
+import { findSurface, SURFACE_KEY } from "./surfaces";
 import {
   cloneCustomStore,
   DEFAULT_CUSTOM_THEME,
@@ -54,6 +55,7 @@ export interface SwipedeckPrefsApi {
   densities: DensityMode[];
   fontScales: FontScale[];
   get: () => ThemePrefs;
+  standard: () => Pick<ThemePrefs, "scheme" | "mode">;
   set: (partial: PrefsPatch, opts?: { animate?: boolean }) => ThemePrefs;
   resolvePalette: (prefs?: Partial<ThemePrefs>) => PaletteTokens;
   canvasColor: (scheme: ColorSchemeId, mode: ThemeMode, custom?: Partial<CustomThemeStore>) => string;
@@ -142,9 +144,28 @@ function readStored(): ThemePrefs | null {
 }
 
 function initialPrefs(): ThemePrefs {
-  const base = readStored() ?? normalize({});
+  const base = snapshot(stored);
   try {
     const sp = new URLSearchParams(window.location.search);
+    // Review links are opt-in and never replace a user's saved theme.
+    let choice = sp.get("theme") ?? sp.get("design");
+    if (!choice && !sp.has("scheme") && !sp.has("style") && !sp.has("skin") && !sp.has("mode")) {
+      try { choice = window.localStorage.getItem(SURFACE_KEY); } catch { /* URL only */ }
+    }
+    if (choice === "offair") {
+      // Retired dark studio. A preview link must never replace a different saved preference.
+      choice = "night";
+      try {
+        if (window.localStorage.getItem(SURFACE_KEY) === "offair") window.localStorage.setItem(SURFACE_KEY, "night");
+      } catch { /* URL-only mode */ }
+    }
+    const design = choice === "prism" ? "night" : choice === "folio" ? "dawn" : choice === "veil" ? "mist" : choice;
+    const surface = findSurface(design === "8bit" || design === "8-bit" ? "eight" : design === "geek" ? "terminal" : design);
+    if (surface) {
+      root.setAttribute("data-design", surface.id);
+      base.scheme = "ink";
+      base.mode = surface.mode;
+    }
     const qSkin = sp.get("skin");
     if (qSkin !== null) {
       const mapped = has(LEGACY_SKIN_MAP, qSkin) ? LEGACY_SKIN_MAP[qSkin]! : null;
@@ -202,7 +223,12 @@ const CUSTOM_URL_PARAMS: ReadonlyArray<readonly [string, "canvas" | "card" | "te
 ];
 
 const root = document.documentElement;
+// A surface uses Ink tokens as a base. Keep that internal base out of
+// Standard's saved palette, including changes to sound and density in a theme.
+const stored = readStored() ?? normalize({});
+let standard = { scheme: stored.scheme, mode: stored.mode };
 let current = initialPrefs();
+if (!root.getAttribute?.("data-design")) standard = { scheme: current.scheme, mode: current.mode };
 
 function apply(prefs: ThemePrefs, animate: boolean): ThemePrefs {
   current = normalize(prefs);
@@ -227,7 +253,11 @@ function apply(prefs: ThemePrefs, animate: boolean): ThemePrefs {
     root.removeAttribute("data-surface");
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", palette.canvas);
+  const edition = findSurface(root.getAttribute?.("data-design"));
+  const active = current.scheme === "ink" && current.mode === edition?.mode;
+  if (!active && edition) root.removeAttribute("data-design");
+  const canvas = active && edition ? edition.canvas : palette.canvas;
+  if (meta) meta.setAttribute("content", canvas);
   try {
     (window as Window & { SwipedeckAndroid?: { setThemeMode?: (isDark: boolean) => void } }).SwipedeckAndroid?.setThemeMode?.(
       current.mode === "dark",
@@ -253,6 +283,7 @@ window.swipedeckPrefs = {
   densities: DENSITY_MODES.slice(),
   fontScales: FONT_SCALES.slice(),
   get: () => snapshot(current),
+  standard: () => ({ ...standard }),
   set(partial, opts) {
     const pc = partial?.custom;
     const next: ThemePrefs = {
@@ -270,8 +301,15 @@ window.swipedeckPrefs = {
         : current.custom,
       customEdited: partial?.customEdited ? { ...current.customEdited, ...partial.customEdited } : current.customEdited,
     };
+    const design = findSurface(root.getAttribute?.("data-design"));
+    if ((partial.scheme && partial.scheme !== "ink") ||
+      (partial.mode && design && partial.mode !== design.mode)) {
+      root.removeAttribute("data-design");
+      try { window.localStorage.removeItem(SURFACE_KEY); } catch { /* optional */ }
+    }
     const applied = apply(next, opts?.animate !== false);
-    save(applied);
+    if (!root.getAttribute?.("data-design")) standard = { scheme: applied.scheme, mode: applied.mode };
+    save({ ...applied, ...standard });
     const detail = snapshot(applied);
     window.dispatchEvent(new CustomEvent("swipedeck:prefs", { detail }));
     window.dispatchEvent(new CustomEvent("swipedeck:skin", { detail }));

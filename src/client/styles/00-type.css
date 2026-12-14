@@ -1,0 +1,51 @@
+/* Self-hosted OFL subsets. See public/brand/LICENSES.txt. */
+@font-face {
+  font-family: "SD Serif";
+  src: url("/brand/instrument.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD UI";
+  src: url("/brand/barlow.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD UI";
+  src: url("/brand/barlow-semibold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD HUD";
+  src: url("/brand/inconsolata.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+  font-stretch: 50% 200%;
+}
+@font-face {
+  font-family: "SD Text";
+  src: url("/brand/higure.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD Mincho";
+  src: url("/brand/genryu.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD Text";
+  src: url("/brand/higure-light.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}

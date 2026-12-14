@@ -550,8 +550,8 @@ describe("theme contrast of the multi controls (all schemes × modes)", () => {
     ["cta-bg", "card", 3, "checked box fill in the pill"],
     ["cta-ink", "cta-bg", 3, "check mark"],
   ];
-  test("10 themes parsed", () => {
-    expect(themes).toHaveLength(10);
+  test("12 themes parsed", () => {
+    expect(themes).toHaveLength(12);
   });
   test.each(themes.map((t) => [t.name, t] as const))("%s", (_n, t) => {
     for (const [fg, bg, min, what] of PAIRS) {

@@ -1,0 +1,55 @@
+/* I · Stack. Strong type, numbered rows and a single cyan key. */
+html[data-design="stack"][data-scheme="ink"][data-mode="light"] {
+  --canvas: #E7E6E1;
+  --card: #F4F4F3;
+  --material: radial-gradient(ellipse at center,#FFFFFF,#F1F1F0 54%,#CFD0D2 105%);
+  --ink-primary: #151517;
+  --ink-secondary: #373A3E;
+  --ink-muted: #52565E;
+  --selection: #017AAE;
+  --glass: rgb(247 248 250 / 82%);
+  --glass-active: #19191C;
+  --glass-stroke: #19191C;
+  --surface-rail: #E9E9E8;
+  --active-surface: #DDDEDF;
+  --option-bg: #EBECEC;
+  --option-selected-bg: #D9EEF5;
+  --well: #E7E8E9;
+  --border: #C6C7CA;
+  --border-strong: #A5A5A8;
+  --cta-bg: #41BDEF;
+  --cta-ink: #0B1D27;
+  --focus-ring: #007CAA;
+  --headline-size: clamp(27px,7.7vw,36px);
+  --card-pad: 0 2px;
+  --card-gap: 10px;
+  --opt-gap: 2px;
+  .app .top .q-count b { color: #12141A; font: 600 22px "SD HUD", monospace; }
+  .app .wordmark { font-weight: 780; font-size: 19px; letter-spacing: -.068em; }
+  .app .top { margin-bottom: 3px; }
+  .card .bot-chip,.card .item-no,.card .in-sw-pos,.card .cc-hint { font-family: "SD HUD", monospace; font-size: 16px; }
+  .card .card-head { margin: 0; border-top: 1px solid var(--border); min-height: 37px; }
+  .card .l1-decide { font-weight: 725; letter-spacing: -.04em; line-height: 1.23; }
+  .card .l1 { gap: 3px; }
+  .card .l1-row { line-height: 1.4; }
+  .app .card.focused .opts { margin-block: auto; }
+  .card .opt,.card .opt.is-selected {
+    border: 0; box-shadow: none; background: none; min-height: 44px; border-radius: 50px;
+    corner-shape: var(--corner-curve-pill); padding: 8px 14px;
+  }
+  .card .opt:not(.is-selected) { border-bottom: 1px solid var(--border); border-radius: 0; }
+  .card .opt.is-selected { color: #fff; background: #1D1E20; }
+  .card .opt.is-selected :is(.opt-label,.opt-radio,.opt-line,.opt-k,.opt-rec,.opt-rev,.opt-rev.no .line-icon) { color: white; }
+  .card .opt .opt-rec { font-size: 11px; }
+  .card .opt .opt-head-r { margin-left: auto; margin-right: 0; }
+  .card .opt .opt-radio { margin-left: 0; }
+  .card .opt .opt-num { display: inline-flex; font: 550 14px "SD HUD", monospace; color: var(--ink-muted); }
+  .card .opt.is-selected .opt-num { color: #64CCF7; }
+  .card .opt .opt-label { font-size: var(--fs-opt); }
+  .app .card-confirm-bar .cc-label { font-weight: 630; }
+  .app .dock-grid { height: 50px; }
+  @media (min-width: 900px) {
+    --headline-size: clamp(38px,5.15vh,54px);
+    .app .card .opts .opt { min-height: 50px; }
+  }
+}

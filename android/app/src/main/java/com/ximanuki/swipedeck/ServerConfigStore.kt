@@ -24,6 +24,15 @@ class ServerConfigStore(context: Context) {
         }
     }
 
+    fun lastDarkTone(fallback: Boolean): Boolean = prefs.getBoolean("last_dark", fallback)
+
+    fun lastCanvas(): String? = prefs.getString("last_canvas", null)
+
+    fun saveCanvas(dark: Boolean, hex: String?) {
+        val color = hex?.takeIf { Regex("^#[0-9a-fA-F]{6}$").matches(it) }
+        prefs.edit().putBoolean("last_dark", dark).putString("last_canvas", color).apply()
+    }
+
     fun getEffectiveUrl(): String? = getSavedUrl() ?: getBuildDefaultUrl()
 
     fun saveUrl(rawInput: String): ServerUrlResult {

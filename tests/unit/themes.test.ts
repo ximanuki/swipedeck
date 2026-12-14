@@ -1,4 +1,4 @@
-// Programmatic verification of SWIPEDECK Round 18 color schemes: 5 curated presets × Light/Dark
+// Programmatic verification of SWIPEDECK Round 18 color schemes: 6 curated presets × Light/Dark
 // (+ the live OKLCH Custom scheme), WCAG 2.1 AA/AAA + SC 1.4.11 Signal Red contrast, exact CSS token
 // parity with public/styles.css, the generated skin-init.js bootstrap, C1 icon/favicon,
 // zero U+2699 gear glyphs, and zero banned pink/brick washes.
@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { inflateSync } from "node:zlib";
-import { renderIcon } from "../../scripts/build";
+import { renderIcon, renderMaskableIcon } from "../../scripts/build";
 import { confirmModeFor, newCardUi } from "../../src/client/card-view";
 import { buildSandboxDeck } from "../../src/server/sandbox-deck";
 import {
@@ -104,23 +104,23 @@ function cssVarsOf(block: string): Record<string, string> {
 
 const HEX_RE = /^#[0-9A-F]{6}$/;
 
-describe("Round 18 color schemes: 5 curated presets × Light/Dark + Custom", () => {
+describe("Round 18 color schemes: 6 curated presets × Light/Dark + Custom", () => {
   const css = readFileSync(join(ROOT, "public/styles.css"), "utf8");
 
-  test("defines exactly 5 presets × 2 modes = 10 palettes, plus the custom scheme id", () => {
-    expect(PRESET_SCHEME_IDS).toEqual(["smoke", "sage", "cobalt", "sand", "plum"]);
-    expect(SCHEME_IDS).toEqual(["smoke", "sage", "cobalt", "sand", "plum", "custom"]);
+  test("defines exactly 6 presets × 2 modes = 12 palettes, plus the custom scheme id", () => {
+    expect(PRESET_SCHEME_IDS).toEqual(["smoke", "sage", "cobalt", "sand", "plum", "ink"]);
+    expect(SCHEME_IDS).toEqual(["smoke", "sage", "cobalt", "sand", "plum", "ink", "custom"]);
     expect(THEME_MODES).toEqual(["light", "dark"]);
     expect(DENSITY_MODES).toEqual(["standard", "relaxed"]);
-    expect(FONT_SCALES).toEqual(["sm", "md", "lg", "xl"]);
-    expect(FONT_SCALE_FACTORS).toEqual({ sm: 0.9, md: 1, lg: 1.15, xl: 1.3 });
+    expect(FONT_SCALES).toEqual(["xs", "sm", "md", "lg", "xl"]);
+    expect(FONT_SCALE_FACTORS).toEqual({ xs: 0.82, sm: 0.9, md: 1, lg: 1.15, xl: 1.3 });
     expect(COLOR_SCHEMES.map((s) => s.id)).toEqual([...PRESET_SCHEME_IDS]);
-    expect(COLOR_SCHEMES.map((s) => s.code)).toEqual(["01", "02", "03", "04", "05"]);
-    expect(COLOR_SCHEMES.map((s) => s.label)).toEqual(["Smoke", "Sage", "Cobalt", "Sand", "Plum"]);
+    expect(COLOR_SCHEMES.map((s) => s.code)).toEqual(["01", "02", "03", "04", "05", "06"]);
+    expect(COLOR_SCHEMES.map((s) => s.label)).toEqual(["Smoke", "Sage", "Cobalt", "Sand", "Plum", "Ink"]);
     expect(CUSTOM_SCHEME_LABEL).toBe("Custom");
     expect(SCHEME_ID_ALIASES).toEqual({ smoked: "smoke", celadon: "sage", nordic: "cobalt" });
-    expect(COLOR_SCHEMES.flatMap((s) => [s.light, s.dark])).toHaveLength(10);
-    expect(DEFAULT_PREFS).toEqual({ scheme: "smoke", mode: "light", density: "standard", fontScale: "md", sound: true, custom: cloneCustomStore(DEFAULT_CUSTOM_THEME), customEdited: { light: false, dark: false } });
+    expect(COLOR_SCHEMES.flatMap((s) => [s.light, s.dark])).toHaveLength(12);
+    expect(DEFAULT_PREFS).toEqual({ scheme: "ink", mode: "dark", density: "standard", fontScale: "md", sound: true, custom: cloneCustomStore(DEFAULT_CUSTOM_THEME), customEdited: { light: false, dark: false } });
     expect(DEFAULT_CUSTOM_THEME).toEqual({
       light: { canvas: "#F2F2F4", card: "#FFFFFF", text: "#111113", accent: "#1A427A", autoGuard: false },
       dark: { canvas: "#000000", card: "#121216", text: "#F5F5F7", accent: "#FF8A00", autoGuard: false },
@@ -131,6 +131,7 @@ describe("Round 18 color schemes: 5 curated presets × Light/Dark + Custom", () 
 
   test("spec anchor colors (canvas / card / CTA) are exactly as curated", () => {
     const anchors: Record<string, Record<string, [string, string, string, string]>> = {
+      ink: { light: ["#ECEBE8", "#FAF9F6", "#242329", "#F9F8F4"], dark: ["#080809", "#101012", "#F5EFE6", "#191719"] },
       smoke: { light: ["#D6D6D6", "#E6E6E6", "#1B1B1B", "#F2F2F2"], dark: ["#252525", "#2E2E2E", "#F2F2F2", "#141414"] },
       sage: { light: ["#D0DBD5", "#E3ECE7", "#144B3C", "#F2FAF6"], dark: ["#1A2320", "#232E2A", "#78D0B2", "#0D1915"] },
       cobalt: { light: ["#CFD7E3", "#E2E8F2", "#1A427A", "#F3F7FD"], dark: ["#1A202B", "#232B39", "#89B8FA", "#0D1522"] },
@@ -183,12 +184,12 @@ describe("Round 18 color schemes: 5 curated presets × Light/Dark + Custom", () 
     }
   }
 
-  test(":root defaults equal 01 Smoke · Light, and the Smoked Slate geometry is unconditional", () => {
+  test(":root defaults equal 06 Ink · Dark, and the Smoked Slate geometry is unconditional", () => {
     const root = cssVarsOf(/:root \{([\s\S]*?)\n\}/.exec(css)![1]!);
-    for (const [name, value] of Object.entries(paletteToCssVars(COLOR_SCHEMES[0]!.light))) expect(root[name], name).toBe(value);
+    for (const [name, value] of Object.entries(paletteToCssVars(COLOR_SCHEMES.find(s => s.id === "ink")!.dark))) expect(root[name], name).toBe(value);
     expect(root).toMatchObject({
-      "--font-display": "var(--font-sans)",
-      "--headline-weight": "750",
+      "--font-display": "var(--font-lead)",
+      "--headline-weight": "500",
       "--r-card": "18px",
       "--r-opt": "12px",
       "--r-well": "10px",
@@ -197,7 +198,7 @@ describe("Round 18 color schemes: 5 curated presets × Light/Dark + Custom", () 
       "--r-btn": "999px",
       "--r-sheet": "22px",
       "--font-scale": "1",
-      "--opt-gap": "5.5px",
+      "--opt-gap": "8px",
     });
     for (const scale of FONT_SCALES) {
       expect(css).toContain(`html[data-font-scale="${scale}"] { --font-scale: ${FONT_SCALE_FACTORS[scale]}; }`);
@@ -503,13 +504,13 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     const orcaAdapter = readFileSync(join(ROOT, "src/server/orca-adapter.ts"), "utf8");
     expect(html).toContain(`<link rel="manifest" href="/manifest.webmanifest?${V}"`);
     expect(html).toContain(`<link rel="icon" type="image/svg+xml" href="/favicon.svg?${V}"`);
-    expect(html).toContain(`<link rel="apple-touch-icon" href="/icons/icon-192.png?${V}"`);
+    expect(html).toContain(`<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?${V}"`);
     expect(html).toContain(`src="/skin-init.js?${V}"`);
     expect(html).toContain(`href="/styles.css?${V}"`);
     expect(html).toContain(`src="/dist/app.js?${V}"`);
     expect(html).toContain('data-testid="brand-mark-c1"');
     expect(html).toContain('aria-label="設定を開く"');
-    expect(html).toContain('<meta name="theme-color" content="#D6D6D6" />');
+    expect(html).toContain('<meta name="theme-color" content="#080809" />');
     // Floating 4-button capsule dock ONLY: 戻す · 辞書 · 分からん · コメント (switch + confirm live inside #card).
     const dock = /<footer class="dock" id="dock" data-testid="bottom-dock">([\s\S]*?)<\/footer>/.exec(html)![1]!;
     const ids = [...dock.matchAll(/<button[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
@@ -527,15 +528,15 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     }
     expect(cardView).toContain('btn.dataset.holdConfirm = "card";');
     expect(cardView).not.toContain("smoked-slate");
-    // Settings: 3×2 scheme grid (5 presets + Custom) + collapsible OKLCH customizer.
-    expect(html).toContain('id="schemeGrid" role="radiogroup" aria-label="カラースキーム"');
+    // Settings: scheme grid (6 presets + Custom) + collapsible OKLCH customizer.
+    expect(html).toContain('id="schemeGrid" role="radiogroup" aria-label="配色"');
     for (const id of [...PRESET_SCHEME_IDS, "custom"]) {
       expect(html).toContain(`data-scheme-opt="${id}" data-testid="scheme-opt-${id}"`);
     }
-    for (const name of ["Smoke", "Sage", "Cobalt", "Sand", "Plum", "Custom"]) expect(html).toContain(`<span class="st-style-name">${name}</span>`);
-    for (const id of ["smoke", "sage", "cobalt", "sand", "plum", "custom"]) expect(html).toContain(`data-scheme-opt="${id}" data-testid="scheme-opt-${id}"`);
-    expect(html).toContain('<span class="st-label" data-i18n="settings.colorScheme">カラースキーム</span>');
-    expect(html).toContain('<span class="st-meta" id="settingsPresetMeta">01 Smoke · LIGHT</span>');
+    for (const name of ["Smoke", "Sage", "Cobalt", "Sand", "Plum", "Ink", "Custom"]) expect(html).toContain(`<span class="st-style-name">${name}</span>`);
+    for (const id of ["smoke", "sage", "cobalt", "sand", "plum", "ink", "custom"]) expect(html).toContain(`data-scheme-opt="${id}" data-testid="scheme-opt-${id}"`);
+    expect(html).toContain('<span class="st-label" data-i18n="settings.colorScheme">配色</span>');
+    expect(html).toContain('<span class="st-meta" id="settingsPresetMeta">06 Ink · DARK</span>');
     const appCode = clientSource();
     expect(appCode).toContain("`Custom · ${modeLabel}`");
     for (const dir of ["public", "src"]) {
@@ -565,14 +566,14 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
       expect(html).toMatch(new RegExp(`data-adv-clear="${key}" data-testid="adv-${key}-clear"[^>]*hidden disabled>×</button>`));
     }
     expect(html).toContain('<select class="cs-copy" id="customCopyPreset" data-testid="custom-copy-preset" aria-label="既存案からコピー" data-i18n-aria="settings.copyPreset">');
-    for (const name of ["既存案からコピー…", "Smoke", "Sage", "Cobalt", "Sand", "Plum"]) expect(html).toContain(`">${name}</option>`);
+    for (const name of ["既存案からコピー…", "Smoke", "Sage", "Cobalt", "Sand", "Plum", "Ink"]) expect(html).toContain(`">${name}</option>`);
     expect(html).toContain('id="customSchemeReset" data-testid="custom-scheme-reset"');
     for (const dead of ["customSurfaceTint", "data-surface-chip", "data-accent-chip", "cs-range"]) expect(html.includes(dead), dead).toBe(false);
     expect(html).toContain('data-mode-opt="light" data-testid="mode-opt-light"');
     expect(html).toContain('data-mode-opt="dark" data-testid="mode-opt-dark"');
     expect(html).toContain("ライト");
     expect(html).toContain("ダーク");
-    expect(html).toContain('<span class="st-meta" data-i18n="settings.5plusCustom">5 案 + Custom</span>');
+    expect(html).toContain('<span class="st-meta" data-i18n="settings.presetsPlusCustom">6 案 + Custom</span>');
     expect(html).not.toContain("data-style-opt");
     expect(html).toContain('id="fsNavRow"');
     expect(html).not.toContain("openCommentHeader");
@@ -643,8 +644,9 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     expect(css).toMatch(/html\[data-mode="dark"\] \{\s*--needs-you-orange: #F28C28;\s*--orbit-stroke: #E0E0E0;\s*--orbit-track: rgba\(255, 255, 255, 0\.14\);/);
     expect(css).toContain("animation: orbit-spin 2.4s linear infinite;");
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.led \.orbit-arc-rot \{ animation: none; \}/);
-    // The arc is built with createElementNS only, and only for in-progress bots.
-    expect(main).toContain('if (led === "in-progress") face.appendChild(orbitArc());');
+    // A bot can work in parallel with a pending question. Paused bots never spin.
+    expect(main).toContain("const working = !bot.paused && bot.inProgress > 0;");
+    expect(main).toContain('if (working) face.appendChild(orbitArc());');
     expect(main).toContain('svg.setAttribute("viewBox", "0 0 28 28");');
     expect(main).toContain('arc.setAttribute("stroke-dasharray", "23 53");');
     expect(main).toContain('const led = n > 0 ? "needs-you" : bot.paused ? "paused" : bot.inProgress > 0 ? "in-progress" : "idle";');
@@ -742,12 +744,12 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     expect(api.densities).toEqual([...DENSITY_MODES]);
     expect(api.fontScales).toEqual([...FONT_SCALES]);
     expect(api.get()).toEqual(DEFAULT_PREFS);
-    expect(attrs.get("data-scheme")).toBe("smoke");
-    expect(attrs.get("data-mode")).toBe("light");
+    expect(attrs.get("data-scheme")).toBe("ink");
+    expect(attrs.get("data-mode")).toBe("dark");
     expect(attrs.get("data-density")).toBe("standard");
     expect(attrs.get("data-font-scale")).toBe("md");
     expect(attrs.has("data-style")).toBe(false);
-    expect(meta.content).toBe("#D6D6D6");
+    expect(meta.content).toBe("#080809");
     expect(inline.size).toBe(0);
     for (const spec of COLOR_SCHEMES) {
       expect(api.canvasColor(spec.id, "light")).toBe(spec.light.canvas);
@@ -765,7 +767,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       ["smoked-slate", "smoke"],
       ["studio-terminal", "smoke"],
       ["darkroom-silver", "sand"],
-      ["garbage", "smoke"],
+      ["garbage", "ink"],
     ];
     for (const [style, scheme] of styleCases) {
       const { api, store, attrs } = runSkinInit({
@@ -855,7 +857,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       expect(normalizeFontScale(s)).toBe(s);
       expect(parseFontScaleParam(s)).toBe(s);
     }
-    for (const bad of [null, undefined, "", "xs", "xxl", "large", "MD", 2, {}]) {
+    for (const bad of [null, undefined, "", "xxs", "xxl", "large", "MD", 2, {}]) {
       expect(isFontScale(bad)).toBe(false);
       expect(normalizeFontScale(bad)).toBe("md");
       expect(parseFontScaleParam(typeof bad === "string" ? bad : null)).toBeNull();
@@ -894,6 +896,11 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     expect(live.attrs.get("data-density")).toBe("relaxed");
     expect(live.attrs.get("data-font-scale")).toBe("xl");
     expect(JSON.parse(live.store.get(PREFS_STORAGE_KEY)!)).toMatchObject({ density: "relaxed", fontScale: "xl" });
+    live.api.set({ fontScale: "xs" }, { animate: false });
+    expect(live.api.get()).toMatchObject({ density: "relaxed", fontScale: "xs" });
+    expect(live.attrs.get("data-density")).toBe("relaxed");
+    expect(live.attrs.get("data-font-scale")).toBe("xs");
+    expect(JSON.parse(live.store.get(PREFS_STORAGE_KEY)!)).toMatchObject({ density: "relaxed", fontScale: "xs" });
     live.api.set({ fontScale: "sm" }, { animate: false });
     expect(live.api.get()).toMatchObject({ density: "relaxed", fontScale: "sm" });
     expect(live.attrs.get("data-density")).toBe("relaxed");
@@ -915,14 +922,14 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     expect(q.inline.get("--cta-bg")).toBe("#FF8A00");
 
     // Custom params without ?scheme= switch to custom (on the ?mode= polarity); ?scheme= wins when given.
-    expect(runSkinInit({ search: "?accent=%23144B3C" }).api.get()).toMatchObject({ scheme: "custom", custom: { light: { accent: "#144B3C", canvas: "#F2F2F4" } }, customEdited: { light: true } });
+    expect(runSkinInit({ search: "?mode=light&accent=%23144B3C" }).api.get()).toMatchObject({ scheme: "custom", custom: { light: { accent: "#144B3C", canvas: "#F2F2F4" } }, customEdited: { light: true } });
     expect(runSkinInit({ search: "?mode=dark&guard=1" }).api.get()).toMatchObject({ scheme: "custom", custom: { dark: { autoGuard: true } } });
-    expect(runSkinInit({ search: "?scheme=cobalt&accent=144B3C" }).api.get()).toMatchObject({ scheme: "cobalt", custom: { light: { accent: "#144B3C" } } });
+    expect(runSkinInit({ search: "?scheme=cobalt&mode=light&accent=144B3C" }).api.get()).toMatchObject({ scheme: "cobalt", custom: { light: { accent: "#144B3C" } } });
     expect(runSkinInit({ search: "?scheme=sage&mode=dark&density=relaxed" }).api.get()).toMatchObject({ scheme: "sage", mode: "dark", density: "relaxed" });
     expect(runSkinInit({ search: "?style=darkroom-silver" }).api.get().scheme).toBe("sand");
     expect(runSkinInit({ search: "?style=graphite-editorial&mode=dark" }).api.get()).toMatchObject({ scheme: "smoke", mode: "dark" });
     expect(runSkinInit({ search: "?skin=yoruneko" }).api.get()).toMatchObject({ scheme: "sand", mode: "dark" });
-    expect(runSkinInit({ search: "?scheme=bogus&mode=sepia" }).api.get()).toMatchObject({ scheme: "smoke", mode: "light" });
+    expect(runSkinInit({ search: "?scheme=bogus&mode=sepia" }).api.get()).toMatchObject({ scheme: "ink", mode: "dark" });
 
     // XSS / CSS injection: every invalid hex param is ignored and never reaches an inline style.
     const evil = [
@@ -942,7 +949,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     for (const v of x.inline.values()) expect(v).toMatch(HEX_RE);
     expect([...x.inline.values()].join(" ")).not.toMatch(/[<>;()"]|script|url|expression/i);
     // Invalid params alone never flip the scheme to custom.
-    expect(runSkinInit({ search: "?canvas=nothex&accent=zzz" }).api.get().scheme).toBe("smoke");
+    expect(runSkinInit({ search: "?canvas=nothex&accent=zzz" }).api.get().scheme).toBe("ink");
     // A valid param mixed with junk applies only the valid one.
     expect(runSkinInit({ search: "?canvas=junk&card=fff" }).api.get().custom.light).toMatchObject({ canvas: "#F2F2F4", card: "#FFFFFF" });
   });
@@ -950,7 +957,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
   test("set(): custom writes 27 inline vars synchronously per polarity; a preset clears them; { animate: false } skips the transition", () => {
     const { api, inline, attrs, classes, store, events, meta } = runSkinInit();
     const mine = { canvas: "#FFFFFF", card: "#FFFFFF", text: "#000000", accent: "#FF0000", autoGuard: false };
-    api.set({ scheme: "custom", custom: { light: mine }, customEdited: { light: true } }, { animate: false });
+    api.set({ scheme: "custom", mode: "light", custom: { light: mine }, customEdited: { light: true } }, { animate: false });
     expect(classes.has("skin-switching")).toBe(false);
     expect(inline.size).toBe(27);
     expect(inline.get("--cta-bg")).toBe("#FF0000");
@@ -1002,7 +1009,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     for (const asset of [
       `/manifest.webmanifest?${V}`,
       `/favicon.svg?${V}`,
-      `/icons/icon-192.png?${V}`,
+      `/icons/icon-maskable-192.png?${V}`,
       `/skin-init.js?${V}`,
       `/styles.css?${V}`,
       `/dist/app.js?${V}`,
@@ -1010,7 +1017,9 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       expect(html).toContain(asset);
       expect(sw).toContain(`"${asset}"`);
     }
+    expect(sw).toContain(`"/icons/icon-192.png?${V}"`);
     expect(sw).toContain(`"/icons/icon-512.png?${V}"`);
+    expect(sw).toContain(`"/icons/icon-maskable-512.png?${V}"`);
     expect(sw).toContain('cache: "reload"');
     expect(sw).toContain('cache: "no-cache"');
     expect(sw).toContain("NETWORK_FIRST_PATHS");
@@ -1029,6 +1038,8 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       `/favicon.svg?${V}`,
       `/icons/icon-192.png?${V}`,
       `/icons/icon-512.png?${V}`,
+      `/icons/icon-maskable-192.png?${V}`,
+      `/icons/icon-maskable-512.png?${V}`,
       `/skin-init.js?${V}`,
       `/styles.css?${V}`,
       `/dist/app.js?${V}`,
@@ -1047,15 +1058,16 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       theme_color: string;
       icons: Array<{ src: string; sizes: string; type: string; purpose: string }>;
     };
-    expect(manifest.name).toBe("SWIPEDECK — モバイル判断デッキ");
-    expect(manifest.short_name).toBe("SWIPEDECK");
-    expect(manifest.description).toBe("Orca の問いを親指 1 本でさばく判断デッキ PWA");
-    expect(manifest.background_color).toBe("#141416");
-    expect(manifest.theme_color).toBe("#141416");
+    expect(manifest.name).toBe("SwipeDeck");
+    expect(manifest.short_name).toBe("SwipeDeck");
+    expect(manifest.description).toBe("AI エージェントの質問をまとめて、スマホや PC から回答");
+    expect(manifest.background_color).toBe("#080809");
+    expect(manifest.theme_color).toBe("#080809");
     expect(manifest.icons).toEqual([
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/icons/icon-maskable-192.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
+      { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
       { src: "/favicon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
     ]);
 
@@ -1064,13 +1076,16 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       const width = buf.readUInt32BE(16);
       const height = buf.readUInt32BE(20);
       const idatParts: Buffer[] = [];
+      const chunkTypes: string[] = [];
       let off = 8;
       while (off < buf.length) {
         const len = buf.readUInt32BE(off);
         const type = buf.toString("ascii", off + 4, off + 8);
+        chunkTypes.push(type);
         if (type === "IDAT") idatParts.push(buf.subarray(off + 8, off + 8 + len));
         off += 12 + len;
       }
+      expect([...new Set(chunkTypes)].join(",")).toBe("IHDR,IDAT,IEND");
       const raw = inflateSync(Buffer.concat(idatParts));
       const rgba = new Uint8Array(width * height * 4);
       const stride = width * 4 + 1;
@@ -1082,13 +1097,60 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     }
 
     const fresh192 = renderIcon(192);
+    const freshMask192 = renderMaskableIcon(192);
     const disk192 = readFileSync(join(ROOT, "public/icons/icon-192.png"));
     const disk512 = readFileSync(join(ROOT, "public/icons/icon-512.png"));
+    const diskMask192 = readFileSync(join(ROOT, "public/icons/icon-maskable-192.png"));
+    const diskMask512 = readFileSync(join(ROOT, "public/icons/icon-maskable-512.png"));
     expect(disk192.equals(fresh192)).toBe(true);
+    expect(diskMask192.equals(freshMask192)).toBe(true);
 
+    // 1) Transparent "any" icons (Android PWA splash): 100% alpha=0 outer 10% margin, clean C1 bars & Signal-Red dot
     for (const [label, buf, expectedSize] of [
       ["icon-192.png", disk192, 192],
       ["icon-512.png", disk512, 512],
+    ] as const) {
+      const { width, height, rgba } = decodeFilter0RgbaPng(buf);
+      expect(width, label).toBe(expectedSize);
+      expect(height, label).toBe(expectedSize);
+
+      const total = width * height;
+      const borderBand = Math.floor(width * 0.1);
+      let creamCount = 0;
+      let redCount = 0;
+      let heroWhiteCount = 0;
+      let mutedBarCount = 0;
+
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const i = (y * width + x) * 4;
+          const r = rgba[i]!;
+          const g = rgba[i + 1]!;
+          const b = rgba[i + 2]!;
+          const a = rgba[i + 3]!;
+          if (x < borderBand || x >= width - borderBand || y < borderBand || y >= height - borderBand) {
+            expect(a, `${label} margin pixel (${x},${y}) alpha must be 0`).toBe(0);
+          }
+          if (a === 0) continue;
+          if (r >= 0xe8 && g >= 0xe2 && b >= 0xd5 && b <= 0xec && r - b >= 6) creamCount++;
+          if (a >= 240 && r - g > 60 && r - b > 60) redCount++;
+          if (a >= 240 && r >= 225 && g >= 225 && b >= 225 && Math.abs(r - b) <= 4) heroWhiteCount++;
+          if (a >= 75 && a <= 100 && r >= 225 && g >= 225 && b >= 225 && Math.abs(r - b) <= 4) mutedBarCount++;
+        }
+      }
+
+      const redPct = (redCount / total) * 100;
+      expect(creamCount, `${label} must have 0 legacy #F3EEE5 cream pixels`).toBe(0);
+      expect(redPct, `${label} red ratio=${redPct.toFixed(2)}%`).toBeGreaterThan(0.5);
+      expect(redPct, `${label} red ratio=${redPct.toFixed(2)}%`).toBeLessThan(2.5);
+      expect(heroWhiteCount / total, `${label} middle hero bar area`).toBeGreaterThan(0.03);
+      expect(mutedBarCount / total, `${label} muted upper/lower bar area`).toBeGreaterThan(0.06);
+    }
+
+    // 2) Opaque "maskable" icons (home screen + iOS apple-touch-icon): full-bleed matte graphite safe margin
+    for (const [label, buf, expectedSize] of [
+      ["icon-maskable-192.png", diskMask192, 192],
+      ["icon-maskable-512.png", diskMask512, 512],
     ] as const) {
       const { width, height, rgba } = decodeFilter0RgbaPng(buf);
       expect(width, label).toBe(expectedSize);
@@ -1109,16 +1171,13 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
           const r = rgba[i]!;
           const g = rgba[i + 1]!;
           const b = rgba[i + 2]!;
-          // Legacy cream #F3EEE5 check (warm high-luminance cream must be 0)
+          const a = rgba[i + 3]!;
           if (r >= 0xe8 && g >= 0xe2 && b >= 0xd5 && b <= 0xec && r - b >= 6) creamCount++;
-          // Surgical Signal Red dot check
           if (r - g > 60 && r - b > 60) redCount++;
-          // Bright hero middle bar (#F0F0F0)
           if (r >= 225 && g >= 225 && b >= 225 && Math.abs(r - b) <= 4) heroWhiteCount++;
-          // Muted top/bottom bars (~#606064)
           if (r >= 75 && r <= 120 && Math.abs(r - g) <= 4 && Math.abs(r - b) <= 6) mutedGrayCount++;
-          // Outer 10% maskable safe margin must stay matte dark graphite
           if (x < borderBand || x >= width - borderBand || y < borderBand || y >= height - borderBand) {
+            expect(a, `${label} margin pixel (${x},${y}) alpha must be 255`).toBe(255);
             borderLumaSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
             borderCount++;
             expect(r, `${label} margin pixel (${x},${y}) red`).toBeLessThan(40);
@@ -1190,7 +1249,7 @@ describe("Round 17: bot rail 3 states (amber dot / monochrome orbiting arc / dot
   });
   test("rail.ts keeps the data-led mapping and builds .orbit-arc with createElementNS only (zero innerHTML)", () => {
     expect(main).toContain('const led = n > 0 ? "needs-you" : bot.paused ? "paused" : bot.inProgress > 0 ? "in-progress" : "idle";');
-    expect(main).toContain('if (led === "in-progress") face.appendChild(orbitArc());');
+    expect(main).toContain('if (working) face.appendChild(orbitArc());');
     const fn = main.slice(main.indexOf("function orbitArc()"), main.indexOf("function updateRailFade()"));
     expect(fn).toContain('document.createElementNS(NS, "svg")');
     expect(fn).toContain('svg.setAttribute("viewBox", "0 0 28 28")');

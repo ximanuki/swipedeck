@@ -368,6 +368,19 @@ describe("demo preview queue carries the real faces (read only)", () => {
   });
 });
 
+test("the local review source keeps a safe avatar outside the official agent roster", () => {
+  expect(AGENT_ICON_KEYS).not.toContain("creative-fixer");
+  for (const name of ["UI-Fixer", "Creative Fixer", "CreativeFixer"]) {
+    expect(agentIconKey(name)).toBe("creative-fixer");
+  }
+  for (const theme of ["light", "dark"] as const) {
+    const svg = agentIconSvg("creative-fixer", theme)!;
+    // Agent icons use a static plate; the mascot validator requires the theme slot.
+    expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
+    expect(svg.replace('xmlns="http://www.w3.org/2000/svg"', "")).not.toMatch(/https?:|<script|<foreignObject|href=|javascript:|@import/i);
+  }
+});
+
 describe("official AI agent brand icons & Light/Dark theme variants", () => {
   test("brand-family roster order has exact 26 official brand sets with Google Antigravity and Google Gemini adjacent at top", () => {
     expect(AGENT_ICON_KEYS).toHaveLength(26);

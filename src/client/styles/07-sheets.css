@@ -48,15 +48,6 @@
   align-items: center;
   gap: 7px;
 }
-.signal-dot-inline {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--signal-red);
-  display: inline-block;
-  flex: none;
-}
 
 .dr-target { margin: 0; font-size: calc(11.5px * var(--font-scale)); color: var(--ink-secondary); line-height: 1.45; }
 .dr-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -144,7 +135,20 @@
 .btn.ink:disabled { opacity: 0.45; cursor: default; }
 .btn.paper { background: var(--sheet-well-bg); color: var(--ink-primary); border-color: var(--border); }
 
-/* Hold-to-Confirm Sheet (Zero pink/red fills — monochrome + dot + 3px sweep) */
+/* The reason and action are the hierarchy. All four edges share one border. */
+.hold-sheet:focus { outline: none; }
+.hold-sheet { max-height: 90dvh; padding: 22px 18px calc(16px + var(--sab)); gap: 14px; }
+.hold-sheet h2 { font-size: 18px; font-weight: 590; }
+.hold-sheet .hold-lead { font-size: calc(14px * var(--font-scale)); }
+.hold-sheet .hold-list { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.hold-sheet .hold-list li { padding: 12px; font-weight: 450; gap: 5px; }
+.hold-sheet .hold-list li b { font-weight: 580; }
+.hold-sheet .hold-list li .why { font-size: calc(13px * var(--font-scale)); font-weight: 440; }
+.hold-sheet .hold-btn, .hold-sheet #holdCancel { flex-shrink: 0; min-height: 46px; font-weight: 540; }
+.hold-sheet .hold-btn .hold-sweep { height: 100%; background: currentColor; opacity: .17; }
+.hold-sheet .hold-btn svg { width: 17px; height: 17px; }
+.hold-sheet #holdCancel { background: transparent; border: 0; color: var(--ink-secondary); }
+body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); color: var(--personal-cta-ink); }
 .hold-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .hold-list li {
   display: flex;
@@ -158,7 +162,6 @@
   font-size: calc(13px * var(--font-scale));
   line-height: 1.45;
 }
-.hold-list li.hard { border-left: 2.5px solid var(--signal-red); }
 .hold-list small { font-size: calc(10.5px * var(--font-scale)); color: var(--ink-muted); }
 .hold-list .why { font-size: calc(11px * var(--font-scale)); font-weight: 600; color: var(--ink-secondary); }
 .hold-note { margin: 0; font-size: calc(11.5px * var(--font-scale)); color: var(--ink-secondary); }
@@ -270,12 +273,13 @@
 
 .term-pick { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .term-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.term-chips .chip { max-width: 100%; min-height: 36px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .term-add, .lex-add { display: flex; gap: 6px; align-items: center; }
 .lex-add { flex-wrap: wrap; }
 .lex-add #lexWord { flex: 1 1 40%; }
 .lex-add #lexNoteIn { flex: 1 1 100%; order: 3; }
 .lex-where { margin: 0; font-size: 10.5px; color: var(--ink-muted); }
-.lex-msg { margin: 0; padding: 6px 10px; border-radius: calc(var(--r-well) * var(--corner-k)); corner-shape: var(--corner-curve, round); background: var(--sheet-well-bg); border: 1px solid var(--border); border-left: 2px solid var(--signal-red); color: var(--ink-primary); font-size: 11.5px; }
+.lex-msg { margin: 0; padding: 6px 10px; border-radius: calc(var(--r-well) * var(--corner-k)); corner-shape: var(--corner-curve, round); background: var(--sheet-well-bg); border: 1px solid var(--border); color: var(--ink-primary); font-size: 11.5px; }
 .lex-h small { margin-left: 6px; font-weight: 400; font-size: 10px; color: var(--ink-muted); }
 .lex-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .lex-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 11px; border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round); border: 1px solid var(--border); background: var(--sheet-well-bg); }

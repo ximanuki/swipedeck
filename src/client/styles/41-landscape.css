@@ -1,0 +1,39 @@
+/* Short phones use the full safe width. The decision and its options share
+   a scroll surface, so a vertical scroll never dispatches an answer. */
+@media (min-width: 540px) and (max-width: 899px) and (max-height: 540px) and (orientation: landscape) {
+  html body #app { max-width: 880px; }
+  html body #app .top { height: 42px; margin: 0; min-height: 42px; }
+  html body #app #arena { padding: 4px clamp(10px, 2.4vw, 21px) 1px; }
+  html body #app :is(#card,#cardUnder) { gap: 5px; }
+  html body #app :is(#card,#cardUnder) .card-head { margin: 0; min-height: 32px; height: 32px; }
+  html body #app :is(#card,#cardUnder) .card-scroll:has(> .split-question) {
+    display: grid; grid-template-columns: minmax(0,.96fr) minmax(0,1.04fr);
+    grid-template-rows: max-content; gap: 16px; align-items: start; align-content: start;
+    padding: 2px 3px; scrollbar-width: thin;
+  }
+  .split-question, .split-response { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 7px; }
+  .split-question > *, .split-response > * { min-width: 0; }
+  .split-question .l1 { padding-block: 0; }
+  html body #app :is(#card,#cardUnder) .split-question :is(.l1-decide, .seq-prompt) {
+    font-size: calc(16.5px * var(--font-scale)); line-height: 1.44; margin-bottom: 4px;
+  }
+  html body #app :is(#card,#cardUnder) .split-question .card-media { max-height: 125px; }
+  html body #app :is(#card,#cardUnder) .split-question .cm-tile { height: 64px; width: 100px; }
+  html body #app :is(#card,#cardUnder) .split-response .opts { margin-block: 0; }
+  html body #app :is(#card,#cardUnder) .split-response .opts-head { flex-wrap: wrap; padding-block: 0; }
+  html body #app :is(#card,#cardUnder) .split-response .opt { min-height: 42px; padding-inline: 10px; }
+  html body #app :is(#card,#cardUnder) .split-response .opt-label { font-size: calc(13px * var(--font-scale)); }
+  html body #app :is(#card,#cardUnder) .card-bottom-row { flex-direction: row; justify-content: space-between; gap: 18px; margin-top: 1px; }
+  html body #app :is(#card,#cardUnder) .card-bottom-row .card-confirm-bar { margin-block: 0; flex: 0 1 51%; min-height: 42px; }
+  html body #app :is(#card,#cardUnder) .card-bottom-row .card-in-switcher { flex: 1; }
+  html body #app #dock { padding-block: 0 calc(3px + var(--sab)); }
+  html body #app #dock .dock-grid { height: 40px; }
+  #app #undoToast { margin: 3px auto; }
+  #app #queueZero .qz-inner { gap: 10px; padding-block: 9px; }
+  #app #queueZero .qz-mark { display:none; }
+  #app #queueZero .status-copy { gap: 4px; }
+  #app #queueZero .qz-actions { margin: 0; }
+}
+@media (min-height: 541px) and (max-height: 720px) {
+  html body #app :is(#card,#cardUnder) .card-scroll > .l1 { order: -1; }
+}

@@ -100,34 +100,105 @@ export function annotateTerms(card: Card, entries: LexiconEntry[]): Card {
   return card;
 }
 
-/**
- * Word candidates for the "言葉が分からない" chips: the bot's glossed terms first, then ASCII
- * words, katakana words and `code` from the parts the owner reads first. Known words are skipped.
+const stripCandidateNoise = (text: string) => text
+  .replace(/https?:\/\/\S+|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[a-zA-Z0-9_-]{41,}/g, " ")
+  .replace(/^用語[:：].*$/gm, "").replace(/^(決めること|止まっているもの|安心材料)[:：]/gm, "");
+
+function questionText(prompt: string, choices: Card["choices"], more: Card["questions"][number]["more"] = []): string {
+  const items = allChoices(choices, more);
+  const parts = [prompt, ...items.map((item) => item.label)];
+  for (const c of items) {
+    parts.push(c.detail ?? "", c.plain?.effect ?? "", c.plain?.botDoes ?? "", c.plain?.youDo ?? "", c.plain?.why ?? "");
+  }
+  return stripCandidateNoise(parts.join("\n"));
+}
+
+/** Extract candidates locally even if the sender did not supply a glossary.
+ * On a sequence, a specified step gets first use of the budget. Never spend
+ * it suggesting words from a different step's choices in place of this one.
  */
-export function termCandidates(card: Card, known: string[] = [], max = 16): string[] {
+export function termCandidates(card: Card, known: string[] = [], max = 16, step?: number): string[] {
+  if (max <= 0) return [];
   const out: string[] = [];
-  const push = (w: string) => {
-    const c = cleanWord(w);
-    if (c.length < 2 || sameWord(c, card.botName) || out.some((o) => sameWord(o, c)) || known.some((k) => sameWord(k, c))) return;
-    if (/^\d+([.,]\d+)*$/.test(c)) return;
+  const seen = new Set([card.botName, ...known].map((v) => cleanWord(v).toLowerCase()));
+  const push = (word: string): void => {
+    if (out.length >= max || word.length > WORD_MAX) return;
+    const c = cleanWord(word);
+    const key = c.toLowerCase();
+    if (c.length < 2 || seen.has(key) || /^\d+([.,]\d+)*$/.test(c)) return;
+    seen.add(key);
     out.push(c);
   };
-  for (const t of card.layers.terms) push(t.word);
-  const q = card.questions[0];
-  const head = [card.layers.decide, card.layers.stopped ?? "", card.layers.reassurance ?? ""];
-  for (const qq of card.questions) {
-    head.push(qq.prompt);
-    for (const c of allChoices(qq.choices, qq.more)) head.push(c.label, c.detail ?? "");
+  const active = step === undefined || card.questions.length < 2 ? undefined : card.questions[step];
+  const head = active ? questionText(active.prompt, active.choices, active.more) :
+    card.questions.length ? card.questions.map((q) => questionText(q.prompt, q.choices, q.more)).join("\n") :
+      questionText(card.question, card.choices);
+  const layers = card.layers;
+  const overview = stripCandidateNoise([layers.decide, layers.stopped, layers.reassurance, card.title, card.gist].join("\n"));
+  const original = stripCandidateNoise(layers.original === card.body ? card.body : [layers.original, card.body].join("\n"));
+  const words = layers.terms.map((t) => t.word);
+  for (const w of words) if (!active || containsWord(head, w)) push(w);
+
+  const skip = /^(Bot|SWIPEDECK|OK|or|and|the|to|of|http|https|www)$/i;
+  const filler = /^(今回|今日|明日|最初|最後|確認|必要|選択|質問|対応|内容|入力|実物|表示|比較|原文|理由|候補|言葉|設定|項目|決定|自分|複数|上下左右|前回|一度.*)$/;
+  function scan(text: string): void {
+    if (out.length >= max) return;
+    for (const m of text.matchAll(/`([^`\n]{2,40})`/g)) push(m[1]!);
+    for (const m of text.matchAll(/[「『“]([A-Za-z][A-Za-z0-9.+#/_ -]{1,39})[」』”]/g)) push(m[1]!);
+    // A single pass keeps compounds such as 冪等性キー and A案 intact.
+    const jp: string[] = [];
+    for (const m of text.matchAll(/[\p{Script=Han}々ァ-ヴーA-Za-z0-9]+/gu)) {
+      const w = m[0];
+      if (w.length > WORD_MAX || w.length < 2) continue;
+      if (/^(?:[\p{Script=Han}々]+[ァ-ヴー]{2,}|[ァ-ヴー]{2,}[\p{Script=Han}々]{2,}|[A-Za-z][A-Za-z0-9]*[\p{Script=Han}々]+)$/u.test(w)) push(w);
+      if (out.length >= max) return;
+      // Leave inflected words to segmentation instead of truncating 見比べる to 見比.
+      if (jp.length >= 64 || !/^[\p{Script=Han}々]+$/u.test(w) || filler.test(w)) continue;
+      const following = text[m.index! + w.length];
+      if (!following || !/[ぁ-ん]/.test(following) || /[がはものにをへでとかや]/.test(following)) jp.push(w);
+    }
+    for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9]*(?:[.+#_-][A-Za-z0-9]+)*/g)) {
+      if (!skip.test(m[0])) push(m[0]);
+      if (out.length >= max) return;
+    }
+    for (const m of text.matchAll(/[ァ-ヴー・]{3,}/g)) {
+      const w = m[0].replace(/^[・ー]+|・+$/g, "");
+      if (w && !out.some(c => c.includes(w))) push(w);
+      if (out.length >= max) return;
+    }
+    for (const w of jp) push(w);
   }
-  if (!q) {
-    head.push(card.question, card.body);
-    for (const c of allChoices(card.choices)) head.push(c.label, c.detail ?? "");
-  }
-  const text = head.join("\n");
-  for (const m of text.matchAll(/`([^`\n]{2,40})`/g)) push(m[1]!);
-  for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9]*(?:[.+#_-][A-Za-z0-9]+)*/g)) {
-    if (m[0].length >= 2 && !/^(Bot|SWIPEDECK|OK|or|and|the|to|of)$/i.test(m[0])) push(m[0]);
-  }
-  for (const m of text.matchAll(/[ァ-ヴー・]{3,}/g)) push(m[0]!.replace(/^・|・$/g, ""));
-  return out.slice(0, max);
+  // The text hidden by a summary is often exactly what the reader wants to ask about.
+  if (card.erabo) scan(card.erabo.options.map(o=>o.source).join("\n"));
+  scan(head);
+
+  // In a short colloquial ask there may be no technical spelling at all.
+  // Use actual words in that question, never a fixed set of demo chips.
+  const fallback = () => {
+    const clean = head.slice(0,1200);
+    if (out.length >= 3) return;
+    if (typeof Intl.Segmenter === "function") {
+      const segmenter = new Intl.Segmenter("ja", { granularity: "word" });
+      for (const {segment, isWordLike} of segmenter.segment(clean)) {
+        if (out.length >= 3) break;
+        if (!isWordLike || !/[ぁ-ん一-龠]/.test(segment) ||
+          /^(です|ます|する|した|ない|いる|あり|これ|それ|どちら|どれ|どう|から|まで|よう|なら|はい|いいえ|だけ|して|ください)$/.test(segment)) continue;
+        if (!out.some((w) => w.includes(segment)) && !filler.test(segment)) push(segment);
+      }
+    }
+    if (out.length === 0) {
+      // All-hiragana requests still need a selectable phrase when no segmenter is available.
+      for (const line of clean.split(/[\n。！？!?、]/)) {
+        const value = line.trim();
+        if (/^[ぁ-んー]{2,20}$/.test(value) && !/^(はい|いいえ)$/.test(value)) push(value);
+        if (out.length >= 2) break;
+      }
+    }
+  };
+  if (active) fallback();
+  for (const w of words) push(w);
+  scan(overview);
+  scan(original);
+  if (!active) fallback();
+  return out;
 }

@@ -127,6 +127,13 @@ export class SnoozeStore {
     return new Set(Object.keys(this.map));
   }
 
+  /** Restore one ask, including a legacy card-wide snooze, without waking its neighbours. */
+  restore(card: { id: string; eventId?: string | undefined }): void {
+    delete this.map[snoozeKey(card)];
+    delete this.map[card.id];
+    this.save();
+  }
+
   /** Restores all snoozed cards immediately. Returns previously snoozed card IDs. */
   restoreAll(): string[] {
     const ids = Object.keys(this.map);

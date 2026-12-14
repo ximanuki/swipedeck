@@ -251,6 +251,23 @@ describe("app: providers, history, test card", () => {
     expect(demo.history.path).toBeNull();
   });
 
+  test("practice is localized and has no recommendation. External asks cannot set the practice flag", async () => {
+    const app = makeApp({ providers: "inbox" });
+    for (const locale of ["ja", "en"]) {
+      const response = await post(app, "/api/test-card?practice=" + locale, {});
+      expect(response.status).toBe(201);
+      const { cardId } = await response.json() as Json;
+      const card = ((await (await get(app, "/api/queue")).json()) as QueueResponse).cards.find((c) => c.id === cardId)!;
+      expect(card.practice).toBe(true);
+      expect(card.choices.right?.label).toBe(locale === "ja" ? "コーヒー" : "Coffee");
+      expect(card.questions[0]!.choices.right?.recommended).toBeUndefined();
+      expect(card.choices.left?.label).toBe(locale === "ja" ? "紅茶" : "Tea");
+    }
+    const incoming = await createAsk(app, { title: "Test card", agent: "SWIPEDECK", question: "Choose", options: [{ label: "Coffee" }, { label: "Tea" }], practice: true });
+    const external = ((await (await get(app, "/api/queue")).json()) as QueueResponse).cards.find((c) => c.id === incoming.cardId)!;
+    expect(external.practice).toBeUndefined();
+  });
+
   test("POST /api/test-card: CSRF protected, creates a labelled inbox card and notifies SSE clients", async () => {
     const app = makeApp();
     const noCsrf = await app.fetch(new Request(`${ORIGIN}/api/test-card`, { method: "POST", headers: { host: "127.0.0.1:4177", origin: ORIGIN, "content-type": "application/json" }, body: "{}" }));

@@ -1,0 +1,144 @@
+@font-face {
+  font-family: "SD Departure";
+  src: url("/brand/departure.woff2") format("woff2");
+  font-display: swap;
+}
+@keyframes select-mark { from { transform: scale(.78); opacity: .3; } }
+
+/* A · Night. Text is suspended in the sky, with light only on the current decision. */
+html[data-design="night"][data-scheme="ink"][data-mode="dark"] {
+  --canvas: #11151C;
+  --ink-primary: #F4FCFF;
+  --ink-secondary: #D1E1E5;
+  --ink-muted: #BBD0D8;
+  --card: #15323A;
+  --option-bg: #183840;
+  --option-selected-bg: #21454E;
+  --cta-bg: #0A1B21;
+  --cta-ink: #F5FFFF;
+  --selected-accent-bar: #A6F3FA;
+  --active-surface: #29515B;
+  --selection: #B9F8FF;
+  --surface-rail: #071720;
+  --glass: rgb(16 35 42 / 58%);
+  --glass-active: rgb(185 231 238 / 10%);
+  --glass-stroke: rgb(198 236 246 / 38%);
+  --sheet-bg: #132830;
+  --sheet-well-bg: #1C3C45;
+  --border: #38545A;
+  --border-strong: #63828A;
+  --well: #1C3C45;
+  --material: radial-gradient(ellipse at 35% 0%, #29171B 0%, transparent 38%),
+    radial-gradient(ellipse at 88% 70%, rgb(66 139 151 / 21%), transparent 44%),
+    linear-gradient(176deg,#100F15 3%,#10222A 36%,#183F48 66%,#407C8D 100%);
+  --card-gap: 17px;
+  .app::before {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset: 0;
+    background: radial-gradient(circle at 72% 16%,#fff9 .65px,transparent 1.7px),
+      radial-gradient(circle at 8% 38%,#fff7 .5px,transparent 1px),
+      radial-gradient(circle at 56% 4%,#fff6 .45px,transparent 1px),
+      radial-gradient(circle at 15% 24%,#fff8 .55px,transparent 1.4px),
+      radial-gradient(circle at 86% 42%,#fff6 .6px,transparent 1.1px),
+      radial-gradient(circle at 32% 61%,#fff6 .45px,transparent .9px);
+    background-size: 366px 514px, 551px 439px, 438px 671px, 471px 373px, 596px 555px, 412px 499px;
+    mask-image: linear-gradient(black, transparent 86%);
+  }
+  .card .card-head {
+    border: 1px solid var(--glass-stroke);
+    background: rgb(255 255 255 / 6%);
+    border-radius: 50px;
+    padding: 2px 7px 2px 17px;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
+  }
+  .card-head .agent-symbol { display: grid; height: 22px; width: 22px; }
+  .agent-symbol .line-icon { height: 18px; width: 18px; }
+  .card.focused .l1 { align-items: center; text-align: center; margin-top: auto; }
+  .card.focused .l1-decide { margin: 14px 0 15px; font-weight: 390; letter-spacing: .005em; }
+  .card.focused .evidence-tools { width: 100%; text-align: left; }
+  .card.focused .opt { border-radius: 80px; }
+  .card.focused .opts { width: 96%; align-self: center; gap: 0; }
+  .card.focused .opt-head { justify-content: center; }
+  .card.focused .opt-head-r { margin: 0; }
+  .card.focused .opt-head-r:not(:has(.no, .opt-rec)) { display: none; }
+  .card.focused .opt-label { color: var(--ink-secondary); font-weight: 400; }
+  .card.focused .opt.is-selected { background: rgb(6 21 25 / 19%); }
+  .card.focused .opt.is-selected .opt-label { color: var(--ink-primary); font-weight: 520; }
+  .card.focused .opt .opt-radio { position: absolute; right: 15px; }
+  .card.focused .opt { position: relative; padding-inline: 32px; }
+  .card.focused .consequence { margin-bottom: auto; align-items: center; text-align: center; }
+  .card .card-bottom-row .card-confirm-bar {
+    width: 82%;
+    min-height: 56px;
+    background: linear-gradient(103deg,#100F12,#102930);
+    border: 1px solid transparent;
+    box-shadow: inset -1px 0 0 rgb(236 229 197 / 75%), inset 0 1px 0 rgb(252 255 245 / 18%), 7px -3px 20px rgb(230 253 255 / 18%);
+  }
+  .card .card-confirm-bar .cc-label { font-size: 17px; font-weight: 420; }
+  .card .card-in-switcher { margin-top: 6px; }
+  .app .dock-grid {
+    background: rgb(14 78 99 / 44%); border-radius: 999px; border: 1px solid rgb(168 236 246 / 30%);
+    padding: 5px 7px; height: 60px; color: #DCFAFF;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 11%);
+  }
+  .app .dock-btn { color: #D9F8FF; font-size: 10px; }
+  .app .dock-btn:hover { background: rgb(202 246 255 / 10%); border-radius: 60px; }
+  @media (min-width: 900px) {
+    --foot-space: 26px;
+    --dock-height: 72px;
+    .app .dock-btn { font-size: 13px; }
+    .app .dock-grid { max-width: 550px; height: 54px; }
+    .app .card-bottom-row { justify-content: space-around; }
+    .app .card .card-head { width: min(100%,550px); align-self: center; }
+  }
+  @media (max-height: 790px) {
+    .app .card.dense .l1-decide { margin-top: 2px; }
+    .app .card.dense .card-bottom-row .card-confirm-bar { min-height: 48px; }
+    .card .card-in-switcher { margin-top: 0; }
+    .app .dock-grid { height: 53px; }
+  }
+}
+
+/* B · Mist. Quiet glass against a broad vertical column of light. */
+html[data-design="mist"][data-scheme="ink"][data-mode="dark"] {
+  --canvas: #252B2B;
+  --card: #303837;
+  --ink-primary: #FCFDFC;
+  --ink-secondary: #E0E4E2;
+  --ink-muted: #CFD6D3;
+  --cta-bg: #F4F7F6;
+  --cta-ink: #202625;
+  --option-bg: #383F3D;
+  --option-selected-bg: #4D5553;
+  --active-surface: #46504C;
+  --selection: #F6FAF8;
+  --glass: rgb(53 61 58 / 80%);
+  --glass-active: rgb(250 255 254 / 18%);
+  --glass-stroke: rgb(242 250 246 / 33%);
+  --surface-rail: #242C29;
+  --sheet-bg: #262C2A;
+  --sheet-well-bg: #333936;
+  --border: #484E4B;
+  --border-strong: #838A86;
+  --well: #3A423F;
+  --material: linear-gradient(to bottom, transparent 42%, rgb(164 179 171 / 18%) 68%, rgb(176 186 181 / 56%) 115%),
+    linear-gradient(96deg,#262F2D,#29302F 14%,#353D3B 33%,#242A2A 49%,#232728 75%,#262929);
+  --headline-size: clamp(25px,7.25vw,35px);
+  --card-pad: 0 5px;
+  .app .top { margin: 5px 21px 12px; padding-inline: 0; }
+  .card .card-head { min-height: 36px; }
+  .card .l1-decide { font-weight: 380; line-height: 1.4; letter-spacing: .005em; }
+  .card .l1 { gap: 1px; }
+  .card .bot-chip, .card .item-no { color: var(--ink-secondary); font-size: 13px; }
+  .q-count b, .in-sw-pos, .nav-number { font: 400 13px "SD Departure",monospace; }
+  .app .card .card-confirm-bar { box-shadow: 0 8px 18px rgb(26 34 31 / 18%); }
+  .app .dock { padding-top: 1px; }
+  .app .dock-btn { color: white; }
+  @media (min-width: 900px) {
+    --headline-size: clamp(34px,4.5vh,49px);
+    .app .top { margin: 0; padding-inline: 24px; }
+  }
+}
+@keyframes mist-light { from { opacity: .54; transform: scale(.92); } }

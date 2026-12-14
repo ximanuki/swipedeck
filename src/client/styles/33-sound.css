@@ -1,0 +1,42 @@
+.sound-stage {
+  display:flex; flex:none; position:relative; gap:8px;
+  margin:0 0 7px;
+}
+#themeEditor #edit-sound #testHold, #themeEditor #edit-sound #playPair {
+  position:relative; display:flex; gap:10px; align-items:center; justify-content:center;
+  min-height:48px; border-radius:99px; user-select:none; -webkit-user-select:none;
+  touch-action:none; -webkit-touch-callout:none; overflow:hidden;
+  background:var(--panel-active); color:var(--panel-label); font:530 14px var(--panel-type);
+}
+#themeEditor #edit-sound #testHold { flex:1; }
+#themeEditor #edit-sound #testHold > * { position:relative; z-index:1; }
+#testHold small { opacity:.8; font:440 12px var(--small-numbers,var(--font-mono)); }
+#testHold::before { content:""; position:absolute; inset:0; transform:scaleX(var(--progress,0)); transform-origin:left; background:currentColor; opacity:.23; }
+#testHold[data-state="confirmed"]::before { opacity:0; transition:opacity .2s ease-out; }
+#themeEditor #edit-sound #playPair { background:var(--panel-hit); color:var(--panel-ink); width:48px; }
+#themeEditor #soundBanks { gap:5px 7px; }
+#themeEditor #soundBanks button { min-height:42px; font-size:13px; padding-block:7px; }
+#themeEditor #soundBanks button:active { transform:scale(.987); }
+#themeEditor #effectHaptic {
+  appearance:none; width:44px; height:26px; border:0; border-radius:99px; margin:0;
+  background:color-mix(in srgb,var(--panel-ink) 24%,transparent); padding:3px; cursor:pointer;
+}
+#themeEditor #effectHaptic::after { content:""; display:block; background:white; width:20px; height:20px; border-radius:50%; box-shadow:0 2px 6px #0002; }
+#themeEditor #effectHaptic:checked { background:var(--panel-active); }
+#themeEditor #effectHaptic:checked::after { transform:translateX(18px); background:var(--panel-label); }
+#themeEditor #effectLevel { accent-color:var(--panel-active); }
+#themeEditor #edit-sound #auditionSequence[aria-pressed=true] { background:var(--panel-active); color:var(--panel-label); }
+
+.sequence-tests { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:0 0 15px; }
+#themeEditor .sequence-tests button { display:inline-flex; gap:8px; justify-content:center; align-items:center; margin:0; font-size:12px; }
+#themeEditor #edit-sound #auditionRun[aria-pressed="true"] { background:var(--panel-active); color:var(--panel-label); }
+.run-meter { display:flex; gap:2px; height:15px; align-items:end; }
+.run-meter i { width:2px; background:currentColor; border-radius:2px; opacity:.74; transition:opacity .3s,scale .37s cubic-bezier(.18,.79,.25,1.16); transform-origin:bottom; }
+.run-meter i:nth-child(1) { height:4px; }
+.run-meter i:nth-child(2) { height:6px; }
+.run-meter i:nth-child(3) { height:8px; }
+.run-meter i:nth-child(4) { height:10px; }
+.run-meter i:nth-child(5) { height:12px; }
+.run-meter i:nth-child(6) { height:14px; }
+#auditionRun[aria-pressed=true] i:not([data-on]) { opacity:.22; scale:1 .62; }
+#auditionRun i[data-on] { opacity:1; scale:1 1; }

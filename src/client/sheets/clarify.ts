@@ -8,17 +8,19 @@ import { cleanWord, sameWord, termCandidates } from "../../shared/clarify";
 import { setSheetAvatar } from "../avatars";
 import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "../custom-chips";
 import { $ } from "../dom";
+import { icon } from "../icons";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { SpeechController } from "../speech";
 import { speechLang, t } from "../i18n";
 import { quickChips } from "../voice-drawer";
-import { payloadTarget, snapshotOf, type TargetSnapshot, type TargetStatus } from "../target";
+import { payloadTarget, snapshotOf, withQuestion, type TargetSnapshot, type TargetStatus } from "../target";
 import { renderStaleNotice, renderTargetPill } from "../target-pill";
 
 export interface ClarifyDeps {
   current: () => Card | undefined;
   isBusy: () => boolean;
   knownWords: () => string[];
+  stepOf: (card: Card) => number;
   /** Closes the fullscreen viewer if open. */
   closeViewer: () => void;
   /** Where the snapshotted target stands against the latest deck (looked up by stable id). */
@@ -195,7 +197,9 @@ export function closeClarifySheet(): void {
   if (clarifyBackdrop) hideSheet(clarifyBackdrop);
 }
 
+const marks = {term:"book", consequence:"split", context:"layers", visual:"images"} as const;
 function renderClarify(): void {
+  const show = document.documentElement.dataset.design === "onair";
   const box = $("clarifyReasons");
   box.replaceChildren();
   for (const r of CLARIFY_REASONS) {
@@ -207,9 +211,10 @@ function renderClarify(): void {
     b.setAttribute("data-testid", `clarify-reason-${r}`);
     b.dataset.reason = r;
     const title = document.createElement("b");
-    title.textContent = t(`clarify.reason.${r}.title`);
+    title.textContent = show ? t(`show.${r}.title`) : t(`clarify.reason.${r}.title`);
     const h = document.createElement("small");
-    h.textContent = t(`clarify.reason.${r}.hint`);
+    h.textContent = show ? t(`show.${r}.hint`) : t(`clarify.reason.${r}.hint`);
+    if (show) b.append(icon(marks[r]), icon("check"));
     b.append(title, h);
     box.appendChild(b);
   }
@@ -234,7 +239,11 @@ function renderClarify(): void {
   }
   const note = ($("clarifyNote") as HTMLTextAreaElement).value.trim();
   const ok = clarifyReason !== null && (clarifyReason !== "term" || clarifyPicked.size > 0 || !!note);
-  ($("clarifySend") as HTMLButtonElement).disabled = !ok || clarifyStatus !== "live";
+  const send = $("clarifySend") as HTMLButtonElement;
+  const action = show && clarifyReason ? t(`show.${clarifyReason}.action`) : "";
+  send.textContent = action || t("clarify.send");
+  send.setAttribute("aria-label", action || t("clarify.sendAria"));
+  send.disabled = !ok || clarifyStatus !== "live";
 }
 
 function renderClarifyTarget(): void {
@@ -268,11 +277,11 @@ export function openClarify(): void {
   const card = d.current();
   if (!card || d.isBusy()) return;
   clarifyCard = card;
-  clarifySnap = snapshotOf(card);
+  clarifySnap = withQuestion(snapshotOf(card), card, d.stepOf(card));
   clarifyStatus = "live";
   clarifyReason = null;
   clarifyPicked = new Set();
-  clarifyWords = termCandidates(card, d.knownWords());
+  clarifyWords = termCandidates(card, d.knownWords(), undefined, clarifySnap.question?.index);
   clarifyChipFormOpen = false;
   clarifyChipError = null;
   ($("clarifyNote") as HTMLTextAreaElement).value = "";
@@ -298,7 +307,7 @@ export function openClarifyRecovered(snap: TargetSnapshot, card: Card | null, dr
   clarifySnap = snap;
   clarifyStatus = status;
   clarifyReason = draft.reason;
-  clarifyWords = card ? termCandidates(card, d.knownWords()) : [];
+  clarifyWords = card ? termCandidates(card, d.knownWords(), undefined, snap.question?.index) : [];
   for (const w of draft.words) if (!clarifyWords.some((x) => sameWord(x, w))) clarifyWords.push(w);
   clarifyPicked = new Set(draft.words.slice(0, UNKNOWN_TERMS_MAX));
   clarifyChipFormOpen = false;
@@ -343,7 +352,22 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-reason]");
     if (!b) return;
     clarifyReason = b.dataset.reason as ClarifyReason;
+    const restoreFocus = document.activeElement === b;
     renderClarify();
+    if (restoreFocus) $("clarifyReasons").querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({preventScroll:true});
+    if (clarifyReason === "term") {
+      // A compact phone may have the first suggestions below the scroll fold.
+      const chips = $("termChips");
+      const first = chips.firstElementChild ?? chips;
+      const area = $("clarifyBody").getBoundingClientRect();
+      const bottom = first.getBoundingClientRect().bottom;
+      if (bottom > area.bottom - 10) {
+        $("clarifyBody").scrollBy({
+          top: bottom - area.bottom + 22,
+          behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        });
+      }
+    }
   });
   $("termChips").addEventListener("click", (e) => {
     const w = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")?.dataset.word;
@@ -360,6 +384,15 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     }
   });
   $("clarifyNote").addEventListener("input", () => renderClarify());
+  $("clarifyNote").addEventListener("keydown", (e) => {
+    const ke = e as KeyboardEvent;
+    if (ke.key === "Enter" && (ke.metaKey || ke.ctrlKey) && !ke.isComposing && ke.keyCode !== 229 && !ke.repeat) {
+      ke.preventDefault();
+      ke.stopPropagation();
+      const sendBtn = $("clarifySend") as HTMLButtonElement;
+      if (!sendBtn.disabled) sendBtn.click();
+    }
+  });
   $("clarifySend").addEventListener("click", () => {
     const snap = clarifySnap;
     if (!snap || !clarifyReason) return;

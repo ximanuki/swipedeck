@@ -1,0 +1,59 @@
+/* The frame and rail share one outside edge. Inside it, the reading axis
+   doubles as the visible edge of the brand, not the edge of its hit box. */
+#app {
+  --unit:4px;
+  --outer:calc(3 * var(--unit));
+  --inner:calc(3 * var(--unit));
+  --gutter:calc(3 * var(--unit));
+  --text-axis:calc(var(--outer) + var(--inner));
+  --touch:44px;
+  /* A round end looks recessed on a hard edge. Overhang only the artwork. */
+  --optical-overhang:.75px;
+}
+@media(max-width:365px){
+  #app {--outer:calc(2 * var(--unit))}
+}
+html body #app > .top {
+  margin-inline:0;
+  padding-inline:calc(var(--text-axis) - 12px);
+}
+html body #app .top #showDesign {
+  width:auto;min-width:var(--touch);padding-inline:9px;margin-inline:0;
+}
+html body #app .top #showDesign .hdr-mark {position:relative;left:calc(-1 * var(--optical-overhang))}
+html body #app .top .icon-btn {width:var(--touch);min-width:var(--touch);padding-inline:0}
+html body #app .top .icon-btn svg {width:20px;height:20px}
+html body #app .top #openSettings svg {position:relative;left:var(--optical-overhang)}
+html body #app #arena:not(.is-queue-zero){--deck-inset:var(--outer);padding-inline:var(--outer)}
+html body #app #arena :is(#card,#cardUnder).card {
+  padding-inline:calc(var(--inner) - 1px);
+}
+html body #app #arena :is(#card,#cardUnder).card :is(.card-scroll,.card-head,.card-bottom-row) {
+  padding-inline:0;margin-inline:0;
+}
+html body #app #arena :is(#card,#cardUnder) .card-head {justify-content:flex-start}
+html body #app #arena :is(#card,#cardUnder) .l1 {min-width:0}
+html[data-design=night] body #app #arena .card .card-head{width:100%;max-width:none;border-inline-width:0}
+html[data-design=porcelain] body #app #arena .card .l1 {
+  margin-inline:calc(-1 * var(--inner) + 5px);padding-inline:calc(var(--inner) - 6px)
+}
+#app .card .l1:empty {display:none}
+@media(max-width:899px) {
+  html body #app>.top {min-height:var(--touch);margin-block:0}
+  html body #app>.ledbar:not([hidden]){padding-inline:var(--outer)}
+  html body #app #arena .card-bottom-row{column-gap:var(--gutter)}
+  html body #app #arena .card-bottom-row .card-in-switcher:not(:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled)) {
+    width:calc((100% - var(--gutter)) / 2);min-width:0;justify-content:space-between;
+  }
+  html body #app #arena .card .card-in-switcher .in-sw-pos{min-width:0;flex:1;text-align:center;white-space:nowrap}
+  html body #app #arena .card .decision-pair {column-gap:var(--gutter)}
+  html body #app .dock{padding-inline:var(--text-axis)}
+  html body #app .dock .dock-grid{column-gap:var(--gutter)}
+}
+@media(min-width:900px) {
+  #app {--outer:16px;--inner:20px;--text-axis:16px}
+  html body #app>.top .top-left{width:calc(var(--rail) - 4px)}
+  html body #app>.ledbar:not([hidden]){margin-inline-start:var(--outer)}
+  html body #app .queue-rail .navigator{padding-inline:var(--text-axis)}
+  html body #app #arena .card-head {text-align:start}
+}

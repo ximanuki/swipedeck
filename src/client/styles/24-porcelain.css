@@ -1,0 +1,81 @@
+/* J · Porcelain. Short shadows distinguish keys from text without a raised outer shell. */
+html[data-design="porcelain"][data-scheme="ink"][data-mode="light"] {
+  --canvas: #F0F1F4;
+  --material: linear-gradient(155deg,#F4F5F7,#EDEFF3);
+  --card: #F8FAFC;
+  --surface-rail: #F3F5F8;
+  --ink-primary: #0E1D4E;
+  --ink-secondary: #354366;
+  --ink-muted: #53617B;
+  --well: #E4E8EF;
+  --active-surface: #DEE6F3;
+  --border: #D9DFEB;
+  --border-strong: #9CAAC0;
+  --selection: #19569F;
+  --glass: #F9FAFC;
+  --glass-active: #E4F1F9;
+  --glass-stroke: #407BBB;
+  --option-bg: #FBFCFF;
+  --option-selected-bg: #E5F3FF;
+  --cta-bg: #0F326D;
+  --cta-ink: #FFFFFF;
+  --sheet-bg: #F3F4F7;
+  --sheet-well-bg: #FBFCFF;
+  --focus-ring: #105A9F;
+  --lift: -3px -4px 9px rgb(255 255 255 / 64%), 2px 5px 12px rgb(32 49 85 / 9%), inset 0 1px 0 white;
+  --press: inset 1px 2px 5px rgb(32 49 85 / 12%), inset -1px -2px 3px white;
+  --card-pad: 0 4px;
+  --card-gap: 8px;
+  --headline-size: clamp(23px,6.4vw,32px);
+  .app .top .wordmark { font: 400 24px/1 var(--font-brand); letter-spacing: .012em; }
+  .app .agent-symbol { display: grid; color: #1867AD; }
+  .app .card .bot-chip { font-family: var(--font-ui); font-size: 14px; }
+  .app .card .item-no, .card .in-sw-pos { font-family: var(--font-lead); font-weight: 480; }
+  .card .card-scroll { padding: 6px; }
+  .card .card-head { margin-inline: 5px; }
+  .card .l1 {
+    padding: 19px 18px 9px; border-radius: calc(18px * var(--corner-k)); corner-shape: var(--corner-curve);
+    border: 1px solid white;
+    background: linear-gradient(117deg,#FFF 2%,#FAFAFC 56%,transparent 110%),
+      repeating-linear-gradient(to bottom, #E1EEF7 0 4px,#F8FCFF 4px 6px);
+    box-shadow: var(--lift);
+  }
+  .card .l1-decide { margin-block: 0 12px; font: 500 calc(var(--headline-size) * var(--font-scale))/1.4 "SD Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif; letter-spacing: .01em; }
+  .card .l1-row { font-size: calc(13px * var(--font-scale)); line-height: 1.52; }
+  .card.focused .opts { gap: 6px; margin-block: auto; }
+  .card .opts .opt { padding: 5px 7px; border: none; min-height: 53px; }
+  .card .opts .opt.is-selected { background: #DFE8F4; }
+  .card .opts .opt .opt-label { font-size: calc(15px * var(--font-scale)); font-weight: 470; }
+  .card.focused .opt .opt-head-l { gap: 15px; }
+  .card.focused .opt-symbol {
+    width: 40px; height: 40px; display: grid; place-items: center; flex: none;
+    background: #FCFCFE; border-radius: calc(12px * var(--corner-k)); corner-shape: var(--corner-curve);
+    box-shadow: var(--lift); color: #123F84;
+    transition: box-shadow var(--duration-press), transform var(--duration-press);
+  }
+  .card.focused .opt-symbol .line-icon { width: 22px; height: 22px; stroke-width: 2; }
+  .card.focused .opt.is-selected .opt-symbol { color: #035FB3; }
+  .card.focused .opt:active .opt-symbol { box-shadow: var(--press); transform: scale(.96); }
+  .card .card-bottom-row { padding-inline: 7px; }
+  .card .card-bottom-row .card-confirm-bar { background: linear-gradient(160deg,#15549D,#0B2865); box-shadow: 0 4px 12px #13386728,inset 0 1px 1px #FFFFFF5C; }
+  .app .dock-grid { background: rgb(255 255 255 / 72%); box-shadow: var(--lift); }
+  .app .dock-btn { color: var(--ink-primary); border-radius: 99px; }
+  .app .dock-btn:enabled:active { box-shadow: var(--press); }
+  .app .nav-initial { background: white; box-shadow: var(--lift); color: #14559B; }
+  @media (min-width: 900px) {
+    --headline-size: clamp(30px,4.1vh,42px);
+    .app .card .l1 { padding: 27px 32px 18px; }
+    .app .card .l1-row { font-size: 15px; }
+    .app .card .opts .opt { min-height: 60px; padding: 9px 15px; }
+    .app .card .opt .opt-label { font-size: calc(17px * var(--font-scale)); }
+    .app .dock-grid { height: 52px; }
+  }
+  @media (max-height: 770px) {
+    .app .card .l1 { padding-block: 12px 6px; }
+    .app .card .opts .opt { padding-block: 3px; min-height: 43px; }
+    .card.focused .opt-symbol { width: 33px; height: 33px; }
+  }
+}
+:is([data-design-choice="porcelain"], [data-preview="porcelain"]) .design-swatch {
+  background: linear-gradient(153deg,#FFF 8%,#E3F1FD 64%,#21497B 67%,#102354); box-shadow: 0 4px 7px #1732571F;
+}

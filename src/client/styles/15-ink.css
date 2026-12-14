@@ -1,0 +1,66 @@
+/* Quiet default controls for Ink; optical studies are isolated by data-design. */
+@font-face {
+  font-family: "SD Inter";
+  src: url("/brand/inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+.opt-symbol, .nav-tools { display: none; }
+.desk-dialog .nav-tools { display: flex; align-items: center; justify-content: space-around; }
+.nav-tools #mobileHistory { margin: 0; }
+#navAgents:empty { display: none; }
+.app .wordmark { font: 570 17px/1 "SD Inter", var(--font-sans); letter-spacing: -.055em; }
+.app .top-left { gap: 8px; }
+.nav-scopes button[aria-pressed="true"] { border-radius: 0; }
+html[data-scheme="ink"] .ledbar .led {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  color: var(--ink-secondary);
+}
+html[data-scheme="ink"] .ledbar .led[aria-pressed="true"] {
+  color: var(--ink-primary);
+  box-shadow: inset 0 -2px var(--selection);
+}
+html[data-scheme="ink"] .agent-symbol { background: none; border: none; color: var(--ink-primary); box-shadow: none; width: 29px; }
+.agent-symbol .line-icon { width: 21px; height: 21px; stroke-width: 1.5; }
+.card-head .bot-chip { font-weight: 500; letter-spacing: .015em; }
+.card .context-bar { gap: 12px; align-items: center; }
+.card .context-bar .card-links { margin: 0; padding: 0; }
+.context-bar .card-link-pill { padding: 0 4px; color: var(--ink-secondary); }
+/* Keep one or two actions in the viewport with ellipses, even beside terms.
+   Larger collections keep their own horizontal scroller. */
+.context-bar .card-links:not(:has(> :nth-child(3))) .card-link-pill { min-width: 0; flex: 0 1 auto; }
+.context-bar .card-links:not(:has(> :nth-child(3))) .card-link-pill:first-child { min-width: min(64px, 40%); }
+.context-bar .card-links .clp-text { min-width: 0; }
+.card .context-bar .term-count { font-size: 15px; }
+.card .opt-radio, .card .opt.is-selected .opt-radio { color: var(--ink-primary); background: transparent; border: 0; }
+.card .opt-radio .line-icon { width: 19px; height: 19px; stroke-width: 1.9; }
+#spArrow { display: none; }
+.card .opt .opt-details { padding-left: 0; gap: 2px; }
+.card .opt .opt-label { font-size: var(--fs-opt); }
+.card .opt .phrase-label { word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
+.card .card-scroll { scroll-padding-block: 8px; }
+html:not([data-design]) .card.terse .l1-row { font-size: calc(13px * var(--font-scale)); }
+html:not([data-design]) .card.terse .opt { min-height: 41px; padding-block: 5px; }
+html:not([data-design]) .card.terse .l1-terms { gap: 4px; padding-block: 6px; }
+.card .cc-label { white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
+.card-bottom-row .cc-left { gap: 7px; }
+.card .card-confirm-bar { gap: 8px; }
+@media (min-width: 900px) {
+  .app .wordmark { font-size: 20px; }
+  .card, .queue-zero { border-radius: calc(22px * var(--corner-k)); }
+  .card-bottom-row .card-in-switcher { width: auto; gap: 12px; }
+  .card .card-scroll .context-bar { gap: 18px; }
+}
+@media (max-width: 899px) {
+  .app .ledbar { margin: 0 14px; padding: 0; border-block: 1px solid var(--border); height: 38px; }
+  .app .led { height: 36px; }
+  .card, .queue-zero { border-radius: calc(19px * var(--corner-k)); }
+  .card-head .bot-chip { font-size: 16px; }
+  .app .card-in-switcher { margin-right: 4px; }
+  .app .dock { padding-top: 4px; }
+  .card .cc-label { font-size: 14px; }
+  body.undo-open .arena { padding-bottom: 70px; }
+}
+@media (max-width: 360px) { .app .wordmark { font-size: 15px; } .app .top-left { gap: 5px; } }

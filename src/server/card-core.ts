@@ -36,14 +36,20 @@ export function cloneMap(m: ChoiceMap): ChoiceMap {
   };
 }
 
-export function guessAspect(name: string): number {
+export function guessAspect(name: string, mime?: string): number {
   // Real dimensions are unknown until the browser loads the media; the client corrects
-  // the aspect on load. Video and images default to 16:9 (most bot deliverables).
+  // the aspect on load. PDFs default to A4 portrait unless the filename hints at landscape/slides.
+  if (mime === "application/pdf" || /\.pdf$/i.test(name)) {
+    if (/slide|landscape|16x9|16-9|横/i.test(name)) return 16 / 9;
+    return 210 / 297;
+  }
+  // Video and images default to 16:9 (most bot deliverables).
   if (/portrait|9x16|9-16|vertical|縦/i.test(name)) return 9 / 16;
   return 16 / 9;
 }
 
 export function mediaKind(mime: string): MediaAsset["kind"] {
+  if (mime === "application/pdf") return "pdf";
   if (mime.startsWith("video/")) return "video";
   if (mime.startsWith("audio/")) return "audio";
   if (mime === "image/svg+xml") return "svg";

@@ -46,36 +46,7 @@
   font-size: 11px;
 }
 
-/* Before/After Image Comparison Mode Toggle & Slider */
-.cm-mode-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: calc(7px * var(--corner-k));
-  corner-shape: var(--corner-curve, round);
-  background: var(--well);
-  border: 1px solid var(--border);
-  flex: none;
-}
-.cm-mode-btn {
-  height: 21px;
-  padding: 0 8px;
-  border: none;
-  border-radius: calc(5px * var(--corner-k));
-  corner-shape: var(--corner-curve, round);
-  background: transparent;
-  color: var(--ink-secondary);
-  font-size: 9.5px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-.cm-mode-btn[aria-pressed="true"] {
-  background: var(--cta-bg);
-  color: var(--cta-ink);
-  font-weight: 750;
-}
-
+/* Fullscreen before/after comparison. */
 .cmp-slider {
   position: relative;
   width: 100%;
@@ -640,7 +611,6 @@
   border-radius: calc(9px * var(--corner-k));
   corner-shape: var(--corner-curve, round);
   border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--ink-primary);
   background: var(--well);
   color: var(--ink-primary);
 }

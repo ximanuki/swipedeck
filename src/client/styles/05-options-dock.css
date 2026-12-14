@@ -357,24 +357,10 @@
 .card.tight .oc-preview { -webkit-line-clamp: 1; }
 .card.terse .oc-hint { display: none; }
 
-/* Auto-fit density steps (only activated by fitCard if a card is very tall) */
-.card.dense { gap: 6px; padding: 10px 12px 9px; }
-.card.dense .l1 { gap: 4px; }
-.card.dense .l1-decide { font-size: calc(14.5px * var(--font-scale)); line-height: 1.32; }
-.card.dense .opts { gap: 4px; }
-.card.dense .opt { padding: 5.5px 9px; }
-.card.dense .opt.is-selected { padding: 6.5px 9px; }
-.card.dense .l1-terms { padding: 4.5px 8px; }
-
-.card.tight .opt-line,
-.card.tight .l1-terms dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card.tight .l1-row { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
-
-.card.terse { gap: 4px; padding: 8px 11px 8px; }
-.card.terse .l1-terms { flex-direction: row; flex-wrap: wrap; gap: 2px 6px; padding: 3px 7px; }
-.card.terse .l1-terms .term.lex dd { display: none; }
-.card.terse .opt { padding: 4.5px 8px; }
-.card.terse .opt.is-selected { padding: 5.5px 8px; }
+/* Fit with spacing, not clipping. The middle of a long card remains scrollable. */
+.card.dense { --card-gap: 9px; --opt-gap: 6px; --choice-y: 8px; }
+.card.tight { --card-gap: 7px; --opt-gap: 5px; --choice-y: 6px; }
+.card.terse { --card-gap: 6px; --opt-gap: 5px; --choice-y: 5px; }
 
 /* =========================================================================
    BOTTOM DOCK — FLOATING 4-BUTTON CAPSULE [ 戻す · 辞書 · 分からん · コメント ]
@@ -452,18 +438,6 @@
   display: inline-block;
 }
 
-/* Signal Red dot on dark CTA surfaces (hold sheet) */
-.cta-dot {
-  position: relative;
-  z-index: 1;
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--cta-signal-red);
-  display: inline-block;
-  flex: none;
-}
 
 /* Thin surgical 3px bottom signal-red hold progress sweep */
 .hold-sweep {

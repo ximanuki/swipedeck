@@ -30,6 +30,11 @@ export function createFullscreen(): FullscreenController {
     compareBtn: document.getElementById("fsCompare") as HTMLButtonElement | null,
     zoomResetBtn: $("fsZoomReset") as HTMLButtonElement,
     zoomVal: $("fsZoomVal"),
+    pdfBar: document.getElementById("fsPdfBar"),
+    pdfPrevBtn: document.getElementById("fsPdfPrev") as HTMLButtonElement | null,
+    pdfNextBtn: document.getElementById("fsPdfNext") as HTMLButtonElement | null,
+    pdfPageLabel: document.getElementById("fsPdfPage"),
+    pdfOpenLink: document.getElementById("fsPdfOpen") as HTMLAnchorElement | null,
   });
 }
 
@@ -68,7 +73,7 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
           break;
         case "tap":
           fs.setStage(0, 0, 0, true);
-          if (!downTarget?.closest(".fs-video-shell, .fs-audio-shell, .fs-compare-shell, .cmp-slider, .cmp-pair-bar, [data-compare-surface], .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, button, input, select")) {
+          if (!downTarget?.closest(".fs-video-shell, .fs-audio-shell, .fs-compare-shell, .fs-pdf-bar, #fsPdfBar, .fs-pdf-fallback, .cmp-slider, .cmp-pair-bar, [data-compare-surface], .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, button, input, select, a")) {
             clearFsTapClose();
             if (fs.isZoomableMedia) {
               fsTapCloseTimer = window.setTimeout(() => {
@@ -123,7 +128,7 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
     },
     {
       // Interactive player controls and Before/After comparison sliders inside fullscreen handle their own pointer/touch scrubbing cleanly.
-      skip: (target) => !!target.closest(".mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, .cmp-slider, .cmp-pair-bar, [data-compare-surface], button, input, select, textarea, a"),
+      skip: (target) => !!target.closest(".mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, .cmp-slider, .cmp-pair-bar, [data-compare-surface], .fs-pdf-bar, #fsPdfBar, .fs-pdf-fallback, button, input, select, textarea, a"),
     },
   );
 

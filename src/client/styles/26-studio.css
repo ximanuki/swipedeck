@@ -1,0 +1,74 @@
+/* A compact picker. No screen captures or descriptive copy in the app. */
+.design-menu { width: min(92vw, 396px); }
+.design-menu header { position: sticky; top: -12px; z-index: 1; background: var(--sheet-bg); padding-top: 8px; border-radius: var(--radius-control); }
+.design-menu #designChoices { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; }
+.design-menu #designChoices button { min-width:0; gap:9px; padding: 9px; min-height: 53px; }
+.design-menu #designChoices strong { font: 475 14px/1.25 "SD Inter",system-ui,sans-serif; }
+.design-menu #designChoices button[data-design-choice="standard"] { grid-column: 1 / -1; }
+.design-menu #designChoices button .design-swatch { display:grid; place-items:center; flex:none; width:32px; height:32px; color:#FFFFFF; }
+.design-menu #designChoices button .design-swatch .line-icon { margin:0; height:17px; width:17px; stroke-width:1.8; }
+.design-menu #designChoices :is([data-design-choice="bloom"],[data-design-choice="dawn"],[data-design-choice="daily"],[data-design-choice="porcelain"],[data-design-choice="stack"]) .design-swatch { color:#11161D; }
+.design-menu #designChoices [data-design-choice="stack"] .design-swatch { color:#FFF; background:#1B1D20; border-bottom:4px solid #38B5EC; }
+.design-menu #designChoices button > .line-icon { width:14px; }
+.design-menu #designChoices button[aria-pressed="true"] { box-shadow:inset 0 0 0 1px var(--border-strong); }
+@media(max-width:372px){
+  .design-menu #designChoices button { gap:6px; padding:6px; }
+  .design-menu #designChoices strong { font-size:12px; }
+  .design-menu #designChoices button .design-swatch { width:25px; height:25px; }
+}
+/* Editor: keep Save reachable as settings expand. */
+.theme-editor .te-inner { display: flex; flex-direction: column; max-height: min(80dvh,672px); }
+.te-controls { overflow-y: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: thin; padding-inline: 3px; }
+.te-inner .te-actions, .te-inner header { flex: none; }
+.te-group { border-bottom: 1px solid var(--border); padding: 3px 0; }
+.te-group:last-of-type { border-bottom: 0; }
+.te-group summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer; font-size: 14px; font-weight: 510; }
+.te-group summary::-webkit-details-marker { display: none; }
+.te-group summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin-right: 8px; }
+.te-group[open] summary::after { transform: rotate(225deg); }
+.te-group > label { display:flex; justify-content:space-between; align-items:center; gap: 8px; min-height: 44px; font-size: 13px; }
+.te-group select {
+  min-width: 0; color: var(--ink-primary); font: inherit; background: var(--sheet-well-bg);
+  border-radius: var(--radius-control); padding: 6px 8px; border: 1px solid var(--border); min-height: 36px; width: 58%;
+}
+.te-variations { display:flex; align-items:center; gap: 7px; flex-wrap: wrap; padding: 5px 4px; }
+.te-inner .te-variations button {
+  padding: 0; width: clamp(35px,10vw,44px); min-height: 35px; aspect-ratio: 1;
+  background: linear-gradient(140deg,var(--v1),var(--v2) 64%,var(--v3) 65%);
+  border: 1px solid rgb(125 125 125 / 40%); border-radius: 50%;
+}
+.te-inner .te-variations .variation-default {
+  background: conic-gradient(from 70deg, #A9BBDE, #F2E5C8, #AFDCCB, #BFCFF2, #A9BBDE);
+  position: relative; margin-right:8px;
+}
+.variation-default::after { content:""; position:absolute; right:-9px; top:8%; height:84%; width:1px; background:var(--border-strong); }
+.te-inner .te-variations button[aria-pressed="true"] { outline: 2px solid var(--ink-primary); outline-offset: 2px; }
+body[data-variant] { --variant-field: linear-gradient(170deg,var(--personal-bg),var(--personal-light)); }
+html[data-design] body[data-variant], html body[data-variant] { background: var(--variant-field); }
+html[data-design="sky"] body[data-variant] { background: var(--variant-field),url("/brand/sky.webp") center 35% / cover; background-blend-mode: soft-light; }
+body[data-variant] .te-mini { background: var(--personal-photo,none) var(--personal-position,center) / cover, var(--variant-field); }
+html[data-design] body[data-variant]:not([data-own-photo]) .app .card .opt:not(.is-selected):not(.is-checked) { background: var(--glass); }
+html:is([data-design="carbon"],[data-design="night"],[data-design="stack"]) body[data-variant]:not([data-own-photo]) .app .card .opt:not(.is-selected):not(.is-checked) { background: transparent; }
+html[data-design="bloom"] body[data-variant] .app .card .opts .opt:not(.is-selected) { background: white; }
+html[data-design="porcelain"] body[data-variant] .app .l1 {
+  background: linear-gradient(125deg,white 34%,color-mix(in srgb,var(--personal-light) 66%,white));
+}
+html[data-design="daily"] body[data-variant] .app .card .opts .opt.is-selected { border-color: var(--personal-cta); }
+html[data-design="stack"] body[data-variant] .app .card .opts .opt.is-selected .opt-num { color: var(--personal-cta); }
+html[data-design="stack"] body[data-own-selection] .app .card .opts .opt.is-selected .opt-num { color:var(--personal-selection-ink); }
+html body[data-own-selection] .app .card .opts .opt.is-selected .opt-symbol { background: transparent; box-shadow:none; }
+html body[data-own-selection] .app .card .opts .opt.is-selected .opt-head-l::before { background: var(--personal-selection-ink); border-color: var(--personal-selection-ink); }
+@media(max-width:360px) {
+  .te-variations { gap: 5px; }
+  .te-inner .te-variations button { width: 34px; }
+  .te-inner .te-controls .te-mini { padding-inline: 0; gap: 6px; }
+}
+
+#cueOverrides > div { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:3px 0; }
+#cueOverrides select { width:52%; }
+#cueOverrides button, .te-inner .audition-sequence { display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+#cueOverrides button { min-height:44px; background:transparent; padding-inline:4px; color:var(--ink-primary); }
+#cueOverrides button .line-icon, .audition-sequence .line-icon { width:16px; height:16px; }
+.te-inner .audition-sequence { width:100%; margin:0 0 8px; }
+.te-inner .audition-sequence[aria-pressed=true] { background:var(--cta-bg); color:var(--cta-ink); }
+#clearCueOverrides { width:100%; margin-block:4px 10px; }

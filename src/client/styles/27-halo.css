@@ -1,0 +1,60 @@
+/* Halo · a chromatic edge only on the active surface, press glint at the finger. */
+html[data-design="halo"][data-scheme="ink"][data-mode="dark"] {
+  --canvas: #0D0D13;
+  --material: radial-gradient(ellipse 77% 31% at 52% 100%,#29233988,transparent), radial-gradient(ellipse at 4% 2%,#1A1926,transparent 44%),#0D0D13;
+  --card: #18191F;
+  --surface-rail: #15141E;
+  --ink-primary: #F6F6FB;
+  --ink-secondary: #CBCBD6;
+  --ink-muted: #ADACBE;
+  --glass: #201F2B;
+  --glass-active: #29273A;
+  --glass-stroke: #9286BC;
+  --selection: #BBA7F8;
+  --cta-bg: #E7E4F4;
+  --cta-ink: #171521;
+  --option-bg: #191920;
+  --option-selected-bg: #262439;
+  --well: #201F2C;
+  --border: #393740;
+  --border-strong: #676574;
+  --sheet-bg: #191821;
+  --sheet-well-bg: #25242E;
+  --heading: "SD mist","SD zen",var(--face-jp);
+  --copy: "SD Inter","SD Text",sans-serif;
+  --small-numbers: "SD carbon",monospace;
+  --headline-size: clamp(26px,7vw,34px);
+  --motion-depth: .967;
+  --motion-time: 300ms;
+  --opt-gap: 9px;
+  .app .card .card-head { border-bottom: 1px solid var(--border); min-height: 54px; margin-top: 0; }
+  .app .agent-symbol { display: grid; width: 26px; color: #D4C9FF; }
+  .card .l1-decide { margin-top: 10px; }
+  .card.focused .opts { margin-block: auto; }
+  .card .opt { position: relative; min-height: 53px; border: 1px solid #FCFCFF0C; background: #FFFFFF09; border-radius: calc(15px * var(--corner-k)); overflow: hidden; }
+  .card .opt.is-selected {
+    background: radial-gradient(ellipse at 22% 0%, #3A384E,#242330 80%) padding-box,
+                linear-gradient(145deg,#F6F4FF,#B8A0FE 20%,#82DEEE66 39%,#626275 56%,#B58FAA 84%,#E6DBF7) border-box;
+    border: 1px solid transparent; box-shadow: 0 -3px 14px -7px #C1A1FF99;
+  }
+  .card .opt::after,.card .card-confirm-bar::after {
+    content: ""; position: absolute; inset: 0; pointer-events:none;
+    background: radial-gradient(circle at var(--touch-x,50%) var(--touch-y,50%), #C5DEFF41, transparent 64%);
+    opacity: 0; transition: opacity .21s ease-out;
+  }
+  .card .opt:active::after,.card .card-confirm-bar.is-holding::after { opacity: 1; transition-duration: 60ms; }
+  .card .opt.is-selected .opt-radio { border: 1px solid #D9CDFD; background: #D9CDFD; color: #242331; }
+  .card .opt .opt-radio .line-icon { width: 14px; height: 14px; stroke-width: 2.5; }
+  .card .card-bottom-row .card-confirm-bar { background: linear-gradient(159deg,#FBFAFF,#D8D6EC 54%,#F3EEFA); box-shadow: 0 8px 24px -15px #C8C5FF, inset 0 1px 1px white; }
+  .app .dock-grid { border-top: 1px solid var(--border); border-radius: 0; }
+  @media (min-width:900px) { --headline-size: clamp(34px,4.6vh,48px); .card .opt { min-height: 61px; } }
+}
+:is([data-design-choice="halo"], [data-preview="halo"]) .design-swatch { background: linear-gradient(144deg,#0D0D13 26%,#917CC5 46%,#ADDFE8 50%,#25213C 52%); }
+[data-logo="halo"] { --logo-font: 530 15px/1.1 "SD mist",sans-serif; --logo-case:uppercase; --logo-space:.16em; }
+.te-listen { display: grid; grid-template-columns: repeat(auto-fit,minmax(52px,1fr)); gap: 4px; padding: 8px 0; }
+.te-inner .te-listen button { font-size: 12px; padding: 5px 3px; }
+.te-inner .te-listen button:active { background: var(--cta-bg); color: var(--cta-ink); }
+.te-inner input[type="range"],.te-inner input[type="checkbox"] { accent-color: var(--ink-primary); }
+#effectLevel { flex: 1; min-width: 50px; }
+#effectValue { min-width: 45px; text-align: right; font-variant-numeric: tabular-nums; }
+#effectHaptic { width: 21px; height: 21px; }

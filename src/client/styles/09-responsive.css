@@ -32,54 +32,7 @@
   }
 }
 
-/* =========================================================================
-   COMPACT SMALL-VIEWPORT POLISH (<= 400px filter rail & 320×568 iPhone SE)
-   ========================================================================= */
-@media (max-width: 400px) {
-  .ledbar {
-    padding: 5px 12px;
-    gap: 5px;
-  }
-  .ledbar.fade-r { --fade-r: 28px; }
-  .led {
-    padding: 0 7.5px 0 4px;
-    gap: 4.5px;
-    font-size: 11px;
-  }
-}
-
 @media (max-width: 360px) {
-  .top { padding: 0 10px; }
-  .ledbar { padding: 4px 10px; gap: 5px; }
-  .arena { padding: 10px 10px 4px; }
-  .card { padding: 9px 10px 8px; gap: 5.5px; }
-  .card-scroll { gap: 5.5px; }
-  .l1-decide { font-size: calc(14px * var(--font-scale)); line-height: 1.32; }
-  .l1-row { font-size: calc(10px * var(--font-scale)); }
-  .opt { padding: 5.5px 8px; }
-  .opt.is-selected { padding: 6.5px 8px; }
-  .dock-btn { padding: 0 5px; font-size: 10.5px; }
-  .card-bottom-row { gap: 5px; }
-  .card-in-switcher { height: 36px; padding: 0 2px; }
-  .in-sw-btn { width: 28px; height: 28px; }
-  .in-sw-pos { min-width: 26px; font-size: 10px; }
-  .card-confirm-bar { height: 36px; padding: 0 9px; }
-  .cc-label { font-size: 10.5px; }
-  .cc-hint { font-size: 8.5px; }
-  .dock { padding: 2px 10px calc(6px + var(--sab)); }
-  .dock-grid { height: 40px; grid-template-rows: 1fr; }
-  .undo-toast {
-    width: calc(100% - 16px);
-    bottom: calc(58px + var(--sab));
-    padding: 5px 8px 5px;
-    gap: 4px 6px;
-    border-radius: calc(13px * var(--corner-k));
-  }
-  body.undo-open .arena { padding-bottom: 60px; }
-  .undo-toast .ut-av { display: none; }
-  .undo-toast .ut-label b { font-size: 10.5px; }
-  .undo-toast .ut-label small { font-size: 9.5px; }
-  .undo-toast .ut-actions button { height: 28px; padding: 0 7px; font-size: 10px; }
   .mv-controls { padding: 6px 7px; gap: 4px; }
   .mv-btn { height: 34px; min-width: 32px; padding: 0 6px; font-size: 10px; }
   .mv-play { width: 36px; height: 36px; }
@@ -117,24 +70,13 @@
    DESKTOP RESPONSIVE FRAMING (>= 768px — e.g., 1280×860)
    ========================================================================= */
 @media (min-width: 768px) {
-  .app {
-    max-width: 460px;
-    margin: 0 auto;
-    border-left: 1px solid var(--border);
-    border-right: 1px solid var(--border);
-    background-color: var(--canvas);
-    box-shadow: 0 0 48px rgba(0, 0, 0, 0.14);
-  }
-  html[data-mode="dark"] .app {
-    box-shadow: 0 0 60px rgba(0, 0, 0, 0.45);
-  }
   .settings-sheet {
     max-height: min(92dvh, 760px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .card.enter, .stamp, .particle, .shred-strip, .undo-toast, .settings-sheet { animation-duration: 0.01s !important; }
+  .card.enter, .stamp, .particle, .undo-toast, .settings-sheet { animation-duration: 0.01s !important; }
 }
 
 .arena-msg:focus-visible {

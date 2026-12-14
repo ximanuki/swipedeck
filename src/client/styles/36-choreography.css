@@ -1,0 +1,154 @@
+/* The tracked card always follows the finger; animation layers can't intercept input. */
+html[data-design] body #app .card.enter[data-motion] { animation:none; }
+#app .card .opts .opt { position:relative; isolation:isolate; }
+#app .card .opt .opt-head,#app .card .opt .opt-details { position:relative; z-index:1; }
+#app .card .opt .opt-head { position:static; }
+html:is([data-design=marine],[data-design=sky],[data-design=bloom],[data-design=dawn],[data-design=mist],[data-design=halo],[data-design=night],[data-design=porcelain],[data-design=terminal]) #app .card .opt { overflow:hidden; }
+.motion-echo { position:absolute; inset:0; z-index:0; display:block; pointer-events:none; border-radius:inherit; corner-shape:inherit; }
+.echo-track { box-shadow:inset 0 0 0 1.6px var(--personal-accent,var(--ink-primary)); }
+html[data-design=stack] .echo-track { background:var(--personal-cta,var(--cta-bg)); }
+html[data-design=carbon] .echo-track { height:7px; width:7px; margin-block:auto; left:7px; background:var(--ink-primary); border-radius:50%; }
+.echo-shimmer { background:linear-gradient(112deg,transparent 28%,#FFFFFF0A 37%,#FFFFFE40 48%,#FFFFFF10 51%,transparent 65%); }
+html[data-design=halo] .echo-shimmer { background:linear-gradient(114deg,transparent 30%,#7B63FF0D 37%,#A896FF4A 46%,#B7F3FF66 49%,#FFB1C04D 53%,transparent 64%); }
+.echo-shine { background:linear-gradient(116deg,transparent 33%,#FFFFFF93 51%,transparent 69%); }
+.echo-scan,.echo-pixel { background:linear-gradient(90deg,transparent 40%,currentColor 40% 44%,transparent 44%); }
+.echo-wave,.echo-wave2,.echo-seal {
+  inset:auto; top:var(--touch-y,50%); left:var(--touch-x,50%); translate:-50% -50%;
+  width:168%; aspect-ratio:1; border-radius:50%; corner-shape:round;
+  background:radial-gradient(closest-side,transparent 45%,currentColor 78%,transparent 80%);
+}
+.echo-wave2 { background:radial-gradient(closest-side,transparent 58%,#FFFFFF47 81%,#FFFFFF82 82%,transparent 83%); }
+.echo-seal { width:125%; background:radial-gradient(closest-side,transparent 62%,#FFFFFF55 74%,transparent 90%); }
+.queue-meter { width:21px; height:21px; display:inline-flex; flex:none; color:var(--personal-accent,var(--ink-primary)); }
+.queue-meter svg { width:100%; height:100%; transform:rotate(-90deg); }
+.queue-meter circle { fill:none; stroke:currentColor; stroke-width:2.55; }
+.queue-base { opacity:.22; }
+.queue-arc { mask-image:conic-gradient(from 90deg, black var(--arc),transparent 0deg); transform-box:fill-box; transform-origin:center; }
+#railProgress { width:19px; height:19px; margin-left:1px; }
+#openQueue, .navigator .nav-heading { font-variant-numeric:tabular-nums; }
+
+:is(.card-confirm-bar,.hold-btn,#testHold) {
+  --press:var(--charge,var(--progress,0));
+  --press-phase:calc(var(--press)*var(--press)*(3 - 2*var(--press)));
+  --focus-shift:calc(50% - var(--press-phase)*50%);
+}
+#app .card .card-bottom-row .card-confirm-bar.is-holding .hold-sweep,
+#holdBtn[data-state=holding] #holdFill {
+  height:100%; opacity:.14; background:currentColor;
+}
+@media(prefers-reduced-motion:no-preference) {
+  body:not([data-user-motion=off]) :is(.card-confirm-bar,.hold-btn,#testHold) {
+    transition:scale .24s cubic-bezier(.2,1.34,.38,1),filter .18s ease-out,box-shadow .2s ease-out;
+  }
+  :where(body:not([data-user-motion=off],[data-user-motion=quiet])) :is(.card-confirm-bar.is-holding,#holdBtn[data-state=holding],#testHold[data-state=held]) {
+    scale:.979; transition:scale 138ms cubic-bezier(.16,.81,.24,1);
+  }
+  :where(body:not([data-user-motion=off],[data-user-motion=quiet])) :is(.card-confirm-bar,.hold-btn,#testHold)::after {
+    content:""; position:absolute; inset:0; pointer-events:none; opacity:0;
+    border-radius:inherit; transition:opacity 164ms ease-out;
+    background:radial-gradient(ellipse 25% 152% at calc(var(--press-phase)*100%) 50%,#FFFFFF75,transparent);
+  }
+  body:not([data-user-motion=off],[data-user-motion=quiet]) :is(.card-confirm-bar.is-holding,#holdBtn[data-state=holding],#testHold[data-state=held])::after { opacity:1; }
+  html[data-design="daily"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+    background:linear-gradient(0deg,currentColor 0 2px,transparent 2px);
+    clip-path:inset(0 var(--focus-shift));
+  }
+  html:is([data-design=mist],[data-design=night]) :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+    background:linear-gradient(114deg,transparent 33%,#FFFFFF9C,transparent 67%),
+      radial-gradient(ellipse 27% 107% at 50% 10%,#FCFFFFBB,transparent);
+    transform:translateX(calc(-75% + var(--press-phase)*150%));
+  }
+  html[data-design="marine"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+    background:radial-gradient(ellipse at 50% 113%,#FFFFFF45,transparent 70%);
+    border-top:1px solid #FFFFFF68;
+    transform:translateY(calc(100% - var(--press-phase)*100%));
+  }
+  html[data-design="halo"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+    background:linear-gradient(112deg,transparent 19%,#9784FF44 35%,#A1DDFF88,#FFFDF1 51%,#FFA4B45C 61%,transparent 79%);
+    transform:translateX(calc(-74% + var(--press-phase)*148%));
+  }
+  html[data-design="bloom"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+    background:radial-gradient(circle at 50% 50%,#FFFFFF4A,transparent 63%);
+    scale:calc(.24 + var(--press-phase)*1.55);
+  }
+  html[data-design="porcelain"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+    background:linear-gradient(162deg,#181F264A,transparent 49%,#FFFFFF2C); box-shadow:inset 0 2px 5px #0B0B1642;
+  }
+  html:is([data-design=carbon],[data-design=stack],[data-design=terminal],[data-design=eight]) :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+    background:repeating-linear-gradient(90deg,currentColor 0 6px,transparent 6px 10px);
+    height:3px; bottom:4px; left:13px; right:13px; top:auto; border-radius:0;
+    transform-origin:left; clip-path:inset(0 calc(100% - var(--press-phase)*100%) 0 0);
+  }
+  html[data-design=eight] :is(.card-confirm-bar.is-holding,#holdBtn[data-state=holding],#testHold[data-state=held]) {
+    translate:0 2px; scale:1;
+  }
+  html[data-design=terminal] .app .wordmark[data-logo=terminal]::after { animation:terminal-ready 1150ms steps(1,end) 2; }
+  body:not([data-user-motion=off]) :is(.theme-trigger,.theme-edit,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn) {
+    transition:scale .19s cubic-bezier(.16,1.25,.31,1),background-color .18s ease-out;
+  }
+  body:not([data-user-motion=off]) :is(.theme-trigger,.theme-edit,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn):active { scale:.967; transition-duration:74ms; }
+  body:not([data-user-motion=off]) :is(.st-switch-knob,#effectHaptic::after) { transition:transform .21s cubic-bezier(.18,1.21,.32,1); }
+  body:not([data-user-motion=off]) #themeVariations button .material-icon { transition:transform .26s cubic-bezier(.16,1.19,.31,1); }
+  body:not([data-user-motion=off]) #themeVariations button[aria-pressed=true] .material-icon { transform:scale(.956); }
+}
+@keyframes terminal-ready { 50% { opacity:.23; } }
+@media(prefers-reduced-motion:reduce) {
+  .app *, .sheet-backdrop *, dialog *, .app *::before,.app *::after { animation-duration:.01ms !important; transition-duration:0s !important; }
+}
+
+/* Indicators translate between tabs while the new content settles below. */
+#themeEditor .studio-bar { position:relative; }
+#themeEditor .studio-bar button[aria-selected=true] { border-bottom-color:transparent; }
+.studio-bar::after {
+  content:""; position:absolute; bottom:-1px; left:0; width:25%; height:2px;
+  background:var(--panel-active); pointer-events:none; border-radius:4px;
+  transform:translateX(calc(var(--current-panel,0) * 100%));
+}
+@media (prefers-reduced-motion:no-preference) {
+  .studio-bar::after { transition:transform 275ms cubic-bezier(.21,1.13,.33,1); }
+  html[data-design=eight] .studio-bar::after, html[data-design=terminal] .studio-bar::after { transition:transform 145ms steps(6,end); }
+  body:not([data-user-motion=off]) .sheet-backdrop:not([hidden]) > section {
+    animation-duration:clamp(130ms,var(--motion-time,240ms),310ms);
+    animation-timing-function:cubic-bezier(.22,.85,.21,1);
+  }
+  body:not([data-user-motion=off]) #settingsBackdrop:not([hidden]),
+  body:not([data-user-motion=off]) .sheet-backdrop:not([hidden]) {
+    animation:veil-arrive 190ms cubic-bezier(.17,.66,.24,1);
+  }
+  body:not([data-user-motion=off]) #designMenu[open]::backdrop { animation:veil-arrive 220ms ease-out; }
+  html[data-design=eight] body .sheet-backdrop:not([hidden]) > section { animation-timing-function:steps(6,end); }
+  html[data-design=terminal] body .sheet-backdrop:not([hidden]) > section { animation-name:panel-quiet; animation-timing-function:steps(7,end); }
+}
+@keyframes veil-arrive { from { background-color:transparent; backdrop-filter:blur(0); } }
+@media (max-width:764px) and (prefers-reduced-motion:no-preference) {
+  body:not([data-user-motion=off],[data-user-motion=quiet]) :is(#themeEditor,#designMenu,#queueDialog)[open] {
+    animation:menu-lift .29s cubic-bezier(.18,.93,.23,1);
+  }
+}
+@keyframes menu-lift { from { transform:translateY(46px) scale(.993); opacity:.51; } }
+html body #app .top #openSettings.is-active { color:var(--panel-label); background:var(--panel-active); }
+html body[data-variant] #app .top .icon-btn.is-active { color:var(--panel-label); }
+html body #app #railProgress { flex-shrink:0; }
+#themeEditor #edit-layout #previewMotion {
+  display:flex; width:100%; justify-content:center; padding:10px;
+  border-radius:var(--panel-radius); overflow:hidden;
+}
+.sample-key {
+  position:relative; isolation:isolate; overflow:hidden; color:var(--panel-label);
+  background:var(--panel-active); padding:9px 20px; min-height:40px;
+  display:inline-flex; align-items:center; justify-content:center; gap:10px;
+  border-radius:var(--panel-radius);
+}
+.sample-key svg { width:17px; }
+#themeEditor select:disabled { opacity:.46; }
+html[data-design=night],html[data-design=mist],html[data-design=sky],html[data-design=dawn] { --motion-time:520ms; }
+html[data-design=halo],html[data-design=bloom],html[data-design=marine],html[data-design=porcelain] { --motion-time:415ms; }
+@media(prefers-reduced-motion:no-preference) {
+  html body:not([data-user-motion=off]) :is(#themeEditor,#designMenu,#queueDialog)[open],
+  html body:not([data-user-motion=off]) .sheet-backdrop:not([hidden]) > section {
+    animation-duration:calc(var(--motion-time,300ms) * var(--tempo,1));
+  }
+  body:not([data-user-motion=off]) :is(.st-sections button,.prefs-quick button) .line-icon { transition:opacity .24s ease-out; }
+}
+html[data-design=sky] body .app #card .card-confirm-bar .cc-label { color:inherit; }
+html[data-design=mist] body .app #card .card-confirm-bar .cc-label { color:inherit; }

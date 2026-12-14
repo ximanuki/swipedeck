@@ -7,6 +7,8 @@ import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
+import android.webkit.ValueCallback
 import android.speech.RecognizerIntent
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -14,22 +16,33 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsControllerCompat
+import com.ximanuki.swipedeck.ui.C1ApertureMark
 import com.ximanuki.swipedeck.ui.OfflineOverlay
 import com.ximanuki.swipedeck.ui.QrScannerScreen
 import com.ximanuki.swipedeck.ui.SetupScreen
@@ -61,9 +74,42 @@ class MainActivity : ComponentActivity() {
     private var liveMonitorEnabled by mutableStateOf(false)
     private var notificationPermissionDenied by mutableStateOf(false)
     private var offlineError by mutableStateOf<String?>(null)
+    private var waitingForFrame by mutableStateOf(true)
     private var isDarkChrome by mutableStateOf(true)
     private var chromeCanvasColor by mutableStateOf<Color?>(null)
     private var lastLoadedUrl: String? = null
+
+    // Request a single explicit image from the system picker. No storage
+    // permissions, no file:// URIs and no persisted document grants.
+    private var photoOwner: WebView? = null
+    private var pendingPhoto: ValueCallback<Array<Uri>>? = null
+    private val backgroundPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val request = pendingPhoto
+        val owner = photoOwner
+        pendingPhoto = null
+        photoOwner = null
+        val allowed = request != null && owner != null && owner === webView &&
+            OriginGuard.isSameOrigin(owner.url, activeServerUrl) &&
+            uri?.scheme == "content" &&
+            runCatching { contentResolver.getType(uri) in SwipedeckWebView.backgroundTypes }.getOrDefault(false)
+        request?.onReceiveValue(if (allowed) arrayOf(uri) else null)
+    }
+
+    private fun pickBackground(owner: WebView, result: ValueCallback<Array<Uri>>): Boolean {
+        if (pendingPhoto != null || webView !== owner || isFinishing || isDestroyed) return false
+        pendingPhoto = result
+        photoOwner = owner
+        return runCatching {
+            backgroundPicker.launch(SwipedeckWebView.backgroundTypes.toTypedArray())
+            true
+        }.getOrElse {
+            photoOwner = null
+            pendingPhoto = null
+            false
+        }
+    }
 
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -125,6 +171,12 @@ class MainActivity : ComponentActivity() {
             val closeOverlayScript = """
                 (function() {
                   try {
+                    const dlg = document.querySelector("dialog[open]");
+                    if (dlg) {
+                      if (typeof dlg.requestClose === "function") dlg.requestClose();
+                      else if (dlg.dispatchEvent(new Event("cancel", { cancelable:true }))) dlg.close();
+                      return true;
+                    }
                     if (typeof window.__swipedeckAndroidCanClose === 'function' && window.__swipedeckAndroidCanClose()) {
                       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                       return true;
@@ -151,7 +203,10 @@ class MainActivity : ComponentActivity() {
 
         configStore = ServerConfigStore(applicationContext)
         notificationPrefs = NotificationPrefsStore(applicationContext)
-        isDarkChrome = isSystemNightMode()
+        // The WebView starts transparent. Reuse only the last canvas and tone,
+        // never the selected photo, HTML, user text or account data.
+        isDarkChrome = configStore.lastDarkTone(isSystemNightMode())
+        chromeCanvasColor = parseHexColor(configStore.lastCanvas())
         applySystemBarAppearance(isDarkChrome)
 
         val initialUrl = configStore.getEffectiveUrl()
@@ -182,9 +237,7 @@ class MainActivity : ComponentActivity() {
                 webView?.let { wv ->
                     SwipedeckWebView.syncThemeFromDocument(wv) { detectedDark, hex ->
                         if (webView === wv) {
-                            isDarkChrome = detectedDark
-                            chromeCanvasColor = parseHexColor(hex)
-                            applySystemBarAppearance(detectedDark)
+                            useDeckColor(detectedDark, hex)
                         }
                     }
                 }
@@ -279,6 +332,7 @@ class MainActivity : ComponentActivity() {
                                         voiceBridge = voiceBridge,
                                         configuredServerUrlProvider = { activeServerUrl },
                                         callbacks = WebViewCallbacks(
+                                            onPickBackground = ::pickBackground,
                                             onOpenExternalUrl = { uri ->
                                                 if (createdRef != null && webView === createdRef) {
                                                     SwipedeckWebView.openExternally(this@MainActivity, uri)
@@ -291,14 +345,12 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onMainFrameReady = {
                                                 if (createdRef != null && webView === createdRef) {
-                                                    /* keep offlineError if set during load */
+                                                    waitingForFrame = false
                                                 }
                                             },
                                             onThemeDetected = { isDark, hex ->
                                                 if (createdRef != null && webView === createdRef) {
-                                                    isDarkChrome = isDark
-                                                    chromeCanvasColor = parseHexColor(hex)
-                                                    applySystemBarAppearance(isDark)
+                                                    useDeckColor(isDark, hex)
                                                 }
                                             },
                                         ),
@@ -307,6 +359,7 @@ class MainActivity : ComponentActivity() {
                                         webView = created
                                         lastLoadedUrl = targetUrl
                                         offlineError = null
+                                        waitingForFrame = true
                                         created.loadUrl(targetUrl)
                                     }
                                 },
@@ -314,6 +367,7 @@ class MainActivity : ComponentActivity() {
                                     if (lastLoadedUrl != targetUrl) {
                                         lastLoadedUrl = targetUrl
                                         offlineError = null
+                                        waitingForFrame = true
                                         view.loadUrl(targetUrl)
                                     }
                                 },
@@ -323,12 +377,30 @@ class MainActivity : ComponentActivity() {
                             )
 
                             val currentError = offlineError
+                            if (currentError == null) {
+                                AnimatedVisibility(
+                                    visible = waitingForFrame,
+                                    enter = EnterTransition.None,
+                                    exit = fadeOut(tween(240)),
+                                ) {
+                                    val loading = stringResource(R.string.loading_deck)
+                                    Box(
+                                        modifier = Modifier.fillMaxSize()
+                                            .background(containerBg)
+                                            .semantics { contentDescription = loading },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        C1ApertureMark(modifier = Modifier.size(46.dp))
+                                    }
+                                }
+                            }
                             if (currentError != null) {
                                 OfflineOverlay(
                                     serverUrl = targetUrl,
                                     errorDetail = currentError,
                                     onRetry = {
                                         offlineError = null
+                                        waitingForFrame = true
                                         webView?.loadUrl(targetUrl)
                                     },
                                     onChangeUrl = {
@@ -434,6 +506,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releaseWebView(view: WebView) {
+        if (photoOwner === view) {
+            val request = pendingPhoto
+            pendingPhoto = null
+            photoOwner = null
+            request?.onReceiveValue(null)
+        }
         if (destroyedWebViews.add(view)) {
             view.stopLoading()
             view.removeJavascriptInterface(AndroidVoiceBridge.JS_INTERFACE_NAME)
@@ -524,6 +602,13 @@ class MainActivity : ComponentActivity() {
     private fun isOpenSetupIntent(intent: Intent?): Boolean {
         if (intent == null) return false
         return intent.action == ACTION_OPEN_SETUP || intent.getBooleanExtra(EXTRA_OPEN_SETUP, false)
+    }
+
+    private fun useDeckColor(dark: Boolean, hex: String?) {
+        isDarkChrome = dark
+        chromeCanvasColor = parseHexColor(hex)
+        configStore.saveCanvas(dark, hex)
+        applySystemBarAppearance(dark)
     }
 
     private fun parseHexColor(hex: String?): Color? {

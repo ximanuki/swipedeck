@@ -1,0 +1,134 @@
+/* Distinct faces, loaded only when a theme or personal override selects them. */
+@font-face {
+  font-family: "SD night";
+  src: url("/brand/night.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD mist";
+  src: url("/brand/mist.woff2") format("woff2");
+  font-weight: 530;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD dawn";
+  src: url("/brand/dawn.woff2") format("woff2");
+  font-weight: 550;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD marine";
+  src: url("/brand/marine.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD carbon";
+  src: url("/brand/carbon.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD sky";
+  src: url("/brand/sky.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD daily";
+  src: url("/brand/daily.woff2") format("woff2");
+  font-weight: 790;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD bloom";
+  src: url("/brand/bloom.woff2") format("woff2");
+  font-weight: 640;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD porcelain";
+  src: url("/brand/porcelain.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD stack";
+  src: url("/brand/stack.woff2") format("woff2");
+  font-weight: 850;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD zen";
+  src: url("/brand/zen.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD bold";
+  src: url("/brand/bold.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD book";
+  src: url("/brand/book.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD plex";
+  src: url("/brand/plex.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD plex-strong";
+  src: url("/brand/plex-strong.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD shippori";
+  src: url("/brand/shippori.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD round";
+  src: url("/brand/round.woff2") format("woff2");
+  font-weight: 550;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD mono";
+  src: url("/brand/mono.woff2") format("woff2");
+  font-weight: 510;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SD plus";
+  src: url("/brand/plus.woff2") format("woff2");
+  font-weight: 720;
+  font-style: normal;
+  font-display: swap;
+}

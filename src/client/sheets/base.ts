@@ -1,8 +1,10 @@
 // Shared bottom-sheet plumbing: every scrim opens through showSheet / closes through hideSheet,
 // and backdrop taps go through the one bindBackdropDismiss helper (src/client/backdrop.ts).
 
+import { playSheet, revealParent } from "../choreography";
 import { markBackdropOpened } from "../backdrop";
 import { $ } from "../dom";
+import { t } from "../i18n";
 import type { Fx } from "../fx";
 
 let fx: Pick<Fx, "sheetOpen"> = { sheetOpen: () => {} };
@@ -36,6 +38,16 @@ export function showSheet(b: HTMLElement): void {
   b.hidden = false;
   if (wasHidden) fx.sheetOpen();
   markBackdropOpened(b);
+  if (wasHidden && b.firstElementChild) playSheet(b.firstElementChild as HTMLElement);
+  if (settingsBackdrop && !settingsBackdrop.hidden && b !== settingsBackdrop) {
+    const back = b.querySelector<HTMLButtonElement>(".dr-head [id$=Close]");
+    if (back) {
+      back.dataset.returnSettings = "true";
+      back.dataset.closeLabel = back.textContent ?? "";
+      back.textContent = t("detail.back");
+      back.setAttribute("aria-label", t("detail.back"));
+    }
+  }
   if (b === settingsBackdrop) document.body.classList.add("settings-open");
   else document.body.classList.add("sheet-open");
 }
@@ -48,7 +60,16 @@ export function onSheetHidden(cb: () => void): void {
 }
 
 export function hideSheet(b: HTMLElement): void {
+  const leaving = !b.hidden;
   b.hidden = true;
+  if (leaving && typeof document !== "undefined" && typeof document.querySelector === "function" && b.isConnected) revealParent();
+  const back = b.querySelector?.<HTMLButtonElement>("[data-return-settings]");
+  if (back) {
+    back.textContent = back.dataset.closeLabel ?? t("drawer.close");
+    back.setAttribute("aria-label", t(back.dataset.i18nAria ?? "drawer.close"));
+    delete back.dataset.closeLabel;
+    delete back.dataset.returnSettings;
+  }
   for (const cb of hiddenListeners) cb();
   if (b === settingsBackdrop) {
     $("openSettings").setAttribute("aria-expanded", "false");

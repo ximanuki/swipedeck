@@ -99,8 +99,9 @@ export interface PostOptions {
 export async function apiGet<T>(path: string, opts: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {}): Promise<T> {
   const f = opts.fetchImpl ?? fetch;
   const res = await f(path, { cache: "no-store", credentials: "same-origin", ...(opts.signal ? { signal: opts.signal } : {}) });
-  const data = (await res.json().catch(() => ({}))) as T & Json;
-  if (!res.ok || data.ok === false) throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data.code);
+  const data = (await res.json().catch(() => null)) as (T & Json) | null;
+  if (!res.ok || data?.ok === false) throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, data?.code);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new ApiError("Invalid response", 502);
   return data;
 }
 
@@ -139,7 +140,10 @@ export async function apiPost<T = unknown>(path: string, body: unknown, opts: Po
     if (res.status >= 500 && !code) throw new AmbiguousSendError("proxy_5xx", `HTTP ${res.status}`, res.status);
     throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, code);
   }
-  const ok = (data ?? {}) as T & Json;
+  // A 2xx from a captive portal, a truncated stream or a proxy is not a receipt.
+  // Route ambiguous replies through the same request-id verification as a lost connection.
+  if (!data || typeof data.ok !== "boolean") throw new AmbiguousSendError("network", "Invalid response", res.status);
+  const ok = data;
   if (ok.ok === false) throw new ApiError(ok.error ?? `HTTP ${res.status}`, res.status, ok.code);
   return ok;
 }
@@ -148,6 +152,7 @@ export async function apiPost<T = unknown>(path: string, body: unknown, opts: Po
 // Typed endpoints
 // ---------------------------------------------------------------------------
 export interface DispatchResponse {
+  awaitingReceipt?: boolean;
   ok?: boolean;
   message?: string;
   sent?: boolean;
@@ -164,8 +169,12 @@ export interface TestCardResponse {
   cardId: string;
 }
 
-export const fetchQueue = (): Promise<QueueResponse> => apiGet<QueueResponse>("/api/queue?mode=live");
-export const fetchHealth = (): Promise<HealthResponse> => apiGet<HealthResponse>("/api/health");
+export const fetchQueue = async (): Promise<QueueResponse> => {
+  const data = await apiGet<QueueResponse>("/api/queue?mode=live", { signal: AbortSignal.timeout?.(20_000) });
+  if (![data.cards, data.bots, data.errors].every(Array.isArray)) throw new ApiError("Invalid queue", 502);
+  return data;
+};
+export const fetchHealth = (): Promise<HealthResponse> => apiGet<HealthResponse>("/api/health", { signal: AbortSignal.timeout?.(10_000) });
 export const fetchSummary = (mode: "live" | "demo" = "live"): Promise<SummaryResponse> =>
   apiGet<SummaryResponse>(`/api/summary?mode=${mode === "demo" ? "demo" : "live"}`);
 export const fetchConnectQr = (): Promise<ConnectQrResponse> => apiGet<ConnectQrResponse>("/api/connect-qr");
@@ -176,19 +185,22 @@ export const postDemoShareStop = (): Promise<DemoShareStopResponse> => apiPost<D
 export const fetchLexicon = (): Promise<LexiconResponse> => apiGet<LexiconResponse>("/api/lexicon?mode=live");
 export const postLexicon = (p: Omit<LexiconOpPayload, "mode" | "confirmLive">): Promise<LexiconResponse> =>
   apiPost<LexiconResponse>("/api/lexicon", { mode: "live", confirmLive: true, ...p });
-export const fetchHistory = (limit = 20): Promise<HistoryResponse> => apiGet<HistoryResponse>(`/api/history?limit=${Math.max(1, Math.min(100, Math.floor(limit)))}`);
-export const postTestCard = (): Promise<TestCardResponse> => apiPost<TestCardResponse>("/api/test-card", {});
+export const fetchHistory = (limit = 20): Promise<HistoryResponse> => apiGet<HistoryResponse>(`/api/history?limit=${Math.max(1, Math.min(100, Math.floor(limit)))}`, { signal: AbortSignal.timeout?.(12_000) });
+export const postTestCard = (practice?: "ja" | "en"): Promise<TestCardResponse> =>
+  apiPost<TestCardResponse>(practice ? "/api/test-card?practice=" + practice : "/api/test-card", {});
 export const postDecide = (p: DecisionPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/decide", p);
 export const postComment = (p: CommentPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/comment", p);
 export const postClarify = (p: ClarifyPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/clarify", p);
 
 /** GET /api/outcome: what the server knows about an action's `requestId`. */
 export const fetchOutcome = (requestId: string, opts: { fetchImpl?: typeof fetch } = {}): Promise<OutcomeResponse> =>
-  apiGet<OutcomeResponse>(`/api/outcome?requestId=${encodeURIComponent(requestId)}`, opts);
+  apiGet<OutcomeResponse>(`/api/outcome?requestId=${encodeURIComponent(requestId)}`, { ...opts, signal: AbortSignal.timeout?.(8_000) });
 
 export type ActionPath = "/api/decide" | "/api/comment" | "/api/clarify";
 
 /** Delivers a queued action by path (used by the undo pipeline). */
-export function postAction(path: ActionPath, body: DecisionPayload | CommentPayload | ClarifyPayload): Promise<DispatchResponse> {
-  return apiPost<DispatchResponse>(path, body);
+export async function postAction(path: ActionPath, body: DecisionPayload | CommentPayload | ClarifyPayload): Promise<DispatchResponse> {
+  const result = await apiPost<DispatchResponse>(path, body);
+  if (result.sent !== true && result.sandbox !== true) throw new AmbiguousSendError("network", "Missing dispatch receipt");
+  return result;
 }

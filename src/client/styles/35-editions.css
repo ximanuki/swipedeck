@@ -1,0 +1,182 @@
+/* An edition owns the paper and the accents used by the entire workspace,
+   including navigation, the original, the pending rail and native dialogs. */
+html body[data-variant], html body[data-variant][data-own-bg] #app {
+  --canvas:var(--personal-bg);
+  --card:var(--personal-paper);
+  --sheet-bg:var(--personal-paper);
+  --ink-primary:var(--personal-ink);
+  --ink-secondary:color-mix(in srgb, var(--personal-ink) 88%, var(--personal-paper));
+  --ink-muted:color-mix(in srgb,var(--personal-ink) 78%,var(--personal-paper));
+  --border:color-mix(in srgb,var(--personal-ink) 16%,var(--personal-paper));
+  --border-strong:color-mix(in srgb,var(--personal-ink) 38%,var(--personal-paper));
+  --cta-bg:var(--personal-cta);
+  --cta-ink:var(--personal-cta-ink);
+  --selection:var(--personal-accent);
+  --option-selected-bg:var(--personal-selection);
+  --surface-rail:var(--personal-paper);
+  --active-surface:color-mix(in srgb,var(--personal-accent) 14%,transparent);
+  --sheet-well-bg:color-mix(in srgb,var(--personal-paper) 94%,var(--personal-ink));
+  --status-ink:var(--ink-secondary);
+  --well:var(--sheet-well-bg);
+  --option-bg:var(--well);
+  --glass-stroke:color-mix(in srgb,var(--personal-accent) 45%, transparent);
+  --glass:color-mix(in srgb,var(--personal-paper) 48%,transparent);
+  --glass-active:color-mix(in srgb,var(--personal-selection) 76%,transparent);
+  --focus-ring:var(--personal-accent);
+  --study-edge:color-mix(in srgb,var(--personal-ink) 17%,transparent);
+  --panel-ink:var(--personal-ink);
+  --panel-sub:var(--ink-secondary);
+  --panel:color-mix(in srgb,var(--personal-paper) 93%, transparent);
+  --panel-active:var(--personal-accent);
+  --panel-label:var(--personal-paper);
+  --panel-well:color-mix(in srgb,var(--personal-ink) 6%,transparent);
+  --panel-hit:color-mix(in srgb,var(--personal-accent) 13%,transparent);
+  --panel-line:color-mix(in srgb,var(--personal-ink) 12%,transparent);
+  --personal-sheet:color-mix(in srgb,var(--personal-paper) 66%, transparent);
+  --key-light:var(--personal-cta);
+  --cursor:var(--personal-accent);
+  color:var(--ink-primary);
+  color-scheme:light;
+}
+body[data-variant][data-own-dark],html body[data-variant][data-own-dark] #app { color-scheme:dark; }
+body[data-variant] #app :is(.top,.ledbar,.queue-rail,.dock,.card,.card-scroll,.card-head,.card-who,.navigator,.reader,.evidence-tools) { color:var(--ink-primary); }
+body[data-variant] #app :is(.q-count b,.card .item-no,.cc-left,.opt-label,.l1-decide,.l1-v,.seq-prompt,.nav-agent,.nav-number,.nav-name,.nav-find input,.qz-title,.in-sw-pos) { color:inherit; }
+body[data-variant] #app :is(.top,.card-head,.dock-grid,.queue-rail,.reader,.opts,.nav-scopes,.nav-find) { border-color:var(--study-edge); }
+body[data-variant] #app .card .bot-chip { color:var(--ink-secondary); }
+body[data-variant] #app :is(.l1-row,.consequence .why,.card .opt:not(.is-selected,.is-checked) .opt-rec,.card .opt:not(.is-selected,.is-checked) .opt-line,.card .opt:not(.is-selected,.is-checked) .opt-k) { color:var(--ink-secondary); }
+body[data-variant] #app .card .card-confirm-bar :is(.cc-hint,.cc-label,.cc-left) { color:inherit; }
+body[data-variant] #app :is(.led[aria-pressed=true],.nav-scopes button[aria-pressed=true],.nav-row[aria-current=true] .nav-agent,.card .agent-symbol) { color:var(--personal-accent); }
+body[data-variant] #app .navigator .nav-row[aria-current=true] { background:var(--panel-hit); box-shadow:none; border-color:var(--panel-line); }
+body[data-variant] #app .navigator .nav-row[aria-current=true]::after { background:var(--personal-accent); }
+body[data-variant] #app .reader { background:var(--panel); }
+body[data-variant] #app .card .opts .opt:is(.is-selected,.is-checked) {
+  background:var(--personal-selection); border-color:var(--personal-accent); color:var(--personal-selection-ink); box-shadow:none;
+}
+body[data-variant] #app .card .opts .opt:is(.is-selected,.is-checked) :is(.opt-num,.opt-label,.opt-line,.opt-k,.opt-rec,.opt-rev,.opt-radio,.opt-symbol) { color:var(--personal-selection-ink); }
+body[data-variant] #app .dock .dock-btn { color:var(--ink-primary); }
+body[data-variant] #app .card .card-confirm-bar:is(:enabled,[data-hold-confirm]):not([aria-disabled=true]) {
+  background:var(--personal-cta); color:var(--personal-cta-ink);
+}
+body[data-variant] #app .card .opt .opt-check { border-color:var(--border-strong); }
+body[data-variant] #themeEditor .te-mini { background:var(--personal-photo,none) var(--personal-position,center) / cover,var(--variant-field); }
+body[data-variant] .sheet-backdrop > section[role=dialog] { background:var(--panel); color:var(--panel-ink); }
+body[data-variant] .sheet-backdrop :is(.btn.ink,.hold-btn) { background:var(--personal-cta); color:var(--personal-cta-ink); }
+body[data-variant] :is(#origBody,#readerBody) .or-opts li.is-picked { background:var(--panel-hit); border-color:var(--personal-accent); }
+
+html[data-design="daily"] body[data-variant] {
+  --variant-field:var(--personal-bg);
+  #app .card .opts .opt:not(.is-selected,.is-checked) { background:color-mix(in srgb,var(--personal-bg) 95%,var(--personal-ink)); }
+  #app .card .opts .opt:is(.is-selected,.is-checked) { border:2px solid var(--personal-cta); }
+}
+html[data-design="stack"] body[data-variant] {
+  --variant-field:radial-gradient(ellipse 68% 73% at 56% 50%,var(--personal-light),var(--personal-bg));
+  #app .card .opts .opt:not(.is-selected,.is-checked) { border-color:var(--border); color:var(--ink-primary); }
+  #app .card .opts .opt.is-selected .opt-num { color:var(--personal-selection-ink); }
+  #app .dock-grid { background:none; border-top:1px solid var(--study-edge); }
+}
+html[data-design="night"] body[data-variant] {
+  --variant-field:radial-gradient(ellipse at 66% 90%,color-mix(in srgb,var(--personal-light) 74%,transparent),transparent 62%),
+    linear-gradient(173deg,var(--personal-bg) 14%,color-mix(in srgb,var(--personal-light) 60%,var(--personal-bg)) 64%,var(--personal-light));
+  #app .card .opts .opt:is(.is-selected,.is-checked) { background:color-mix(in srgb,var(--personal-selection) 62%,transparent); border:1px solid var(--glass-stroke); }
+  #app .card .card-bottom-row .card-confirm-bar { box-shadow:0 0 26px -11px var(--personal-accent),inset 0 0 0 1px #FFFFFF59; }
+  #app .dock-grid { border-color:var(--glass-stroke); background:color-mix(in srgb,var(--personal-bg) 46%,transparent); }
+}
+html[data-design="mist"] body[data-variant] {
+  --variant-field:linear-gradient(103deg,transparent 17%,color-mix(in srgb, var(--personal-light) 26%,transparent) 33%,transparent 45%),
+    linear-gradient(175deg,var(--personal-bg),var(--personal-paper) 51%,var(--personal-light) 105%);
+  #app .card .opts .opt:not(.is-selected,.is-checked) { background:color-mix(in srgb,var(--personal-ink) 5%,transparent); border-color:var(--study-edge); }
+  #app .card .opts .opt:is(.is-selected,.is-checked) {
+    background:linear-gradient(153deg,color-mix(in srgb,var(--personal-selection) 92%,var(--personal-accent)),color-mix(in srgb,var(--personal-selection) 64%,transparent));
+    box-shadow:inset 0 1px 1px #FFFFFF24; border-color:var(--glass-stroke);
+  }
+  #app .card .opt .opt-symbol { filter:drop-shadow(0 0 6px color-mix(in srgb,var(--personal-accent) 44%,transparent)); }
+  #app .dock-grid { background:none; }
+}
+html[data-design="dawn"] body[data-variant] {
+  --variant-field:radial-gradient(ellipse 70% 54% at 74% 90%,var(--personal-light),transparent 95%),
+    radial-gradient(ellipse 60% 30% at 12% 82%,var(--personal-selection),transparent),var(--personal-bg);
+  #app .card { background:color-mix(in srgb,var(--personal-paper) 48%,transparent); }
+  #app .card .opts .opt:not(.is-selected,.is-checked) { background:color-mix(in srgb,var(--personal-paper) 40%,transparent); border-color:var(--panel-line); }
+  #app .card .opts .opt:is(.is-selected,.is-checked) { border-color:var(--personal-paper); box-shadow:0 5px 15px -8px var(--glass-stroke); }
+}
+html[data-design="marine"] body[data-variant] {
+  --variant-field:linear-gradient(170deg,var(--personal-bg) 0%,var(--personal-paper) 59%,var(--personal-light) 104%);
+  #app .card .opts .opt:not(.is-selected,.is-checked) { background:var(--panel-well); border-color:var(--study-edge); }
+  #app .card .opts .opt:is(.is-selected,.is-checked) { box-shadow:inset 0 1px 0 #FFFFFF32; }
+  #app .card .card-bottom-row .card-confirm-bar { background:linear-gradient(158deg,color-mix(in srgb,var(--personal-cta) 93%,white),var(--personal-cta)); }
+}
+html[data-design="carbon"] body[data-variant] {
+  --variant-field:radial-gradient(ellipse 85% 53% at 108% -12%,var(--personal-selection),transparent 76%),var(--personal-bg);
+  #app .card .opts .opt:is(.is-selected,.is-checked) { background:none; border-color:var(--study-edge); color:var(--ink-primary); }
+  #app .card .opts .opt.is-selected .opt-head-l::before { background:var(--personal-accent); box-shadow:0 0 9px var(--glass-stroke); border-color:var(--personal-accent); }
+  #app .dock-grid { background:none; }
+}
+html[data-design="sky"] body[data-variant] {
+  --variant-field:linear-gradient(174deg,color-mix(in srgb,var(--personal-bg) 72%,transparent),var(--personal-light));
+  background:var(--variant-field),url("/brand/sky.webp") center 38% / cover;
+  background-blend-mode:normal;
+  #app .card .opts .opt:not(.is-selected,.is-checked) { background:color-mix(in srgb,var(--personal-paper) 52%,transparent); }
+  #app .card .opts .opt:is(.is-selected,.is-checked) { background:linear-gradient(165deg,var(--personal-selection),var(--personal-sheet)); border-color:var(--glass-stroke); }
+}
+html[data-design="bloom"] body[data-variant] {
+  --variant-field:radial-gradient(ellipse at 90% 14%,var(--personal-selection),transparent 45%),
+      linear-gradient(170deg,var(--personal-bg),var(--personal-paper) 38%,var(--personal-light) 100%);
+  #app .card .opts .opt:not(.is-selected,.is-checked), #app .nav-row:not([aria-current]) { background:color-mix(in srgb,var(--personal-paper) 42%,white); }
+  #app .card .opts .opt:is(.is-selected,.is-checked) { box-shadow:0 6px 18px color-mix(in srgb,var(--personal-accent) 12%,transparent); }
+  #app .opt-item:nth-child(odd),#app .nav-row:nth-child(odd) { --symbol:var(--personal-accent);--chip:color-mix(in srgb,var(--personal-accent) 15%,white); }
+  #app .opt-item:nth-child(even),#app .nav-row:nth-child(even) { --symbol:var(--personal-ink);--chip:color-mix(in srgb,var(--personal-light) 55%,var(--personal-paper)); }
+  #app .dock-grid { background:none; }
+}
+html[data-design="porcelain"] body[data-variant] {
+  --variant-field:linear-gradient(150deg,var(--personal-paper),var(--personal-bg));
+  #app .card .l1 { background:linear-gradient(122deg,white 32%,var(--personal-light) 114%); border:1px solid #FFFFFFDD; }
+  #app .card .l1::before { opacity:.48; }
+  #app .card .opts .opt:not(.is-selected,.is-checked) { background:none; }
+  #app .card .opts .opt:is(.is-selected,.is-checked) { border-color:transparent; background:var(--personal-selection); box-shadow:inset 2px 3px 6px var(--panel-line),inset -2px -1px 3px #FFFFFFD6; }
+  #app .card .opt-symbol,#app .nav-initial { background:var(--personal-paper); color:var(--personal-accent); }
+  #app .card .opts .opt.is-selected .opt-head-l .opt-symbol { background:white; color:var(--personal-accent); }
+  #app .card .card-bottom-row .card-confirm-bar { background:linear-gradient(160deg,var(--personal-accent),var(--personal-cta)); box-shadow:inset 0 1px 1px #FFFFFF7D,0 5px 12px var(--panel-line); }
+  #app .dock-grid { background:var(--personal-paper); }
+}
+html[data-design="halo"] body[data-variant] {
+  --variant-field:radial-gradient(ellipse 86% 56% at 54% 111%,var(--personal-light),transparent 86%),radial-gradient(ellipse 74% 37% at 4% 0%,var(--personal-paper),transparent),var(--personal-bg);
+  #app .card .opts .opt:not(.is-selected,.is-checked) { background:var(--panel-well); border-color:var(--panel-line); }
+  #app .card .opts .opt:is(.is-selected,.is-checked) {
+    border: 1px solid transparent;
+    background:linear-gradient(129deg,color-mix(in srgb,var(--personal-selection) 86%,var(--personal-paper)),var(--personal-selection)) padding-box,
+      linear-gradient(141deg,white,var(--personal-accent) 16%,var(--personal-cta) 38%,var(--personal-light) 55%,var(--personal-selection),var(--personal-accent)) border-box;
+    box-shadow:0 0 22px -10px var(--glass-stroke);
+  }
+  #app .card .opts .opt.is-selected .opt-radio { color:var(--personal-cta-ink); background:var(--personal-cta); border:0; }
+  #app .card .opts .opt.is-selected .opt-radio svg { color:inherit; }
+  #app .dock-grid { background:none; }
+}
+html[data-design="eight"] body[data-variant] {
+  --variant-field:linear-gradient(180deg,var(--personal-light),var(--personal-bg) 72%);
+  #app .card .opts .opt:not(.is-selected,.is-checked) {
+    background:color-mix(in srgb,var(--personal-paper) 84%,var(--personal-accent));
+    box-shadow:inset 0 2px #FFFFFF26,inset 0 -4px var(--key-depth);
+  }
+  #app .card .opts .opt:is(.is-selected,.is-checked) { box-shadow:inset 0 3px #FFFFFF50,inset 0 -4px #00000045; }
+  #app .card .opts .opt:is(.is-selected,.is-checked) .opt-num { color:var(--personal-selection-ink); }
+  #app .dock-grid { background:none; border-color:var(--border-strong); }
+  #app .card .item-no { color:var(--personal-cta); }
+}
+html[data-design="terminal"] body[data-variant] {
+  --variant-field:linear-gradient(180deg,var(--personal-bg),var(--personal-light) 156%);
+  #app .card .opts .opt:not(.is-selected,.is-checked) { background:none; color:var(--ink-primary); }
+  #app .card .opts .opt-item { border-color:var(--study-edge); }
+  #app .card .card-bottom-row .card-confirm-bar:not([aria-disabled=true]) { color:var(--personal-cta); background:none; border:1px solid currentColor; box-shadow:none; }
+  #app .card .card-bottom-row .card-confirm-bar .hold-sweep { background:currentColor; }
+  #app .card .bot-chip,#app .card .evidence-toggle,#app .wordmark[data-logo=terminal] { color:var(--personal-accent); }
+  #app .dock-grid { background:transparent; }
+}
+html:not([data-design]) body[data-variant] #app .card { background:var(--personal-paper); border-color:var(--border); }
+body[data-variant][data-own-photo] #app { background-color:color-mix(in srgb,var(--personal-bg) 42%,transparent); }
+#themeEditor .te-colors label { position:relative; }
+#themeEditor .te-colors label::before {
+  content:""; width:19px; height:19px; background:var(--tint);
+  border:2px solid var(--sheet-bg); box-shadow:0 0 0 1px var(--panel-line); border-radius:50%; flex:none;
+}
+#themeEditor .te-colors label input[type=color] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+#themeEditor .te-colors label:focus-within { outline:2px solid var(--focus-ring); outline-offset:1px; }

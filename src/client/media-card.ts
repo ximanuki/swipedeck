@@ -3,18 +3,8 @@
 // data-media-idx, routed by main.ts through the card gesture tracker (or click inside the strip).
 
 import type { Card, MediaAsset } from "../shared/types";
-import { comparableImages, createComparePairBar, createCompareSlider, resolveComparePair } from "./compare-slider";
 import { formatMediaTime, mediaIconSvg, mediaKindLabel, renderMedia } from "./fullscreen";
 import { t } from "./i18n";
-
-export interface MediaStripOptions {
-  viewMode?: "strip" | "compare";
-  compareA?: number;
-  compareB?: number;
-  comparePct?: number;
-  onPctChange?: (pct: number) => void;
-  onPairChange?: (beforeIdx: number, afterIdx: number) => void;
-}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -80,68 +70,10 @@ export function inlineAudioControls(m: MediaAsset, idx: number): { audio: HTMLAu
   return { audio, row };
 }
 
-/** Compact horizontally scrollable strip for 2..N media items (plus Before/After compare mode for 2+ images). */
-export function renderMediaStrip(media: MediaAsset[], opts: MediaStripOptions = {}): HTMLElement {
+/** Compact horizontally scrollable strip for 2..N media items. Comparison lives in the viewer. */
+export function renderMediaStrip(media: MediaAsset[]): HTMLElement {
   const wrap = el("div", "card-media-strip-wrap");
   wrap.setAttribute("data-testid", "card-media-strip-wrap");
-
-  const cmpImgs = comparableImages(media);
-  const canCompare = cmpImgs.length >= 2;
-  const viewMode: "strip" | "compare" = canCompare && opts.viewMode === "compare" ? "compare" : "strip";
-  wrap.dataset.mediaView = viewMode;
-
-  const meta = el("div", "cm-strip-meta");
-  meta.append(el("span", "cm-strip-count", t("media.attachments", { n: media.length })));
-
-  if (canCompare) {
-    const toggle = el("div", "cm-mode-toggle");
-    toggle.setAttribute("role", "group");
-    toggle.setAttribute("aria-label", t("media.viewToggleAria"));
-    toggle.setAttribute("data-testid", "media-view-toggle");
-    toggle.dataset.compareSurface = "1";
-
-    const mkModeBtn = (mode: "strip" | "compare", labelKey: "media.viewStrip" | "media.viewCompare") => {
-      const b = el("button", "cm-mode-btn", t(labelKey));
-      b.type = "button";
-      b.dataset.tap = "";
-      b.dataset.act = mode === "compare" ? "media-view-compare" : "media-view-strip";
-      b.setAttribute("data-testid", `media-view-${mode}`);
-      b.setAttribute("aria-pressed", String(viewMode === mode));
-      return b;
-    };
-    toggle.append(mkModeBtn("strip", "media.viewStrip"), mkModeBtn("compare", "media.viewCompare"));
-    meta.append(toggle);
-  } else {
-    meta.append(el("span", "cm-strip-hint", t("media.stripHint")));
-  }
-
-  wrap.append(meta);
-
-  if (viewMode === "compare") {
-    const [aIdx, bIdx] = resolveComparePair(cmpImgs.length, opts.compareA, opts.compareB);
-    const slider = createCompareSlider({
-      before: cmpImgs[aIdx]!.asset,
-      after: cmpImgs[bIdx]!.asset,
-      initialPct: opts.comparePct ?? 50,
-      variant: "card",
-      renderAsset: (m) => renderMedia(m),
-      onPctChange: opts.onPctChange,
-      showExpand: true,
-    });
-    wrap.append(slider.root);
-    if (cmpImgs.length >= 3) {
-      wrap.append(
-        createComparePairBar({
-          images: cmpImgs,
-          beforeIdx: aIdx,
-          afterIdx: bIdx,
-          variant: "card",
-          onChange: (nextA, nextB) => opts.onPairChange?.(nextA, nextB),
-        }),
-      );
-    }
-    return wrap;
-  }
 
   const strip = el("div", "card-media-strip");
   strip.setAttribute("data-testid", "card-media-strip");
@@ -208,13 +140,17 @@ export function renderSingleMedia(m: MediaAsset): HTMLElement {
   box.setAttribute("role", "button");
   box.tabIndex = 0;
   box.setAttribute("aria-label", t("media.openFull", { name: m.name }));
-  box.append(renderMedia(m), el("span", "tap-hint", t("media.tapHint")));
+  if (m.kind === "pdf") {
+    box.append(el("span", "cm-badge", mediaKindLabel(m.kind)), renderMedia(m), el("span", "tap-hint", t("media.tapHint")));
+  } else {
+    box.append(renderMedia(m), el("span", "tap-hint", t("media.tapHint")));
+  }
   return box;
 }
 
-/** The media block for a card: strip (or Before/After compare) for 2+, single preview for 1, null for none. */
-export function renderCardMedia(card: Card, opts: MediaStripOptions = {}): HTMLElement | null {
-  if (card.media.length >= 2) return renderMediaStrip(card.media, opts);
+/** The media block for a card: strip for 2+, single preview for 1, null for none. */
+export function renderCardMedia(card: Card): HTMLElement | null {
+  if (card.media.length >= 2) return renderMediaStrip(card.media);
   const m = card.media[0];
   return m ? renderSingleMedia(m) : null;
 }

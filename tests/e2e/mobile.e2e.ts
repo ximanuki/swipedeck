@@ -21,6 +21,7 @@ const CLARIFY_SHOTS = join(ROOT, "tmp", "clarify-shots");
 const ROUND19C = join(ROOT, "tmp", "round19c-shots");
 const R21 = join(ROOT, "tmp", "r21-shots");
 const SKINS = [
+  { scheme: "ink", mode: "light", theme: "#ECEBE8" },
   { scheme: "smoke", mode: "light", theme: "#D6D6D6" },
   { scheme: "sage", mode: "dark", theme: "#1A2320" },
   { scheme: "cobalt", mode: "dark", theme: "#1A202B" },
@@ -278,7 +279,7 @@ async function avatarsOk(page: Page, where: string): Promise<{ shown: number; ki
     const vis = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
     const all = [...document.querySelectorAll<HTMLImageElement>("img")].filter(vis);
     const av = all.filter((i) => i.classList.contains("bot-av"));
-    const card = document.querySelector<HTMLImageElement>("#card:not([hidden]) [data-testid=card-bot-avatar]");
+    const card = [...document.querySelectorAll<HTMLElement>("#card:not([hidden]) :is([data-testid=card-bot-avatar],.agent-symbol)")].find(vis);
     const rail = document.getElementById("ledbar")!;
     const chips = [...rail.querySelectorAll<HTMLElement>(".led")].map((c) => c.getBoundingClientRect().height);
     const kinds: Record<string, string> = {};
@@ -296,7 +297,7 @@ async function avatarsOk(page: Page, where: string): Promise<{ shown: number; ki
   });
   assert(r.broken.length === 0, `${where}: broken images ${JSON.stringify(r.broken)}`);
   assert(r.railAv >= 5 && r.railH <= 46 && r.chipMin >= 30, `${where}: bot rail with faces ${JSON.stringify(r)}`);
-  if (r.cardShown) assert(r.card !== null && r.card >= 28 && r.card <= 34, `${where}: card header face ${JSON.stringify(r)}`);
+  if (r.cardShown) assert(r.card !== null && Math.round(r.card) >= 28 && Math.round(r.card) <= 34, `${where}: card header face ${JSON.stringify(r)}`);
   return { shown: r.shown, kinds: r.kinds };
 }
 
@@ -318,18 +319,19 @@ async function railFadeOk(page: Page, where: string): Promise<Record<string, unk
         mask: getComputedStyle(rail).webkitMaskImage || getComputedStyle(rail).maskImage,
         full: chips.filter((c) => c.left >= rr.left - 0.5 && c.right <= rr.right + 0.5).length,
         peek: chips.filter((c) => c.left < rr.right - 4 && c.right > rr.right + 0.5).length,
+        ink: document.documentElement.dataset.scheme === "ink",
         faces: [...rail.querySelectorAll<HTMLElement>(".led:not(.led-all) .bot-av")].map((i) => Math.round(i.getBoundingClientRect().width)),
         cluster: (() => {
           const st = [...rail.querySelectorAll<HTMLElement>(".bot-av-stack")].map((i) => i.getBoundingClientRect());
-          return st.length > 1 ? (st[0]!.right - st[1]!.left) / st[0]!.width : 0;
+          return st.length > 1 && st[0]!.width > 0 ? (st[0]!.right - st[1]!.left) / st[0]!.width : 0;
         })(),
       };
     });
   await page.evaluate(() => document.getElementById("ledbar")!.scrollTo({ left: 0, behavior: "instant" as ScrollBehavior }));
   await sleep(80);
   const start = await read();
-  assert(start.faces.every((w) => w >= 19 && w <= 24), `${where}: rail faces 19-24 px ${JSON.stringify(start)}`);
-  assert(start.cluster >= 0.2 && start.cluster <= 0.4, `${where}: ALL faces overlap cleanly ${JSON.stringify(start)}`);
+  assert(start.faces.every((w) => (start.ink && w === 0) || (w >= 19 && w <= 24)), `${where}: rail faces 19-24 px ${JSON.stringify(start)}`);
+  assert(start.ink ? start.cluster === 0 : start.cluster >= 0.2 && start.cluster <= 0.4, `${where}: ALL faces overlap cleanly ${JSON.stringify(start)}`);
   assert(start.full >= 3, `${where}: ALL + bots in view ${JSON.stringify(start)}`);
   if (start.over > 2) {
     assert(start.fadeR && !start.fadeL && /gradient/.test(start.mask), `${where}: overflowing rail gets the right fade ${JSON.stringify(start)}`);
@@ -506,9 +508,9 @@ async function main(): Promise<number> {
       assert(ratio >= 0.75, `text card uses most of the arena (got ${(ratio * 100).toFixed(1)}%)`);
       const fit = await page.$eval("#card", (c) => c.scrollHeight - c.clientHeight);
       assert(fit <= 1, `text card does not overflow (${fit}px)`);
-      assert((await page.textContent("[data-testid=card-decide]"))!.includes("Sample CLI 0.2.0"), "layer 1: 決めること");
-      assert((await page.textContent("[data-testid=card-stopped]"))!.includes("npm にログインしていない"), "layer 1: 止まっているもの");
-      assert((await page.textContent("[data-testid=card-reassurance]"))!.includes("コードの問題ではない"), "layer 1: 安心材料");
+      assert((await page.textContent("[data-testid=card-decide]"))!.includes("バージョン 0.2.0 を今すぐ公開しますか？"), "layer 1: 決めること");
+      assert((await page.textContent("[data-testid=card-stopped]"))!.includes("npm のログイン待ち"), "layer 1: 止まっているもの");
+      assert((await page.textContent("[data-testid=card-reassurance]"))!.includes("テストは 9 件中 8 件が合格"), "layer 1: 安心材料");
       assert((await page.$$("[data-testid=card-terms] .term")).length === 3, "layer 1: 3 terms");
       assert(await visible(page, "[data-testid=risk-banner]"), "notice strip on an irreversible card");
       assert(await page.$eval("#card", (c) => c.classList.contains("risk-hard")), "risk-hard tone");
@@ -517,7 +519,7 @@ async function main(): Promise<number> {
       const arrows = await page.$$eval("[data-testid=layer2] > li .opt-ar", (els) => els.map((e) => e.textContent?.trim() ?? ""));
       assert(arrows.join("") === "→←↑↓", `rows read → ← ↑ ↓ (${arrows.join(" ")})`);
       assert((await page.$$("[data-testid=opt-more-0]")).length === 0, "4 options: no tap-only row");
-      assert(l2[0]!.includes("あなた") && l2[0]!.includes("戻せない") && l2[0]!.includes("npm は一度使った版番号"), `layer 2 row 1: あなた / 戻せない + 理由 (${l2[0]})`);
+      assert(l2[0]!.includes("あなた") && l2[0]!.includes("戻せない") && l2[0]!.includes("同じバージョン番号は再利用できません"), `layer 2 row 1: あなた / 戻せない + 理由 (${l2[0]})`);
       const res = await shot("01-compact-ledbar-demo");
       assert(shots["01-compact-ledbar-demo"]!.overlaps.length === 0, `overlaps: ${shots["01-compact-ledbar-demo"]!.overlaps.join(", ")}`);
       assert(res.document.elements.some((e) => e.identifier === "open-settings-btn"), "elements.json has open-settings-btn");
@@ -534,7 +536,7 @@ async function main(): Promise<number> {
       assert((await page.textContent("[data-testid=spotlight-label]")) === label("release-93-v2", "up"), "up label");
       const detail = await page.textContent("[data-testid=spotlight-detail]");
       assert(detail!.includes("9/9"), `up detail is the option's detail (${detail})`);
-      assert((await page.textContent("#spState")) === "離して決裁", "locked state at 95px (>= 80px)");
+      assert((await page.textContent("#spState")) === "離すと決定", "locked state at 95px (>= 80px)");
       await shot("03-multi-pull-spotlight");
       // Drag back to the centre before lifting: nothing commits.
       await touch(cdp, "touchMove", [{ x: c.x, y: c.y }]);
@@ -550,7 +552,7 @@ async function main(): Promise<number> {
       const text = await page.textContent("[data-testid=orig-text]");
       assert(text!.includes("（以下、原文）") && text!.length > 400, `full original text (${text!.length} chars)`);
       const body = await page.textContent("[data-testid=orig-body]");
-      assert(body!.includes("ログイン不要の自動公開にする") && body!.includes("npm は一度使った版番号を二度と使えない"), "every option in full");
+      assert(body!.includes("ログイン不要の自動公開にする") && body!.includes("同じバージョン番号は再利用できません"), "every option in full");
       assert(await page.$eval("[data-testid=orig-body]", (b) => getComputedStyle(b).overflowY === "auto"), "sheet scrolls (the card never does)");
       await shot("09-original-sheet");
       await page.click("[data-testid=orig-close-btn]");
@@ -597,11 +599,11 @@ async function main(): Promise<number> {
       assert((await page.$eval("#card", (c) => c.scrollHeight - c.clientHeight)) <= 1, "card still fits with the note");
     });
 
-    await step("R2 left commit with shredder, Undo inside the 8 s window restores and never POSTs", async () => {
+    await step("R2 continuous left exit, Undo inside the 8 s window restores and never POSTs", async () => {
       const before = (await health(page)).sandboxDispatches;
       const c = center(await rect(page, "#card"));
       await drag(cdp, c.x, c.y, -170, 0);
-      await page.waitForSelector(".shred", { timeout: 1000 });
+      assert((await page.locator(".shred, .shred-strip, .sheet-trail").count()) === 0, "no cloned or empty card overlays");
       await waitFor(() => cardId(page), (v) => v === "sandbox:release-93", "advances to card 2");
       assert(await visible(page, "[data-testid=undo-toast]"), "undo toast visible");
       assert((await page.textContent("#undoLabel"))!.includes("#93"), "toast names the item");
@@ -621,7 +623,7 @@ async function main(): Promise<number> {
       assert((await cardId(page)) === "sandbox:release-93-v2", "card stays");
       assert(!(await visible(page, "#undoToast")), "nothing queued by the swipe");
       const list = await page.textContent("[data-testid=hold-list]");
-      assert(list!.includes("今 0.2.0 を出す") && list!.includes("戻せない: npm は一度使った版番号"), `hold sheet names the choice and why (${list})`);
+      assert(list!.includes("今 0.2.0 を出す") && list!.includes("戻せない: 同じバージョン番号は再利用できません"), `hold sheet names the choice and why (${list})`);
       assert((await page.textContent("[data-testid=hold-note]"))!.includes("README"), "hold sheet shows the ひとこと");
       await shot("10-hold-to-confirm");
       const hb = center(await rect(page, "[data-testid=hold-btn]"));
@@ -922,9 +924,9 @@ async function main(): Promise<number> {
         const card = document.getElementById("card")!.getBoundingClientRect();
         const r = s.getBoundingClientRect();
         const pill = getComputedStyle(s.querySelector(".card-link-pill")!);
-        return { inScroll: !!s.closest(".card-scroll"), afterL1: !!prev?.matches("[data-testid=layer1]"), left: r.left - card.left, right: card.right - r.right, x: document.documentElement.scrollWidth - window.innerWidth, color: pill.color, bg: pill.backgroundColor };
+        return { inScroll: !!s.closest(".card-scroll"), insideL1: !!s.closest("[data-testid=layer1] .context-bar"), left: r.left - card.left, right: card.right - r.right, x: document.documentElement.scrollWidth - window.innerWidth, color: pill.color, bg: pill.backgroundColor };
       });
-      assert(strip.inScroll && strip.afterL1 && strip.left >= -0.5 && strip.right >= -0.5 && strip.x <= 0, `strip placement ${JSON.stringify(strip)}`);
+      assert(strip.inScroll && strip.insideL1 && strip.left >= -0.5 && strip.right >= -0.5 && strip.x <= 0, `strip placement ${JSON.stringify(strip)}`);
       // Original sheet: the bot's text shows the URL as a real new-tab link.
       await page.click("[data-testid=card-original-btn]");
       await page.waitForSelector("#origBackdrop", { state: "visible" });
@@ -1361,7 +1363,7 @@ async function main(): Promise<number> {
       await c8.close();
     });
 
-    await step("K1 color schemes (5 presets × Light/Dark) + bot avatars + legacy swipedeck.skin migration", async () => {
+    await step("K1 color schemes (6 presets × Light/Dark) + bot avatars + legacy swipedeck.skin migration", async () => {
       const vp = { width: 390, height: 844 };
       const c4 = await browser!.newContext({ ...ctxOpts, viewport: vp, screen: vp });
       const p4 = await c4.newPage();
@@ -1375,7 +1377,7 @@ async function main(): Promise<number> {
       await p4.evaluate(() => localStorage.clear());
       await p4.goto(base);
       await ready();
-      assert((await styleOf()) === "smoke" && (await modeOf()) === "light", "default preset is smoke/light");
+      assert((await styleOf()) === "ink" && (await modeOf()) === "dark", "default preset is ink/dark");
       assert((await p4.getAttribute("html", "data-style")) === null, "no legacy data-style attribute");
       const head = await p4.evaluate(() => ({
         topH: Math.round(document.querySelector(".top")!.getBoundingClientRect().height),
@@ -1444,7 +1446,10 @@ async function main(): Promise<number> {
               if (e.closest(".card-media-strip") && !e.classList.contains("card-media-strip")) return;
               const b = e.getBoundingClientRect();
               if (!b.width || !b.height || getComputedStyle(e).display === "none") return;
-              if (b.left < r.left - 0.5 || b.right > r.right + 0.5 || b.bottom > r.bottom + 0.5) out.push((e as HTMLElement).className || e.tagName);
+              const sc = e.parentElement?.closest<HTMLElement>(".card-scroll");
+              const scrolls = sc && getComputedStyle(sc).overflowY === "auto" && sc.scrollHeight > sc.clientHeight;
+              const bottom = scrolls ? sc.getBoundingClientRect().top - sc.scrollTop + sc.scrollHeight : r.bottom;
+              if (b.left < r.left - 0.5 || b.right > r.right + 0.5 || b.bottom > bottom + 1) out.push((e as HTMLElement).className || e.tagName);
             });
             return {
               id: card.dataset.cardId!,
@@ -1459,8 +1464,9 @@ async function main(): Promise<number> {
           assert(m.overflowX <= 0, `${label} ${m.id}: horizontal overflow ${m.overflowX}px`);
           assert(m.overflowY <= 1, `${label} ${m.id}: card content overflows ${m.overflowY}px`);
           assert(m.outside.length === 0, `${label} ${m.id}: elements outside the card ${m.outside.join(",")}`);
-          await p2.keyboard.press("ArrowDown");
-          if (await visible(p2, "#undoToast")) await p2.click("#sendNowBtn");
+          // Browse (do not answer) so a wall, undo timer, or hold cannot skip coverage.
+          await p2.locator("[data-testid=card-in-next-btn]").click();
+          await p2.waitForFunction((id) => document.getElementById("card")?.dataset.cardId !== id, m.id);
         }
         assert(netErrors.length === 0, `${vp.width} ${label}: console/network errors ${netErrors.slice(0, 5).join(" | ")}`);
         report[`mobile${vp.width}-${s.scheme}`] = seen;
@@ -1469,7 +1475,7 @@ async function main(): Promise<number> {
     }
 
     for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
-      await step(`B${vp.width} arena banner: memo ok, 502 comment restores the card with a non-occluded error, mocked LIVE sent:true ok (5 styles × Light/Dark)`, async () => {
+      await step(`B${vp.width} arena banner: memo ok, 502 comment restores the card with a non-occluded error, mocked LIVE sent:true ok (6 styles × Light/Dark)`, async () => {
         const cb = await browser!.newContext({ ...ctxOpts, viewport: vp, screen: vp });
         const pb = await cb.newPage();
         pb.on("pageerror", (e) => pageErrors.push(`B${vp.width}: ${e.message}`));
@@ -1514,7 +1520,7 @@ async function main(): Promise<number> {
             };
           });
         const seen: Record<string, unknown> = {};
-        for (const style of ["smoke", "sage", "cobalt", "sand", "plum"]) for (const mode of ["light", "dark"]) {
+        for (const style of ["smoke", "sage", "cobalt", "sand", "plum", "ink"]) for (const mode of ["light", "dark"]) {
           const tag = `${vp.width} ${style}/${mode}`;
           await pb.goto(`${base}/?scheme=${style}&mode=${mode}`);
           await pb.waitForFunction(() => document.body.dataset.ready === "1");
@@ -1657,7 +1663,7 @@ async function main(): Promise<number> {
         const a = getComputedStyle(b, "::after");
         return { h: Math.round(r.height), slopTop: a.top, slopLeft: a.left, ta: getComputedStyle(b).touchAction };
       });
-      assert(hitSize.h === 28 && hitSize.slopTop === "-9px" && hitSize.slopLeft === "-8px" && hitSize.ta === "manipulation", `原文 pill 28px + ~46px slop ${JSON.stringify(hitSize)}`);
+      assert(hitSize.h === 40 && hitSize.slopTop === "-2px" && hitSize.slopLeft === "-2px" && hitSize.ta === "manipulation", `原文 40px with 44px hit area ${JSON.stringify(hitSize)}`);
 
       // 1. Clean tap, then 450 ms: the delayed synthetic click must not close the sheet.
       await tapAt(cdp19, pill.x, pill.y);
@@ -1807,7 +1813,7 @@ async function main(): Promise<number> {
       assert((await p21.textContent("[data-testid=spotlight-label]")) === four.label, `spotlight label is option 4 (${await p21.textContent("[data-testid=spotlight-label]")})`);
       const det = (await p21.textContent("[data-testid=spotlight-detail]")) ?? "";
       assert(!!four.detail && det.length > 0 && four.detail.includes(det.slice(0, 8)), `spotlight detail is option 4's (${det.slice(0, 40)})`);
-      assert((await p21.textContent("#spArrow")) === "↓" && (await p21.textContent("#spState")) === "離して決裁", "↓ locked: release decides");
+      assert((await p21.textContent("#spArrow")) === "↓" && (await p21.textContent("#spState")) === "離すと決定", "↓ locked: release decides");
       assert(!(await p21.$eval("#gDown", (g) => getComputedStyle(g).display === "none")), "down glow active");
       await p21.screenshot({ path: join(R21, "02-down-drag-spotlight.png") });
       await touch(cdp21, "touchMove", [{ x: c.x, y: c.y }]);
@@ -1920,7 +1926,7 @@ async function main(): Promise<number> {
         theme_color: string;
       };
       assert(m.display === "standalone", "standalone");
-      assert(m.background_color === "#141416" && m.theme_color === "#141416", "manifest graphite theme colors");
+      assert(m.background_color === "#080809" && m.theme_color === "#080809", "manifest graphite theme colors");
       for (const icon of m.icons) {
         const r = await fetch(base + icon.src);
         if (icon.type === "image/svg+xml") {
@@ -1929,7 +1935,7 @@ async function main(): Promise<number> {
           continue;
         }
         const buf = Buffer.from(await r.arrayBuffer());
-        assert(r.status === 200 && buf.length > 1000 && buf.toString("ascii", 1, 4) === "PNG", `${icon.src} is a real PNG`);
+        assert(r.status === 200 && buf.length > 500 && buf.toString("ascii", 1, 4) === "PNG", `${icon.src} is a real PNG`);
         const [w, h] = [buf.readUInt32BE(16), buf.readUInt32BE(20)];
         assert(`${w}x${h}` === icon.sizes, `${icon.src} is ${icon.sizes}`);
       }

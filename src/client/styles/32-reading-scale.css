@@ -1,0 +1,62 @@
+/* A decision is part of a daily inbox. Keep the screen scale modest, independent
+   of the viewport height, including media, dense and sequence cards. */
+html body #app {
+  --headline-size: 16px;
+  --fs-body: calc(13px * var(--font-scale));
+  --fs-small: calc(12px * var(--font-scale));
+  --fs-opt: calc(13.5px * var(--font-scale));
+  --fs-opt-sel: var(--fs-opt);
+}
+html body #app :is(#card,#cardUnder) .card-scroll .l1-decide {
+  font-size: calc(var(--headline-size) * var(--font-scale));
+  line-height:1.48;
+  margin-block:4px 11px;
+}
+html body #app :is(#card,#cardUnder) .card-scroll .seq-prompt { font-size:calc(16px * var(--font-scale)); line-height:1.48; }
+html body #app :is(#card,#cardUnder) .l1-row { font-size:var(--fs-body); line-height:1.62; }
+html body #app :is(#card,#cardUnder) .opt .opt-label { font-size:var(--fs-opt); line-height:1.47; }
+html body #app :is(#card,#cardUnder) :is(.opt-line,.opt-compact,.consequence .why) { font-size:var(--fs-small); line-height:1.55; }
+html body #app :is(#card,#cardUnder) .cc-label { font-size:calc(14px * var(--font-scale)); }
+html body #app :is(#card,#cardUnder) .cc-hint { font-size:calc(12px * var(--font-scale)); }
+html body #app :is(#card,#cardUnder) .bot-chip { font-size:calc(13px * var(--font-scale)); }
+html body #app :is(#card,#cardUnder) .evidence-toggle { font-size:var(--fs-small); }
+html body #app :is(#card,#cardUnder) .card-head .item-no { font-size:12px; }
+html body #app :is(#card,#cardUnder) .card-scroll .card-media-strip { scrollbar-width:thin; }
+html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar { height:3px; }
+html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar-thumb { background:var(--border-strong); border-radius:4px; }
+html body #app .nav-heading h2, html body #navigator .nav-heading h2 { font-size:16px; }
+html body #app #navCount { font-size:16px; }
+html body #app .nav-agent { font-size:13px; }
+html body #app .nav-name,.app .nav-number { font-size:11.5px; }
+html body #app .reader .or-decide { font-size: calc(16px * var(--font-scale)); }
+html body #app .reader .or-text { font-size:calc(13px * var(--font-scale)); }
+html body #app .qz-title { font-size:calc(20px * var(--font-scale)); }
+#settingsSheet .st-head h2,#designMenu h2,#themeEditor h2, .sheet-backdrop :is(.dr-head h2,.cv-sheet h3) { font-size:18px; }
+#settingsSheet .st-item-title,#settingsSheet .st-item-left { font-size:13px; }
+#settingsSheet .prefs-section h3 { font-size:12px; }
+html[data-design="stack"] #app, html[data-design="eight"] #app { --headline-size:17px; }
+html[data-design="eight"] body #app :is(#card,#cardUnder) .card-head .item-no { font-size:10px; }
+html[data-design="eight"] body #app :is(#card,#cardUnder) { --fs-opt:calc(16px * var(--font-scale)); }
+html[data-design="eight"] #themeEditor h2 { font-size:14px; }
+@media(min-width:900px) {
+  html body #app {
+    --headline-size:19px;
+    --fs-body:calc(14px * var(--font-scale));
+    --fs-opt:calc(14px * var(--font-scale));
+    --fs-small:calc(12.5px * var(--font-scale));
+  }
+  html body #app :is(#card,#cardUnder):has(.card-media-strip) { --headline-size:18px; }
+  html body #app.has-reader #card { --headline-size:20px; }
+  html body #app :is(#card,#cardUnder) .l1-decide { max-width:32em; }
+  html body #app :is(#card,#cardUnder) .card-scroll .seq-prompt { font-size:calc(17px * var(--font-scale)); }
+  #settingsSheet .prefs-section > h3 { font-size:15px; }
+  #settingsSheet .st-item-title,#settingsSheet .st-item-left { font-size:14px; }
+}
+@media(max-width:374px),(max-height:685px) {
+  html body #app :is(#card,#cardUnder) { --headline-size:18px; }
+  html body #app :is(#card,#cardUnder) .card-scroll .l1-decide { margin:2px 0 7px; }
+  html body #app :is(#card,#cardUnder) .cc-label { font-size:calc(13px * var(--font-scale)); }
+}
+@media(max-width:350px) {
+  body[data-user-size="xlarge"] #app :is(#card,#cardUnder) .card-bottom-row { flex-direction:column-reverse; }
+}

@@ -1,0 +1,1171 @@
+/* =========================================================================
+   INTEGRATED POLISH: PLAN B REFINEMENTS & ROUND 2 AUDIT FIXES ON 931d024
+   Preserves all 15 themes (Standard + 14 designs), motion choreography,
+   left-swipe handoff, audio, On Air voice, and sharp-corner themes
+   (Stack / 8-Bit / Terminal) while unifying Plan B's final visual craft:
+     1. Standard scheme brand aperture dot tints (all 6 schemes)
+     2. Full-width Tier 1 question headline & crisp editorial typography
+     3. Unmistakable Tier 2 selected option vs receding unselected 推奨 pill
+     4. Tier 3 reference links + 原文 above □ 複数選択 (24–26px visible, >= 44px
+        non-overlapping touch tracks on both link-rich and linkless cards)
+     5. Gentle dimming scrims for Settings & 原文 (no heavy backdrop blur)
+     6. Round 2 audit fixes:
+        - 原文 unselected radio border >= 3.2:1 (Light & Dark)
+        - Plan B #agentDialog composer border >= 3.2:1 (Light & Dark)
+        - 原文 option alphanumeric tokens match parent ink & size
+        - Compare viewer Before/After pills >= 0.94 opacity above divider
+     7. Full Apple continuous curvature corner consistency across Plan B dialog
+        and utility pills (respecting sharp-corner themes)
+   ========================================================================= */
+
+/* 1. Brand aperture dot tint for Standard's 6 schemes (14 designs stay in 46-symbol.css) */
+html:not([data-design])[data-scheme="smoke"][data-mode="light"] { --brand-point: var(--signal-red); }
+html:not([data-design])[data-scheme="smoke"][data-mode="dark"]  { --brand-point: var(--signal-red); }
+html:not([data-design])[data-scheme="sage"][data-mode="light"]  { --brand-point: #144B3C; }
+html:not([data-design])[data-scheme="sage"][data-mode="dark"]   { --brand-point: #78D0B2; }
+html:not([data-design])[data-scheme="cobalt"][data-mode="light"]{ --brand-point: #1A427A; }
+html:not([data-design])[data-scheme="cobalt"][data-mode="dark"] { --brand-point: #89B8FA; }
+html:not([data-design])[data-scheme="sand"][data-mode="light"]  { --brand-point: #573B1A; }
+html:not([data-design])[data-scheme="sand"][data-mode="dark"]   { --brand-point: #E5BC7E; }
+html:not([data-design])[data-scheme="plum"][data-mode="light"]  { --brand-point: #4A306D; }
+html:not([data-design])[data-scheme="plum"][data-mode="dark"]   { --brand-point: #C4ACED; }
+html:not([data-design])[data-scheme="custom"]                   { --brand-point: var(--selected-accent-bar); }
+
+/* 2. Simultaneous working orbit arc + needs-you amber dot z-layering */
+.led .dot { z-index: 2; }
+.led .orbit-arc { z-index: 1; }
+
+/* 3. Tier 1 headline optical balance (always full width) */
+html:not([data-design]) #app #arena :is(#card, #cardUnder).card .card-scroll :is(.l1-decide, .seq-prompt) {
+  font-weight: var(--own-heading-weight, 740);
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+}
+.sd-optical .sd-caps {
+  font-size: 0.955em;
+  letter-spacing: 0.02em;
+}
+
+/* 4. Tier 2 options: unmistakably elevated selected row vs receding unselected 推奨 badge
+      Unified across ALL option lists (.direction-set and non-.direction-set: 2/3/4/5+ options, PDF/single-media, sequence) */
+html:not([data-design]) #app :is(#card, #cardUnder) .opts .opt:not(.is-selected):not(.is-checked) {
+  background: color-mix(in srgb, var(--option-bg) 82%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
+}
+html:not([data-design]) #app :is(#card, #cardUnder) .opts .opt.is-selected,
+html:not([data-design]) #app :is(#card, #cardUnder) .opts .opt.multi.is-checked {
+  border: 1.75px solid var(--selected-accent-bar);
+  background: var(--option-selected-bg);
+  box-shadow: var(--opt-sel-shadow);
+}
+html:not([data-design])[data-mode="dark"] #app :is(#card, #cardUnder) .opts .opt.is-selected,
+html:not([data-design])[data-mode="dark"] #app :is(#card, #cardUnder) .opts .opt.multi.is-checked {
+  background: color-mix(in srgb, var(--option-selected-bg) 82%, var(--ink-primary) 11%);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.34);
+}
+html:not([data-design]) #app :is(#card, #cardUnder) .opts :is(.opt.is-selected, .opt.multi.is-checked) .opt-label {
+  font-weight: var(--own-copy-weight, 740);
+  color: var(--ink-primary);
+}
+html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([data-design="stack"]) #app :is(#card, #cardUnder) .opts .opt.is-selected,
+html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([data-design="stack"]) #app :is(#card, #cardUnder) .opts .opt.multi.is-checked {
+  border-width: 1.5px;
+  border-color: color-mix(in srgb, var(--selected-accent-bar, currentColor) 72%, transparent);
+}
+/* Unselected 推奨 pill recedes into quiet neutral; selected 推奨 pill stays solid CTA */
+#app :is(#card, #cardUnder) .opts .opt:not(.is-selected):not(.is-checked) .opt-rec {
+  padding: 2px 6px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: color-mix(in srgb, var(--ink-primary) 8%, transparent);
+  color: var(--ink-secondary);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 13%, transparent);
+  font: 600 calc(9.5px * var(--font-scale))/1.24 var(--font-ui);
+  letter-spacing: 0.005em;
+}
+#app :is(#card, #cardUnder) .opts :is(.opt.is-selected, .opt.multi.is-checked) .opt-rec {
+  padding: 2px 6px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border: 1px solid transparent;
+  font: 740 calc(9.5px * var(--font-scale))/1.24 var(--font-ui);
+  letter-spacing: 0.005em;
+}
+
+/* 5. Tier 3 (Option B Variant): Full-width horizontal link row + single horizontal utility bar
+      (原文 flush left, 複数選択 flush right, optional badge/evidence cleanly inline) + hidden card scrollbars */
+#app #arena .card .card-links .card-link-pill {
+  line-height: 1.4;
+}
+#app #arena .card .card-links .card-link-pill .clp-text {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.4;
+  padding-block: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 899px) {
+  #app #arena .card :is(.l1, .context-bar) .context-bar,
+  #app #arena .card .l1 > .context-bar {
+    width: 100%;
+    min-width: 0;
+    display: block;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  #app #arena .card .card-links {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 28px;
+    padding: 0;
+    margin: 2px 0 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  #app #arena .card .card-links:not(:has(> :nth-child(3))) {
+    overflow: visible;
+    pointer-events: none;
+  }
+  #app #arena .card .card-links:not(:has(> :nth-child(3))) .card-link-pill {
+    pointer-events: auto;
+  }
+  #app #arena .card .card-links .card-link-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    max-width: min(230px, 80vw);
+    height: 28px;
+    min-height: 28px;
+    padding: 1px 9px;
+    background: color-mix(in srgb, var(--well) 74%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+    color: var(--ink-secondary);
+    font-size: calc(11px * var(--font-scale));
+    font-weight: 560;
+    line-height: 1.4;
+  }
+  #app #arena .card :is(.l1, .context-bar) .card-links:not(:has(> :nth-child(2))) .card-link-pill {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  #app #arena .card :is(.l1, .context-bar) .card-links:has(> :nth-child(2)):not(:has(> :nth-child(3))) .card-link-pill {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+  html:not([data-design="eight"]):not([data-design="terminal"]) #app #arena .card .card-links .card-link-pill {
+    border-radius: calc(9px * var(--corner-k, 1));
+    corner-shape: var(--corner-curve, round);
+  }
+  #app #arena .card .card-links .card-link-pill::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0 -4px 0;
+  }
+
+  #app #arena .card .decision-tools:has([data-act="original"]) {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    min-height: 30px;
+    margin: 2px 0 0;
+    padding: 0;
+    flex: none;
+  }
+  #app #arena .card .decision-tools .pill-act[data-act="original"] {
+    order: 1;
+    flex: none;
+    margin: 0 auto 0 0;
+    position: relative;
+    height: 26px;
+    min-height: 26px;
+    padding: 0 9px;
+    gap: 4.5px;
+    background: color-mix(in srgb, var(--ink-primary) 4.5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+    color: var(--ink-secondary);
+    font: 600 calc(10.5px * var(--font-scale))/1.2 var(--font-ui);
+    box-shadow: none;
+    white-space: nowrap;
+  }
+  html:not([data-design="eight"]):not([data-design="terminal"]) #app #arena .card .decision-tools .pill-act[data-act="original"] {
+    border-radius: calc(9px * var(--corner-k, 1));
+    corner-shape: var(--corner-curve, round);
+  }
+  /* Replace 48-source-tools ::before fake inset box with true 26px visible pill + centered 44px ::after hit box */
+  #app #arena .card .decision-tools .pill-act[data-act="original"]::before {
+    content: none;
+  }
+  #app #arena .card .decision-tools .pill-act[data-act="original"]::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: -8px;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+  #app #arena .card .decision-tools .pill-act[data-act="original"] .line-icon {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    flex: none;
+    display: block;
+    opacity: 0.88;
+  }
+  #app #arena .card .decision-tools .evidence-toggle {
+    order: 2;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin: 0;
+    height: 26px;
+    min-height: 26px;
+    padding: 0 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #app #arena .card .decision-tools .opts-multi-badge {
+    order: 3;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font: 600 calc(11px * var(--font-scale))/1.3 var(--font-ui);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-secondary);
+  }
+  #app #arena .card .decision-tools .opts-multi-pill {
+    order: 4;
+    flex: none;
+    margin: 0;
+    position: relative;
+    height: 26px;
+    min-height: 26px;
+    padding: 0 8.5px 0 7px;
+    border: 1px solid color-mix(in srgb, var(--ink-primary) 26%, transparent);
+    background: transparent;
+    color: var(--ink-secondary);
+    font: 580 calc(10.5px * var(--font-scale))/1.2 var(--font-ui);
+    white-space: nowrap;
+  }
+  html:not([data-design="eight"]):not([data-design="terminal"]) #app #arena .card .decision-tools .opts-multi-pill {
+    border-radius: calc(9px * var(--corner-k, 1));
+    corner-shape: var(--corner-curve, round);
+  }
+  #app #arena .card .decision-tools .opts-multi-pill::before {
+    content: "";
+    position: absolute;
+    right: 0;
+    left: auto;
+    top: 50%;
+    width: max(100%, 44px);
+    height: 44px;
+    transform: translateY(-50%);
+  }
+  #app #arena .card .decision-tools .opts-multi-pill.is-on {
+    background: var(--option-selected-bg);
+    color: var(--ink-primary);
+    border-color: var(--selected-accent-bar);
+    font-weight: 680;
+  }
+}
+
+/* 5b. Hide card inner scrollbars across Chromium/WebKit/Firefox while keeping touch scroll active */
+html body #app #arena :is(#card, #cardUnder).card .card-scroll,
+html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-scroll,
+html body #app #arena :is(#card, #cardUnder).card .card-scroll .card-media-strip,
+html body #app #arena :is(#card, #cardUnder).card .card-links {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+html body #app #arena :is(#card, #cardUnder).card .card-scroll,
+html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-scroll {
+  padding-right: 0;
+}
+html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-scroll {
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+html body #app #arena :is(#card, #cardUnder).card .card-scroll::-webkit-scrollbar,
+html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-scroll::-webkit-scrollbar,
+html body #app #arena :is(#card, #cardUnder).card .card-media-strip::-webkit-scrollbar,
+html body #app #arena :is(#card, #cardUnder).card .card-links::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 5c. Multi-select checkbox occupies exact grid-column 1 axis as single-select .opt-ar (zero horizontal jump) */
+html body #app #arena :is(#card, #cardUnder) .direction-set,
+html body #app #arena :is(#card, #cardUnder).dense .direction-set {
+  --decision-key: 17px;
+}
+#app #arena :is(#card, #cardUnder) .direction-set[data-select="multi"] .opt.multi > .opt-check {
+  position: static;
+  inset: auto;
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: center;
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+}
+#app #arena :is(#card, #cardUnder) .direction-set[data-select="multi"] .opt.multi > .opt-head {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  padding-inline: 0;
+}
+
+/* Desktop header 原文 button keeps document icon visible */
+@media (min-width: 900px) {
+  #app .card:has(.direction-set) .card-head .pill-act[data-act="original"] svg {
+    display: block;
+    width: 13px;
+    height: 13px;
+    flex: none;
+    opacity: 0.85;
+  }
+}
+
+/* 6. Gentle dimming scrim for 原文; frosted blur restored for Settings (#settingsBackdrop) */
+html body #origBackdrop {
+  background: rgba(12, 16, 22, 0.22);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html[data-mode="dark"] body #origBackdrop {
+  background: rgba(0, 4, 8, 0.34);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html body #settingsBackdrop {
+  background: rgba(8, 11, 18, 0.26);
+  backdrop-filter: blur(10px) saturate(85%);
+  -webkit-backdrop-filter: blur(10px) saturate(85%);
+}
+html[data-mode="dark"] body #settingsBackdrop {
+  background: rgba(0, 4, 8, 0.38);
+  backdrop-filter: blur(10px) saturate(85%);
+  -webkit-backdrop-filter: blur(10px) saturate(85%);
+}
+
+/* Daily theme top-right settings button: remove black circle fill to match #refreshQueue */
+html[data-design="daily"] #app .top #openSettings:not(.is-active) {
+  background: transparent;
+  color: var(--ink-primary);
+}
+
+/* 7. Round 2 P1-1 & P2-2: 原文 unselected radio border >= 3.2:1 + option token ink matches label */
+:is(#origBody, #readerBody) .or-opts li .opt-label span {
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
+:is(#origBody, #readerBody) .or-opts[data-mode] li {
+  gap: 10px;
+  padding: 9px 10px;
+  border-color: var(--border);
+  border-radius: calc(var(--r-opt) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+:is(#origBody, #readerBody) .or-opts .or-copy > span {
+  font-size: calc(11.6px * var(--font-scale));
+  line-height: 1.54;
+  line-break: strict;
+  text-wrap: pretty;
+}
+:is(#origBody, #readerBody) .or-pick {
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid color-mix(in srgb, var(--ink-muted) 82%, var(--sheet-well-bg));
+  border-radius: 50%;
+  corner-shape: round;
+}
+html[data-mode="dark"] :is(#origBody, #readerBody) .or-pick {
+  border-color: color-mix(in srgb, var(--ink-muted) 72%, var(--sheet-well-bg));
+}
+:is(#origBody, #readerBody) .or-pick[role="checkbox"] {
+  border-radius: calc(5px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+
+/* 8. Round 2 P1-2: Plan B #agentDialog composer border >= 3.2:1 (Light & Dark) + Apple squircle corners */
+#agentDialog .thread-face,
+#agentDialog .thread-send,
+#agentDialog .thread-close {
+  border-radius: 50%;
+  corner-shape: round;
+}
+#agentDialog .thread-queue {
+  border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
+}
+#agentDialog .thread-input {
+  border: 1px solid color-mix(in srgb, var(--ink-muted) 82%, var(--chat-bg));
+  border-radius: calc(22px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+html[data-mode="dark"] #agentDialog .thread-input {
+  border-color: color-mix(in srgb, var(--ink-muted) 70%, var(--chat-bg));
+}
+#agentDialog .thread-input:focus-within {
+  border-color: var(--selected-accent-bar, var(--chat-accent));
+}
+/* Authentic 931d024 corner geometry for Stack, 8-Bit, and Terminal:
+   - Stack: sharp 0px unselected rows + signature 50px selected pill (23-stack.css), paper card untouched.
+   - 8-Bit: strictly 0px stepped-edge options + round corner-shape on card/controls (no squircle leak).
+   - Terminal: strictly 0px options + round corner-shape on authentic 7px card & 4px CTA (no squircle leak). */
+html[data-design="stack"] #app :is(#card, #cardUnder) .direction-set .opt:not(.is-selected):not(.is-checked) {
+  border-radius: 0;
+  corner-shape: round;
+}
+html[data-design="stack"] #app #arena :is(#card, #cardUnder) .direction-set :is(.opt.is-selected, .opt.multi.is-checked) {
+  border-radius: 50px;
+  corner-shape: var(--corner-curve-pill, round);
+  padding-inline: 20px;
+}
+/* Round 3 F-01: Stack Light sets --glass-active: #19191C; pair dark active fills with #FFFFFF ink (>= 17:1).
+   Desktop #app > .ledbar and #navAgents / .nav-scopes keep transparent light backgrounds with dark ink. */
+@media (max-width: 899px) {
+  html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app > .ledbar .led[aria-pressed="true"],
+  html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app > .ledbar .led[aria-pressed="true"] .cnt {
+    color: #FFFFFF;
+  }
+}
+html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app :is(#card, #cardUnder) .direction-set[data-select="multi"] .opt.multi.is-checked,
+html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app :is(#card, #cardUnder) .direction-set[data-select="multi"] .opt.multi.is-checked :is(.opt-label, .choice-impact, .opt-line, .opt-k, .opt-rec, .opt-rev),
+html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app #card[data-swipe-target="left"] .direction-set .d-left.opt,
+html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app #card[data-swipe-target="right"] .direction-set .d-right.opt,
+html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app #card[data-swipe-target="up"] .direction-set .d-up.opt,
+html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app #card[data-swipe-target="down"] .direction-set .d-down.opt {
+  color: #FFFFFF;
+}
+html[data-design="eight"],
+html[data-design="terminal"] {
+  --corner-curve: round;
+  --corner-curve-pill: round;
+}
+html[data-design="eight"] #app :is(#card, #cardUnder) .direction-set .opt,
+html[data-design="terminal"] #app :is(#card, #cardUnder) .direction-set .opt {
+  border-radius: 0;
+  corner-shape: round;
+}
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #app #arena :is(#card, #cardUnder, #cardBack1, #cardBack2),
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #app #arena .card :is(.card-confirm-bar, .card-in-switcher, .card-link-pill, .pill-act, .opts-multi-pill, .cm-tile, .risk-note, .risk-band),
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #app .dock-grid,
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog,
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.thread-copy, .thread-input, .thread-queue) {
+  corner-shape: round;
+}
+html[data-design="eight"] #app #arena .card :is(.card-link-pill, .pill-act[data-act="original"], .opts-multi-pill) {
+  border-radius: 0;
+}
+html[data-design="terminal"] #app #arena .card :is(.card-link-pill, .pill-act[data-act="original"], .opts-multi-pill) {
+  border-radius: 2px;
+}
+@media (max-width: 899px) {
+  html[data-design="terminal"] #app #arena :is(#card, #cardUnder).dense .direction-set .opt {
+    min-height: 38px;
+    padding-block: 6px;
+  }
+}
+html[data-design="eight"] #agentDialog,
+html[data-design="eight"] #agentDialog .thread-copy,
+html[data-design="eight"] #agentDialog .thread-input,
+html[data-design="terminal"] #agentDialog .thread-copy,
+html[data-design="terminal"] #agentDialog .thread-input {
+  border-radius: 4px;
+}
+
+/* 9. Round 2 P2-3: Compare viewer Before/After pills opaque frost above divider */
+.cmp-pill {
+  z-index: 5;
+  max-width: calc(50% - 12px);
+  padding: 3px 8px;
+  background: rgba(14, 16, 20, 0.94);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* 10. Round 5 Part A: Prevent browser scroll/PTR hijack on mobile 原文 sheet grip & header */
+@media (max-width: 899px) {
+  .orig-sheet > .dr-grip,
+  .orig-sheet > .dr-head {
+    touch-action: none;
+  }
+}
+
+/* 11. Round 5 Part C: SOTA PDF card thumbnail, filmstrip & fullscreen PDF viewer bar */
+.card-media[data-media-kind="pdf"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 156px;
+  height: clamp(164px, 24dvh, 232px);
+  max-height: 38%;
+  padding: 8px;
+  background: color-mix(in srgb, var(--well) 92%, var(--ink-primary) 4%);
+}
+.card-media[data-media-kind="pdf"] .cm-badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  bottom: auto;
+  right: auto;
+  z-index: 2;
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: rgba(14, 16, 20, 0.84);
+  color: #F4F4F4;
+  font: 700 9.5px/1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+.pdf-thumb {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.pdf-thumb > img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: 100%;
+  object-fit: contain;
+  background: #FFFFFF;
+  border-radius: calc(6px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+}
+.cm-tile.kind-pdf .pdf-thumb {
+  padding: 4px;
+  background: color-mix(in srgb, var(--well) 90%, var(--ink-primary) 5%);
+}
+.cm-tile.kind-pdf .pdf-thumb > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+.pdf-thumb.is-fallback {
+  padding: 10px;
+}
+.pdf-thumb-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  word-break: break-word;
+}
+.pdf-thumb-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  font: 700 10px/1.2 var(--font-mono);
+}
+
+/* Fullscreen PDF page stage & navigation bar (contrast >= 14:1 on dark viewer surface) */
+.fs-title {
+  line-height: 1.4;
+}
+.fs-pdf-page-wrap {
+  width: 100%;
+  height: 100%;
+  padding: calc(58px + var(--sat)) 14px calc(138px + var(--sab));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.fs-frame.rot .fs-pdf-page-wrap {
+  padding: 0;
+}
+.fs-pdf-page-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  background: #FFFFFF;
+  border-radius: calc(4px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+.fs-pdf-bar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: rgba(18, 20, 25, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+  color: #F4F4F4;
+}
+.fs-pdf-bar[hidden] {
+  display: none;
+}
+.fs-pdf-nav {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  color: #F4F4F4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.fs-pdf-nav:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+.fs-pdf-page {
+  min-width: 86px;
+  text-align: center;
+  font: 700 12.5px/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: #F4F4F4;
+  white-space: nowrap;
+}
+.fs-pdf-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 12px;
+  text-decoration: none;
+  color: #F4F4F4;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  font: 650 12px/1 var(--font-ui);
+  white-space: nowrap;
+}
+.fs-pdf-fallback {
+  pointer-events: auto;
+  max-width: min(360px, 88vw);
+  padding: 24px 20px;
+  border-radius: calc(18px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: rgba(24, 27, 34, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #F4F4F4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.fs-pdf-fallback-ico {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: #F4F4F4;
+  display: grid;
+  place-items: center;
+}
+.fs-pdf-fallback-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #FFFFFF;
+  word-break: break-word;
+}
+.fs-pdf-fallback-msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #D8DEE8;
+}
+.fs-pdf-fallback-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  text-decoration: none;
+  color: #FFFFFF;
+  font-weight: 700;
+}
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) .fs-pdf-bar,
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) .fs-pdf-open,
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) .fs-pdf-fallback,
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) .pdf-thumb > img,
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) .fs-pdf-page-img {
+  corner-shape: round;
+}
+html[data-design="eight"] .fs-pdf-bar,
+html[data-design="eight"] .fs-pdf-open,
+html[data-design="eight"] .fs-pdf-fallback,
+html[data-design="eight"] .pdf-thumb > img,
+html[data-design="eight"] .fs-pdf-page-img {
+  border-radius: 2px;
+}
+html[data-design="terminal"] .fs-pdf-bar,
+html[data-design="terminal"] .fs-pdf-open,
+html[data-design="terminal"] .fs-pdf-fallback,
+html[data-design="terminal"] .pdf-thumb > img,
+html[data-design="terminal"] .fs-pdf-page-img {
+  border-radius: 4px;
+}
+
+/* =========================================================================
+   ROUND 6 — ULTRA-MINIMAL SINGLE-ROW MOBILE DOCK (ALL 15 THEMES)
+   ========================================================================= */
+@media (max-width: 899px) {
+  html body #app > .dock,
+  html[data-design] body #app > .dock {
+    padding: 2px 12px calc(4px + var(--sab));
+  }
+
+  html body #app > .dock .dock-grid,
+  html[data-design] body #app > .dock .dock-grid {
+    height: 38px;
+    min-height: 38px;
+    padding: 2px 4px;
+    grid-template-columns: 0.85fr 0.85fr 1.12fr 1.18fr;
+    align-items: center;
+    gap: 2px;
+  }
+
+  html[data-design]:is([data-design="stack"], [data-design="eight"], [data-design="terminal"], [data-design="halo"])
+    body #app > .dock .dock-grid {
+    border-radius: 0;
+    corner-shape: round;
+  }
+
+  html body #app > .dock .dock-btn,
+  html[data-design] body #app > .dock .dock-btn {
+    position: relative;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 4.5px;
+    height: 34px;
+    min-height: 0;
+    padding: 0 4px;
+    font-size: 11px;
+    font-weight: 560;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: visible;
+  }
+
+  html body #app > .dock .dock-btn::after,
+  html[data-design] body #app > .dock .dock-btn::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+
+  html body #app > .dock .dock-btn > span[data-icon],
+  html[data-design] body #app > .dock .dock-btn > span[data-icon] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    line-height: 1;
+  }
+
+  html body #app > .dock .dock-btn svg,
+  html body #app > .dock .dock-btn .line-icon,
+  html body #app > .dock .dock-btn .dock-ico,
+  html[data-design] body #app > .dock .dock-btn svg,
+  html[data-design] body #app > .dock .dock-btn .line-icon,
+  html[data-design] body #app > .dock .dock-btn .dock-ico {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    stroke-width: 1.85;
+  }
+
+  html[data-design="eight"] body #app > .dock .dock-btn {
+    font-size: 10px;
+    gap: 3.5px;
+    padding: 0 2px;
+  }
+
+  html body #app > .dock .dock-btn .note-dot,
+  html[data-design] body #app > .dock .dock-btn .note-dot {
+    position: static;
+    margin-left: 1px;
+    flex: none;
+  }
+
+  html body #app > .undo-toast,
+  html[data-design] body #app > .undo-toast {
+    bottom: calc(52px + var(--sab));
+  }
+
+  html body.undo-open #app > .arena,
+  html[data-design] body.undo-open #app > .arena {
+    padding-bottom: 52px;
+  }
+}
+
+@media (max-width: 350px) {
+  html body #app > .dock .dock-btn,
+  html[data-design] body #app > .dock .dock-btn {
+    font-size: 10px;
+    gap: 3px;
+    padding: 0 2px;
+  }
+
+  html body #app > .dock .dock-btn svg,
+  html body #app > .dock .dock-btn .line-icon,
+  html body #app > .dock .dock-btn .dock-ico,
+  html[data-design] body #app > .dock .dock-btn svg,
+  html[data-design] body #app > .dock .dock-btn .line-icon,
+  html[data-design] body #app > .dock .dock-btn .dock-ico {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+/* =========================================================================
+   ROUND 7 — UNIFIED SINGLE-ROW .card-bottom-row (ALL 15 THEMES / ALL CARDS),
+             STANDARD SLIM CAPSULE CTA (NO "TAP") & 5-STEP FONT SCALE BAR
+   ========================================================================= */
+html body #app #arena :is(#card, #cardUnder).card .card-bottom-row,
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row,
+html body[data-user-size] #app #arena :is(#card, #cardUnder).card .card-bottom-row {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--gutter, 10px);
+  padding: 1px 0;
+  margin: 0;
+}
+
+html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher,
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
+  flex: none;
+  margin: 0;
+  height: 40px;
+  align-items: center;
+}
+
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled),
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled) {
+  display: none;
+}
+
+html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar,
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+}
+
+html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-label,
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 899px) {
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
+    width: calc((100% - var(--gutter, 10px)) / 2);
+    min-width: 0;
+    justify-content: space-between;
+  }
+}
+
+@media (min-width: 900px) {
+  html body #app #arena :is(#card, #cardUnder).card .card-bottom-row,
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row {
+    justify-content: center;
+  }
+
+  html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher,
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
+    width: auto;
+    margin-right: auto;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar {
+    flex: 1 1 auto;
+    max-width: 360px;
+  }
+}
+
+/* Standard-only slim capsule CTA (no "TAP") & matching 40px pill switcher */
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row {
+  gap: 8px;
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-in-switcher {
+  height: 40px;
+  width: auto;
+  padding: 0 3px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--well);
+  border: 1px solid var(--border);
+  gap: 1px;
+  justify-content: center;
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .in-sw-btn {
+  width: 32px;
+  height: 32px;
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .in-sw-pos {
+  min-width: 32px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-confirm-bar {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  justify-content: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border: 1px solid transparent;
+  box-shadow: var(--cta-shadow);
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-confirm-bar[aria-disabled="true"] {
+  background: transparent;
+  color: var(--ink-secondary);
+  border: 1px solid transparent;
+  box-shadow: inset 0 0 0 1px var(--ink-muted);
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) .cc-label {
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--cta-ink);
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-confirm-bar[aria-disabled="true"] .cc-label {
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-confirm-bar:not([data-confirm-mode="direct-hold"]) .cc-hint {
+  display: none;
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-confirm-bar[data-confirm-mode="direct-hold"] .cc-hint {
+  font-size: calc(10px * var(--font-scale));
+}
+
+@media (min-width: 900px) {
+  html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-in-switcher {
+    height: 42px;
+    padding: 0 4px;
+    gap: 4px;
+  }
+
+  html:not([data-design]) body #app #arena :is(#card, #cardUnder) .card-bottom-row .card-confirm-bar {
+    height: 42px;
+    min-height: 42px;
+    max-width: 340px;
+    padding: 0 18px;
+  }
+}
+
+/* 5-step #fontScaleSeg (極小 | 小 | 標準 | 大 | 特大 / XS | S | M | L | XL) single-row fit */
+#settingsSheet #fontScaleSeg {
+  gap: 1px;
+  padding: 2px;
+  flex-wrap: nowrap;
+}
+
+#settingsSheet #fontScaleSeg button {
+  padding: 5px 7px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+@media (max-width: 374px) {
+  #settingsSheet #fontScaleSeg button {
+    padding: 5px 6px;
+    font-size: 11px;
+  }
+}
+
+@media (min-width: 900px) {
+  #settingsSheet #fontScaleSeg button {
+    padding: 6px 10px;
+    min-width: 38px;
+    font-size: 13px;
+  }
+}
+
+/* =========================================================================
+   ROUND 8 — UNIFIED OPTION TITLE, DESCRIPTION & STRUCTURED LINES ACROSS ALL
+             CARD KINDS (2/3/4/5+ OPTIONS, SINGLE/MULTI MEDIA, PDF, SEQUENCE)
+   ========================================================================= */
+html body #app #arena :is(#card, #cardUnder) .opts .opt .opt-label {
+  font-size: calc(var(--answer-size) * var(--font-scale));
+  font-weight: var(--own-copy-weight, 535);
+  line-height: var(--answer-line);
+  letter-spacing: 0;
+}
+
+html body #app #arena :is(#card, #cardUnder) .opts :is(.opt.is-selected, .opt.multi.is-checked) .opt-label {
+  font-size: calc(var(--answer-active) * var(--font-scale));
+  font-weight: var(--own-copy-weight, 690);
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .opts :is(.opt.is-selected, .opt.multi.is-checked) .opt-label {
+  font-weight: var(--own-copy-weight, 740);
+}
+
+html body #app #arena :is(#card, #cardUnder) .opts .opt :is(.choice-impact, .opt-details .opt-line, .opt-compact) {
+  margin: 0;
+  font-size: calc(var(--aside-size) * var(--font-scale));
+  font-weight: 430;
+  line-height: 1.48;
+  letter-spacing: 0.004em;
+  color: var(--ink-secondary);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  line-break: strict;
+}
+
+html:not([data-design]) body #app #arena :is(#card, #cardUnder) .opts :is(.opt.is-selected, .opt.multi.is-checked) :is(.choice-impact, .opt-details .opt-line) {
+  color: var(--ink-secondary);
+  opacity: 1;
+}
+
+html[data-design] body #app #arena :is(#card, #cardUnder) .opts :is(.opt.is-selected, .opt.multi.is-checked) :is(.choice-impact, .opt-details .opt-line) {
+  color: inherit;
+  opacity: 0.88;
+}
+
+html body #app #arena :is(#card, #cardUnder) .opts .opt .opt-details {
+  gap: 2px;
+  margin-top: 2px;
+}
+
+html body #app #arena :is(#card, #cardUnder) .direction-set .opt .opt-details {
+  padding-left: 0;
+}
+
+html body #app #arena :is(#card, #cardUnder) .opts .opt .opt-details .opt-line .opt-k {
+  font-size: 0.92em;
+  font-weight: 600;
+  color: inherit;
+  opacity: 0.86;
+  margin-right: 5px;
+}
+
+html body #app #arena :is(#card, #cardUnder) .opts .opt-head-r:has(.opt-rec) + .opt-radio {
+  display: none;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) body #app #arena :is(#card, #cardUnder) .opts .opt .opt-rec {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.opt.is-selected, .opt.multi.is-checked) .opt-rec {
+  background: var(--personal-selection-ink, var(--cta-ink, #08180f));
+  color: var(--personal-selection, var(--selection, #92f6b9));
+  border: 1px solid var(--personal-selection-ink, var(--cta-ink, #08180f));
+}
+
+/* =========================================================================
+   ROUND 9 — UNIFIED CARD-TO-DOCK GAP & CTA BOTTOM ALIGNMENT (ALL 15 THEMES)
+   Eliminates Dawn's excessive gap above the dock and On Air's protruding
+   stacked-card bottom shadow while keeping M7 Undo toast clearance intact.
+   ========================================================================= */
+@media (max-width: 899px) {
+  html body:not(.undo-open) #app #arena:not(.is-queue-zero),
+  html[data-design] body:not(.undo-open) #app #arena:not(.is-queue-zero) {
+    padding-bottom: 10px;
+  }
+
+  html body #app #arena :is(#card, #cardUnder).card,
+  html[data-design] body #app #arena :is(#card, #cardUnder).card {
+    padding-bottom: 10px;
+  }
+
+  html[data-design="onair"] body #app #arena :is(#card, #cardUnder).card {
+    box-shadow: 0 3px 0 var(--ink-primary);
+  }
+}

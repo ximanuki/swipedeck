@@ -1,12 +1,15 @@
 /* SWIPEDECK Production Skin — Smoked Slate shell (single layout)
-   5 curated Color Schemes × Light / Dark + a live OKLCH Custom scheme (inline vars from skin-init.js)
+   6 curated Color Schemes × Light / Dark + a live OKLCH Custom scheme (inline vars from skin-init.js)
    Strictly Minimal Signal Red (dot + 2px tick + C1 focal dot + 3px hold sweep only)
    ZERO pink/salmon/brick washes · ZERO red body text · WCAG 2.1 AA/AAA verified (tests/unit/themes.test.ts) */
 
 :root {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
+  --font-ui: "SD UI", "SD Text", "Hiragino Sans", sans-serif;
+  --font-brand: "SD Serif", Georgia, serif;
+  --font-lead: "SD Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --font-sans: "SD Text", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
   --font-serif: "Hiragino Mincho ProN", "YuMincho", "Yu Mincho", "Noto Serif JP", Georgia, serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-mono: "SD HUD", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
@@ -19,38 +22,38 @@
   --orbit-stroke: #383838;
   --orbit-track: rgba(0, 0, 0, 0.10);
 
-  /* Default scheme: 01 Smoke · Light (before skin-init.js paints data-scheme / data-mode) */
-  --canvas: #D6D6D6;
-  --card: #E6E6E6;
-  --card-back-1: #DEDEDE;
-  --card-back-2: #DBDBDB;
-  --well: #DCDCDC;
-  --option-bg: #DFDFDF;
-  --option-selected-bg: #F4F4F4;
-  --border: #C3C3C3;
-  --border-strong: #A8A8A8;
-  --selected-accent-bar: #171717;
-  --ink-primary: #141414;
-  --ink-secondary: #444444;
-  --ink-muted: #535353;
-  --tag-neutral-bg: #CFCFCF;
-  --tag-neutral-ink: #161616;
-  --tag-soft-bg: #DADADA;
-  --tag-soft-ink: #3C3C3C;
-  --cta-bg: #1B1B1B;
-  --cta-ink: #F2F2F2;
-  --dock-bg: #EAEAEA;
-  --dock-btn-bg: #DCDCDC;
-  --dock-btn-ink: #1A1A1A;
-  --sheet-bg: #E4E4E4;
-  --sheet-well-bg: #D7D7D7;
-  --signal-red: #D93626;
-  --cta-signal-red: #EE4B3C;
-  --option-signal-red: #D93626;
+  /* Default scheme: 06 Ink · Dark (before skin-init.js paints data-scheme / data-mode) */
+  --canvas: #080809;
+  --card: #101012;
+  --card-back-1: #161618;
+  --card-back-2: #111113;
+  --well: #141415;
+  --option-bg: #19191B;
+  --option-selected-bg: #242434;
+  --border: #2A292D;
+  --border-strong: #414045;
+  --selected-accent-bar: #F5EFE6;
+  --ink-primary: #F7F3ED;
+  --ink-secondary: #D2CFCC;
+  --ink-muted: #ADAAAF;
+  --tag-neutral-bg: #303033;
+  --tag-neutral-ink: #F5F2EE;
+  --tag-soft-bg: #29292E;
+  --tag-soft-ink: #E0DDE0;
+  --cta-bg: #F5EFE6;
+  --cta-ink: #191719;
+  --dock-bg: #101012;
+  --dock-btn-bg: #202023;
+  --dock-btn-ink: #F5F2EE;
+  --sheet-bg: #151517;
+  --sheet-well-bg: #202023;
+  --signal-red: #FF7169;
+  --cta-signal-red: #B81D13;
+  --option-signal-red: #FF7169;
 
   /* Smoked Slate geometry & craft (the only shell) */
-  --font-display: var(--font-sans);
-  --headline-weight: 750;
+  --font-display: var(--font-lead);
+  --headline-weight: 500;
   --r-card: 18px;
   --r-opt: 12px;
   --r-well: 10px;
@@ -90,17 +93,25 @@
 
   /* Type scale (standard density) */
   --font-scale: 1;
-  --fs-headline: calc(15.6px * var(--font-scale));
-  --fs-body: calc(10.8px * var(--font-scale));
-  --fs-small: calc(10.1px * var(--font-scale));
-  --fs-opt: calc(12px * var(--font-scale));
-  --fs-opt-sel: calc(12.4px * var(--font-scale));
-  --card-gap: 7px;
-  --card-pad: 10.5px 12.5px 9.5px;
-  --opt-gap: 5.5px;
+  --fs-headline: calc(clamp(19px, 5.2vw, 23px) * var(--font-scale));
+  --fs-body: calc(14px * var(--font-scale));
+  --fs-small: calc(12.5px * var(--font-scale));
+  --fs-opt: calc(15px * var(--font-scale));
+  --fs-opt-sel: var(--fs-opt);
+  --card-gap: 14px;
+  --card-pad: 17px 16px;
+  --opt-gap: 8px;
+  --choice-y: 10px;
+  --status-ink: #AE5000;
+  --panel-shadow: 0 12px 32px -15px rgb(25 49 92 / 18%), 0 2px 8px -5px rgb(25 49 92 / 10%);
 }
 
-/* 4-step font size scale (sm / md / lg / xl) */
+html[data-surface="dark"], html[data-mode="dark"]:not([data-surface]) {
+  --status-ink: #FFBD71;
+  --panel-shadow: 0 10px 28px rgb(0 0 0 / 16%);
+}
+/* 5-step font size scale (xs / sm / md / lg / xl) */
+html[data-font-scale="xs"] { --font-scale: 0.82; }
 html[data-font-scale="sm"] { --font-scale: 0.9; }
 html[data-font-scale="md"] { --font-scale: 1; }
 html[data-font-scale="lg"] { --font-scale: 1.15; }
@@ -108,17 +119,16 @@ html[data-font-scale="xl"] { --font-scale: 1.3; }
 
 /* Relaxed density option */
 html[data-density="relaxed"] {
-  --fs-headline: calc(16.8px * var(--font-scale));
-  --fs-body: calc(12px * var(--font-scale));
-  --fs-small: calc(11px * var(--font-scale));
-  --fs-opt: calc(13px * var(--font-scale));
-  --fs-opt-sel: calc(13.4px * var(--font-scale));
-  --card-gap: 10px;
-  --card-pad: 14px 14px 13px;
-  --opt-gap: 7.5px;
+  --fs-headline: calc(24px * var(--font-scale));
+  --fs-body: calc(16px * var(--font-scale));
+  --fs-small: calc(14px * var(--font-scale));
+  --fs-opt: calc(17px * var(--font-scale));
+  --card-pad: 20px;
+  --opt-gap: 10px;
+  --choice-y: 13px;
 }
 
-/* Every Dark scheme (5 presets + Custom): bot rail tokens, depth & scrim */
+/* Every Dark scheme (6 presets + Custom): bot rail tokens, depth & scrim */
 html[data-mode="dark"] {
   --needs-you-orange: #F28C28;
   --orbit-stroke: #E0E0E0;

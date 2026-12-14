@@ -3,13 +3,13 @@ package com.ximanuki.swipedeck
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.ViewGroup
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class WebViewCallbacks(
     val onOpenExternalUrl: (Uri) -> Unit,
+    val onPickBackground: (WebView, ValueCallback<Array<Uri>>) -> Boolean = { _, _ -> false },
     val onMainFrameError: (detail: String) -> Unit,
     val onMainFrameReady: () -> Unit,
     val onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
@@ -36,6 +37,7 @@ data class WebViewCallbacks(
  */
 object SwipedeckWebView {
 
+    internal val backgroundTypes = setOf("image/jpeg", "image/png", "image/webp", "image/avif")
     private const val POPUP_CLEANUP_TIMEOUT_MS = 5_000L
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -80,8 +82,11 @@ object SwipedeckWebView {
                     return handleNavigation(uri, configuredServerUrlProvider(), callbacks.onOpenExternalUrl)
                 }
 
-                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    super.onPageStarted(view, url, favicon)
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    super.onPageCommitVisible(view, url)
+                    if (OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) {
+                        callbacks.onMainFrameReady()
+                    }
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -122,6 +127,21 @@ object SwipedeckWebView {
             }
 
             webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    view: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?,
+                ): Boolean {
+                    val caller = view ?: return false
+                    val request = fileChooserParams ?: return false
+                    val result = filePathCallback ?: return false
+                    if (!OriginGuard.isSameOrigin(caller.url, configuredServerUrlProvider())) return false
+                    if (request.mode != FileChooserParams.MODE_OPEN || request.isCaptureEnabled) return false
+                    val accepted = request.acceptTypes.flatMap { it.split(",") }.map { it.trim().lowercase() }
+                    if (accepted.isEmpty() || !accepted.all { it in backgroundTypes }) return false
+                    return callbacks.onPickBackground(caller, result)
+                }
+
                 override fun onCreateWindow(
                     view: WebView?,
                     isDialog: Boolean,
@@ -217,7 +237,7 @@ object SwipedeckWebView {
                 var mode = document.documentElement.getAttribute('data-mode');
                 var meta = document.querySelector('meta[name="theme-color"]');
                 return JSON.stringify({
-                  isDark: mode === 'dark',
+                  isDark: document.body.hasAttribute('data-own-bg') ? document.body.hasAttribute('data-own-dark') : mode === 'dark',
                   themeColor: meta ? meta.getAttribute('content') : null
                 });
               } catch (e) {

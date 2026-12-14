@@ -271,24 +271,6 @@
   min-width: 0;
   width: 100%;
 }
-.cm-strip-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 10px;
-  line-height: 1.2;
-}
-.cm-strip-count {
-  font-family: var(--font-mono);
-  font-weight: 700;
-  color: var(--ink-primary);
-  font-variant-numeric: tabular-nums;
-}
-.cm-strip-hint {
-  color: var(--ink-muted);
-  font-weight: 550;
-}
 .card-media-strip {
   display: flex;
   align-items: stretch;
@@ -503,12 +485,6 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-.l1-noplain {
-  margin: 0;
-  font-size: calc(10px * var(--font-scale));
-  font-weight: 650;
-  color: var(--ink-muted);
 }
 .l1-decide {
   margin: 0;

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PulseBoard | Engineering overview</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #17211f;
+        --muted: #788480;
+        --line: #e7ece9;
+        --paper: #ffffff;
+        --canvas: #f5f7f6;
+        --green: #157b64;
+        --green-soft: #eaf5f1;
+        --blue: #4779d4;
+        --amber: #cf8b26;
+        --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--canvas); color: var(--ink); font: 14px/1.45 var(--font); }
+      button { font: inherit; }
+      .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: 68px minmax(0, 1fr); min-height: 100vh; }
+      .topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 30px; padding: 0 30px; background: var(--paper); border-bottom: 1px solid var(--line); }
+      .brand { display: flex; align-items: center; gap: 10px; width: 172px; color: var(--ink); font-size: 16px; font-weight: 720; letter-spacing: -0.035em; }
+      .brand-mark { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: white; background: var(--green); font-size: 13px; font-weight: 800; }
+      .search { display: flex; align-items: center; gap: 9px; width: 345px; height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: #fbfcfb; font-size: 12px; }
+      .search .key { margin-left: auto; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; font-size: 10px; }
+      .top-actions { display: flex; align-items: center; gap: 18px; margin-left: auto; color: var(--muted); }
+      .top-link { font-size: 12px; }
+      .avatar { display: grid; place-items: center; width: 31px; height: 31px; border-radius: 50%; color: #295e53; background: #dceddf; font-size: 11px; font-weight: 700; }
+      .sidebar { padding: 24px 14px; border-right: 1px solid var(--line); background: var(--paper); }
+      .workspace { padding: 0 11px 20px; color: #9aa49f; font-size: 10px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
+      .nav { display: grid; gap: 4px; }
+      .nav a { display: flex; align-items: center; gap: 11px; height: 38px; padding: 0 11px; border-radius: 7px; color: #626f6a; text-decoration: none; font-size: 12px; }
+      .nav a.active { color: #126a56; background: var(--green-soft); font-weight: 650; }
+      .nav-icon { width: 15px; height: 15px; display: grid; place-items: center; border: 1.3px solid currentColor; border-radius: 4px; font-size: 9px; line-height: 1; }
+      .section-label { margin: 30px 11px 10px; color: #9aa49f; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+      .service { display: flex; align-items: center; gap: 9px; padding: 8px 11px; color: #68756f; font-size: 11px; }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: #49a983; }
+      .main { min-width: 0; padding: 29px 34px 32px; }
+      .page-heading { display: flex; align-items: center; margin-bottom: 24px; }
+      .heading-copy h1 { margin: 0 0 4px; font-size: 23px; line-height: 1.2; letter-spacing: -.04em; }
+      .heading-copy p { margin: 0; color: var(--muted); font-size: 12px; }
+      .heading-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+      .date-button, .primary-button { height: 38px; border-radius: 7px; font-size: 11px; font-weight: 620; }
+      .date-button { padding: 0 12px; border: 1px solid var(--line); color: #586660; background: white; }
+      .primary-button { padding: 0 15px; border: 1px solid #126b57; color: white; background: var(--green); box-shadow: 0 1px 2px #0f57481c; }
+      .primary-button .plus { margin-right: 6px; font-size: 15px; font-weight: 400; vertical-align: -1px; }
+      .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+      .metric { min-height: 116px; padding: 16px 17px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+      .metric-head { display: flex; align-items: center; justify-content: space-between; color: #77837d; font-size: 11px; }
+      .metric-icon { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 7px; color: var(--green); background: #edf6f2; font-size: 8px; font-weight: 750; }
+      .metric-value { margin-top: 9px; font-size: 25px; font-weight: 690; letter-spacing: -.05em; }
+      .metric-foot { margin-top: 3px; color: #89938e; font-size: 10px; }
+      .up { color: #168065; font-weight: 650; }
+      .content-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(260px, .85fr); gap: 16px; }
+      .card { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+      .card-head { display: flex; align-items: center; padding: 17px 18px 13px; }
+      .card-head h2 { margin: 0; font-size: 12px; font-weight: 680; }
+      .card-head p { margin: 3px 0 0; color: #909b95; font-size: 10px; }
+      .more { margin-left: auto; color: #98a39e; font-size: 15px; letter-spacing: 2px; }
+      .chart-area { position: relative; height: 224px; padding: 8px 18px 20px; }
+      .chart { width: 100%; height: 100%; }
+      .chart-grid { stroke: #edf0ee; stroke-width: 1; }
+      .chart-line { fill: none; stroke: #258f75; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+      .chart-fill { fill: url(#fade); }
+      .chart-label { fill: #98a29d; font: 10px var(--font); }
+      .legend { display: flex; gap: 17px; padding: 0 19px 15px; color: #7f8a84; font-size: 10px; }
+      .legend span { display: flex; align-items: center; gap: 6px; }
+      .legend i { width: 7px; height: 7px; border-radius: 50%; background: #258f75; }
+      .legend span:last-child i { background: #abc2ba; }
+      .deploy-list { padding: 0 17px 8px; }
+      .deploy-row { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 46px; border-top: 1px solid #f0f2f1; }
+      .deploy-symbol { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; background: #eff3fb; color: #5578c0; font-size: 10px; }
+      .deploy-title { overflow: hidden; color: #47544e; font-size: 10.5px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+      .deploy-meta { margin-top: 2px; color: #98a19c; font-size: 9px; }
+      .status { padding: 3px 7px; border-radius: 99px; color: #16725b; background: #edf7f2; font-size: 9px; font-weight: 650; }
+      .status.building { color: #a26d16; background: #fff7e7; }
+      .bottom-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(260px, .85fr); gap: 16px; margin-top: 16px; }
+      .activity { padding: 0 18px 8px; }
+      .activity-row { display: flex; align-items: center; gap: 10px; min-height: 39px; border-top: 1px solid #f0f2f1; color: #67736d; font-size: 10px; }
+      .activity-row strong { color: #374640; font-weight: 620; }
+      .activity-row time { margin-left: auto; color: #9aa39f; font-size: 9px; white-space: nowrap; }
+      .env-list { padding: 0 18px 11px; }
+      .env-row { display: flex; align-items: center; gap: 9px; min-height: 42px; border-top: 1px solid #f0f2f1; color: #5c6963; font-size: 10px; }
+      .env-row .dot { flex: none; }
+      .env-row small { margin-left: auto; color: #98a19c; font-size: 9px; }
+      @media (max-width: 1100px) {
+        .shell { grid-template-columns: 190px minmax(0, 1fr); }
+        .main { padding-right: 22px; padding-left: 22px; }
+        .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand"><span class="brand-mark">P</span><span>PulseBoard</span></div>
+        <div class="search"><span>Search</span><span>projects, deployments...</span><span class="key">Cmd K</span></div>
+        <div class="top-actions"><span class="top-link">Documentation</span><span class="top-link">Support</span><span class="top-link">Updates</span><span class="avatar">ML</span></div>
+      </header>
+      <aside class="sidebar">
+        <div class="workspace">Workspace</div>
+        <nav class="nav" aria-label="Main navigation">
+          <a class="active" href="#"><span class="nav-icon">O</span>Overview</a>
+          <a href="#"><span class="nav-icon">D</span>Deployments</a>
+          <a href="#"><span class="nav-icon">P</span>Projects</a>
+          <a href="#"><span class="nav-icon">A</span>Analytics</a>
+        </nav>
+        <div class="section-label">Infrastructure</div>
+        <nav class="nav">
+          <a href="#"><span class="nav-icon">E</span>Environments</a>
+          <a href="#"><span class="nav-icon">B</span>Builds</a>
+          <a href="#"><span class="nav-icon">M</span>Monitoring</a>
+        </nav>
+        <div class="section-label">Healthy services</div>
+        <div class="service"><i class="dot"></i>API Gateway</div>
+        <div class="service"><i class="dot"></i>Build Workers</div>
+        <div class="service"><i class="dot"></i>Event Stream</div>
+      </aside>
+      <main class="main">
+        <div class="page-heading">
+          <div class="heading-copy">
+            <h1>Engineering overview</h1>
+            <p>Monitor delivery health and platform activity.</p>
+          </div>
+          <div class="heading-actions">
+            <button class="date-button" type="button">Last 7 days</button>
+            <button class="primary-button" type="button" aria-label="New deployment"><span class="plus">+</span>New deployment</button>
+          </div>
+        </div>
+        <section class="metrics" aria-label="Key metrics">
+          <article class="metric">
+            <div class="metric-head">Successful builds <span class="metric-icon">OK</span></div>
+            <div class="metric-value">1,284</div><div class="metric-foot"><span class="up">up 12.8%</span> vs. previous week</div>
+          </article>
+          <article class="metric">
+            <div class="metric-head">Deployment frequency <span class="metric-icon">DEP</span></div>
+            <div class="metric-value">18.6<span style="font-size:13px;font-weight:550"> / day</span></div><div class="metric-foot"><span class="up">up 4.2%</span> vs. previous week</div>
+          </article>
+          <article class="metric">
+            <div class="metric-head">Change failure rate <span class="metric-icon" style="color:#c68526;background:#fff7e8">CFR</span></div>
+            <div class="metric-value">2.4%</div><div class="metric-foot"><span class="up">down 0.8%</span> vs. previous week</div>
+          </article>
+          <article class="metric">
+            <div class="metric-head">Median lead time <span class="metric-icon" style="color:#577bc5;background:#eef3fc">TIME</span></div>
+            <div class="metric-value">23<span style="font-size:13px;font-weight:550"> min</span></div><div class="metric-foot"><span class="up">down 6.1%</span> vs. previous week</div>
+          </article>
+        </section>
+        <section class="content-grid">
+          <article class="card">
+            <div class="card-head"><div><h2>Build performance</h2><p>Builds completed over the last 7 days</p></div><span class="more">...</span></div>
+            <div class="chart-area">
+              <svg class="chart" viewBox="0 0 620 190" role="img" aria-label="Build performance chart">
+                <defs><linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#4ca98d" stop-opacity=".18"/><stop offset="1" stop-color="#4ca98d" stop-opacity="0"/></linearGradient></defs>
+                <line class="chart-grid" x1="38" y1="22" x2="610" y2="22"/><line class="chart-grid" x1="38" y1="62" x2="610" y2="62"/><line class="chart-grid" x1="38" y1="102" x2="610" y2="102"/><line class="chart-grid" x1="38" y1="142" x2="610" y2="142"/>
+                <text class="chart-label" x="0" y="25">240</text><text class="chart-label" x="0" y="65">180</text><text class="chart-label" x="0" y="105">120</text><text class="chart-label" x="8" y="145">60</text>
+                <path class="chart-fill" d="M38 118 L132 91 L226 101 L320 55 L414 72 L508 36 L602 48 L602 164 L38 164 Z"/>
+                <path class="chart-line" d="M38 118 L132 91 L226 101 L320 55 L414 72 L508 36 L602 48"/>
+                <text class="chart-label" x="32" y="181">Mon</text><text class="chart-label" x="126" y="181">Tue</text><text class="chart-label" x="220" y="181">Wed</text><text class="chart-label" x="314" y="181">Thu</text><text class="chart-label" x="408" y="181">Fri</text><text class="chart-label" x="502" y="181">Sat</text><text class="chart-label" x="596" y="181">Sun</text>
+              </svg>
+            </div>
+            <div class="legend"><span><i></i>Successful</span><span><i></i>Failed</span></div>
+          </article>
+          <article class="card">
+            <div class="card-head"><div><h2>Recent deployments</h2><p>Latest production activity</p></div><span class="more">...</span></div>
+            <div class="deploy-list">
+              <div class="deploy-row"><span class="deploy-symbol">NW</span><div><div class="deploy-title">northwind-api</div><div class="deploy-meta">main · 8f2a6d1 · 4 min ago</div></div><span class="status">Live</span></div>
+              <div class="deploy-row"><span class="deploy-symbol">AC</span><div><div class="deploy-title">atlas-console</div><div class="deploy-meta">release · b71ce94 · 19 min ago</div></div><span class="status">Live</span></div>
+              <div class="deploy-row"><span class="deploy-symbol">EV</span><div><div class="deploy-title">event-router</div><div class="deploy-meta">main · 06ad3bc · 31 min ago</div></div><span class="status building">Building</span></div>
+              <div class="deploy-row"><span class="deploy-symbol">MK</span><div><div class="deploy-title">marketplace-web</div><div class="deploy-meta">main · c8d21a0 · 52 min ago</div></div><span class="status">Live</span></div>
+            </div>
+          </article>
+        </section>
+        <section class="bottom-grid">
+          <article class="card">
+            <div class="card-head"><div><h2>Activity</h2><p>Updates from your engineering workspace</p></div><span class="more">...</span></div>
+            <div class="activity">
+              <div class="activity-row"><span class="dot"></span><span><strong>northwind-api</strong> was deployed to production</span><time>4 min ago</time></div>
+              <div class="activity-row"><span class="dot" style="background:#6e8ac8"></span><span><strong>Morgan Lee</strong> merged PR #284 · Improve retry handling</span><time>18 min ago</time></div>
+              <div class="activity-row"><span class="dot" style="background:#d39a45"></span><span><strong>event-router</strong> build is running</span><time>31 min ago</time></div>
+            </div>
+          </article>
+          <article class="card">
+            <div class="card-head"><div><h2>Environments</h2><p>Current service health</p></div><span class="more">...</span></div>
+            <div class="env-list">
+              <div class="env-row"><i class="dot"></i>Production <small>All systems operational</small></div>
+              <div class="env-row"><i class="dot"></i>Staging <small>All systems operational</small></div>
+              <div class="env-row"><i class="dot" style="background:#d39a45"></i>Preview <small>1 check pending</small></div>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

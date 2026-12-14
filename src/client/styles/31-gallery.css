@@ -1,0 +1,147 @@
+/* The same vector materials appear on a large target, a grid, or a palette.
+   The inner highlight is in its own layer so it never clips the checkmark. */
+.material-icon { display:block; width:100%; height:auto; aspect-ratio:1; pointer-events:none; }
+#settingsThemes .design-swatch, #designMenu #designChoices .design-swatch,
+#themeVariations .material-icon {
+  display:block; position:relative; flex:none; height:auto; width:54px; aspect-ratio:1;
+  border:0; background:none; box-shadow:0 4px 9px -3px #070C192D, 0 0 0 .6px #787D8E38;
+  border-radius:calc(15px * var(--corner-k)); corner-shape:var(--corner-curve);
+}
+.design-swatch .material-icon { display:block; border-radius:inherit; corner-shape:inherit; }
+#designMenu { padding:0; width:min(734px,93vw); max-width:none; overflow:hidden; }
+#designMenu[open] { display:flex; flex-direction:column; }
+#designMenu header { padding:20px 22px 12px 28px; }
+#designMenu #designChoices {
+  overflow:auto; overscroll-behavior:contain; min-height:0;
+  padding:12px 20px 26px; grid-template-columns:repeat(7,minmax(0,1fr)); gap:10px 5px; scrollbar-width:thin;
+}
+#designMenu #designChoices button {
+  min-height:96px; display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+  padding:9px 2px; gap:11px; background:none; border:0; box-shadow:none; color:var(--panel-ink);
+  border-radius:var(--panel-radius); grid-column:auto;
+}
+#designMenu #designChoices button:active .design-swatch { transform:scale(.91); }
+#designMenu #designChoices button strong { font:490 13px/1.35 "SD Inter",system-ui,sans-serif; letter-spacing:-.01em; }
+#designMenu #designChoices button .design-swatch { width:55px; transition:transform .2s var(--ease-out); }
+#designMenu #designChoices button[aria-pressed="true"] .design-swatch {
+  outline:1.8px solid var(--panel-ink); outline-offset:3px;
+}
+.theme-check {
+  display:grid; place-items:center; position:absolute; bottom:-5px; right:-7px; width:21px; height:21px;
+  background:var(--panel-active); color:var(--panel-label); border-radius:50%; border:2px solid var(--sheet-bg);
+}
+#designMenu #designChoices button .theme-check .line-icon { height:12px; width:12px; stroke-width:2.9; }
+#designMenu #designChoices button[aria-pressed="true"] strong { font-weight:680; }
+@media(hover:hover) {
+  #designMenu #designChoices button:hover { background:var(--panel-well); }
+  #designMenu #designChoices button:hover .design-swatch { transform:translateY(-2px); }
+}
+@media(max-width:764px){
+  #designMenu { width:min(100vw,500px); inset:auto 0 0; margin:auto auto 0; border-radius:var(--panel-cap) var(--panel-cap) 0 0; border-inline:none; border-bottom:none; }
+  #designMenu::before { content:""; display:block; }
+  #designMenu header { padding:9px 17px 4px 21px; min-height:55px; }
+  #designMenu #designChoices { padding:12px 14px calc(22px + var(--sab)); grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px 4px; scrollbar-width:none; }
+  #designMenu #designChoices button { min-height:91px; gap:10px; }
+  #designMenu #designChoices button .design-swatch { width:clamp(45px,13.8vw,61px); }
+  #designMenu #designChoices button strong { font-size:clamp(11px,3.25vw,14px); }
+}
+@media(max-height:650px) and (max-width:764px) {
+  #designMenu #designChoices { gap:4px; padding-bottom:calc(12px + var(--sab)); }
+  #designMenu #designChoices button { min-height:74px; padding:7px 0; gap:7px; }
+  #designMenu #designChoices button .design-swatch { width:41px; border-radius:14px; }
+}
+
+/* Studio */
+#themeEditor { overflow:hidden; width:min(100%,484px); max-height:min(87dvh,785px); }
+#themeEditor .te-inner { max-height:calc(min(87dvh,785px) - 2px); padding:0; gap:0; }
+#themeEditor header { padding:18px 19px 14px 23px; }
+#themeEditor h2 { font:var(--logo-font, 620 21px/1.2 "SD Inter",system-ui); letter-spacing:var(--logo-space,-.04em); text-transform:var(--logo-case,none); }
+.studio-bar {
+  flex:none; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:0 19px 5px;
+  border-bottom:1px solid var(--panel-line);
+}
+#themeEditor .studio-bar button {
+  padding:0 2px; min-height:46px; background:none; border-radius:0; font:450 13px/1.4 var(--panel-type);
+  color:var(--panel-sub); border-bottom:2px solid transparent;
+}
+#themeEditor .studio-bar button[aria-selected=true] { color:var(--panel-ink); border-color:var(--panel-active); font-weight:580; }
+#themeEditor .te-controls { padding:11px 20px; min-height:0; scrollbar-width:thin; }
+#themeEditor .te-mini {
+  border:0; padding:18px 0; margin:0 0 14px; border-radius:var(--panel-radius); gap:10px;
+  box-shadow: inset 0 0 0 .8px var(--panel-line);
+}
+#themeEditor:not([data-panel-id="visual"]):not([data-panel-id="type"]) .te-mini { display:none; }
+#themeEditor .te-group { padding:0; border:none; }
+#themeEditor .te-group > label { font:450 14px/1.4 var(--panel-type); min-height:56px; border-bottom:1px solid var(--panel-line); }
+#themeEditor .te-group > label:last-child { border:0; }
+#themeEditor .te-group select {
+  width:56%; font:450 13px/1.4 var(--panel-type); min-height:40px; padding-inline:11px;
+  border:0; background:var(--panel-well); color:var(--panel-ink); border-radius:12px;
+}
+#themeEditor .te-palette-title { display:flex; justify-content:space-between; font:460 14px/1.4 var(--panel-type); align-items:baseline; }
+#currentVariation { font:450 13px/1.5 "SD Inter",var(--panel-type); color:var(--panel-sub); }
+#themeVariations { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:10px; padding:16px 2px; }
+#themeVariations button {
+  position:relative; border:0; width:100%; height:auto; min-height:0;
+  background:none; outline:0; margin:0; display:grid; place-items:center;
+}
+#themeVariations .material-icon { width:100%; max-width:58px; border-radius:calc(13px * var(--corner-k)); }
+#themeVariations button[aria-pressed="true"] .material-icon {
+  outline:2px solid var(--panel-active); outline-offset:3px;
+}
+#themeVariations button:focus-visible { outline:1px dashed currentColor;outline-offset:4px; }
+#themeVariations button:active .material-icon { transform:scale(.95); }
+#themeEditor .te-colors { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin:4px 0 16px; }
+#themeEditor .te-colors label {
+  display:flex; background:var(--panel-well); padding:8px; gap:7px; min-height:48px;
+  flex-direction:row; justify-content:center; align-items:center;
+  border-radius:13px; font:450 12px/1.3 var(--panel-type);
+}
+#themeEditor input[type=color] { width:24px; height:24px; border:1px solid var(--panel-line); flex:none; }
+#themeEditor input[type=color]::-webkit-color-swatch-wrapper { padding:1px; }
+#themeEditor input[type=color]::-moz-color-swatch { border:1px solid var(--panel-line); }
+#themeEditor .te-photo, #themeEditor .te-by-action summary { font:460 14px/1.45 var(--panel-type); border-color:var(--panel-line); }
+#themeEditor .te-info, #themeEditor .te-status { font:420 12px/1.6 var(--panel-type); color:var(--panel-sub); margin:7px 0 0; }
+#themeEditor .te-actions { padding:12px 20px calc(15px + var(--sab)); margin:0; border-color:var(--panel-line); }
+#themeEditor .te-actions #themeSave { font:550 14px/1.35 var(--panel-type); border-radius:40px; color:var(--panel-label); background:var(--panel-active); }
+#themeEditor #themeReset { font-size:13px; }
+#themeEditor .te-inner button:not(.icon-btn):not(#themeReset):not(#themeSave):not([role=tab]):not([data-variant-id]):not([data-bank]):not(#testHold):not(#playPair):not([aria-pressed="true"]) {
+  background:var(--panel-well); color:var(--panel-ink); min-height:40px; border-radius:13px;
+}
+#themeEditor #soundBanks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin-bottom:9px; }
+#themeEditor #soundBanks button {
+  display:flex; flex:none; align-items:center; justify-content:space-between; text-align:left; gap:4px;
+  border:1px solid transparent; border-radius:13px; padding:9px 13px; min-height:45px;
+  background:var(--panel-well); color:var(--panel-ink); font:490 14px/1.32 "SD Inter",var(--panel-type);
+}
+#themeEditor #soundBanks button[data-bank=""] {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 4px; align-content:center;
+}
+#soundBanks button[data-bank=""] .line-icon { grid-area:1/2/3; }
+#soundBanks button small { font:440 11px/1.35 var(--panel-type); opacity:.86; }
+#soundBanks button .line-icon { visibility:hidden; width:17px; height:17px; stroke-width:2; }
+#themeEditor #soundBanks button[aria-pressed=true] { background:var(--panel-active); color:var(--panel-label); }
+#soundBanks button[aria-pressed=true] .line-icon { visibility:visible; }
+#themeEditor #edit-sound .te-listen { gap:5px; padding-block:12px 7px; }
+#themeEditor #edit-sound .te-listen button { font-size:12px; }
+#themeEditor #edit-sound .te-listen button:active { transform:scale(.96); }
+#themeEditor .te-by-action { border-block:1px solid var(--panel-line); margin-top:6px; padding-block:3px; }
+#themeEditor .te-by-action summary { min-height:46px; }
+#themeEditor #effectHaptic { accent-color:var(--panel-active); }
+#themeEditor #cueOverrides > div { padding-block:4px; gap:7px; }
+#themeEditor #cueOverrides button { flex:1; font:430 13px var(--panel-type); }
+@media(min-width:900px) {
+  #themeEditor { width:min(415px,41vw); }
+  #themeEditor .te-actions { padding-block:15px; }
+}
+@media(max-width:374px) {
+  #themeEditor .te-controls { padding:9px 15px; }
+  #themeEditor .studio-bar { margin-inline:14px; }
+  #themeEditor .te-colors label { flex-direction:column; font-size:11px; gap:4px; }
+  #themeEditor .te-mini span { padding-inline:8px; }
+  #themeEditor #soundBanks button { padding-inline:9px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  #themeEditor [role=tabpanel]:not([hidden]) { animation:panel-quiet .14s ease-out; }
+  #soundBanks button { transition:background-color .13s ease-out; }
+}

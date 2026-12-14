@@ -1,0 +1,61 @@
+/* Two compact utility labels. Each has its own row of touch space. */
+#app #arena .card .decision-tools .opts-multi-pill {
+  position:relative;min-width:0;min-height:24px;height:auto;align-self:center;
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  margin:0;padding:3px 8px;
+  border:1px solid color-mix(in srgb,var(--ink-primary) 41%,transparent);
+  color:var(--ink-secondary);background:transparent;
+  border-radius:calc(10px * var(--corner-k,1));corner-shape:var(--corner-curve,round);
+  font:570 calc(10.5px * var(--font-scale))/1.25 var(--font-ui);
+}
+#app #arena .card .opts-multi-pill .opt-check {width:11px;height:11px;padding:0;order:0;border-width:1.2px;border-color:currentColor;border-radius:3px}
+#app #arena .card .opts-multi-pill .opt-check svg{width:9px;height:9px}
+#app #arena .card .opts-multi-pill.is-on {background:var(--active-surface);color:var(--ink-primary);border-color:currentColor}
+#app #arena .card .opts-multi-pill.is-on .opt-check{background:var(--cta-bg);border-color:var(--cta-bg);color:var(--cta-ink)}
+#app #arena .card .opts-multi-pill.is-on .opt-check svg {opacity:1;stroke:var(--cta-ink)}
+#app #arena .card .decision-tools .opts-multi-pill::before{
+  content:"";position:absolute;top:50%;left:50%;width:100%;height:44px;transform:translate(-50%,-50%);
+}
+@media(max-width:899px){
+  #app .card .decision-pair {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--gutter,12px);align-items:center}
+  #app .card .decision-pair:not(:has(.decision-tools)){display:block}
+  #app .card .decision-pair .l1-decide{min-width:0;overflow-wrap:anywhere}
+  #app #arena .card .decision-pair .decision-tools:has([data-act=original]){grid-template-columns:auto;gap:0}
+  #app #arena .card .decision-pair .decision-tools :is(.opts-multi-pill,.pill-act[data-act=original]){grid-column:1}
+  #app #arena .card .decision-pair .decision-tools .opts-multi-badge{grid-column:1;grid-row:3;justify-self:center;font-size:10.5px}
+  #app #arena .card .decision-tools:has([data-act=original]) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;grid-auto-rows:minmax(44px,auto);
+    align-items:center;gap:0 6px;min-height:0;flex:none;
+  }
+  #app #arena .card .decision-tools .pill-act[data-act=original]{
+    grid-column:2;grid-row:1;justify-self:end;justify-content:center;margin:0;
+    font:570 calc(10.5px * var(--font-scale))/1.35 var(--font-ui);
+    color:var(--ink-secondary);padding-inline:9px;min-height:40px;height:40px;min-width:0;gap:4px;
+    position:relative;isolation:isolate;
+  }
+  #app #arena .card .decision-tools .pill-act[data-act=original]::before{
+    content:"";position:absolute;inset:8px 0;z-index:-1;
+    border-radius:calc(10px * var(--corner-k,1));corner-shape:var(--corner-curve,round);
+    background:color-mix(in srgb,currentColor 5%,transparent);
+    border:1px solid color-mix(in srgb,currentColor 18%,transparent);
+  }
+  #app #arena .card .decision-tools .pill-act[data-act=original] .line-icon{
+    width:13px;height:13px;margin:0;display:block;stroke-width:1.9;opacity:.9;
+  }
+  #app #arena .card .decision-tools .pill-act[data-act=original]::after {inset:-2px}
+  #app #arena .card .decision-tools .opts-multi-pill{grid-column:2;grid-row:2;justify-self:end}
+  #app #arena .card .decision-tools :is(.opts-multi-badge,.evidence-toggle){
+    grid-column:1;grid-row:1;justify-self:start;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+  }
+  #app #arena .card .decision-pair.with-references {margin-block:-6px}
+  #app #arena .card .decision-pair.with-references .context-bar{min-width:0;display:block}
+  #app #arena .card .decision-pair.with-references .card-links {
+    display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:44px;
+    align-items:center;justify-items:start;gap:0;min-width:0;padding:0;margin:0;
+  }
+  #app #arena .card .decision-pair.with-references .card-link-pill {
+    justify-self:start;position:relative;max-width:100%;min-height:26px;height:auto;
+    border-radius:calc(11px * var(--corner-k,1));corner-shape:var(--corner-curve,round);
+  }
+  #app #arena .card .decision-pair.with-references .card-link-pill::after{content:"";position:absolute;inset:-9px 0}
+}

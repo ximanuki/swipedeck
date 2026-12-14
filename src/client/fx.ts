@@ -1,8 +1,13 @@
-// Tactile FX: Web Audio synth, haptics, stamp slam, screen shake, shredder, particles.
+// Tactile FX: Web Audio synth, haptics, stamp slam, screen shake, particles.
 
+import type { CueMap, Timbre } from "./sound-bank";
+import { reduced } from "./motion";
+import { StudioVoice, type Line, type VoiceOptions, type VoiceRole } from "./studio-voice";
+import { HOLD_MS } from "../shared/answer";
 import type { Direction } from "../shared/types";
 import { ASSET_VERSION } from "./build-meta";
 import { comboFrequency } from "./state";
+import { chimes, type Chime, PREVIEW_CARDS, PREVIEW_SPACING } from "./score";
 import { t } from "./i18n";
 
 /** Direction colours as CSS custom properties, so every skin paints stamps and glows its own way. */
@@ -32,9 +37,151 @@ interface HoldVoice {
 
 export class Fx {
   private sound = true;
+  private readonly speaker = new StudioVoice();
+  setVoice(role: VoiceRole): void { this.speaker.setRole(role); }
+  silenceVoice(): void { this.speaker.cancel(); }
+  sending(id: string | undefined): void {
+    if (id) this.speaker.delivery.start(id, () => this.say("sending", {progressId: id}));
+  }
+  settled(id: string | undefined, result: "sent" | "failed" | "verifying"): void {
+    const receipt = this.speaker.delivery.finish(id, result);
+    if (receipt) this.say(receipt);
+  }
+  say(line: Line, options: VoiceOptions = {}): void {
+    if (!this.speaker.enabled || !this.sound || !this.level) return;
+    if (this.bank(line === "undo" ? "undo" : "slam") === "off" && options.preview === undefined) {
+      this.silenceVoice();
+      return;
+    }
+    const ctx = this.audio();
+    if (ctx) void this.speaker.say(ctx, line, this.level, options);
+  }
+
+  /** Explicit sampler taps play a show prop regardless of the live MC preference. */
+  auditionProp(line: Line, index: number): boolean {
+    const ctx = this.audio();
+    if (!ctx) return false;
+    void this.speaker.say(ctx,line,this.level,{preview:index,previewRole:"se"});
+    return true;
+  }
+
+  private timbre: Timbre = "original";
+  private level = 1;
+  private haptics = true;
+  private variants: CueMap = {};
+  private foley = new Map<string, AudioBuffer>();
+  private loads = new Map<string, Promise<void>>();
+  private previewId = 0;
+  private voices = new Map<AudioScheduledSourceNode, GainNode>();
+
+  configure(timbre: Timbre, volume: number, haptics: boolean, overrides: CueMap = {}): void {
+    const changed = this.timbre !== timbre || SFX_CUES.some((cue) => this.variants[cue] !== overrides[cue]);
+    if (changed || volume === 0) this.stopPlaying();
+    this.variants = { ...overrides };
+    this.timbre = timbre;
+    this.level = Math.min(1, Math.max(0, volume / 100)) ** 1.55;
+    this.haptics = haptics;
+    if (changed && this.ctx && this.sound && this.level > 0) void this.loadSounds(this.ctx);
+  }
+
+  private bank(cue: SfxCue) { return this.variants[cue] ?? this.timbre; }
+
+  private loadSounds(ctx: BaseAudioContext, warm = false): Promise<void[]> {
+    return Promise.all(SFX_CUES.map((cue) => {
+      const bank = this.bank(cue);
+      // Original retains its first-gesture timing. For personalized sounds
+      // decode just the selected take of each action, never every bank.
+      if (bank === "off" || this.sample(cue) || (warm && bank === "original")) return;
+      const key = bank + "-" + cue;
+      if (!this.loads.has(key)) {
+        const path = bank === "original" ? sfxUrl(cue) : "/foley/" + key + ".wav?v=" + SFX_VERSION;
+        const loading = fetch(path)
+          .then(async (res) => {
+            if (!res.ok) return;
+            const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+            if (bank === "original") this.buffers.set(cue, buffer);
+            else this.foley.set(key, buffer);
+          })
+          .catch(() => { /* missed gestures stay quiet, retry on the next input */ })
+          .finally(() => { this.loads.delete(key); });
+        this.loads.set(key, loading);
+      }
+      return this.loads.get(key);
+    }));
+  }
+
+  private stopPlaying(): void {
+    this.speaker.cancel();
+    this.previewId++;
+    this.holdStop();
+    for (const [voice, gate] of this.voices) {
+      try {
+        const at = this.ctx!.currentTime;
+        gate.gain.cancelScheduledValues(at);
+        gate.gain.setValueAtTime(gate.gain.value, at);
+        gate.gain.linearRampToValueAtTime(0, at + .012);
+        voice.stop(at + .014);
+      } catch { /* already finished */ }
+    }
+    this.voices.clear();
+  }
+
+  private sample(cue: SfxCue): AudioBuffer | undefined {
+    const bank = this.bank(cue);
+    return bank === "original" ? this.buffers.get(cue) : this.foley.get(bank + "-" + cue);
+  }
+
+  /** A local audition, independent of the live queue, undo timers and session count. */
+  async previewRun(): Promise<boolean> {
+    this.stopPlaying();
+    const id = this.previewId;
+    const ctx = this.audio();
+    if (!ctx || this.bank("slam") === "off") return false;
+    await this.preload();
+    if (id !== this.previewId || !this.sound || !this.sample("slam")) return false;
+    for (let i=0; i<PREVIEW_CARDS; i++) {
+      const delay = i * PREVIEW_SPACING;
+      this.play("slam", {delay});
+      this.accent("slam", i+1, delay);
+    }
+    return true;
+  }
+
+  async preview(cue: SfxCue): Promise<void> {
+    if (!this.sound || this.level === 0) return;
+    this.stopPlaying();
+    const play = this.previewId;
+    const ctx = this.audio();
+    if (!ctx) return;
+    await this.preload();
+    if (play !== this.previewId || !this.sound || this.bank(cue) === "off") return;
+    if (cue === "hold-loop") this.holdStart();
+    else if (cue === "sheet") this.sheetOpen();
+    else this.tone(cue);
+  }
+
+  cancelPreview(): void { this.stopPlaying(); }
+
+  /** Resolve the two parts of the 650 ms gesture against the same audio clock. */
+  async previewPair(): Promise<void> {
+    this.stopPlaying();
+    const id = this.previewId;
+    const ctx = this.audio();
+    if (!ctx) return;
+    await this.preload();
+    if (id !== this.previewId || !this.sound) return;
+    this.holdStart(HOLD_MS);
+    const voice = this.hold;
+    const end = ctx.currentTime + HOLD_MS / 1000;
+    if (voice) {
+      voice.gain.gain.setValueAtTime(voice.gain.gain.value, end);
+      voice.gain.gain.linearRampToValueAtTime(0, end + HOLD_RELEASE_S);
+      voice.src.stop(end + HOLD_RELEASE_S + .005);
+    }
+    this.play("slam", { delay: Math.max(0, end - ctx.currentTime) });
+  }
   private ctx: AudioContext | null = null;
   private buffers = new Map<SfxCue, AudioBuffer>();
-  private preloading: Promise<void> | null = null;
   private hold: HoldVoice | null = null;
 
   constructor(
@@ -47,11 +194,11 @@ export class Fx {
   }
   set soundOn(on: boolean) {
     this.sound = on;
-    if (!on) this.holdStop();
+    if (!on) this.stopPlaying();
   }
 
   private audio(): AudioContext | null {
-    if (!this.sound) return null;
+    if (!this.sound || this.level === 0) return null;
     try {
       if (!this.ctx) {
         if (typeof window === "undefined") return null;
@@ -59,39 +206,32 @@ export class Fx {
         if (!Ctor) return null;
         this.ctx = new Ctor();
       }
-      if (this.ctx.state === "suspended") void this.ctx.resume();
+      if (this.ctx.state === "suspended" || String(this.ctx.state) === "interrupted") void this.ctx.resume()?.catch(() => {});
       return this.ctx;
     } catch {
       return null;
     }
   }
 
-  /**
-   * Fetch + decode every cue once (idempotent). Only while sound is on; silently does nothing without
-   * AudioContext / fetch (tests, old browsers) or when offline and uncached — the synth covers those.
-   */
-  preload(): Promise<void> {
-    if (!this.sound) return Promise.resolve();
-    if (this.preloading) return this.preloading;
+  /** Prepare the selected timbres after first paint without opening an audio
+   * output or starting playback. The live context still requires user input. */
+  async warmTimbres(): Promise<void> {
+    if (!this.sound || !this.level || typeof OfflineAudioContext === "undefined" ||
+        typeof fetch !== "function" || !SFX_CUES.some((c) => this.bank(c) !== "original" && this.bank(c) !== "off" && !this.sample(c))) return;
+    try {
+      await this.loadSounds(new OfflineAudioContext(2, 1, 48000), true);
+    } catch { /* Unsupported offline decoding: retry on the first gesture. */ }
+  }
+
+  /** Unlock playback in the user gesture. In-flight fetches are shared with
+   * the warm-up and failed decodes can be retried by the next interaction. */
+  async preload(): Promise<void> {
+    if (!this.sound) return;
     const ctx = this.audio();
-    if (!ctx || typeof fetch !== "function") return Promise.resolve();
-    this.preloading = Promise.all(
-      SFX_CUES.map(async (cue) => {
-        if (this.buffers.has(cue)) return;
-        try {
-          const res = await fetch(sfxUrl(cue));
-          if (!res.ok) return;
-          const buf = await ctx.decodeAudioData(await res.arrayBuffer());
-          this.buffers.set(cue, buf);
-        } catch {
-          /* offline / undecodable: synth fallback stays in charge for this cue */
-        }
-      }),
-    ).then(() => {
-      // Let a later interaction retry whatever failed (e.g. first load while offline).
-      if (this.buffers.size < SFX_CUES.length) this.preloading = null;
-    });
-    return this.preloading;
+    if (ctx && typeof fetch === "function") {
+      this.speaker.prime(ctx);
+      await this.loadSounds(ctx);
+    }
   }
 
   /** Decoded cue count (diagnostics / tests). */
@@ -101,8 +241,10 @@ export class Fx {
 
   /** Plays a decoded cue; false when it is not decoded yet so the caller falls back to the synth. */
   private play(cue: SfxCue, opts: { rate?: number; gain?: number; delay?: number } = {}): boolean {
-    const buf = this.buffers.get(cue);
-    if (!buf) return false;
+    if (this.bank(cue) === "off") return true;
+    const buf = this.sample(cue);
+    // Never play an unrelated electronic fallback while another voice is loading.
+    if (!buf) return this.bank(cue) !== "original";
     const ctx = this.audio();
     if (!ctx) return true; // sound off / no context: nothing to play, and nothing to fall back to
     try {
@@ -110,7 +252,9 @@ export class Fx {
       src.buffer = buf;
       src.playbackRate.value = opts.rate ?? 1;
       const g = ctx.createGain();
-      g.gain.value = opts.gain ?? 1;
+      g.gain.value = (opts.gain ?? 1) * this.level;
+      this.voices.set(src, g);
+      src.onended = () => this.voices.delete(src);
       src.connect(g).connect(ctx.destination);
       src.start(ctx.currentTime + (opts.delay ?? 0));
       return true;
@@ -119,18 +263,26 @@ export class Fx {
     }
   }
 
-  private osc(type: OscillatorType, f0: number, f1: number, dur: number, vol: number, delay = 0, ramp: "exp" | "lin" = "exp"): void {
+  private osc(type: OscillatorType, f0: number, f1: number, dur: number, vol: number, delay = 0, ramp: "exp" | "lin" = "exp", note?: Chime): void {
     const ctx = this.audio();
     if (!ctx) return;
     const now = ctx.currentTime + delay;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
-    o.type = type;
+    if (note?.partials && ctx.createPeriodicWave) {
+      const partials = new Float32Array([0, ...note.partials]);
+      o.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(partials.length), partials));
+    } else o.type = type;
     o.frequency.setValueAtTime(f0, now);
     if (ramp === "exp") o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), now + dur * 0.8);
     else o.frequency.linearRampToValueAtTime(f1, now + dur * 0.8);
-    g.gain.setValueAtTime(vol, now);
+    if (note?.attack) {
+      g.gain.setValueAtTime(0, now);
+      g.gain.linearRampToValueAtTime(vol * this.level, now + note.attack);
+    } else g.gain.setValueAtTime(vol * this.level, now);
     g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    this.voices.set(o,g);
+    o.onended = () => this.voices.delete(o);
     o.connect(g).connect(ctx.destination);
     o.start(now);
     o.stop(now + dur + 0.02);
@@ -149,12 +301,18 @@ export class Fx {
     f.type = "lowpass";
     f.frequency.value = lowpass;
     const g = ctx.createGain();
-    g.gain.value = vol;
+    g.gain.value = vol * this.level;
     src.connect(f).connect(g).connect(ctx.destination);
     src.start();
   }
 
-  tone(t: Tone, combo = 0): void {
+  private accent(cue: "slam" | "reject", count: number, delay = 0): void {
+    for (const note of chimes(this.bank(cue),count)) {
+      this.osc(note.shape, note.hz, note.hz, note.seconds, note.level, delay + note.delay, "exp", note);
+    }
+  }
+
+  tone(t: Tone, combo = 0, cue: "slam" | "reject" = "slam"): void {
     if (!this.sound) return;
     switch (t) {
       case "tick":
@@ -177,15 +335,13 @@ export class Fx {
         if (!this.play("thud")) this.osc("sine", 95, 55, 0.12, 0.22);
         break;
       case "combo": {
-        const f = comboFrequency(combo);
-        if (this.buffers.has("slam")) {
-          // Sample bank live: the decision punch carries the moment; from a 2-streak on, a delicate
-          // ascending two-note glass chime lands after the punch's attack, its pitch climbing per step.
-          if (combo < 2) break;
-          this.osc("sine", f * 2, f * 2, 0.14, 0.035, 0.12);
-          this.osc("sine", f * 2 * Math.pow(2, 4 / 12), f * 2 * Math.pow(2, 4 / 12), 0.18, 0.03, 0.18);
+        if (this.bank(cue) === "off") return;
+        if (this.bank(cue) !== "original" || this.buffers.has(cue)) {
+          this.accent(cue,combo);
           break;
         }
+        // Existing lightweight fallback only when the original samples are unavailable.
+        const f = comboFrequency(combo);
         this.osc("triangle", f, f, 0.12, 0.16, 0.05);
         this.osc("triangle", f * Math.pow(2, 4 / 12), f * Math.pow(2, 4 / 12), 0.16, 0.12, 0.11);
         if (combo >= 3) this.osc("square", f * 2, f * 2, 0.12, 0.04, 0.17);
@@ -211,18 +367,20 @@ export class Fx {
   /** Starts the hold-to-confirm charge (sample, or a rising synth swell until it is decoded). */
   holdStart(durationMs = 650): void {
     this.holdStop();
+    if (this.bank("hold-loop") === "off") return;
     const ctx = this.audio();
     if (!ctx) return;
     try {
       const now = ctx.currentTime;
       const gain = ctx.createGain();
       gain.connect(ctx.destination);
-      const buf = this.buffers.get("hold-loop");
+      const buf = this.sample("hold-loop");
+      if (!buf && this.bank("hold-loop") !== "original") return;
       let src: AudioScheduledSourceNode;
       if (buf) {
         const b = ctx.createBufferSource();
         b.buffer = buf;
-        gain.gain.setValueAtTime(1, now);
+        gain.gain.setValueAtTime(this.level, now);
         b.connect(gain);
         src = b;
       } else {
@@ -232,11 +390,12 @@ export class Fx {
         o.frequency.setValueAtTime(180, now);
         o.frequency.exponentialRampToValueAtTime(420, now + dur);
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.045, now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.045 * this.level, now + 0.04);
         o.connect(gain);
         src = o;
       }
       src.start(now);
+      if (!buf) src.stop(now + durationMs / 1000 + .06);
       const voice: HoldVoice = { src, gain };
       src.onended = () => {
         if (this.hold === voice) this.hold = null;
@@ -270,6 +429,7 @@ export class Fx {
   }
 
   vibrate(pattern: number | number[]): void {
+    if (!this.haptics) return;
     try {
       navigator.vibrate?.(pattern);
     } catch {
@@ -282,12 +442,22 @@ export class Fx {
     this.vibrate(12);
   }
 
+  /** Browsing moves the paper, with no implication that a decision has been made. */
+  page(delta: -1 | 1): void {
+    if (this.sound) this.play("sheet", { rate: delta < 0 ? 1.15 : 1.04, gain: .5 });
+  }
+
+  shelve(): void {
+    if (this.sound) this.play("sheet", { rate: .79, gain: .88 });
+  }
+
   wallThud(): void {
     this.tone("thud");
     this.vibrate([8, 30, 8]);
   }
 
   shake(): void {
+    if (reduced() || document.documentElement?.dataset?.scheme === "ink") return;
     this.shakeTarget.classList.remove("shake");
     void this.shakeTarget.offsetWidth;
     this.shakeTarget.classList.add("shake");
@@ -295,6 +465,8 @@ export class Fx {
   }
 
   stamp(text: string, color: string, sub?: string): void {
+    // The compact material views give feedback in the undo bar itself.
+    if (document.documentElement?.hasAttribute?.("data-design")) return;
     const el = document.createElement("div");
     el.className = "stamp";
     el.setAttribute("data-testid", "decision-stamp");
@@ -316,6 +488,7 @@ export class Fx {
   }
 
   particles(color: string, count = 22, origin?: { x: number; y: number }): void {
+    if (reduced() || document.documentElement?.dataset?.scheme === "ink") return;
     const ox = origin?.x ?? window.innerWidth / 2;
     const oy = origin?.y ?? window.innerHeight / 2;
     for (let i = 0; i < count; i++) {
@@ -334,54 +507,19 @@ export class Fx {
     }
   }
 
-  /** Vertical-strip shredder: clones the card into N clipped strips that fall and twist. */
-  shred(source: HTMLElement, strips = 12): void {
-    const r = source.getBoundingClientRect();
-    if (r.width < 4 || r.height < 4) return;
-    const wrap = document.createElement("div");
-    wrap.className = "shred";
-    wrap.setAttribute("aria-hidden", "true");
-    wrap.style.left = `${r.left}px`;
-    wrap.style.top = `${r.top}px`;
-    wrap.style.width = `${r.width}px`;
-    wrap.style.height = `${r.height}px`;
-    for (let i = 0; i < strips; i++) {
-      const clone = source.cloneNode(true) as HTMLElement;
-      clone.removeAttribute("data-testid");
-      clone.querySelectorAll("[data-testid]").forEach((n) => n.removeAttribute("data-testid"));
-      clone.querySelectorAll("[role]").forEach((n) => n.removeAttribute("role"));
-      clone.removeAttribute("role");
-      clone.classList.add("shred-strip");
-      clone.style.transform = "none";
-      clone.style.width = `${r.width}px`;
-      clone.style.height = `${r.height}px`;
-      const l = (i / strips) * 100;
-      const rr = 100 - ((i + 1) / strips) * 100;
-      clone.style.clipPath = `inset(0 ${rr}% 0 ${l}%)`;
-      clone.style.setProperty("--fall", `${260 + Math.random() * 260}px`);
-      clone.style.setProperty("--drift", `${(i - strips / 2) * 6 + (Math.random() - 0.5) * 20}px`);
-      clone.style.setProperty("--twist", `${(Math.random() - 0.5) * 34}deg`);
-      clone.style.animationDelay = `${Math.abs(i - strips / 2) * 12}ms`;
-      wrap.appendChild(clone);
-    }
-    this.layer.appendChild(wrap);
-    window.setTimeout(() => wrap.remove(), 900);
-  }
-
-  /** Full decision FX bundle. Every edge is a real answer: left shreds, the others slam. */
-  decision(dir: Direction, stampText: string, opts: { combo: number; source?: HTMLElement | null; sub?: string }): void {
+  /** The live card carries its own exit; never create copies of actionable controls. */
+  decision(dir: Direction, stampText: string, opts: { combo: number; sub?: string }): void {
     const color = DIR_COLOR[dir];
-    this.stamp(stampText, color, opts.sub);
-    this.shake();
     if (dir === "left") {
-      if (opts.source) this.shred(opts.source);
       this.tone("reject");
       this.vibrate([30, 40, 30]);
     } else {
+      this.stamp(stampText, color, opts.sub);
+      this.shake();
       this.tone("slam");
       this.vibrate(dir === "up" ? [20, 30, 60] : 28);
       this.particles(color, dir === "up" ? 30 : 20);
     }
-    this.tone("combo", opts.combo);
+    this.tone("combo", opts.combo, dir === "left" ? "reject" : "slam");
   }
 }

@@ -1,0 +1,131 @@
+/* One continuous sheet for the selected agent. The deck stays in view behind it. */
+.card-head .agent-contact {
+  display:flex;align-items:center;gap:inherit;flex:1;min-width:0;min-height:42px;
+  color:inherit;background:none;border:0;border-radius:12px;text-align:start;padding:0;cursor:pointer;
+}
+.agent-contact .bot-chip {display:inline-flex;align-items:center;gap:5px;min-width:0}
+.agent-contact .bot-chip .line-icon{width:13px;height:13px;opacity:.76;stroke-width:1.8}
+.agent-contact .bot-chip .agent-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agent-contact:hover .bot-chip .line-icon{opacity:1}
+.agent-contact:focus-visible{outline:2px solid var(--ink-primary);outline-offset:3px}
+#agentDialog {
+  --chat-edge:color-mix(in srgb, var(--ink-primary) 13%,transparent);
+  --chat-low:color-mix(in srgb, var(--ink-primary) 6%,transparent);
+  --chat-highlight:var(--brand-point,var(--selection));
+  --chat-bg:color-mix(in srgb,var(--card) 76%,var(--canvas));
+  --chat-accent:color-mix(in srgb,var(--chat-highlight) 23%,var(--ink-primary));
+  inset:auto 0 0;width:min(100%,520px);height:min(66dvh,606px);max-height:calc(100dvh - max(12px,var(--sat,0px)));
+  min-height:min(442px,90dvh);max-width:100%;box-sizing:border-box;overflow:hidden;
+  margin:0 auto;padding:0;border:1px solid var(--chat-edge);border-bottom:0;
+  border-radius:calc(26px * var(--corner-k,1)) calc(26px * var(--corner-k,1)) 0 0;
+  corner-shape:var(--corner-curve,round);color:var(--ink-primary);background:var(--chat-bg);
+  font:500 13px/1.5 var(--font-ui);box-shadow:0 -8px 54px rgb(0 0 0 / 12%);
+}
+#agentDialog[open]{display:flex;flex-direction:column}
+#agentDialog::backdrop{background:rgb(0 5 10/.31);backdrop-filter:none}
+#agentDialog button{color:inherit;font-family:inherit;cursor:pointer;background:none;border:0;padding:0}
+#agentDialog .thread-top {
+  display:flex;align-items:center;gap:10px;padding:16px 14px 10px 18px;flex:none;
+}
+#agentDialog .thread-face {width:36px;height:36px;border-radius:50%;flex:none}
+#agentDialog .thread-title {flex:1;min-width:0}
+#agentDialog h2 {margin:0;font-size:16px;letter-spacing:-.015em;font-weight:650;color:inherit;line-height:1.4}
+#agentDialog :is(h2,.thread-channel,.thread-provider){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#agentDialog .thread-channel {display:flex;max-width:100%;align-items:center;gap:4px;font-size:11.5px;line-height:1.6;color:var(--ink-secondary);position:relative}
+#agentDialog .thread-channel .line-icon {height:13px;width:13px}
+#agentDialog .thread-channel select {position:absolute;inset:0;width:100%;opacity:0;font-size:16px;cursor:pointer}
+#agentDialog .thread-channel:focus-within {outline:1px solid currentColor}
+#agentDialog .thread-queue {border-radius:32px;padding:0 11px;height:32px;font:570 11.5px var(--font-ui);background:var(--chat-low);color:var(--ink-primary);position:relative}
+#agentDialog .thread-queue::before{content:"";position:absolute;inset:-6px 0}
+#agentDialog .thread-close{display:grid;place-items:center;width:38px;height:42px;color:var(--ink-secondary)}
+#agentDialog .thread-close .line-icon{width:19px;height:19px}
+#agentDialog .thread-tabs {display:flex;gap:21px;align-items:stretch;border-bottom:1px solid var(--chat-edge);padding:0 19px;flex:none}
+#agentDialog .thread-tabs button{display:flex;align-items:center;justify-content:center;gap:5px;min-height:40px;position:relative;font-size:12.5px;font-weight:540;color:var(--ink-muted)}
+#agentDialog .thread-tabs button[aria-pressed=true]{color:var(--ink-primary);font-weight:640}
+#agentDialog .thread-tabs button[aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;border-radius:2px;background:var(--chat-accent)}
+#agentDialog .thread-update {margin-inline-start:auto;min-width:36px}
+#agentDialog .thread-update .line-icon{width:15px;height:15px}
+#agentDialog .thread-feed{
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  display:flex;flex-direction:column;gap:14px;padding:18px 18px 14px;user-select:text;-webkit-user-select:text;
+}
+#agentDialog .thread-feed>*{flex:none}
+#agentDialog .thread-line{width:fit-content;max-width:88%}
+#agentDialog .thread-line.out{align-self:flex-end}
+#agentDialog .thread-copy {
+  white-space:pre-wrap;overflow-wrap:anywhere;line-break:strict;text-wrap:pretty;font-size:13.5px;
+  line-height:1.62;font-weight:460;letter-spacing:.005em;padding:10px 14px;
+  background:var(--chat-low);color:var(--ink-primary);border-radius:17px 17px 17px 5px;
+  corner-shape:var(--corner-curve,round);
+}
+#agentDialog .out .thread-copy{background:color-mix(in srgb,var(--chat-accent) 13%,var(--chat-low));border-radius:17px 17px 5px 17px}
+#agentDialog .thread-meta{display:flex;gap:6px;align-items:center;color:var(--ink-muted);font-size:10.5px;margin:4px 3px 0;font-variant-numeric:tabular-nums}
+#agentDialog .out .thread-meta{justify-content:flex-end}
+#agentDialog .thread-meta svg{width:12px;height:12px}
+#agentDialog .thread-note{align-self:center;padding:4px 0;max-width:28em;text-align:center;text-wrap:pretty;color:var(--ink-muted);font-size:11.5px}
+#agentDialog .thread-note:only-child{margin:auto}
+#agentDialog .thread-editor{flex:none;margin:0;padding:9px 14px max(15px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px}
+#agentDialog .thread-input {
+  display:flex;align-items:flex-end;gap:8px;min-height:48px;
+  padding:5px 6px 5px 15px;border:1px solid var(--chat-edge);border-radius:24px;
+  background:var(--chat-low);corner-shape:var(--corner-curve,round);
+}
+#agentDialog .thread-input:focus-within{border-color:color-mix(in srgb,var(--chat-accent) 51%,transparent)}
+#agentDialog textarea{
+  padding:6px 0;min-height:36px;max-height:min(21dvh,130px);flex:1;min-width:0;resize:none;
+  font:450 16px/24px var(--font-ui);letter-spacing:0;color:inherit;background:none;box-shadow:none;border:0;outline:none;
+  user-select:text;-webkit-user-select:text;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+#agentDialog textarea::placeholder{font-size:13px;color:var(--ink-muted);opacity:1}
+#agentDialog .thread-send {border-radius:50%;width:36px;height:36px;display:grid;place-items:center;flex:none;background:var(--chat-accent);color:var(--canvas);position:relative}
+#agentDialog .thread-send::before{content:"";position:absolute;inset:-4px}
+#agentDialog .thread-send:disabled{background:var(--chat-edge);color:var(--ink-secondary);cursor:default}
+#agentDialog .thread-send .line-icon{stroke-width:2.2;width:19px;height:19px}
+@media(min-width:900px){
+  #agentDialog{inset:0 22px 0 auto;width:415px;height:min(690px,calc(100dvh - 54px));margin:auto 0;border:1px solid var(--chat-edge);border-radius:calc(24px * var(--corner-k,1));box-shadow:0 16px 80px rgb(0 0 0 /.22)}
+  #agentDialog::backdrop{background:rgb(0 5 10/.18)}
+  #agentDialog textarea{font-size:14px}
+}
+@media(max-width:360px),(max-height:550px){
+  #agentDialog .thread-top{padding:8px 8px 5px 13px;gap:8px}
+  #agentDialog .thread-feed{padding:12px;gap:11px}
+  #agentDialog .thread-line{max-width:94%}
+  #agentDialog .thread-tabs{padding-inline:14px}
+}
+
+#agentDialog [hidden]{display:none}
+#agentDialog .thread-status:empty{display:none}
+#agentDialog .thread-status {font-size:11.5px;line-height:1.55;color:var(--ink-muted);text-align:center;text-wrap:pretty}
+#agentDialog .thread-status:last-child {padding-block-end:6px}
+#agentDialog .thread-top #agentFace{display:grid;place-items:center;flex:none}
+#agentDialog .thread-record{padding-bottom:14px;border-bottom:1px solid var(--chat-edge)}
+#agentDialog .thread-record:last-child{border:0}
+#agentDialog .thread-subject{font-size:13px;font-weight:600;line-height:1.56;margin-block:5px 3px;overflow-wrap:anywhere}
+#agentDialog .thread-answer{font-size:12.5px;font-weight:430;color:var(--ink-secondary);line-height:1.64;overflow-wrap:anywhere;white-space:pre-line}
+#agentDialog .thread-record .thread-meta,#agentDialog .thread-recent .thread-meta{margin:0}
+#agentDialog .thread-recent{padding-bottom:13px;border-bottom:1px solid var(--chat-edge)}
+#agentDialog .thread-queue:disabled{background:none;color:var(--ink-muted)}
+#agentDialog .thread-queue:disabled,#agentDialog select:disabled{cursor:default}
+#agentDialog :is(button,select):focus-visible{outline:2px solid var(--chat-accent);outline-offset:1px}
+#agentDialog .thread-close:focus:not(:focus-visible){outline:none}
+#agentDialog .thread-update[aria-busy=true] svg{animation:orbit-spin 1.1s ease infinite}
+@media(max-width:899px){
+  #agentDialog{bottom:var(--keyboard,0px);min-height:min(442px,calc(var(--viewport,100dvh) - 10px));max-height:calc(var(--viewport,100dvh) - max(10px,env(safe-area-inset-top)))}
+}
+@media(prefers-reduced-motion:no-preference){
+  body:not([data-user-motion="off"]) #agentDialog[open] {animation:agent-rise .42s cubic-bezier(.2,.79,.17,1)}
+  body:not([data-user-motion="off"]) #agentDialog[open]::backdrop{animation:agent-veiling .36s ease-out}
+  body:not([data-user-motion="off"]) .agent-contact .line-icon {transition:opacity .25s ease}
+}
+@keyframes agent-rise{from{opacity:.4;transform:translateY(24px) scale(.992)}}
+@keyframes agent-veiling{from{opacity:0}}
+@media(min-width:900px) and (prefers-reduced-motion:no-preference){
+  body:not([data-user-motion="off"]) #agentDialog[open] {animation-name:agent-slide}
+}
+@keyframes agent-slide{from{opacity:.42;transform:translateX(21px) scale(.992)}}
+@media(prefers-reduced-motion:reduce){#agentDialog .thread-update[aria-busy=true] svg{animation:none}}
+body[data-user-motion=off] #agentDialog .thread-update[aria-busy=true] svg{animation:none}
+
+#agentDialog #agentName:focus,#origSheet:focus,#origSheet .orig-body:focus {outline:none}
+#agentDialog .thread-close{border-radius:50%}
+#agentDialog .thread-queue:focus-visible{border-radius:24px}

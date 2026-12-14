@@ -1,0 +1,161 @@
+/* Personal values only apply inside the app and the preview. Preferences
+   always use the theme's readable baseline, even while the user experiments. */
+body[data-own-bg], html[data-design] body[data-own-bg] { background: var(--personal-bg); }
+body[data-own-photo]::before {
+  content: ""; pointer-events: none; position: fixed; inset: 0;
+  background: var(--personal-photo) var(--personal-position) / cover no-repeat;
+  opacity: var(--personal-amount);
+}
+html body:is([data-own-bg],[data-own-photo]) .app {
+  --ink-primary: #12151A;
+  --ink-secondary: #252D35;
+  --ink-muted: #394148;
+  --study-edge: rgb(12 17 25 / 24%);
+  --personal-sheet: rgb(245 248 252 / 68%);
+  --active-surface: rgb(250 252 255 / 55%);
+  --surface-rail: #DCE3E8;
+  --glass: rgb(235 240 243 / 68%);
+  --glass-active: rgb(255 255 255 / 62%);
+  --card: #ECF0F2;
+  --well: #DCE2E6;
+  --option-bg: #DFE5E9;
+  --option-selected-bg: #FBFCFE;
+  --selection: #1D384A;
+  --status-ink: #703712;
+  --focus-ring: #07445E;
+  background-color: color-mix(in srgb, var(--personal-wash) 46%, transparent);
+}
+html body:is([data-own-bg],[data-own-photo])[data-own-dark] .app {
+  --ink-primary: #FFFFFF;
+  --ink-secondary: #E8EDF0;
+  --ink-muted: #D1DCDE;
+  --study-edge: rgb(240 248 250 / 28%);
+  --personal-sheet: rgb(21 26 30 / 65%);
+  --active-surface: rgb(255 255 255 / 17%);
+  --surface-rail: #101419;
+  --glass: rgb(21 26 30 / 68%);
+  --glass-active: rgb(255 255 255 / 15%);
+  --card: #192227;
+  --well: #293338;
+  --option-bg: #242B31;
+  --option-selected-bg: #37444A;
+  --selection: #F3FAFF;
+  --status-ink: #FFDAA2;
+  --focus-ring: #F2FBFF;
+}
+html body[data-own-bg]:not([data-own-photo]) .app { background: transparent; }
+html body:is([data-own-bg],[data-own-photo]) .app :is(.top,.dock) { background: transparent; }
+html:is([data-design="dawn"],:not([data-design])) body:is([data-own-bg],[data-own-photo]) .app .card {
+  background: var(--personal-sheet);
+  backdrop-filter: blur(18px);
+}
+html[data-design] body:is([data-own-bg],[data-own-photo]) .app .card .opt:not(.is-selected):not(.is-checked) {
+  color: var(--ink-primary);
+  background-color: var(--personal-sheet);
+}
+html[data-design="night"] body:is([data-own-bg],[data-own-photo]) .app .card .opt:not(.is-selected),
+html[data-design="carbon"] body:is([data-own-bg],[data-own-photo]) .app .card .opt:not(.is-selected) { background-color: transparent; }
+html body:is([data-own-bg],[data-own-photo]) .app :is(.opt .opt-label,.dock-btn,.l1-v,.pill-act,.bot-chip,.item-no) { color: var(--ink-primary); }
+html body:is([data-own-bg],[data-own-photo]) .app .dock-grid { background: var(--glass); }
+html body:is([data-own-bg],[data-own-photo]) .app .card .opt:is(.is-selected,.is-checked) { background: var(--glass-active); border-color: var(--ink-primary); color: var(--ink-primary); }
+html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked) {
+  border-color: var(--personal-selection);
+  background: var(--personal-selection);
+  color: var(--personal-selection-ink);
+  box-shadow: inset 0 0 0 1px var(--personal-selection);
+}
+html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked)
+  :is(.opt-label,.opt-rec,.opt-radio,.opt-line,.opt-k,.opt-rev,.opt-symbol,.line-icon) { color: var(--personal-selection-ink); }
+html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked) .opt-rec { background: transparent; }
+html body[data-own-selection] .app .card .opts .opt.multi.is-checked .opt-check {
+  background: var(--personal-selection-ink); border-color: var(--personal-selection-ink);
+}
+html body[data-own-selection] .app .card .opt.multi.is-checked .opt-check svg { stroke: var(--personal-selection); }
+html body[data-own-cta] .app .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) {
+  background: var(--personal-cta);
+  color: var(--personal-cta-ink);
+  box-shadow: 0 3px 14px rgb(0 0 0 / 12%), inset 0 1px 0 rgb(255 255 255 / 17%);
+  border: 1px solid transparent;
+}
+html body[data-own-cta] .app .card .card-confirm-bar:not([aria-disabled="true"]) :is(.cc-label,.cc-hint) {
+  color: var(--personal-cta-ink); opacity: 1;
+}
+html body[data-own-cta] .app .card .card-confirm-bar .hold-sweep { background: var(--personal-cta-ink); }
+body.tuning #settingsBackdrop { visibility: hidden; }
+.theme-editor {
+  position: fixed; inset: auto 0 0; margin: auto auto 0; width: min(100%,500px); padding: 0; max-width: none;
+  max-height: min(82dvh,680px); overscroll-behavior: contain;
+  font: 400 14px/1.5 "SD Inter", -apple-system, "Hiragino Sans", sans-serif;
+  background: color-mix(in srgb,var(--sheet-bg) 93%,transparent); backdrop-filter: blur(35px);
+  color: var(--ink-primary); border: 1px solid var(--border-strong); box-shadow: 0 -12px 50px rgb(0 0 0 / 20%);
+  border-radius: var(--radius-paper) var(--radius-paper) 0 0;
+  corner-shape: var(--corner-curve);
+}
+.theme-editor::backdrop { background: transparent; }
+.te-inner { padding: 12px 20px calc(16px + var(--sab)); }
+.te-inner header, .te-actions, .te-photo, .te-colors { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.te-inner h2 { margin: 0; font-size: 17px; letter-spacing: -.025em; font-weight: 550; }
+.te-colors { margin: 14px 0; }
+.te-colors label { flex: 1; display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; min-height: 40px; }
+.te-colors input {
+  flex: none; width: 30px; height: 30px; cursor: pointer;
+  border-radius: 50%; background: transparent; padding: 0; border: 1px solid var(--border-strong);
+}
+.te-colors input::-webkit-color-swatch-wrapper { padding: 2px; }
+.te-colors input::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.te-colors input::-moz-color-swatch { border: 0; border-radius: 50%; }
+.te-mini {
+  margin: 8px 0 0;
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  padding: 18px 10px;
+  border-radius: var(--radius-paper);
+  border: 1px solid var(--border);
+  corner-shape: var(--corner-curve);
+  background: var(--personal-photo,none) var(--personal-position,center) / cover, var(--personal-bg,var(--material,var(--canvas)));
+}
+.te-mini span { font-size: 12px; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; gap: 5px; padding-inline: 14px; }
+.te-choice { color: var(--personal-selection-ink,var(--ink-primary)); background: var(--personal-selection,var(--option-selected-bg)); border-radius: 11px; }
+.te-choice svg { width: 14px; }
+.te-confirm { color: var(--personal-cta-ink,var(--cta-ink)); background: var(--personal-cta,var(--cta-bg)); border-radius: 30px; }
+.te-inner button,.theme-edit { min-height: 40px; border: 0; border-radius: 12px; background: var(--sheet-well-bg); padding: 5px 12px; font-size: 13px; }
+.te-inner .icon-btn,.te-inner #themeReset { background: transparent; }
+.te-inner #themeReset { padding-inline: 0; color: var(--ink-secondary); }
+.te-inner button:disabled { opacity: .42; cursor: default; }
+.te-photo { border-top: 1px solid var(--border); padding-top: 13px; font-size: 13px; }
+.te-photo > span { margin-right: auto; }
+.te-info { font-size: 12px; color: var(--ink-muted); margin: 6px 0; }
+.te-status { margin: 8px 0; font-size: 13px; }
+#photoAdjust { margin-top: 8px; }
+#photoAdjust label { display: grid; grid-template-columns: 6.5em 1fr 42px; gap: 10px; font-size: 12px; align-items: center; min-height: 38px; }
+#photoAdjust input { accent-color: var(--ink-primary); width: 100%; min-width: 0; }
+#photoAdjust output { text-align: right; font-variant-numeric: tabular-nums; }
+.te-actions { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--border); }
+.te-actions #themeSave { background: var(--cta-bg); color: var(--cta-ink); min-height: 44px; min-width: 100px; font-weight: 600; }
+.st-appearance,.st-behavior { display: flex; flex: none; flex-direction: column; gap: 8px; min-width: 0; }
+.theme-edit { display: flex; gap: 8px; justify-content: center; align-items: center; width: 100%; color: var(--ink-primary); }
+.theme-edit .line-icon { width: 16px; height: 16px; }
+@media (min-width: 900px) {
+  .sheet-backdrop#settingsBackdrop { align-items: center; }
+  #settingsSheet { max-width: 820px; max-height: min(90dvh,790px); padding: 22px; border-radius: var(--radius-paper); }
+  #settingsSheet .dr-grip { display: none; }
+  #settingsSheet .st-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto;
+    align-items: start;
+    gap: 15px 24px;
+    padding-inline: 3px;
+    align-content: start;
+  }
+  .st-appearance .theme-trigger { min-height: 64px; }
+  .st-appearance, .st-behavior { gap: 12px; }
+  .theme-editor { width: min(380px,41vw); inset: 0 auto 0 2vw; margin: auto 0; height: fit-content; border-radius: var(--radius-paper); }
+}
+@media (max-width: 375px) {
+  .te-inner { padding-inline: 14px; }
+  .te-colors label { flex-direction: column; }
+  .te-photo { gap: 5px; font-size: 12px; }
+  .te-inner button { padding-inline: 8px; font-size: 12px; }
+}

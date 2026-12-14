@@ -1,0 +1,129 @@
+/* Shared rhythm for the live queue and its mobile modal. */
+html { text-size-adjust: 100%; -webkit-text-size-adjust: 100%; }
+body { font-weight: 400; font-kerning: normal; letter-spacing: .005em; }
+button { font-synthesis: none; }
+html:not([data-scheme="custom"]):not([data-design]) button:not(:disabled) { transition: color var(--duration-press), background-color var(--duration-press), border-color var(--duration-press); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.top-left .wordmark { font-kerning: normal; }
+.top-right .icon-btn { color: var(--ink-secondary); }
+.top-right .icon-btn.is-active { color: var(--cta-ink); }
+.q-count b, .nav-number, .led .cnt, .card-countdown, .ut-secs, .in-sw-pos {
+  font-family: var(--font-mono);
+  font-variation-settings: "wdth" 84, "wght" 520;
+  font-variant-numeric: tabular-nums;
+}
+.ledbar { padding: 2px 14px; gap: 5px; }
+.led, .led-all {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-key);
+  background: transparent;
+  color: var(--ink-secondary);
+  font: 500 15px var(--font-ui);
+  letter-spacing: .015em;
+  gap: 7px;
+}
+.led-all { font-size: 13px; }
+html:not([data-scheme="ink"]) .led { padding: 0 7px 0 4px; gap: 5px; font-size: 13px; }
+.led .cnt { font-size: 14px; color: var(--ink-muted); background: transparent; padding: 0; min-width: 9px; }
+.led[aria-pressed="true"] { background: var(--active-surface); color: var(--ink-primary); border-color: transparent; font-weight: 500; }
+.led[aria-pressed="true"] .cnt { color: var(--ink-primary); background: transparent; }
+html[data-scheme="ink"] .led .av-cluster { display: none; }
+html[data-scheme="ink"] .ledbar[data-demo] .led[data-led="needs-you"] .led-face:has([data-kind="fallback"]) { display: none; }
+.nav-row {
+  width: 100%;
+  min-height: clamp(60px, 7.55vh, 76px);
+  padding: 10px 19px 10px 12px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: var(--space-3);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  outline-offset: -3px;
+}
+.nav-row[aria-current] { background: var(--active-surface); border-color: var(--border); box-shadow: var(--inset-light); }
+.nav-row[aria-current]::before { content: ""; position: absolute; right: 7px; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--selection); }
+.nav-av, .nav-initial, .agent-symbol {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  width: 30px;
+  flex: none;
+  border-radius: var(--radius-key);
+}
+.nav-initial, .agent-symbol {
+  font: 500 16px var(--font-ui);
+  color: var(--ink-secondary);
+  border: 1px solid transparent;
+  background: transparent;
+}
+.nav-row[aria-current] .nav-initial {
+  border-color: var(--border-strong);
+  background: var(--option-bg);
+  box-shadow: var(--key-shadow);
+}
+.nav-info { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
+.nav-meta, .nav-preview { display: flex; align-items: center; gap: 7px; }
+.nav-meta .line-icon { color: var(--status-ink); width: 12px; height: 12px; }
+.nav-number { flex: none; color: var(--ink-muted); font-size: 13px; }
+.nav-agent, .nav-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.nav-agent { font-size: 14px; line-height: 1.45; font-weight: 400; color: var(--ink-primary); }
+.nav-preview, .nav-time { font: 400 14px/1.25 var(--font-ui); color: var(--ink-muted); letter-spacing: .03em; }
+@media (hover:hover) {
+  .led:not([aria-pressed="true"]):hover { background: var(--active-surface); }
+}
+@media (min-width: 900px) {
+  :root {
+    --rail: clamp(274px, 24vw, 382px);
+    --work-area: calc(100vw - var(--rail) - var(--sal) - var(--sar));
+    --deck-width: min(960px, var(--work-area) - clamp(48px, 8.6vw, 162px));
+    --top-space: clamp(8px, 1.3vh, 20px);
+    --foot-space: clamp(10px, 2vh, 26px);
+    --dock-height: 60px;
+  }
+  .app:has(.queue-rail) {
+    max-width: none;
+    display: grid;
+    grid-template-columns: var(--rail) 1fr var(--deck-width) 1fr;
+    grid-template-rows: 60px var(--top-space) 0 minmax(0, 1fr) var(--dock-height) var(--foot-space);
+  }
+  .app .top { grid-area: 1 / 1 / 2 / -1; height: auto; margin: 0; padding-inline: 24px; gap: 18px; border-bottom: 1px solid var(--border); }
+  .top .wordmark { font-size: clamp(17px, 1.45vw, 24px); }
+  .top .top-left { gap: 12px; width: calc(var(--rail) - 24px); flex: none; height: 100%; border-right: 1px solid var(--border); }
+  .top-left:has(.snooze-pill:not([hidden])) .wordmark { display: none; }
+  .top-right { gap: 8px; }
+  .app .queue-rail { display: block; grid-area: 2 / 1 / -1 / 2; min-height: 0; border-right: 1px solid var(--border); overflow: hidden; }
+  .queue-rail .navigator { background: var(--surface-rail); padding: 20px 16px; }
+  .queue-rail .nav-find { height: 39px; background: transparent; }
+  .nav-find input[type="search"] { font-size: 14px; }
+  .nav-find input:placeholder-shown + kbd { display: block; }
+  .app #desktopHistory { display: inline-flex; color: var(--ink-secondary); font-weight: 400; }
+  .app :is(#mobileHistory,#openQueue,#queueClose) { display: none; }
+  .app .ledbar {
+    z-index: 31; grid-area: 1 / 2 / 2 / -1; align-self: center; margin: 0 245px 0 22px;
+    height: 60px; padding: 0; gap: var(--space-2);
+  }
+  .app .led { height: 42px; padding: 0 14px; font-size: 16px; }
+  .app .led-all { font-size: 14px; }
+  .app .arena { grid-area: 4 / 3 / 5 / 4; }
+  .app .dock { grid-area: 5 / 3 / 6 / 4; }
+  .desk-dialog { margin: auto; border-radius: var(--radius-sheet); }
+  .desk-dialog .navigator { padding: 22px; }
+  .undo-toast { left: calc(50% + var(--rail) / 2); bottom: calc(var(--dock-height) + var(--foot-space) + 2px); width: calc(var(--deck-width) - 12px); max-width: 650px; }
+  .ut-actions button { font-size: 13px; height: 36px; }
+  .ut-label b, .ut-secs { font-size: 13px; }
+  .ut-label small { font-size: 12px; }
+  body.undo-open .arena { padding-bottom: 74px; }
+}
+@media (min-width: 900px) and (max-height: 785px) {
+  :root { --top-space: 8px; --foot-space: 10px; --dock-height: 46px; }
+  .app .top { height: 60px; }
+  .queue-rail .navigator { padding-block: 12px; }
+  .queue-rail .nav-heading { margin-bottom: 6px; }
+  .queue-rail .nav-scopes { padding-block: 9px; }
+  .nav-row { min-height: 58px; padding-block: 8px; }
+}

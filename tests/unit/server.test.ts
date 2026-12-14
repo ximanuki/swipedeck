@@ -162,7 +162,8 @@ describe("server", () => {
     expect(mediaKind("video/mp4")).toBe("video");
     expect(mediaKind("image/svg+xml")).toBe("svg");
     expect(mediaKind("image/png")).toBe("image");
-    expect(mediaKind("application/pdf")).toBe("file");
+    expect(mediaKind("application/pdf")).toBe("pdf");
+    expect(mediaKind("application/octet-stream")).toBe("file");
 
     const files = Array.from({ length: 12 }, (_, i) => ({
       path: `/tmp/item-${i}.${i % 3 === 0 ? "png" : i % 3 === 1 ? "mp4" : "wav"}`,

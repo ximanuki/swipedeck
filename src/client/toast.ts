@@ -8,6 +8,8 @@ import type { HistoryEntry } from "./state";
 import type { TargetSnapshot } from "./target";
 import type { PendingState, UndoQueue } from "./undo";
 import { t } from "./i18n";
+import { reduced } from "./motion";
+import { playTicket } from "./choreography";
 
 /** One decision / comment / clarify held in the undo window. */
 export interface Pending {
@@ -24,7 +26,8 @@ export interface Pending {
   clarifyDraft?: string;
 }
 
-let toastRaf = 0;
+let countdownTimer = 0;
+let drain: Animation | undefined;
 /** Toast action buttons ignore pointer input for this long after a new action appears. */
 export const TOAST_TOUCH_GUARD_MS = 350;
 let guardTimer = 0;
@@ -35,9 +38,14 @@ function armTouchGuard(toast: HTMLElement, id: number): void {
   if (id <= guardedUpTo) return;
   guardedUpTo = id;
   toast.dataset.guard = "1";
+  // The outbox shares the same 350ms accidental re-tap guard. A second
+  // answer can appear before the outgoing card finishes its animation.
+  const more = $("pendingMore") as HTMLButtonElement;
+  more.disabled = true;
   window.clearTimeout(guardTimer);
   guardTimer = window.setTimeout(() => {
     delete toast.dataset.guard;
+    more.disabled = false;
   }, TOAST_TOUCH_GUARD_MS);
 }
 
@@ -57,44 +65,58 @@ export function toastShows(state: PendingState): boolean {
 export function updateToast(undoQ: UndoQueue<Pending>): void {
   const toast = $("undoToast");
   const p = undoQ.latestPending();
+  window.clearTimeout(countdownTimer);
+  drain?.cancel();
+  drain = undefined;
   if (!p) {
+    delete toast.dataset.pendingId;
     setToastHidden(true);
-    cancelAnimationFrame(toastRaf);
     return;
   }
   setToastHidden(false);
+  const fresh = toast.dataset.pendingId !== String(p.id);
   armTouchGuard(toast, p.id);
   toast.dataset.pendingId = String(p.id);
   toast.dataset.mode = p.payload.body.mode;
+  toast.dataset.source = p.payload.entry.card.source;
   const cut = p.payload.label.lastIndexOf("→");
   const to = cut >= 0 ? p.payload.label.slice(cut + 1).trim() : p.payload.body.botName;
   const what = cut >= 0 ? p.payload.label.slice(0, cut).trim() : p.payload.label;
   const head = document.createElement("b");
-  head.textContent = t("toast.scheduled", { bot: to });
+  head.textContent = to;
   const sub = document.createElement("small");
   sub.textContent = what;
   $("undoLabel").replaceChildren(head, sub);
+  $("undoLabel").setAttribute("aria-label", t("toast.inspect", { label: p.payload.label }));
   const who = p.payload.body.botName;
   const slot = $("undoAv");
   if (slot.dataset.bot !== who) {
     slot.dataset.bot = who;
     slot.replaceChildren(avatarImg(who, "bot-av-mini"));
   }
+  if (fresh) playTicket(slot);
   const n = undoQ.pendingCount();
   toast.setAttribute("aria-label", t("toast.aria", { label: p.payload.label, more: n > 1 ? t("toast.more", { n: n - 1 }) : "" }));
-  cancelAnimationFrame(toastRaf);
+  // The deadline remains wall-clock time. Composite the visual line on
+  // the browser and touch text once per second instead of on every frame.
+  const bar = $("undoBar");
+  const seconds = $("undoSecs");
+  const left = () => Math.max(0, p.deadline - Date.now());
+  const place = (ms: number) => "scaleX(" + Math.min(1, ms / undoQ.delayMs) + ")";
+  const duration = left();
+  if (duration && !reduced() && bar.animate) {
+    drain = bar.animate([{ transform: place(duration) }, { transform: "scaleX(0)" }],
+      { duration, easing: "linear", fill: "forwards" });
+  }
   const tick = () => {
-    const cur = undoQ.latestPending();
-    if (!cur) {
-      setToastHidden(true);
-      return;
-    }
-    const left = Math.max(0, cur.deadline - Date.now());
-    const secs = t("toast.seconds", { n: Math.ceil(left / 1000) });
-    const el = $("undoSecs");
-    if (el.textContent !== secs) el.textContent = secs;
-    ($("undoBar") as HTMLElement).style.transform = `scaleX(${left / undoQ.delayMs})`;
-    toastRaf = requestAnimationFrame(tick);
+    if (undoQ.latestPending()?.id !== p.id) return;
+    const ms = left();
+    const n = Math.ceil(ms / 1000);
+    const secs = t("toast.seconds", { n });
+    if (seconds.textContent !== secs) seconds.textContent = secs;
+    seconds.dataset.short = t("toast.short", { n });
+    if (!drain) bar.style.transform = place(ms);
+    if (ms) countdownTimer = window.setTimeout(tick, ms - (n - 1) * 1000 + 5);
   };
   tick();
 }

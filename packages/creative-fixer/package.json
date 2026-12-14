@@ -1,0 +1,62 @@
+{
+  "name": "ui-fixer",
+  "version": "0.2.2",
+  "license": "MIT",
+  "description": "Zero-dependency local visual feedback studio for UI, web, slides, PDF and copy review: annotate screenshots, live HTML prototypes and loopback dev servers (with motion review), then export structured fix prompts for AI coding agents. Runs on Node >= 22.18 (npx) and Bun >= 1.1 (bunx).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ximanuki/ui-fixer.git"
+  },
+  "homepage": "https://github.com/ximanuki/ui-fixer#readme",
+  "bugs": {
+    "url": "https://github.com/ximanuki/ui-fixer/issues"
+  },
+  "keywords": [
+    "ui",
+    "web",
+    "slides",
+    "pdf",
+    "copy-review",
+    "screenshot",
+    "annotation",
+    "visual-feedback",
+    "ai-coding",
+    "playwright",
+    "node",
+    "bun",
+    "cli",
+    "live-preview",
+    "motion-review",
+    "design-review"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0",
+    "bun": ">=1.1.0"
+  },
+  "bin": {
+    "ui-fixer": "./src/cli.mjs"
+  },
+  "exports": {
+    ".": "./src/cli.mjs",
+    "./format": "./public/format.js",
+    "./adapters/playwright-elements": "./adapters/playwright-elements.mjs",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {},
+  "files": [
+    "src",
+    "public",
+    "adapters",
+    "README.md",
+    "README.ja.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "test": "bun test && node --test tests/node/dual-runtime.test.mjs",
+    "test:bun": "bun test",
+    "test:node": "node --test tests/node/dual-runtime.test.mjs",
+    "check": "node --check src/cli.mjs && node --check public/preview-bridge.js && node --check public/app.js && node --check public/format.js && bun test && node --test tests/node/dual-runtime.test.mjs"
+  }
+}

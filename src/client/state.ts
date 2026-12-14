@@ -13,6 +13,8 @@ export interface HistoryEntry {
   dir: Direction | null;
   comboBefore: number;
   pendingId: number | null;
+  /** A refused or ambiguous send stays out of the deck, but never counts as delivered. */
+  deliveryIssue?: "unknown" | "changed";
 }
 
 export const FEVER_AT = 3;
@@ -161,6 +163,15 @@ export class DeckState {
     return true;
   }
 
+  /** Jump from a global search result. Browsing must never answer, or re-target a newer ask. */
+  focusAsk(id: string, eventId: string | undefined): boolean {
+    const card = this.byId(id);
+    if (!card || card.eventId !== eventId || isSnoozedBy(this.snoozedIds, card)) return false;
+    if (this.filterBot !== card.botName) this.filterBot = null;
+    this.activeCardId = id;
+    return true;
+  }
+
   remaining(): number {
     return this.visible().length;
   }
@@ -210,13 +221,24 @@ export class DeckState {
   /** Puts the card back exactly where it was (deduplicating if already present) and restores the combo. */
   restore(entry: HistoryEntry): void {
     const i = this.history.lastIndexOf(entry);
-    if (i >= 0) this.history.splice(i, 1);
+    if (i >= 0) {
+      // Entries removed after this one used a shorter deck. Rebase their
+      // insertion slots so cancelling A then B restores A,B (not B,A).
+      let slot = entry.index;
+      for (const later of this.history.slice(i + 1)) {
+        if (later.index < slot) slot--;
+        else later.index++;
+        later.comboBefore = Math.max(0, later.comboBefore - 1);
+      }
+      entry.index = slot;
+      this.history.splice(i, 1);
+    }
     this.processed = Math.max(0, this.processed - 1);
     const existing = this.cards.findIndex((c) => c.id === entry.card.id);
     if (existing >= 0) this.cards.splice(existing, 1);
     this.cards.splice(Math.min(entry.index, this.cards.length), 0, entry.card);
     this.activeCardId = entry.card.id;
-    this.combo = entry.comboBefore;
+    this.combo = i >= 0 ? Math.max(0, this.combo - 1) : entry.comboBefore;
   }
 
   countsByBot(): Record<string, number> {
@@ -273,9 +295,9 @@ export class DeckState {
     return out;
   }
 
-  /** Show the unified Bot filter bar when >= 2 distinct bots exist (or a bot filter is active). */
+  /** Keep the sender visible as a queue drains from several agents to one. */
   shouldShowBotRail(): boolean {
-    return this.filterBot !== null || this.botRailEntries().length >= 2;
+    return this.filterBot !== null || this.botRailEntries().length > 0;
   }
 
   /** Distinct bots with unsnoozed pending cards, in the same stable order as `botRailEntries()`. */

@@ -1,0 +1,28 @@
+@media(max-height:650px) and (max-width:899px){
+  html[data-design] body #app .top { height:44px; margin-block:0; }
+  html[data-design] body #app .dock { padding-block:3px calc(5px + var(--sab)); }
+  html[data-design] body #app .dock-grid { height:45px; }
+  html[data-design] body #app :is(#card,#cardUnder).focused {
+    --card-gap:5px; --opt-gap:5px; --fs-opt:calc(14px * var(--font-scale));
+    --fs-body:calc(13px * var(--font-scale)); --fs-small:calc(12px * var(--font-scale));
+    padding-block:2px; gap:6px;
+  }
+  html[data-design="dawn"] body #app :is(#card,#cardUnder).focused { padding:6px 10px; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .card-head { min-height:40px; margin:0; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .l1 { margin:0; gap:3px; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .l1-decide { line-height:1.42; margin:2px 0; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .evidence-toggle { min-height:34px; padding-block:3px; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .card-scroll { padding:1px 2px; gap:6px; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .consequence { margin-block:0; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .card-bottom-row .card-confirm-bar { min-height:44px; padding:8px 6px; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .opts { margin-block:auto; gap:5px; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .opts .opt { min-height:44px; padding-block:5px; }
+  html[data-design] body #app :is(#card,#cardUnder).focused .opts .opt .opt-head { gap:7px; }
+  html[data-design=terminal] body #app :is(#card,#cardUnder).focused .opts,html[data-design=stack] body #app :is(#card,#cardUnder).focused .opts { gap:0; }
+  html[data-design=porcelain] body #app :is(#card,#cardUnder).focused .l1 { padding:9px 12px 4px; }
+  #detailContent .l1-row { color:var(--panel-ink); display:block; margin:6px 0 9px; font:420 13px/1.54 var(--panel-type); }
+  #detailContent .l1-k { margin-right:10px; color:var(--panel-sub); }
+}
+@media(max-height:520px){
+  html[data-design] body #app :is(#card,#cardUnder).focused .opts { margin-block:4px; }
+}

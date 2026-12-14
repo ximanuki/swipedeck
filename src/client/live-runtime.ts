@@ -9,7 +9,7 @@ import { $ } from "./dom";
 import { getNotificationPreference } from "./feature-utils";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
-import { LiveEventClient } from "./sse";
+import { backoffDelay, LiveEventClient } from "./sse";
 
 export interface CountdownTicker {
   start(card: Card | undefined): void;
@@ -77,6 +77,28 @@ export function createLiveSync(opts: {
 }): LiveSyncController {
   let refreshTimer: number | null = null;
   let automaticRefreshAllowed = false;
+  let healthRetry: number | undefined;
+  let healthAttempt = 0;
+  let probing = false;
+  let hadStream = false;
+  const probe = async () => {
+    if (probing) return;
+    probing = true;
+    window.clearTimeout(healthRetry);
+    try {
+      const health = await fetchHealth();
+      automaticRefreshAllowed = health.demoMode !== true;
+      opts.onHealth?.(health);
+      opts.onAssetVersion?.(health.assetVersion);
+      const recovering = healthAttempt > 0;
+      healthAttempt = 0;
+      if (automaticRefreshAllowed && (opts.isLoaded() || recovering)) schedule(0);
+    } catch {
+      healthRetry = window.setTimeout(() => void probe(), backoffDelay(healthAttempt++));
+    } finally {
+      probing = false;
+    }
+  };
 
   const schedule = (delay = 350): void => {
     if (!automaticRefreshAllowed) return;
@@ -91,6 +113,9 @@ export function createLiveSync(opts: {
     onEvent: (ev) => {
       if (ev.type === "connected" && ev.data && typeof ev.data === "object") {
         opts.onAssetVersion?.((ev.data as { assetVersion?: unknown }).assetVersion);
+        // The event stream has no replay log. A fresh snapshot closes the gap.
+        if (hadStream) void probe();
+        hadStream = true;
       }
       if (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved") {
         if (automaticRefreshAllowed) schedule();
@@ -102,16 +127,8 @@ export function createLiveSync(opts: {
 
   const start = (): void => {
     liveEvents.start();
-    void fetchHealth()
-      .then((health) => {
-        opts.onHealth?.(health);
-        opts.onAssetVersion?.(health.assetVersion);
-        automaticRefreshAllowed = health.demoMode !== true;
-        if (automaticRefreshAllowed && opts.isLoaded()) schedule(0);
-      })
-      .catch(() => {
-        automaticRefreshAllowed = false;
-      });
+    void probe();
+    window.addEventListener("online", () => void probe());
     window.addEventListener("swipedeck:queue-refresh", () => schedule(0));
   };
 
@@ -132,6 +149,7 @@ export function bindViewportSync(opts: {
   opts.ledbar.addEventListener("scroll", opts.updateRailFade, { passive: true });
   window.addEventListener("resize", refit);
   void document.fonts?.ready.then(refit);
+  document.fonts?.addEventListener?.("loadingdone", refit);
 
   // Only density / fontScale changes re-fit the card; color-only prefs (picker / tint drag) skip forced layout.
   let lastDensity: DensityMode | null = window.swipedeckPrefs?.get().density ?? null;
@@ -189,7 +207,7 @@ export function bindCardDelegates(opts: {
   cardEl.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     if (target.closest("a[href]")) return;
-    const stripBtn = target.closest<HTMLElement>(".card-media-strip [data-tap], .cm-mode-toggle [data-tap], .cmp-expand-btn[data-tap]");
+    const stripBtn = target.closest<HTMLElement>(".card-media-strip [data-tap]");
     if (stripBtn) {
       opts.onAction(stripBtn);
       return;
@@ -235,8 +253,8 @@ export function celebrateClear(fx: Pick<Fx, "tone" | "particles" | "vibrate">): 
 export function bindDeckButtons(opts: {
   onFsComment: () => void;
   onDockComment: () => void;
-  onUndo: () => void;
-  onSendNow: () => void;
+  onUndo: (id: number) => void;
+  onSendNow: (id: number) => void;
   onQzRefresh: () => void;
 }): void {
   $("fsComment").addEventListener("click", (e) => {
@@ -244,8 +262,29 @@ export function bindDeckButtons(opts: {
     opts.onFsComment();
   });
   $("openNoteDock").addEventListener("click", opts.onDockComment);
-  $("dockUndo").addEventListener("click", opts.onUndo);
-  $("undoBtn").addEventListener("click", opts.onUndo);
-  $("sendNowBtn").addEventListener("click", opts.onSendNow);
+  // Bind press and release to the same immutable undo entry. A second finger,
+  // an expiring timer or a keyboard repeat must never act on its neighbour.
+  function pendingButton(name: string, action: (id: number) => void) {
+    const button = $(name);
+    const current = () => Number($("undoToast").dataset.pendingId);
+    let armed: number | undefined;
+    button.addEventListener("pointerdown", (event) => {
+      armed = event.isPrimary && event.button === 0 ? current() : NaN;
+    });
+    button.addEventListener("pointercancel", () => { armed = undefined; });
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.repeat) { event.preventDefault(); return; }
+      armed = current();
+    });
+    button.addEventListener("click", () => {
+      const target = armed ?? current();
+      armed = undefined;
+      if (target === current() && Number.isSafeInteger(target)) action(target);
+    });
+  }
+  pendingButton("dockUndo", opts.onUndo);
+  pendingButton("undoBtn", opts.onUndo);
+  pendingButton("sendNowBtn", opts.onSendNow);
   $("qzRefresh").addEventListener("click", opts.onQzRefresh);
 }

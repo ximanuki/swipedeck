@@ -133,6 +133,14 @@ export class VoiceDrawer {
     els.noteClear.addEventListener("click", () => this.clearNote());
     els.send.addEventListener("click", () => this.submit());
     els.input.addEventListener("input", () => this.refreshSend());
+    els.input.addEventListener("keydown", (e) => this.handleShortcut(e));
+    els.drawer.addEventListener("keydown", (e) => {
+      if (!this.isOpen) return;
+      const target = e.target as Element | null;
+      if (target === els.input) return;
+      if (target?.closest('[data-testid="custom-chip-input"], .chip-add-input, .chip-add-form')) return;
+      this.handleShortcut(e);
+    });
     document.addEventListener("swipedeck:custom-chips", () => {
       this.customLabels = loadCustomChips();
       const valid = new Set(this.allLabels());
@@ -472,6 +480,15 @@ export class VoiceDrawer {
     const blocked = empty || this.status !== "live";
     this.els.send.disabled = blocked;
     this.els.send.setAttribute("aria-disabled", String(blocked));
+  }
+
+  private handleShortcut(e: KeyboardEvent): void {
+    if (!this.isOpen || e.repeat || this.els.send.disabled) return;
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.submit();
+    }
   }
 
   private submit(): void {

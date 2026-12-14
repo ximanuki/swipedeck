@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="loading_deck">カードを読み込み中</string>
     <string name="app_name">SWIPEDECK</string>
     <string name="shortcut_server_short">サーバー設定</string>
     <string name="shortcut_server_long">サーバー設定 / Server URL</string>

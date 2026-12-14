@@ -22,18 +22,24 @@
     "typescript"
   ],
   "scripts": {
+    "brand": "bun run build && bun scripts/brand.ts",
+    "codex:desk": "bun scripts/codex-desk.ts",
+    "demo": "bun run build && bun scripts/demo.ts",
     "dev": "bun run build && bun --watch src/server/index.ts",
     "start": "bun run build && bun src/server/index.ts",
     "mcp": "bun src/mcp/index.ts",
     "build": "bun scripts/build.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test tests/unit",
-    "test:e2e": "bun run build && bun tests/e2e/mobile.e2e.ts && bun tests/e2e/themes-v2.e2e.ts && bun tests/e2e/v2-features.e2e.ts && bun tests/e2e/phase2-web-ui.e2e.ts && bun tests/e2e/sequence-comment.e2e.ts && bun tests/e2e/send-outcome.e2e.ts && bun tests/e2e/multi-select.e2e.ts",
+    "test:e2e": "bun run build && bun tests/e2e/mobile.e2e.ts && bun tests/e2e/themes-v2.e2e.ts && bun tests/e2e/v2-features.e2e.ts && bun tests/e2e/phase2-web-ui.e2e.ts && bun tests/e2e/sequence-comment.e2e.ts && bun tests/e2e/send-outcome.e2e.ts && bun tests/e2e/multi-select.e2e.ts && bun tests/e2e/designs.e2e.ts && bun tests/e2e/appearance.e2e.ts && bun tests/e2e/journey.e2e.ts && bun tests/e2e/squircle-corners.e2e.ts && bun tests/e2e/agent-icons.e2e.ts && bun tests/e2e/codex-desk.e2e.ts && bun tests/e2e/agent-activity.e2e.ts && bun tests/e2e/agent-chat.e2e.ts",
     "cli": "bun src/cli.ts"
   },
   "dependencies": {},
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "jp-editorial-engine": "github:ximanuki/jp-editorial-engine#2e2372d3d819fdbd66dbb3bd7b20bd48adf4659c",
+    "lucide": "1.91.0",
+    "motion": "15.0.2",
     "playwright-core": "^1.65.2",
     "typescript": "^7.0.2"
   }

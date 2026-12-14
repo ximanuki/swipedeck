@@ -1,9 +1,6 @@
-// SWIPEDECK service worker (asset version __ASSET_VER__, generated from src/client/sw.template.js).
-// - /api/* and /mcp are never cached or intercepted (decisions and MCP traffic must always hit the server).
-// - Install precaches exact ?v=<asset version> URLs with { cache: "reload" } so HTTP max-age=300 cannot poison the cache.
-// - Navigation/HTML and core app bundles (/dist/app.js, /styles.css, /skin-init.js) are network-first
-//   (matching pathname regardless of ?v=...) so upgrades never pair fresh HTML with stale JS/CSS.
-// - Static icons/manifest/media use stale-while-revalidate.
+// SWIPEDECK service worker (asset version __ASSET_VER__).
+// Store one version-matched, credential-free app shell. Requests for live
+// data, private media and unrelated pages must always go to their server.
 const CACHE = "swipedeck-__ASSET_VER__";
 const SHELL = [
   "/favicon.svg?v=__ASSET_VER__",
@@ -13,7 +10,8 @@ const SHELL = [
   "/manifest.webmanifest?v=__ASSET_VER__",
   "/icons/icon-192.png?v=__ASSET_VER__",
   "/icons/icon-512.png?v=__ASSET_VER__",
-  // Tactile SFX bank (8 mastered cues) precached for offline zero-latency playback.
+  "/icons/icon-maskable-192.png?v=__ASSET_VER__",
+  "/icons/icon-maskable-512.png?v=__ASSET_VER__",
   "/sfx/tick.mp3?v=__ASSET_VER__",
   "/sfx/slam.mp3?v=__ASSET_VER__",
   "/sfx/reject.mp3?v=__ASSET_VER__",
@@ -24,73 +22,86 @@ const SHELL = [
   "/sfx/sheet.mp3?v=__ASSET_VER__",
 ];
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/dist/app.js", "/styles.css", "/skin-init.js"]);
+const STATIC_ASSETS = new Set([...SHELL, ...__FOLEY_ASSETS__]);
+
+async function cacheOfflinePage(cache) {
+  const res = await fetch("/", { cache: "no-store" });
+  if (res.status !== 200 || !res.headers.get("content-type")?.includes("text/html")) throw Error("Missing shell");
+  const html = await res.text();
+  if (!html.includes('src="/dist/app.js?v=__ASSET_VER__"')) throw Error("Version mismatch");
+  // Offline launch has no authority to submit. After reconnect the normal
+  // CSRF challenge fetches a fresh token with a no-store GET.
+  const body = html.replace(/<meta name="swipedeck-token"[^>]*>/gi, "");
+  if (body.includes("swipedeck-token")) throw Error("Unrecognized shell");
+  const headers = new Headers({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+  for (const key of ["Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "X-Frame-Options"]) {
+    if (res.headers.has(key)) headers.set(key, res.headers.get(key));
+  }
+  await cache.put("/", new Response(body, { headers }));
+}
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) =>
-        Promise.all(
-          SHELL.map(async (url) => {
-            const res = await fetch(new Request(url, { cache: "reload" }));
-            if (res.ok) await cache.put(url, res);
-          }),
-        ),
-      )
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    const assets = SHELL.map(async (path) => {
+      const res = await fetch(new Request(path, { cache: "reload" }));
+      if (res.status !== 200 || res.headers.get("content-type")?.includes("text/html")) {
+        if (NETWORK_FIRST_PATHS.has(new URL(path, self.location.origin).pathname)) throw Error("Incomplete shell");
+        return;
+      }
+      await cache.put(path, res);
+    });
+    await Promise.all([cacheOfflinePage(cache), ...assets]);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
-  );
+  event.waitUntil((async () => {
+    const owned = (await caches.keys()).filter((k) => /^swipedeck-[a-f0-9]{10}$/.test(k) && k !== CACHE);
+    await Promise.all(owned.map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
+
+async function networkFirst(req, key) {
+  try {
+    return await fetch(new Request(req, { cache: "no-cache" }));
+  } catch {
+    const cache = await caches.open(CACHE);
+    return await cache.match(key) || new Response("offline", { status: 503 });
+  }
+}
+
+async function staticAsset(req) {
+  // A versioned hit should not issue a second request on every tap.
+  const cache = await caches.open(CACHE).catch(() => null);
+  const hit = await cache?.match(req).catch(() => null);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (cache && res.status === 200 && !res.redirected && !res.headers.get("content-type")?.includes("text/html")) {
+    await cache.put(req, res.clone()).catch(() => {});
+  }
+  return res;
+}
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname === "/mcp") return; // never cache or intercept API / MCP traffic
-
-  if (req.mode === "navigate" || NETWORK_FIRST_PATHS.has(url.pathname)) {
-    const cacheKey = req.mode === "navigate" ? "/" : req;
-    const netReq =
-      req.mode === "navigate"
-        ? new Request(req.url, { cache: "no-cache", credentials: "same-origin" })
-        : new Request(req, { cache: "no-cache" });
-    event.respondWith(
-      fetch(netReq)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(cacheKey, copy));
-          }
-          return res;
-        })
-        .catch(() =>
-          caches
-            .match(cacheKey)
-            .then((hit) => hit || (req.mode === "navigate" ? new Response("offline", { status: 503 }) : caches.match(url.pathname)))
-            .then((hit) => hit || new Response("offline", { status: 503 })),
-        ),
-    );
+  if (url.pathname.startsWith("/api/") || url.pathname === "/mcp") return;
+  if (req.cache === "no-store" || req.headers.has("range") || req.headers.has("authorization")) return;
+  const index = url.pathname === "/" || url.pathname === "/index.html";
+  if (req.mode === "navigate") {
+    if (index) event.respondWith(networkFirst(req, "/"));
     return;
   }
-
-  event.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const hit = await cache.match(req);
-      const net = fetch(req)
-        .then((res) => {
-          if (res.ok) cache.put(req, res.clone());
-          return res;
-        })
-        .catch(() => hit);
-      return hit || net;
-    }),
-  );
+  if (index) return;
+  if (NETWORK_FIRST_PATHS.has(url.pathname)) {
+    event.respondWith(networkFirst(req, req));
+    return;
+  }
+  if (STATIC_ASSETS.has(url.pathname + url.search) || (!url.search && /^\/brand\/[\w-]+\.(woff2|webp)$/.test(url.pathname))) {
+    event.respondWith(staticAsset(req));
+  }
 });

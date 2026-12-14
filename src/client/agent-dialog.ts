@@ -1,0 +1,349 @@
+import { CHAT_TEXT_MAX, type AgentThread, type ChatChannel, type ChatMessage, type ChatQuery, type ChatReceipt, type ChatSend } from "../shared/agent-chat";
+import type { Card, HistoryResponse } from "../shared/types";
+import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
+import { avatarImg } from "./avatars";
+import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
+import { $ } from "./dom";
+import { t } from "./i18n";
+import { receiptView } from "./codex-receipt";
+import { formatAnsweredAt } from "./sheets/history";
+import type { DeckState } from "./state";
+
+interface DialogOptions {
+  state: DeckState;
+  demo: () => boolean;
+  filter: (agent: string) => void;
+  sound: () => void;
+}
+const text = (cls: string, value: string) => {
+  const node = document.createElement("div");
+  node.className = cls;
+  node.textContent = value;
+  return node;
+};
+const note = (value: string) => text("thread-note",value);
+
+function bubble(message: ChatMessage) {
+  const mine = message.role === "owner";
+  const row = document.createElement("div");
+  row.className = "thread-line" + (mine ? " out" : "");
+  row.dataset.state = message.status;
+  const body = text("thread-copy",message.text);
+  body.dir = "auto";
+  const status = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
+  row.append(body,text("thread-meta",formatAnsweredAt(message.at)+status));
+  return row;
+}
+
+function displayChannel(channel: ChatChannel, mixed: boolean) {
+  const label = channel.title || (channel.home ? t("chat.home") : t("chat.messages"));
+  const prefix = mixed ? (channel.source === "orca" ? "Orca · " : "Inbox · ") : "";
+  const suffix = channel.state === "open" ? "" : " · " + t(channel.state === "offline" ? "chat.disconnected" : "rail.status.paused");
+  return prefix + label + suffix;
+}
+
+export function initAgentDialog(d: DialogOptions) {
+  const dialog = $("agentDialog") as HTMLDialogElement;
+  const feed = $("agentFeed");
+  const select = $("agentChannel") as HTMLSelectElement;
+  const draft = $("agentDraft") as HTMLTextAreaElement;
+  const send = $("agentSend") as HTMLButtonElement;
+  const form = $("agentEditor") as HTMLFormElement;
+  const queue = $("agentQueue") as HTMLButtonElement;
+  const refresh = $("agentRefresh") as HTMLButtonElement;
+  const status = $("agentStatus");
+  const drafts = new Map<string,string>();
+  const pending = new Set<string>();
+  const uncertain = new Map<string,ChatSend>();
+  const samples = new Map<string, ChatMessage[]>();
+  let origin: ChatQuery | undefined;
+  let data: AgentThread | undefined;
+  let history = false;
+  let generation = 0;
+  let timer: number | undefined;
+  let lastFeed = "";
+  let fetching = false;
+  let viewing: "sample" | "live" = "live";
+  const channel = () => data?.channels.find(c => c.key === data?.selected);
+  const draftKey = () => data?.selected && JSON.stringify([viewing,data.agent,data.selected]);
+  const keep = () => {
+    const key = draftKey();
+    if (!key) return;
+    if (draft.value) drafts.set(key,draft.value);
+    else drafts.delete(key);
+  };
+  const fitInput = () => {
+    draft.style.height = "auto";
+    draft.style.height = draft.scrollHeight + "px";
+  };
+  const enable = () => {
+    const key = draftKey();
+    const lock = !key || pending.has(key);
+    const lost = key && uncertain.get(key);
+    draft.readOnly = !!lock;
+    send.disabled = !!lock || !draft.value.trim() || (lost && draft.value.trim() === lost.text) || channel()?.state !== "open";
+  };
+  const editor = () => {
+    const target = channel();
+    const key = draftKey();
+    const blocked = !key || target?.state !== "open";
+    $("agentInput").hidden = blocked;
+    const agent = origin?.agent ?? "";
+    draft.placeholder = t("chat.draft",{agent});
+    draft.setAttribute("aria-label",draft.placeholder);
+    send.setAttribute("aria-label",t("chat.send",{agent}));
+    send.title = t("chat.send",{agent}) + " · " + t("chat.keyboard");
+    if (key && uncertain.has(key)) status.textContent = t("chat.unknown");
+    else if (target?.state === "paused") status.textContent = t("chat.paused");
+    else if (target?.state === "offline" || (!target && data?.unavailable)) status.textContent = t("chat.offline");
+    else if (blocked) status.textContent = t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose");
+    else status.textContent = viewing === "sample" ? t("chat.sample") : "";
+    enable();
+  };
+  const syncCount = () => {
+    if (!dialog.open || !origin) return;
+    const n = d.state.unsnoozed().filter(card => card.botName === origin!.agent).length;
+    queue.textContent = t("chat.queue",{n});
+    if (!n) queue.textContent = t("chat.activity");
+  };
+  const paintFeed = (follow = false) => {
+    if (!data) return;
+    $("agentMessages").setAttribute("aria-pressed",String(!history));
+    $("agentHistory").setAttribute("aria-pressed",String(history));
+    $("agentHistoryN").textContent = String(data.history.length);
+    feed.setAttribute("aria-label",t(history ? "qz.history" : "chat.messages"));
+    const key = JSON.stringify([data.agent,data.selected,history,history ? data.history : [data.messages,data.recent]]);
+    if (key === lastFeed && !follow) return;
+    lastFeed = key;
+    const top = feed.scrollTop;
+    const atEnd = feed.scrollHeight - feed.clientHeight - top < 32;
+    const content = document.createDocumentFragment();
+    if (history) {
+      for (const item of data.history) {
+        const record = document.createElement("article");
+        record.className = "thread-record";
+        const kind = t("history.kind." + item.kind);
+        record.append(text("thread-meta","#"+item.itemNumber+"　"+kind+"　"+formatAnsweredAt(item.answeredAt)),
+          text("thread-subject",item.title),text("thread-answer",item.summary));
+        if (item.codexReceipt) record.append(receiptView(item.codexReceipt));
+        content.append(record);
+      }
+    } else {
+      const recent = data.recent;
+      const messages = data.messages;
+      const showRecent = () => {
+        if (!recent) return;
+        const latest = text("thread-recent","");
+        latest.append(text("thread-meta",t("chat.preview")+" · "+formatAnsweredAt(recent.at)));
+        if (recent.asked && !messages.some(m => m.text === recent.asked)) latest.append(text("thread-subject",recent.asked));
+        if (recent.said && !messages.some(m => m.text === recent.said)) latest.append(text("thread-answer",recent.said));
+        if (latest.childElementCount > 1) content.append(latest);
+      };
+      const showFirst = !!recent && (!messages.length || recent.at <= messages.at(-1)!.at);
+      if (showFirst) showRecent();
+      for (const m of messages) content.append(bubble(m));
+      if (!showFirst) showRecent();
+    }
+    if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
+    feed.replaceChildren(content);
+    feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
+  };
+
+  // The offline demo is per tab. Its text never goes to a server, even the demo host.
+  const openSample = async (query: ChatQuery): Promise<AgentThread> => {
+    const name = query.agent;
+    const recent = await apiGet<HistoryResponse>("/api/history?limit=100&agent="+encodeURIComponent(name)).catch(()=>({items:[]}));
+    const title = d.state.unsnoozed().find(c => c.botName === name)?.chatTitle ?? t("chat.local");
+    return {ok:true,agent:name,selected:name,channels:[{key:name,title,source:"demo",state:"open"}],
+      messages:samples.get(name) ?? [],history:recent.items.filter(item => item.agent === name)};
+  };
+  async function read(key?: string, background = false) {
+    if (!origin || !dialog.open) return;
+    const version = ++generation;
+    const query: ChatQuery = {...origin,channel:key};
+    clearTimeout(timer);
+    fetching = true;
+    if (!background) {
+      keep();
+      data = undefined;
+      draft.value = "";
+      lastFeed = "";
+      $("agentInput").hidden = true;
+      $("agentChannelTitle").textContent = t("chat.loading");
+      $("agentChannelArrow").hidden = select.hidden = true;
+      status.textContent = "";
+      feed.replaceChildren();
+      refresh.setAttribute("aria-busy","true");
+    }
+    try {
+      const result = viewing === "sample" ? await openSample(query) :
+        await apiPost<AgentThread>("/api/agent/thread",query,{keepalive:false});
+      if (!dialog.open || generation !== version || origin.agent !== query.agent) return;
+      if (result.agent !== query.agent || (key && result.selected && key !== result.selected)) throw Error();
+      const oldKey = draftKey();
+      data = result;
+      const target = channel();
+      const mixed = new Set(data.channels.map(c => c.source)).size > 1;
+      const choose = !target && data.channels.length > 0;
+      const channels = data.channels;
+      const label = (c: ChatChannel) => {
+        const name = displayChannel(c,mixed);
+        const same = channels.filter(o => o.title === c.title && o.source === c.source);
+        if (same.length < 2) return name;
+        const order = same.map(o => o.key).sort().indexOf(c.key) + 1;
+        return name + " · " + (c.home ? t("chat.home") : order);
+      };
+      $("agentChannelTitle").textContent = target ? label(target) : (choose ? t("chat.choose") : t("qz.history"));
+      if (!select.matches(":focus") || !background) {
+        select.replaceChildren();
+        if (choose) select.append(new Option(t("chat.choose"),""));
+        for (const c of data.channels) select.append(new Option(label(c),c.key));
+        select.value = target?.key ?? "";
+        $("agentChannelArrow").hidden = select.hidden = !choose && data.channels.length < 2;
+      }
+      const k = draftKey();
+      if (!background || oldKey !== k) draft.value = k ? drafts.get(k) ?? "" : "";
+      if (!background && !data.channels.length && data.history.length) history = true;
+      const check = k && uncertain.get(k);
+      if (check && k && result.messages.some(m => m.id === check.requestId && (m.status === "received" || m.status === "accepted" || m.status === "queued"))) {
+        uncertain.delete(k);
+        if (draft.value.trim() === check.text) { draft.value = ""; drafts.delete(k); }
+      }
+      editor();
+      fitInput();
+      paintFeed(!background);
+    } catch {
+      if (generation !== version || !dialog.open) return;
+      status.textContent = t("chat.failed");
+      if (!background) {
+        $("agentChannelTitle").textContent = t("qz.history");
+        // An older answer-only server can still show the selected agent's records.
+        try {
+          const fallback = await apiGet<HistoryResponse>("/api/history?limit=100&agent="+encodeURIComponent(query.agent));
+          if (generation !== version || !dialog.open) return;
+          data = {ok:true,agent:query.agent,channels:[],history:fallback.items.filter(r=>r.agent===query.agent),messages:[]};
+          history = true;
+          paintFeed(true);
+        } catch { /* Keep refresh and the filter available. */ }
+      }
+    } finally {
+      if (version === generation) {
+        fetching = false;
+        refresh.removeAttribute("aria-busy");
+        if (dialog.open && viewing === "live" && data?.selected && !document.hidden) {
+          const wait = data.channels.find(c => c.key === data?.selected)?.source === "inbox" ? 3000 : 12500;
+          timer = window.setTimeout(()=>void read(data?.selected,true),wait);
+        }
+      }
+    }
+  }
+
+  async function submit() {
+    const target = channel();
+    const key = draftKey();
+    if (!data || !key || !target || target.state !== "open" || pending.has(key) || send.disabled || !draft.value.trim()) return;
+    const payload: ChatSend = {agent:data.agent,channel:target.key,text:draft.value.trim(),requestId:newRequestId(),confirmSend:true};
+    keep();
+    pending.add(key);
+    enable();
+    status.textContent = t("chat.sending");
+    let result: ChatMessage | undefined;
+    try {
+      if (target.source === "demo") {
+        result = {id:payload.requestId,role:"owner",text:payload.text,at:Date.now(),status:"demo"};
+        const messages = [...(samples.get(payload.agent) ?? []),result].slice(-100);
+        samples.set(payload.agent,messages);
+      } else {
+        const response = await apiPost<ChatReceipt>("/api/agent/message",payload);
+        if (response.agent !== payload.agent || response.channel !== payload.channel ||
+          response.message?.id !== payload.requestId || response.message.text !== payload.text) throw new AmbiguousSendError("network","unverified receipt");
+        result = response.message;
+      }
+      if (result.status === "unknown" || result.status === "sending") {
+        throw new AmbiguousSendError("network","still unconfirmed");
+      }
+      drafts.delete(key);
+      uncertain.delete(key);
+      if (draftKey() !== key || !data || !dialog.open) return;
+      draft.value = "";
+      fitInput();
+      history = false;
+      if (!data.messages.some(m=>m.id===result!.id)) data.messages.push(result);
+      paintFeed(true);
+      status.textContent = t(result.status === "demo" ? "chat.sample" : "chat."+result.status);
+    } catch (e) {
+      if (e instanceof AmbiguousSendError) uncertain.set(key,payload);
+      if (draftKey() !== key || !dialog.open) return;
+      status.textContent = t(e instanceof AmbiguousSendError ? "chat.unknown" :
+        e instanceof ApiError && e.code === "chat_closed" ? "chat.offline" : "chat.error");
+    } finally {
+      pending.delete(key);
+      if (dialog.open && draftKey() === key) {
+        enable();
+        if (viewing === "live" && (result || uncertain.has(key))) void read(payload.channel,true);
+      }
+    }
+  }
+
+  function open(agent: string, card?: Card) {
+    if (dialog.open) return;
+    origin = {agent,cardId:card?.id,eventId:card?.eventId};
+    history = false;
+    viewing = d.demo() ? "sample" : "live";
+    $("agentName").textContent = agent;
+    $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
+    $("agentMessages").setAttribute("aria-pressed","true");
+    $("agentHistory").setAttribute("aria-pressed","false");
+    $("agentHistoryN").textContent = "";
+    markBackdropOpened(dialog);
+    dialog.showModal();
+    d.sound();
+    syncCount();
+    adjustHeight();
+    void read();
+  }
+  function adjustHeight() {
+    if (!dialog.open) return;
+    const vp = window.visualViewport;
+    const overlay = vp && innerWidth < 900 && vp.scale === 1 ? Math.max(0,innerHeight-vp.height-vp.offsetTop) : 0;
+    dialog.style.setProperty("--keyboard",overlay+"px");
+    dialog.style.setProperty("--viewport",(vp?.height ?? innerHeight)+"px");
+  }
+  window.visualViewport?.addEventListener("resize",adjustHeight);
+  window.visualViewport?.addEventListener("scroll",adjustHeight);
+  bindBackdropDismiss(dialog,()=>dialog.close());
+  dialog.addEventListener("close",()=>{
+    if (dialog.open) return;
+    keep();
+    ++generation;
+    clearTimeout(timer);
+    data = origin = undefined;
+    draft.value = "";
+    feed.replaceChildren();
+  });
+  $("agentClose").addEventListener("click",()=>dialog.close());
+  queue.addEventListener("click",()=>{
+    if (!origin) return;
+    const agent = origin.agent;
+    dialog.close();
+    d.filter(agent);
+  });
+  refresh.addEventListener("click",()=>{if (!fetching) void read(data?.selected,!!data);});
+  select.addEventListener("change",()=>{if (select.value) void read(select.value);});
+  $("agentHistory").addEventListener("click",()=>{history=true;paintFeed(true);});
+  $("agentMessages").addEventListener("click",()=>{history=false;paintFeed(true);});
+  draft.maxLength = CHAT_TEXT_MAX;
+  draft.addEventListener("input",()=>{keep();fitInput();enable();});
+  draft.addEventListener("keydown",event=>{
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      if (!event.repeat) void submit();
+    }
+  });
+  form.addEventListener("submit",event=>{event.preventDefault();void submit();});
+  document.addEventListener("visibilitychange",()=>{
+    if (document.hidden) clearTimeout(timer);
+    else if (dialog.open && !fetching) void read(data?.selected,!!data);
+  });
+  return {open, syncCount, hasUnsent: () => !!(drafts.size || pending.size || uncertain.size)};
+}

@@ -1,0 +1,68 @@
+// 48 kHz MC performances and original studio effects in preview order. See docs/SOUND.md.
+export const recordings = {
+  card: [
+    { file: "mc-card", text: "カード送っときますね！", effect: false },
+    { file: "se-register", text: "レジのベル", en: "Cha-ching", effect: true },
+    { file: "mc-send-it", text: "Send it!", effect: false },
+    { file: "se-launch", text: "ポンッと発射", en: "Cork launch", effect: true },
+    { file: "mc-received", text: "お預かりします！", effect: false },
+    { file: "se-fly", text: "ロケット笛", en: "Slide whistle", effect: true },
+    { file: "mc-shupa", text: "シュパッ！", effect: false },
+    { file: "mc-shushu", text: "シュシュシュシュシュッ！", effect: false },
+  ],
+  swipe: [
+    { file: "mc-quick", text: "シュッ！", effect: false },
+    { file: "se-sling", text: "ビュンッ", en: "Slingshot", effect: true },
+    { file: "mc-next", text: "Next!", effect: false },
+    { file: "se-coins", text: "コイン連打", en: "Coin roll", effect: true },
+    { file: "mc-double", text: "シュシュッ！", effect: false },
+    { file: "se-drip", text: "ピコポン", en: "Bubbles", effect: true },
+    { file: "mc-pyun", text: "ピュンッ！", effect: false },
+    { file: "mc-twirl", text: "シュルルッ！", effect: false },
+  ],
+  undo: [
+    { file: "mc-undo", text: "取り消しときました！", effect: false },
+    { file: "se-scratch", text: "レコードスクラッチ", en: "Record scratch", effect: true },
+    { file: "mc-undo-en", text: "Undo!", effect: false },
+    { file: "se-spring", text: "ビヨヨン", en: "Spring back", effect: true },
+    { file: "mc-cancelled", text: "取り消し完了！", effect: false },
+    { file: "se-rewind", text: "テープ巻き戻し", en: "Tape rewind", effect: true },
+    { file: "mc-back", text: "Back we go!", effect: false },
+    { file: "mc-restored", text: "元どおり！", effect: false },
+  ],
+  sending: [
+    { file: "mc-sending", text: "送信中です！", effect: false },
+    { file: "se-roll", text: "小さなドラムロール", en: "Drum roll", effect: true },
+    { file: "mc-sending-alt", text: "ただいま送信中！", effect: false },
+    { file: "se-pips", text: "通信中", en: "On the wire", effect: true },
+  ],
+  sent: [
+    { file: "mc-sent", text: "送りましたよ！", effect: false },
+    { file: "se-mail", text: "お届けベル", en: "Doorbell", effect: true },
+    { file: "mc-sent-en", text: "Sent!", effect: false },
+    { file: "se-receipt", text: "レシート発行", en: "Receipt printer", effect: true },
+    { file: "mc-delivered", text: "お届けしました！", effect: false },
+  ],
+  approved: [
+    { file: "mc-approved", text: "承認完了！", effect: false },
+    { file: "se-brass", text: "大当たり！", en: "Jackpot brass", effect: true },
+    { file: "mc-approved-en", text: "Approved!", effect: false },
+    { file: "se-stamp", text: "決裁ハンコ", en: "Rubber stamp", effect: true },
+    { file: "mc-approved-alt", text: "承認しました！", effect: false },
+  ],
+  ask: [
+    { file: "mc-ask", text: "聞き直してきます！", effect: false },
+    { file: "se-doubletake", text: "えっ？", en: "Double take", effect: true },
+    { file: "mc-checking", text: "Checking!", effect: false },
+    { file: "se-pizz", text: "首をかしげる", en: "Curious strings", effect: true },
+    { file: "mc-check", text: "聞いてきますね！", effect: false },
+  ],
+  note: [
+    { file: "mc-note", text: "お伝えしときます！", effect: false },
+    { file: "se-type", text: "タイプライター", en: "Typewriter", effect: true },
+    { file: "mc-got-it", text: "Got it!", effect: false },
+    { file: "se-pencil", text: "鉛筆くるり", en: "Pencil flourish", effect: true },
+    { file: "mc-tell", text: "伝えときますね！", effect: false },
+  ],
+} as const;
+export type Line = keyof typeof recordings;
