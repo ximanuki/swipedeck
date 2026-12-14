@@ -31,7 +31,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
-import { extname, join, normalize, resolve, sep } from "node:path";
+import { extname, dirname, join, normalize, resolve, sep } from "node:path";
 import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_REASONS } from "../shared/types";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
@@ -78,9 +78,11 @@ import {
   type MediaPolicy,
 } from "./security";
 
+import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { ChatLog } from "./chat-log";
+import { ChatReadStore, ChatUnreadService } from "./chat-unread";
 import { PdfRenderer } from "./pdf-render";
 
 export const VERSION = "0.1.0";
@@ -285,6 +287,10 @@ export interface AppOptions {
   mcpMaxWaitSeconds?: number;
   /** Optional PDF renderer override (defaults to system Poppler -> Ghostscript auto-detection). */
   pdfRenderer?: PdfRenderer;
+  /** Chat read-state JSON path (default <history dir>/chat-read-state.json; null = memory only). */
+  chatReadStatePath?: string | null;
+  /** Cooldown between background Orca unread sync passes in ms (default 2500). */
+  chatUnreadSyncCooldownMs?: number;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -359,6 +365,8 @@ export interface App {
   history: HistoryStore;
   /** Isolated 30-minute LAN guest demo share manager (null when disabled or in demoMode). */
   demoShare: DemoShareManager | null;
+  /** Chat unread tracking service. */
+  chatUnread: ChatUnreadService;
 }
 
 /** The sample card behind `POST /api/test-card`: clearly labelled, harmless to answer, nothing waits for it. */
@@ -559,12 +567,41 @@ export function createApp(opts: AppOptions = {}): App {
   }
   // A distinct, bounded log. Answer-only APIs and demo servers cannot dispatch a message.
   const messageLog = new ChatLog(!demoMode && liveEnabled && history.path ? history.path + ".messages" : null);
+  const orcaChats = providers.orca ? new OrcaChats(adapter, runner) : null;
   const agentChat = new AgentChat(messageLog, providerRegistry,
-    providers.orca ? new OrcaChats(adapter, runner) : null,
+    orcaChats,
     inbox ? new InboxChats(inbox, messageLog) : null, withReceipt);
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
+  const chatReadPath =
+    demoMode || !liveEnabled
+      ? null
+      : opts.chatReadStatePath !== undefined
+        ? opts.chatReadStatePath
+        : history.path
+          ? join(dirname(history.path), "chat-read-state.json")
+          : null;
+  const chatReadStore = new ChatReadStore(chatReadPath, log);
+  let eventsRef: EventHub | null = null;
+  const chatUnread = new ChatUnreadService({
+    log: messageLog,
+    readStore: chatReadStore,
+    orca: orcaChats,
+    syncCooldownMs: opts.chatUnreadSyncCooldownMs,
+    onChanged: (reason) => eventsRef?.publish({ type: "chat_unread_changed", at: Date.now(), reason }),
+  });
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
-  const events = new EventHub({ registry: providerRegistry, assetVersion, keepaliveMs: opts.sseKeepaliveMs, pollMs: opts.ssePollMs, pollEnabled: liveEnabled && !demoMode, log });
+  const events = new EventHub({
+    registry: providerRegistry,
+    assetVersion,
+    keepaliveMs: opts.sseKeepaliveMs,
+    pollMs: opts.ssePollMs,
+    pollEnabled: liveEnabled && !demoMode,
+    log,
+    onPoll: async () => {
+      await chatUnread.syncPendingOrca();
+    },
+  });
+  eventsRef = events;
   const lexiconFor = (mode: RunMode): Lexicon => {
     if (mode === "sandbox") return sandboxLexicon;
     if (!lexicon) throw new DispatchError("lexicon_unavailable", lexiconError || "lexicon unavailable", 503);
@@ -749,7 +786,10 @@ export function createApp(opts: AppOptions = {}): App {
     const method = req.method.toUpperCase();
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
-      return json(agentChat.inbox!.handle(await readJson(req)));
+      const raw = await readJson<Record<string, unknown>>(req);
+      const result = agentChat.inbox!.handle(raw);
+      if (raw.action === "reply") events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "inbox_reply" });
+      return json(result);
     }
     if (path === "/api/inbox/lexicon/sync-status") {
       return method === "GET" ? json(lexiconSync.getStatus()) : fail(405, "method", "method not allowed", { Allow: "GET" });
@@ -943,11 +983,29 @@ export function createApp(opts: AppOptions = {}): App {
         if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
         return json(providerRegistry.outcome(url.searchParams.get("requestId") ?? ""));
       }
+      if (path === "/api/agent/unread") {
+        if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+        if (demoMode) return json(EMPTY_CHAT_UNREAD);
+        if (!liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
+        return json(await chatUnread.getUnread({ sync: url.searchParams.get("sync") !== "0" }));
+      }
+      if (path === "/api/agent/read") {
+        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+        if (demoMode || !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
+        return json(chatUnread.markRead(await readJson(req)));
+      }
       if (path === "/api/agent/thread" || path === "/api/agent/message") {
         if (method !== "POST") return fail(405, "method", "method not allowed");
         if (demoMode || !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
-        const body = await readJson(req);
-        return json(path === "/api/agent/thread" ? await agentChat.read(body) : await agentChat.send(body));
+        const body = await readJson<Record<string, unknown>>(req);
+        if (path === "/api/agent/thread") {
+          const thread = await agentChat.read(body);
+          if (thread.selected && body.markRead !== false) {
+            chatUnread.markChannelViewed(thread.selected, thread.messages);
+          }
+          return json(thread);
+        }
+        return json(await agentChat.send(body));
       }
       if (method === "GET" && path === "/api/history") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -1218,7 +1276,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, demoShare };
+  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, demoShare, chatUnread };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {

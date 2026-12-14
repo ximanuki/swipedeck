@@ -46,6 +46,8 @@ import { bindSheetPull, initEvidence } from "./sheets/mobile";
 import { initNavigator } from "./navigator";
 import { showLatestReceipt } from "./codex-receipt";
 import { initHistorySheet, openHistory, updateHistoryReceipts } from "./sheets/history";
+import { latestUnreadChannelForAgent } from "../shared/chat-unread";
+import { createChatUnreadController } from "./chat-unread";
 import { renderLedBar, updateRailFade } from "./rail";
 import { initAgentDialog } from "./agent-dialog";
 import { SnoozeStore, snoozeKey } from "./snooze";
@@ -649,6 +651,37 @@ const conversations = initAgentDialog({
     render();
   },
   sound: () => fx.sheetOpen(),
+  getUnread: () => chatUnread.getSummary(),
+  onViewedChannel: (channelKey) => chatUnread.noteChannelViewed(channelKey),
+  onMarkChannelRead: (channelKey, readAt) => void chatUnread.markChannelRead(channelKey, readAt),
+});
+const applyBotFilter = (bot: string | null) => {
+  state.setFilter(bot);
+  if (navigation.isOpen()) navigation.close();
+  render();
+};
+const openAgentFromRail = (agent: string) => {
+  if (busy || pointerPressed || drawer.isOpen || fs.isOpen || sheetOpen()) return;
+  cancelActiveHold();
+  conversations.open(agent, undefined, latestUnreadChannelForAgent(chatUnread.getSummary(), agent));
+};
+let lastHadUnread = false;
+const chatUnread = createChatUnreadController({
+  isDemo: () => summaryMode === "demo",
+  onOpenLatest: (target) => {
+    if (busy || pointerPressed || drawer.isOpen || fs.isOpen || sheetOpen()) return;
+    cancelActiveHold();
+    conversations.open(target.agent, undefined, target.channelKey);
+  },
+  onChange: (unreadSummary) => {
+    renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary);
+    conversations.syncUnread();
+    const hasUnread = unreadSummary.totalUnread > 0 && summaryMode !== "demo";
+    if (hasUnread !== lastHadUnread) {
+      lastHadUnread = hasUnread;
+      if (loaded && !busy && !cardEl.hidden) fitCard(cardEl);
+    }
+  },
 });
 const navigation = initNavigator({
   state,
@@ -875,16 +908,7 @@ function render(keepActiveCard = false): void {
   navigation.draw(lastRenderedCardId !== (state.current()?.id ?? null));
   syncProgress();
   syncSettingsUi();
-  const applyFilter = (bot: string | null) => {
-    state.setFilter(bot);
-    if (navigation.isOpen()) navigation.close();
-    render();
-  };
-  renderLedBar(state, applyFilter, (agent) => {
-    if (busy || pointerPressed || drawer.isOpen || fs.isOpen || sheetOpen()) return;
-    cancelActiveHold();
-    conversations.open(agent);
-  });
+  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary());
   conversations.syncCount();
   renderSnoozePills(state.snoozedCount());
   const card = state.current();
@@ -1500,6 +1524,9 @@ const liveSync = createLiveSync({
     void updateHistoryReceipts();
     if (!state.current() && loaded) void refreshSummary(true);
   },
+  onChatUnreadEvent: () => {
+    void chatUnread.refresh({ sync: false });
+  },
   onAssetVersion: (v) => assetGuard.observe(v),
 });
 
@@ -1507,6 +1534,7 @@ const liveSync = createLiveSync({
 window.addEventListener("online", pokeVerifiers);
 window.addEventListener("online", () => {
   if (queueFailure && !loading) void load({ background: true });
+  void chatUnread.refresh();
 });
 
 bindLifecycle({
@@ -1522,6 +1550,7 @@ bindLifecycle({
     assetGuard.check();
     countdown.start(state.current());
     if (!state.current() && loaded) void refreshSummary(true);
+    void chatUnread.refresh();
   },
   onHidden: () => {
     fx.silenceVoice();
@@ -1603,6 +1632,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     state.setSnoozedIds(snoozeStore.activeIds());
     scheduleSnoozeExpiry();
     void loadLexicon();
+    void chatUnread.refresh();
     const current = state.current();
     const same = !!current && previous?.id === current.id && cardEl.dataset.cardId === current.id &&
       priorView === JSON.stringify([current, state.filteredPosition()]);
@@ -1640,6 +1670,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
 liveSync.start();
 document.addEventListener("swipedeck:locale", () => {
   render();
+  chatUnread.refreshLocale();
   updateToast(undoQ);
   navigation.drawPending();
   drawer.refreshLocale?.();

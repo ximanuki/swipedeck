@@ -91,6 +91,9 @@
   </aside>
 
   <nav class="ledbar" id="ledbar" data-testid="bot-led-bar" aria-label="Bot の状態と絞り込み" data-i18n-aria="html.ledbar"></nav>
+  <div class="chat-unread-bar" id="chatUnreadBar" data-testid="chat-unread-bar" hidden>
+    <button type="button" class="chat-unread-chip" id="chatUnreadChip" data-testid="chat-unread-chip" role="button" aria-haspopup="dialog" aria-controls="agentDialog"></button>
+  </div>
 
   <main class="arena" id="arena" data-testid="swipe-arena" aria-label="スワイプ領域" data-i18n-aria="html.arena">
     <div class="dir-pill dt-up" id="dtUp" data-testid="dt-up" role="note" aria-label="上" data-i18n-aria="drag.up">↑</div>
@@ -334,6 +337,7 @@
       <h2 id="agentName" tabindex="-1" autofocus></h2>
       <label class="thread-channel" id="agentChannelLabel">
         <span class="thread-provider" id="agentChannelTitle"></span>
+        <span class="thread-unread-dot" id="agentChannelUnreadDot" data-testid="agent-channel-unread-dot" aria-hidden="true" hidden></span>
         <span id="agentChannelArrow" hidden><span data-icon="down"></span></span>
         <select id="agentChannel" aria-label="送信先の会話" data-i18n-aria="chat.destination" hidden></select>
       </label>

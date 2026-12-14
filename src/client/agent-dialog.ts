@@ -13,6 +13,13 @@ import {
   type ChatReceipt,
   type ChatSend,
 } from "../shared/agent-chat";
+import {
+  isChannelUnread,
+  latestMessageAt,
+  otherUnreadChannelsForAgent,
+  shouldShowSessionUnreadDot,
+  type ChatUnreadSummary,
+} from "../shared/chat-unread";
 import type { Card, HistoryResponse } from "../shared/types";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg } from "./avatars";
@@ -28,6 +35,9 @@ interface DialogOptions {
   demo: () => boolean;
   filter: (agent: string) => void;
   sound: () => void;
+  getUnread?: () => ChatUnreadSummary;
+  onViewedChannel?: (channelKey: string) => void;
+  onMarkChannelRead?: (channelKey: string, readAt?: number) => void;
 }
 const text = (cls: string, value: string) => {
   const node = document.createElement("div");
@@ -176,10 +186,49 @@ export function initAgentDialog(d: DialogOptions) {
     return {ok:true,agent:name,selected:name,channels:[{key:name,title,source:"demo",state:"open"}],
       messages:samples.get(name) ?? [],history:recent.items.filter(item => item.agent === name)};
   };
+  const renderChannelOptions = (force = false) => {
+    if (!data) return;
+    const target = channel();
+    const mixed = new Set(data.channels.map(c => c.source)).size > 1;
+    const choose = !target && data.channels.length > 0;
+    const channels = data.channels;
+    const unreadSummary = d.getUnread?.();
+    const otherUnread = new Set(otherUnreadChannelsForAgent(unreadSummary, data.agent, target?.key));
+    const showUnreadDot = shouldShowSessionUnreadDot(unreadSummary, data.agent, target?.key);
+    const label = (c: ChatChannel) => {
+      const name = displayChannel(c, mixed);
+      const same = channels.filter(o => o.title === c.title && o.source === c.source);
+      if (same.length < 2) return name;
+      const order = same.map(o => o.key).sort().indexOf(c.key) + 1;
+      return name + " · " + (c.home ? t("chat.home") : order);
+    };
+    $("agentChannelTitle").textContent = target ? label(target) : (choose ? t("chat.choose") : t("qz.history"));
+    const unreadDot = $("agentChannelUnreadDot");
+    unreadDot.hidden = !showUnreadDot;
+    $("agentChannelLabel").toggleAttribute("data-has-unread-sessions", showUnreadDot);
+    select.setAttribute(
+      "aria-label",
+      showUnreadDot ? `${t("chat.destination")} (${t("chat.unreadOtherSessions")})` : t("chat.destination"),
+    );
+    if (!select.matches(":focus") || force) {
+      select.replaceChildren();
+      if (choose) select.append(new Option(t("chat.choose"), ""));
+      for (const c of data.channels) {
+        const optText = showUnreadDot && otherUnread.has(c.key) ? `● ${label(c)}` : label(c);
+        select.append(new Option(optText, c.key));
+      }
+      select.value = target?.key ?? "";
+      $("agentChannelArrow").hidden = select.hidden = !choose && data.channels.length < 2;
+    }
+  };
+  const syncUnread = () => {
+    if (!dialog.open || !data) return;
+    renderChannelOptions(false);
+  };
   async function read(key?: string, background = false) {
     if (!origin || !dialog.open) return;
     const version = ++generation;
-    const query: ChatQuery = {...origin,channel:key};
+    const query: ChatQuery & { markRead?: boolean } = {...origin, channel: key, ...(history ? { markRead: false } : {})};
     clearTimeout(timer);
     fetching = true;
     if (!background) {
@@ -189,6 +238,8 @@ export function initAgentDialog(d: DialogOptions) {
       lastFeed = "";
       $("agentInput").hidden = true;
       $("agentChannelTitle").textContent = t("chat.loading");
+      $("agentChannelUnreadDot").hidden = true;
+      $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
       $("agentChannelArrow").hidden = select.hidden = true;
       status.textContent = "";
       feed.replaceChildren();
@@ -201,25 +252,10 @@ export function initAgentDialog(d: DialogOptions) {
       if (result.agent !== query.agent || (key && result.selected && key !== result.selected)) throw Error();
       const oldKey = draftKey();
       data = result;
-      const target = channel();
-      const mixed = new Set(data.channels.map(c => c.source)).size > 1;
-      const choose = !target && data.channels.length > 0;
-      const channels = data.channels;
-      const label = (c: ChatChannel) => {
-        const name = displayChannel(c,mixed);
-        const same = channels.filter(o => o.title === c.title && o.source === c.source);
-        if (same.length < 2) return name;
-        const order = same.map(o => o.key).sort().indexOf(c.key) + 1;
-        return name + " · " + (c.home ? t("chat.home") : order);
-      };
-      $("agentChannelTitle").textContent = target ? label(target) : (choose ? t("chat.choose") : t("qz.history"));
-      if (!select.matches(":focus") || !background) {
-        select.replaceChildren();
-        if (choose) select.append(new Option(t("chat.choose"),""));
-        for (const c of data.channels) select.append(new Option(label(c),c.key));
-        select.value = target?.key ?? "";
-        $("agentChannelArrow").hidden = select.hidden = !choose && data.channels.length < 2;
+      if (viewing === "live" && data.selected && !history) {
+        d.onViewedChannel?.(data.selected);
       }
+      renderChannelOptions(!background);
       const k = draftKey();
       if (!background || oldKey !== k) draft.value = k ? drafts.get(k) ?? "" : "";
       if (!background && !data.channels.length && data.history.length) history = true;
@@ -304,7 +340,7 @@ export function initAgentDialog(d: DialogOptions) {
     }
   }
 
-  function open(agent: string, card?: Card) {
+  function open(agent: string, card?: Card, initialChannel?: string) {
     if (dialog.open) return;
     origin = {agent,cardId:card?.id,eventId:card?.eventId};
     history = false;
@@ -319,7 +355,7 @@ export function initAgentDialog(d: DialogOptions) {
     d.sound();
     syncCount();
     adjustHeight();
-    void read();
+    void read(initialChannel);
   }
   function adjustHeight() {
     if (!dialog.open) return;
@@ -338,6 +374,8 @@ export function initAgentDialog(d: DialogOptions) {
     clearTimeout(timer);
     data = origin = undefined;
     draft.value = "";
+    $("agentChannelUnreadDot").hidden = true;
+    $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
     feed.replaceChildren();
   });
   $("agentClose").addEventListener("click",()=>dialog.close());
@@ -350,7 +388,13 @@ export function initAgentDialog(d: DialogOptions) {
   refresh.addEventListener("click",()=>{if (!fetching) void read(data?.selected,!!data);});
   select.addEventListener("change",()=>{if (select.value) void read(select.value);});
   $("agentHistory").addEventListener("click",()=>{history=true;paintFeed(true);});
-  $("agentMessages").addEventListener("click",()=>{history=false;paintFeed(true);});
+  $("agentMessages").addEventListener("click",()=>{
+    history=false;
+    paintFeed(true);
+    if (viewing === "live" && data?.selected && isChannelUnread(d.getUnread?.(), data.selected)) {
+      d.onMarkChannelRead?.(data.selected, latestMessageAt(data.messages));
+    }
+  });
   draft.maxLength = CHAT_TEXT_MAX;
   draft.addEventListener("input",()=>{keep();fitInput();enable();});
   draft.addEventListener("keydown",event=>{
@@ -364,5 +408,5 @@ export function initAgentDialog(d: DialogOptions) {
     if (document.hidden) clearTimeout(timer);
     else if (dialog.open && !fetching) void read(data?.selected,!!data);
   });
-  return {open, syncCount, hasUnsent: () => !!(drafts.size || pending.size || uncertain.size)};
+  return {open, syncCount, syncUnread, hasUnsent: () => !!(drafts.size || pending.size || uncertain.size)};
 }

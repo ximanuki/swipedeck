@@ -1,0 +1,240 @@
+// Shared chat unread state, strict aggregation, and selection helpers (zero DOM / server deps).
+// Strict invariant: only `role === "agent"` replies inside threads where the owner spoke from
+// SWIPEDECK (`role === "owner"` row exists for that channel) count toward unread.
+
+import type { ChatStatus } from "./agent-chat";
+
+export const CHAT_CHANNEL_KEY_RE = /^[0-9a-f]{32}$/;
+export const CHAT_READ_STATE_VERSION = 1;
+export const CHAT_READ_STATE_MAX_ENTRIES = 500;
+export const CHAT_READ_STATE_MAX_BYTES = 256 * 1024;
+
+export interface ChatReadState {
+  v: 1;
+  readAt: Record<string, number>;
+}
+
+export interface ChatUnreadRow {
+  id: string;
+  agent: string;
+  channel: string;
+  title: string;
+  role: "owner" | "agent";
+  at: number;
+  status: ChatStatus;
+}
+
+export interface AgentUnreadEntry {
+  unreadCount: number;
+  unreadChannels: string[];
+  latestChannelKey: string;
+  latestAt: number;
+}
+
+export interface ChannelUnreadEntry {
+  unreadCount: number;
+  latestAt: number;
+}
+
+export interface LatestUnreadTarget {
+  agent: string;
+  channelKey: string;
+  channelLabel?: string;
+  at: number;
+}
+
+export interface ChatUnreadSummary {
+  ok: true;
+  totalUnread: number;
+  byAgent: Record<string, AgentUnreadEntry>;
+  byChannel: Record<string, ChannelUnreadEntry>;
+  latest: LatestUnreadTarget | null;
+}
+
+export interface ChatReadRequest {
+  channelKey: string;
+  readAt?: number;
+}
+
+export interface ChatReadResponse {
+  ok: true;
+  channelKey: string;
+  readAt: number;
+  unread: ChatUnreadSummary;
+}
+
+export const EMPTY_CHAT_UNREAD: ChatUnreadSummary = Object.freeze({
+  ok: true,
+  totalUnread: 0,
+  byAgent: Object.freeze({}),
+  byChannel: Object.freeze({}),
+  latest: null,
+});
+
+export function isValidChannelKey(value: unknown): value is string {
+  return typeof value === "string" && CHAT_CHANNEL_KEY_RE.test(value);
+}
+
+/** Latest valid timestamp in a list of chat rows (0 when empty). */
+export function latestMessageAt(rows: readonly Pick<ChatUnreadRow, "at">[]): number {
+  let max = 0;
+  for (const r of rows) {
+    if (Number.isFinite(r.at) && r.at > max) max = r.at;
+  }
+  return max;
+}
+
+/**
+ * Computes unread reply counts strictly for SWIPEDECK-initiated threads:
+ * - A channel must contain at least one `role === "owner"` row.
+ * - Only `role === "agent"` rows with `at > readAt[channel]` (default 0) are counted.
+ * - `totalUnread` and `byAgent[agent].unreadCount` are message counts (consistent with chip copy).
+ */
+export function computeChatUnread(
+  rows: readonly ChatUnreadRow[],
+  readAtMap: Readonly<Record<string, number>>,
+): ChatUnreadSummary {
+  const ownerChannels = new Set<string>();
+  const channelMeta = new Map<string, { agent: string; label?: string; labelAt: number }>();
+
+  for (const row of rows) {
+    if (!isValidChannelKey(row.channel) || !Number.isFinite(row.at)) continue;
+    if (row.role === "owner") ownerChannels.add(row.channel);
+    const trimmed = typeof row.title === "string" ? row.title.trim() : "";
+    const prev = channelMeta.get(row.channel);
+    if (!prev || row.at >= prev.labelAt) {
+      channelMeta.set(row.channel, {
+        agent: row.agent,
+        label: trimmed || prev?.label,
+        labelAt: row.at,
+      });
+    } else if (!prev.label && trimmed) {
+      prev.label = trimmed;
+    }
+  }
+
+  if (ownerChannels.size === 0) {
+    return { ok: true, totalUnread: 0, byAgent: {}, byChannel: {}, latest: null };
+  }
+
+  const byChannel: Record<string, ChannelUnreadEntry> = {};
+  const channelAgent = new Map<string, string>();
+
+  for (const row of rows) {
+    if (row.role !== "agent") continue;
+    if (!ownerChannels.has(row.channel) || !Number.isFinite(row.at)) continue;
+    const rawRead = readAtMap[row.channel];
+    const lastRead = typeof rawRead === "number" && Number.isFinite(rawRead) && rawRead > 0 ? rawRead : 0;
+    if (row.at <= lastRead) continue;
+
+    const existing = byChannel[row.channel];
+    if (existing) {
+      existing.unreadCount += 1;
+      if (row.at > existing.latestAt) existing.latestAt = row.at;
+    } else {
+      byChannel[row.channel] = { unreadCount: 1, latestAt: row.at };
+    }
+    channelAgent.set(row.channel, row.agent);
+  }
+
+  const unreadChannelKeys = Object.keys(byChannel);
+  if (unreadChannelKeys.length === 0) {
+    return { ok: true, totalUnread: 0, byAgent: {}, byChannel: {}, latest: null };
+  }
+
+  // Deterministic newest-first ordering (tie-break by channel key).
+  unreadChannelKeys.sort((a, b) => {
+    const diff = byChannel[b]!.latestAt - byChannel[a]!.latestAt;
+    return diff !== 0 ? diff : a.localeCompare(b, "en");
+  });
+
+  const byAgent: Record<string, AgentUnreadEntry> = {};
+  let totalUnread = 0;
+
+  for (const chKey of unreadChannelKeys) {
+    const entry = byChannel[chKey]!;
+    const agent = channelAgent.get(chKey) ?? channelMeta.get(chKey)?.agent ?? "";
+    if (!agent) continue;
+    totalUnread += entry.unreadCount;
+    const agg = byAgent[agent];
+    if (agg) {
+      agg.unreadCount += entry.unreadCount;
+      agg.unreadChannels.push(chKey);
+      if (entry.latestAt > agg.latestAt) {
+        agg.latestAt = entry.latestAt;
+        agg.latestChannelKey = chKey;
+      }
+    } else {
+      byAgent[agent] = {
+        unreadCount: entry.unreadCount,
+        unreadChannels: [chKey],
+        latestChannelKey: chKey,
+        latestAt: entry.latestAt,
+      };
+    }
+  }
+
+  const topKey = unreadChannelKeys[0]!;
+  const topEntry = byChannel[topKey]!;
+  const topAgent = channelAgent.get(topKey) ?? channelMeta.get(topKey)?.agent ?? "";
+  const topLabel = channelMeta.get(topKey)?.label;
+  const latest: LatestUnreadTarget | null = topAgent
+    ? {
+        agent: topAgent,
+        channelKey: topKey,
+        ...(topLabel ? { channelLabel: topLabel } : {}),
+        at: topEntry.latestAt,
+      }
+    : null;
+
+  return { ok: true, totalUnread, byAgent, byChannel, latest };
+}
+
+/** Unread count for a single agent (0 when none). */
+export function agentUnreadCount(summary: ChatUnreadSummary | null | undefined, agent: string): number {
+  return summary?.byAgent[agent]?.unreadCount ?? 0;
+}
+
+/** Latest unread channel key for an agent, used to auto-open on rail tap. */
+export function latestUnreadChannelForAgent(summary: ChatUnreadSummary | null | undefined, agent: string): string | undefined {
+  return summary?.byAgent[agent]?.latestChannelKey;
+}
+
+/** True when a specific channel currently has unread agent replies. */
+export function isChannelUnread(summary: ChatUnreadSummary | null | undefined, channelKey: string): boolean {
+  return (summary?.byChannel[channelKey]?.unreadCount ?? 0) > 0;
+}
+
+/**
+ * Unread channel keys for `agent` excluding the currently viewed `selectedChannel`.
+ * When opening a bot with 1 unread session, auto-open marks it read so otherUnread is empty (no dot).
+ * When opening a bot with >= 2 unread sessions, auto-open marks the latest read and the remaining
+ * unread session(s) stay in otherUnread so the quiet `●` indicator appears until read.
+ */
+export function otherUnreadChannelsForAgent(
+  summary: ChatUnreadSummary | null | undefined,
+  agent: string,
+  selectedChannel?: string,
+): string[] {
+  const channels = summary?.byAgent[agent]?.unreadChannels;
+  if (!channels?.length) return [];
+  if (!selectedChannel) return channels.length >= 2 ? channels.slice() : [];
+  return channels.filter((key) => key !== selectedChannel);
+}
+
+/** True when the session switcher should show the quiet `●` dot for unread sessions. */
+export function shouldShowSessionUnreadDot(
+  summary: ChatUnreadSummary | null | undefined,
+  agent: string,
+  selectedChannel?: string,
+): boolean {
+  return otherUnreadChannelsForAgent(summary, agent, selectedChannel).length > 0;
+}
+
+/** Stable comparison signature to detect real unread state transitions. */
+export function chatUnreadSignature(summary: ChatUnreadSummary): string {
+  const channels = Object.keys(summary.byChannel)
+    .sort()
+    .map((k) => `${k}:${summary.byChannel[k]!.unreadCount}:${summary.byChannel[k]!.latestAt}`);
+  return `${summary.totalUnread}|${summary.latest?.channelKey ?? ""}|${channels.join(",")}`;
+}

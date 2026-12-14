@@ -528,7 +528,7 @@ export interface HistoryDetailResponse {
 }
 
 /** Server-Sent Event names on `GET /api/events`. */
-export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "ping";
+export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "chat_unread_changed" | "ping";
 
 export type LexiconOp = "add" | "known" | "unknown" | "note" | "remove";
 

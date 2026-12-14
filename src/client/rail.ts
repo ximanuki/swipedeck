@@ -1,7 +1,9 @@
 // Bot rail beneath the header: ALL + one LED button per bot (needs-you dot, in-progress orbit arc,
 // idle / paused), with edge fades while it overflows horizontally. DOM only (createElement / NS).
 
+import { agentUnreadCount, type ChatUnreadSummary } from "../shared/chat-unread";
 import { avatarImg } from "./avatars";
+import { createUnreadBubbleBadge } from "./chat-unread";
 import { $ } from "./dom";
 import { getLocale, t } from "./i18n";
 import type { DeckState } from "./state";
@@ -47,7 +49,7 @@ export function updateRailFade(): void {
 type RailSnapshot = { key: string; filter: (name: string | null) => void; contact?: (agent: string) => void };
 const railSnapshots = new WeakMap<HTMLElement, RailSnapshot>();
 
-export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void, contact?: (agent:string) => void): void {
+export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void, contact?: (agent:string) => void, unread?: ChatUnreadSummary): void {
   const ledbar = $("ledbar");
   const entries = state.botRailEntries();
   const show = state.shouldShowBotRail();
@@ -55,7 +57,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   snapshot.contact = contact;
   snapshot.filter = onFilter;
   const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, entries.map(({bot,count}) =>
-    [bot.name, bot.paused, bot.inProgress, count, bot.avatarUrl, bot.avatarKind])]);
+    [bot.name, bot.paused, bot.inProgress, count, bot.avatarUrl, bot.avatarKind, agentUnreadCount(unread, bot.name)])]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
   railSnapshots.set(ledbar, snapshot);
@@ -102,14 +104,20 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.className = "led";
     // A bot can have a pending question in one session and work in another.
     const working = !bot.paused && bot.inProgress > 0;
-    b.classList.toggle("quiet", n === 0 && !working);
+    const unreadN = agentUnreadCount(unread, bot.name);
+    b.classList.toggle("quiet", n === 0 && !working && unreadN === 0);
     b.dataset.led = led;
     b.dataset.working = String(working);
+    if (unreadN > 0) {
+      b.dataset.unread = "true";
+      b.dataset.unreadCount = String(unreadN);
+    }
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
     b.setAttribute("aria-pressed", String(isSelected));
     const statuses = [];
     if (n) statuses.push(t("rail.status.needs-you") + " " + t("rail.count", { n }));
     if (working) statuses.push(t("rail.status.in-progress") + " " + t("rail.count", { n: bot.inProgress }));
+    if (unreadN > 0) statuses.push(t("chat.unreadRail", { n: unreadN }));
     if (bot.paused) statuses.push(t("rail.status.paused"));
     b.title = bot.name + " · " + (statuses.join(" · ") || t("rail.status.idle"));
     b.setAttribute("aria-label", b.title + t(contact ? "chat.hint" : "rail.filterHint"));
@@ -124,6 +132,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     dot.className = "dot";
     face.append(avatarImg(bot.name, "bot-av-rail"), dot);
     if (working) face.appendChild(orbitArc());
+    if (unreadN > 0) face.appendChild(createUnreadBubbleBadge());
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = bot.name;
