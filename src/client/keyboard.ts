@@ -42,7 +42,7 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     if (e.defaultPrevented || e.isComposing) return;
     // Native dialogs own Escape. Arrow keys in the navigator never answer the open card.
     const origin = e.target as HTMLElement | null;
-    if (origin?.closest?.("dialog[open], #navigator, [contenteditable=true]")) return;
+    if (origin?.closest?.("dialog[open], #navigator, [contenteditable=true]") || document.querySelector?.("dialog[open]")) return;
     // A focused original can change the highlighted row, never dispatch an answer.
     if (origin?.closest?.("#reader") && !/^[1-9]$/.test(e.key)) return;
     if (d.sheetOpen()) {

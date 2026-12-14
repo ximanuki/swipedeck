@@ -134,7 +134,12 @@ async function one(width:number,lang:string) {
   assert.equal(await p.locator("#undoToast").isVisible(),false);
   await click(".te-by-action summary");
   await p.selectOption('[data-cue=undo]',"off");await p.selectOption('[data-cue=sheet]',"relay");
-  await click("#themeSave");await p.waitForSelector("#themeEditor",{state:"hidden"});
+  await click("#themeSave");
+  await p.waitForSelector('#themeStatus[data-state="saved"]:visible');
+  assert.equal(await p.locator("#themeEditor").evaluate((e) => (e as HTMLDialogElement).open), true);
+  assert.equal(await p.locator("#settingsBackdrop").evaluate((e) => (e as HTMLElement).hidden), false);
+  await click("#themeCancel");await p.waitForSelector("#themeEditor",{state:"hidden"});
+  await click("#settingsClose");
   await p.reload();await ready();await p.waitForSelector("body[data-own-photo][data-variant=Moss]");
   assert.equal(await p.locator("#showDesign").getAttribute("data-logo"),"terminal");
   assert.equal(await p.locator("body").getAttribute("data-user-motion"),"quiet");
@@ -149,7 +154,11 @@ async function one(width:number,lang:string) {
   await switchTo("daily");await p.waitForSelector("body:not([data-own-photo])");
   await switchTo("mist");await p.waitForSelector("body[data-own-photo]");
   await open("visual");await click("#themeReset");await click("#themeSave");
+  await p.waitForSelector('#themeStatus[data-state="saved"]:visible');
+  assert.equal(await p.locator("#themeEditor").evaluate((e) => (e as HTMLDialogElement).open), true);
+  await click("#themeCancel");
   await p.waitForSelector("#themeEditor",{state:"hidden"});
+  await click("#settingsClose");
   await p.reload();await ready();await open("sound");
   assert.equal(await p.locator("body").getAttribute("data-own-photo"),null);
   assert.equal(await p.inputValue("#effectBank"),"");

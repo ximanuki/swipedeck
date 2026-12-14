@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { contrastRatio } from "../../src/shared/color-engine";
-import { appearanceFrom, readableInk } from "../../src/client/theme-editor";
+import { appearanceFrom, cloneAppearance, readableInk } from "../../src/client/theme-editor";
 import { SFX_CUES } from "../../src/client/fx";
 import { defaultTimbre, recorded, themeCues, timbres } from "../../src/client/sound-bank";
 import { chimes } from "../../src/client/score";
@@ -73,6 +73,35 @@ describe("Theme studio", () => {
         x:301,y:-4,amount:Number.NaN,photo:new Blob(["not a photo"],{type:"image/svg+xml"}),level:300});
       expect(a).toEqual({sounds:{tick:"off"},x:100,y:0,amount:52,level:100});
     }
+  });
+
+  test("cloneAppearance deep-isolates nested sounds cue overrides without recreating photo blobs", () => {
+    const photo = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+    const saved = appearanceFrom({
+      bg: "#112233",
+      heading: "round",
+      sound: "pearl",
+      sounds: { undo: "off", sheet: "relay" },
+      level: 64,
+      haptics: false,
+      photo,
+    });
+    const draft = cloneAppearance(saved);
+    expect(draft).toEqual(saved);
+    expect(draft).not.toBe(saved);
+    expect(draft.sounds).not.toBe(saved.sounds);
+    expect(draft.photo).toBe(saved.photo);
+
+    // Mutating draft (including nested cue overrides) must never leak into saved.
+    draft.bg = "#445566";
+    draft.heading = "mono";
+    draft.level = 12;
+    draft.sounds!.undo = "pearl";
+    draft.sounds!.slam = "off";
+    expect(saved.bg).toBe("#112233");
+    expect(saved.heading).toBe("round");
+    expect(saved.level).toBe(64);
+    expect(saved.sounds).toEqual({ undo: "off", sheet: "relay" });
   });
 
   test("every recorded action is lossless, offline-capable and below full scale",()=>{
