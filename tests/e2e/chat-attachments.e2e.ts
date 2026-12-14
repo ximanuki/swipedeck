@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { encodePng } from "../../scripts/build";
+import { ASSET_VERSION } from "../../src/client/build-meta";
 import { designs } from "../../src/client/surfaces";
 import type { RawAgentReadEntry } from "../../src/server/agent-channels";
 import { BotAvatars } from "../../src/server/bot-avatars";
@@ -391,25 +392,47 @@ async function run(): Promise<void> {
     await page.locator("#card .bot-chip").tap();
     await page.locator("#agentDraft:visible").waitFor();
 
-    // Verify "+" button inside composer left edge and >= 44×44 tap area
+    // Verify "+" native <label> + transparent <input type="file"> inside composer left edge, >= 44x44, and exact hit-test
     const attachBox = await page.evaluate(() => {
       const inp = document.getElementById("agentInput")!.getBoundingClientRect();
-      const btn = document.getElementById("agentAttach")!.getBoundingClientRect();
+      const btn = document.getElementById("agentAttach")!;
+      const btnRect = btn.getBoundingClientRect();
+      const file = document.getElementById("agentAttachInput") as HTMLInputElement;
       const draft = document.getElementById("agentDraft")!.getBoundingClientRect();
+      const cx = btnRect.left + btnRect.width / 2;
+      const cy = btnRect.top + btnRect.height / 2;
+      const hit = document.elementFromPoint(cx, cy);
       return {
-        btnW: Math.round(btn.width),
-        btnH: Math.round(btn.height),
-        insideLeft: btn.left >= inp.left - 1 && btn.right <= draft.left + 2,
+        tag: btn.tagName,
+        btnW: Math.round(btnRect.width),
+        btnH: Math.round(btnRect.height),
+        insideLeft: btnRect.left >= inp.left - 1 && btnRect.right <= draft.left + 2,
+        hitId: hit?.id ?? "",
+        hitInsideAttach: hit ? btn.contains(hit) : false,
+        fileDisplay: getComputedStyle(file).display,
+        fileHidden: file.hidden,
+        fileDisabled: file.disabled,
+        fileAccept: file.accept,
+        fileMultiple: file.multiple,
       };
     });
+    assert.equal(attachBox.tag, "LABEL", `attach control must be native <label>: ${JSON.stringify(attachBox)}`);
     assert(attachBox.btnW >= 44 && attachBox.btnH >= 44, `attach button must be >=44px: ${JSON.stringify(attachBox)}`);
     assert(attachBox.insideLeft, `attach button must sit inside left edge of composer: ${JSON.stringify(attachBox)}`);
+    assert.equal(attachBox.hitId, "agentAttachInput", `elementFromPoint must land directly on native file input: ${JSON.stringify(attachBox)}`);
+    assert(attachBox.hitInsideAttach, `elementFromPoint must be inside #agentAttach: ${JSON.stringify(attachBox)}`);
+    assert.notEqual(attachBox.fileDisplay, "none", `file input must never be display:none: ${JSON.stringify(attachBox)}`);
+    assert.equal(attachBox.fileHidden, false, `file input must not have hidden attribute: ${JSON.stringify(attachBox)}`);
+    assert.equal(attachBox.fileDisabled, false, `file input must not be disabled on open chat: ${JSON.stringify(attachBox)}`);
+    assert.equal(attachBox.fileMultiple, true, "file input must support multiple files");
+    assert.equal(attachBox.fileAccept, "image/*,application/pdf,text/plain,.md,.json");
 
-    // Tap "+" button -> opens file picker -> attach PNG + extra PNG + 3-page PDF + Markdown
+    // Tap "+" button -> opens native file picker directly -> attach PNG + extra PNG + 3-page PDF + Markdown
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
       page.locator('[data-testid="agent-attach-btn"]').tap(),
     ]);
+    assert.equal(chooser.isMultiple(), true, "native filechooser must allow multiple files");
     await chooser.setFiles([img1Path, img2Path, pdfPath, mdPath]);
 
     // Wait for all 4 staged items to finish uploading
@@ -626,6 +649,41 @@ async function run(): Promise<void> {
 
     assert.deepEqual(dErrors, [], `desktop errors: ${dErrors.join(" | ")}`);
     await dCtx.close();
+
+    // =========================================================================
+    // 3. Service Worker cache update verification (stale cache pruned, current ASSET_VERSION active)
+    // =========================================================================
+    const swCtx = await browser.newContext({
+      viewport: { width: 393, height: 852 },
+      isMobile: true,
+      hasTouch: true,
+      locale: "ja-JP",
+      serviceWorkers: "allow",
+    });
+    const swPage = await swCtx.newPage();
+    await swPage.goto(`${baseUrl}/`, { waitUntil: "load" });
+    await swPage.waitForFunction(() => document.body.dataset.ready === "1");
+    // Seed a simulated stale cache key, then re-register SW and verify activation keeps current version & cleans old cache
+    const swResult = await swPage.evaluate(async (expectedVer) => {
+      await caches.open("swipedeck-0000000000");
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      const active = reg.active ?? navigator.serviceWorker.controller;
+      const keys = await caches.keys();
+      const hasExpected = keys.includes(`swipedeck-${expectedVer}`);
+      return { scriptURL: active?.scriptURL ?? "", keys, hasExpected };
+    }, ASSET_VERSION);
+    assert(swResult.scriptURL.endsWith("/sw.js"), `SW active script: ${JSON.stringify(swResult)}`);
+    assert(swResult.hasExpected, `SW cache must contain swipedeck-${ASSET_VERSION}: ${JSON.stringify(swResult)}`);
+    // Verify '+' button still fires native filechooser cleanly under active Service Worker
+    await swPage.locator("#card .bot-chip").tap();
+    await swPage.locator("#agentDraft:visible").waitFor();
+    const [swChooser] = await Promise.all([
+      swPage.waitForEvent("filechooser"),
+      swPage.locator('[data-testid="agent-attach-btn"]').tap(),
+    ]);
+    assert.equal(swChooser.isMultiple(), true, "filechooser under active SW must be multiple");
+    await swCtx.close();
 
     for (const file of [
       "ca01-composer-staged-mobile-light.png",

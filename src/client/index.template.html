@@ -366,9 +366,11 @@
   <form class="thread-editor" id="agentEditor">
     <div id="agentStatus" role="status" class="thread-status"></div>
     <div id="agentStaging" class="thread-staging" data-testid="agent-staging" role="list" data-i18n-aria="chat.attachList" aria-label="添付ファイル" hidden></div>
-    <input type="file" id="agentAttachInput" data-testid="agent-attach-input" multiple accept="image/png,image/jpeg,image/webp,application/pdf,.pdf,.txt,.md,.json,text/plain,text/markdown,application/json" hidden />
     <div class="thread-input" id="agentInput">
-      <button type="button" id="agentAttach" class="thread-attach" data-testid="agent-attach-btn" data-i18n-aria="chat.attach" aria-label="ファイルを添付"><span data-icon="plus"></span></button>
+      <label id="agentAttach" class="thread-attach" data-testid="agent-attach-btn">
+        <span data-icon="plus"></span>
+        <input type="file" id="agentAttachInput" class="thread-attach-input" data-testid="agent-attach-input" multiple accept="image/*,application/pdf,text/plain,.md,.json" data-i18n-aria="chat.attach" aria-label="ファイルを添付" />
+      </label>
       <textarea rows="1" id="agentDraft" autocomplete="off" dir="auto"></textarea>
       <button type="submit" id="agentSend" class="thread-send" disabled><span data-icon="swipeUp"></span></button>
     </div>

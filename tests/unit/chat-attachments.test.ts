@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { encodePng } from "../../scripts/build";
+import { ASSET_VERSION } from "../../src/client/build-meta";
 import { createApp } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { ChatAttachmentStore, buildWireText, stripWireAttachmentBlock, validateAttachmentUpload } from "../../src/server/chat-attachments";
@@ -526,5 +527,31 @@ describe("chat attachments: wireText, OrcaChats.sync() strict matching, zero pat
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("chat attachments: native file input markup & Service Worker cache contract", () => {
+  test("built index.html uses a visible native <label> + full-bleed <input type=file> (no hidden/display:none) with Android-safe accept", () => {
+    const root = resolve(import.meta.dir, "../..");
+    const html = readFileSync(join(root, "public/index.html"), "utf8");
+    const match = /<label id="agentAttach"[^>]*>([\s\S]*?)<\/label>/.exec(html);
+    expect(match).not.toBeNull();
+    const inner = match![1]!;
+    expect(inner).toContain('id="agentAttachInput"');
+    expect(inner).toContain('type="file"');
+    expect(inner).toContain("multiple");
+    expect(inner).toContain('accept="image/*,application/pdf,text/plain,.md,.json"');
+    expect(inner).not.toMatch(/\bhidden\b/);
+  });
+
+  test("built sw.js versions cache by ASSET_VERSION, skips waiting, claims clients, and serves app shell network-first", () => {
+    const root = resolve(import.meta.dir, "../..");
+    const sw = readFileSync(join(root, "public/sw.js"), "utf8");
+    expect(sw).toContain(`const CACHE = "swipedeck-${ASSET_VERSION}"`);
+    expect(sw).toContain("self.skipWaiting()");
+    expect(sw).toContain("self.clients.claim()");
+    expect(sw).toContain("caches.delete(key)");
+    expect(sw).toContain('"/dist/app.js"');
+    expect(sw).toContain("networkFirst(req");
   });
 });

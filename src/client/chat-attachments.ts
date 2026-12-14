@@ -88,7 +88,8 @@ function resolveClientFile(file: File): { file: File; kind: ChatAttachmentKind; 
 
   if (!ext && rawMime && MIME_TO_EXT[rawMime]) {
     ext = MIME_TO_EXT[rawMime]!;
-    uploadFile = new File([file], `pasted${ext}`, { type: rawMime });
+    const base = rawName || "attachment";
+    uploadFile = new File([file], `${base}${ext}`, { type: rawMime });
   }
 
   const info = EXT_INFO[ext];
@@ -260,7 +261,7 @@ export interface ChatAttachmentsOptions {
 }
 
 export class ChatAttachmentsController {
-  private readonly attachBtn: HTMLButtonElement;
+  private readonly attachBtn: HTMLElement;
   private readonly fileInput: HTMLInputElement;
   private readonly stagingEl: HTMLElement;
   private readonly previewEl: HTMLElement;
@@ -277,7 +278,7 @@ export class ChatAttachmentsController {
   private activePreviewObjectUrl: string | null = null;
 
   constructor(private readonly opts: ChatAttachmentsOptions) {
-    this.attachBtn = $("agentAttach") as HTMLButtonElement;
+    this.attachBtn = $("agentAttach");
     this.fileInput = $("agentAttachInput") as HTMLInputElement;
     this.stagingEl = $("agentStaging");
     this.previewEl = $("chatTextPreview");
@@ -286,11 +287,6 @@ export class ChatAttachmentsController {
     this.previewBody = $("chatTextBody");
     this.previewDownload = $("chatTextDownload") as HTMLAnchorElement;
     this.previewClose = $("chatTextClose") as HTMLButtonElement;
-
-    this.attachBtn.addEventListener("click", () => {
-      if (this.attachBtn.disabled) return;
-      this.fileInput.click();
-    });
 
     this.fileInput.addEventListener("change", () => {
       const files = this.fileInput.files ? Array.from(this.fileInput.files) : [];
@@ -528,8 +524,11 @@ export class ChatAttachmentsController {
     const key = this.opts.getKey();
     const list = key ? (this.staged.get(key) ?? []) : [];
     const writable = this.opts.isOpenAndWritable();
-    this.attachBtn.disabled = locked || !writable || list.length >= CHAT_ATTACH_MAX_COUNT;
-    this.attachBtn.setAttribute("aria-label", t("chat.attach"));
+    const disabled = locked || !writable || list.length >= CHAT_ATTACH_MAX_COUNT;
+    this.fileInput.disabled = disabled;
+    this.fileInput.setAttribute("aria-label", t("chat.attach"));
+    this.attachBtn.dataset.disabled = String(disabled);
+    this.attachBtn.setAttribute("aria-disabled", String(disabled));
     this.attachBtn.title = t("chat.attach");
 
     if (!list.length || !writable) {

@@ -1,0 +1,329 @@
+package com.ximanuki.swipedeck
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebChromeClient
+import java.util.Locale
+
+/**
+ * Validated, normalized file-chooser specification produced from a WebView
+ * `<input type="file">` request.
+ */
+data class FileChooserSpec(
+    val allowMultiple: Boolean,
+    val pickerMimeTypes: List<String>,
+    val allowedMimeTypes: Set<String>,
+    val allowedExtensions: Set<String>,
+)
+
+/**
+ * Pure policy, MIME normalization, SAF Intent construction, and result URI
+ * validation for WebView `<input type="file">` requests.
+ *
+ * Security invariants:
+ * - Only `MODE_OPEN` and `MODE_OPEN_MULTIPLE` are allowed; `isCaptureEnabled` is rejected.
+ * - Strict allowlist of safe image, PDF, and plain-text/Markdown/JSON formats.
+ * - Dangerous/active types (SVG, HTML, JS, XML, APK, executables, wildcard MIME) are always rejected.
+ * - Result URIs must use `content://` (never `file://`) and match the requested types/extensions.
+ * - `application/octet-stream` is included in `EXTRA_MIME_TYPES` only when `.md`/`.json` is
+ *   requested (so Android 14 DocumentsUI does not grey them out), and returned URIs with
+ *   `application/octet-stream` or null MIME are accepted ONLY if `DISPLAY_NAME` has a safe
+ *   extension in `spec.allowedExtensions`.
+ */
+object WebFileChooser {
+
+    internal const val MAX_MULTI_SELECT_COUNT = 12
+    internal const val MIME_OCTET_STREAM = "application/octet-stream"
+
+    private val FORBIDDEN_MIMES = setOf(
+        "image/svg+xml",
+        "text/html",
+        "application/xhtml+xml",
+        "application/javascript",
+        "text/javascript",
+        "application/ecmascript",
+        "text/xml",
+        "application/xml",
+        "application/vnd.android.package-archive",
+        "application/x-msdownload",
+        "application/x-sh",
+        "application/x-executable",
+    )
+
+    private val FORBIDDEN_EXTENSIONS = setOf(
+        ".svg",
+        ".svgz",
+        ".html",
+        ".htm",
+        ".xhtml",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".xml",
+        ".apk",
+        ".aab",
+        ".dex",
+        ".jar",
+        ".sh",
+        ".bat",
+        ".cmd",
+        ".exe",
+        ".msi",
+        ".dmg",
+        ".pkg",
+    )
+
+    private val IMAGE_WILDCARD_MIMES = listOf("image/png", "image/jpeg", "image/webp")
+    private val IMAGE_WILDCARD_EXTENSIONS = listOf(".png", ".jpg", ".jpeg", ".webp")
+
+    /**
+     * Parses and validates a WebView `FileChooserParams` request into a safe [FileChooserSpec].
+     * Returns `null` if the mode, capture flag, or any requested accept token is unsupported or unsafe.
+     */
+    fun parseRequest(
+        mode: Int,
+        acceptTypes: Array<String>?,
+        isCaptureEnabled: Boolean,
+    ): FileChooserSpec? {
+        if (isCaptureEnabled) return null
+        val allowMultiple = when (mode) {
+            WebChromeClient.FileChooserParams.MODE_OPEN -> false
+            WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE -> true
+            else -> return null
+        }
+
+        val tokens = acceptTypes
+            ?.flatMap { it.split(",") }
+            ?.map { it.trim().lowercase(Locale.ROOT) }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        if (tokens.isEmpty()) return null
+
+        val pickerMimes = LinkedHashSet<String>()
+        val allowedMimes = LinkedHashSet<String>()
+        val allowedExts = LinkedHashSet<String>()
+        var needsOctetStreamForDocuments = false
+
+        for (rawToken in tokens) {
+            val token = rawToken.substringBefore(';').trim()
+            if (token.isEmpty()) return null
+            if (token in FORBIDDEN_MIMES || token in FORBIDDEN_EXTENSIONS) return null
+
+            when (token) {
+                "image/*" -> {
+                    pickerMimes.addAll(IMAGE_WILDCARD_MIMES)
+                    allowedMimes.addAll(IMAGE_WILDCARD_MIMES)
+                    allowedExts.addAll(IMAGE_WILDCARD_EXTENSIONS)
+                }
+                "image/png", ".png" -> {
+                    pickerMimes.add("image/png")
+                    allowedMimes.add("image/png")
+                    allowedExts.add(".png")
+                }
+                "image/jpeg", "image/jpg", ".jpg", ".jpeg" -> {
+                    pickerMimes.add("image/jpeg")
+                    allowedMimes.add("image/jpeg")
+                    allowedExts.add(".jpg")
+                    allowedExts.add(".jpeg")
+                }
+                "image/webp", ".webp" -> {
+                    pickerMimes.add("image/webp")
+                    allowedMimes.add("image/webp")
+                    allowedExts.add(".webp")
+                }
+                "image/avif", ".avif" -> {
+                    pickerMimes.add("image/avif")
+                    allowedMimes.add("image/avif")
+                    allowedExts.add(".avif")
+                }
+                "application/pdf", ".pdf" -> {
+                    pickerMimes.add("application/pdf")
+                    allowedMimes.add("application/pdf")
+                    allowedExts.add(".pdf")
+                }
+                "text/plain", ".txt" -> {
+                    pickerMimes.add("text/plain")
+                    allowedMimes.add("text/plain")
+                    allowedExts.add(".txt")
+                }
+                "text/markdown", "text/x-markdown", ".md" -> {
+                    pickerMimes.add("text/markdown")
+                    pickerMimes.add("text/plain")
+                    allowedMimes.add("text/markdown")
+                    allowedMimes.add("text/x-markdown")
+                    allowedMimes.add("text/plain")
+                    allowedExts.add(".md")
+                    needsOctetStreamForDocuments = true
+                }
+                "application/json", "text/json", ".json" -> {
+                    pickerMimes.add("application/json")
+                    pickerMimes.add("text/plain")
+                    allowedMimes.add("application/json")
+                    allowedMimes.add("text/json")
+                    allowedMimes.add("text/plain")
+                    allowedExts.add(".json")
+                    needsOctetStreamForDocuments = true
+                }
+                else -> return null
+            }
+        }
+
+        if (pickerMimes.isEmpty() || allowedMimes.isEmpty()) return null
+        if (needsOctetStreamForDocuments) {
+            pickerMimes.add(MIME_OCTET_STREAM)
+        }
+
+        return FileChooserSpec(
+            allowMultiple = allowMultiple,
+            pickerMimeTypes = pickerMimes.toList(),
+            allowedMimeTypes = allowedMimes.toSet(),
+            allowedExtensions = allowedExts.toSet(),
+        )
+    }
+
+    /**
+     * Builds an `ACTION_OPEN_DOCUMENT` Intent with `CATEGORY_OPENABLE`, temporary read permission,
+     * normalized `EXTRA_MIME_TYPES`, and `EXTRA_ALLOW_MULTIPLE` when multi-select is requested.
+     */
+    fun buildOpenDocumentIntent(spec: FileChooserSpec): Intent {
+        val mimeArray = spec.pickerMimeTypes.toTypedArray()
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            type = if (mimeArray.size == 1) mimeArray[0] else "*/*"
+            if (mimeArray.isNotEmpty()) {
+                putExtra(Intent.EXTRA_MIME_TYPES, mimeArray)
+            }
+            if (spec.allowMultiple) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+    }
+
+    /**
+     * Extracts selected URIs from an `ACTION_OPEN_DOCUMENT` activity result, supporting both
+     * single selection (`data.data`) and multi-selection (`data.clipData`).
+     */
+    fun extractSelectedUris(
+        resultCode: Int,
+        data: Intent?,
+        allowMultiple: Boolean,
+        maxCount: Int = MAX_MULTI_SELECT_COUNT,
+    ): List<Uri> {
+        if (resultCode != Activity.RESULT_OK || data == null) return emptyList()
+        val uris = LinkedHashSet<Uri>()
+        data.data?.let { uris.add(it) }
+        val clip = data.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        }
+        val limit = if (allowMultiple) maxCount.coerceAtLeast(1) else 1
+        return uris.take(limit)
+    }
+
+    /**
+     * Validates a single returned document URI's scheme, resolved MIME type, and display name
+     * against [spec].
+     */
+    fun isAllowedSelection(
+        scheme: String?,
+        mimeType: String?,
+        displayName: String?,
+        spec: FileChooserSpec,
+    ): Boolean {
+        if (!scheme.equals("content", ignoreCase = true)) return false
+
+        val ext = extractExtension(displayName)
+        if (ext != null && ext in FORBIDDEN_EXTENSIONS) return false
+
+        val normalizedMime = normalizeMimeType(mimeType)
+        if (normalizedMime != null && normalizedMime in FORBIDDEN_MIMES) return false
+
+        if (normalizedMime != null && normalizedMime != MIME_OCTET_STREAM) {
+            return normalizedMime in spec.allowedMimeTypes
+        }
+
+        // Provider returned null/blank or application/octet-stream (common on Android for .md/.json).
+        // Permit ONLY when the file's display name carries an explicitly allowed extension.
+        return ext != null && ext in spec.allowedExtensions
+    }
+
+    internal fun normalizeMimeType(rawMime: String?): String? {
+        val cleaned = rawMime
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return when (cleaned) {
+            "image/jpg" -> "image/jpeg"
+            else -> cleaned
+        }
+    }
+
+    internal fun extractExtension(displayName: String?): String? {
+        val trimmed = displayName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val leaf = trimmed.substringAfterLast('/').substringAfterLast('\\')
+        val dot = leaf.lastIndexOf('.')
+        if (dot <= 0 || dot == leaf.lastIndex) return null
+        return leaf.substring(dot).lowercase(Locale.ROOT)
+    }
+}
+
+/**
+ * Single-slot lifecycle tracker for WebView `onShowFileChooser` callbacks.
+ *
+ * Guarantees that every accepted `filePathCallback` is settled with `onReceiveValue(...)`
+ * at most once — and is automatically released with `null` on cancellation, owner mismatch,
+ * WebView teardown, or an overlapping chooser request — preventing WebView input wedging.
+ */
+internal class PendingFileChooserSlot<Owner, Result> {
+    private var callback: ((Result?) -> Unit)? = null
+    var owner: Owner? = null
+        private set
+    var spec: FileChooserSpec? = null
+        private set
+
+    val isPending: Boolean
+        get() = callback != null
+
+    fun begin(owner: Owner, spec: FileChooserSpec, callback: (Result?) -> Unit) {
+        // Release any stale prior callback so WebView never stays locked.
+        cancel()
+        this.owner = owner
+        this.spec = spec
+        this.callback = callback
+    }
+
+    fun complete(expectedOwner: Owner?, result: Result?) {
+        val cb = callback ?: return
+        val currentOwner = owner
+        callback = null
+        owner = null
+        spec = null
+        cb(if (expectedOwner != null && currentOwner === expectedOwner) result else null)
+    }
+
+    fun cancel(forOwner: Owner? = null) {
+        if (forOwner != null && owner !== forOwner) return
+        val cb = callback ?: return
+        callback = null
+        owner = null
+        spec = null
+        cb(null)
+    }
+
+    /**
+     * Clears slot state WITHOUT invoking the callback.
+     * Use ONLY when `onShowFileChooser` returns `false` (e.g. Activity launch threw),
+     * so Chromium cleans up its own callback without duplicate-delivery exceptions.
+     */
+    fun abortWithoutDelivery() {
+        callback = null
+        owner = null
+        spec = null
+    }
+}

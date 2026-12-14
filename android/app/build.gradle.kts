@@ -24,8 +24,8 @@ android {
         applicationId = "com.ximanuki.swipedeck"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()?.takeIf { it > 0 } ?: 1
-        versionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() } ?: "0.2.0"
+        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()?.takeIf { it > 0 } ?: 4
+        versionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() } ?: "0.4.0"
 
         val defaultUrl = providers.gradleProperty("swipedeckDefaultUrl").orNull?.trim().orEmpty()
         buildConfigField("String", "DEFAULT_SERVER_URL", escapeBuildConfigString(defaultUrl))

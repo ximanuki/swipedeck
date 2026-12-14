@@ -12889,26 +12889,57 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   color: var(--ink-primary);
   background: transparent;
   position: relative;
+  overflow: hidden;
+  cursor: pointer;
   transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
-#agentDialog .thread-attach:hover:not(:disabled) {
+#agentDialog .thread-attach:hover:not([data-disabled="true"]) {
   background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
 }
 
-#agentDialog .thread-attach:active:not(:disabled) {
+#agentDialog .thread-attach:active:not([data-disabled="true"]) {
   background: color-mix(in srgb, var(--ink-primary) 16%, transparent);
 }
 
-#agentDialog .thread-attach:disabled {
+#agentDialog .thread-attach:focus-within {
+  outline: 2px solid var(--chat-accent);
+  outline-offset: 1px;
+}
+
+#agentDialog .thread-attach[data-disabled="true"] {
   opacity: 0.38;
   cursor: default;
+  pointer-events: none;
+}
+
+#agentDialog .thread-attach-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 0;
+  z-index: 1;
+}
+
+#agentDialog .thread-attach-input::file-selector-button {
+  cursor: pointer;
+}
+
+#agentDialog .thread-attach-input:disabled {
+  cursor: default;
+  pointer-events: none;
 }
 
 #agentDialog .thread-attach .line-icon {
   width: 20px;
   height: 20px;
   stroke-width: 2;
+  pointer-events: none;
 }
 
 #agentDialog .thread-input textarea {
