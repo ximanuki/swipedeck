@@ -49,7 +49,7 @@
   background: color-mix(in srgb, var(--ink-primary) 16%, transparent);
 }
 
-#agentDialog .thread-attach:focus-within {
+#agentDialog .thread-attach:has(> .thread-attach-input:focus-visible) {
   outline: 2px solid var(--chat-accent);
   outline-offset: 1px;
 }
@@ -71,6 +71,10 @@
   cursor: pointer;
   font-size: 0;
   z-index: 1;
+}
+
+#agentDialog .thread-attach-input:focus {
+  outline: none;
 }
 
 #agentDialog .thread-attach-input::file-selector-button {

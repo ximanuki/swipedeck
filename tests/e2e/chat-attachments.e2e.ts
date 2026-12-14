@@ -24,6 +24,7 @@ import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const SHOTS = join(ROOT, ".jade", "chat-attach-shots");
+const FOCUS_SHOTS = join(ROOT, ".jade", "attach-focus-shots");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function chromePath(): string {
@@ -70,9 +71,9 @@ function verifyCoreChunksOnly(path: string): void {
   assert.equal(uniq, "IDAT,IEND,IHDR", `${path}: unexpected PNG chunks: ${uniq}`);
 }
 
-async function saveShot(page: Page, name: string): Promise<string> {
+async function saveShot(page: Page, name: string, dir = SHOTS): Promise<string> {
   await sleep(140);
-  const out = join(SHOTS, name);
+  const out = join(dir, name);
   const raw = await page.screenshot({ animations: "disabled" });
   const clean = stripPngToCoreChunks(Buffer.from(raw));
   writeFileSync(out, clean);
@@ -81,6 +82,30 @@ async function saveShot(page: Page, name: string): Promise<string> {
   const expectedW = (await page.evaluate(() => innerWidth)) * 2;
   assert.equal(view.getUint32(16, false), expectedW, `${name}: expected @2x width ${expectedW}`);
   return out;
+}
+
+async function measureSignalRedPct(page: Page, pngPath: string): Promise<number> {
+  const b64 = readFileSync(pngPath).toString("base64");
+  return page.evaluate(async (dataUri) => {
+    const img = new Image();
+    img.src = dataUri;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, c.width, c.height).data;
+    let red = 0;
+    const total = c.width * c.height;
+    for (let i = 0; i < px.length; i += 4) {
+      const r = px[i]!;
+      const g = px[i + 1]!;
+      const b = px[i + 2]!;
+      if (r >= 180 && r - Math.max(g, b) >= 75 && g <= 115 && b <= 115) red++;
+    }
+    return Math.round((red / total) * 10000) / 100;
+  }, `data:image/png;base64,${b64}`);
 }
 
 /** Crisp synthetic UI card specimen PNG (320×220) with geometric bars & clean palette (zero PII). */
@@ -262,6 +287,7 @@ async function measureThemeAudit(page: Page) {
 
 async function run(): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
+  mkdirSync(FOCUS_SHOTS, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), "sd-chat-attach-e2e-"));
   const fixtureDir = join(tmp, "fixtures");
   mkdirSync(fixtureDir, { recursive: true });
@@ -441,6 +467,20 @@ async function run(): Promise<void> {
       return items.length === 4 && Array.from(items).every((el) => el.getAttribute("data-uploading") !== "true");
     });
 
+    // Item #387: Touch tap + file select must never leave a focus ring on "+" attach button
+    const afterTapSelect = await page.evaluate(() => {
+      const btn = document.getElementById("agentAttach")!;
+      const inp = document.getElementById("agentAttachInput")!;
+      return {
+        btnOutlineStyle: getComputedStyle(btn).outlineStyle,
+        inputOutlineStyle: getComputedStyle(inp).outlineStyle,
+        activeId: document.activeElement?.id ?? "",
+      };
+    });
+    assert.equal(afterTapSelect.btnOutlineStyle, "none", `tap select must not leave focus ring: ${JSON.stringify(afterTapSelect)}`);
+    assert.equal(afterTapSelect.inputOutlineStyle, "none", `tap select must not leave input ring: ${JSON.stringify(afterTapSelect)}`);
+    assert.notEqual(afterTapSelect.activeId, "agentAttachInput", `file input must blur after tap select: ${JSON.stringify(afterTapSelect)}`);
+
     // Remove the 2nd image via individual "x" button -> 3 staged items remain
     await page.locator('#agentStaging .staged-item').nth(1).locator('[data-testid="staged-remove"]').tap();
     await page.waitForFunction(() => document.querySelectorAll("#agentStaging .staged-item").length === 3);
@@ -594,6 +634,58 @@ async function run(): Promise<void> {
         assert.equal(audit.chipRadius, "2px", `Terminal chip radius must stay sharp: ${JSON.stringify(audit)}`);
         assert.equal(audit.attachRadius, "2px", `Terminal attach radius must stay sharp: ${JSON.stringify(audit)}`);
       }
+      // Verify keyboard Tab focus ring visibility & WCAG AA contrast across all 16 theme variants
+      const restOutline = await page.evaluate(() => getComputedStyle(document.getElementById("agentAttach")!).outlineStyle);
+      assert.equal(restOutline, "none", `${target.label}: .thread-attach must have no outline at rest`);
+      await page.locator("#agentDraft").focus();
+      await page.keyboard.press("Shift+Tab");
+      const tabAudit = await page.evaluate(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1;
+        canvas.height = 1;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        const parse = (str: string): [number, number, number, number] => {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = "rgba(0,0,0,0)";
+          ctx.fillStyle = str;
+          ctx.fillRect(0, 0, 1, 1);
+          const d = ctx.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+        };
+        const comp = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => {
+          const a = fg[3];
+          return [Math.round(fg[0] * a + bg[0] * (1 - a)), Math.round(fg[1] * a + bg[1] * (1 - a)), Math.round(fg[2] * a + bg[2] * (1 - a))];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const ch = [r, g, b].map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * ch[0]! + 0.7152 * ch[1]! + 0.0722 * ch[2]!;
+        };
+        const attach = document.getElementById("agentAttach")!;
+        const chain: Element[] = [];
+        for (let cur: Element | null = attach; cur; cur = cur.parentElement) chain.push(cur);
+        chain.reverse();
+        let bg: [number, number, number] = [255, 255, 255];
+        for (const node of chain) {
+          const c = parse(getComputedStyle(node).backgroundColor);
+          if (c[3] > 0) bg = comp(c, bg);
+        }
+        const cs = getComputedStyle(attach);
+        const ring = comp(parse(cs.outlineColor), bg);
+        const l1 = lum(ring);
+        const l2 = lum(bg);
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        return {
+          outlineStyle: cs.outlineStyle,
+          inputOutlineStyle: getComputedStyle(document.getElementById("agentAttachInput")!).outlineStyle,
+          ringRatio: Math.round(ratio * 100) / 100,
+        };
+      });
+      assert.notEqual(tabAudit.outlineStyle, "none", `${target.label}: keyboard Tab focus ring missing: ${JSON.stringify(tabAudit)}`);
+      assert.equal(tabAudit.inputOutlineStyle, "none", `${target.label}: input default outline must stay none: ${JSON.stringify(tabAudit)}`);
+      assert(tabAudit.ringRatio >= 3.0, `${target.label}: keyboard focus ring WCAG AA contrast failed: ${JSON.stringify(tabAudit)}`);
     }
 
     assert.deepEqual(errors, [], `mobile errors: ${errors.join(" | ")}`);
@@ -626,6 +718,77 @@ async function run(): Promise<void> {
       const imgs = Array.from(document.querySelectorAll<HTMLImageElement>("#agentFeed .thread-attachments img"));
       return imgs.length >= 2 && imgs.every((img) => img.complete && img.naturalWidth > 0);
     });
+
+    // Item #387: Verify mouse click + file select (`change`), picker `cancel`, and keyboard `Tab` focus ring
+    const [desktopChooser] = await Promise.all([
+      dPage.waitForEvent("filechooser"),
+      dPage.locator('[data-testid="agent-attach-btn"]').click(),
+    ]);
+    await desktopChooser.setFiles([img1Path]);
+    await dPage.waitForFunction(() => {
+      const items = document.querySelectorAll("#agentStaging .staged-item");
+      return items.length === 1 && items[0]!.getAttribute("data-uploading") !== "true";
+    });
+    const afterPointerSelect = await dPage.evaluate(() => {
+      const btn = document.getElementById("agentAttach")!;
+      const inp = document.getElementById("agentAttachInput")!;
+      return {
+        btnOutlineStyle: getComputedStyle(btn).outlineStyle,
+        inputOutlineStyle: getComputedStyle(inp).outlineStyle,
+        activeId: document.activeElement?.id ?? "",
+      };
+    });
+    assert.equal(afterPointerSelect.btnOutlineStyle, "none", `pointer select must leave .thread-attach outlineStyle === 'none': ${JSON.stringify(afterPointerSelect)}`);
+    assert.equal(afterPointerSelect.inputOutlineStyle, "none", `pointer select must leave .thread-attach-input outlineStyle === 'none': ${JSON.stringify(afterPointerSelect)}`);
+    assert.notEqual(afterPointerSelect.activeId, "agentAttachInput", `file input must blur after pointer select: ${JSON.stringify(afterPointerSelect)}`);
+
+    // Capture @2x confirmation screenshot right after pointer click & attachment select (Light theme, 0 PII)
+    const af01Path = await saveShot(dPage, "af01-after-pointer-select-light.png", FOCUS_SHOTS);
+    const af01RedPct = await measureSignalRedPct(dPage, af01Path);
+    assert(af01RedPct <= 0.5, `af01-after-pointer-select-light.png: Signal-Red ${af01RedPct}% > 0.50%`);
+
+    // Remove staged item before cancel + drag & drop checks
+    await dPage.locator('#agentStaging .staged-item [data-testid="staged-remove"]').click();
+    await dPage.waitForFunction(() => document.querySelectorAll("#agentStaging .staged-item").length === 0);
+
+    // Mouse click + picker cancel -> must also leave outlineStyle === 'none'
+    const [cancelChooser] = await Promise.all([
+      dPage.waitForEvent("filechooser"),
+      dPage.locator('[data-testid="agent-attach-btn"]').click(),
+    ]);
+    await cancelChooser.setFiles([]);
+    const afterPointerCancel = await dPage.evaluate(() => {
+      const btn = document.getElementById("agentAttach")!;
+      const inp = document.getElementById("agentAttachInput")!;
+      return {
+        btnOutlineStyle: getComputedStyle(btn).outlineStyle,
+        inputOutlineStyle: getComputedStyle(inp).outlineStyle,
+        activeId: document.activeElement?.id ?? "",
+      };
+    });
+    assert.equal(afterPointerCancel.btnOutlineStyle, "none", `pointer cancel must leave .thread-attach outlineStyle === 'none': ${JSON.stringify(afterPointerCancel)}`);
+    assert.equal(afterPointerCancel.inputOutlineStyle, "none", `pointer cancel must leave .thread-attach-input outlineStyle === 'none': ${JSON.stringify(afterPointerCancel)}`);
+    assert.notEqual(afterPointerCancel.activeId, "agentAttachInput", `file input must blur after pointer cancel: ${JSON.stringify(afterPointerCancel)}`);
+
+    // Keyboard Tab focus -> must preserve visible WCAG focus ring on .thread-attach
+    await dPage.locator("#agentDraft").focus();
+    await dPage.keyboard.press("Shift+Tab");
+    const afterKeyboardTab = await dPage.evaluate(() => {
+      const btn = document.getElementById("agentAttach")!;
+      const inp = document.getElementById("agentAttachInput")!;
+      return {
+        btnOutlineStyle: getComputedStyle(btn).outlineStyle,
+        inputOutlineStyle: getComputedStyle(inp).outlineStyle,
+        activeId: document.activeElement?.id ?? "",
+        matchesFocusVisible: inp.matches(":focus-visible"),
+      };
+    });
+    assert.equal(afterKeyboardTab.activeId, "agentAttachInput", `Shift+Tab from draft must focus #agentAttachInput: ${JSON.stringify(afterKeyboardTab)}`);
+    assert.equal(afterKeyboardTab.matchesFocusVisible, true, `keyboard Tab focus must match :focus-visible: ${JSON.stringify(afterKeyboardTab)}`);
+    assert.notEqual(afterKeyboardTab.btnOutlineStyle, "none", `keyboard Tab focus must show focus ring on .thread-attach: ${JSON.stringify(afterKeyboardTab)}`);
+    assert.equal(afterKeyboardTab.inputOutlineStyle, "none", `default browser ring on .thread-attach-input must stay suppressed: ${JSON.stringify(afterKeyboardTab)}`);
+    // Return focus to draft before drag & drop shot
+    await dPage.locator("#agentDraft").focus();
 
     // Verify desktop drag & drop onto #agentDialog stages a file cleanly
     const mdB64 = readFileSync(mdPath).toString("base64");
@@ -697,7 +860,12 @@ async function run(): Promise<void> {
       verifyCoreChunksOnly(p);
     }
 
-    console.log("Chat attachments E2E passed! Audited 15 themes (Light/Dark) and captured 5 @2x PNGs in", SHOTS);
+    assert(existsSync(join(FOCUS_SHOTS, "af01-after-pointer-select-light.png")), "missing af01-after-pointer-select-light.png");
+    verifyCoreChunksOnly(join(FOCUS_SHOTS, "af01-after-pointer-select-light.png"));
+
+    console.log(
+      `Chat attachments E2E passed! Audited 15 themes (Light/Dark), attach focus-ring guards (pointer select/cancel + Tab), af01 Signal-Red=${af01RedPct}%, and captured 5+1 @2x PNGs.`,
+    );
   } finally {
     await browser?.close();
     app.inbox?.dispose();

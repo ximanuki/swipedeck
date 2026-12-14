@@ -276,6 +276,8 @@ export class ChatAttachmentsController {
   private dragDepth = 0;
   private previewSeq = 0;
   private activePreviewObjectUrl: string | null = null;
+  private pointerAttachPending = false;
+  private pointerFocusTimer: number | null = null;
 
   constructor(private readonly opts: ChatAttachmentsOptions) {
     this.attachBtn = $("agentAttach");
@@ -288,10 +290,68 @@ export class ChatAttachmentsController {
     this.previewDownload = $("chatTextDownload") as HTMLAnchorElement;
     this.previewClose = $("chatTextClose") as HTMLButtonElement;
 
+    const clearPointerAttachTimer = () => {
+      if (this.pointerFocusTimer !== null) {
+        window.clearTimeout(this.pointerFocusTimer);
+        this.pointerFocusTimer = null;
+      }
+    };
+
+    const blurPointerFileInput = () => {
+      if (document.activeElement === this.fileInput) {
+        this.fileInput.blur();
+      }
+    };
+
+    const finishPointerAttach = () => {
+      if (!this.pointerAttachPending) return;
+      clearPointerAttachTimer();
+      this.pointerAttachPending = false;
+      blurPointerFileInput();
+    };
+
+    this.attachBtn.addEventListener("pointerdown", () => {
+      clearPointerAttachTimer();
+      this.pointerAttachPending = true;
+    });
+
+    this.fileInput.addEventListener("keydown", () => {
+      clearPointerAttachTimer();
+      this.pointerAttachPending = false;
+    });
+
+    this.opts.dialog.addEventListener("keydown", (event) => {
+      if (event.key === "Tab") {
+        clearPointerAttachTimer();
+        this.pointerAttachPending = false;
+      }
+    });
+
+    window.addEventListener("focus", () => {
+      if (!this.pointerAttachPending) return;
+      blurPointerFileInput();
+      clearPointerAttachTimer();
+      // Native pickers (macOS Chrome/Safari, Android WebView) can restore focus to
+      // <input type="file"> on window resume before firing `change`/`cancel` (or without
+      // firing `cancel` at all). Keep the flag briefly so `change`/`cancel` or the settle
+      // timer clears any residual focus ring without affecting keyboard Tab navigation.
+      this.pointerFocusTimer = window.setTimeout(() => {
+        this.pointerFocusTimer = null;
+        if (!this.pointerAttachPending) return;
+        this.pointerAttachPending = false;
+        blurPointerFileInput();
+      }, 250);
+    });
+
     this.fileInput.addEventListener("change", () => {
       const files = this.fileInput.files ? Array.from(this.fileInput.files) : [];
       this.fileInput.value = "";
+      finishPointerAttach();
       if (files.length > 0) void this.addFiles(files);
+    });
+
+    this.fileInput.addEventListener("cancel", () => {
+      finishPointerAttach();
     });
 
     const onPaste = (event: ClipboardEvent) => {
