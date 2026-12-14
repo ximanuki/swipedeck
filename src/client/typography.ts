@@ -87,7 +87,7 @@ function pair(style: CSSStyleDeclaration) {
  * No prompt is written to storage or passed through an HTML sink. */
 export function setHeading(el: HTMLElement, preset: "ui" | "slide" = "ui"): void {
   const text = el.textContent ?? "";
-  if (!text || text.length > 260 || !cjk.test(text) || el.querySelector("a,code") || typeof Intl.Segmenter === "undefined") return;
+  if (!text || text.length > 260 || !cjk.test(text) || el.querySelector("a,code,strong,em,del,.orig-md-item-ref") || typeof Intl.Segmenter === "undefined") return;
   const style = getComputedStyle(el);
   const harmony = /[a-zA-Z0-9]/.test(text) ? pair(style) : undefined;
   // A fallback font without the same Latin repertoire can cause a large
@@ -170,7 +170,7 @@ export function decisionRuns(text: string): { text: string; together: boolean }[
 export function typesetCard(root: HTMLElement, refit?: () => void): void {
   for (const label of root.querySelectorAll<HTMLElement>(".opt-label,.choice-impact")) {
     const text = label.textContent;
-    if (!text || text.length > 500 || !cjk.test(text) || label.querySelector("a,code")) continue;
+    if (!text || text.length > 500 || !cjk.test(text) || label.querySelector("a,code,strong,em,del,.orig-md-item-ref") || typeof document.createDocumentFragment !== "function") continue;
     const heading = label.classList.contains("opt-label") && text.length <= 120;
     const runs = decisionRuns(text);
     if (!heading && !runs.some(r => r.together)) continue;
