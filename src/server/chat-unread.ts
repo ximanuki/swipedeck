@@ -152,6 +152,10 @@ export class ChatUnreadService {
     return computeChatUnread(this.log.all(), this.readStore.snapshot());
   }
 
+  signature(): string {
+    return chatUnreadSignature(this.summary());
+  }
+
   /**
    * Lightweight background sync: checks ONLY Orca channels that currently hold an owner row
    * with `status === "accepted"`. Idle channels trigger zero CLI calls.

@@ -653,6 +653,7 @@ const conversations = initAgentDialog({
   sound: () => fx.sheetOpen(),
   getUnread: () => chatUnread.getSummary(),
   onViewedChannel: (channelKey) => chatUnread.noteChannelViewed(channelKey),
+  onHistorySync: () => void chatUnread.refresh({ sync: false }),
   onMarkChannelRead: (channelKey, readAt) => void chatUnread.markChannelRead(channelKey, readAt),
 });
 const applyBotFilter = (bot: string | null) => {
@@ -665,22 +666,11 @@ const openAgentFromRail = (agent: string) => {
   cancelActiveHold();
   conversations.open(agent, undefined, latestUnreadChannelForAgent(chatUnread.getSummary(), agent));
 };
-let lastHadUnread = false;
 const chatUnread = createChatUnreadController({
   isDemo: () => summaryMode === "demo",
-  onOpenLatest: (target) => {
-    if (busy || pointerPressed || drawer.isOpen || fs.isOpen || sheetOpen()) return;
-    cancelActiveHold();
-    conversations.open(target.agent, undefined, target.channelKey);
-  },
   onChange: (unreadSummary) => {
     renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary);
     conversations.syncUnread();
-    const hasUnread = unreadSummary.totalUnread > 0 && summaryMode !== "demo";
-    if (hasUnread !== lastHadUnread) {
-      lastHadUnread = hasUnread;
-      if (loaded && !busy && !cardEl.hidden) fitCard(cardEl);
-    }
   },
 });
 const navigation = initNavigator({
@@ -1670,7 +1660,6 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
 liveSync.start();
 document.addEventListener("swipedeck:locale", () => {
   render();
-  chatUnread.refreshLocale();
   updateToast(undoQ);
   navigation.drawPending();
   drawer.refreshLocale?.();

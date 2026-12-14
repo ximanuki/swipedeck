@@ -1,16 +1,18 @@
-// Item #375 Phase 2 E2E Verification & @2x Screenshot Capture (ephemeral 127.0.0.1:0, zero real Orca):
-//   - Rail Option 1: bottom-right small speech-bubble SVG badge on Bot rail avatar (no collision with needs-you dot)
-//   - Entry Option B: quiet 1-tap unread chip near header/rail (bottom dock 4 buttons untouched, card bottom 10px / CTA ~22px non-regression)
-//   - Agent Chat: 1-tap auto-opens latest unread session; subtle `●` dot in session switcher ONLY when >=2 sessions had unread,
-//     and clears automatically when switching to the remaining unread session
-//   - Cross-reload & 2nd-client read-state persistence (chat-read-state.json 0o600)
-//   - All 16 theme variants audited: WCAG AA >= 4.5:1, 0px horizontal overflow (360/393/1440), >= 44px tap target,
-//     8-Bit & Terminal 0px sharp corners preserved
-//   - Captures 4 @2x PNGs (strictly IHDR,IDAT,IEND chunks, zero PII) into .jade/chat-unread-impl-shots/
+// Item #375 Round 2 E2E Verification & @2x Screenshot Capture (ephemeral 127.0.0.1:0, zero real Orca):
+//   - Rail Option 1 (simplified): bare speech-bubble SVG silhouette directly at Bot rail avatar bottom-right
+//     (zero circular container / zero background fill; thin cutout stroke along contour; >= 2px clearance from orange dot)
+//   - No "新着返信 ○件" pill/bar anywhere in DOM (0px vertical shift of Bot rail and deck card; bottom dock untouched)
+//   - Rail tap on unread Bot auto-opens latest unread session & clears read state
+//   - Agent Chat: subtle `●` dot in session switcher ONLY when another session has unread replies; clears on switch
+//   - Lane A P2 regression guard: reply arriving while viewing History tab stays unread until switching to Messages tab
+//   - Cross-reload & cross-client SSE read-state sync (`chat-read-state.json` `0o600`)
+//   - All 16 theme variants audited: WCAG AA >= 4.5:1, 0px horizontal overflow (360/393/1440),
+//     8-Bit & Terminal sharp speech-bubble path active + 0px dot corners
+//   - Captures 4 refreshed @2x PNGs (strictly IHDR,IDAT,IEND chunks, Signal-Red <= 0.50%, 0 PII) into .jade/chat-unread-impl-shots/
 
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -80,15 +82,40 @@ function saveCleanPng(path: string, raw: Buffer): { width: number; height: numbe
   return verifyCoreChunksOnly(path);
 }
 
+async function signalRedShare(page: Page, path: string): Promise<number> {
+  const b64 = readFileSync(path).toString("base64");
+  return page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const g = c.getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    let red = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const r = px[i]!, gg = px[i + 1]!, b = px[i + 2]!;
+      if (r >= 170 && r - gg >= 90 && r - b >= 90) red++;
+    }
+    return red / (px.length / 4);
+  }, b64);
+}
+
 interface ThemeAudit {
   id: string;
   overflowPage: number;
-  chipTapHeight: number;
+  hasUnreadPill: boolean;
+  bubbleBg: string;
+  bubbleShadow: string;
+  bubbleRadius: string;
+  bubbleContrast: number;
+  dotClearancePx: number;
+  sharpPathVisible: boolean;
+  roundPathVisible: boolean;
   dockBtnCount: number;
   dockHeight: number;
-  minContrast: number;
-  worstElement: string;
-  retroRadii: Record<string, string>;
 }
 
 async function auditUnreadInCurrentTheme(page: Page, id: string): Promise<ThemeAudit> {
@@ -127,55 +154,47 @@ async function auditUnreadInCurrentTheme(page: Page, id: string): Promise<ThemeA
       return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
     };
 
-    const targets: Array<{ name: string; el: Element | null }> = [
-      { name: "rail-bubble", el: document.querySelector('[data-testid="bot-unread-badge"]') },
-      { name: "chip-label", el: document.querySelector("#chatUnreadChip .cuc-label") },
-      { name: "chip-chevron", el: document.querySelector("#chatUnreadChip .cuc-chevron") },
-      { name: "chip-icon", el: document.querySelector("#chatUnreadChip .cuc-icon") },
-    ];
-    let minContrast = 99;
-    let worstElement = "none";
-    for (const item of targets) {
-      if (!item.el) continue;
-      const bg = resolveBg(item.el);
-      const fg = composite(parseColor(getComputedStyle(item.el).color), bg);
-      const ratio = contrast(fg, bg);
-      if (ratio < minContrast) {
-        minContrast = ratio;
-        worstElement = `${item.name}=${ratio.toFixed(2)}`;
-      }
-    }
+    const badge = document.querySelector<HTMLElement>('[data-testid="bot-unread-badge"]')!;
+    const badgeStyle = getComputedStyle(badge);
+    const railBg = resolveBg(badge.closest(".led") ?? document.body);
+    const bubbleFg = composite(parseColor(badgeStyle.color), railBg);
+    const bubbleContrast = contrast(bubbleFg, railBg);
 
-    const chip = document.getElementById("chatUnreadChip")!;
-    const dockGrid = document.querySelector<HTMLElement>(".dock-grid")!;
+    const dot = badge.closest(".led")?.querySelector<HTMLElement>(".dot");
+    const bRect = badge.getBoundingClientRect();
+    const dRect = dot ? dot.getBoundingClientRect() : null;
+    const dotClearancePx = dRect && dRect.width > 0 ? Math.round((bRect.top - dRect.bottom) * 10) / 10 : 99;
+
+    const roundPath = badge.querySelector(".bubble-round");
+    const sharpPath = badge.querySelector(".bubble-sharp");
+    const roundPathVisible = !!roundPath && getComputedStyle(roundPath).display !== "none";
+    const sharpPathVisible = !!sharpPath && getComputedStyle(sharpPath).display !== "none";
+
+    const dock = document.getElementById("dock")!;
     const dockBtns = document.querySelectorAll(".dock .dock-btn");
-
-    const retroSelectors: Record<string, string> = {
-      "rail-bubble": '[data-testid="bot-unread-badge"]',
-      "chip-pill": "#chatUnreadChip .cuc-pill",
-      "chip-icon": "#chatUnreadChip .cuc-icon",
-    };
-    const retroRadii: Record<string, string> = {};
-    for (const [name, sel] of Object.entries(retroSelectors)) {
-      const el = document.querySelector(sel);
-      if (el) retroRadii[name] = getComputedStyle(el).borderRadius;
-    }
 
     return {
       id: themeId,
       overflowPage: document.documentElement.scrollWidth - window.innerWidth,
-      chipTapHeight: Math.round(chip.getBoundingClientRect().height),
+      hasUnreadPill: !!document.querySelector("#chatUnreadBar, #chatUnreadChip, [data-testid=chat-unread-bar], [data-testid=chat-unread-chip]"),
+      bubbleBg: badgeStyle.backgroundColor,
+      bubbleShadow: badgeStyle.boxShadow,
+      bubbleRadius: badgeStyle.borderRadius,
+      bubbleContrast,
+      dotClearancePx,
+      sharpPathVisible,
+      roundPathVisible,
       dockBtnCount: dockBtns.length,
-      dockHeight: Math.round(dockGrid.getBoundingClientRect().height),
-      minContrast,
-      worstElement,
-      retroRadii,
+      dockHeight: Math.round(dock.getBoundingClientRect().height),
     };
   }, id);
 }
 
 async function main(): Promise<void> {
+  // Clean old shots so no stale Round 1 filenames remain
+  rmSync(SHOTS, { recursive: true, force: true });
   mkdirSync(SHOTS, { recursive: true });
+
   const tmp = mkdtempSync(join(tmpdir(), "sd-chat-unread-e2e-"));
   const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
 
@@ -312,6 +331,8 @@ async function main(): Promise<void> {
 
   const baseUrl = server.url.origin;
   let browser: Browser | null = null;
+  const redRatios: Record<string, string> = {};
+
   try {
     browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--disable-gpu"] });
     const mobileCtx = await browser.newContext({
@@ -340,12 +361,9 @@ async function main(): Promise<void> {
     await page.evaluate(() => document.fonts.ready);
     await sleep(150);
 
-    // 0. Baseline: PC-side logs exist, but SwipeDeck never spoke -> 0 unread, no chip, no badge
-    assert.equal(await page.locator("#chatUnreadBar").isHidden(), true, "unread bar must start hidden");
-    assert.equal(await page.locator('[data-testid="bot-unread-badge"]').count(), 0, "no rail unread badge at start");
-
-    // Capture baseline dock & card bottom metrics before unread appears
+    // 0. Baseline: no unread pill in DOM, 0 rail badges, capture exact vertical coordinates
     const baselineLayout = await page.evaluate(() => {
+      const ledbar = document.getElementById("ledbar")!;
       const dock = document.getElementById("dock")!;
       const dockBtns = [...document.querySelectorAll<HTMLElement>(".dock .dock-btn")].map((b) => b.textContent?.trim() ?? "");
       const card = document.getElementById("card")!;
@@ -354,18 +372,22 @@ async function main(): Promise<void> {
       const dockRect = dock.getBoundingClientRect();
       const ctaRect = cta.getBoundingClientRect();
       return {
+        hasPill: !!document.querySelector("#chatUnreadBar, #chatUnreadChip"),
+        badgeCount: document.querySelectorAll('[data-testid="bot-unread-badge"]').length,
+        ledbarTop: Math.round(ledbar.getBoundingClientRect().top),
+        cardTop: Math.round(cardRect.top),
         dockHeight: Math.round(dockRect.height),
         dockBtns,
         cardToDockGap: Math.round(dockRect.top - cardRect.bottom),
         ctaToDockGap: Math.round(dockRect.top - ctaRect.bottom),
       };
     });
+    assert.equal(baselineLayout.hasPill, false, "unread pill must not exist in DOM");
+    assert.equal(baselineLayout.badgeCount, 0, "no rail unread badge at start");
     assert.deepEqual(baselineLayout.dockBtns, ["戻す", "辞書", "分からん", "コメント"]);
     assert.ok(baselineLayout.dockHeight >= 44 && baselineLayout.dockHeight <= 46, `unexpected dock height: ${baselineLayout.dockHeight}`);
-    assert.ok(baselineLayout.cardToDockGap >= 9 && baselineLayout.cardToDockGap <= 12, `unexpected card-to-dock gap: ${baselineLayout.cardToDockGap}`);
-    assert.ok(baselineLayout.ctaToDockGap >= 19 && baselineLayout.ctaToDockGap <= 25, `unexpected CTA-to-dock gap: ${baselineLayout.ctaToDockGap}`);
 
-    // 1. Send messages in BOTH AtlasBot sessions ("Home" and "デザイン確認"), then close chat
+    // 1. Send messages in BOTH AtlasBot sessions ("Home" and "デザイン確認"), then let replies arrive while chat is closed
     const csrf = await page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="swipedeck-token"]')?.content ?? "");
     const threadRes = await page.evaluate(
       async ({ token, agent }) => {
@@ -397,7 +419,6 @@ async function main(): Promise<void> {
       assert.equal(okSend, true);
     };
 
-    // Send first to Home, wait briefly, then send to デザイン確認 so デザイン確認's reply is strictly newer
     await sendMsg(ATLAS, homeCh.key, "ホーム側の進捗を教えて");
     entriesByChat[atlasHomeId]!.push({ kind: "message", role: "assistant", text: "ホーム側の監視設定は問題なく稼働中です。" });
     await app.chatUnread.syncPendingOrca({ force: true });
@@ -406,32 +427,33 @@ async function main(): Promise<void> {
     await sendMsg(ATLAS, designCh.key, "モバイルの余白修正は終わりましたか？");
     entriesByChat[atlasDesignId]!.push({ kind: "message", role: "assistant", text: "モバイル余白とヘッダー配置の調整を完了しました。" });
 
-    // Wait for SSE background poll to surface the 2 unread replies automatically (chat stays closed!)
-    await page.waitForSelector('#chatUnreadBar:not([hidden]) [data-testid="chat-unread-chip"][data-unread-count="2"]', { timeout: 8_000 });
-    await page.waitForSelector('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-badge"]', { timeout: 5_000 });
+    // Wait for SSE background poll to show bare speech-bubble mark on AtlasBot rail avatar
+    await page.waitForSelector('[data-testid="bot-led-AtlasBot"][data-unread-count="2"] [data-testid="bot-unread-badge"]', { timeout: 8_000 });
     await sleep(120);
 
-    // Verify Rail Option 1 + Entry Option B + Non-regression while unread is visible
     const unreadUiCheck = await page.evaluate(() => {
-      const chip = document.getElementById("chatUnreadChip")!;
+      const ledbar = document.getElementById("ledbar")!;
       const badge = document.querySelector<HTMLElement>('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-badge"]')!;
       const dot = document.querySelector<HTMLElement>('[data-testid="bot-led-AtlasBot"] .dot')!;
       const dock = document.getElementById("dock")!;
       const dockBtns = [...document.querySelectorAll<HTMLElement>(".dock .dock-btn")].map((b) => b.textContent?.trim() ?? "");
       const card = document.getElementById("card")!;
       const cta = card.querySelector<HTMLElement>("[data-testid=card-confirm-btn]")!;
+      const bs = getComputedStyle(badge);
       const bRect = badge.getBoundingClientRect();
       const dRect = dot.getBoundingClientRect();
-      const overlap = !(bRect.right <= dRect.left || dRect.right <= bRect.left || bRect.bottom <= dRect.top || dRect.bottom <= bRect.top);
       const cardRect = card.getBoundingClientRect();
       const dockRect = dock.getBoundingClientRect();
       const ctaRect = cta.getBoundingClientRect();
       return {
-        chipText: chip.textContent?.trim() ?? "",
-        chipRole: chip.getAttribute("role"),
-        chipTapHeight: Math.round(chip.getBoundingClientRect().height),
+        hasPill: !!document.querySelector("#chatUnreadBar, #chatUnreadChip"),
+        ledbarTop: Math.round(ledbar.getBoundingClientRect().top),
+        cardTop: Math.round(cardRect.top),
         badgeCount: document.querySelectorAll('[data-testid="bot-unread-badge"]').length,
-        dotBubbleOverlap: overlap,
+        bubbleBg: bs.backgroundColor,
+        bubbleShadow: bs.boxShadow,
+        bubbleRadius: bs.borderRadius,
+        dotClearancePx: Math.round((bRect.top - dRect.bottom) * 10) / 10,
         overflowPage: document.documentElement.scrollWidth - window.innerWidth,
         dockHeight: Math.round(dockRect.height),
         dockBtns,
@@ -439,20 +461,26 @@ async function main(): Promise<void> {
         ctaToDockGap: Math.round(dockRect.top - ctaRect.bottom),
       };
     });
-    assert.ok(unreadUiCheck.chipText.includes("新着返信 2件"), `unexpected chip text: ${unreadUiCheck.chipText}`);
-    assert.equal(unreadUiCheck.chipRole, "button");
-    assert.ok(unreadUiCheck.chipTapHeight >= 44, `chip tap height ${unreadUiCheck.chipTapHeight} < 44px`);
+    assert.equal(unreadUiCheck.hasPill, false, "unread pill must remain absent");
+    assert.equal(unreadUiCheck.ledbarTop, baselineLayout.ledbarTop, "0px vertical shift on Bot rail");
+    assert.equal(unreadUiCheck.cardTop, baselineLayout.cardTop, "0px vertical shift on deck card");
     assert.equal(unreadUiCheck.badgeCount, 1);
-    assert.equal(unreadUiCheck.dotBubbleOverlap, false, "needs-you dot must not collide with unread bubble");
-    assert.equal(unreadUiCheck.overflowPage, 0, "0px overflow on mobile with unread chip");
-    assert.deepEqual(unreadUiCheck.dockBtns, baselineLayout.dockBtns, "bottom dock buttons must be unchanged");
-    assert.equal(unreadUiCheck.dockHeight, baselineLayout.dockHeight, "bottom dock height must be unchanged");
-    assert.equal(unreadUiCheck.cardToDockGap, baselineLayout.cardToDockGap, "card-to-dock gap must be unchanged");
-    assert.equal(unreadUiCheck.ctaToDockGap, baselineLayout.ctaToDockGap, "CTA-to-dock gap must be unchanged");
+    assert.equal(unreadUiCheck.bubbleBg, "rgba(0, 0, 0, 0)", "speech bubble must have no circular background fill");
+    assert.equal(unreadUiCheck.bubbleShadow, "none", "speech bubble must have no circular box-shadow");
+    assert.equal(unreadUiCheck.bubbleRadius, "0px", "speech bubble container must not be circular");
+    assert.ok(unreadUiCheck.dotClearancePx >= 2, `orange dot clearance ${unreadUiCheck.dotClearancePx}px < 2px`);
+    assert.equal(unreadUiCheck.overflowPage, 0, "0px overflow on mobile");
+    assert.deepEqual(unreadUiCheck.dockBtns, baselineLayout.dockBtns, "bottom dock buttons unchanged");
+    assert.equal(unreadUiCheck.dockHeight, baselineLayout.dockHeight, "bottom dock height unchanged");
+    assert.equal(unreadUiCheck.cardToDockGap, baselineLayout.cardToDockGap, "card-to-dock gap unchanged");
+    assert.equal(unreadUiCheck.ctaToDockGap, baselineLayout.ctaToDockGap, "CTA-to-dock gap unchanged");
 
-    // Capture cui01: Mobile Light (393x852 @2x = 786x1704)
-    const cui01 = saveCleanPng(join(SHOTS, "cui01-unread-chip-rail-mobile-light.png"), await page.screenshot({ type: "png" }));
-    assert.deepEqual(cui01, { width: 786, height: 1704 });
+    // Capture cui01: Mobile Light (393x852 @2x = 786x1704, no pill, bare speech-bubble)
+    const p1 = join(SHOTS, "cui01-unread-rail-mobile-light.png");
+    assert.deepEqual(saveCleanPng(p1, await page.screenshot({ type: "png" })), { width: 786, height: 1704 });
+    const red1 = await signalRedShare(page, p1);
+    assert.ok(red1 <= 0.005, `cui01 Signal-Red ${(red1 * 100).toFixed(3)}% > 0.50%`);
+    redRatios["cui01"] = `${(red1 * 100).toFixed(3)}%`;
 
     // Switch to Dark & capture cui02
     await page.evaluate(() => {
@@ -460,8 +488,11 @@ async function main(): Promise<void> {
       w.swipedeckPrefs?.set({ scheme: "ink", mode: "dark" });
     });
     await sleep(120);
-    const cui02 = saveCleanPng(join(SHOTS, "cui02-unread-chip-rail-mobile-dark.png"), await page.screenshot({ type: "png" }));
-    assert.deepEqual(cui02, { width: 786, height: 1704 });
+    const p2 = join(SHOTS, "cui02-unread-rail-mobile-dark.png");
+    assert.deepEqual(saveCleanPng(p2, await page.screenshot({ type: "png" })), { width: 786, height: 1704 });
+    const red2 = await signalRedShare(page, p2);
+    assert.ok(red2 <= 0.005, `cui02 Signal-Red ${(red2 * 100).toFixed(3)}% > 0.50%`);
+    redRatios["cui02"] = `${(red2 * 100).toFixed(3)}%`;
 
     // Back to Light for multi-session dialog verification & cui03
     await page.evaluate(() => {
@@ -470,8 +501,8 @@ async function main(): Promise<void> {
     });
     await sleep(120);
 
-    // 2. Tap the quiet unread chip (1-tap jump!) -> opens デザイン確認 automatically & shows multi-session `●` dot for Home
-    await page.locator("#chatUnreadChip").tap();
+    // 2. Tap AtlasBot directly on the Bot rail -> auto-opens latest unread ("デザイン確認") + shows multi-session `●` dot for Home
+    await page.locator('[data-testid="bot-led-AtlasBot"]').tap();
     await page.waitForSelector("#agentDialog[open]");
     await page.getByText("モバイル余白とヘッダー配置の調整を完了しました。", { exact: true }).waitFor();
     await page.waitForSelector('[data-testid="agent-channel-unread-dot"]:not([hidden])');
@@ -484,57 +515,62 @@ async function main(): Promise<void> {
         value: o.value,
         text: o.textContent ?? "",
       }));
-      return {
-        title,
-        dotHidden: dot.hidden,
-        dotRect: dot.getBoundingClientRect(),
-        opts,
-      };
+      return { title, dotHidden: dot.hidden, dotRect: dot.getBoundingClientRect(), opts };
     });
-    assert.equal(multiDotCheck.title, "デザイン確認", "1-tap must open latest unread session");
-    assert.equal(multiDotCheck.dotHidden, false, "multi-session unread dot must be visible while Home is still unread");
-    assert.ok(multiDotCheck.dotRect.width >= 6 && multiDotCheck.dotRect.height >= 6, "dot must be rendered");
-    assert.ok(multiDotCheck.opts.some((o) => o.text.startsWith("● ") && o.text.includes("Home")), `Home option must have ● prefix: ${JSON.stringify(multiDotCheck.opts)}`);
+    assert.equal(multiDotCheck.title, "デザイン確認", "rail tap must open latest unread session");
+    assert.equal(multiDotCheck.dotHidden, false, "multi-session unread dot must be visible while Home is unread");
+    assert.ok(multiDotCheck.dotRect.width >= 6 && multiDotCheck.dotRect.height >= 6);
+    assert.ok(multiDotCheck.opts.some((o) => o.text.startsWith("● ") && o.text.includes("Home")));
 
-    // Capture cui03: Multi-session dot in Agent Chat (Mobile Light)
-    const cui03 = saveCleanPng(join(SHOTS, "cui03-multi-session-dot-mobile-light.png"), await page.screenshot({ type: "png" }));
-    assert.deepEqual(cui03, { width: 786, height: 1704 });
+    const p3 = join(SHOTS, "cui03-multi-session-dot-mobile-light.png");
+    assert.deepEqual(saveCleanPng(p3, await page.screenshot({ type: "png" })), { width: 786, height: 1704 });
+    const red3 = await signalRedShare(page, p3);
+    assert.ok(red3 <= 0.005, `cui03 Signal-Red ${(red3 * 100).toFixed(3)}% > 0.50%`);
+    redRatios["cui03"] = `${(red3 * 100).toFixed(3)}%`;
 
-    // 3. Switch to Home session -> marks Home read -> `●` dot, top chip, and rail badge ALL disappear!
+    // 3. Switch to Home session -> marks Home read -> `●` dot and rail speech-bubble both disappear
     await page.locator("#agentChannel").selectOption(homeCh.key);
     await page.getByText("ホーム側の監視設定は問題なく稼働中です。", { exact: true }).waitFor();
     await page.waitForSelector('[data-testid="agent-channel-unread-dot"][hidden]', { state: "hidden" });
-    await page.waitForSelector("#chatUnreadBar[hidden]", { state: "hidden" });
-    assert.equal(await page.locator('[data-testid="bot-unread-badge"]').count(), 0, "rail badge must clear once all sessions read");
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="bot-unread-badge"]').length === 0);
     const optsAfterRead = await page.locator("#agentChannel option").allTextContents();
-    assert.ok(optsAfterRead.every((o) => !o.startsWith("● ")), `no ● prefix should remain: ${JSON.stringify(optsAfterRead)}`);
+    assert.ok(optsAfterRead.every((o) => !o.startsWith("● ")));
 
     await page.locator("#agentClose").tap();
     await page.waitForSelector("#agentDialog", { state: "hidden" });
 
-    // 4. Single unread session (RelayBot): tapping Bot on rail auto-opens unread session, clears read, and NEVER shows `●` dot
-    const relayThread = await page.evaluate(
+    // 4. Lane A P2 regression guard: reply arrives while viewing History tab -> MUST stay unread until switching to Messages tab
+    await page.locator('[data-testid="bot-led-RelayBot"]').tap();
+    await page.waitForSelector("#agentDialog[open]");
+    await page.waitForSelector("#agentDraft:visible");
+    const relayKey = await page.evaluate(
       async ({ token, agent }) => {
         const r = await fetch("/api/agent/thread", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": token },
           body: JSON.stringify({ agent }),
         });
-        return r.json();
+        return (await r.json()).selected as string;
       },
       { token: csrf, agent: RELAY },
     );
-    const relayKey = relayThread.selected as string;
     await sendMsg(RELAY, relayKey, "保持期間の件、確認お願いします");
-    entriesByChat[relayHomeId]!.push({ kind: "message", role: "assistant", text: "30日間で設定案を用意しました。" });
-    await page.waitForSelector('#chatUnreadBar:not([hidden]) [data-testid="chat-unread-chip"][data-unread-count="1"]', { timeout: 8_000 });
-    await page.waitForSelector('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]', { timeout: 5_000 });
+    // Switch to History tab BEFORE the reply arrives!
+    await page.locator("#agentHistory").tap();
+    assert.equal(await page.locator("#agentHistory").getAttribute("aria-pressed"), "true");
 
-    await page.locator('[data-testid="bot-led-RelayBot"]').tap();
-    await page.waitForSelector("#agentDialog[open]");
+    // Reply arrives while user is on History tab; refresh triggers POST /api/agent/thread with markRead: false
+    entriesByChat[relayHomeId]!.push({ kind: "message", role: "assistant", text: "30日間で設定案を用意しました。" });
+    await page.locator("#agentRefresh").tap();
+    await page.waitForSelector('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]', { timeout: 6_000 });
+    const unreadOnHistory = await page.evaluate(async () => (await (await fetch("/api/agent/unread?sync=0")).json()).totalUnread as number);
+    assert.equal(unreadOnHistory, 1, "reply arriving on History tab must NOT be auto-marked read");
+
+    // Now switch to Messages tab -> reply displays & unread immediately clears!
+    await page.locator("#agentMessages").tap();
     await page.getByText("30日間で設定案を用意しました。", { exact: true }).waitFor();
-    assert.equal(await page.locator('[data-testid="agent-channel-unread-dot"]').isHidden(), true, "single unread session must NOT show ● dot");
-    await page.waitForSelector("#chatUnreadBar[hidden]", { state: "hidden" });
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="bot-unread-badge"]').length === 0, { timeout: 5_000 });
+    assert.equal(await page.locator('[data-testid="agent-channel-unread-dot"]').isHidden(), true, "single unread session must not show ● dot");
     await page.locator("#agentClose").tap();
     await page.waitForSelector("#agentDialog", { state: "hidden" });
 
@@ -544,14 +580,13 @@ async function main(): Promise<void> {
     assert.equal(statSync(readStateFile).mode & 0o777, 0o600, "chat-read-state.json must be 0o600");
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForSelector("body[data-ready] #card:visible");
-    await sleep(300);
-    assert.equal(await page.locator("#chatUnreadBar").isHidden(), true, "read state must persist across reload");
+    await sleep(250);
     assert.equal(await page.locator('[data-testid="bot-unread-badge"]').count(), 0, "rail badge must remain clear after reload");
 
-    // 6. Trigger fresh unread reply for 16-theme audit + 360px overflow + Desktop screenshot
+    // 6. Trigger fresh unread reply for 16-theme WCAG/shape audit + 360px overflow + Desktop screenshot
     await sendMsg(ATLAS, designCh.key, "最終確認お願いします");
     entriesByChat[atlasDesignId]!.push({ kind: "message", role: "assistant", text: "最終確認OKです。いつでも反映できます。" });
-    await page.waitForSelector('#chatUnreadBar:not([hidden]) [data-testid="chat-unread-chip"][data-unread-count="1"]', { timeout: 8_000 });
+    await page.waitForSelector('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-badge"]', { timeout: 8_000 });
 
     type ThemeVariant = { id: string; url: string; mode?: "light" | "dark" };
     const variants: ThemeVariant[] = [
@@ -572,20 +607,24 @@ async function main(): Promise<void> {
           w.swipedeckPrefs?.set({ scheme: "ink", mode: m });
         }, v.mode);
       }
-      await page.waitForSelector('#chatUnreadBar:not([hidden]) [data-testid="chat-unread-chip"]', { timeout: 5_000 });
       await page.waitForSelector('[data-testid="bot-unread-badge"]', { timeout: 5_000 });
       await sleep(60);
 
       const a = await auditUnreadInCurrentTheme(page, v.id);
       audits.push(a);
+      assert.equal(a.hasUnreadPill, false, `${v.id}: unread pill must not exist`);
       assert.equal(a.overflowPage, 0, `${v.id}: page overflow ${a.overflowPage}px`);
-      assert.ok(a.minContrast >= 4.5, `${v.id}: WCAG AA contrast failed: ${a.worstElement}`);
-      assert.ok(a.chipTapHeight >= 44, `${v.id}: chip tap height ${a.chipTapHeight}px < 44px`);
+      assert.equal(a.bubbleBg, "rgba(0, 0, 0, 0)", `${v.id}: bubble must have transparent background`);
+      assert.equal(a.bubbleShadow, "none", `${v.id}: bubble must have no box-shadow`);
+      assert.ok(a.bubbleContrast >= 4.5, `${v.id}: bubble WCAG AA failed (${a.bubbleContrast.toFixed(2)}:1)`);
+      assert.ok(a.dotClearancePx >= 2, `${v.id}: orange dot clearance ${a.dotClearancePx}px < 2px`);
       assert.equal(a.dockBtnCount, 4, `${v.id}: dock must have 4 buttons`);
       if (v.id === "eight" || v.id === "terminal") {
-        for (const [elName, rad] of Object.entries(a.retroRadii)) {
-          assert.equal(rad, "0px", `${v.id}: ${elName} expected 0px radius, got ${rad}`);
-        }
+        assert.equal(a.sharpPathVisible, true, `${v.id}: sharp speech-bubble path must be visible`);
+        assert.equal(a.roundPathVisible, false, `${v.id}: round speech-bubble path must be hidden`);
+      } else {
+        assert.equal(a.roundPathVisible, true, `${v.id}: round speech-bubble path must be visible`);
+        assert.equal(a.sharpPathVisible, false, `${v.id}: sharp speech-bubble path must be hidden`);
       }
     }
 
@@ -598,7 +637,7 @@ async function main(): Promise<void> {
     assert.deepEqual(errors, [], `mobile page errors: ${errors.join("; ")}`);
     await mobileCtx.close();
 
-    // 7. Desktop 1440×900 @2x Light screenshot (cui04) + cross-client sync check
+    // 7. Desktop 1440×900 @2x Light screenshot (cui04) + cross-client SSE sync check
     const desktopCtx = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       screen: { width: 1440, height: 900 },
@@ -620,48 +659,47 @@ async function main(): Promise<void> {
       const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme: string; mode: string }) => void } };
       w.swipedeckPrefs?.set({ scheme: "ink", mode: "light" });
     });
-    await dPage.waitForSelector('#chatUnreadBar:not([hidden]) [data-testid="chat-unread-chip"]', { timeout: 5_000 });
     await dPage.waitForSelector('[data-testid="bot-unread-badge"]', { timeout: 5_000 });
     await dPage.evaluate(() => document.fonts.ready);
     await sleep(120);
 
     const dAudit = await auditUnreadInCurrentTheme(dPage, "desktop-1440-light");
+    assert.equal(dAudit.hasUnreadPill, false, "desktop must have no unread pill");
     assert.equal(dAudit.overflowPage, 0, `desktop overflow: ${dAudit.overflowPage}px`);
-    assert.ok(dAudit.minContrast >= 4.5, `desktop WCAG AA failed: ${dAudit.worstElement}`);
-    assert.ok(dAudit.chipTapHeight >= 44, `desktop chip tap height ${dAudit.chipTapHeight} < 44px`);
+    assert.ok(dAudit.bubbleContrast >= 4.5, `desktop WCAG AA failed (${dAudit.bubbleContrast.toFixed(2)}:1)`);
+    assert.equal(dAudit.bubbleBg, "rgba(0, 0, 0, 0)");
 
-    // Verify no overlap between header/ledbar and chatUnreadBar on desktop
-    const desktopPlacement = await dPage.evaluate(() => {
-      const top = document.querySelector<HTMLElement>(".top")!.getBoundingClientRect();
-      const bar = document.getElementById("chatUnreadBar")!.getBoundingClientRect();
-      return { topBottom: Math.round(top.bottom), barTop: Math.round(bar.top) };
-    });
-    assert.ok(desktopPlacement.barTop >= desktopPlacement.topBottom, `desktop unread bar overlaps header: ${JSON.stringify(desktopPlacement)}`);
+    const p4 = join(SHOTS, "cui04-unread-desktop-light.png");
+    assert.deepEqual(saveCleanPng(p4, await dPage.screenshot({ type: "png" })), { width: 2880, height: 1800 });
+    const red4 = await signalRedShare(dPage, p4);
+    assert.ok(red4 <= 0.005, `cui04 Signal-Red ${(red4 * 100).toFixed(3)}% > 0.50%`);
+    redRatios["cui04"] = `${(red4 * 100).toFixed(3)}%`;
 
-    const cui04 = saveCleanPng(join(SHOTS, "cui04-unread-desktop-light.png"), await dPage.screenshot({ type: "png" }));
-    assert.deepEqual(cui04, { width: 2880, height: 1800 });
-
-    // Cross-client SSE sync: mark read via server API from another client -> desktop tab clears automatically!
+    // Cross-client SSE sync: mark read via server API -> desktop rail badge clears automatically!
     const dToken = await dPage.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="swipedeck-token"]')?.content ?? "");
     const markRes = await fetch(`${baseUrl}/api/agent/read`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-SwipeDeck-Token": dToken,
-        Origin: baseUrl,
-      },
+      headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": dToken, Origin: baseUrl },
       body: JSON.stringify({ channelKey: designCh.key }),
     });
     assert.equal(markRes.status, 200);
-    await dPage.waitForSelector("#chatUnreadBar[hidden]", { state: "hidden", timeout: 5_000 });
-    assert.equal(await dPage.locator('[data-testid="bot-unread-badge"]').count(), 0, "SSE must clear badge on other client");
+    await dPage.waitForFunction(() => document.querySelectorAll('[data-testid="bot-unread-badge"]').length === 0, { timeout: 5_000 });
 
     assert.deepEqual(dErrors, [], `desktop page errors: ${dErrors.join("; ")}`);
     await desktopCtx.close();
 
-    const minAll = Math.min(...audits.map((a) => a.minContrast));
+    // Verify strictly 4 refreshed screenshots exist
+    const savedFiles = readdirSync(SHOTS).sort();
+    assert.deepEqual(savedFiles, [
+      "cui01-unread-rail-mobile-light.png",
+      "cui02-unread-rail-mobile-dark.png",
+      "cui03-multi-session-dot-mobile-light.png",
+      "cui04-unread-desktop-light.png",
+    ]);
+
+    const minAll = Math.min(...audits.map((a) => a.bubbleContrast));
     console.log(
-      `PASS chat-unread.e2e.ts: ${audits.length} themes audited (min WCAG=${minAll.toFixed(2)}:1, 0px overflow at 360/393/1440, dock & card-bottom non-regression, 8-Bit/Terminal 0px corners, SSE cross-client sync, 4 @2x PNGs saved).`,
+      `PASS chat-unread.e2e.ts (Round 2): ${audits.length} themes audited (min WCAG=${minAll.toFixed(2)}:1, 0px overflow at 360/393/1440, 0px vertical shift, no circular badge, no unread pill, History-tab guard, 8-Bit/Terminal sharp bubble, Signal-Red=${JSON.stringify(redRatios)}, 4 @2x PNGs saved).`,
     );
   } finally {
     await browser?.close();

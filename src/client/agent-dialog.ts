@@ -37,6 +37,7 @@ interface DialogOptions {
   sound: () => void;
   getUnread?: () => ChatUnreadSummary;
   onViewedChannel?: (channelKey: string) => void;
+  onHistorySync?: () => void;
   onMarkChannelRead?: (channelKey: string, readAt?: number) => void;
 }
 const text = (cls: string, value: string) => {
@@ -83,6 +84,7 @@ export function initAgentDialog(d: DialogOptions) {
   let origin: ChatQuery | undefined;
   let data: AgentThread | undefined;
   let history = false;
+  let unseenWhileInHistory = false;
   let generation = 0;
   let timer: number | undefined;
   let lastFeed = "";
@@ -228,7 +230,8 @@ export function initAgentDialog(d: DialogOptions) {
   async function read(key?: string, background = false) {
     if (!origin || !dialog.open) return;
     const version = ++generation;
-    const query: ChatQuery & { markRead?: boolean } = {...origin, channel: key, ...(history ? { markRead: false } : {})};
+    const shouldMarkRead = !history && !document.hidden;
+    const query: ChatQuery & { markRead?: boolean } = {...origin, channel: key, ...(!shouldMarkRead ? { markRead: false } : {})};
     clearTimeout(timer);
     fetching = true;
     if (!background) {
@@ -246,14 +249,22 @@ export function initAgentDialog(d: DialogOptions) {
       refresh.setAttribute("aria-busy","true");
     }
     try {
+      const prevAgentAt = data && data.selected === key ? latestMessageAt(data.messages.filter(m => m.role === "agent")) : 0;
       const result = viewing === "sample" ? await openSample(query) :
         await apiPost<AgentThread>("/api/agent/thread",query,{keepalive:false});
       if (!dialog.open || generation !== version || origin.agent !== query.agent) return;
       if (result.agent !== query.agent || (key && result.selected && key !== result.selected)) throw Error();
       const oldKey = draftKey();
       data = result;
-      if (viewing === "live" && data.selected && !history) {
-        d.onViewedChannel?.(data.selected);
+      if (viewing === "live" && data.selected) {
+        if (!history && !document.hidden && shouldMarkRead) {
+          unseenWhileInHistory = false;
+          d.onViewedChannel?.(data.selected);
+        } else if (history) {
+          const nextAgentAt = latestMessageAt(data.messages.filter(m => m.role === "agent"));
+          if (nextAgentAt > prevAgentAt) unseenWhileInHistory = true;
+          d.onHistorySync?.();
+        }
       }
       renderChannelOptions(!background);
       const k = draftKey();
@@ -344,6 +355,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (dialog.open) return;
     origin = {agent,cardId:card?.id,eventId:card?.eventId};
     history = false;
+    unseenWhileInHistory = false;
     viewing = d.demo() ? "sample" : "live";
     $("agentName").textContent = agent;
     $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
@@ -373,6 +385,7 @@ export function initAgentDialog(d: DialogOptions) {
     ++generation;
     clearTimeout(timer);
     data = origin = undefined;
+    unseenWhileInHistory = false;
     draft.value = "";
     $("agentChannelUnreadDot").hidden = true;
     $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
@@ -389,10 +402,14 @@ export function initAgentDialog(d: DialogOptions) {
   select.addEventListener("change",()=>{if (select.value) void read(select.value);});
   $("agentHistory").addEventListener("click",()=>{history=true;paintFeed(true);});
   $("agentMessages").addEventListener("click",()=>{
+    const wasHistory = history;
     history=false;
     paintFeed(true);
-    if (viewing === "live" && data?.selected && isChannelUnread(d.getUnread?.(), data.selected)) {
+    if (viewing === "live" && data?.selected && (isChannelUnread(d.getUnread?.(), data.selected) || (wasHistory && unseenWhileInHistory))) {
+      unseenWhileInHistory = false;
       d.onMarkChannelRead?.(data.selected, latestMessageAt(data.messages));
+    } else {
+      unseenWhileInHistory = false;
     }
   });
   draft.maxLength = CHAT_TEXT_MAX;

@@ -357,12 +357,57 @@ describe("API security, lightweight Orca sync, and Inbox/Orca unread flow", () =
     }
   });
 
-  test("zero innerHTML in client unread & rail modules", () => {
+  test("POST /api/agent/thread with markRead=false (History tab) preserves unread until explicit read", async () => {
+    const { app, fixture, call } = makeHarness();
+    try {
+      const thread = (await call("/api/agent/thread", { body: { agent: "AtlasBot" } })).data as AgentThread;
+      const sideChannel = thread.channels.find((c) => c.title === "デザイン確認")!;
+      await call("/api/agent/message", {
+        body: { agent: "AtlasBot", channel: sideChannel.key, text: "履歴閲覧中のテスト", requestId: "req-hist-001", confirmSend: true },
+      });
+
+      fixture.reads["chat-side"] = {
+        orcaSessionId: "chat-side",
+        kind: "chat",
+        state: "done",
+        entries: [
+          { kind: "message", role: "user", text: "履歴閲覧中のテスト" },
+          { kind: "message", role: "assistant", text: "履歴タブ閲覧中に届いた返信です。" },
+        ],
+      };
+
+      // Reading thread with markRead: false syncs the reply but MUST NOT clear unread
+      const whileOnHistory = await call("/api/agent/thread", {
+        body: { agent: "AtlasBot", channel: sideChannel.key, markRead: false },
+      });
+      expect(whileOnHistory.status).toBe(200);
+      expect(whileOnHistory.data.messages.some((m: { role: string }) => m.role === "agent")).toBe(true);
+
+      const unreadDuringHistory = await call("/api/agent/unread?sync=0");
+      expect(unreadDuringHistory.data.totalUnread).toBe(1);
+      expect(unreadDuringHistory.data.byChannel[sideChannel.key]?.unreadCount).toBe(1);
+
+      // Switching back to Messages tab triggers POST /api/agent/read -> clears immediately
+      const cleared = await call("/api/agent/read", { body: { channelKey: sideChannel.key } });
+      expect(cleared.status).toBe(200);
+      expect(cleared.data.unread.totalUnread).toBe(0);
+    } finally {
+      app.inbox?.dispose();
+    }
+  });
+
+  test("zero innerHTML and no removed unread pill markup in client unread & rail modules", () => {
     const files = ["src/client/chat-unread.ts", "src/client/rail.ts", "src/client/agent-dialog.ts"];
     for (const rel of files) {
       const src = readFileSync(rel, "utf8");
       expect(src).not.toMatch(/\.innerHTML\s*=/);
       expect(src).not.toMatch(/insertAdjacentHTML/);
     }
+    const html = readFileSync("src/client/index.template.html", "utf8");
+    const css = readFileSync("src/client/styles/56-chat-unread.css", "utf8");
+    expect(html).not.toContain("chatUnreadBar");
+    expect(html).not.toContain("chatUnreadChip");
+    expect(css).not.toContain(".chat-unread-bar");
+    expect(css).not.toContain(".chat-unread-chip");
   });
 });

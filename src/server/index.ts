@@ -999,9 +999,12 @@ export function createApp(opts: AppOptions = {}): App {
         if (demoMode || !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
         const body = await readJson<Record<string, unknown>>(req);
         if (path === "/api/agent/thread") {
+          const beforeSig = chatUnread.signature();
           const thread = await agentChat.read(body);
           if (thread.selected && body.markRead !== false) {
             chatUnread.markChannelViewed(thread.selected, thread.messages);
+          } else if (chatUnread.signature() !== beforeSig) {
+            events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "sync" });
           }
           return json(thread);
         }
