@@ -444,7 +444,7 @@ try {
   );
   await sleep(150);
 
-  // Verify tab bar is completely removed & feed height expanded (~422px)
+  // Verify tab bar is completely removed & modal elevated high with dramatically expanded feed height
   const layoutCheck = await page.evaluate(() => {
     const dialog = document.getElementById("agentDialog")!;
     const top = dialog.querySelector(".thread-top")!;
@@ -452,6 +452,7 @@ try {
     const histBtn = document.getElementById("agentHistory")!;
     const closeBtn = document.getElementById("agentClose")!;
     const histBar = document.getElementById("agentHistoryBar")!;
+    const dr = dialog.getBoundingClientRect();
     const hr = histBtn.getBoundingClientRect();
     const cr = closeBtn.getBoundingClientRect();
     return {
@@ -463,7 +464,8 @@ try {
       ariaLabel: histBtn.getAttribute("aria-label") ?? "",
       title: histBtn.getAttribute("title") ?? "",
       histBarHidden: histBar.hidden,
-      dialogH: Math.round(dialog.getBoundingClientRect().height),
+      dialogTop: Math.round(dr.top),
+      dialogH: Math.round(dr.height),
       topH: Math.round(top.getBoundingClientRect().height),
       feedH: Math.round(feed.getBoundingClientRect().height),
       histW: Math.round(hr.width),
@@ -483,7 +485,9 @@ try {
   assert.ok(layoutCheck.ariaLabel.length > 0, "history icon needs aria-label");
   assert.ok(layoutCheck.title.length > 0, "history icon needs title");
   assert.equal(layoutCheck.histBarHidden, true, "history bar must stay hidden in messages view");
-  assert.ok(layoutCheck.feedH >= 405, `expanded feed height expected >= 405px, got ${layoutCheck.feedH}px`);
+  assert.ok(layoutCheck.dialogTop >= 24 && layoutCheck.dialogTop <= 110, `mobile modal top edge must be elevated (24..110px), got ${layoutCheck.dialogTop}px`);
+  assert.ok(layoutCheck.dialogH >= 720, `mobile modal height must be >= 720px, got ${layoutCheck.dialogH}px`);
+  assert.ok(layoutCheck.feedH >= 600, `expanded feed height expected >= 600px, got ${layoutCheck.feedH}px`);
   assert.ok(layoutCheck.histW >= 44 && layoutCheck.histH >= 44, `history icon tap area must be >=44x44, got ${layoutCheck.histW}x${layoutCheck.histH}`);
   assert.ok(layoutCheck.histLeftOfClose && layoutCheck.gap >= 4, `history icon must sit cleanly left of close (gap=${layoutCheck.gap}px)`);
 
@@ -640,7 +644,26 @@ try {
   await page.locator("#agentHistoryBack").tap();
   await page.waitForSelector('#agentDialog[data-view="messages"] #agentDraft:visible');
 
-  await page.locator("#agentClose").tap();
+  // Verify virtual-keyboard compact viewport keeps header & composer strictly inside viewport
+  await page.setViewportSize({ width: 393, height: 480 });
+  await sleep(100);
+  const kbFit = await page.evaluate(() => {
+    const d = document.getElementById("agentDialog")!.getBoundingClientRect();
+    const top = document.querySelector("#agentDialog .thread-top")!.getBoundingClientRect();
+    const inp = document.getElementById("agentInput")!.getBoundingClientRect();
+    return {
+      dialogTop: Math.round(d.top),
+      topInside: top.top >= 0 && top.bottom <= window.innerHeight,
+      inputInside: inp.top >= top.bottom && inp.bottom <= window.innerHeight + 1,
+    };
+  });
+  assert.equal(kbFit.topInside, true, `keyboard viewport header must stay inside viewport: ${JSON.stringify(kbFit)}`);
+  assert.equal(kbFit.inputInside, true, `keyboard viewport composer must stay inside viewport: ${JSON.stringify(kbFit)}`);
+  await page.setViewportSize({ width: 393, height: 852 });
+  await sleep(300);
+
+  // Verify tapping the top breathing scrim gap above #agentDialog dismisses the modal cleanly
+  await page.mouse.click(196, 20);
   await page.waitForSelector("#agentDialog", { state: "hidden" });
 
   // Verify read-only/offline agent (ArchiveBot: 0 channels, 1 history record) opens cleanly in history view,
@@ -776,6 +799,13 @@ try {
   assert.ok(desktopAudit.histW >= 44 && desktopAudit.histH >= 44);
   assert.ok(desktopAudit.minContrast >= 4.5, `desktop contrast failed: ${desktopAudit.worstElement}`);
   assert.equal(desktopAudit.overflow, 0, `desktop overflow=${desktopAudit.overflow}px`);
+  const desktopBox = await dPage.evaluate(() => {
+    const r = document.getElementById("agentDialog")!.getBoundingClientRect();
+    return { top: Math.round(r.top), height: Math.round(r.height) };
+  });
+  console.log("Desktop 1440x900 modal metrics:", desktopBox);
+  assert.ok(desktopBox.height >= 720 && desktopBox.height <= 852, `desktop modal height expected 720..852px, got ${desktopBox.height}px`);
+  assert.ok(desktopBox.top >= 24, `desktop modal top breathing margin expected >= 24px, got ${desktopBox.top}px`);
 
   const ah05Path = join(SHOTS, "ah05-chat-desktop-light.png");
   const ah05Dim = saveCleanPng(ah05Path, await dPage.screenshot({ type: "png" }));

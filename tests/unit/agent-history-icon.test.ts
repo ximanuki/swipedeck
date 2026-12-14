@@ -58,6 +58,8 @@ describe("Item #382: Agent Chat header history icon structure & i18n", () => {
     expect(css).toContain('html:is([data-design="eight"], [data-design="terminal"])');
     expect(css).toContain(".thread-close");
     expect(css).toContain("border-radius: 0");
+    expect(css).toContain("min(94dvh");
+    expect(css).toContain("min(86dvh");
     expect(agentCss).not.toContain(".thread-tabs");
     expect(agentCss).not.toContain(".thread-update");
   });

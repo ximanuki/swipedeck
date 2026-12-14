@@ -1,12 +1,31 @@
 /* =========================================================================
-   ITEM #382: AGENT CHAT HEADER HISTORY ICON (OPTION 3)
+   ITEM #382: AGENT CHAT HEADER HISTORY ICON (OPTION 3) & ELEVATED SHEET (R3)
    Replaces the ~41px "メッセージ | 回答履歴" tab bar with a minimal 44x44px
-   top-right history icon next to Close, giving +41-42px vertical breathing
-   room to the message feed and wiring Bot history rows directly into
-   Item #372's Markdown history detail sheet.
+   top-right history icon next to Close, elevates the #agentDialog modal top
+   edge so bubbles/attachments/history/worker banners breathe generously on
+   mobile & desktop, and wires Bot history rows directly into Item #372's
+   Markdown history detail sheet.
    Honors all 15 themes (16 variants, incl. 8-Bit / Terminal 0px sharp),
    WCAG AA >= 4.5:1 contrast, and 0px horizontal overflow (360/393/1440px).
    ========================================================================= */
+
+/* Round 3: Elevate mobile sheet top edge (~52px top gap right below topbar / ~800px height on 393x852)
+   while keeping clean backdrop-dismiss breathing room and Android/iOS visualViewport safety */
+@media (max-width: 899px) {
+  #agentDialog {
+    bottom: var(--keyboard, 0px);
+    height: min(94dvh, calc(var(--viewport, 100dvh) - max(52px, env(safe-area-inset-top) + 16px)));
+    min-height: min(320px, calc(var(--viewport, 100dvh) - max(24px, env(safe-area-inset-top) + 12px)));
+    max-height: calc(var(--viewport, 100dvh) - max(24px, env(safe-area-inset-top) + 12px));
+  }
+}
+
+@media (min-width: 900px) {
+  #agentDialog {
+    height: min(86dvh, 840px, calc(100dvh - 48px));
+    max-height: calc(100dvh - 48px);
+  }
+}
 
 #agentDialog .thread-top {
   padding: 12px 10px 10px 16px;
