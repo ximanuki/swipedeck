@@ -30,6 +30,7 @@ import {
   type ClarifyRequest,
 } from "./card-core";
 import { isValidBotName } from "../shared/bot-name";
+import { mergeBotWorkers } from "../shared/rail-motion";
 import { REASON_JA } from "../shared/clarify";
 import { fromErabo } from "./erabo";
 import type { EraboBrief } from "../shared/types";
@@ -1076,7 +1077,18 @@ export class GenericInbox {
     for (const a of [...this.asks.values()].sort((x, y) => x.itemNumber - y.itemNumber)) {
       if (a.status === "pending") counts.set(a.agent, (counts.get(a.agent) ?? 0) + 1);
     }
-    return [...counts].map(([name, n]) => ({ id: `inbox:${name}`, name, paused: false, chats: 0, needsYou: n, inProgress: 0, led: "needs-you" as const }));
+    return [...counts].map(([name, n]) => ({
+      id: `inbox:${name}`,
+      name,
+      paused: false,
+      chats: 0,
+      needsYou: n,
+      inProgress: 0,
+      led: "needs-you" as const,
+      selfWorking: false,
+      workerCount: 0,
+      workers: [],
+    }));
   }
 
   // ---- create / cancel -----------------------------------------------------
@@ -1342,16 +1354,32 @@ export function parseInboxListLimit(raw: string | null): number | undefined {
   return Math.min(Math.max(1, n), INBOX_LIST_LIMIT_MAX);
 }
 
-/** Merges Orca bots and inbox agents by name (counts add up), keeping Orca order first. */
+/** Merges Orca bots and inbox agents by name (counts and worker summaries combine), keeping Orca order first. */
 export function mergeBots(orca: BotStatus[], inbox: BotStatus[]): BotStatus[] {
-  const out = orca.map((b) => ({ ...b }));
+  const out = orca.map((b) => ({
+    ...b,
+    ...(b.workers ? { workers: b.workers.map((w) => ({ ...w })) } : {}),
+  }));
   for (const ib of inbox) {
     const same = out.find((b) => b.name === ib.name);
     if (same) {
       same.needsYou += ib.needsYou;
+      same.inProgress = Math.max(same.inProgress, ib.inProgress);
+      if (ib.selfWorking === true) same.selfWorking = true;
+      else if (same.selfWorking === undefined && typeof ib.selfWorking === "boolean") same.selfWorking = ib.selfWorking;
+      const mergedWorkers = mergeBotWorkers(same.workers, ib.workers);
+      const count = Math.max(same.workerCount ?? 0, ib.workerCount ?? 0, mergedWorkers.length);
+      if (same.workerCount !== undefined || ib.workerCount !== undefined || mergedWorkers.length > 0) {
+        same.workerCount = count;
+        same.workers = mergedWorkers;
+      }
       if (same.needsYou > 0) same.led = "needs-you";
+      else if (!same.paused && (same.inProgress > 0 || same.selfWorking === true || (same.workerCount ?? 0) > 0)) same.led = "in-progress";
     } else {
-      out.push({ ...ib });
+      out.push({
+        ...ib,
+        ...(ib.workers ? { workers: ib.workers.map((w) => ({ ...w })) } : {}),
+      });
     }
   }
   return out;

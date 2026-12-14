@@ -548,7 +548,7 @@ export function createApp(opts: AppOptions = {}): App {
     if (!r || !last || bots.some(b => b.name === last.agent)) return bots;
     const active = !!r.resumedAt && !r.completedAt && !r.issue;
     return [...bots, { id: "codex-desk", name: last.agent, paused: false, chats: 1, needsYou: 0,
-      inProgress: active ? 1 : 0, led: active ? "in-progress" : "idle" }];
+      inProgress: active ? 1 : 0, led: active ? "in-progress" : "idle", selfWorking: active, workerCount: 0, workers: [] }];
   }
   function acknowledge(result: DispatchResult, cardId: string): DispatchResult {
     if (!opts.codexReceipt || !inbox || !result.sent || !cardId.startsWith("inbox:")) return result;

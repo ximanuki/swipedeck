@@ -1,9 +1,12 @@
-// Bot rail beneath the header: ALL + one LED button per bot (needs-you dot, in-progress orbit arc,
-// idle / paused), with edge fades while it overflows horizontally. DOM only (createElement / NS).
+// Bot rail beneath the header: ALL + one LED button per bot (needs-you dot, Proposal B orthogonal
+// working rings: self solid arc / background worker satellite dots / additive both, idle / paused),
+// with edge fades while it overflows horizontally. DOM only (createElement / NS).
 
+import { resolveBotMotion } from "../shared/rail-motion";
 import { avatarImg } from "./avatars";
 import { $ } from "./dom";
 import { getLocale, t } from "./i18n";
+import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
 import type { DeckState } from "./state";
 
 /** The quiet "working in the background" ring around a bot's avatar (SVG via createElementNS only). */
@@ -15,6 +18,7 @@ export function orbitArc(): SVGSVGElement {
   svg.setAttribute("height", "27");
   svg.setAttribute("viewBox", "0 0 28 28");
   svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("data-rail-motion", "self");
   const ring = (stroke: string, width: string) => {
     const c = document.createElementNS(NS, "circle");
     c.setAttribute("cx", "14");
@@ -54,8 +58,10 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   const snapshot: RailSnapshot = railSnapshots.get(ledbar) ?? { key: "", filter: onFilter };
   snapshot.contact = contact;
   snapshot.filter = onFilter;
-  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, entries.map(({bot,count}) =>
-    [bot.name, bot.paused, bot.inProgress, count, bot.avatarUrl, bot.avatarKind])]);
+  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, entries.map(({ bot, count }) => {
+    const m = resolveBotMotion(bot);
+    return [bot.name, bot.paused, bot.inProgress, m.kind, m.workerCount, count, bot.avatarUrl, bot.avatarKind];
+  })]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
   railSnapshots.set(ledbar, snapshot);
@@ -96,34 +102,42 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   let activeBtn: HTMLButtonElement | null = null;
   for (const { bot, count: n } of entries) {
     const isSelected = state.filterBot === bot.name;
-    const led = n > 0 ? "needs-you" : bot.paused ? "paused" : bot.inProgress > 0 ? "in-progress" : "idle";
+    const motion = resolveBotMotion(bot);
+    const working = motion.working;
+    const led = n > 0 ? "needs-you" : bot.paused ? "paused" : (working || bot.inProgress > 0) ? "in-progress" : "idle";
     const b = document.createElement("button");
     b.type = "button";
     b.className = "led";
     // A bot can have a pending question in one session and work in another.
-    const working = !bot.paused && bot.inProgress > 0;
     b.classList.toggle("quiet", n === 0 && !working);
     b.dataset.led = led;
     b.dataset.working = String(working);
+    b.dataset.motion = motion.kind;
+    b.dataset.workers = String(motion.workerCount);
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
     b.setAttribute("aria-pressed", String(isSelected));
-    const statuses = [];
+    const statuses: string[] = [];
     if (n) statuses.push(t("rail.status.needs-you") + " " + t("rail.count", { n }));
-    if (working) statuses.push(t("rail.status.in-progress") + " " + t("rail.count", { n: bot.inProgress }));
+    if (motion.kind === "both") statuses.push(t("rail.status.both", { n: motion.workerCount }));
+    else if (motion.kind === "worker") statuses.push(t("rail.status.worker", { n: motion.workerCount }));
+    else if (motion.kind === "self") statuses.push(t("rail.status.self"));
     if (bot.paused) statuses.push(t("rail.status.paused"));
-    b.title = bot.name + " · " + (statuses.join(" · ") || t("rail.status.idle"));
-    b.setAttribute("aria-label", b.title + t(contact ? "chat.hint" : "rail.filterHint"));
+    const title = bot.name + " · " + (statuses.join(" · ") || t("rail.status.idle"));
+    b.title = title;
+    b.setAttribute("aria-label", title + t(contact ? "chat.hint" : "rail.filterHint"));
     if (contact) {
-      b.setAttribute("aria-haspopup","dialog");
-      b.setAttribute("aria-controls","agentDialog");
-      b.title += t("chat.hint");
+      b.setAttribute("aria-haspopup", "dialog");
+      b.setAttribute("aria-controls", "agentDialog");
+      b.title = title + t("chat.hint");
     }
     const face = document.createElement("span");
     face.className = "led-face";
     const dot = document.createElement("span");
     dot.className = "dot";
     face.append(avatarImg(bot.name, "bot-av-rail"), dot);
-    if (working) face.appendChild(orbitArc());
+    if (motion.kind === "self") face.appendChild(orbitArc());
+    else if (motion.kind === "worker") face.appendChild(workerOrbitSvg());
+    else if (motion.kind === "both") face.appendChild(bothOrbitSvg());
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = bot.name;

@@ -223,6 +223,14 @@ export interface Card {
 
 export type LedState = "needs-you" | "in-progress" | "idle" | "paused";
 
+/** Short, path-free summary of one background worker spawned by a bot. */
+export interface BotWorkerSummary {
+  /** Short human-readable summary label (never a local path or secret). */
+  label: string;
+  itemNumber?: number;
+  state?: string;
+}
+
 /** Where a bot's picture comes from: Orca's mascot art, an uploaded image, an emoji tile, a built-in AI agent icon or a generated initial tile. */
 export type BotAvatarKind = "mascot" | "upload" | "emoji" | "agent" | "fallback";
 
@@ -241,6 +249,12 @@ export interface BotStatus {
   needsYou: number;
   inProgress: number;
   led: LedState;
+  /** Bot itself is actively executing a turn / thinking / replying. */
+  selfWorking?: boolean;
+  /** Number of active background workers spawned by this bot. */
+  workerCount?: number;
+  /** Redacted short summaries of active background workers. */
+  workers?: BotWorkerSummary[];
   avatarUrl?: string;
   avatarColor?: string;
   avatarKind?: BotAvatarKind;

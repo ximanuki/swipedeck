@@ -346,6 +346,22 @@
     <button type="button" aria-pressed="false" id="agentHistory"><span data-i18n="qz.history">回答履歴</span><span id="agentHistoryN"></span></button>
     <button type="button" class="thread-update" id="agentRefresh" aria-label="会話を更新" data-i18n-aria="chat.refresh"><span data-icon="refresh"></span></button>
   </div>
+  <section class="worker-banner" id="agentWorkerBar" data-testid="agent-worker-bar" aria-live="polite" hidden>
+    <div class="worker-banner-row">
+      <div class="worker-banner-icon" id="agentWorkerIcon" aria-hidden="true"></div>
+      <div class="worker-banner-copy">
+        <div class="worker-banner-head">
+          <div class="worker-banner-main" id="agentWorkerMain" data-testid="agent-worker-main"></div>
+          <span class="worker-banner-pill" id="agentWorkerPill" data-testid="agent-worker-pill"></span>
+        </div>
+        <div class="worker-banner-foot">
+          <div class="worker-banner-sub" id="agentWorkerSub" data-testid="agent-worker-sub"></div>
+          <button type="button" class="worker-banner-toggle" id="agentWorkerToggle" data-testid="agent-worker-toggle" aria-expanded="false" aria-controls="agentWorkerList" hidden></button>
+        </div>
+      </div>
+    </div>
+    <ul class="worker-banner-list" id="agentWorkerList" data-testid="agent-worker-list" hidden></ul>
+  </section>
   <div class="thread-feed" id="agentFeed" tabindex="0" role="region" data-i18n-aria="chat.messages" aria-label="メッセージ"></div>
   <form class="thread-editor" id="agentEditor">
     <div id="agentStatus" role="status" class="thread-status"></div>

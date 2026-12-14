@@ -12331,3 +12331,392 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   border-radius: 0;
   corner-shape: round;
 }
+/* =========================================================================
+   Item #374: Bot Rail Proposal B (Orthogonal Solid Ring + Satellite Dots)
+   + Agent Chat Top 2-State Supplement Bar
+   Isolated stylesheet covering all 15 themes (16 variants) with WCAG AA >= 4.5:1.
+   NOTE: Never redeclare --orbit-stroke or --needs-you-orange (kept at 2 declarations
+   in 01-tokens.css per themes.test.ts invariants).
+   ========================================================================= */
+
+:root {
+  --rail-self-stroke: var(--orbit-stroke);
+  --rail-self-track: var(--orbit-track);
+  --rail-worker-dot: #26252B;
+  --rail-worker-track: rgba(0, 0, 0, 0.14);
+  --rail-dot-halo: var(--well);
+  --rail-worker-period: 6.0s;
+  --rail-self-period: 2.4s;
+}
+
+html[data-mode="dark"],
+html[data-surface="dark"] {
+  --rail-worker-dot: #F2F4F7;
+  --rail-worker-track: rgba(255, 255, 255, 0.22);
+}
+
+/* Theme-calibrated ring & satellite tokens (WCAG AA >= 4.5:1 against each theme's .led well) */
+html[data-design="terminal"] {
+  --rail-self-stroke: #92F6B9;
+  --rail-self-track: rgba(146, 246, 185, 0.20);
+  --rail-worker-dot: #92F6B9;
+  --rail-worker-track: rgba(146, 246, 185, 0.22);
+}
+
+html[data-design="eight"] {
+  --rail-self-stroke: #FFDD62;
+  --rail-self-track: rgba(255, 221, 98, 0.22);
+  --rail-worker-dot: #FFDD62;
+  --rail-worker-track: rgba(255, 221, 98, 0.24);
+}
+
+html[data-design="night"] {
+  --rail-self-stroke: #B9F8FF;
+  --rail-self-track: rgba(185, 248, 255, 0.20);
+  --rail-worker-dot: #B9F8FF;
+  --rail-worker-track: rgba(185, 248, 255, 0.22);
+}
+
+html[data-design="sky"] {
+  --rail-self-stroke: #F4F9FD;
+  --rail-self-track: rgba(244, 249, 253, 0.24);
+  --rail-worker-dot: #F6FAFE;
+  --rail-worker-track: rgba(246, 250, 254, 0.26);
+}
+
+html[data-design="marine"] {
+  --rail-self-stroke: #EFF6FC;
+  --rail-self-track: rgba(239, 246, 252, 0.22);
+  --rail-worker-dot: #F2F8FC;
+  --rail-worker-track: rgba(242, 248, 252, 0.24);
+}
+
+html[data-design="mist"] {
+  --rail-self-stroke: #F0F5F3;
+  --rail-self-track: rgba(240, 245, 243, 0.20);
+  --rail-worker-dot: #F2F7F5;
+  --rail-worker-track: rgba(242, 247, 245, 0.22);
+}
+
+html[data-design="onair"] {
+  --rail-self-stroke: #1F1E22;
+  --rail-self-track: rgba(31, 30, 34, 0.14);
+  --rail-worker-dot: #1F1E22;
+  --rail-worker-track: rgba(31, 30, 34, 0.16);
+}
+
+.led[aria-pressed="true"] {
+  --rail-dot-halo: var(--option-selected-bg);
+}
+
+/* Stack Light mobile uses a dark #19191C fill on the pressed .led pill */
+@media (max-width: 899px) {
+  html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app > .ledbar .led[aria-pressed="true"] {
+    --rail-self-stroke: #FFFFFF;
+    --rail-self-track: rgba(255, 255, 255, 0.24);
+    --rail-worker-dot: #FFFFFF;
+    --rail-worker-track: rgba(255, 255, 255, 0.28);
+    --rail-dot-halo: #19191C;
+  }
+}
+
+/* Bottom-right badges (needs-you dot + #375 unread chat bubble) stay strictly above outer rings */
+.led .dot {
+  z-index: 3;
+}
+
+/* Keep working bot motion rings visible on desktop even when demo fallback faces are hidden */
+html[data-scheme="ink"] .ledbar[data-demo] .led[data-working="true"] .led-face:has([data-kind="fallback"]) {
+  display: flex;
+}
+
+/* 31px outer envelope centered on 21px avatar: fits cleanly inside 31px .led pill height */
+.led .orbit-sat,
+.led .orbit-both {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 31px;
+  height: 31px;
+  pointer-events: none;
+  display: block;
+  z-index: 1;
+}
+
+/* Ensure self-only 27px arc inherits theme-calibrated stroke where overridden */
+.led .orbit-arc circle[stroke="var(--orbit-stroke)"] {
+  stroke: var(--rail-self-stroke);
+}
+
+.led .orbit-arc circle[stroke="var(--orbit-track)"] {
+  stroke: var(--rail-self-track);
+}
+
+.orbit-both .orbit-arc-rot,
+.orbit-sat-rot {
+  transform-origin: 16px 16px;
+}
+
+.orbit-both .orbit-arc-rot {
+  animation: orbit-spin var(--rail-self-period) linear infinite;
+}
+
+.orbit-sat-rot {
+  animation: orbit-spin var(--rail-worker-period) linear infinite;
+}
+
+body[data-user-motion="off"] .orbit-sat-rot,
+body[data-user-motion="off"] .orbit-both .orbit-arc-rot,
+body[data-user-motion="off"] .agent-face-ring .orbit-arc-rot {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-sat-rot,
+  .orbit-both .orbit-arc-rot,
+  .agent-face-ring .orbit-arc-rot {
+    animation: none !important;
+  }
+}
+
+/* =========================================================================
+   Agent Chat Header Avatar Ring + Top 2-State Supplement Bar
+   ========================================================================= */
+#agentDialog .thread-top #agentFace {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  overflow: visible;
+}
+
+#agentDialog .agent-face-ring {
+  position: absolute;
+  left: -6px;
+  top: -6px;
+  width: 48px;
+  height: 48px;
+  pointer-events: none;
+  display: block;
+  z-index: 1;
+}
+
+#agentDialog .agent-face-ring .orbit-arc-rot {
+  transform-origin: 16px 16px;
+  animation: orbit-spin var(--rail-self-period) linear infinite;
+}
+
+#agentDialog .worker-banner {
+  flex: none;
+  margin: 10px 14px 0;
+  padding: 9px 11px;
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--chat-low);
+  border: 1px solid var(--chat-edge);
+  color: var(--ink-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  --rail-dot-halo: var(--chat-bg);
+}
+
+#agentDialog .worker-banner[hidden] {
+  display: none;
+}
+
+#agentDialog .worker-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+#agentDialog .worker-banner-icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+#agentDialog .worker-banner-icon svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+
+#agentDialog .worker-banner-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#agentDialog .worker-banner-head,
+#agentDialog .worker-banner-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+#agentDialog .worker-banner-main {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 680;
+  line-height: 1.38;
+  color: var(--ink-primary);
+  line-break: strict;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+#agentDialog .worker-banner-sub {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 460;
+  line-height: 1.42;
+  color: var(--ink-secondary);
+  line-break: strict;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+#agentDialog .worker-banner-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: var(--r-pill, 999px);
+  corner-shape: var(--corner-curve-pill, round);
+  font-size: 10.5px;
+  font-weight: 680;
+  line-height: 1.3;
+  white-space: nowrap;
+  background: var(--card);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+}
+
+#agentDialog .worker-banner[data-motion="both"] .worker-banner-pill {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border-color: var(--cta-bg);
+}
+
+#agentDialog .worker-banner-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  min-height: 24px;
+  border-radius: var(--r-pill, 999px);
+  corner-shape: var(--corner-curve-pill, round);
+  font-size: 10.5px;
+  font-weight: 640;
+  line-height: 1.3;
+  white-space: nowrap;
+  background: transparent;
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+}
+
+#agentDialog .worker-banner-toggle:hover {
+  background: var(--card);
+}
+
+#agentDialog .worker-banner-toggle[aria-expanded="true"] {
+  background: var(--card);
+}
+
+#agentDialog .worker-banner-list {
+  margin: 0;
+  padding: 7px 0 1px;
+  border-top: 1px solid var(--chat-edge);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+#agentDialog .worker-banner-list[hidden] {
+  display: none;
+}
+
+#agentDialog .worker-banner-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: var(--ink-primary);
+  min-width: 0;
+}
+
+#agentDialog .worker-banner-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--rail-worker-dot);
+  align-self: center;
+}
+
+#agentDialog .worker-banner-num {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 680;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+#agentDialog .worker-banner-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 8-Bit & Terminal theme harmony */
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog .worker-banner,
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.worker-banner-pill, .worker-banner-toggle) {
+  corner-shape: round;
+}
+
+html[data-design="eight"] #agentDialog .worker-banner {
+  border-radius: 4px;
+  border-width: 2px;
+}
+
+html[data-design="eight"] #agentDialog :is(.worker-banner-pill, .worker-banner-toggle) {
+  border-radius: 2px;
+}
+
+html[data-design="terminal"] #agentDialog .worker-banner {
+  border-radius: 4px;
+  font-family: var(--font-mono);
+}
+
+html[data-design="terminal"] #agentDialog :is(.worker-banner-pill, .worker-banner-toggle) {
+  border-radius: 2px;
+  font-family: var(--font-mono);
+}
+
+/* Compact 360px phones: zero horizontal overflow inside supplement bar */
+@media (max-width: 380px) {
+  #agentDialog .worker-banner {
+    margin: 8px 10px 0;
+    padding: 8px 9px;
+  }
+  #agentDialog .worker-banner-head,
+  #agentDialog .worker-banner-foot {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+}
