@@ -2,16 +2,33 @@
    ITEM #373: AGENT RAIL, DISPLAY/AVATAR CUSTOMIZATION & SETTINGS UI
    ========================================================================= */
 
-/* Top rail: subtle offline & temporary-reappearance affordances (WCAG AA >= 5.0:1 across all themes) */
-#app > #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) {
+/* Top rail: smooth pill-shaped offline & temporary-reappearance affordances (WCAG AA >= 5.0:1 across all 16 variants, incl. #navAgents) */
+body #ledbar .led[data-offline="true"] {
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, superellipse(1.25));
+}
+body #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) {
   opacity: 1;
-  color: color-mix(in srgb, var(--ink-primary) 82%, var(--canvas));
-  border: 1px dashed color-mix(in srgb, var(--border-strong) 82%, transparent);
+  color: color-mix(in srgb, var(--ink-primary) 86%, var(--canvas));
+  border: 1px dashed color-mix(in srgb, var(--border-strong) 76%, transparent);
+  padding-inline: 5px 10px;
 }
-#app > #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) .led-face {
-  opacity: 0.76;
+html[data-design="sky"] body #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) {
+  background: var(--glass);
+  color: var(--ink-primary);
+  border-color: color-mix(in srgb, var(--glass-stroke) 62%, transparent);
 }
-#app > #ledbar .led[data-temp-visible="true"] {
+@media (min-width: 900px) {
+  body #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) {
+    padding-inline: 6px 12px;
+  }
+}
+body #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) .led-face {
+  opacity: 0.78;
+}
+body #ledbar .led[data-temp-visible="true"] {
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, superellipse(1.25));
   border-color: color-mix(in srgb, var(--needs-you-orange) 62%, var(--border));
 }
 
@@ -511,10 +528,14 @@ html[data-design="terminal"] #agentDialog[data-offline-external="true"] .thread-
   corner-shape: round;
 }
 
-html[data-design="eight"] #app > #ledbar .led,
-html[data-design="terminal"] #app > #ledbar .led,
-html[data-design="eight"] #app > #ledbar .led .cnt,
-html[data-design="terminal"] #app > #ledbar .led .cnt {
+html[data-design="eight"] body #ledbar .led,
+html[data-design="terminal"] body #ledbar .led,
+html[data-design="eight"] body #ledbar .led[data-offline="true"],
+html[data-design="terminal"] body #ledbar .led[data-offline="true"],
+html[data-design="eight"] body #ledbar .led[data-temp-visible="true"],
+html[data-design="terminal"] body #ledbar .led[data-temp-visible="true"],
+html[data-design="eight"] body #ledbar .led .cnt,
+html[data-design="terminal"] body #ledbar .led .cnt {
   border-radius: 0;
   corner-shape: round;
 }

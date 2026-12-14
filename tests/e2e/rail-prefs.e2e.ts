@@ -272,13 +272,16 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
     const customAvEl = document.querySelector<HTMLElement>('img.bot-av[data-kind="custom"]');
     const listEl = document.getElementById("railPrefsList")!;
     const ledEl = document.querySelector<HTMLElement>("#ledbar .led:not(.led-all)")!;
-    const offlineLedNameEl = document.querySelector<HTMLElement>('#ledbar .led[data-offline="true"] .name');
+    const offlineLedEl = document.querySelector<HTMLElement>('#ledbar .led[data-offline="true"]');
+    const offlineLedNameEl = offlineLedEl?.querySelector<HTMLElement>(".name") ?? null;
 
     const handleRect = handleEl.getBoundingClientRect();
     const editRect = editEl.getBoundingClientRect();
     const togRect = toggleEl.getBoundingClientRect();
     const resetRect = resetEl.getBoundingClientRect();
     const handleCs = getComputedStyle(handleEl);
+    const offlineCs = offlineLedEl ? getComputedStyle(offlineLedEl) : null;
+    const supportsCornerShape = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("corner-shape", "superellipse(2)");
 
     return {
       docOverflow,
@@ -292,6 +295,10 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
       tempContrast: tempEl ? ratio(tempEl) : null,
       editorSaveContrast: editorSaveEl ? ratio(editorSaveEl) : null,
       offlineRailNameContrast: offlineLedNameEl ? ratio(offlineLedNameEl) : null,
+      offlineRadius: offlineCs ? offlineCs.borderRadius : null,
+      offlineShape: offlineCs ? offlineCs.getPropertyValue("corner-shape").trim() : null,
+      offlineBorderStyle: offlineCs ? offlineCs.borderStyle : null,
+      supportsCornerShape,
       handleW: handleRect.width,
       handleH: handleRect.height,
       handleTouchAction: handleCs.touchAction,
@@ -340,10 +347,29 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
     expect(res.handleRadius === "0px", `${label}: expected sharp 0px handle radius, got ${res.handleRadius}`);
     expect(res.listRadius === "0px", `${label}: expected sharp 0px list radius, got ${res.listRadius}`);
     expect(res.ledRadius === "0px", `${label}: expected sharp 0px rail pill radius, got ${res.ledRadius}`);
+    if (res.offlineRadius !== null) {
+      expect(res.offlineRadius === "0px", `${label}: expected sharp 0px offline rail radius, got ${res.offlineRadius}`);
+      expect(isRound(res.offlineShape ?? ""), `${label}: expected round corner-shape on offline rail item, got ${res.offlineShape}`);
+    }
     if (res.editorRadius !== null) expect(res.editorRadius === "0px", `${label}: expected sharp 0px editor radius, got ${res.editorRadius}`);
     if (res.customAvRadius !== null) expect(res.customAvRadius === "0px", `${label}: expected sharp 0px custom avatar radius, got ${res.customAvRadius}`);
     expect(isRound(res.handleShape), `${label}: expected round corner-shape on handle, got ${res.handleShape}`);
     expect(isRound(res.ledShape), `${label}: expected round corner-shape on rail pill, got ${res.ledShape}`);
+  } else if (res.offlineRadius !== null) {
+    expect(
+      parseFloat(res.offlineRadius) >= 999,
+      `${label}: expected pill border-radius >= 999px on offline rail item, got ${res.offlineRadius}`,
+    );
+    expect(
+      res.offlineBorderStyle === "dashed",
+      `${label}: expected dashed border on offline rail item, got ${res.offlineBorderStyle}`,
+    );
+    if (res.supportsCornerShape) {
+      expect(
+        res.offlineShape === "superellipse(1.25)",
+        `${label}: expected corner-shape superellipse(1.25) on offline rail pill, got ${res.offlineShape}`,
+      );
+    }
   }
 }
 
@@ -664,7 +690,12 @@ try {
   expect((await page.locator("#card .agent-name").textContent()) === "Release Desk", "Card header must display custom name 'Release Desk'");
   await assertZeroExternalLabels(page, "mobile rail + card");
 
-  // Capture rp01: Mobile Light top rail & card with custom names & custom avatars + zero "外部"
+  // Capture rp01: Mobile Light top rail & card with custom names & custom avatars + pill-shaped offline item fully in frame
+  await page.evaluate(() => {
+    const lb = document.getElementById("ledbar");
+    if (lb) lb.scrollLeft = lb.scrollWidth;
+  });
+  await page.waitForTimeout(80);
   await captureShot(page, "rp01-rail-mobile-light.png");
 
   // Check 5: Tap offline customized Claude Code ("Code Reviewer") -> offline read-only dialog reflects custom name & custom avatar, zero "外部"
@@ -724,27 +755,51 @@ try {
   await auditRailPrefsTheme(page, "Standard Dark", false);
   await captureShot(page, "rp03-settings-mobile-dark.png");
 
-  // Audit ALL 15 design themes (contrast >= 4.5:1, offline rail >= 5.0:1, 0px overflow, 44px targets, sharp 8-Bit & Terminal incl. custom avatar)
+  // Audit ALL 15 design themes using each theme's real mode (d.mode === "dark" covers mist, marine, sky, etc.)
   for (const d of designs) {
-    const dark = d.id === "night" || d.id === "halo" || d.id === "carbon" || d.id === "eight" || d.id === "terminal";
+    const dark = d.mode === "dark";
     await page.evaluate(
       ({ designId, isDark }) => {
-        document.documentElement.dataset.design = designId;
+        if (designId === "standard") document.documentElement.removeAttribute("data-design");
+        else document.documentElement.dataset.design = designId;
         document.documentElement.dataset.surface = isDark ? "dark" : "light";
         window.swipedeckPrefs?.set({ scheme: "ink", mode: isDark ? "dark" : "light" });
       },
       { designId: d.id, isDark: dark },
     );
     await page.waitForTimeout(80);
-    await auditRailPrefsTheme(page, `design:${d.id}`, d.id === "eight" || d.id === "terminal");
+    await auditRailPrefsTheme(page, `design:${d.id}(${d.mode})`, d.id === "eight" || d.id === "terminal");
   }
-  console.log(`  ✓ Audited 360px/393px + Standard Light/Dark + all ${designs.length} design themes (WCAG AA, 0px overflow, 44px targets, sharp 8-Bit/Terminal)`);
+  console.log(`  ✓ Audited 360px/393px + Standard Light/Dark + all ${designs.length} design themes in real light/dark modes (WCAG AA >= 5.0:1 offline rail, 0px overflow, 44px targets, pill & sharp 8-Bit/Terminal)`);
 
-  // Restore Standard Light
+  // Restore Standard Light & verify mobile #queueDialog (#navAgents #ledbar) preserves offline pill geometry
   await page.evaluate(() => {
     document.documentElement.removeAttribute("data-design");
     window.swipedeckPrefs?.set({ scheme: "ink", mode: "light" });
   });
+  await page.locator("[data-testid='settings-close-btn']").tap();
+  await page.waitForSelector("#settingsBackdrop", { state: "hidden" });
+  await page.locator("#openQueue").tap();
+  await page.waitForSelector("#queueDialog[open] #navAgents #ledbar");
+  const navAgentsPill = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('#navAgents #ledbar .led[data-offline="true"]');
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    return {
+      radius: cs.borderRadius,
+      shape: cs.getPropertyValue("corner-shape").trim(),
+      borderStyle: cs.borderStyle,
+    };
+  });
+  expect(
+    navAgentsPill && parseFloat(navAgentsPill.radius) >= 999 && navAgentsPill.borderStyle === "dashed",
+    `#navAgents #ledbar offline pill lost styling in mobile queue modal: ${JSON.stringify(navAgentsPill)}`,
+  );
+  await page.locator("#queueClose").tap();
+  await page.waitForSelector("#queueDialog", { state: "hidden" });
+  await page.locator("[data-testid='open-settings-btn']").tap();
+  await page.waitForSelector("#settingsBackdrop:not([hidden])");
+  await page.locator("#pref-rail").scrollIntoViewIfNeeded();
 
   // -------------------------------------------------------------------------
   // 2. Desktop context (1440x900 @2x, Standard Light) -> rp04 + mouse drag + history check
