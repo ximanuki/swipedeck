@@ -35,8 +35,9 @@ import { fromErabo } from "./erabo";
 import type { EraboBrief } from "../shared/types";
 import { sanitizeHttpUrl } from "../shared/links";
 import { MAX_ANSWERS } from "../shared/answer";
-import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, MultiBy, QuestionContext, Reversible, Term } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, MediaAsset, MultiBy, QuestionContext, Reversible, Term } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
+import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot, buildInboxSnapshotFromStored, sanitizeSnapshot } from "./history-detail";
 
 // ---------------------------------------------------------------------------
 // Limits (each one has a reason; everything else is bounded by the 64 KiB request body cap)
@@ -187,6 +188,8 @@ interface StoredAsk {
   createdAt: number;
   updatedAt: number;
   resolution?: InboxResolution;
+  /** Bounded snapshot captured when the owner settled this ask (Item #372). */
+  snapshot?: HistoryCardSnapshot;
 }
 
 /** A structured answer option as API callers see it. */
@@ -884,6 +887,7 @@ export class GenericInbox {
             ? rec.idempotencyKey.trim()
             : undefined,
         status: (["pending", "answered", "clarify", "comment", "cancelled"] as const).includes(rec.status) ? rec.status : "cancelled",
+        snapshot: sanitizeSnapshot(rec.snapshot),
       };
       this.asks.set(fixed.id, fixed);
       maxItem = Math.max(maxItem, fixed.itemNumber);
@@ -987,6 +991,16 @@ export class GenericInbox {
     this.sweepExpired();
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
     return rec ? this.view(rec) : null;
+  }
+
+  /** Bounded original-card snapshot for a settled inbox ask (saved at settle time, or rebuilt from stored fields). */
+  getHistorySnapshot(id: string): HistoryCardSnapshot | null {
+    this.sweepExpired();
+    const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
+    if (!rec || rec.status === "pending") return null;
+    const saved = sanitizeSnapshot(rec.snapshot);
+    if (saved) return saved;
+    return buildInboxSnapshotFromStored(rec) ?? null;
   }
 
   /** Built card for a pending ask, if present. Copy: callers may annotate it. */
@@ -1137,12 +1151,14 @@ export class GenericInbox {
     return this.view(rec);
   }
 
-  private settle(rec: StoredAsk, resolution: InboxResolution): void {
+  private settle(rec: StoredAsk, resolution: InboxResolution, snapshot?: HistoryCardSnapshot): void {
     this.assertWritable();
-    const before = { status: rec.status, resolution: rec.resolution, updatedAt: rec.updatedAt };
+    const before = { status: rec.status, resolution: rec.resolution, snapshot: rec.snapshot, updatedAt: rec.updatedAt };
     const built = this.cards.get(rec.id);
     rec.status = resolution.status;
     rec.resolution = resolution;
+    const cleanSnap = sanitizeSnapshot(snapshot);
+    if (cleanSnap) rec.snapshot = cleanSnap;
     rec.updatedAt = resolution.answeredAt;
     this.cards.delete(rec.id);
     try {
@@ -1152,6 +1168,8 @@ export class GenericInbox {
       rec.status = before.status;
       if (before.resolution === undefined) delete rec.resolution;
       else rec.resolution = before.resolution;
+      if (before.snapshot === undefined) delete rec.snapshot;
+      else rec.snapshot = before.snapshot;
       rec.updatedAt = before.updatedAt;
       if (built) this.cards.set(rec.id, built);
       throw e;
@@ -1201,6 +1219,7 @@ export class GenericInbox {
     const { rec, card } = this.pendingFor(p);
     // Same rules as Orca: walls, sequences answered in one go, irreversible choices need the hold.
     const built = buildDecisionMessage(card, p, note, { audience: "agent" });
+    const snapshot = buildDecisionSnapshot(card, p);
     this.settle(rec, {
       status: "answered",
       summary: built.body.trim(),
@@ -1220,7 +1239,7 @@ export class GenericInbox {
       held: built.held,
       via: built.via,
       answeredAt: this.now(),
-    });
+    }, snapshot);
     return { ok: true, sent: true, sandbox: false, message: `${rec.agent} #${rec.itemNumber} へ回答を返しました` };
   }
 
@@ -1229,6 +1248,7 @@ export class GenericInbox {
     GenericInbox.confirmLive(p);
     const { rec, card } = this.pendingFor(p);
     const msg = formatClarifyMessage(card, request, { audience: "agent" });
+    const snapshot = buildClarifySnapshot(card, p, request);
     const ja = REASON_JA[request.reason];
     this.settle(rec, {
       status: "clarify",
@@ -1236,7 +1256,7 @@ export class GenericInbox {
       clarify: { reason: request.reason, reasonText: ja.title, request: ja.ask, unknownTerms: request.unknownTerms, note: request.note || null },
       note: request.note || null,
       answeredAt: this.now(),
-    });
+    }, snapshot);
     return { result: { ok: true, sent: true, sandbox: false, message: `${rec.agent} #${rec.itemNumber} へ言い直しを頼みました` }, request, card };
   }
 
@@ -1246,13 +1266,14 @@ export class GenericInbox {
     const { rec, card } = this.pendingFor(p);
     const questionContext = resolveQuestionContext(card, shape);
     const msg = formatCommentMessage(card, text, chips, { audience: "agent", questionContext });
+    const snapshot = buildCommentSnapshot(card, p);
     this.settle(rec, {
       status: "comment",
       summary: msg.body.trim(),
       comment: { text: text.trim(), chips, ...(questionContext ? { questionContext } : {}) },
       note: text.trim() || null,
       answeredAt: this.now(),
-    });
+    }, snapshot);
     return { ok: true, sent: true, sandbox: false, message: `${rec.agent} #${rec.itemNumber} へコメントを返しました` };
   }
 

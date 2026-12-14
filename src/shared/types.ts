@@ -459,6 +459,41 @@ export interface CodexReceipt {
   preview?: true;
 }
 
+/** One option captured in a history card snapshot. */
+export interface HistorySnapshotOption {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+  selected?: boolean;
+}
+
+/** One question captured in a history card snapshot (for multi-question cards). */
+export interface HistorySnapshotQuestion {
+  ask: string;
+  options?: HistorySnapshotOption[];
+  answer?: string;
+}
+
+/** Safe http(s) link captured in a history card snapshot. */
+export interface HistorySnapshotLink {
+  label: string;
+  url: string;
+}
+
+/** Bounded snapshot of the original card at the time the owner answered it. */
+export interface HistoryCardSnapshot {
+  question?: string;
+  original?: string;
+  doneMeans?: string;
+  options?: HistorySnapshotOption[];
+  questions?: HistorySnapshotQuestion[];
+  links?: HistorySnapshotLink[];
+  note?: string;
+}
+
+/** Where a history detail payload came from (`GET /api/history/:id`). */
+export type HistoryDetailSource = "snapshot" | "orca-live" | "summary-only";
+
 /** One settled card in the answer history (`GET /api/history`). */
 export interface HistoryRecord {
   codexReceipt?: CodexReceipt;
@@ -474,11 +509,22 @@ export interface HistoryRecord {
   answeredAt: number;
   /** Idempotency key of the action that produced this record (lets a retry be confirmed after a restart). */
   requestId?: string;
+  /** Persisted original card snapshot (stripped from `GET /api/history` list responses). */
+  snapshot?: HistoryCardSnapshot;
+  /** Lightweight hint on `GET /api/history` rows indicating detail/original lookup availability. */
+  hasDetail?: boolean;
 }
 
 export interface HistoryResponse {
   ok: true;
   items: HistoryRecord[];
+}
+
+export interface HistoryDetailResponse {
+  ok: true;
+  item: HistoryRecord;
+  detailSource: HistoryDetailSource;
+  snapshot: HistoryCardSnapshot | null;
 }
 
 /** Server-Sent Event names on `GET /api/events`. */

@@ -1,7 +1,7 @@
 // Lucide geometry is bundled locally. Only named imports reach the PWA.
 // No inner markup is interpolated and agent text cannot select an icon.
 import {
-  MessageCircle, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Disc3, PartyPopper, Spline, Images, Split, TvMinimalPlay, Coffee, CloudOff, Clock3, Timer, Radio, CircleAlert, ListFilter, Keyboard, Hand, MousePointerClick, Palette, Paintbrush, Type, AlignLeft, Activity, AudioLines, Languages, Bell, Unplug, Inbox, Volume2, BookOpen, Box, CloudUpload, Layers2, FlaskConical, Zap, Circle, Hexagon, Diamond, Square, Check, ChevronDown, CircleHelp, FileText, History, Layers,
+  MessageCircle, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Disc3, PartyPopper, Spline, Images, Split, TvMinimalPlay, Coffee, CloudOff, Clock3, Timer, Radio, CircleAlert, ListFilter, Keyboard, Hand, MousePointerClick, Palette, Paintbrush, Type, AlignLeft, Activity, AudioLines, Languages, Bell, Unplug, Inbox, Volume2, BookOpen, Box, CloudUpload, Layers2, FlaskConical, Zap, Circle, Hexagon, Diamond, Square, Check, ChevronDown, ChevronRight, CircleHelp, FileText, History, Layers,
   Gamepad2, Orbit, MoonStar, CloudFog, Sunrise, Waves, CircleDot, CloudSun, Book, Flower2, DiamondPlus, PanelsTopLeft,
   List, SlidersHorizontal, LockKeyhole, Search, Undo2, X, RefreshCw, PenTool, Terminal, Cloud, NotebookPen, Layers3,
 } from "lucide";
@@ -28,7 +28,7 @@ export const icons = {
   release: CloudUpload, batch: Layers2, test: FlaskConical, auto: Zap, circle: Circle, square: Square, diamond: Diamond, hexagon: Hexagon,
   sound: Volume2, adjust: SlidersHorizontal, refresh: RefreshCw, list: List, search: Search, close: X, lock: LockKeyhole, page: FileText,
   history: History, help: CircleHelp, book: BookOpen, back: Undo2, done: Layers,
-  down: ChevronDown, check: Check, box: Box, pen: PenTool, code: Terminal, cloud: Cloud, notes: NotebookPen, layers: Layers3,
+  down: ChevronDown, chevronRight: ChevronRight, check: Check, box: Box, pen: PenTool, code: Terminal, cloud: Cloud, notes: NotebookPen, layers: Layers3,
 } as const;
 
 export function icon(name: keyof typeof icons): SVGSVGElement {

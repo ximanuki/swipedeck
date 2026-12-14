@@ -11,7 +11,8 @@ import { bindBackdropDismiss } from "../backdrop";
 import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
 import { $ } from "../dom";
 import { icon } from "../icons";
-import { hideSheet, registerSheet, showSheet } from "./base";
+import { closeHistoryDetail, initHistoryDetailControls, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
+import { hideSheet, onSheetHidden, registerSheet, showSheet } from "./base";
 
 const SOURCE_LABEL: Record<HistorySource, string> = { orca: "Orca", inbox: "Inbox", sandbox: "" };
 const KIND_KEY: Record<HistoryKind, string> = {
@@ -33,11 +34,31 @@ export function formatAnsweredAt(ms: number, now = Date.now()): string {
 }
 
 /** One history row (DOM only). */
-export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
+export function historyRow(
+  r: HistoryRecord,
+  now = Date.now(),
+  onSelect?: (record: HistoryRecord, trigger: HTMLButtonElement) => void,
+): HTMLLIElement {
   const li = document.createElement("li");
   li.className = `hist-row kind-${r.kind}`;
   li.dataset.source = r.source;
   li.setAttribute("data-testid", `history-${r.id}`);
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "hist-row-btn";
+  btn.setAttribute("data-testid", `history-row-btn-${r.id}`);
+  btn.setAttribute(
+    "aria-label",
+    t("history.openDetailAria", { agent: r.agent || r.source, n: r.itemNumber, title: r.title || `#${r.itemNumber}` }),
+  );
+  if (onSelect) {
+    btn.addEventListener("click", () => onSelect(r, btn));
+  }
+
+  const main = document.createElement("div");
+  main.className = "hist-row-main";
+
   const head = document.createElement("div");
   head.className = "hist-head";
   if (r.agent && isValidBotName(r.agent)) head.appendChild(avatarImg(r.agent, "bot-av-hist"));
@@ -52,17 +73,29 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
   when.dateTime = new Date(r.answeredAt).toISOString();
   when.textContent = formatAnsweredAt(r.answeredAt, now);
   head.append(badge, who, when);
+
   const title = document.createElement("p");
   title.className = "hist-title";
   title.textContent = r.title;
+
   const sum = document.createElement("p");
   sum.className = "hist-summary";
   const kind = document.createElement("span");
   kind.className = "hist-kind";
   kind.textContent = t(KIND_KEY[r.kind]);
   sum.append(kind, document.createTextNode(` ${r.summary}`));
-  li.append(head, title, sum);
-  if (r.codexReceipt) li.append(receiptView(r.codexReceipt));
+
+  main.append(head, title, sum);
+  if (r.codexReceipt) main.append(receiptView(r.codexReceipt));
+
+  const chev = document.createElement("span");
+  chev.className = "hist-chevron";
+  chev.setAttribute("aria-hidden", "true");
+  chev.appendChild(icon("chevronRight"));
+
+  btn.append(main, chev);
+  li.appendChild(btn);
+
   if (r.source === "inbox") {
     const askId = extractInboxAskId(r.cardId);
     if (askId) {
@@ -76,7 +109,12 @@ export function historyRow(r: HistoryRecord, now = Date.now()): HTMLLIElement {
 }
 
 /** Fills `list` with the records (or an empty-state row). */
-export function renderHistoryList(list: HTMLElement, items: HistoryRecord[], now = Date.now()): void {
+export function renderHistoryList(
+  list: HTMLElement,
+  items: HistoryRecord[],
+  now = Date.now(),
+  onSelect?: (record: HistoryRecord, trigger: HTMLButtonElement) => void,
+): void {
   list.replaceChildren();
   if (!items.length) {
     const li = document.createElement("li");
@@ -85,7 +123,7 @@ export function renderHistoryList(list: HTMLElement, items: HistoryRecord[], now
     list.appendChild(li);
     return;
   }
-  for (const r of items) list.appendChild(historyRow(r, now));
+  for (const r of items) list.appendChild(historyRow(r, now, onSelect));
 }
 
 let request = 0;
@@ -131,13 +169,14 @@ function showResults(): void {
   $("historyCount").textContent = t("history.count", { n: matches.length });
   $("historyCount").hidden = !historyItems.length;
   $("historySearch").parentElement!.hidden = !historyItems.length;
-  if (matches.length) renderHistoryList(list, matches);
+  if (matches.length) renderHistoryList(list, matches, Date.now(), (rec, btn) => void openHistoryDetail(rec, btn));
   else historyNotice(historyItems.length ? "noMatch" : "empty");
   if (list.parentElement) list.parentElement.scrollTop = 0;
 }
 
 export async function openHistory(): Promise<void> {
   if (!historyBackdrop) return;
+  closeHistoryDetail({ restoreFocus: false });
   const generation = ++request;
   const input = $("historySearch") as HTMLInputElement;
   input.value = "";
@@ -191,9 +230,14 @@ export function initHistorySheet(): HTMLElement {
   $("historySearch").addEventListener("input", showResults);
   $("qzHistory").addEventListener("click", () => void openHistory());
   $("historyClose").addEventListener("click", () => hideSheet(historyBackdrop!));
+  initHistoryDetailControls(() => hideSheet(historyBackdrop!));
   bindBackdropDismiss(historyBackdrop, () => hideSheet(historyBackdrop!));
+  onSheetHidden(() => {
+    if (historyBackdrop?.hidden) closeHistoryDetail({ restoreFocus: false });
+  });
   document.addEventListener("swipedeck:locale", () => {
     if (!historyBackdrop?.hidden && !($("historySearch") as HTMLInputElement).disabled) showResults();
+    refreshHistoryDetailLocale();
   });
   return historyBackdrop;
 }

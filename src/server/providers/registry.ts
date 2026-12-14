@@ -16,9 +16,10 @@
 
 import { answerLabelOf, buildDecisionMessage, checkClarify, checkDecisionShape, DispatchError } from "../card-core";
 import { clarifySummary, HistoryStore } from "../history";
+import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot } from "../history-detail";
 import { mergeBots } from "../inbox";
 import { REQUEST_ID_RE } from "../../shared/types";
-import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryRecord, OutcomeResponse } from "../../shared/types";
+import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, HistoryRecord, OutcomeResponse } from "../../shared/types";
 import { OutcomeStore } from "../outcome-store";
 import { readExpectedTarget, verifyTarget } from "../target-guard";
 import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
@@ -212,7 +213,7 @@ export class ProviderRegistry {
     return p;
   }
 
-  private record(p: QueueProvider, card: Card | null, cardId: string, kind: HistoryRecord["kind"], summary: string, requestId: string | null, result: DispatchResult): void {
+  private record(p: QueueProvider, card: Card | null, cardId: string, kind: HistoryRecord["kind"], summary: string, requestId: string | null, result: DispatchResult, snapshot?: HistoryCardSnapshot): void {
     if (p.ownsHistory) {
       // The source keeps its own history rows; a receipt still lets the key be confirmed after a restart.
       if (requestId) this.history.addReceipt({ requestId, cardId, action: kind as ActionKind, state: "sent", result });
@@ -227,6 +228,7 @@ export class ProviderRegistry {
       kind,
       summary,
       ...(requestId ? { requestId } : {}),
+      ...(snapshot ? { snapshot } : {}),
     });
   }
 
@@ -345,7 +347,7 @@ export class ProviderRegistry {
       const card = this.guard(p, payload);
       const result = await p.decide(payload);
       if (result.ok) {
-        this.record(p, card, cardId, "decide", decisionSummary(card, payload), requestId, result);
+        this.record(p, card, cardId, "decide", decisionSummary(card, payload), requestId, result, buildDecisionSnapshot(card, payload));
         this.announce(p, "decide");
       }
       return { provider: p, result };
@@ -366,7 +368,8 @@ export class ProviderRegistry {
       const peeked = this.guard(p, payload);
       const out = await p.clarify(payload);
       if (out.result.ok) {
-        this.record(p, out.card ?? peeked, cardId, "clarify", clarifySummary(out.request.reason, out.request.unknownTerms), requestId, out.result);
+        const snapCard = out.card ?? peeked;
+        this.record(p, snapCard, cardId, "clarify", clarifySummary(out.request.reason, out.request.unknownTerms), requestId, out.result, buildClarifySnapshot(snapCard, payload, out.request));
         this.announce(p, "clarify");
       }
       return { provider: p, ...out };
@@ -385,7 +388,7 @@ export class ProviderRegistry {
       const result = await p.comment(payload);
       if (result.ok) {
         const chips = Array.isArray(payload.chips) ? payload.chips.filter((c) => typeof c === "string") : [];
-        this.record(p, card, cardId, "comment", [...chips, String(payload.text ?? "")].filter((s) => s.trim()).join(" / "), requestId, result);
+        this.record(p, card, cardId, "comment", [...chips, String(payload.text ?? "")].filter((s) => s.trim()).join(" / "), requestId, result, buildCommentSnapshot(card, payload));
         this.announce(p, "comment");
       }
       return { provider: p, result };
