@@ -35,7 +35,47 @@ export interface AgentThread {
   history: HistoryRecord[];
   /** A preview from the selected chat, not proof that a particular send was read. */
   recent?: { asked?: string; said?: string; at: number };
+  /** True while the selected chat is actively generating a reply for our sent message. */
+  working?: boolean;
   unavailable?: boolean;
+}
+
+export const PREVIEW_ASKED_MAX = 800;
+export const PREVIEW_SAID_MAX = 1000;
+export const PREVIEW_ORDER_TOLERANCE_MS = 2000;
+export const POLL_ACTIVE_MS = 3000;
+export const POLL_IDLE_MS = 12500;
+
+export function normPreview(value: string, max: number): string {
+  return value.replace(/[\x00-\x1F\x7F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+export function isMailHeaderPreview(value: string): boolean {
+  return value.trimStart().startsWith("──── From:");
+}
+
+export function matchesMessagePreview(messages: readonly Pick<ChatMessage, "text">[], preview: string, max: number): boolean {
+  const needle = normPreview(preview, max);
+  if (!needle) return true;
+  const trimmed = needle.replace(/(?:\u2026|\.{3})$/, "").trimEnd();
+  return messages.some((m) => {
+    const hay = normPreview(m.text, max);
+    if (hay === needle) return true;
+    const target = trimmed || needle;
+    const minPrefix = Math.min(20, target.length, hay.length);
+    return minPrefix >= 20 && (hay.startsWith(target) || target.startsWith(hay));
+  });
+}
+
+export function shouldShowRecentFirst(recentAt: number, messages: readonly Pick<ChatMessage, "at">[]): boolean {
+  const last = messages.at(-1);
+  return !last || recentAt <= last.at + PREVIEW_ORDER_TOLERANCE_MS;
+}
+
+export function nextPollDelayMs(thread: Pick<AgentThread, "channels" | "selected" | "messages" | "working">): number {
+  const source = thread.channels.find((c) => c.key === thread.selected)?.source;
+  const awaiting = Boolean(thread.working) || thread.messages.some((m) => m.role === "owner" && m.status === "accepted");
+  return source === "inbox" || awaiting ? POLL_ACTIVE_MS : POLL_IDLE_MS;
 }
 export interface ChatSend {
   agent: string;

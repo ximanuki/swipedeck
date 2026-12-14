@@ -1,4 +1,18 @@
-import { CHAT_TEXT_MAX, type AgentThread, type ChatChannel, type ChatMessage, type ChatQuery, type ChatReceipt, type ChatSend } from "../shared/agent-chat";
+import {
+  CHAT_TEXT_MAX,
+  isMailHeaderPreview,
+  matchesMessagePreview,
+  nextPollDelayMs,
+  PREVIEW_ASKED_MAX,
+  PREVIEW_SAID_MAX,
+  shouldShowRecentFirst,
+  type AgentThread,
+  type ChatChannel,
+  type ChatMessage,
+  type ChatQuery,
+  type ChatReceipt,
+  type ChatSend,
+} from "../shared/agent-chat";
 import type { Card, HistoryResponse } from "../shared/types";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg } from "./avatars";
@@ -97,6 +111,7 @@ export function initAgentDialog(d: DialogOptions) {
     else if (target?.state === "paused") status.textContent = t("chat.paused");
     else if (target?.state === "offline" || (!target && data?.unavailable)) status.textContent = t("chat.offline");
     else if (blocked) status.textContent = t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose");
+    else if (data?.working) status.textContent = t("chat.working", { agent });
     else status.textContent = viewing === "sample" ? t("chat.sample") : "";
     enable();
   };
@@ -112,7 +127,7 @@ export function initAgentDialog(d: DialogOptions) {
     $("agentHistory").setAttribute("aria-pressed",String(history));
     $("agentHistoryN").textContent = String(data.history.length);
     feed.setAttribute("aria-label",t(history ? "qz.history" : "chat.messages"));
-    const key = JSON.stringify([data.agent,data.selected,history,history ? data.history : [data.messages,data.recent]]);
+    const key = JSON.stringify([data.agent,data.selected,history,history ? data.history : [data.messages,data.recent,Boolean(data.working)]]);
     if (key === lastFeed && !follow) return;
     lastFeed = key;
     const top = feed.scrollTop;
@@ -135,11 +150,15 @@ export function initAgentDialog(d: DialogOptions) {
         if (!recent) return;
         const latest = text("thread-recent","");
         latest.append(text("thread-meta",t("chat.preview")+" · "+formatAnsweredAt(recent.at)));
-        if (recent.asked && !messages.some(m => m.text === recent.asked)) latest.append(text("thread-subject",recent.asked));
-        if (recent.said && !messages.some(m => m.text === recent.said)) latest.append(text("thread-answer",recent.said));
+        if (recent.asked && !isMailHeaderPreview(recent.asked) && !matchesMessagePreview(messages, recent.asked, PREVIEW_ASKED_MAX)) {
+          latest.append(text("thread-subject",recent.asked));
+        }
+        if (recent.said && !matchesMessagePreview(messages, recent.said, PREVIEW_SAID_MAX)) {
+          latest.append(text("thread-answer",recent.said));
+        }
         if (latest.childElementCount > 1) content.append(latest);
       };
-      const showFirst = !!recent && (!messages.length || recent.at <= messages.at(-1)!.at);
+      const showFirst = !!recent && shouldShowRecentFirst(recent.at, messages);
       if (showFirst) showRecent();
       for (const m of messages) content.append(bubble(m));
       if (!showFirst) showRecent();
@@ -231,7 +250,7 @@ export function initAgentDialog(d: DialogOptions) {
         fetching = false;
         refresh.removeAttribute("aria-busy");
         if (dialog.open && viewing === "live" && data?.selected && !document.hidden) {
-          const wait = data.channels.find(c => c.key === data?.selected)?.source === "inbox" ? 3000 : 12500;
+          const wait = nextPollDelayMs(data);
           timer = window.setTimeout(()=>void read(data?.selected,true),wait);
         }
       }

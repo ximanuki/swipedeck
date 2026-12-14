@@ -766,20 +766,44 @@ export class OrcaAdapter {
     return card;
   }
 
-  /** A question is delivered to one open chat. It does not claim, answer or suppress an item. */
-  async message(botName: string, chatId: string, body: string, thread: string): Promise<string | undefined> {
-    const result = await this.sendBody(body, [
-      "--to", "bot:" + botName, "--chat", chatId, "--type", "question",
-      "--thread-id", thread, "--subject", "SwipeDeck", "--json", "--full",
+  /**
+   * Sends one owner message directly into an open Orca chat via `orca agent send`.
+   * It does not claim, answer or suppress an item, and never falls back to `orchestration send`.
+   * Uses `--text=<value>` so bodies starting with `-` / `--` are never parsed as flags.
+   */
+  async message(_botName: string, chatId: string, body: string, _thread?: string): Promise<string> {
+    if (!chatId || /^-|[\s\x00-\x1F\x7F]/.test(chatId)) {
+      throw new DispatchError("chat_rejected", "invalid chat id", 400);
+    }
+    if (!body || !body.trim() || body.includes("\0")) {
+      throw new DispatchError("bad_message", "invalid message text", 400);
+    }
+    const result = await this.runner([
+      "agent", "send", "--id", chatId, `--text=${body}`, "--json",
     ]);
     if (result.timedOut) throw new DispatchError("send_unknown", "delivery unconfirmed", 504);
     if (result.code !== 0) throw new DispatchError("chat_rejected", "Orca refused the message", 502);
     // The process can exit after handing the message off but before writing its receipt.
+    let parsed: unknown;
     try {
-      const value = parseJson<{ id?: string; message?: { id?: string }; messageId?: string }>(result.stdout);
-      const id = value.message?.id ?? value.messageId ?? value.id;
-      if (typeof id === "string" && id) return id;
-    } catch { /* No verifiable receipt. Never retry automatically. */ }
+      parsed = JSON.parse(result.stdout);
+    } catch {
+      /* No verifiable receipt. Never retry automatically. */
+      throw new DispatchError("send_unknown", "delivery unconfirmed", 504);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new DispatchError("send_unknown", "delivery unconfirmed", 504);
+    }
+    const env = parsed as RawEnvelope<{ status?: string; receipt?: { requestId?: string } }>;
+    if (env.ok === false) throw new DispatchError("chat_rejected", "Orca refused the message", 502);
+    if (env.ok !== true) throw new DispatchError("send_unknown", "delivery unconfirmed", 504);
+    const value = env.result;
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new DispatchError("send_unknown", "delivery unconfirmed", 504);
+    }
+    if (value.status === "refused") throw new DispatchError("chat_rejected", "Orca refused the message", 502);
+    const requestId = value.status === "accepted" ? value.receipt?.requestId : undefined;
+    if (typeof requestId === "string" && requestId.trim().length > 0) return requestId;
     throw new DispatchError("send_unknown", "delivery unconfirmed", 504);
   }
 

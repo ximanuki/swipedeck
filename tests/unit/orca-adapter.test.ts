@@ -30,6 +30,7 @@ import {
   selectActiveMediaEvents,
   type RawEvent,
   type RawItem,
+  type RunResult,
   type Runner,
 } from "../../src/server/orca-adapter";
 
@@ -971,4 +972,69 @@ test("working count alone invalidates a live queue fingerprint without fetching 
   count = 0;
   expect(await adapter.fingerprint()).toBe(idle);
   expect(calls.some(argv => argv.includes("show") || argv.includes("send"))).toBe(false);
+});
+
+describe("OrcaAdapter.message() via orca agent send", () => {
+  test("sends via --id and --text= without touching orchestration send (handles -- / - / newlines)", async () => {
+    const calls: string[][] = [];
+    const adapter = new OrcaAdapter(async (args) => {
+      calls.push(args);
+      return ok({ status: "accepted", receipt: { requestId: "req-agent-01", delivery: "admitted_submitted" } });
+    }, register);
+    const body = "--flag-like\n- bullet item\n日本語メッセージ";
+    const id = await adapter.message("ReleaseBot", "chat-session-01", body);
+    expect(id).toBe("req-agent-01");
+    expect(calls).toEqual([["agent", "send", "--id", "chat-session-01", `--text=${body}`, "--json"]]);
+  });
+
+  test("refused, non-zero exit (incompatible_runtime) and ok:false fail closed with 502 chat_rejected without fallback", async () => {
+    const scenarios: RunResult[] = [
+      ok({ status: "refused", code: "agent_unavailable", message: "closed" }),
+      { code: 1, stdout: "", stderr: "error: incompatible_runtime: This Orca host doesn't have `orca agent send` yet." },
+      { code: 0, stdout: JSON.stringify({ ok: false, error: { code: "incompatible_runtime" } }), stderr: "" },
+    ];
+    for (const res of scenarios) {
+      const calls: string[][] = [];
+      const adapter = new OrcaAdapter(async (args) => { calls.push(args); return res; }, register);
+      await expect(adapter.message("ReleaseBot", "chat-session-01", "hello")).rejects.toMatchObject({ code: "chat_rejected", status: 502 });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.slice(0, 2)).toEqual(["agent", "send"]);
+    }
+  });
+
+  test("timeout, truncated stdout, missing ok:true, primitive/array JSON and missing requestId surface as 504 send_unknown (never TypeError)", async () => {
+    const scenarios: RunResult[] = [
+      { code: 1, timedOut: true, stdout: "", stderr: "" },
+      { code: 0, stdout: "{\"ok\":true", stderr: "" },
+      { code: 0, stdout: "null", stderr: "" },
+      { code: 0, stdout: "123", stderr: "" },
+      { code: 0, stdout: "\"accepted\"", stderr: "" },
+      { code: 0, stdout: "[]", stderr: "" },
+      { code: 0, stdout: JSON.stringify({ result: { status: "accepted", receipt: { requestId: "req-missing-ok" } } }), stderr: "" },
+      { code: 0, stdout: JSON.stringify({ ok: "true", result: { status: "accepted", receipt: { requestId: "req-string-ok" } } }), stderr: "" },
+      { code: 0, stdout: JSON.stringify({ ok: true, result: null }), stderr: "" },
+      { code: 0, stdout: JSON.stringify({ ok: true, result: [] }), stderr: "" },
+      ok({ status: "accepted", receipt: {} }),
+    ];
+    for (const res of scenarios) {
+      const calls: string[][] = [];
+      const adapter = new OrcaAdapter(async (args) => { calls.push(args); return res; }, register);
+      await expect(adapter.message("ReleaseBot", "chat-session-01", "hello")).rejects.toMatchObject({
+        name: "Error",
+        code: "send_unknown",
+        status: 504,
+      });
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  test("rejects unsafe chatId or blank/NUL body before spawning CLI", async () => {
+    const calls: string[][] = [];
+    const adapter = new OrcaAdapter(async (args) => { calls.push(args); return ok({}); }, register);
+    await expect(adapter.message("ReleaseBot", "--id", "hello")).rejects.toMatchObject({ code: "chat_rejected", status: 400 });
+    await expect(adapter.message("ReleaseBot", "bad chat", "hello")).rejects.toMatchObject({ code: "chat_rejected", status: 400 });
+    await expect(adapter.message("ReleaseBot", "chat-1", "   ")).rejects.toMatchObject({ code: "bad_message", status: 400 });
+    await expect(adapter.message("ReleaseBot", "chat-1", "hi\0there")).rejects.toMatchObject({ code: "bad_message", status: 400 });
+    expect(calls).toHaveLength(0);
+  });
 });

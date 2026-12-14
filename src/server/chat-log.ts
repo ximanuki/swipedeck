@@ -8,6 +8,8 @@ import { DispatchError } from "./card-core";
 import { writeFileAtomic } from "./inbox";
 import { checkStatePath } from "./security";
 
+export type ChatTransport = "agent" | "orchestration";
+
 export interface ChatRow extends ChatMessage {
   agent: string;
   channel: string;
@@ -17,6 +19,8 @@ export interface ChatRow extends ChatMessage {
   mailId?: string;
   thread?: string;
   replyTo?: string;
+  transport?: ChatTransport;
+  priorMatches?: number;
 }
 
 const LIMIT = 500;
@@ -25,7 +29,9 @@ const isRow = (r: ChatRow) =>
   typeof r.title === "string" && typeof r.id === "string" && REQUEST_ID_RE.test(r.id) &&
   (r.source === "inbox" || r.source === "orca") && (r.role === "owner" || r.role === "agent") &&
   ["sending","queued","accepted","received","unknown"].includes(r.status) &&
-  typeof r.text === "string" && r.text.length <= CHAT_TEXT_MAX && Number.isFinite(r.at);
+  typeof r.text === "string" && r.text.length <= CHAT_TEXT_MAX && Number.isFinite(r.at) &&
+  (r.transport === undefined || r.transport === "agent" || r.transport === "orchestration") &&
+  (r.priorMatches === undefined || (typeof r.priorMatches === "number" && Number.isInteger(r.priorMatches) && r.priorMatches >= 0));
 
 export function messageView({id, text, at, role, status}: ChatRow): ChatMessage {
   return {id, text, at, role, status};
