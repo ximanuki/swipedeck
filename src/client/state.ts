@@ -1,6 +1,7 @@
 // Deck state (pure, no DOM): queue order, filter, combo, history for undo.
 
 import type { BotStatus, Card, Direction, RunMode } from "../shared/types";
+import { cloneRailPrefs, defaultRailPrefs, normalizeAgentKey, resolveRailEntries, type RailDisplayEntry, type RailPrefs } from "../shared/rail-prefs";
 import { isSnoozedBy } from "./snooze";
 
 export type DecisionKind = "decide" | "comment";
@@ -30,12 +31,18 @@ export interface BotRailEntry {
   bot: BotStatus;
   /** Unsnoozed pending card count for this bot. */
   count: number;
+  origin?: "orca" | "external";
+  hidden?: boolean;
+  temporarilyVisible?: boolean;
+  visibleInRail?: boolean;
+  offline?: boolean;
 }
 
 export class DeckState {
   mode: RunMode = "live";
   cards: Card[] = [];
   bots: BotStatus[] = [];
+  railPrefs: RailPrefs = defaultRailPrefs();
   filterBot: string | null = null;
   snoozedIds: Set<string> = new Set();
   activeCardId: string | null = null;
@@ -185,6 +192,19 @@ export class DeckState {
     this.activeCardId = null;
   }
 
+  /** Applies rail ordering & visibility preferences; clears an idle filter on a newly-hidden bot. */
+  setRailPrefs(prefs: RailPrefs): void {
+    this.railPrefs = cloneRailPrefs(prefs);
+    if (this.filterBot) {
+      const hiddenKeys = new Set(this.railPrefs.hidden.map(normalizeAgentKey));
+      const counts = this.countsByBot();
+      if (hiddenKeys.has(normalizeAgentKey(this.filterBot)) && (counts[this.filterBot] ?? 0) === 0) {
+        this.filterBot = null;
+        this.activeCardId = null;
+      }
+    }
+  }
+
   /** The queued card with this stable id (snoozed / filtered-out cards included). */
   byId(id: string): Card | undefined {
     return this.cards.find((c) => c.id === id);
@@ -248,51 +268,57 @@ export class DeckState {
   }
 
   /**
-   * Single source of truth for the unified Bot filter bar: stable `state.bots` order first,
-   * followed by any extra bot names present on queued cards or in `filterBot`, with accurate
-   * unsnoozed pending counts.
+   * Full ordered list of bots/agents (including hidden ones) for Settings management.
+   * Preserves saved custom order -> newly-appeared Orca bots -> newly-appeared external agents.
    */
-  botRailEntries(): BotRailEntry[] {
+  allRailEntries(): RailDisplayEntry[] {
     const counts = this.countsByBot();
     const seen = new Set<string>();
-    const out: BotRailEntry[] = [];
+    const candidates: BotStatus[] = [];
     for (const bot of this.bots) {
-      if (seen.has(bot.name)) continue;
-      seen.add(bot.name);
-      out.push({ bot, count: counts[bot.name] ?? 0 });
+      const key = normalizeAgentKey(bot.name);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      candidates.push(bot);
     }
     for (const c of this.cards) {
-      if (seen.has(c.botName)) continue;
-      seen.add(c.botName);
+      const key = normalizeAgentKey(c.botName);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
       const count = counts[c.botName] ?? 0;
-      out.push({
-        bot: {
-          id: c.botName,
-          name: c.botName,
-          paused: false,
-          chats: 0,
-          needsYou: count,
-          inProgress: 0,
-          led: count > 0 ? "needs-you" : "idle",
-        },
-        count,
+      const isInbox = c.id.startsWith("inbox:");
+      candidates.push({
+        id: isInbox ? `inbox:${c.botName}` : c.botName,
+        name: c.botName,
+        paused: false,
+        chats: 0,
+        needsYou: count,
+        inProgress: 0,
+        led: count > 0 ? "needs-you" : "idle",
+        origin: isInbox ? "external" : "orca",
+        offline: false,
       });
     }
-    if (this.filterBot && !seen.has(this.filterBot)) {
-      out.push({
-        bot: {
-          id: this.filterBot,
-          name: this.filterBot,
-          paused: false,
-          chats: 0,
-          needsYou: 0,
-          inProgress: 0,
-          led: "idle",
-        },
-        count: 0,
+    if (this.filterBot && !seen.has(normalizeAgentKey(this.filterBot))) {
+      candidates.push({
+        id: this.filterBot,
+        name: this.filterBot,
+        paused: false,
+        chats: 0,
+        needsYou: 0,
+        inProgress: 0,
+        led: "idle",
       });
     }
-    return out;
+    return resolveRailEntries(candidates, counts, this.railPrefs, this.filterBot).all;
+  }
+
+  /**
+   * Single source of truth for the unified Bot rail: ordered by `railPrefs`, hiding bots whose
+   * preference is OFF unless they currently have pending cards (`temporarilyVisible: true`) or are filtered.
+   */
+  botRailEntries(): RailDisplayEntry[] {
+    return this.allRailEntries().filter((e) => e.visibleInRail);
   }
 
   /** Keep the sender visible as a queue drains from several agents to one. */

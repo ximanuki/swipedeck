@@ -81,6 +81,7 @@ import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { ChatLog } from "./chat-log";
 import { PdfRenderer } from "./pdf-render";
+import { enrichRailBots, RAIL_PREFS_MAX_BYTES, RailPrefsStore } from "./rail-prefs";
 
 export const VERSION = "0.1.0";
 /** JSON request bodies are tiny; 64 KiB leaves room for a long comment in UTF-8. */
@@ -275,6 +276,8 @@ export interface AppOptions {
    * demo mode and when the inbox store is memory only (inboxStorePath: null), unless set explicitly.
    */
   historyStorePath?: string | null;
+  /** Rail order/visibility prefs file (default <data dir>/rail-prefs.json). null = memory only. */
+  railPrefsPath?: string | null;
   /** Read-only, in-process projection. Only installed for an explicitly started Codex desk. */
   codexReceipt?: (item: HistoryRecord) => CodexReceipt | undefined;
   /** Live stream keepalive / Orca fingerprint poll interval (ms). Defaults 25 s / 10 s. */
@@ -356,6 +359,8 @@ export interface App {
   events: EventHub;
   /** Recorded answers (Orca / demo); inbox answers come from the inbox store. */
   history: HistoryStore;
+  /** Persisted bot rail order & visibility preferences (~/.swipedeck/rail-prefs.json). */
+  railPrefs: RailPrefsStore;
   /** Isolated 30-minute LAN guest demo share manager (null when disabled or in demoMode). */
   demoShare: DemoShareManager | null;
 }
@@ -408,13 +413,13 @@ function fail(status: number, code: string, error: string, extra: Record<string,
  * Reads a JSON object body. A top-level array, primitive or null is a 400 `bad_body` (never a 500
  * from a handler dereferencing it); `allowNull` keeps an explicit `null` for optional bodies.
  */
-async function readJson<T>(req: Request, allowNull = false): Promise<T> {
+async function readJson<T>(req: Request, allowNull = false, maxBytes = MAX_BODY_BYTES): Promise<T> {
   const ct = req.headers.get("content-type") ?? "";
   if (!ct.toLowerCase().startsWith("application/json")) throw new DispatchError("content_type", "Content-Type must be application/json", 415);
   const len = Number(req.headers.get("content-length") ?? "0");
-  if (len > MAX_BODY_BYTES) throw new DispatchError("too_large", "body too large", 413);
+  if (len > maxBytes) throw new DispatchError("too_large", "body too large", 413);
   const buf = await req.arrayBuffer();
-  if (buf.byteLength > MAX_BODY_BYTES) throw new DispatchError("too_large", "body too large", 413);
+  if (buf.byteLength > maxBytes) throw new DispatchError("too_large", "body too large", 413);
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder().decode(buf));
@@ -519,6 +524,14 @@ export function createApp(opts: AppOptions = {}): App {
     log(`[history] ${(e as Error).message.slice(0, 200)}; keeping history in memory`);
     history = new HistoryStore({ path: null, log });
   }
+  const railPrefsPath = opts.railPrefsPath !== undefined ? opts.railPrefsPath : demoMode || opts.inboxStorePath === null ? null : undefined;
+  let railPrefs: RailPrefsStore;
+  try {
+    railPrefs = new RailPrefsStore({ path: railPrefsPath, log });
+  } catch (e) {
+    log(`[rail-prefs] ${(e as Error).message.slice(0, 200)}; keeping rail prefs in memory`);
+    railPrefs = new RailPrefsStore({ path: null, log });
+  }
   const inboxDisabledReason = inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDECK_PROVIDERS)";
   const providerRegistry = demoMode
     ? new ProviderRegistry([new SandboxProvider(adapter, sandboxLog)], { history, log })
@@ -555,6 +568,12 @@ export function createApp(opts: AppOptions = {}): App {
     providers.orca ? new OrcaChats(adapter, runner) : null,
     inbox ? new InboxChats(inbox, messageLog) : null, withReceipt);
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
+  const withExternalAgents = (bots: BotStatus[]) =>
+    enrichRailBots({
+      baseBots: withChats(withDeskStatus(bots)),
+      historyItems: providerRegistry.historyItems(Number.MAX_SAFE_INTEGER, undefined, "inbox"),
+      inboxAsks: inbox?.list("all"),
+    });
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({ registry: providerRegistry, assetVersion, keepaliveMs: opts.sseKeepaliveMs, pollMs: opts.ssePollMs, pollEnabled: liveEnabled && !demoMode, log });
   const lexiconFor = (mode: RunMode): Lexicon => {
@@ -717,12 +736,12 @@ export function createApp(opts: AppOptions = {}): App {
     const entries = entriesFor(backend);
     // Copies: the adapter's cache (used to build messages) keeps the bot's own terms.
     const cards = q.cards.map((c) => annotateTerms(structuredClone(c), entries));
-    const bots = avatars.decorate(withChats(withDeskStatus(q.bots)));
+    const bots = avatars.decorate(backend === "sandbox" ? withChats(withDeskStatus(q.bots)) : withExternalAgents(q.bots));
     const botAvatars = avatars.infoMap([...bots.map((b) => b.name), ...cards.map((c) => c.botName)]);
     const body: QueueResponse =
       backend === "sandbox"
-        ? { mode, demoMode: true, cards, bots, botAvatars, fetchedAt: Date.now(), errors: [] }
-        : { mode, cards, bots, botAvatars, fetchedAt: Date.now(), errors: q.errors, awaitingBot: q.awaitingBot };
+        ? { mode, demoMode: true, cards, bots, botAvatars, railPrefs: railPrefs.get(), fetchedAt: Date.now(), errors: [] }
+        : { mode, cards, bots, botAvatars, railPrefs: railPrefs.get(), fetchedAt: Date.now(), errors: q.errors, awaitingBot: q.awaitingBot };
     return json(body);
   }
 
@@ -918,7 +937,18 @@ export function createApp(opts: AppOptions = {}): App {
         if (backend === "sandbox") return json({ mode: "live", bots: avatars.decorate(SANDBOX_BOTS) });
         if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled");
         const { bots } = await providerRegistry.fetchBots(path);
-        return json({ mode: "live", bots: avatars.decorate(withChats(withDeskStatus(bots))) });
+        return json({ mode: "live", bots: avatars.decorate(withExternalAgents(bots)) });
+      }
+      if (path === "/api/rail-prefs") {
+        if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+        if (method === "GET") return json({ ok: true, prefs: railPrefs.get() });
+        if (method === "PUT") {
+          const body = await readJson<unknown>(req, false, RAIL_PREFS_MAX_BYTES);
+          const saved = railPrefs.set(body);
+          events.publish({ type: "queue_changed", source: "rail-prefs", reason: "updated" });
+          return json({ ok: true, prefs: saved });
+        }
+        return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
       }
       if (method === "GET" && path === "/api/events") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -1189,7 +1219,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, demoShare };
+  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, railPrefs, demoShare };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {

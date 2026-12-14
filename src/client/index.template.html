@@ -450,6 +450,7 @@
         <button type="button" data-section="appearance" aria-current="location"><span data-icon="paint"></span><span data-i18n="menu.appearance">外観</span></button>
         <button type="button" data-section="audio"><span data-icon="waveform"></span><span data-i18n="studio.sound">サウンド</span></button>
         <button type="button" data-section="display"><span data-icon="type"></span><span data-i18n="menu.display">表示と通知</span></button>
+        <button type="button" data-section="rail"><span data-icon="layers"></span><span data-i18n="menu.rail">Bot 表示</span></button>
         <button type="button" data-section="connection"><span data-icon="connect"></span><span data-i18n="menu.connection">接続</span></button>
       </nav>
     <div class="st-body">
@@ -698,6 +699,15 @@
         </div>
       </section>
       <p class="prefs-feedback" id="notifyFeedback" role="alert" hidden></p>
+      <section class="prefs-section" id="pref-rail" data-testid="settings-rail-prefs">
+        <h3 data-i18n="railPrefs.title">Bot・エージェントの表示と並び順</h3>
+        <p class="rp-intro" data-i18n="railPrefs.intro">上部レールの表示と並び順を設定できます。非表示でも未回答がある間は安全のため一時表示されます。</p>
+        <div class="st-list rp-list" id="railPrefsList" data-testid="rail-prefs-list" role="list" aria-label="Bot・エージェント一覧" data-i18n-aria="railPrefs.listAria"></div>
+        <div class="rp-footer">
+          <span class="rp-status" id="railPrefsStatus" role="status" aria-live="polite"></span>
+          <button type="button" class="rp-reset-btn" id="railPrefsReset" data-testid="rail-prefs-reset" data-i18n="railPrefs.reset">既定順へリセット</button>
+        </div>
+      </section>
       <section class="prefs-section" id="pref-library">
         <h3 data-i18n="menu.library">ライブラリ</h3>
         <div class="st-list">

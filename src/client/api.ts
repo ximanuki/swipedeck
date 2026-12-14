@@ -15,6 +15,7 @@ import type {
   QueueResponse,
   SummaryResponse,
 } from "../shared/types";
+import type { RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
 
 export class ApiError extends Error {
   constructor(
@@ -105,14 +106,14 @@ export async function apiGet<T>(path: string, opts: { signal?: AbortSignal; fetc
   return data;
 }
 
-export async function apiPost<T = unknown>(path: string, body: unknown, opts: PostOptions = {}): Promise<T> {
+async function apiWrite<T = unknown>(method: "POST" | "PUT", path: string, body: unknown, opts: PostOptions = {}): Promise<T> {
   const f = opts.fetchImpl ?? fetch;
   const payload = JSON.stringify(body);
   const keepalive = (opts.keepalive ?? true) && new TextEncoder().encode(payload).length <= KEEPALIVE_MAX_BYTES;
   let res: Response;
   try {
     res = await f(path, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": getToken() },
       body: payload,
       keepalive,
@@ -132,7 +133,7 @@ export async function apiPost<T = unknown>(path: string, body: unknown, opts: Po
   }
   if (res.status === 403 && data?.code === "csrf" && (opts.retry ?? true)) {
     await refreshToken(f);
-    return apiPost<T>(path, body, { ...opts, retry: false });
+    return apiWrite<T>(method, path, body, { ...opts, retry: false });
   }
   if (!res.ok) {
     const code = typeof data?.code === "string" ? data.code : undefined;
@@ -147,6 +148,9 @@ export async function apiPost<T = unknown>(path: string, body: unknown, opts: Po
   if (ok.ok === false) throw new ApiError(ok.error ?? `HTTP ${res.status}`, res.status, ok.code);
   return ok;
 }
+
+export const apiPost = <T = unknown>(path: string, body: unknown, opts: PostOptions = {}): Promise<T> => apiWrite<T>("POST", path, body, opts);
+export const apiPut = <T = unknown>(path: string, body: unknown, opts: PostOptions = {}): Promise<T> => apiWrite<T>("PUT", path, body, opts);
 
 // ---------------------------------------------------------------------------
 // Typed endpoints
@@ -186,6 +190,9 @@ export const fetchLexicon = (): Promise<LexiconResponse> => apiGet<LexiconRespon
 export const postLexicon = (p: Omit<LexiconOpPayload, "mode" | "confirmLive">): Promise<LexiconResponse> =>
   apiPost<LexiconResponse>("/api/lexicon", { mode: "live", confirmLive: true, ...p });
 export const fetchHistory = (limit = 20): Promise<HistoryResponse> => apiGet<HistoryResponse>(`/api/history?limit=${Math.max(1, Math.min(100, Math.floor(limit)))}`, { signal: AbortSignal.timeout?.(12_000) });
+export const fetchRailPrefs = (): Promise<RailPrefsResponse> => apiGet<RailPrefsResponse>("/api/rail-prefs", { signal: AbortSignal.timeout?.(8_000) });
+export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden">): Promise<RailPrefsResponse> =>
+  apiPut<RailPrefsResponse>("/api/rail-prefs", { v: 1, order: p.order, hidden: p.hidden }, { keepalive: false });
 export const postTestCard = (practice?: "ja" | "en"): Promise<TestCardResponse> =>
   apiPost<TestCardResponse>(practice ? "/api/test-card?practice=" + practice : "/api/test-card", {});
 export const postDecide = (p: DecisionPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/decide", p);

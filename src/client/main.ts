@@ -47,6 +47,7 @@ import { initNavigator } from "./navigator";
 import { showLatestReceipt } from "./codex-receipt";
 import { initHistorySheet, openHistory, updateHistoryReceipts } from "./sheets/history";
 import { renderLedBar, updateRailFade } from "./rail";
+import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initAgentDialog } from "./agent-dialog";
 import { SnoozeStore, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
@@ -637,7 +638,17 @@ function syncOpenTargets(): void {
 // Sheets
 // ---------------------------------------------------------------------------
 initSheets({ fx, drawerOpen: () => drawer.isOpen });
-const settingsBackdrop = initSettingsSheet({ fx, lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0), openLexicon });
+const railPrefsUi = initRailPrefsUi({ state, fx, onChange: () => { if (loaded) render(); } });
+const settingsBackdrop = initSettingsSheet({
+  fx,
+  lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0),
+  openLexicon,
+  onSettingsOpen: () => {
+    railPrefsUi.render();
+    void railPrefsUi.syncFromServer();
+  },
+  onSettingsSync: () => railPrefsUi.render(),
+});
 const historyBackdrop = initHistorySheet();
 initThemeEditor(fx);
 const conversations = initAgentDialog({
@@ -1378,7 +1389,8 @@ $("refreshQueue").addEventListener("click", () => {
   cancelActiveHold();
   stopInlineAudio();
   fx.lockTick();
-  void load();
+  void railPrefsUi.syncFromServer();
+void load();
 });
 document.getElementById("headerSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
 document.getElementById("queueZeroSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
@@ -1564,6 +1576,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     for (const incoming of data.cards) annotateTerms(incoming, lexiconEntries());
     if (data.demoMode !== undefined) summaryMode = data.demoMode ? "demo" : "live";
     awaitingBot = data.awaitingBot ?? 0;
+    if (data.railPrefs) railPrefsUi.applyQueuePrefs(data.railPrefs);
     setAvatars(data.bots, data.botAvatars);
     let added: Card[] = [];
     if (!loaded) {
@@ -1646,4 +1659,5 @@ document.addEventListener("swipedeck:locale", () => {
   syncSettingsUi();
 });
 
+void railPrefsUi.syncFromServer();
 void load();

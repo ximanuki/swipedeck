@@ -29,6 +29,8 @@ export interface SettingsDeps {
   /** Glossary size for the 用語辞書 row. */
   lexCount: () => number;
   openLexicon: () => void;
+  onSettingsOpen?: () => void;
+  onSettingsSync?: () => void;
 }
 
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
@@ -434,6 +436,7 @@ export function syncSettingsUi(): void {
   const notifyOn = getNotificationPreference();
   notify.setAttribute("aria-checked", String(notifyOn));
   $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
+  deps.onSettingsSync?.();
 }
 
 function selectScheme(id: ColorSchemeId): void {
@@ -464,6 +467,7 @@ export function openSettings(): void {
   custom.open = !document.documentElement.dataset.design;
   showSheet(settingsBackdrop);
   settingsBackdrop.querySelector<HTMLElement>(".st-body")!.scrollTop = 0;
+  deps.onSettingsOpen?.();
   void refreshSettingsStatus();
 }
 

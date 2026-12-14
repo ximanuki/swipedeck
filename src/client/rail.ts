@@ -54,8 +54,9 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   const snapshot: RailSnapshot = railSnapshots.get(ledbar) ?? { key: "", filter: onFilter };
   snapshot.contact = contact;
   snapshot.filter = onFilter;
-  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, entries.map(({bot,count}) =>
-    [bot.name, bot.paused, bot.inProgress, count, bot.avatarUrl, bot.avatarKind])]);
+  const total = state.unsnoozed().length;
+  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, entries.map(({bot,count,origin,offline,temporarilyVisible}) =>
+    [bot.name, bot.paused, bot.inProgress, count, bot.avatarUrl, bot.avatarKind, origin, offline, temporarilyVisible])]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
   railSnapshots.set(ledbar, snapshot);
@@ -68,7 +69,6 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     return;
   }
 
-  const total = state.unsnoozed().length;
   const all = document.createElement("button");
   all.type = "button";
   all.className = "led led-all";
@@ -94,7 +94,8 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   ledbar.appendChild(all);
 
   let activeBtn: HTMLButtonElement | null = null;
-  for (const { bot, count: n } of entries) {
+  for (const entry of entries) {
+    const { bot, count: n, origin, offline, temporarilyVisible } = entry;
     const isSelected = state.filterBot === bot.name;
     const led = n > 0 ? "needs-you" : bot.paused ? "paused" : bot.inProgress > 0 ? "in-progress" : "idle";
     const b = document.createElement("button");
@@ -105,12 +106,17 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.classList.toggle("quiet", n === 0 && !working);
     b.dataset.led = led;
     b.dataset.working = String(working);
+    b.dataset.origin = origin;
+    if (offline) b.dataset.offline = "true";
+    if (temporarilyVisible) b.dataset.tempVisible = "true";
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
     b.setAttribute("aria-pressed", String(isSelected));
     const statuses = [];
     if (n) statuses.push(t("rail.status.needs-you") + " " + t("rail.count", { n }));
     if (working) statuses.push(t("rail.status.in-progress") + " " + t("rail.count", { n: bot.inProgress }));
     if (bot.paused) statuses.push(t("rail.status.paused"));
+    if (offline && n === 0) statuses.push(t("rail.status.offline"));
+    if (temporarilyVisible) statuses.push(t("rail.status.tempVisible"));
     b.title = bot.name + " · " + (statuses.join(" · ") || t("rail.status.idle"));
     b.setAttribute("aria-label", b.title + t(contact ? "chat.hint" : "rail.filterHint"));
     if (contact) {
