@@ -148,6 +148,10 @@ export interface ResolvedChatAttachment extends StoredChatAttachment {
   memoryBytes?: Uint8Array;
 }
 
+export interface AttachmentResolver {
+  resolve(id: string): ResolvedChatAttachment | null;
+}
+
 export interface ChatAttachmentStoreOptions {
   dir: string | null;
   totalMaxBytes?: number;
@@ -288,6 +292,12 @@ export function resolveAttachmentIds(
     resolved.push(item);
   }
   return resolved;
+}
+
+/** True when an existing message's attachment list has the exact same IDs in the same order. */
+export function sameAttachmentIds(prev: readonly ChatAttachment[] | undefined, ids: readonly string[]): boolean {
+  const existing = prev?.map((a) => a.id) ?? [];
+  return existing.length === ids.length && existing.every((v, i) => v === ids[i]);
 }
 
 /** Public view of an attachment returned to the browser. Never contains filesystem paths. */
@@ -682,7 +692,7 @@ export async function handleAttachmentUpload(
 }
 
 /** Serves `GET/HEAD /api/agent/attachment/:id` with strict non-executing headers. */
-export function serveChatAttachment(id: string, req: Request, store: ChatAttachmentStore): Response {
+export function serveChatAttachment(id: string, req: Request, store: AttachmentResolver): Response {
   const resolved = store.resolve(id);
   if (!resolved) return failResp(404, "not_found", "unknown attachment id");
 
@@ -741,7 +751,7 @@ export function serveChatAttachment(id: string, req: Request, store: ChatAttachm
 export async function serveChatAttachmentPdfInfo(
   id: string,
   req: Request,
-  store: ChatAttachmentStore,
+  store: AttachmentResolver,
   pdfRenderer: PdfRenderer,
 ): Promise<Response> {
   const resolved = store.resolve(id);
@@ -766,7 +776,7 @@ export async function serveChatAttachmentPdfPage(
   pageParam: string,
   url: URL,
   req: Request,
-  store: ChatAttachmentStore,
+  store: AttachmentResolver,
   pdfRenderer: PdfRenderer,
 ): Promise<Response> {
   const resolved = store.resolve(id);

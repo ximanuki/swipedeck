@@ -63,15 +63,24 @@ function bubble(message: ChatMessage, handlers: BubbleAttachmentHandlers) {
   const mine = message.role === "owner";
   const row = document.createElement("div");
   row.className = "thread-line" + (mine ? " out" : "");
+  row.dataset.role = message.role;
   row.dataset.state = message.status;
-  if (message.attachments?.length) {
-    row.classList.add("has-attachments");
-    row.append(renderBubbleAttachments(message.attachments, handlers));
-  }
-  if (message.text || !message.attachments?.length) {
-    const body = text("thread-copy",message.text);
-    body.dir = "auto";
-    row.append(body);
+  const hasAtt = Boolean(message.attachments?.length);
+  if (hasAtt) row.classList.add("has-attachments");
+  if (mine) {
+    if (hasAtt) row.append(renderBubbleAttachments(message.attachments!, handlers));
+    if (message.text || !hasAtt) {
+      const body = text("thread-copy", message.text);
+      body.dir = "auto";
+      row.append(body);
+    }
+  } else {
+    if (message.text || !hasAtt) {
+      const body = text("thread-copy", message.text);
+      body.dir = "auto";
+      row.append(body);
+    }
+    if (hasAtt) row.append(renderBubbleAttachments(message.attachments!, handlers));
   }
   const status = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
   row.append(text("thread-meta",formatAnsweredAt(message.at)+status));
@@ -456,12 +465,69 @@ export function initAgentDialog(d: DialogOptions) {
   };
 
   // The offline demo is per tab. Its text never goes to a server, even the demo host.
+  const ensureDemoSample = (name: string): ChatMessage[] => {
+    const existing = samples.get(name);
+    if (existing) return existing;
+    const now = Date.now();
+    const seeded: ChatMessage[] = [
+      {
+        id: "demo-owner-01",
+        role: "owner",
+        text: t("chat.demoSampleOwner"),
+        at: now - 90_000,
+        status: "demo",
+      },
+      {
+        id: "demo-agent-01",
+        role: "agent",
+        text: t("chat.demoSampleAgent"),
+        at: now - 45_000,
+        status: "demo",
+        attachments: [
+          {
+            id: "0000000000000000000000000000d001",
+            name: "demo-screen-specimen.png",
+            mime: "image/png",
+            kind: "image",
+            size: 18420,
+            url: "/api/sandbox-media/demo-screen-specimen",
+          },
+          {
+            id: "0000000000000000000000000000d002",
+            name: "specimen-contrast.png",
+            mime: "image/png",
+            kind: "image",
+            size: 9640,
+            url: "/api/sandbox-media/specimen-contrast",
+          },
+          {
+            id: "0000000000000000000000000000d003",
+            name: "layout-review-spec.pdf",
+            mime: "application/pdf",
+            kind: "pdf",
+            size: 42600,
+            url: "/api/sandbox-media/demo-spec-pdf",
+          },
+          {
+            id: "0000000000000000000000000000d004",
+            name: "release-checklist.md",
+            mime: "text/markdown",
+            kind: "text",
+            size: 268,
+            url: "/api/sandbox-media/demo-release-notes",
+          },
+        ],
+      },
+    ];
+    samples.set(name, seeded);
+    return seeded;
+  };
   const openSample = async (query: ChatQuery): Promise<AgentThread> => {
     const name = query.agent;
     const recent = await apiGet<HistoryResponse>("/api/history?limit=100&agent="+encodeURIComponent(name)).catch(()=>({items:[]}));
     const title = d.state.unsnoozed().find(c => c.botName === name)?.chatTitle ?? t("chat.local");
     return {ok:true,agent:name,selected:name,channels:[{key:name,title,source:"demo",state:"open"}],
-      messages:samples.get(name) ?? [],history:recent.items.filter(item => item.agent === name)};
+      messages:ensureDemoSample(name),history:recent.items.filter(item => item.agent === name)};
   };
   const renderChannelOptions = (force = false) => {
     if (!data) return;

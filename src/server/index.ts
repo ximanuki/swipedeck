@@ -81,6 +81,7 @@ import {
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
+import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
 import {
   CHAT_ATTACH_DIR_NAME,
   ChatAttachmentStore,
@@ -88,6 +89,7 @@ import {
   serveChatAttachment,
   serveChatAttachmentPdfInfo,
   serveChatAttachmentPdfPage,
+  type AttachmentResolver,
 } from "./chat-attachments";
 import { ChatLog } from "./chat-log";
 import { ChatReadStore, ChatUnreadService } from "./chat-unread";
@@ -302,6 +304,8 @@ export interface AppOptions {
   chatAttachmentsDir?: string | null;
   /** Optional total quota cap in bytes for Agent Chat attachments (default: 200 MiB). */
   chatAttachmentsTotalMaxBytes?: number;
+  /** Optional max LRU entries for Bot reply local-file attachment registry (default: 512). */
+  botReplyAttachmentsMaxEntries?: number;
   /** Chat read-state JSON path (default <history dir>/chat-read-state.json; null = memory only). */
   chatReadStatePath?: string | null;
   /** Cooldown between background Orca unread sync passes in ms (default 2500). */
@@ -623,10 +627,20 @@ export function createApp(opts: AppOptions = {}): App {
   }
   // A distinct, bounded log. Answer-only APIs and demo servers cannot dispatch a message.
   const messageLog = new ChatLog(!demoMode && liveEnabled && history.path ? history.path + ".messages" : null);
-  const orcaChats = providers.orca ? new OrcaChats(adapter, runner) : null;
+  const botReplyAttachments =
+    !demoMode && liveEnabled
+      ? new BotReplyAttachmentRegistry(policy, { maxEntries: opts.botReplyAttachmentsMaxEntries })
+      : null;
+  const attachmentResolver: AttachmentResolver | null =
+    chatAttachments || botReplyAttachments
+      ? {
+          resolve: (id: string) => chatAttachments?.resolve(id) ?? botReplyAttachments?.resolve(id) ?? null,
+        }
+      : null;
+  const orcaChats = providers.orca ? new OrcaChats(adapter, runner, botReplyAttachments) : null;
   const agentChat = new AgentChat(messageLog, providerRegistry,
     orcaChats,
-    inbox ? new InboxChats(inbox, messageLog) : null, withReceipt, chatAttachments);
+    inbox ? new InboxChats(inbox, messageLog, Date.now, chatAttachments) : null, withReceipt, chatAttachments);
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
   const withExternalAgents = (bots: BotStatus[]) =>
     enrichRailBots({
@@ -886,6 +900,11 @@ export function createApp(opts: AppOptions = {}): App {
       const result = agentChat.inbox!.handle(raw);
       if (raw.action === "reply") events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "inbox_reply" });
       return json(result);
+    }
+    if (path === "/api/inbox/attachment") {
+      if (method !== "POST") return fail(405, "method", "method not allowed");
+      if (demoMode || !liveEnabled || !chatAttachments) return fail(403, "live_disabled", "agent messaging is disabled");
+      return await handleAttachmentUpload(req, chatAttachments);
     }
     if (path === "/api/inbox/lexicon/sync-status") {
       return method === "GET" ? json(lexiconSync.getStatus()) : fail(405, "method", "method not allowed", { Allow: "GET" });
@@ -1198,13 +1217,13 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (path.startsWith("/api/agent/attachment/")) {
         if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
-        if (demoMode || !liveEnabled || !chatAttachments) return fail(403, "live_disabled", "agent messaging is disabled");
+        if (demoMode || !liveEnabled || !attachmentResolver) return fail(403, "live_disabled", "agent messaging is disabled");
         const rest = path.slice("/api/agent/attachment/".length);
         const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
-        if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, chatAttachments, pdfRenderer);
+        if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, attachmentResolver, pdfRenderer);
         const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
-        if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, chatAttachments, pdfRenderer);
-        return serveChatAttachment(rest, req, chatAttachments);
+        if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, attachmentResolver, pdfRenderer);
+        return serveChatAttachment(rest, req, attachmentResolver);
       }
       if (path === "/api/comment/attachment") {
         if (method !== "POST") return fail(405, "method", "method not allowed");

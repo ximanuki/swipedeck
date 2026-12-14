@@ -121,7 +121,7 @@ export function uploadChatAttachment(file: File, retry = true): Promise<ChatAtta
   return uploadAttachment(file, "/api/agent/attachment", retry);
 }
 
-const SAFE_ATTACH_URL_RE = /^\/api\/(?:agent|comment)\/attachment\/[0-9a-f]{32}$/;
+const SAFE_ATTACH_URL_RE = /^(?:\/api\/(?:agent|comment)\/attachment\/[0-9a-f]{32}|\/api\/sandbox-media\/[a-z0-9-]+)$/;
 
 export function isServerAttachmentUrl(url: string): boolean {
   return SAFE_ATTACH_URL_RE.test(url);

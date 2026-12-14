@@ -4,7 +4,15 @@ import { CHAT_TEXT_MAX } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import type { BotStatus, Card } from "../shared/types";
 import { DispatchError } from "./card-core";
-import { ChatLog, messageView, type ChatRow } from "./chat-log";
+import { extractBotReplyAttachments, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
+import {
+  attachmentView,
+  parseAttachmentIds,
+  sameAttachmentIds,
+  type ChatAttachmentStore,
+  type ResolvedChatAttachment,
+} from "./chat-attachments";
+import { CHAT_WIRE_TEXT_MAX, ChatLog, messageView, type ChatRow } from "./chat-log";
 import type { GenericInbox } from "./inbox";
 import { chatReference, parseJson, type OrcaAdapter, type Runner } from "./orca-adapter";
 import { checkRequestId } from "./providers/registry";
@@ -120,7 +128,11 @@ export function extractAgentTurns(entries: readonly RawAgentReadEntry[] | undefi
 }
 
 export class OrcaChats {
-  constructor(readonly adapter: OrcaAdapter, private readonly run: Runner) {}
+  constructor(
+    readonly adapter: OrcaAdapter,
+    private readonly run: Runner,
+    private readonly replyAttachments: BotReplyAttachmentRegistry | null = null,
+  ) {}
 
   async list(agent: string, card?: Card): Promise<Destination[]> {
     // Discover only sessions belonging to the chosen bot. Neither titles nor user data go into argv.
@@ -199,7 +211,12 @@ export class OrcaChats {
       }
       const matching = turns.filter(t => matchesUserTurn(doneWire, t));
       const minOcc = done.priorMatches ?? 0;
-      const matchesSaved = (t: AgentTurn) => t.assistantTexts.join("\n\n").slice(0, CHAT_TEXT_MAX) === saved.text;
+      const matchesSaved = (t: AgentTurn) => {
+        const joined = t.assistantTexts.join("\n\n");
+        return saved.wireText !== undefined
+          ? joined.slice(0, CHAT_WIRE_TEXT_MAX) === saved.wireText
+          : joined.slice(0, CHAT_TEXT_MAX) === saved.text;
+      };
       const match =
         matching.find((t, occ) => occ >= minOcc && !claimed.has(t.userIndex) && matchesSaved(t)) ??
         (read.limited === true ? matching.find(t => !claimed.has(t.userIndex) && matchesSaved(t)) : undefined);
@@ -226,14 +243,21 @@ export class OrcaChats {
         if (matched.isLastTurn && read.state !== "done") working = true;
         continue;
       }
-      const replyText = matched.assistantTexts.join("\n\n").slice(0, CHAT_TEXT_MAX);
+      const rawReply = matched.assistantTexts.join("\n\n");
+      const extracted = extractBotReplyAttachments(rawReply, this.replyAttachments);
+      const replyText = extracted.text;
+      const replyAttachments = extracted.attachments.length ? extracted.attachments : undefined;
+      const replyWireText = extracted.hadReplacements ? rawReply.slice(0, CHAT_WIRE_TEXT_MAX) : undefined;
       const replyId = digest("agent-reply", route.channel.key, parent.id);
       const existing = log.find(replyId);
       const at = existing?.at ?? Math.max(Date.now(), parent.at + 1);
-      if (!existing || existing.text !== replyText) {
+      const nextIds = replyAttachments?.map((a) => a.id) ?? [];
+      if (!existing || existing.text !== replyText || !sameAttachmentIds(existing.attachments, nextIds)) {
         updates.set(replyId, {
           id: replyId, role: "agent", agent, channel: parent.channel, title: parent.title,
           replyTo: parent.id, source: "orca", text: replyText, at, status: "received",
+          ...(replyAttachments ? { attachments: replyAttachments } : {}),
+          ...(replyWireText !== undefined ? { wireText: replyWireText } : {}),
         });
       }
       updates.set(parent.id, { ...parent, status: "received" });
@@ -248,7 +272,12 @@ export class OrcaChats {
 type ActiveChannel = { agent: string; title: string; expires: number; asks: Set<string> };
 export class InboxChats {
   private active = new Map<string,ActiveChannel>();
-  constructor(private inbox: GenericInbox, private log: ChatLog, private now = Date.now) {}
+  constructor(
+    private inbox: GenericInbox,
+    private log: ChatLog,
+    private now = Date.now,
+    private attachments: ChatAttachmentStore | null = null,
+  ) {}
   private prune() {
     for (const [k,c] of this.active) if (c.expires <= this.now()) this.active.delete(k);
   }
@@ -298,13 +327,30 @@ export class InboxChats {
     }
     if (raw.action !== "reply") throw new DispatchError("bad_action","use poll or reply");
     const parent = this.parent(channel, raw.replyTo);
-    const text = messageText(raw.text);
+    const attachmentIds = parseAttachmentIds(raw.attachmentIds);
+    const text = attachmentIds.length > 0 ? optionalMessageText(raw.text) : messageText(raw.text);
     const replyId = digest("reply",channel,checkRequestId(raw.requestId));
     const existing = this.log.find(replyId);
-    if (existing && (existing.replyTo !== parent.id || existing.text !== text)) throw new DispatchError("request_id_conflict","reply already used",409);
-    if (!existing) this.log.save({...parent,status:"received"},{
-      id:replyId,replyTo:parent.id,text,agent,channel,role:"agent",source:"inbox",at:this.now(),title:parent.title,status:"received",
-    });
+    if (existing && (existing.replyTo !== parent.id || existing.text !== text || !sameAttachmentIds(existing.attachments, attachmentIds))) {
+      throw new DispatchError("request_id_conflict","reply already used",409);
+    }
+    if (!existing) {
+      const resolvedAttachments: ResolvedChatAttachment[] = [];
+      if (attachmentIds.length > 0) {
+        if (!this.attachments) throw new DispatchError("attachments_unavailable", "attachments unavailable", 400);
+        for (const attId of attachmentIds) {
+          const resolved = this.attachments.resolve(attId);
+          if (!resolved) throw new DispatchError("unknown_attachment", "attachment not found or expired", 400);
+          resolvedAttachments.push(resolved);
+        }
+      }
+      const publicAttachments = resolvedAttachments.length ? resolvedAttachments.map((a) => attachmentView(a)) : undefined;
+      this.log.save({...parent,status:"received"},{
+        id:replyId,replyTo:parent.id,text,agent,channel,role:"agent",source:"inbox",at:this.now(),title:parent.title,status:"received",
+        ...(publicAttachments ? { attachments: publicAttachments } : {}),
+      });
+      if (attachmentIds.length > 0) this.attachments?.markReferenced(attachmentIds);
+    }
     return {ok:true};
   }
   private parent(channel: string, id: unknown): ChatRow {
