@@ -256,7 +256,7 @@ export class InboxChats {
     this.prune();
     const result = bots.slice();
     for (const {agent} of this.active.values()) if (!result.some(b => b.name === agent)) {
-      result.push({id:"inbox:"+agent,name:agent,chats:1,paused:false,needsYou:0,inProgress:0,led:"idle"});
+      result.push({id:"inbox:"+agent,name:agent,chats:1,paused:false,needsYou:0,inProgress:0,led:"idle",selfWorking:false,workerCount:0,workers:[]});
     }
     return result;
   }

@@ -26,11 +26,17 @@ export class SandboxProvider implements QueueProvider {
   }
 
   async fetchQueue(): Promise<ProviderQueue> {
-    return { bots: SANDBOX_BOTS.map((b) => ({ ...b })), cards: buildSandboxDeck(), errors: [] };
+    return {
+      bots: SANDBOX_BOTS.map((b) => ({ ...b, ...(b.workers ? { workers: b.workers.map((w) => ({ ...w })) } : {}) })),
+      cards: buildSandboxDeck(),
+      errors: [],
+    };
   }
 
   async fetchBots() {
-    return { bots: SANDBOX_BOTS.map((b) => ({ ...b })) };
+    return {
+      bots: SANDBOX_BOTS.map((b) => ({ ...b, ...(b.workers ? { workers: b.workers.map((w) => ({ ...w })) } : {}) })),
+    };
   }
 
   peekCard(cardId: string): Card | null {

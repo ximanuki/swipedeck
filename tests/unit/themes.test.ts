@@ -645,11 +645,14 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     expect(css).toContain("animation: orbit-spin 2.4s linear infinite;");
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.led \.orbit-arc-rot \{ animation: none; \}/);
     // A bot can work in parallel with a pending question. Paused bots never spin.
-    expect(main).toContain("const working = !bot.paused && bot.inProgress > 0;");
-    expect(main).toContain('if (working) face.appendChild(orbitArc());');
+    // Item #374 Proposal B: orthogonal self solid arc + worker satellite dots via resolveBotMotion().
+    expect(main).toContain("const motion = resolveBotMotion(bot);");
+    expect(main).toContain('if (motion.kind === "self") face.appendChild(orbitArc());');
+    expect(main).toContain('else if (motion.kind === "worker") face.appendChild(workerOrbitSvg());');
+    expect(main).toContain('else if (motion.kind === "both") face.appendChild(bothOrbitSvg());');
     expect(main).toContain('svg.setAttribute("viewBox", "0 0 28 28");');
     expect(main).toContain('arc.setAttribute("stroke-dasharray", "23 53");');
-    expect(main).toContain('const led = n > 0 ? "needs-you" : bot.paused ? "paused" : bot.inProgress > 0 ? "in-progress" : "idle";');
+    expect(main).toContain('const led = n > 0 ? "needs-you" : bot.paused ? "paused" : (working || bot.inProgress > 0) ? "in-progress" : "idle";');
   });
 
   test("ZERO banned pink/salmon/brick background washes in public/styles.css", () => {
@@ -1248,8 +1251,11 @@ describe("Round 17: bot rail 3 states (amber dot / monochrome orbiting arc / dot
     expect(css).toContain("@media (prefers-reduced-motion: reduce) { .led .orbit-arc-rot { animation: none; } }");
   });
   test("rail.ts keeps the data-led mapping and builds .orbit-arc with createElementNS only (zero innerHTML)", () => {
-    expect(main).toContain('const led = n > 0 ? "needs-you" : bot.paused ? "paused" : bot.inProgress > 0 ? "in-progress" : "idle";');
-    expect(main).toContain('if (working) face.appendChild(orbitArc());');
+    expect(main).toContain('const led = n > 0 ? "needs-you" : bot.paused ? "paused" : (working || bot.inProgress > 0) ? "in-progress" : "idle";');
+    expect(main).toContain('if (motion.kind === "self") face.appendChild(orbitArc());');
+    expect(main).toContain('else if (motion.kind === "worker") face.appendChild(workerOrbitSvg());');
+    expect(main).toContain('else if (motion.kind === "both") face.appendChild(bothOrbitSvg());');
+    expect(main).not.toContain("innerHTML");
     const fn = main.slice(main.indexOf("function orbitArc()"), main.indexOf("function updateRailFade()"));
     expect(fn).toContain('document.createElementNS(NS, "svg")');
     expect(fn).toContain('svg.setAttribute("viewBox", "0 0 28 28")');

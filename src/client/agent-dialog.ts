@@ -13,6 +13,7 @@ import {
   type ChatReceipt,
   type ChatSend,
 } from "../shared/agent-chat";
+import { resolveBotMotion, type RailMotionKind } from "../shared/rail-motion";
 import type { Card, HistoryResponse, MediaAsset } from "../shared/types";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg } from "./avatars";
@@ -20,6 +21,7 @@ import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { $ } from "./dom";
 import { t } from "./i18n";
+import { chatMotionSvg } from "./rail-motion";
 import { receiptView } from "./codex-receipt";
 import { formatAnsweredAt } from "./sheets/history";
 import type { DeckState } from "./state";
@@ -80,6 +82,13 @@ export function initAgentDialog(d: DialogOptions) {
   const queue = $("agentQueue") as HTMLButtonElement;
   const refresh = $("agentRefresh") as HTMLButtonElement;
   const status = $("agentStatus");
+  const workerBar = $("agentWorkerBar");
+  const workerIcon = $("agentWorkerIcon");
+  const workerMain = $("agentWorkerMain");
+  const workerSub = $("agentWorkerSub");
+  const workerPill = $("agentWorkerPill");
+  const workerToggle = $("agentWorkerToggle") as HTMLButtonElement;
+  const workerList = $("agentWorkerList");
   const drafts = new Map<string,string>();
   const pending = new Set<string>();
   const uncertain = new Map<string,ChatSend>();
@@ -93,6 +102,10 @@ export function initAgentDialog(d: DialogOptions) {
   let fetching = false;
   let suspended = false;
   let viewing: "sample" | "live" = "live";
+  let workerDetailsOpen = false;
+  let lastBannerIconKind: RailMotionKind | "" = "";
+  let lastFaceRingKind: RailMotionKind | "" = "";
+  let lastWorkerListSig = "";
   const channel = () => data?.channels.find(c => c.key === data?.selected);
   const draftKey = () => data?.selected && JSON.stringify([viewing,data.agent,data.selected]);
   const attachments = new ChatAttachmentsController({
@@ -164,11 +177,106 @@ export function initAgentDialog(d: DialogOptions) {
     else status.textContent = viewing === "sample" ? t("chat.sample") : "";
     enable();
   };
+  const syncWorkerBar = () => {
+    if (!dialog.open || !origin) return;
+    const bot = d.state.bots.find((b) => b.name === origin!.agent);
+    const key = draftKey();
+    const liveSelf = Boolean(data?.working) || (!!key && pending.has(key));
+    const resolved = resolveBotMotion(
+      bot
+        ? {
+            ...bot,
+            ...(liveSelf && !bot.paused ? { selfWorking: true } : {}),
+          }
+        : liveSelf
+          ? { paused: false, inProgress: 1, selfWorking: true, workerCount: 0, workers: [] }
+          : null,
+    );
+
+    const faceSlot = $("agentFace");
+    if (lastFaceRingKind !== resolved.kind) {
+      lastFaceRingKind = resolved.kind;
+      faceSlot.querySelector(".agent-face-ring")?.remove();
+      if (resolved.kind !== "idle") {
+        faceSlot.appendChild(chatMotionSvg(resolved.kind, 48, "agent-face-ring"));
+      }
+    }
+
+    workerBar.dataset.motion = resolved.kind;
+    workerBar.dataset.workers = String(resolved.workerCount);
+    if (resolved.kind !== "worker" && resolved.kind !== "both") {
+      workerBar.hidden = true;
+      workerDetailsOpen = false;
+      workerList.hidden = true;
+      workerToggle.setAttribute("aria-expanded", "false");
+      lastBannerIconKind = "";
+      return;
+    }
+
+    workerBar.hidden = false;
+    if (lastBannerIconKind !== resolved.kind) {
+      lastBannerIconKind = resolved.kind;
+      workerIcon.replaceChildren(chatMotionSvg(resolved.kind, 26, "worker-banner-svg"));
+    }
+    const n = resolved.workerCount;
+    if (resolved.kind === "worker") {
+      workerMain.textContent = t("chat.worker.onlyMain", { n });
+      workerSub.textContent = t("chat.worker.onlySub");
+      workerPill.textContent = t("chat.worker.onlyPill");
+    } else {
+      workerMain.textContent = t("chat.worker.bothMain", { n });
+      workerSub.textContent = t("chat.worker.bothSub");
+      workerPill.textContent = t("chat.worker.bothPill");
+    }
+
+    const hasList = resolved.workers.length > 0;
+    workerToggle.hidden = !hasList;
+    if (!hasList) {
+      workerDetailsOpen = false;
+      workerList.hidden = true;
+      workerToggle.setAttribute("aria-expanded", "false");
+      workerList.replaceChildren();
+      lastWorkerListSig = "";
+      return;
+    }
+
+    workerToggle.textContent = t(workerDetailsOpen ? "chat.worker.hide" : "chat.worker.details");
+    workerToggle.setAttribute("aria-expanded", String(workerDetailsOpen));
+    workerList.hidden = !workerDetailsOpen;
+    workerList.setAttribute("aria-label", t("chat.worker.listLabel"));
+
+    const sig = JSON.stringify(resolved.workers);
+    if (sig !== lastWorkerListSig) {
+      lastWorkerListSig = sig;
+      const frag = document.createDocumentFragment();
+      for (const w of resolved.workers) {
+        const li = document.createElement("li");
+        li.className = "worker-banner-item";
+        const dot = document.createElement("span");
+        dot.className = "worker-banner-dot";
+        dot.setAttribute("aria-hidden", "true");
+        li.appendChild(dot);
+        if (typeof w.itemNumber === "number") {
+          const num = document.createElement("span");
+          num.className = "worker-banner-num";
+          num.textContent = `#${w.itemNumber}`;
+          li.appendChild(num);
+        }
+        const lbl = document.createElement("span");
+        lbl.className = "worker-banner-label";
+        lbl.textContent = w.label;
+        li.appendChild(lbl);
+        frag.appendChild(li);
+      }
+      workerList.replaceChildren(frag);
+    }
+  };
   const syncCount = () => {
     if (!dialog.open || !origin) return;
     const n = d.state.unsnoozed().filter(card => card.botName === origin!.agent).length;
     queue.textContent = t("chat.queue",{n});
     if (!n) queue.textContent = t("chat.activity");
+    syncWorkerBar();
   };
   const paintFeed = (follow = false) => {
     if (!data) return;
@@ -285,6 +393,7 @@ export function initAgentDialog(d: DialogOptions) {
       editor();
       fitInput();
       paintFeed(!background);
+      syncWorkerBar();
     } catch {
       if (generation !== version || !dialog.open) return;
       status.textContent = t("chat.failed");
@@ -329,6 +438,7 @@ export function initAgentDialog(d: DialogOptions) {
     keep();
     pending.add(key);
     enable();
+    syncWorkerBar();
     status.textContent = t("chat.sending");
     let result: ChatMessage | undefined;
     try {
@@ -376,6 +486,7 @@ export function initAgentDialog(d: DialogOptions) {
       pending.delete(key);
       if (dialog.open && draftKey() === key) {
         enable();
+        syncWorkerBar();
         if (viewing === "live" && (result || uncertain.has(key))) void read(payload.channel,true);
       }
     }
@@ -385,6 +496,10 @@ export function initAgentDialog(d: DialogOptions) {
     if (dialog.open) return;
     origin = {agent,cardId:card?.id,eventId:card?.eventId};
     history = false;
+    workerDetailsOpen = false;
+    lastBannerIconKind = "";
+    lastFaceRingKind = "";
+    lastWorkerListSig = "";
     viewing = d.demo() ? "sample" : "live";
     $("agentName").textContent = agent;
     $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
@@ -416,8 +531,19 @@ export function initAgentDialog(d: DialogOptions) {
     attachments.closeTextPreview();
     attachments.clearDragState();
     data = origin = undefined;
+    workerDetailsOpen = false;
+    lastBannerIconKind = "";
+    lastFaceRingKind = "";
+    lastWorkerListSig = "";
+    workerBar.hidden = true;
+    workerList.hidden = true;
+    workerList.replaceChildren();
     draft.value = "";
     feed.replaceChildren();
+  });
+  workerToggle.addEventListener("click", () => {
+    workerDetailsOpen = !workerDetailsOpen;
+    syncWorkerBar();
   });
   $("agentClose").addEventListener("click",()=>dialog.close());
   queue.addEventListener("click",()=>{

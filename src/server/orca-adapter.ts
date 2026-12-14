@@ -9,6 +9,7 @@ import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent } from
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
+import { composeBotActivity, parseWorktreePsActivity, type ParsedBotActivity, type RawBotWorkItem, type RawWorktreePsRow } from "./rail-motion";
 import { cleanActiveWorkText } from "./summary";
 import {
   applyAskToCard,
@@ -423,10 +424,10 @@ export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[]
   return card;
 }
 
-export function ledFor(b: { paused: boolean; needsYou: number; inProgress: number }): BotStatus["led"] {
+export function ledFor(b: { paused: boolean; needsYou: number; inProgress: number; selfWorking?: boolean; workerCount?: number }): BotStatus["led"] {
   if (b.needsYou > 0) return "needs-you";
   if (b.paused) return "paused";
-  if (b.inProgress > 0) return "in-progress";
+  if (b.inProgress > 0 || b.selfWorking === true || (typeof b.workerCount === "number" && b.workerCount > 0)) return "in-progress";
   return "idle";
 }
 
@@ -543,10 +544,78 @@ export class OrcaAdapter {
     for (const b of result.bots ?? []) {
       if (!b?.name || !isValidBotName(b.name)) continue;
       const s = { paused: b.paused === true, needsYou: 0, inProgress: 0 };
-      bots.push({ id: String(b.id ?? b.name), name: b.name, paused: s.paused, chats: Number(b.chats?.count ?? 0), needsYou: 0, inProgress: 0, led: ledFor(s) });
+      bots.push({
+        id: String(b.id ?? b.name),
+        name: b.name,
+        paused: s.paused,
+        chats: Number(b.chats?.count ?? 0),
+        needsYou: 0,
+        inProgress: 0,
+        led: ledFor(s),
+        selfWorking: false,
+        workerCount: 0,
+        workers: [],
+      });
     }
     this.liveBots = new Set(bots.map((b) => b.name));
     return bots;
+  }
+
+  /**
+   * Read-only single-call fleet probe (`orca worktree ps --json`).
+   * Returns `null` when unsupported, errored, timed out, or missing a `worktrees` array.
+   */
+  private async fetchWorktreePsSafe(): Promise<Map<string, ParsedBotActivity> | null> {
+    try {
+      const res = await this.json<{ worktrees?: RawWorktreePsRow[] }>(["worktree", "ps", "--json"]);
+      if (!Array.isArray(res?.worktrees)) return null;
+      return parseWorktreePsActivity(res.worktrees);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Read-only per-bot worker list (`orca bot work list --bot <name> --json`).
+   * Returns `null` when unsupported, errored, timed out, or missing an `items` array.
+   */
+  private async fetchBotWorkListSafe(botName: string): Promise<RawBotWorkItem[] | null> {
+    try {
+      const res = await this.json<{ items?: RawBotWorkItem[] }>(["bot", "work", "list", "--bot", botName, "--json"]);
+      if (!Array.isArray(res?.items)) return null;
+      return res.items;
+    } catch {
+      return null;
+    }
+  }
+
+  private applyBotActivity(
+    bot: BotStatus,
+    psMap: Map<string, ParsedBotActivity> | null,
+    workItems: RawBotWorkItem[] | null,
+  ): void {
+    if (bot.paused) {
+      bot.selfWorking = false;
+      bot.workerCount = 0;
+      bot.workers = [];
+      bot.led = ledFor(bot);
+      return;
+    }
+    if (psMap !== null || workItems !== null) {
+      const activity = composeBotActivity(psMap?.get(bot.name), workItems, false);
+      bot.selfWorking = activity.selfWorking;
+      bot.workerCount = activity.workerCount;
+      bot.workers = activity.workers;
+      bot.led = ledFor(bot);
+      return;
+    }
+    // Orca activity probes unavailable: keep backward compatibility with `inProgress` while
+    // ensuring safe empty defaults when idle (never crashes or delays polling).
+    bot.workerCount = 0;
+    bot.workers = [];
+    if (bot.inProgress > 0) delete bot.selfWorking;
+    else bot.selfWorking = false;
+    bot.led = ledFor(bot);
   }
 
   /**
@@ -608,15 +677,25 @@ export class OrcaAdapter {
     const gen = ++this.queueStarted;
     const bots = await this.fetchBots();
     const listed = new Set<string>();
-    // Stage 1: every bot's needs-you list in parallel (bounded). Results stay in `bots` order.
-    const lists = await mapBounded(bots, QUEUE_CONCURRENCY, async (bot) => {
+    // Stage 1: every bot's needs-you list + single fleet-wide `worktree ps` inside one bounded pool (<= QUEUE_CONCURRENCY).
+    type Stage1Task = { kind: "list"; bot: BotStatus } | { kind: "ps" };
+    const stage1Tasks: Stage1Task[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), { kind: "ps" }];
+    let psMap: Map<string, ParsedBotActivity> | null = null;
+    const stage1Results = await mapBounded(stage1Tasks, QUEUE_CONCURRENCY, async (task) => {
+      if (task.kind === "ps") {
+        psMap = await this.fetchWorktreePsSafe();
+        return null;
+      }
       try {
-        return { ok: true as const, list: await this.fetchBotNeedsYou(bot.name) };
+        return { ok: true as const, list: await this.fetchBotNeedsYou(task.bot.name) };
       } catch (e) {
-        return { ok: false as const, error: `${bot.name}: ${(e as Error).message}` };
+        return { ok: false as const, error: `${task.bot.name}: ${(e as Error).message}` };
       }
     });
-    // Stage 2: every item show in parallel (bounded), flattened in (bot order, list order).
+    const lists = stage1Results.slice(0, bots.length) as Array<
+      { ok: true; list: RawItemList } | { ok: false; error: string }
+    >;
+    // Stage 2: every item show + per-active-bot `bot work list` enrichment inside one bounded pool (<= QUEUE_CONCURRENCY).
     const jobs: Array<{ bot: BotStatus; botIndex: number; it: RawItem; n: number }> = [];
     lists.forEach((res, botIndex) => {
       const bot = bots[botIndex]!;
@@ -632,7 +711,25 @@ export class OrcaAdapter {
         jobs.push({ bot, botIndex, it, n });
       }
     });
-    const shownItems = await mapBounded(jobs, QUEUE_CONCURRENCY, async ({ bot, it, n }) => {
+    const workListBots = bots.filter((bot) => {
+      if (bot.paused) return false;
+      const ps = psMap?.get(bot.name);
+      return Boolean(ps && (ps.selfWorking || ps.workers.length > 0)) || bot.inProgress > 0;
+    });
+    type Stage2Task =
+      | { kind: "item"; job: { bot: BotStatus; botIndex: number; it: RawItem; n: number } }
+      | { kind: "work"; bot: BotStatus };
+    const stage2Tasks: Stage2Task[] = [
+      ...jobs.map((job) => ({ kind: "item" as const, job })),
+      ...workListBots.map((bot) => ({ kind: "work" as const, bot })),
+    ];
+    const workListMap = new Map<string, RawBotWorkItem[] | null>();
+    const stage2Results = await mapBounded(stage2Tasks, QUEUE_CONCURRENCY, async (task) => {
+      if (task.kind === "work") {
+        workListMap.set(task.bot.name, await this.fetchBotWorkListSafe(task.bot.name));
+        return null;
+      }
+      const { bot, it, n } = task.job;
       try {
         const shown = await this.fetchItemWithEvents(n);
         return { card: mapItemToCard(bot.name, shown.item ?? it, shown.events, this.register), error: null as string | null };
@@ -640,6 +737,10 @@ export class OrcaAdapter {
         return { card: mapItemToCard(bot.name, it, [], this.register), error: `${bot.name}#${n}: ${(e as Error).message}` };
       }
     });
+    const shownItems = stage2Results.slice(0, jobs.length) as Array<{ card: Card; error: string | null }>;
+    for (const bot of bots) {
+      this.applyBotActivity(bot, psMap, workListMap.get(bot.name) ?? null);
+    }
     // Deterministic order: per bot (in `bots` order) its list error, or its item errors in list order.
     const all: Card[] = shownItems.map((r) => r.card);
     const errors: string[] = [];
@@ -736,7 +837,15 @@ export class OrcaAdapter {
    */
   async fingerprint(): Promise<string> {
     const bots = await this.fetchBots();
-    const parts = await mapBounded(bots, QUEUE_CONCURRENCY, async (b) => {
+    type FpTask = { kind: "list"; bot: BotStatus } | { kind: "ps" };
+    const tasks: FpTask[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), { kind: "ps" }];
+    let psMap: Map<string, ParsedBotActivity> | null = null;
+    const raw = await mapBounded(tasks, QUEUE_CONCURRENCY, async (task) => {
+      if (task.kind === "ps") {
+        psMap = await this.fetchWorktreePsSafe();
+        return null;
+      }
+      const b = task.bot;
       try {
         const list = await this.fetchBotNeedsYou(b.name);
         return [b.name, b.paused, Number(list.counts?.in_progress ?? 0), (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null, it.lastEventId ?? null])];
@@ -744,12 +853,18 @@ export class OrcaAdapter {
         return [b.name, "error"];
       }
     });
-    const activity = JSON.stringify(parts.map(part => part.slice(0, 3)));
+    const parts = raw.slice(0, bots.length) as Array<unknown[]>;
+    const motionParts = bots.map((b) => {
+      if (b.paused || !psMap) return [b.name, false, 0];
+      const act = composeBotActivity(psMap.get(b.name), null, false);
+      return [b.name, act.selfWorking, act.workerCount, act.workers.map((w) => [w.itemNumber ?? null, w.label])];
+    });
+    const activity = JSON.stringify([parts.map((part) => part.slice(0, 3)), motionParts]);
     if (activity !== this.activitySignature) {
       this.activitySignature = activity;
       this.activeWorkCache = null;
     }
-    return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+    return createHash("sha256").update(JSON.stringify([parts, motionParts])).digest("hex").slice(0, 32);
   }
 
   /** Validates bot/item against the live allowlist and the server-side card cache. */
