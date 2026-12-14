@@ -1,6 +1,7 @@
 // Pure card / message helpers shared by every provider (Orca adapter, generic HTTP inbox).
 // No I/O: the Orca CLI bridge and the inbox both build cards and owner-answer messages here.
 
+import { wikiHint } from "./wiki";
 import { askToCardParts, type RawAsk } from "./ask";
 import { checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
 import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
@@ -443,6 +444,8 @@ export function formatClarifyMessage(card: Card, r: ClarifyRequest, opts: Messag
   if (r.note) lines.push("", `ひとこと: ${r.note}`);
   lines.push("", "（SWIPEDECK から · 分からん）");
   if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, `分からん（${ja.title}）`, "clarify"));
+  const hint = wikiHint(r);
+  if (hint) lines.push(hint);
   lines.push("");
   lines.push(
     `swipedeck: ${JSON.stringify({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: r.reason, unknownTerms: r.unknownTerms, note: r.note || null })}`,

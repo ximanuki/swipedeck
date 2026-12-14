@@ -16,7 +16,7 @@
 // (memory only) and never touches a file.
 
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { cleanNote, cleanWord, sameWord } from "../shared/clarify";
@@ -113,7 +113,7 @@ export function resolveLexiconPath(raw: string | undefined = process.env.SWIPEDE
   for (const d of [...denied, ...canonDenied]) {
     if (inside(norm, d) || inside(canonParent, d)) throw bad("denied_dir");
   }
-  if (existsSync(norm) && lstatSync(norm).isSymbolicLink()) throw bad("symlink");
+  if (lstatSync(norm, { throwIfNoEntry: false })?.isSymbolicLink()) throw bad("symlink");
   return norm;
 }
 
@@ -128,6 +128,7 @@ export function parseLexicon(md: string): ParsedLexicon {
   const lines = md.replace(/\r\n?/g, "\n").split("\n");
   const pre: string[] = [];
   const entries: LexiconEntry[] = [];
+  const seen = new Set<string>();
   let section: "pre" | "unknown" | "known" | "other" = "pre";
   for (const line of lines) {
     if (/^##\s/.test(line)) {
@@ -142,7 +143,8 @@ export function parseLexicon(md: string): ParsedLexicon {
     const m = line.match(ENTRY_RE);
     if (!m) continue;
     const word = cleanWord(m[1]);
-    if (!word || entries.some((e) => sameWord(e.word, word))) continue;
+    if (!word || seen.has(word.toLowerCase())) continue;
+    seen.add(word.toLowerCase());
     const note = cleanNote(m[2]);
     entries.push({
       word,
@@ -175,7 +177,7 @@ export function formatLexicon(p: ParsedLexicon): string {
 export function atomicWrite(path: string, text: string): void {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new LexiconError("bad_lexicon_path", "lexicon is a symlink", 500);
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new LexiconError("bad_lexicon_path", "lexicon is a symlink", 500);
   const tmp = join(dir, `.${randomBytes(6).toString("hex")}.lexicon.tmp`);
   try {
     writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
@@ -192,36 +194,39 @@ const today = (now: Date) => {
   return `${now.getFullYear()}-${z(now.getMonth() + 1)}-${z(now.getDate())}`;
 };
 
+export interface LexiconMutationEvent {
+  reason: string;
+  lexiconPath: string;
+  changed: boolean;
+}
+
 /** File-backed (path) or memory-only (path null) lexicon. All mutations are serialised. */
 export class Lexicon {
   private data: ParsedLexicon = { preamble: DEFAULT_PREAMBLE, entries: [] };
-  private loadedMtime = -1;
   private chain: Promise<unknown> = Promise.resolve();
-  private pendingMutations = 0;
 
   constructor(
     readonly path: string | null,
     private now: () => Date = () => new Date(),
+    private onMutated?: (event: LexiconMutationEvent) => void,
   ) {}
 
   get persistent(): boolean {
     return this.path !== null;
   }
 
-  /** Re-reads the file when it changed on disk (other bots may edit it by hand). */
+  /** An external merge may replace the file without changing its timestamp. */
   private refresh(): void {
     if (!this.path) return;
-    if (!existsSync(this.path)) {
+    const st = lstatSync(this.path, { throwIfNoEntry: false });
+    if (!st) {
       this.data = { preamble: DEFAULT_PREAMBLE, entries: [] };
-      this.loadedMtime = -1;
       return;
     }
-    const st = statSync(this.path);
+    if (st.isSymbolicLink()) throw new LexiconError("bad_lexicon_path", "lexicon is a symlink", 500);
     if (!st.isFile()) throw new LexiconError("bad_lexicon_path", "lexicon is not a file", 500);
     if (st.size > LEXICON_MAX_BYTES) throw new LexiconError("lexicon_too_large", "lexicon file is too large", 500);
-    if (st.mtimeMs === this.loadedMtime) return;
     this.data = parseLexicon(readFileSync(this.path, "utf8"));
-    this.loadedMtime = st.mtimeMs;
   }
 
   entries(): LexiconEntry[] {
@@ -233,22 +238,22 @@ export class Lexicon {
     return this.data.entries.find((e) => sameWord(e.word, word));
   }
 
-  private mutate<T>(fn: () => T, shouldWrite: (out: T) => boolean = () => true): Promise<T> {
-    this.pendingMutations++;
+  private mutate<T>(reason: string, fn: () => T): Promise<T> {
     const run = this.chain.then(() => {
+      this.refresh();
+      const before = this.path && formatLexicon(this.data);
+      const out = fn();
+      if (!this.path) return out;
+      const text = formatLexicon(this.data);
+      if (text === before) return out;
+      if (Buffer.byteLength(text) > LEXICON_MAX_BYTES) throw new LexiconError("lexicon_too_large", "lexicon would exceed the size limit");
+      atomicWrite(this.path, text);
       try {
-        this.refresh();
-        const out = fn();
-        if (this.path && shouldWrite(out)) {
-          const text = formatLexicon(this.data);
-          if (Buffer.byteLength(text) > LEXICON_MAX_BYTES) throw new LexiconError("lexicon_too_large", "lexicon would exceed the size limit");
-          atomicWrite(this.path, text);
-          this.loadedMtime = statSync(this.path).mtimeMs;
-        }
-        return out;
-      } finally {
-        this.pendingMutations--;
+        this.onMutated?.({ reason, lexiconPath: this.path, changed: true });
+      } catch {
+        // The write is committed. Optional hooks must never invalidate it.
       }
+      return out;
     });
     this.chain = run.catch(() => {});
     return run;
@@ -264,7 +269,7 @@ export class Lexicon {
   addUnknown(words: string[], source: string): Promise<string[]> {
     const clean: string[] = [];
     for (const w of words.map((x) => cleanWord(x))) if (w && !clean.some((c) => sameWord(c, w))) clean.push(w);
-    return this.mutate(() => {
+    return this.mutate("addUnknown", () => {
       const touched: string[] = [];
       for (const w of clean) {
         const e = this.find(w);
@@ -282,7 +287,7 @@ export class Lexicon {
   }
 
   add(raw: string, note: string | undefined, known = false, source = "手動"): Promise<LexiconEntry> {
-    return this.mutate(() => {
+    return this.mutate("add", () => {
       const w = this.word(raw);
       const e = this.find(w);
       if (e) {
@@ -297,8 +302,8 @@ export class Lexicon {
     });
   }
 
-  private edit(raw: string, fn: (e: LexiconEntry) => void): Promise<void> {
-    return this.mutate(() => {
+  private edit(reason: string, raw: string, fn: (e: LexiconEntry) => void): Promise<void> {
+    return this.mutate(reason, () => {
       const e = this.find(this.word(raw));
       if (!e) throw new LexiconError("unknown_word", "word is not in the lexicon", 404);
       fn(e);
@@ -306,11 +311,11 @@ export class Lexicon {
   }
 
   setKnown(word: string, known: boolean): Promise<void> {
-    return this.edit(word, (e) => (e.known = known));
+    return this.edit("setKnown", word, (e) => (e.known = known));
   }
 
   setNote(word: string, note: string): Promise<void> {
-    return this.edit(word, (e) => (e.note = cleanNote(note)));
+    return this.edit("setNote", word, (e) => (e.note = cleanNote(note)));
   }
 
   /**
@@ -331,8 +336,8 @@ export class Lexicon {
     }
     if (batch.length === 0) return Promise.resolve({ updated: [], skipped: [] });
 
-    const plan = () => {
-      const updated: Array<{ entry: LexiconEntry; note: string }> = [];
+    return this.mutate("backfillNotes", () => {
+      const updated: string[] = [];
       const skipped: string[] = [];
       for (const item of batch) {
         const e = this.find(item.word);
@@ -340,33 +345,15 @@ export class Lexicon {
           skipped.push(e ? e.word : item.word);
           continue;
         }
-        updated.push({ entry: e, note: item.note });
+        e.note = item.note;
+        updated.push(e.word);
       }
       return { updated, skipped };
-    };
-
-    if (this.pendingMutations === 0) {
-      this.refresh();
-      const preview = plan();
-      if (preview.updated.length === 0) return Promise.resolve({ updated: [], skipped: preview.skipped });
-    }
-
-    return this.mutate(
-      () => {
-        const applied = plan();
-        const updatedWords: string[] = [];
-        for (const { entry, note } of applied.updated) {
-          entry.note = note;
-          updatedWords.push(entry.word);
-        }
-        return { updated: updatedWords, skipped: applied.skipped };
-      },
-      (r) => r.updated.length > 0,
-    );
+    });
   }
 
   remove(raw: string): Promise<void> {
-    return this.mutate(() => {
+    return this.mutate("remove", () => {
       const w = this.word(raw);
       const i = this.data.entries.findIndex((e) => sameWord(e.word, w));
       if (i < 0) throw new LexiconError("unknown_word", "word is not in the lexicon", 404);

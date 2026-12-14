@@ -33,6 +33,9 @@ import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
+import { CLARIFY_REASONS } from "../shared/types";
+import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
+import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
 import { renderQrSvg } from "../shared/qr";
 import { BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
@@ -69,6 +72,7 @@ import {
   parsePublicUrl,
   parseRange,
   resolveInboxToken,
+  resolveDataDir,
   SECURITY_HEADERS,
   type MediaPolicy,
 } from "./security";
@@ -337,6 +341,7 @@ export interface App {
   sandboxLog: Array<{ kind: "decide" | "comment" | "clarify"; cardId: string; at: number; detail: string; body?: string }>;
   /** LIVE lexicon (LEXICON.md) — null when the path was refused. */
   lexicon: Lexicon | null;
+  lexiconSync: LexiconSyncScheduler;
   /** Demo-mode lexicon: memory only, never written to a file. */
   sandboxLexicon: Lexicon;
   /** Real Orca mascots for the bot rail, card headers and sheets (both modes). */
@@ -462,17 +467,24 @@ export function createApp(opts: AppOptions = {}): App {
   };
   const backendParam = (url: URL): RunMode => backendFor(url.searchParams.get("mode") ?? undefined);
   const sandboxLog: App["sandboxLog"] = [];
-  let lexicon: Lexicon | null = null;
+  let lexiconPath: string | null = null;
   let lexiconError = "";
   if (opts.lexiconPath !== null) {
     try {
-      lexicon = new Lexicon(resolveLexiconPath(opts.lexiconPath ?? process.env.SWIPEDECK_LEXICON_PATH));
+      lexiconPath = resolveLexiconPath(opts.lexiconPath ?? process.env.SWIPEDECK_LEXICON_PATH);
     } catch (e) {
       lexiconError = (e as Error).message;
       log(`[lexicon] ${lexiconError}`);
     }
   }
+  const syncConfig = loadLexiconSyncConfig(process.env);
+  const lexiconSync = new LexiconSyncScheduler(syncConfig, demoMode ? null : lexiconPath, log);
+  if (syncConfig.configError) log(`[lexicon-sync] ${syncConfig.configError}`);
+  const lexicon = lexiconPath
+    ? new Lexicon(lexiconPath, undefined, lexiconSync.getStatus().enabled ? ({ reason }) => lexiconSync.schedule(reason) : undefined)
+    : null;
   const sandboxLexicon = new Lexicon(null);
+  const captures = new ClarifyCaptureStore(loadClarifyCaptureConfig(demoMode ? {} : process.env, resolveDataDir()));
 
   // ---- providers + inbox ---------------------------------------------------
   let providerMode: ProviderMode = "auto";
@@ -730,6 +742,35 @@ export function createApp(opts: AppOptions = {}): App {
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
       return json(agentChat.inbox!.handle(await readJson(req)));
+    }
+    if (path === "/api/inbox/lexicon/sync-status") {
+      return method === "GET" ? json(lexiconSync.getStatus()) : fail(405, "method", "method not allowed", { Allow: "GET" });
+    }
+    if (path === "/api/inbox/clarify-events") {
+      if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+      const status = url.searchParams.get("status") ?? undefined;
+      const reason = url.searchParams.get("reason") ?? undefined;
+      const limit = Number(url.searchParams.get("limit") || 50);
+      if (status !== undefined && !isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
+      if (reason !== undefined && !CLARIFY_REASONS.some((r) => r === reason)) return fail(400, "bad_reason", "invalid event reason");
+      try {
+        return json(captures.list({ status, reason, limit }));
+      } catch {
+        return fail(500, "capture_unavailable", "cannot read clarify events");
+      }
+    }
+    const captureId = path.match(/^\/api\/inbox\/clarify-events\/([^/]+)$/)?.[1];
+    if (captureId) {
+      if (method !== "PATCH") return fail(405, "method", "method not allowed", { Allow: "PATCH" });
+      const { status, promotedRecordPath } = await readJson<Record<string, unknown>>(req);
+      if (!isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
+      if (promotedRecordPath !== undefined && !validRecordPath(promotedRecordPath)) return fail(400, "bad_path", "invalid record path");
+      try {
+        const event = await captures.update(captureId, status, promotedRecordPath);
+        return event ? json({ ok: true, event }) : fail(404, "not_found", "clarify event not found");
+      } catch {
+        return fail(500, "capture_unavailable", "cannot update clarify events");
+      }
     }
     if (path === "/api/inbox/lexicon") {
       if (method === "GET") {
@@ -1037,6 +1078,18 @@ export function createApp(opts: AppOptions = {}): App {
           log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent} replayed`);
           return json({ ...acknowledge(result, p.cardId), lexiconAdded });
         }
+        if (captures.enabled && result.ok && runMode === "live" && (provider.id === "inbox" || provider.id === "orca")) {
+          try {
+            await captures.capture({
+              ...request, provider: provider.id === "inbox" ? "inbox" : "orca", cardId: p.cardId,
+              source: card ? `${card.botName}#${card.itemNumber}` : p.cardId,
+              questionExcerpt: card?.question || card?.layers.decide || card?.title || "",
+            });
+          } catch {
+            // The provider already accepted the request. Never log untrusted event data.
+            log("[clarify] could not save capture");
+          }
+        }
         if (request.unknownTerms.length) {
           if (runMode === "sandbox") {
             // SANDBOX: same message rules, logged; words go to the memory lexicon only.
@@ -1136,7 +1189,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, demoShare };
+  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, demoShare };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -1151,6 +1204,29 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     );
   }
   const server = Bun.serve(serveOptions(app, hostname, opts.port ?? Number(process.env.SWIPEDECK_PORT ?? 4177)));
+  if (app.lexiconSync.getStatus().enabled) {
+    // Bun exposes stop() and Symbol.dispose, with no close event.
+    const stop = server.stop.bind(server);
+    const dispose = server[Symbol.dispose].bind(server);
+    const shutdown = () => {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+      app.lexiconSync.dispose();
+    };
+    const onSignal = () => void server.stop(true);
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
+    server.stop = (force) => {
+      shutdown();
+      return stop(force);
+    };
+    Object.defineProperty(server, Symbol.dispose, {
+      value() {
+        shutdown();
+        dispose();
+      },
+    });
+  }
   return { app, server };
 }
 

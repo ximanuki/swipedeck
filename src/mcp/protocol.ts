@@ -18,6 +18,7 @@
 // Resources:
 //   swipedeck://lexicon — the same lexicon as Markdown (LEXICON.md grammar).
 
+import { wikiHint } from "../server/wiki";
 import { DEFAULT_PREAMBLE, formatLexicon, isPendingNote } from "../server/lexicon";
 import { cleanNote, cleanWord } from "../shared/clarify";
 import type { LexiconEntry } from "../shared/types";
@@ -519,6 +520,8 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
       }
       if (c?.note) lines.push(`Owner's note: ${c.note}`);
       lines.push("Rewrite the question in plainer words and call ask_owner again.");
+      const hint = c && wikiHint(c);
+      if (hint) lines.push(hint);
       return lines.join("\n");
     }
     case "comment": {
