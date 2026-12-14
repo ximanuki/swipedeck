@@ -1008,7 +1008,7 @@ describe("6. Strict cross-client JSON Schema compliance validator (OpenAI / Code
     const app = makeApp();
     const listed = await mcpHttp(app, "tools/list");
     const tools = listed.result.tools as Json[];
-    expect(tools).toHaveLength(6);
+    expect(tools).toHaveLength(7);
 
     for (const tool of tools) {
       expect(tool.name).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);

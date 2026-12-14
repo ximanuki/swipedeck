@@ -6,10 +6,12 @@ import { createApp, type App } from "../../src/server/index";
 import {
   atomicWrite,
   DEFAULT_PREAMBLE,
+  detectLexiconSecret,
   formatLexicon,
   KNOWN_HEADING,
   Lexicon,
   LEXICON_MAX_ENTRIES,
+  lexiconWordKey,
   parseLexicon,
   resolveLexiconPath,
   UNKNOWN_HEADING,
@@ -227,6 +229,225 @@ describe("lexicon: unknown ⇄ known, notes, caps", () => {
     // atomicWrite replaces the file with a new inode; identical inode + mtime confirms zero disk writes.
     expect(afterStat.ino).toBe(beforeStat.ino);
     expect(afterStat.mtimeMs).toBe(beforeStat.mtimeMs);
+  });
+});
+
+describe("lexicon: strict addWord API", () => {
+  const add = async (lex: Lexicon, word: unknown, note: unknown, source?: unknown) =>
+    lex.addWord({ word, note, ...(source !== undefined ? { source } : {}) });
+  const lexiconError = async (promise: Promise<unknown>, code: string, secret?: string) => {
+    try {
+      await promise;
+      throw new Error("expected LexiconError");
+    } catch (error) {
+      expect((error as { code?: string }).code).toBe(code);
+      if (secret) expect((error as Error).message).not.toContain(secret);
+    }
+  };
+
+  test("adds the five requested terms with natural Japanese notes and security vocabulary", async () => {
+    const lex = new Lexicon(join(dir, "add-trigger-terms", "LEXICON.md"), fixedNow);
+    const examples = [
+      ["Microsoft Clarity", "サイトでの操作を記録し、使いにくい場所を見つける分析サービスです。"],
+      ["Cookie同意バナー", "Cookie の利用目的を説明し、訪問者が同意や設定を選ぶための表示です。"],
+      ["Cloudflare D1", "Cloudflare が提供する SQLite ベースのデータベースです。"],
+      ["Cloudflare R2", "Cloudflare が提供する S3 互換のオブジェクト保存サービスです。"],
+      ["Cloudflare Turnstile", "Bot と人の操作を見分けるための認証・不正利用対策サービスです。"],
+      ["APIキーの保管", "APIキーやパスワード、トークン、Cookieの扱いを安全に管理する方法です。"],
+    ] as const;
+    for (const [word, note] of examples) {
+      const result = await add(lex, word, note, "aunn-jp#366");
+      expect(result).toMatchObject({ added: true, status: "added", entry: { word, note, source: "aunn-jp#366" } });
+    }
+    expect(lex.entries()).toHaveLength(examples.length);
+    expect(detectLexiconSecret("APIキーやパスワード、トークン、Cookie、認証について説明する")).toBe(false);
+    expect(detectLexiconSecret("Cloudflare Turnstile は認証を支援するサービスです")).toBe(false);
+  });
+
+  test("NFKC key and duplicate lookup collide full-width Latin letters, digits and spaces", async () => {
+    expect(lexiconWordKey(" Ｃｌｏｕｄｆｌａｒｅ　Ｄ１ ")).toBe("cloudflare d1");
+    const lex = new Lexicon(join(dir, "add-nfkc", "LEXICON.md"), fixedNow);
+    await add(lex, "Cloudflare D1", "SQLite ベースのデータベース");
+    await expect(add(lex, "Ｃｌｏｕｄｆｌａｒｅ　Ｄ１", "上書きしない")).resolves.toMatchObject({ added: false, status: "already_exists_with_note" });
+    await add(lex, "Ｄ１", "数字の全角表記");
+    await expect(add(lex, "D1", "重複")).resolves.toMatchObject({ added: false, status: "already_exists_with_note" });
+  });
+
+  test("strict Unicode fields round-trip across writes and can be edited by the owner", async () => {
+    const path = join(dir, "add-unicode.md");
+    const lex = new Lexicon(path, fixedNow);
+    const word = "🧩".repeat(38) + "　é";
+    const note = "🧩".repeat(198) + "　・";
+    const source = "🧩".repeat(39) + "#";
+    expect(await add(lex, ` ${word.replace("é", "e\u0301")}  `, `  ${note} `, source)).toEqual({
+      added: true, status: "added", entry: entry(word, { note, source }),
+    });
+    await add(lex, " next   word ", "two   spaces", "aunn.jp/項目・#3_a-b");
+    expect(new Lexicon(path).entries()).toEqual([
+      entry(word, { note, source }),
+      entry("next word", { note: "two spaces", source: "aunn.jp/項目・#3_a-b" }),
+    ]);
+    await expect(add(lex, word.replace("　", " "), "replacement")).resolves.toMatchObject({ status: "already_exists_with_note" });
+    await lex.setKnown(word, true);
+    expect(lex.entries().find((item) => item.word === word)).toEqual(entry(word, { note, source, known: true }));
+    await lex.remove(word);
+    expect(lex.entries().map((item) => item.word)).toEqual(["next word"]);
+  });
+
+  test("all duplicate states are immutable and perform no disk writes", async () => {
+    const p = join(dir, "add-conflicts", "LEXICON.md");
+    const lex = new Lexicon(p, fixedNow);
+    await lex.addUnknown(["pending"], "original-pending");
+    await lex.add("explained", "owner note", false, "original-note");
+    await lex.add("known", "known note", true, "original-known");
+    const before = readFileSync(p);
+    const beforeStat = statSync(p);
+    const expected = [
+      ["pending", "replacement", "incoming", "already_exists_pending"],
+      ["explained", "replacement", "incoming", "already_exists_with_note"],
+      ["known", "replacement", "incoming", "already_exists_known"],
+    ] as const;
+    for (const [word, note, source, status] of expected) {
+      const result = await add(lex, word, note, source);
+      expect(result).toMatchObject({ added: false, status });
+      expect(result.entry).toEqual(lex.entries().find((entry) => entry.word === word)!);
+      result.entry.note = "caller edit";
+      expect(readFileSync(p)).toEqual(before);
+      const afterStat = statSync(p);
+      expect([afterStat.ino, afterStat.mtimeMs]).toEqual([beforeStat.ino, beforeStat.mtimeMs]);
+    }
+    expect(lex.entries()).toEqual([
+      entry("pending", { source: "original-pending" }),
+      entry("explained", { note: "owner note", source: "original-note" }),
+      entry("known", { note: "known note", known: true, source: "original-known" }),
+    ]);
+  });
+
+  test("strict validation rejects lengths, controls, delimiters, and pending placeholders", async () => {
+    const lex = new Lexicon(null, fixedNow);
+    for (const word of [undefined, 1, "", "   ", "\uD800"]) await lexiconError(add(lex, word, "説明"), "bad_word");
+    for (const note of [undefined, false, "", "　"]) await lexiconError(add(lex, "word", note), "bad_note");
+    for (const source of [null, [], "", "  "]) await lexiconError(add(lex, "word", "説明", source), "bad_source");
+    await lexiconError(add(lex, "w".repeat(41), "説明"), "bad_word");
+    await lexiconError(add(lex, "word", "n".repeat(201)), "bad_note");
+    await lexiconError(add(lex, "word", "説明", "s".repeat(41)), "bad_source");
+    for (const control of ["\n", "\r", "\t", "\0", "\u007f", "\u009f", "\u2028", "\u2029"]) {
+      await lexiconError(add(lex, `${control}word`, "説明"), "bad_word");
+      await lexiconError(add(lex, "word", `説明${control}`), "bad_note");
+      await lexiconError(add(lex, "word", "説明", `so${control}urce`), "bad_source");
+    }
+    for (const delimiter of ["*", "〔", "〕", "—"]) await lexiconError(add(lex, `wo${delimiter}rd`, "説明"), "bad_word");
+    for (const delimiter of ["*", "〔", "〕"]) await lexiconError(add(lex, "word", `説${delimiter}明`), "bad_note");
+    for (const delimiter of ["*", "〔", "〕", "·"]) await lexiconError(add(lex, "word", "説明", `source${delimiter}tag`), "bad_source");
+    for (const placeholder of ["（言い直し待ち）", "(言い直し待ち)", "言い直し待ち"]) {
+      await lexiconError(add(lex, "word", placeholder), "bad_note");
+    }
+    expect((await add(lex, "Cloudflare Turnstile", "Bot・人の操作を見分ける"))).toMatchObject({ added: true });
+  });
+
+  test("all llm-wiki secret patterns and JWTs are rejected without echoing secret values", async () => {
+    const path = join(dir, "add-secrets.md");
+    const lex = new Lexicon(path, fixedNow);
+    const secrets = [
+      "sk-ant-" + "a".repeat(24),
+      "sk-proj-" + "A".repeat(24),
+      "hf_" + "a".repeat(24),
+      "xai-" + "a".repeat(24),
+      "glpat-" + "a".repeat(24),
+      "npm_" + "a".repeat(30),
+      "ghp_" + "a".repeat(24),
+      "github_pat_" + "a".repeat(24),
+      "AIza" + "a".repeat(30),
+      "xoxb-" + "1".repeat(12),
+      "AKIA" + "A".repeat(16),
+      "sk_live_" + "a".repeat(16),
+      "-----BEGIN RSA PRIVATE KEY-----",
+      "Bearer " + "a".repeat(28),
+      "api_key=" + "a".repeat(24),
+      "password=" + "a".repeat(12),
+      "eyJ" + "a".repeat(10) + "." + "b".repeat(10) + "." + "c".repeat(10),
+    ];
+    for (const secret of secrets) {
+      expect(detectLexiconSecret(secret)).toBe(true);
+      await lexiconError(add(lex, secret, "説明"), "secret_detected", secret);
+      await lexiconError(add(lex, "word", `説明 ${secret}`), "secret_detected", secret);
+      await lexiconError(add(lex, "word", "説明", secret), "secret_detected", secret);
+    }
+    // The metadata bracket contributes one character to the password assignment rule.
+    const canonicalOnly = "password=" + "Z".repeat(9);
+    expect(detectLexiconSecret(canonicalOnly)).toBe(false);
+    await lexiconError(add(lex, "word", "説明", canonicalOnly), "secret_detected", canonicalOnly);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  test("credential assignment placeholders use llm-wiki's exemptions", async () => {
+    const lex = new Lexicon(join(dir, "add-placeholder-example.md"), fixedNow);
+    const note = "Bearer YOUR_TOKEN_FOR_LOCAL_TESTS or password=redacted-value or api_key=" + "0".repeat(20);
+    expect(detectLexiconSecret(note)).toBe(false);
+    expect(await add(lex, "認証の例", note)).toMatchObject({ added: true, entry: { note } });
+  });
+
+  test("secret-shaped fallback sources safely fall back instead of rejecting an omitted source", async () => {
+    const lex = new Lexicon(null, fixedNow);
+    const secretSource = "Bearer " + "a".repeat(30);
+    const result = await lex.addWord({ word: "SafeWord", note: "安全な説明" }, secretSource);
+    expect(result).toMatchObject({ added: true, entry: { source: "API" } });
+    const messy = await lex.addWord({ word: "OtherWord", note: "別の説明" }, "\n*** 〔·");
+    expect(messy).toMatchObject({ added: true, entry: { source: "API" } });
+    const truncated = await lex.addWord({ word: "TruncatedFallback", note: "別の説明" }, " \t〔***agent· #1  " + "🧩".repeat(41));
+    expect(truncated.entry.source).toBe("agent #1 " + "🧩".repeat(31));
+    const canonicalOnly = await lex.addWord({ word: "SafeFallback", note: "別の説明" }, "password=" + "Z".repeat(9));
+    expect(canonicalOnly.entry.source).toBe("API");
+  });
+
+  test("duplicate checks precede the 500-entry capacity check", async () => {
+    const path = join(dir, "add-cap.md");
+    const lex = new Lexicon(path, fixedNow);
+    await lex.addUnknown(Array.from({ length: LEXICON_MAX_ENTRIES }, (_, i) => `word-${i}`), "seed");
+    const before = statSync(path).ino;
+    await expect(add(lex, "word-0", "ignored")).resolves.toMatchObject({ added: false, status: "already_exists_pending" });
+    await lexiconError(add(lex, "new-word", "説明"), "lexicon_full");
+    expect(lex.entries()).toHaveLength(LEXICON_MAX_ENTRIES);
+    expect(statSync(path).ino).toBe(before);
+  });
+
+  test("symlink target is refused without modifying its target", async () => {
+    const target = join(dir, "add-symlink-target.md");
+    const link = join(dir, "add-symlink-link.md");
+    writeFileSync(target, "untouched\n");
+    symlinkSync(target, link);
+    const lex = new Lexicon(link, fixedNow);
+    await expect(add(lex, "word", "説明")).rejects.toMatchObject({ code: "bad_lexicon_path" });
+    expect(readFileSync(target, "utf8")).toBe("untouched\n");
+  });
+
+  test("concurrent addWord calls serialize identical and distinct insertions", async () => {
+    const p = join(dir, "add-concurrent", "LEXICON.md");
+    const lex = new Lexicon(p, fixedNow);
+    const results = await Promise.all([
+      add(lex, "same", "説明"),
+      add(lex, "same", "別説明"),
+      add(lex, "other", "別の説明"),
+      add(lex, "third", "三つ目の説明"),
+    ]);
+    expect(results.filter((result) => result.added)).toHaveLength(3);
+    expect(lex.entries().map((entry) => entry.word).sort()).toEqual(["other", "same", "third"]);
+    expect(lex.entries().find((entry) => entry.word === "same")?.count).toBe(1);
+    const text = readFileSync(p, "utf8");
+    expect(parseLexicon(text).entries).toHaveLength(3);
+    expect(text.split("\n").filter((line) => line.startsWith("- **"))).toHaveLength(3);
+  });
+
+  test("generated entry lines satisfy llm-wiki's canonical entry grammar", async () => {
+    const p = join(dir, "add-canonical", "LEXICON.md");
+    const lex = new Lexicon(p, fixedNow);
+    await add(lex, "Cloudflare D1", "SQLite ベースのデータベースです。", "Agent#1");
+    const md = readFileSync(p, "utf8");
+    const canonical = /^- \*\*(.+?)\*\* — (.+?) 〔登録 (\d{4}-\d{2}-\d{2}) · (\d+) 回(?: · 出典 (.+))?〕$/;
+    const line = md.split("\n").find((item) => item.startsWith("- **Cloudflare D1**"));
+    expect(line).toBeDefined();
+    expect(line).toMatch(canonical);
+    expect(parseLexicon(md).entries).toMatchObject([{ word: "Cloudflare D1", note: "SQLite ベースのデータベースです。", known: false }]);
   });
 });
 

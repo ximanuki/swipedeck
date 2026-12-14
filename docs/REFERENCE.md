@@ -85,7 +85,7 @@ bun install --frozen-lockfile
 bun run build
 bun src/cli.ts start                  # LIVE: HTTP Inbox + /mcp + Orca queue (when `orca` CLI is present)
 bun run demo                         # separate, sample-only preview at 127.0.0.1:4178
-bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / list_asks / cancel_ask / get_lexicon / fill_lexicon_note)
+bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / list_asks / cancel_ask / get_lexicon / fill_lexicon_note / add_lexicon_word)
 bun src/cli.ts doctor                 # verify setup & print copy-pasteable MCP client snippets (no raw token)
 bun src/cli.ts token                  # check ~/.swipedeck/inbox-token status
 bun src/cli.ts qr [--url <url>]       # print a terminal QR for the sanitized server origin (auto-prefers SWIPEDECK_PUBLIC_URL / Tailscale)
@@ -132,7 +132,9 @@ With the default `SWIPEDECK_PROVIDERS=auto`, `swipedeck start` always serves the
 
 On first start SWIPEDECK mints `~/.swipedeck/inbox-token` (256-bit, `0600`). This **Bearer token** is completely separate from the browser CSRF token: neither credential can access the other's routes.
 
-**1. Stdio MCP (`swipedeck mcp`).** Exposes 6 tools (`ask_owner`, `get_answer`, `list_asks`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`) and 1 resource (`swipedeck://lexicon`). The bridge reads `~/.swipedeck/inbox-token` directly so no secret needs to be placed in your agent config:
+**1. Stdio MCP (`swipedeck mcp`).** Exposes 7 tools (`ask_owner`, `get_answer`, `list_asks`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`, `add_lexicon_word`) and 1 resource (`swipedeck://lexicon`). The bridge reads `~/.swipedeck/inbox-token` directly so no secret needs to be placed in your agent config:
+
+`add_lexicon_word` adds one term with a plain explanation when the owner asks to add it or says they do not know it. If the term already exists, the tool returns `added: false` with its current state.
 
 > **Universal 60 s / 120 s / 180 s MCP client timeout safety (Zed, Claude Code HTTP `/mcp`, Codex, Cursor, Grok Build, OpenCode, Cline, Windsurf, Antigravity, `@modelcontextprotocol/sdk`):** Prefer `ask_owner(..., wait: false, idempotencyKey: "<stable-key>")` to receive `askId` immediately, then call `get_answer({ askId, waitSeconds: 45 })` in a loop. Even with `wait: true`, a single RPC call blocks at most **45 s** (with 15 s `notifications/progress` heartbeats over stdio; override via `SWIPEDECK_MCP_MAX_WAIT_SECONDS`, clamped `5..120`) while keeping the full card lifetime open on the phone (default **300 s** / 5 min, max 3600 s) and cleanly returning `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` without cancelling the card. After any restart or timeout, call `list_asks({ session, status: "pending" })` (or `status: "all"`) to recover `askId` and check answers without creating duplicate cards.
 
@@ -169,6 +171,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `GET /api/inbox/asks/:id/wait?timeoutMs=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call) |
 | `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404` |
 | `GET /api/inbox/lexicon` | Bearer | Read owner lexicon (`{ ok, persistent, path, unknown, known, entries }`) |
+| `POST /api/inbox/lexicon` | Bearer | Add one explicitly requested unknown word with `{ word, note, source? }` (`201`). An existing word returns `409` with its current state. |
 | `PATCH /api/inbox/lexicon` | Bearer | Safe pending-only lexicon writeback (`{ word, note }` or `{ notes }` ≤ 50): fills `（言い直し待ち）` notes only without overwriting existing notes or adding words |
 | `GET /api/summary?mode=live\|demo` | Browser guard | Lightweight pending + urgent summary (`topCards` ≤ 5, `activeWork` ≤ 8, `Cache-Control: no-store`) for Android widgets/notifications & Web live monitor |
 | `GET /api/connect-qr?url=` | Browser guard | Zero-dependency ISO QR SVG for the sanitized server origin only (`{ ok, url, svg, note, reachability, requiresTailscale, fallbackUsed }`). On Mac loopback, auto-resolves via `SWIPEDECK_PUBLIC_URL` → `*.ts.net` / non-loopback `SWIPEDECK_ALLOWED_HOSTS` → loopback; rejects disallowed hosts & credentials with `400 bad_url`. |
@@ -307,7 +310,7 @@ src/
   cli/     macOS LaunchAgent service manager (service.ts) & fail-safe execution-approval hook bridge (hook.ts)
   client/  modular UI orchestrator, state/sync, SSE client, i18n (JA/EN), speech, media-card, gestures,
            undo queue, fullscreen viewer, voice drawer, styles/, sheets/ (settings/history/clarify/lexicon/hold/original)
-  mcp/     zero-dependency MCP protocol handler (6 tools + swipedeck://lexicon) & stdio bridge
+  mcp/     zero-dependency MCP protocol handler (7 tools + swipedeck://lexicon) & stdio bridge
   server/  HTTP server, security, summary (/api/summary), providers/ (QueueProvider registry, Orca, Inbox, Sandbox),
            mcp-http (/mcp), events (SSE), history, config-env, ask/card-core, lexicon, bot-avatars, agent-icons
   shared/  types, qr (zero-dep ISO QR v1–10 M encoder), answers, clarify, links, bot-name, themes, color-engine (OKLCH / WCAG)

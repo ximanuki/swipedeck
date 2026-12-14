@@ -22,7 +22,7 @@
 //   SWIPEDECK_CONFIG_ENV     settings file read at startup (default <data dir>/config.env; SWIPEDECK_* keys)
 //
 // Routes beyond the deck: GET /api/events (live SSE stream), GET /api/history (recent answers),
-// POST /api/test-card (one safe sample card), GET/PATCH /api/inbox/lexicon and /mcp (Streamable HTTP MCP).
+// POST /api/test-card (one safe sample card), GET/POST/PATCH /api/inbox/lexicon and /mcp (Streamable HTTP MCP).
 //
 // The app always starts in LIVE: `?mode=` may be omitted on every route. Without
 // SWIPEDECK_DEMO=1 an explicit `mode: "sandbox"` is refused, so no sample card can mix
@@ -508,6 +508,11 @@ export function createApp(opts: AppOptions = {}): App {
       log(`[inbox] disabled: ${inboxError}`);
     }
   }
+  // The demo POST uses an explicitly configured token. It never reads or creates a token file.
+  const demoEnvToken = demoMode ? process.env.SWIPEDECK_INBOX_TOKEN?.trim() : undefined;
+  const demoLexiconToken = demoMode
+    ? opts.inboxToken || (demoEnvToken && !checkInboxTokenValue(demoEnvToken) ? demoEnvToken : "")
+    : "";
   const inboxDefaultAgent = opts.inboxDefaultAgent ?? process.env.SWIPEDECK_AGENT_NAME;
   const avatars = opts.botAvatars ?? new BotAvatars();
 
@@ -744,9 +749,43 @@ export function createApp(opts: AppOptions = {}): App {
 
   /** `/api/inbox/*` (already past guardInboxRequest). */
   async function inboxRoute(req: Request, url: URL, server: ServerHandle | undefined): Promise<Response> {
-    const box = requireInbox();
     const path = url.pathname;
     const method = req.method.toUpperCase();
+    if (path === "/api/inbox/lexicon" && method === "POST") {
+      const obj = await readJson<Record<string, unknown>>(req);
+      if (Object.keys(obj).some((key) => !["word", "note", "source"].includes(key))) {
+        throw new DispatchError("bad_body", "body may contain only word, note, and optional source");
+      }
+      const lex = lexiconFor(demoMode ? "sandbox" : "live");
+      const { word, note, source } = obj;
+      const result = await lex.addWord({ word, note, source }, inboxDefaultAgent);
+      if (result.added) {
+        const { persistent, path, entries } = lexiconBody(lex);
+        return json({
+          ok: true, ...result, persistent, path,
+          unknown: entries.filter((e) => !e.known).map((e) => e.word),
+          known: entries.filter((e) => e.known).map((e) => e.word),
+          entries,
+        }, 201);
+      }
+      const conflict = result.status === "already_exists_pending"
+        ? {
+            error: "word already exists in unknown with a pending note; use fill_lexicon_note (PATCH /api/inbox/lexicon) instead",
+            hint: "Use fill_lexicon_note (PATCH /api/inbox/lexicon) to fill the pending explanation.",
+          }
+        : result.status === "already_exists_with_note"
+          ? { error: "word already exists in unknown with an explanation (existing notes are never overwritten)" }
+          : { error: "word is already marked as known by the owner (never demoted)" };
+      return json({
+        ok: false,
+        code: "already_exists",
+        status: result.status,
+        ...conflict,
+        entry: result.entry,
+      }, 409);
+    }
+
+    const box = requireInbox();
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
       return json(agentChat.inbox!.handle(await readJson(req)));
@@ -824,7 +863,7 @@ export function createApp(opts: AppOptions = {}): App {
           entries: body.entries,
         });
       }
-      return fail(405, "method", "method not allowed", { Allow: "GET, PATCH" });
+      return fail(405, "method", "method not allowed", { Allow: "GET, POST, PATCH" });
     }
     if (path === "/api/inbox/asks") {
       if (method === "POST") {
@@ -1193,7 +1232,7 @@ export function createApp(opts: AppOptions = {}): App {
   async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
     // /api/inbox/* and /mcp are for programmatic agents: Bearer inbox token instead of the browser CSRF token.
     const reqPath = safePathname(req.url);
-    const denied = isInboxPath(reqPath) || isMcpPath(reqPath) ? guardInbox(req) : guardRequest(req, allowed, token);
+    const denied = isInboxPath(reqPath) || isMcpPath(reqPath) ? guardInbox(req, reqPath) : guardRequest(req, allowed, token);
     if (denied) {
       log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
       return fail(denied.status, denied.code, denied.error);
@@ -1210,7 +1249,10 @@ export function createApp(opts: AppOptions = {}): App {
     }
   }
 
-  function guardInbox(req: Request) {
+  function guardInbox(req: Request, path: string) {
+    if (demoLexiconToken && path === "/api/inbox/lexicon" && req.method === "POST") {
+      return guardInboxRequest(req, allowed, demoLexiconToken);
+    }
     if (!inbox) {
       if (!isAllowedHost(req.headers.get("host"), allowed)) return { status: 403, code: "bad_host", error: "Host is not allowed" };
       return { status: 403, code: "inbox_disabled", error: "the inbox is not enabled on this server" };

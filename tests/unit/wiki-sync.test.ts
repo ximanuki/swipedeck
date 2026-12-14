@@ -86,6 +86,36 @@ test("each committed mutation fires once, no-op, failed and memory writes never 
   expect(events.every((e) => e.changed && e.lexiconPath === path)).toBe(true);
 });
 
+test("addWord schedules sync only for a successful new entry", async () => {
+  const seeded = new Lexicon(path);
+  await seeded.addUnknown(["PendingSyncWord"], "owner");
+  await seeded.add("KnownSyncWord", "既存の説明", true, "owner");
+  const sync = make(command("process.exit(0)"));
+  const events: LexiconMutationEvent[] = [];
+  const lex = new Lexicon(path, undefined, (event) => {
+    events.push(event);
+    sync.schedule(event.reason);
+  });
+  const added = await lex.addWord({ word: "NewSyncWord", note: "新規登録の説明" }, "SyncAgent");
+  expect(added).toMatchObject({ added: true, status: "added" });
+  expect(events).toEqual([{ reason: "addWord", lexiconPath: path, changed: true }]);
+  await sync.flush();
+  expect(sync.getStatus()).toMatchObject({ status: "ok", runCount: 1, lastReason: "addWord" });
+
+  for (const [word, status] of [
+    ["PendingSyncWord", "already_exists_pending"],
+    ["NewSyncWord", "already_exists_with_note"],
+    ["KnownSyncWord", "already_exists_known"],
+  ]) {
+    await expect(lex.addWord({ word, note: "上書きしない" }, "OtherAgent")).resolves.toMatchObject({ added: false, status });
+  }
+  await expect(lex.addWord({ word: "\n", note: "説明" })).rejects.toMatchObject({ code: "bad_word" });
+  await expect(lex.addWord({ word: "OtherWord", note: "sk-ant-" + "a".repeat(24) })).rejects.toMatchObject({ code: "secret_detected" });
+  await sync.flush();
+  expect(events).toEqual([{ reason: "addWord", lexiconPath: path, changed: true }]);
+  expect(sync.getStatus().runCount).toBe(1);
+});
+
 test("same-mtime replacements survive reads and queued edits, including backfill", async () => {
   const lex = new Lexicon(path);
   await lex.add("one", "");

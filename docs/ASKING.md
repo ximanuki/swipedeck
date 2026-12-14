@@ -213,9 +213,9 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 
 - **自動バックフィル（推奨）**：出し直す問いに `用語: 言葉 = 平易な説明`（または MCP / HTTP Inbox の `terms: [{ word, note }]`）を含めると、SWIPEDECK はカード到着時（`POST /api/inbox/asks` および `GET /api/queue`）に辞書の `（言い直し待ち）` 欄を自動で埋めます。既存の説明を上書きしたり、新しい語を勝手に加えたり、`known` を変えたりはしません。
 - **ローカルファイル**：`~/.swipedeck/lexicon.md`（または既存の `~/.agents/owner-lexicon/LEXICON.md`）。
-- **MCP ツール `get_lexicon` / `fill_lexicon_note`**：`get_lexicon`（`section: "all" | "unknown" | "known"`）で構造化リストを取得し、`fill_lexicon_note` で辞書にある `（言い直し待ち）` の語だけへ安全に説明を書き戻せます。
+- **MCP ツール `get_lexicon` / `fill_lexicon_note` / `add_lexicon_word`**：`get_lexicon`（`section: "all" | "unknown" | "known"`）で構造化リストを取得し、`fill_lexicon_note` で辞書にある `（言い直し待ち）` の語だけへ安全に説明を書き戻せます。`add_lexicon_word` はオーナーが追加を依頼した語、または知らないと示した語に限り、平易な説明付きで1件登録します。推測した語の一括追加は禁止です。既存語は変更せず、pending の語には `fill_lexicon_note` を使います。
 - **MCP リソース `swipedeck://lexicon`**：上記と同じ `LEXICON.md` 形式の Markdown をそのまま取得。
-- **HTTP Inbox**：`GET /api/inbox/lexicon`（一覧取得）および `PATCH /api/inbox/lexicon`（`（言い直し待ち）` のみ書き戻し、Bearer 認証）。
+- **HTTP Inbox**：`GET /api/inbox/lexicon`（一覧取得）、`POST /api/inbox/lexicon`（依頼された新規語1件の追加、Bearer 認証）および `PATCH /api/inbox/lexicon`（`（言い直し待ち）` のみ書き戻し、Bearer 認証）。
 
 ### 7.2 決まり
 
@@ -224,6 +224,7 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 3. 説明が `（言い直し待ち）` の言葉は、オーナーがまだ説明を受けていない言葉です。注を付けるときは、そのまま使える平易な説明を書く。
 4. 「もう知っている言葉」には注は要りません。
 5. SWIPEDECK は、辞書の「知らない言葉」がカードに出てくると、注が無くても自動で注の欄に載せます（説明が無いときは「言い直し待ち」と表示）。これは目印で、言い換えの代わりにはなりません。
+6. `add_lexicon_word` / `POST /api/inbox/lexicon` で追加するのは、オーナーが追加を依頼した語または知らないと明示した語だけです。推測した語をまとめて追加せず、既存語の競合が返った場合は状態を変更しないでください。
 
 ### 7.3 ローカル Bot が辞書ファイルを書き換えるとき
 
@@ -254,4 +255,4 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 - 構造化した欄（`decide` など）は、`context` の先頭に `決めること:` などの行として足され、原文を消しません。`context` の中に同じ行があっても、構造化した欄が優先されます。
 - `options[]` は `detail` の日英記法でも、構造化フィールド（`effect` / `agentDoes` / `youDo` / `reversible` / `why`）でも書けます。
 - 答えは Orca のメッセージではなく、構造化した `resolution` で返ります（§5 の受信 Bot の最優先手順＝`orca bot item …` は付きません）。`status` が `clarify` のときは §6 と同じく、言葉を言い換えて新しい問いとして出し直してください。
-- 「分からん」で選ばれた言葉は、Orca の問いと同じく用語辞書（`~/.swipedeck/lexicon.md` 等）に入ります（出典は `<エージェント名>#<番号>`）。次に問いを書く前に `get_lexicon` / `swipedeck://lexicon` / `GET /api/inbox/lexicon` で読み、言い直し時に `terms` を付けるか `fill_lexicon_note` / `PATCH /api/inbox/lexicon` で `（言い直し待ち）` を埋めてください。
+- 「分からん」で選ばれた言葉は、Orca の問いと同じく用語辞書（`~/.swipedeck/lexicon.md` 等）に入ります（出典は `<エージェント名>#<番号>`）。次に問いを書く前に `get_lexicon` / `swipedeck://lexicon` / `GET /api/inbox/lexicon` で読み、言い直し時に `terms` を付けるか `fill_lexicon_note` / `PATCH /api/inbox/lexicon` で `（言い直し待ち）` を埋めてください。オーナーが追加を依頼した語、または知らないと示した語に限り、`add_lexicon_word` / `POST /api/inbox/lexicon` で説明付きの1件を追加します。

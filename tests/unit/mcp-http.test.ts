@@ -1,7 +1,7 @@
 // Wave 1: Streamable HTTP MCP endpoint (/mcp), get_lexicon tool, swipedeck://lexicon resource,
 // ask_owner code / expiresAt pass-through.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createMcpHandler, LEXICON_URI, lexiconMarkdown } from "../../src/mcp/protocol";
@@ -26,6 +26,7 @@ beforeAll(async () => {
     allowedHosts: buildAllowedHosts(""),
     token: "s".repeat(43),
     inboxToken: TOKEN,
+    inboxDefaultAgent: "",
     inboxStorePath: null,
     providers: "inbox",
     lexiconPath: join(dir, "LEXICON.md"),
@@ -45,6 +46,14 @@ function mcp(body: unknown, headers: Record<string, string> = {}, method = "POST
       ...(signal ? { signal } : {}),
     }),
   );
+}
+
+function inboxLexiconPost(target: App, body: unknown, headers: Record<string, string> = {}) {
+  return target.fetch(new Request(`${ORIGIN}/api/inbox/lexicon`, {
+    method: "POST",
+    headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  }));
 }
 async function rpc(method: string, params?: unknown, id: number | string = 1): Promise<Json> {
   const r = await mcp({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) });
@@ -77,7 +86,7 @@ describe("Streamable HTTP /mcp", () => {
     expect(b.status).toBe(200);
     const arr = (await b.json()) as Json[];
     expect(arr.map((x) => x.id)).toEqual(["a", "b"]);
-    expect(arr[1]!.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "list_asks", "cancel_ask", "get_lexicon", "fill_lexicon_note"]);
+    expect(arr[1]!.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "list_asks", "cancel_ask", "get_lexicon", "fill_lexicon_note", "add_lexicon_word"]);
     const parse = await mcp("{nope");
     expect(parse.status).toBe(400);
     expect(((await parse.json()) as Json).error.code).toBe(-32700);
@@ -197,9 +206,177 @@ describe("Streamable HTTP /mcp", () => {
     expect((await rpc("tools/call", { name: "fill_lexicon_note", arguments: { word: "PKCE", note: "（言い直し待ち）" } })).error.code).toBe(-32602);
     expect((await rpc("tools/call", { name: "fill_lexicon_note", arguments: { word: "PKCE", note: "言い直し待ち" } })).error.code).toBe(-32602);
   });
+
+  test("add_lexicon_word works through Streamable HTTP MCP and skips existing entries without error", async () => {
+    const added = await rpc("tools/call", {
+      name: "add_lexicon_word",
+      arguments: { word: "HttpMcpTerm", note: "HTTP MCP から追加した説明" },
+    });
+    expect(added.result.isError).toBe(false);
+    expect(added.result.structuredContent).toMatchObject({
+      ok: true, added: true, status: "added", entry: { word: "HttpMcpTerm", note: "HTTP MCP から追加した説明", source: "MCP" },
+    });
+    await app.lexicon!.addUnknown(["HttpMcpPending"], "seed");
+    const pending = await rpc("tools/call", {
+      name: "add_lexicon_word",
+      arguments: { word: "HttpMcpPending", note: "説明" },
+    });
+    expect(pending.result.isError).toBe(false);
+    expect(pending.result.structuredContent).toMatchObject({ ok: true, added: false, status: "already_exists_pending", hint: expect.stringContaining("fill_lexicon_note") });
+    expect(pending.result.content[0].text).toContain("fill_lexicon_note");
+    expect((await rpc("tools/call", {
+      name: "add_lexicon_word",
+      arguments: { word: "HttpMcpTerm", note: "上書きしない" },
+    })).result.structuredContent).toMatchObject({ added: false, status: "already_exists_with_note" });
+    expect((await rpc("tools/call", {
+      name: "add_lexicon_word",
+      arguments: { word: "CI", note: "既知語" },
+    })).result.structuredContent).toMatchObject({ added: false, status: "already_exists_known" });
+    expect((await rpc("tools/call", {
+      name: "add_lexicon_word",
+      arguments: { word: "", note: "説明" },
+    })).error.code).toBe(-32602);
+  });
+
+  test("Inbox POST creates an entry and returns each duplicate state with its existing entry", async () => {
+    const created = await inboxLexiconPost(app, { word: "HttpEndpointNew", note: "新規登録の説明" });
+    expect(created.status).toBe(201);
+    const createdBody = await created.json() as Json;
+    expect(createdBody).toMatchObject({
+      ok: true, added: true, status: "added", persistent: true, path: join(dir, "LEXICON.md"),
+      entry: { word: "HttpEndpointNew", note: "新規登録の説明", source: "API", known: false, count: 1 },
+      unknown: expect.arrayContaining(["HttpEndpointNew"]), known: ["CI"],
+    });
+    expect(createdBody.entries).toContainEqual(createdBody.entry);
+
+    await app.lexicon!.addUnknown(["HttpEndpointPending"], "seed");
+    for (const [word, status, error] of [
+      ["HttpEndpointPending", "already_exists_pending", "word already exists in unknown with a pending note; use fill_lexicon_note (PATCH /api/inbox/lexicon) instead"],
+      ["OIDC", "already_exists_with_note", "word already exists in unknown with an explanation (existing notes are never overwritten)"],
+      ["CI", "already_exists_known", "word is already marked as known by the owner (never demoted)"],
+    ]) {
+      const conflict = await inboxLexiconPost(app, { word, note: "ignored" });
+      expect(conflict.status).toBe(409);
+      const body = await conflict.json() as Json;
+      expect(body).toEqual({
+        ok: false, code: "already_exists", status, error,
+        entry: app.lexicon!.entries().find((entry) => entry.word === word),
+        ...(status === "already_exists_pending"
+          ? { hint: "Use fill_lexicon_note (PATCH /api/inbox/lexicon) to fill the pending explanation." }
+          : {}),
+      });
+    }
+  });
+
+  test("Inbox POST validates auth, method, media type, size, object shape, fields, and secrets", async () => {
+    const word = "HttpNewWord";
+    const note = "説明";
+    for (const [body, code] of [
+      [[], "bad_body"],
+      [{ word, note, extra: true }, "bad_body"],
+      [{ note }, "bad_word"],
+      [{ word }, "bad_note"],
+      [{ word: "bad\nword", note }, "bad_word"],
+      [{ word, note, source: "" }, "bad_source"],
+    ]) {
+      const invalid = await inboxLexiconPost(app, body);
+      expect(invalid.status).toBe(400);
+      expect(await invalid.json()).toMatchObject({ ok: false, code });
+    }
+    expect((await inboxLexiconPost(app, { word, note }, { "content-type": "text/plain" })).status).toBe(415);
+    expect((await inboxLexiconPost(app, { word, note: "n".repeat(64 * 1024) })).status).toBe(413);
+    const secret = "sk-ant-" + "a".repeat(24);
+    const secretRes = await inboxLexiconPost(app, { word, note: secret });
+    const secretBody = await secretRes.text();
+    expect(secretRes.status).toBe(400);
+    expect(secretBody).toContain("secret_detected");
+    expect(secretBody).not.toContain(secret);
+
+    const unauthorized = await app.fetch(new Request(`${ORIGIN}/api/inbox/lexicon`, {
+      method: "POST", headers: { host: "127.0.0.1:4177", "content-type": "application/json", "x-swipedeck-token": app.token }, body: JSON.stringify({ word, note }),
+    }));
+    expect(unauthorized.status).toBe(401);
+    expect((await inboxLexiconPost(app, { word, note }, { authorization: "Bearer wrong-token" })).status).toBe(401);
+    expect((await inboxLexiconPost(app, { word, note }, { host: "untrusted.example" })).status).toBe(403);
+    expect((await inboxLexiconPost(app, { word, note }, { origin: "https://untrusted.example" })).status).toBe(403);
+    const method = await app.fetch(new Request(`${ORIGIN}/api/inbox/lexicon`, {
+      method: "PUT", headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}` },
+    }));
+    expect(method.status).toBe(405);
+    expect(method.headers.get("allow")).toBe("GET, POST, PATCH");
+  });
+
+  test("Inbox POST uses the configured agent label and returns 503 for an unavailable lexicon", async () => {
+    const options = {
+      publicDir: resolve(import.meta.dir, "../../public"),
+      allowedHosts: buildAllowedHosts(""),
+      inboxToken: TOKEN,
+      inboxStorePath: null,
+      providers: "inbox" as const,
+    };
+    const configured = createApp({ ...options, lexiconPath: join(dir, "configured.md"), inboxDefaultAgent: "InboxAgent" });
+    const created = await inboxLexiconPost(configured, { word: "DefaultSource", note: "説明" });
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ entry: { source: "InboxAgent" } });
+    const unavailable = createApp({ ...options, lexiconPath: null });
+    const unavailableRes = await inboxLexiconPost(unavailable, { word: "NoLexicon", note: "説明" });
+    expect(unavailableRes.status).toBe(503);
+    expect(await unavailableRes.json()).toMatchObject({ code: "lexicon_unavailable" });
+  });
+
+  test("demo Inbox POST requires an explicit Bearer token and writes only to memory", async () => {
+    const demoPath = join(dir, "http-demo-lexicon-not-created.md");
+    const options = { allowedHosts: buildAllowedHosts(""), lexiconPath: demoPath };
+    const env = process.env;
+    const oldDemo = env.SWIPEDECK_DEMO;
+    const oldToken = env.SWIPEDECK_INBOX_TOKEN;
+    env.SWIPEDECK_DEMO = "1";
+    delete env.SWIPEDECK_INBOX_TOKEN;
+    let demo: App;
+    try {
+      expect((await inboxLexiconPost(createApp(options), { word: "HttpDemoWord", note: "説明" })).status).toBe(403);
+      env.SWIPEDECK_INBOX_TOKEN = TOKEN;
+      demo = createApp(options);
+    } finally {
+      if (oldDemo === undefined) delete env.SWIPEDECK_DEMO;
+      else env.SWIPEDECK_DEMO = oldDemo;
+      if (oldToken === undefined) delete env.SWIPEDECK_INBOX_TOKEN;
+      else env.SWIPEDECK_INBOX_TOKEN = oldToken;
+    }
+    expect(demo.providers.inbox).toBe(false);
+    expect(demo.lexiconSync.getStatus().enabled).toBe(false);
+    expect((await inboxLexiconPost(demo, { word: "HttpDemoWord", note: "説明" }, { authorization: "" })).status).toBe(401);
+    expect((await inboxLexiconPost(demo, { word: "HttpDemoWord", note: "説明" }, { origin: "https://untrusted.example" })).status).toBe(403);
+    const demoRes = await inboxLexiconPost(demo, { word: "HttpDemoWord", note: "デモの説明" });
+    expect(demoRes.status).toBe(201);
+    expect(await demoRes.json()).toMatchObject({ persistent: false, path: null, unknown: ["HttpDemoWord"] });
+    expect(demo.sandboxLexicon.entries()).toMatchObject([{ word: "HttpDemoWord", note: "デモの説明" }]);
+    expect(existsSync(demoPath)).toBe(false);
+    for (const [path, method] of [["/api/inbox/lexicon", "GET"], ["/api/inbox/lexicon", "PATCH"], ["/api/inbox/asks", "GET"], ["/mcp", "POST"]]) {
+      const res = await demo.fetch(new Request(`${ORIGIN}${path}`, {
+        method, headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}` },
+      }));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ code: "inbox_disabled" });
+    }
+  });
 });
 
 describe("MCP handler (stdio side)", () => {
+  test("add_lexicon_word reports refused requests and treats only the expected 409 as a skip", async () => {
+    for (const [status, code] of [
+      [400, "secret_detected"], [401, "unauthorized"], [409, "conflict"],
+      [413, "too_large"], [503, "lexicon_unavailable"],
+    ] as const) {
+      const fakeFetch = (async () => Response.json({ ok: false, code, error: "test error" }, { status })) as unknown as typeof fetch;
+      const handler = createMcpHandler({ baseUrl: ORIGIN, readToken: () => TOKEN, version: "test", fetch: fakeFetch });
+      const result = await handler.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        name: "add_lexicon_word", arguments: { word: "term", note: "説明" },
+      } });
+      expect(result).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining(`${status} ${code}`) }] } });
+    }
+  });
+
   test("ask_owner forwards code / expiresAt and derives expiresAt from timeoutSeconds when waiting", async () => {
     const bodies: Json[] = [];
     const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {

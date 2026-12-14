@@ -1,4 +1,4 @@
-// SWIPEDECK MCP bridge: JSON-RPC 2.0 message handling and the six tools (no I/O of its own except
+// SWIPEDECK MCP bridge: JSON-RPC 2.0 message handling and the seven tools (no I/O of its own except
 // HTTP calls to the SWIPEDECK inbox through the injected `fetch`). The stdio transport is in ./index.ts.
 //
 // The same handler serves the stdio bridge (./index.ts) and the Streamable HTTP endpoint `/mcp` on the
@@ -15,11 +15,12 @@
 //   cancel_ask        — DELETE /api/inbox/asks/:id.
 //   get_lexicon       — GET /api/inbox/lexicon (the owner's word list: gloss "unknown" words).
 //   fill_lexicon_note — PATCH /api/inbox/lexicon (safely fill a pending （言い直し待ち） note only).
+//   add_lexicon_word  — POST /api/inbox/lexicon (append one explicitly requested unknown word).
 // Resources:
 //   swipedeck://lexicon — the same lexicon as Markdown (LEXICON.md grammar).
 
 import { wikiHint } from "../server/wiki";
-import { DEFAULT_PREAMBLE, formatLexicon, isPendingNote } from "../server/lexicon";
+import { DEFAULT_PREAMBLE, defaultMcpLexiconSource, formatLexicon, isPendingNote, LexiconError, validateAddWordInput } from "../server/lexicon";
 import { cleanNote, cleanWord } from "../shared/clarify";
 import type { LexiconEntry } from "../shared/types";
 
@@ -120,7 +121,7 @@ export interface McpConfig {
   baseUrl: string;
   /** Returns the inbox token, or null when none is configured (read per call: the server may mint it later). */
   readToken: () => string | null;
-  /** Default `agent` label for ask_owner (SWIPEDECK_AGENT_NAME). */
+  /** Default agent label for ask_owner and source for add_lexicon_word (SWIPEDECK_AGENT_NAME). */
   agentName?: string;
   version: string;
   fetch?: typeof fetch;
@@ -333,6 +334,37 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       properties: {
         word: { type: "string", maxLength: 40, description: "Existing word in the owner's lexicon (max 40 chars)." },
         note: { type: "string", maxLength: 200, description: "Plain explanation of the term (max 200 chars; must not be a pending placeholder)." },
+      },
+      required: ["word", "note"],
+    },
+  },
+  {
+    name: "add_lexicon_word",
+    title: "Add a new unknown word to the owner's lexicon",
+    description:
+      "Registers a brand-new unknown term (with a plain explanation) under 'unknown' (知らない言葉) in the owner's lexicon. Call this ONLY when the owner explicitly asks to add a term or indicates they do not know it—never bulk-add speculative words. Never overwrites existing entries, never bumps counts, and never demotes already-known words. If the word already exists with a pending （言い直し待ち） note, use fill_lexicon_note instead.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        word: {
+          type: "string",
+          minLength: 1,
+          maxLength: 40,
+          description: "New technical term or jargon to register under 'unknown' (1..40 chars, single line, no Markdown/bracket delimiters or secrets).",
+        },
+        note: {
+          type: "string",
+          minLength: 1,
+          maxLength: 200,
+          description: "Plain 1-line explanation of the term in the owner's language (1..200 chars; must not be a pending placeholder like '（言い直し待ち）' and must not contain secrets).",
+        },
+        source: {
+          type: "string",
+          minLength: 1,
+          maxLength: 40,
+          description: "Optional origin label such as 'aunn-jp#366' or 'AgentName#12' (1..40 chars, single line). Defaults to SWIPEDECK_AGENT_NAME when configured, otherwise 'MCP'.",
+        },
       },
       required: ["word", "note"],
     },
@@ -658,7 +690,7 @@ export function createMcpHandler(cfg: McpConfig) {
   const inflight = new Map<JsonRpcId, Set<AbortController>>();
   let warnedPlainHttp = false;
 
-  async function http(method: string, path: string, body: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
+  async function httpResponse(method: string, path: string, body: unknown, signal: AbortSignal, acceptConflict = false) {
     const base = parseBaseUrl(cfg.baseUrl);
     const token = cfg.readToken();
     if (!token) {
@@ -690,12 +722,14 @@ export function createMcpHandler(cfg: McpConfig) {
     }
     let data: Record<string, unknown> = {};
     try {
-      data = (await res.json()) as Record<string, unknown>;
+      const parsed: unknown = await res.json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
     } catch {
       /* non-JSON error page, or the connection dropped mid-body */
       if (signal.aborted) throw signal.reason ?? new Error("aborted");
     }
-    if (!res.ok) {
+    const knownConflict = acceptConflict && res.status === 409 && data.code === "already_exists";
+    if (!res.ok && !knownConflict) {
       const code = typeof data.code === "string" ? data.code : "error";
       const msg = typeof data.error === "string" ? data.error : res.statusText;
       if (TRANSIENT_HTTP_STATUSES.has(res.status)) {
@@ -704,7 +738,11 @@ export function createMcpHandler(cfg: McpConfig) {
       const hint = res.status === 401 ? " Check that SWIPEDECK_INBOX_TOKEN / the token file matches the server's ~/.swipedeck/inbox-token." : "";
       throw new ToolError(`SWIPEDECK refused the request (${res.status} ${code}): ${msg}.${hint}`);
     }
-    return data;
+    return { status: res.status, data };
+  }
+
+  async function http(method: string, path: string, body: unknown, signal: AbortSignal): Promise<Record<string, unknown>> {
+    return (await httpResponse(method, path, body, signal)).data;
   }
 
   /** Resolves after `ms`, or early when `signal` aborts. */
@@ -936,6 +974,41 @@ export function createMcpHandler(cfg: McpConfig) {
             ? `Updated pending lexicon note for "${resolvedWord}".`
             : `Skipped "${resolvedWord}": not in the owner's lexicon or already has an explanation (existing notes are never overwritten).`;
         return toolResult({ ok: true, word: resolvedWord, updated, skipped }, text);
+      }
+      case "add_lexicon_word": {
+        if (Object.keys(args).some((key) => !["word", "note", "source"].includes(key))) {
+          throw new RpcError(INVALID_PARAMS, "arguments may contain only word, note, and optional source");
+        }
+        let input: ReturnType<typeof validateAddWordInput>;
+        try {
+          input = validateAddWordInput({ word: args.word, note: args.note, source: args.source });
+        } catch (error) {
+          if (error instanceof LexiconError) throw new RpcError(INVALID_PARAMS, error.message);
+          throw error;
+        }
+        const { word, note } = input;
+        const source = input.source ?? defaultMcpLexiconSource(cfg.agentName);
+        const response = await httpResponse("POST", "/api/inbox/lexicon", { word, note, source }, signal, true);
+        const { status, entry, hint } = response.data;
+        if (response.status === 201 && status === "added" && entry) {
+          return toolResult({ ok: true, added: true, status, entry }, `Added "${word}" to the owner's lexicon as an unknown word.`);
+        }
+        if (response.status === 409 && entry) {
+          const skipped = `Skipped "${word}": `;
+          if (status === "already_exists_pending") {
+            return toolResult(
+              { ok: true, added: false, status, entry, ...(typeof hint === "string" ? { hint } : {}) },
+              skipped + "it already exists with a pending explanation. Use fill_lexicon_note to fill it.",
+            );
+          }
+          if (status === "already_exists_with_note") {
+            return toolResult({ ok: true, added: false, status, entry }, skipped + "it already has an explanation.");
+          }
+          if (status === "already_exists_known") {
+            return toolResult({ ok: true, added: false, status, entry }, skipped + "the owner has marked it as known.");
+          }
+        }
+        throw new ToolError("SWIPEDECK returned an unexpected response to the lexicon addition.");
       }
       default:
         throw new RpcError(INVALID_PARAMS, `unknown tool: ${name}`);

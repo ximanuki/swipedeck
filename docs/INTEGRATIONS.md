@@ -4,7 +4,7 @@
 
 SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
 
-- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`list_asks`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note` の 6 つ、リソースは `swipedeck://lexicon`（Markdown）です。
+- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`list_asks`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note`・`add_lexicon_word` の 7 つ、リソースは `swipedeck://lexicon`（Markdown）です。
 - **MCP（Streamable HTTP）**：起動中の SWIPEDECK の `POST /mcp` に `Authorization: Bearer <inbox-token>` を付けて直接つなぎます（別プロセス不要）。
 - **HTTP Inbox**：MCP を使わない環境（CI・Webhook・シェル）は `POST /api/inbox/asks` に直接送ります。
 
@@ -72,7 +72,7 @@ Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／Op
 
 ## 1. MCP ツール・リソースとカード拡張
 
-stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 6 ツールと 1 リソースを提供します。
+stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 7 ツールと 1 リソースを提供します。
 
 | 種別 | 名前 / URI | 役割 |
 |---|---|---|
@@ -82,7 +82,10 @@ stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロト
 | Tool | `cancel_ask` | 未回答のカードをデッキから取り下げる（`status: "cancelled"`）。回答済みならそのまま返す。 |
 | Tool | `get_lexicon` | オーナーの用語辞書を取得（`section: "all" \| "unknown" \| "known"`）。`unknown` の語は平易に言い換えるか `terms` に注を付ける。 |
 | Tool | `fill_lexicon_note` | 辞書にすでにある語の `（言い直し待ち）` 欄だけへ平易な説明を書き戻す（既存説明の上書き・新規語追加・`known` 変更は行わない）。 |
+| Tool | `add_lexicon_word` | オーナーが追加を依頼した語、または知らないと示した語だけを説明付きで新規登録する。推測した語の一括追加は禁止。既存語は上書き・回数変更・known からの降格をしない。 |
 | Resource | `swipedeck://lexicon` | オーナーの用語辞書を `LEXICON.md` 形式の `text/markdown` として読む。 |
+
+新規登録では `word`（1〜40文字）と `note`（1〜200文字）が必須で、`source`（1〜40文字）は任意です。各欄は1行で、説明には `（言い直し待ち）` や認証情報を入れないでください。`source` を省略すると `SWIPEDECK_AGENT_NAME` が使われ、使える名前がなければ MCP は `MCP`、HTTP Inbox は `API` を使います。既存語への MCP 呼び出しは `added: false` を返します。説明待ちの語に対しては `fill_lexicon_note` を案内します。
 
 ### カードに渡せる構造化フィールド
 
@@ -196,7 +199,7 @@ SWIPEDECK_ORCA_BIN="$(which orca)" SWIPEDECK_ORCA_FROM="swipedeck" bun src/cli.t
 }
 ```
 
-保存後、`swipedeck` と 6 つのツール（および `swipedeck://lexicon` リソース）が表示されれば完了です（180 秒タイムアウト下でも 45 秒上限の待機スライスにより安全に継続できます）。
+保存後、`swipedeck` と 7 つのツール（および `swipedeck://lexicon` リソース）が表示されれば完了です（180 秒タイムアウト下でも 45 秒上限の待機スライスにより安全に継続できます）。
 
 ##### 3. Google Gemini CLI
 
@@ -300,7 +303,7 @@ tool_timeout_sec = 3700
 }
 ```
 
-Settings → MCP で `swipedeck` が有効になり、6 ツールが並べば完了です。
+Settings → MCP で `swipedeck` が有効になり、7 ツールが並べば完了です。
 
 #### Personal & Autonomous Agents（ローカル）
 
@@ -860,6 +863,13 @@ curl -sS -X DELETE "$BASE/api/inbox/asks/<askId>" -H "Authorization: Bearer $TOK
 # オーナーの用語辞書を読む
 curl -sS "$BASE/api/inbox/lexicon" -H "Authorization: Bearer $TOKEN"
 # -> {"ok":true,"persistent":true,"path":"~/.swipedeck/lexicon.md","unknown":[...],"known":[...],"entries":[...]}
+
+# オーナーが追加を依頼した語、または知らないと示した語を説明付きで1件登録
+curl -sS -X POST "$BASE/api/inbox/lexicon" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"word":"Cloudflare D1","note":"Cloudflare が提供する SQLite ベースのデータベースです。","source":"AgentName#12"}'
+# -> 201 {"ok":true,"added":true,"status":"added","entry":{...},"persistent":true,...}
+# 既存語は 409 already_exists。説明待ちの語には fill_lexicon_note / PATCH を使う
 
 # 辞書の「（言い直し待ち）」欄だけへ安全に説明を書き戻す（既存説明の上書き・新規語追加・known変更は不可）
 curl -sS -X PATCH "$BASE/api/inbox/lexicon" \

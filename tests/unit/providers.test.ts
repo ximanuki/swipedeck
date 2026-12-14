@@ -418,7 +418,7 @@ describe("unified lexicon path", () => {
 });
 
 describe("inbox lexicon over HTTP", () => {
-  test("GET /api/inbox/lexicon is Bearer protected; POST is 405 (Allow: GET, PATCH)", async () => {
+  test("GET /api/inbox/lexicon is Bearer protected; unsupported methods list all allowed methods", async () => {
     const app = makeApp();
     await app.lexicon!.add("OIDC", "鍵なしで公開する仕組み", false);
     await app.lexicon!.add("CI", "", true);
@@ -429,9 +429,9 @@ describe("inbox lexicon over HTTP", () => {
     expect(j).toMatchObject({ ok: true, persistent: true, unknown: ["OIDC"], known: ["CI"] });
     expect(j.entries).toHaveLength(2);
     expect(typeof j.path).toBe("string");
-    const w = await app.fetch(new Request(`${ORIGIN}/api/inbox/lexicon`, { method: "POST", headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: "{}" }));
+    const w = await app.fetch(new Request(`${ORIGIN}/api/inbox/lexicon`, { method: "DELETE", headers: { host: "127.0.0.1:4177", authorization: `Bearer ${TOKEN}` } }));
     expect(w.status).toBe(405);
-    expect(w.headers.get("allow")).toBe("GET, PATCH");
+    expect(w.headers.get("allow")).toBe("GET, POST, PATCH");
   });
 
   test("PATCH /api/inbox/lexicon fills pending notes only, validates strictly, and requires Bearer auth", async () => {

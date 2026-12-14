@@ -147,7 +147,7 @@ describe("MCP stdio server (real process)", () => {
     c.notify("notifications/initialized");
     expect((await c.request("ping")).result).toEqual({});
     const list = await c.request("tools/list");
-    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "list_asks", "cancel_ask", "get_lexicon", "fill_lexicon_note"]);
+    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "list_asks", "cancel_ask", "get_lexicon", "fill_lexicon_note", "add_lexicon_word"]);
     const ask = list.result.tools[0];
     expect(ask.description).toContain("terms");
     expect(ask.inputSchema.required).toEqual(["title"]);
@@ -284,6 +284,60 @@ describe("MCP stdio server (real process)", () => {
     expect(skipped.result.content[0].text).toContain("Skipped");
     expect((await c.call("fill_lexicon_note", { word: "SAML", note: "（言い直し待ち）" })).error.code).toBe(-32602);
     await c.close();
+  });
+
+  test("add_lexicon_word inserts, skips conflicts cleanly, validates params, and resolves default source", async () => {
+    const c = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN, SWIPEDECK_AGENT_NAME: "LexiconAgent" });
+    const added = await c.call("add_lexicon_word", {
+      word: "StdioAddedWord",
+      note: "MCP から追加された平易な説明",
+    });
+    expect(added.result.isError).toBe(false);
+    expect(added.result.structuredContent).toMatchObject({
+      ok: true, added: true, status: "added", entry: { word: "StdioAddedWord", source: "LexiconAgent" },
+    });
+
+    await app.lexicon!.addUnknown(["StdioPending"], "seed");
+    await app.lexicon!.add("StdioExplained", "owner note", false, "owner");
+    await app.lexicon!.add("StdioKnown", "known note", true, "owner");
+    const pending = await c.call("add_lexicon_word", { word: "StdioPending", note: "replacement" });
+    expect(pending.result.isError).toBe(false);
+    expect(pending.result.structuredContent).toMatchObject({ added: false, status: "already_exists_pending", hint: expect.stringContaining("fill_lexicon_note") });
+    expect(pending.result.content[0].text).toContain("fill_lexicon_note");
+    const explained = await c.call("add_lexicon_word", { word: "StdioExplained", note: "replacement" });
+    expect(explained.result.isError).toBe(false);
+    expect(explained.result.structuredContent).toMatchObject({ added: false, status: "already_exists_with_note" });
+    const known = await c.call("add_lexicon_word", { word: "StdioKnown", note: "replacement" });
+    expect(known.result.isError).toBe(false);
+    expect(known.result.structuredContent).toMatchObject({ added: false, status: "already_exists_known" });
+
+    for (const args of [
+      { word: "", note: "説明" }, { word: 7, note: "説明" }, { word: "w".repeat(41), note: "説明" },
+      { word: "Bad\nWord", note: "説明" }, { word: "Bad—Word", note: "説明" },
+      { word: "BadNote", note: "（言い直し待ち）" }, { word: "BadNote", note: "n".repeat(201) },
+      { word: "BadSource", note: "説明", source: "part·part" }, { word: "BadSource", note: "説明", source: null },
+      { word: "ExtraArg", note: "説明", extra: true },
+    ]) {
+      expect((await c.call("add_lexicon_word", args)).error.code).toBe(-32602);
+    }
+    const secret = "password=" + "a".repeat(12);
+    const secretResult = await c.call("add_lexicon_word", { word: "StdioSecret", note: secret });
+    expect(secretResult.result.isError).toBe(true);
+    expect(secretResult.result.content[0].text).toContain("secret_detected");
+    expect(secretResult.result.content[0].text).not.toContain(secret);
+    await c.close();
+
+    const fallback = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN });
+    const defaultMcp = await fallback.call("add_lexicon_word", { word: "McpFallbackSource", note: "fallback の説明" });
+    expect(defaultMcp.result.structuredContent.entry.source).toBe("MCP");
+    await fallback.close();
+
+    const unsafeConfig = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN, SWIPEDECK_AGENT_NAME: secret });
+    const safeSource = await unsafeConfig.call("add_lexicon_word", { word: "McpUnsafeAgentSource", note: "fallback の説明" });
+    expect(safeSource.result.structuredContent.entry.source).toBe("MCP");
+    const explicit = await unsafeConfig.call("add_lexicon_word", { word: "McpExplicitSource", note: "説明", source: "agent#1" });
+    expect(explicit.result.structuredContent.entry.source).toBe("agent#1");
+    await unsafeConfig.close();
   });
 
   test("an unreachable server or a wrong token is an isError tool result; the stdio loop keeps running", async () => {
