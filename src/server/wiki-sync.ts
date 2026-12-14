@@ -1,6 +1,7 @@
-import { execFile, type ChildProcess, type ExecFileException } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute } from "node:path";
-import { redactSecrets } from "./wiki";
+import type { Readable } from "node:stream";
+import { REDACTION_INPUT_LIMIT, redactSecrets } from "./wiki";
 
 function milliseconds(raw: string | undefined, fallback: number, min: number, max: number) {
   const value = raw?.trim();
@@ -56,10 +57,90 @@ function hasConflicts(stdout: string): boolean {
   }
 }
 
+function syncEnv(path: string, reason: string) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^SWIPEDECK_(INBOX_TOKEN|SESSION_SECRET|AUTH_TOKEN)/i.test(key)) delete env[key];
+  }
+  env.SWIPEDECK_LEXICON_PATH = path;
+  env.SWIPEDECK_SYNC_REASON = reason;
+  return env;
+}
+
+function collect(stream: Readable, overflow: () => void) {
+  const buffer = Buffer.alloc(256 * 1024);
+  let size = 0;
+  stream.on("data", (chunk: Buffer) => {
+    const copied = chunk.copy(buffer, size);
+    size += copied;
+    if (copied < chunk.length) overflow();
+  });
+  return () => buffer.toString("utf8", 0, size);
+}
+
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
+  if (process.platform === "win32" || !child.pid) return false;
+  try {
+    return process.kill(-child.pid, signal);
+  } catch {
+    return false; // The group may already have exited.
+  }
+}
+
+function spawnSyncProgram(
+  config: ReturnType<typeof loadLexiconSyncConfig>, path: string, reason: string,
+  finish: (code: number | null, failure: string | null, stdout: string, stderr: string) => void,
+) {
+  const args = config.args.map((arg) => arg === "{{LEXICON_PATH}}" ? path : arg);
+  const child = spawn(config.bin, args, {
+    shell: false, detached: process.platform !== "win32", windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"], env: syncEnv(path, reason),
+  });
+  let failure: string | null = null;
+  let killTimer: NodeJS.Timeout | undefined;
+  let closed = false;
+  const signal = (sig: "SIGTERM" | "SIGKILL") => {
+    if (!signalGroup(child, sig) && !closed) child.kill(sig);
+  };
+  const terminate = (cause: string, graceMs: number) => {
+    if (failure) return;
+    clearTimeout(timeout);
+    failure = cause;
+    signal("SIGTERM");
+    killTimer = setTimeout(() => {
+      signal("SIGKILL");
+      killTimer = undefined;
+      if (closed) finish(null, failure, stdout(), stderr());
+    }, graceMs);
+    killTimer.unref();
+  };
+  const timeout = setTimeout(() => terminate("timeout", 1000), config.timeoutMs);
+  timeout.unref();
+  const overflow = () => terminate("output limit exceeded", 1000);
+  const stdout = collect(child.stdout, overflow);
+  const stderr = collect(child.stderr, overflow);
+  child.once("error", (err: NodeJS.ErrnoException) => {
+    failure ??= err.code ?? "spawn";
+  });
+  child.once("close", (code, sig) => {
+    closed = true;
+    clearTimeout(timeout);
+    // A descendant can ignore TERM and close both pipes before the wrapper exits.
+    // Keep shutdown and flush pending until the group is killed.
+    if (killTimer && signalGroup(child, 0)) {
+      killTimer.ref();
+      return;
+    }
+    clearTimeout(killTimer);
+    finish(failure ? null : code, failure ?? sig, stdout(), stderr());
+  });
+  return () => terminate("disposed", 500);
+}
+
 export class LexiconSyncScheduler {
   private readonly state: SyncStatus;
   private timer?: NodeJS.Timeout;
-  private child?: ChildProcess;
+  private cancel?: () => void;
   private pendingReason = "";
   private disposed = false;
   private waiters: Array<() => void> = [];
@@ -104,14 +185,14 @@ export class LexiconSyncScheduler {
     s.inFlight = true;
     s.status = "running";
     s.lastRunAt = new Date().toISOString();
-    s.lastReason = redactSecrets(reason);
+    s.lastReason = redactSecrets(reason.slice(0, REDACTION_INPUT_LIMIT));
     s.runCount++;
-    const finish = (err: ExecFileException | null, stdout: string, stderr: string) => {
+    const finish = (code: number | null, failure: string | null, stdout: string, stderr: string) => {
       try {
         if (this.disposed) return;
-        s.lastExitCode = !err ? 0 : typeof err.code === "number" ? err.code : null;
-        const conflict = s.lastExitCode === 2 || hasConflicts(stdout);
-        if (!err && !conflict) {
+        s.lastExitCode = code;
+        const conflict = code === 2 || (!failure && hasConflicts(stdout));
+        if (code === 0 && !conflict) {
           s.status = "ok";
           s.lastSuccessAt = new Date().toISOString();
           s.lastError = null;
@@ -120,17 +201,17 @@ export class LexiconSyncScheduler {
         s.status = conflict ? "conflict" : "error";
         if (conflict) s.conflictCount++;
         else s.errorCount++;
-        // execFile errors can include the entire command line. Never echo err.message or argv.
-        const timedOut = err?.killed && !err.code;
-        const summary = conflict ? "conflict" : timedOut ? "timeout" : `sync failed (${err?.code ?? err?.signal ?? "spawn"})`;
-        s.lastError = redactSecrets([summary, stderr.trim() || stdout.trim()].join(" ")).trim().slice(0, 500);
+        // Never echo error messages or argv. Parse conflicts before clipping diagnostics.
+        const summary = conflict ? "conflict" : `sync failed (${failure ?? code})`;
+        const detail = stderr.slice(0, REDACTION_INPUT_LIMIT).trim() || stdout.slice(0, REDACTION_INPUT_LIMIT).trim();
+        s.lastError = redactSecrets(summary + " " + detail).trim().slice(0, 500);
         try {
           this.warn("[lexicon-sync] " + s.lastError);
         } catch {
           // An optional logger must not break the scheduler.
         }
       } finally {
-        this.child = undefined;
+        this.cancel = undefined;
         s.inFlight = false;
         if (s.pendingRerun && !this.disposed) {
           s.pendingRerun = false;
@@ -140,12 +221,9 @@ export class LexiconSyncScheduler {
       }
     };
     try {
-      this.child = execFile(this.config.bin, this.config.args.map((a) => a === "{{LEXICON_PATH}}" ? path : a), {
-        shell: false, windowsHide: true, timeout: this.config.timeoutMs, killSignal: "SIGKILL", maxBuffer: 256 * 1024,
-        env: { ...process.env, SWIPEDECK_LEXICON_PATH: path, SWIPEDECK_SYNC_REASON: reason },
-      }, finish);
+      this.cancel = spawnSyncProgram(this.config, path, reason, finish);
     } catch (e) {
-      finish(e as ExecFileException, "", "");
+      finish(null, (e as NodeJS.ErrnoException).code ?? "spawn", "", "");
     }
   }
 
@@ -169,7 +247,7 @@ export class LexiconSyncScheduler {
     this.state.pendingRerun = false;
     clearTimeout(this.timer);
     this.timer = undefined;
-    this.child?.kill();
+    this.cancel?.();
     this.notifyIdle();
   }
 }

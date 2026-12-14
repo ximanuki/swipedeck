@@ -56,7 +56,7 @@ bun src/cli.ts start
 | 環境変数 | 設定と動作 |
 | --- | --- |
 | `SWIPEDECK_LEXICON_SYNC_BIN` | 信頼できる同期プログラムの絶対パス。例は `/usr/local/bin/llm-wiki`。未設定・空欄なら実行しません。 |
-| `SWIPEDECK_LEXICON_SYNC_ARGS` | 引数のJSON文字列配列。既定は `[]`。例は `["lexicon","sync","--local","{{LEXICON_PATH}}"]`。要素全体が `{{LEXICON_PATH}}` のときだけ辞書のパスに置き換えます。 |
+| `SWIPEDECK_LEXICON_SYNC_ARGS` | 引数のJSON文字列配列。既定は `[]`。例は `["lexicon","sync","--local","{{LEXICON_PATH}}","--json"]`。要素全体が `{{LEXICON_PATH}}` のときだけ辞書のパスに置き換えます。 |
 | `SWIPEDECK_LEXICON_SYNC_DEBOUNCE_MS` | 最後の変更から実行までの待ち時間。既定は1,500ミリ秒、範囲は0〜60,000。 |
 | `SWIPEDECK_LEXICON_SYNC_TIMEOUT_MS` | 実行の制限時間。既定は30,000ミリ秒、範囲は1,000〜120,000。 |
 | `SWIPEDECK_CLARIFY_CAPTURE_ENABLED` | `1` または `true` で、送信に成功した「分からん」をデータディレクトリの `clarify-events.jsonl` に保存します。 |
@@ -64,7 +64,7 @@ bun src/cli.ts start
 | `SWIPEDECK_WIKI_WAKARAN_HINT` | `1` または `true` で、Orcaの引き継ぎとMCPの `get_answer` に解決後の記録手順を添えます。用語だけの場合はメモがあるときに限ります。 |
 | `SWIPEDECK_WIKI_CLI_NAME` | 手順に表示するコマンド名。英数字と `.`、`_`、`-` が使えます。既定は `llm-wiki`。 |
 
-辞書の変更を保存すると、応答を待たせずに同期を予約します。シェルは使いません。同期先にはサーバーの環境変数に加え、`SWIPEDECK_LEXICON_PATH` と変更理由の `SWIPEDECK_SYNC_REASON` を渡します。実行中の変更は次の1回にまとめます。終了コード2かJSON出力の空でない `conflicts` 配列は競合を示します。競合やエラーの後は次の変更まで再実行しません。
+辞書の変更を保存すると、応答を待たせずに同期を予約します。シェルは使いません。同期プログラムにはサーバーの環境変数から `SWIPEDECK_INBOX_TOKEN`、`SWIPEDECK_SESSION_SECRET`、`SWIPEDECK_AUTH_TOKEN` で始まる変数を除き、`SWIPEDECK_LEXICON_PATH` と変更理由の `SWIPEDECK_SYNC_REASON` を設定して渡します。実行中の変更は次の1回にまとめます。終了コード2かJSON出力の空でない `conflicts` 配列は競合を示します。競合やエラーの後は次の変更まで再実行しません。
 
 記録には質問の抜粋・メモ・用語が含まれます。一般的な認証情報をマスクし、所有者のみ読み書きできるファイル（`0600`）に最大500件・512 KiBまで保存します。上限に達すると処理済みの古い記録から削除します。マスクには限界があるため、共有前に内容を確認してください。Wikiへの転記は手動です。解決後、文脈・失敗・判断・実測のいずれかに当てはまる場合だけ、秘密情報を含まない原文を引用します。
 
@@ -74,7 +74,7 @@ bun src/cli.ts start
 
 - `GET /api/inbox/lexicon/sync-status` で同期の有効状態、実行中・再実行待ち、最終結果、エラーや競合の件数を確認できます。
 - `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` は `enabled`、新しい順の `events`、絞り込み後の総数 `total` を返します。条件はすべて任意です。`reason` は `term`、`consequence`、`context`、`visual`。件数は既定50件、範囲は1〜200件です。
-- `PATCH /api/inbox/clarify-events/:id` に `{"status":"promoted","promotedRecordPath":"records/example.md"}` のようなJSONを送ると、転記先を記録できます。`status` は `open`、`promoted`、`dismissed`。転記先は任意で、`..` を含む階層移動のない相対パスを指定します。
+- `PATCH /api/inbox/clarify-events/:id` に `{"status":"promoted","promotedRecordPath":"records/example.md"}` のようなJSONを送ると、転記先を記録できます。`status` は `open`、`promoted`、`dismissed`。転記先は任意です。半角英数字と `.`、`_`、`-`、`/` のみで構成した相対パスを指定します。`..`、空の区間、単独の `.` は使えません。
 
 ## 操作とテーマ
 

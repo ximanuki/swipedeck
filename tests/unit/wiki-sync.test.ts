@@ -160,10 +160,37 @@ test("writes complete while a child is gated, one latest-reason rerun follows wi
   expect(sync.getStatus()).toMatchObject({ runCount: 2, lastReason: "setKnown", pendingRerun: false, errorCount: 0 });
 });
 
+test("sync child gets the normal environment without SwipeDeck credentials", async () => {
+  const keys = ["SWIPEDECK_INBOX_TOKEN", "SWIPEDECK_INBOX_TOKEN_FILE", "SWIPEDECK_SESSION_SECRET_V2", "SWIPEDECK_AUTH_TOKEN"];
+  const old = { ...process.env };
+  const out = join(dir, "environment");
+  const sync = make(command(`
+    const keys = JSON.parse(process.argv[3]);
+    await Bun.write(process.argv[2], JSON.stringify(keys.filter(k => k in process.env)));
+  `, out, JSON.stringify([...keys, "PATH", "HOME", "LANG", "TZ"])));
+  try {
+    for (const key of keys) process.env[key] = "test-only";
+    process.env.LANG = "C";
+    process.env.TZ = "UTC";
+    sync.schedule("edit");
+    await sync.flush();
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(["PATH", "HOME", "LANG", "TZ"]);
+    for (const key of keys) expect(process.env[key]).toBe("test-only");
+  } finally {
+    for (const key of [...keys, "LANG", "TZ"]) {
+      if (old[key] === undefined) delete process.env[key];
+      else process.env[key] = old[key];
+    }
+  }
+});
+
 for (const [script, status, code, error] of [
   ["console.error('password=hidden ' + 'x'.repeat(600)); process.exit(1)", "error", 1, "[REDACTED]"],
   ["console.error('token=hidden'); process.exit(2)", "conflict", 2, "[REDACTED]"],
   ["console.log(JSON.stringify({ conflicts: ['secret=hidden'] }))", "conflict", 0, "[REDACTED]"],
+  ["console.log(JSON.stringify({ padding: ' '.repeat(9000), conflicts: ['item'] }))", "conflict", 0, "conflict"],
+  ["console.error(' '.repeat(8192) + 'hidden'); process.exit(1)", "error", 1, "sync failed"],
+  ["console.log('x'.repeat(256 * 1024 + 1))", "error", null, "output limit"],
   ["", "error", null, "ENOENT"],
   ["await Bun.sleep(10000)", "error", null, "timeout"],
 ] as const) {
@@ -180,6 +207,74 @@ for (const [script, status, code, error] of [
     expect(warnings.join("")).not.toContain("hidden");
     await Bun.sleep(30);
     expect(sync.getStatus().runCount).toBe(1);
+  });
+}
+
+function shellWrapper(pidFile: string) {
+  // The wrapper exits on TERM. Its child closes both pipes and requires group KILL.
+  const script = `/bin/sh -c 'trap "" TERM; echo $$ > "$1"; exec sleep 30' child "$1" >/dev/null 2>&1 &
+    wait`;
+  return {
+    SWIPEDECK_LEXICON_SYNC_BIN: "/bin/sh",
+    SWIPEDECK_LEXICON_SYNC_ARGS: JSON.stringify(["-c", script, "wrapper", pidFile]),
+    SWIPEDECK_LEXICON_SYNC_DEBOUNCE_MS: "0",
+  };
+}
+
+async function expectGone(pidFile: string) {
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  expect(pid).toBeGreaterThan(1);
+  // Give init time to reap an already killed descendant.
+  const deadline = Date.now() + 1000;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      expect((err as NodeJS.ErrnoException).code).toBe("ESRCH");
+      return;
+    }
+    await Bun.sleep(10);
+  }
+  process.kill(pid, "SIGKILL");
+  throw new Error("sync descendant survived shutdown");
+}
+
+for (const action of ["timeout", "dispose"] as const) {
+  test.skipIf(process.platform === "win32")(`${action} kills the whole sync process group`, async () => {
+    const file = join(dir, "sleep.pid");
+    const sync = make({ ...shellWrapper(file), SWIPEDECK_LEXICON_SYNC_TIMEOUT_MS: action === "timeout" ? "1000" : "30000" });
+    sync.schedule("edit");
+    await waitForFile(file);
+    const start = Date.now();
+    if (action === "dispose") sync.dispose();
+    await sync.flush();
+    await expectGone(file);
+    expect(Date.now() - start).toBeLessThan(3500);
+    expect(sync.getStatus()).toMatchObject({ inFlight: false, status: action === "timeout" ? "error" : "disabled" });
+    if (action === "timeout") expect(sync.getStatus().lastError).toContain("timeout");
+  });
+}
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  test.skipIf(process.platform === "win32")(`server cleans up active sync and exits by ${signal}`, async () => {
+    const file = join(dir, "sleep.pid");
+    const server = Bun.spawn([process.execPath, "-e", `
+      import { startServer } from "./src/server/index";
+      const { app } = startServer({ port: 0, providers: "inbox", inboxToken: "a".repeat(44), inboxStorePath: null });
+      app.lexiconSync.schedule("edit");
+      setInterval(() => {}, 1000);
+    `], { env: { ...process.env, ...shellWrapper(file), SWIPEDECK_LEXICON_PATH: path } });
+    const watchdog = setTimeout(() => server.kill("SIGKILL"), 4000);
+    try {
+      await waitForFile(file);
+      server.kill(signal);
+      await server.exited;
+      await expectGone(file);
+      expect(server.signalCode).toBe(signal);
+    } finally {
+      clearTimeout(watchdog);
+      if (server.exitCode === null && !server.signalCode) server.kill("SIGKILL");
+    }
   });
 }
 

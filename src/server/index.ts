@@ -484,7 +484,7 @@ export function createApp(opts: AppOptions = {}): App {
     ? new Lexicon(lexiconPath, undefined, lexiconSync.getStatus().enabled ? ({ reason }) => lexiconSync.schedule(reason) : undefined)
     : null;
   const sandboxLexicon = new Lexicon(null);
-  const captures = new ClarifyCaptureStore(loadClarifyCaptureConfig(demoMode ? {} : process.env, resolveDataDir()));
+  const captures = new ClarifyCaptureStore(loadClarifyCaptureConfig(demoMode ? {} : process.env, resolveDataDir()), opts.log);
 
   // ---- providers + inbox ---------------------------------------------------
   let providerMode: ProviderMode = "auto";
@@ -1208,17 +1208,33 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     // Bun exposes stop() and Symbol.dispose, with no close event.
     const stop = server.stop.bind(server);
     const dispose = server[Symbol.dispose].bind(server);
+    let stopping = false;
+    const detachSignals = () => {
+      process.off("SIGINT", onInterrupt);
+      process.off("SIGTERM", onTerminate);
+    };
+    const onSignal = async (signal: "SIGINT" | "SIGTERM") => {
+      if (stopping) return;
+      stopping = true;
+      // Stay registered during cleanup so demo-share cannot re-raise the signal early.
+      try {
+        await server.stop(true);
+      } finally {
+        detachSignals();
+        if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+      }
+    };
+    const onInterrupt = () => void onSignal("SIGINT");
+    const onTerminate = () => void onSignal("SIGTERM");
+    process.on("SIGINT", onInterrupt);
+    process.on("SIGTERM", onTerminate);
     const shutdown = () => {
-      process.off("SIGINT", onSignal);
-      process.off("SIGTERM", onSignal);
+      if (!stopping) detachSignals();
       app.lexiconSync.dispose();
     };
-    const onSignal = () => void server.stop(true);
-    process.once("SIGINT", onSignal);
-    process.once("SIGTERM", onSignal);
-    server.stop = (force) => {
+    server.stop = async (force) => {
       shutdown();
-      return stop(force);
+      await Promise.all([stop(force), app.lexiconSync.flush()]);
     };
     Object.defineProperty(server, Symbol.dispose, {
       value() {

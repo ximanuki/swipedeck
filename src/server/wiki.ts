@@ -7,13 +7,18 @@ export const suggestedWikiKind = {
   term: "context",
 } as const satisfies Record<ClarifyReason, string>;
 
+// Bound work on untrusted text while leaving room beyond the displayed excerpt.
+export const REDACTION_INPUT_LIMIT = 8192;
+
 /** Redact before clipping, including truncated PEM output and quoted JSON fields. */
 export function redactSecrets(text: string): string {
   return text
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[REDACTED]")
     .replace(/\bBearer\s+[^\s"',}]+/gi, "[REDACTED]")
-    .replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}|(?:sk-|AIza)[A-Za-z0-9_-]{20,}|xox[bpas]-[0-9A-Za-z-]{10,}|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[REDACTED]")
+    // Only scan each base64url run once, even if it contains thousands of "eyJ" prefixes.
+    .replace(/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[REDACTED]")
+    .replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}|(?:sk-|AIza)[A-Za-z0-9_-]{20,}|xox[bpas]-[0-9A-Za-z-]{10,}/g, "[REDACTED]")
     .replace(/(?:password|passwd|secret|api[_-]?key|(?:access[_-]?)?token)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi, "[REDACTED]")
     .replace(/[\r\n\t]+/g, " ");
 }

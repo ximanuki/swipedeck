@@ -90,6 +90,20 @@ test("credentials, quoted assignments and PEM material are redacted before clipp
   expect(rows()[0]!.unknownTerms).toEqual(["[REDACTED]", "[REDACTED]"]);
 });
 
+test("repeated JWT prefixes redact in under 50 ms and preserve token boundaries", () => {
+  const text = "eyJ".repeat(20000);
+  const start = performance.now();
+  const result = redactSecrets(text);
+  expect(performance.now() - start).toBeLessThan(50);
+  expect(result).toBe(text);
+  expect(redactSecrets("(eyJabcd.abcd.efgh)")).toBe("([REDACTED])");
+});
+
+test("capture bounds raw input before redaction and trimming", async () => {
+  await store().capture({ ...event, note: " ".repeat(8192) + "outside preview" });
+  expect(rows()[0]!.note).toBe("");
+});
+
 test("entry cap drops oldest resolved first then oldest open, list clamps 1..200", async () => {
   const captures = store();
   const first = await captures.capture(event);
@@ -198,7 +212,11 @@ test("live inbox records only successful unique clarifications, filters and vali
   expect(rows()[0]).toMatchObject({ provider: "inbox", source: "Example#" + payload.itemNumber, cardId: payload.cardId, note: "[REDACTED]" });
   expect((await request(app, endpoint + "/missing", "PATCH", { status: "open" })).status).toBe(404);
   expect((await request(app, target, "PATCH", { status: "bad" })).status).toBe(400);
-  for (const value of ["", "/absolute", "../bad", "records/../bad", "records/..\\bad", "records/%2e%2e/bad", "a\0b", "a".repeat(241), null, 2]) {
+  for (const value of [
+    "", "/absolute", "../bad", "records/../bad", "records/..\\bad", "records/%2e%2e/bad", "a\0b", "a".repeat(241), null, 2,
+    "records/2026/foo\u202Ebar.md", "records/$(id).md", "records/a;b.md", "records//foo", "records/./foo",
+    "records/a b", "records/a|b", "records/`id`", "records/\u2028", "records/\u2029", "records/a\nb",
+  ]) {
     expect((await request(app, target, "PATCH", { status: "promoted", promotedRecordPath: value })).status).toBe(400);
   }
   const promotion = { status: "promoted", promotedRecordPath: "records/2026/learning.md" };
@@ -213,11 +231,31 @@ test("live inbox records only successful unique clarifications, filters and vali
   }
 });
 
+test("corrupt JSONL rows are skipped on GET and removed on the next successful capture", async () => {
+  process.env.SWIPEDECK_CLARIFY_CAPTURE_PATH = path;
+  const logs: string[] = [];
+  const app = makeApp({ log: (msg) => logs.push(msg) });
+  await clarify(app, "visual");
+  await clarify(app, "context");
+  const [first, second] = rows();
+  for (const bad of ['{"note":"private text"', JSON.stringify({ ...first, unknownTerms: "private text" })]) {
+    writeFileSync(path, [JSON.stringify(first), bad, JSON.stringify(second)].join("\n") + "\n");
+    const response = await request(app, endpoint);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ enabled: true, total: 2, events: [second, first] });
+    await clarify(app, "consequence");
+    expect(rows()).toEqual([first, second, expect.objectContaining({ reason: "consequence" })]);
+  }
+  expect(logs.filter((msg) => msg.includes("skipped 1 invalid event"))).toHaveLength(4);
+  expect(logs.join(" ")).not.toContain("private text");
+});
+
 test("failed capture never fails a sent clarification or logs its note", async () => {
   process.env.SWIPEDECK_CLARIFY_CAPTURE_PATH = path;
   symlinkSync(dir, dirname(path));
   const logs: string[] = [];
   const app = makeApp({ log: (msg) => logs.push(msg) });
+  expect((await request(app, endpoint)).status).toBe(500);
   const { ask } = await clarify(app, "visual", "password=hidden");
   expect(app.inbox!.get(ask.id)!.status).toBe("clarify");
   expect(logs.join(" ")).toContain("could not save capture");

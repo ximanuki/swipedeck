@@ -5,7 +5,7 @@ import { CLARIFY_REASONS, NOTE_MAX, UNKNOWN_TERMS_MAX, type ClarifyReason } from
 import { WORD_MAX } from "../shared/clarify";
 import { atomicWrite } from "./lexicon";
 import { checkStatePath } from "./security";
-import { redactSecrets, suggestedWikiKind } from "./wiki";
+import { REDACTION_INPUT_LIMIT, redactSecrets, suggestedWikiKind } from "./wiki";
 
 export { redactSecrets };
 const MAX_BYTES = 512 * 1024;
@@ -27,9 +27,8 @@ export function isCaptureStatus(value: unknown): value is CaptureStatus {
 }
 
 export function validRecordPath(value: unknown): value is string {
-  if (typeof value !== "string" || !value || value.length > 240 || redactSecrets(value) !== value) return false;
-  if (value.includes("\\") || value.split("/").some((part) => !part || part === "." || part === "..")) return false;
-  return /^[A-Za-z0-9._/-]+$/.test(value) || (value.startsWith("records/") && !/[%:?#]/.test(value));
+  if (typeof value !== "string" || value.length > 240 || !/^[A-Za-z0-9._/-]+$/.test(value)) return false;
+  return !value.includes("..") && value.split("/").every((part) => part && part !== ".") && redactSecrets(value) === value;
 }
 
 interface CaptureInput {
@@ -65,16 +64,42 @@ function checkPath(path: string) {
   return st;
 }
 
-function readEvents(path: string): ClarifyCaptureRecord[] {
+function isEvent(value: unknown): value is ClarifyCaptureRecord {
+  if (!value || typeof value !== "object") return false;
+  const event = value as Partial<ClarifyCaptureRecord>;
+  return typeof event.id === "string" && /^clr_\d+_[a-f0-9]{8}$/.test(event.id) &&
+    isCaptureStatus(event.status) && (event.provider === "orca" || event.provider === "inbox") &&
+    event.reason !== undefined && CLARIFY_REASONS.includes(event.reason) && event.suggestedWikiKind === suggestedWikiKind[event.reason] &&
+    [event.createdAt, event.updatedAt, event.cardId, event.source, event.note, event.questionExcerpt].every((v) => typeof v === "string") &&
+    Array.isArray(event.unknownTerms) && event.unknownTerms.every((v) => typeof v === "string") &&
+    (event.promotedRecordPath === undefined || validRecordPath(event.promotedRecordPath));
+}
+
+function readEvents(path: string, warn: (message: string) => void): ClarifyCaptureRecord[] {
   if (!checkPath(path)) return [];
-  return readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => {
-    const event: ClarifyCaptureRecord = JSON.parse(line);
-    if (!/^clr_\d+_[a-f0-9]{8}$/.test(event.id) || !isCaptureStatus(event.status) ||
-        !CLARIFY_REASONS.includes(event.reason) || (event.provider !== "orca" && event.provider !== "inbox")) {
-      throw new Error("invalid clarify event");
+  const events: ClarifyCaptureRecord[] = [];
+  let skipped = 0;
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line) continue;
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      skipped++;
+      continue;
     }
-    return event;
-  });
+    if (isEvent(event)) events.push(event);
+    else skipped++;
+  }
+  // Never log raw lines or parse errors, which may contain private text.
+  if (skipped) {
+    try {
+      warn(`[clarify] skipped ${skipped} invalid event(s)`);
+    } catch {
+      // A broken logger must not prevent subsequent captures.
+    }
+  }
+  return events;
 }
 
 function writeEvents(path: string, events: ClarifyCaptureRecord[]) {
@@ -91,19 +116,22 @@ function writeEvents(path: string, events: ClarifyCaptureRecord[]) {
   atomicWrite(path, lines.join(""));
 }
 
-const clean = (s: string, max: number) => redactSecrets(s).trim().slice(0, max);
+const clean = (s: string, max: number) => redactSecrets(s.slice(0, REDACTION_INPUT_LIMIT)).trim().slice(0, max);
 
 export class ClarifyCaptureStore {
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly config: ReturnType<typeof loadClarifyCaptureConfig>) {}
+  constructor(
+    private readonly config: ReturnType<typeof loadClarifyCaptureConfig>,
+    private readonly warn: (message: string) => void = console.warn,
+  ) {}
 
   get enabled() {
     return this.config.enabled;
   }
 
   list({ status, reason, limit = 50 }: { status?: string; reason?: string; limit?: number } = {}) {
-    const rows = this.config.path ? readEvents(this.config.path) : [];
+    const rows = this.config.path ? readEvents(this.config.path, this.warn) : [];
     const filtered = rows.filter((e) => (!status || e.status === status) && (!reason || e.reason === reason));
     const count = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 50;
     return { enabled: this.enabled, events: filtered.reverse().slice(0, count), total: filtered.length };
@@ -113,7 +141,7 @@ export class ClarifyCaptureStore {
     const path = this.config.path;
     if (!path) return Promise.resolve(null);
     const run = this.queue.then(() => {
-      const rows = readEvents(path);
+      const rows = readEvents(path, this.warn);
       const event = fn(rows);
       if (event) writeEvents(path, rows);
       return event;
