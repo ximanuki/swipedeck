@@ -336,16 +336,22 @@ export function resolveRailEntries(
   const ordered = mergeRailOrder(bots, prefs);
   const hiddenKeys = new Set(prefs.hidden.map(normalizeAgentKey));
   const filterKey = filterBot ? normalizeAgentKey(filterBot) : null;
+  const normalizedCounts = new Map<string, number>();
+  for (const [rawName, n] of Object.entries(countsByBot)) {
+    const k = normalizeAgentKey(rawName);
+    if (!k || !Number.isFinite(n) || n <= 0) continue;
+    normalizedCounts.set(k, (normalizedCounts.get(k) ?? 0) + n);
+  }
 
   const all: RailDisplayEntry[] = ordered.map((bot) => {
     const key = normalizeAgentKey(bot.name);
-    const count = countsByBot[bot.name] ?? 0;
+    const count = normalizedCounts.get(key) ?? 0;
     const origin: "orca" | "external" = isExternalBot(bot) ? "external" : "orca";
     const hidden = hiddenKeys.has(key);
     const temporarilyVisible = hidden && count > 0;
     const isFiltered = filterKey !== null && key === filterKey;
     const visibleInRail = !hidden || count > 0 || isFiltered;
-    const offline = origin === "external" && (bot.offline === true || (count === 0 && bot.needsYou <= 0 && bot.chats <= 0 && bot.inProgress <= 0));
+    const offline = origin === "external" && count === 0 && (bot.offline === true || (bot.needsYou <= 0 && bot.chats <= 0 && bot.inProgress <= 0));
     return {
       bot,
       count,

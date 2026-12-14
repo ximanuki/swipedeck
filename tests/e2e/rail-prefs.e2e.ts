@@ -198,10 +198,20 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
       });
       return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
     };
+    const effectiveOpacity = (el: Element): number => {
+      let op = 1;
+      let cur: Element | null = el;
+      while (cur) {
+        op *= Number(getComputedStyle(cur).opacity || "1");
+        cur = cur.parentElement;
+      }
+      return op;
+    };
     const ratio = (el: Element): number => {
       const bg = effectiveBg(el);
       const fgRaw = parseColor(getComputedStyle(el).color);
-      const fg = composite(fgRaw, bg);
+      const op = effectiveOpacity(el);
+      const fg = composite([fgRaw[0], fgRaw[1], fgRaw[2], fgRaw[3] * op], bg);
       const l1 = Math.max(lum(fg), lum(bg));
       const l2 = Math.min(lum(fg), lum(bg));
       return (l1 + 0.05) / (l2 + 0.05);
@@ -219,6 +229,7 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
     const toggleEl = sec.querySelector<HTMLElement>(".rp-toggle-btn")!;
     const listEl = document.getElementById("railPrefsList")!;
     const ledEl = document.querySelector<HTMLElement>("#ledbar .led:not(.led-all)")!;
+    const offlineLedNameEl = document.querySelector<HTMLElement>('#ledbar .led[data-offline="true"] .name');
 
     const upRect = upEl.getBoundingClientRect();
     const togRect = toggleEl.getBoundingClientRect();
@@ -231,6 +242,7 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
       originContrast: ratio(originEl),
       resetContrast: ratio(resetEl),
       tempContrast: tempEl ? ratio(tempEl) : null,
+      offlineRailNameContrast: offlineLedNameEl ? ratio(offlineLedNameEl) : null,
       upW: upRect.width,
       upH: upRect.height,
       togW: togRect.width,
@@ -254,6 +266,12 @@ async function auditRailPrefsTheme(page: Page, label: string, expectSharp: boole
   expect(res.resetContrast >= 4.5, `${label}: .rp-reset-btn contrast ${res.resetContrast.toFixed(2)} < 4.5`);
   if (res.tempContrast !== null) {
     expect(res.tempContrast >= 4.5, `${label}: .rp-temp-badge contrast ${res.tempContrast.toFixed(2)} < 4.5`);
+  }
+  if (res.offlineRailNameContrast !== null) {
+    expect(
+      res.offlineRailNameContrast >= 5.0,
+      `${label}: #ledbar offline external agent label contrast ${res.offlineRailNameContrast.toFixed(2)} < 5.0`,
+    );
   }
   if (expectSharp) {
     const isRound = (s: string) => s === "round" || s === "superellipse(1)" || s === "";

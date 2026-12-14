@@ -11268,12 +11268,16 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
    ITEM #373: EXTERNAL AGENT RAIL & SETTINGS RAIL PREFS MANAGEMENT UI
    ========================================================================= */
 
-/* Top rail: subtle offline & temporary-reappearance affordances */
-.led[data-offline="true"]:not([aria-pressed="true"]) {
-  opacity: 0.72;
-  border-color: color-mix(in srgb, var(--border) 75%, transparent);
+/* Top rail: subtle offline & temporary-reappearance affordances (WCAG AA >= 5.0:1 across all themes) */
+#app > #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) {
+  opacity: 1;
+  color: color-mix(in srgb, var(--ink-primary) 82%, var(--canvas));
+  border: 1px dashed color-mix(in srgb, var(--border-strong) 82%, transparent);
 }
-.led[data-temp-visible="true"] {
+#app > #ledbar .led[data-offline="true"]:not([aria-pressed="true"]) .led-face {
+  opacity: 0.76;
+}
+#app > #ledbar .led[data-temp-visible="true"] {
   border-color: color-mix(in srgb, var(--needs-you-orange) 62%, var(--border));
 }
 

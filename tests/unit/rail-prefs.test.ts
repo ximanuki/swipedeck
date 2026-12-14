@@ -173,6 +173,21 @@ describe("hidden bot safety temporary reappearance rule", () => {
     expect(r2.all.find((e) => e.bot.name === "BotB")?.hidden).toBe(true);
   });
 
+  test("resolveRailEntries aggregates case-variant and trimmed agent counts consistently", () => {
+    const bots = collectRailBots({
+      baseBots: [mkOrcaBot("BotA")],
+      sightings: [{ agent: "Claude Code", at: 1000 }],
+    });
+    const prefs = { order: [], hidden: ["claude code"] };
+    const resolved = resolveRailEntries(bots, { "claude code": 1, "  CLAUDE CODE  ": 2, BotA: 0 }, prefs);
+    const claude = resolved.all.find((e) => e.bot.name === "Claude Code")!;
+    expect(claude.count).toBe(3);
+    expect(claude.hidden).toBe(true);
+    expect(claude.temporarilyVisible).toBe(true);
+    expect(claude.visibleInRail).toBe(true);
+    expect(claude.offline).toBe(false);
+  });
+
   test("DeckState integrates railPrefs for both visible rail and ALL deck", () => {
     const state = new DeckState();
     const bots = collectRailBots({

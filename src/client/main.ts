@@ -1390,7 +1390,7 @@ $("refreshQueue").addEventListener("click", () => {
   stopInlineAudio();
   fx.lockTick();
   void railPrefsUi.syncFromServer();
-void load();
+  void load();
 });
 document.getElementById("headerSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
 document.getElementById("queueZeroSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
