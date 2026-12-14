@@ -17,6 +17,7 @@ import { REASON_JA } from "../shared/clarify";
 import { REQUEST_ID_RE, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
 import { writeFileAtomic } from "./inbox";
+import { sanitizeSnapshot } from "./history-detail";
 
 export const HISTORY_KEEP = 500;
 export const HISTORY_LIMIT_DEFAULT = 20;
@@ -135,6 +136,10 @@ export class HistoryStore {
       this.records = (Array.isArray(data.items) ? data.items : []).filter(validRecord).map((r) => {
         const rec: HistoryRecord = { ...r, summary: clipSummary(r.summary) };
         if (rec.requestId !== undefined && (typeof rec.requestId !== "string" || !REQUEST_ID_RE.test(rec.requestId))) delete rec.requestId;
+        const snap = sanitizeSnapshot(rec.snapshot);
+        if (snap) rec.snapshot = snap;
+        else delete rec.snapshot;
+        delete rec.hasDetail;
         return rec;
       });
       this.records.sort((a, b) => b.answeredAt - a.answeredAt);
@@ -162,6 +167,10 @@ export class HistoryStore {
   add(r: Omit<HistoryRecord, "id" | "answeredAt" | "summary"> & { summary: string; answeredAt?: number }): HistoryRecord {
     const rec: HistoryRecord = { ...r, id: `${r.source}:${randomBytes(8).toString("hex")}`, summary: clipSummary(r.summary), answeredAt: r.answeredAt ?? this.now() };
     if (rec.requestId === undefined || !REQUEST_ID_RE.test(rec.requestId)) delete rec.requestId;
+    const snap = sanitizeSnapshot(rec.snapshot);
+    if (snap) rec.snapshot = snap;
+    else delete rec.snapshot;
+    delete rec.hasDetail;
     this.records.unshift(rec);
     if (this.records.length > HISTORY_KEEP) this.records.length = HISTORY_KEEP;
     this.persist();
@@ -207,6 +216,12 @@ export class HistoryStore {
 
   list(limit = HISTORY_LIMIT_DEFAULT): HistoryRecord[] {
     return this.records.slice(0, limit).map((r) => ({ ...r }));
+  }
+
+  /** Returns one record by id (with snapshot when stored), or null. */
+  getById(id: string): HistoryRecord | null {
+    const found = this.records.find((r) => r.id === id);
+    return found ? structuredClone(found) : null;
   }
 
   get size(): number {

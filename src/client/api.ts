@@ -8,6 +8,7 @@ import type {
   DecisionPayload,
   DemoShareStatusResponse,
   DemoShareStopResponse,
+  HistoryDetailResponse,
   HistoryResponse,
   LexiconOpPayload,
   LexiconResponse,
@@ -186,6 +187,8 @@ export const fetchLexicon = (): Promise<LexiconResponse> => apiGet<LexiconRespon
 export const postLexicon = (p: Omit<LexiconOpPayload, "mode" | "confirmLive">): Promise<LexiconResponse> =>
   apiPost<LexiconResponse>("/api/lexicon", { mode: "live", confirmLive: true, ...p });
 export const fetchHistory = (limit = 20): Promise<HistoryResponse> => apiGet<HistoryResponse>(`/api/history?limit=${Math.max(1, Math.min(100, Math.floor(limit)))}`, { signal: AbortSignal.timeout?.(12_000) });
+export const fetchHistoryDetail = (id: string, opts: { signal?: AbortSignal } = {}): Promise<HistoryDetailResponse> =>
+  apiGet<HistoryDetailResponse>(`/api/history/${encodeURIComponent(id)}`, { signal: opts.signal ?? AbortSignal.timeout?.(12_000) });
 export const postTestCard = (practice?: "ja" | "en"): Promise<TestCardResponse> =>
   apiPost<TestCardResponse>(practice ? "/api/test-card?practice=" + practice : "/api/test-card", {});
 export const postDecide = (p: DecisionPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/decide", p);

@@ -43,6 +43,7 @@ import { loadConfigEnv } from "./config-env";
 import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
+import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
 import { GenericInbox, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
@@ -531,6 +532,13 @@ export function createApp(opts: AppOptions = {}): App {
     const { savedAt, receivedAt, resumedAt, completedAt, issue, response, preview } = r;
     return { ...row, codexReceipt: { savedAt, receivedAt, resumedAt, completedAt, issue, response, preview } };
   }
+  const historyDetail = new HistoryDetailResolver({
+    history,
+    inbox,
+    orcaRunner: demoMode ? null : opts.runner ?? (providers.orca ? bunRunner(resolveOrcaBin(), HISTORY_ORCA_TIMEOUT_MS) : null),
+    withReceipt,
+    log,
+  });
   // Inbox cards say who is waiting. Only a confirmed turn supplies working
   // status for the dedicated desk. A saved reply alone is not activity.
   function withDeskStatus(bots: BotStatus[]): BotStatus[] {
@@ -943,8 +951,29 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (method === "GET" && path === "/api/history") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
-        const body: HistoryResponse = { ok: true, items: providerRegistry.historyItems(parseHistoryLimit(url.searchParams.get("limit")),url.searchParams.get("agent") || undefined).map(withReceipt) };
+        const body: HistoryResponse = {
+          ok: true,
+          items: providerRegistry
+            .historyItems(parseHistoryLimit(url.searchParams.get("limit")), url.searchParams.get("agent") || undefined)
+            .map((r) => stripHistorySnapshot(withReceipt(r))),
+        };
         return json(body);
+      }
+      if (path.startsWith("/api/history/")) {
+        if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+        if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+        const rawSeg = path.slice("/api/history/".length);
+        if (!rawSeg || rawSeg.includes("/")) return fail(400, "bad_history_id", "invalid history id");
+        let historyId: string;
+        try {
+          historyId = decodeURIComponent(rawSeg);
+        } catch {
+          return fail(400, "bad_history_id", "invalid history id");
+        }
+        if (!isValidHistoryId(historyId)) return fail(400, "bad_history_id", "invalid history id");
+        const detail = await historyDetail.resolve(historyId);
+        if (!detail) return fail(404, "not_found", "history record not found");
+        return json(detail);
       }
       if (method === "POST" && path === "/api/test-card") {
         if (!liveEnabled && !demoMode) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);

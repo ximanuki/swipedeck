@@ -2,7 +2,7 @@
    Theme-adaptive across Standard Light/Dark + all 14 designs (16 variants), WCAG AA >= 4.5:1,
    zero horizontal overflow on 360px/393px mobile, and 0px sharp corners on 8-Bit / Terminal. */
 
-html body :is(#origBody, #readerBody) .or-text.orig-md {
+html body :is(#origBody, #readerBody, #historyDetailBody) .or-text.orig-md {
   white-space: normal;
   min-width: 0;
   max-width: 100%;
@@ -18,7 +18,7 @@ html body #app .reader .or-text.orig-md {
 }
 
 /* Headings inside Markdown body (override .or-sec h4 section-caption styles cleanly) */
-html body :is(#origBody, #readerBody) .or-sec .orig-md :is(.orig-md-h1, .orig-md-h2, .orig-md-h3, .orig-md-h4) {
+html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md :is(.orig-md-h1, .orig-md-h2, .orig-md-h3, .orig-md-h4) {
   font-family: var(--panel-type);
   text-transform: none;
   letter-spacing: -0.012em;
@@ -27,11 +27,11 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md :is(.orig-md-h1, .orig-md
   overflow-wrap: anywhere;
 }
 
-html body :is(#origBody, #readerBody) .or-sec .orig-md > :first-child {
+html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md > :first-child {
   margin-top: 0;
 }
 
-html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h1 {
+html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig-md-h1 {
   font-size: calc(15.5px * var(--font-scale));
   font-weight: 680;
   line-height: 1.42;
@@ -39,26 +39,26 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h1 {
   border-bottom: 1px solid color-mix(in srgb, var(--ink-primary) 14%, var(--sheet-bg));
 }
 
-html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h2 {
+html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig-md-h2 {
   font-size: calc(14px * var(--font-scale));
   font-weight: 650;
   line-height: 1.46;
 }
 
-html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h3 {
+html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig-md-h3 {
   font-size: calc(13.2px * var(--font-scale));
   font-weight: 620;
   line-height: 1.48;
 }
 
-html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
+html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig-md-h4 {
   font-size: calc(12.6px * var(--font-scale));
   font-weight: 600;
   line-height: 1.5;
 }
 
 /* Paragraphs */
-:is(#origBody, #readerBody) .orig-md-p {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-p {
   margin: 0 0 0.65em;
   line-height: 1.66;
   color: inherit;
@@ -66,76 +66,76 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   word-break: break-word;
 }
 
-:is(#origBody, #readerBody) .orig-md-p:last-child {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-p:last-child {
   margin-bottom: 0;
 }
 
 /* Lists (nested UL & OL) */
-:is(#origBody, #readerBody) .orig-md-list {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-list {
   margin: 0.35em 0 0.72em;
   padding-inline-start: 1.45em;
   color: inherit;
 }
 
-:is(#origBody, #readerBody) .orig-md-ol {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-ol {
   list-style-type: decimal;
   padding-inline-start: 1.85em;
 }
 
-:is(#origBody, #readerBody) .orig-md-list:last-child {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-list:last-child {
   margin-bottom: 0;
 }
 
-:is(#origBody, #readerBody) .orig-md-ul {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-ul {
   list-style-type: disc;
 }
 
-:is(#origBody, #readerBody) .orig-md-ul .orig-md-ul {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-ul .orig-md-ul {
   list-style-type: circle;
 }
 
-:is(#origBody, #readerBody) .orig-md-ul .orig-md-ul .orig-md-ul {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-ul .orig-md-ul .orig-md-ul {
   list-style-type: square;
 }
 
-:is(#origBody, #readerBody) .orig-md-li {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-li {
   margin: 0.24em 0;
   line-height: 1.64;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-:is(#origBody, #readerBody) .orig-md-li::marker {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-li::marker {
   color: var(--ink-primary);
   font-weight: 600;
 }
 
-:is(#origBody, #readerBody) .orig-md-li > .orig-md-list {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-li > .orig-md-list {
   margin: 0.26em 0 0.28em;
   padding-inline-start: 1.24em;
 }
 
-:is(#origBody, #readerBody) .orig-md-li-body {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-li-body {
   display: inline;
 }
 
 /* Inline emphasis & strikethrough across Markdown body + option rows + headings */
-:is(#origBody, #readerBody) :is(.orig-md, .or-decide, .or-q, .or-opts, .or-terms) strong {
+:is(#origBody, #readerBody, #historyDetailBody) :is(.orig-md, .or-decide, .or-q, .or-opts, .or-terms) strong {
   font-weight: 660;
   color: var(--ink-primary);
 }
 
-:is(#origBody, #readerBody) :is(.orig-md, .or-decide, .or-q, .or-opts, .or-terms) em {
+:is(#origBody, #readerBody, #historyDetailBody) :is(.orig-md, .or-decide, .or-q, .or-opts, .or-terms) em {
   font-style: italic;
 }
 
-:is(#origBody, #readerBody) .orig-md-del {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-del {
   text-decoration: line-through;
   color: color-mix(in srgb, var(--ink-primary) 72%, var(--sheet-bg));
 }
 
 /* Inline code spans (wrap safely on 360px/393px mobile) */
-:is(#origBody, #readerBody) .orig-md-code {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-code {
   font-family: var(--font-mono);
   font-size: 0.88em;
   line-height: 1.44;
@@ -151,7 +151,7 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
 }
 
 /* Fenced code blocks (contained horizontal scroll) */
-:is(#origBody, #readerBody) .orig-md-codeblock {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-codeblock {
   margin: 0.65em 0;
   max-width: 100%;
   border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--sheet-bg));
@@ -161,11 +161,11 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   overflow: hidden;
 }
 
-:is(#origBody, #readerBody) .orig-md-codeblock:last-child {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-codeblock:last-child {
   margin-bottom: 0;
 }
 
-:is(#origBody, #readerBody) .orig-md-code-lang {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-code-lang {
   font-family: var(--font-mono);
   font-size: calc(10px * var(--font-scale));
   font-weight: 600;
@@ -178,7 +178,7 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   -webkit-user-select: none;
 }
 
-:is(#origBody, #readerBody) .orig-md-pre {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-pre {
   margin: 0.65em 0;
   padding: 9px 11px;
   max-width: 100%;
@@ -196,18 +196,18 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   tab-size: 2;
 }
 
-:is(#origBody, #readerBody) .orig-md-pre:last-child {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-pre:last-child {
   margin-bottom: 0;
 }
 
-:is(#origBody, #readerBody) .orig-md-codeblock > .orig-md-pre {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-codeblock > .orig-md-pre {
   margin: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
 
-:is(#origBody, #readerBody) .orig-md-pre > code {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-pre > code {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
@@ -218,7 +218,7 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
 }
 
 /* Blockquotes */
-:is(#origBody, #readerBody) .orig-md-quote {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-quote {
   margin: 0.65em 0;
   padding: 7px 11px;
   border-inline-start: 3px solid color-mix(in srgb, var(--ink-primary) 42%, var(--sheet-bg));
@@ -228,16 +228,16 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   color: var(--ink-primary);
 }
 
-:is(#origBody, #readerBody) .orig-md-quote:last-child {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-quote:last-child {
   margin-bottom: 0;
 }
 
-:is(#origBody, #readerBody) .orig-md-quote > :last-child {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-quote > :last-child {
   margin-bottom: 0;
 }
 
 /* GFM Tables (horizontally scrollable inside wrapper; zero page overflow) */
-:is(#origBody, #readerBody) .orig-md-table-wrap {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table-wrap {
   margin: 0.65em 0;
   max-width: 100%;
   overflow-x: auto;
@@ -248,11 +248,11 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   background: var(--sheet-bg);
 }
 
-:is(#origBody, #readerBody) .orig-md-table-wrap:last-child {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table-wrap:last-child {
   margin-bottom: 0;
 }
 
-:is(#origBody, #readerBody) .orig-md-table {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table {
   width: 100%;
   border-collapse: collapse;
   font-size: calc(11.8px * var(--font-scale));
@@ -260,7 +260,7 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   color: var(--ink-primary);
 }
 
-:is(#origBody, #readerBody) .orig-md-table th {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table th {
   text-align: left;
   font-weight: 640;
   padding: 6px 9px;
@@ -270,7 +270,7 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   white-space: nowrap;
 }
 
-:is(#origBody, #readerBody) .orig-md-table td {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table td {
   padding: 6px 9px;
   border-top: 1px solid color-mix(in srgb, var(--ink-primary) 12%, var(--sheet-bg));
   color: var(--ink-primary);
@@ -278,16 +278,16 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
   overflow-wrap: break-word;
 }
 
-:is(#origBody, #readerBody) .orig-md-table tbody tr:first-child td {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table tbody tr:first-child td {
   border-top: 0;
 }
 
-:is(#origBody, #readerBody) .orig-md-table :is(th, td) + :is(th, td) {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table :is(th, td) + :is(th, td) {
   border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, var(--sheet-bg));
 }
 
 /* Horizontal rules */
-:is(#origBody, #readerBody) .orig-md-hr {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-hr {
   border: 0;
   height: 1px;
   background: color-mix(in srgb, var(--ink-primary) 16%, var(--sheet-bg));
@@ -295,7 +295,7 @@ html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
 }
 
 /* Orca Item reference chip: [タイトル](item:310) */
-html body :is(#origBody, #readerBody) .orig-md-item-ref {
+html body :is(#origBody, #readerBody, #historyDetailBody) .orig-md-item-ref {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
@@ -314,7 +314,7 @@ html body :is(#origBody, #readerBody) .orig-md-item-ref {
   white-space: normal;
 }
 
-html body :is(#origBody, #readerBody) .orig-md-item-ref > .orig-md-item-id {
+html body :is(#origBody, #readerBody, #historyDetailBody) .orig-md-item-ref > .orig-md-item-id {
   flex: none;
   font-family: var(--font-mono);
   font-size: 0.88em;
@@ -327,7 +327,7 @@ html body :is(#origBody, #readerBody) .orig-md-item-ref > .orig-md-item-id {
   white-space: nowrap;
 }
 
-html body :is(#origBody, #readerBody) .orig-md-item-ref > .orig-md-item-title {
+html body :is(#origBody, #readerBody, #historyDetailBody) .orig-md-item-ref > .orig-md-item-title {
   min-width: 0;
   font-size: inherit;
   font-weight: 520;
@@ -338,7 +338,7 @@ html body :is(#origBody, #readerBody) .orig-md-item-ref > .orig-md-item-title {
 }
 
 /* Web links */
-:is(#origBody, #readerBody) .orig-md-link {
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-link {
   color: var(--ink-primary);
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -349,13 +349,13 @@ html body :is(#origBody, #readerBody) .orig-md-item-ref > .orig-md-item-title {
 }
 
 @media (hover: hover) {
-  :is(#origBody, #readerBody) .orig-md-link:hover {
+  :is(#origBody, #readerBody, #historyDetailBody) .orig-md-link:hover {
     text-decoration-color: currentColor;
   }
 }
 
 /* Sharp 0px geometry preserved strictly on retro themes (8-Bit & Terminal) */
-html:is([data-design="eight"], [data-design="terminal"]) body :is(#origBody, #readerBody) :is(
+html:is([data-design="eight"], [data-design="terminal"]) body :is(#origBody, #readerBody, #historyDetailBody) :is(
   .orig-md-code,
   .orig-md-codeblock,
   .orig-md-pre,
