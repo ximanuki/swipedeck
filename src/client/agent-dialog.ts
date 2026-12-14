@@ -407,7 +407,7 @@ export function initAgentDialog(d: DialogOptions) {
     paintFeed(true);
     if (viewing === "live" && data?.selected && (isChannelUnread(d.getUnread?.(), data.selected) || (wasHistory && unseenWhileInHistory))) {
       unseenWhileInHistory = false;
-      d.onMarkChannelRead?.(data.selected, latestMessageAt(data.messages));
+      void read(data.selected, true);
     } else {
       unseenWhileInHistory = false;
     }

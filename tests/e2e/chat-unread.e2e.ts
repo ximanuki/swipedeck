@@ -110,7 +110,11 @@ interface ThemeAudit {
   bubbleBg: string;
   bubbleShadow: string;
   bubbleRadius: string;
-  bubbleContrast: number;
+  bubbleContrastRail: number;
+  bubbleContrastInterior: number;
+  outlineOnlyVerified: boolean;
+  visibleDotCount: number;
+  visibleDotTag: string;
   dotClearancePx: number;
   sharpPathVisible: boolean;
   roundPathVisible: boolean;
@@ -158,17 +162,30 @@ async function auditUnreadInCurrentTheme(page: Page, id: string): Promise<ThemeA
     const badgeStyle = getComputedStyle(badge);
     const railBg = resolveBg(badge.closest(".led") ?? document.body);
     const bubbleFg = composite(parseColor(badgeStyle.color), railBg);
-    const bubbleContrast = contrast(bubbleFg, railBg);
+    const bubbleContrastRail = contrast(bubbleFg, railBg);
+
+    const roundPath = badge.querySelector(".bb-stroke.bubble-round");
+    const sharpPath = badge.querySelector(".bb-stroke.bubble-sharp");
+    const roundPathVisible = !!roundPath && getComputedStyle(roundPath).display !== "none";
+    const sharpPathVisible = !!sharpPath && getComputedStyle(sharpPath).display !== "none";
+    const activeStroke = sharpPathVisible ? sharpPath! : roundPath!;
+    const strokeStyle = getComputedStyle(activeStroke);
+    const interiorRgb = composite(parseColor(strokeStyle.fill), railBg);
+    const strokeRgb = composite(parseColor(strokeStyle.stroke), railBg);
+    const bubbleContrastInterior = contrast(strokeRgb, interiorRgb);
+    const outlineOnlyVerified =
+      strokeStyle.stroke !== "none" &&
+      strokeStyle.fill !== strokeStyle.stroke &&
+      bubbleContrastInterior >= 4.5;
+
+    const visibleDots = [...badge.querySelectorAll(".bb-dot")].filter((el) => getComputedStyle(el).display !== "none");
+    const visibleDotCount = visibleDots.length;
+    const visibleDotTag = visibleDots[0]?.tagName.toLowerCase() ?? "";
 
     const dot = badge.closest(".led")?.querySelector<HTMLElement>(".dot");
     const bRect = badge.getBoundingClientRect();
     const dRect = dot ? dot.getBoundingClientRect() : null;
     const dotClearancePx = dRect && dRect.width > 0 ? Math.round((bRect.top - dRect.bottom) * 10) / 10 : 99;
-
-    const roundPath = badge.querySelector(".bubble-round");
-    const sharpPath = badge.querySelector(".bubble-sharp");
-    const roundPathVisible = !!roundPath && getComputedStyle(roundPath).display !== "none";
-    const sharpPathVisible = !!sharpPath && getComputedStyle(sharpPath).display !== "none";
 
     const dock = document.getElementById("dock")!;
     const dockBtns = document.querySelectorAll(".dock .dock-btn");
@@ -180,7 +197,11 @@ async function auditUnreadInCurrentTheme(page: Page, id: string): Promise<ThemeA
       bubbleBg: badgeStyle.backgroundColor,
       bubbleShadow: badgeStyle.boxShadow,
       bubbleRadius: badgeStyle.borderRadius,
-      bubbleContrast,
+      bubbleContrastRail,
+      bubbleContrastInterior,
+      outlineOnlyVerified,
+      visibleDotCount,
+      visibleDotTag,
       dotClearancePx,
       sharpPathVisible,
       roundPathVisible,
@@ -539,7 +560,9 @@ async function main(): Promise<void> {
     await page.locator("#agentClose").tap();
     await page.waitForSelector("#agentDialog", { state: "hidden" });
 
-    // 4. Lane A P2 regression guard: reply arrives while viewing History tab -> MUST stay unread until switching to Messages tab
+    // 4. Lane A R2 P2 regression guard: reply arrives via SSE while viewing History tab (BEFORE next 3s poll,
+    //    NO #agentRefresh click!) -> stays unread on History tab, then immediate tap on Messages tab fetches
+    //    the fresh thread, renders the reply right away, and marks read with fresh server timestamp (0 unread)!
     await page.locator('[data-testid="bot-led-RelayBot"]').tap();
     await page.waitForSelector("#agentDialog[open]");
     await page.waitForSelector("#agentDraft:visible");
@@ -559,17 +582,21 @@ async function main(): Promise<void> {
     await page.locator("#agentHistory").tap();
     assert.equal(await page.locator("#agentHistory").getAttribute("aria-pressed"), "true");
 
-    // Reply arrives while user is on History tab; refresh triggers POST /api/agent/thread with markRead: false
+    // Reply arrives and server pushes SSE `chat_unread_changed` immediately (without clicking #agentRefresh!)
     entriesByChat[relayHomeId]!.push({ kind: "message", role: "assistant", text: "30日間で設定案を用意しました。" });
-    await page.locator("#agentRefresh").tap();
-    await page.waitForSelector('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]', { timeout: 6_000 });
+    await app.chatUnread.syncPendingOrca({ force: true });
+    await page.waitForSelector('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]', { timeout: 4_000 });
     const unreadOnHistory = await page.evaluate(async () => (await (await fetch("/api/agent/unread?sync=0")).json()).totalUnread as number);
-    assert.equal(unreadOnHistory, 1, "reply arriving on History tab must NOT be auto-marked read");
+    assert.equal(unreadOnHistory, 1, "SSE reply arriving on History tab must NOT be auto-marked read");
 
-    // Now switch to Messages tab -> reply displays & unread immediately clears!
+    // Immediately switch to Messages tab (well before 3s poll) -> fresh thread fetched, reply rendered & unread cleared!
+    const switchT0 = Date.now();
     await page.locator("#agentMessages").tap();
-    await page.getByText("30日間で設定案を用意しました。", { exact: true }).waitFor();
-    await page.waitForFunction(() => document.querySelectorAll('[data-testid="bot-unread-badge"]').length === 0, { timeout: 5_000 });
+    await page.getByText("30日間で設定案を用意しました。", { exact: true }).waitFor({ timeout: 2_000 });
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="bot-unread-badge"]').length === 0, { timeout: 2_000 });
+    const unreadAfterSwitch = await page.evaluate(async () => (await (await fetch("/api/agent/unread?sync=0")).json()).totalUnread as number);
+    assert.equal(unreadAfterSwitch, 0, "switching from History to Messages must immediately mark read with fresh timestamp");
+    assert.ok(Date.now() - switchT0 < 2_500, "Messages tab recovery must not wait for 3s poll");
     assert.equal(await page.locator('[data-testid="agent-channel-unread-dot"]').isHidden(), true, "single unread session must not show ● dot");
     await page.locator("#agentClose").tap();
     await page.waitForSelector("#agentDialog", { state: "hidden" });
@@ -616,15 +643,20 @@ async function main(): Promise<void> {
       assert.equal(a.overflowPage, 0, `${v.id}: page overflow ${a.overflowPage}px`);
       assert.equal(a.bubbleBg, "rgba(0, 0, 0, 0)", `${v.id}: bubble must have transparent background`);
       assert.equal(a.bubbleShadow, "none", `${v.id}: bubble must have no box-shadow`);
-      assert.ok(a.bubbleContrast >= 4.5, `${v.id}: bubble WCAG AA failed (${a.bubbleContrast.toFixed(2)}:1)`);
+      assert.equal(a.outlineOnlyVerified, true, `${v.id}: Option B must be outline-only with knocked-out interior`);
+      assert.equal(a.visibleDotCount, 2, `${v.id}: Option B must render exactly 2 dots`);
+      assert.ok(a.bubbleContrastRail >= 4.5, `${v.id}: bubble vs rail WCAG AA failed (${a.bubbleContrastRail.toFixed(2)}:1)`);
+      assert.ok(a.bubbleContrastInterior >= 4.5, `${v.id}: bubble vs interior WCAG AA failed (${a.bubbleContrastInterior.toFixed(2)}:1)`);
       assert.ok(a.dotClearancePx >= 2, `${v.id}: orange dot clearance ${a.dotClearancePx}px < 2px`);
       assert.equal(a.dockBtnCount, 4, `${v.id}: dock must have 4 buttons`);
       if (v.id === "eight" || v.id === "terminal") {
-        assert.equal(a.sharpPathVisible, true, `${v.id}: sharp speech-bubble path must be visible`);
-        assert.equal(a.roundPathVisible, false, `${v.id}: round speech-bubble path must be hidden`);
+        assert.equal(a.sharpPathVisible, true, `${v.id}: sharp rectangular bubble path must be visible`);
+        assert.equal(a.roundPathVisible, false, `${v.id}: round capsule path must be hidden`);
+        assert.equal(a.visibleDotTag, "rect", `${v.id}: 2 dots must be sharp <rect>`);
       } else {
-        assert.equal(a.roundPathVisible, true, `${v.id}: round speech-bubble path must be visible`);
-        assert.equal(a.sharpPathVisible, false, `${v.id}: sharp speech-bubble path must be hidden`);
+        assert.equal(a.roundPathVisible, true, `${v.id}: round capsule path must be visible`);
+        assert.equal(a.sharpPathVisible, false, `${v.id}: sharp path must be hidden`);
+        assert.equal(a.visibleDotTag, "circle", `${v.id}: 2 dots must be <circle>`);
       }
     }
 
@@ -666,7 +698,10 @@ async function main(): Promise<void> {
     const dAudit = await auditUnreadInCurrentTheme(dPage, "desktop-1440-light");
     assert.equal(dAudit.hasUnreadPill, false, "desktop must have no unread pill");
     assert.equal(dAudit.overflowPage, 0, `desktop overflow: ${dAudit.overflowPage}px`);
-    assert.ok(dAudit.bubbleContrast >= 4.5, `desktop WCAG AA failed (${dAudit.bubbleContrast.toFixed(2)}:1)`);
+    assert.equal(dAudit.outlineOnlyVerified, true, "desktop Option B must be outline-only");
+    assert.equal(dAudit.visibleDotCount, 2, "desktop Option B must render 2 dots");
+    assert.ok(dAudit.bubbleContrastRail >= 4.5, `desktop rail WCAG AA failed (${dAudit.bubbleContrastRail.toFixed(2)}:1)`);
+    assert.ok(dAudit.bubbleContrastInterior >= 4.5, `desktop interior WCAG AA failed (${dAudit.bubbleContrastInterior.toFixed(2)}:1)`);
     assert.equal(dAudit.bubbleBg, "rgba(0, 0, 0, 0)");
 
     const p4 = join(SHOTS, "cui04-unread-desktop-light.png");
@@ -697,9 +732,9 @@ async function main(): Promise<void> {
       "cui04-unread-desktop-light.png",
     ]);
 
-    const minAll = Math.min(...audits.map((a) => a.bubbleContrast));
+    const minAll = Math.min(...audits.map((a) => Math.min(a.bubbleContrastRail, a.bubbleContrastInterior)));
     console.log(
-      `PASS chat-unread.e2e.ts (Round 2): ${audits.length} themes audited (min WCAG=${minAll.toFixed(2)}:1, 0px overflow at 360/393/1440, 0px vertical shift, no circular badge, no unread pill, History-tab guard, 8-Bit/Terminal sharp bubble, Signal-Red=${JSON.stringify(redRatios)}, 4 @2x PNGs saved).`,
+      `PASS chat-unread.e2e.ts (Round 3 Option B): ${audits.length} themes audited (min WCAG=${minAll.toFixed(2)}:1, outline-only capsule + 2 dots verified, 0px overflow at 360/393/1440, 0px vertical shift, no circular badge, no unread pill, History->Messages SSE race guard, 8-Bit/Terminal sharp rect+2dots, Signal-Red=${JSON.stringify(redRatios)}, 4 @2x PNGs saved).`,
     );
   } finally {
     await browser?.close();

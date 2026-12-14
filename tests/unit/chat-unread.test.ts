@@ -396,15 +396,23 @@ describe("API security, lightweight Orca sync, and Inbox/Orca unread flow", () =
     }
   });
 
-  test("zero innerHTML and no removed unread pill markup in client unread & rail modules", () => {
+  test("zero innerHTML, Option B outline-only two-dot SVG, and no removed unread pill markup", () => {
     const files = ["src/client/chat-unread.ts", "src/client/rail.ts", "src/client/agent-dialog.ts"];
     for (const rel of files) {
       const src = readFileSync(rel, "utf8");
       expect(src).not.toMatch(/\.innerHTML\s*=/);
       expect(src).not.toMatch(/insertAdjacentHTML/);
     }
+    const clientUnread = readFileSync("src/client/chat-unread.ts", "utf8");
     const html = readFileSync("src/client/index.template.html", "utf8");
     const css = readFileSync("src/client/styles/56-chat-unread.css", "utf8");
+    expect(clientUnread).toContain("bb-halo");
+    expect(clientUnread).toContain("bb-stroke");
+    expect(clientUnread).toContain("bb-dot");
+    expect(clientUnread).toContain("bubble-round");
+    expect(clientUnread).toContain("bubble-sharp");
+    expect(css).toContain(".bb-stroke");
+    expect(css).toContain(".bb-dot");
     expect(html).not.toContain("chatUnreadBar");
     expect(html).not.toContain("chatUnreadChip");
     expect(css).not.toContain(".chat-unread-bar");

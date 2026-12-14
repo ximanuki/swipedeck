@@ -1,6 +1,7 @@
 // Client-side chat unread controller and Bot rail bottom-right speech-bubble SVG mark
-// (Rail Option 1: bare speech-bubble silhouette directly at avatar bottom-right, zero circular badge).
-// Strictly DOM-only (createElement / createElementNS + textContent — zero innerHTML).
+// (Approved Option B: rounded capsule outline + two tiny dots `••`, interior knocked out in
+// background color so avatar letters never bleed through, plus sharp rectangular variant for
+// 8-Bit / Terminal themes). Strictly DOM-only (createElement / createElementNS — zero innerHTML).
 
 import {
   EMPTY_CHAT_UNREAD,
@@ -13,44 +14,104 @@ import { apiGet, apiPost } from "./api";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+const OPTION_B_ROUND_PATH =
+  "M9.0 3.2H17.0A7.3 7.3 0 0 1 17.0 17.8H9.6C8.1 17.8 6.4 18.8 4.4 20.1C3.7 20.5 3.0 19.9 3.3 19.1C3.8 17.9 4.0 16.5 3.41 15.19A7.3 7.3 0 0 1 9.0 3.2Z";
+const OPTION_B_SHARP_PATH = "M2.2 3.2H23.8V17.8H9.2L4.0 21.0V17.8H2.2V3.2Z";
+
+function svgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string>,
+): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
 /**
- * Bare speech-bubble SVG glyph (no outer circular badge).
- * Includes both rounded (standard/modern themes) and sharp angular (8-Bit / Terminal) paths;
- * CSS toggles the active silhouette and draws a background cutout stroke via `paint-order: stroke fill`.
+ * Approved Option B speech-bubble SVG glyph:
+ * - Outline-only rounded capsule with cute tail + interior background knock-out + soft outer cutout halo
+ * - Two tiny centered dots (`••`) inside the capsule
+ * - Sharp rectangular outline + two square pixel dots for 8-Bit / Terminal themes
  */
-export function createSpeechBubbleSvg(size = 12): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 18 18");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("aria-hidden", "true");
+export function createSpeechBubbleSvg(width = 14.5, height = 13.5): SVGSVGElement {
+  const svg = svgEl("svg", {
+    class: "bb-svg bb-svg-b",
+    viewBox: "0 0 26 24",
+    width: String(width),
+    height: String(height),
+    fill: "none",
+    "aria-hidden": "true",
+  });
 
-  const roundPath = document.createElementNS(SVG_NS, "path");
-  roundPath.setAttribute("class", "bubble-shape bubble-round");
-  roundPath.setAttribute(
-    "d",
-    "M4.2 3.2h9.6A2.2 2.2 0 0 1 16 5.4v5.7a2.2 2.2 0 0 1-2.2 2.2H8.3l-3.4 2.5v-2.5H4.2A2.2 2.2 0 0 1 2 11.1V5.4a2.2 2.2 0 0 1 2.2-2.2Z",
-  );
+  // Standard / modern rounded capsule Option B
+  const roundHalo = svgEl("path", {
+    class: "bb-halo bubble-round",
+    d: OPTION_B_ROUND_PATH,
+    "stroke-width": "5.1",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+  });
+  const roundStroke = svgEl("path", {
+    class: "bb-stroke bubble-round",
+    d: OPTION_B_ROUND_PATH,
+    "stroke-width": "2.15",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+  });
+  const roundDotL = svgEl("circle", {
+    class: "bb-dot bubble-round",
+    cx: "10.0",
+    cy: "10.5",
+    r: "1.45",
+  });
+  const roundDotR = svgEl("circle", {
+    class: "bb-dot bubble-round",
+    cx: "16.0",
+    cy: "10.5",
+    r: "1.45",
+  });
 
-  const sharpPath = document.createElementNS(SVG_NS, "path");
-  sharpPath.setAttribute("class", "bubble-shape bubble-sharp");
-  sharpPath.setAttribute(
-    "d",
-    "M2 3h14v10H8l-3.5 3v-3H2V3Z",
-  );
+  // Retro sharp-corner variant (8-Bit / Terminal): rectangular bubble outline + 2 square dots
+  const sharpHalo = svgEl("path", {
+    class: "bb-halo bubble-sharp",
+    d: OPTION_B_SHARP_PATH,
+    "stroke-width": "5.1",
+    "stroke-linecap": "square",
+    "stroke-linejoin": "miter",
+  });
+  const sharpStroke = svgEl("path", {
+    class: "bb-stroke bubble-sharp",
+    d: OPTION_B_SHARP_PATH,
+    "stroke-width": "2.15",
+    "stroke-linecap": "square",
+    "stroke-linejoin": "miter",
+  });
+  const sharpDotL = svgEl("rect", {
+    class: "bb-dot bubble-sharp",
+    x: "8.6",
+    y: "9.1",
+    width: "2.8",
+    height: "2.8",
+  });
+  const sharpDotR = svgEl("rect", {
+    class: "bb-dot bubble-sharp",
+    x: "14.6",
+    y: "9.1",
+    width: "2.8",
+    height: "2.8",
+  });
 
-  svg.append(roundPath, sharpPath);
+  svg.append(roundHalo, roundStroke, roundDotL, roundDotR, sharpHalo, sharpStroke, sharpDotL, sharpDotR);
   return svg;
 }
 
-/** Rail Option 1: bare speech-bubble silhouette anchored at bottom-right of a Bot rail avatar. */
+/** Rail Option 1 + Option B glyph: outline-only capsule bubble with `••` anchored at avatar bottom-right. */
 export function createUnreadBubbleBadge(): HTMLSpanElement {
   const badge = document.createElement("span");
   badge.className = "led-unread-bubble";
   badge.setAttribute("data-testid", "bot-unread-badge");
   badge.setAttribute("aria-hidden", "true");
-  badge.appendChild(createSpeechBubbleSvg(12));
+  badge.appendChild(createSpeechBubbleSvg());
   return badge;
 }
 
