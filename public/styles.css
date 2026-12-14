@@ -11264,3 +11264,372 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
     box-shadow: 0 3px 0 var(--ink-primary);
   }
 }
+/* Item #368: Structured Markdown typography inside 原文 sheet (#origBody) and wide reader (#readerBody).
+   Theme-adaptive across Standard Light/Dark + all 14 designs (16 variants), WCAG AA >= 4.5:1,
+   zero horizontal overflow on 360px/393px mobile, and 0px sharp corners on 8-Bit / Terminal. */
+
+html body :is(#origBody, #readerBody) .or-text.orig-md {
+  white-space: normal;
+  min-width: 0;
+  max-width: 100%;
+  color: color-mix(in srgb, var(--ink-primary) 90%, var(--sheet-bg));
+  font: 420 calc(12.8px * var(--font-scale))/1.66 var(--panel-type);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+html body #app .reader .or-text.orig-md {
+  font-size: calc(13.2px * var(--font-scale));
+  line-height: 1.72;
+}
+
+/* Headings inside Markdown body (override .or-sec h4 section-caption styles cleanly) */
+html body :is(#origBody, #readerBody) .or-sec .orig-md :is(.orig-md-h1, .orig-md-h2, .orig-md-h3, .orig-md-h4) {
+  font-family: var(--panel-type);
+  text-transform: none;
+  letter-spacing: -0.012em;
+  color: var(--ink-primary);
+  margin: 1.05em 0 0.36em;
+  overflow-wrap: anywhere;
+}
+
+html body :is(#origBody, #readerBody) .or-sec .orig-md > :first-child {
+  margin-top: 0;
+}
+
+html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h1 {
+  font-size: calc(15.5px * var(--font-scale));
+  font-weight: 680;
+  line-height: 1.42;
+  padding-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink-primary) 14%, var(--sheet-bg));
+}
+
+html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h2 {
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 650;
+  line-height: 1.46;
+}
+
+html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h3 {
+  font-size: calc(13.2px * var(--font-scale));
+  font-weight: 620;
+  line-height: 1.48;
+}
+
+html body :is(#origBody, #readerBody) .or-sec .orig-md .orig-md-h4 {
+  font-size: calc(12.6px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+/* Paragraphs */
+:is(#origBody, #readerBody) .orig-md-p {
+  margin: 0 0 0.65em;
+  line-height: 1.66;
+  color: inherit;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+:is(#origBody, #readerBody) .orig-md-p:last-child {
+  margin-bottom: 0;
+}
+
+/* Lists (nested UL & OL) */
+:is(#origBody, #readerBody) .orig-md-list {
+  margin: 0.35em 0 0.72em;
+  padding-inline-start: 1.45em;
+  color: inherit;
+}
+
+:is(#origBody, #readerBody) .orig-md-ol {
+  list-style-type: decimal;
+  padding-inline-start: 1.85em;
+}
+
+:is(#origBody, #readerBody) .orig-md-list:last-child {
+  margin-bottom: 0;
+}
+
+:is(#origBody, #readerBody) .orig-md-ul {
+  list-style-type: disc;
+}
+
+:is(#origBody, #readerBody) .orig-md-ul .orig-md-ul {
+  list-style-type: circle;
+}
+
+:is(#origBody, #readerBody) .orig-md-ul .orig-md-ul .orig-md-ul {
+  list-style-type: square;
+}
+
+:is(#origBody, #readerBody) .orig-md-li {
+  margin: 0.24em 0;
+  line-height: 1.64;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+:is(#origBody, #readerBody) .orig-md-li::marker {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+:is(#origBody, #readerBody) .orig-md-li > .orig-md-list {
+  margin: 0.26em 0 0.28em;
+  padding-inline-start: 1.24em;
+}
+
+:is(#origBody, #readerBody) .orig-md-li-body {
+  display: inline;
+}
+
+/* Inline emphasis & strikethrough across Markdown body + option rows + headings */
+:is(#origBody, #readerBody) :is(.orig-md, .or-decide, .or-q, .or-opts, .or-terms) strong {
+  font-weight: 660;
+  color: var(--ink-primary);
+}
+
+:is(#origBody, #readerBody) :is(.orig-md, .or-decide, .or-q, .or-opts, .or-terms) em {
+  font-style: italic;
+}
+
+:is(#origBody, #readerBody) .orig-md-del {
+  text-decoration: line-through;
+  color: color-mix(in srgb, var(--ink-primary) 72%, var(--sheet-bg));
+}
+
+/* Inline code spans (wrap safely on 360px/393px mobile) */
+:is(#origBody, #readerBody) .orig-md-code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  line-height: 1.44;
+  color: var(--ink-primary);
+  background: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 16%, var(--sheet-bg));
+  border-radius: calc(4.5px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  padding: 0.08em 0.36em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
+/* Fenced code blocks (contained horizontal scroll) */
+:is(#origBody, #readerBody) .orig-md-codeblock {
+  margin: 0.65em 0;
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--sheet-bg));
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 6%, var(--sheet-bg));
+  overflow: hidden;
+}
+
+:is(#origBody, #readerBody) .orig-md-codeblock:last-child {
+  margin-bottom: 0;
+}
+
+:is(#origBody, #readerBody) .orig-md-code-lang {
+  font-family: var(--font-mono);
+  font-size: calc(10px * var(--font-scale));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-primary);
+  background: color-mix(in srgb, var(--ink-primary) 10%, var(--sheet-bg));
+  border-bottom: 1px solid color-mix(in srgb, var(--ink-primary) 14%, var(--sheet-bg));
+  padding: 3px 10px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:is(#origBody, #readerBody) .orig-md-pre {
+  margin: 0.65em 0;
+  padding: 9px 11px;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font-family: var(--font-mono);
+  font-size: calc(11.5px * var(--font-scale));
+  line-height: 1.56;
+  color: var(--ink-primary);
+  background: color-mix(in srgb, var(--ink-primary) 6%, var(--sheet-bg));
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--sheet-bg));
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  white-space: pre;
+  tab-size: 2;
+}
+
+:is(#origBody, #readerBody) .orig-md-pre:last-child {
+  margin-bottom: 0;
+}
+
+:is(#origBody, #readerBody) .orig-md-codeblock > .orig-md-pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+:is(#origBody, #readerBody) .orig-md-pre > code {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  white-space: pre;
+}
+
+/* Blockquotes */
+:is(#origBody, #readerBody) .orig-md-quote {
+  margin: 0.65em 0;
+  padding: 7px 11px;
+  border-inline-start: 3px solid color-mix(in srgb, var(--ink-primary) 42%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--ink-primary) 5.5%, var(--sheet-bg));
+  border-radius: 0 calc(6px * var(--corner-k, 1)) calc(6px * var(--corner-k, 1)) 0;
+  corner-shape: var(--corner-curve, round);
+  color: var(--ink-primary);
+}
+
+:is(#origBody, #readerBody) .orig-md-quote:last-child {
+  margin-bottom: 0;
+}
+
+:is(#origBody, #readerBody) .orig-md-quote > :last-child {
+  margin-bottom: 0;
+}
+
+/* GFM Tables (horizontally scrollable inside wrapper; zero page overflow) */
+:is(#origBody, #readerBody) .orig-md-table-wrap {
+  margin: 0.65em 0;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--sheet-bg));
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+}
+
+:is(#origBody, #readerBody) .orig-md-table-wrap:last-child {
+  margin-bottom: 0;
+}
+
+:is(#origBody, #readerBody) .orig-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(11.8px * var(--font-scale));
+  line-height: 1.5;
+  color: var(--ink-primary);
+}
+
+:is(#origBody, #readerBody) .orig-md-table th {
+  text-align: left;
+  font-weight: 640;
+  padding: 6px 9px;
+  background: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  color: var(--ink-primary);
+  border-bottom: 1px solid color-mix(in srgb, var(--ink-primary) 20%, var(--sheet-bg));
+  white-space: nowrap;
+}
+
+:is(#origBody, #readerBody) .orig-md-table td {
+  padding: 6px 9px;
+  border-top: 1px solid color-mix(in srgb, var(--ink-primary) 12%, var(--sheet-bg));
+  color: var(--ink-primary);
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+:is(#origBody, #readerBody) .orig-md-table tbody tr:first-child td {
+  border-top: 0;
+}
+
+:is(#origBody, #readerBody) .orig-md-table :is(th, td) + :is(th, td) {
+  border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, var(--sheet-bg));
+}
+
+/* Horizontal rules */
+:is(#origBody, #readerBody) .orig-md-hr {
+  border: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--ink-primary) 16%, var(--sheet-bg));
+  margin: 0.85em 0;
+}
+
+/* Orca Item reference chip: [タイトル](item:310) */
+html body :is(#origBody, #readerBody) .orig-md-item-ref {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 100%;
+  vertical-align: baseline;
+  padding: 1px 6px 1px 4px;
+  margin: 1px 1px;
+  border-radius: calc(6px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 20%, var(--sheet-bg));
+  color: var(--ink-primary);
+  font-size: 0.92em;
+  font-weight: 500;
+  line-height: 1.42;
+  white-space: normal;
+}
+
+html body :is(#origBody, #readerBody) .orig-md-item-ref > .orig-md-item-id {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  font-weight: 660;
+  padding: 0 4px;
+  border-radius: calc(3.5px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 14%, var(--sheet-bg));
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+html body :is(#origBody, #readerBody) .orig-md-item-ref > .orig-md-item-title {
+  min-width: 0;
+  font-size: inherit;
+  font-weight: 520;
+  color: var(--ink-primary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Web links */
+:is(#origBody, #readerBody) .orig-md-link {
+  color: var(--ink-primary);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2.5px;
+  text-decoration-color: color-mix(in srgb, var(--ink-primary) 52%, transparent);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (hover: hover) {
+  :is(#origBody, #readerBody) .orig-md-link:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+/* Sharp 0px geometry preserved strictly on retro themes (8-Bit & Terminal) */
+html:is([data-design="eight"], [data-design="terminal"]) body :is(#origBody, #readerBody) :is(
+  .orig-md-code,
+  .orig-md-codeblock,
+  .orig-md-pre,
+  .orig-md-item-ref,
+  .orig-md-item-ref > .orig-md-item-id,
+  .orig-md-quote,
+  .orig-md-table-wrap
+) {
+  border-radius: 0;
+  corner-shape: round;
+}

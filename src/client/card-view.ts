@@ -13,6 +13,7 @@ import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
 import { classifyDiffLine, formatCountdown } from "./feature-utils";
+import { renderMarkdownBlock, renderMarkdownInline } from "./markdown";
 
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
 export interface CardUi {
@@ -1304,7 +1305,7 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
   body.replaceChildren();
   if (card.layers.plain) body.appendChild(el("div", "or-summary-label", t("original.summary")));
   const h = el("h3", "or-decide");
-  appendRichText(h, card.layers.decide || card.question);
+  renderMarkdownInline(h, card.layers.decide || card.question);
   setHeading(h);
   body.appendChild(h);
   const askId = extractInboxAskId(card.id);
@@ -1322,8 +1323,8 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
   };
   const orig = card.layers.original || card.body || card.gist;
   const s1 = sec(t("original.botText"));
-  const pre = el("p", "or-text");
-  appendRichText(pre, orig || t("original.none"));
+  const pre = el("div", "or-text orig-md");
+  renderMarkdownBlock(pre, orig || t("original.none"));
   pre.setAttribute("data-testid", "orig-text");
   s1.appendChild(pre);
 
@@ -1333,7 +1334,7 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
     // Avoid making the owner read a verbatim copy of the headline twice.
     if (qs.length > 1 || (q.prompt && q.prompt.trim() !== (card.layers.decide || card.question).trim())) {
       const qp = el("p", "or-q", qs.length > 1 ? `${t("card.questionStep", { step: qi + 1, n: qs.length })}: ` : "");
-      appendRichText(qp, q.prompt);
+      renderMarkdownInline(qp, q.prompt);
       s2.appendChild(qp);
     }
     const ul = el("ul", "or-opts");
@@ -1352,11 +1353,11 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
       const text = el("div", "or-copy");
       const b = el("b", "opt-label", mark ? `${mark} ` : "");
       const recommended = many ? multiShowsRecommended(card, qi, c) : c.recommended;
-      appendRichText(b, c.label + (recommended ? " (" + t("card.recommended") + ")" : ""));
+      renderMarkdownInline(b, c.label + (recommended ? " (" + t("card.recommended") + ")" : ""));
       text.append(b);
       if (c.detail) {
         const d = el("span");
-        appendRichText(d, c.detail);
+        renderMarkdownInline(d, c.detail);
         text.appendChild(d);
       }
       li.appendChild(text);
@@ -1392,14 +1393,15 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
     const dl = el("dl", "or-terms");
     for (const t of card.layers.terms) {
       const dd = el("dd");
-      appendRichText(dd, t.note);
+      renderMarkdownInline(dd, t.note);
       dl.append(el("dt", "", t.word), dd);
     }
     s3.appendChild(dl);
   }
   if (card.doneMeans) {
-    const done = el("p", "or-text");
-    appendRichText(done, card.doneMeans);
+    const done = el("div", "or-text orig-md");
+    done.setAttribute("data-testid", "orig-done-means");
+    renderMarkdownBlock(done, card.doneMeans);
     sec(t("original.doneMeans")).appendChild(done);
   }
 
