@@ -13961,6 +13961,18 @@ html[data-design="terminal"] #agentDialog :is(.worker-banner-pill, .worker-banne
   padding: 12px 10px 10px 16px;
   gap: 8px;
   border-bottom: 1px solid var(--chat-edge);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+#agentDialog[data-pulling="1"] {
+  transition: none !important;
+}
+
+#agentDialog[data-pulling="1"] .thread-top {
+  cursor: grabbing;
 }
 
 #agentDialog .thread-queue {

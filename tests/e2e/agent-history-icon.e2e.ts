@@ -666,6 +666,100 @@ try {
   await page.mouse.click(196, 20);
   await page.waitForSelector("#agentDialog", { state: "hidden" });
 
+  // -------------------------------------------------------------------------
+  // 1b. Round 4: Header-row swipe-down-to-dismiss verification (4 patterns)
+  // -------------------------------------------------------------------------
+  const dragHeader = async (startX: number, startY: number, dy: number, steps: number, stepDelayMs = 12) => {
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(startX, startY + (dy * i) / steps);
+      if (stepDelayMs > 0) await sleep(stepDelayMs);
+    }
+    await page.mouse.up();
+    await sleep(120);
+  };
+
+  // Reopen Forge chat dialog & verify touch-action: none on .thread-top (Android Chrome PTR guard)
+  await page.locator("#card .bot-chip").tap();
+  await page.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+  const headerTouchAction = await page.evaluate(() => getComputedStyle(document.querySelector("#agentDialog .thread-top")!).touchAction);
+  assert.equal(headerTouchAction, "none", ".thread-top must set touch-action: none for Android PTR protection");
+
+  const headerBox = await page.evaluate(() => {
+    const r = document.querySelector("#agentDialog .thread-top")!.getBoundingClientRect();
+    const hb = document.getElementById("agentHistory")!.getBoundingClientRect();
+    return {
+      cx: Math.round(r.left + r.width * 0.35),
+      cy: Math.round(r.top + r.height * 0.5),
+      histX: Math.round(hb.left + hb.width * 0.5),
+      histY: Math.round(hb.top + hb.height * 0.5),
+    };
+  });
+
+  // Pattern 2: Slow short pull (+30px) -> snaps back without closing, top stays 52px & transform/translate cleared
+  await dragHeader(headerBox.cx, headerBox.cy, 30, 8, 30);
+  const afterShortPull = await page.evaluate(() => {
+    const d = document.getElementById("agentDialog") as HTMLDialogElement;
+    const cs = getComputedStyle(d);
+    return {
+      open: d.open,
+      view: d.dataset.view,
+      top: Math.round(d.getBoundingClientRect().top),
+      transform: cs.transform,
+      translate: cs.translate,
+      pulling: d.dataset.pulling ?? null,
+    };
+  });
+  assert.equal(afterShortPull.open, true, "short +30px pull must NOT close dialog");
+  assert.equal(afterShortPull.top, 52, `short pull must snap back to top=52px, got ${afterShortPull.top}`);
+  assert.equal(afterShortPull.transform, "none", "short pull must clear transform");
+  assert.equal(afterShortPull.translate, "none", "short pull must clear translate");
+  assert.equal(afterShortPull.pulling, null);
+
+  // Pattern 1: Large downward swipe (+140px) on header -> closes dialog cleanly; reopen restores top=52px & transform=none
+  await dragHeader(headerBox.cx, headerBox.cy, 140, 8, 12);
+  await page.waitForSelector("#agentDialog", { state: "hidden" });
+  await page.locator("#card .bot-chip").tap();
+  await page.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+  const afterReopen = await page.evaluate(() => {
+    const d = document.getElementById("agentDialog") as HTMLDialogElement;
+    const cs = getComputedStyle(d);
+    return {
+      top: Math.round(d.getBoundingClientRect().top),
+      transform: cs.transform,
+      translate: cs.translate,
+      view: d.dataset.view,
+    };
+  });
+  assert.equal(afterReopen.top, 52, `reopened dialog top expected 52px, got ${afterReopen.top}`);
+  assert.equal(afterReopen.transform, "none");
+  assert.equal(afterReopen.translate, "none");
+  assert.equal(afterReopen.view, "messages");
+
+  // Pattern 3: Downward swipe (+140px) starting over header while in History List view -> closes whole dialog; reopen returns to messages view
+  await page.locator("#agentHistory").tap();
+  await page.waitForSelector('#agentDialog[open][data-view="history"] .thread-record-btn');
+  await dragHeader(headerBox.histX, headerBox.histY, 140, 8, 12);
+  await page.waitForSelector("#agentDialog", { state: "hidden" });
+  await page.locator("#card .bot-chip").tap();
+  await page.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+  const afterHistSwipeReopen = await page.evaluate(() => {
+    const d = document.getElementById("agentDialog") as HTMLDialogElement;
+    return { view: d.dataset.view, top: Math.round(d.getBoundingClientRect().top), transform: getComputedStyle(d).transform };
+  });
+  assert.equal(afterHistSwipeReopen.view, "messages", "reopen after history swipe-close must default to messages");
+  assert.equal(afterHistSwipeReopen.top, 52);
+  assert.equal(afterHistSwipeReopen.transform, "none");
+
+  // Pattern 4: Normal taps on #agentHistory and #agentClose remain 100% responsive
+  await page.locator("#agentHistory").tap();
+  await page.waitForSelector('#agentDialog[open][data-view="history"]');
+  await page.locator("#agentHistory").tap();
+  await page.waitForSelector('#agentDialog[open][data-view="messages"]');
+  await page.locator("#agentClose").tap();
+  await page.waitForSelector("#agentDialog", { state: "hidden" });
+
   // Verify read-only/offline agent (ArchiveBot: 0 channels, 1 history record) opens cleanly in history view,
   // exposes contextual read-only aria-label/aria-disabled, links to #372, and closes directly on Escape from history
   await page.locator('[data-testid="bot-led-ArchiveBot"]').tap();

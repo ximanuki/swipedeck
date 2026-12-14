@@ -60,8 +60,37 @@ describe("Item #382: Agent Chat header history icon structure & i18n", () => {
     expect(css).toContain("border-radius: 0");
     expect(css).toContain("min(94dvh");
     expect(css).toContain("min(86dvh");
+    expect(css).toContain("touch-action: none");
     expect(agentCss).not.toContain(".thread-tabs");
     expect(agentCss).not.toContain(".thread-update");
+  });
+
+  test("sheet-header-pull pure helpers enforce slop, direction ratio, clamp, and distance/flick dismiss rules", async () => {
+    const pull = await import("../../src/client/sheet-header-pull");
+    // Slop & direction classification
+    expect(pull.classifyHeaderPullMove(0, 0)).toBe("pending");
+    expect(pull.classifyHeaderPullMove(4, 9)).toBe("pending");
+    expect(pull.classifyHeaderPullMove(0, 11)).toBe("drag");
+    expect(pull.classifyHeaderPullMove(10, 20)).toBe("drag");
+    expect(pull.classifyHeaderPullMove(20, 12)).toBe("cancel"); // horizontal wins
+    expect(pull.classifyHeaderPullMove(0, -15)).toBe("cancel"); // upward
+
+    // Upward clamping
+    expect(pull.clampHeaderPullOffset(-20)).toBe(0);
+    expect(pull.clampHeaderPullOffset(0)).toBe(0);
+    expect(pull.clampHeaderPullOffset(42.46)).toBe(42.5);
+
+    // Distance & velocity dismiss thresholds
+    expect(pull.shouldDismissHeaderPull({ distance: 0, elapsedMs: 100, dialogHeight: 800 })).toBe(false);
+    expect(pull.shouldDismissHeaderPull({ distance: 30, elapsedMs: 260, dialogHeight: 800, velocityPxPerMs: 0.12 })).toBe(false);
+    expect(pull.shouldDismissHeaderPull({ distance: 87, elapsedMs: 400, dialogHeight: 800, velocityPxPerMs: 0.2 })).toBe(false);
+    expect(pull.shouldDismissHeaderPull({ distance: 88, elapsedMs: 500, dialogHeight: 800, velocityPxPerMs: 0.17 })).toBe(true);
+    expect(pull.shouldDismissHeaderPull({ distance: 140, elapsedMs: 300, dialogHeight: 800 })).toBe(true);
+    // Compact keyboard viewport (height=360 -> 18% = 64.8px)
+    expect(pull.shouldDismissHeaderPull({ distance: 66, elapsedMs: 400, dialogHeight: 360, velocityPxPerMs: 0.15 })).toBe(true);
+    // Fast downward flick >= 36px & >= 0.45 px/ms
+    expect(pull.shouldDismissHeaderPull({ distance: 40, elapsedMs: 80, dialogHeight: 800, velocityPxPerMs: 0.5 })).toBe(true);
+    expect(pull.shouldDismissHeaderPull({ distance: 35, elapsedMs: 50, dialogHeight: 800, velocityPxPerMs: 0.7 })).toBe(false);
   });
 
   test("JA and EN i18n keys for agent history icon are present and balanced", () => {
