@@ -11265,7 +11265,7 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
   }
 }
 /* =========================================================================
-   ITEM #373: EXTERNAL AGENT RAIL & SETTINGS RAIL PREFS MANAGEMENT UI
+   ITEM #373: AGENT RAIL, DISPLAY/AVATAR CUSTOMIZATION & SETTINGS UI
    ========================================================================= */
 
 /* Top rail: subtle offline & temporary-reappearance affordances (WCAG AA >= 5.0:1 across all themes) */
@@ -11281,7 +11281,13 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
   border-color: color-mix(in srgb, var(--needs-you-orange) 62%, var(--border));
 }
 
-/* Settings section: Bot & Agent rail order + visibility */
+/* Custom uploaded avatar images fit cleanly and inherit container shape */
+.bot-av[data-kind="custom"] {
+  object-fit: cover;
+  display: block;
+}
+
+/* Settings section: Bot & Agent rail order, visibility, display name & avatar */
 #pref-rail .rp-intro {
   margin: 0;
   padding-inline: 5px;
@@ -11315,14 +11321,20 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
 .rp-row {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 58px;
+  flex-direction: column;
   min-width: 0;
-  padding: 7px 12px 7px 4px;
   color: var(--panel-ink);
   background: transparent;
   transition: transform 0.16s cubic-bezier(0.2, 0.85, 0.25, 1), background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.rp-row-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 58px;
+  min-width: 0;
+  padding: 7px 12px 7px 4px;
 }
 
 .rp-row + .rp-row::before {
@@ -11437,19 +11449,6 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
   min-width: 0;
 }
 
-.rp-origin {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 999px;
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid var(--panel-line);
-  background: color-mix(in srgb, var(--panel-ink) 8%, transparent);
-  color: var(--panel-ink);
-  font: 600 10.5px/1.35 var(--panel-type);
-  white-space: nowrap;
-}
-
 .rp-sub {
   font: 500 11px/1.35 var(--panel-type);
   color: var(--panel-ink);
@@ -11467,6 +11466,38 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
   color: var(--panel-label);
   font: 650 10.5px/1.4 var(--panel-type);
   white-space: nowrap;
+}
+
+/* 44x44px pencil edit trigger button */
+.rp-edit-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: transparent;
+  color: color-mix(in srgb, var(--panel-ink) 80%, var(--sheet-bg));
+  cursor: pointer;
+  flex: none;
+}
+
+.rp-edit-trigger[aria-expanded="true"] {
+  background: var(--panel-hit);
+  color: var(--panel-ink);
+  border-color: var(--panel-line);
+}
+
+.rp-edit-icon {
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  display: block;
 }
 
 /* 48x44px one-handed mobile toggle target */
@@ -11489,15 +11520,150 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
 }
 
 .rp-handle:focus-visible,
+.rp-edit-trigger:focus-visible,
 .rp-toggle-btn:focus-visible,
-.rp-reset-btn:focus-visible {
+.rp-reset-btn:focus-visible,
+.rp-edit-btn:focus-visible,
+.rp-name-input:focus-visible {
   outline: 2px solid var(--panel-active);
   outline-offset: 2px;
 }
 
 @media (hover: hover) {
   .rp-handle:not(:disabled):hover,
+  .rp-edit-trigger:hover,
   .rp-toggle-btn:hover {
+    background: var(--panel-hit);
+  }
+}
+
+/* Compact inline per-row edit panel (never a nested modal) */
+.rp-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 2px 12px 12px 14px;
+  padding: 12px;
+  border: 1px solid var(--panel-line);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--sheet-bg) 82%, var(--panel-well));
+  min-width: 0;
+}
+
+.rp-edit-avatar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rp-edit-preview {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--panel-line);
+  object-fit: cover;
+  flex: none;
+}
+
+.rp-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rp-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rp-edit-label {
+  font: 560 12px/1.35 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+.rp-name-input {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--panel-line);
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--panel-ink);
+  font: 460 14px/1.4 var(--panel-type);
+}
+
+.rp-name-input::placeholder {
+  color: color-mix(in srgb, var(--panel-ink) 56%, var(--sheet-bg));
+  opacity: 1;
+}
+
+.rp-edit-orig {
+  margin: -4px 0 0;
+  font: 450 11.5px/1.4 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 78%, var(--sheet-bg));
+  overflow-wrap: anywhere;
+}
+
+.rp-edit-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--signal-red) 14%, var(--sheet-bg));
+  color: var(--panel-ink);
+  border: 1px solid color-mix(in srgb, var(--signal-red) 45%, transparent);
+  font: 550 12px/1.45 var(--panel-type);
+}
+
+.rp-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rp-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 13px;
+  border: 1px solid var(--panel-line);
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--panel-well);
+  color: var(--panel-ink);
+  font: 560 13px/1.3 var(--panel-type);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rp-edit-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rp-edit-btn.rp-edit-save {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  border-color: var(--panel-active);
+}
+
+.rp-edit-btn.rp-edit-reset-one {
+  margin-inline-start: auto;
+}
+
+@media (hover: hover) {
+  .rp-edit-btn:not(:disabled):not(.rp-edit-save):hover {
     background: var(--panel-hit);
   }
 }
@@ -11550,9 +11716,9 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
 }
 
 @media (max-width: 374px) {
-  .rp-row {
+  .rp-row-main {
     padding: 6px 6px 6px 2px;
-    gap: 5px;
+    gap: 3px;
   }
   .rp-info {
     gap: 8px;
@@ -11563,6 +11729,10 @@ html[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts :is(.
   .rp-toggle-btn {
     width: 44px;
     min-width: 44px;
+  }
+  .rp-editor {
+    margin: 2px 8px 10px 8px;
+    padding: 10px;
   }
 }
 
@@ -11575,7 +11745,7 @@ body[data-user-motion="off"] .rp-row {
   transition: none;
 }
 
-/* Offline external agent read-only dialog state */
+/* Offline read-only dialog state */
 #agentDialog[data-offline-external="true"] .thread-input.is-offline-readonly {
   opacity: 0.74;
   border-style: dashed;
@@ -11597,8 +11767,10 @@ body[data-user-motion="off"] .rp-row {
 }
 
 /* Sharp corners preserved on 8-Bit & Terminal themes */
-html[data-design="eight"] #pref-rail :is(.rp-list, .rp-row.is-dragging, .rp-handle, .rp-toggle-btn, .rp-reset-btn, .rp-origin, .rp-temp-badge, .rp-drop-indicator),
-html[data-design="terminal"] #pref-rail :is(.rp-list, .rp-row.is-dragging, .rp-handle, .rp-toggle-btn, .rp-reset-btn, .rp-origin, .rp-temp-badge, .rp-drop-indicator),
+html[data-design="eight"] #pref-rail :is(.rp-list, .rp-row.is-dragging, .rp-handle, .rp-edit-trigger, .rp-toggle-btn, .rp-reset-btn, .rp-temp-badge, .rp-drop-indicator, .rp-editor, .rp-name-input, .rp-edit-btn, .rp-edit-error, .rp-edit-preview),
+html[data-design="terminal"] #pref-rail :is(.rp-list, .rp-row.is-dragging, .rp-handle, .rp-edit-trigger, .rp-toggle-btn, .rp-reset-btn, .rp-temp-badge, .rp-drop-indicator, .rp-editor, .rp-name-input, .rp-edit-btn, .rp-edit-error, .rp-edit-preview),
+html[data-design="eight"] .bot-av[data-kind="custom"],
+html[data-design="terminal"] .bot-av[data-kind="custom"],
 html[data-design="eight"] #agentDialog[data-offline-external="true"] .thread-status,
 html[data-design="terminal"] #agentDialog[data-offline-external="true"] .thread-status {
   border-radius: 0;

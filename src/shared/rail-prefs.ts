@@ -1,13 +1,27 @@
-// Pure rail preferences & external-agent ordering logic shared by Bun server and browser client.
-// No Node or DOM imports so both sides execute the exact same merge and visibility rules.
+// Pure rail preferences, agent display/avatar overrides, and ordering logic shared by Bun server and browser client.
+// No Node or DOM imports so both sides execute the exact same merge, validation, and visibility rules.
 
 import { isValidBotName } from "./bot-name";
 import type { BotStatus } from "./types";
 
 export const RAIL_PREFS_VERSION = 1 as const;
 export const RAIL_PREFS_MAX_ITEMS = 200;
+export const RAIL_DISPLAY_NAME_MAX = 40;
 /** Hard cap on serialized rail-prefs.json and PUT /api/rail-prefs payloads. */
-export const RAIL_PREFS_MAX_BYTES = 32 * 1024;
+export const RAIL_PREFS_MAX_BYTES = 64 * 1024;
+/** Hard cap on uploaded custom agent avatar image bytes (2 MiB). */
+export const RAIL_AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+/** Strict opaque filename allowlist for persisted custom agent avatars. */
+export const RAIL_AVATAR_ID_RE = /^[a-f0-9]{24}\.(png|jpg|webp)$/;
+
+export interface RailAgentOverride {
+  /** Custom display name shown across UI surfaces (never alters internal routing key). */
+  displayName?: string;
+  /** Opaque custom avatar id stored under `<dataDir>/rail-avatars/<avatarId>`. */
+  avatarId?: string;
+  /** ISO-8601 timestamp of last avatar update (optional metadata). */
+  avatarUpdatedAt?: string;
+}
 
 export interface RailPrefs {
   v: 1;
@@ -15,12 +29,21 @@ export interface RailPrefs {
   order: string[];
   /** Bots/agents hidden when they have 0 pending cards (safety rule: temporarily shown while pending > 0). */
   hidden: string[];
+  /** Optional display-only per-agent overrides keyed by `normalizeAgentKey(agent)`. */
+  overrides?: Record<string, RailAgentOverride>;
   /** Epoch ms of the last server save (0 for default/unsaved). */
   updatedAt: number;
 }
 
 export interface RailPrefsResponse {
   ok: true;
+  prefs: RailPrefs;
+}
+
+export interface RailAvatarUploadResponse {
+  ok: true;
+  avatarId: string;
+  avatarUrl: string;
   prefs: RailPrefs;
 }
 
@@ -40,24 +63,90 @@ export interface RailDisplayEntry {
   temporarilyVisible: boolean;
   /** True when this bot should be rendered in the top rail (#ledbar). */
   visibleInRail: boolean;
-  /** True for a known external agent with no pending asks, no active chat channel, and no active work. */
+  /** True for a known inbox/MCP agent with no pending asks, no active chat channel, and no active work. */
   offline: boolean;
 }
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Case-insensitive, trimmed lookup key for deduplication and matching. */
 export function normalizeAgentKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
+export function isValidRailAvatarId(value: unknown): value is string {
+  return typeof value === "string" && RAIL_AVATAR_ID_RE.test(value);
+}
+
+/** Strips control characters, collapses whitespace runs, trims, and caps at RAIL_DISPLAY_NAME_MAX code points. */
+export function sanitizeDisplayName(raw: string): string {
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  const chars = [...cleaned];
+  if (chars.length <= RAIL_DISPLAY_NAME_MAX) return cleaned;
+  return chars.slice(0, RAIL_DISPLAY_NAME_MAX).join("").trim();
+}
+
+/** Returns custom display name if configured for `agentName`, else the original `agentName`. */
+export function resolveDisplayName(
+  agentName: string,
+  overrides?: Readonly<Record<string, RailAgentOverride>>,
+): string {
+  if (!overrides) return agentName;
+  const key = normalizeAgentKey(agentName);
+  if (!key || FORBIDDEN_KEYS.has(key)) return agentName;
+  const hit = Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : undefined;
+  return hit?.displayName ? hit.displayName : agentName;
+}
+
+/** Returns same-origin `/api/rail-avatar/<id>` URL if a valid custom avatar is configured, else null. */
+export function resolveCustomAvatarUrl(
+  agentName: string,
+  overrides?: Readonly<Record<string, RailAgentOverride>>,
+): string | null {
+  if (!overrides) return null;
+  const key = normalizeAgentKey(agentName);
+  if (!key || FORBIDDEN_KEYS.has(key)) return null;
+  const hit = Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : undefined;
+  return hit?.avatarId && isValidRailAvatarId(hit.avatarId) ? `/api/rail-avatar/${hit.avatarId}` : null;
+}
+
 export function defaultRailPrefs(): RailPrefs {
   return { v: RAIL_PREFS_VERSION, order: [], hidden: [], updatedAt: 0 };
 }
 
+export function cloneOverrides(
+  overrides?: Readonly<Record<string, RailAgentOverride>>,
+): Record<string, RailAgentOverride> | undefined {
+  if (!overrides) return undefined;
+  const out: Record<string, RailAgentOverride> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(overrides)) {
+    if (!k || FORBIDDEN_KEYS.has(k) || !v) continue;
+    const entry: RailAgentOverride = {};
+    if (v.displayName) entry.displayName = v.displayName;
+    if (v.avatarId && isValidRailAvatarId(v.avatarId)) {
+      entry.avatarId = v.avatarId;
+      if (v.avatarUpdatedAt) entry.avatarUpdatedAt = v.avatarUpdatedAt;
+    }
+    if (entry.displayName || entry.avatarId) {
+      out[k] = entry;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
 export function cloneRailPrefs(prefs: RailPrefs): RailPrefs {
+  const overrides = cloneOverrides(prefs.overrides);
   return {
     v: RAIL_PREFS_VERSION,
     order: prefs.order.slice(),
     hidden: prefs.hidden.slice(),
+    ...(overrides ? { overrides } : {}),
     updatedAt: prefs.updatedAt,
   };
 }
@@ -88,13 +177,29 @@ function dedupeNames(items: readonly string[]): string[] {
   return out;
 }
 
+export interface ValidatedOverridePatch {
+  displayName?: string | null;
+  avatarId?: string | null;
+  avatarUpdatedAt?: string | null;
+}
+
+export interface ValidatedRailPrefsInput {
+  order: string[];
+  hidden: string[];
+  /** Undefined means keep existing overrides; Record means replace/patch normalized keys. */
+  overrides?: Record<string, ValidatedOverridePatch | null>;
+}
+
 /**
  * Strict validation for PUT /api/rail-prefs payloads.
  * - Requires a plain JSON object with array fields `order` and `hidden`.
- * - Rejects non-strings, invalid bot names, oversized arrays, and invalid schema versions.
+ * - Optional `overrides` map validates per-agent `displayName` (<= 40 chars, control chars stripped)
+ *   and `avatarId` (strict hex+ext allowlist or null to clear).
  * - Safely ignores/strips unknown keys (never spreads raw input).
  */
-export function validateRailPrefsInput(raw: unknown): { ok: true; order: string[]; hidden: string[] } | { ok: false; error: string } {
+export function validateRailPrefsInput(
+  raw: unknown,
+): { ok: true; value: ValidatedRailPrefsInput; order: string[]; hidden: string[] } | { ok: false; error: string } {
   if (!isPlainObject(raw)) return { ok: false, error: "rail prefs must be a JSON object" };
   if ("v" in raw && raw.v !== undefined && raw.v !== RAIL_PREFS_VERSION) {
     return { ok: false, error: `unsupported rail prefs version (expected ${RAIL_PREFS_VERSION})` };
@@ -120,12 +225,81 @@ export function validateRailPrefsInput(raw: unknown): { ok: true; order: string[
   if (!order.ok) return order;
   const hidden = cleanList(raw.hidden, "hidden");
   if (!hidden.ok) return hidden;
-  return { ok: true, order: order.list, hidden: hidden.list };
+
+  let overrides: Record<string, ValidatedOverridePatch | null> | undefined;
+  if ("overrides" in raw && raw.overrides !== undefined) {
+    if (!isPlainObject(raw.overrides)) return { ok: false, error: "overrides must be a JSON object" };
+    const entries = Object.entries(raw.overrides);
+    if (entries.length > RAIL_PREFS_MAX_ITEMS) {
+      return { ok: false, error: `overrides must contain at most ${RAIL_PREFS_MAX_ITEMS} items` };
+    }
+    overrides = {};
+    for (const [rawKey, rawVal] of entries) {
+      const trimmedKey = rawKey.trim();
+      if (!trimmedKey || !isValidBotName(trimmedKey)) {
+        return { ok: false, error: `overrides key is not a valid bot name` };
+      }
+      const normKey = normalizeAgentKey(trimmedKey);
+      if (FORBIDDEN_KEYS.has(normKey)) {
+        return { ok: false, error: `overrides key is not allowed` };
+      }
+      if (rawVal === null) {
+        overrides[normKey] = null;
+        continue;
+      }
+      if (!isPlainObject(rawVal)) {
+        return { ok: false, error: `overrides[${normKey}] must be an object or null` };
+      }
+      const patch: ValidatedOverridePatch = {};
+      if ("displayName" in rawVal && rawVal.displayName !== undefined) {
+        if (rawVal.displayName === null) {
+          patch.displayName = null;
+        } else if (typeof rawVal.displayName !== "string") {
+          return { ok: false, error: `overrides[${normKey}].displayName must be a string or null` };
+        } else {
+          const cleaned = rawVal.displayName
+            .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if ([...cleaned].length > RAIL_DISPLAY_NAME_MAX) {
+            return { ok: false, error: `displayName must be at most ${RAIL_DISPLAY_NAME_MAX} characters` };
+          }
+          patch.displayName = cleaned ? cleaned : null;
+        }
+      }
+      if ("avatarId" in rawVal && rawVal.avatarId !== undefined) {
+        if (rawVal.avatarId === null || rawVal.avatarId === "") {
+          patch.avatarId = null;
+        } else if (!isValidRailAvatarId(rawVal.avatarId)) {
+          return { ok: false, error: `overrides[${normKey}].avatarId is invalid` };
+        } else {
+          patch.avatarId = rawVal.avatarId;
+        }
+      }
+      if ("avatarUpdatedAt" in rawVal && rawVal.avatarUpdatedAt !== undefined) {
+        if (rawVal.avatarUpdatedAt === null || rawVal.avatarUpdatedAt === "") {
+          patch.avatarUpdatedAt = null;
+        } else if (typeof rawVal.avatarUpdatedAt !== "string" || rawVal.avatarUpdatedAt.length > 40) {
+          return { ok: false, error: `overrides[${normKey}].avatarUpdatedAt must be a short string` };
+        } else {
+          patch.avatarUpdatedAt = rawVal.avatarUpdatedAt;
+        }
+      }
+      overrides[normKey] = patch;
+    }
+  }
+
+  const value: ValidatedRailPrefsInput = {
+    order: order.list,
+    hidden: hidden.list,
+    ...(overrides !== undefined ? { overrides } : {}),
+  };
+  return { ok: true, value, order: order.list, hidden: hidden.list };
 }
 
 /**
  * Defensive sanitizer for reading rail-prefs.json from disk or server responses.
- * Unknown keys are stripped; invalid items inside arrays are safely skipped.
+ * Backward-compatible with v1 files lacking `overrides`. Unknown keys are stripped.
  */
 export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } | { ok: false; reason: string } {
   if (!isPlainObject(raw)) return { ok: false, reason: "not a JSON object" };
@@ -138,6 +312,10 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
   if ("hidden" in raw && raw.hidden !== undefined && !Array.isArray(raw.hidden)) {
     return { ok: false, reason: "hidden is not an array" };
   }
+  if ("overrides" in raw && raw.overrides !== undefined && !isPlainObject(raw.overrides)) {
+    return { ok: false, reason: "overrides is not an object" };
+  }
+
   const cleanSafe = (arr: unknown): string[] => {
     if (!Array.isArray(arr)) return [];
     const valid: string[] = [];
@@ -150,6 +328,36 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
     }
     return dedupeNames(valid);
   };
+
+  let overrides: Record<string, RailAgentOverride> | undefined;
+  if (isPlainObject(raw.overrides)) {
+    const cleanMap: Record<string, RailAgentOverride> = {};
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(raw.overrides)) {
+      if (count >= RAIL_PREFS_MAX_ITEMS) break;
+      const trimmedKey = rawKey.trim();
+      if (!trimmedKey || !isValidBotName(trimmedKey)) continue;
+      const normKey = normalizeAgentKey(trimmedKey);
+      if (FORBIDDEN_KEYS.has(normKey) || !isPlainObject(rawVal)) continue;
+      const entry: RailAgentOverride = {};
+      if (typeof rawVal.displayName === "string") {
+        const cleanName = sanitizeDisplayName(rawVal.displayName);
+        if (cleanName) entry.displayName = cleanName;
+      }
+      if (isValidRailAvatarId(rawVal.avatarId)) {
+        entry.avatarId = rawVal.avatarId;
+        if (typeof rawVal.avatarUpdatedAt === "string" && rawVal.avatarUpdatedAt.length <= 40) {
+          entry.avatarUpdatedAt = rawVal.avatarUpdatedAt;
+        }
+      }
+      if (entry.displayName || entry.avatarId) {
+        cleanMap[normKey] = entry;
+        count++;
+      }
+    }
+    if (count > 0) overrides = cleanMap;
+  }
+
   const updatedAt = typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0 ? raw.updatedAt : 0;
   return {
     ok: true,
@@ -157,6 +365,7 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
       v: RAIL_PREFS_VERSION,
       order: cleanSafe(raw.order),
       hidden: cleanSafe(raw.hidden),
+      ...(overrides ? { overrides } : {}),
       updatedAt,
     },
   };
@@ -165,9 +374,9 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
 /**
  * Builds the default rail bot list:
  * 1. Orca bots in their original order (`origin: "orca"`).
- * 2. Known external agents (from history / inbox / active external channels) appended at the tail
- *    in ascending order of first contact (`firstSeenAt` ascending), deduplicated case-insensitively
- *    with whitespace trim and avoiding any collision with Orca bot names.
+ * 2. Known inbox/MCP agents appended at the tail in ascending order of first contact
+ *    (`firstSeenAt` ascending), deduplicated case-insensitively with whitespace trim and
+ *    avoiding any collision with Orca bot names.
  */
 export function collectRailBots(opts: {
   baseBots: readonly BotStatus[];
@@ -201,7 +410,7 @@ export function collectRailBots(opts: {
 
   const externalMap = new Map<string, ExternalRec>();
 
-  // 1. Fold historical & inbox sightings to compute earliest contact timestamp per external agent.
+  // 1. Fold historical & inbox sightings to compute earliest contact timestamp per agent.
   for (const s of opts.sightings) {
     if (typeof s.agent !== "string") continue;
     const trimmed = s.agent.trim();
@@ -218,7 +427,7 @@ export function collectRailBots(opts: {
     }
   }
 
-  // 2. Attach currently active / waiting external bots (pending asks, live inbox chat channels, codex desk).
+  // 2. Attach currently active / waiting inbox/MCP agents (pending asks, live chat channels, codex desk).
   for (const [key, { bot, seq }] of activeExternalByKey) {
     if (orcaKeys.has(key)) continue;
     const existing = externalMap.get(key);
@@ -240,7 +449,7 @@ export function collectRailBots(opts: {
     }
   }
 
-  // 3. Sort external agents by earliest contact ascending (tie-broken by first seen order).
+  // 3. Sort inbox/MCP agents by earliest contact ascending (tie-broken by first seen order).
   const sortedExternal = [...externalMap.values()].sort((a, b) => {
     if (a.firstSeenAt !== b.firstSeenAt) return a.firstSeenAt - b.firstSeenAt;
     return a.seq - b.seq;
@@ -277,7 +486,7 @@ export function collectRailBots(opts: {
 
 /**
  * Merges user-saved order with the current bot list:
- * saved order -> newly-appeared Orca bots (default order) -> newly-appeared external agents (first-contact order).
+ * saved order -> newly-appeared Orca bots (default order) -> newly-appeared inbox/MCP agents (first-contact order).
  */
 export function mergeRailOrder(bots: readonly BotStatus[], prefs: Pick<RailPrefs, "order">): BotStatus[] {
   const byKey = new Map<string, BotStatus>();

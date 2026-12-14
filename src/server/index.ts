@@ -81,7 +81,7 @@ import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { ChatLog } from "./chat-log";
 import { PdfRenderer } from "./pdf-render";
-import { enrichRailBots, RAIL_PREFS_MAX_BYTES, RailPrefsStore } from "./rail-prefs";
+import { enrichRailBots, RAIL_AVATAR_ID_RE, RAIL_AVATAR_MAX_BYTES, RAIL_PREFS_MAX_BYTES, RailPrefsStore } from "./rail-prefs";
 
 export const VERSION = "0.1.0";
 /** JSON request bodies are tiny; 64 KiB leaves room for a long comment in UTF-8. */
@@ -949,6 +949,74 @@ export function createApp(opts: AppOptions = {}): App {
           return json({ ok: true, prefs: saved });
         }
         return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
+      }
+      if (path === "/api/rail-avatar") {
+        if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+        const ct = req.headers.get("content-type") ?? "";
+        if (!ct.toLowerCase().startsWith("multipart/form-data")) {
+          return fail(415, "content_type", "Content-Type must be multipart/form-data");
+        }
+        const contentLen = Number(req.headers.get("content-length") ?? "0");
+        if (contentLen > RAIL_AVATAR_MAX_BYTES + 64 * 1024) {
+          return fail(413, "too_large", "image exceeds maximum size (2 MiB)");
+        }
+        let form: FormData;
+        try {
+          form = await req.formData();
+        } catch {
+          return fail(400, "bad_body", "invalid multipart form data");
+        }
+        const rawAgent = form.get("agent");
+        const rawFile = form.get("file");
+        if (typeof rawAgent !== "string") return fail(400, "bad_agent", "agent is required");
+        if (!rawFile || typeof rawFile === "string") return fail(400, "bad_image", "file is required");
+        if (rawFile.size > RAIL_AVATAR_MAX_BYTES) {
+          return fail(413, "too_large", "image exceeds maximum size (2 MiB)");
+        }
+        const bytes = new Uint8Array(await rawFile.arrayBuffer());
+        const { avatarId, prefs } = railPrefs.setAvatar(rawAgent, bytes);
+        events.publish({ type: "queue_changed", source: "rail-prefs", reason: "avatar_updated" });
+        return json({ ok: true, avatarId, avatarUrl: `/api/rail-avatar/${avatarId}`, prefs });
+      }
+      if (path === "/api/rail-avatar/delete") {
+        if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+        const body = await readJson<{ agent?: unknown }>(req);
+        if (typeof body.agent !== "string") return fail(400, "bad_agent", "agent must be a string");
+        const prefs = railPrefs.deleteAvatar(body.agent);
+        events.publish({ type: "queue_changed", source: "rail-prefs", reason: "avatar_deleted" });
+        return json({ ok: true, prefs });
+      }
+      if (path.startsWith("/api/rail-avatar/")) {
+        if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+        const seg = path.slice("/api/rail-avatar/".length);
+        if (method === "DELETE") {
+          let decoded = "";
+          try {
+            decoded = decodeURIComponent(seg);
+          } catch {
+            return fail(400, "bad_agent", "invalid agent name");
+          }
+          const prefs = railPrefs.deleteAvatar(decoded);
+          events.publish({ type: "queue_changed", source: "rail-prefs", reason: "avatar_deleted" });
+          return json({ ok: true, prefs });
+        }
+        if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed", { Allow: "GET, HEAD, DELETE" });
+        if (!RAIL_AVATAR_ID_RE.test(seg)) return fail(400, "bad_avatar_id", "invalid avatar id");
+        const avatar = railPrefs.readAvatar(seg);
+        if (!avatar) return fail(404, "not_found", "unknown avatar id");
+        const headers: Record<string, string> = {
+          ...SECURITY_HEADERS,
+          "Content-Type": avatar.mime,
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+          "Cache-Control": "private, max-age=31536000, immutable",
+          "Content-Length": String(avatar.bytes.byteLength),
+        };
+        if (method === "HEAD") return new Response(null, { status: 200, headers });
+        const bodyBytes = avatar.bytes.buffer.slice(avatar.bytes.byteOffset, avatar.bytes.byteOffset + avatar.bytes.byteLength) as ArrayBuffer;
+        return new Response(bodyBytes, { status: 200, headers });
       }
       if (method === "GET" && path === "/api/events") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");

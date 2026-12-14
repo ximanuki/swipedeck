@@ -9,7 +9,7 @@ import { annotateTerms } from "../shared/clarify";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
 import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
-import { setAvatars, setSheetAvatar } from "./avatars";
+import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
@@ -638,7 +638,14 @@ function syncOpenTargets(): void {
 // Sheets
 // ---------------------------------------------------------------------------
 initSheets({ fx, drawerOpen: () => drawer.isOpen });
-const railPrefsUi = initRailPrefsUi({ state, fx, onChange: () => { if (loaded) render(); } });
+const railPrefsUi = initRailPrefsUi({
+  state,
+  fx,
+  isDemo: () => summaryMode === "demo",
+  onChange: () => {
+    if (loaded) render();
+  },
+});
 const settingsBackdrop = initSettingsSheet({
   fx,
   lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0),
@@ -816,7 +823,7 @@ function renderCard(card: Card | undefined): void {
   cardBack2.hidden = state.remaining() < 3;
   cardEl.dataset.cardId = card.id;
   cardEl.dataset.mode = card.mode;
-  cardEl.setAttribute("aria-label", t("card.tapDecisionAria", { bot: card.botName, n: card.itemNumber, title: card.title }));
+  cardEl.setAttribute("aria-label", t("card.tapDecisionAria", { bot: resolveAgentDisplayName(card.botName), n: card.itemNumber, title: card.title }));
   const key = [card.id, card.eventId ?? "", uiOf(card).step].join("|");
   const sameView = cardEl.dataset.renderKey === key;
   const focused = sameView && cardEl.contains(document.activeElement)

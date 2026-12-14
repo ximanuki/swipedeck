@@ -7,7 +7,7 @@ import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, PlainOption 
 import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsHold, replyOptionsOf } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
 import { icon, sourceIcon, directionIcon } from "./icons";
-import { avatarImg } from "./avatars";
+import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { setHeading, typesetCard } from "./typography";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { getLocale, t } from "./i18n";
@@ -1100,9 +1100,10 @@ export function renderCardContent(
   title.setAttribute("data-testid", "card-title");
   title.title = card.title;
 
+  const displayBotName = resolveAgentDisplayName(card.botName);
   const who = el("div", "card-who");
   const name = el("span", "bot-chip");
-  name.append(el("span", "agent-name", card.botName), icon("message"));
+  name.append(el("span", "agent-name", displayBotName), icon("message"));
   const meta = el("div", "who-meta");
   meta.append(el("span", "item-no", `#${card.itemNumber}`));
   if (idm) meta.append(el("span", "card-id", idm[1]));
@@ -1140,7 +1141,7 @@ export function renderCardContent(
     updateCountdownBadge(countdown, card.expiresAt);
     metaWrap.appendChild(countdown);
   }
-  const contact = tapButton("agent-chat","agent-contact","",t("chat.open",{agent:card.botName}),"card-agent-chat");
+  const contact = tapButton("agent-chat","agent-contact","",t("chat.open",{agent:displayBotName}),"card-agent-chat");
   contact.setAttribute("aria-haspopup","dialog");
   contact.setAttribute("aria-controls","agentDialog");
   contact.dataset.owner = card.botName;

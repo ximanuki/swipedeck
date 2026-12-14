@@ -3,7 +3,7 @@
 import type { Card } from "../shared/types";
 import { renderOriginal, fitCard, sourceState, type SourceSelection } from "./card-view";
 import { $ } from "./dom";
-import { setSheetAvatar } from "./avatars";
+import { resolveAgentDisplayName, setSheetAvatar } from "./avatars";
 import { getLocale, t } from "./i18n";
 import { reveal } from "./motion";
 
@@ -58,7 +58,7 @@ export function initReader(deps: {
       if (!previous || previous.botName !== card.botName || previous.source !== card.source) {
         setSheetAvatar($("readerTitle").parentElement, card.source === "live" ? card.botName : null);
       }
-      $("readerTitle").textContent = t("original.title", { bot: card.botName, n: card.itemNumber });
+      $("readerTitle").textContent = t("original.title", { bot: resolveAgentDisplayName(card.botName), n: card.itemNumber });
       const focus = same && body.contains(document.activeElement)
         ? (document.activeElement as HTMLElement).dataset.sourceChoice : undefined;
       renderOriginal(body, card, deps.selection);

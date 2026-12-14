@@ -2,6 +2,7 @@
 
 import type { BotStatus, Card, Direction, RunMode } from "../shared/types";
 import { cloneRailPrefs, defaultRailPrefs, normalizeAgentKey, resolveRailEntries, type RailDisplayEntry, type RailPrefs } from "../shared/rail-prefs";
+import { setAgentOverrides } from "./avatars";
 import { isSnoozedBy } from "./snooze";
 
 export type DecisionKind = "decide" | "comment";
@@ -192,9 +193,10 @@ export class DeckState {
     this.activeCardId = null;
   }
 
-  /** Applies rail ordering & visibility preferences; clears an idle filter on a newly-hidden bot. */
+  /** Applies rail ordering, visibility & display overrides; clears an idle filter on a newly-hidden bot. */
   setRailPrefs(prefs: RailPrefs): void {
     this.railPrefs = cloneRailPrefs(prefs);
+    setAgentOverrides(this.railPrefs.overrides);
     if (this.filterBot) {
       const hiddenKeys = new Set(this.railPrefs.hidden.map(normalizeAgentKey));
       const counts = this.countsByBot();

@@ -10,10 +10,15 @@ import {
   defaultRailPrefs,
   mergeRailOrder,
   moveRailAgent,
+  RAIL_AVATAR_MAX_BYTES,
+  RAIL_DISPLAY_NAME_MAX,
   RAIL_PREFS_MAX_BYTES,
   RAIL_PREFS_MAX_ITEMS,
   reorderRailAgent,
+  resolveCustomAvatarUrl,
+  resolveDisplayName,
   resolveRailEntries,
+  sanitizeDisplayName,
   sanitizeRailPrefs,
   toggleRailAgentHidden,
   validateRailPrefsInput,
@@ -21,7 +26,7 @@ import {
 import type { BotStatus } from "../../src/shared/types";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { createApp } from "../../src/server/index";
-import { RailPrefsStore } from "../../src/server/rail-prefs";
+import { detectAvatarImageType, RailPrefsStore } from "../../src/server/rail-prefs";
 import { DeckState } from "../../src/client/state";
 
 const temps: string[] = [];
@@ -292,8 +297,204 @@ describe("rail-prefs.json atomic persistence, 0o600 permissions, validation & re
 
     // Unknown keys are safely ignored while valid fields pass.
     const valid = validateRailPrefsInput({ order: ["BotA", "Claude Code"], hidden: ["BotA"], ignoredKey: 123 });
-    expect(valid).toEqual({ ok: true, order: ["BotA", "Claude Code"], hidden: ["BotA"] });
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.order).toEqual(["BotA", "Claude Code"]);
+      expect(valid.hidden).toEqual(["BotA"]);
+    }
     expect(sanitizeRailPrefs({ order: ["BotA"], hidden: [] }).ok).toBe(true);
+  });
+
+  test("overrides: displayName sanitization, backward-compatible load, and preservation across order/hidden reset", () => {
+    const dir = tempDir();
+    const file = join(dir, "rail-prefs.json");
+
+    // 1. Legacy v1 file without `overrides` loads cleanly
+    writeFileSync(file, JSON.stringify({ v: 1, order: ["BotA"], hidden: ["BotB"], updatedAt: 100 }), "utf8");
+    chmodSync(file, 0o600);
+    const store = new RailPrefsStore({ path: file, now: () => 200 });
+    expect(store.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], updatedAt: 100 });
+
+    // 2. Sanitize display names (control chars stripped, 40-char cap, XSS stays inert string)
+    expect(sanitizeDisplayName("  My\u0007\nBot\tName  ")).toBe("My Bot Name");
+    expect(sanitizeDisplayName("あ".repeat(60)).length).toBe(RAIL_DISPLAY_NAME_MAX);
+    expect(sanitizeDisplayName("   ")).toBe("");
+    const xss = '<img src=x onerror=alert(1)>';
+    expect(sanitizeDisplayName(xss)).toBe(xss);
+
+    // 3. Reject > 40 chars on strict PUT validation
+    expect(validateRailPrefsInput({ order: [], hidden: [], overrides: { BotA: { displayName: "x".repeat(41) } } }).ok).toBe(false);
+    expect(validateRailPrefsInput({ order: [], hidden: [], overrides: { BotA: { avatarId: "../evil.png" } } }).ok).toBe(false);
+
+    // 4. Save displayName override, then reset order/hidden -> override MUST be preserved
+    const saved = store.set({
+      v: 1,
+      order: ["BotB", "BotA"],
+      hidden: ["BotB"],
+      overrides: { "  BotA  ": { displayName: "Release Helper" } },
+    });
+    expect(resolveDisplayName("BotA", saved.overrides)).toBe("Release Helper");
+    expect(resolveDisplayName("bota", saved.overrides)).toBe("Release Helper");
+
+    const afterReset = store.reset();
+    expect(afterReset.order).toEqual([]);
+    expect(afterReset.hidden).toEqual([]);
+    expect(resolveDisplayName("BotA", afterReset.overrides)).toBe("Release Helper");
+
+    // Reload from disk verifies persistence & 0o600 mode
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const reloaded = new RailPrefsStore({ path: file });
+    expect(resolveDisplayName("BotA", reloaded.get().overrides)).toBe("Release Helper");
+
+    // Empty displayName clears override cleanly
+    const cleared = reloaded.set({ v: 1, order: [], hidden: [], overrides: { BotA: { displayName: "   " } } });
+    expect(cleared.overrides).toBeUndefined();
+  });
+});
+
+describe("custom rail-avatar upload, magic-byte validation, serving security & orphan cleanup", () => {
+  const VALID_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+  const VALID_JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01]);
+  const VALID_WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+
+  test("detectAvatarImageType allows PNG/JPEG/WebP magic bytes only and rejects SVG/HTML/GIF/text", () => {
+    expect(detectAvatarImageType(VALID_PNG)).toEqual({ ext: "png", mime: "image/png" });
+    expect(detectAvatarImageType(VALID_JPEG)).toEqual({ ext: "jpg", mime: "image/jpeg" });
+    expect(detectAvatarImageType(VALID_WEBP)).toEqual({ ext: "webp", mime: "image/webp" });
+    expect(detectAvatarImageType(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>'))).toBeNull();
+    expect(detectAvatarImageType(new TextEncoder().encode("<!DOCTYPE html><html><script>alert(1)</script></html>"))).toBeNull();
+    expect(detectAvatarImageType(new TextEncoder().encode("GIF89a0123456789"))).toBeNull();
+    expect(detectAvatarImageType(new TextEncoder().encode("plain text file content"))).toBeNull();
+  });
+
+  test("POST/GET/DELETE /api/rail-avatar enforces auth, magic bytes, 2 MiB limit, traversal guard, headers, and orphan cleanup", async () => {
+    const dir = tempDir();
+    const prefsPath = join(dir, "rail-prefs.json");
+    const avatarsDir = join(dir, "rail-avatars");
+    const app = createApp({
+      providers: "inbox",
+      liveEnabled: true,
+      demoMode: false,
+      demoShareEnabled: false,
+      inboxStorePath: null,
+      historyStorePath: null,
+      railPrefsPath: prefsPath,
+      inboxToken: "test-token-0123456789abcdef0123456789",
+      lexiconPath: null,
+      allowedHosts: ["127.0.0.1"],
+      botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      log: () => {},
+    });
+
+    const authHeaders = {
+      Host: "127.0.0.1:4177",
+      Origin: "http://127.0.0.1:4177",
+      "X-SwipeDeck-Token": app.token,
+    };
+
+    const upload = (agent: string, bytes: Uint8Array, filename: string, mime: string, headers: Record<string, string> = authHeaders) => {
+      const form = new FormData();
+      form.set("agent", agent);
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      form.set("file", new File([copy.buffer], filename, { type: mime }));
+      return app.fetch(new Request("http://127.0.0.1:4177/api/rail-avatar", { method: "POST", headers, body: form }));
+    };
+
+    // 1. Origin mismatch -> 403
+    expect((await upload("Claude Code", VALID_PNG, "a.png", "image/png", { ...authHeaders, Origin: "https://evil.example" })).status).toBe(403);
+    // 2. Missing CSRF token -> 403
+    expect((await upload("Claude Code", VALID_PNG, "a.png", "image/png", { Host: "127.0.0.1:4177", Origin: "http://127.0.0.1:4177" })).status).toBe(403);
+
+    // 3. Reject SVG, HTML, GIF, and spoofed .png with SVG bytes (415)
+    expect((await upload("Claude Code", new TextEncoder().encode("<svg></svg>"), "a.svg", "image/svg+xml")).status).toBe(415);
+    expect((await upload("Claude Code", new TextEncoder().encode("<svg onload=alert(1)></svg>"), "spoof.png", "image/png")).status).toBe(415);
+    expect((await upload("Claude Code", new TextEncoder().encode("<!DOCTYPE html><body>x</body>"), "spoof.jpg", "image/jpeg")).status).toBe(415);
+    expect((await upload("Claude Code", new TextEncoder().encode("GIF89a1234567890"), "anim.gif", "image/gif")).status).toBe(415);
+
+    // 4. Reject > 2 MiB file (413)
+    const oversized = new Uint8Array(RAIL_AVATAR_MAX_BYTES + 16);
+    oversized.set(VALID_PNG, 0);
+    expect((await upload("Claude Code", oversized, "huge.png", "image/png")).status).toBe(413);
+
+    // 5. Valid PNG upload -> 200, 0o600 file in 0o700 dir, served with nosniff + sandbox CSP + image/png
+    const upPng = await upload("Claude Code", VALID_PNG, "icon.png", "image/png");
+    expect(upPng.status).toBe(200);
+    const pngJson = (await upPng.json()) as { ok: true; avatarId: string; avatarUrl: string; prefs: { overrides?: Record<string, { avatarId?: string }> } };
+    expect(pngJson.avatarId).toMatch(/^[a-f0-9]{24}\.png$/);
+    expect(resolveCustomAvatarUrl("Claude Code", pngJson.prefs.overrides)).toBe(`/api/rail-avatar/${pngJson.avatarId}`);
+    expect(statSync(join(avatarsDir, pngJson.avatarId)).mode & 0o777).toBe(0o600);
+
+    const getPng = await app.fetch(new Request(`http://127.0.0.1:4177/api/rail-avatar/${pngJson.avatarId}`, { headers: { Host: "127.0.0.1:4177" } }));
+    expect(getPng.status).toBe(200);
+    expect(getPng.headers.get("content-type")).toBe("image/png");
+    expect(getPng.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(getPng.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(new Uint8Array(await getPng.arrayBuffer())).toEqual(VALID_PNG);
+
+    // 6. Path traversal & invalid ids blocked with 400
+    for (const badId of ["..%2frail-prefs.json", "foo.svg", "short.png", "zzzzzzzzzzzzzzzzzzzzzzzz.png"]) {
+      const r = await app.fetch(new Request(`http://127.0.0.1:4177/api/rail-avatar/${badId}`, { headers: { Host: "127.0.0.1:4177" } }));
+      expect(r.status).toBe(400);
+    }
+
+    // 7. Replace with WebP -> old PNG file is automatically deleted (orphan cleanup)
+    const upWebp = await upload("Claude Code", VALID_WEBP, "photo.webp", "image/webp");
+    expect(upWebp.status).toBe(200);
+    const webpJson = (await upWebp.json()) as { avatarId: string };
+    expect(webpJson.avatarId).toMatch(/^[a-f0-9]{24}\.webp$/);
+    expect(existsSync(join(avatarsDir, pngJson.avatarId))).toBe(false);
+    expect(existsSync(join(avatarsDir, webpJson.avatarId))).toBe(true);
+
+    // 8. Replace with JPEG -> old WebP deleted, JPEG served as image/jpeg
+    const upJpg = await upload("Claude Code", VALID_JPEG, "cam.jpg", "image/jpeg");
+    expect(upJpg.status).toBe(200);
+    const jpgJson = (await upJpg.json()) as { avatarId: string };
+    expect(jpgJson.avatarId).toMatch(/^[a-f0-9]{24}\.jpg$/);
+    expect(existsSync(join(avatarsDir, webpJson.avatarId))).toBe(false);
+    const getJpg = await app.fetch(new Request(`http://127.0.0.1:4177/api/rail-avatar/${jpgJson.avatarId}`, { headers: { Host: "127.0.0.1:4177" } }));
+    expect(getJpg.headers.get("content-type")).toBe("image/jpeg");
+
+    // 9. Delete avatar cleans up file while preserving displayName
+    await app.fetch(
+      new Request("http://127.0.0.1:4177/api/rail-prefs", {
+        method: "PUT",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ order: [], hidden: [], overrides: { "Claude Code": { displayName: "Code Helper" } } }),
+      }),
+    );
+    const delRes = await app.fetch(
+      new Request("http://127.0.0.1:4177/api/rail-avatar/delete", {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ agent: "Claude Code" }),
+      }),
+    );
+    expect(delRes.status).toBe(200);
+    const delJson = (await delRes.json()) as { prefs: { overrides?: Record<string, { displayName?: string; avatarId?: string }> } };
+    expect(existsSync(join(avatarsDir, jpgJson.avatarId))).toBe(false);
+    expect(resolveDisplayName("Claude Code", delJson.prefs.overrides)).toBe("Code Helper");
+    expect(resolveCustomAvatarUrl("Claude Code", delJson.prefs.overrides)).toBeNull();
+
+    app.inbox?.dispose();
+  });
+
+  test("demo mode isolates rail-prefs & avatar uploads strictly in memory (zero disk writes)", async () => {
+    const demoApp = createApp({
+      demoMode: true,
+      liveEnabled: true,
+      demoShareEnabled: false,
+      lexiconPath: null,
+      allowedHosts: ["127.0.0.1"],
+      botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      log: () => {},
+    });
+    expect(demoApp.railPrefs.path).toBeNull();
+    expect(demoApp.railPrefs.avatarsDir).toBeNull();
+    const { avatarId } = demoApp.railPrefs.setAvatar("BotA", VALID_PNG);
+    expect(demoApp.railPrefs.readAvatar(avatarId)?.mime).toBe("image/png");
+    demoApp.railPrefs.deleteAvatar("BotA");
+    expect(demoApp.railPrefs.readAvatar(avatarId)).toBeNull();
   });
 });
 

@@ -1,7 +1,7 @@
 // Bot rail beneath the header: ALL + one LED button per bot (needs-you dot, in-progress orbit arc,
 // idle / paused), with edge fades while it overflows horizontally. DOM only (createElement / NS).
 
-import { avatarImg } from "./avatars";
+import { avatarImg, avatarUrl, resolveAgentDisplayName } from "./avatars";
 import { $ } from "./dom";
 import { getLocale, t } from "./i18n";
 import type { DeckState } from "./state";
@@ -56,7 +56,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   snapshot.filter = onFilter;
   const total = state.unsnoozed().length;
   const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, entries.map(({bot,count,origin,offline,temporarilyVisible}) =>
-    [bot.name, bot.paused, bot.inProgress, count, bot.avatarUrl, bot.avatarKind, origin, offline, temporarilyVisible])]);
+    [bot.name, resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible])]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
   railSnapshots.set(ledbar, snapshot);
@@ -117,7 +117,8 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     if (bot.paused) statuses.push(t("rail.status.paused"));
     if (offline && n === 0) statuses.push(t("rail.status.offline"));
     if (temporarilyVisible) statuses.push(t("rail.status.tempVisible"));
-    b.title = bot.name + " · " + (statuses.join(" · ") || t("rail.status.idle"));
+    const displayName = resolveAgentDisplayName(bot.name);
+    b.title = displayName + " · " + (statuses.join(" · ") || t("rail.status.idle"));
     b.setAttribute("aria-label", b.title + t(contact ? "chat.hint" : "rail.filterHint"));
     if (contact) {
       b.setAttribute("aria-haspopup","dialog");
@@ -132,7 +133,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     if (working) face.appendChild(orbitArc());
     const name = document.createElement("span");
     name.className = "name";
-    name.textContent = bot.name;
+    name.textContent = displayName;
     b.append(face, name);
     if (n > 0 || isSelected) {
       const c = document.createElement("span");

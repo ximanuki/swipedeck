@@ -15,7 +15,7 @@ import type {
   QueueResponse,
   SummaryResponse,
 } from "../shared/types";
-import type { RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
+import type { RailAvatarUploadResponse, RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
 
 export class ApiError extends Error {
   constructor(
@@ -191,8 +191,41 @@ export const postLexicon = (p: Omit<LexiconOpPayload, "mode" | "confirmLive">): 
   apiPost<LexiconResponse>("/api/lexicon", { mode: "live", confirmLive: true, ...p });
 export const fetchHistory = (limit = 20): Promise<HistoryResponse> => apiGet<HistoryResponse>(`/api/history?limit=${Math.max(1, Math.min(100, Math.floor(limit)))}`, { signal: AbortSignal.timeout?.(12_000) });
 export const fetchRailPrefs = (): Promise<RailPrefsResponse> => apiGet<RailPrefsResponse>("/api/rail-prefs", { signal: AbortSignal.timeout?.(8_000) });
-export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden">): Promise<RailPrefsResponse> =>
-  apiPut<RailPrefsResponse>("/api/rail-prefs", { v: 1, order: p.order, hidden: p.hidden }, { keepalive: false });
+export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides">): Promise<RailPrefsResponse> =>
+  apiPut<RailPrefsResponse>(
+    "/api/rail-prefs",
+    { v: 1, order: p.order, hidden: p.hidden, ...(p.overrides !== undefined ? { overrides: p.overrides } : {}) },
+    { keepalive: false },
+  );
+export async function uploadRailAvatar(
+  agent: string,
+  file: Blob,
+  filename = "avatar.webp",
+  opts: { retry?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<RailAvatarUploadResponse> {
+  const f = opts.fetchImpl ?? fetch;
+  const form = new FormData();
+  form.set("agent", agent);
+  form.set("file", file, filename);
+  const res = await f("/api/rail-avatar", {
+    method: "POST",
+    headers: { "X-SwipeDeck-Token": getToken() },
+    body: form,
+    credentials: "same-origin",
+  });
+  const data = (await res.json().catch(() => null)) as (Omit<Partial<RailAvatarUploadResponse>, "ok"> & Json) | null;
+  if (res.status === 403 && data?.code === "csrf" && (opts.retry ?? true)) {
+    await refreshToken(f);
+    return uploadRailAvatar(agent, file, filename, { ...opts, retry: false });
+  }
+  if (!res.ok || data?.ok === false) throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, data?.code);
+  if (!data || typeof data.avatarId !== "string" || typeof data.avatarUrl !== "string" || !data.prefs) {
+    throw new ApiError("Invalid response", 502);
+  }
+  return data as RailAvatarUploadResponse;
+}
+export const deleteRailAvatar = (agent: string): Promise<RailPrefsResponse> =>
+  apiPost<RailPrefsResponse>("/api/rail-avatar/delete", { agent }, { keepalive: false });
 export const postTestCard = (practice?: "ja" | "en"): Promise<TestCardResponse> =>
   apiPost<TestCardResponse>(practice ? "/api/test-card?practice=" + practice : "/api/test-card", {});
 export const postDecide = (p: DecisionPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/decide", p);

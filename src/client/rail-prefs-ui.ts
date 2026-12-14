@@ -1,18 +1,31 @@
-// Settings UI & server-sync controller for Bot / External Agent rail order and visibility.
-// Supports touch & mouse drag-and-drop via Pointer Events on a dedicated 44x44px left-edge grip
-// handle (preserving vertical sheet scroll everywhere else), plus ArrowUp/ArrowDown keyboard reorder.
+// Settings UI & server-sync controller for Bot / Agent rail order, visibility, display name, and avatar image.
+// Supports touch & mouse drag-and-drop via Pointer Events on a dedicated 44x44px left-edge grip handle
+// (preserving native vertical sheet scroll everywhere else), ArrowUp/ArrowDown keyboard reorder,
+// and an inline per-row editor for customizing display names and square-cropped avatar images.
 
 import {
+  cloneOverrides,
   cloneRailPrefs,
   defaultRailPrefs,
   moveRailAgent,
+  normalizeAgentKey,
+  RAIL_AVATAR_MAX_BYTES,
+  RAIL_DISPLAY_NAME_MAX,
   reorderRailAgent,
+  sanitizeDisplayName,
   sanitizeRailPrefs,
   toggleRailAgentHidden,
+  type RailAgentOverride,
   type RailPrefs,
 } from "../shared/rail-prefs";
-import { fetchRailPrefs, putRailPrefs } from "./api";
-import { avatarImg } from "./avatars";
+import { ApiError, deleteRailAvatar, fetchRailPrefs, putRailPrefs, uploadRailAvatar } from "./api";
+import {
+  avatarImg,
+  avatarUrl,
+  hasCustomAgentAvatar,
+  resolveAgentDisplayName,
+  setDemoLocalAvatar,
+} from "./avatars";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
 import type { DeckState } from "./state";
@@ -20,6 +33,8 @@ import type { DeckState } from "./state";
 export interface RailPrefsUiDeps {
   state: DeckState;
   fx: Fx;
+  /** True in isolated demo preview: edits remain in memory and never write to server files. */
+  isDemo?: () => boolean;
   onChange: () => void;
 }
 
@@ -48,8 +63,9 @@ interface DragSession {
   listTop: number;
   rows: DragRowMetric[];
   indicator: HTMLElement;
-  moved: boolean;
 }
+
+const AVATAR_RESIZE_MAX_PX = 256;
 
 /** Crisp 6-dot tactile grip handle icon (DOM NS only, zero innerHTML). */
 function gripIcon(): SVGSVGElement {
@@ -71,6 +87,123 @@ function gripIcon(): SVGSVGElement {
   return svg;
 }
 
+/** Minimal pencil edit icon (DOM NS only, zero innerHTML). */
+function pencilIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "rp-edit-icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", "M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z");
+  svg.appendChild(p);
+  return svg;
+}
+
+function isRejectedAvatarFile(file: File): boolean {
+  const mime = (file.type || "").toLowerCase();
+  const name = (file.name || "").toLowerCase();
+  if (mime === "image/svg+xml" || mime === "image/gif" || mime.startsWith("text/")) return true;
+  if (/\.(svg|svgz|html?|gif|txt|js|json)$/i.test(name)) return true;
+  if (mime && mime !== "image/png" && mime !== "image/jpeg" && mime !== "image/jpg" && mime !== "image/webp") return true;
+  return false;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("read_failed")));
+    reader.onerror = () => reject(new Error("read_failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob((b) => resolve(b), mime, quality);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Center-crops and scales mobile photos to at most 256x256 (WebP, fallback PNG) so 3-8MB phone
+ * camera photos upload quickly and cleanly. Falls back safely to the original raster file when
+ * canvas decoding is unavailable. Server-side magic-byte checks remain the final authority.
+ */
+async function prepareAvatarUpload(file: File): Promise<{ ok: true; blob: Blob; filename: string } | { ok: false; errorKey: string }> {
+  if (isRejectedAvatarFile(file)) return { ok: false, errorKey: "railPrefs.avatarInvalid" };
+  if (file.size === 0) return { ok: false, errorKey: "railPrefs.avatarInvalid" };
+
+  try {
+    let source: ImageBitmap | HTMLImageElement;
+    let sw = 0;
+    let sh = 0;
+    let cleanup = () => {};
+
+    if (typeof createImageBitmap === "function") {
+      const bmp = await createImageBitmap(file);
+      source = bmp;
+      sw = bmp.width;
+      sh = bmp.height;
+      cleanup = () => bmp.close();
+    } else if (typeof Image !== "undefined" && typeof URL.createObjectURL === "function") {
+      const url = URL.createObjectURL(file);
+      cleanup = () => URL.revokeObjectURL(url);
+      source = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = () => reject(new Error("decode_failed"));
+        im.src = url;
+      });
+      sw = source.naturalWidth;
+      sh = source.naturalHeight;
+    } else {
+      throw new Error("no_decoder");
+    }
+
+    try {
+      if (sw > 0 && sh > 0 && typeof document !== "undefined") {
+        const side = Math.min(sw, sh);
+        const sx = Math.floor((sw - side) / 2);
+        const sy = Math.floor((sh - side) / 2);
+        const target = Math.max(1, Math.min(AVATAR_RESIZE_MAX_PX, side));
+        const canvas = document.createElement("canvas");
+        canvas.width = target;
+        canvas.height = target;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(source, sx, sy, side, side, 0, 0, target, target);
+          const webp = await canvasToBlob(canvas, "image/webp", 0.9);
+          if (webp && webp.size > 0 && webp.size <= RAIL_AVATAR_MAX_BYTES && webp.type === "image/webp") {
+            return { ok: true, blob: webp, filename: "avatar.webp" };
+          }
+          const png = await canvasToBlob(canvas, "image/png");
+          if (png && png.size > 0 && png.size <= RAIL_AVATAR_MAX_BYTES) {
+            return { ok: true, blob: png, filename: "avatar.png" };
+          }
+        }
+      }
+    } finally {
+      cleanup();
+    }
+  } catch {
+    /* fall through to original file fallback */
+  }
+
+  if (file.size > RAIL_AVATAR_MAX_BYTES) return { ok: false, errorKey: "railPrefs.avatarTooLarge" };
+  return { ok: true, blob: file, filename: file.name || "avatar.png" };
+}
+
 export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   const listEl = document.getElementById("railPrefsList");
   const resetBtn = document.getElementById("railPrefsReset") as HTMLButtonElement | null;
@@ -78,12 +211,18 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
 
   let lastConfirmed: RailPrefs = defaultRailPrefs();
   let saveInFlight = false;
-  let queuedPayload: { order: string[]; hidden: string[] } | null = null;
+  let queuedPayload: { order: string[]; hidden: string[]; overrides?: Record<string, RailAgentOverride> } | null = null;
   let editGeneration = 0;
   let statusTimer: number | null = null;
   let lastRenderKey = "";
   let activeDrag: DragSession | null = null;
   let deferredRender = false;
+  let expandedAgent: string | null = null;
+  let draftName: string | null = null;
+  let editError = "";
+  let avatarBusy = false;
+
+  const isDemoMode = () => deps.isDemo?.() === true;
 
   function setStatus(message: string, isError = false, autoClearMs = 2400): void {
     if (!statusEl) return;
@@ -104,14 +243,19 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     }
   }
 
-  function applyPrefs(next: RailPrefs, confirmed: boolean): void {
+  function applyPrefs(next: RailPrefs, confirmed: boolean, forceRender = false): void {
     if (confirmed) lastConfirmed = cloneRailPrefs(next);
     deps.state.setRailPrefs(next);
     deps.onChange();
-    render();
+    lastRenderKey = "";
+    render(forceRender);
   }
 
   async function flushSave(): Promise<void> {
+    if (isDemoMode()) {
+      queuedPayload = null;
+      return;
+    }
     if (saveInFlight) return;
     saveInFlight = true;
     try {
@@ -124,9 +268,17 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
         if (clean.ok) {
           lastConfirmed = cloneRailPrefs(clean.prefs);
           if (sentGen === editGeneration && !queuedPayload) {
+            const cur = deps.state.railPrefs;
+            const unchanged =
+              JSON.stringify(cur.order) === JSON.stringify(clean.prefs.order) &&
+              JSON.stringify(cur.hidden) === JSON.stringify(clean.prefs.hidden) &&
+              JSON.stringify(cur.overrides ?? null) === JSON.stringify(clean.prefs.overrides ?? null);
             deps.state.setRailPrefs(clean.prefs);
-            deps.onChange();
-            render();
+            if (!unchanged) {
+              deps.onChange();
+              lastRenderKey = "";
+              render();
+            }
           }
         }
       }
@@ -135,6 +287,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       queuedPayload = null;
       deps.state.setRailPrefs(lastConfirmed);
       deps.onChange();
+      lastRenderKey = "";
       render();
       setStatus(t("railPrefs.saveError"), true, 4000);
     } finally {
@@ -142,13 +295,32 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     }
   }
 
-  function commitLocal(order: string[], hidden: string[], statusMsg?: string): void {
+  function commitLocal(
+    order: string[],
+    hidden: string[],
+    opts: { overrides?: Record<string, RailAgentOverride>; includeOverrides?: boolean; statusMsg?: string } = {},
+  ): void {
     editGeneration++;
-    const optimistic: RailPrefs = { v: 1, order: order.slice(), hidden: hidden.slice(), updatedAt: Date.now() };
-    applyPrefs(optimistic, false);
+    const nextOverrides = opts.includeOverrides ? cloneOverrides(opts.overrides) : cloneOverrides(deps.state.railPrefs.overrides);
+    const optimistic: RailPrefs = {
+      v: 1,
+      order: order.slice(),
+      hidden: hidden.slice(),
+      ...(nextOverrides ? { overrides: nextOverrides } : {}),
+      updatedAt: Date.now(),
+    };
+    applyPrefs(optimistic, isDemoMode());
     deps.fx.lockTick();
-    if (statusMsg) setStatus(statusMsg, false, 2000);
-    queuedPayload = { order: optimistic.order, hidden: optimistic.hidden };
+    if (opts.statusMsg) setStatus(opts.statusMsg, false, 2000);
+    if (isDemoMode()) {
+      if (!opts.statusMsg) setStatus(t("railPrefs.saved"), false, 2000);
+      return;
+    }
+    queuedPayload = {
+      order: optimistic.order,
+      hidden: optimistic.hidden,
+      ...(opts.includeOverrides ? { overrides: nextOverrides ?? {} } : {}),
+    };
     void flushSave();
   }
 
@@ -172,8 +344,137 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     btn?.focus({ preventScroll: true });
   }
 
-  function resetAll(): void {
-    commitLocal([], [], t("railPrefs.resetDone"));
+  /** Resets order & visibility only; preserves per-agent displayName and custom avatar overrides. */
+  function resetOrderAndVisibility(): void {
+    commitLocal([], [], { statusMsg: t("railPrefs.resetDone") });
+  }
+
+  // -------------------------------------------------------------------------
+  // Inline Editor: Display Name & Custom Avatar
+  // -------------------------------------------------------------------------
+  function toggleEditor(agentName: string): void {
+    editError = "";
+    if (expandedAgent === agentName) {
+      expandedAgent = null;
+      draftName = null;
+    } else {
+      expandedAgent = agentName;
+      const ov = deps.state.railPrefs.overrides?.[normalizeAgentKey(agentName)];
+      draftName = ov?.displayName ?? "";
+    }
+    lastRenderKey = "";
+    render(true);
+    if (expandedAgent) {
+      const input = listEl?.querySelector<HTMLInputElement>(`[data-testid="rail-pref-name-input-${CSS.escape(agentName)}"]`);
+      input?.focus({ preventScroll: true });
+    }
+  }
+
+  function saveDisplayName(agentName: string, rawInput: string): void {
+    const cleaned = sanitizeDisplayName(rawInput);
+    const key = normalizeAgentKey(agentName);
+    const nextOverrides = cloneOverrides(deps.state.railPrefs.overrides) ?? {};
+    const existing = nextOverrides[key] ?? {};
+    if (cleaned && cleaned !== agentName) {
+      nextOverrides[key] = { ...existing, displayName: cleaned };
+    } else if (existing.avatarId) {
+      nextOverrides[key] = { avatarId: existing.avatarId, ...(existing.avatarUpdatedAt ? { avatarUpdatedAt: existing.avatarUpdatedAt } : {}) };
+    } else {
+      delete nextOverrides[key];
+    }
+    editError = "";
+    expandedAgent = null;
+    draftName = null;
+    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, {
+      overrides: nextOverrides,
+      includeOverrides: true,
+      statusMsg: t("railPrefs.overrideSaved"),
+    });
+  }
+
+  async function handleAvatarSelected(agentName: string, file: File): Promise<void> {
+    if (avatarBusy) return;
+    avatarBusy = true;
+    editError = "";
+    lastRenderKey = "";
+    render(true);
+    try {
+      const prepared = await prepareAvatarUpload(file);
+      if (!prepared.ok) {
+        editError = t(prepared.errorKey);
+        return;
+      }
+      if (isDemoMode()) {
+        const dataUrl = await blobToDataUrl(prepared.blob);
+        setDemoLocalAvatar(agentName, dataUrl);
+        deps.fx.lockTick();
+        deps.onChange();
+        setStatus(t("railPrefs.avatarSaved"), false, 2000);
+        return;
+      }
+      const res = await uploadRailAvatar(agentName, prepared.blob, prepared.filename);
+      const clean = sanitizeRailPrefs(res.prefs);
+      if (clean.ok) {
+        editGeneration++;
+        applyPrefs(clean.prefs, true, true);
+        deps.fx.lockTick();
+        setStatus(t("railPrefs.avatarSaved"), false, 2000);
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 413) editError = t("railPrefs.avatarTooLarge");
+      else if (e instanceof ApiError && (e.status === 415 || e.status === 400)) editError = t("railPrefs.avatarInvalid");
+      else editError = t("railPrefs.saveError");
+    } finally {
+      avatarBusy = false;
+      lastRenderKey = "";
+      render(true);
+    }
+  }
+
+  async function handleAvatarReset(agentName: string): Promise<void> {
+    if (avatarBusy) return;
+    avatarBusy = true;
+    editError = "";
+    try {
+      if (isDemoMode()) {
+        setDemoLocalAvatar(agentName, null);
+        deps.fx.lockTick();
+        deps.onChange();
+        setStatus(t("railPrefs.avatarReset"), false, 2000);
+        return;
+      }
+      const res = await deleteRailAvatar(agentName);
+      const clean = sanitizeRailPrefs(res.prefs);
+      if (clean.ok) {
+        editGeneration++;
+        applyPrefs(clean.prefs, true, true);
+        deps.fx.lockTick();
+        setStatus(t("railPrefs.avatarReset"), false, 2000);
+      }
+    } catch {
+      editError = t("railPrefs.saveError");
+    } finally {
+      avatarBusy = false;
+      lastRenderKey = "";
+      render(true);
+    }
+  }
+
+  function resetSingleAgentOverride(agentName: string): void {
+    const key = normalizeAgentKey(agentName);
+    if (isDemoMode()) {
+      setDemoLocalAvatar(agentName, null);
+    }
+    const nextOverrides = cloneOverrides(deps.state.railPrefs.overrides) ?? {};
+    delete nextOverrides[key];
+    editError = "";
+    expandedAgent = null;
+    draftName = null;
+    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, {
+      overrides: nextOverrides,
+      includeOverrides: true,
+      statusMsg: t("railPrefs.overrideReset"),
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -217,7 +518,6 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       item.el.style.transform = offset ? `translate3d(0, ${offset}px, 0)` : "";
     }
 
-    // Position the crisp insertion indicator line at the active target slot boundary.
     if (nextIndex === drag.startIndex) {
       drag.indicator.hidden = true;
     } else {
@@ -239,7 +539,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     window.removeEventListener("pointermove", onWindowPointerMove);
     window.removeEventListener("pointerup", onWindowPointerUp);
     window.removeEventListener("pointercancel", onWindowPointerCancel);
-    window.removeEventListener("keydown", onWindowDragKeyDown);
+    window.removeEventListener("keydown", onWindowDragKeyDown, { capture: true });
 
     try {
       if (drag.handle.hasPointerCapture?.(drag.pointerId)) {
@@ -277,7 +577,6 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     const drag = activeDrag;
     if (!drag || e.pointerId !== drag.pointerId) return;
     const dy = e.clientY - drag.startY;
-    if (!drag.moved && Math.abs(dy) >= 3) drag.moved = true;
     const nextIndex = computeTargetIndex(drag, dy);
     if (nextIndex !== drag.currentIndex) {
       drag.currentIndex = nextIndex;
@@ -310,9 +609,23 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     if (!e.isPrimary) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
-    const row = handle.closest<HTMLElement>(".rp-row");
     const agent = handle.dataset.agent;
-    if (!row || !agent) return;
+    if (!agent) return;
+
+    // Close any open inline editor cleanly before measuring row positions for drag.
+    if (expandedAgent) {
+      expandedAgent = null;
+      draftName = null;
+      editError = "";
+      lastRenderKey = "";
+      render(true);
+      const freshHandle = listEl.querySelector<HTMLButtonElement>(`[data-testid="rail-pref-handle-${CSS.escape(agent)}"]`);
+      if (!freshHandle) return;
+      handle = freshHandle;
+    }
+
+    const row = handle.closest<HTMLElement>(".rp-row");
+    if (!row) return;
 
     const rowEls = [...listEl.querySelectorAll<HTMLElement>(".rp-row")];
     if (rowEls.length < 2) return;
@@ -354,7 +667,6 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       listTop: listRect.top,
       rows,
       indicator,
-      moved: false,
     };
 
     window.addEventListener("pointermove", onWindowPointerMove);
@@ -363,25 +675,53 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     window.addEventListener("keydown", onWindowDragKeyDown, { capture: true });
   }
 
-  function render(): void {
+  function render(force = false): void {
     if (!listEl) return;
     if (activeDrag) {
       deferredRender = true;
       return;
     }
+    // Never wipe an active display-name text input on passive background re-renders while typing.
+    if (
+      !force &&
+      expandedAgent &&
+      document.activeElement instanceof HTMLInputElement &&
+      document.activeElement.type === "text" &&
+      listEl.contains(document.activeElement)
+    ) {
+      return;
+    }
+
     const entries = deps.state.allRailEntries();
-    const hasCustom = deps.state.railPrefs.order.length > 0 || deps.state.railPrefs.hidden.length > 0;
+    const hasOrderOrHidden = deps.state.railPrefs.order.length > 0 || deps.state.railPrefs.hidden.length > 0;
     if (resetBtn) {
-      resetBtn.disabled = !hasCustom;
+      resetBtn.disabled = !hasOrderOrHidden;
     }
 
     const renderKey = JSON.stringify([
       document.documentElement.lang,
-      hasCustom,
-      entries.map((e) => [e.bot.name, e.origin, e.count, e.hidden, e.temporarilyVisible, e.offline, e.bot.avatarUrl]),
+      hasOrderOrHidden,
+      expandedAgent,
+      editError,
+      avatarBusy,
+      entries.map((e) => [
+        e.bot.name,
+        resolveAgentDisplayName(e.bot.name),
+        avatarUrl(e.bot.name),
+        hasCustomAgentAvatar(e.bot.name),
+        e.count,
+        e.hidden,
+        e.temporarilyVisible,
+        e.offline,
+      ]),
     ]);
     if (renderKey === lastRenderKey) return;
     lastRenderKey = renderKey;
+
+    const focusedTestId =
+      document.activeElement instanceof HTMLElement && listEl.contains(document.activeElement)
+        ? document.activeElement.getAttribute("data-testid")
+        : null;
 
     listEl.replaceChildren();
     if (!entries.length) {
@@ -396,15 +736,24 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     const frag = document.createDocumentFragment();
     const canReorder = entries.length > 1;
     entries.forEach((entry) => {
-      const { bot, count, origin, hidden, temporarilyVisible, offline } = entry;
+      const { bot, count, hidden, temporarilyVisible, offline } = entry;
+      const displayName = resolveAgentDisplayName(bot.name);
+      const key = normalizeAgentKey(bot.name);
+      const ov = deps.state.railPrefs.overrides?.[key];
+      const customAvatar = hasCustomAgentAvatar(bot.name);
+      const hasCustomOverride = !!(ov?.displayName || customAvatar);
+      const isExpanded = expandedAgent === bot.name;
+
       const row = document.createElement("div");
-      row.className = "rp-row";
+      row.className = "rp-row" + (isExpanded ? " is-editing" : "");
       row.setAttribute("role", "listitem");
       row.setAttribute("data-testid", `rail-pref-row-${bot.name}`);
       row.dataset.agent = bot.name;
-      row.dataset.origin = origin;
       row.dataset.hidden = String(hidden);
       row.dataset.tempVisible = String(temporarilyVisible);
+
+      const mainLine = document.createElement("div");
+      mainLine.className = "rp-row-main";
 
       const handle = document.createElement("button");
       handle.type = "button";
@@ -412,9 +761,9 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       handle.dataset.rpAct = "drag";
       handle.dataset.agent = bot.name;
       handle.setAttribute("data-testid", `rail-pref-handle-${bot.name}`);
-      handle.setAttribute("aria-label", t("railPrefs.dragHandle", { agent: bot.name }));
+      handle.setAttribute("aria-label", t("railPrefs.dragHandle", { agent: displayName }));
       handle.setAttribute("aria-roledescription", t("railPrefs.sortableHandle"));
-      handle.title = t("railPrefs.dragHandle", { agent: bot.name });
+      handle.title = t("railPrefs.dragHandle", { agent: displayName });
       handle.disabled = !canReorder;
       handle.appendChild(gripIcon());
 
@@ -427,17 +776,11 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
 
       const nameEl = document.createElement("span");
       nameEl.className = "rp-name";
-      nameEl.textContent = bot.name;
+      nameEl.textContent = displayName;
+      textWrap.appendChild(nameEl);
 
       const meta = document.createElement("div");
       meta.className = "rp-meta";
-
-      const originTag = document.createElement("span");
-      originTag.className = "rp-origin";
-      originTag.dataset.origin = origin;
-      originTag.textContent = t(origin === "external" ? "railPrefs.origin.external" : "railPrefs.origin.orca");
-      meta.appendChild(originTag);
-
       if (temporarilyVisible) {
         const tempBadge = document.createElement("span");
         tempBadge.className = "rp-temp-badge";
@@ -455,16 +798,27 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
         offEl.textContent = t("rail.status.offline");
         meta.appendChild(offEl);
       }
+      if (meta.childElementCount > 0) textWrap.appendChild(meta);
 
-      textWrap.append(nameEl, meta);
       info.appendChild(textWrap);
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "rp-edit-trigger";
+      editBtn.dataset.rpAct = "edit";
+      editBtn.dataset.agent = bot.name;
+      editBtn.setAttribute("data-testid", `rail-pref-edit-${bot.name}`);
+      editBtn.setAttribute("aria-expanded", String(isExpanded));
+      editBtn.setAttribute("aria-label", t("railPrefs.editAgent", { agent: displayName }));
+      editBtn.title = t("railPrefs.editAgent", { agent: displayName });
+      editBtn.appendChild(pencilIcon());
 
       const toggleBtn = document.createElement("button");
       toggleBtn.type = "button";
       toggleBtn.className = "rp-toggle-btn";
       toggleBtn.setAttribute("role", "switch");
       toggleBtn.setAttribute("aria-checked", String(!hidden));
-      toggleBtn.setAttribute("aria-label", t("railPrefs.toggleVisibility", { agent: bot.name }));
+      toggleBtn.setAttribute("aria-label", t("railPrefs.toggleVisibility", { agent: displayName }));
       toggleBtn.dataset.rpAct = "toggle";
       toggleBtn.dataset.agent = bot.name;
       toggleBtn.setAttribute("data-testid", `rail-pref-toggle-${bot.name}`);
@@ -476,11 +830,148 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       track.appendChild(knob);
       toggleBtn.appendChild(track);
 
-      row.append(handle, info, toggleBtn);
+      mainLine.append(handle, info, editBtn, toggleBtn);
+      row.appendChild(mainLine);
+
+      if (isExpanded) {
+        const editor = document.createElement("div");
+        editor.className = "rp-editor";
+        editor.setAttribute("data-testid", `rail-pref-editor-${bot.name}`);
+
+        const avatarRow = document.createElement("div");
+        avatarRow.className = "rp-edit-avatar-row";
+        const preview = avatarImg(bot.name, "rp-edit-preview");
+        preview.setAttribute("data-testid", `rail-pref-avatar-preview-${bot.name}`);
+
+        const fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.accept = "image/png,image/jpeg,image/webp";
+        fileInput.className = "rp-file-input";
+        fileInput.setAttribute("data-testid", `rail-pref-avatar-input-${bot.name}`);
+        fileInput.addEventListener("change", () => {
+          const picked = fileInput.files?.[0];
+          fileInput.value = "";
+          if (picked) void handleAvatarSelected(bot.name, picked);
+        });
+
+        const pickBtn = document.createElement("button");
+        pickBtn.type = "button";
+        pickBtn.className = "rp-edit-btn";
+        pickBtn.setAttribute("data-testid", `rail-pref-avatar-pick-${bot.name}`);
+        pickBtn.disabled = avatarBusy;
+        pickBtn.textContent = t("railPrefs.changeAvatar");
+        pickBtn.addEventListener("click", () => fileInput.click());
+
+        avatarRow.append(preview, fileInput, pickBtn);
+
+        if (customAvatar) {
+          const resetAvBtn = document.createElement("button");
+          resetAvBtn.type = "button";
+          resetAvBtn.className = "rp-edit-btn";
+          resetAvBtn.setAttribute("data-testid", `rail-pref-avatar-reset-${bot.name}`);
+          resetAvBtn.disabled = avatarBusy;
+          resetAvBtn.textContent = t("railPrefs.resetAvatar");
+          resetAvBtn.addEventListener("click", () => void handleAvatarReset(bot.name));
+          avatarRow.appendChild(resetAvBtn);
+        }
+
+        const field = document.createElement("label");
+        field.className = "rp-edit-field";
+        const lbl = document.createElement("span");
+        lbl.className = "rp-edit-label";
+        lbl.textContent = t("railPrefs.editNameLabel");
+
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.className = "rp-name-input";
+        nameInput.maxLength = RAIL_DISPLAY_NAME_MAX;
+        nameInput.autocomplete = "off";
+        nameInput.placeholder = t("railPrefs.editNamePlaceholder", { agent: bot.name });
+        nameInput.value = draftName ?? (ov?.displayName ?? "");
+        nameInput.setAttribute("data-testid", `rail-pref-name-input-${bot.name}`);
+        nameInput.addEventListener("input", () => {
+          draftName = nameInput.value;
+        });
+        nameInput.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" && !ev.isComposing) {
+            ev.preventDefault();
+            saveDisplayName(bot.name, nameInput.value);
+          } else if (ev.key === "Escape") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            expandedAgent = null;
+            draftName = null;
+            editError = "";
+            lastRenderKey = "";
+            render(true);
+          }
+        });
+        field.append(lbl, nameInput);
+
+        editor.append(avatarRow, field);
+
+        if (ov?.displayName) {
+          const origHint = document.createElement("p");
+          origHint.className = "rp-edit-orig";
+          origHint.textContent = t("railPrefs.editOriginalId", { agent: bot.name });
+          editor.appendChild(origHint);
+        }
+
+        if (editError) {
+          const errEl = document.createElement("p");
+          errEl.className = "rp-edit-error";
+          errEl.setAttribute("role", "alert");
+          errEl.setAttribute("data-testid", `rail-pref-edit-error-${bot.name}`);
+          errEl.textContent = editError;
+          editor.appendChild(errEl);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "rp-edit-actions";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "rp-edit-btn rp-edit-save";
+        saveBtn.setAttribute("data-testid", `rail-pref-edit-save-${bot.name}`);
+        saveBtn.textContent = t("railPrefs.saveEdit");
+        saveBtn.addEventListener("click", () => saveDisplayName(bot.name, nameInput.value));
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "rp-edit-btn";
+        cancelBtn.setAttribute("data-testid", `rail-pref-edit-cancel-${bot.name}`);
+        cancelBtn.textContent = t("railPrefs.cancelEdit");
+        cancelBtn.addEventListener("click", () => {
+          expandedAgent = null;
+          draftName = null;
+          editError = "";
+          lastRenderKey = "";
+          render(true);
+        });
+
+        actions.append(saveBtn, cancelBtn);
+
+        if (hasCustomOverride) {
+          const resetOneBtn = document.createElement("button");
+          resetOneBtn.type = "button";
+          resetOneBtn.className = "rp-edit-btn rp-edit-reset-one";
+          resetOneBtn.setAttribute("data-testid", `rail-pref-edit-reset-${bot.name}`);
+          resetOneBtn.textContent = t("railPrefs.resetAgent");
+          resetOneBtn.addEventListener("click", () => resetSingleAgentOverride(bot.name));
+          actions.appendChild(resetOneBtn);
+        }
+
+        editor.appendChild(actions);
+        row.appendChild(editor);
+      }
+
       frag.appendChild(row);
     });
 
     listEl.appendChild(frag);
+    if (focusedTestId) {
+      listEl.querySelector<HTMLElement>(`[data-testid="${CSS.escape(focusedTestId)}"]`)?.focus({ preventScroll: true });
+    }
   }
 
   listEl?.addEventListener("pointerdown", (e) => {
@@ -490,10 +981,12 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   });
 
   listEl?.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rp-act="toggle"]');
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rp-act="toggle"], [data-rp-act="edit"]');
     if (!btn || btn.disabled) return;
     const agent = btn.dataset.agent;
-    if (agent) toggleAgent(agent);
+    if (!agent) return;
+    if (btn.dataset.rpAct === "toggle") toggleAgent(agent);
+    else if (btn.dataset.rpAct === "edit") toggleEditor(agent);
   });
 
   listEl?.addEventListener("keydown", (e) => {
@@ -508,16 +1001,20 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
 
   resetBtn?.addEventListener("click", () => {
     if (resetBtn.disabled) return;
-    resetAll();
+    resetOrderAndVisibility();
   });
 
   async function syncFromServer(): Promise<void> {
+    if (isDemoMode()) return;
     const startedGen = editGeneration;
     try {
       const res = await fetchRailPrefs();
       if (saveInFlight || queuedPayload || startedGen !== editGeneration) return;
       const clean = sanitizeRailPrefs(res.prefs);
       if (!clean.ok) return;
+      if (lastConfirmed.updatedAt > 0 && clean.prefs.updatedAt > 0 && clean.prefs.updatedAt < lastConfirmed.updatedAt) {
+        return;
+      }
       applyPrefs(clean.prefs, true);
     } catch {
       /* keep current in-memory prefs if server fetch fails transiently */
@@ -525,16 +1022,23 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   }
 
   function applyQueuePrefs(raw: unknown): void {
-    if (saveInFlight || queuedPayload) return;
+    if (isDemoMode() || saveInFlight || queuedPayload) return;
     const clean = sanitizeRailPrefs(raw);
     if (!clean.ok) return;
+    if (lastConfirmed.updatedAt > 0 && clean.prefs.updatedAt > 0 && clean.prefs.updatedAt < lastConfirmed.updatedAt) {
+      return;
+    }
     const same =
       clean.prefs.updatedAt === lastConfirmed.updatedAt &&
       JSON.stringify(clean.prefs.order) === JSON.stringify(lastConfirmed.order) &&
-      JSON.stringify(clean.prefs.hidden) === JSON.stringify(lastConfirmed.hidden);
+      JSON.stringify(clean.prefs.hidden) === JSON.stringify(lastConfirmed.hidden) &&
+      JSON.stringify(clean.prefs.overrides ?? null) === JSON.stringify(lastConfirmed.overrides ?? null);
     lastConfirmed = cloneRailPrefs(clean.prefs);
     deps.state.setRailPrefs(clean.prefs);
-    if (!same) render();
+    if (!same) {
+      lastRenderKey = "";
+      render();
+    }
   }
 
   return { render, syncFromServer, applyQueuePrefs };

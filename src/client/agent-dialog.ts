@@ -1,7 +1,7 @@
 import { CHAT_TEXT_MAX, type AgentThread, type ChatChannel, type ChatMessage, type ChatQuery, type ChatReceipt, type ChatSend } from "../shared/agent-chat";
 import type { Card, HistoryResponse } from "../shared/types";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
-import { avatarImg } from "./avatars";
+import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { $ } from "./dom";
 import { t } from "./i18n";
@@ -100,12 +100,12 @@ export function initAgentDialog(d: DialogOptions) {
     inputWrap.classList.toggle("is-offline-readonly", offlineExt);
     if (offlineExt) dialog.dataset.offlineExternal = "true";
     else delete dialog.dataset.offlineExternal;
-    const agent = origin?.agent ?? "";
+    const agent = origin?.agent ? resolveAgentDisplayName(origin.agent) : "";
     draft.placeholder = offlineExt ? t("chat.offlineDraftPlaceholder") : t("chat.draft",{agent});
     draft.setAttribute("aria-label",draft.placeholder);
     send.setAttribute("aria-label",t("chat.send",{agent}));
     send.title = t("chat.send",{agent}) + " · " + t("chat.keyboard");
-    if (offlineExt) status.textContent = t("chat.offlineExternalStatus");
+    if (offlineExt) status.textContent = t("chat.offlineReadOnlyStatus");
     else if (key && uncertain.has(key)) status.textContent = t("chat.unknown");
     else if (target?.state === "paused") status.textContent = t("chat.paused");
     else if (target?.state === "offline" || (!target && data?.unavailable)) status.textContent = t("chat.offline");
@@ -304,7 +304,7 @@ export function initAgentDialog(d: DialogOptions) {
     origin = {agent,cardId:card?.id,eventId:card?.eventId};
     history = false;
     viewing = d.demo() ? "sample" : "live";
-    $("agentName").textContent = agent;
+    $("agentName").textContent = resolveAgentDisplayName(agent);
     $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
     $("agentMessages").setAttribute("aria-pressed","true");
     $("agentHistory").setAttribute("aria-pressed","false");
