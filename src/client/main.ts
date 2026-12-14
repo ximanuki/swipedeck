@@ -45,7 +45,7 @@ import { initReader } from "./reader";
 import { bindSheetPull, initEvidence } from "./sheets/mobile";
 import { initNavigator } from "./navigator";
 import { showLatestReceipt } from "./codex-receipt";
-import { initHistorySheet, openAgentHistoryDetail, openHistory, updateHistoryReceipts } from "./sheets/history";
+import { closeHistoryTextPreview, initHistorySheet, openAgentHistoryDetail, openHistory, updateHistoryReceipts } from "./sheets/history";
 import { latestUnreadChannelForAgent } from "../shared/chat-unread";
 import { createChatUnreadController } from "./chat-unread";
 import { renderLedBar, updateRailFade } from "./rail";
@@ -562,7 +562,7 @@ function commentAnswersDraft(body: DecisionPayload): string {
 
 const drawer = new VoiceDrawer(
   drawerElements(),
-  (s) => (drawer.mode === "answer" ? submitAnswerComment(drawer.target, mergeNote(s.chips, s.text)) : submitComment(drawer.target, s.text, s.chips)),
+  (s) => (drawer.mode === "answer" ? submitAnswerComment(drawer.target, mergeNote(s.chips, s.text)) : submitComment(drawer.target, s.text, s.chips, s.attachmentIds)),
   () => {},
   (noteText) => {
     // The memo belongs to the snapshotted card, never to whatever card is in view now.
@@ -695,7 +695,7 @@ const settingsBackdrop = initSettingsSheet({
   },
   onSettingsSync: () => railPrefsUi.render(),
 });
-const historyBackdrop = initHistorySheet();
+const historyBackdrop = initHistorySheet({ openMedia: openChatMedia });
 initThemeEditor(fx);
 const conversations = initAgentDialog({
   state, demo: () => summaryMode === "demo",
@@ -1113,7 +1113,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
  * Sends the drawer's comment to its snapshotted target only. Returns false (drawer stays open, draft
  * intact, inline notice shown) when that card left the queue or now carries a different ask.
  */
-function submitComment(target: TargetSnapshot | null, text: string, chips: string[]): boolean {
+function submitComment(target: TargetSnapshot | null, text: string, chips: string[], attachmentIds: string[] = []): boolean {
   if (!target) return false;
   const status = statusOf(target);
   if (status !== "live") {
@@ -1124,12 +1124,21 @@ function submitComment(target: TargetSnapshot | null, text: string, chips: strin
   const inFs = fs.isOpen;
   const entry = state.take("comment", null, target.cardId);
   if (!entry) return false;
-  fx.stamp(t("main.commentSent"), "var(--ink-primary)", chips[0] ?? text.slice(0, 24));
+  const stampSub = chips[0] ?? (text.slice(0, 24) || (attachmentIds.length ? t("chat.attachList") : ""));
+  fx.stamp(t("main.commentSent"), "var(--ink-primary)", stampSub);
   fx.tone("slam");
   fx.tone("combo", state.combo);
   fx.vibrate(24);
   fx.say("note");
-  const body: CommentPayload = { ...payloadTarget(target), text, chips, mode: "live", confirmLive: true, requestId: newRequestId() };
+  const body: CommentPayload = {
+    ...payloadTarget(target),
+    text,
+    chips,
+    ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+    mode: "live",
+    confirmLive: true,
+    requestId: newRequestId(),
+  };
   const questionContext = questionContextOf(target);
   if (questionContext) body.questionContext = questionContext;
   entry.pendingId = undoQ.schedule({
@@ -1463,7 +1472,9 @@ bindDeckKeys({
     else if (!holdBackdrop.hidden) closeHold();
     else if (!clarifyBackdrop.hidden) closeClarifySheet();
     else if (!lexBackdrop.hidden) hideSheet(lexBackdrop);
-    else if (!historyBackdrop.hidden) hideSheet(historyBackdrop);
+    else if (!historyBackdrop.hidden) {
+      if (!closeHistoryTextPreview()) hideSheet(historyBackdrop);
+    }
     else if (!settingsBackdrop.hidden) closeSettings();
     else if (!origBackdrop.hidden) closeOriginal();
   },

@@ -1,6 +1,7 @@
 // Shared types between the Bun server and the browser client.
 // Keep this file free of runtime imports so both sides can use it.
 
+import type { ChatAttachment } from "./agent-chat";
 import type { RailPrefs } from "./rail-prefs";
 
 /** How a card's 4 edges are assigned. */
@@ -367,6 +368,8 @@ export interface CommentPayload extends TargetExpectation {
   confirmLive?: boolean;
   /** Multi-question cards: the question on screen when the comment drawer opened (omitted otherwise). */
   questionContext?: QuestionContext;
+  /** Uploaded attachment IDs (max 6, 32-hex each) validated server-side. */
+  attachmentIds?: string[];
   /** Idempotency key (REQUEST_ID_RE): a retry with the same key never sends twice. */
   requestId?: string;
 }
@@ -513,6 +516,8 @@ export interface HistoryCardSnapshot {
   questions?: HistorySnapshotQuestion[];
   links?: HistorySnapshotLink[];
   note?: string;
+  /** Path-free attachment metadata attached to an owner comment. */
+  attachments?: ChatAttachment[];
 }
 
 /** Where a history detail payload came from (`GET /api/history/:id`). */
@@ -535,6 +540,8 @@ export interface HistoryRecord {
   requestId?: string;
   /** Persisted original card snapshot (stripped from `GET /api/history` list responses). */
   snapshot?: HistoryCardSnapshot;
+  /** Path-free attachment metadata for comment entries (never contains filesystem paths). */
+  attachments?: ChatAttachment[];
   /** Lightweight hint on `GET /api/history` rows indicating detail/original lookup availability. */
   hasDetail?: boolean;
 }

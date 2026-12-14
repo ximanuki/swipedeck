@@ -1,7 +1,8 @@
 // The offline preview (SWIPEDECK_DEMO=1) as a card source: the built-in sample deck. Answers follow the
 // LIVE rules (answers, 押さえて確定, sequences) but are only logged; nothing is ever sent to a bot.
 
-import { buildDecisionMessage, checkDecisionShape, formatClarifyMessage } from "../card-core";
+import { attachmentOnlyCommentText, buildDecisionMessage, checkDecisionShape, formatClarifyMessage } from "../card-core";
+import type { ResolvedChatAttachment } from "../chat-attachments";
 import type { OrcaAdapter } from "../orca-adapter";
 import { buildSandboxDeck, SANDBOX_BOTS } from "../sandbox-deck";
 import type { Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult } from "../../shared/types";
@@ -67,10 +68,12 @@ export class SandboxProvider implements QueueProvider {
     return { result, request, card };
   }
 
-  async comment(p: CommentPayload): Promise<DispatchResult> {
+  async comment(p: CommentPayload, attachments: readonly ResolvedChatAttachment[] = []): Promise<DispatchResult> {
     const sp: CommentPayload = { ...p, mode: "sandbox" };
-    const result = await this.adapter.dispatchComment(sp, "sandbox");
-    this.log.push({ kind: "comment", cardId: String(sp.cardId), at: Date.now(), detail: String(sp.text).slice(0, 80) });
+    const result = await this.adapter.dispatchComment(sp, "sandbox", attachments);
+    const trimmed = String(sp.text ?? "").trim();
+    const detail = trimmed ? trimmed.slice(0, 80) : attachments.length ? attachmentOnlyCommentText(attachments.length) : "";
+    this.log.push({ kind: "comment", cardId: String(sp.cardId), at: Date.now(), detail });
     return result;
   }
 }

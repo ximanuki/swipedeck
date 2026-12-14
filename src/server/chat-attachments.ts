@@ -26,6 +26,7 @@ import { extname, join } from "node:path";
 import {
   CHAT_ATTACH_ID_RE,
   CHAT_ATTACH_IMAGE_MAX_BYTES,
+  CHAT_ATTACH_MAX_COUNT,
   CHAT_ATTACH_PDF_MAX_BYTES,
   CHAT_ATTACH_TEXT_MAX_BYTES,
   type ChatAttachment,
@@ -254,26 +255,106 @@ export function validateAttachmentUpload(input: {
   return { spec, safeName: sanitizeAttachmentName(rawLeaf, spec.ext) };
 }
 
+/** Strictly validates an optional `attachmentIds` array (32-hex IDs, unique, capped at CHAT_ATTACH_MAX_COUNT). */
+export function parseAttachmentIds(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new DispatchError("bad_attachments", "attachmentIds must be an array", 400);
+  if (value.length > CHAT_ATTACH_MAX_COUNT) {
+    throw new DispatchError("too_many_attachments", `at most ${CHAT_ATTACH_MAX_COUNT} attachments per message`, 400);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !CHAT_ATTACH_ID_RE.test(entry) || seen.has(entry)) {
+      throw new DispatchError("bad_attachments", "invalid attachment id", 400);
+    }
+    seen.add(entry);
+    out.push(entry);
+  }
+  return out;
+}
+
+/** Resolves validated attachment IDs against the store; throws 400 when missing, expired, or unavailable. */
+export function resolveAttachmentIds(
+  ids: readonly string[],
+  store: ChatAttachmentStore | null,
+): ResolvedChatAttachment[] {
+  if (ids.length === 0) return [];
+  if (!store) throw new DispatchError("attachments_unavailable", "attachments unavailable", 400);
+  const resolved: ResolvedChatAttachment[] = [];
+  for (const attId of ids) {
+    const item = store.resolve(attId);
+    if (!item) throw new DispatchError("unknown_attachment", "attachment not found or expired", 400);
+    resolved.push(item);
+  }
+  return resolved;
+}
+
 /** Public view of an attachment returned to the browser. Never contains filesystem paths. */
-export function attachmentView(item: Pick<StoredChatAttachment, "id" | "name" | "mime" | "kind" | "size">): ChatAttachment {
+export function attachmentView(
+  item: Pick<StoredChatAttachment, "id" | "name" | "mime" | "kind" | "size">,
+  baseUrl = "/api/agent/attachment",
+): ChatAttachment {
   return {
     id: item.id,
     name: item.name,
     mime: item.mime,
     kind: item.kind,
     size: item.size,
-    url: `/api/agent/attachment/${item.id}`,
+    url: `${baseUrl}/${item.id}`,
   };
+}
+
+/** Validates and sanitizes an untrusted attachment metadata array (e.g. from persisted JSON). Never keeps paths. */
+export function sanitizeAttachmentList(raw: unknown): ChatAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChatAttachment[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (out.length >= CHAT_ATTACH_MAX_COUNT) break;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const r = entry as Record<string, unknown>;
+    if (typeof r.id !== "string" || !CHAT_ATTACH_ID_RE.test(r.id) || seen.has(r.id)) continue;
+    if (typeof r.name !== "string" || r.name.length === 0 || r.name.length > 160) continue;
+    if (typeof r.mime !== "string" || r.mime.length === 0 || r.mime.length > 80) continue;
+    if (r.kind !== "image" && r.kind !== "pdf" && r.kind !== "text") continue;
+    if (typeof r.size !== "number" || !Number.isInteger(r.size) || r.size <= 0) continue;
+    const allowedAgentUrl = `/api/agent/attachment/${r.id}`;
+    const allowedCommentUrl = `/api/comment/attachment/${r.id}`;
+    const url =
+      r.url === allowedCommentUrl
+        ? allowedCommentUrl
+        : r.url === allowedAgentUrl || r.url === undefined
+          ? allowedAgentUrl
+          : null;
+    if (!url) continue;
+    seen.add(r.id);
+    out.push({
+      id: r.id,
+      name: sanitizeAttachmentName(r.name, ""),
+      mime: r.mime,
+      kind: r.kind,
+      size: r.size,
+      url,
+    });
+  }
+  return out;
+}
+
+/** Formats the `[添付ファイル]` block for Orca handoff / chat wire text (with local paths for `read_file`). */
+export function formatAttachmentWireBlock(resolved: readonly ResolvedChatAttachment[]): string {
+  if (!resolved.length) return "";
+  const lines = resolved.map((a) => {
+    const loc = a.realPath ?? `attachment:${a.id}${a.ext}`;
+    return `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${loc}`;
+  });
+  return `[添付ファイル]\n${lines.join("\n")}`;
 }
 
 /** Builds the server-only wire text sent to Orca Bot (clean user text + local attachment paths). */
 export function buildWireText(userText: string, resolved: readonly ResolvedChatAttachment[]): string {
   if (!resolved.length) return userText;
-  const lines = resolved.map((a) => {
-    const loc = a.realPath ?? `attachment:${a.id}${a.ext}`;
-    return `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${loc}`;
-  });
-  const block = `[添付ファイル]\n${lines.join("\n")}`;
+  const block = formatAttachmentWireBlock(resolved);
   return userText ? `${userText}\n\n${block}` : block;
 }
 
@@ -454,7 +535,10 @@ export class ChatAttachmentStore {
   }
 
   /** Validates and stores an uploaded file, returning safe public attachment metadata. */
-  save(input: { fileName: string; declaredMime?: string; bytes: Uint8Array }): ChatAttachment {
+  save(
+    input: { fileName: string; declaredMime?: string; bytes: Uint8Array },
+    baseUrl = "/api/agent/attachment",
+  ): ChatAttachment {
     const { spec, safeName } = validateAttachmentUpload(input);
     if (input.bytes.byteLength > this.totalMaxBytes) {
       throw new DispatchError("storage_quota", "file exceeds attachment storage quota", 413);
@@ -497,7 +581,7 @@ export class ChatAttachmentStore {
       this.memoryBytes.set(id, new Uint8Array(input.bytes));
     }
 
-    return attachmentView(record);
+    return attachmentView(record, baseUrl);
   }
 
   /** Marks attachment IDs as referenced by a sent message so unreferenced cleanup spares them. */
@@ -556,8 +640,12 @@ function failResp(status: number, code: string, error: string): Response {
   return jsonResp({ ok: false, code, error }, status);
 }
 
-/** Handles `POST /api/agent/attachment` (`multipart/form-data` with field `file`). */
-export async function handleAttachmentUpload(req: Request, store: ChatAttachmentStore): Promise<Response> {
+/** Handles `POST /api/agent/attachment` or `POST /api/comment/attachment` (`multipart/form-data` with field `file`). */
+export async function handleAttachmentUpload(
+  req: Request,
+  store: ChatAttachmentStore,
+  baseUrl = "/api/agent/attachment",
+): Promise<Response> {
   const ct = (req.headers.get("content-type") ?? "").toLowerCase();
   if (!ct.startsWith("multipart/form-data")) {
     throw new DispatchError("content_type", "Content-Type must be multipart/form-data", 415);
@@ -582,11 +670,14 @@ export async function handleAttachmentUpload(req: Request, store: ChatAttachment
     throw new DispatchError("too_large", "file exceeds maximum allowed size", 413);
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const attachment = store.save({
-    fileName: file.name || "attachment",
-    declaredMime: file.type,
-    bytes,
-  });
+  const attachment = store.save(
+    {
+      fileName: file.name || "attachment",
+      declaredMime: file.type,
+      bytes,
+    },
+    baseUrl,
+  );
   return jsonResp({ ok: true, attachment }, 201);
 }
 

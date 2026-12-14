@@ -2,7 +2,7 @@
 // GET /api/history -> newest-first list of settled cards with a source badge and kind. Text only.
 
 import { isValidBotName } from "../../shared/bot-name";
-import type { HistoryKind, HistoryRecord, HistorySource } from "../../shared/types";
+import type { HistoryKind, HistoryRecord, HistorySource, MediaAsset } from "../../shared/types";
 import { receiptView } from "../codex-receipt";
 import { fetchHistory } from "../api";
 import { avatarImg, resolveAgentDisplayName } from "../avatars";
@@ -11,7 +11,8 @@ import { bindBackdropDismiss } from "../backdrop";
 import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
 import { $ } from "../dom";
 import { icon } from "../icons";
-import { closeHistoryDetail, initHistoryDetailControls, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
+import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
+export { closeHistoryTextPreview };
 import { hideSheet, onSheetHidden, registerSheet, showSheet } from "./base";
 
 const SOURCE_LABEL: Record<HistorySource, string> = { orca: "Orca", inbox: "Inbox", sandbox: "" };
@@ -248,7 +249,11 @@ export async function openAgentHistoryDetail(record: HistoryRecord, onReturn: ()
   await openHistoryDetail(record);
 }
 
-export function initHistorySheet(): HTMLElement {
+export interface HistorySheetOptions {
+  openMedia?: (agent: string, assets: MediaAsset[], startIndex: number, onClosed: () => void) => void;
+}
+
+export function initHistorySheet(opts: HistorySheetOptions = {}): HTMLElement {
   historyBackdrop = registerSheet($("historyBackdrop"));
   $("historySearch").addEventListener("input", showResults);
   $("qzHistory").addEventListener("click", () => void openHistory());
@@ -259,6 +264,19 @@ export function initHistorySheet(): HTMLElement {
       if (!agentReturnCallback) return false;
       hideSheet(historyBackdrop!);
       return true;
+    },
+    (agent, assets, startIndex) => {
+      if (!opts.openMedia || !historyBackdrop) return;
+      const body = document.getElementById("historyDetailBody");
+      const savedScroll = body?.scrollTop ?? 0;
+      const backdrop = historyBackdrop;
+      backdrop.hidden = true;
+      document.body.classList.remove("sheet-open");
+      opts.openMedia(agent, assets, startIndex, () => {
+        backdrop.hidden = false;
+        document.body.classList.add("sheet-open");
+        if (body) body.scrollTop = savedScroll;
+      });
     },
   );
   bindBackdropDismiss(historyBackdrop, () => hideSheet(historyBackdrop!));

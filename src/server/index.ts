@@ -554,9 +554,40 @@ export function createApp(opts: AppOptions = {}): App {
     railPrefs = new RailPrefsStore({ path: null, log });
   }
   const inboxDisabledReason = inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDECK_PROVIDERS)";
+  let chatAttachments: ChatAttachmentStore | null = null;
+  if (!demoMode && liveEnabled) {
+    const attachDir =
+      opts.chatAttachmentsDir !== undefined
+        ? opts.chatAttachmentsDir
+        : history.path
+          ? join(dirname(history.path), CHAT_ATTACH_DIR_NAME)
+          : null;
+    try {
+      chatAttachments = new ChatAttachmentStore({
+        dir: attachDir,
+        totalMaxBytes: opts.chatAttachmentsTotalMaxBytes,
+        log,
+      });
+    } catch (e) {
+      log(`[chat-attachments] ${(e as Error).message.slice(0, 200)}; falling back to memory`);
+      chatAttachments = new ChatAttachmentStore({
+        dir: null,
+        totalMaxBytes: opts.chatAttachmentsTotalMaxBytes,
+        log,
+      });
+    }
+  }
+  // Demo mode uses an isolated in-memory store (zero disk writes); live mode shares chatAttachments.
+  const commentAttachments: ChatAttachmentStore | null = demoMode
+    ? new ChatAttachmentStore({
+        dir: null,
+        totalMaxBytes: Math.min(opts.chatAttachmentsTotalMaxBytes ?? 32 * 1024 * 1024, 64 * 1024 * 1024),
+        log,
+      })
+    : chatAttachments;
   const providerRegistry = demoMode
-    ? new ProviderRegistry([new SandboxProvider(adapter, sandboxLog)], { history, log })
-    : new ProviderRegistry([new OrcaProvider(adapter, providers.orca), new InboxProvider(inbox, inboxDisabledReason)], { history, log, fallbackId: "orca" });
+    ? new ProviderRegistry([new SandboxProvider(adapter, sandboxLog)], { history, log, attachments: commentAttachments })
+    : new ProviderRegistry([new OrcaProvider(adapter, providers.orca), new InboxProvider(inbox, inboxDisabledReason)], { history, log, fallbackId: "orca", attachments: commentAttachments });
   function withReceipt(row: HistoryRecord): HistoryRecord {
     if (!opts.codexReceipt || row.source !== "inbox" || row.agent !== "Codex" || row.kind === "cancelled") return row;
     const r = opts.codexReceipt(row);
@@ -592,29 +623,6 @@ export function createApp(opts: AppOptions = {}): App {
   }
   // A distinct, bounded log. Answer-only APIs and demo servers cannot dispatch a message.
   const messageLog = new ChatLog(!demoMode && liveEnabled && history.path ? history.path + ".messages" : null);
-  let chatAttachments: ChatAttachmentStore | null = null;
-  if (!demoMode && liveEnabled) {
-    const attachDir =
-      opts.chatAttachmentsDir !== undefined
-        ? opts.chatAttachmentsDir
-        : history.path
-          ? join(dirname(history.path), CHAT_ATTACH_DIR_NAME)
-          : null;
-    try {
-      chatAttachments = new ChatAttachmentStore({
-        dir: attachDir,
-        totalMaxBytes: opts.chatAttachmentsTotalMaxBytes,
-        log,
-      });
-    } catch (e) {
-      log(`[chat-attachments] ${(e as Error).message.slice(0, 200)}; falling back to memory`);
-      chatAttachments = new ChatAttachmentStore({
-        dir: null,
-        totalMaxBytes: opts.chatAttachmentsTotalMaxBytes,
-        log,
-      });
-    }
-  }
   const orcaChats = providers.orca ? new OrcaChats(adapter, runner) : null;
   const agentChat = new AgentChat(messageLog, providerRegistry,
     orcaChats,
@@ -984,6 +992,12 @@ export function createApp(opts: AppOptions = {}): App {
       }
       return fail(405, "method", "method not allowed");
     }
+    if (path.startsWith("/api/inbox/attachments/")) {
+      if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed", { Allow: "GET, HEAD" });
+      if (!commentAttachments) return fail(404, "not_found", "unknown attachment id");
+      const attId = path.slice("/api/inbox/attachments/".length);
+      return serveChatAttachment(attId, req, commentAttachments);
+    }
     const m = /^\/api\/inbox\/asks\/([^/]+)(\/wait)?$/.exec(path);
     if (!m) return fail(404, "not_found", "unknown inbox route");
     const id = m[1]!;
@@ -1191,6 +1205,21 @@ export function createApp(opts: AppOptions = {}): App {
         const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
         if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, chatAttachments, pdfRenderer);
         return serveChatAttachment(rest, req, chatAttachments);
+      }
+      if (path === "/api/comment/attachment") {
+        if (method !== "POST") return fail(405, "method", "method not allowed");
+        if ((!liveEnabled && !demoMode) || !commentAttachments) return fail(403, "live_disabled", "attachments are disabled");
+        return await handleAttachmentUpload(req, commentAttachments, "/api/comment/attachment");
+      }
+      if (path.startsWith("/api/comment/attachment/")) {
+        if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
+        if ((!liveEnabled && !demoMode) || !commentAttachments) return fail(403, "live_disabled", "attachments are disabled");
+        const rest = path.slice("/api/comment/attachment/".length);
+        const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
+        if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, commentAttachments, pdfRenderer);
+        const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
+        if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, commentAttachments, pdfRenderer);
+        return serveChatAttachment(rest, req, commentAttachments);
       }
       if (method === "GET" && path === "/api/history") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
