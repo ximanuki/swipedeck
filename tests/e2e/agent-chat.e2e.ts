@@ -2,10 +2,13 @@
 // Both sides are local, use the real Inbox HTTP contract, and have no Orca runner.
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { startServer } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
+import type { RawAgentReadEntry } from "../../src/server/agent-channels";
 
 const executablePath = [process.env.SWIPEDECK_CHROME,"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((p): p is string => !!p && existsSync(p));
@@ -122,8 +125,182 @@ try {
     await p.close();
     console.log("Passed:",width,"participant, exact chat, drafts, history, one message, reply, cards preserved.");
   }
+  console.log("Passed Inbox E2E. Starting mock Orca direct-chat E2E...");
 }finally{
-  await browser.close();
   app.inbox?.dispose();
   server.stop(true);
+}
+
+// Part 2: Mock Orca direct-chat E2E (`orca agent send` + `orca agent read`, 3s auto-poll, zero recent duplication, reload persistence, zero cross-chat bleed).
+const orcaDir = mkdtempSync(join(tmpdir(), "sd-orca-chat-e2e-"));
+const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+const orcaBot = "StudioBot";
+const homeChatId = "chat-home-001";
+const sideChatId = "chat-side-002";
+const orcaItem = {
+  number: 42,
+  status: "needs-you",
+  title: "UI レビュー確認",
+  owner: { name: orcaBot },
+  chat: { id: sideChatId, title: "デザイン確認", kind: "side" },
+  question: { eventId: "ev-42", text: "この構成で進めますか？" },
+};
+let orcaEntries: RawAgentReadEntry[] = [
+  { kind: "message", role: "user", text: "PC側だけの別件メモ" },
+  { kind: "message", role: "assistant", text: "PC側だけの返答" },
+];
+let orcaState: "working" | "done" = "done";
+let lastAsked = "──── From: ORCA_SESSION_ID:other (question) ────";
+let lastSaid = "";
+let lastActivityAt = Date.now();
+const orcaCalls: string[][] = [];
+
+const orcaServer = startServer({
+  host: "127.0.0.1",
+  port: 0,
+  providers: "orca",
+  liveEnabled: true,
+  demoMode: false,
+  historyStorePath: join(orcaDir, "history.json"),
+  inboxStorePath: null,
+  lexiconPath: null,
+  demoShareEnabled: false,
+  publicUrl: null,
+  allowedHosts: ["127.0.0.1"],
+  botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+  runner: async (args) => {
+    orcaCalls.push(args);
+    switch (args.slice(0, 2).join(" ")) {
+      case "bot list":
+        return ok({ bots: [{ id: "studio-bot-1", name: orcaBot, paused: false, chats: { count: 2 } }] });
+      case "bot chats":
+        return ok({
+          bot: orcaBot,
+          chats: [
+            { id: homeChatId, title: "Home", home: true, lastActivityAt: Date.now() - 60_000, lastAsked: "別スレッドの話題", lastSaid: "別スレッドの返答" },
+            { id: sideChatId, title: "デザイン確認", home: false, lastActivityAt, lastAsked, lastSaid },
+          ],
+        });
+      case "bot item":
+        return ok(args[2] === "list" ? { items: [orcaItem], counts: { needs_you: 1 } } : { item: orcaItem, events: [] });
+      case "agent read": {
+        const id = args[2];
+        if (id === sideChatId) {
+          return ok({ orcaSessionId: sideChatId, kind: "chat", state: orcaState, entries: orcaEntries });
+        }
+        return ok({ orcaSessionId: id, kind: "chat", state: "done", entries: [] });
+      }
+      case "agent send": {
+        const textArg = args.find((a) => a.startsWith("--text=")) ?? "";
+        const sentText = textArg.slice("--text=".length);
+        // Simulate bot working first, then replying with a multiline answer after 1.1s so the 3s auto-poll catches it!
+        orcaState = "working";
+        orcaEntries = [
+          ...orcaEntries,
+          { kind: "message", role: "user", text: sentText },
+          { kind: "message", role: "assistant", text: "確認しています…" },
+        ];
+        lastAsked = sentText.replace(/\n+/g, " ");
+        lastActivityAt = Date.now() + 800;
+        setTimeout(() => {
+          const finalReply = "1行目: モバイル余白を修正しました。\n2行目: 全テストが通っています。";
+          orcaEntries = [
+            ...orcaEntries,
+            { kind: "message", role: "assistant", text: "NO_REPLY" },
+            { kind: "message", role: "assistant", text: finalReply },
+          ];
+          // Flattened single-line preview as Orca `bot chats` emits it
+          lastSaid = ("確認しています… " + finalReply).replace(/\n+/g, " ");
+          lastActivityAt = Date.now() + 800;
+          orcaState = "done";
+        }, 1100);
+        return ok({ status: "accepted", receipt: { requestId: randomUUID(), delivery: "admitted_submitted" } });
+      }
+      default:
+        throw new Error("unexpected mock Orca CLI: " + args.join(" "));
+    }
+  },
+});
+
+try {
+  const orcaRoot = orcaServer.server.url.origin;
+  for (const width of [393, 1440]) {
+    const phone = width < 600;
+    const p = await browser.newPage({
+      viewport: { width, height: phone ? 852 : 900 },
+      locale: "ja-JP",
+      isMobile: phone,
+      hasTouch: phone,
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const errors: string[] = [];
+    p.on("pageerror", (err) => errors.push(err.message));
+    p.setDefaultTimeout(10_000);
+    const hit = async (sel: string) => {
+      const el = p.locator(sel).first();
+      if (phone) await el.tap();
+      else await el.click();
+      await p.waitForTimeout(80);
+    };
+
+    await p.goto(orcaRoot + "/?theme=standard", { waitUntil: "domcontentloaded" });
+    await p.waitForSelector("body[data-ready] #card:visible");
+    await p.evaluate(() => document.fonts.ready);
+    await p.waitForTimeout(450);
+
+    await hit("#card .bot-chip");
+    await p.locator("#agentDraft:visible").waitFor();
+    assert.equal(await p.locator("#agentName").textContent(), orcaBot);
+    // Initial mail header preview must be suppressed.
+    assert.equal(await p.locator("#agentFeed .thread-recent").count(), 0, "mail header preview must not show");
+
+    const prompt = `--確認 (${width})\n余白とテスト結果を教えて。`;
+    await p.locator("#agentDraft").fill(prompt);
+    if (phone) await hit("#agentSend");
+    else await p.locator("#agentDraft").press("Control+Enter");
+
+    await p.waitForSelector(".thread-line.out[data-state=accepted]");
+    // Dynamic 3s poll automatically picks up the multiline reply without clicking Refresh!
+    const expectedReply = "確認しています…\n\n1行目: モバイル余白を修正しました。\n2行目: 全テストが通っています。";
+    await p.getByText("2行目: 全テストが通っています。", { exact: false }).waitFor({ timeout: 8000 });
+    assert.equal(await p.locator(".thread-line:not(.out) .thread-copy").last().textContent(), expectedReply);
+    assert.equal(await p.locator(".thread-line.out[data-state=received]").last().locator(".thread-meta").textContent()?.then((t) => t?.includes("受け取り済み")), true);
+    // Multiline reply + flattened lastSaid/lastAsked must NEVER double-render `.thread-recent`.
+    assert.equal(await p.locator("#agentFeed .thread-recent").count(), 0, "thread-recent must not duplicate multiline reply");
+    // Desktop-only unrelated messages and NO_REPLY must NEVER appear.
+    const feedText = await p.locator("#agentFeed").innerText();
+    assert(!feedText.includes("PC側だけの別件メモ"), "unrelated desktop turn leaked");
+    assert(!feedText.includes("NO_REPLY"), "NO_REPLY leaked");
+
+    // Reload and verify persisted bubbles restore cleanly.
+    await p.reload({ waitUntil: "domcontentloaded" });
+    await p.waitForSelector("body[data-ready] #card:visible");
+    await hit("#card .bot-chip");
+    await p.locator("#agentDraft:visible").waitFor();
+    await p.getByText("2行目: 全テストが通っています。", { exact: false }).waitFor();
+    assert.equal(await p.locator("#agentFeed .thread-recent").count(), 0, "thread-recent must stay deduplicated after reload");
+
+    // Switch to Home chat -> zero cross-chat bleed.
+    const selectedKey = await p.locator("#agentChannel").inputValue();
+    const otherKey = await p.locator("#agentChannel option").evaluateAll(
+      (els, k) => els.map((e) => (e as HTMLOptionElement).value).find((v) => v !== k)!,
+      selectedKey,
+    );
+    await p.locator("#agentChannel").selectOption(otherKey);
+    await p.waitForFunction(() => !document.querySelector("#agentFeed")?.textContent?.includes("モバイル余白"));
+    assert.equal(await p.locator("#agentFeed .thread-line").count(), 0, "other chat must not inherit side chat bubbles");
+
+    assert.deepEqual(errors, []);
+    await p.close();
+    console.log("Passed mock Orca E2E:", width, "agent send, 3s auto-poll, multiline reply, zero recent dup, reload, zero bleed.");
+  }
+  assert(orcaCalls.some((c) => c[0] === "agent" && c[1] === "send"), "must use orca agent send");
+  assert(orcaCalls.some((c) => c[0] === "agent" && c[1] === "read"), "must use orca agent read");
+  assert(!orcaCalls.some((c) => c[0] === "orchestration"), "must never fall back to orchestration");
+} finally {
+  await browser.close();
+  orcaServer.app.inbox?.dispose();
+  orcaServer.server.stop(true);
+  rmSync(orcaDir, { recursive: true, force: true });
 }

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { AgentThread, ChatReceipt } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import type { Card, HistoryRecord } from "../shared/types";
@@ -76,14 +75,15 @@ export class AgentChat {
       else if (current.every(r => r.channel.source === "orca")) choice = current.find(r => r.channel.home);
       if (!current.length && available.length === 1) choice = available[0];
     }
+    let working = false;
     if (choice?.chatId && this.orca) {
-      try { await this.orca.sync(agent,choice,this.log); }
+      try { ({ working } = await this.orca.sync(agent,choice,this.log)); }
       catch { /* The ledger and the agent's latest preview are still readable. */ }
     }
     const selected = choice?.channel.key;
     const messages = selected ? this.log.forChannel(selected).sort((a,b) => a.at-b.at).slice(-100).map(messageView) : [];
     const history = this.registry.historyItems(100,agent,source).map(this.withReceipt);
-    return {ok:true,agent,channels:available.map(r => r.channel),selected,messages,history,recent:choice?.recent,unavailable};
+    return {ok:true,agent,channels:available.map(r => r.channel),selected,messages,history,recent:choice?.recent,...(working ? { working: true } : {}),unavailable};
   }
 
   async send(raw: unknown): Promise<ChatReceipt> {
@@ -111,15 +111,21 @@ export class AgentChat {
     const afterLookup = existing();
     if (afterLookup) return afterLookup;
     if (!target || target.channel.state !== "open") throw new DispatchError("chat_closed","conversation no longer available",409);
+    const priorMatches = target.chatId && this.orca ? await this.orca.countPriorMatches(target.chatId, text) : undefined;
+    const afterAnchor = existing();
+    if (afterAnchor) return afterAnchor;
     const row: ChatRow = {
       id,agent,channel,text,at:Date.now(),role:"owner",title:target.channel.title,
       source:target.channel.source,status:target.chatId ? "sending" : "queued",
     };
-    if (target.chatId) row.thread = randomUUID();
+    if (target.chatId) {
+      row.transport = "agent";
+      if (priorMatches !== undefined) row.priorMatches = priorMatches;
+    }
     this.log.save(row);
     if (!target.chatId) return receipt(row);
     try {
-      const mailId = await this.orca!.adapter.message(agent,target.chatId,text,row.thread!);
+      const mailId = await this.orca!.adapter.message(agent,target.chatId,text);
       const delivered: ChatRow = {...row,status:"accepted",mailId};
       this.log.save(delivered);
       return receipt(delivered);

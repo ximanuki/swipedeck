@@ -28,6 +28,90 @@ export function messageText(value: unknown): string {
 }
 const clean = (v: unknown, max = 120) => typeof v === "string" ? v.replace(/[\x00-\x1F\x7F]/g, " ").trim().slice(0, max) : "";
 
+export interface RawAgentReadEntry {
+  kind?: string;
+  role?: string;
+  text?: string;
+  name?: string;
+  shortened?: boolean;
+}
+
+export interface RawAgentReadResult {
+  orcaSessionId?: string;
+  kind?: string;
+  state?: string;
+  limited?: boolean;
+  entries?: RawAgentReadEntry[];
+}
+
+export interface AgentTurn {
+  userIndex: number;
+  userText: string;
+  shortened: boolean;
+  assistantTexts: string[];
+  isLastTurn: boolean;
+}
+
+export const AGENT_READ_LIMIT = 100;
+
+export function normChatText(value: string): string {
+  return value.replace(/\r\n?/g, "\n").trim();
+}
+
+export function isOrcaMailHeader(text: string): boolean {
+  return text.trimStart().startsWith("──── From:");
+}
+
+export function matchesUserTurn(ownerText: string, turn: Pick<AgentTurn, "userText" | "shortened">): boolean {
+  const target = normChatText(ownerText);
+  const seen = normChatText(turn.userText);
+  if (!target || !seen) return false;
+  if (seen === target) return true;
+  if (!turn.shortened) return false;
+  const prefix = seen.replace(/(?:\u2026|\.{3})$/, "").trimEnd();
+  if (prefix.length < Math.min(20, target.length)) return false;
+  return target.startsWith(prefix);
+}
+
+/**
+ * Groups `orca agent read` entries into strict owner-message turns.
+ * Inter-agent mail headers (`──── From: ...`) reset the active turn boundary and are ignored;
+ * empty and `NO_REPLY` assistant entries are ignored. `isLastTurn` is true only when no
+ * subsequent `user` entry (including inter-agent mail) appeared after that turn.
+ */
+export function extractAgentTurns(entries: readonly RawAgentReadEntry[] | undefined): AgentTurn[] {
+  const turns: AgentTurn[] = [];
+  let current: AgentTurn | null = null;
+  let lastWasCandidate = false;
+  let idx = 0;
+  for (const entry of entries ?? []) {
+    if (!entry || entry.kind !== "message" || typeof entry.text !== "string") continue;
+    if (entry.role === "user") {
+      const text = normChatText(entry.text);
+      if (!text || isOrcaMailHeader(text)) {
+        current = null;
+        lastWasCandidate = false;
+        continue;
+      }
+      current = {
+        userIndex: idx++,
+        userText: text,
+        shortened: entry.shortened === true,
+        assistantTexts: [],
+        isLastTurn: false,
+      };
+      turns.push(current);
+      lastWasCandidate = true;
+    } else if (entry.role === "assistant" && current) {
+      const text = normChatText(entry.text);
+      if (!text || text === "NO_REPLY") continue;
+      current.assistantTexts.push(text);
+    }
+  }
+  if (lastWasCandidate && turns.length > 0) turns[turns.length - 1]!.isLastTurn = true;
+  return turns;
+}
+
 export class OrcaChats {
   constructor(readonly adapter: OrcaAdapter, private readonly run: Runner) {}
 
@@ -53,28 +137,100 @@ export class OrcaChats {
     });
   }
 
-  /** Read our own mail without acknowledging it. Never imply that the latest unrelated chat
-   * activity was a reply. Require both the actual sender and an exact conversation link. */
-  async sync(agent: string, route: Destination, log: ChatLog) {
-    const owner = log.forChannel(route.channel.key).filter(r => r.role === "owner" && r.thread);
-    if (!owner.length) return;
-    const result = await this.run(["orchestration","inbox","--terminal",this.adapter.sender,"--limit","100","--full","--json"]);
-    if (result.code !== 0 || result.timedOut) return;
-    const { messages } = parseJson<{messages: Record<string, unknown>[] }>(result.stdout);
+  /** Read-only journal page for one Orca chat session (never wakes or starts the bot). */
+  async readChat(chatId: string, limit = AGENT_READ_LIMIT): Promise<RawAgentReadResult | null> {
+    if (!chatId || /^-|[\s\x00-\x1F\x7F]/.test(chatId)) return null;
+    const capped = Math.max(1, Math.min(AGENT_READ_LIMIT, Math.floor(limit)));
+    const result = await this.run(["agent", "read", chatId, "--limit", String(capped), "--json"]);
+    if (result.code !== 0 || result.timedOut) return null;
+    try {
+      return parseJson<RawAgentReadResult>(result.stdout);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Counts existing matching user turns right before sending, to disambiguate repeated texts. */
+  async countPriorMatches(chatId: string, text: string): Promise<number | undefined> {
+    try {
+      const read = await this.readChat(chatId, AGENT_READ_LIMIT);
+      if (!read) return undefined;
+      return extractAgentTurns(read.entries).filter(turn => matchesUserTurn(text, turn)).length;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Strictly sync replies only for turns sent from SWIPEDECK via `orca agent send`.
+   * Never imports unrelated desktop turns or inter-agent mail, and never freezes an active turn.
+   */
+  async sync(agent: string, route: Destination, log: ChatLog): Promise<{ working: boolean }> {
+    if (!route.chatId) return { working: false };
+    const owners = log.forChannel(route.channel.key)
+      .filter(r => r.role === "owner" && r.transport === "agent")
+      .sort((a, b) => a.at - b.at);
+    const pending = owners.filter(r => r.status === "accepted" || r.status === "unknown");
+    if (!pending.length) return { working: false };
+    const read = await this.readChat(route.chatId, AGENT_READ_LIMIT);
+    if (!read) return { working: false };
+    const turns = extractAgentTurns(read.entries);
+    const claimed = new Set<number>();
+
+    // When any pending row lacked a pre-send anchor (e.g. transient pre-send read failure),
+    // reserve already-received rows' turns first so older replies are not stolen.
+    if (pending.some(r => r.priorMatches === undefined)) {
+      const pendingByText = new Map<string, number>();
+      for (const p of pending) {
+        const key = normChatText(p.text);
+        pendingByText.set(key, (pendingByText.get(key) ?? 0) + 1);
+      }
+      const received = owners.filter(r => r.status === "received");
+      for (const done of received) {
+        const key = normChatText(done.text);
+        const candidates = turns.filter(t => !claimed.has(t.userIndex) && matchesUserTurn(done.text, t));
+        if (candidates.length <= (pendingByText.get(key) ?? 0)) continue;
+        const saved = log.find(digest("agent-reply", route.channel.key, done.id));
+        const match = (saved
+          ? candidates.find(t => t.assistantTexts.join("\n\n").slice(0, CHAT_TEXT_MAX) === saved.text)
+          : undefined) ?? candidates[0];
+        if (match) claimed.add(match.userIndex);
+      }
+    }
+
     const updates = new Map<string, ChatRow>();
-    for (const m of messages) {
-      if (m.to_handle !== this.adapter.sender || (m.from_handle !== "bot:" + agent && m.from_handle !== "bot:" + route.botId)) continue;
-      const parent = owner.find(r => (r.thread && r.thread === m.thread_id) ||
-        (r.mailId && (r.mailId === m.reply_to || r.mailId === m.in_reply_to || r.mailId === m.reply_to_id)));
-      if (!parent || typeof m.id !== "string" || !m.id || typeof m.body !== "string" || !m.body.trim()) continue;
-      const id = digest("mail", route.channel.key, m.id);
-      if (log.find(id)) continue;
-      const ms = typeof m.created_at === "number" ? m.created_at : Date.parse(String(m.created_at));
-      updates.set(id, {id, role: "agent", agent, channel: parent.channel, title: parent.title, replyTo: parent.id,
-        source: "orca", text: m.body.slice(0, CHAT_TEXT_MAX), at: Number.isFinite(ms) && ms >= parent.at ? ms : Date.now(), status:"received"});
-      updates.set(parent.id, {...parent, status: "received"});
+    let working = false;
+    for (const parent of pending) {
+      const matching = turns.filter(t => matchesUserTurn(parent.text, t));
+      const minOcc = parent.priorMatches ?? 0;
+      const matched = matching.find((t, occ) => occ >= minOcc && !claimed.has(t.userIndex));
+      if (!matched) {
+        if (parent.status === "accepted" && read.state === "working") working = true;
+        continue;
+      }
+      claimed.add(matched.userIndex);
+      if (matched.isLastTurn && read.state === "working") {
+        working = true;
+        continue;
+      }
+      if (!matched.assistantTexts.length) {
+        if (matched.isLastTurn && read.state !== "done") working = true;
+        continue;
+      }
+      const replyText = matched.assistantTexts.join("\n\n").slice(0, CHAT_TEXT_MAX);
+      const replyId = digest("agent-reply", route.channel.key, parent.id);
+      const existing = log.find(replyId);
+      const at = existing?.at ?? Math.max(Date.now(), parent.at + 1);
+      if (!existing || existing.text !== replyText) {
+        updates.set(replyId, {
+          id: replyId, role: "agent", agent, channel: parent.channel, title: parent.title,
+          replyTo: parent.id, source: "orca", text: replyText, at, status: "received",
+        });
+      }
+      updates.set(parent.id, { ...parent, status: "received" });
     }
     log.save(...updates.values());
+    return { working };
   }
 }
 

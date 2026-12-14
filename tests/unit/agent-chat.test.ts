@@ -1,14 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createApp } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { ChatLog } from "../../src/server/chat-log";
-import { InboxChats } from "../../src/server/agent-channels";
+import { extractAgentTurns, InboxChats, matchesUserTurn, type RawAgentReadEntry, type RawAgentReadResult } from "../../src/server/agent-channels";
 import type { RunResult } from "../../src/server/orca-adapter";
-import type { AgentThread, ChatReceipt } from "../../src/shared/agent-chat";
+import {
+  isMailHeaderPreview,
+  matchesMessagePreview,
+  nextPollDelayMs,
+  POLL_ACTIVE_MS,
+  POLL_IDLE_MS,
+  PREVIEW_ASKED_MAX,
+  PREVIEW_SAID_MAX,
+  shouldShowRecentFirst,
+  type AgentThread,
+  type ChatReceipt,
+} from "../../src/shared/agent-chat";
 import type { QueueResponse } from "../../src/shared/types";
 
 function local(opts: {path?:string;demo?:boolean;off?:boolean;inboxOnly?:boolean} = {}) {
@@ -21,7 +32,9 @@ function local(opts: {path?:string;demo?:boolean;off?:boolean;inboxOnly?:boolean
     botId:"forge-local",paused:false,
     chats:[{id:"private-home",title:"Home",home:true},{id:"private-side",title:"日報",home:false},
       {id:"private-else",title:"日報",home:false},{id:"private-closed",title:"アーカイブ",home:false,closed:true}],
-    messages:[] as Record<string,unknown>[], calls:[] as string[][], body:"", mode:0, logs:[] as string[],
+    reads:{} as Record<string, RawAgentReadResult>,
+    readError:false,
+    calls:[] as string[][], body:"", mode:0, logs:[] as string[],
   };
   const app = createApp({demoMode:!!opts.demo,liveEnabled:!opts.off,demoShareEnabled:false,providers:opts.inboxOnly?"inbox":"all",
     publicUrl:null,allowedHosts:["127.0.0.1"],lexiconPath:null,historyStorePath:opts.path??null,inboxStorePath:null,inboxToken:secret,
@@ -33,18 +46,23 @@ function local(opts: {path?:string;demo?:boolean;off?:boolean;inboxOnly?:boolean
         case "bot list": return ok({bots:[{id:fixture.botId,name:"Forge",paused:fixture.paused}]});
         case "bot chats": return ok({bot:"Forge",chats:fixture.chats});
         case "bot item": return ok(args[2]==="list"?{items:[item],counts:{needs_you:1}}:{item,events:[]});
-        case "orchestration inbox": return ok({messages:fixture.messages});
-        case "orchestration send":{
-          const path=args[args.indexOf("--body-file")+1]!;
-          fixture.body=readFileSync(path,"utf8");
-          expect(statSync(path).mode & 0o777).toBe(0o600);
+        case "agent read":{
+          if(fixture.readError) return {code:1,stdout:"",stderr:"incompatible_runtime"};
+          const chatId=args[2]!;
+          const state=fixture.reads[chatId] ?? {orcaSessionId:chatId,kind:"chat",entries:[]};
+          return ok(state);
+        }
+        case "agent send":{
+          const textArg=args.find(a=>a.startsWith("--text="));
+          fixture.body=textArg ? textArg.slice("--text=".length) : "";
           if(fixture.mode===1)return {code:1,timedOut:true,stdout:"",stderr:""};
           if(fixture.mode===2)return {code:1,stdout:"",stderr:"do-not-expose-this"};
           if(fixture.mode===3)return {code:0,stdout:"partial",stderr:""};
+          if(fixture.mode===4)return ok({status:"refused",code:"agent_unavailable",message:"do-not-expose-this"});
           await Bun.sleep(4);
-          return ok({message:{id:"message-for-test"}});
+          return ok({status:"accepted",receipt:{requestId:"request-for-test",delivery:"admitted_submitted"}});
         }
-        default: throw Error("unexpected CLI");
+        default: throw Error("unexpected CLI: "+args.join(" "));
       }
     },
   });
@@ -58,12 +76,12 @@ function local(opts: {path?:string;demo?:boolean;off?:boolean;inboxOnly?:boolean
   const read = async (q:object={}) => (await call("/api/agent/thread",{agent:"Forge",...q})).data as AgentThread;
   const post = (q:object={}) => call("/api/agent/message",{agent:"Forge",text:"先に画面を見せて。\n項目は未決です。",requestId:"req-98765",confirmSend:true,...q});
   const pull = (q:object={}) => call("/api/inbox/chat",{agent:"Muse",session:"デザイン",action:"poll",channelId:"channel-X123",...q},"agent");
-  const sent = () => fixture.calls.filter(a=>a[0]==="orchestration"&&a[1]==="send");
+  const sent = () => fixture.calls.filter(a=>a[0]==="agent"&&a[1]==="send");
   return {fixture,app,call,read,post,pull,sent};
 }
 
 describe("direct agent messages",()=>{
-  test("card pins the exact side chat even when two share a name; no answer or suppression",async()=>{
+  test("card pins the exact side chat via orca agent send; no answer, suppression or orchestration fallback",async()=>{
     const {read,call,post,app,fixture,sent}=local();
     const queue = (await call("/api/queue")).data as QueueResponse;
     const card=queue.cards[0]!;
@@ -80,13 +98,9 @@ describe("direct agent messages",()=>{
     expect(requests.every(r=>r.status===200)).toBe(true);
     expect(sent()).toHaveLength(1);
     const cmd=sent()[0]!;
-    expect(cmd[cmd.indexOf("--chat")+1]).toBe("private-side");
-    expect(cmd[cmd.indexOf("--to")+1]).toBe("bot:Forge");
-    expect(cmd[cmd.indexOf("--type")+1]).toBe("question");
-    expect(cmd).not.toContain("--item");
-    expect(existsSync(cmd[cmd.indexOf("--body-file")+1]!)).toBe(false);
+    expect(cmd).toEqual(["agent","send","--id","private-side","--text=先に画面を見せて。\n項目は未決です。","--json"]);
     expect(fixture.body).toBe("先に画面を見せて。\n項目は未決です。");
-    expect(cmd.join(" ")).not.toContain("先に画面");
+    expect(fixture.calls.some(a=>a[0]==="orchestration")).toBe(false);
     expect((await post({channel,text:"other"})).status).toBe(409);
     expect((await post({channel:home.selected})).status).toBe(409);
     expect((await read({channel})).messages[0]!.status).toBe("accepted");
@@ -97,21 +111,184 @@ describe("direct agent messages",()=>{
     expect(fixture.logs.join(" ")).not.toContain("先に画面");
     app.inbox?.dispose();
   });
-  test("reply ingestion checks the sender, mailbox and correlation; never marks other mail read", async()=>{
-    const {read,post,fixture,sent,app}=local();
+
+  test("strict agent read sync: extracts only SwipeDeck turns, joins assistant blocks, skips NO_REPLY/mail/desktop, waits while working", async()=>{
+    const {read,post,fixture,app}=local();
     const channel=(await read()).selected;
-    await post({channel});
-    const cmd=sent()[0]!;
-    const mail={id:"reply",thread_id:cmd[cmd.indexOf("--thread-id")+1],from_handle:"bot:Forge",to_handle:"test-sender",body:"添付します"};
-    fixture.messages=[{...mail,id:"a",to_handle:"another"},{...mail,id:"b",from_handle:"bot:Other"},{...mail,id:"c",thread_id:"unrelated"},mail,mail];
+    const text="進捗を教えて。";
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",
+      entries:[
+        {kind:"message",role:"user",text:"デスクトップの雑談"},
+        {kind:"message",role:"assistant",text:"デスクトップの返答"},
+        {kind:"message",role:"user",text:"──── From: RUN:RUN_123 (run:run_123) (question) ────\nSubject: X"},
+        {kind:"message",role:"assistant",text:"NO_REPLY"},
+      ],
+    };
+    await post({channel,text,requestId:"req-strict-1"});
+
+    // Active turn in progress: intermediate assistant message must not finalize yet.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"working",
+      entries:[
+        ...fixture.reads["private-home"].entries!,
+        {kind:"message",role:"user",text},
+        {kind:"message",role:"assistant",text:"確認中です…"},
+      ],
+    };
+    const mid=await read({channel});
+    expect(mid.working).toBe(true);
+    expect(mid.messages.map(m=>[m.role,m.status])).toEqual([["owner","accepted"]]);
+
+    // Turn finished with multiple assistant blocks + NO_REPLY noise + later desktop turn.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",
+      entries:[
+        ...fixture.reads["private-home"].entries!,
+        {kind:"message",role:"assistant",text:"NO_REPLY"},
+        {kind:"message",role:"assistant",text:"PR #364 のテストが全件通りました。\nスクリーンショットも確認済みです。"},
+        {kind:"message",role:"user",text:"デスクトップ側の別件"},
+        {kind:"message",role:"assistant",text:"別件の回答"},
+      ],
+    };
     for(let i=0;i<2;i++){
-      const result=await read();
-      expect(result.messages.map(m=>m.status)).toEqual(["received","received"]);
-      expect(result.messages[1]?.text).toBe("添付します");
+      const done=await read({channel});
+      expect(done.working).toBeUndefined();
+      expect(done.messages.map(m=>[m.role,m.status])).toEqual([["owner","received"],["agent","received"]]);
+      expect(done.messages[1]?.text).toBe("確認中です…\n\nPR #364 のテストが全件通りました。\nスクリーンショットも確認済みです。");
+      // Desktop turns and inter-agent mail never leak into SwipeDeck bubbles.
+      expect(JSON.stringify(done.messages)).not.toContain("デスクトップ");
+      expect(JSON.stringify(done.messages)).not.toContain("NO_REPLY");
+      expect(JSON.stringify(done.messages)).not.toContain("RUN_123");
     }
-    expect(fixture.calls.some(a=>a.includes("check")||a.includes("--ack"))).toBe(false);
+    // Never touches orchestration inbox or check/--ack.
+    expect(fixture.calls.some(a=>a[0]==="orchestration"||a.includes("check")||a.includes("--ack"))).toBe(false);
     app.inbox?.dispose();
   });
+
+  test("repeated identical text uses priorMatches anchor so 2nd send never steals 1st reply (even with limited:true)", async()=>{
+    const {read,post,fixture,app}=local();
+    const channel=(await read()).selected;
+    const text="進めて";
+
+    // Pre-existing identical desktop turn before SwipeDeck ever sends.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",limited:true,
+      entries:[
+        {kind:"message",role:"user",text:"進めて"},
+        {kind:"message",role:"assistant",text:"PC側の古い返答"},
+      ],
+    };
+    await post({channel,text,requestId:"req-dup-1"});
+    // Still queued (not yet in journal): must NOT steal PC's reply even when limited:true.
+    const queued=await read({channel});
+    expect(queued.messages.map(m=>[m.role,m.status])).toEqual([["owner","accepted"]]);
+
+    // 1st SwipeDeck turn completes.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",limited:true,
+      entries:[
+        ...fixture.reads["private-home"].entries!,
+        {kind:"message",role:"user",text:"進めて"},
+        {kind:"message",role:"assistant",text:"1回目の返信"},
+      ],
+    };
+    const after1=await read({channel});
+    expect(after1.messages.map(m=>[m.role,m.text])).toEqual([["owner","進めて"],["agent","1回目の返信"]]);
+
+    // 2nd identical SwipeDeck send (priorMatches = 2): while queued, must NOT steal 1st reply.
+    await post({channel,text,requestId:"req-dup-2"});
+    const before2=await read({channel});
+    expect(before2.messages.map(m=>[m.role,m.status])).toEqual([["owner","received"],["agent","received"],["owner","accepted"]]);
+
+    // 2nd turn completes.
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"done",limited:true,
+      entries:[
+        ...fixture.reads["private-home"].entries!,
+        {kind:"message",role:"user",text:"進めて"},
+        {kind:"message",role:"assistant",text:"2回目の返信"},
+      ],
+    };
+    const after2=await read({channel});
+    expect(after2.messages.map(m=>[m.role,m.text,m.status])).toEqual([
+      ["owner","進めて","received"],
+      ["agent","1回目の返信","received"],
+      ["owner","進めて","received"],
+      ["agent","2回目の返信","received"],
+    ]);
+    app.inbox?.dispose();
+  });
+
+  test("inter-agent mail arriving after our completed turn does not stall our turn when chat state is working", async()=>{
+    const {read,post,fixture,app}=local();
+    const channel=(await read()).selected;
+    await post({channel,text:"--check-flag\n- 箇条書き確認",requestId:"req-flag-1"});
+    fixture.reads["private-home"]={
+      orcaSessionId:"private-home",kind:"chat",state:"working",
+      entries:[
+        {kind:"message",role:"user",text:"--check-flag\n- 箇条書き確認"},
+        {kind:"message",role:"assistant",text:"箇条書きを確認しました。"},
+        {kind:"message",role:"user",text:"──── From: OTHER (other) (question) ────\nSubject: unrelated"},
+      ],
+    };
+    const res=await read({channel});
+    expect(res.messages.map(m=>[m.role,m.text,m.status])).toEqual([
+      ["owner","--check-flag\n- 箇条書き確認","received"],
+      ["agent","箇条書きを確認しました。","received"],
+    ]);
+    app.inbox?.dispose();
+  });
+
+  test("shortened:true user entry matches by prefix and legacy v1 orchestration rows stay readable without false matching", async()=>{
+    const dir=mkdtempSync(join(tmpdir(),"sd-legacy-"));
+    try{
+      const path=join(dir,"answers.json");
+      const first=local({path});
+      const channel=(await first.read()).selected!;
+      first.app.inbox?.dispose();
+      // Write a legacy v1 log row (no transport / priorMatches, old orchestration thread).
+      writeFileSync(path+".messages",JSON.stringify({v:1,rows:[{
+        id:"legacy-row-1",role:"owner",agent:"Forge",channel,title:"Home",source:"orca",
+        text:"旧形式の質問",at:1000,status:"accepted",thread:"old-uuid-1",mailId:"msg_old",
+      }]})+"\n",{mode:0o600});
+
+      const second=local({path});
+      const longText="あ".repeat(120)+"末尾の追記内容です。";
+      second.fixture.reads["private-home"]={
+        orcaSessionId:"private-home",kind:"chat",state:"done",
+        entries:[
+          {kind:"message",role:"user",text:"旧形式の質問"},
+          {kind:"message",role:"assistant",text:"旧形式へのPC応答（誤マッチさせない）"},
+        ],
+      };
+      // Legacy row must remain readable and never be synced as an agent-transport turn.
+      const before=await second.read({channel});
+      expect(before.messages).toHaveLength(1);
+      expect(before.messages[0]!.id).toBe("legacy-row-1");
+      expect(before.messages[0]!.status).toBe("accepted");
+
+      // Send a long message whose user entry comes back shortened with ellipsis.
+      await second.post({channel,text:longText,requestId:"req-short-1"});
+      second.fixture.reads["private-home"]={
+        orcaSessionId:"private-home",kind:"chat",state:"done",
+        entries:[
+          ...second.fixture.reads["private-home"].entries!,
+          {kind:"message",role:"user",text:"あ".repeat(60)+"…",shortened:true},
+          {kind:"message",role:"assistant",text:"長文を受け取りました。"},
+        ],
+      };
+      const after=await second.read({channel});
+      expect(after.messages.map(m=>[m.id,m.role,m.status])).toEqual([
+        ["legacy-row-1","owner","accepted"],
+        ["req-short-1","owner","received"],
+        [expect.any(String),"agent","received"],
+      ]);
+      expect(after.messages[2]?.text).toBe("長文を受け取りました。");
+      second.app.inbox?.dispose();
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  });
+
   test("closed chats, stale bot id, paused bot, missing auth, overlong text and arbitrary destinations fail closed",async()=>{
     const {read,call,post,fixture,sent,app}=local();
     const channel=(await read()).selected;
@@ -133,7 +310,8 @@ describe("direct agent messages",()=>{
     expect(sent()).toHaveLength(0);
     app.inbox?.dispose();
   });
-  test("one receipt survives a restart and uncertain delivery is not retried",async()=>{
+
+  test("one receipt survives a restart, uncertain delivery is not retried (and recovers via read), and refused fails closed",async()=>{
     const dir=mkdtempSync(join(tmpdir(),"sd-direct-"));
     try{
       const path=join(dir,"answers.json");
@@ -149,7 +327,20 @@ describe("direct agent messages",()=>{
       expect((await b.post({channel,requestId:"partial-91"})).status).toBe(504);
       b.fixture.mode=2;
       expect((await b.post({channel,requestId:"rejected-534"})).status).toBe(502);
+      b.fixture.mode=4;
+      expect((await b.post({channel,requestId:"refused-535"})).status).toBe(502);
       expect(b.fixture.logs.join(" ")).not.toContain("do-not-expose-this");
+      // Recovery: if the timed-out send actually landed and received a reply, sync recovers it.
+      b.fixture.reads["private-home"]={
+        orcaSessionId:"private-home",kind:"chat",state:"done",
+        entries:[
+          {kind:"message",role:"user",text:"先に画面を見せて。\n項目は未決です。"},
+          {kind:"message",role:"assistant",text:"了解、画面を出します。"},
+        ],
+      };
+      const recovered=await b.read({channel});
+      expect(recovered.messages.find(m=>m.id==="req-98765")?.status).toBe("received");
+      expect(recovered.messages.some(m=>m.role==="agent" && m.text==="了解、画面を出します。")).toBe(true);
       a.app.inbox?.dispose();b.app.inbox?.dispose();
       writeFileSync(path+".messages","invalid");
       const c=local({path});
@@ -159,6 +350,19 @@ describe("direct agent messages",()=>{
       c.app.inbox?.dispose();
     }finally{rmSync(dir,{recursive:true,force:true});}
   });
+
+  test("agent read failure degrades gracefully without breaking thread read", async()=>{
+    const {read,post,fixture,app}=local();
+    const channel=(await read()).selected;
+    await post({channel,requestId:"req-read-err"});
+    fixture.readError=true;
+    const res=await read({channel});
+    expect(res.ok).toBe(true);
+    expect(res.messages).toHaveLength(1);
+    expect(res.working).toBeUndefined();
+    app.inbox?.dispose();
+  });
+
   test("a polling inbox agent receives only its own messages and can reply without settling the ask",async()=>{
     const {pull,app,read,call,post,sent}=local({inboxOnly:true});
     const {ask}=app.inbox!.create({agent:"Muse",title:"確認",question:"試しますか？",options:[{label:"今"},{label:"後で"}]});
@@ -192,6 +396,7 @@ describe("direct agent messages",()=>{
     expect(inbox.list(agent)).toEqual([]);
     app.inbox?.dispose();
   });
+
   test("a same-name inbox card cannot land in an Orca chat. Filter answers before taking the history limit",async()=>{
     const {read,call,app}=local();
     const row={agent:"Forge",source:"orca" as const,kind:"decide" as const,cardId:"orca:Forge:10",itemNumber:10,title:"前の問い",summary:"選択"};
@@ -205,6 +410,7 @@ describe("direct agent messages",()=>{
     expect((await call("/api/history?agent=Forge&limit=1")).data.items[0].title).toBe(row.title);
     app.inbox?.dispose();
   });
+
   test("demo and disabled servers never accept live chat requests",async()=>{
     for(const opts of [{demo:true},{off:true}]){
       const t=local(opts);
@@ -212,5 +418,53 @@ describe("direct agent messages",()=>{
       expect((await t.call("/api/agent/thread",{agent:"Forge"})).status).toBe(403);
       expect(t.fixture.calls).toHaveLength(0);
     }
+  });
+});
+
+describe("agent-chat pure helpers (preview dedup, ordering, polling, turn extraction)", () => {
+  test("matchesMessagePreview deduplicates multiline and >1000-char replies cleanly", () => {
+    const multiline = { text: "1行目の返答です。\n\n2行目の詳細はこちらです。" };
+    // Orca `bot chats` flattens newlines to spaces
+    expect(matchesMessagePreview([multiline], "1行目の返答です。 2行目の詳細はこちらです。", PREVIEW_SAID_MAX)).toBe(true);
+    const longReply = { text: "長文の返信テストです。".repeat(120) };
+    const clippedPreview = longReply.text.slice(0, 1000);
+    expect(matchesMessagePreview([longReply], clippedPreview, PREVIEW_SAID_MAX)).toBe(true);
+    expect(matchesMessagePreview([multiline], "まったく別の会話の抜粋", PREVIEW_ASKED_MAX)).toBe(false);
+    expect(isMailHeaderPreview("──── From: ORCA_SESSION_ID:abc (question) ────")).toBe(true);
+    expect(isMailHeaderPreview("普通のメッセージ")).toBe(false);
+  });
+
+  test("shouldShowRecentFirst absorbs <=2000ms timestamp rounding jitter", () => {
+    expect(shouldShowRecentFirst(5000, [])).toBe(true);
+    expect(shouldShowRecentFirst(5000, [{ at: 4000 }])).toBe(true);
+    expect(shouldShowRecentFirst(6000, [{ at: 4000 }])).toBe(true);
+    expect(shouldShowRecentFirst(6001, [{ at: 4000 }])).toBe(false);
+  });
+
+  test("nextPollDelayMs tightens to 3s while awaiting/working on Orca and relaxes to 12.5s when idle", () => {
+    const orcaChannel = { key: "a".repeat(32), source: "orca" as const, title: "Home", state: "open" as const };
+    const inboxChannel = { key: "b".repeat(32), source: "inbox" as const, title: "Desk", state: "open" as const };
+    expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [] })).toBe(POLL_IDLE_MS);
+    expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "accepted" }] })).toBe(POLL_ACTIVE_MS);
+    expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "received" }], working: true })).toBe(POLL_ACTIVE_MS);
+    expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "received" }] })).toBe(POLL_IDLE_MS);
+    expect(nextPollDelayMs({ channels: [inboxChannel], selected: inboxChannel.key, messages: [] })).toBe(POLL_ACTIVE_MS);
+  });
+
+  test("extractAgentTurns and matchesUserTurn handle tool entries, CRLF and shortened prefixes", () => {
+    const entries: RawAgentReadEntry[] = [
+      { kind: "message", role: "user", text: "  質問A\r\n詳細  " },
+      { kind: "tool", name: "run_command" },
+      { kind: "message", role: "assistant", text: "回答1" },
+      { kind: "message", role: "assistant", text: "NO_REPLY" },
+      { kind: "message", role: "assistant", text: "回答2" },
+    ];
+    const turns = extractAgentTurns(entries);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.isLastTurn).toBe(true);
+    expect(turns[0]!.assistantTexts).toEqual(["回答1", "回答2"]);
+    expect(matchesUserTurn("質問A\n詳細", turns[0]!)).toBe(true);
+    expect(matchesUserTurn("あ".repeat(40), { userText: "あ".repeat(25) + "...", shortened: true })).toBe(true);
+    expect(matchesUserTurn("あ".repeat(40), { userText: "あ".repeat(10) + "…", shortened: true })).toBe(false);
   });
 });
