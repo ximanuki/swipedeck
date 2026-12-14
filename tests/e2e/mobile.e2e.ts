@@ -1165,7 +1165,7 @@ async function main(): Promise<number> {
       const second = deck[1]!;
       // The 2-tier thumb dock: utility strip (辞書) + primary dock (分からん / コメント / confirm CTA) inside the screen.
       const dock = await p3.evaluate(() =>
-        ["dock-undo-btn", "open-lexicon-btn", "open-clarify-btn", "dock-comment-btn", "card-confirm-btn"].map((id) => {
+        ["dock-chat-btn", "open-lexicon-btn", "open-clarify-btn", "dock-comment-btn", "card-confirm-btn"].map((id) => {
           const b = document.querySelector(`[data-testid=${id}]`)!.getBoundingClientRect();
           return { id, left: b.left, right: b.right, top: b.top, bottom: b.bottom, h: b.height };
         }),

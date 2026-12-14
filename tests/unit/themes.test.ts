@@ -511,11 +511,11 @@ describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
     expect(html).toContain('data-testid="brand-mark-c1"');
     expect(html).toContain('aria-label="設定を開く"');
     expect(html).toContain('<meta name="theme-color" content="#080809" />');
-    // Floating 4-button capsule dock ONLY: 戻す · 辞書 · 分からん · コメント (switch + confirm live inside #card).
+    // Floating 4-button capsule dock ONLY: チャット · 辞書 · 分からん · コメント (switch + confirm live inside #card; 8s toast handles undo).
     const dock = /<footer class="dock" id="dock" data-testid="bottom-dock">([\s\S]*?)<\/footer>/.exec(html)![1]!;
     const ids = [...dock.matchAll(/<button[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids).toEqual(["dockUndo", "openLexicon", "openClarify", "openNoteDock"]);
-    for (const [testid, label] of [["dock-undo-btn", "戻す"], ["open-lexicon-btn", "辞書"], ["open-clarify-btn", "分からん"], ["dock-comment-btn", "コメント"]] as const) {
+    expect(ids).toEqual(["dockChat", "openLexicon", "openClarify", "openNoteDock"]);
+    for (const [testid, label] of [["dock-chat-btn", "チャット"], ["open-lexicon-btn", "辞書"], ["open-clarify-btn", "分からん"], ["dock-comment-btn", "コメント"]] as const) {
       expect(dock).toContain(`data-testid="${testid}"`);
       expect(dock).toContain(label);
     }
