@@ -10,7 +10,6 @@ import { PREVIEW_CARDS, PREVIEW_SPACING } from "./score";
 import { SFX_CUES, type Fx, type SfxCue } from "./fx";
 import { currentAvatarTheme, refreshAgentAvatars } from "./avatars";
 import { defaultTimbre, themeCues, timbres, type CueMap, type Timbre } from "./sound-bank";
-import { showMessage } from "./banner";
 import { t, getLocale } from "./i18n";
 import { variationsFor } from "./variants";
 import { findSurface } from "./surfaces";
@@ -69,6 +68,12 @@ export function appearanceFrom(value: unknown): Appearance {
   return result;
 }
 
+export function cloneAppearance(a: Appearance): Appearance {
+  const copy: Appearance = { ...a };
+  if (a.sounds) copy.sounds = { ...a.sounds };
+  return copy;
+}
+
 function edited(a: Appearance): boolean {
   return !!(a.photo || a.bg || a.selection || a.cta || fields.some((k) => a[k]) ||
     a.sound || a.sounds || a.voice || a.level !== undefined || a.haptics !== undefined);
@@ -122,12 +127,13 @@ export function initThemeEditor(fx: Fx): void {
   const currentKey = () => root.dataset.design ?? "standard-" + root.dataset.scheme + "-" + root.dataset.mode;
   let key = "";
   let saved = appearanceFrom(null);
-  let draft = saved;
+  let draft = cloneAppearance(saved);
   let blob: Blob | undefined;
   let url = "";
   let generation = 0;
   let imageRequest = 0;
   let storing = false;
+  let savedTimer = 0;
   let load = Promise.resolve();
 
   let typeState = "";
@@ -217,6 +223,7 @@ export function initThemeEditor(fx: Fx): void {
       const id = menu.dataset.cue as SfxCue;
       const inheritance = a.sound ?? themeCues(root.dataset.design)[id] ?? defaultTimbre(root.dataset.design);
       menu.options[0]!.textContent = t("studio.inherit") + " · " + (inheritance === "off" ? t("studio.off") : soundName(inheritance));
+      menu.value = a.sounds?.[id] ?? "";
     }
     haptics.checked = a.haptics ?? true;
     $("clearCueOverrides").toggleAttribute("disabled", !a.sounds);
@@ -255,7 +262,7 @@ export function initThemeEditor(fx: Fx): void {
           delete draft.variant;
         }
         fill();
-        message(t("studio.unsaved"));
+        markUnsaved();
       });
       menu.append(b);
     }
@@ -434,24 +441,79 @@ export function initThemeEditor(fx: Fx): void {
     const preview = (base: Appearance): Appearance => review
       ? { ...base, bg: review.bg, selection: review.selection, cta: review.cta, variant: review.name }
       : base;
-    saved = draft = preview(appearanceFrom(null));
+    saved = preview(appearanceFrom(null));
+    draft = cloneAppearance(saved);
     paint(saved);
     load = persist(key).then((data) => {
-      if (generation === seq) { saved = draft = preview(data); paint(saved); }
+      if (generation === seq) {
+        saved = preview(data);
+        if (!dialog.open) {
+          draft = cloneAppearance(saved);
+          paint(saved);
+        }
+      }
     }).catch(() => { /* still allow a preview in restricted browsers */ });
   }
   window.addEventListener("swipedeck:prefs", loadAppearance);
   loadAppearance();
 
-  const message = (text = "") => {
-    status.textContent = text;
-    status.hidden = !text;
+  type StatusState = "" | "unsaved" | "saved" | "info" | "error";
+  const SAVED_FEEDBACK_MS = 1900;
+  const clearSavedTimer = () => {
+    if (savedTimer) {
+      window.clearTimeout(savedTimer);
+      savedTimer = 0;
+    }
+  };
+  const setStatus = (text = "", state: StatusState = text ? "info" : "") => {
+    clearSavedTimer();
+    status.replaceChildren();
+    if (!text) {
+      delete status.dataset.state;
+      status.hidden = true;
+      delete save.dataset.state;
+      return;
+    }
+    status.dataset.state = state;
+    const pill = document.createElement("span");
+    pill.className = "te-status-pill";
+    if (state === "saved") {
+      const mark = document.createElement("span");
+      mark.className = "te-status-icon";
+      mark.setAttribute("aria-hidden", "true");
+      mark.append(icon("check"));
+      pill.append(mark);
+    } else if (state === "unsaved") {
+      const dot = document.createElement("span");
+      dot.className = "te-status-dot";
+      dot.setAttribute("aria-hidden", "true");
+      pill.append(dot);
+    }
+    const label = document.createElement("span");
+    label.className = "te-status-text";
+    label.textContent = text;
+    pill.append(label);
+    status.append(pill);
+    status.hidden = false;
+    if (state === "saved" || state === "unsaved") save.dataset.state = state;
+    else delete save.dataset.state;
+  };
+  const message = (text = "") => setStatus(text, text ? "info" : "");
+  const markUnsaved = () => setStatus(t("studio.unsaved"), "unsaved");
+  const showSaved = () => {
+    setStatus(t("studio.saved"), "saved");
+    savedTimer = window.setTimeout(() => {
+      savedTimer = 0;
+      if (status.dataset.state === "saved") setStatus();
+    }, SAVED_FEEDBACK_MS);
   };
   const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-panel]"));
   const pane = dialog.querySelector<HTMLElement>(".te-controls")!;
   let invoker: HTMLElement = $("editTheme");
   function choosePanel(active: string) {
+    if (storing) return;
     stopSequence();
+    if (status.dataset.state && status.dataset.state !== "unsaved") setStatus();
     const previous = tabs.findIndex(t => t.dataset.panel === dialog.dataset.panelId);
     const index = tabs.findIndex(t => t.dataset.panel === active);
     const prior = dialog.open ? pane.offsetHeight : 0;
@@ -481,10 +543,10 @@ export function initThemeEditor(fx: Fx): void {
   async function openEditor(source: HTMLElement) {
     await load;
     if (dialog.open || $("settingsBackdrop").hidden) return;
-    draft = { ...saved };
+    draft = cloneAppearance(saved);
     variationsMenu();
     fill();
-    message();
+    setStatus();
     invoker = source;
     $("themeEditorTitle").textContent = $("themeChoiceName").textContent;
     $("themeEditorTitle").dataset.logo = root.dataset.design ?? "standard";
@@ -501,7 +563,7 @@ export function initThemeEditor(fx: Fx): void {
     source.setAttribute("aria-controls","themeEditor");
     source.addEventListener("click", () => void openEditor(source));
   }
-  const changed = () => { paint(draft); message(t("studio.unsaved")); };
+  const changed = () => { paint(draft); markUnsaved(); };
   bank.addEventListener("change", () => {
     draft.sound = timbres.find((name) => name === bank.value);
     changed();
@@ -581,7 +643,7 @@ export function initThemeEditor(fx: Fx): void {
       if (seq === imageRequest) message(t("studio.invalid"));
     } finally {
       URL.revokeObjectURL(src);
-      if (seq === imageRequest) save.disabled = false;
+      if (seq === imageRequest && !storing) save.disabled = false;
     }
   });
   $("photoRemove").addEventListener("click", () => {
@@ -591,12 +653,13 @@ export function initThemeEditor(fx: Fx): void {
     changed();
   });
   $("themeReset").addEventListener("click", () => {
+    if (storing) return;
     imageRequest++;
     save.disabled = false;
     stopSequence();
     draft = appearanceFrom(null);
     fill();
-    message(t("studio.unsaved"));
+    markUnsaved();
   });
   const cancel = () => { if (!storing) dialog.close(); };
   $("themeCancel").addEventListener("click", cancel);
@@ -604,35 +667,43 @@ export function initThemeEditor(fx: Fx): void {
   dialog.addEventListener("cancel", (event) => { if (storing) event.preventDefault(); });
   dialog.addEventListener("close", () => {
     imageRequest++;
+    setStatus();
     stopSequence();
     save.disabled = false;
     body.classList.remove("tuning");
-    draft = saved;
+    draft = cloneAppearance(saved);
     paint(saved);
     if (!$("settingsBackdrop").hidden) { invoker.focus({ preventScroll: true }); revealParent(); }
   });
   save.addEventListener("click", async () => {
     if (storing || save.disabled) return;
     stopSequence();
+    clearSavedTimer();
     save.disabled = storing = true;
     const controls = dialog.querySelector<HTMLElement>(".te-controls")!;
     controls.inert = true;
+    const saveKey = key;
+    const snapshot = cloneAppearance(draft);
     try {
-      await persist(key, draft);
-      saved = draft;
+      const persisted = await persist(saveKey, snapshot);
+      if (key !== saveKey) return;
+      saved = cloneAppearance(persisted);
+      draft = cloneAppearance(saved);
+      paint(draft);
       const url = new URL(location.href);
       if (url.searchParams.has("variant")) {
         url.searchParams.delete("variant");
         history.replaceState(history.state, "", url);
       }
-      dialog.close();
-      if (!$("settingsBackdrop").hidden) $("settingsClose").click();
-      showMessage(t("studio.saved"), "ok", 1600);
+      showSaved();
     } catch {
-      message(t("studio.failed"));
+      setStatus(t("studio.failed"), "error");
     } finally {
       save.disabled = storing = false;
       controls.inert = false;
+      if (dialog.open && (!document.activeElement || !dialog.contains(document.activeElement))) {
+        save.focus({ preventScroll: true });
+      }
     }
   });
 }

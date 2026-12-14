@@ -1,0 +1,90 @@
+/* Theme editor keep-open footer status strip: always visible above .te-actions
+   regardless of .te-controls scroll depth, with high-contrast theme tokens and
+   zero button width shift across all themes. */
+#themeEditor .te-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 0;
+  padding: 9px 20px 0;
+  border-top: 1px solid var(--panel-line);
+  font: 460 12.5px/1.4 var(--panel-type);
+  color: var(--panel-ink);
+}
+#themeEditor .te-status[hidden] {
+  display: none;
+}
+#themeEditor .te-status:not([hidden]) + .te-actions {
+  border-top-color: transparent;
+  padding-top: 8px;
+}
+#themeEditor .te-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 12px 4px 8px;
+  border-radius: 999px;
+  background: var(--panel-well);
+  border: 1px solid var(--panel-line);
+  color: var(--panel-ink);
+}
+#themeEditor .te-status-text {
+  overflow-wrap: anywhere;
+}
+#themeEditor .te-status[data-state="saved"] .te-status-pill {
+  background: var(--panel-hit);
+  border-color: color-mix(in srgb, var(--panel-active) 34%, var(--panel-line));
+  color: var(--panel-ink);
+  font-weight: 580;
+}
+#themeEditor .te-status-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--panel-active);
+  color: var(--panel-label);
+}
+#themeEditor .te-status-icon .line-icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.6;
+}
+#themeEditor .te-status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--panel-active);
+}
+#themeEditor .te-status[data-state="unsaved"] .te-status-pill {
+  padding: 2px 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--panel-ink);
+}
+#themeEditor .te-status[data-state="info"] .te-status-pill,
+#themeEditor .te-status[data-state="error"] .te-status-pill {
+  padding: 4px 10px;
+  border-radius: var(--panel-radius);
+}
+@media (max-width: 374px) {
+  #themeEditor .te-status {
+    padding-inline: 14px;
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]):not([data-user-motion="quiet"]) #themeEditor .te-status[data-state="saved"] .te-status-pill {
+    animation: te-saved-pop .2s var(--ease-out, ease-out);
+  }
+}
+@keyframes te-saved-pop {
+  from { opacity: 0; transform: translateY(3px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
