@@ -918,6 +918,56 @@ try {
   await dPage.keyboard.press("Escape");
   await dPage.waitForSelector("#agentDialog", { state: "hidden" });
 
+  // Desktop Round 4.1 adversarial mouse guard: release outside header must NEVER leak state or cause ghost hover drag
+  await dPage.locator("#card .bot-chip").click();
+  await dPage.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+  const dHeader = await dPage.evaluate(() => {
+    const r = document.querySelector("#agentDialog .thread-top")!.getBoundingClientRect();
+    return {
+      left: Math.round(r.left),
+      top: Math.round(r.top),
+      cx: Math.round(r.left + r.width * 0.35),
+      cy: Math.round(r.top + r.height * 0.5),
+    };
+  });
+  // (a) Press 6px from top of header, move 8px up outside header, release outside, then hover unpressed +45px inside header
+  await dPage.mouse.move(dHeader.cx, dHeader.top + 6);
+  await dPage.mouse.down();
+  await dPage.mouse.move(dHeader.cx, dHeader.top - 4);
+  await dPage.mouse.up();
+  await dPage.mouse.move(dHeader.cx, dHeader.top + 48);
+  await sleep(60);
+  const ghostCheck = await dPage.evaluate(() => {
+    const d = document.getElementById("agentDialog") as HTMLDialogElement;
+    const cs = getComputedStyle(d);
+    return {
+      open: d.open,
+      pulling: d.dataset.pulling ?? null,
+      translate: cs.translate,
+      top: Math.round(d.getBoundingClientRect().top),
+    };
+  });
+  assert.equal(ghostCheck.open, true);
+  assert.equal(ghostCheck.pulling, null, "unpressed hover after outside release must NEVER ghost-drag");
+  assert.equal(ghostCheck.translate, "none");
+  assert.equal(ghostCheck.top, 63);
+
+  // (b) Drag horizontally outside header and release, then immediately drag downward +140px -> must NOT be wedged
+  await dPage.mouse.move(dHeader.cx, dHeader.cy);
+  await dPage.mouse.down();
+  await dPage.mouse.move(dHeader.left - 40, dHeader.cy);
+  await dPage.mouse.up();
+  await sleep(40);
+  await dPage.mouse.move(dHeader.cx, dHeader.cy);
+  await dPage.mouse.down();
+  for (let i = 1; i <= 6; i++) {
+    await dPage.mouse.move(dHeader.cx, dHeader.cy + (140 * i) / 6);
+    await sleep(10);
+  }
+  await dPage.mouse.up();
+  await dPage.waitForSelector("#agentDialog", { state: "hidden" });
+  console.log("Round 4.1 desktop adversarial mouse checks PASS");
+
   // Verify Signal-Red <= 0.50% across ALL 5 captured screenshots
   const redReport: Record<string, number> = {};
   for (const name of [
@@ -933,6 +983,110 @@ try {
   }
 
   await dCtx.close();
+
+  // -------------------------------------------------------------------------
+  // 4. Round 4.1 Real CDP Touch + Default Motion Verification (Mobile 393×852)
+  // Exercises implicit child touch pointer capture (H2#agentName, SPAN#agentFace,
+  // BUTTON#agentHistory) and WAAPI releaseSheet() animations under normal motion.
+  // -------------------------------------------------------------------------
+  const tCtx = await browser.newContext({
+    viewport: { width: 393, height: 852 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    locale: "ja-JP",
+    serviceWorkers: "block",
+    reducedMotion: "no-preference",
+  });
+  const tPage = await tCtx.newPage();
+  tPage.on("pageerror", (e) => pageErrors.push(e.message));
+  tPage.setDefaultTimeout(10_000);
+  const cdp = await tCtx.newCDPSession(tPage);
+
+  const cdpTouchSwipe = async (startX: number, startY: number, dy: number, steps: number, stepDelayMs: number) => {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: Math.round(startX), y: Math.round(startY), id: 1 }],
+    });
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: Math.round(startX), y: Math.round(startY + (dy * i) / steps), id: 1 }],
+      });
+      if (stepDelayMs > 0) await sleep(stepDelayMs);
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  };
+
+  await tPage.goto(`${baseUrl}/?design=standard`, { waitUntil: "domcontentloaded" });
+  await tPage.waitForSelector("body[data-ready] #card:visible");
+  await sleep(150);
+
+  const openAndMeasureTouchTargets = async () => {
+    await tPage.locator("#card .bot-chip").tap();
+    await tPage.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+    await sleep(450); // wait for dialog entry animation to settle
+    return tPage.evaluate(() => {
+      const center = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      };
+      return {
+        title: center(document.getElementById("agentName")!),
+        face: center(document.getElementById("agentFace")!),
+        hist: center(document.getElementById("agentHistory")!),
+      };
+    });
+  };
+
+  // (a) Real CDP touch short pull (+30px slow) on child #agentFace -> snaps back cleanly to top=52px
+  const targets1 = await openAndMeasureTouchTargets();
+  await cdpTouchSwipe(targets1.face.x, targets1.face.y, 30, 6, 35);
+  await sleep(450);
+  const afterTouchShort = await tPage.evaluate(() => {
+    const d = document.getElementById("agentDialog") as HTMLDialogElement;
+    const cs = getComputedStyle(d);
+    return { open: d.open, top: Math.round(d.getBoundingClientRect().top), translate: cs.translate, transform: cs.transform };
+  });
+  assert.equal(afterTouchShort.open, true, "CDP touch +30px slow pull must snap back without closing");
+  assert.equal(afterTouchShort.top, 52, `CDP touch snap-back top expected 52px, got ${afterTouchShort.top}`);
+  assert.equal(afterTouchShort.translate, "none");
+  assert.equal(afterTouchShort.transform, "none");
+
+  // (b) Real CDP touch large swipe (+140px) directly on child H2#agentName -> must NOT be aborted by child lostpointercapture
+  await cdpTouchSwipe(targets1.title.x, targets1.title.y, 140, 8, 14);
+  await tPage.waitForSelector("#agentDialog", { state: "hidden" });
+  console.log("Round 4.1 CDP touch +140px on H2#agentName PASS");
+
+  // (c) Real CDP touch fast flick (+56px in 3 rapid steps, zero extra sleep) on child H2#agentName -> dismisses cleanly
+  const targets2 = await openAndMeasureTouchTargets();
+  await cdpTouchSwipe(targets2.title.x, targets2.title.y, 56, 3, 0);
+  await tPage.waitForSelector("#agentDialog", { state: "hidden" });
+  console.log("Round 4.1 CDP touch fast flick on H2#agentName PASS");
+
+  // (d) Real CDP touch swipe (+140px) directly on child BUTTON#agentHistory while in History List view -> closes whole dialog
+  const targets3 = await openAndMeasureTouchTargets();
+  await tPage.locator("#agentHistory").tap();
+  await tPage.waitForSelector('#agentDialog[open][data-view="history"] .thread-record-btn');
+  await cdpTouchSwipe(targets3.hist.x, targets3.hist.y, 140, 8, 14);
+  await tPage.waitForSelector("#agentDialog", { state: "hidden" });
+  console.log("Round 4.1 CDP touch +140px on BUTTON#agentHistory PASS");
+
+  // Reopen after real touch close -> clean top=52px, default messages view
+  await tPage.locator("#card .bot-chip").tap();
+  await tPage.waitForSelector('#agentDialog[open][data-view="messages"] #agentDraft:visible');
+  await sleep(450);
+  const afterTouchReopen = await tPage.evaluate(() => {
+    const d = document.getElementById("agentDialog") as HTMLDialogElement;
+    return { top: Math.round(d.getBoundingClientRect().top), view: d.dataset.view, translate: getComputedStyle(d).translate };
+  });
+  assert.equal(afterTouchReopen.top, 52);
+  assert.equal(afterTouchReopen.view, "messages");
+  assert.equal(afterTouchReopen.translate, "none");
+  await tCtx.close();
 
   assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join("; ")}`);
 

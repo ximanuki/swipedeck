@@ -1,9 +1,11 @@
-// Top-header downward swipe-to-dismiss gesture for #agentDialog (Item #382 Round 4).
+// Top-header downward swipe-to-dismiss gesture for #agentDialog (Item #382 Round 4 / 4.1).
 // Works across the full `.thread-top` row (including starting over avatar, title, or buttons)
-// without breaking normal taps or native <select> interactions, and prevents Android Chrome /
-// WebView pull-to-refresh hijack while keeping #agentFeed vertical scrolling untouched.
+// without breaking normal taps or native <select> interactions, prevents Android Chrome /
+// WebView pull-to-refresh hijack, handles implicit child touch capture cleanly, and tracks
+// pointerup/pointercancel/blur on window so uncaptured releases can never leak or ghost-drag.
 
 import { releaseSheet } from "./choreography";
+import { reduced } from "./motion";
 
 export const HEADER_PULL_SLOP_PX = 10;
 export const HEADER_PULL_DIRECTION_RATIO = 1.25;
@@ -74,20 +76,13 @@ export function bindAgentHeaderPull(opts: AgentHeaderPullOptions): { reset: () =
   let active: ActivePull | null = null;
   let release: Animation | null = null;
   let suppressClickUntil = 0;
+  let winBound = false;
 
   const clearStyles = () => {
     dialog.style.removeProperty("translate");
     dialog.style.transform = "";
     dialog.style.transition = "";
     delete dialog.dataset.pulling;
-  };
-
-  const reset = () => {
-    active = null;
-    release?.cancel();
-    release = null;
-    suppressClickUntil = 0;
-    clearStyles();
   };
 
   const recentVelocity = (samples: readonly Sample[], endY: number, endTime: number): number => {
@@ -104,10 +99,120 @@ export function bindAgentHeaderPull(opts: AgentHeaderPullOptions): { reset: () =
     return dy > 0 ? dy / dt : 0;
   };
 
+  const detachWindow = () => {
+    if (!winBound) return;
+    winBound = false;
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("blur", onWindowBlur);
+  };
+
+  const attachWindow = () => {
+    if (winBound) return;
+    winBound = true;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("blur", onWindowBlur);
+  };
+
+  const reset = () => {
+    active = null;
+    detachWindow();
+    release?.cancel();
+    release = null;
+    suppressClickUntil = 0;
+    clearStyles();
+  };
+
+  const finish = (event: PointerEvent | null, allowDismiss: boolean) => {
+    if (!active) return;
+    if (event && event.pointerId !== active.id) return;
+    const st = active;
+    active = null;
+    detachWindow();
+    if (st.mode !== "drag") return;
+    suppressClickUntil = performance.now() + 400;
+    const endY = event ? event.clientY : st.y + st.distance;
+    const endTime = event ? event.timeStamp : performance.now();
+    const vy = recentVelocity(st.samples, endY, endTime);
+    const willDismiss =
+      allowDismiss &&
+      event !== null &&
+      shouldDismissHeaderPull({
+        distance: st.distance,
+        elapsedMs: endTime - st.time,
+        dialogHeight: dialog.clientHeight || 600,
+        velocityPxPerMs: vy,
+      });
+    delete dialog.dataset.pulling;
+    dialog.style.removeProperty("translate");
+    if (!dialog.open) {
+      clearStyles();
+      return;
+    }
+    const seq = (release = releaseSheet(dialog, st.distance, willDismiss));
+    const settle = () => {
+      if (seq !== release) return;
+      release = null;
+      clearStyles();
+      if (willDismiss && dialog.open) onDismiss();
+    };
+    if (seq) {
+      void seq.finished.then(settle, () => {
+        if (seq === release) {
+          release = null;
+          clearStyles();
+        }
+      });
+    } else {
+      settle();
+    }
+  };
+
+  const onPointerMove = (event: PointerEvent) => {
+    if (!active || event.pointerId !== active.id) return;
+    // Mouse unpressed hover can never initiate or continue a drag (prevents ghost hover dragging).
+    if (event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+      finish(event, false);
+      return;
+    }
+    const dx = event.clientX - active.x;
+    const dy = event.clientY - active.y;
+    if (active.mode === "pending") {
+      const next = classifyHeaderPullMove(dx, dy);
+      if (next === "pending") return;
+      if (next === "cancel") {
+        active = null;
+        detachWindow();
+        return;
+      }
+      active.mode = "drag";
+      dialog.dataset.pulling = "1";
+      try {
+        header.setPointerCapture(event.pointerId);
+      } catch {
+        /* pointer may be synthetic or already released */
+      }
+    }
+    if (active.mode !== "drag") return;
+    const offset = clampHeaderPullOffset(dy);
+    active.distance = offset;
+    active.samples.push({ y: event.clientY, time: event.timeStamp });
+    if (active.samples.length > 8) active.samples.shift();
+    if (!reduced()) dialog.style.translate = `0 ${offset}px`;
+  };
+
+  const onPointerUp = (event: PointerEvent) => finish(event, true);
+  const onPointerCancel = (event: PointerEvent) => finish(event, false);
+  const onWindowBlur = () => finish(null, false);
+
   header.addEventListener(
     "click",
     (event) => {
-      if (performance.now() < suppressClickUntil) {
+      // Never suppress keyboard activations (event.detail === 0).
+      if (event.detail !== 0 && performance.now() < suppressClickUntil) {
         suppressClickUntil = 0;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -138,78 +243,17 @@ export function bindAgentHeaderPull(opts: AgentHeaderPullOptions): { reset: () =
       distance: 0,
       samples: [{ y: event.clientY, time: event.timeStamp }],
     };
+    attachWindow();
   });
 
-  header.addEventListener("pointermove", (event) => {
-    if (!active || event.pointerId !== active.id) return;
-    const dx = event.clientX - active.x;
-    const dy = event.clientY - active.y;
-    if (active.mode === "pending") {
-      const next = classifyHeaderPullMove(dx, dy);
-      if (next === "pending") return;
-      if (next === "cancel") {
-        active.mode = "cancel";
-        return;
-      }
-      active.mode = "drag";
-      dialog.dataset.pulling = "1";
-      try {
-        header.setPointerCapture(event.pointerId);
-      } catch {
-        /* pointer may be synthetic or already released */
-      }
-    }
-    if (active.mode !== "drag") return;
-    const offset = clampHeaderPullOffset(dy);
-    active.distance = offset;
-    active.samples.push({ y: event.clientY, time: event.timeStamp });
-    if (active.samples.length > 8) active.samples.shift();
-    dialog.style.translate = `0 ${offset}px`;
+  // Ignore bubbled `lostpointercapture` from header children (which fires when
+  // `header.setPointerCapture` transfers implicit touch capture from a child element).
+  header.addEventListener("lostpointercapture", (event) => {
+    if (event.target !== header) return;
+    if (!active || event.pointerId !== active.id || active.mode !== "drag") return;
+    finish(event, false);
   });
 
-  const finish = (event: PointerEvent) => {
-    if (!active || event.pointerId !== active.id) return;
-    const st = active;
-    active = null;
-    if (st.mode !== "drag") return;
-    suppressClickUntil = performance.now() + 400;
-    const vy = recentVelocity(st.samples, event.clientY, event.timeStamp);
-    const willDismiss =
-      event.type === "pointerup" &&
-      shouldDismissHeaderPull({
-        distance: st.distance,
-        elapsedMs: event.timeStamp - st.time,
-        dialogHeight: dialog.clientHeight || 600,
-        velocityPxPerMs: vy,
-      });
-    delete dialog.dataset.pulling;
-    dialog.style.removeProperty("translate");
-    if (!dialog.open) {
-      clearStyles();
-      return;
-    }
-    const seq = (release = releaseSheet(dialog, st.distance, willDismiss));
-    const settle = () => {
-      if (seq !== release) return;
-      release = null;
-      clearStyles();
-      if (willDismiss && dialog.open) onDismiss();
-    };
-    if (seq) {
-      void seq.finished.then(settle, () => {
-        if (seq === release) {
-          release = null;
-          clearStyles();
-        }
-      });
-    } else {
-      settle();
-    }
-  };
-
-  header.addEventListener("pointerup", finish);
-  header.addEventListener("pointercancel", finish);
-  header.addEventListener("lostpointercapture", finish);
   dialog.addEventListener("close", reset);
   dialog.addEventListener("cancel", reset);
 

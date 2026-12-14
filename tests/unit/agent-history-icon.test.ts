@@ -91,6 +91,14 @@ describe("Item #382: Agent Chat header history icon structure & i18n", () => {
     // Fast downward flick >= 36px & >= 0.45 px/ms
     expect(pull.shouldDismissHeaderPull({ distance: 40, elapsedMs: 80, dialogHeight: 800, velocityPxPerMs: 0.5 })).toBe(true);
     expect(pull.shouldDismissHeaderPull({ distance: 35, elapsedMs: 50, dialogHeight: 800, velocityPxPerMs: 0.7 })).toBe(false);
+
+    // Structural guards for P0 (child lostpointercapture) & P1 (window cleanup + unpressed mouse guard)
+    const pullSrc = readFileSync(resolve(ROOT, "src/client/sheet-header-pull.ts"), "utf8");
+    expect(pullSrc).toContain("if (event.target !== header) return;");
+    expect(pullSrc).toContain('event.pointerType === "mouse" && (event.buttons & 1) === 0');
+    expect(pullSrc).toContain('window.addEventListener("pointerup"');
+    expect(pullSrc).toContain('window.addEventListener("blur"');
+    expect(pullSrc).toContain("event.detail !== 0");
   });
 
   test("JA and EN i18n keys for agent history icon are present and balanced", () => {
