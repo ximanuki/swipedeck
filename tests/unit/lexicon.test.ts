@@ -341,10 +341,10 @@ describe("lexicon: strict addWord API", () => {
     expect(await add(lex, ` ${word.replace(" é", "　\u00A0e\u0301")}  `, `  ${note} `, source)).toEqual({
       added: true, status: "added", entry: entry(word, { note, source }),
     });
-    await add(lex, " next   word ", "two   spaces", "aunn.jp/項目・#3_a-b");
+    await add(lex, " next   word ", "two   spaces", "example.com/項目・#3_a-b");
     expect(new Lexicon(path).entries()).toEqual([
       entry(word, { note, source }),
-      entry("next word", { note: "two spaces", source: "aunn.jp/項目・#3_a-b" }),
+      entry("next word", { note: "two spaces", source: "example.com/項目・#3_a-b" }),
     ]);
     await expect(add(lex, word.replace(" ", "\u00A0"), "replacement")).resolves.toMatchObject({ status: "already_exists_with_note" });
     await lex.setKnown(word, true);
