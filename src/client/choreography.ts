@@ -348,7 +348,10 @@ export function showProgress(done:number, remaining:number, caption:string):void
 export function revealParent():void {
   if (reduced() || document.hidden || document.querySelector("dialog[open]")) return;
   const parent = document.querySelector<HTMLElement>(".sheet-backdrop:not([hidden]) > section");
-  const region = parent?.querySelector<HTMLElement>(".st-body,.orig-body") ??
+  // Animate the parent sheet section rather than its scrollable .st-body child:
+  // promoting .st-body to a WAAPI layer in the same frame as top-layer dialog
+  // dismissal can leave Blink with stale inherited pointer-events / inert state.
+  const region = parent ??
     document.querySelector<HTMLElement>("#card:not([hidden]):not([data-exiting]) .card-scroll");
   if (!region || !region.isConnected) return;
   const style=manner();

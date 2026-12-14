@@ -117,6 +117,7 @@ async function runFlow(width: number, lang: "ja-JP" | "en-US") {
 
   await click("#themeCancel");
   await page.waitForSelector("#themeEditor", { state: "hidden" });
+  await page.waitForSelector("body:not(.tuning)");
   // Parent Settings sheet stays open and becomes visible again!
   assert.equal(await page.locator("#settingsBackdrop").evaluate((e) => (e as HTMLElement).hidden), false);
   await page.waitForSelector("#settingsSheet:visible");
@@ -143,6 +144,7 @@ async function runFlow(width: number, lang: "ja-JP" | "en-US") {
   const outsideY = mobile ? Math.max(20, Math.round(dlgBox.y - 40)) : Math.round(height / 2);
   await page.mouse.click(outsideX, outsideY);
   await page.waitForSelector("#themeEditor", { state: "hidden" });
+  await page.waitForSelector("body:not(.tuning)");
   assert.equal(await page.locator("#settingsBackdrop").evaluate((e) => (e as HTMLElement).hidden), false);
   await page.waitForSelector("#settingsSheet:visible");
   assert.equal(await page.locator("body").getAttribute("data-variant"), "Moss");
@@ -155,6 +157,7 @@ async function runFlow(width: number, lang: "ja-JP" | "en-US") {
   assert.equal(await page.locator("body").getAttribute("data-user-heading"), "round");
   await page.keyboard.press("Escape");
   await page.waitForSelector("#themeEditor", { state: "hidden" });
+  await page.waitForSelector("body:not(.tuning)");
   // Crucially, Settings sheet behind must NOT have been closed by Escape.
   assert.equal(await page.locator("#settingsBackdrop").evaluate((e) => (e as HTMLElement).hidden), false);
   await page.waitForSelector("#settingsSheet:visible");
@@ -188,6 +191,7 @@ async function runFlow(width: number, lang: "ja-JP" | "en-US") {
   await page.waitForSelector('#themeStatus[data-state="saved"]:visible');
   await page.keyboard.press("Escape");
   await page.waitForSelector("#themeEditor", { state: "hidden" });
+  await page.waitForSelector("body:not(.tuning)");
   assert.equal(await page.locator("#settingsBackdrop").evaluate((e) => (e as HTMLElement).hidden), false);
   await page.waitForSelector("#settingsSheet:visible");
 
@@ -321,9 +325,131 @@ async function auditAllThemesContrast() {
   await page.close();
 }
 
+// Regression for Lane A P1-1: Desktop Chrome (1440x900, mist) two-cycle
+// save + unsaved size/heading/sound rollback must never leave #settingsSheet .st-body
+// stuck at visibility: hidden after revealParent() finishes.
+async function auditDesktopTwoCycleRevealRegression() {
+  for (const dismissMethod of ["close-button", "escape", "backdrop"] as const) {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      isMobile: false,
+      hasTouch: false,
+      locale: "en-US",
+      serviceWorkers: "block",
+    });
+    page.setDefaultTimeout(7000);
+    page.on("pageerror", (e) => errors.push(`[desktop-reveal/${dismissMethod}] ${e.message}`));
+
+    const setInput = async (sel: string, val: string) => {
+      await page.locator(sel).evaluate((el, v) => {
+        (el as HTMLInputElement).value = v;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }, val);
+    };
+
+    await page.goto(base + "/?theme=mist");
+    await page.waitForSelector("body[data-ready='1'] #card");
+    await page.evaluate(() => document.fonts.ready);
+
+    // Cycle 1: Open Settings -> Visual -> edit CTA & Sound -> Save -> unsaved Type edit -> Close.
+    await page.locator("#openSettings").click();
+    await page.waitForSelector("#settingsSheet:visible");
+    await page.locator('[data-studio="visual"]').click();
+    await page.waitForSelector("#edit-visual:visible");
+    await setInput("[data-tint=cta]", "#d97706");
+    await page.locator("#panel-sound").click();
+    await page.waitForSelector("#edit-sound:visible");
+    await setInput("#effectLevel", "63");
+    await page.locator("#themeSave").click();
+    await page.waitForSelector('#themeStatus[data-state="saved"]:visible');
+    await page.locator("#panel-type").click();
+    await page.selectOption('[data-appearance="heading"]', "mono");
+    await page.locator("#themeCancel").click();
+    await page.waitForSelector("#themeEditor", { state: "hidden" });
+    await page.waitForSelector("body:not(.tuning)");
+
+    // Cycle 2: Reopen from still-open Settings -> unsaved heading + size + sound edits -> dismiss.
+    await page.locator('[data-studio="type"]').click();
+    await page.waitForSelector("#edit-type:visible");
+    await page.selectOption('[data-appearance="heading"]', "shippori");
+    await page.locator("#panel-layout").click();
+    await page.selectOption('[data-appearance="size"]', "xlarge");
+    await page.locator("#panel-sound").click();
+    await setInput("#effectLevel", "19");
+
+    if (dismissMethod === "close-button") {
+      await page.locator("#themeCancel").click();
+    } else if (dismissMethod === "escape") {
+      await page.keyboard.press("Escape");
+    } else {
+      await page.waitForTimeout(300); // pass BACKDROP_OPEN_GUARD_MS
+      const dlgBox = (await page.locator("#themeEditor").boundingBox())!;
+      await page.mouse.click(Math.min(1420, Math.round(dlgBox.x + dlgBox.width + 80)), 450);
+    }
+    await page.waitForSelector("#themeEditor", { state: "hidden" });
+    await page.waitForSelector("body:not(.tuning)");
+
+    // Wait past revealParent()'s 526ms animation so any stale compositor/visibility state would surface.
+    await page.waitForTimeout(750);
+
+    const state = await page.evaluate(() => {
+      const backdrop = document.getElementById("settingsBackdrop")!;
+      const sheet = document.getElementById("settingsSheet")!;
+      const body = sheet.querySelector<HTMLElement>(".st-body")!;
+      const typeBtn = document.querySelector<HTMLElement>('[data-studio="type"]')!;
+      const rect = typeBtn.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      const bs = getComputedStyle(backdrop);
+      const ss = getComputedStyle(sheet);
+      const sb = getComputedStyle(body);
+      const tb = getComputedStyle(typeBtn);
+      return {
+        backdropHidden: backdrop.hidden,
+        backdropVis: bs.visibility,
+        backdropOpacity: bs.opacity,
+        backdropPe: bs.pointerEvents,
+        sheetVis: ss.visibility,
+        sheetOpacity: ss.opacity,
+        bodyVis: sb.visibility,
+        bodyOpacity: sb.opacity,
+        bodyPe: sb.pointerEvents,
+        btnPe: tb.pointerEvents,
+        hitInsideTypeBtn: !!hit && typeBtn.contains(hit),
+        hitDesc: hit ? `${hit.tagName}#${hit.id}.${hit.className}` : "null",
+        typeBtnRect: { l: Math.round(rect.left), t: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
+        userSize: document.body.getAttribute("data-user-size"),
+        userHeading: document.body.getAttribute("data-user-heading"),
+      };
+    });
+
+    assert.equal(state.backdropHidden, false, `[${dismissMethod}] settingsBackdrop should stay open`);
+    assert.equal(state.backdropVis, "visible", `[${dismissMethod}] settingsBackdrop visibility`);
+    assert.equal(state.backdropOpacity, "1", `[${dismissMethod}] settingsBackdrop opacity`);
+    assert.equal(state.backdropPe, "auto", `[${dismissMethod}] settingsBackdrop pointer-events`);
+    assert.equal(state.sheetVis, "visible", `[${dismissMethod}] settingsSheet visibility`);
+    assert.equal(state.sheetOpacity, "1", `[${dismissMethod}] settingsSheet opacity`);
+    assert.equal(state.bodyVis, "visible", `[${dismissMethod}] .st-body visibility must remain visible`);
+    assert.equal(state.bodyOpacity, "1", `[${dismissMethod}] .st-body opacity must return to 1`);
+    assert.equal(state.bodyPe, "auto", `[${dismissMethod}] .st-body pointer-events must be auto`);
+    assert.equal(state.btnPe, "auto", `[${dismissMethod}] [data-studio=type] pointer-events must be auto`);
+    assert.equal(state.hitInsideTypeBtn, true, `[${dismissMethod}] [data-studio=type] must be clickable (hit=${state.hitDesc}, rect=${JSON.stringify(state.typeBtnRect)})`);
+    assert.equal(state.userSize, null, `[${dismissMethod}] unsaved size must roll back`);
+    assert.equal(state.userHeading, null, `[${dismissMethod}] unsaved heading must roll back`);
+
+    // Prove real user click on [data-studio="type"] reopens #themeEditor cleanly.
+    await page.locator('[data-studio="type"]').click();
+    await page.waitForSelector("#edit-type:visible");
+    assert.equal(await page.locator("#themeEditor").evaluate((e) => (e as HTMLDialogElement).open), true);
+
+    await page.close();
+  }
+  console.log("✓ desktop 1440x900 mist two-cycle rollback keeps #settingsSheet .st-body visible & clickable (×/Esc/backdrop)");
+}
+
 try {
   await runFlow(393, "ja-JP");
   await runFlow(1440, "en-US");
+  await auditDesktopTwoCycleRevealRegression();
   await auditAllThemesContrast();
   assert.deepEqual(errors, []);
   assert.equal(app.sandboxLog.length, 0);
