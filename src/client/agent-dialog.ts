@@ -30,6 +30,7 @@ import { $ } from "./dom";
 import { t } from "./i18n";
 import { chatMotionSvg } from "./rail-motion";
 import { icon } from "./icons";
+import { bindAgentHeaderPull } from "./sheet-header-pull";
 import { receiptView } from "./codex-receipt";
 import { formatAnsweredAt } from "./sheets/history";
 import type { DeckState } from "./state";
@@ -741,6 +742,7 @@ export function initAgentDialog(d: DialogOptions) {
     viewing = d.demo() ? "sample" : "live";
     $("agentName").textContent = resolveAgentDisplayName(agent);
     $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
+    headerPull.reset();
     syncHistoryChrome();
     markBackdropOpened(dialog);
     dialog.showModal();
@@ -759,6 +761,12 @@ export function initAgentDialog(d: DialogOptions) {
   window.visualViewport?.addEventListener("resize",adjustHeight);
   window.visualViewport?.addEventListener("scroll",adjustHeight);
   bindBackdropDismiss(dialog,()=>dialog.close());
+  const headerPull = bindAgentHeaderPull({
+    dialog,
+    header: dialog.querySelector<HTMLElement>(".thread-top") ?? dialog,
+    onDismiss: () => dialog.close(),
+    isBlocked: () => suspended,
+  });
   dialog.addEventListener("close",()=>{
     if (dialog.open || suspended) return;
     keep();
