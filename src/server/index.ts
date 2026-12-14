@@ -31,7 +31,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
-import { extname, join, normalize, resolve, sep } from "node:path";
+import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_REASONS } from "../shared/types";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
@@ -79,6 +79,14 @@ import {
 
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
+import {
+  CHAT_ATTACH_DIR_NAME,
+  ChatAttachmentStore,
+  handleAttachmentUpload,
+  serveChatAttachment,
+  serveChatAttachmentPdfInfo,
+  serveChatAttachmentPdfPage,
+} from "./chat-attachments";
 import { ChatLog } from "./chat-log";
 import { PdfRenderer } from "./pdf-render";
 
@@ -284,6 +292,10 @@ export interface AppOptions {
   mcpMaxWaitSeconds?: number;
   /** Optional PDF renderer override (defaults to system Poppler -> Ghostscript auto-detection). */
   pdfRenderer?: PdfRenderer;
+  /** Optional Agent Chat attachment directory (default: `<dirname(history.path)>/chat-attachments`, or null in memory/demo mode). */
+  chatAttachmentsDir?: string | null;
+  /** Optional total quota cap in bytes for Agent Chat attachments (default: 200 MiB). */
+  chatAttachmentsTotalMaxBytes?: number;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -551,9 +563,32 @@ export function createApp(opts: AppOptions = {}): App {
   }
   // A distinct, bounded log. Answer-only APIs and demo servers cannot dispatch a message.
   const messageLog = new ChatLog(!demoMode && liveEnabled && history.path ? history.path + ".messages" : null);
+  let chatAttachments: ChatAttachmentStore | null = null;
+  if (!demoMode && liveEnabled) {
+    const attachDir =
+      opts.chatAttachmentsDir !== undefined
+        ? opts.chatAttachmentsDir
+        : history.path
+          ? join(dirname(history.path), CHAT_ATTACH_DIR_NAME)
+          : null;
+    try {
+      chatAttachments = new ChatAttachmentStore({
+        dir: attachDir,
+        totalMaxBytes: opts.chatAttachmentsTotalMaxBytes,
+        log,
+      });
+    } catch (e) {
+      log(`[chat-attachments] ${(e as Error).message.slice(0, 200)}; falling back to memory`);
+      chatAttachments = new ChatAttachmentStore({
+        dir: null,
+        totalMaxBytes: opts.chatAttachmentsTotalMaxBytes,
+        log,
+      });
+    }
+  }
   const agentChat = new AgentChat(messageLog, providerRegistry,
     providers.orca ? new OrcaChats(adapter, runner) : null,
-    inbox ? new InboxChats(inbox, messageLog) : null, withReceipt);
+    inbox ? new InboxChats(inbox, messageLog) : null, withReceipt, chatAttachments);
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({ registry: providerRegistry, assetVersion, keepaliveMs: opts.sseKeepaliveMs, pollMs: opts.ssePollMs, pollEnabled: liveEnabled && !demoMode, log });
@@ -940,6 +975,21 @@ export function createApp(opts: AppOptions = {}): App {
         if (demoMode || !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
         const body = await readJson(req);
         return json(path === "/api/agent/thread" ? await agentChat.read(body) : await agentChat.send(body));
+      }
+      if (path === "/api/agent/attachment") {
+        if (method !== "POST") return fail(405, "method", "method not allowed");
+        if (demoMode || !liveEnabled || !chatAttachments) return fail(403, "live_disabled", "agent messaging is disabled");
+        return await handleAttachmentUpload(req, chatAttachments);
+      }
+      if (path.startsWith("/api/agent/attachment/")) {
+        if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
+        if (demoMode || !liveEnabled || !chatAttachments) return fail(403, "live_disabled", "agent messaging is disabled");
+        const rest = path.slice("/api/agent/attachment/".length);
+        const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
+        if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, chatAttachments, pdfRenderer);
+        const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
+        if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, chatAttachments, pdfRenderer);
+        return serveChatAttachment(rest, req, chatAttachments);
       }
       if (method === "GET" && path === "/api/history") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");

@@ -26,6 +26,13 @@ export function messageText(value: unknown): string {
   }
   return value.trim();
 }
+export function optionalMessageText(value: unknown): string {
+  if (value === undefined || value === null || value === "") return "";
+  if (typeof value !== "string" || value.length > CHAT_TEXT_MAX || /[\0-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(value)) {
+    throw new DispatchError("bad_message", "invalid message text");
+  }
+  return value.trim();
+}
 const clean = (v: unknown, max = 120) => typeof v === "string" ? v.replace(/[\x00-\x1F\x7F]/g, " ").trim().slice(0, max) : "";
 
 export interface RawAgentReadEntry {
@@ -185,11 +192,12 @@ export class OrcaChats {
     for (const done of received) {
       const saved = log.find(digest("agent-reply", route.channel.key, done.id));
       if (!saved) continue;
-      const doneKey = normChatText(done.text);
-      if (read.limited === true && pending.some(p => normChatText(p.text) === doneKey && p.priorMatches === 0 && done.at < p.at)) {
+      const doneWire = done.wireText ?? done.text;
+      const doneKey = normChatText(doneWire);
+      if (read.limited === true && pending.some(p => normChatText(p.wireText ?? p.text) === doneKey && p.priorMatches === 0 && done.at < p.at)) {
         continue;
       }
-      const matching = turns.filter(t => matchesUserTurn(done.text, t));
+      const matching = turns.filter(t => matchesUserTurn(doneWire, t));
       const minOcc = done.priorMatches ?? 0;
       const matchesSaved = (t: AgentTurn) => t.assistantTexts.join("\n\n").slice(0, CHAT_TEXT_MAX) === saved.text;
       const match =
@@ -201,7 +209,8 @@ export class OrcaChats {
     const updates = new Map<string, ChatRow>();
     let working = false;
     for (const parent of pending) {
-      const matching = turns.filter(t => matchesUserTurn(parent.text, t));
+      const parentWire = parent.wireText ?? parent.text;
+      const matching = turns.filter(t => matchesUserTurn(parentWire, t));
       const minOcc = parent.priorMatches ?? 0;
       const matched = matching.find((t, occ) => occ >= minOcc && !claimed.has(t.userIndex));
       if (!matched) {
