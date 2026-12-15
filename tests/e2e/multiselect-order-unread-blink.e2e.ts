@@ -30,7 +30,9 @@ import type { Runner } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const SHOTS = join(ROOT, ".jade", "multiselect-unread-shots");
+const SHOTS = process.env.SWIPEDECK_MU_SHOTS_DIR
+  ? resolve(process.env.SWIPEDECK_MU_SHOTS_DIR)
+  : join(ROOT, ".jade", "multiselect-unread-shots");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function chromePath(): string {
@@ -214,6 +216,75 @@ async function auditUnreadBadgesInTheme(page: Page, id: string): Promise<UnreadT
       railBubbleTimingFn: railBubbleStyle.animationTimingFunction,
     };
   }, id);
+}
+
+interface ClearanceMetrics {
+  dockIconUncoveredRatio: number;
+  dockBadgeToLabelPx: number;
+  dockPulseToLabelPx: number;
+  dockPulseTopMarginPx: number;
+  railBots: Array<{
+    bot: string;
+    bubbleToBadgePx: number;
+    bubbleToPulsePx: number;
+    badgeToNamePx: number;
+    pulseToNamePx: number;
+  }>;
+}
+
+async function measureMobileClearance(page: Page): Promise<ClearanceMetrics> {
+  return page.evaluate(() => {
+    const dock = document.getElementById("dock")!.getBoundingClientRect();
+    const chatBtn = document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')!;
+    const ico = chatBtn.querySelector<SVGElement>(".dock-chat-ico")!.getBoundingClientRect();
+    const badge = chatBtn.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
+    const badgeRect = badge.getBoundingClientRect();
+    const labelRect = chatBtn.querySelector<HTMLElement>(".dock-chat-label")!.getBoundingClientRect();
+    const dockWide = badge.dataset.wide === "true";
+    // Max horizontal spread of ::after ring: inset -0.5px + (width * (scaleX - 1) / 2)
+    // Normal scaleX = 1.30 (max), wide scaleX = 1.22 (max)
+    const dockRingSpreadX = 0.5 + (badgeRect.width * ((dockWide ? 1.22 : 1.30) - 1)) / 2;
+    const dockRingSpreadY = 0.5 + (badgeRect.height * (1.30 - 1)) / 2;
+
+    const railBots = [...document.querySelectorAll<HTMLElement>('.led[data-unread="true"]')].map((led) => {
+      const bot = (led.getAttribute("data-testid") ?? "").replace(/^bot-led-/, "");
+      const bubble = led.querySelector<HTMLElement>('[data-testid="bot-unread-badge"]')!.getBoundingClientRect();
+      const cntEl = led.querySelector<HTMLElement>('[data-testid="bot-unread-count"]')!;
+      const cnt = cntEl.getBoundingClientRect();
+      const name = led.querySelector<HTMLElement>(".name")!.getBoundingClientRect();
+      const wide = cntEl.dataset.wide === "true";
+      const ringSpreadX = 0.5 + (cnt.width * ((wide ? 1.22 : 1.30) - 1)) / 2;
+      return {
+        bot,
+        bubbleToBadgePx: Math.round((cnt.left - bubble.right) * 10) / 10,
+        bubbleToPulsePx: Math.round((cnt.left - ringSpreadX - bubble.right) * 10) / 10,
+        badgeToNamePx: Math.round((name.left - cnt.right) * 10) / 10,
+        pulseToNamePx: Math.round((name.left - (cnt.right + ringSpreadX)) * 10) / 10,
+      };
+    });
+
+    return {
+      dockIconUncoveredRatio: Math.round(((badgeRect.left - ico.left) / ico.width) * 1000) / 1000,
+      dockBadgeToLabelPx: Math.round((labelRect.left - badgeRect.right) * 10) / 10,
+      dockPulseToLabelPx: Math.round((labelRect.left - (badgeRect.right + dockRingSpreadX)) * 10) / 10,
+      dockPulseTopMarginPx: Math.round((badgeRect.top - dockRingSpreadY - dock.top) * 10) / 10,
+      railBots,
+    };
+  });
+}
+
+function assertMobileClearance(m: ClearanceMetrics, stage: string): void {
+  assert.ok(m.dockIconUncoveredRatio >= 0.58, `${stage}: dock speech-bubble uncovered ratio ${m.dockIconUncoveredRatio} < 0.58`);
+  assert.ok(m.dockBadgeToLabelPx >= 5.0, `${stage}: dock badge->label gap ${m.dockBadgeToLabelPx}px < 5.0px`);
+  assert.ok(m.dockPulseToLabelPx >= 3.0, `${stage}: dock max-pulse->label gap ${m.dockPulseToLabelPx}px < 3.0px`);
+  assert.ok(m.dockPulseTopMarginPx >= 0, `${stage}: dock max-pulse clipped top (${m.dockPulseTopMarginPx}px)`);
+  assert.ok(m.railBots.length >= 1, `${stage}: expected >= 1 unread rail bot`);
+  for (const rb of m.railBots) {
+    assert.ok(rb.bubbleToBadgePx >= 4.0, `${stage} (${rb.bot}): bubble->badge gap ${rb.bubbleToBadgePx}px < 4.0px`);
+    assert.ok(rb.bubbleToPulsePx >= 2.0, `${stage} (${rb.bot}): bubble->max-pulse gap ${rb.bubbleToPulsePx}px < 2.0px`);
+    assert.ok(rb.badgeToNamePx >= 4.5, `${stage} (${rb.bot}): badge->name gap ${rb.badgeToNamePx}px < 4.5px`);
+    assert.ok(rb.pulseToNamePx >= 2.5, `${stage} (${rb.bot}): max-pulse->name gap ${rb.pulseToNamePx}px < 2.5px`);
+  }
 }
 
 async function main(): Promise<void> {
@@ -498,11 +569,27 @@ async function main(): Promise<void> {
     assert.ok(animProbe.dockMaxOp - animProbe.dockMinOp >= 0.25, `dock icon opacity must oscillate (min=${animProbe.dockMinOp}, max=${animProbe.dockMaxOp})`);
     assert.ok(animProbe.railMaxOp - animProbe.railMinOp >= 0.25, `rail bubble opacity must oscillate (min=${animProbe.railMinOp}, max=${animProbe.railMaxOp})`);
 
-    // Capture mu02 (blink peak phase) & mu03 (blink dim + expanding pulse ring phase) on Mobile 393x852 Light @2x
+    // Reload cleanly so dock & rail pulse animations start in exact lockstep phase for mu02 / mu03
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector("body[data-ready] #card:visible");
+    await page.waitForFunction(() => {
+      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
+      const rBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
+      return dockBadge?.textContent?.trim() === "3" && rBadge?.textContent?.trim() === "2";
+    }, { timeout: 6_000 });
+    await page.evaluate(() => document.fonts.ready);
+
+    // Assert zero overlap & generous clearance on Mobile 393px (Stage B: single-digit badges 1, 2, 3)
+    const clearanceStageB = await measureMobileClearance(page);
+    assertMobileClearance(clearanceStageB, "mobile-393-stageB");
+
+    // Capture mu02 (blink peak phase, dock & rail in lockstep) & mu03 (dim + expanding pulse bloom phase) on Mobile 393x852 Light @2x
     await page.waitForFunction(() => {
       const ico = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico');
-      return !!ico && parseFloat(getComputedStyle(ico).opacity) >= 0.94;
-    }, { timeout: 5_000 });
+      const rb = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
+      if (!ico || !rb) return false;
+      return parseFloat(getComputedStyle(ico).opacity) >= 0.94 && parseFloat(getComputedStyle(rb).opacity) >= 0.94;
+    }, { timeout: 6_000 });
     const p2 = join(SHOTS, "mu02-unread-badge-blink-peak-mobile-light.png");
     assert.deepEqual(saveCleanPng(p2, await page.screenshot({ type: "png", animations: "allow" })), { width: 786, height: 1704 });
     const red2 = await signalRedShare(page, p2);
@@ -511,8 +598,14 @@ async function main(): Promise<void> {
 
     await page.waitForFunction(() => {
       const ico = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico');
-      return !!ico && parseFloat(getComputedStyle(ico).opacity) <= 0.52;
-    }, { timeout: 5_000 });
+      const rb = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
+      const ring = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
+      if (!ico || !rb || !ring) return false;
+      const icoOp = parseFloat(getComputedStyle(ico).opacity);
+      const rbOp = parseFloat(getComputedStyle(rb).opacity);
+      const ringOp = parseFloat(getComputedStyle(ring, "::after").opacity);
+      return icoOp <= 0.56 && rbOp <= 0.60 && ringOp >= 0.45;
+    }, { timeout: 6_000 });
     const p3 = join(SHOTS, "mu03-unread-badge-blink-dim-mobile-light.png");
     assert.deepEqual(saveCleanPng(p3, await page.screenshot({ type: "png", animations: "allow" })), { width: 786, height: 1704 });
     const red3 = await signalRedShare(page, p3);
@@ -535,16 +628,36 @@ async function main(): Promise<void> {
       return dockBadge?.textContent?.trim() === "9+" && rBadge?.textContent?.trim() === "9+" && aBadge?.textContent?.trim() === "2";
     }, { timeout: 6_000 });
 
-    // Capture mu04: Mobile 393x852 Dark @2x with 9+ on dock & 2 / 9+ on Bot rail
+    // Switch to Dark & reload cleanly so dock (9+) & rail (2 / 9+) pulse rings bloom in lockstep for mu04!
     await page.evaluate(() => {
       const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme: string; mode: string }, opts?: { animate?: boolean }) => void } };
       w.swipedeckPrefs?.set({ scheme: "ink", mode: "dark" }, { animate: false });
     });
-    await sleep(150);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector("body[data-ready] #card:visible");
     await page.waitForFunction(() => {
-      const ico = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico');
-      return !!ico && parseFloat(getComputedStyle(ico).opacity) >= 0.90;
-    }, { timeout: 5_000 });
+      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
+      const rBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
+      const aBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-count"]');
+      return dockBadge?.textContent?.trim() === "9+" && rBadge?.textContent?.trim() === "9+" && aBadge?.textContent?.trim() === "2";
+    }, { timeout: 6_000 });
+    await page.evaluate(() => document.fonts.ready);
+
+    // Assert zero overlap & generous clearance on Mobile 393px (Stage C: wide "9+" badges on dock & rail)
+    const clearanceStageC = await measureMobileClearance(page);
+    assertMobileClearance(clearanceStageC, "mobile-393-stageC-9plus");
+
+    // Verify dark mode pulse ring opacity is boosted (>= 0.80) and capture mu04 at crisp synchronized pulse bloom
+    const darkRingVar = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--unread-pulse-ring-opacity")));
+    assert.ok(darkRingVar >= 0.80, `dark mode --unread-pulse-ring-opacity expected >= 0.80 (got ${darkRingVar})`);
+    await page.waitForFunction(() => {
+      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
+      const railBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
+      if (!dockBadge || !railBadge) return false;
+      const dRingOp = parseFloat(getComputedStyle(dockBadge, "::after").opacity);
+      const rRingOp = parseFloat(getComputedStyle(railBadge, "::after").opacity);
+      return dRingOp >= 0.65 && rRingOp >= 0.65;
+    }, { timeout: 6_000 });
     const p4 = join(SHOTS, "mu04-unread-badge-blink-mobile-dark.png");
     assert.deepEqual(saveCleanPng(p4, await page.screenshot({ type: "png", animations: "allow" })), { width: 786, height: 1704 });
     const red4 = await signalRedShare(page, p4);
@@ -855,7 +968,7 @@ async function main(): Promise<void> {
       ...audits.flatMap((a) => [a.dockBadgeBgContrast, a.dockBadgeInkContrast, a.railBadgeBgContrast, a.railBadgeInkContrast]),
     );
     console.log(
-      `PASS multiselect-order-unread-blink.e2e.ts: Pillar 1 (recommended=3 exact order parity + click/keyboard + payload + single non-regression) & Pillar 2 (1/2/3/9+ dock+rail badges, live blink oscillation dock=${animProbe.dockMinOp.toFixed(2)}..${animProbe.dockMaxOp.toFixed(2)} rail=${animProbe.railMinOp.toFixed(2)}..${animProbe.railMaxOp.toFixed(2)}, immediate read stop, reduced-motion & userMotion=off, ${audits.length} themes WCAG min=${minContrast.toFixed(2)}:1, 0px overflow 360/393/1440, 8-Bit/Terminal 0px + steps(2,end), Signal-Red=${JSON.stringify(redRatios)}, 4 @2x PNGs saved).`,
+      `PASS multiselect-order-unread-blink.e2e.ts: Pillar 1 (recommended=3 exact order parity + click/keyboard + payload + single non-regression) & Pillar 2 (1/2/3/9+ dock+rail badges, live blink oscillation dock=${animProbe.dockMinOp.toFixed(2)}..${animProbe.dockMaxOp.toFixed(2)} rail=${animProbe.railMinOp.toFixed(2)}..${animProbe.railMaxOp.toFixed(2)}, clearanceB=${JSON.stringify(clearanceStageB)}, clearanceC=${JSON.stringify(clearanceStageC)}, immediate read stop, reduced-motion & userMotion=off, ${audits.length} themes WCAG min=${minContrast.toFixed(2)}:1, 0px overflow 360/393/1440, 8-Bit/Terminal 0px + steps(2,end), Signal-Red=${JSON.stringify(redRatios)}, 4 @2x PNGs saved to ${SHOTS}).`,
     );
   } finally {
     await browser?.close();
