@@ -19,7 +19,9 @@ if (!executablePath) throw new Error("Set SWIPEDECK_CHROME");
 const browser = await chromium.launch({ executablePath, headless: true });
 const origin = "https://inbox.example.test";
 const errors: string[] = [];
-let delivered = 0;
+const deliveries: Request[] = [];
+let registrationOffline = false;
+const registrationWrites: boolean[] = [];
 const examples = join(import.meta.dir, "../../assets");
 const app = createApp({
   publicUrl: origin,
@@ -39,8 +41,7 @@ const app = createApp({
     path: null,
     subject: "mailto:operator@example.test",
     send: async (req) => {
-      delivered++;
-      assert.equal(req.body, null);
+      deliveries.push(req);
       return new Response(null, { status: 201 });
     },
   },
@@ -84,6 +85,12 @@ async function phone(installed: boolean) {
     }
     if (u.pathname === "/api/events")
       return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": fixture\n\n" });
+    if (u.pathname === "/api/web-push") {
+      registrationWrites.push(r.postDataJSON().enabled);
+      if (registrationOffline) {
+        return route.fulfill({ status: 503, json: { ok: false, code: "push_store" } });
+      }
+    }
     const headers = new Headers(r.headers());
     headers.set("host", u.host);
     const response = await app.fetch(new Request(u, { method: r.method(), headers, body: r.postData() ?? undefined }));
@@ -96,8 +103,20 @@ async function phone(installed: boolean) {
   await p.addInitScript((home: boolean) => {
     Object.defineProperty(navigator, "standalone", { value: home });
     Object.defineProperty(window, "Notification", { value: { permission: "default" } });
-    let current: { endpoint: string; options: PushSubscriptionOptions; unsubscribe: () => Promise<boolean> } | null =
-      null;
+    function restore(options: PushSubscriptionOptions) {
+      return {
+        endpoint: "https://web.push.apple.com/mock-browser",
+        options,
+        unsubscribe: async () => {
+          sessionStorage.removeItem("mock-enrolled");
+          current = null;
+          return true;
+        },
+      };
+    }
+    let current: ReturnType<typeof restore> | null = sessionStorage.getItem("mock-enrolled")
+      ? restore({ userVisibleOnly: true, applicationServerKey: null })
+      : null;
     const registration = {
       active: true,
       pushManager: {
@@ -106,24 +125,17 @@ async function phone(installed: boolean) {
           if (!navigator.userActivation.isActive || !options.userVisibleOnly || !options.applicationServerKey)
             throw Error("missing user gesture or server key");
           if (current) throw Error("duplicate subscription");
-          current = {
-            endpoint: "https://web.push.apple.com/mock-browser",
-            options,
-            unsubscribe: async () => {
-              current = null;
-              return true;
-            },
-          };
+          sessionStorage.setItem("mock-enrolled", "yes");
+          current = restore(options);
           return current;
         },
       },
     };
     Object.defineProperty(navigator, "serviceWorker", {
-      value: {
+      value: Object.assign(new EventTarget(), {
         register: async () => registration,
         getRegistration: async () => registration,
-        addEventListener: () => {},
-      },
+      }),
     });
   }, installed);
   return p;
@@ -133,11 +145,17 @@ async function render(p: Page, theme: string) {
   const url = origin + "/?theme=" + theme;
   await p.goto(url, { waitUntil: "domcontentloaded" });
   await p.waitForSelector("body[data-ready] #card .opts");
-  await p.evaluate(async () => {
+  const inset = await p.evaluate(async () => {
+    const app = document.getElementById("app")!;
+    // Resolve the pre-change style so a CSS transition is observable.
+    void app.offsetHeight;
     document.documentElement.style.setProperty("--sat", "47px");
+    const immediate = getComputedStyle(app).paddingTop;
     await document.fonts.ready;
     window.dispatchEvent(new Event("resize"));
+    return immediate;
   });
+  assert.equal(inset, "47px", "the safe-area inset must not animate under reduced motion");
   assert.equal(p.url(), url);
   assert.match(await p.title(), /swipedeck/i);
 }
@@ -185,22 +203,91 @@ try {
   assert.equal(app.inbox!.pendingCount, 1);
   await p.setViewportSize({ width: 390, height: 746 });
   await p.locator("#openSettings").tap();
+  async function observeWrite(action: () => Promise<unknown>, status: number) {
+    const [response] = await Promise.all([
+      p.waitForResponse((r) => new URL(r.url()).pathname === "/api/web-push"),
+      action(),
+    ]);
+    assert.equal(response.status(), status);
+    await response.finished();
+  }
   const toggle = p.locator("#settingsNotify");
   await p.waitForFunction(() => document.querySelector("#settingsBackdrop")?.hasAttribute("hidden") === false);
   await p.waitForSelector("#settingsNotify:enabled");
   assert.equal(app.webPush?.active, false);
-  await toggle.tap();
-  await p.waitForSelector('#settingsNotify[aria-checked="true"]');
+  await observeWrite(() => toggle.tap(), 200);
+  await p.waitForSelector('#settingsNotify:enabled[aria-checked="true"]');
   assert.equal(app.webPush?.active, true);
   // Reopening settings must reuse the same grant, and never duplicate delivery.
   await p.locator("#settingsClose").tap();
-  await p.locator("#openSettings").tap();
+  await observeWrite(() => p.locator("#openSettings").tap(), 200);
+  await p.waitForSelector('#settingsNotify:enabled[aria-checked="true"]');
   await p.locator("#phonePushHint").filter({ hasText: "新しい質問が届くと通知します" }).waitFor();
   ask(" 2");
-  assert.equal(delivered, 1);
+  assert.equal(deliveries.length, 1);
+  // Assert outside of the send callback: WebPush catches transport exceptions.
+  assert.equal(deliveries[0]!.body, null);
+
+  const workerClick = async (sender: string) =>
+    p.evaluate((source) => {
+      navigator.serviceWorker.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "swipedeck:open-inbox" },
+          origin: source,
+        }),
+      );
+    }, sender);
+  await workerClick("https://another.example.test");
+  assert(await p.locator("#settingsBackdrop").isVisible());
+  await workerClick(origin);
+  const opened = await p.locator("#settingsBackdrop").isHidden();
+  assert(opened, "Notification tap should show the inbox when settings is open");
+  assert.equal(app.inbox!.pendingCount, 2);
+
+  // A failed resync cannot turn a live subscription into a disabled OFF switch.
+  registrationOffline = true;
+  await observeWrite(() => p.locator("#openSettings").tap(), 503);
+  await p.waitForFunction(() => document.getElementById("phonePushHint")?.textContent?.includes("確認できません"));
+  const canCancel = (await toggle.isEnabled()) && (await toggle.getAttribute("aria-checked")) === "true";
+  console.log(
+    "Notification tap revealed inbox:",
+    opened,
+    "Active subscription can be revoked after sync error:",
+    canCancel,
+  );
+  assert(canCancel, "Allow opt-out while the server cannot confirm an existing subscription");
+  await observeWrite(() => toggle.tap(), 503);
+  await p.locator("#phonePushHint").filter({ hasText: "解除" }).waitFor();
+  assert.equal(app.webPush!.active, true);
+  const beforeRetry = registrationWrites.length;
+  // Keep the browser grant until server removal is confirmed. Reload while
+  // offline, then reconnect without accidentally re-enabling or prompting.
+  await observeWrite(() => p.reload(), 503);
+  registrationOffline = false;
+  await observeWrite(() => p.evaluate(() => window.dispatchEvent(new Event("online"))), 200);
+  await p.waitForFunction(() => sessionStorage.getItem("mock-enrolled") === null);
+  assert.deepEqual(registrationWrites.slice(beforeRetry), [false, false]);
+  assert.equal(app.webPush!.active, false);
+  await p.locator("#openSettings").tap();
+  await p.waitForSelector('#settingsNotify:enabled[aria-checked="false"]');
   await toggle.tap();
-  await p.waitForSelector('#settingsNotify[aria-checked="false"]');
+  await p.waitForSelector('#settingsNotify:enabled[aria-checked="true"]');
+  assert.equal(app.webPush?.active, true);
+  await toggle.tap();
+  await p.waitForSelector('#settingsNotify:enabled[aria-checked="false"]');
   assert.equal(app.webPush?.active, false);
+  // A notification must not dismiss an editor or send an in-progress reply.
+  await p.locator("#settingsClose").tap();
+  await p.locator("#openNoteDock").tap();
+  const comment = p.locator("#commentInput");
+  await comment.fill("計測結果も記録してください");
+  await Promise.all([
+    p.waitForResponse((r) => new URL(r.url()).pathname === "/api/queue"),
+    workerClick(origin),
+  ]);
+  assert(await comment.isVisible());
+  assert.equal(await comment.inputValue(), "計測結果も記録してください");
+  assert.equal(app.inbox!.pendingCount, 2);
   await p.close();
 
   const tab = await phone(false);
@@ -214,11 +301,13 @@ try {
   await tab.locator("#settingsQrGuide summary").tap();
   await tab.locator("#settingsQrSvg[data-state=ready] svg").waitFor();
   assert.equal(await tab.locator("#settingsQrUrl").innerText(), origin);
+  assert.doesNotMatch(await tab.locator("#qrPanelLive").innerText(), /Tailscale/);
+  assert.match(await tab.locator("#qrLiveTailscaleNotice").innerText(), /共有しない/);
   await tab.locator("#qrIphone").filter({ hasText: "ホーム画面に追加" }).waitFor();
-  assert.equal(delivered, 1);
+  assert.equal(deliveries.length, 1);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS iPhone: 4 choices, terms, scroll, private QR, home-screen help, opt-in, reopen, opt-out (simulated push service)",
+    "PASS iPhone: 4 choices, terms, scroll, private QR, home-screen help, opt-in, reopen, notification click, draft, recovery and opt-out (simulated push service)",
   );
 } finally {
   app.webPush?.dispose();

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createPublicKey, verify } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp, type AppOptions } from "../../src/server/index";
 import { isAppleEndpoint, WebPush } from "../../src/server/web-push";
+import { startDesk } from "../../scripts/codex-desk";
 
 const endpoint = "https://web.push.apple.com/test-subscription";
 const subject = "mailto:notify@example.test";
@@ -59,6 +60,35 @@ describe("Apple Web Push — private signals", () => {
     expect((await app.fetch(post({ ...body, enabled: false }))).status).toBe(200);
     expect(app.webPush!.active).toBe(false);
     app.webPush!.dispose();
+  });
+
+  test("both Codex Desk previews ignore the regular server's push configuration", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "sd-push-desk-"));
+    const env = { SWIPEDECK_DATA_DIR: tmp, SWIPEDECK_WEB_PUSH_SUBJECT: subject, TMPDIR: tmp };
+    const original = Object.keys(env).map((k) => [k, process.env[k]] as const);
+    try {
+      Object.assign(process.env, env);
+      for (const mode of ["preview", "preview-failure"] as const) {
+        const desk = await startDesk({ mode });
+        try {
+          const health = (await fetch(new URL("/api/health", desk.url)).then((r) => r.json())) as {
+            ok: boolean;
+            webPushKey?: string;
+          };
+          expect(health.ok).toBe(true);
+          expect(health.webPushKey).toBeUndefined();
+          expect(existsSync(join(tmp, "web-push-state"))).toBe(false);
+        } finally {
+          await desk.close();
+        }
+      }
+    } finally {
+      for (const [key, value] of original) {
+        if (value == null) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   test("accepts only canonical Apple Web Push URLs and valid operator contacts", () => {
@@ -341,6 +371,80 @@ describe("Apple Web Push — private signals", () => {
       expect(app.events.pollerActive).toBe(true);
       await reader.cancel();
       expect(app.events.pollerActive).toBe(false);
+    } finally {
+      app.webPush!.dispose();
+      app.events.closeAll();
+    }
+  });
+
+  test("Orca history-only re-asks notify once, ordinary comments and answers do not", async () => {
+    const ask = (id: string) => ({ id, kind: "commented", data: { ask: { questions: [{ prompt: "Next?" }] } } });
+    const reply = (id: string, answers: string) => ({
+      id,
+      kind: "commented",
+      actor: { kind: "owner" },
+      data: { answers },
+    });
+    const history: unknown[] = [ask("h2")];
+    let revision = "h2",
+      deliveries = 0,
+      reads = 0,
+      unavailable = false;
+    const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+    const item = { number: 7, owner: { name: "Studio" }, status: "needs_you" };
+    const app = fixture({
+      providers: "orca",
+      ssePollMs: 60_000,
+      webPush: {
+        subject,
+        path: null,
+        send: async () => {
+          deliveries++;
+          return new Response(null, { status: 201 });
+        },
+      },
+      runner: async (args) => {
+        const op = args.slice(0, 3).join(" ");
+        if (args[0] === "worktree") return ok({ worktrees: [] });
+        if (args[0] === "bot" && args[1] === "list") return ok({ bots: [{ id: "1", name: "Studio", paused: false }] });
+        if (op === "bot item list") return ok({ items: [{ ...item, lastEventId: revision }] });
+        if (op === "bot item show") {
+          reads++;
+          if (unavailable) throw Error("unavailable");
+          return ok({ item, events: history });
+        }
+        throw Error("Unexpected fixture command");
+      },
+    });
+    const poll = () => app.providerRegistry.fingerprint();
+    try {
+      await poll();
+      expect(reads).toBe(0);
+      app.webPush!.setSubscription(endpoint, true);
+      await poll();
+      history.push(reply("h3", "h2"), ask("h4"));
+      revision = "h4";
+      await poll();
+      expect(deliveries).toBe(1);
+      const before = reads;
+      await poll();
+      expect(reads).toBe(before);
+      history.push({ id: "h5", kind: "commented", data: { text: "Progress" } });
+      revision = "h5";
+      await poll();
+      history.push(reply("h6", "h4"));
+      revision = "h6";
+      await poll();
+      expect(deliveries).toBe(1);
+      history.push(ask("h7"));
+      revision = "h7";
+      unavailable = true;
+      await poll();
+      expect(deliveries).toBe(1);
+      unavailable = false;
+      await poll();
+      await poll();
+      expect(deliveries).toBe(2);
     } finally {
       app.webPush!.dispose();
       app.events.closeAll();

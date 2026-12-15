@@ -10,7 +10,7 @@ import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { getLocale, setLocale, t, type Locale } from "../i18n";
-import { ApiError, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
+import { ApiError, type HealthResponse, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
 import { isAppleMobile, PhoneNotifications } from "../iphone-push";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
@@ -96,7 +96,15 @@ function syncMcpGuide(): void {
 function renderLiveQrMeta(reachability: ConnectQrReachability): void {
   lastQrReachability = reachability;
   const iphoneNote = document.getElementById("qrIphone");
-  if (iphoneNote) iphoneNote.hidden = reachability === "local_only" || !lastQrUrl?.startsWith("https://");
+  const https = lastQrUrl?.startsWith("https://");
+  if (iphoneNote) iphoneNote.hidden = reachability === "local_only" || !https;
+  const notice = document.getElementById("qrLiveTailscaleNotice");
+  if (notice) {
+    if (reachability === "local_only") notice.textContent = t("settings.qrLiveLocalNotice");
+    else if (!https) notice.textContent = t("settings.qrLiveHttpNotice");
+    else if (reachability === "tailscale") notice.textContent = t("settings.qrLiveTailscaleNotice");
+    else notice.textContent = t("settings.qrLiveRemoteNotice");
+  }
   const pill = document.getElementById("qrLiveStatusPill");
   if (pill) {
     pill.dataset.reachability = reachability;
@@ -104,7 +112,7 @@ function renderLiveQrMeta(reachability: ConnectQrReachability): void {
       reachability === "tailscale"
         ? "settings.qrLivePillTailscale"
         : reachability === "remote"
-          ? "settings.qrLivePillRemote"
+          ? https ? "settings.qrLivePillRemote" : "settings.qrLivePillHttp"
           : "settings.qrLivePillLocal";
     pill.textContent = t(key);
   }
@@ -527,6 +535,11 @@ export function updateLiveConnectionStatus(status: "connected" | "connecting" | 
   el.dataset.status = status;
   const key = status === "connected" ? "conn.connected" : status === "connecting" ? "conn.connecting" : "conn.offline";
   el.textContent = t(key);
+}
+
+/** The live health probe also runs at startup and when connectivity returns. */
+export function recoverPhoneNotifications(health: HealthResponse): void {
+  if (phoneAlerts?.needsRecovery) void phoneAlerts.refresh(health);
 }
 
 export function closeSettings(): void {

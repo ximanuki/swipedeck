@@ -1,3 +1,14 @@
+/* Keep installation and notification help near the control it describes. */
+#settingsSheet #phonePushHint,
+#settingsSheet #qrIphone {
+  margin: 0;
+  font: 450 12.5px/1.55 "Hiragino Sans", var(--panel-type);
+  color: var(--panel-ink);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+#settingsSheet #phonePushHint { padding-inline: 5px; }
+
 /* Make room for all four directions before yielding up/down to native scroll.
    Keep user type sizes, all effects, all risk labels and the footer intact. */
 @media (max-width: 899px) and (orientation: portrait) {

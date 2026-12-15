@@ -191,6 +191,7 @@ export function bindViewportSync(opts: {
 
 export function bindLifecycle(opts: {
   onPageHide: () => void;
+  onOpenInbox: () => void;
   onVisible: () => void;
   onHidden: () => void;
 }): void {
@@ -204,7 +205,10 @@ export function bindLifecycle(opts: {
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
     navigator.serviceWorker.addEventListener("message", (event) => {
-      if (event.data?.type === "swipedeck:open-inbox" && event.origin === location.origin) opts.onVisible();
+      if (event.data?.type === "swipedeck:open-inbox" && event.origin === location.origin) {
+        opts.onOpenInbox();
+        opts.onVisible();
+      }
     });
   }
 }
