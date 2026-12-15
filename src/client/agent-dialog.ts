@@ -3,10 +3,12 @@ import {
   isMailHeaderPreview,
   matchesMessagePreview,
   nextPollDelayMs,
+  POLL_ACTIVE_MS,
   PREVIEW_ASKED_MAX,
   PREVIEW_SAID_MAX,
   shouldShowRecentFirst,
   type AgentThread,
+  type ChatAttachment,
   type ChatChannel,
   type ChatMessage,
   type ChatQuery,
@@ -22,6 +24,8 @@ import {
   type ChatUnreadSummary,
 } from "../shared/chat-unread";
 import type { Card, HistoryRecord, HistoryResponse, MediaAsset } from "../shared/types";
+import { canonicalAttachment, OptimisticChatStore, type RenderChatMessage } from "./agent-optimistic";
+import { AgentThreadCache } from "./agent-thread-cache";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
@@ -61,12 +65,25 @@ const sameIds = (a: readonly string[] | undefined, b: readonly string[] | undefi
   return x.length === y.length && x.every((v, i) => v === y[i]);
 };
 
-function bubble(message: ChatMessage, handlers: BubbleAttachmentHandlers) {
+interface FailedBubbleHandlers {
+  onResend: (message: RenderChatMessage) => void;
+  onRestoreDraft: (message: RenderChatMessage) => void;
+  onDismiss: (message: RenderChatMessage) => void;
+  showRestore: (message: RenderChatMessage) => boolean;
+}
+
+function bubble(
+  message: RenderChatMessage,
+  handlers: BubbleAttachmentHandlers,
+  failedHandlers?: FailedBubbleHandlers,
+) {
   const mine = message.role === "owner";
   const row = document.createElement("div");
   row.className = "thread-line" + (mine ? " out" : "");
   row.dataset.role = message.role;
   row.dataset.state = message.status;
+  row.dataset.msgId = message.id;
+  if (message.optimistic) row.dataset.optimistic = "true";
   const hasAtt = Boolean(message.attachments?.length);
   if (hasAtt) row.classList.add("has-attachments");
   if (mine) {
@@ -84,8 +101,57 @@ function bubble(message: ChatMessage, handlers: BubbleAttachmentHandlers) {
     }
     if (hasAtt) row.append(renderBubbleAttachments(message.attachments!, handlers));
   }
-  const status = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
-  row.append(text("thread-meta",formatAnsweredAt(message.at)+status));
+  const meta = document.createElement("div");
+  meta.className = "thread-meta";
+  if (mine && message.status === "sending") {
+    const spin = document.createElement("span");
+    spin.className = "thread-spin";
+    spin.setAttribute("aria-hidden", "true");
+    meta.append(spin, document.createTextNode(formatAnsweredAt(message.at) + " · " + t("chat.sending")));
+  } else if (mine && message.status === "unknown") {
+    const dot = document.createElement("span");
+    dot.className = "thread-uncertain-dot";
+    dot.setAttribute("aria-hidden", "true");
+    meta.append(dot, document.createTextNode(formatAnsweredAt(message.at) + " · " + t("chat.uncertainMeta")));
+  } else if (mine && message.status === "failed") {
+    const dot = document.createElement("span");
+    dot.className = "thread-fail-dot";
+    dot.setAttribute("aria-hidden", "true");
+    meta.append(dot, document.createTextNode(formatAnsweredAt(message.at) + " · " + t("chat.sendFailed")));
+  } else {
+    const statusLabel = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
+    meta.textContent = formatAnsweredAt(message.at) + statusLabel;
+  }
+  row.append(meta);
+  if (mine && message.status === "failed" && failedHandlers) {
+    const actions = document.createElement("div");
+    actions.className = "thread-fail-actions";
+    actions.setAttribute("data-testid", "thread-fail-actions");
+    const resendBtn = document.createElement("button");
+    resendBtn.type = "button";
+    resendBtn.className = "thread-fail-btn";
+    resendBtn.setAttribute("data-testid", "thread-resend-btn");
+    resendBtn.textContent = t("chat.resend");
+    resendBtn.addEventListener("click", () => failedHandlers.onResend(message));
+    actions.append(resendBtn);
+    if (failedHandlers.showRestore(message)) {
+      const restoreBtn = document.createElement("button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "thread-fail-btn";
+      restoreBtn.setAttribute("data-testid", "thread-restore-btn");
+      restoreBtn.textContent = t("chat.restoreDraft");
+      restoreBtn.addEventListener("click", () => failedHandlers.onRestoreDraft(message));
+      actions.append(restoreBtn);
+    }
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "thread-fail-btn is-muted";
+    dismissBtn.setAttribute("data-testid", "thread-dismiss-btn");
+    dismissBtn.textContent = t("chat.dismissFailed");
+    dismissBtn.addEventListener("click", () => failedHandlers.onDismiss(message));
+    actions.append(dismissBtn);
+    row.append(actions);
+  }
   return row;
 }
 
@@ -117,14 +183,19 @@ export function initAgentDialog(d: DialogOptions) {
   const workerToggle = $("agentWorkerToggle") as HTMLButtonElement;
   const workerList = $("agentWorkerList");
   const drafts = new Map<string,string>();
-  const pending = new Set<string>();
   const uncertain = new Map<string,ChatSend>();
   const samples = new Map<string, ChatMessage[]>();
+  const threadCache = new AgentThreadCache();
+  const optimistic = new OptimisticChatStore();
+  const channelSendChains = new Map<string, Promise<void>>();
+  const syncBadge = $("agentSyncBadge");
+  const syncLabel = $("agentSyncLabel");
   let origin: ChatQuery | undefined;
   let data: AgentThread | undefined;
   let history = false;
   let unseenWhileInHistory = false;
   let generation = 0;
+  let responseSeq = 0;
   let timer: number | undefined;
   let lastFeed = "";
   let fetching = false;
@@ -134,6 +205,17 @@ export function initAgentDialog(d: DialogOptions) {
   let lastBannerIconKind: RailMotionKind | "" = "";
   let lastFaceRingKind: RailMotionKind | "" = "";
   let lastWorkerListSig = "";
+  const setRevalidating = (active: boolean) => {
+    if (active) {
+      dialog.dataset.revalidating = "true";
+      syncLabel.textContent = t("chat.syncing");
+      syncBadge.hidden = false;
+    } else {
+      delete dialog.dataset.revalidating;
+      syncBadge.hidden = true;
+      syncLabel.textContent = "";
+    }
+  };
   const channel = () => data?.channels.find(c => c.key === data?.selected);
   const isOfflineExternal = () => {
     if (viewing !== "live" || !origin) return false;
@@ -184,7 +266,7 @@ export function initAgentDialog(d: DialogOptions) {
   const enable = () => {
     const key = draftKey();
     const offlineExt = isOfflineExternal();
-    const lock = !key || pending.has(key);
+    const lock = !key;
     const lost = key && uncertain.get(key);
     const readyIds = attachments.readyIds(key);
     const uploading = attachments.isUploading(key);
@@ -197,10 +279,14 @@ export function initAgentDialog(d: DialogOptions) {
   };
   const setStatus = (message: string, withRetry = false) => {
     if (!withRetry || !message) {
+      delete status.dataset.hasRetry;
       status.textContent = message;
       return;
     }
-    const textNode = document.createTextNode(message);
+    status.dataset.hasRetry = "true";
+    const textSpan = document.createElement("span");
+    textSpan.className = "thread-status-text";
+    textSpan.textContent = message;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "thread-retry";
@@ -209,7 +295,7 @@ export function initAgentDialog(d: DialogOptions) {
     btn.addEventListener("click", () => {
       if (!fetching) void read(data?.selected, !!data);
     });
-    status.replaceChildren(textNode, btn);
+    status.replaceChildren(textSpan, btn);
   };
   const syncHistoryChrome = () => {
     dialog.dataset.view = history ? "history" : "messages";
@@ -290,10 +376,11 @@ export function initAgentDialog(d: DialogOptions) {
     send.setAttribute("aria-label",t("chat.send",{agent}));
     send.title = t("chat.send",{agent}) + " · " + t("chat.keyboard");
     if (offlineExt) setStatus(t("chat.offlineReadOnlyStatus"));
-    else if (key && uncertain.has(key)) setStatus(t("chat.unknown"), true);
+    else if (key && (uncertain.has(key) || optimistic.hasUncertain(key))) setStatus(t("chat.unknown"), true);
     else if (target?.state === "paused") setStatus(t("chat.paused"));
     else if (target?.state === "offline" || (!target && data?.unavailable)) setStatus(t("chat.offline"));
     else if (blocked) setStatus(t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose"));
+    else if (key && optimistic.hasSending(key)) setStatus(t("chat.sending"));
     else if (data?.working) setStatus(t("chat.working", { agent }));
     else setStatus(viewing === "sample" ? t("chat.sample") : "");
     enable();
@@ -302,7 +389,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (!dialog.open || !origin) return;
     const bot = d.state.bots.find((b) => b.name === origin!.agent);
     const key = draftKey();
-    const liveSelf = Boolean(data?.working) || (!!key && pending.has(key));
+    const liveSelf = Boolean(data?.working) || (!!key && optimistic.hasSending(key));
     const resolved = resolveBotMotion(
       bot
         ? {
@@ -400,11 +487,83 @@ export function initAgentDialog(d: DialogOptions) {
     queue.textContent = n ? t("chat.queue",{n}) : offlineExt ? t("rail.status.offline") : t("chat.activity");
     syncWorkerBar();
   };
+  const failedHandlers: FailedBubbleHandlers = {
+    onResend: (msg) => {
+      const target = channel();
+      const key = draftKey();
+      if (!data || !key || !target || target.state !== "open" || !msg.payload) return;
+      const isLive = viewing === "live";
+      const fromStore = optimistic.getRecoveryAttachments(key, msg.id, isLive);
+      const resendAttachments = fromStore.length
+        ? fromStore
+        : (msg.attachments ?? []).map((a) => canonicalAttachment(a, isLive));
+      const resendText = msg.payload.text;
+      optimistic.remove(key, msg.id);
+      // If composer still holds the auto-restored draft for this exact failed message, clear it cleanly.
+      if (draft.value.trim() === resendText && sameIds(attachments.readyIds(key), msg.payload.attachmentIds)) {
+        draft.value = "";
+        drafts.delete(key);
+        attachments.clearChannel(key);
+        fitInput();
+      }
+      enqueueSend({
+        target,
+        key,
+        agent: data.agent,
+        trimmed: resendText,
+        attachments: resendAttachments,
+        optimisticAttachments: resendAttachments,
+        ownedObjectUrls: [],
+      });
+    },
+    onRestoreDraft: (msg) => {
+      const key = draftKey();
+      if (!key || !msg.payload) return;
+      const isLive = viewing === "live";
+      const fromStore = optimistic.getRecoveryAttachments(key, msg.id, isLive);
+      const restoreAttachments = fromStore.length
+        ? fromStore
+        : (msg.attachments ?? []).map((a) => canonicalAttachment(a, isLive));
+      if (msg.payload.text) {
+        draft.value = msg.payload.text;
+        drafts.set(key, msg.payload.text);
+      }
+      if (restoreAttachments.length) {
+        attachments.restoreReadyAttachments(key, restoreAttachments);
+      }
+      fitInput();
+      enable();
+      draft.focus();
+      paintFeed(false);
+    },
+    onDismiss: (msg) => {
+      const key = draftKey();
+      if (!key) return;
+      optimistic.remove(key, msg.id);
+      paintFeed(false);
+      editor();
+    },
+    showRestore: (msg) => {
+      if (!msg.payload) return false;
+      const key = draftKey();
+      const sameText = draft.value.trim() === msg.payload.text;
+      const sameAtts = sameIds(attachments.readyIds(key), msg.payload.attachmentIds);
+      return !(sameText && sameAtts);
+    },
+  };
   const paintFeed = (follow = false) => {
     if (!data) return;
     syncHistoryChrome();
     feed.setAttribute("aria-label",t(history ? "qz.history" : "chat.messages"));
-    const key = JSON.stringify([data.agent,data.selected,history,history ? data.history : [data.messages,data.recent,Boolean(data.working)]]);
+    const curKey = draftKey();
+    const mergedMessages = history ? [] : optimistic.merge(curKey, data.messages);
+    const hasFailed = !history && mergedMessages.some((m) => m.status === "failed");
+    const key = JSON.stringify([
+      data.agent,
+      data.selected,
+      history,
+      history ? data.history : [mergedMessages, data.recent, Boolean(data.working), hasFailed ? draft.value.trim() : ""],
+    ]);
     if (key === lastFeed && !follow) return;
     lastFeed = key;
     const top = feed.scrollTop;
@@ -443,7 +602,7 @@ export function initAgentDialog(d: DialogOptions) {
       }
     } else {
       const recent = data.recent;
-      const messages = data.messages;
+      const messages = mergedMessages;
       const showRecent = () => {
         if (!recent) return;
         const latest = text("thread-recent","");
@@ -458,7 +617,7 @@ export function initAgentDialog(d: DialogOptions) {
       };
       const showFirst = !!recent && shouldShowRecentFirst(recent.at, messages);
       if (showFirst) showRecent();
-      for (const m of messages) content.append(bubble(m, bubbleHandlers));
+      for (const m of messages) content.append(bubble(m, bubbleHandlers, failedHandlers));
       if (!showFirst) showRecent();
     }
     if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
@@ -573,31 +732,54 @@ export function initAgentDialog(d: DialogOptions) {
   async function read(key?: string, background = false) {
     if (!origin || (!dialog.open && !suspended)) return;
     const version = ++generation;
+    const reqSeq = ++responseSeq;
+    const reqViewing = viewing;
     const shouldMarkRead = !history && !document.hidden;
     const query: ChatQuery & { markRead?: boolean } = {...origin, channel: key, ...(!shouldMarkRead ? { markRead: false } : {})};
     clearTimeout(timer);
     fetching = true;
+    let swrHit = false;
     if (!background) {
       keep();
-      data = undefined;
-      draft.value = "";
-      lastFeed = "";
-      $("agentInput").hidden = true;
-      attachments.render(true);
-      $("agentChannelTitle").textContent = t("chat.loading");
-      $("agentChannelUnreadDot").hidden = true;
-      $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
-      $("agentChannelArrow").hidden = select.hidden = true;
-      status.textContent = "";
-      feed.replaceChildren();
-      dialog.dataset.busy = "true";
+      const cached = threadCache.get(reqViewing, query);
+      if (cached) {
+        swrHit = true;
+        data = cached;
+        lastFeed = "";
+        renderChannelOptions(true);
+        const cachedKey = draftKey();
+        draft.value = cachedKey ? drafts.get(cachedKey) ?? "" : "";
+        if (!data.channels.length && data.history.length) history = true;
+        syncHistoryChrome();
+        editor();
+        fitInput();
+        paintFeed(true);
+        syncWorkerBar();
+        delete dialog.dataset.busy;
+        setRevalidating(true);
+      } else {
+        data = undefined;
+        draft.value = "";
+        lastFeed = "";
+        $("agentInput").hidden = true;
+        attachments.render(true);
+        $("agentChannelTitle").textContent = t("chat.loading");
+        $("agentChannelUnreadDot").hidden = true;
+        $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
+        $("agentChannelArrow").hidden = select.hidden = true;
+        setStatus("");
+        feed.replaceChildren();
+        setRevalidating(false);
+        dialog.dataset.busy = "true";
+      }
     }
     try {
       const prevAgentAt = data && data.selected === key ? latestMessageAt(data.messages.filter(m => m.role === "agent")) : 0;
-      const result = viewing === "sample" ? await openSample(query) :
+      const result = reqViewing === "sample" ? await openSample(query) :
         await apiPost<AgentThread>("/api/agent/thread",query,{keepalive:false});
-      if ((!dialog.open && !suspended) || generation !== version || origin.agent !== query.agent) return;
       if (result.agent !== query.agent || (key && result.selected && key !== result.selected)) throw Error();
+      threadCache.set(reqViewing, query, result, reqSeq);
+      if ((!dialog.open && !suspended) || generation !== version || !origin || origin.agent !== query.agent || viewing !== reqViewing) return;
       const oldKey = draftKey();
       data = result;
       if (viewing === "live" && data.selected) {
@@ -610,10 +792,11 @@ export function initAgentDialog(d: DialogOptions) {
           d.onHistorySync?.();
         }
       }
-      renderChannelOptions(!background);
+      renderChannelOptions(!background && !swrHit);
       const k = draftKey();
-      if (!background || oldKey !== k) draft.value = k ? drafts.get(k) ?? "" : "";
+      if ((!background && !swrHit) || oldKey !== k) draft.value = k ? drafts.get(k) ?? "" : "";
       if (!background && !data.channels.length && data.history.length) history = true;
+      if (k) optimistic.reconcile(k, result.messages);
       const check = k && uncertain.get(k);
       if (check && k && result.messages.some(m => m.id === check.requestId && (m.status === "received" || m.status === "accepted" || m.status === "queued"))) {
         uncertain.delete(k);
@@ -626,12 +809,13 @@ export function initAgentDialog(d: DialogOptions) {
       syncHistoryChrome();
       editor();
       fitInput();
-      paintFeed(!background);
+      // Quietly update without clobbering user scroll on background poll or SWR revalidation.
+      paintFeed(!background && !swrHit);
       syncWorkerBar();
     } catch {
       if (generation !== version || !dialog.open) return;
       setStatus(t("chat.failed"), true);
-      if (!background) {
+      if (!background && !swrHit) {
         $("agentChannelTitle").textContent = t("qz.history");
         // An older answer-only server can still show the selected agent's records.
         try {
@@ -648,88 +832,178 @@ export function initAgentDialog(d: DialogOptions) {
       if (version === generation) {
         fetching = false;
         delete dialog.dataset.busy;
+        setRevalidating(false);
         if ((dialog.open || suspended) && viewing === "live" && data?.selected && !document.hidden) {
-          const wait = nextPollDelayMs(data);
+          const k = draftKey();
+          const hasUnconfirmed = Boolean(
+            k && (uncertain.has(k) || optimistic.hasUncertain(k) || data.messages.some((m) => m.status === "unknown")),
+          );
+          const wait = hasUnconfirmed ? POLL_ACTIVE_MS : nextPollDelayMs(data);
           timer = window.setTimeout(()=>void read(data?.selected,true),wait);
         }
       }
     }
   }
 
-  async function submit() {
-    const target = channel();
-    const key = draftKey();
-    const readyAtts = attachments.readyAttachments(key);
+  function enqueueSend(params: {
+    target: ChatChannel;
+    key: string;
+    agent: string;
+    trimmed: string;
+    attachments: ChatAttachment[];
+    optimisticAttachments: ChatAttachment[];
+    ownedObjectUrls: string[];
+  }) {
+    const { target, key, agent, trimmed, attachments: readyAtts, optimisticAttachments, ownedObjectUrls } = params;
     const readyIds = readyAtts.map((a) => a.id);
-    const trimmed = draft.value.trim();
-    if (!data || !key || !target || target.state !== "open" || pending.has(key) || send.disabled || attachments.isUploading(key) || (!trimmed && !readyIds.length)) return;
+    const sendViewing = viewing;
     const payload: ChatSend = {
-      agent: data.agent,
+      agent,
       channel: target.key,
       text: trimmed,
       requestId: newRequestId(),
       confirmSend: true,
       ...(readyIds.length ? { attachmentIds: readyIds } : {}),
     };
-    keep();
-    pending.add(key);
-    enable();
+    optimistic.removeMatchingFailed(key, trimmed, readyIds);
+    optimistic.addSending({
+      channelKey: key,
+      payload,
+      attachments: optimisticAttachments,
+      serverAttachments: readyAtts.map((a) => canonicalAttachment(a, sendViewing === "live")),
+      ownedObjectUrls,
+      lastKnownAt: data ? latestMessageAt(data.messages) : 0,
+    });
+    history = false;
+    editor();
     syncWorkerBar();
-    status.textContent = t("chat.sending");
-    let result: ChatMessage | undefined;
-    try {
-      if (target.source === "demo") {
-        result = {
-          id: payload.requestId,
-          role: "owner",
-          text: payload.text,
-          at: Date.now(),
-          status: "demo",
-          ...(readyAtts.length ? { attachments: readyAtts } : {}),
-        };
-        const messages = [...(samples.get(payload.agent) ?? []),result].slice(-100);
-        samples.set(payload.agent,messages);
-      } else {
-        const response = await apiPost<ChatReceipt>("/api/agent/message",payload);
-        if (
-          response.agent !== payload.agent ||
-          response.channel !== payload.channel ||
-          response.message?.id !== payload.requestId ||
-          response.message.text !== payload.text ||
-          (response.message.attachments?.length ?? 0) !== readyIds.length
-        ) throw new AmbiguousSendError("network","unverified receipt");
-        result = response.message;
+    paintFeed(true);
+
+    const prevChain = channelSendChains.get(key) ?? Promise.resolve();
+    const runSend = prevChain.then(async () => {
+      let result: ChatMessage | undefined;
+      try {
+        if (target.source === "demo") {
+          const entry = optimistic.getEntry(key, payload.requestId);
+          result = {
+            id: payload.requestId,
+            role: "owner",
+            text: payload.text,
+            at: entry?.at ?? Date.now(),
+            status: "demo",
+            ...(readyAtts.length ? { attachments: readyAtts } : {}),
+          };
+          const messages = [...(samples.get(payload.agent) ?? []), result].slice(-100);
+          samples.set(payload.agent, messages);
+        } else {
+          const response = await apiPost<ChatReceipt>("/api/agent/message", payload);
+          if (
+            response.agent !== payload.agent ||
+            response.channel !== payload.channel ||
+            response.message?.id !== payload.requestId ||
+            response.message.text !== payload.text ||
+            (response.message.attachments?.length ?? 0) !== readyIds.length
+          ) throw new AmbiguousSendError("network", "unverified receipt");
+          result = response.message;
+        }
+        if (result.status === "unknown" || result.status === "sending") {
+          throw new AmbiguousSendError("network", "still unconfirmed");
+        }
+        optimistic.confirm(key, payload.requestId);
+        d.onChatActivity?.(payload.agent);
+        if (uncertain.get(key)?.requestId === payload.requestId) {
+          uncertain.delete(key);
+        }
+        threadCache.upsertMessage(sendViewing, payload.agent, payload.channel, result, ++responseSeq);
+        if (data && draftKey() === key) {
+          const existingIdx = data.messages.findIndex((m) => m.id === result!.id);
+          if (existingIdx >= 0) data.messages[existingIdx] = result;
+          else data.messages.push(result);
+          if (dialog.open) {
+            paintFeed(true);
+            if (!optimistic.hasSending(key)) {
+              setStatus(t(result.status === "demo" ? "chat.sample" : "chat." + result.status));
+            }
+            enable();
+            syncWorkerBar();
+          }
+        }
+        if (dialog.open && draftKey() === key && sendViewing === "live" && !optimistic.hasSending(key)) {
+          void read(payload.channel, true);
+        }
+      } catch (e) {
+        if (e instanceof AmbiguousSendError) {
+          // NEVER mark as failed and NEVER restore draft: message may already have been delivered.
+          optimistic.markUncertain(key, payload.requestId);
+          uncertain.set(key, payload);
+          if (data && draftKey() === key) {
+            data.messages = data.messages.filter((m) => !(m.id === payload.requestId && m.status === "sending"));
+          }
+          if (dialog.open && draftKey() === key) {
+            paintFeed(false);
+            setStatus(t("chat.unknown"), true);
+            enable();
+            syncWorkerBar();
+            if (sendViewing === "live") void read(payload.channel, true);
+          }
+        } else {
+          const code = e instanceof ApiError ? e.code : undefined;
+          optimistic.markFailed(key, payload.requestId, code);
+          if (data && draftKey() === key) {
+            data.messages = data.messages.filter((m) => !(m.id === payload.requestId && m.status === "sending"));
+          }
+          const currentDraft = draftKey() === key ? draft.value : (drafts.get(key) ?? "");
+          const hasStagedAtts = attachments.readyIds(key).length > 0 || attachments.isUploading(key);
+          if (!currentDraft.trim() && !hasStagedAtts) {
+            if (payload.text) drafts.set(key, payload.text);
+            if (draftKey() === key) {
+              draft.value = payload.text;
+              fitInput();
+            }
+            if (readyAtts.length > 0) {
+              attachments.restoreReadyAttachments(
+                key,
+                readyAtts.map((a) => canonicalAttachment(a, sendViewing === "live")),
+              );
+            }
+          }
+          if (dialog.open && draftKey() === key) {
+            paintFeed(false);
+            setStatus(
+              t(e instanceof ApiError && e.code === "chat_closed" ? "chat.offline" : "chat.error"),
+              false,
+            );
+            enable();
+            syncWorkerBar();
+          }
+        }
       }
-      if (result.status === "unknown" || result.status === "sending") {
-        throw new AmbiguousSendError("network","still unconfirmed");
-      }
-      drafts.delete(key);
-      uncertain.delete(key);
-      attachments.clearChannel(key);
-      d.onChatActivity?.(payload.agent);
-      if (draftKey() !== key || !data || !dialog.open) return;
-      draft.value = "";
-      fitInput();
-      history = false;
-      if (!data.messages.some(m=>m.id===result!.id)) data.messages.push(result);
-      paintFeed(true);
-      setStatus(t(result.status === "demo" ? "chat.sample" : "chat."+result.status));
-    } catch (e) {
-      if (e instanceof AmbiguousSendError) uncertain.set(key,payload);
-      if (draftKey() !== key || !dialog.open) return;
-      setStatus(
-        t(e instanceof AmbiguousSendError ? "chat.unknown" :
-          e instanceof ApiError && e.code === "chat_closed" ? "chat.offline" : "chat.error"),
-        e instanceof AmbiguousSendError,
-      );
-    } finally {
-      pending.delete(key);
-      if (dialog.open && draftKey() === key) {
-        enable();
-        syncWorkerBar();
-        if (viewing === "live" && (result || uncertain.has(key))) void read(payload.channel,true);
-      }
-    }
+    });
+    const settled = runSend.catch(() => {}).finally(() => {
+      if (channelSendChains.get(key) === settled) channelSendChains.delete(key);
+    });
+    channelSendChains.set(key, settled);
+  }
+
+  function submit() {
+    const target = channel();
+    const key = draftKey();
+    const readyIds = attachments.readyIds(key);
+    const trimmed = draft.value.trim();
+    if (!data || !key || !target || target.state !== "open" || send.disabled || attachments.isUploading(key) || (!trimmed && !readyIds.length)) return;
+    const taken = attachments.takeReadyForOptimistic(key);
+    draft.value = "";
+    drafts.delete(key);
+    fitInput();
+    enqueueSend({
+      target,
+      key,
+      agent: data.agent,
+      trimmed,
+      attachments: taken.attachments,
+      optimisticAttachments: taken.optimisticAttachments,
+      ownedObjectUrls: taken.ownedObjectUrls,
+    });
   }
 
   function open(agent: string, card?: Card, initialChannel?: string) {
@@ -786,6 +1060,8 @@ export function initAgentDialog(d: DialogOptions) {
     workerList.hidden = true;
     workerList.replaceChildren();
     delete dialog.dataset.offlineExternal;
+    delete dialog.dataset.busy;
+    setRevalidating(false);
     draft.disabled = false;
     $("agentInput").classList.remove("is-offline-readonly");
     unseenWhileInHistory = false;
@@ -852,13 +1128,20 @@ export function initAgentDialog(d: DialogOptions) {
   });
   document.addEventListener("swipedeck:locale", () => {
     if (!dialog.open || !data) return;
+    if (dialog.dataset.revalidating === "true") syncLabel.textContent = t("chat.syncing");
     syncHistoryChrome();
     editor();
     lastFeed = "";
     paintFeed(false);
   });
   draft.maxLength = CHAT_TEXT_MAX;
-  draft.addEventListener("input",()=>{keep();fitInput();enable();});
+  draft.addEventListener("input",()=>{
+    keep();
+    fitInput();
+    enable();
+    const k = draftKey();
+    if (k && optimistic.entriesFor(k).some((e) => e.status === "failed")) paintFeed(false);
+  });
   draft.addEventListener("keydown",event=>{
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
@@ -870,5 +1153,5 @@ export function initAgentDialog(d: DialogOptions) {
     if (document.hidden) clearTimeout(timer);
     else if (dialog.open && !fetching) void read(data?.selected,!!data);
   });
-  return {open, syncCount, syncUnread, hasUnsent: () => !!(drafts.size || pending.size || uncertain.size || attachments.hasAnyStaged())};
+  return {open, syncCount, syncUnread, hasUnsent: () => !!(drafts.size || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
 }

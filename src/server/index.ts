@@ -310,6 +310,8 @@ export interface AppOptions {
   chatReadStatePath?: string | null;
   /** Cooldown between background Orca unread sync passes in ms (default 2500). */
   chatUnreadSyncCooldownMs?: number;
+  /** Short TTL cache window for Orca bot chats list in ms (default 8000; 0 disables). */
+  chatCacheTtlMs?: number;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -388,6 +390,8 @@ export interface App {
   demoShare: DemoShareManager | null;
   /** Chat unread tracking service. */
   chatUnread: ChatUnreadService;
+  /** Immediately invalidates server-side bot list & chat destination caches. */
+  invalidateChatCache: () => void;
 }
 
 /** The sample card behind `POST /api/test-card`: clearly labelled, harmless to answer, nothing waits for it. */
@@ -637,7 +641,16 @@ export function createApp(opts: AppOptions = {}): App {
           resolve: (id: string) => chatAttachments?.resolve(id) ?? botReplyAttachments?.resolve(id) ?? null,
         }
       : null;
-  const orcaChats = providers.orca ? new OrcaChats(adapter, runner, botReplyAttachments) : null;
+  const orcaChats = providers.orca
+    ? new OrcaChats(adapter, runner, botReplyAttachments, {
+        chatsTtlMs: opts.chatCacheTtlMs,
+        now: opts.adapterOptions?.now,
+      })
+    : null;
+  const invalidateChatCache = () => {
+    adapter.invalidateBotsCache();
+    orcaChats?.invalidate();
+  };
   const agentChat = new AgentChat(messageLog, providerRegistry,
     orcaChats,
     inbox ? new InboxChats(inbox, messageLog, Date.now, chatAttachments) : null, withReceipt, chatAttachments);
@@ -1095,6 +1108,7 @@ export function createApp(opts: AppOptions = {}): App {
         if (method === "PUT") {
           const body = await readJson<unknown>(req, false, RAIL_PREFS_MAX_BYTES);
           const saved = railPrefs.set(body);
+          invalidateChatCache();
           events.publish({ type: "queue_changed", source: "rail-prefs", reason: "updated" });
           return json({ ok: true, prefs: saved });
         }
@@ -1126,6 +1140,7 @@ export function createApp(opts: AppOptions = {}): App {
         }
         const bytes = new Uint8Array(await rawFile.arrayBuffer());
         const { avatarId, prefs } = railPrefs.setAvatar(rawAgent, bytes);
+        invalidateChatCache();
         events.publish({ type: "queue_changed", source: "rail-prefs", reason: "avatar_updated" });
         return json({ ok: true, avatarId, avatarUrl: `/api/rail-avatar/${avatarId}`, prefs });
       }
@@ -1135,6 +1150,7 @@ export function createApp(opts: AppOptions = {}): App {
         const body = await readJson<{ agent?: unknown }>(req);
         if (typeof body.agent !== "string") return fail(400, "bad_agent", "agent must be a string");
         const prefs = railPrefs.deleteAvatar(body.agent);
+        invalidateChatCache();
         events.publish({ type: "queue_changed", source: "rail-prefs", reason: "avatar_deleted" });
         return json({ ok: true, prefs });
       }
@@ -1149,6 +1165,7 @@ export function createApp(opts: AppOptions = {}): App {
             return fail(400, "bad_agent", "invalid agent name");
           }
           const prefs = railPrefs.deleteAvatar(decoded);
+          invalidateChatCache();
           events.publish({ type: "queue_changed", source: "rail-prefs", reason: "avatar_deleted" });
           return json({ ok: true, prefs });
         }
@@ -1509,7 +1526,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, railPrefs, demoShare, chatUnread };
+  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, railPrefs, demoShare, chatUnread, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {

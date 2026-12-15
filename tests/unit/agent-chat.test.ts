@@ -450,12 +450,15 @@ describe("direct agent messages",()=>{
     expect((await post({channel,agent:"--to"})).status).toBe(400);
     expect((await post({channel:"private-home"})).status).toBe(400);
     fixture.paused=true;
+    app.invalidateChatCache();
     expect((await post({channel})).status).toBe(409);
     fixture.paused=false;
     fixture.botId="replacement";
+    app.invalidateChatCache();
     expect((await post({channel})).status).toBe(409);
     fixture.botId="forge-local";
     fixture.chats.shift();
+    app.invalidateChatCache();
     expect((await post({channel})).status).toBe(409);
     expect(sent()).toHaveLength(0);
     app.inbox?.dispose();

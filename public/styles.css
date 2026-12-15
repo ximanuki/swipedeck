@@ -14990,6 +14990,261 @@ body[data-user-motion="off"] #agentDialog .thread-line[data-role="agent"] .chat-
   transition: none;
 }
 /* =========================================================================
+   ITEM #390: AGENT CHAT LATENCY UX (SWR REVALIDATION + OPTIMISTIC SEND)
+   - Zero-layout-shift SWR revalidation pill & top hairline while syncing
+   - Optimistic `sending` owner bubble with crisp inline spinner & gentle surface
+   - Calm `unknown` (uncertain / 504 send_unknown) confirmation bubble (never red/failed)
+   - Clear `failed` bubble with safe draft recovery & resend / dismiss actions
+   - Guaranteed WCAG 2.1 AA >= 4.5:1 across all 15 themes (16 variants Light/Dark),
+     0px horizontal overflow (360/393/1440px), Signal-Red <= 0.50%,
+     0px sharp corners on 8-Bit & Terminal, and reduced-motion compliance.
+   ========================================================================= */
+
+#agentDialog .thread-top {
+  position: relative;
+}
+
+/* Subtle non-layout-shifting bottom hairline during SWR background revalidation */
+#agentDialog[data-revalidating="true"] .thread-top::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--chat-accent) 72%, var(--ink-primary)) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: chat-reval-sweep 1.25s ease-in-out infinite;
+}
+
+@keyframes chat-reval-sweep {
+  0% { background-position: 100% 0; opacity: 0.45; }
+  50% { background-position: 0% 0; opacity: 0.9; }
+  100% { background-position: -100% 0; opacity: 0.45; }
+}
+
+/* Quiet inline SWR revalidation pill inside .thread-channel (zero vertical shift) */
+#agentDialog .thread-sync-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 17px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--chat-bg));
+  background: color-mix(in srgb, var(--ink-primary) 6%, var(--chat-bg));
+  color: color-mix(in srgb, var(--ink-primary) 90%, var(--chat-bg));
+  font: 560 10px/1 var(--font-ui);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+#agentDialog .thread-sync-badge[hidden] {
+  display: none;
+}
+
+#agentDialog .thread-sync-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+  animation: chat-sync-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes chat-sync-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+/* -------------------------------------------------------------------------
+   Optimistic `sending` owner bubble (soft surface tint, full AA text ink)
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-line.out[data-state="sending"] .thread-copy {
+  background: color-mix(in srgb, var(--chat-accent) 7%, var(--chat-bg));
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--chat-bg));
+  color: var(--ink-primary);
+}
+
+#agentDialog .thread-line.out[data-state="sending"] .thread-meta {
+  color: color-mix(in srgb, var(--ink-primary) 88%, var(--chat-bg));
+}
+
+#agentDialog .thread-spin {
+  flex: none;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--ink-primary) 26%, transparent);
+  border-top-color: var(--ink-primary);
+  box-sizing: border-box;
+  animation: chat-opt-spin 0.8s linear infinite;
+}
+
+@keyframes chat-opt-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* -------------------------------------------------------------------------
+   Uncertain / `unknown` delivery bubble (504 send_unknown / network drop)
+   Calm dashed confirmation surface — NEVER styled as a red failure
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-line.out[data-state="unknown"] .thread-copy {
+  background: color-mix(in srgb, var(--ink-primary) 6.5%, var(--chat-bg));
+  border: 1px dashed color-mix(in srgb, var(--ink-primary) 52%, var(--chat-bg));
+  color: var(--ink-primary);
+}
+
+/* Status bar with inline retry action: stack guidance cleanly above Reload button
+   (prevents awkward 2-char orphan wraps on 415px desktop drawer & compact mobiles)
+   and raise border contrast on Reload button across all 16 theme variants */
+#agentDialog .thread-status[data-has-retry="true"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+#agentDialog .thread-status[data-has-retry="true"] .thread-status-text {
+  max-width: 100%;
+  text-wrap: balance;
+}
+
+#agentDialog .thread-status[data-has-retry="true"] .thread-retry {
+  margin-inline-start: 0;
+  border-color: color-mix(in srgb, var(--ink-primary) 48%, var(--chat-bg));
+}
+
+#agentDialog .thread-line.out[data-state="unknown"] .thread-meta {
+  color: color-mix(in srgb, var(--ink-primary) 92%, var(--chat-bg));
+  font-weight: 560;
+}
+
+#agentDialog .thread-uncertain-dot {
+  flex: none;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-primary);
+  box-sizing: border-box;
+}
+
+/* -------------------------------------------------------------------------
+   Clear `failed` owner bubble (definite 4xx / 502 server refusal)
+   High-contrast neutral card + tiny status dot (keeps Signal-Red minimal)
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-line.out[data-state="failed"] .thread-copy {
+  background: color-mix(in srgb, var(--ink-primary) 5%, var(--chat-bg));
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 38%, var(--chat-bg));
+  color: var(--ink-primary);
+}
+
+#agentDialog .thread-line.out[data-state="failed"] .thread-meta {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+#agentDialog .thread-fail-dot {
+  flex: none;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-primary);
+}
+
+#agentDialog .thread-fail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+#agentDialog .thread-fail-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: calc(var(--r-tag, 8px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 26%, var(--chat-bg));
+  background: color-mix(in srgb, var(--ink-primary) 7%, var(--chat-bg));
+  color: var(--ink-primary);
+  font: 600 11.5px/1 var(--font-ui);
+  position: relative;
+}
+
+#agentDialog .thread-fail-btn::before {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+
+#agentDialog .thread-fail-btn.is-muted {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--ink-primary) 20%, var(--chat-bg));
+  color: color-mix(in srgb, var(--ink-primary) 88%, var(--chat-bg));
+  font-weight: 540;
+}
+
+@media (hover: hover) {
+  #agentDialog .thread-fail-btn:hover {
+    background: color-mix(in srgb, var(--ink-primary) 13%, var(--chat-bg));
+    border-color: color-mix(in srgb, var(--ink-primary) 38%, var(--chat-bg));
+  }
+}
+
+/* Keep 360px compact screens strictly at 0px horizontal overflow */
+@media (max-width: 360px) {
+  #agentDialog .thread-sync-badge {
+    padding: 0 5px;
+    font-size: 9.5px;
+  }
+  #agentDialog .thread-fail-btn {
+    padding: 0 9px;
+    font-size: 11px;
+  }
+}
+
+/* Preserve 0px sharp corners on 8-Bit & Terminal themes */
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(
+  .thread-sync-badge,
+  .thread-sync-dot,
+  .thread-spin,
+  .thread-uncertain-dot,
+  .thread-fail-dot,
+  .thread-fail-btn
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Respect reduced motion & user motion toggle */
+@media (prefers-reduced-motion: reduce) {
+  #agentDialog[data-revalidating="true"] .thread-top::after,
+  #agentDialog .thread-sync-dot,
+  #agentDialog .thread-spin {
+    animation: none;
+  }
+}
+
+body[data-user-motion="off"] #agentDialog[data-revalidating="true"] .thread-top::after,
+body[data-user-motion="off"] #agentDialog .thread-sync-dot,
+body[data-user-motion="off"] #agentDialog .thread-spin {
+  animation: none;
+}
+/* =========================================================================
    BOTTOM DOCK LEFT-MOST "CHAT" BUTTON & UNREAD INDICATOR (Item #388)
    - Replaces legacy dock Undo slot with 1-tap Agent Chat (8s Undo toast +
      keyboard Undo remain untouched and 100% preserved).
