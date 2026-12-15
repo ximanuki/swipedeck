@@ -834,13 +834,22 @@ async function main(): Promise<number> {
       const idleRail = await page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>("#ledbar .led[data-led]:not([data-testid=bot-led-all])")].map((el) => {
           const dot = el.querySelector(".dot");
-          return { id: el.dataset.testid ?? el.className, led: el.dataset.led, dot: dot ? getComputedStyle(dot).display : "absent", arcs: el.querySelectorAll("svg.orbit-arc").length };
+          const rings = el.querySelectorAll<SVGSVGElement>("svg[data-rail-motion]");
+          const ring = rings[0];
+          return {
+            id: el.dataset.testid ?? el.className, led: el.dataset.led, dot: dot ? getComputedStyle(dot).display : "absent",
+            arcs: rings.length, motion: el.dataset.motion, rendered: ring?.dataset.railMotion,
+            solid: !!ring?.querySelector(".orbit-arc-rot"), satellites: !!ring?.querySelector(".orbit-sat-rot"),
+          };
         }),
       );
       const idles = idleRail.filter((r) => r.led === "idle");
       const working = idleRail.filter((r) => r.led === "in-progress");
       assert(idles.length > 0 && idles.every((r) => r.dot === "none" && r.arcs === 0), `idle: clean ${JSON.stringify(idleRail)}`);
-      assert(working.length > 0 && working.every((r) => r.dot === "none" && r.arcs === 1), `in-progress: one orbit ${JSON.stringify(idleRail)}`);
+      assert(working.length > 0 && working.every((r) => r.dot === "none" && r.arcs === 1 && r.rendered === r.motion
+        && (r.solid || r.satellites) && r.solid === (r.motion === "self" || r.motion === "both")
+        && r.satellites === (r.motion === "worker" || r.motion === "both")),
+        `in-progress: one matching motion indicator ${JSON.stringify(idleRail)}`);
       await shot("05-queue-zero");
       assert(shots["05-queue-zero"]!.overlaps.length === 0, `overlaps: ${shots["05-queue-zero"]!.overlaps.join(", ")}`);
     });
@@ -1669,10 +1678,13 @@ async function main(): Promise<number> {
       };
       const hitSize = await p19.$eval("[data-act=original]", (b) => {
         const r = b.getBoundingClientRect();
-        const a = getComputedStyle(b, "::after");
-        return { h: Math.round(r.height), slopTop: a.top, slopLeft: a.left, ta: getComputedStyle(b).touchAction };
+        // Check the visible pill's actual 44px tap track, including its pseudo-element.
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const hits = [-21.5, 0, 21.5].map(dy => b.contains(document.elementFromPoint(cx, cy + dy)));
+        return { hits, width: r.width, ta: getComputedStyle(b).touchAction };
       });
-      assert(hitSize.h === 40 && hitSize.slopTop === "-2px" && hitSize.slopLeft === "-2px" && hitSize.ta === "manipulation", `原文 40px with 44px hit area ${JSON.stringify(hitSize)}`);
+      assert(hitSize.width >= 44 && hitSize.hits.every(Boolean) && hitSize.ta === "manipulation",
+        `原文 has a centered 44px hit area ${JSON.stringify(hitSize)}`);
 
       // 1. Clean tap, then 450 ms: the delayed synthetic click must not close the sheet.
       await tapAt(cdp19, pill.x, pill.y);
