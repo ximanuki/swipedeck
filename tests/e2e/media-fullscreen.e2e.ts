@@ -20,7 +20,9 @@ import { startServer } from "../../src/server/index";
 import { buildAllowedHosts } from "../../src/server/security";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const SHOTS = join(ROOT, ".jade", "media-fullscreen-shots");
+const SHOTS = process.env.SWIPEDECK_MF_SHOTS_DIR
+  ? resolve(process.env.SWIPEDECK_MF_SHOTS_DIR)
+  : join(ROOT, ".jade", "media-fullscreen-shots");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function chromePath(): string {
@@ -723,7 +725,7 @@ async function run(): Promise<void> {
     await sleep(260);
     assert.equal(await mPage.textContent('[data-testid="fs-counter"]'), "2 / 6", "Horizontal swipe navigates while HUD hidden");
 
-    // Non-regression: restore HUD -> Compare mode slider drag stays intact
+    // Non-regression + P1-1: Compare Mode slider drag AND touch HUD restore (margin tap + compare surface pure tap + fallback exit)
     await tapTouch(cdp, 196, 420);
     await sleep(340);
     assert.equal(await mPage.getAttribute("#fs", "data-hud"), "visible", "HUD restored before compare test");
@@ -737,6 +739,46 @@ async function run(): Promise<void> {
     await sleep(120);
     const cmpVal = Number(await mPage.getAttribute('[data-testid="fs-compare-shell"] [role="slider"]', "aria-valuenow"));
     assert(cmpVal > 55, `Compare slider drag works (aria-valuenow=${cmpVal})`);
+    assert.equal(await mPage.getAttribute("#fs", "data-hud"), "visible", "Compare slider drag never hides HUD");
+
+    // P1-1a: Hide HUD via #fsHudToggle in Compare Mode -> margin touch tap restores HUD cleanly
+    await mPage.click('[data-testid="fs-hud-toggle-btn"]');
+    await sleep(180);
+    assert.equal(await mPage.getAttribute("#fs", "data-hud"), "hidden", "P1-1: HUD hides in Compare Mode");
+    await tapTouch(cdp, 18, 40);
+    await sleep(180);
+    assert.equal(await mPage.getAttribute("#fs", "data-hud"), "visible", "P1-1: margin touch tap restores HUD in Compare Mode");
+
+    // P1-1b: Fullscreen API unavailable fallback in Compare Mode -> slider drag still works AND pure compare-surface tap restores HUD & exits fallback
+    await mPage.evaluate(() => {
+      Object.defineProperty(document, "fullscreenEnabled", { configurable: true, get: () => false });
+    });
+    await mPage.click('[data-testid="fs-native-fullscreen-btn"]');
+    await sleep(180);
+    assert.equal(await mPage.getAttribute("#fs", "data-fullscreen"), "fallback", "P1-1: Compare Mode enters immersive fallback");
+    assert.equal(await mPage.getAttribute("#fs", "data-hud"), "hidden", "P1-1: immersive fallback hides HUD in Compare Mode");
+
+    // Dragging slider while HUD hidden works without restoring HUD
+    const sliderBox = (await mPage.locator('[data-testid="fs-compare-slider"]').boundingBox())!;
+    await mPage.mouse.move(sliderBox.x + sliderBox.width * 0.25, sliderBox.y + sliderBox.height * 0.5);
+    await mPage.mouse.down();
+    await mPage.mouse.move(sliderBox.x + sliderBox.width * 0.75, sliderBox.y + sliderBox.height * 0.5, { steps: 8 });
+    await mPage.mouse.up();
+    await sleep(120);
+    const draggedHiddenPct = Number(await mPage.getAttribute('[data-testid="fs-compare-slider"]', "data-pct"));
+    assert(draggedHiddenPct >= 65, `P1-1: slider drag works while HUD hidden (pct=${draggedHiddenPct})`);
+    assert.equal(await mPage.getAttribute("#fs", "data-hud"), "hidden", "P1-1: slider drag keeps HUD hidden");
+
+    // Pure simple tap on the compare image surface (away from handle) restores HUD and exits fallback without moving slider!
+    const tapX = Math.round(sliderBox.x + sliderBox.width * 0.2);
+    const tapY = Math.round(sliderBox.y + sliderBox.height * 0.35);
+    await tapTouch(cdp, tapX, tapY);
+    await sleep(180);
+    assert.equal(await mPage.getAttribute("#fs", "data-hud"), "visible", "P1-1: pure compare surface tap restores HUD");
+    assert.equal(await mPage.getAttribute("#fs", "data-fullscreen"), "off", "P1-1: pure compare surface tap exits immersive fallback");
+    const pctAfterPureTap = Number(await mPage.getAttribute('[data-testid="fs-compare-slider"]', "data-pct"));
+    assert.equal(pctAfterPureTap, draggedHiddenPct, "P1-1: pure restore tap did not jump compare split position");
+
     await mPage.click('[data-testid="fs-compare-btn"]'); // exit compare
 
     // Non-regression: downward flick closes viewer even when HUD is hidden (card untouched)
@@ -747,17 +789,24 @@ async function run(): Promise<void> {
     assert.equal(await mPage.getAttribute("#card", "data-card-id"), "sandbox:design-103-v2", "Card untouched after downward flick close");
     assert(await mPage.locator("[data-testid=undo-toast]").isHidden(), "Viewer gestures never decide card");
 
-    // Non-regression: PDF viewer in Agent Chat demo has fullscreen button & closes cleanly
+    // Non-regression + P2-1: PDF viewer in Agent Chat demo (strict non-skippable assertion)
     await mPage.click('[data-testid="dock-chat-btn"]');
     await mPage.waitForSelector("#agentDialog[open]", { timeout: 3000 });
-    const pdfBtn = mPage.locator('#agentDialog [data-testid^="chat-att-pdf-"]').first();
-    if ((await pdfBtn.count()) > 0) {
-      await pdfBtn.click();
-      await mPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "visible", timeout: 4000 });
-      assert(await mPage.locator('[data-testid="fs-native-fullscreen-btn"]').isVisible(), "PDF viewer exposes fullscreen toggle button");
-      await mPage.click('[data-testid="fs-close-btn"]');
-      await mPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden" });
-    }
+    const pdfBtn = mPage.locator('#agentDialog [data-testid="chat-att-pdf"]').first();
+    await pdfBtn.waitFor({ state: "visible", timeout: 4000 });
+    assert((await mPage.locator('#agentDialog [data-testid="chat-att-pdf"]').count()) >= 1, "P2-1: demo Agent Chat must render [data-testid=chat-att-pdf]");
+    await pdfBtn.click();
+    await mPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "visible", timeout: 4000 });
+    assert.equal(await mPage.getAttribute("#fs", "data-media-kind"), "pdf", "P2-1: opened PDF media viewer");
+    assert(await mPage.locator('[data-testid="fs-native-fullscreen-btn"]').isVisible(), "P2-1: PDF viewer exposes fullscreen toggle button");
+    assert(await mPage.locator('[data-testid="fs-hud-toggle-btn"]').isVisible(), "P2-1: PDF viewer exposes HUD toggle button");
+    await mPage.waitForFunction(() => (document.getElementById("fsPdfPage")?.textContent ?? "").includes("1 / 2"), { timeout: 4000 });
+    await mPage.click('[data-testid="fs-pdf-next"]');
+    await mPage.waitForFunction(() => (document.getElementById("fsPdfPage")?.textContent ?? "").includes("2 / 2"), { timeout: 4000 });
+    await mPage.click('[data-testid="fs-pdf-prev"]');
+    await mPage.waitForFunction(() => (document.getElementById("fsPdfPage")?.textContent ?? "").includes("1 / 2"), { timeout: 4000 });
+    await mPage.click('[data-testid="fs-close-btn"]');
+    await mPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden" });
     await mPage.click("#agentClose");
     console.log("  ✓ Verified Mobile 90° rotated video, image HUD toggle, zoom/pinch/swipe/compare/PDF non-regression");
     await mCtx.close();

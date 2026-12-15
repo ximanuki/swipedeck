@@ -59,7 +59,7 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
   fs.onClose = () => clearFsTapHud();
   const fsScale = () => Number($("fs").dataset.scale ?? "1");
   const TAP_IGNORED_SELECTOR =
-    ".fs-audio-shell, .fs-compare-shell, .fs-pdf-bar, #fsPdfBar, .fs-pdf-fallback, .cmp-slider, .cmp-pair-bar, [data-compare-surface], .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, .fs-hud-top, .fs-hud-bot, button, input, select, textarea, a";
+    ".fs-audio-shell, .fs-pdf-bar, #fsPdfBar, .fs-pdf-fallback, .cmp-slider, .cmp-pair-bar, [data-compare-surface], .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, .fs-hud-top, .fs-hud-bot, button, input, select, textarea, a";
   bindPointer(
     $("fsStage"),
     fsTracker,

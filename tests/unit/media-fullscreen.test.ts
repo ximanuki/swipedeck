@@ -334,15 +334,94 @@ describe("Item #395 Media FullscreenController", () => {
     document.dispatchEvent(new MiniEvent("keydown", { bubbles: true, key: "h" }) as unknown as Event);
     expect(ctrl.isHudHidden).toBe(false);
 
-    // 1st Escape exits native fullscreen, keeping viewer open; 2nd Escape closes viewer
+    // 1st Escape exits native fullscreen, keeping viewer open; immediate 2nd Escape closes viewer (no 180ms wait!)
     document.dispatchEvent(new MiniEvent("keydown", { bubbles: true, key: "Escape" }) as unknown as Event);
     await Promise.resolve();
     expect(ctrl.isOpen).toBe(true);
     expect(ctrl.isNativeFullscreen).toBe(false);
 
-    // Advance past 180ms browser-exit guard by simulating a clean follow-up Escape
-    await new Promise((r) => setTimeout(r, 200));
     document.dispatchEvent(new MiniEvent("keydown", { bubbles: true, key: "Escape" }) as unknown as Event);
     expect(ctrl.isOpen).toBe(false);
+  });
+
+  test("P2-2: browser-initiated fullscreenchange arms 180ms duplicate-Escape guard without breaking programmatic double-Esc", async () => {
+    const { ctrl, root } = makeViewer();
+    const doc = document as unknown as Record<string, unknown>;
+    doc.fullscreenEnabled = true;
+    doc.fullscreenElement = null;
+    (root as unknown as Record<string, unknown>).requestFullscreen = async () => {
+      doc.fullscreenElement = root;
+      document.dispatchEvent(new MiniEvent("fullscreenchange") as unknown as Event);
+    };
+    doc.exitFullscreen = async () => {
+      doc.fullscreenElement = null;
+      document.dispatchEvent(new MiniEvent("fullscreenchange") as unknown as Event);
+    };
+
+    ctrl.open(makeCard([IMAGE_ASSET]), 0);
+    await ctrl.toggleNativeFullscreen();
+    expect(ctrl.isNativeFullscreen).toBe(true);
+
+    // Case 1: Browser exits fullscreen FIRST (e.g. browser native Esc), then keydown Escape arrives within 180ms
+    doc.fullscreenElement = null;
+    document.dispatchEvent(new MiniEvent("fullscreenchange") as unknown as Event);
+    expect(ctrl.isNativeFullscreen).toBe(false);
+    expect(ctrl.handleEscape()).toBe("exited-fullscreen");
+    expect(ctrl.isOpen).toBe(true);
+    // Next Escape immediately closes the viewer
+    expect(ctrl.handleEscape()).toBe("closed");
+    expect(ctrl.isOpen).toBe(false);
+  });
+
+  test("P1-1: Compare Mode allows tap-to-restore HUD and exits immersive fallback while preserving normal slider interaction", async () => {
+    const { ctrl, root, frame } = makeViewer();
+    const doc = document as unknown as Record<string, unknown>;
+    doc.fullscreenEnabled = false;
+    const img2: MediaAsset = { id: "img2", kind: "image", name: "photo2.png", aspect: 16 / 9, url: "/api/media/img2" };
+
+    ctrl.open(makeCard([IMAGE_ASSET, img2]), 0, { compare: true });
+    expect(ctrl.isCompareMode).toBe(true);
+    expect(ctrl.isHudHidden).toBe(false);
+    // When HUD is visible in Compare Mode, stage taps never hide HUD
+    expect(ctrl.canToggleHudByTap).toBe(false);
+
+    // Hiding HUD via #fsHudToggle enables tap-to-restore in Compare Mode
+    ctrl.setHudHidden(true);
+    expect(ctrl.isHudHidden).toBe(true);
+    expect(ctrl.canToggleHudByTap).toBe(true);
+
+    // Restoring HUD via toggleHud() returns to visible and disables tap-hide
+    ctrl.toggleHud();
+    expect(ctrl.isHudHidden).toBe(false);
+    expect(ctrl.canToggleHudByTap).toBe(false);
+
+    // Immersive fallback (Fullscreen API unavailable) sets hudHidden + immersiveFallback;
+    // restoring HUD via tap clears BOTH hudHidden and immersiveFallback cleanly.
+    await ctrl.toggleNativeFullscreen();
+    expect(ctrl.isImmersiveFallback).toBe(true);
+    expect(ctrl.isHudHidden).toBe(true);
+    expect(ctrl.canToggleHudByTap).toBe(true);
+    expect(root.dataset.fullscreen).toBe("fallback");
+
+    // Simulate pure tap on the compare image surface (pointerdown + pointerup without dragging)
+    const slider = frame.querySelector('[data-testid="fs-compare-slider"]')!;
+    const down = new MiniEvent("pointerdown", { bubbles: true }) as unknown as Record<string, unknown>;
+    down.pointerId = 1;
+    down.pointerType = "touch";
+    down.clientX = 100;
+    down.clientY = 100;
+    slider.dispatchEvent(down as unknown as MiniEvent);
+    const up = new MiniEvent("pointerup", { bubbles: true }) as unknown as Record<string, unknown>;
+    up.pointerId = 1;
+    up.pointerType = "touch";
+    up.clientX = 101;
+    up.clientY = 101;
+    slider.dispatchEvent(up as unknown as MiniEvent);
+
+    expect(ctrl.isHudHidden).toBe(false);
+    expect(ctrl.isImmersiveFallback).toBe(false);
+    expect(root.dataset.hud).toBe("visible");
+    expect(root.dataset.fullscreen).toBe("off");
+    ctrl.close();
   });
 });

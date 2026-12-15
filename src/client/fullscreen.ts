@@ -848,7 +848,7 @@ export class FullscreenController {
   }
 
   get canToggleHudByTap(): boolean {
-    if (this.compareMode) return false;
+    if (this.compareMode) return this.hudHidden || this.immersiveFallback;
     const kind = this.els.frame.dataset.kind;
     if (kind === "image" || kind === "svg" || kind === "animated-svg" || kind === "video") return true;
     if (kind === "pdf") return !this.pdfFallback;
@@ -875,6 +875,10 @@ export class FullscreenController {
     this.hudHidden = next;
     this.els.root.classList.toggle("is-hud-hidden", next);
     this.els.root.dataset.hud = next ? "hidden" : "visible";
+    if (!next && this.immersiveFallback) {
+      this.immersiveFallback = false;
+      this.syncFullscreenUi();
+    }
     if (this.els.hudToggleBtn) {
       this.els.hudToggleBtn.setAttribute("aria-pressed", String(next));
       this.els.hudToggleBtn.setAttribute("aria-label", next ? t("fullscreen.showHud") : t("fullscreen.hideHud"));
@@ -962,6 +966,10 @@ export class FullscreenController {
 
   async exitNativeFullscreen(): Promise<void> {
     const doc = document as FullscreenDocument;
+    // Clear nativeFullscreen BEFORE calling exitFullscreen so the resulting fullscreenchange
+    // is recognized as programmatic (never re-arming the 180ms browser-initiated Esc guard).
+    this.nativeFullscreen = false;
+    this.immersiveFallback = false;
     if (getNativeFullscreenElement()) {
       try {
         const res =
@@ -975,8 +983,6 @@ export class FullscreenController {
         /* ignore */
       }
     }
-    this.nativeFullscreen = false;
-    this.immersiveFallback = false;
     this.syncFullscreenUi();
     if (this.isOpen) {
       this.updateLayoutMetrics();
@@ -1003,7 +1009,6 @@ export class FullscreenController {
   handleEscape(): "exited-fullscreen" | "closed" {
     if (!this.isOpen) return "closed";
     if (this.isNativeFullscreen) {
-      this.lastNativeExitAt = performance.now();
       void this.exitNativeFullscreen();
       return "exited-fullscreen";
     }
@@ -1345,6 +1350,12 @@ export class FullscreenController {
         renderAsset: (m) => renderMedia(m),
         onPctChange: (p) => {
           this.comparePct = p;
+        },
+        isHudHidden: () => this.hudHidden || this.immersiveFallback,
+        onTapSurface: () => {
+          if (this.hudHidden || this.immersiveFallback) {
+            this.setHudHidden(false);
+          }
         },
       });
       shell.appendChild(slider.root);
