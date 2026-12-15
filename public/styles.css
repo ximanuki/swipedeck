@@ -15351,3 +15351,334 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
     grid-template-columns: 1.06fr 0.82fr 1.04fr 1.08fr;
   }
 }
+/* =========================================================================
+   UNREAD CHAT COUNT BADGES (1..9+) & SUBTLE BLINK / BREATHING PULSE (Item #396)
+   - Isolated stylesheet (avoids conflict with #395 62-media-fullscreen.css).
+   - Bottom dock Chat button: upgrades unread dot to crisp mini count badge
+     (1..9, 9+) with cutout halo + subtle icon breathing blink & soft pulse ring.
+     Zero shift to 44-45px dock height, 10px card gap, or label baseline.
+   - Upper Bot rail: adds synchronized breathing pulse on Option B speech-bubble
+     mark + compact high-contrast per-Bot unread count badge paired directly
+     beside the bubble (unmistakable vs Needs-you orange dot / .cnt card count).
+   - Retro 8-Bit & Terminal: sharp 0px corners + steps(2, end) retro blink.
+   - Motion reduction: prefers-reduced-motion: reduce & body[data-user-motion="off"]
+     stop all animations while preserving crisp static high-contrast badges.
+   - Zero Signal Red; WCAG 2.1 AA >= 4.5:1 across all 15 themes (16 variants).
+   ========================================================================= */
+
+:root {
+  --unread-badge-bg: var(--ink-primary);
+  --unread-badge-ink: var(--canvas);
+  --unread-pulse-period: 2.0s;
+  --unread-retro-period: 1.2s;
+}
+
+html[data-design="sky"] {
+  --unread-badge-ink: #132F48;
+}
+
+html[data-design="marine"] {
+  --unread-badge-ink: #162B3E;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) {
+  --unread-badge-bg: var(--cta-bg);
+  --unread-badge-ink: var(--cta-ink);
+}
+
+@media (max-width: 899px) {
+  html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app > .ledbar .led[aria-pressed="true"] {
+    --unread-badge-bg: #FFFFFF;
+    --unread-badge-ink: #19191C;
+  }
+}
+
+/* -------------------------------------------------------------------------
+   1. Bottom Dock Chat Unread Count Badge (1..9+) + Subtle Breathing Blink
+   ------------------------------------------------------------------------- */
+.dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap {
+  margin-inline-end: 3.5px;
+}
+
+.dock-btn.dock-chat[data-unread="true"][data-unread-wide="true"] .dock-chat-ico-wrap {
+  margin-inline-end: 6.5px;
+}
+
+.dock-chat-unread-dot {
+  position: absolute;
+  top: -5.5px;
+  right: -7px;
+  width: auto;
+  min-width: 13.5px;
+  height: 13.5px;
+  padding: 0 3px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--unread-badge-bg);
+  color: var(--unread-badge-ink);
+  box-shadow: 0 0 0 1.5px var(--dock-dot-halo);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  z-index: 2;
+  white-space: nowrap;
+}
+
+.dock-chat-unread-dot[data-wide="true"] {
+  right: -9px;
+  min-width: 17px;
+  padding: 0 3px;
+  font-size: 8px;
+}
+
+.dock-chat-unread-dot[hidden] {
+  display: none;
+}
+
+/* Soft expanding pulse ring around the dock count badge */
+.dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid var(--unread-badge-bg);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: unread-badge-ring var(--unread-pulse-period) cubic-bezier(0.2, 0.8, 0.25, 1) infinite;
+}
+
+/* Subtle breathing blink on the dock Chat speech-bubble icon itself */
+.dock-btn.dock-chat[data-unread="true"] .dock-chat-ico {
+  will-change: opacity, transform;
+  animation: unread-icon-breath var(--unread-pulse-period) ease-in-out infinite;
+}
+
+/* Keep the numeral crisp and readable while giving a micro-pulse rhythm */
+.dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot {
+  animation: unread-badge-breath var(--unread-pulse-period) ease-in-out infinite;
+}
+
+/* -------------------------------------------------------------------------
+   2. Upper Bot Rail Unread Speech Bubble Pulse + Per-Bot Count Badge (1..9+)
+   ------------------------------------------------------------------------- */
+.led[data-unread="true"] .led-unread-bubble {
+  will-change: opacity, transform;
+  animation: unread-bubble-breath var(--unread-pulse-period) ease-in-out infinite;
+}
+
+.led-unread-count {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  margin-inline-start: -2px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--unread-badge-bg);
+  color: var(--unread-badge-ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+  animation: unread-badge-breath var(--unread-pulse-period) ease-in-out infinite;
+}
+
+.led-unread-count[data-wide="true"] {
+  min-width: 18px;
+  padding: 0 3.5px;
+  font-size: 8.5px;
+}
+
+.led-unread-count::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid var(--unread-badge-bg);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: unread-badge-ring var(--unread-pulse-period) cubic-bezier(0.2, 0.8, 0.25, 1) infinite;
+}
+
+/* -------------------------------------------------------------------------
+   3. Retro 8-Bit & Terminal Theme Harmony: 0px sharp badges + steps(2, end)
+   ------------------------------------------------------------------------- */
+html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot,
+html:is([data-design="eight"], [data-design="terminal"]) .led-unread-count {
+  border-radius: 0;
+  corner-shape: round;
+  background: var(--unread-badge-bg);
+  color: var(--unread-badge-ink);
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+html:is([data-design="eight"], [data-design="terminal"]) .led[data-unread="true"] .led-unread-bubble {
+  animation: unread-icon-retro var(--unread-retro-period) steps(2, end) infinite;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
+html:is([data-design="eight"], [data-design="terminal"]) .led-unread-count {
+  animation: unread-badge-retro var(--unread-retro-period) steps(2, end) infinite;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+html:is([data-design="eight"], [data-design="terminal"]) .led-unread-count::after {
+  border-radius: 0;
+  animation: unread-ring-retro var(--unread-retro-period) steps(2, end) infinite;
+}
+
+/* Compact pixel-font spacing on 360px narrow phones */
+@media (max-width: 375px) {
+  html[data-design="eight"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap {
+    margin-inline-end: 2.5px;
+  }
+  html[data-design="eight"] .dock-btn.dock-chat[data-unread="true"][data-unread-wide="true"] .dock-chat-ico-wrap {
+    margin-inline-end: 4.5px;
+  }
+  html[data-design="eight"] .dock-chat-unread-dot {
+    font-size: 7.5px;
+    min-width: 12.5px;
+    height: 12.5px;
+    padding: 0 2px;
+  }
+}
+
+/* -------------------------------------------------------------------------
+   4. Keyframes (GPU-only opacity & transform — zero layout thrash)
+   ------------------------------------------------------------------------- */
+@keyframes unread-icon-breath {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  45%, 55% {
+    opacity: 0.42;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes unread-bubble-breath {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  45%, 55% {
+    opacity: 0.46;
+    transform: scale(0.93);
+  }
+}
+
+@keyframes unread-badge-breath {
+  0%, 100% {
+    transform: scale(1);
+  }
+  20% {
+    transform: scale(1.08);
+  }
+  50% {
+    transform: scale(0.98);
+  }
+}
+
+@keyframes unread-badge-ring {
+  0%, 10% {
+    transform: scale(0.98);
+    opacity: 0;
+  }
+  38% {
+    transform: scale(1.34);
+    opacity: 0.56;
+  }
+  75%, 100% {
+    transform: scale(1.64);
+    opacity: 0;
+  }
+}
+
+@keyframes unread-icon-retro {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes unread-badge-retro {
+  0% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.5px);
+  }
+}
+
+@keyframes unread-ring-retro {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+}
+
+/* -------------------------------------------------------------------------
+   5. Reduced Motion (OS prefers-reduced-motion + user setting motion="off")
+      Stops all blinking & rings while preserving high-contrast static badges.
+   ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+  .led[data-unread="true"] .led-unread-bubble,
+  .led-unread-count,
+  .led-unread-count::after {
+    animation: none !important;
+  }
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+  .led[data-unread="true"] .led-unread-bubble {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+  .led-unread-count::after {
+    opacity: 0 !important;
+  }
+}
+
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+body[data-user-motion="off"] .led[data-unread="true"] .led-unread-bubble,
+body[data-user-motion="off"] .led-unread-count,
+body[data-user-motion="off"] .led-unread-count::after {
+  animation: none !important;
+}
+
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+body[data-user-motion="off"] .led[data-unread="true"] .led-unread-bubble {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+body[data-user-motion="off"] .led-unread-count::after {
+  opacity: 0 !important;
+}

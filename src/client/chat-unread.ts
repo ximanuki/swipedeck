@@ -5,6 +5,7 @@
 
 import {
   EMPTY_CHAT_UNREAD,
+  formatUnreadBadge,
   isChannelUnread,
   type ChatReadResponse,
   type ChatUnreadSummary,
@@ -112,6 +113,19 @@ export function createUnreadBubbleBadge(): HTMLSpanElement {
   badge.setAttribute("data-testid", "bot-unread-badge");
   badge.setAttribute("aria-hidden", "true");
   badge.appendChild(createSpeechBubbleSvg());
+  return badge;
+}
+
+/** Compact high-contrast per-Bot unread count badge (`1`..`9+`) paired beside the rail speech bubble. */
+export function createUnreadCountBadge(count: number): HTMLSpanElement {
+  const text = formatUnreadBadge(count);
+  const badge = document.createElement("span");
+  badge.className = "led-unread-count";
+  badge.setAttribute("data-testid", "bot-unread-count");
+  badge.setAttribute("aria-hidden", "true");
+  badge.dataset.count = String(Math.max(0, Math.floor(count)));
+  if (text.length >= 2) badge.dataset.wide = "true";
+  badge.textContent = text;
   return badge;
 }
 

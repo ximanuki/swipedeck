@@ -215,11 +215,15 @@ export function checkedChoices(card: Card, ui: CardUi, step: number): ChoiceOpti
 }
 
 /**
- * Rows of a step in multi mode: the agent's reply options in agent order (replyIndex ascending).
- * Rendering, ↑/↓ focus, number keys and x / Space all use this order.
+ * Rows of a step in multi mode: the agent's reply options in the exact on-screen display order
+ * used by single-select (`listStepOptions`: right → left → up → down → more, reply options only).
+ * Rendering, ↑/↓ focus, number keys 1–9, and x / Space all use this order so toggling multi mode
+ * never makes any option jump position.
  */
 export function multiRowsOf(card: Card, step: number): ChoiceOption[] {
-  return replyOptionsOf(card, step);
+  return listStepOptions(card, step)
+    .map((it) => it.choice)
+    .filter((c) => c.kind === "reply" && typeof c.replyIndex === "number");
 }
 
 /** True when a multi row shows 推奨: never for a wording-hint question whose 推奨 was only the default. */
@@ -280,9 +284,11 @@ export function toggleMultiMode(card: Card, ui: CardUi, step: number): boolean {
   const commentSaved = isCommentPick(ui.picks[step]);
   if (!turnOn) {
     if (!commentSaved) {
-      // The first checked option (agent order, lowest replyIndex) becomes the single selection.
-      const firstIdx = checkedOf(card, ui, step)[0];
-      const first = firstIdx === undefined ? undefined : listStepOptions(card, step).find((it) => it.choice.replyIndex === firstIdx);
+      // The first checked option in on-screen display order becomes the single selection.
+      const checkedSet = new Set(checkedOf(card, ui, step));
+      const first = checkedSet.size
+        ? listStepOptions(card, step).find((it) => typeof it.choice.replyIndex === "number" && checkedSet.has(it.choice.replyIndex))
+        : undefined;
       if (first) ui.selected[step] = first.pick;
       else if (isMultiPick(ui.selected[step])) ui.selected[step] = undefined;
     }

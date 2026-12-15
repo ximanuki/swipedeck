@@ -4,7 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  agentUnreadCount,
   computeChatUnread,
+  formatUnreadBadge,
   latestUnreadChannelForAgent,
   otherUnreadChannelsForAgent,
   shouldShowSessionUnreadDot,
@@ -183,6 +185,60 @@ describe("shared computeChatUnread & multi-session dot logic", () => {
     // Single unread session case: only KEY_B unread -> auto-opened & marked read -> NO dot!
     const singleUnread = computeChatUnread(rows.filter((r) => r.channel === KEY_B), { [KEY_B]: 3000 });
     expect(shouldShowSessionUnreadDot(singleUnread, "AtlasBot", KEY_B)).toBe(false);
+  });
+
+  test("Item #396: formatUnreadBadge formats 0 -> empty, 1..9 -> exact, 10+ -> 9+ and aggregates multi-bot counts cleanly", () => {
+    expect(formatUnreadBadge(0)).toBe("");
+    expect(formatUnreadBadge(-3)).toBe("");
+    expect(formatUnreadBadge(Number.NaN)).toBe("");
+    expect(formatUnreadBadge(Number.POSITIVE_INFINITY)).toBe("");
+    for (let n = 1; n <= 9; n++) expect(formatUnreadBadge(n)).toBe(String(n));
+    expect(formatUnreadBadge(10)).toBe("9+");
+    expect(formatUnreadBadge(42)).toBe("9+");
+
+    // Multi-bot aggregation: AtlasBot (2 unread) + RelayBot (10 unread) = 12 total -> dock "9+", AtlasBot "2", RelayBot "9+"
+    const rows: ChatUnreadRow[] = [
+      { id: "o-a", agent: "AtlasBot", channel: KEY_A, title: "Home", role: "owner", at: 1000, status: "received" },
+      { id: "a-1", agent: "AtlasBot", channel: KEY_A, title: "Home", role: "agent", at: 1100, status: "received" },
+      { id: "a-2", agent: "AtlasBot", channel: KEY_A, title: "Home", role: "agent", at: 1200, status: "received" },
+      { id: "o-b", agent: "RelayBot", channel: KEY_B, title: "Ops", role: "owner", at: 2000, status: "received" },
+      ...Array.from({ length: 10 }, (_, idx) => ({
+        id: `b-${idx}`,
+        agent: "RelayBot",
+        channel: KEY_B,
+        title: "Ops",
+        role: "agent" as const,
+        at: 2100 + idx * 10,
+        status: "received" as const,
+      })),
+    ];
+    const summary = computeChatUnread(rows, {});
+    expect(summary.totalUnread).toBe(12);
+    expect(agentUnreadCount(summary, "AtlasBot")).toBe(2);
+    expect(agentUnreadCount(summary, "RelayBot")).toBe(10);
+    expect(formatUnreadBadge(summary.totalUnread)).toBe("9+");
+    expect(formatUnreadBadge(agentUnreadCount(summary, "AtlasBot"))).toBe("2");
+    expect(formatUnreadBadge(agentUnreadCount(summary, "RelayBot"))).toBe("9+");
+
+    // Reading RelayBot leaves only AtlasBot (2)
+    const afterRelayRead = computeChatUnread(rows, { [KEY_B]: 3000 });
+    expect(afterRelayRead.totalUnread).toBe(2);
+    expect(formatUnreadBadge(afterRelayRead.totalUnread)).toBe("2");
+    expect(formatUnreadBadge(agentUnreadCount(afterRelayRead, "RelayBot"))).toBe("");
+
+    // Reading AtlasBot clears everything to 0
+    const afterAllRead = computeChatUnread(rows, { [KEY_B]: 3000, [KEY_A]: 2000 });
+    expect(afterAllRead.totalUnread).toBe(0);
+    expect(formatUnreadBadge(afterAllRead.totalUnread)).toBe("");
+  });
+
+  test("Item #396: 63-unread-chat-blink.css isolates blink/badge styling, retro steps(2, end), reduced-motion stop, and zero Signal Red", () => {
+    const blinkCss = readFileSync("src/client/styles/63-unread-chat-blink.css", "utf8");
+    expect(blinkCss).toContain("prefers-reduced-motion: reduce");
+    expect(blinkCss).toContain('body[data-user-motion="off"]');
+    expect(blinkCss).toContain("steps(2, end)");
+    expect(blinkCss).toContain("tabular-nums");
+    expect(blinkCss).not.toMatch(/signal-red|#ee4b3c|#ff7169|#d93626/i);
   });
 });
 
