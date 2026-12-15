@@ -199,7 +199,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
   // Unified Smoked Slate shell in EVERY scheme: stacked rear cards, in-card switcher + confirm, 4-button capsule.
   assert(m.backs.every(Boolean), `${label}: stacked rear cards .card-back-1/.card-back-2 must be visible (${JSON.stringify(m.backs)})`);
   assert(m.dockVisCount === 4 && m.dockRows === 1 && m.dockH <= 64, `${label}: capsule dock must be single-row 4 buttons (${JSON.stringify(m)})`);
-  assert(JSON.stringify(m.dockLabels) === JSON.stringify(["戻す", "辞書", "分からん", "コメント"]), `${label}: dock labels ${JSON.stringify(m.dockLabels)}`);
+  assert(JSON.stringify(m.dockLabels) === JSON.stringify(["チャット", "辞書", "分からん", "コメント"]), `${label}: dock labels ${JSON.stringify(m.dockLabels)}`);
   assert(m.cardConfirmVis && !m.dockConfirmExists, `${label}: ONLY the in-card confirm bar exists (zero #dockConfirm)`);
   assert(m.cardSwitcherVis && !m.dockSwitcherExists, `${label}: ONLY the in-card switcher exists (zero #dockSwitcher)`);
 }
@@ -409,7 +409,8 @@ async function run() {
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
     await sleep(220);
     assert(Number(await page.textContent("#qCount")) === countBeforeDown - 1, "ArrowDown decided option 4: visible count -1");
-    assert(await page.locator("[data-testid=dock-undo-btn]").isDisabled(), "P2-3: dock 戻す disabled when no pending undo");
+    assert(await page.locator("[data-testid=undo-toast]").isHidden(), "P2-3: 8s undo toast hidden once sent");
+    assert(!(await page.locator("[data-testid=dock-chat-btn]").isDisabled()), "P2-3: dock チャット stays enabled when bots are present");
     await page.keyboard.press("u");
     await page.keyboard.press("Control+z");
     await sleep(160);

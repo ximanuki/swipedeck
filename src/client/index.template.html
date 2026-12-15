@@ -153,11 +153,24 @@
 
   <footer class="dock" id="dock" data-testid="bottom-dock">
     <div class="dock-grid" role="toolbar" aria-label="カードの道具" data-i18n-aria="html.dock">
-      <button type="button" class="dock-btn dock-undo" id="dockUndo" data-testid="dock-undo-btn" aria-label="直前の操作を戻す" data-i18n-aria="html.undo"><span data-icon="back"></span><span data-i18n="dock.undo">戻す</span></button>
+      <button type="button" class="dock-btn dock-chat" id="dockChat" data-testid="dock-chat-btn" data-unread="false" aria-haspopup="dialog" aria-controls="agentDialog" aria-label="チャットを開く" data-i18n-aria="dock.chatAria">
+        <span class="dock-chat-ico-wrap" aria-hidden="true">
+          <svg class="dock-ico dock-chat-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="dock-chat-round" d="M8.2 4.5H15.8A6.5 6.5 0 0 1 15.8 17.5H8.8C7.4 17.5 5.9 18.4 4.1 19.6C3.5 20 2.9 19.4 3.2 18.7C3.7 17.6 3.8 16.3 3.08 15A6.5 6.5 0 0 1 8.2 4.5Z"/>
+            <circle class="dock-chat-dot dock-chat-round" cx="9.3" cy="11" r="1.25"/>
+            <circle class="dock-chat-dot dock-chat-round" cx="14.7" cy="11" r="1.25"/>
+            <path class="dock-chat-sharp" d="M2.5 4.5H21.5V17.5H8.5L3.8 20.5V17.5H2.5V4.5Z"/>
+            <rect class="dock-chat-dot dock-chat-sharp" x="8" y="9.8" width="2.4" height="2.4"/>
+            <rect class="dock-chat-dot dock-chat-sharp" x="13.6" y="9.8" width="2.4" height="2.4"/>
+          </svg>
+          <span class="dock-chat-unread-dot" data-testid="dock-chat-unread-dot" hidden aria-hidden="true"></span>
+        </span>
+        <span class="dock-chat-label" data-i18n="dock.chat">チャット</span>
+      </button>
       <button type="button" class="dock-btn dock-lex" id="openLexicon" data-testid="open-lexicon-btn" aria-label="用語辞書を開く" data-i18n-aria="html.lexicon"><span data-icon="book"></span><span data-i18n="dock.lex">辞書</span></button>
       <button type="button" class="dock-btn dock-clarify" id="openClarify" data-testid="open-clarify-btn" aria-label="分からん：分からない理由を選んで言い直しを頼む" data-i18n-aria="html.clarify"><span data-icon="help"></span><span data-i18n="dock.clarify">分からん</span></button>
       <button type="button" class="dock-btn dock-comment" id="openNoteDock" data-testid="dock-comment-btn" data-has-note="false" aria-label="コメント：決定にひとこと添える">
-        <svg class="dock-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <svg class="dock-ico dock-comment-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg>
         <span class="dock-comment-label" data-i18n="dock.comment">コメント</span>
         <span class="note-dot" aria-hidden="true"></span>
       </button>

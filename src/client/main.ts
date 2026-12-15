@@ -47,6 +47,16 @@ import { initNavigator } from "./navigator";
 import { showLatestReceipt } from "./codex-receipt";
 import { closeHistoryTextPreview, initHistorySheet, openAgentHistoryDetail, openHistory, updateHistoryReceipts } from "./sheets/history";
 import { latestUnreadChannelForAgent } from "../shared/chat-unread";
+import {
+  DOCK_CHAT_RECENT_STORAGE_KEY,
+  hasDockChatUnread,
+  parseRecentChatRecord,
+  resolveDockChatTarget,
+  serializeRecentChatRecord,
+  type DockChatBotCandidate,
+  type DockChatTarget,
+  type RecentChatRecord,
+} from "../shared/dock-chat";
 import { createChatUnreadController } from "./chat-unread";
 import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
@@ -697,6 +707,26 @@ const settingsBackdrop = initSettingsSheet({
 });
 const historyBackdrop = initHistorySheet({ openMedia: openChatMedia });
 initThemeEditor(fx);
+let recentChat: RecentChatRecord | null = (() => {
+  try {
+    return parseRecentChatRecord(localStorage.getItem(DOCK_CHAT_RECENT_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+})();
+
+function recordRecentChat(agent: string): void {
+  const trimmed = agent.trim();
+  if (!trimmed) return;
+  recentChat = { agent: trimmed, at: Date.now() };
+  try {
+    localStorage.setItem(DOCK_CHAT_RECENT_STORAGE_KEY, serializeRecentChatRecord(recentChat));
+  } catch {
+    /* private browsing / storage quota */
+  }
+  syncDockControls();
+}
+
 const conversations = initAgentDialog({
   state, demo: () => summaryMode === "demo",
   filter(name) {
@@ -712,6 +742,7 @@ const conversations = initAgentDialog({
   onViewedChannel: (channelKey) => chatUnread.noteChannelViewed(channelKey),
   onHistorySync: () => void chatUnread.refresh({ sync: false }),
   onMarkChannelRead: (channelKey, readAt) => void chatUnread.markChannelRead(channelKey, readAt),
+  onChatActivity: recordRecentChat,
 });
 const applyBotFilter = (bot: string | null) => {
   state.setFilter(bot);
@@ -728,6 +759,7 @@ const chatUnread = createChatUnreadController({
   onChange: (unreadSummary) => {
     renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary);
     conversations.syncUnread();
+    syncDockControls();
   },
 });
 const navigation = initNavigator({
@@ -856,9 +888,41 @@ bindViewportSync({
   },
 });
 
+function dockChatCandidates(): DockChatBotCandidate[] {
+  const entries = state.allRailEntries();
+  const visible = entries.filter((e) => e.visibleInRail);
+  const hidden = entries.filter((e) => !e.visibleInRail);
+  return [...visible, ...hidden].map((e) => ({
+    id: e.bot.id,
+    name: e.bot.name,
+    origin: e.origin,
+    paused: e.bot.paused,
+    offline: e.offline,
+  }));
+}
+
+function currentDockChatTarget(): DockChatTarget | null {
+  return resolveDockChatTarget({
+    currentCard: state.current() ?? null,
+    unread: chatUnread.getSummary(),
+    recentChat,
+    bots: dockChatCandidates(),
+  });
+}
+
 function syncDockControls(): void {
   const card = state.current();
-  syncDock(undoQ.pendingCount() > 0, card ? uiOf(card).note : null);
+  const unreadSummary = chatUnread.getSummary();
+  const target = currentDockChatTarget();
+  const unreadCount = hasDockChatUnread(unreadSummary) ? unreadSummary.totalUnread : 0;
+  syncDock(
+    {
+      target,
+      unreadCount,
+      displayName: target ? resolveAgentDisplayName(target.agent) : undefined,
+    },
+    card ? uiOf(card).note : null,
+  );
 }
 
 function renderCard(card: Card | undefined): void {
@@ -1427,6 +1491,13 @@ fs.onClose = () => {
 // ---------------------------------------------------------------------------
 bindDeckButtons({
   onFsComment: openDrawer,
+  onDockChat: () => {
+    if (busy || pointerPressed || drawer.isOpen || fs.isOpen || sheetOpen()) return;
+    const target = currentDockChatTarget();
+    if (!target) return;
+    cancelActiveHold();
+    conversations.open(target.agent, target.card, target.channelKey);
+  },
   onDockComment: () => { if (state.current() && !busy) openDrawer(); },
   onUndo: undoEntry,
   onSendNow: (id) => void undoQ.flush(id),

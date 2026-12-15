@@ -45,6 +45,7 @@ interface DialogOptions {
   onViewedChannel?: (channelKey: string) => void;
   onHistorySync?: () => void;
   onMarkChannelRead?: (channelKey: string, readAt?: number) => void;
+  onChatActivity?: (agent: string) => void;
   openHistoryDetail?: (record: HistoryRecord, onClosed: () => void) => void;
 }
 const text = (cls: string, value: string) => {
@@ -705,6 +706,7 @@ export function initAgentDialog(d: DialogOptions) {
       drafts.delete(key);
       uncertain.delete(key);
       attachments.clearChannel(key);
+      d.onChatActivity?.(payload.agent);
       if (draftKey() !== key || !data || !dialog.open) return;
       draft.value = "";
       fitInput();
@@ -732,6 +734,7 @@ export function initAgentDialog(d: DialogOptions) {
 
   function open(agent: string, card?: Card, initialChannel?: string) {
     if (dialog.open) return;
+    d.onChatActivity?.(agent);
     origin = {agent,cardId:card?.id,eventId:card?.eventId};
     history = false;
     workerDetailsOpen = false;

@@ -405,7 +405,7 @@ async function main(): Promise<void> {
     });
     assert.equal(baselineLayout.hasPill, false, "unread pill must not exist in DOM");
     assert.equal(baselineLayout.badgeCount, 0, "no rail unread badge at start");
-    assert.deepEqual(baselineLayout.dockBtns, ["戻す", "辞書", "分からん", "コメント"]);
+    assert.deepEqual(baselineLayout.dockBtns, ["チャット", "辞書", "分からん", "コメント"]);
     assert.ok(baselineLayout.dockHeight >= 44 && baselineLayout.dockHeight <= 46, `unexpected dock height: ${baselineLayout.dockHeight}`);
 
     // 1. Send messages in BOTH AtlasBot sessions ("Home" and "デザイン確認"), then let replies arrive while chat is closed

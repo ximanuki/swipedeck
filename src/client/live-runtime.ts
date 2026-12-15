@@ -259,6 +259,7 @@ export function celebrateClear(fx: Pick<Fx, "tone" | "particles" | "vibrate">): 
 
 export function bindDeckButtons(opts: {
   onFsComment: () => void;
+  onDockChat: () => void;
   onDockComment: () => void;
   onUndo: (id: number) => void;
   onSendNow: (id: number) => void;
@@ -268,6 +269,7 @@ export function bindDeckButtons(opts: {
     e.stopPropagation();
     opts.onFsComment();
   });
+  $("dockChat").addEventListener("click", opts.onDockChat);
   $("openNoteDock").addEventListener("click", opts.onDockComment);
   // Bind press and release to the same immutable undo entry. A second finger,
   // an expiring timer or a keyboard repeat must never act on its neighbour.
@@ -290,7 +292,6 @@ export function bindDeckButtons(opts: {
       if (target === current() && Number.isSafeInteger(target)) action(target);
     });
   }
-  pendingButton("dockUndo", opts.onUndo);
   pendingButton("undoBtn", opts.onUndo);
   pendingButton("sendNowBtn", opts.onSendNow);
   $("qzRefresh").addEventListener("click", opts.onQzRefresh);

@@ -288,13 +288,13 @@ async function main(): Promise<void> {
     });
     expect(enLangStyle.enChecked === "true" && enLangStyle.jaChecked === "false" && enLangStyle.enBg !== enLangStyle.jaBg, `EN active pill fill (${JSON.stringify(enLangStyle)})`);
     expect(await page.locator("[data-testid=card-original-btn]").textContent() === "Original", "card action translated to English");
-    expect(await page.locator("[data-testid=dock-undo-btn]").textContent() === "Undo", "dock Undo button translated to English");
+    expect((await page.locator("[data-testid=dock-chat-btn]").textContent())?.trim() === "Chat", "dock Chat button translated to English");
     expect((await page.locator("[data-testid=dock-comment-btn]").textContent())?.includes("Comment"), "dock label translated to English");
     await page.reload({ waitUntil: "load" });
     await page.waitForFunction(() => document.body.dataset.ready === "1");
     expect(await page.locator("html").getAttribute("lang") === "en", "locale persists across reload");
     expect(await page.locator("[data-testid=card-original-btn]").textContent() === "Original", "English card copy persists");
-    expect(await page.locator("[data-testid=dock-undo-btn]").textContent() === "Undo", "English dock Undo persists");
+    expect((await page.locator("[data-testid=dock-chat-btn]").textContent())?.trim() === "Chat", "English dock Chat persists");
     expect(await page.locator(".card-code-block").getAttribute("open") !== null, "code diff block stays expanded in English main card");
     expect(await page.locator("[data-testid=opt-left] .opt-compact").count() === 0, "English unselected reversible-only option has no Japanese 戻せる subline");
     await screen(page, "412x915-en-main-card.png");

@@ -1,6 +1,7 @@
 // Small deck chrome renderers: the capsule dock state, monochrome Bot filter chips, snooze restore
 // pills, and the QUEUE ZERO panel (including the calm active-work monitor). Strict textContent only.
 
+import type { DockChatTarget } from "../shared/dock-chat";
 import type { SummaryActiveWork } from "../shared/types";
 import { avatarImg } from "./avatars";
 import { $ } from "./dom";
@@ -9,12 +10,43 @@ import { icon, type icons } from "./icons";
 import { queueStage, selectedCount, type QueueContext, type QueueStage } from "./queue-status";
 import type { DeckState } from "./state";
 
-/** The floating capsule dock: 戻す · 辞書 · 分からん · コメント (switching + confirm live inside #card). */
-export function syncDock(canUndo: boolean, note: string | null): void {
-  const dockUndo = $("dockUndo") as HTMLButtonElement;
+export interface DockChatState {
+  target: DockChatTarget | null;
+  unreadCount: number;
+  displayName?: string;
+}
+
+/** The floating capsule dock: チャット · 辞書 · 分からん · コメント (switching + confirm live inside #card; 8s undo toast handles undo). */
+export function syncDock(chat: DockChatState, note: string | null): void {
+  const dockChat = $("dockChat") as HTMLButtonElement;
+  const dockChatDot = dockChat.querySelector<HTMLElement>("[data-testid=dock-chat-unread-dot]");
   const dockComment = $("openNoteDock") as HTMLButtonElement;
-  dockUndo.disabled = !canUndo;
-  dockUndo.setAttribute("aria-disabled", String(!canUndo));
+
+  const canChat = chat.target !== null;
+  const hasUnread = chat.unreadCount > 0;
+  dockChat.disabled = !canChat;
+  dockChat.setAttribute("aria-disabled", String(!canChat));
+  dockChat.dataset.unread = String(hasUnread);
+  if (hasUnread) dockChat.dataset.unreadCount = String(chat.unreadCount);
+  else delete dockChat.dataset.unreadCount;
+  if (chat.target) {
+    dockChat.dataset.targetAgent = chat.target.agent;
+    dockChat.dataset.targetReason = chat.target.reason;
+  } else {
+    delete dockChat.dataset.targetAgent;
+    delete dockChat.dataset.targetReason;
+  }
+  if (dockChatDot) dockChatDot.hidden = !hasUnread;
+
+  const agentLabel = chat.displayName || chat.target?.agent || "";
+  if (!canChat) {
+    dockChat.setAttribute("aria-label", t("dock.chatEmptyAria"));
+  } else if (hasUnread) {
+    dockChat.setAttribute("aria-label", t("dock.chatUnreadAria", { agent: agentLabel, n: chat.unreadCount }));
+  } else {
+    dockChat.setAttribute("aria-label", t("dock.chatTargetAria", { agent: agentLabel }));
+  }
+
   if (note === null) {
     dockComment.disabled = true;
     dockComment.dataset.hasNote = "false";

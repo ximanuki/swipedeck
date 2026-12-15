@@ -14989,3 +14989,110 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
 body[data-user-motion="off"] #agentDialog .thread-line[data-role="agent"] .chat-att-img-btn {
   transition: none;
 }
+/* =========================================================================
+   BOTTOM DOCK LEFT-MOST "CHAT" BUTTON & UNREAD INDICATOR (Item #388)
+   - Replaces legacy dock Undo slot with 1-tap Agent Chat (8s Undo toast +
+     keyboard Undo remain untouched and 100% preserved).
+   - Preserves Item #341 single-row dock height (44-45px) and 10px card gap.
+   - Distinct SVG icons: left Chat = Option B rounded speech bubble w/ 2 dots
+     (`••`); right Comment = square memo pad with pen (unmistakable silhouette).
+   - Subtle monochrome unread dot harmonizing with Item #375 (zero Signal Red;
+     square accent dot in 8-Bit / Terminal; WCAG 2.1 AA >= 4.5:1 all 15 themes).
+   ========================================================================= */
+
+:root {
+  --dock-dot-halo: var(--dock-bg, var(--canvas));
+}
+
+html[data-design] {
+  --dock-dot-halo: var(--canvas);
+}
+
+html[data-design="porcelain"] {
+  --dock-dot-halo: var(--personal-paper, var(--canvas));
+}
+
+/* Balanced 4-column proportions for チャット / 辞書 / 分からん / コメント on standard desktop */
+html:not([data-design]) body #app > .dock .dock-grid {
+  grid-template-columns: 1.04fr 0.86fr 1.02fr 1.08fr;
+}
+
+@media (max-width: 899px) {
+  html body #app > .dock .dock-grid,
+  html[data-design] body #app > .dock .dock-grid {
+    grid-template-columns: 1.04fr 0.86fr 1.02fr 1.08fr;
+  }
+}
+
+.dock-chat {
+  gap: 4.5px;
+}
+
+.dock-chat-ico-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 1;
+}
+
+.dock-chat-ico {
+  overflow: visible;
+}
+
+.dock-btn.dock-chat .dock-chat-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.dock-btn.dock-chat .dock-chat-sharp {
+  display: none;
+}
+
+/* Unread indicator dot anchored cleanly at top-right of the Chat speech-bubble icon */
+.dock-chat-unread-dot {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--ink-primary);
+  box-shadow: 0 0 0 1.5px var(--dock-dot-halo);
+  pointer-events: none;
+}
+
+.dock-chat-unread-dot[hidden] {
+  display: none;
+}
+
+/* Emphasize dock Chat ink subtly when unread replies are waiting (WCAG AA >= 4.5:1) */
+html body #app > .dock .dock-btn.dock-chat[data-unread="true"],
+html[data-design] body #app > .dock .dock-btn.dock-chat[data-unread="true"] {
+  color: var(--ink-primary);
+  font-weight: 700;
+}
+
+/* Retro sharp-corner themes (8-Bit & Terminal): rectangular bubble + 2 square dots + square unread pixel */
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat .dock-chat-round {
+  display: none;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat .dock-chat-sharp {
+  display: inline;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
+  border-radius: 0;
+  corner-shape: round;
+  background: var(--cta-bg);
+}
+
+/* Keep icons & labels zero-overflow on narrow 360px phones including pixel fonts */
+@media (max-width: 375px) {
+  html[data-design="eight"] body #app > .dock .dock-grid {
+    grid-template-columns: 1.06fr 0.82fr 1.04fr 1.08fr;
+  }
+}
