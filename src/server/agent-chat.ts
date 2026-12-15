@@ -56,14 +56,34 @@ export class AgentChat {
     if (card?.botName === agent && (event ?? null) === (card.eventId ?? null)) return card;
   }
 
-  private async routes(agent: string, card?: Card) {
+  private async routes(agent: string, card?: Card, opts: { bypassCache?: boolean } = {}) {
     const routes = this.inbox?.list(agent,card) ?? [];
     let unavailable = false;
+    let fromCache = false;
     if (this.orca && !card?.id.startsWith("inbox:")) {
-      try { routes.push(...await this.orca.list(agent,card)); }
-      catch { unavailable = true; }
+      fromCache = !opts.bypassCache && this.orca.hasFreshCache(agent);
+      try { routes.push(...await this.orca.list(agent,card,opts)); }
+      catch { unavailable = true; fromCache = false; }
     }
-    return {routes, unavailable};
+    return {routes, unavailable, fromCache};
+  }
+
+  private computePriorMatches(channel: string, wireText: string, journalMatches: number): number {
+    const normalized = normChatText(wireText);
+    let prevMax = -1;
+    for (const r of this.log.forChannel(channel)) {
+      if (
+        r.role === "owner" &&
+        r.transport === "agent" &&
+        (r.status === "sending" || r.status === "accepted" || r.status === "unknown") &&
+        normChatText(r.wireText ?? r.text) === normalized &&
+        r.priorMatches !== undefined &&
+        r.priorMatches > prevMax
+      ) {
+        prevMax = r.priorMatches;
+      }
+    }
+    return Math.max(journalMatches, prevMax + 1);
   }
 
   async read(raw: unknown): Promise<AgentThread> {
@@ -73,7 +93,15 @@ export class AgentChat {
     const card = this.origin(query.cardId,query.eventId,agent);
     const fromCard = query.cardId !== undefined;
     const source = !fromCard ? undefined : String(query.cardId).startsWith("inbox:") ? "inbox" : "orca";
-    const {routes, unavailable} = await this.routes(agent,card);
+    let {routes, unavailable, fromCache} = await this.routes(agent,card);
+    // If a warm cache missed a card's side-chat or an explicitly requested open channel, bypass cache once.
+    if (
+      fromCache &&
+      ((fromCard && card && !requested && !routes.some(r => r.matches)) ||
+        (requested && !routes.some(r => r.channel.key === requested && r.channel.state === "open")))
+    ) {
+      ({routes, unavailable, fromCache} = await this.routes(agent, card, { bypassCache: true }));
+    }
     // Keep old sessions readable, but closed sessions cannot be used as destinations.
     for (const row of this.log.forAgent(agent)) {
       if (!routes.some(r => r.channel.key === row.channel)) {
@@ -159,9 +187,17 @@ export class AgentChat {
     const wireText = resolvedAttachments.length ? buildWireText(text, resolvedAttachments) : text;
 
     let target: Destination | undefined = this.inbox?.list(agent).find(r => r.channel.key === channel);
+    let usedCachedDestination = false;
     if (!target && this.orca) {
-      try { target = (await this.orca.list(agent)).find(r => r.channel.key === channel); }
-      catch { throw new DispatchError("chat_unavailable","unable to verify destination",503); }
+      const cached = this.orca.peekCachedDestination(agent, channel);
+      if (cached && cached.channel.state === "open") {
+        target = cached;
+        usedCachedDestination = true;
+      } else {
+        const bypassCache = this.orca.hasFreshCache(agent);
+        try { target = (await this.orca.list(agent, undefined, { bypassCache })).find(r => r.channel.key === channel); }
+        catch { throw new DispatchError("chat_unavailable","unable to verify destination",503); }
+      }
     }
     const afterLookup = existing();
     if (afterLookup) return afterLookup;
@@ -169,24 +205,9 @@ export class AgentChat {
     const journalMatches = target.chatId && this.orca ? await this.orca.countPriorMatches(target.chatId, wireText) : undefined;
     const afterAnchor = existing();
     if (afterAnchor) return afterAnchor;
-    let priorMatches: number | undefined;
-    if (target.chatId && journalMatches !== undefined) {
-      const normalized = normChatText(wireText);
-      let prevMax = -1;
-      for (const r of this.log.forChannel(channel)) {
-        if (
-          r.role === "owner" &&
-          r.transport === "agent" &&
-          (r.status === "sending" || r.status === "accepted" || r.status === "unknown") &&
-          normChatText(r.wireText ?? r.text) === normalized &&
-          r.priorMatches !== undefined &&
-          r.priorMatches > prevMax
-        ) {
-          prevMax = r.priorMatches;
-        }
-      }
-      priorMatches = Math.max(journalMatches, prevMax + 1);
-    }
+    const priorMatches = target.chatId && journalMatches !== undefined
+      ? this.computePriorMatches(channel, wireText, journalMatches)
+      : undefined;
     const row: ChatRow = {
       id,agent,channel,text,at:Date.now(),role:"owner",title:target.channel.title,
       source:target.channel.source,status:target.chatId ? "sending" : "queued",
@@ -207,8 +228,42 @@ export class AgentChat {
     } catch (e) {
       if (e instanceof DispatchError && e.code === "chat_rejected") {
         this.log.reject(id);
+        this.orca!.invalidate(agent);
+        this.orca!.adapter.invalidateBotsCache();
+        if (usedCachedDestination) {
+          let freshTarget: Destination | undefined;
+          try {
+            freshTarget = (await this.orca!.list(agent, undefined, { bypassCache: true })).find(r => r.channel.key === channel);
+          } catch {
+            throw e;
+          }
+          if (!freshTarget || freshTarget.channel.state !== "open" || !freshTarget.chatId) {
+            throw new DispatchError("chat_closed", "conversation no longer available", 409);
+          }
+          const retryJournal = await this.orca!.countPriorMatches(freshTarget.chatId, wireText);
+          const retryRow: ChatRow = {
+            ...row,
+            title: freshTarget.channel.title,
+            ...(retryJournal !== undefined ? { priorMatches: this.computePriorMatches(channel, wireText, retryJournal) } : {}),
+          };
+          this.log.save(retryRow);
+          try {
+            const retryMailId = await this.orca!.adapter.message(agent, freshTarget.chatId, wireText);
+            const retryDelivered: ChatRow = { ...retryRow, status: "accepted", mailId: retryMailId };
+            this.log.save(retryDelivered);
+            return receipt(retryDelivered);
+          } catch (retryErr) {
+            if (retryErr instanceof DispatchError && retryErr.code === "chat_rejected") {
+              this.log.reject(id);
+              throw retryErr;
+            }
+            try { this.log.save({ ...retryRow, status: "unknown" }); } catch { /* durable reservation remains */ }
+            throw new DispatchError("send_unknown", "message delivery unconfirmed", 504);
+          }
+        }
         throw e;
       }
+      this.orca!.invalidate(agent);
       try { this.log.save({...row,status:"unknown"}); } catch { /* durable reservation remains */ }
       throw new DispatchError("send_unknown","message delivery unconfirmed",504);
     }

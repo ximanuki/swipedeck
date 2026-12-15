@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=65a5419111" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=65a5419111" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=65a5419111" />
-<script src="/skin-init.js?v=65a5419111"></script>
-<link rel="stylesheet" href="/styles.css?v=65a5419111" />
-<script type="module" src="/dist/app.js?v=65a5419111"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=6136fe44fb" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=6136fe44fb" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=6136fe44fb" />
+<script src="/skin-init.js?v=6136fe44fb"></script>
+<link rel="stylesheet" href="/styles.css?v=6136fe44fb" />
+<script type="module" src="/dist/app.js?v=6136fe44fb"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -335,6 +335,7 @@
       <label class="thread-channel" id="agentChannelLabel">
         <span class="thread-provider" id="agentChannelTitle"></span>
         <span class="thread-unread-dot" id="agentChannelUnreadDot" data-testid="agent-channel-unread-dot" aria-hidden="true" hidden></span>
+        <span class="thread-sync-badge" id="agentSyncBadge" data-testid="agent-sync-badge" aria-live="off" hidden><span class="thread-sync-dot" aria-hidden="true"></span><span id="agentSyncLabel"></span></span>
         <span id="agentChannelArrow" hidden><span data-icon="down"></span></span>
         <select id="agentChannel" aria-label="送信先の会話" data-i18n-aria="chat.destination" hidden></select>
       </label>

@@ -14,7 +14,7 @@ import {
 } from "./chat-attachments";
 import { CHAT_WIRE_TEXT_MAX, ChatLog, messageView, type ChatRow } from "./chat-log";
 import type { GenericInbox } from "./inbox";
-import { chatReference, parseJson, type OrcaAdapter, type Runner } from "./orca-adapter";
+import { chatReference, parseJson, type OrcaAdapter, type RunResult, type Runner } from "./orca-adapter";
 import { checkRequestId } from "./providers/registry";
 
 export interface Destination {
@@ -127,33 +127,169 @@ export function extractAgentTurns(entries: readonly RawAgentReadEntry[] | undefi
   return turns;
 }
 
+export const CHATS_TTL_MS = 8_000;
+
+export interface OrcaChatsOptions {
+  chatsTtlMs?: number;
+  now?: () => number;
+}
+
+interface CachedOrcaRoute {
+  channel: ChatChannel;
+  chatId: string;
+  botId: string;
+  recent?: AgentThread["recent"];
+}
+
 export class OrcaChats {
+  private readonly chatsTtlMs: number;
+  private readonly now: () => number;
+  private chatsCache = new Map<string, { routes: CachedOrcaRoute[]; expiresAt: number }>();
+  private chatsInFlight = new Map<string, { globalGen: number; agentGen: number; promise: Promise<CachedOrcaRoute[]> }>();
+  private cacheGen = 0;
+  private agentGen = new Map<string, number>();
+
   constructor(
     readonly adapter: OrcaAdapter,
     private readonly run: Runner,
     private readonly replyAttachments: BotReplyAttachmentRegistry | null = null,
-  ) {}
+    opts: OrcaChatsOptions = {},
+  ) {
+    this.chatsTtlMs = Math.max(0, opts.chatsTtlMs ?? CHATS_TTL_MS);
+    this.now = opts.now ?? Date.now;
+    this.adapter.onBotsInvalidated(() => this.invalidate());
+  }
 
-  async list(agent: string, card?: Card): Promise<Destination[]> {
+  /** Immediately drops cached routes for one agent or all agents (and detaches in-flight writes). */
+  invalidate(agent?: string): void {
+    if (agent) {
+      this.agentGen.set(agent, (this.agentGen.get(agent) ?? 0) + 1);
+      this.chatsCache.delete(agent);
+      this.chatsInFlight.delete(agent);
+      return;
+    }
+    this.cacheGen++;
+    this.chatsCache.clear();
+    this.chatsInFlight.clear();
+  }
+
+  /** True when a non-expired cached route list exists for `agent`. */
+  hasFreshCache(agent: string): boolean {
+    if (this.chatsTtlMs <= 0) return false;
+    const entry = this.chatsCache.get(agent);
+    if (!entry) return false;
+    if (this.now() >= entry.expiresAt) {
+      this.chatsCache.delete(agent);
+      return false;
+    }
+    return true;
+  }
+
+  /** Synchronous non-blocking lookup of a cached destination (for fast send path). */
+  peekCachedDestination(agent: string, channelKey: string): Destination | undefined {
+    if (!this.hasFreshCache(agent)) return undefined;
+    const entry = this.chatsCache.get(agent);
+    const hit = entry?.routes.find((r) => r.channel.key === channelKey);
+    if (!hit) return undefined;
+    return {
+      channel: { ...hit.channel },
+      chatId: hit.chatId,
+      botId: hit.botId,
+      ...(hit.recent ? { recent: { ...hit.recent } } : {}),
+    };
+  }
+
+  private materialize(routes: readonly CachedOrcaRoute[], agent: string, card?: Card): Destination[] {
+    return routes.map((r) => ({
+      channel: { ...r.channel },
+      chatId: r.chatId,
+      botId: r.botId,
+      matches: !!card?.chatRef && card.chatRef === chatReference(agent, r.chatId),
+      ...(r.recent ? { recent: { ...r.recent } } : {}),
+    }));
+  }
+
+  async list(agent: string, card?: Card, opts: { bypassCache?: boolean } = {}): Promise<Destination[]> {
     // Discover only sessions belonging to the chosen bot. Neither titles nor user data go into argv.
-    const bots = (await this.adapter.fetchBots()).filter(b => b.name === agent);
-    if (!bots.length) return [];
-    if (bots.length !== 1) throw new Error("ambiguous bot");
-    const bot = bots[0]!;
-    const result = await this.run(["bot", "chats", "--bot", agent, "--json"]);
-    if (result.code !== 0 || result.timedOut) throw new Error("unavailable");
-    const { chats } = parseJson<{ chats: Array<{id: string; title?: string; home?: boolean; closed?: boolean; self?: boolean; lastActivityAt?: number; lastAsked?: string; lastSaid?: string}> }>(result.stdout);
-    return chats.filter(c => !c.closed && !c.self && typeof c.id === "string" && c.id !== "new" &&
-      c.id.length > 0 && c.id.length <= 256 && !/^-|[\s\x00-\x1F\x7F]/.test(c.id)).map(c => {
-      const asked = clean(c.lastAsked, 800);
-      const said = clean(c.lastSaid, 1000);
-      return {
-        channel: { key: digest("orca", bot.id, agent, c.id), source: "orca", title: clean(c.title), home: !!c.home, state: bot.paused ? "paused" : "open" },
-        chatId: c.id, botId: bot.id,
-        matches: !!card?.chatRef && card.chatRef === chatReference(agent, c.id),
-        recent: (asked || said) && Number.isFinite(c.lastActivityAt) ? { asked, said, at: c.lastActivityAt! } : undefined,
-      };
+    if (!isValidBotName(agent)) return [];
+    const bypass = opts.bypassCache === true;
+    if (!bypass && this.chatsTtlMs > 0) {
+      const cached = this.chatsCache.get(agent);
+      if (cached && this.now() < cached.expiresAt) {
+        return this.materialize(cached.routes, agent, card);
+      }
+      if (cached) this.chatsCache.delete(agent);
+    }
+
+    const startGlobalGen = this.cacheGen;
+    const startAgentGen = this.agentGen.get(agent) ?? 0;
+    if (!bypass) {
+      const existing = this.chatsInFlight.get(agent);
+      if (existing && existing.globalGen === startGlobalGen && existing.agentGen === startAgentGen) {
+        return this.materialize(await existing.promise, agent, card);
+      }
+    }
+
+    const promise = (async (): Promise<CachedOrcaRoute[]> => {
+      const cachedBots = !bypass ? this.adapter.peekCachedBots() : null;
+      let allBots: BotStatus[];
+      let result: RunResult;
+      if (cachedBots !== null) {
+        const matchedCached = cachedBots.filter(b => b.name === agent);
+        if (!matchedCached.length) return [];
+        if (matchedCached.length !== 1) throw new Error("ambiguous bot");
+        allBots = cachedBots;
+        result = await this.run(["bot", "chats", "--bot", agent, "--json"]);
+      } else {
+        // Parallelize independent `bot list` and `bot chats` CLI invocations on cold cache.
+        const [botsSettled, chatsSettled] = await Promise.allSettled([
+          this.adapter.fetchBots({ bypassCache: bypass }),
+          this.run(["bot", "chats", "--bot", agent, "--json"]),
+        ]);
+        if (botsSettled.status === "rejected") throw botsSettled.reason;
+        allBots = botsSettled.value;
+        const matched = allBots.filter(b => b.name === agent);
+        if (!matched.length) return [];
+        if (matched.length !== 1) throw new Error("ambiguous bot");
+        if (chatsSettled.status === "rejected") throw chatsSettled.reason;
+        result = chatsSettled.value;
+      }
+      const bots = allBots.filter(b => b.name === agent);
+      if (!bots.length) return [];
+      if (bots.length !== 1) throw new Error("ambiguous bot");
+      const bot = bots[0]!;
+      if (result.code !== 0 || result.timedOut) throw new Error("unavailable");
+      const { chats } = parseJson<{ chats: Array<{id: string; title?: string; home?: boolean; closed?: boolean; self?: boolean; lastActivityAt?: number; lastAsked?: string; lastSaid?: string}> }>(result.stdout);
+      const routes: CachedOrcaRoute[] = chats.filter(c => !c.closed && !c.self && typeof c.id === "string" && c.id !== "new" &&
+        c.id.length > 0 && c.id.length <= 256 && !/^-|[\s\x00-\x1F\x7F]/.test(c.id)).map(c => {
+        const asked = clean(c.lastAsked, 800);
+        const said = clean(c.lastSaid, 1000);
+        return {
+          channel: { key: digest("orca", bot.id, agent, c.id), source: "orca", title: clean(c.title), home: !!c.home, state: bot.paused ? "paused" : "open" },
+          chatId: c.id, botId: bot.id,
+          recent: (asked || said) && Number.isFinite(c.lastActivityAt) ? { asked, said, at: c.lastActivityAt! } : undefined,
+        };
+      });
+      if (
+        this.chatsTtlMs > 0 &&
+        startGlobalGen === this.cacheGen &&
+        startAgentGen === (this.agentGen.get(agent) ?? 0)
+      ) {
+        this.chatsCache.set(agent, { routes, expiresAt: this.now() + this.chatsTtlMs });
+      }
+      return routes;
+    })().catch((err) => {
+      this.invalidate(agent);
+      throw err;
+    }).finally(() => {
+      const cur = this.chatsInFlight.get(agent);
+      if (cur?.promise === promise) this.chatsInFlight.delete(agent);
     });
+
+    if (startGlobalGen === this.cacheGen && startAgentGen === (this.agentGen.get(agent) ?? 0)) {
+      this.chatsInFlight.set(agent, { globalGen: startGlobalGen, agentGen: startAgentGen, promise });
+    }
+    return this.materialize(await promise, agent, card);
   }
 
   /** Read-only journal page for one Orca chat session (never wakes or starts the bot). */

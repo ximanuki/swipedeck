@@ -474,12 +474,27 @@ export const SENT_TTL_MS = 15 * 60_000;
 /** TTL cache window for read-only active work polling (`GET /api/summary`). */
 export const ACTIVE_WORK_TTL_MS = 12_000;
 
+/** Short TTL cache window for `orca bot list --json` (in-flight deduped, invalidated on change/error). */
+export const BOTS_TTL_MS = 8_000;
+
 export interface AdapterOptions {
   now?: () => number;
   sentTtlMs?: number;
   activeWorkTtlMs?: number;
+  botsTtlMs?: number;
   /** `--from` sender handle (default: SWIPEDECK_ORCA_FROM, then DEFAULT_ORCA_FROM). */
   from?: string;
+}
+
+function cloneBotStatus(bot: BotStatus): BotStatus {
+  return {
+    ...bot,
+    workers: bot.workers ? bot.workers.map((w) => ({ ...w })) : [],
+  };
+}
+
+function botsSignature(bots: readonly BotStatus[]): string {
+  return JSON.stringify(bots.map((b) => [b.id, b.name, b.paused]));
 }
 
 export class OrcaAdapter {
@@ -494,9 +509,14 @@ export class OrcaAdapter {
   private sent = new Map<string, { eventId: string | null; until: number }>();
   private activeWorkCache: { items: SummaryActiveWork[]; expiresAt: number } | null = null;
   private activitySignature: string | null = null;
+  private botsCache: { bots: BotStatus[]; signature: string; expiresAt: number } | null = null;
+  private botsInFlight: { gen: number; promise: Promise<BotStatus[]> } | null = null;
+  private botsCacheGen = 0;
+  private readonly botsInvalidationListeners = new Set<() => void>();
   private now: () => number;
   readonly sentTtlMs: number;
   readonly activeWorkTtlMs: number;
+  readonly botsTtlMs: number;
   /** Sender handle passed as `--from`. Never taken from ORCA_TERMINAL_HANDLE (self-send would be rejected). */
   readonly sender: string;
 
@@ -509,8 +529,46 @@ export class OrcaAdapter {
     const envTtl = Number(process.env.SWIPEDECK_SENT_TTL_MS);
     this.sentTtlMs = opts.sentTtlMs ?? (Number.isFinite(envTtl) && envTtl >= 0 && process.env.SWIPEDECK_SENT_TTL_MS ? envTtl : SENT_TTL_MS);
     this.activeWorkTtlMs = opts.activeWorkTtlMs ?? ACTIVE_WORK_TTL_MS;
+    this.botsTtlMs = Math.max(0, opts.botsTtlMs ?? BOTS_TTL_MS);
     this.sender = (opts.from ?? process.env.SWIPEDECK_ORCA_FROM ?? DEFAULT_ORCA_FROM).trim();
     if (!SENDER_RE.test(this.sender)) throw new Error("invalid SWIPEDECK_ORCA_FROM sender handle");
+  }
+
+  /** Subscribes to bot-list/queue cache invalidations (used by OrcaChats to evict stale routes). */
+  onBotsInvalidated(listener: () => void): () => void {
+    this.botsInvalidationListeners.add(listener);
+    return () => {
+      this.botsInvalidationListeners.delete(listener);
+    };
+  }
+
+  private notifyBotsInvalidated(): void {
+    for (const listener of this.botsInvalidationListeners) {
+      try {
+        listener();
+      } catch {
+        /* listener isolation */
+      }
+    }
+  }
+
+  /** Immediately drops cached bot list and notifies dependent caches. */
+  invalidateBotsCache(): void {
+    this.botsCacheGen++;
+    this.botsCache = null;
+    this.botsInFlight = null;
+    this.activeWorkCache = null;
+    this.notifyBotsInvalidated();
+  }
+
+  /** Synchronous non-blocking read of fresh cached bots (null on miss or expiry). */
+  peekCachedBots(): BotStatus[] | null {
+    if (this.botsTtlMs <= 0 || !this.botsCache) return null;
+    if (this.now() >= this.botsCache.expiresAt) {
+      this.botsCache = null;
+      return null;
+    }
+    return this.botsCache.bots.map(cloneBotStatus);
   }
 
   /** Remembers that this card's current ask was answered (called after a successful send). */
@@ -539,27 +597,61 @@ export class OrcaAdapter {
     return parseJson<T>(res.stdout);
   }
 
-  async fetchBots(): Promise<BotStatus[]> {
-    const result = await this.json<{ bots?: RawBot[] }>(["bot", "list", "--json"]);
-    const bots: BotStatus[] = [];
-    for (const b of result.bots ?? []) {
-      if (!b?.name || !isValidBotName(b.name)) continue;
-      const s = { paused: b.paused === true, needsYou: 0, inProgress: 0 };
-      bots.push({
-        id: String(b.id ?? b.name),
-        name: b.name,
-        paused: s.paused,
-        chats: Number(b.chats?.count ?? 0),
-        needsYou: 0,
-        inProgress: 0,
-        led: ledFor(s),
-        selfWorking: false,
-        workerCount: 0,
-        workers: [],
-      });
+  async fetchBots(opts: { bypassCache?: boolean } = {}): Promise<BotStatus[]> {
+    const bypass = opts.bypassCache === true;
+    if (!bypass && this.botsTtlMs > 0 && this.botsCache && this.now() < this.botsCache.expiresAt) {
+      return this.botsCache.bots.map(cloneBotStatus);
     }
-    this.liveBots = new Set(bots.map((b) => b.name));
-    return bots;
+    const startGen = this.botsCacheGen;
+    if (!bypass && this.botsInFlight && this.botsInFlight.gen === startGen) {
+      return (await this.botsInFlight.promise).map(cloneBotStatus);
+    }
+    const promise = (async (): Promise<BotStatus[]> => {
+      const result = await this.json<{ bots?: RawBot[] }>(["bot", "list", "--json"]);
+      const bots: BotStatus[] = [];
+      for (const b of result.bots ?? []) {
+        if (!b?.name || !isValidBotName(b.name)) continue;
+        const s = { paused: b.paused === true, needsYou: 0, inProgress: 0 };
+        bots.push({
+          id: String(b.id ?? b.name),
+          name: b.name,
+          paused: s.paused,
+          chats: Number(b.chats?.count ?? 0),
+          needsYou: 0,
+          inProgress: 0,
+          led: ledFor(s),
+          selfWorking: false,
+          workerCount: 0,
+          workers: [],
+        });
+      }
+      this.liveBots = new Set(bots.map((b) => b.name));
+      if (startGen === this.botsCacheGen) {
+        const sig = botsSignature(bots);
+        const prevSig = this.botsCache?.signature ?? null;
+        if (this.botsTtlMs > 0) {
+          this.botsCache = { bots: bots.map(cloneBotStatus), signature: sig, expiresAt: this.now() + this.botsTtlMs };
+        } else {
+          this.botsCache = null;
+        }
+        if (prevSig !== null && prevSig !== sig) {
+          this.notifyBotsInvalidated();
+        }
+      }
+      return bots;
+    })().catch((err) => {
+      if (startGen === this.botsCacheGen) {
+        this.botsCache = null;
+        this.notifyBotsInvalidated();
+      }
+      throw err;
+    }).finally(() => {
+      if (this.botsInFlight?.promise === promise) this.botsInFlight = null;
+    });
+    if (startGen === this.botsCacheGen) {
+      this.botsInFlight = { gen: startGen, promise };
+    }
+    return (await promise).map(cloneBotStatus);
   }
 
   /**
@@ -676,7 +768,7 @@ export class OrcaAdapter {
 
   async fetchQueue(): Promise<{ bots: BotStatus[]; cards: Card[]; errors: string[]; awaitingBot: number }> {
     const gen = ++this.queueStarted;
-    const bots = await this.fetchBots();
+    const bots = await this.fetchBots({ bypassCache: true });
     const listed = new Set<string>();
     // Stage 1: every bot's needs-you list + single fleet-wide `worktree ps` inside one bounded pool (<= QUEUE_CONCURRENCY).
     type Stage1Task = { kind: "list"; bot: BotStatus } | { kind: "ps" };
@@ -769,6 +861,7 @@ export class OrcaAdapter {
     // card that already left "Needs you").
     if (newest) {
       this.cards = new Map(shown.map((c) => [c.id, c]));
+      this.notifyBotsInvalidated();
       return { bots, cards: shown, errors, awaitingBot: this.sent.size };
     }
     // A newer read already applied: answer with that fresher cache instead of this stale snapshot.
@@ -837,7 +930,7 @@ export class OrcaAdapter {
    * also counts as a change.
    */
   async fingerprint(): Promise<string> {
-    const bots = await this.fetchBots();
+    const bots = await this.fetchBots({ bypassCache: true });
     type FpTask = { kind: "list"; bot: BotStatus } | { kind: "ps" };
     const tasks: FpTask[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), { kind: "ps" }];
     let psMap: Map<string, ParsedBotActivity> | null = null;
@@ -864,6 +957,7 @@ export class OrcaAdapter {
     if (activity !== this.activitySignature) {
       this.activitySignature = activity;
       this.activeWorkCache = null;
+      this.notifyBotsInvalidated();
     }
     return createHash("sha256").update(JSON.stringify([parts, motionParts])).digest("hex").slice(0, 32);
   }

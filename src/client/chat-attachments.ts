@@ -614,6 +614,66 @@ export class ChatAttachmentsController {
     this.opts.onChange();
   }
 
+  /**
+   * Detaches ready attachments for an immediate optimistic bubble and transfers ObjectURL
+   * ownership to the caller (so local image previews render at 0ms without premature revoke).
+   */
+  takeReadyForOptimistic(key: string): {
+    attachments: ChatAttachment[];
+    optimisticAttachments: ChatAttachment[];
+    ownedObjectUrls: string[];
+  } {
+    const list = this.staged.get(key);
+    if (!list || !list.length) {
+      return { attachments: [], optimisticAttachments: [], ownedObjectUrls: [] };
+    }
+    const attachments: ChatAttachment[] = [];
+    const optimisticAttachments: ChatAttachment[] = [];
+    const ownedObjectUrls: string[] = [];
+    const remaining: StagedAttachment[] = [];
+    const demo = this.opts.isDemo();
+
+    for (const item of list) {
+      if (item.status === "ready" && item.attachment) {
+        attachments.push({ ...item.attachment });
+        const previewUrl = item.kind === "image" && item.objectUrl ? item.objectUrl : item.attachment.url;
+        optimisticAttachments.push({ ...item.attachment, ...(previewUrl ? { url: previewUrl } : {}) });
+        // In live mode, transfer the local blob URL so OptimisticChatStore revokes it on settle.
+        // In demo mode, the demo message itself retains the blob URL for the tab session.
+        if (!demo && item.objectUrl && item.attachment.url !== item.objectUrl) {
+          ownedObjectUrls.push(item.objectUrl);
+        }
+      } else {
+        remaining.push(item);
+      }
+    }
+
+    if (remaining.length > 0) this.staged.set(key, remaining);
+    else this.staged.delete(key);
+    this.render();
+    this.opts.onChange();
+    return { attachments, optimisticAttachments, ownedObjectUrls };
+  }
+
+  /** Restores already-uploaded attachments into an empty staging strip after a clear send failure. */
+  restoreReadyAttachments(key: string, atts: readonly ChatAttachment[]): void {
+    if (!atts.length) return;
+    const existing = this.staged.get(key);
+    if (existing && existing.length > 0) return;
+    const restored: StagedAttachment[] = atts.slice(0, CHAT_ATTACH_MAX_COUNT).map((att) => ({
+      localId: newRequestId(),
+      name: att.name,
+      size: att.size,
+      kind: att.kind,
+      status: "ready",
+      attachment: { ...att },
+      previewUrl: att.kind === "image" ? (att.url ?? `/api/agent/attachment/${att.id}`) : undefined,
+    }));
+    this.staged.set(key, restored);
+    this.render();
+    this.opts.onChange();
+  }
+
   removeItem(key: string, localId: string): void {
     const list = this.staged.get(key);
     if (!list) return;
