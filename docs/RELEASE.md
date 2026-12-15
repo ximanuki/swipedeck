@@ -1,5 +1,9 @@
 # SwipeDeck のリリース確認
 
+## 公開デモのリンクを確認する
+
+[公開デモを開く](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)と、On Airで見出しの2案が表示されます。READMEの日本語版と英語版のデモリンクが、ローカルサーバーを起動していない端末でも開けることを確認します。
+
 ## 新しいチェックアウトで試す
 
 プロジェクト直下で次を実行します。エージェントの認証情報は不要です。
@@ -9,7 +13,7 @@ bun install --frozen-lockfile
 bun run demo
 ```
 
-[ローカルデモ](http://127.0.0.1:4178/?theme=mist) で左上に DEMO が表示されます。実際の受信箱や外部のエージェントに接続しません。ポートが使用中のときは `bun run demo --port 0` で自動選択できます。
+起動したPCでターミナルに表示されたURLを開き、サンプルのカードが表示されることを確認します。実際の受信箱や外部のエージェントに接続しません。ポートが使用中のときは `bun run demo --port 0` で自動選択できます。
 
 ソースから起動する場合、`public/dist/app.js` はビルド時に生成されます。`bun run demo` と `bun run start` にはビルドが含まれています。CLIを直接使う場合は先に `bun run build` を実行してください。
 

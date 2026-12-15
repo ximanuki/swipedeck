@@ -1,4 +1,4 @@
-<a href="https://swipedeck-demo.ximanuki-qota.workers.dev/?tour=1">
+<a href="https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.png">
     <img src="assets/hero-banner-light.png" width="100%" alt="SwipeDeck｜複数のAIからの質問を、ひとつの窓口に。On Airのデモを開く">
@@ -7,7 +7,7 @@
 
 # SwipeDeck
 
-**[ブラウザで試す](https://swipedeck-demo.ximanuki-qota.workers.dev/?tour=1)　·　[ローカルで起動](#ローカルデモ)　·　[エージェントを接続](#接続する)　·　[開発者向け資料](docs/REFERENCE.md)　·　[English](#english)**
+**[ブラウザで試す](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)　·　[ローカルで起動](#ローカルデモ)　·　[エージェントを接続](#接続する)　·　[開発者向け資料](docs/REFERENCE.md)　·　[English](#english)**
 
 Claude Codeの修正を確認したら、次はCodexからの質問に答える。SwipeDeckは、複数のAIエージェントから届く質問を一か所にまとめる受信箱です。返事のたびにアプリやセッションを開き直す手間を省けます。
 
@@ -15,7 +15,7 @@ Claude Codeの修正を確認したら、次はCodexからの質問に答える�
 
 ## デモを試す
 
-[On Airの操作ガイドを開く](https://swipedeck-demo.ximanuki-qota.workers.dev/?tour=1)と、最初にこんな質問が届きます。
+[On Airの操作ガイドを開く](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)と、最初にこんな質問が届きます。
 
 > スマホ版の見出しを2案作りました。どちらをPC版にも反映しますか？
 
@@ -28,7 +28,7 @@ Claude Codeの修正を確認したら、次はCodexからの質問に答える�
 | [夜間の自動修正で、3件のうち2件だけがテストを通過](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=batch) | 2件を下書きPRにするなら右へ。依存ライブラリの更新を先に調べるなら左へ。 |
 | [告知画像を会場とSNSの両方で使いたい](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=multi) | 横長と縦長を複数選択し、「縦長だけ、文字を大きく」とメモを添えます。 |
 | [再試行の設定に出てきた用語を確認したい](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=diff) | 「分からん」から「Decorrelated Jitter」を選んで聞き返すと、返ってきた説明を「辞書」で読み返せます。 |
-| [データの削除を慎重に進めたい](https://swipedeck-demo.ximanuki-qota.workers.dev/?take=hold&tour=1) | 長押しの途中で指を離して中断できます。通常の回答は送信待ちの8秒間に取り消せます。 |
+| [データの削除を慎重に進めたい](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&take=hold&tour=1) | 長押しの途中で指を離して中断できます。通常の回答は送信待ちの8秒間に取り消せます。 |
 
 デモの質問と返事はサンプルです。回答やメモは外部のエージェントに送信されません。回答履歴と辞書はページの再読み込みでリセットされます。
 
@@ -59,6 +59,8 @@ Claude Codeの修正を確認したら、次はCodexからの質問に答える�
 
 ## ローカルデモ
 
+インストールせずに試す場合は、[公開デモを開く](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)だけで始められます。以下は自分のPCでサーバーを起動する手順です。
+
 [Bun](https://bun.sh/) と Git を用意します。すでにクローンしている場合はプロジェクト直下で `bun install` の行から実行してください。
 
 ```sh
@@ -68,9 +70,9 @@ bun install --frozen-lockfile
 bun run demo
 ```
 
-[デモを開く](http://127.0.0.1:4178/?theme=mist) と、左上に **DEMO** と表示されます。自分のエージェントには接続しません。ポートが使用中なら `bun run demo --port 0` を実行し、表示されたURLを開いてください。
+起動したPCで、ターミナルに表示されたURLを開きます。ポートが使用中なら `bun run demo --port 0` で起動し直してください。ローカルデモは自分のエージェントに接続しません。
 
-1. **左右の動きを試す**　「DEMO」を押すと操作ガイドが開きます。中央のカードを左右に動かしてみてください。
+1. **左右の動きを試す**　設定から「操作ガイド」を開きます。中央のカードを左右に動かしてみてください。
 2. **原文から選ぶ**　ガイドを閉じ、カードの「原文」を押します。原文の選択肢を押すとカードに反映されます。確定するまでは選び直せます。
 3. **取り消す**　回答を確定すると、8秒のカウントダウンが始まります。「取り消す」でカードに戻ります。続けて答えたときは、送信待ちの帯を押して対象を選べます。
 
@@ -86,7 +88,7 @@ bun src/cli.ts doctor
 bun src/cli.ts start
 ```
 
-[自分の受信箱](http://127.0.0.1:4177/) を開きます。初期設定では汎用受信箱とMCPが有効です。Orca CLIがある環境ではOrcaの判断待ちも表示されます。
+起動したPCで `http://127.0.0.1:4177/` を開くと、自分の受信箱が表示されます。初期設定では汎用受信箱とMCPが有効です。Orca CLIがある環境ではOrcaの判断待ちも表示されます。
 
 - **最初の1枚**　質問が届く前は「練習カードを開く」で受信から回答履歴まで試せます。練習結果は自分の受信箱に残ります。
 - **エージェントとの接続**　[接続ガイド](docs/INTEGRATIONS.md) から使うツールを選びます。カードの内容は [質問の書き方](docs/ASKING.md) を参照してください。
@@ -134,13 +136,13 @@ bun src/cli.ts start
 
 SwipeDeck brings questions from Claude Code, Codex, Cursor and Orca into one inbox. Swipe in one of four directions on your phone, or review the original request alongside the card in a desktop browser. Ask for a preview, compare attachments and reply without switching sessions.
 
-[Try the guided demo](https://swipedeck-demo.ximanuki-qota.workers.dev/?tour=1) · [Review changes before a pull request](https://swipedeck-demo.ximanuki-qota.workers.dev/?take=batch&names=agents&tour=0) · [Explore the glossary](https://swipedeck-demo.ximanuki-qota.workers.dev/?take=diff&names=agents&tour=0)
+[Try the guided demo](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1) · [Review changes before a pull request](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&take=batch&names=agents&tour=0) · [Explore the glossary](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&take=diff&names=agents&tour=0)
 
 The browser demo uses sample data. No answers go to a live agent.
 
-From the project root, run `bun install --frozen-lockfile` and `bun run demo`. Open the [local sample deck](http://127.0.0.1:4178/?theme=mist). Tap **DEMO** for a practice gesture or press `?` for keyboard controls. Press `J` or `K` to browse, `I` to toggle the original and `U` to undo a pending answer.
+To run a local demo, run `bun install --frozen-lockfile` and `bun run demo` from the project root. Open the URL printed in your terminal on the same computer. Open the gesture guide in Settings to practice or press `?` for keyboard controls. Press `J` or `K` to browse, `I` to toggle the original and `U` to undo a pending answer.
 
-For your own inbox, run `bun run build` and `bun src/cli.ts start`. Open [SwipeDeck](http://127.0.0.1:4177/). Swipes and arrow keys can submit a choice. Irreversible choices need a 650 ms hold. Undo is available for 8 seconds unless you send immediately or leave the page. Check the recipient before repeating an answer if delivery is uncertain.
+For your own inbox, run `bun run build` and `bun src/cli.ts start`. Open `http://127.0.0.1:4177/` on that computer. Swipes and arrow keys can submit a choice. Irreversible choices need a 650 ms hold. Undo is available for 8 seconds unless you send immediately or leave the page. Check the recipient before repeating an answer if delivery is uncertain.
 
 [CLI and API reference](docs/REFERENCE.md) · [Integrations](docs/INTEGRATIONS.md) · [Security](SECURITY.md) · [Release checks](docs/RELEASE.md)
 
