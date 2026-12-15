@@ -1,0 +1,135 @@
+/* Agent replies only. The feed uses fit-content rows, including flex rows with attachments. */
+#agentDialog .thread-copy.is-md {
+  --md-tint: color-mix(in srgb, currentColor 7%, transparent);
+  --md-rule: color-mix(in srgb, currentColor 62%, transparent);
+  --md-radius: calc(8px * var(--corner-k));
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Sky's translucent chat fill loses contrast under nested table and code tints. */
+html[data-design="sky"] #agentDialog .thread-copy.is-md { background: var(--sheet-well-bg) }
+html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"], [data-state="accepted"], [data-state="demo"]) .thread-copy {
+  background: var(--sheet-bg);
+}
+
+#agentDialog .is-md :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, hr) {
+  margin: 0;
+}
+
+#agentDialog .is-md :is(p, .orig-md-li-body) { white-space: pre-line }
+
+#agentDialog .is-md > * + *,
+#agentDialog .is-md blockquote > * + * {
+  margin-block-start: .72em;
+}
+
+#agentDialog .is-md :is(h1, h2, h3, h4, h5, h6) {
+  color: inherit;
+  font-weight: 730;
+  line-height: 1.45;
+  letter-spacing: -.01em;
+  white-space: normal;
+  overflow: visible;
+}
+
+#agentDialog .is-md h1 { font-size: 1.32em }
+#agentDialog .is-md h2 { font-size: 1.22em }
+#agentDialog .is-md h3 { font-size: 1.14em }
+#agentDialog .is-md h4 { font-size: 1.08em }
+#agentDialog .is-md h5 { font-size: 1em }
+#agentDialog .is-md h6 { font-size: .96em }
+#agentDialog .is-md :is(h1, h2, h3, h4, h5, h6) + * { margin-block-start: .35em }
+#agentDialog .is-md strong { font-weight: 730 }
+#agentDialog .is-md :is(ul, ol) { padding-inline-start: 1.55em }
+#agentDialog .is-md li + li,
+#agentDialog .is-md li > :not(:first-child) { margin-block-start: .24em }
+#agentDialog .is-md blockquote {
+  border-inline-start: 3px solid var(--md-rule);
+  padding-inline-start: .8em;
+}
+#agentDialog .is-md hr {
+  border: 0;
+  border-top: 1px solid var(--md-rule);
+}
+
+#agentDialog .is-md a {
+  color: var(--chat-accent);
+  font-weight: 600;
+  word-break: normal;
+  text-underline-offset: .2em;
+}
+#agentDialog .is-md :is(.orig-md-item-ref, .orig-md-code) {
+  padding: .1em .34em;
+  background: var(--md-tint);
+  border-radius: calc(var(--md-radius) * .55);
+  corner-shape: var(--corner-curve);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  overflow-wrap: anywhere;
+}
+#agentDialog .is-md .orig-md-item-id { font-weight: 680 }
+#agentDialog .is-md .orig-md-item-title { margin-inline-start: .4em }
+#agentDialog .is-md code {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: .94em;
+}
+#agentDialog .is-md .orig-md-code { white-space: pre-wrap }
+
+/* Keep both scroll surfaces local to the bubble, with room for Japanese column labels. */
+#agentDialog .is-md :is(.md-table-wrap, pre) {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+#agentDialog .is-md :is(.md-table-wrap, .orig-md-codeblock, pre) {
+  border: 1px solid var(--md-rule);
+  border-radius: var(--md-radius);
+  corner-shape: var(--corner-curve);
+}
+#agentDialog .is-md :is(.orig-md-codeblock, pre) { background: var(--md-tint) }
+#agentDialog .is-md pre {
+  white-space: pre;
+  padding: .65em .8em;
+  line-height: 1.5;
+}
+#agentDialog .is-md .orig-md-codeblock pre {
+  background: none;
+  border: 0;
+}
+#agentDialog .is-md .orig-md-code-lang {
+  font-size: .84em;
+  font-weight: 650;
+  padding: .55em 1em 0;
+}
+#agentDialog .is-md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .96em;
+  line-height: 1.5;
+}
+#agentDialog .is-md :is(th, td) {
+  min-width: 6.5em;
+  padding: .52em .7em;
+  vertical-align: top;
+  text-align: start;
+  white-space: normal;
+}
+#agentDialog .is-md th {
+  background: var(--md-tint);
+  font-weight: 680;
+}
+#agentDialog .is-md td { border-top: 1px solid var(--md-rule) }
+
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-copy.is-md {
+  --md-radius: 0px;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog,
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-line .thread-copy {
+  border-radius: 0;
+}

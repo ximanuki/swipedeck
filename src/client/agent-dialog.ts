@@ -32,6 +32,7 @@ import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { $ } from "./dom";
 import { t } from "./i18n";
+import { renderMarkdownBlock } from "./markdown";
 import { chatMotionSvg } from "./rail-motion";
 import { icon } from "./icons";
 import { bindAgentHeaderPull } from "./sheet-header-pull";
@@ -72,7 +73,7 @@ interface FailedBubbleHandlers {
   showRestore: (message: RenderChatMessage) => boolean;
 }
 
-function bubble(
+export function bubble(
   message: RenderChatMessage,
   handlers: BubbleAttachmentHandlers,
   failedHandlers?: FailedBubbleHandlers,
@@ -86,21 +87,20 @@ function bubble(
   if (message.optimistic) row.dataset.optimistic = "true";
   const hasAtt = Boolean(message.attachments?.length);
   if (hasAtt) row.classList.add("has-attachments");
-  if (mine) {
-    if (hasAtt) row.append(renderBubbleAttachments(message.attachments!, handlers));
-    if (message.text || !hasAtt) {
-      const body = text("thread-copy", message.text);
-      body.dir = "auto";
-      row.append(body);
+  if (mine && hasAtt) row.append(renderBubbleAttachments(message.attachments!, handlers));
+  if (message.text || !hasAtt) {
+    const body = document.createElement("div");
+    body.className = "thread-copy";
+    body.dir = "auto";
+    if (message.role === "agent") {
+      body.classList.add("is-md");
+      renderMarkdownBlock(body, message.text, { chat: true });
+    } else {
+      body.textContent = message.text;
     }
-  } else {
-    if (message.text || !hasAtt) {
-      const body = text("thread-copy", message.text);
-      body.dir = "auto";
-      row.append(body);
-    }
-    if (hasAtt) row.append(renderBubbleAttachments(message.attachments!, handlers));
+    row.append(body);
   }
+  if (!mine && hasAtt) row.append(renderBubbleAttachments(message.attachments!, handlers));
   const meta = document.createElement("div");
   meta.className = "thread-meta";
   if (mine && message.status === "sending") {

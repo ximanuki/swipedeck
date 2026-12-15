@@ -1,0 +1,115 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { installMiniDom, type InstalledDom, type MiniElement } from "./helpers/mini-dom";
+
+let dom: InstalledDom;
+let bubble: typeof import("../../src/client/agent-dialog").bubble;
+beforeAll(async () => {
+  dom = installMiniDom({ language: "ja-JP" });
+  ({ bubble } = await import("../../src/client/agent-dialog"));
+});
+afterAll(() => dom.restore());
+
+function copy(text: string, role: "agent" | "owner" = "agent") {
+  const row = bubble(
+    { text, role, at: 1, status: "demo", id: "sample" },
+    { onOpenMedia() {}, onOpenText() {} },
+  );
+  return row.querySelector(".thread-copy")!;
+}
+
+describe("Agent chat Markdown", () => {
+  test("all six heading levels, paragraphs and single line breaks", () => {
+    const levels = [1, 2, 3, 4, 5, 6];
+    const body = copy([...levels.map(n => "#".repeat(n) + " 見出し" + n), "上\n下", "", "次"].join("\n"));
+    expect(body.classList.contains("is-md")).toBe(true);
+    for (const n of levels) expect(body.querySelector("h" + n)?.textContent).toBe("見出し" + n);
+    expect(body.querySelectorAll("p")).toHaveLength(2);
+    expect(body.querySelector("p")?.textContent).toBe("上\n下");
+  });
+
+  test("Japanese punctuation, padded bold, nested code and literal math", () => {
+    const body = copy([
+      "**「流れて終わる進行管理（フロー）」**と**「終わってもずっと残る知恵（ストック）」**",
+      "**進行連絡票**は**`task` 型**です。** 「メモ」 **",
+      "*斜体*と~~打消し~~",
+      "3 * 4 と **未閉鎖",
+    ].join("\n"));
+    expect(Array.from(body.querySelectorAll("strong"), el => el.textContent)).toEqual([
+      "「流れて終わる進行管理（フロー）」", "「終わってもずっと残る知恵（ストック）」",
+      "進行連絡票", "task 型", "「メモ」",
+    ]);
+    expect(body.querySelector("strong code")?.textContent).toBe("task");
+    expect(body.querySelector("em")?.textContent).toBe("斜体");
+    expect(body.querySelector("del")?.textContent).toBe("打消し");
+    expect(body.textContent).toContain("3 * 4 と **未閉鎖");
+    expect(body.querySelector("ul")).toBeNull();
+  });
+
+  test("nested lists, quote, rule and literal fenced code", () => {
+    const body = copy("1. 確認\n   * ** 「共有」 **\n   - 記録\n\n> 大切なこと\n---\n```js\nconst s = '**a**';\n```");
+    expect(body.querySelectorAll("ol ul li")).toHaveLength(2);
+    expect(body.querySelector("li strong")?.textContent).toBe("「共有」");
+    expect(body.querySelector("blockquote")?.textContent).toBe("大切なこと");
+    expect(body.querySelector("hr")).not.toBeNull();
+    expect(body.querySelector("pre code")?.textContent).toBe("const s = '**a**';");
+    expect(body.querySelector(".orig-md-code-lang")?.textContent).toBe("js");
+  });
+
+  test("four columns, safe links, inert item references", () => {
+    const body = copy([
+      "| 区分 | 型 | 資料 | 参照 |", "|---|---|---|---|",
+      "| **連絡** | `task` | [手順](https://example.org/doc) | [タイトル](item:123) |",
+      "", "関連はitem:456。https://example.org と http://example.net/。 `item:789`",
+    ].join("\n"));
+    expect(body.querySelectorAll(".md-table-wrap th")).toHaveLength(4);
+    expect(body.querySelectorAll("td")).toHaveLength(4);
+    expect(body.querySelector("td strong")?.textContent).toBe("連絡");
+    expect(body.querySelector("td code")?.textContent).toBe("task");
+    expect(body.querySelector("td a")?.textContent).toBe("手順");
+    const links = Array.from(body.querySelectorAll("a"));
+    expect(links.map(el => el.href)).toEqual(["https://example.org/doc", "https://example.org/", "http://example.net/"]);
+    for (const a of links) {
+      expect(a.target).toBe("_blank");
+      expect(a.rel).toBe("noopener noreferrer");
+    }
+    expect(Array.from(body.querySelectorAll(".orig-md-item-id"), el => el.textContent)).toEqual(["#123", "#456"]);
+    expect(body.querySelector(".orig-md-item-title")?.textContent).toBe("タイトル");
+    expect(body.querySelector("p code")?.textContent).toBe("item:789");
+  });
+
+  test("owner input stays verbatim with no element children", () => {
+    const raw = "# 見出し\na * b * c\n**資料** [参照](item:123) <img src=x onerror=alert(1)>";
+    const body = copy(raw, "owner");
+    expect(body.textContent).toBe(raw);
+    expect(body.children).toHaveLength(0);
+    expect(body.classList.contains("is-md")).toBe(false);
+  });
+
+  test("no active tags, event attributes, local targets or unsafe links in any context", () => {
+    const body = copy([
+      "<script>alert(1)</script>", "<img src=x onerror=alert(1)>", "<svg onload=alert(1)>",
+      "## <img src=x onerror=alert(1)>", "**<svg onload=alert(1)>**",
+      "| 例 | 注意 |", "|---|---|", "| <script>alert(1)</script> | [x](javascript:alert(1)) |", "",
+      "https://example.org/\u0085bad", "https://example.org/%c2%80",
+      "javascript:alert(1)", "https://example.org/\u0001bad", "https://example.org/%0d%0a",
+      ...[
+        "https://example.org/\u0085bad", "https://example.org/%c2%80",
+        "javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,<script>alert(1)</script>",
+        "vbscript:msgbox(1)", "file:///tmp/hidden.txt", "/tmp/hidden.txt", "//example.org",
+        "javas%63ript:alert(1)", "%6aavascript%3Aalert(1)", "java\tscript:alert(1)",
+        "ftp://example.org", "broken:https://example.org", "https://example.org/\tbad",
+        "\thttps://example.org", "https://example.org/%250a", "https://example.org@evil.example",
+      ].map(target => "[click](" + target + ")"),
+    ].join("\n"));
+    expect(body.querySelector("h2")?.textContent).toContain("<img");
+    expect(body.querySelector("strong")?.textContent).toContain("<svg");
+    expect(body.querySelector("td")?.textContent).toContain("<script>");
+    expect(body.textContent).not.toContain("hidden.txt");
+    function check(node: MiniElement) {
+      expect(node.tagName).toMatch(/^(DIV|P|BR|H2|STRONG|TABLE|THEAD|TBODY|TR|TH|TD)$/);
+      for (const attr of node.attrs.keys()) expect(attr).not.toMatch(/^(on|href|src|style)/i);
+      node.children.forEach(check);
+    }
+    check(body as unknown as MiniElement);
+  });
+});

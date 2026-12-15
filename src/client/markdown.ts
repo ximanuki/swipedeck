@@ -1,10 +1,16 @@
-// Zero-dependency, XSS-safe Markdown -> DOM renderer for the 原文 sheet and side reader.
+// Zero-dependency, XSS-safe Markdown -> DOM renderer for the 原文 sheet, side reader and agent chat.
 // Builds DOM strictly via document.createElement / createTextNode (NEVER innerHTML or insertAdjacentHTML).
 
 import { sanitizeHttpUrl, trimUrlTail } from "../shared/links";
 
 const ESCAPABLE = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "|", "~", "<", ">"]);
-const DANGEROUS_SCHEME_RE = /^\s*(?:javascript|data|vbscript|file):/i;
+// Test the original token before URL parsing can silently strip controls.
+const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]|%(?:25)*(?:[01][\da-f]|7f|c2%[89][\da-f])/i;
+
+function markdownHref(target: string): string | null {
+  return URL_CONTROL_RE.test(target) ? null : sanitizeHttpUrl(target);
+}
+
 const ITEM_LINK_RE = /^\s*item:(\d+)\s*$/i;
 const BARE_URL_AT_RE = /^https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/i;
 const ANGLE_URL_AT_RE = /^<(https?:\/\/[^\s<>]+)>/i;
@@ -20,6 +26,7 @@ const MAX_INLINE_DEPTH = 6;
 const MAX_BLOCK_DEPTH = 8;
 
 interface InlineOptions {
+  chat?: boolean;
   allowLinks?: boolean;
   depth?: number;
 }
@@ -37,6 +44,7 @@ function findClosingDelim(
   from: number,
   delim: string,
   validateClose?: (idx: number) => boolean,
+  allowPadding = false,
 ): number {
   const len = delim.length;
   let i = from;
@@ -57,7 +65,7 @@ function findClosingDelim(
       continue;
     }
     if (s.startsWith(delim, i)) {
-      if (i > from && !SPACE_RE.test(s[i - 1]!)) {
+      if (i > from && (allowPadding || !SPACE_RE.test(s[i - 1]!))) {
         if (!validateClose || validateClose(i)) return i;
       }
     }
@@ -128,7 +136,7 @@ function matchMarkdownLink(s: string, start: number): { label: string; target: s
   }
   if (parenDepth !== 0) return null;
   const label = s.slice(start + 1, labelEnd);
-  const target = s.slice(i + 1, j - 1).trim();
+  const target = s.slice(i + 1, j - 1);
   if (!target) return null;
   return { label, target, end: j };
 }
@@ -172,6 +180,7 @@ function appendText(parent: Node, buf: string): void {
 function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): void {
   const text = String(raw ?? "");
   const allowLinks = opts.allowLinks ?? true;
+  const chat = opts.chat ?? false;
   const depth = opts.depth ?? 0;
   if (!text) return;
   if (depth >= MAX_INLINE_DEPTH) {
@@ -231,15 +240,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
           i = link.end;
           continue;
         }
-        if (DANGEROUS_SCHEME_RE.test(link.target)) {
-          // Dangerous protocol: never emit <a>; render safe label text only.
-          flush();
-          const safeLabel = link.label.trim();
-          if (safeLabel) renderInlineInto(parent, safeLabel, { allowLinks: false, depth: depth + 1 });
-          i = link.end;
-          continue;
-        }
-        const safeHref = sanitizeHttpUrl(link.target);
+        const safeHref = markdownHref(link.target);
         if (safeHref) {
           flush();
           const labelText = link.label.trim();
@@ -248,9 +249,16 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
             else anchor.textContent = safeHref;
           });
           parent.appendChild(a);
-          i = link.end;
-          continue;
+        } else if (!chat && !/^\s*(?:javascript|data|vbscript|file):/i.test(link.target)) {
+          // Keep unsupported references visible in the original document.
+          buf += text.slice(i, link.end);
+        } else {
+          // Consume the whole invalid target. Never autolink an embedded HTTP substring
+          // or expose a rejected local attachment destination.
+          buf += link.label;
         }
+        i = link.end;
+        continue;
       }
     }
 
@@ -259,7 +267,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
       const slice = text.slice(i);
       const safeAngle = slice.match(ANGLE_URL_AT_RE);
       if (safeAngle) {
-        const safeHref = sanitizeHttpUrl(safeAngle[1]);
+        const safeHref = markdownHref(safeAngle[1]!);
         if (safeHref) {
           flush();
           parent.appendChild(makeSafeLink(safeHref, undefined, safeAngle[1]!));
@@ -283,13 +291,25 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
         let urlText = trimUrlTail(bareMatch[0]);
         // Strip trailing ~~ if it belongs to closing strikethrough
         while (urlText.endsWith("~~")) urlText = urlText.slice(0, -2);
-        const safeHref = sanitizeHttpUrl(urlText);
+        // Do not link just the prefix of a control-split bare URL.
+        const next = text[i + bareMatch[0].length] ?? "";
+        const safeHref = URL_CONTROL_RE.test(next) ? null : markdownHref(urlText);
         if (safeHref && urlText.length > 0) {
           flush();
           parent.appendChild(makeSafeLink(safeHref, undefined, urlText));
           i += urlText.length;
           continue;
         }
+      }
+    }
+
+    if (chat && allowLinks && ch === "i" && (i === 0 || !ASCII_WORD_RE.test(text[i - 1]!))) {
+      const ref = text.slice(i).match(/^item:(\d+)\b/);
+      if (ref) {
+        flush();
+        parent.appendChild(makeItemRef(ref[1]!, "", depth));
+        i += ref[0].length;
+        continue;
       }
     }
 
@@ -300,7 +320,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
         flush();
         const strong = document.createElement("strong");
         const em = document.createElement("em");
-        renderInlineInto(em, text.slice(i + 3, close), { allowLinks, depth: depth + 1 });
+        renderInlineInto(em, text.slice(i + 3, close), { chat, allowLinks, depth: depth + 1 });
         strong.appendChild(em);
         parent.appendChild(strong);
         i = close + 3;
@@ -308,13 +328,15 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
       }
     }
 
-    // 7. Bold (**...**)
-    if (ch === "*" && text[i + 1] === "*" && text[i + 2] !== "*" && i + 2 < text.length && !SPACE_RE.test(text[i + 2]!)) {
-      const close = findClosingDelim(text, i + 2, "**", (idx) => text[idx + 2] !== "*");
-      if (close !== -1) {
+    // 7. Accept paired padding in generated prose, e.g. ** 「要点」 **.
+    if (ch === "*" && text[i + 1] === "*" && text[i + 2] !== "*" && i + 2 < text.length) {
+      const padded = SPACE_RE.test(text[i + 2]!);
+      const close = findClosingDelim(text, i + 2, "**", (idx) => text[idx + 2] !== "*", padded);
+      const content = close < 0 ? "" : text.slice(i + 2, close).trim();
+      if (content && (!padded || SPACE_RE.test(text[close - 1]!))) {
         flush();
         const strong = document.createElement("strong");
-        renderInlineInto(strong, text.slice(i + 2, close), { allowLinks, depth: depth + 1 });
+        renderInlineInto(strong, content, { chat, allowLinks, depth: depth + 1 });
         parent.appendChild(strong);
         i = close + 2;
         continue;
@@ -339,7 +361,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
       if (close !== -1) {
         flush();
         const strong = document.createElement("strong");
-        renderInlineInto(strong, text.slice(i + 2, close), { allowLinks, depth: depth + 1 });
+        renderInlineInto(strong, text.slice(i + 2, close), { chat, allowLinks, depth: depth + 1 });
         parent.appendChild(strong);
         i = close + 2;
         continue;
@@ -353,7 +375,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
         flush();
         const del = document.createElement("del");
         del.className = "orig-md-del";
-        renderInlineInto(del, text.slice(i + 2, close), { allowLinks, depth: depth + 1 });
+        renderInlineInto(del, text.slice(i + 2, close), { chat, allowLinks, depth: depth + 1 });
         parent.appendChild(del);
         i = close + 2;
         continue;
@@ -361,7 +383,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
     }
 
     // 10. Italic (*...*) — guards paths (/for/*), globs (*.ts), math (2*3*4, 2 * 3), single *
-    if (ch === "*" && text[i + 1] !== "*") {
+    if (ch === "*" && text[i - 1] !== "*" && text[i + 1] !== "*") {
       const prev = i > 0 ? text[i - 1]! : "";
       const next = i + 1 < text.length ? text[i + 1]! : "";
       const validOpen =
@@ -383,7 +405,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
         if (close !== -1) {
           flush();
           const em = document.createElement("em");
-          renderInlineInto(em, text.slice(i + 1, close), { allowLinks, depth: depth + 1 });
+          renderInlineInto(em, text.slice(i + 1, close), { chat, allowLinks, depth: depth + 1 });
           parent.appendChild(em);
           i = close + 1;
           continue;
@@ -413,7 +435,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
         if (close !== -1) {
           flush();
           const em = document.createElement("em");
-          renderInlineInto(em, text.slice(i + 1, close), { allowLinks, depth: depth + 1 });
+          renderInlineInto(em, text.slice(i + 1, close), { chat, allowLinks, depth: depth + 1 });
           parent.appendChild(em);
           i = close + 1;
           continue;
@@ -577,11 +599,12 @@ function isBlockStart(lines: string[], idx: number): boolean {
   return false;
 }
 
-function renderInlineLines(target: HTMLElement, textLines: string[]): void {
+function renderInlineLines(target: HTMLElement, textLines: string[], chat: boolean): void {
   for (let i = 0; i < textLines.length; i++) {
-    if (i > 0) target.appendChild(document.createElement("br"));
+    // Preserve chat newlines for plain-text reads as well as visual layout.
+    if (i > 0) target.appendChild(chat ? document.createTextNode("\n") : document.createElement("br"));
     const clean = textLines[i]!.replace(/[ \t]+$/, "").replace(/\\$/, "");
-    renderInlineInto(target, clean, { allowLinks: true, depth: 0 });
+    renderInlineInto(target, clean, { chat });
   }
 }
 
@@ -643,6 +666,7 @@ function parseList(
   baseIndent: number,
   kind: "ul" | "ol",
   depth: number,
+  chat: boolean,
 ): { node: HTMLUListElement | HTMLOListElement; nextIdx: number } {
   const first = matchListLine(lines[startIdx]!)!;
   const listEl = document.createElement(kind === "ol" ? "ol" : "ul");
@@ -679,13 +703,13 @@ function parseList(
       if (!flushedOnce) {
         const span = document.createElement("span");
         span.className = "orig-md-li-body";
-        renderInlineLines(span, textLines);
+        renderInlineLines(span, textLines, chat);
         li.appendChild(span);
         flushedOnce = true;
       } else {
         const p = document.createElement("p");
         p.className = "orig-md-p";
-        renderInlineLines(p, textLines);
+        renderInlineLines(p, textLines, chat);
         li.appendChild(p);
       }
       textLines.length = 0;
@@ -722,7 +746,7 @@ function parseList(
       if (subList) {
         if (subList.indent > baseIndent && depth < MAX_BLOCK_DEPTH) {
           flushText();
-          const nested = parseList(lines, i, subList.indent, subList.kind, depth + 1);
+          const nested = parseList(lines, i, subList.indent, subList.kind, depth + 1, chat);
           li.appendChild(nested.node);
           i = nested.nextIdx;
           continue;
@@ -759,7 +783,7 @@ function parseList(
           }
           const bq = document.createElement("blockquote");
           bq.className = "orig-md-quote";
-          renderBlocksInto(bq, qLines, depth + 1);
+          renderBlocksInto(bq, qLines, depth + 1, chat);
           li.appendChild(bq);
           continue;
         }
@@ -783,11 +807,11 @@ function parseList(
   return { node: listEl, nextIdx: i };
 }
 
-function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number): void {
+function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, chat: boolean): void {
   if (depth >= MAX_BLOCK_DEPTH) {
     const p = document.createElement("p");
     p.className = "orig-md-p";
-    renderInlineLines(p, lines);
+    renderInlineLines(p, lines, chat);
     parent.appendChild(p);
     return;
   }
@@ -815,10 +839,10 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number): 
     // 2. ATX Heading (#..######)
     const headingM = line.match(HEADING_RE);
     if (headingM) {
-      const level = Math.min(4, headingM[1]!.length) as 1 | 2 | 3 | 4;
+      const level = Math.min(chat ? 6 : 4, headingM[1]!.length);
       const h = document.createElement(`h${level}`);
       h.className = `orig-md-h${level}`;
-      renderInlineInto(h, headingM[2]!.trim(), { allowLinks: true, depth: 0 });
+      renderInlineInto(h, headingM[2]!.trim(), { chat });
       parent.appendChild(h);
       i++;
       continue;
@@ -845,7 +869,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number): 
       }
       const bq = document.createElement("blockquote");
       bq.className = "orig-md-quote";
-      renderBlocksInto(bq, qLines, depth + 1);
+      renderBlocksInto(bq, qLines, depth + 1, chat);
       parent.appendChild(bq);
       continue;
     }
@@ -854,7 +878,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number): 
     const tbl = isTableStart(lines, i);
     if (tbl) {
       const wrap = document.createElement("div");
-      wrap.className = "orig-md-table-wrap";
+      wrap.className = chat ? "md-table-wrap" : "orig-md-table-wrap";
       const table = document.createElement("table");
       table.className = "orig-md-table";
       const thead = document.createElement("thead");
@@ -863,7 +887,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number): 
         const th = document.createElement("th");
         const align = tbl.aligns[colIdx];
         if (align) th.style.textAlign = align;
-        renderInlineInto(th, cell, { allowLinks: true, depth: 0 });
+        renderInlineInto(th, cell, { chat });
         hRow.appendChild(th);
       });
       thead.appendChild(hRow);
@@ -883,7 +907,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number): 
           const td = document.createElement("td");
           const align = tbl.aligns[colIdx];
           if (align) td.style.textAlign = align;
-          renderInlineInto(td, cells[colIdx] ?? "", { allowLinks: true, depth: 0 });
+          renderInlineInto(td, cells[colIdx] ?? "", { chat });
           tr.appendChild(td);
         }
         tbody.appendChild(tr);
@@ -898,7 +922,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number): 
     // 6. Lists (unordered & ordered, arbitrarily nested)
     const listM = matchListLine(line);
     if (listM && listM.indent <= 3) {
-      const parsed = parseList(lines, i, listM.indent, listM.kind, depth);
+      const parsed = parseList(lines, i, listM.indent, listM.kind, depth, chat);
       parent.appendChild(parsed.node);
       i = parsed.nextIdx;
       continue;
@@ -913,14 +937,14 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number): 
     }
     const p = document.createElement("p");
     p.className = "orig-md-p";
-    renderInlineLines(p, pLines);
+    renderInlineLines(p, pLines, chat);
     parent.appendChild(p);
   }
 }
 
 /** Renders block-level + inline Markdown into `parent` (strictly DOM APIs, zero innerHTML). */
-export function renderMarkdownBlock(parent: HTMLElement, raw: string): void {
+export function renderMarkdownBlock(parent: HTMLElement, raw: string, { chat = false } = {}): void {
   const text = String(raw ?? "").replace(/\r\n?/g, "\n");
   if (!text.trim()) return;
-  renderBlocksInto(parent, text.split("\n"), 0);
+  renderBlocksInto(parent, text.split("\n"), 0, chat);
 }
