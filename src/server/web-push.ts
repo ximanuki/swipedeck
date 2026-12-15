@@ -15,10 +15,24 @@ export interface WebPushOptions {
   now?: () => number;
 }
 
+/** Upper bound on enrolled devices. Not a protocol limit: one owner rarely has
+ * more than a handful of Home Screen installs, and each one costs a delivery. */
+export const MAX_PUSH_DEVICES = 20;
+/** Apple endpoints are well under 300 characters; 1 KiB leaves ample headroom. */
+export const MAX_PUSH_ENDPOINT_LENGTH = 1024;
+/** Seconds Apple keeps an undelivered alert. Older alerts are discarded, never sent late. */
+export const PUSH_TTL_SECONDS = 4 * 3600;
+
+/** Raised when a new device would exceed MAX_PUSH_DEVICES. */
+export class PushDeviceLimitError extends Error {
+  constructor() { super("Too many Web Push devices"); }
+}
+
 // Do not turn a browser-supplied URL into a general server fetch. Accept
 // only canonical HTTPS Web Push endpoints on Apple's dedicated service.
 export function isAppleEndpoint(value: unknown): value is string {
-  if (typeof value !== "string" || !/^https:\/\/web\.push\.apple\.com\/[A-Za-z0-9_~.\/%=-]+$/.test(value)) return false;
+  if (typeof value !== "string" || value.length > MAX_PUSH_ENDPOINT_LENGTH) return false;
+  if (!/^https:\/\/web\.push\.apple\.com\/[A-Za-z0-9_~.\/%=-]+$/.test(value)) return false;
   try {
     const url = new URL(value);
     return url.href === value && url.origin === "https://web.push.apple.com" && !url.pathname.startsWith("//");
@@ -89,6 +103,7 @@ export class WebPush {
   setSubscription(endpoint: string, enabled: boolean): void {
     if (!isAppleEndpoint(endpoint) || this.closed) throw Error("Invalid Web Push subscription");
     if (this.devices.has(endpoint) === enabled) return;
+    if (enabled && this.devices.size >= MAX_PUSH_DEVICES) throw new PushDeviceLimitError();
     const wasActive = this.active;
     const next = new Set(this.devices);
     if (enabled) next.add(endpoint); else next.delete(endpoint);
@@ -154,7 +169,7 @@ export class WebPush {
         try {
           const req = new Request(endpoint, {
             method: "POST", redirect: "error", credentials: "omit",
-            headers: { Authorization: this.authorization(), TTL: "120", Topic: "swipedeck-inbox" },
+            headers: { Authorization: this.authorization(), TTL: String(PUSH_TTL_SECONDS), Topic: "swipedeck-inbox" },
             signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(10000)]),
           });
           const response = await (this.opts.send ?? fetch)(req);

@@ -41,7 +41,7 @@ import { renderQrSvg } from "../shared/qr";
 import { BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
 import { loadConfigEnv } from "./config-env";
 import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
-import { WebPush, isAppleEndpoint, type WebPushOptions } from "./web-push";
+import { PushDeviceLimitError, WebPush, isAppleEndpoint, type WebPushOptions } from "./web-push";
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
@@ -66,6 +66,7 @@ import {
   guardRequest,
   hostnameFromHostHeader,
   isAllowedHost,
+  isAllowedOrigin,
   isLoopbackHost,
   MediaRegistry,
   mintToken,
@@ -1124,11 +1125,13 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (method === "POST" && path === "/api/web-push") {
         if (!webPush) return fail(404, "push_disabled", "Web Push is not configured");
-        // Same browser guard as all UI writes. Require HTTPS on the device;
-        // the private reverse proxy may use HTTP to reach this loopback server.
+        // Same browser guard as all UI writes. Require HTTPS on the device and
+        // the guard's allowlisted origin, not Host equality: a private reverse
+        // proxy may rewrite Host (e.g. to 127.0.0.1:port) and reach this
+        // loopback server over HTTP.
         const origin = req.headers.get("origin");
-        if (!origin?.startsWith("https://") || new URL(origin).host !== req.headers.get("host")?.toLowerCase()) {
-          return fail(403, "push_origin", "Web Push needs a matching HTTPS origin");
+        if (!origin?.startsWith("https://") || !isAllowedOrigin(origin, allowed)) {
+          return fail(403, "push_origin", "Web Push needs an allowed HTTPS origin");
         }
         const body = await readJson<Record<string, unknown>>(req);
         if (typeof body.enabled !== "boolean" || !isAppleEndpoint(body.endpoint))
@@ -1136,7 +1139,11 @@ export function createApp(opts: AppOptions = {}): App {
         if (body.enabled && body.key !== webPush.publicKey)
           return fail(409, "push_key_changed", "Reload and enable notifications again");
         try { webPush.setSubscription(body.endpoint, body.enabled); }
-        catch { return fail(503, "push_store", "Could not update the Web Push subscription"); }
+        catch (e) {
+          if (e instanceof PushDeviceLimitError)
+            return fail(409, "push_limit", "Too many devices receive notifications; turn one off first");
+          return fail(503, "push_store", "Could not update the Web Push subscription");
+        }
         return json({ ok: true });
       }
       if (method === "GET" && path === "/api/bots") {

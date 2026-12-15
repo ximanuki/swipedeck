@@ -1,6 +1,6 @@
 // Apple mobile browsers only permit Web Push from an installed web app.
 // Keep prompting tied to an explicit tap. Permission alone is NOT enrollment.
-import { apiPost, type HealthResponse } from "./api";
+import { ApiError, apiPost, type HealthResponse } from "./api";
 import { setNotificationPreference } from "./feature-utils";
 import { t } from "./i18n";
 
@@ -19,8 +19,30 @@ function toBytes(encoded: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(value, c => c.charCodeAt(0));
 }
 
-type Note = "checking" | "install" | "demo" | "https" | "setup" | "denied" | "unsupported"
-  | "renew" | "ready" | "on" | "retry" | "syncError" | "stopping";
+type Note = "checking" | "install" | "demo" | "https" | "setup" | "serverOff" | "denied" | "unsupported"
+  | "renew" | "ready" | "on" | "retry" | "syncError" | "stopping" | "origin" | "full";
+
+/** How long to wait for a freshly installed or updated worker to activate. */
+export const WORKER_READY_TIMEOUT_MS = 8000;
+
+// Right after the first launch or an update the worker is still installing,
+// so getRegistration() has no active worker yet. Wait for `ready` instead of
+// reporting a failure, but never hang settings when no worker will arrive.
+export async function activeRegistration(
+  container: Pick<ServiceWorkerContainer, "getRegistration" | "ready">,
+  timeoutMs = WORKER_READY_TIMEOUT_MS,
+): Promise<ServiceWorkerRegistration | undefined> {
+  const current = await container.getRegistration("/");
+  if (current?.active) return current;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeoutMs); });
+  try {
+    const ready = await Promise.race([container.ready, timeout]);
+    return ready?.active ? ready : undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // Keep only the owner's intent here. The browser owns the capability URL.
 // Never copy it into localStorage. An interrupted removal must not re-enroll.
@@ -54,10 +76,14 @@ export class PhoneNotifications {
   }
 
   sync(button: HTMLButtonElement, label: HTMLElement, hint: HTMLElement): void {
-    const on = !!this.subscription;
+    // The switch shows whether alerts will actually arrive. A device that is
+    // still enrolled while the server has Web Push turned off receives
+    // nothing, so it reads OFF and explains why instead of a stale ON.
+    const on = !!this.subscription && this.state !== "serverOff";
     button.setAttribute("aria-checked", String(on));
     label.textContent = on ? "ON" : this.state === "retry" || this.state === "checking" ? "—" : "OFF";
     button.disabled = this.busy || (!on && this.state !== "ready");
+    button.dataset.pushState = this.state;
     hint.hidden = false;
     hint.textContent = t(`phonePush.${this.state}`);
   }
@@ -75,8 +101,10 @@ export class PhoneNotifications {
     return this.publicKey ? "ready" : "setup";
   }
 
-  private failure(): Note {
+  private failure(error?: unknown): Note {
     if (this.stopping) return "stopping";
+    if (error instanceof ApiError && error.code === "push_origin") return "origin";
+    if (error instanceof ApiError && error.code === "push_limit") return "full";
     if (this.subscription) return "syncError";
     return typeof Notification !== "undefined" && Notification.permission === "denied" ? "denied" : "retry";
   }
@@ -91,8 +119,8 @@ export class PhoneNotifications {
     this.redraw();
     try {
       this.state = await this.reconcile(health);
-    } catch {
-      this.state = this.failure();
+    } catch (e) {
+      this.state = this.failure(e);
     } finally {
       this.finish();
     }
@@ -110,8 +138,8 @@ export class PhoneNotifications {
     if (!installed()) return "install";
     if (!("serviceWorker" in navigator) || typeof Notification === "undefined") return "unsupported";
 
-    const reg = await navigator.serviceWorker.getRegistration("/");
-    if (!reg?.active) return this.failure();
+    const reg = await activeRegistration(navigator.serviceWorker);
+    if (!reg) return this.failure();
     if (!reg.pushManager) return "unsupported";
     this.manager = reg.pushManager;
     this.publicKey = typeof health.webPushKey === "string" ? health.webPushKey : "";
@@ -123,7 +151,10 @@ export class PhoneNotifications {
       return this.idleState();
     }
     if (this.stopping || pendingStop()) return this.remove(sub);
-    if (Notification.permission === "denied" || !this.publicKey) return this.idleState();
+    if (Notification.permission === "denied") return this.idleState();
+    // Keep the browser enrollment: alerts resume once the operator turns
+    // Web Push back on with the same key. Until then nothing is delivered.
+    if (!this.publicKey) return "serverOff";
 
     const previous = sub.options.applicationServerKey;
     if (previous) {
@@ -165,12 +196,21 @@ export class PhoneNotifications {
       // Calling subscribe directly in the tap handler preserves iOS user activation.
       const sub = await this.manager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(this.publicKey) });
       this.subscription = sub;
-      await this.save(sub, true);
+      try {
+        await this.save(sub, true);
+      } catch (e) {
+        // The server refused this device (origin or device limit): drop the
+        // unused browser grant so the switch returns to a truthful OFF.
+        if (e instanceof ApiError && (e.code === "push_origin" || e.code === "push_limit")) {
+          if (await sub.unsubscribe().catch(() => false)) this.subscription = undefined;
+        }
+        throw e;
+      }
       setNotificationPreference(true);
       this.state = "on";
       return true;
-    } catch {
-      this.state = this.failure();
+    } catch (e) {
+      this.state = this.failure(e);
       return false;
     } finally {
       this.finish();

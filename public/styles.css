@@ -16169,3 +16169,69 @@ html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm
   text-align: center;
   line-height: 1.2;
 }
+/* iPhone polish (Item #408).
+
+   1. iOS Safari zooms the page when a text field, text area or select with a
+      computed font size below 16px receives focus, and does not zoom back.
+      On phone widths every typed control gets at least 16px. Pinch zoom stays
+      allowed: the viewport never sets maximum-scale or user-scalable=no.
+      Non-text controls (checkbox, radio, range, color, file, buttons) never
+      trigger the zoom and keep their own sizing. `!important` is needed
+      because component rules use ID selectors and inline sizes. */
+@media (max-width: 899px) {
+  :is(
+    textarea,
+    select,
+    input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file],
+      [type=button], [type=submit], [type=reset], [type=image], [type=hidden])
+  ) {
+    font-size: max(16px, 1em) !important;
+  }
+  /* Keep the compact theme-editor hex fields aligned at 16px: tighter
+     tracking and a narrower monospace column than the 10–11px desktop type. */
+  #settingsSheet .cs-hexin {
+    letter-spacing: 0;
+    width: 7.2ch;
+    font-weight: 600;
+  }
+  #settingsSheet .cs-adv-ctrl .cs-hexin { width: auto; }
+  /* The palette-copy select sits beside a 13px pill: at 16px it stays a
+     regular weight so the row keeps its balance, and grows to the pill height. */
+  #settingsSheet .cs-copy {
+    height: 34px;
+    font-weight: 500;
+  }
+}
+
+/* 2. Glossary toggle: a centered 44px tap track like the 原文 pill
+      (51-integrated-polish). The visible control keeps its compact height. */
+#app #arena .card .context-bar .terms-toggle {
+  position: relative;
+}
+#app #arena .card .context-bar .terms-toggle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  min-width: 44px;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+/* 3. iPhone alert switch: a disabled switch must read as unavailable, not as
+      an ordinary OFF. The hint below explains why (setup, server off, etc.). */
+#settingsSheet #settingsNotify:disabled {
+  cursor: default;
+}
+#settingsSheet #settingsNotify:disabled .st-switch-wrap {
+  opacity: .42;
+  filter: saturate(0);
+}
+#settingsSheet #settingsNotify:disabled:hover {
+  background: transparent;
+}
+/* The server-side states need action from the owner: stronger weight. */
+#settingsSheet:has(#settingsNotify:is([data-push-state="serverOff"], [data-push-state="origin"], [data-push-state="full"])) #phonePushHint {
+  font-weight: 650;
+}

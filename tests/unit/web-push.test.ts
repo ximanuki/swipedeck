@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp, type AppOptions } from "../../src/server/index";
-import { isAppleEndpoint, WebPush } from "../../src/server/web-push";
+import { isAppleEndpoint, MAX_PUSH_DEVICES, MAX_PUSH_ENDPOINT_LENGTH, PUSH_TTL_SECONDS, PushDeviceLimitError, WebPush } from "../../src/server/web-push";
 import { startDesk } from "../../scripts/codex-desk";
 
 const endpoint = "https://web.push.apple.com/test-subscription";
@@ -49,7 +49,7 @@ describe("Apple Web Push — private signals", () => {
     expect(JSON.stringify(health)).not.toContain(subject);
     const body = { endpoint, enabled: true, key: health.webPushKey };
     expect((await app.fetch(post(body, { origin: "http://" + host }))).status).toBe(403);
-    expect((await app.fetch(post(body, { origin: "https://" + host + ":8001" }))).status).toBe(403);
+    expect((await app.fetch(post(body, { origin: "https://evil.example.test" }))).status).toBe(403);
     expect((await app.fetch(post(body, { "X-SwipeDeck-Token": "wrong" }))).status).toBe(403);
     expect((await app.fetch(post({ ...body, key: "old" }))).status).toBe(409);
     expect((await app.fetch(post({ ...body, enabled: "false" }))).status).toBe(400);
@@ -59,6 +59,52 @@ describe("Apple Web Push — private signals", () => {
     expect(app.webPush!.active).toBe(true);
     expect((await app.fetch(post({ ...body, enabled: false }))).status).toBe(200);
     expect(app.webPush!.active).toBe(false);
+    app.webPush!.dispose();
+  });
+
+  test("a reverse proxy that rewrites Host still enrolls from the allowlisted HTTPS origin (P2-1)", async () => {
+    const opts = { subject, path: null, send: async () => new Response(null, { status: 201 }) };
+    const app = fixture({ webPush: opts });
+    const body = { endpoint, enabled: true, key: app.webPush!.publicKey };
+    // nginx `proxy_set_header Host $proxy_host` / Tailscale Serve style: loopback Host, public Origin.
+    const proxied = await app.fetch(post(body, { host: "127.0.0.1:4177" }));
+    expect(proxied.status).toBe(200);
+    expect(app.webPush!.active).toBe(true);
+    // An explicit :443 or a different port on the same allowlisted host is the same trust domain as the shared guard.
+    expect((await app.fetch(post({ ...body, enabled: false }, { origin: origin + ":443" }))).status).toBe(200);
+    // A plain-HTTP origin is still refused with the dedicated code the client turns into guidance.
+    const plain = await app.fetch(post(body, { host: "127.0.0.1:4177", origin: "http://" + host }));
+    expect(plain.status).toBe(403);
+    expect(((await plain.json()) as any).code).toBe("push_origin");
+    // An origin outside the allowlist never reaches the push route.
+    const foreign = await app.fetch(post(body, { host: "127.0.0.1:4177", origin: "https://evil.example.test" }));
+    expect(foreign.status).toBe(403);
+    expect(((await foreign.json()) as any).code).toBe("bad_origin");
+    app.webPush!.dispose();
+  });
+
+  test("device count and endpoint length are bounded (P2-2)", async () => {
+    const opts = { subject, path: null, send: async () => new Response(null, { status: 201 }) };
+    const app = fixture({ webPush: opts });
+    const key = app.webPush!.publicKey;
+    const long = "https://web.push.apple.com/" + "a".repeat(MAX_PUSH_ENDPOINT_LENGTH);
+    expect(isAppleEndpoint(long)).toBe(false);
+    expect(isAppleEndpoint(long.slice(0, MAX_PUSH_ENDPOINT_LENGTH))).toBe(true);
+    const tooLong = await app.fetch(post({ endpoint: long, enabled: true, key }));
+    expect(tooLong.status).toBe(400);
+    expect(((await tooLong.json()) as any).code).toBe("invalid_subscription");
+    expect(MAX_PUSH_DEVICES).toBe(20);
+    for (let i = 0; i < MAX_PUSH_DEVICES; i++) {
+      expect((await app.fetch(post({ endpoint: endpoint + "-" + i, enabled: true, key }))).status).toBe(200);
+    }
+    const full = await app.fetch(post({ endpoint: endpoint + "-extra", enabled: true, key }));
+    expect(full.status).toBe(409);
+    expect(((await full.json()) as any).code).toBe("push_limit");
+    // Re-registering a known device and removing one still work at the cap.
+    expect((await app.fetch(post({ endpoint: endpoint + "-0", enabled: true, key }))).status).toBe(200);
+    expect((await app.fetch(post({ endpoint: endpoint + "-0", enabled: false, key }))).status).toBe(200);
+    expect((await app.fetch(post({ endpoint: endpoint + "-extra", enabled: true, key }))).status).toBe(200);
+    expect(() => app.webPush!.setSubscription(endpoint + "-more", true)).toThrow(PushDeviceLimitError);
     app.webPush!.dispose();
   });
 
@@ -151,7 +197,8 @@ describe("Apple Web Push — private signals", () => {
     expect(req.method).toBe("POST");
     expect(req.redirect).toBe("error");
     expect(await req.text()).toBe("");
-    expect(req.headers.get("TTL")).toBe("120");
+    expect(req.headers.get("TTL")).toBe(String(4 * 3600));
+    expect(PUSH_TTL_SECONDS).toBe(14400);
     expect(JSON.stringify(Object.fromEntries(req.headers.entries()))).not.toContain("private-project-title");
     expect((await app.fetch(post({ ...b, enabled: false }))).ok).toBe(true);
     app.inbox!.create({

@@ -21,6 +21,9 @@ const origin = "https://inbox.example.test";
 const errors: string[] = [];
 const deliveries: Request[] = [];
 let registrationOffline = false;
+// Simulated server answers for the polish checks (P2-1, P2-2, P2-5).
+let refusePush: "" | "push_origin" | "push_limit" = "";
+let serverPushOff = false;
 const registrationWrites: boolean[] = [];
 const examples = join(import.meta.dir, "../../assets");
 const app = createApp({
@@ -64,12 +67,15 @@ const ask = (extra = "") =>
     ],
   });
 
-async function phone(installed: boolean) {
+type PhoneMock = { home: boolean; enrolled?: boolean; lateWorker?: boolean };
+async function phone(installed: boolean | PhoneMock, viewport = { width: 390, height: 746 }) {
+  const mock: PhoneMock = typeof installed === "boolean" ? { home: installed } : installed;
   const p = await browser.newPage({
     locale: "ja-JP",
     hasTouch: true,
     isMobile: true,
-    viewport: { width: 390, height: 746 },
+    viewport,
+    deviceScaleFactor: 2,
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
     serviceWorkers: "block",
     reducedMotion: "reduce",
@@ -90,6 +96,15 @@ async function phone(installed: boolean) {
       if (registrationOffline) {
         return route.fulfill({ status: 503, json: { ok: false, code: "push_store" } });
       }
+      if (refusePush) {
+        const status = refusePush === "push_origin" ? 403 : 409;
+        return route.fulfill({ status, json: { ok: false, code: refusePush, error: refusePush } });
+      }
+    }
+    if (u.pathname === "/api/health" && serverPushOff) {
+      const health = await (await app.fetch(new Request(u, { headers: { host: u.host } }))).json();
+      delete health.webPushKey;
+      return route.fulfill({ status: 200, json: health });
     }
     const headers = new Headers(r.headers());
     headers.set("host", u.host);
@@ -100,7 +115,8 @@ async function phone(installed: boolean) {
       body: Buffer.from(await response.arrayBuffer()),
     });
   });
-  await p.addInitScript((home: boolean) => {
+  await p.addInitScript(({ home, enrolled, lateWorker }: PhoneMock) => {
+    if (enrolled) sessionStorage.setItem("mock-enrolled", "yes");
     Object.defineProperty(navigator, "standalone", { value: home });
     Object.defineProperty(window, "Notification", { value: { permission: "default" } });
     function restore(options: PushSubscriptionOptions) {
@@ -118,7 +134,7 @@ async function phone(installed: boolean) {
       ? restore({ userVisibleOnly: true, applicationServerKey: null })
       : null;
     const registration = {
-      active: true,
+      active: lateWorker ? null : (true as true | null),
       pushManager: {
         getSubscription: async () => current,
         subscribe: async (options: PushSubscriptionOptions) => {
@@ -131,13 +147,24 @@ async function phone(installed: boolean) {
         },
       },
     };
+    // A first launch or an update: the worker activates a moment later and
+    // only `ready` reports it. getRegistration() still has no active worker.
+    const ready = new Promise((resolve) => {
+      if (!lateWorker) return resolve(registration);
+      setTimeout(() => {
+        registration.active = true;
+        (window as unknown as { lateWorkerActivated: boolean }).lateWorkerActivated = true;
+        resolve(registration);
+      }, 1200);
+    });
     Object.defineProperty(navigator, "serviceWorker", {
       value: Object.assign(new EventTarget(), {
         register: async () => registration,
-        getRegistration: async () => registration,
+        getRegistration: async () => (lateWorker ? { ...registration, active: null } : registration),
+        ready,
       }),
     });
-  }, installed);
+  }, mock);
   return p;
 }
 
@@ -179,6 +206,13 @@ try {
     );
     console.log(theme, "all four choices visible");
     const terms = p.locator("#card .terms-toggle");
+    // P2-10: a centered 44px tap track like the 原文 pill, not the 34–40px visible box.
+    const termHits = await terms.evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      const cx = r.left + Math.min(r.width / 2, 22), cy = r.top + r.height / 2;
+      return { h: r.height, hits: [-21.5, -18, 0, 18, 21.5].map((dy) => b.contains(document.elementFromPoint(cx, cy + dy))) };
+    });
+    assert(termHits.hits.every(Boolean), theme + ": glossary toggle needs a 44px tap track " + JSON.stringify(termHits));
     await terms.tap();
     assert(await p.locator("#activeTerms").isVisible());
     // The expanded definition list must follow its toggle. With a long
@@ -290,6 +324,95 @@ try {
   assert.equal(app.inbox!.pendingCount, 2);
   await p.close();
 
+  // P1-1: iOS zooms on focus below 16px. Scan every typed control at iPhone sizes.
+  const scanInputs = (page: Page) =>
+    page.evaluate(() => {
+      const skip = new Set(["checkbox", "radio", "range", "color", "file", "button", "submit", "reset", "image", "hidden"]);
+      // Controls the app creates later (clarify terms, lexicon rows, rename fields, selects) share the rule.
+      const probe = document.createElement("div");
+      const search = Object.assign(document.createElement("input"), { type: "search" });
+      probe.append(document.createElement("input"), search, document.createElement("textarea"), document.createElement("select"));
+      document.body.append(probe);
+      const all = [...document.querySelectorAll<HTMLElement>("input, textarea, select")].filter(
+        (e) => !(e instanceof HTMLInputElement) || !skip.has(e.type),
+      );
+      const rows = all.map((e) => ({ id: e.id || e.getAttribute("data-testid") || e.className || e.tagName, px: parseFloat(getComputedStyle(e).fontSize) }));
+      probe.remove();
+      return { count: rows.length, small: rows.filter((r) => !(r.px >= 16)) };
+    });
+  for (const vp of [
+    { width: 390, height: 844 },
+    { width: 375, height: 667 },
+    { width: 844, height: 390 },
+  ]) {
+    const zp = await phone(true, vp);
+    await render(zp, "standard");
+    // Open the sheets that build inputs on demand.
+    await zp.evaluate(() => document.getElementById("openClarify")?.click());
+    await zp.locator("#termInput").waitFor({ state: "attached" });
+    const scan = await scanInputs(zp);
+    assert(scan.count >= 25, "expected the full set of typed controls, got " + scan.count);
+    assert.deepEqual(scan.small, [], JSON.stringify(vp) + ": controls below 16px zoom iOS on focus");
+    const meta = await zp.locator('meta[name="viewport"]').getAttribute("content");
+    assert.doesNotMatch(meta ?? "", /maximum-scale|user-scalable\s*=\s*(no|0)/, "pinch zoom must stay available");
+    console.log(JSON.stringify(vp), "all", scan.count, "typed controls >= 16px");
+    await zp.close();
+  }
+  // Desktop keeps its compact type: the rule is scoped to phone widths.
+  const desk = await phone(true, { width: 1280, height: 800 });
+  await render(desk, "standard");
+  assert.equal(await desk.locator("#termInput").evaluate((e) => getComputedStyle(e).fontSize), "14px");
+  await desk.close();
+
+  // P2-6: right after install or an update the worker activates late. Wait for it.
+  const late = await phone({ home: true, lateWorker: true });
+  await render(late, "standard");
+  await late.locator("#openSettings").tap();
+  await late.waitForSelector("#settingsNotify:enabled", { timeout: 6000 });
+  assert(await late.evaluate(() => (window as unknown as { lateWorkerActivated?: boolean }).lateWorkerActivated === true));
+  assert.doesNotMatch((await late.locator("#phonePushHint").innerText()) ?? "", /確認できません/);
+  await late.close();
+
+  // P2-1 / P2-2: a server refusal is explained and the unused grant is released.
+  for (const [code, text] of [
+    ["push_origin", "このアドレスからは通知を登録できません"],
+    ["push_limit", "上限（20台）"],
+  ] as const) {
+    refusePush = code;
+    const rp = await phone(true);
+    await render(rp, "standard");
+    await rp.locator("#openSettings").tap();
+    await rp.waitForSelector("#settingsNotify:enabled");
+    await Promise.all([rp.waitForResponse((r) => new URL(r.url()).pathname === "/api/web-push"), rp.locator("#settingsNotify").tap()]);
+    await rp.locator("#phonePushHint").filter({ hasText: text }).waitFor();
+    assert.equal(await rp.locator("#settingsNotify").getAttribute("aria-checked"), "false");
+    assert.equal(await rp.evaluate(() => sessionStorage.getItem("mock-enrolled")), null, code + ": release the unused browser grant");
+    await rp.close();
+  }
+  refusePush = "";
+
+  // P2-5: device still enrolled, server Web Push turned off. Truthful OFF + disabled look + reason.
+  serverPushOff = true;
+  const off = await phone({ home: true, enrolled: true });
+  await render(off, "standard");
+  await off.locator("#openSettings").tap();
+  await off.locator("#phonePushHint").filter({ hasText: "サーバー側で通知が無効" }).waitFor();
+  const offState = await off.locator("#settingsNotify").evaluate((b) => ({
+    checked: b.getAttribute("aria-checked"),
+    disabled: (b as HTMLButtonElement).disabled,
+    state: b.dataset.pushState,
+    opacity: Number(getComputedStyle(b.querySelector(".st-switch-wrap")!).opacity),
+    label: document.getElementById("settingsNotifyLabel")!.textContent,
+  }));
+  assert.deepEqual(
+    { ...offState, opacity: offState.opacity < 0.6 },
+    { checked: "false", disabled: true, state: "serverOff", opacity: true, label: "OFF" },
+  );
+  // The browser enrollment is kept so alerts resume when the server turns them back on.
+  assert.equal(await off.evaluate(() => sessionStorage.getItem("mock-enrolled")), "yes");
+  await off.close();
+  serverPushOff = false;
+
   const tab = await phone(false);
   await render(tab, "onair");
   await tab.locator("#openSettings").tap();
@@ -307,7 +430,7 @@ try {
   assert.equal(deliveries.length, 1);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS iPhone: 4 choices, terms, scroll, private QR, home-screen help, opt-in, reopen, notification click, draft, recovery and opt-out (simulated push service)",
+    "PASS iPhone: 4 choices, terms (44px track), scroll, 16px inputs at 390x844/375x667/844x390, late worker, refused origin/limit, server-off switch, private QR, home-screen help, opt-in, reopen, notification click, draft, recovery and opt-out (simulated push service)",
   );
 } finally {
   app.webPush?.dispose();
