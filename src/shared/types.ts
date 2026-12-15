@@ -164,8 +164,6 @@ export interface MediaAsset {
   mime?: string;
   /** Same-origin URL (`/api/media/<id>`) for live media. */
   url?: string;
-  /** Inline SVG markup for sandbox artwork (trusted, server-authored). */
-  inlineSvg?: string;
   bytes?: number;
 }
 

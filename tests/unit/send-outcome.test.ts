@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BotAvatars } from "../../src/server/bot-avatars";
-import { createApp, serveOptions, SERVER_IDLE_TIMEOUT_S, startServer, type App } from "../../src/server/index";
+import { createApp, serveOptions, SERVER_IDLE_TIMEOUT_S, SERVER_MAX_REQUEST_BODY_BYTES, startServer, type App } from "../../src/server/index";
 import { bunRunner, type Runner, type RunResult } from "../../src/server/orca-adapter";
 import { HistoryStore } from "../../src/server/history";
 import { OutcomeStore } from "../../src/server/outcome-store";
@@ -384,10 +384,12 @@ describe("OutcomeStore + HistoryStore receipts", () => {
 });
 
 describe("server timeouts", () => {
-  test("startServer passes idleTimeout: 30 to Bun.serve", () => {
+  test("startServer passes idleTimeout: 30 and maxRequestBodySize: 25 MiB to Bun.serve", () => {
     expect(SERVER_IDLE_TIMEOUT_S).toBe(30);
+    expect(SERVER_MAX_REQUEST_BODY_BYTES).toBe(25 * 1024 * 1024);
     const o = serveOptions({ fetch: async () => new Response("") }, "127.0.0.1", 0);
     expect(o.idleTimeout).toBe(30);
+    expect(o.maxRequestBodySize).toBe(25 * 1024 * 1024);
     expect(readFileSync(join(ROOT, "src/server/index.ts"), "utf8")).toMatch(/Bun\.serve\(serveOptions\(/);
     const { server } = startServer({ ...baseOpts(), runner: fakeOrca().runner, providers: "orca", host: "127.0.0.1", port: 0, log: () => {} });
     try {

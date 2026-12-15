@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { runHook } from "./cli/hook";
 import { runService } from "./cli/service";
+import { BotAvatars } from "./server/bot-avatars";
 import { loadConfigEnv, resolveConfigEnvPath } from "./server/config-env";
 import { clampDemoShareMinutes, DEFAULT_DEMO_SHARE_MINUTES, DEFAULT_DEMO_SHARE_PORT, DemoShareManager, type DemoShareManagerOptions } from "./server/demo-share";
 import { formatDisplayPath, Lexicon, resolveLexiconPath } from "./server/lexicon";
@@ -531,20 +532,34 @@ function openBrowser(url: string): void {
   }
 }
 
-async function runStart(flags: Record<string, string | true>): Promise<number> {
-  const opts: { host?: string; port?: number; demoMode?: boolean } = {};
+export function buildStartOptions(
+  flags: Record<string, string | true>,
+): { ok: true; opts: { host?: string; port?: number; demoMode?: boolean; botAvatars?: BotAvatars } } | { ok: false; error: string } {
+  const opts: { host?: string; port?: number; demoMode?: boolean; botAvatars?: BotAvatars } = {};
   if (typeof flags.host === "string") opts.host = flags.host;
   if (flags.port !== undefined) {
     const port = Number(flags.port);
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
-      console.error("--port must be an integer 0-65535");
-      return 2;
+      return { ok: false, error: "--port must be an integer 0-65535" };
     }
     opts.port = port;
   }
-  if (flags.demo === true) opts.demoMode = true;
+  if (flags.demo === true) {
+    opts.demoMode = true;
+    // Isolate --demo from local ~/.orca/bots custom avatars/emojis just like scripts/demo.ts and demo-share.ts.
+    opts.botAvatars = new BotAvatars({ botsDir: "", assetsDir: "" });
+  }
+  return { ok: true, opts };
+}
+
+async function runStart(flags: Record<string, string | true>): Promise<number> {
+  const parsed = buildStartOptions(flags);
+  if (!parsed.ok) {
+    console.error(parsed.error);
+    return 2;
+  }
   const { runServerMain } = await import("./server/index");
-  const { server } = runServerMain(opts);
+  const { server } = runServerMain(parsed.opts);
   if (flags.open === true) openBrowser(`http://${server.hostname === "0.0.0.0" ? "127.0.0.1" : server.hostname}:${server.port}/`);
   return -1; // keep running
 }

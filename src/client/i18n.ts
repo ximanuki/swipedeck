@@ -1290,7 +1290,7 @@ export const EN: Record<I18nKey, string> = {
   "card.reason": "Reason",
   "card.recommended": "Recommended",
   "card.optionsAria": "Options and what happens when you choose",
-  "original.summary": "Bot summary",
+  "original.summary": "Agent summary",
   "card.stopped": "Blocked",
   "card.reassurance": "Context",
   "card.terms": "Terms",

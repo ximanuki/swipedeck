@@ -91,15 +91,15 @@
   font-display: swap;
 }
 @font-face {
-  font-family: "SD plex";
-  src: url("/brand/plex.woff2") format("woff2");
+  font-family: "SD Neo Sans";
+  src: url("/brand/neo-sans-jp.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "SD plex-strong";
-  src: url("/brand/plex-strong.woff2") format("woff2");
+  font-family: "SD Neo Sans Bold";
+  src: url("/brand/neo-sans-jp-strong.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   font-display: swap;

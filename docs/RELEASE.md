@@ -19,10 +19,20 @@ bun run demo
 
 ## 自動テスト
 
+PDF ページプレビューと単体テスト（`tests/unit/pdf-render.test.ts`）には Poppler（`pdfinfo` / `pdftoppm`）が必要です。未導入の場合は先にインストールしてください。
+
+```sh
+# macOS
+brew install poppler
+
+# Debian / Ubuntu
+sudo apt-get update && sudo apt-get install -y poppler-utils
+```
+
 ```sh
 bun run build
 bun run typecheck
-bun run test
+bun test          # bunfig.toml で tests/unit を実行（bun run test と同等）
 bun run test:e2e
 ```
 
@@ -51,7 +61,7 @@ Android は Android SDK と JDK を用意した環境で、`android` から `./g
 
 ## 配布物
 
-`bun run brand` でデモの実画面からREADMEのバナーと [ロゴ素材](../assets/brand/) を作ります。配布用のソースはコミットに含まれるファイルから作成できます。
+`bun run brand` でデモの実画面から [ロゴ素材](../assets/brand/)（`mark-*.svg` / `lockup-*.png`）を再生成できます。現在の SwipeDuck ヒーローバナー（`assets/hero-banner-{light,dark}.png`）は誤上書き防止のため既定では保持されます（旧レイアウトのバナーを上書き生成する場合のみ `bun scripts/brand.ts --legacy` を明示指定）。配布用のソースはコミットに含まれるファイルから作成できます。
 
 ```sh
 git archive --format=zip --prefix=swipedeck/ --output=../SwipeDeck-source.zip HEAD

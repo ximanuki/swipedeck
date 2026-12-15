@@ -226,7 +226,7 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
   inset: -6px -8px;
 }
 .or-decide { margin: 0 0 6px; font-family: var(--font-display); font-size: calc(15px * var(--font-scale)); line-height: 1.45; font-weight: 750; }
-.or-sec h4 { margin: 12px 0 5px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; color: var(--ink-muted); text-transform: uppercase; }
+.or-sec h4 { margin: 12px 0 5px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; color: var(--ink-muted); text-transform: none; }
 .or-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(12.5px * var(--font-scale)); line-height: 1.65; color: var(--ink-secondary); }
 .or-q { margin: 6px 0 4px; font-size: calc(12.5px * var(--font-scale)); font-weight: 700; }
 .or-opts, .or-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }

@@ -88,11 +88,6 @@ function mono24(path: string, x: number, y: number, scale: number, extra = ""): 
 }
 
 const AGENT_SPECS: Record<string, AgentIconSpec> = {
-  "creative-fixer": {
-    plate: {light:"#16171A", dark:"#16171A"},
-    ring: {light:LIGHT_RING, dark:DARK_RING},
-    render: () => '<path d="M52 30H30v22m46-22h22v22m-68 24v22h22m24 0h22V76" fill="none" stroke="#FF642F" stroke-width="9"/><circle cx="64" cy="64" r="10" fill="#FF642F"/>',
-  },
   // ---- 1. Google ----
   antigravity: {
     plate: { light: LIGHT_PLATE, dark: "#14151A" },
@@ -359,8 +354,6 @@ export function agentSlug(name: string): string {
 export function agentIconKey(name: string): string | null {
   const slug = agentSlug(name);
   if (!slug) return null;
-  // This local review source has an avatar, but is not another supported AI agent.
-  if (slug === "creative-fixer" || slug === "creativefixer" || slug === "ui-fixer") return "creative-fixer";
   for (const rule of AGENT_RULES) {
     if (rule.exclude?.some((e) => slug === e || slug.startsWith(`${e}-`))) continue;
     if (rule.exact?.includes(slug)) return rule.key;

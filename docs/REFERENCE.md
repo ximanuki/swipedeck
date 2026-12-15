@@ -66,7 +66,7 @@ Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics
   - **分からん / Unclear (Clarify):** Send structured feedback (`言葉が分からない` / `結果が分からない` / `背景が見えない` / `実物を見たい`) with optional **Web Speech API voice dictation** (automatically matched to the active JA/EN UI locale) and grow your owner glossary (`lexicon.md`).
   - **コメント / Comment Drawer:** Attach a memo (`メモとして添える`) that combines quick chips + text on your next decision, or reply directly with chips, text, or voice dictation.
 - **Built-in Official AI Agent Icons & Orca Avatars**
-  - 26 official brand mark sets (52 Light/Dark SVGs) covering all 27 supported tools — organized by brand family (**Google**: `Google Antigravity` / `agy`, `Google Gemini CLI`; **Anthropic**: `Claude Code`, `Claude Desktop`; **OpenAI**: `OpenAI Codex`, `OpenAI / ChatGPT` & `OpenAI Dots`; **xAI / SpaceX**: `Grok Build` / `Cursor`, `Grok Bot`, `Grok`; **Personal / Cloud**: `Meta Muse`, `Hark` / `Hark Pro`, `Devin`, `OpenClaw`, `Hermes`; **Orchestrators**: `Orca`, `T3 Code`, `Conductor`; **Coding & Editors**: `OpenCode`, `GitHub Copilot`, `Zed`, `Amp`, `Factory` / `Droid`, `Kiro`, `Goose`, `Windsurf`, `Cline`) — automatically render as self-contained, sanitized 128×128 official SVGs tuned for both Light and Dark themes (`?theme=light|dark`, zero CDN fetches), while Orca custom bot avatars (`mascot:` / `upload:` / `emoji:`) always take precedence and unknown bots fall back to deterministic pastel initial tiles.
+  - 26 official brand mark sets (52 Light/Dark SVGs) covering all 27 supported tools — organized by brand family (**Google**: `Google Antigravity` / `agy`, `Google Gemini CLI`; **Anthropic**: `Claude Code`, `Claude Desktop`; **OpenAI**: `OpenAI Codex`, `OpenAI / ChatGPT` & `OpenAI Dots`; **Editors & xAI**: `Cursor` / `Grok Build`, `Grok Bot`, `Grok`; **Personal / Cloud**: `Meta Muse`, `Hark` / `Hark Pro`, `Devin`, `OpenClaw`, `Hermes`; **Orchestrators**: `Orca`, `T3 Code`, `Conductor`; **Coding & Editors**: `OpenCode`, `GitHub Copilot`, `Zed`, `Amp`, `Factory` / `Droid`, `Kiro`, `Goose`, `Windsurf`, `Cline`) — automatically render as self-contained, sanitized 128×128 official SVGs tuned for both Light and Dark themes (`?theme=light|dark`, zero CDN fetches), while Orca custom bot avatars (`mascot:` / `upload:` / `emoji:`) always take precedence and unknown bots fall back to deterministic pastel initial tiles.
   - Side-chat / session context appears as a clean `セッション: …` / `Session: …` pill; Unicode bot names (`BOT_NAME_RE`) work end-to-end.
 - **Media and sound**
   - Single audio attachments render directly as an inline player (play/pause, timestamp, expand); single images/videos open fullscreen in one tap; multi-item attachments render in a horizontally scrollable strip with fullscreen horizontal flick, downward-flick dismiss, double-tap / pinch zoom (`1.0×`–`3.5×`), and rotation.
@@ -76,7 +76,7 @@ Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics
 
 ## Command line
 
-Requires [Bun](https://bun.sh/) (`>= 1.2`).
+Requires [Bun](https://bun.sh/) (`>= 1.2`). For PDF page preview rendering and running the full unit test suite (`tests/unit/pdf-render.test.ts`), install **Poppler** (`brew install poppler` on macOS, `sudo apt-get install -y poppler-utils` on Debian/Ubuntu).
 
 ```bash
 git clone https://github.com/ximanuki/swipedeck.git
@@ -113,11 +113,11 @@ All persistent SWIPEDECK state lives in `~/.swipedeck/` (override with `SWIPEDEC
 ### Development & Test Commands
 
 ```bash
-bun run brand      # Render marks and banners with a local Chrome or Chromium installation
+bun run brand      # Render brand marks & lockups with local Chrome/Chromium (preserves hero-banner-*.png unless --legacy is passed)
 bun run dev        # Build client bundle + watch server
 bun run build      # Concat src/client/styles/*.css, generate icons, compute content hash, bundle JS, render index.html & sw.js
 bun run typecheck  # Strict TypeScript check (tsc --noEmit)
-bun test           # Run unit test suite (tests/unit/*.test.ts)
+bun test           # Run unit test suite (bunfig.toml sets root = "tests/unit"; same as `bun run test`, requires Poppler for PDF tests)
 bun run test:e2e   # Run all browser suites against isolated loopback fixtures
 bun run mcp        # Start the stdio MCP server
 ```
@@ -150,7 +150,7 @@ claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
   --header "Authorization: Bearer $(cat ~/.swipedeck/inbox-token)"
 ```
 
-Run `bun src/cli.ts doctor` to print ready-to-paste stdio and Streamable HTTP configs for Claude Code, Codex, and Cursor / Grok Build (with a safe token placeholder). Full copy-paste setup guides for all **27 supported tools** — **1 Native** (`Orca`), **21 Local Direct MCP** (`Google Antigravity`, `Google Gemini CLI`, `Claude Code`, `Claude Desktop`, `OpenAI Codex`, `Grok Build`, `Meta Muse` — local CLI stdio + Cloud/VM via private Tailscale Serve, `Devin`, `OpenClaw`, `Hermes`, `T3 Code`, `Conductor`, `OpenCode`, `GitHub Copilot`, `Zed`, `Amp`, `Factory`, `Kiro`, `Goose`, `Windsurf`, `Cline` — zero public URL or OAuth needed), and **5 Cloud Agents via Tunnel / Tailscale** (`Hark / Hark Pro` via private Tailscale Serve `tailnet only`, `Grok Bot`, `Grok`, `OpenAI / ChatGPT`, `OpenAI Dots` — with explicit HTTPS tunnel and token-hygiene requirements) — are in [docs/INTEGRATIONS.md](INTEGRATIONS.md).
+Run `bun src/cli.ts doctor` to print ready-to-paste stdio and Streamable HTTP configs for Claude Code, Codex, and Cursor (with a safe token placeholder). Full copy-paste setup guides for all **27 supported tools** — **1 Native** (`Orca`), **21 Local Direct MCP** (`Google Antigravity`, `Google Gemini CLI`, `Claude Code`, `Claude Desktop`, `OpenAI Codex`, `Cursor` / `Grok Build`, `Meta Muse` — local CLI stdio + Cloud/VM via private Tailscale Serve, `Devin`, `OpenClaw`, `Hermes`, `T3 Code`, `Conductor`, `OpenCode`, `GitHub Copilot`, `Zed`, `Amp`, `Factory`, `Kiro`, `Goose`, `Windsurf`, `Cline` — zero public URL or OAuth needed), and **5 Cloud Agents via Tunnel / Tailscale** (`Hark / Hark Pro` via private Tailscale Serve `tailnet only`, `Grok Bot`, `Grok`, `OpenAI / ChatGPT`, `OpenAI Dots` — with explicit `/mcp`-only HTTPS tunnel and token-hygiene requirements) — are in [docs/INTEGRATIONS.md](INTEGRATIONS.md).
 
 **3. HTTP Inbox (`curl` / CI / Webhooks).**
 
@@ -210,11 +210,11 @@ To triage live Orca bot queues (requires the local `orca` CLI):
 
 3. Open `https://my-mac.tail-example.ts.net:8443` on your phone (or scan **Settings → Connect phone via QR → My phone (Live)**) and install it as a PWA ("Add to Home Screen").
 
-> **Tailscale required for live mobile access:** Live QR codes intentionally connect only over your private Tailscale tailnet (or authenticated HTTPS reverse proxy). Devices not signed into your tailnet cannot reach your live bots, inbox, or lexicon.
+> **Tailscale & owner-device restriction for live mobile access:** The browser UI has no separate login screen, and **QR codes contain only the server origin URL (the QR code itself provides no authentication)**. Anyone who can reach the exposed live origin can read pending cards and submit decisions. Therefore, live mobile access must be limited strictly to **your own personal devices** — e.g. a private Tailscale tailnet where only your own devices are authorized (configure Tailnet ACLs if your tailnet is shared with other people) or an authenticated HTTPS reverse proxy. Never expose the browser UI (`/`) via public tunnels (Tailscale Funnel or Cloudflare Tunnel without `/mcp`-only path filtering + 404 catch-all).
 >
 > **Want to let a friend or guest try swiping without Tailscale?** Open **Settings → Connect phone via QR → Guest demo (Wi-Fi)** (or run `bun src/cli.ts demo-share [--port 4179] [--minutes 30]`). It launches a strictly isolated 30-minute LAN demo listener on your home Wi-Fi IP (`192.168.x.x` / `10.x.x.x` / `172.16.x.x`, excluding Tailscale CGNAT `100.64.0.0/10`) with **zero access** to Orca CLI, Inbox, Bearer tokens, `LEXICON.md`, `history.json`, or `SWIPEDECK_MEDIA_ROOTS`, and auto-stops after expiry.
 >
-> **Why HTTPS matters on mobile:** Mobile browsers require a secure context (`https://` or `localhost`) for **PWA installation** (Service Worker registration) and **Web Speech API** microphone dictation. Never bind the live server directly to `0.0.0.0` on an untrusted LAN — always terminate TLS behind a private tunnel or authenticated reverse proxy.
+> **Why HTTPS matters on mobile:** Mobile browsers require a secure context (`https://` or `localhost`) for **PWA installation** (Service Worker registration) and **Web Speech API** microphone dictation. Never bind the live server directly to `0.0.0.0` on an untrusted or shared LAN — always terminate TLS behind a private owner-only tunnel or authenticated reverse proxy.
 
 For writing agent questions that render cleanly in SWIPEDECK's 3-layer format — including structured options, code/diff blocks, and the lexicon loop — see [docs/ASKING.md](ASKING.md).
 
@@ -270,7 +270,7 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_ORCA_BOTS_DIR` | `~/.orca/bots` | Read-only directory scanned for per-bot `bot.json` avatar metadata. |
 | `SWIPEDECK_ORCA_ASSETS_DIR` | `/Applications/Orca.app/.../assets` | Read-only directory scanned for allowlisted bot mascot SVGs. |
 | `SWIPEDECK_LIVE` | `1` | Set to `0` to hard-disable LIVE queue polling, dispatches, SSE, history, and persistent lexicon writes. |
-| `SWIPEDECK_DEMO` | `0` | Set to `1` for offline preview with 7 synthetic demo cards and an in-memory lexicon. |
+| `SWIPEDECK_DEMO` | `0` | Set to `1` for offline preview with 8 synthetic demo cards and an in-memory lexicon. |
 | `SWIPEDECK_SENT_TTL_MS` | `900000` (15 min) | Double-display guard TTL in milliseconds for freshly answered Orca asks. |
 | `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) / *(ephemeral)* (E2E) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
 | `SWIPEDECK_CHROME` | *(auto-detected)* | Explicit Chrome/Chromium executable path for `bun run test:e2e`. |
@@ -322,4 +322,4 @@ tests/
 
 ## Third-Party Trademarks
 
-Product names, brand marks, and product-native logos bundled as local static SVGs in `src/server/agent-icons.ts` (26 brand marks covering 27 supported products) are trademarks or registered trademarks of their respective owners (Google LLC for Google Antigravity and Google Gemini CLI; Anthropic, PBC for Claude Code and Claude Desktop; OpenAI, Inc. for OpenAI Codex, OpenAI, ChatGPT, and OpenAI Dots; xAI / SpaceX for Grok Build / Cursor, Grok Bot, and Grok; Meta Platforms, Inc. for Meta Muse; Hark Pro (`hark.com`) for Hark and Hark Pro; Cognition AI, Inc. for Devin; OpenClaw; Nous Research, Inc. for Hermes; Orca; Ping Labs for T3 Code; Melty Labs / Conductor for Conductor; Anomaly for OpenCode; GitHub, Inc. for GitHub Copilot; Zed Industries, Inc. for Zed; Sourcegraph, Inc. for Amp; Factory AI, Inc. for Factory / Droid; Amazon Web Services, Inc. for Kiro; Block, Inc. for Goose; Exafunction / Windsurf for Windsurf; and Cline Bot Inc. for Cline). They are used solely to identify connected AI agents inside SWIPEDECK and do not imply endorsement or affiliation.
+Product names, brand marks, and product-native logos bundled as local static SVGs in `src/server/agent-icons.ts` (26 brand marks covering 27 supported products) are trademarks or registered trademarks of their respective owners (Google LLC for Google Antigravity and Google Gemini CLI; Anthropic, PBC for Claude Code and Claude Desktop; OpenAI, Inc. for OpenAI Codex, OpenAI, ChatGPT, and OpenAI Dots; Anysphere / xAI / SpaceX for Cursor / Grok Build, Grok Bot, and Grok; Meta Platforms, Inc. for Meta Muse; Hark Pro (`hark.com`) for Hark and Hark Pro; Cognition AI, Inc. for Devin; OpenClaw; Nous Research, Inc. for Hermes; Orca; Ping Labs for T3 Code; Melty Labs / Conductor for Conductor; Anomaly for OpenCode; GitHub, Inc. for GitHub Copilot; Zed Industries, Inc. for Zed; Sourcegraph, Inc. for Amp; Factory AI, Inc. for Factory / Droid; Amazon Web Services, Inc. for Kiro; Block, Inc. for Goose; Exafunction / Windsurf for Windsurf; and Cline Bot Inc. for Cline). They are used solely to identify connected AI agents inside SWIPEDECK and do not imply endorsement or affiliation. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for the full scope and asset licensing carve-out.

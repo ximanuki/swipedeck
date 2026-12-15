@@ -330,11 +330,20 @@ describe("bot reply attachments: strict security boundary & attack resistance", 
         join(ws, "id_rsa.txt"),
         join(ws, "id_ed25519.txt"),
         join(ws, "credentials.json"),
+        join(ws, "secret.json"),
         join(ws, "secrets.json"),
+        join(ws, "auth.json"),
+        join(ws, "settings.json"),
+        join(ws, "mcp.json"),
+        join(ws, "bot.json"),
+        join(ws, "config.json"),
+        join(ws, "inbox.json"),
         join(ws, "token.txt"),
+        join(ws, ".git", "config.txt"),
         join(ws, "secrets", "chart.png"),
         join(ws, "credentials", "doc.pdf"),
       ];
+      mkdirSync(join(ws, ".git"), { recursive: true });
       for (const p of sensitivePaths) {
         writeFileSync(p, p.endsWith(".png") ? makePng() : p.endsWith(".pdf") ? makeSimplePdf() : "SENSITIVE=1\n");
       }

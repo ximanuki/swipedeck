@@ -162,8 +162,6 @@ function isolateControlEvents(el: HTMLElement): void {
   el.addEventListener("click", stop);
 }
 
-let uidSeq = 0;
-
 interface FullscreenDocument extends Document {
   webkitFullscreenElement?: Element | null;
   webkitFullscreenEnabled?: boolean;
@@ -496,19 +494,12 @@ function buildInteractiveAudio(asset: MediaAsset): HTMLElement {
   return shell;
 }
 
-/** Renders a media asset. Inline SVG is server-authored sandbox artwork (trusted). */
+/** Renders a media asset using strictly DOM nodes (zero innerHTML). */
 export function renderMedia(
   asset: MediaAsset,
   onAspect?: (aspect: number) => void,
   opts: { interactive?: boolean; onToggleFullscreen?: () => void; isFullscreen?: () => boolean } = {},
 ): Element {
-  if (asset.inlineSvg) {
-    const uid = `m${++uidSeq}`;
-    const tpl = document.createElement("template");
-    tpl.innerHTML = asset.inlineSvg.replaceAll("__U__", uid).trim();
-    const el = tpl.content.firstElementChild;
-    if (el) return el;
-  }
   if (asset.kind === "video" && asset.url) {
     if (opts.interactive) return buildInteractiveVideo(asset, onAspect, opts);
     const v = document.createElement("video");

@@ -57,7 +57,7 @@ export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 /** Luminance below this gets the white rim, like Orca's BotAvatar. */
 export const DARK_LUMINANCE = 0.25;
 
-export const AVATAR_SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'";
+export const AVATAR_SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 export const AVATAR_IMG_CSP = "default-src 'none'";
 export const AVATAR_CACHE = "public, max-age=300";
 

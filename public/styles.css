@@ -91,15 +91,15 @@
   font-display: swap;
 }
 @font-face {
-  font-family: "SD plex";
-  src: url("/brand/plex.woff2") format("woff2");
+  font-family: "SD Neo Sans";
+  src: url("/brand/neo-sans-jp.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "SD plex-strong";
-  src: url("/brand/plex-strong.woff2") format("woff2");
+  font-family: "SD Neo Sans Bold";
+  src: url("/brand/neo-sans-jp-strong.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -3061,7 +3061,7 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
   inset: -6px -8px;
 }
 .or-decide { margin: 0 0 6px; font-family: var(--font-display); font-size: calc(15px * var(--font-scale)); line-height: 1.45; font-weight: 750; }
-.or-sec h4 { margin: 12px 0 5px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; color: var(--ink-muted); text-transform: uppercase; }
+.or-sec h4 { margin: 12px 0 5px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; color: var(--ink-muted); text-transform: none; }
 .or-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(12.5px * var(--font-scale)); line-height: 1.65; color: var(--ink-secondary); }
 .or-q { margin: 6px 0 4px; font-size: calc(12.5px * var(--font-scale)); font-weight: 700; }
 .or-opts, .or-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
@@ -7078,8 +7078,8 @@ html[data-design="daily"] {
   --motion-offset: 3px;
 }
 html[data-design="marine"] {
-  --heading: "SD plex-strong",var(--face-jp);
-  --copy: "SD plex",var(--face-jp);
+  --heading: "SD Neo Sans Bold",var(--face-jp);
+  --copy: "SD Neo Sans",var(--face-jp);
   --heading-weight: 600;
   --small-numbers: "SD UI",var(--face-jp);
   --motion-time: 190ms;
@@ -7094,7 +7094,7 @@ html[data-design="sky"] {
 }
 html[data-design="carbon"] {
   --heading: "SD mono","SD HUD",var(--face-jp);
-  --copy: "SD carbon","SD plex",var(--face-jp);
+  --copy: "SD carbon","SD Neo Sans",var(--face-jp);
   --heading-weight: 510;
   --small-numbers: "SD Departure",monospace;
   --motion-depth: 1;
@@ -8091,7 +8091,7 @@ html body :is(#origBody,#readerBody) .or-askid-bar .askid-copy-btn {
   border-color:var(--border);background:none;min-height:27px;
 }
 html body :is(#origBody,#readerBody) .or-text { font:420 calc(12.5px * var(--font-scale))/1.66 var(--panel-type); }
-html body :is(#origBody,#readerBody) :is(.or-sec h4,.or-summary-label) {font:550 calc(11px * var(--font-scale))/1.45 var(--panel-type);color:var(--ink-muted);margin:0 0 5px;letter-spacing:.018em}
+html body :is(#origBody,#readerBody) :is(.or-sec h4,.or-summary-label) {font:550 calc(11px * var(--font-scale))/1.45 var(--panel-type);color:var(--ink-muted);margin:0 0 5px;letter-spacing:.018em;text-transform:none}
 html body :is(#origBody,#readerBody) .or-q {font:550 calc(13px * var(--font-scale))/1.5 var(--panel-type);margin:8px 0 5px}
 html body :is(#origBody,#readerBody) .or-sec {border:0;padding-top:0;margin-top:15px}
 @media(hover:hover) {
@@ -8953,7 +8953,7 @@ html[data-design=onair] #app {
     box-shadow:0 3px 0 var(--ink-primary);
   }
   .card .card-confirm-bar:active {translate:0 1px;box-shadow:0 1px 0 var(--ink-primary)}
-  .card .cc-label {font-family:var(--own-copy,"SD plex-strong",sans-serif);font-weight:600}
+  .card .cc-label {font-family:var(--own-copy,"SD Neo Sans Bold",sans-serif);font-weight:600}
   .dock {padding-top:14px}
   .dock-btn {font-weight:600}
   .dock-btn .line-icon {stroke-width:2.15}
@@ -8992,7 +8992,7 @@ html[data-design=onair] {
   }
   #app .top .air-sign {
     display:inline-flex; align-items:center; justify-content:center; gap:5px; background:#d12521; color:white;
-    font:700 11px/1 "SD plex-strong",var(--font-ui); letter-spacing:.035em;
+    font:700 11px/1 "SD Neo Sans Bold",var(--font-ui); letter-spacing:.035em;
     border-radius:6px; padding:5px 7px; box-shadow:inset 0 1px 0 #fff2,0 0 0 1px #fff8,0 1px 2px #94392118;
   }
   .air-sign::before {content:""; width:6px; height:6px; border-radius:50%; background:currentColor; box-shadow:0 0 5px #fff5;}
@@ -9004,7 +9004,7 @@ html[data-design=onair] {
   #app .card .who-top {min-width:0;align-items:center;gap:6px}
   #app .card .chat-pill {padding:2px 6px; font-weight:600;line-height:1.25;letter-spacing:.01em}
   #app .card .opt .opt-head-l .opt-label {font-weight:600}
-  #app .card .card-head .bot-chip {font:600 15px/1.33 var(--own-copy,"SD plex-strong",var(--font-ui));letter-spacing:-.01em;}
+  #app .card .card-head .bot-chip {font:600 15px/1.33 var(--own-copy,"SD Neo Sans Bold",var(--font-ui));letter-spacing:-.01em;}
   #app .card .card-head .item-no {font:600 12px/1.22 var(--small-numbers); color:var(--ink-secondary)}
   #app .card .card-head .pill-act {opacity:1;}
   #app .card .card-head .pill-act :is(svg,.line-icon) {opacity:.93}
@@ -9076,7 +9076,7 @@ html[data-design=onair] #app .card .card-bottom-row{padding-bottom:3px}
 @media(min-height:720px) {
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head {padding:5px 0 10px;min-height:67px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-av {width:48px;height:48px;box-shadow:0 1px 0 1px var(--ink-primary);border-radius:50%}
-  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-chip{font-family:var(--own-copy,"SD plex-strong","SD Text",sans-serif);font-size:15px}
+  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-chip{font-family:var(--own-copy,"SD Neo Sans Bold","SD Text",sans-serif);font-size:15px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .l1{margin-block:auto 14px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .opts{margin-block:0 auto}
 }
@@ -10063,7 +10063,7 @@ html[data-design=mist] body:not([data-user-copy]) #app #arena .direction-set .op
   font-family:"SD Inter","SD zen","Hiragino Sans",sans-serif;
 }
 html[data-design=mist] body:not([data-user-copy]) #app #arena .direction-set :is(.is-selected,.is-checked) .opt-label {
-  font-family:"SD Inter","SD plex-strong","Hiragino Sans",sans-serif;
+  font-family:"SD Inter","SD Neo Sans Bold","Hiragino Sans",sans-serif;
 }
 #app #arena :is(#card,#cardUnder) .direction-set .choice-impact{font-size:calc(var(--aside-size) * var(--font-scale));line-height:1.48}
 #app #arena :is(#card,#cardUnder) .direction-set .opt .opt-head-r {align-self:center}

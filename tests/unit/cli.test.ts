@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inspectToken, main, mcpSnippets, parseArgs, runDoctor, runToken, TOKEN_PLACEHOLDER } from "../../src/cli";
+import { buildStartOptions, inspectToken, main, mcpSnippets, parseArgs, runDoctor, runToken, TOKEN_PLACEHOLDER } from "../../src/cli";
+import { createApp } from "../../src/server/index";
 import { AGENT_ICON_KEYS, agentIconKey, agentIconSvg, BotAvatars, FALLBACK_FONT_STACK, fallbackSvg, isSafeMascotSvg } from "../../src/server/bot-avatars";
 import { loadConfigEnv, parseConfigEnv } from "../../src/server/config-env";
 
@@ -227,5 +228,27 @@ describe("built-in agent icons and fallback font", () => {
     expect(svg).toContain(`font-family="${FALLBACK_FONT_STACK}"`);
     expect(svg).not.toContain("Hiragino Maru Gothic");
     expect(svg.match(/font-family="[^"]*"/)![0]).not.toContain('"Segoe');
+  });
+
+  test("swipedeck start --demo and demoMode isolate BotAvatars from local custom bot configs", () => {
+    const bots = join(dir, "demo-isolation-bots");
+    mkdirSync(join(bots, "claude"), { recursive: true });
+    writeFileSync(join(bots, "claude", "bot.json"), JSON.stringify({ name: "Claude", avatar: "emoji:🐙", avatarColor: "#ffe3d8" }));
+    const prevBotsDir = process.env.SWIPEDECK_ORCA_BOTS_DIR;
+    process.env.SWIPEDECK_ORCA_BOTS_DIR = bots;
+    try {
+      const parsed = buildStartOptions({ demo: true });
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.opts.demoMode).toBe(true);
+        expect(parsed.opts.botAvatars).toBeDefined();
+        expect(parsed.opts.botAvatars!.info("Claude").avatarKind).toBe("agent");
+      }
+      const demoApp = createApp({ demoMode: true, log: () => {} });
+      expect(demoApp.avatars.info("Claude").avatarKind).toBe("agent");
+    } finally {
+      if (prevBotsDir === undefined) delete process.env.SWIPEDECK_ORCA_BOTS_DIR;
+      else process.env.SWIPEDECK_ORCA_BOTS_DIR = prevBotsDir;
+    }
   });
 });

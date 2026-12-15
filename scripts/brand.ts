@@ -1,10 +1,14 @@
-// Render repository art from the actual demo. Never read a live queue or a
+// Render repository marks/lockups from the actual demo. Never read a live queue or a
 // personal browser profile. Run "bun run brand" with a local Chromium browser.
+// NOTE: Current README hero banners (`assets/hero-banner-{light,dark}.png`) use custom
+// SwipeDuck artwork and are preserved by default. Pass `--legacy` explicitly if you want
+// to overwrite them with the legacy phone-stack composite banner.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startPreview } from "./demo";
 
+const overwriteLegacyBanners = Bun.argv.includes("--legacy");
 const root = resolve(import.meta.dir, "..");
 const assets = resolve(root, "assets");
 const brand = resolve(assets, "brand");
@@ -50,6 +54,11 @@ try {
     await art.setContent(`<style>${styles}body{--ink:${ink}}</style>${wordmark}`);
     await art.evaluate(() => document.fonts.ready);
     await art.locator(".logo").screenshot({ path: resolve(brand,"lockup-" + use + ".png"), omitBackground: true });
+    if (!overwriteLegacyBanners) {
+      await art.context().close();
+      console.log("Rendered", tone, "mark & lockup (preserved assets/hero-banner-" + tone + ".png; pass --legacy to overwrite)");
+      continue;
+    }
     const design = dark ? {
       base:"#0E0F15", aura:"#646C995E", glow:"#888CFF69", haze:"#57466E90",
       face:"#B9CBFF18", edge:"#DEDFFF57", rim:"#DDE7FF91", key:"#0B0D1655", trace:"#C6D0FF1F",

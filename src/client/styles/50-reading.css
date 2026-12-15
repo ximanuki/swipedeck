@@ -50,7 +50,7 @@ html[data-design=mist] body:not([data-user-copy]) #app #arena .direction-set .op
   font-family:"SD Inter","SD zen","Hiragino Sans",sans-serif;
 }
 html[data-design=mist] body:not([data-user-copy]) #app #arena .direction-set :is(.is-selected,.is-checked) .opt-label {
-  font-family:"SD Inter","SD plex-strong","Hiragino Sans",sans-serif;
+  font-family:"SD Inter","SD Neo Sans Bold","Hiragino Sans",sans-serif;
 }
 #app #arena :is(#card,#cardUnder) .direction-set .choice-impact{font-size:calc(var(--aside-size) * var(--font-scale));line-height:1.48}
 #app #arena :is(#card,#cardUnder) .direction-set .opt .opt-head-r {align-self:center}

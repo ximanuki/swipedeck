@@ -455,6 +455,14 @@ export function initThemeEditor(fx: Fx): void {
     }).catch(() => { /* still allow a preview in restricted browsers */ });
   }
   window.addEventListener("swipedeck:prefs", loadAppearance);
+  document.addEventListener("swipedeck:locale", () => {
+    if (dialog.open) {
+      fill();
+      showTake(nextPreview);
+    } else {
+      paint(saved);
+    }
+  });
   loadAppearance();
 
   type StatusState = "" | "unsaved" | "saved" | "info" | "error";

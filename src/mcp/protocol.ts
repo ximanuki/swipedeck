@@ -363,7 +363,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
           type: "string",
           minLength: 1,
           maxLength: 40,
-          description: "Optional origin label such as 'aunn-jp#366' or 'AgentName#12' (1..40 chars, single line). Defaults to SWIPEDECK_AGENT_NAME when configured, otherwise 'MCP'.",
+          description: "Optional origin label such as 'project-a#12' or 'AgentName#12' (1..40 chars, single line). Defaults to SWIPEDECK_AGENT_NAME when configured, otherwise 'MCP'.",
         },
       },
       required: ["word", "note"],

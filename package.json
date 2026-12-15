@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
-  "description": "Mobile-first decision deck PWA for Orca Bot approval queues and any AI agent (MCP / HTTP inbox)",
+  "description": "Mobile-first decision deck PWA for AI agents (Claude Code, Codex, Cursor, MCP / HTTP inbox, and native Orca)",
+  "engines": {
+    "bun": ">=1.2"
+  },
   "bin": {
     "swipedeck": "./src/cli.ts"
   },

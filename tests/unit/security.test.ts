@@ -12,6 +12,8 @@ import {
   isAllowedOrigin,
   isInside,
   isLoopbackHost,
+  MAX_MEDIA_FILE_BYTES,
+  MAX_MEDIA_REGISTRY_ENTRIES,
   MEDIA_TYPES,
   MediaRegistry,
   parseRange,
@@ -191,6 +193,37 @@ describe("media boundary", () => {
     rmSync(victim);
     symlinkSync(join(outside, "secret.png"), victim);
     expect(reg.resolve(e.id)).toBeNull();
+  });
+  test("registry enforces maxEntries oldest-first eviction and maxBytes size cap", () => {
+    expect(MAX_MEDIA_REGISTRY_ENTRIES).toBe(1024);
+    expect(MAX_MEDIA_FILE_BYTES).toBe(100 * 1024 * 1024);
+    const f1 = join(root, "sub", "evict-1.png");
+    const f2 = join(root, "sub", "evict-2.png");
+    const f3 = join(root, "sub", "evict-3.png");
+    const big = join(root, "sub", "too-big.png");
+    writeFileSync(f1, "a");
+    writeFileSync(f2, "b");
+    writeFileSync(f3, "c");
+    writeFileSync(big, "x".repeat(64));
+
+    const reg = new MediaRegistry(policy(), { maxEntries: 2, maxBytes: 16 });
+    const e1 = reg.register(f1)!;
+    const e2 = reg.register(f2)!;
+    expect(reg.size).toBe(2);
+    expect(reg.register(big)).toBeNull();
+    expect(checkMediaPath(big, policy(), 16)).toMatchObject({ ok: false, reason: "too_large" });
+
+    // Re-registering e1 refreshes it so e2 is evicted first when e3 arrives.
+    expect(reg.register(f1)!.id).toBe(e1.id);
+    const e3 = reg.register(f3)!;
+    expect(reg.size).toBe(2);
+    expect(reg.resolve(e2.id)).toBeNull();
+    expect(reg.resolve(e1.id)!.realPath).toBe(f1);
+    expect(reg.resolve(e3.id)!.realPath).toBe(f3);
+
+    // Growing an already-registered file past maxBytes fails at serve time too.
+    writeFileSync(f3, "z".repeat(32));
+    expect(reg.resolve(e3.id)).toBeNull();
   });
 });
 

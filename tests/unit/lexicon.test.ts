@@ -275,8 +275,8 @@ describe("lexicon: strict addWord API", () => {
       ["APIキーの保管", "APIキーやパスワード、トークン、Cookieの扱いを安全に管理する方法です。"],
     ] as const;
     for (const [word, note] of examples) {
-      const result = await add(lex, word, note, "aunn-jp#366");
-      expect(result).toMatchObject({ added: true, status: "added", entry: { word, note, source: "aunn-jp#366" } });
+      const result = await add(lex, word, note, "project-a#12");
+      expect(result).toMatchObject({ added: true, status: "added", entry: { word, note, source: "project-a#12" } });
     }
     expect(lex.entries()).toHaveLength(examples.length);
     expect(detectLexiconSecret("APIキーやパスワード、トークン、Cookie、認証について説明する")).toBe(false);

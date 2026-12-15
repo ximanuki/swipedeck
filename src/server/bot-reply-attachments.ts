@@ -95,6 +95,7 @@ const DENIED_HOME_ENTRIES = [
 
 /** Exact path segment names denied anywhere in the resolved or raw path (case-insensitive). */
 const DENIED_EXACT_SEGMENTS = new Set([
+  ".git",
   ".ssh",
   ".gnupg",
   ".aws",
@@ -108,6 +109,20 @@ const DENIED_EXACT_SEGMENTS = new Set([
   ".npmrc",
   ".git-credentials",
   "keychains",
+  "auth.json",
+  "settings.json",
+  "mcp.json",
+  "mcp_config.json",
+  "bot.json",
+  "config.json",
+  "credentials.json",
+  "secret.json",
+  "secrets.json",
+  "cline_mcp_settings.json",
+  "claude_desktop_config.json",
+  "inbox.json",
+  "history.json",
+  "rail-prefs.json",
 ]);
 
 /** Regex patterns denied for any path segment (filename or parent directory). */
@@ -115,7 +130,7 @@ const DENIED_SEGMENT_PATTERNS: readonly RegExp[] = [
   /^\.env(?:\.|$)/i,
   /\.(?:pem|key|p12|pfx)(?:\.|$)/i,
   /^id_(?:rsa|ed25519|ecdsa|dsa)(?:[._-]|$)/i,
-  /^(?:credentials|secrets|token)/i,
+  /^(?:credentials|secrets?|token)/i,
 ];
 
 function canonicalOrNull(p: string): string | null {

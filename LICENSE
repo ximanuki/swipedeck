@@ -19,3 +19,23 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Scope & Third-Party Assets Notice (Carve-Outs)
+
+The MIT License above applies to the SWIPEDECK source code and original project
+documentation. The following bundled assets are excluded from the MIT grant and
+governed by their respective licenses or owner rights (see THIRD_PARTY_NOTICES.md
+and public/brand/LICENSES.txt for full details):
+
+1. Fonts (`public/brand/*.woff2`): Distributed solely under the SIL Open Font
+   License, Version 1.1 (SIL OFL 1.1) — NOT under the MIT License.
+2. Third-party trademarks and brand logos (`src/server/agent-icons.ts`,
+   documentation references): All third-party company/product names and SVG
+   brand marks remain the trademarks and property of their respective owners,
+   included strictly for nominative identification of connected AI agents.
+   No trademark or logo license is granted under the MIT License.
+3. Audio assets (`public/sfx/`, `public/foley/`, `public/voice/`): Provenance
+   and licensing terms for each audio bank are documented in
+   THIRD_PARTY_NOTICES.md.

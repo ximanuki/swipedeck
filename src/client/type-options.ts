@@ -3,15 +3,15 @@ import { surfaces } from "./surfaces";
 /** Only these identifiers may reach computed CSS or persisted appearance data. */
 export const faces = {
   dot: ["DotGothic16", '"SD dot", "SD Text", sans-serif', 400],
-  pixel: ["Press Start 2P", '"SD pixel", "SD dot", "SD Text", monospace', 400],
+  pixel: ["SD Pixel", '"SD pixel", "SD dot", "SD Text", monospace', 400],
   terminal: ["JetBrains Mono", '"SD terminal", "SD mono", monospace', 500],
   system: ["System", "system-ui, sans-serif", 500],
   higure: ["Higure Gothic", '"SD Text", sans-serif', 400],
   zen: ["Zen Kaku Gothic New", '"SD zen", "SD Text", sans-serif', 500],
   bold: ["Zen Kaku Black", '"SD bold", "SD Text", sans-serif', 900],
   round: ["Murecho", '"SD round", "SD Text", sans-serif', 550],
-  plex: ["IBM Plex Sans JP", '"SD plex", "SD Text", sans-serif', 400],
-  strong: ["IBM Plex SemiBold", '"SD plex-strong", "SD Text", sans-serif', 600],
+  neosans: ["Neo Sans JP", '"SD Neo Sans", "SD Text", sans-serif', 400],
+  strong: ["Neo Sans Bold", '"SD Neo Sans Bold", "SD Text", sans-serif', 600],
   mono: ["M PLUS 1 Code", '"SD mono", "SD Text", monospace', 510],
   plus: ["M PLUS 2 Bold", '"SD plus", "SD Text", sans-serif', 720],
   mincho: ["GenRyuMin2", '"SD Mincho", serif', 500],

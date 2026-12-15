@@ -45,8 +45,8 @@ html[data-design="daily"] {
   --motion-offset: 3px;
 }
 html[data-design="marine"] {
-  --heading: "SD plex-strong",var(--face-jp);
-  --copy: "SD plex",var(--face-jp);
+  --heading: "SD Neo Sans Bold",var(--face-jp);
+  --copy: "SD Neo Sans",var(--face-jp);
   --heading-weight: 600;
   --small-numbers: "SD UI",var(--face-jp);
   --motion-time: 190ms;
@@ -61,7 +61,7 @@ html[data-design="sky"] {
 }
 html[data-design="carbon"] {
   --heading: "SD mono","SD HUD",var(--face-jp);
-  --copy: "SD carbon","SD plex",var(--face-jp);
+  --copy: "SD carbon","SD Neo Sans",var(--face-jp);
   --heading-weight: 510;
   --small-numbers: "SD Departure",monospace;
   --motion-depth: 1;

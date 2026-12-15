@@ -542,7 +542,7 @@ export function createApp(opts: AppOptions = {}): App {
     }
   }
   const inboxDefaultAgent = opts.inboxDefaultAgent ?? process.env.SWIPEDECK_AGENT_NAME;
-  const avatars = opts.botAvatars ?? new BotAvatars();
+  const avatars = opts.botAvatars ?? (demoMode ? new BotAvatars({ botsDir: "", assetsDir: "" }) : new BotAvatars());
 
   // ---- card sources, history, live stream ----------------------------------
   const historyPath = opts.historyStorePath !== undefined ? opts.historyStorePath : demoMode || opts.inboxStorePath === null ? null : undefined;
@@ -1589,10 +1589,18 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
  * request with `server.timeout(req, …)`.
  */
 export const SERVER_IDLE_TIMEOUT_S = 30;
+/** Hard upper bound on any HTTP request body accepted by Bun.serve (25 MiB). */
+export const SERVER_MAX_REQUEST_BODY_BYTES = 25 * 1024 * 1024;
 
 /** The Bun.serve options of the HTTP server (exported for tests). */
 export function serveOptions(app: Pick<App, "fetch">, hostname: string, port: number) {
-  return { hostname, port, idleTimeout: SERVER_IDLE_TIMEOUT_S, fetch: app.fetch };
+  return {
+    hostname,
+    port,
+    idleTimeout: SERVER_IDLE_TIMEOUT_S,
+    maxRequestBodySize: SERVER_MAX_REQUEST_BODY_BYTES,
+    fetch: app.fetch,
+  };
 }
 
 /** Startup used by `bun src/server/index.ts` and `swipedeck start`: config.env, env checks, listen, report. */

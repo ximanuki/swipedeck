@@ -1,3 +1,4 @@
 [test]
+root = "tests/unit"
 # Isolates unit tests from ~/.swipedeck (inbox store and token); see tests/setup.ts.
 preload = ["./tests/setup.ts"]

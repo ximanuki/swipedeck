@@ -436,13 +436,16 @@ export const MEDIA_TYPES: Record<string, string> = {
   ".pdf": "application/pdf",
 };
 
+export const MAX_MEDIA_REGISTRY_ENTRIES = 1024;
+export const MAX_MEDIA_FILE_BYTES = 100 * 1024 * 1024;
+
 /**
  * Validate a filesystem path reported by Orca before it is registered as media.
  * Steps: absolute only -> no `..` segments -> realpathSync (resolves symlinks) ->
- * must be a regular file -> canonical path inside an allowed root -> not inside a denied dir ->
- * no dotfile segment named `.env*` -> allowed extension.
+ * must be a regular file -> size within cap -> canonical path inside an allowed root ->
+ * not inside a denied dir -> no dotfile segment named `.env*` -> allowed extension.
  */
-export function checkMediaPath(rawPath: string, policy: MediaPolicy): PathCheck {
+export function checkMediaPath(rawPath: string, policy: MediaPolicy, maxBytes = MAX_MEDIA_FILE_BYTES): PathCheck {
   if (typeof rawPath !== "string" || !rawPath) return { ok: false, reason: "empty" };
   if (rawPath.includes("\0")) return { ok: false, reason: "nul" };
   if (!isAbsolute(rawPath)) return { ok: false, reason: "not_absolute" };
@@ -460,6 +463,7 @@ export function checkMediaPath(rawPath: string, policy: MediaPolicy): PathCheck 
     return { ok: false, reason: "missing" };
   }
   if (!st.isFile()) return { ok: false, reason: "not_file" };
+  if (st.size > maxBytes) return { ok: false, reason: "too_large" };
   if (!policy.roots.some((r) => isInside(real, r))) return { ok: false, reason: "outside_root" };
   if (policy.denied.some((d) => isInside(real, d))) return { ok: false, reason: "denied_dir" };
   const segments = real.split(sep);
@@ -476,22 +480,44 @@ export interface MediaEntry {
   size: number;
 }
 
+export interface MediaRegistryOptions {
+  maxEntries?: number;
+  maxBytes?: number;
+}
+
 /**
- * In-memory registry mapping opaque ids -> canonical file paths.
- * Ids are 128-bit random, minted by the server only.
+ * In-memory bounded registry mapping opaque ids -> canonical file paths.
+ * Ids are 128-bit random, minted by the server only; evicts oldest entries beyond maxEntries.
  */
 export class MediaRegistry {
   private byId = new Map<string, MediaEntry>();
   private byPath = new Map<string, string>();
-  constructor(private policy: MediaPolicy) {}
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+  constructor(private policy: MediaPolicy, opts: MediaRegistryOptions = {}) {
+    this.maxEntries = Math.max(1, Math.floor(opts.maxEntries ?? MAX_MEDIA_REGISTRY_ENTRIES));
+    this.maxBytes = Math.max(1, Math.floor(opts.maxBytes ?? MAX_MEDIA_FILE_BYTES));
+  }
 
   register(rawPath: string, name?: string): MediaEntry | null {
-    const check = checkMediaPath(rawPath, this.policy);
+    const check = checkMediaPath(rawPath, this.policy, this.maxBytes);
     if (!check.ok) return null;
     const existing = this.byPath.get(check.realPath);
     if (existing) {
       const entry = this.byId.get(existing);
-      if (entry) return entry;
+      if (entry) {
+        // Refresh insertion order so active media is not evicted prematurely.
+        this.byId.delete(existing);
+        this.byId.set(existing, entry);
+        return entry;
+      }
+    }
+    while (this.byId.size >= this.maxEntries) {
+      const oldestId = this.byId.keys().next().value;
+      if (oldestId === undefined) break;
+      const oldest = this.byId.get(oldestId);
+      this.byId.delete(oldestId);
+      if (oldest) this.byPath.delete(oldest.realPath);
     }
     const id = randomBytes(16).toString("hex");
     const entry: MediaEntry = {
@@ -516,7 +542,7 @@ export class MediaRegistry {
     } catch {
       return null;
     }
-    const check = checkMediaPath(entry.realPath, this.policy);
+    const check = checkMediaPath(entry.realPath, this.policy, this.maxBytes);
     if (!check.ok || check.realPath !== entry.realPath) return null;
     return { ...entry, size: check.size };
   }

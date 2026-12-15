@@ -250,6 +250,13 @@ describe("PdfRenderer security, limits, fallback, caching, concurrency", () => {
   });
 
   test("renders real 3-page PDF via system Poppler and serves HTTP/HEAD endpoints with proper CSP", async () => {
+    const probe = new PdfRenderer();
+    if (probe.activeEngine === "none") {
+      throw new Error(
+        "No PDF rendering backend found (requires Poppler `pdfinfo`/`pdftoppm` or Ghostscript `gs`). " +
+          "Install Poppler: macOS `brew install poppler` · Debian/Ubuntu `sudo apt-get install -y poppler-utils`.",
+      );
+    }
     const dir = mkdtempSync(join(tmpdir(), "sd-pdf-http-"));
     try {
       const pdfPath = join(dir, "spec-3p.pdf");

@@ -44,7 +44,7 @@ html[data-design=onair] #app {
     box-shadow:0 3px 0 var(--ink-primary);
   }
   .card .card-confirm-bar:active {translate:0 1px;box-shadow:0 1px 0 var(--ink-primary)}
-  .card .cc-label {font-family:var(--own-copy,"SD plex-strong",sans-serif);font-weight:600}
+  .card .cc-label {font-family:var(--own-copy,"SD Neo Sans Bold",sans-serif);font-weight:600}
   .dock {padding-top:14px}
   .dock-btn {font-weight:600}
   .dock-btn .line-icon {stroke-width:2.15}
@@ -83,7 +83,7 @@ html[data-design=onair] {
   }
   #app .top .air-sign {
     display:inline-flex; align-items:center; justify-content:center; gap:5px; background:#d12521; color:white;
-    font:700 11px/1 "SD plex-strong",var(--font-ui); letter-spacing:.035em;
+    font:700 11px/1 "SD Neo Sans Bold",var(--font-ui); letter-spacing:.035em;
     border-radius:6px; padding:5px 7px; box-shadow:inset 0 1px 0 #fff2,0 0 0 1px #fff8,0 1px 2px #94392118;
   }
   .air-sign::before {content:""; width:6px; height:6px; border-radius:50%; background:currentColor; box-shadow:0 0 5px #fff5;}
@@ -95,7 +95,7 @@ html[data-design=onair] {
   #app .card .who-top {min-width:0;align-items:center;gap:6px}
   #app .card .chat-pill {padding:2px 6px; font-weight:600;line-height:1.25;letter-spacing:.01em}
   #app .card .opt .opt-head-l .opt-label {font-weight:600}
-  #app .card .card-head .bot-chip {font:600 15px/1.33 var(--own-copy,"SD plex-strong",var(--font-ui));letter-spacing:-.01em;}
+  #app .card .card-head .bot-chip {font:600 15px/1.33 var(--own-copy,"SD Neo Sans Bold",var(--font-ui));letter-spacing:-.01em;}
   #app .card .card-head .item-no {font:600 12px/1.22 var(--small-numbers); color:var(--ink-secondary)}
   #app .card .card-head .pill-act {opacity:1;}
   #app .card .card-head .pill-act :is(svg,.line-icon) {opacity:.93}
@@ -167,7 +167,7 @@ html[data-design=onair] #app .card .card-bottom-row{padding-bottom:3px}
 @media(min-height:720px) {
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head {padding:5px 0 10px;min-height:67px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-av {width:48px;height:48px;box-shadow:0 1px 0 1px var(--ink-primary);border-radius:50%}
-  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-chip{font-family:var(--own-copy,"SD plex-strong","SD Text",sans-serif);font-size:15px}
+  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-chip{font-family:var(--own-copy,"SD Neo Sans Bold","SD Text",sans-serif);font-size:15px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .l1{margin-block:auto 14px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .opts{margin-block:0 auto}
 }

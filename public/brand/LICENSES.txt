@@ -1,27 +1,49 @@
-SWIPEDECK type assets
-Departure Mono, Copyright 2022–2024 Helena Zhang. SIL Open Font License 1.1.
-Renamed WOFF2 subsets for Latin and JIS X 0208 coverage.
+SWIPEDECK Type, Library, and Visual Asset Licenses
+==================================================
 
-Instrument Serif (instrument.woff2)
-Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif)
+All `.woff2` font files in `public/brand/` are distributed exclusively under
+the SIL Open Font License, Version 1.1 (SIL OFL 1.1) — NOT the MIT License
+that covers the SWIPEDECK source code. Per SIL OFL 1.1 Section 3, all modified
+font subsets carrying an upstream Reserved Font Name (RFN) have been renamed
+in their font `name` tables, filenames, CSS families, and UI labels so that no
+Reserved Font Name is used as the name of a Modified Version.
 
-Barlow Condensed (barlow.woff2)
-Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+Font Asset Table (all 31 `.woff2` files in `public/brand/`)
+-----------------------------------------------------------
 
-Barlow Condensed (barlow-semibold.woff2)
-Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
-
-Inconsolata (inconsolata.woff2)
-Copyright 2006 The Inconsolata Project Authors (https://github.com/cyrealtype/Inconsolata)
-
-Higure Gothic (higure.woff2)
-Copyright 2021 The Zen Project Authors (https://github.com/positype/Zen-Project)
-
-GenRyuMin2 JP M (genryu.woff2)
- This is a modified font of SourceHanSerif. Released by Zihi.
-
-Higure Gothic Light (higure-light.woff2)
-Copyright 2021 The Zen Project Authors (https://github.com/positype/Zen-Project)
+| File | Upstream Font | Upstream Copyright & Reserved Font Name Notice | License |
+| --- | --- | --- | --- |
+| `barlow-semibold.woff2` | Barlow Condensed SemiBold (subset, renamed `SD UI`) | Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow) | SIL OFL 1.1 |
+| `barlow.woff2` | Barlow Condensed Medium (subset, renamed `SD UI`) | Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow) | SIL OFL 1.1 |
+| `bloom.woff2` | Fraunces Black (subset, renamed `SD bloom`) | Copyright 2020 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces) | SIL OFL 1.1 |
+| `bold.woff2` | Zen Kaku Gothic New Black (subset, renamed `SD bold`) | Copyright 2022 The Zen Project Authors (https://github.com/googlefonts/zen-kakugothic) | SIL OFL 1.1 |
+| `book.woff2` | Zen Old Mincho Medium (subset, renamed `SD book`) | Copyright 2021 The Zen Old Mincho Project Authors (https://github.com/googlefonts/zen-oldmincho) | SIL OFL 1.1 |
+| `carbon.woff2` | DM Mono Medium (subset, renamed `SD carbon`) | Copyright 2020 The DM Mono Project Authors (https://github.com/googlefonts/dm-mono) | SIL OFL 1.1 |
+| `daily.woff2` | Bricolage Grotesque 96pt ExtraBold (subset, renamed `SD daily`) | Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage) | SIL OFL 1.1 |
+| `dawn.woff2` | Instrument Sans (subset, renamed `SD dawn`) | Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans) | SIL OFL 1.1 |
+| `departure.woff2` | Departure Mono Regular | Copyright 2022–2024 Helena Zhang (https://departuremono.com/) | SIL OFL 1.1 |
+| `dot.woff2` | DotGothic16 Regular | Copyright 2020 The DotGothic16 Project Authors (https://github.com/fontworks-fonts/DotGothic16/) | SIL OFL 1.1 |
+| `genryu.woff2` | GenRyuMin2 JP M / Source Han Serif (subset, renamed `SD Mincho`) | Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. GenRyuMin2: Copyright (c) ButTaiwan / Zihi (https://github.com/ButTaiwan/genryu-font) | SIL OFL 1.1 |
+| `higure-light.woff2` | Higure Gothic Light / Zen Kaku Gothic (subset, renamed `SD Text`) | Copyright 2021 The Zen Project Authors (https://github.com/positype/Zen-Project); Higure Gothic derivative authors | SIL OFL 1.1 |
+| `higure.woff2` | Higure Gothic Regular / Zen Kaku Gothic (subset, renamed `SD Text`) | Copyright 2021 The Zen Project Authors (https://github.com/positype/Zen-Project); Higure Gothic derivative authors | SIL OFL 1.1 |
+| `inconsolata.woff2` | Inconsolata (subset, renamed `SD HUD`) | Copyright 2006 The Inconsolata Project Authors (https://github.com/cyrealtype/Inconsolata) | SIL OFL 1.1 |
+| `instrument.woff2` | Instrument Serif (subset, renamed `SD Serif`) | Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif) | SIL OFL 1.1 |
+| `inter.woff2` | Inter Regular | Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) | SIL OFL 1.1 |
+| `marine.woff2` | Barlow Condensed Bold (subset, renamed `SD marine`) | Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow) | SIL OFL 1.1 |
+| `mist.woff2` | Space Grotesk Light (subset, renamed `SD mist`) | Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk) | SIL OFL 1.1 |
+| `mono.woff2` | M PLUS 1 Code (subset, renamed `SD mono`) | Copyright 2021 The M+ FONTS Project Authors (https://github.com/coz-m/MPLUS_FONTS) | SIL OFL 1.1 |
+| `neo-sans-jp-strong.woff2` | IBM Plex Sans JP SemiBold (subset, renamed `SD Neo Sans Bold`) | Copyright © 2017 IBM Corp. with Reserved Font Name "Plex" (https://github.com/IBM/plex) | SIL OFL 1.1 |
+| `neo-sans-jp.woff2` | IBM Plex Sans JP Regular (subset, renamed `SD Neo Sans`) | Copyright © 2017 IBM Corp. with Reserved Font Name "Plex" (https://github.com/IBM/plex) | SIL OFL 1.1 |
+| `night.woff2` | Instrument Serif Italic (subset, renamed `SD night`) | Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif) | SIL OFL 1.1 |
+| `pixel.woff2` | Press Start 2P Regular (subset, renamed `SD Pixel`) | Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net / CodeMan38), with Reserved Font Name "Press Start 2P" | SIL OFL 1.1 |
+| `plus.woff2` | M PLUS 2 Thin (subset, renamed `SD plus`) | Copyright 2021 The M+ FONTS Project Authors (https://github.com/coz-m/MPLUS_FONTS) | SIL OFL 1.1 |
+| `porcelain.woff2` | IBM Plex Serif Regular (subset, renamed `SD porcelain`) | Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"; Copyright 2020 IBM Corp. (https://github.com/IBM/plex) | SIL OFL 1.1 |
+| `round.woff2` | Murecho Thin (subset, renamed `SD round`) | Copyright 2021 The Murecho Project Authors (https://github.com/positype/Murecho-Project) | SIL OFL 1.1 |
+| `shippori.woff2` | Shippori Mincho B1 (subset, renamed `SD shippori`) | Copyright 2021 The Shippori Mincho Project Authors (https://github.com/fontdasu/ShipporiMincho) | SIL OFL 1.1 |
+| `sky.woff2` | Xanh Mono (subset, renamed `SD sky`) | Copyright 2020 The XanhMono Project Authors (https://github.com/yellow-type-foundry/xanhmono) | SIL OFL 1.1 |
+| `stack.woff2` | Sofia Sans Extra Condensed (subset, renamed `SD stack`) | Copyright 2019 The Sofia Sans Project Authors (https://github.com/lettersoup/Sofia-Sans) | SIL OFL 1.1 |
+| `terminal.woff2` | JetBrains Mono Regular | Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) | SIL OFL 1.1 |
+| `zen.woff2` | Zen Kaku Gothic New Medium (subset, renamed `SD zen`) | Copyright 2022 The Zen Project Authors (https://github.com/googlefonts/zen-kakugothic) | SIL OFL 1.1 |
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
@@ -115,6 +137,10 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
+
+-----------------------------------------------------------
+Bundled Libraries
+-----------------------------------------------------------
 
 Lucide
 ISC License
@@ -161,6 +187,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+---
+
 Motion, motion-dom and motion-utils
 The MIT License (MIT)
 
@@ -180,103 +208,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
+---
 
-
------------------------------------------------------------
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
------------------------------------------------------------
-
-PREAMBLE
-The goals of the Open Font License (OFL) are to stimulate worldwide
-development of collaborative font projects, to support the font creation
-efforts of academic and linguistic communities, and to provide a free and
-open framework in which fonts may be shared and improved in partnership
-with others.
-
-The OFL allows the licensed fonts to be used, studied, modified and
-redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded,
-redistributed and/or sold with any software provided that any reserved
-names are not used by derivative works. The fonts and derivatives,
-however, cannot be released under any other type of license. The
-requirement for fonts to remain under this license does not apply
-to any document created using the fonts or their derivatives.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this license and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Reserved Font Name" refers to any names specified as such after the
-copyright statement(s).
-
-"Original Version" refers to the collection of Font Software components as
-distributed by the Copyright Holder(s).
-
-"Modified Version" refers to any derivative made by adding to, deleting,
-or substituting -- in part or in whole -- any of the components of the
-Original Version, by changing formats or by porting the Font Software to a
-new environment.
-
-"Author" refers to any designer, engineer, programmer, technical
-writer or other person who contributed to the Font Software.
-
-PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed, modify,
-redistribute, and sell modified and unmodified copies of the Font
-Software, subject to the following conditions:
-
-1) Neither the Font Software nor any of its individual components,
-in Original or Modified Versions, may be sold by itself.
-
-2) Original or Modified Versions of the Font Software may be bundled,
-redistributed and/or sold with any software, provided that each copy
-contains the above copyright notice and this license. These can be
-included either as stand-alone text files, human-readable headers or
-in the appropriate machine-readable metadata fields within text or
-binary files as long as those fields can be easily viewed by the user.
-
-3) No Modified Version of the Font Software may use the Reserved Font
-Name(s) unless explicit written permission is granted by the corresponding
-Copyright Holder. This restriction only applies to the primary font name as
-presented to the users.
-
-4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to promote, endorse or advertise any
-Modified Version, except to acknowledge the contribution(s) of the
-Copyright Holder(s) and the Author(s) or with their explicit written
-permission.
-
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed entirely under this license, and must not be
-distributed under any other license. The requirement for fonts to
-remain under this license does not apply to any document created
-using the Font Software.
-
-TERMINATION
-This license becomes null and void if any of the above conditions are
-not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-OTHER DEALINGS IN THE FONT SOFTWARE.
-
+jp-editorial-engine
 MIT License
 
 Copyright (c) 2026 ximanuki
@@ -295,347 +233,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Additional SIL OFL 1.1 subsets (same license as above)
-
-Instrument Serif (night.woff2)
-Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif)
-
-Space Grotesk Light (mist.woff2)
-Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
-
-Instrument Sans (dawn.woff2)
-Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
-
-Barlow Condensed (marine.woff2)
-Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
-
-DM Mono Medium (carbon.woff2)
-Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono)
-
-Xanh Mono (sky.woff2)
-Copyright 2020 The XanhMono Project Authors (https://github.com/yellow-type-foundry/xanhmono)
-
-Bricolage Grotesque 96pt ExtraBold (daily.woff2)
-Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage)
-
-Fraunces (bloom.woff2)
-Copyright 2020 The Fraunces Project Authors (github.com/undercasetype/Fraunces)
-
-IBM Plex Serif (porcelain.woff2)
-Copyright 2020 IBM Corp. All rights reserved.
-
-Sofia Sans Extra Condensed (stack.woff2)
-Copyright 2019 The Sofia Sans Project Authors (https://github.com/lettersoup/Sofia-Sans)
-
-Zen Kaku Gothic New Medium (zen.woff2)
-Copyright 2022 The Zen Project Authors (https://github.com/googlefonts/zen-kakugothic)
-
-Zen Kaku Gothic New Black (bold.woff2)
-Copyright 2022 The Zen Project Authors (https://github.com/googlefonts/zen-kakugothic)
-
-Zen Old Mincho Medium (book.woff2)
-Copyright 2021 The Zen Old Mincho Project Authors (https://github.com/googlefonts/zen-oldmincho)
-
-IBM Plex Sans JP (plex.woff2)
-Copyright 2018 IBM Corp. All rights reserved.
-
-IBM Plex Sans JP SemiBold (plex-strong.woff2)
-Copyright 2018 IBM Corp. All rights reserved.
-
-Shippori Mincho B1 (shippori.woff2)
-Copyright 2021 The Shippori Mincho Project Authors (https://github.com/fontdasu/ShipporiMincho)
-
-Murecho Thin (round.woff2)
-Copyright 2021 The Murecho Project Authors (https://github.com/positype/Murecho-Project)
-
-M PLUS 1 Code (mono.woff2)
-Copyright 2021 The M+ FONTS Project Authors (https://github.com/coz-m/MPLUS_FONTS)
-
-M PLUS 2 Thin (plus.woff2)
-Copyright 2021 The M+ FONTS Project Authors (https://github.com/coz-m/MPLUS_FONTS)
-
-Copyright 2020 The DotGothic16 Project Authors (https://github.com/fontworks-fonts/DotGothic16/)
-
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 
 -----------------------------------------------------------
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+Visual & Brand Artwork
 -----------------------------------------------------------
 
-PREAMBLE
-The goals of the Open Font License (OFL) are to stimulate worldwide
-development of collaborative font projects, to support the font creation
-efforts of academic and linguistic communities, and to provide a free and
-open framework in which fonts may be shared and improved in partnership
-with others.
+- `public/brand/clear.webp`, `public/brand/sky.webp`, `public/brand/stock.webp`
+- `assets/hero-banner-light.png`, `assets/hero-banner-dark.png` (SwipeDuck hero banners)
+- `assets/theme-gallery.png`, `assets/architecture-anatomy-light.png`, `assets/architecture-anatomy-dark.png`
+- `assets/brand/mark-on-light.svg`, `assets/brand/mark-on-dark.svg`, `assets/brand/lockup-on-light.png`, `assets/brand/lockup-on-dark.png`
 
-The OFL allows the licensed fonts to be used, studied, modified and
-redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded,
-redistributed and/or sold with any software provided that any reserved
-names are not used by derivative works. The fonts and derivatives,
-however, cannot be released under any other type of license. The
-requirement for fonts to remain under this license does not apply
-to any document created using the fonts or their derivatives.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this license and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Reserved Font Name" refers to any names specified as such after the
-copyright statement(s).
-
-"Original Version" refers to the collection of Font Software components as
-distributed by the Copyright Holder(s).
-
-"Modified Version" refers to any derivative made by adding to, deleting,
-or substituting -- in part or in whole -- any of the components of the
-Original Version, by changing formats or by porting the Font Software to a
-new environment.
-
-"Author" refers to any designer, engineer, programmer, technical
-writer or other person who contributed to the Font Software.
-
-PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed, modify,
-redistribute, and sell modified and unmodified copies of the Font
-Software, subject to the following conditions:
-
-1) Neither the Font Software nor any of its individual components,
-in Original or Modified Versions, may be sold by itself.
-
-2) Original or Modified Versions of the Font Software may be bundled,
-redistributed and/or sold with any software, provided that each copy
-contains the above copyright notice and this license. These can be
-included either as stand-alone text files, human-readable headers or
-in the appropriate machine-readable metadata fields within text or
-binary files as long as those fields can be easily viewed by the user.
-
-3) No Modified Version of the Font Software may use the Reserved Font
-Name(s) unless explicit written permission is granted by the corresponding
-Copyright Holder. This restriction only applies to the primary font name as
-presented to the users.
-
-4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to promote, endorse or advertise any
-Modified Version, except to acknowledge the contribution(s) of the
-Copyright Holder(s) and the Author(s) or with their explicit written
-permission.
-
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed entirely under this license, and must not be
-distributed under any other license. The requirement for fonts to
-remain under this license does not apply to any document created
-using the Font Software.
-
-TERMINATION
-This license becomes null and void if any of the above conditions are
-not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-OTHER DEALINGS IN THE FONT SOFTWARE.
-
-Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font Name "Press Start 2P"
-
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
-
-
------------------------------------------------------------
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
------------------------------------------------------------
-
-PREAMBLE
-The goals of the Open Font License (OFL) are to stimulate worldwide
-development of collaborative font projects, to support the font creation
-efforts of academic and linguistic communities, and to provide a free and
-open framework in which fonts may be shared and improved in partnership
-with others.
-
-The OFL allows the licensed fonts to be used, studied, modified and
-redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded,
-redistributed and/or sold with any software provided that any reserved
-names are not used by derivative works. The fonts and derivatives,
-however, cannot be released under any other type of license. The
-requirement for fonts to remain under this license does not apply
-to any document created using the fonts or their derivatives.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this license and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Reserved Font Name" refers to any names specified as such after the
-copyright statement(s).
-
-"Original Version" refers to the collection of Font Software components as
-distributed by the Copyright Holder(s).
-
-"Modified Version" refers to any derivative made by adding to, deleting,
-or substituting -- in part or in whole -- any of the components of the
-Original Version, by changing formats or by porting the Font Software to a
-new environment.
-
-"Author" refers to any designer, engineer, programmer, technical
-writer or other person who contributed to the Font Software.
-
-PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed, modify,
-redistribute, and sell modified and unmodified copies of the Font
-Software, subject to the following conditions:
-
-1) Neither the Font Software nor any of its individual components,
-in Original or Modified Versions, may be sold by itself.
-
-2) Original or Modified Versions of the Font Software may be bundled,
-redistributed and/or sold with any software, provided that each copy
-contains the above copyright notice and this license. These can be
-included either as stand-alone text files, human-readable headers or
-in the appropriate machine-readable metadata fields within text or
-binary files as long as those fields can be easily viewed by the user.
-
-3) No Modified Version of the Font Software may use the Reserved Font
-Name(s) unless explicit written permission is granted by the corresponding
-Copyright Holder. This restriction only applies to the primary font name as
-presented to the users.
-
-4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to promote, endorse or advertise any
-Modified Version, except to acknowledge the contribution(s) of the
-Copyright Holder(s) and the Author(s) or with their explicit written
-permission.
-
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed entirely under this license, and must not be
-distributed under any other license. The requirement for fonts to
-remain under this license does not apply to any document created
-using the Font Software.
-
-TERMINATION
-This license becomes null and void if any of the above conditions are
-not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-OTHER DEALINGS IN THE FONT SOFTWARE.
-
-Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) JetBrainsMono-Italic[wght].ttf: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
-
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
-
-
------------------------------------------------------------
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
------------------------------------------------------------
-
-PREAMBLE
-The goals of the Open Font License (OFL) are to stimulate worldwide
-development of collaborative font projects, to support the font creation
-efforts of academic and linguistic communities, and to provide a free and
-open framework in which fonts may be shared and improved in partnership
-with others.
-
-The OFL allows the licensed fonts to be used, studied, modified and
-redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded,
-redistributed and/or sold with any software provided that any reserved
-names are not used by derivative works. The fonts and derivatives,
-however, cannot be released under any other type of license. The
-requirement for fonts to remain under this license does not apply
-to any document created using the fonts or their derivatives.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this license and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Reserved Font Name" refers to any names specified as such after the
-copyright statement(s).
-
-"Original Version" refers to the collection of Font Software components as
-distributed by the Copyright Holder(s).
-
-"Modified Version" refers to any derivative made by adding to, deleting,
-or substituting -- in part or in whole -- any of the components of the
-Original Version, by changing formats or by porting the Font Software to a
-new environment.
-
-"Author" refers to any designer, engineer, programmer, technical
-writer or other person who contributed to the Font Software.
-
-PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed, modify,
-redistribute, and sell modified and unmodified copies of the Font
-Software, subject to the following conditions:
-
-1) Neither the Font Software nor any of its individual components,
-in Original or Modified Versions, may be sold by itself.
-
-2) Original or Modified Versions of the Font Software may be bundled,
-redistributed and/or sold with any software, provided that each copy
-contains the above copyright notice and this license. These can be
-included either as stand-alone text files, human-readable headers or
-in the appropriate machine-readable metadata fields within text or
-binary files as long as those fields can be easily viewed by the user.
-
-3) No Modified Version of the Font Software may use the Reserved Font
-Name(s) unless explicit written permission is granted by the corresponding
-Copyright Holder. This restriction only applies to the primary font name as
-presented to the users.
-
-4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to promote, endorse or advertise any
-Modified Version, except to acknowledge the contribution(s) of the
-Copyright Holder(s) and the Author(s) or with their explicit written
-permission.
-
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed entirely under this license, and must not be
-distributed under any other license. The requirement for fonts to
-remain under this license does not apply to any document created
-using the Font Software.
-
-TERMINATION
-This license becomes null and void if any of the above conditions are
-not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-OTHER DEALINGS IN THE FONT SOFTWARE.
+Original SWIPEDECK / SwipeDuck project artwork: Copyright (c) 2026 ximanuki.
+See `THIRD_PARTY_NOTICES.md` at the repository root for complete scope, audio
+asset notices, and third-party trademark carve-outs.

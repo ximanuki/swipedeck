@@ -1,5 +1,7 @@
 # AI エージェントとつなぐ（MCP ＆ HTTP Inbox）
 
+**Codex で質問を送る方へ**: [返事の待ち方と再開時の確認手順（docs/CODEX.md）](CODEX.md) を参照してください。通常の会話を閉じたあとは、同じ `askId` で回答を取りに行く必要があります。
+
 質問への回答と別にメッセージを受け取るには、[エージェントへのメッセージ](AGENT-MESSAGES.md)の Inbox 接続を参照してください。
 
 SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
@@ -63,7 +65,7 @@ Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／Op
 
 - **推奨パターン（全クライアント共通）**：`ask_owner(..., wait: false, idempotencyKey: "<安定キー>")` で即座に `askId` を受け取り、`get_answer({ askId, waitSeconds: 45 })` をループ呼び出しする。
 - **`wait: true` でも安全**：既定の `timeoutSeconds: 300`（5 分）や `timeoutSeconds: 600`（10 分）を指定しても、1 回の RPC 呼び出しは最長 **45 秒** で正常応答 `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返します（stdio では 15 秒ごとに `notifications/progress` ハートビートも送信。`expiresAt` が未来に残っている間は `cancelOnTimeout: true` でもカードを消さず、実際に `expiresAt` を過ぎた時点でサーバー側が自動取り下げします）。
-- **中断・再起動後の復旧**：`list_asks({ session, status: "pending" })`（または `status: "all"`、`limit` は `1..100` に丸め）で直近の `askId` と回答要約を新しい順に取得できます。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
+- **中断・再起動後の復旧**：保管した `askId` ごとに `get_answer({ askId, waitSeconds: 0 })` で再確認します。ID を探すときは `list_asks({ session, status: "all" })` を使います（`limit` は `1..100` に丸め）。未回答だけを返す `pending` では、すでに届いたコメントや聞き返しが見つかりません。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
 - クライアント側のタイムアウトを明示的に延ばしている場合（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）は、`SWIPEDECK_MCP_MAX_WAIT_SECONDS` を最大 `120` まで引き上げることもできます。未回答時は `get_answer({ askId, waitSeconds: 45 })`（または設定した上限値）で継続します。
 
 期限切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true`（かつ期限到達時）で取り下げられます。
@@ -115,7 +117,7 @@ claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
   --header "Authorization: Bearer $(cat ~/.swipedeck/inbox-token)"
 ```
 
-**Grok Build（旧 Cursor、`.cursor/mcp.json`）：**
+**Cursor（`.cursor/mcp.json`）：**
 
 ```json
 {
@@ -155,7 +157,7 @@ SWIPEDECK は公式ブランドアイコン（26 ブランド × Light/Dark ＝ 
 | 区分 | 件数 | 対象ツール | 接続方式・ネットワーク要件 |
 |---|---:|---|---|
 | **Native 統合** | 1 | `Orca` | ローカル `orca` CLI（`SWIPEDECK_PROVIDERS=auto` で自動統合。MCP 設定不要） |
-| **Local Direct MCP** | 21 | `Google Antigravity` / `Google Gemini CLI` / `Claude Code` / `Claude Desktop` / `OpenAI Codex` / `Grok Build` (formerly Cursor) / `Meta Muse`（ローカル CLI ＋ Cloud/VM は Tailscale Serve 対応） / `Devin` / `OpenClaw` / `Hermes` / `T3 Code` / `Conductor` / `OpenCode` / `GitHub Copilot` / `Zed` / `Amp` / `Factory` / `Kiro` / `Goose` / `Windsurf` / `Cline` | ローカル Stdio MCP（`bun /path/to/swipedeck/src/cli.ts mcp`）またはループバック Streamable HTTP（`http://127.0.0.1:4177/mcp`）。**公開 URL・OAuth 不要** |
+| **Local Direct MCP** | 21 | `Claude Code` / `Claude Desktop` / `OpenAI Codex` / `Cursor`（`Grok Build` 名も対応） / `Google Gemini CLI` / `Google Antigravity` / `GitHub Copilot` / `Zed` / `Windsurf` / `Cline` / `OpenCode` / その他の対応エージェント（`Meta Muse`・`Devin`・`OpenClaw`・`Hermes`・`T3 Code`・`Conductor`・`Amp`・`Factory`・`Kiro`・`Goose`） | ローカル Stdio MCP（`bun /path/to/swipedeck/src/cli.ts mcp`）またはループバック Streamable HTTP（`http://127.0.0.1:4177/mcp`）。**公開 URL・OAuth 不要** |
 | **Cloud Agents via Tunnel / Tailscale** | 5 | `Hark / Hark Pro`（Tailscale Serve・`tailnet only`） / `Grok Bot` / `Grok` / `OpenAI / ChatGPT` / `OpenAI Dots` | クラウド／VM 側からローカル SWIPEDECK へ到達するための Tailscale Serve（private tailnet）または HTTPS トンネルが必要（下記 3.3 に要件と注意点を明記） |
 
 > **全 27 ツール共通のアイコン自動認識**: `SWIPEDECK_AGENT_NAME`（または `ask_owner` の `agent`）に各ツール名を指定すると、対応する公式 Light/Dark ブランドアイコンが自動適用されます（Orca の `~/.orca/bots/<slug>/bot.json` に独自アバターがある場合はそちらが常に優先されます）。
@@ -267,6 +269,8 @@ macOS の `~/Library/Application Support/Claude/claude_desktop_config.json`（Wi
 
 ##### 6. OpenAI Codex
 
+[Codex で回答とコメントを回収する（docs/CODEX.md）](CODEX.md)には、複数のカードを並行して扱う手順と、作業先の `AGENTS.md` に貼れる例があります。
+
 通常のMCPでは、回答を待っている呼び出しに結果が返ります。待機を終えた会話は自動で再開しません。長い待ち時間には同じ `askId` で `get_answer` を繰り返すか、後で回答を読み直します。開発版の[専用会話での再開](CODEX-DESK.md)は、明示的に作成した一問だけが対象です。
 
 ```bash
@@ -285,11 +289,11 @@ env = { SWIPEDECK_AGENT_NAME = "OpenAI Codex" }
 tool_timeout_sec = 3700
 ```
 
-#### xAI / SpaceX（ローカルエディタ）
+#### Cursor
 
-##### 7. Grok Build（旧 Cursor）
+##### 7. Cursor
 
-`~/.cursor/mcp.json`（全プロジェクト共通）またはプロジェクト直下の `.cursor/mcp.json` に追記します（レガシーの `Cursor` 名でも同じ公式アイコンが付きます）。
+`~/.cursor/mcp.json`（全プロジェクト共通）またはプロジェクト直下の `.cursor/mcp.json` に追記します（`SWIPEDECK_AGENT_NAME` に `"Cursor"` または `"Grok Build"` を指定すると対応するアイコンが表示されます）。
 
 ```json
 {
@@ -297,7 +301,7 @@ tool_timeout_sec = 3700
     "swipedeck": {
       "command": "bun",
       "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Grok Build" }
+      "env": { "SWIPEDECK_AGENT_NAME": "Cursor" }
     }
   }
 }
@@ -305,7 +309,9 @@ tool_timeout_sec = 3700
 
 Settings → MCP で `swipedeck` が有効になり、7 ツールが並べば完了です。
 
-#### Personal & Autonomous Agents（ローカル）
+#### その他の対応エージェント（自律型・個人クラウド・ワークスペース向け）
+
+以下のツールは特化環境や個人クラウド・マルチワークスペース構成向けの接続例です。Claude Code / Codex / Cursor などの主要ツールだけを使う場合は読み飛ばして構いません。
 
 ##### 8. Meta Muse（ローカル `muse` CLI ＋ Cloud/VM via Tailscale Serve）
 
@@ -396,13 +402,13 @@ Devin Desktop の MCP 設定 JSON（Settings → MCP Servers）に直接追加�
 }
 ```
 
-> クラウド版 Devin から手元の SWIPEDECK へ送る場合は、下記「3.3 Cloud Agents via Tunnel」と同様に HTTPS トンネル＋`POST /mcp`（Bearer 認証）を使用してください。
+> クラウド版 Devin から手元の SWIPEDECK へ送る場合は、下記「3.3 Cloud Agents via Tunnel」と同様に **`/mcp` パスのみを転送し他パスを 404 で遮断する** HTTPS トンネル＋`POST /mcp`（Bearer 認証）を使用してください（ポート全体の公開転送は禁止）。
 
 ##### 10. OpenClaw
 
 ```bash
 openclaw mcp add swipedeck --command bun --arg /path/to/swipedeck/src/cli.ts --arg mcp --env SWIPEDECK_AGENT_NAME=OpenClaw
-openclaw mcp probe     # swipedeck のツール 6 つが出る
+openclaw mcp probe     # swipedeck のツール 7 つが出る
 ```
 
 ##### 11. Hermes（Nous Research）
@@ -713,54 +719,69 @@ Hark / Hark Pro のクラウド／VM エージェント環境では、ローカ�
 
 > **Tailscale Serve（`tailnet only`）の利点**: `tailscale funnel` と異なりインターネットへ公開されないため、同じ tailnet に所属する自分の端末・Cloud/VM からのみ HTTPS 到達できます。トークンは `~/.swipedeck/inbox-token`（256-bit、`0600`）を環境変数・シークレットマネージャ経由で渡し、リポジトリやログには決して保存しないでください（**Meta Muse の Cloud/VM 環境**でも `"agent": "Meta Muse"` として同一手順が利用できます）。
 
-#### 24. Grok Bot & 25. Grok（Remote Streamable HTTP `/mcp` via Cloudflare Tunnel / Tailscale Funnel）
+#### 24. Grok Bot & 25. Grok（Remote Streamable HTTP `/mcp` via Path-Scoped HTTPS Tunnel）
 
-Grok Bot や Grok のカスタム MCP 接続では、SWIPEDECK の Streamable HTTP エンドポイント（`POST /mcp`）を公開 HTTPS トンネル越しに接続し、`Authorization: Bearer <token>` で認証します。
+Grok Bot や Grok のカスタム MCP 接続では、SWIPEDECK の Streamable HTTP エンドポイント（`POST /mcp`）**のみ**を公開 HTTPS トンネル経由で公開し、`Authorization: Bearer <token>` で認証します。
+
+> **重要（禁止例 — ポート全体転送は絶対に行わないこと）**:
+> SWIPEDECK のブラウザ操作画面（`/`・`/api/queue`・`/api/decide` 等）はローカル／所有者専用ネットワーク前提であり、画面自体にログイン認証はありません。以下のような **ポート全体転送（ルート `/` を含む転送）は未認証のブラウザ操作画面全体をインターネットへ露出する重大な危険** があるため **厳禁** です：
+> - 禁止例 1: `tailscale funnel --bg http://127.0.0.1:4177`（`/` 全体がインターネットへ露出）
+> - 禁止例 2: `cloudflared tunnel run --url http://127.0.0.1:4177 <your-tunnel-name>`（`/` 全体がインターネットへ露出）
+>
+> 公開トンネルを使う場合は、必ず **パスを `/mcp` のみに厳格限定し、それ以外のすべてのパスを `404` で遮断** してください（`/mcp` 自体は `Authorization: Bearer <token>` 必須です）。
 
 1. **公開ホスト名を許可リストへ追加して SWIPEDECK を起動**（ループバック維持）：
    ```bash
    SWIPEDECK_ALLOWED_HOSTS="swipedeck.example.com" bun src/cli.ts start
    ```
-2. **HTTPS トンネルで `http://127.0.0.1:4177` を転送**（Cloudflare Tunnel または Tailscale Funnel のいずれか）：
+2. **`/mcp` パス限定＋他パス 404 遮断で HTTPS トンネルを構成**（Tailscale Funnel または Cloudflare Tunnel のいずれか）：
    ```bash
-   # 例 A: Cloudflare Tunnel（Named Tunnel で HTTPS 公開）
-   cloudflared tunnel run --url http://127.0.0.1:4177 <your-tunnel-name>
-
-   # 例 B: Tailscale Funnel（Tailscale の公開 HTTPS URL を使用）
-   tailscale funnel --bg http://127.0.0.1:4177
+   # 安全な例 A: Tailscale Funnel（--set-path=/mcp で /mcp のみ転送し、他パスは未公開 404 にする）
+   tailscale funnel --bg --set-path=/mcp http://127.0.0.1:4177/mcp
+   tailscale funnel status   # /mcp のみがマップされていることを必ず確認
    ```
+
+   ```yaml
+   # 安全な例 B: Cloudflare Tunnel（~/.cloudflared/config.yml で ^/mcp$ のみ許可し、末尾 catch-all で 404 遮断）
+   tunnel: <your-tunnel-id>
+   credentials-file: /path/to/<your-tunnel-id>.json
+   ingress:
+     - hostname: swipedeck.example.com
+       path: ^/mcp$
+       service: http://127.0.0.1:4177
+     - service: http_status:404
+   ```
+   ```bash
+   cloudflared tunnel run <your-tunnel-name>
+   ```
+   設定後は必ず別回線または `curl -i https://swipedeck.example.com/` で `/` が `404` になること、および認証なしの `POST /mcp` が `401` になることを確認してください。
+
 3. **Grok Bot / Grok の Remote MCP 設定に入力**：
    - **Endpoint URL**: `https://swipedeck.example.com/mcp`（Tailscale Funnel の場合は `https://<your-node>.<your-tailnet>.ts.net/mcp`）
    - **Transport**: Streamable HTTP
    - **Header**: `Authorization: Bearer <OUTPUT_OF_bun_src/cli.ts_token_--print>`
    - **推奨 Agent 名**: `Grok Bot`（または `Grok` — `ask_owner` の `agent` 引数に指定）
 
-> **セキュリティ上の重要な注意（公開 HTTPS 露出とトークン管理）**:
-> - Cloudflare Tunnel や Tailscale Funnel はインターネットから到達可能な公開 HTTPS エンドポイントを作成します。`/mcp` 以外のブラウザ画面（`/` 等）も同じホストに載るため、**必要なときだけトンネルを有効化する**か、リバースプロキシ／Cloudflare Access 側でパスを **`/mcp` のみに限定**することを強く推奨します。
+> **セキュリティ上の注意（トークン管理とローテーション）**:
+> - 公開トンネル上では `/` や `/api/*` を絶対に転送しないでください。`/mcp` のみに限定してはじめて Bearer 認証境界が機能します。
 > - トークンは必ず 256-bit 以上（`~/.swipedeck/inbox-token` の既定値）を使い、平文 HTTP では決して流さないでください。
 > - トークン漏洩の疑いがある場合やクラウド連携を終了した際は、トンネルを停止したうえで `~/.swipedeck/inbox-token` を削除し `swipedeck start` で再発行（ローテーション）してください。
 
-#### 26. OpenAI / ChatGPT & 27. OpenAI Dots（OpenAI 公式 Secure MCP Tunnel `tunnel-client`）
+#### 26. OpenAI / ChatGPT & 27. OpenAI Dots（OpenAI 公式 Secure MCP Tunnels）
 
-ChatGPT（Web / Desktop）および OpenAI Dots から手元の SWIPEDECK へ接続する場合、**インバウンドポートを一切開けずに** OpenAI 公式の **Secure MCP Tunnel（`tunnel-client`）** でアウトバウンド HTTPS 中継できます。
+ChatGPT（Web / Desktop）および OpenAI Dots から手元の SWIPEDECK へ接続する場合、**インバウンドポートを開けずに** OpenAI 公式の **[OpenAI Secure MCP Tunnels](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/)** でアウトバウンド中継できます。
 
 1. **ローカル SWIPEDECK をループバックで起動**（公開ホスト設定やポート開放は不要）：
    ```bash
-   bun src/cli.ts start
+   SWIPEDECK_AGENT_NAME="OpenAI Dots" bun src/cli.ts start
    ```
-2. **OpenAI Secure MCP Tunnel (`tunnel-client`) でローカル MCP を転送**（stdio ブリッジ直結、またはローカル `/mcp` へ転送）：
-   ```bash
-   # 方式 A: ローカル stdio MCP ブリッジへ直接接続（トークンは ~/.swipedeck/inbox-token を自動読込）
-   tunnel-client --agent-name "OpenAI Dots" -- \
-     env SWIPEDECK_AGENT_NAME="OpenAI Dots" bun /path/to/swipedeck/src/cli.ts mcp
-
-   # 方式 B: ローカル Streamable HTTP (http://127.0.0.1:4177/mcp) を転送する場合
-   tunnel-client --target http://127.0.0.1:4177/mcp \
-     --header "Authorization: Bearer $(bun /path/to/swipedeck/src/cli.ts token --print)"
-   ```
-3. **ChatGPT / OpenAI Dots の Connector（MCP）設定で発行されたトンネルを紐付け**ます。
-   - `SWIPEDECK_AGENT_NAME="ChatGPT"`（または `"OpenAI"` / `"OpenAI Dots"` / `"Dots"`）を設定すると、公式 OpenAI ブランドアイコンが表示されます。
-   - すべての通信はローカルマシンからのアウトバウンド HTTPS で張られるため、ルーターのポート開放や公開ドメインは不要です。利用しないときは `tunnel-client` プロセスを終了しておけば接続を即座に閉じられます。
+   （または `~/.swipedeck/config.env` に `SWIPEDECK_AGENT_NAME="OpenAI Dots"` もしくは `"ChatGPT"` を設定しておくと公式 OpenAI ブランドアイコンが付きます）
+2. **OpenAI 公式ガイドに従ってトンネルを作成し、`tunnel-client` を起動**：
+   - 最新オプションと認証フローは [OpenAI Secure MCP Tunnels 公式ドキュメント](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/) を参照し、発行された `--tunnel-id` を指定してください。
+   - **推奨（ローカル stdio 経由・`--mcp-command`）**: `tunnel-client` の `--tunnel-id` と `--mcp-command` で `bun /path/to/swipedeck/src/cli.ts mcp` を直接起動する構成を推奨します。stdio ブリッジが `~/.swipedeck/inbox-token`（`0600`）を内部で直接読み込むため、**Bearer トークンがシェル引数（`argv` / `ps`）やコマンド履歴へ一切露出しません**。
+   - **HTTP 経由（`--mcp-server-url`）を使う場合**: 転送先は必ずループバックの `http://127.0.0.1:4177/mcp` に限定し、トークンをコマンドライン引数（`argv`）へ直接展開しないでください（環境変数・シークレットファイル経由のヘッダ設定等、公式ドキュメントが定める安全な渡し方を使用してください）。
+3. **ChatGPT / OpenAI Dots の Connector（MCP）設定で作成したトンネルを紐付け**ます。
+   - すべての通信はローカルマシンからのアウトバウンド接続で張られるため、ルーターのポート開放や公開ドメインは不要です。利用しないときはトンネルプロセスを終了してください。
 
 ---
 

@@ -256,7 +256,7 @@ describe("bot avatars: Orca mascots", () => {
     for (const ok of ["ReleaseBot", "VoiceBot", "日本語ボット", "a b", "x".repeat(64)]) expect(isValidBotParam(ok)).toBe(true);
     for (const bad of ["", "x".repeat(65), "a/b", "a\\b", "..", "a..b", "a\u0000b", "a\nb", "a\u007fb", "a\u0085b"]) expect(isValidBotParam(bad)).toBe(false);
      // Round 19b: same rule as BOT_NAME_RE / isValidBotName — Unicode names pass, flags / quotes / angle brackets do not.
-    for (const ok of ["経理くん", "ジェイド 2", "Bot_1.2-β", "Ａｚａｒａ", "研究員"]) {
+    for (const ok of ["経理くん", "サンプル 2", "Bot_1.2-β", "Ｓａｍｐｌｅ", "研究員"]) {
       expect(isValidBotParam(ok), ok).toBe(true);
       expect(isValidBotParam(ok)).toBe(isValidBotName(ok));
     }
@@ -268,7 +268,7 @@ describe("bot avatars: Orca mascots", () => {
 
   test("Round 19b: /api/bot-avatar/:name serves Unicode names and rejects flags, quotes and angle brackets with 400", async () => {
     const get = (name: string) => app.fetch(new Request(`${ORIGIN}/api/bot-avatar/${encodeURIComponent(name)}`, { headers: { host: "127.0.0.1:4177" } }));
-    for (const name of ["経理くん", "ジェイド 2"]) {
+    for (const name of ["経理くん", "サンプル 2"]) {
       const res = await get(name);
       expect(res.status, name).toBe(200);
       expect(res.headers.get("Content-Type")).toContain("image/svg+xml");
@@ -303,6 +303,7 @@ describe("GET /api/bot-avatar/:bot", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(AVATAR_SVG_CSP).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
     expect(r.headers.get("content-security-policy")).toBe(AVATAR_SVG_CSP);
     expect(r.headers.get("cache-control")).toBe("public, max-age=300");
     const body = await r.text();
@@ -368,17 +369,12 @@ describe("demo preview queue carries the real faces (read only)", () => {
   });
 });
 
-test("the local review source keeps a safe avatar outside the official agent roster", () => {
-  expect(AGENT_ICON_KEYS).not.toContain("creative-fixer");
-  for (const name of ["UI-Fixer", "Creative Fixer", "CreativeFixer"]) {
-    expect(agentIconKey(name)).toBe("creative-fixer");
+test("unrecognized non-official names stay outside the official agent roster and resolve to null", () => {
+  for (const name of ["UI-Fixer", "Custom Helper", "LocalReviewBot"]) {
+    expect(agentIconKey(name)).toBeNull();
   }
-  for (const theme of ["light", "dark"] as const) {
-    const svg = agentIconSvg("creative-fixer", theme)!;
-    // Agent icons use a static plate; the mascot validator requires the theme slot.
-    expect(isSafeMascotSvg(svg.replace("<rect", '<rect style="fill:var(--avatar-bg,#000)"'))).toBe(true);
-    expect(svg.replace('xmlns="http://www.w3.org/2000/svg"', "")).not.toMatch(/https?:|<script|<foreignObject|href=|javascript:|@import/i);
-  }
+  expect(agentIconSvg("ui-fixer", "dark")).toBeNull();
+  expect(agentIconSvg("ui-fixer", "light")).toBeNull();
 });
 
 describe("official AI agent brand icons & Light/Dark theme variants", () => {

@@ -1,6 +1,0 @@
-.DS_Store
-node_modules/
-.ui-fixer-session/
-*.log
-dist/
-coverage/

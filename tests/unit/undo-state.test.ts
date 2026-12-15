@@ -288,7 +288,7 @@ describe("sandbox deck", () => {
       expect(c.source).toBe("sandbox");
       // Down is the 4th option or a wall; never a placeholder.
       expect(c.choices.down === null || c.choices.down.kind === "reply").toBe(true);
-      expect(c.media.every((m) => !m.inlineSvg)).toBe(true);
+      expect(c.media.every((m) => !("inlineSvg" in m))).toBe(true);
       expect(c.questions.length).toBeGreaterThan(0);
     }
     expect(d.map((c) => c.kind)).toEqual(["multi", "multi", "ab-media", "sequence", "multi", "confirm", "sequence", "multi"]);
