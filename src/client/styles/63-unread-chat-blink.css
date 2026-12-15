@@ -1,0 +1,213 @@
+/* =========================================================================
+   UNREAD CHAT ICON BLINK / BREATHING PULSE (Item #396 Round 3)
+   - Isolated stylesheet (avoids conflict with #395 62-media-fullscreen.css).
+   - Minimal icon-only blink (zero numeric pills):
+     1. Bottom dock Chat button: preserves clean Item #388 silhouette (Option B
+        speech bubble w/ 2 dots + 6px top-right dot) and blinks both icon & dot
+        with a delicate, zero-overlap micro-pulse ring around the 6px dot.
+        Zero shift to 44-45px dock height, 10px card gap, or label baseline.
+     2. Upper Bot rail: preserves clean Item #375 avatar bottom-right Option B
+        speech bubble (`••`) only, blinking in synchronized rhythm.
+   - Retro 8-Bit & Terminal: sharp 0px dot + steps(2, end) retro blink.
+   - Motion reduction: prefers-reduced-motion: reduce & body[data-user-motion="off"]
+     stop all animations while preserving crisp static icons and unread dot.
+   - Zero Signal Red; WCAG 2.1 AA contrast across all 15 themes (16 variants).
+   ========================================================================= */
+
+:root {
+  --unread-blink-ring: var(--ink-primary);
+  --unread-blink-ring-opacity: 0.62;
+  --unread-blink-period: 1.8s;
+  --unread-retro-period: 1.1s;
+}
+
+html[data-mode="dark"],
+html[data-surface="dark"] {
+  --unread-blink-ring-opacity: 0.85;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) {
+  --unread-blink-ring: var(--cta-bg);
+  --unread-blink-ring-opacity: 0.90;
+}
+
+/* -------------------------------------------------------------------------
+   1. Bottom Dock Chat Icon & 6px Unread Dot: Synchronized Blink
+   ------------------------------------------------------------------------- */
+.dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap {
+  margin-inline-end: 4px;
+}
+
+.dock-btn.dock-chat[data-unread="true"] .dock-chat-ico {
+  will-change: opacity, transform;
+  animation: unread-icon-breath var(--unread-blink-period) ease-in-out infinite;
+}
+
+.dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot {
+  will-change: opacity, transform;
+  animation: unread-dot-breath var(--unread-blink-period) ease-in-out infinite;
+}
+
+/* Delicate micro-pulse ring around the 6px dot (max radial spread <= 2.5px) */
+.dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.25px solid var(--unread-blink-ring);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: unread-dot-ring var(--unread-blink-period) cubic-bezier(0.2, 0.8, 0.25, 1) infinite;
+}
+
+/* -------------------------------------------------------------------------
+   2. Upper Bot Rail Unread Speech Bubble (`••`): Synchronized Blink
+   ------------------------------------------------------------------------- */
+.led[data-unread="true"] .led-face {
+  margin-inline-end: 5px;
+}
+
+.led[data-unread="true"] .led-unread-bubble {
+  will-change: opacity, transform;
+  animation: unread-bubble-breath var(--unread-blink-period) ease-in-out infinite;
+}
+
+/* -------------------------------------------------------------------------
+   3. Retro 8-Bit & Terminal Theme Harmony: 0px sharp dot + steps(2, end)
+   ------------------------------------------------------------------------- */
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+html:is([data-design="eight"], [data-design="terminal"]) .led[data-unread="true"] .led-unread-bubble {
+  animation: unread-icon-retro var(--unread-retro-period) steps(2, end) infinite;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot {
+  border-radius: 0;
+  corner-shape: round;
+  animation: unread-dot-retro var(--unread-retro-period) steps(2, end) infinite;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+  border-radius: 0;
+  corner-shape: round;
+  animation: unread-dot-ring-retro var(--unread-retro-period) steps(2, end) infinite;
+}
+
+/* -------------------------------------------------------------------------
+   4. Keyframes (GPU-only opacity & transform — zero layout thrash)
+   ------------------------------------------------------------------------- */
+@keyframes unread-icon-breath {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  45%, 55% {
+    opacity: 0.42;
+    transform: scale(0.95);
+  }
+}
+
+@keyframes unread-bubble-breath {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  45%, 55% {
+    opacity: 0.44;
+    transform: scale(0.93);
+  }
+}
+
+@keyframes unread-dot-breath {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  45%, 55% {
+    opacity: 0.48;
+    transform: scale(0.92);
+  }
+}
+
+@keyframes unread-dot-ring {
+  0%, 10% {
+    transform: scale(0.95);
+    opacity: 0;
+  }
+  42% {
+    transform: scale(1.48);
+    opacity: var(--unread-blink-ring-opacity);
+  }
+  78%, 100% {
+    transform: scale(1.58);
+    opacity: 0;
+  }
+}
+
+@keyframes unread-icon-retro {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes unread-dot-retro {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@keyframes unread-dot-ring-retro {
+  0% {
+    transform: scale(1.35);
+    opacity: var(--unread-blink-ring-opacity);
+  }
+  50% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+/* -------------------------------------------------------------------------
+   5. Reduced Motion (OS prefers-reduced-motion + user setting motion="off")
+      Stops all blinking while keeping static icons and unread dot crisp.
+   ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+  .led[data-unread="true"] .led-unread-bubble {
+    animation: none !important;
+  }
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
+  .led[data-unread="true"] .led-unread-bubble {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+    opacity: 0 !important;
+  }
+}
+
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+body[data-user-motion="off"] .led[data-unread="true"] .led-unread-bubble {
+  animation: none !important;
+}
+
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
+body[data-user-motion="off"] .led[data-unread="true"] .led-unread-bubble {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+  opacity: 0 !important;
+}

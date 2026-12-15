@@ -1,6 +1,6 @@
 // Deck keyboard map: Esc closes the top sheet / drawer / viewer; arrows decide (or page the viewer);
 // Enter / Space open the viewer unless a control has focus; [ ] switch cards; ⌘Z / Ctrl+Z / u undo.
-// Multi-select steps: 1–9 toggle rows in on-screen order (agent order), x / Space toggle the focused row,
+// Multi-select steps: 1–9 toggle rows in on-screen display order, x / Space toggle the focused row,
 // ↑ / ↓ move the focus, → commits the checked set, ← only explains; m toggles multi mode (single-select
 // steps too).
 
@@ -104,7 +104,7 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     const dir = ARROWS[e.key];
     const m = d.multi;
     const multiOn = !!m && m.active();
-    // Number keys follow the rows on screen (agent order); Space toggles the focused row in multi mode only.
+    // Number keys follow the rows on screen (display order); Space toggles the focused row in multi mode only.
     const multiKey = /^[1-9]$/.test(e.key) || e.key === "x" || e.key === "X" || e.key === "m" || e.key === "M" || (multiOn && e.key === " ");
     if (m && (multiKey || (multiOn && dir))) {
       // ⌘ / Ctrl / Alt combos are OS / browser shortcuts; a held key auto-repeats (never flicker a check).

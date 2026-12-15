@@ -451,18 +451,20 @@ describe("client multi helpers (card-view)", () => {
     expect(cv.selectedCommentPick(card, ui)).toBeNull();
   });
 
-  test("hint card: multi rows in agent order, no implicit 推奨, 単一に戻す lands on 右 = 推奨", () => {
+  test("hint card: multi rows keep single-select display order (no jump), no implicit 推奨, 単一に戻す lands on 右 = 推奨", () => {
     const opts = [{ label: "公開する" }, { label: "やめる" }, { label: "延期" }];
     const card = inboxCard({ question: "どうしますか？（複数選択可）", options: opts, recommended: 1 });
     const ui = cv.newCardUi();
     expect(cv.multiActive(card, ui, 0)).toBe(true);
-    expect(cv.multiRowsOf(card, 0).map((c) => c.replyIndex)).toEqual([0, 1, 2]);
-    expect(cv.multiRowsOf(card, 0).map((c) => cv.multiShowsRecommended(card, 0, c))).toEqual([false, true, false]);
+    // Display order matches listStepOptions (right=1, left=0, up=2) so toggling never jumps!
+    expect(cv.multiRowsOf(card, 0).map((c) => c.replyIndex)).toEqual([1, 0, 2]);
+    expect(cv.multiRowsOf(card, 0).map((c) => c.label)).toEqual(cv.listStepOptions(card, 0).map((it) => it.choice.label));
+    expect(cv.multiRowsOf(card, 0).map((c) => cv.multiShowsRecommended(card, 0, c))).toEqual([true, false, false]);
     // Back to single without checks: the default selection is the right edge = 推奨 (やめる).
     cv.toggleMultiMode(card, ui, 0);
     expect(cv.selectedOptionFor(card, ui)!.choice.label).toBe("やめる");
     expect(card.choices.right!.label).toBe("やめる");
-    // With checks [2, 0]: the lowest replyIndex (公開する) becomes the single selection.
+    // With checks [2, 0]: the first checked row in display order (公開する, index 0 before index 2) becomes the single selection.
     const u2 = cv.newCardUi();
     cv.toggleChecked(card, u2, 0, 2);
     cv.toggleChecked(card, u2, 0, 0);
@@ -472,6 +474,77 @@ describe("client multi helpers (card-view)", () => {
     const plain = inboxCard({ question: "どうしますか？（複数選択可）", options: opts });
     expect(cv.multiRowsOf(plain, 0).some((c) => cv.multiShowsRecommended(plain, 0, c))).toBe(false);
     expect(plain.choices.right!.recommended).toBe(true);
+  });
+
+  test("Item #396: recommended at index 3 (4th item) keeps 100% identical display order across single/multi toggle and sends exact replyIndex", () => {
+    const fourOpts = [
+      { label: "案A：キャッシュのみ更新" },
+      { label: "案B：段階ロールアウト" },
+      { label: "案C：夜間メンテナンスで実施" },
+      { label: "案D：カナリア配信後に切替" },
+    ];
+    const card = { ...inboxCard({ question: "どの手順で反映しますか？", options: fourOpts, recommended: 3 }), eventId: "evt-396", itemNumber: 396 };
+    const ui = cv.newCardUi();
+
+    // Single-select display order: recommended (index 3) is first, then 0, 1, 2
+    const singleOrder = cv.listStepOptions(card, 0).map((it) => ({ replyIndex: it.choice.replyIndex, label: it.choice.label }));
+    expect(singleOrder).toEqual([
+      { replyIndex: 3, label: "案D：カナリア配信後に切替" },
+      { replyIndex: 0, label: "案A：キャッシュのみ更新" },
+      { replyIndex: 1, label: "案B：段階ロールアウト" },
+      { replyIndex: 2, label: "案C：夜間メンテナンスで実施" },
+    ]);
+
+    // Toggle multi ON -> display order MUST match single-select 100% (zero jump!)
+    expect(cv.toggleMultiMode(card, ui, 0)).toBe(true);
+    expect(cv.multiActive(card, ui, 0)).toBe(true);
+    const multiOrder = cv.multiRowsOf(card, 0).map((c) => ({ replyIndex: c.replyIndex, label: c.label }));
+    expect(multiOrder).toEqual(singleOrder);
+
+    // Check screen row 0 (which is replyIndex 3 = 案D) -> payload carries exact replyIndex [3] and label 案D
+    const row0 = cv.multiRowsOf(card, 0)[0]!;
+    expect(row0.replyIndex).toBe(3);
+    cv.toggleChecked(card, ui, 0, row0.replyIndex!);
+    const pick1 = cv.multiPickOf(card, ui, 0)!;
+    expect(pick1).toEqual({ q: 0, options: [3] });
+    const msg1 = decide(card, [pick1]);
+    expect(msg1.body).toContain("どの手順で反映しますか？ → 案D：カナリア配信後に切替");
+    expect(machine(msg1.body).answers[0]).toMatchObject({ options: [3], labels: ["案D：カナリア配信後に切替"], multi: true, multiBy: "owner" });
+
+    // Also check screen row 2 (which is replyIndex 1 = 案B) -> wire payload stays canonical replyIndex ascending [1, 3]
+    const row2 = cv.multiRowsOf(card, 0)[2]!;
+    expect(row2.replyIndex).toBe(1);
+    cv.toggleChecked(card, ui, 0, row2.replyIndex!);
+    const pick2 = cv.multiPickOf(card, ui, 0)!;
+    expect(pick2).toEqual({ q: 0, options: [1, 3] });
+    const msg2 = decide(card, [pick2]);
+    expect(msg2.body).toContain("どの手順で反映しますか？ → 案B：段階ロールアウト, 案D：カナリア配信後に切替");
+    expect(machine(msg2.body).answers[0]).toMatchObject({
+      options: [1, 3],
+      labels: ["案B：段階ロールアウト", "案D：カナリア配信後に切替"],
+      multi: true,
+      multiBy: "owner",
+    });
+
+    // Toggle multi OFF -> first checked row in display order (案D / replyIndex 3, right edge) becomes single selection
+    expect(cv.toggleMultiMode(card, ui, 0)).toBe(true);
+    expect(cv.multiActive(card, ui, 0)).toBe(false);
+    expect(cv.selectedOptionFor(card, ui)!.choice.replyIndex).toBe(3);
+    expect(cv.selectedOptionFor(card, ui)!.pick).toEqual({ q: 0, dir: "right" });
+
+    // Toggle multi ON again -> checks [1, 3] restored and order remains [3, 0, 1, 2]
+    expect(cv.toggleMultiMode(card, ui, 0)).toBe(true);
+    expect(cv.checkedOf(card, ui, 0)).toEqual([1, 3]);
+    expect(cv.multiRowsOf(card, 0).map((c) => c.replyIndex)).toEqual([3, 0, 1, 2]);
+
+    // 6-option card with recommended in `more` (index 5) also keeps exact listStepOptions display order
+    const sixCard = inboxCard({
+      question: "6択から選ぶ",
+      options: [{ label: "0" }, { label: "1" }, { label: "2" }, { label: "3" }, { label: "4" }, { label: "5" }],
+      recommended: 5,
+    });
+    expect(cv.multiRowsOf(sixCard, 0).map((c) => c.replyIndex)).toEqual([5, 0, 1, 2, 3, 4]);
+    expect(cv.multiRowsOf(sixCard, 0).map((c) => c.replyIndex)).toEqual(cv.listStepOptions(sixCard, 0).map((it) => it.choice.replyIndex));
   });
 
   test("sequence: the multi pill never replaces a saved comment answer (ON → OFF keeps it)", () => {

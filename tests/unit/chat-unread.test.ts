@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  agentUnreadCount,
   computeChatUnread,
   latestUnreadChannelForAgent,
   otherUnreadChannelsForAgent,
@@ -183,6 +184,43 @@ describe("shared computeChatUnread & multi-session dot logic", () => {
     // Single unread session case: only KEY_B unread -> auto-opened & marked read -> NO dot!
     const singleUnread = computeChatUnread(rows.filter((r) => r.channel === KEY_B), { [KEY_B]: 3000 });
     expect(shouldShowSessionUnreadDot(singleUnread, "AtlasBot", KEY_B)).toBe(false);
+  });
+
+  test("Item #396: multi-bot unread counts aggregate accurately and clear to 0 on read", () => {
+    const rows: ChatUnreadRow[] = [
+      { id: "o-a", agent: "AtlasBot", channel: KEY_A, title: "Home", role: "owner", at: 1000, status: "received" },
+      { id: "a-1", agent: "AtlasBot", channel: KEY_A, title: "Home", role: "agent", at: 1100, status: "received" },
+      { id: "a-2", agent: "AtlasBot", channel: KEY_A, title: "Home", role: "agent", at: 1200, status: "received" },
+      { id: "o-b", agent: "RelayBot", channel: KEY_B, title: "Ops", role: "owner", at: 2000, status: "received" },
+      { id: "b-1", agent: "RelayBot", channel: KEY_B, title: "Ops", role: "agent", at: 2100, status: "received" },
+    ];
+    const summary = computeChatUnread(rows, {});
+    expect(summary.totalUnread).toBe(3);
+    expect(agentUnreadCount(summary, "AtlasBot")).toBe(2);
+    expect(agentUnreadCount(summary, "RelayBot")).toBe(1);
+
+    const afterRelayRead = computeChatUnread(rows, { [KEY_B]: 3000 });
+    expect(afterRelayRead.totalUnread).toBe(2);
+    expect(agentUnreadCount(afterRelayRead, "RelayBot")).toBe(0);
+
+    const afterAllRead = computeChatUnread(rows, { [KEY_B]: 3000, [KEY_A]: 2000 });
+    expect(afterAllRead.totalUnread).toBe(0);
+    expect(agentUnreadCount(afterAllRead, "AtlasBot")).toBe(0);
+  });
+
+  test("Item #396 R3: 63-unread-chat-blink.css implements icon-only blink (no numeric badge pills), retro steps(2, end), reduced-motion stop, and zero Signal Red", () => {
+    const blinkCss = readFileSync("src/client/styles/63-unread-chat-blink.css", "utf8");
+    const railSrc = readFileSync("src/client/rail.ts", "utf8");
+    const dockSrc = readFileSync("src/client/deck-view.ts", "utf8");
+    expect(blinkCss).toContain("prefers-reduced-motion: reduce");
+    expect(blinkCss).toContain('body[data-user-motion="off"]');
+    expect(blinkCss).toContain("steps(2, end)");
+    expect(blinkCss).toContain(".dock-chat-ico");
+    expect(blinkCss).toContain(".led-unread-bubble");
+    expect(blinkCss).not.toContain(".led-unread-count");
+    expect(blinkCss).not.toMatch(/signal-red|#ee4b3c|#ff7169|#d93626/i);
+    expect(railSrc).not.toContain("bot-unread-count");
+    expect(dockSrc).not.toContain("formatUnreadBadge");
   });
 });
 

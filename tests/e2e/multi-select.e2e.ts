@@ -515,7 +515,7 @@ export async function runMultiSelectE2E(): Promise<void> {
     expect(sent[3]!.item === 122 && sent[3]!.body.includes("→ 検索の高速化") && trailer(sent[3]!.body).via === "swipe-right", `E9: single swipe after 単一に戻す:\n${sent[3]!.body}`);
     pass("E9 hint: multi by default (文面から判定 · 1/3), 単一に戻す restores a normal swipe");
 
-    // ---- F1 E2E: hint card with recommended: 1 -> 単一に戻す restores 右 = 推奨 (index 1) -----
+    // ---- F1 E2E: hint card with recommended: 1 -> multi matches single display order [1,0,2], 単一に戻す keeps 右 = 推奨 (index 1) -----
     await view(orca(133));
     await page.waitForSelector("[data-select=multi]");
     const f1MultiOrder = await page.evaluate(() =>
@@ -528,11 +528,11 @@ export async function runMultiSelectE2E(): Promise<void> {
     expect(
       JSON.stringify(f1MultiOrder) ===
         JSON.stringify([
-          { reply: 0, label: "公開する", rec: false },
           { reply: 1, label: "やめる", rec: true },
+          { reply: 0, label: "公開する", rec: false },
           { reply: 2, label: "延期", rec: false },
         ]),
-      `F1: hint multi rows keep agent order [0,1,2] with explicit 推奨 in place (${JSON.stringify(f1MultiOrder)})`,
+      `F1: hint multi rows match single-select display order [1,0,2] with explicit 推奨 at top (${JSON.stringify(f1MultiOrder)})`,
     );
     await click(page, "[data-testid=opts-multi-toggle]");
     await page.waitForFunction(() => !document.querySelector("[data-select=multi]"));
@@ -542,7 +542,7 @@ export async function runMultiSelectE2E(): Promise<void> {
     });
     expect(
       f1Top.testid === "opt-right" && f1Top.text.includes("→") && f1Top.text.includes("推奨") && f1Top.text.includes("やめる"),
-      `F1: 単一に戻す puts やめる (index 1) at top with → + 推奨 (${JSON.stringify(f1Top)})`,
+      `F1: 単一に戻す keeps やめる (index 1) at top with → + 推奨 (${JSON.stringify(f1Top)})`,
     );
     const beforeF1 = sent.length;
     const cf1 = await cardCenter(page);
@@ -555,7 +555,7 @@ export async function runMultiSelectE2E(): Promise<void> {
       `F1: right swipe sends → やめる (not option 0):\n${sf1.body}`,
     );
     expect(tf1.via === "swipe-right" && tf1.answers[0].option === 1 && tf1.answers[0].label === "やめる", `F1: trailer option 1 (${JSON.stringify(tf1)})`);
-    pass("F1 hint + recommended: 1: multi keeps agent order [0,1,2], 単一に戻す moves → やめる (推奨) to top, right swipe sends option 1");
+    pass("F1 hint + recommended: 1: multi keeps display order [1,0,2] without jumping, 単一に戻す keeps → やめる (推奨) at top, right swipe sends option 1");
 
     // ---- F3 E2E (Probe B): multi pill ON -> OFF preserves a saved comment answer ----------------
     await view(orca(134));
