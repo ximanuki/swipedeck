@@ -195,13 +195,6 @@ export function agentUnreadCount(summary: ChatUnreadSummary | null | undefined, 
   return summary?.byAgent[agent]?.unreadCount ?? 0;
 }
 
-/** Formats an unread count for compact UI badges: "" for <= 0, "1".."9" for 1..9, "9+" for >= 10. */
-export function formatUnreadBadge(count: number): string {
-  if (!Number.isFinite(count) || count <= 0) return "";
-  const n = Math.floor(count);
-  return n > 9 ? "9+" : String(n);
-}
-
 /** Latest unread channel key for an agent, used to auto-open on rail tap. */
 export function latestUnreadChannelForAgent(summary: ChatUnreadSummary | null | undefined, agent: string): string | undefined {
   return summary?.byAgent[agent]?.latestChannelKey;

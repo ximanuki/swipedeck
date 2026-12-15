@@ -1,16 +1,19 @@
-// Item #396 E2E Verification & @2x Screenshot Capture (ephemeral 127.0.0.1:0, isolated fake Orca runner, 0 real Orca CLI calls):
+// Item #396 Round 3 E2E Verification & @2x Screenshot Capture (ephemeral 127.0.0.1:0, isolated fake Orca runner, 0 real Orca CLI calls):
 //   Pillar 1 — Multi-select option ordering parity:
 //     - Card with 4 options where option index 3 (4th item) is recommended:
 //       single-select order === multi-select ON order === multi-select OFF order (zero jumping!)
 //     - Click & keyboard (1, 2, ArrowDown, x) follow exact on-screen display order and deliver exact replyIndex payload
 //     - Untouched single-select card regression check
-//   Pillar 2 — Unread chat count badge (1..9+) + subtle blink / breathing pulse:
-//     - Bottom dock Chat button & upper Bot rail show 1, 2, 3, 9+ badges + live CSS animation progression across frames
-//     - Opening chat clears unread to 0 immediately: badges vanish and animations stop (animationName === "none")
-//     - prefers-reduced-motion: reduce AND body[data-user-motion="off"] stop animations while preserving crisp static badges
-//     - All 15 themes (16 variants, incl. 8-Bit & Terminal 0px badges + steps(2, end)) audited at 393px / 360px / 1440px:
-//       WCAG 2.1 AA >= 4.5:1, 0px overflow, dock height 44-45px
-//   Screenshots (.jade/multiselect-unread-shots/, untracked, core IHDR/IDAT/IEND chunks only, Signal-Red < 1.0%, 0 PII):
+//   Pillar 2 — Clean icon-only unread chat blink (zero numeric badge pills):
+//     - Bottom dock Chat button keeps clean Item #388 silhouette (Option B bubble + 6px dot, zero numeric text)
+//       with synchronized icon & dot blink + delicate micro-pulse ring around the 6px dot
+//     - Upper Bot rail keeps clean Item #375 avatar bottom-right Option B speech bubble (`••`) only (zero numeric pills),
+//       blinking in synchronized rhythm
+//     - Opening chat clears unread to 0 immediately: dot hides, rail bubble removed, and animations stop (animationName === "none")
+//     - prefers-reduced-motion: reduce AND body[data-user-motion="off"] stop animations while preserving crisp static icons/dot
+//     - All 15 themes (16 variants, incl. 8-Bit & Terminal 0px dot + steps(2, end)) audited at 393px / 360px / 1440px:
+//       WCAG 2.1 AA >= 4.5:1, 0px overflow, dock height 44-45px, zero neighbor overlap
+//   Screenshots (SWIPEDECK_MU_SHOTS_DIR or .jade/multiselect-unread-shots/, untracked, core IHDR/IDAT/IEND chunks only, Signal-Red < 1.0%, 0 PII):
 //     - mu01-multiselect-same-order-dark.png (1440x900 @2x)
 //     - mu02-unread-badge-blink-peak-mobile-light.png (393x852 @2x)
 //     - mu03-unread-badge-blink-dim-mobile-light.png (393x852 @2x)
@@ -111,26 +114,26 @@ async function signalRedShare(page: Page, path: string): Promise<number> {
   }, b64);
 }
 
-interface UnreadThemeAudit {
+interface UnreadBlinkThemeAudit {
   id: string;
   overflowPage: number;
   dockBtnOverflow: number;
   dockHeight: number;
-  dockBadgeText: string;
-  dockBadgeRadius: string;
-  dockBadgeBgContrast: number;
-  dockBadgeInkContrast: number;
+  dockBtnText: string;
+  dockDotText: string;
+  dockDotVisible: boolean;
+  dockDotRadius: string;
+  dockDotContrast: number;
+  dockTextContrast: number;
   dockIconAnimName: string;
   dockIconTimingFn: string;
-  railBadgeText: string;
-  railBadgeRadius: string;
-  railBadgeBgContrast: number;
-  railBadgeInkContrast: number;
+  railCountBadgeLen: number;
+  railBubbleContrast: number;
   railBubbleAnimName: string;
   railBubbleTimingFn: string;
 }
 
-async function auditUnreadBadgesInTheme(page: Page, id: string): Promise<UnreadThemeAudit> {
+async function auditUnreadBlinkInTheme(page: Page, id: string): Promise<UnreadBlinkThemeAudit> {
   return page.evaluate((themeId) => {
     const parseColor = (raw: string): [number, number, number, number] => {
       const m = raw.match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
@@ -180,38 +183,35 @@ async function auditUnreadBadgesInTheme(page: Page, id: string): Promise<UnreadT
 
     const chatBtn = document.querySelector<HTMLButtonElement>('[data-testid="dock-chat-btn"]')!;
     const dockIco = chatBtn.querySelector<SVGElement>(".dock-chat-ico")!;
-    const dockBadge = chatBtn.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
+    const dockDot = chatBtn.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
     const dockBg = resolveBg(chatBtn);
-    const dockBadgeStyle = getComputedStyle(dockBadge);
-    const dockBadgeBg = composite(parseColor(dockBadgeStyle.backgroundColor), dockBg);
-    const dockBadgeInk = composite(parseColor(dockBadgeStyle.color), dockBadgeBg);
+    const dockDotStyle = getComputedStyle(dockDot);
+    const dockDotRgb = composite(parseColor(dockDotStyle.backgroundColor), dockBg);
+    const dockTextRgb = composite(parseColor(getComputedStyle(chatBtn).color), dockBg);
 
     const railLed = document.querySelector<HTMLElement>('.led[data-unread="true"]')!;
     const railBubble = railLed.querySelector<HTMLElement>('[data-testid="bot-unread-badge"]')!;
-    const railBadge = railLed.querySelector<HTMLElement>('[data-testid="bot-unread-count"]')!;
     const railBg = resolveBg(railLed);
-    const railBadgeStyle = getComputedStyle(railBadge);
-    const railBadgeBg = composite(parseColor(railBadgeStyle.backgroundColor), railBg);
-    const railBadgeInk = composite(parseColor(railBadgeStyle.color), railBadgeBg);
+    const railBubbleStyle = getComputedStyle(railBubble);
+    const railBubbleRgb = composite(parseColor(railBubbleStyle.color), railBg);
 
     const dockIcoStyle = getComputedStyle(dockIco);
-    const railBubbleStyle = getComputedStyle(railBubble);
 
     return {
       id: themeId,
       overflowPage: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
       dockBtnOverflow: maxBtnOverflow,
       dockHeight: Math.round(dock.getBoundingClientRect().height),
-      dockBadgeText: dockBadge.textContent?.trim() ?? "",
-      dockBadgeRadius: dockBadgeStyle.borderRadius,
-      dockBadgeBgContrast: contrast(dockBadgeBg, dockBg),
-      dockBadgeInkContrast: contrast(dockBadgeInk, dockBadgeBg),
+      dockBtnText: chatBtn.textContent?.trim() ?? "",
+      dockDotText: dockDot.textContent?.trim() ?? "",
+      dockDotVisible: !dockDot.hidden && dockDotStyle.display !== "none",
+      dockDotRadius: dockDotStyle.borderRadius,
+      dockDotContrast: contrast(dockDotRgb, dockBg),
+      dockTextContrast: contrast(dockTextRgb, dockBg),
       dockIconAnimName: dockIcoStyle.animationName,
       dockIconTimingFn: dockIcoStyle.animationTimingFunction,
-      railBadgeText: railBadge.textContent?.trim() ?? "",
-      railBadgeRadius: railBadgeStyle.borderRadius,
-      railBadgeBgContrast: contrast(railBadgeBg, railBg),
-      railBadgeInkContrast: contrast(railBadgeInk, railBadgeBg),
+      railCountBadgeLen: document.querySelectorAll('[data-testid="bot-unread-count"], .led-unread-count').length,
+      railBubbleContrast: contrast(railBubbleRgb, railBg),
       railBubbleAnimName: railBubbleStyle.animationName,
       railBubbleTimingFn: railBubbleStyle.animationTimingFunction,
     };
@@ -220,15 +220,13 @@ async function auditUnreadBadgesInTheme(page: Page, id: string): Promise<UnreadT
 
 interface ClearanceMetrics {
   dockIconUncoveredRatio: number;
-  dockBadgeToLabelPx: number;
-  dockPulseToLabelPx: number;
-  dockPulseTopMarginPx: number;
+  dockDotToLabelPx: number;
+  dockRingToLabelPx: number;
+  dockRingTopMarginPx: number;
   railBots: Array<{
     bot: string;
-    bubbleToBadgePx: number;
-    bubbleToPulsePx: number;
-    badgeToNamePx: number;
-    pulseToNamePx: number;
+    orangeDotClearancePx: number;
+    bubbleToNamePx: number;
   }>;
 }
 
@@ -237,53 +235,42 @@ async function measureMobileClearance(page: Page): Promise<ClearanceMetrics> {
     const dock = document.getElementById("dock")!.getBoundingClientRect();
     const chatBtn = document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')!;
     const ico = chatBtn.querySelector<SVGElement>(".dock-chat-ico")!.getBoundingClientRect();
-    const badge = chatBtn.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
-    const badgeRect = badge.getBoundingClientRect();
-    const labelRect = chatBtn.querySelector<HTMLElement>(".dock-chat-label")!.getBoundingClientRect();
-    const dockWide = badge.dataset.wide === "true";
-    // Max horizontal spread of ::after ring: inset -0.5px + (width * (scaleX - 1) / 2)
-    // Normal scaleX = 1.30 (max), wide scaleX = 1.22 (max)
-    const dockRingSpreadX = 0.5 + (badgeRect.width * ((dockWide ? 1.22 : 1.30) - 1)) / 2;
-    const dockRingSpreadY = 0.5 + (badgeRect.height * (1.30 - 1)) / 2;
+    const dot = chatBtn.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!.getBoundingClientRect();
+    const label = chatBtn.querySelector<HTMLElement>(".dock-chat-label")!.getBoundingClientRect();
+    // 6px dot ::after ring max spread: inset -1px + (6 * (1.58 - 1) / 2) = 2.74px
+    const dotRingSpread = 1 + (dot.width * (1.58 - 1)) / 2;
 
     const railBots = [...document.querySelectorAll<HTMLElement>('.led[data-unread="true"]')].map((led) => {
       const bot = (led.getAttribute("data-testid") ?? "").replace(/^bot-led-/, "");
       const bubble = led.querySelector<HTMLElement>('[data-testid="bot-unread-badge"]')!.getBoundingClientRect();
-      const cntEl = led.querySelector<HTMLElement>('[data-testid="bot-unread-count"]')!;
-      const cnt = cntEl.getBoundingClientRect();
+      const orangeDot = led.querySelector<HTMLElement>(".dot")?.getBoundingClientRect();
       const name = led.querySelector<HTMLElement>(".name")!.getBoundingClientRect();
-      const wide = cntEl.dataset.wide === "true";
-      const ringSpreadX = 0.5 + (cnt.width * ((wide ? 1.22 : 1.30) - 1)) / 2;
       return {
         bot,
-        bubbleToBadgePx: Math.round((cnt.left - bubble.right) * 10) / 10,
-        bubbleToPulsePx: Math.round((cnt.left - ringSpreadX - bubble.right) * 10) / 10,
-        badgeToNamePx: Math.round((name.left - cnt.right) * 10) / 10,
-        pulseToNamePx: Math.round((name.left - (cnt.right + ringSpreadX)) * 10) / 10,
+        orangeDotClearancePx: orangeDot && orangeDot.width > 0 ? Math.round((bubble.top - orangeDot.bottom) * 10) / 10 : 99,
+        bubbleToNamePx: Math.round((name.left - bubble.right) * 10) / 10,
       };
     });
 
     return {
-      dockIconUncoveredRatio: Math.round(((badgeRect.left - ico.left) / ico.width) * 1000) / 1000,
-      dockBadgeToLabelPx: Math.round((labelRect.left - badgeRect.right) * 10) / 10,
-      dockPulseToLabelPx: Math.round((labelRect.left - (badgeRect.right + dockRingSpreadX)) * 10) / 10,
-      dockPulseTopMarginPx: Math.round((badgeRect.top - dockRingSpreadY - dock.top) * 10) / 10,
+      dockIconUncoveredRatio: Math.round(((dot.left - ico.left) / ico.width) * 1000) / 1000,
+      dockDotToLabelPx: Math.round((label.left - dot.right) * 10) / 10,
+      dockRingToLabelPx: Math.round((label.left - (dot.right + dotRingSpread)) * 10) / 10,
+      dockRingTopMarginPx: Math.round((dot.top - dotRingSpread - dock.top) * 10) / 10,
       railBots,
     };
   });
 }
 
 function assertMobileClearance(m: ClearanceMetrics, stage: string): void {
-  assert.ok(m.dockIconUncoveredRatio >= 0.58, `${stage}: dock speech-bubble uncovered ratio ${m.dockIconUncoveredRatio} < 0.58`);
-  assert.ok(m.dockBadgeToLabelPx >= 5.0, `${stage}: dock badge->label gap ${m.dockBadgeToLabelPx}px < 5.0px`);
-  assert.ok(m.dockPulseToLabelPx >= 3.0, `${stage}: dock max-pulse->label gap ${m.dockPulseToLabelPx}px < 3.0px`);
-  assert.ok(m.dockPulseTopMarginPx >= 0, `${stage}: dock max-pulse clipped top (${m.dockPulseTopMarginPx}px)`);
+  assert.ok(m.dockIconUncoveredRatio >= 0.72, `${stage}: dock speech-bubble uncovered ratio ${m.dockIconUncoveredRatio} < 0.72`);
+  assert.ok(m.dockDotToLabelPx >= 5.0, `${stage}: dock dot->label gap ${m.dockDotToLabelPx}px < 5.0px`);
+  assert.ok(m.dockRingToLabelPx >= 2.5, `${stage}: dock max-ring->label gap ${m.dockRingToLabelPx}px < 2.5px`);
+  assert.ok(m.dockRingTopMarginPx >= 0, `${stage}: dock max-ring clipped top (${m.dockRingTopMarginPx}px)`);
   assert.ok(m.railBots.length >= 1, `${stage}: expected >= 1 unread rail bot`);
   for (const rb of m.railBots) {
-    assert.ok(rb.bubbleToBadgePx >= 4.0, `${stage} (${rb.bot}): bubble->badge gap ${rb.bubbleToBadgePx}px < 4.0px`);
-    assert.ok(rb.bubbleToPulsePx >= 2.0, `${stage} (${rb.bot}): bubble->max-pulse gap ${rb.bubbleToPulsePx}px < 2.0px`);
-    assert.ok(rb.badgeToNamePx >= 4.5, `${stage} (${rb.bot}): badge->name gap ${rb.badgeToNamePx}px < 4.5px`);
-    assert.ok(rb.pulseToNamePx >= 2.5, `${stage} (${rb.bot}): max-pulse->name gap ${rb.pulseToNamePx}px < 2.5px`);
+    assert.ok(rb.orangeDotClearancePx >= 2.0, `${stage} (${rb.bot}): orange dot->bubble clearance ${rb.orangeDotClearancePx}px < 2.0px`);
+    assert.ok(rb.bubbleToNamePx >= 2.5, `${stage} (${rb.bot}): bubble->name gap ${rb.bubbleToNamePx}px < 2.5px`);
   }
 }
 
@@ -444,7 +431,7 @@ async function main(): Promise<void> {
     browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--disable-gpu"] });
 
     // =========================================================================
-    // PART 1: Unread Badge (1, 2, 3, 9+) + Live Blink Progression + Screenshots
+    // PART 1: Icon-only Unread Blink + Live Oscillation + Mobile Screenshots
     // =========================================================================
     const mobileCtx = await browser.newContext({
       viewport: { width: 393, height: 852 },
@@ -470,9 +457,8 @@ async function main(): Promise<void> {
       w.swipedeckPrefs?.set({ scheme: "ink", mode: "light" }, { animate: false });
     });
     await page.evaluate(() => document.fonts.ready);
-    await sleep(150);
+    await sleep(120);
 
-    // Helper to trigger an owner message + bot replies via API + fake runner
     const csrf = await page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="swipedeck-token"]')?.content ?? "");
     const getChannelKey = async (agent: string): Promise<string> => {
       const res = await page.evaluate(
@@ -506,54 +492,68 @@ async function main(): Promise<void> {
     const atlasChKey = await getChannelKey(ATLAS);
     const relayChKey = await getChannelKey(RELAY);
 
-    // --- Stage A: 1 unread on RelayBot ---
+    // Send unread replies to BOTH AtlasBot and RelayBot
     await sendOwnerMsg(RELAY, relayChKey, "ビルド状況を確認お願いします");
     entriesByChat[relayChatId]!.push({ kind: "message", role: "assistant", text: "ビルド完了しました。" });
-    await app.chatUnread.syncPendingOrca({ force: true });
-
-    await page.waitForFunction(() => {
-      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
-      const railBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
-      return dockBadge?.textContent?.trim() === "1" && railBadge?.textContent?.trim() === "1";
-    }, { timeout: 6_000 });
-
-    const ariaJa1 = await page.getAttribute('[data-testid="dock-chat-btn"]', "aria-label");
-    assert.ok(ariaJa1?.includes("1"), `JA dock aria-label should include unread count 1 (got: ${ariaJa1})`);
-
-    // --- Stage B: 2 unread on RelayBot + 1 unread on AtlasBot (total = 3) ---
-    await sendOwnerMsg(RELAY, relayChKey, "テストログも送れますか？");
-    entriesByChat[relayChatId]!.push({ kind: "message", role: "assistant", text: "テストは全件通過しています。" });
     await sendOwnerMsg(ATLAS, atlasChKey, "カナリア設定の差分ありますか？");
     entriesByChat[atlasChatId]!.push({ kind: "message", role: "assistant", text: "設定差分はゼロで準備完了です。" });
     await app.chatUnread.syncPendingOrca({ force: true });
 
     await page.waitForFunction(() => {
-      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
-      const rBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
-      const aBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-count"]');
-      return dockBadge?.textContent?.trim() === "3" && rBadge?.textContent?.trim() === "2" && aBadge?.textContent?.trim() === "1";
+      const btn = document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]');
+      const dot = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
+      const aBubble = document.querySelector('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-badge"]');
+      const rBubble = document.querySelector('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
+      return btn?.dataset.unread === "true" && !!dot && !dot.hidden && !!aBubble && !!rBubble;
     }, { timeout: 6_000 });
 
-    // Verify real CSS animation names & multi-frame opacity progression (proving blink/breathing pulse is active)
+    // Verify ZERO numeric count pills exist on dock or Bot rail (clean icon-only blink!)
+    const noPills = await page.evaluate(() => {
+      const chatBtn = document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')!;
+      const dot = chatBtn.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
+      return {
+        chatBtnText: chatBtn.textContent?.trim() ?? "",
+        dotText: dot.textContent?.trim() ?? "",
+        railCountBadges: document.querySelectorAll('[data-testid="bot-unread-count"], .led-unread-count').length,
+        ariaJa: chatBtn.getAttribute("aria-label") ?? "",
+      };
+    });
+    assert.equal(noPills.chatBtnText, "チャット", `dock chat button must show clean label without numeric pill (got: ${noPills.chatBtnText})`);
+    assert.equal(noPills.dotText, "", "dock unread dot must carry zero numeric text");
+    assert.equal(noPills.railCountBadges, 0, "Bot rail must have zero numeric unread pills");
+    assert.ok(noPills.ariaJa.includes("2"), `JA aria-label keeps accessible unread count (got: ${noPills.ariaJa})`);
+
+    // Reload cleanly so dock & rail blink animations start in lockstep phase
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector("body[data-ready] #card:visible");
+    await page.waitForFunction(() => {
+      const btn = document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]');
+      const rBubble = document.querySelector('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
+      return btn?.dataset.unread === "true" && !!rBubble;
+    }, { timeout: 6_000 });
+    await page.evaluate(() => document.fonts.ready);
+
+    // Assert zero overlap & generous clearance on Mobile 393px
+    const clearance = await measureMobileClearance(page);
+    assertMobileClearance(clearance, "mobile-393-icon-blink");
+
+    // Verify real CSS animation names & multi-frame opacity oscillation
     const animProbe = await page.evaluate(async () => {
       const dockIco = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico')!;
-      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
+      const dockDot = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
       const railBubble = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]')!;
-      const railBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]')!;
       const dockIcoSamples: number[] = [];
       const railBubbleSamples: number[] = [];
-      for (let i = 0; i < 26; i++) {
+      for (let i = 0; i < 24; i++) {
         dockIcoSamples.push(parseFloat(getComputedStyle(dockIco).opacity));
         railBubbleSamples.push(parseFloat(getComputedStyle(railBubble).opacity));
         await new Promise((r) => setTimeout(r, 65));
       }
       return {
         dockIcoAnim: getComputedStyle(dockIco).animationName,
-        dockBadgeAnim: getComputedStyle(dockBadge).animationName,
-        dockRingAnim: getComputedStyle(dockBadge, "::after").animationName,
+        dockDotAnim: getComputedStyle(dockDot).animationName,
+        dockRingAnim: getComputedStyle(dockDot, "::after").animationName,
         railBubbleAnim: getComputedStyle(railBubble).animationName,
-        railBadgeAnim: getComputedStyle(railBadge).animationName,
-        railRingAnim: getComputedStyle(railBadge, "::after").animationName,
         dockMinOp: Math.min(...dockIcoSamples),
         dockMaxOp: Math.max(...dockIcoSamples),
         railMinOp: Math.min(...railBubbleSamples),
@@ -561,29 +561,13 @@ async function main(): Promise<void> {
       };
     });
     assert.notEqual(animProbe.dockIcoAnim, "none", "dock chat icon must animate when unread");
-    assert.notEqual(animProbe.dockBadgeAnim, "none", "dock unread badge must animate when unread");
-    assert.notEqual(animProbe.dockRingAnim, "none", "dock unread pulse ring must animate when unread");
+    assert.notEqual(animProbe.dockDotAnim, "none", "dock unread dot must animate when unread");
+    assert.notEqual(animProbe.dockRingAnim, "none", "dock unread dot micro-ring must animate when unread");
     assert.notEqual(animProbe.railBubbleAnim, "none", "rail unread bubble must animate when unread");
-    assert.notEqual(animProbe.railBadgeAnim, "none", "rail unread count badge must animate when unread");
-    assert.notEqual(animProbe.railRingAnim, "none", "rail unread pulse ring must animate when unread");
     assert.ok(animProbe.dockMaxOp - animProbe.dockMinOp >= 0.25, `dock icon opacity must oscillate (min=${animProbe.dockMinOp}, max=${animProbe.dockMaxOp})`);
     assert.ok(animProbe.railMaxOp - animProbe.railMinOp >= 0.25, `rail bubble opacity must oscillate (min=${animProbe.railMinOp}, max=${animProbe.railMaxOp})`);
 
-    // Reload cleanly so dock & rail pulse animations start in exact lockstep phase for mu02 / mu03
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page.waitForSelector("body[data-ready] #card:visible");
-    await page.waitForFunction(() => {
-      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
-      const rBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
-      return dockBadge?.textContent?.trim() === "3" && rBadge?.textContent?.trim() === "2";
-    }, { timeout: 6_000 });
-    await page.evaluate(() => document.fonts.ready);
-
-    // Assert zero overlap & generous clearance on Mobile 393px (Stage B: single-digit badges 1, 2, 3)
-    const clearanceStageB = await measureMobileClearance(page);
-    assertMobileClearance(clearanceStageB, "mobile-393-stageB");
-
-    // Capture mu02 (blink peak phase, dock & rail in lockstep) & mu03 (dim + expanding pulse bloom phase) on Mobile 393x852 Light @2x
+    // Capture mu02 (blink peak phase, dock & rail in lockstep) & mu03 (blink dim + micro-pulse phase) on Mobile 393x852 Light @2x
     await page.waitForFunction(() => {
       const ico = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico');
       const rb = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
@@ -599,12 +583,12 @@ async function main(): Promise<void> {
     await page.waitForFunction(() => {
       const ico = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico');
       const rb = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
-      const ring = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
-      if (!ico || !rb || !ring) return false;
+      const dot = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
+      if (!ico || !rb || !dot) return false;
       const icoOp = parseFloat(getComputedStyle(ico).opacity);
       const rbOp = parseFloat(getComputedStyle(rb).opacity);
-      const ringOp = parseFloat(getComputedStyle(ring, "::after").opacity);
-      return icoOp <= 0.56 && rbOp <= 0.60 && ringOp >= 0.45;
+      const ringOp = parseFloat(getComputedStyle(dot, "::after").opacity);
+      return icoOp <= 0.56 && rbOp <= 0.58 && ringOp >= 0.42;
     }, { timeout: 6_000 });
     const p3 = join(SHOTS, "mu03-unread-badge-blink-dim-mobile-light.png");
     assert.deepEqual(saveCleanPng(p3, await page.screenshot({ type: "png", animations: "allow" })), { width: 786, height: 1704 });
@@ -612,23 +596,7 @@ async function main(): Promise<void> {
     assert.ok(red3 < 0.01, `mu03 Signal-Red ${(red3 * 100).toFixed(3)}% >= 1.0%`);
     redRatios["mu03"] = `${(red3 * 100).toFixed(3)}%`;
 
-    // --- Stage C: 10+ unread (RelayBot = 10 -> "9+", AtlasBot = 2 -> "2", dock total = 12 -> "9+") ---
-    await sendOwnerMsg(ATLAS, atlasChKey, "もう1点確認です");
-    entriesByChat[atlasChatId]!.push({ kind: "message", role: "assistant", text: "こちらも問題ありません。" });
-    for (let k = 1; k <= 8; k++) {
-      await sendOwnerMsg(RELAY, relayChKey, `チェック項目 #${k} の結果を教えてください`);
-      entriesByChat[relayChatId]!.push({ kind: "message", role: "assistant", text: `チェック項目 #${k} 通過しました。` });
-    }
-    await app.chatUnread.syncPendingOrca({ force: true });
-
-    await page.waitForFunction(() => {
-      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
-      const rBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
-      const aBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-count"]');
-      return dockBadge?.textContent?.trim() === "9+" && rBadge?.textContent?.trim() === "9+" && aBadge?.textContent?.trim() === "2";
-    }, { timeout: 6_000 });
-
-    // Switch to Dark & reload cleanly so dock (9+) & rail (2 / 9+) pulse rings bloom in lockstep for mu04!
+    // Capture mu04: Mobile 393x852 Dark @2x with clean blinking icons in lockstep peak-contrast phase
     await page.evaluate(() => {
       const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme: string; mode: string }, opts?: { animate?: boolean }) => void } };
       w.swipedeckPrefs?.set({ scheme: "ink", mode: "dark" }, { animate: false });
@@ -636,27 +604,17 @@ async function main(): Promise<void> {
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForSelector("body[data-ready] #card:visible");
     await page.waitForFunction(() => {
-      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
-      const rBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
-      const aBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-count"]');
-      return dockBadge?.textContent?.trim() === "9+" && rBadge?.textContent?.trim() === "9+" && aBadge?.textContent?.trim() === "2";
+      const btn = document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]');
+      const rb = document.querySelector('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
+      return btn?.dataset.unread === "true" && !!rb;
     }, { timeout: 6_000 });
     await page.evaluate(() => document.fonts.ready);
 
-    // Assert zero overlap & generous clearance on Mobile 393px (Stage C: wide "9+" badges on dock & rail)
-    const clearanceStageC = await measureMobileClearance(page);
-    assertMobileClearance(clearanceStageC, "mobile-393-stageC-9plus");
-
-    // Verify dark mode pulse ring opacity is boosted (>= 0.80) and capture mu04 at crisp synchronized pulse bloom
-    const darkRingVar = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--unread-pulse-ring-opacity")));
-    assert.ok(darkRingVar >= 0.80, `dark mode --unread-pulse-ring-opacity expected >= 0.80 (got ${darkRingVar})`);
     await page.waitForFunction(() => {
-      const dockBadge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
-      const railBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]');
-      if (!dockBadge || !railBadge) return false;
-      const dRingOp = parseFloat(getComputedStyle(dockBadge, "::after").opacity);
-      const rRingOp = parseFloat(getComputedStyle(railBadge, "::after").opacity);
-      return dRingOp >= 0.65 && rRingOp >= 0.65;
+      const ico = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico');
+      const rb = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
+      if (!ico || !rb) return false;
+      return parseFloat(getComputedStyle(ico).opacity) >= 0.94 && parseFloat(getComputedStyle(rb).opacity) >= 0.94;
     }, { timeout: 6_000 });
     const p4 = join(SHOTS, "mu04-unread-badge-blink-mobile-dark.png");
     assert.deepEqual(saveCleanPng(p4, await page.screenshot({ type: "png", animations: "allow" })), { width: 786, height: 1704 });
@@ -674,7 +632,7 @@ async function main(): Promise<void> {
       ...surfaces.map((s) => ({ id: s.id, url: `${baseUrl}/?design=${s.id}` })),
     ];
 
-    const audits: UnreadThemeAudit[] = [];
+    const audits: UnreadBlinkThemeAudit[] = [];
     for (const v of variants) {
       await page.goto(v.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector("body[data-ready] #card");
@@ -685,25 +643,27 @@ async function main(): Promise<void> {
           const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme: string; mode: string }, opts?: { animate?: boolean }) => void } };
           w.swipedeckPrefs?.set({ scheme: "ink", mode: m }, { animate: false });
         }, v.mode);
+        await sleep(260);
       }
-      await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')?.textContent?.trim() === "9+", { timeout: 5_000 });
-      await sleep(60);
+      await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')?.dataset.unread === "true", { timeout: 5_000 });
+      await sleep(50);
 
-      const a = await auditUnreadBadgesInTheme(page, v.id);
+      const a = await auditUnreadBlinkInTheme(page, v.id);
       audits.push(a);
       assert.equal(a.overflowPage, 0, `${v.id}: page overflow ${a.overflowPage}px`);
       assert.equal(a.dockBtnOverflow, 0, `${v.id}: dock button overflow ${a.dockBtnOverflow}px`);
       assert.ok(a.dockHeight >= 44 && a.dockHeight <= 46, `${v.id}: dock height ${a.dockHeight}px expected 44-45px`);
-      assert.equal(a.dockBadgeText, "9+", `${v.id}: expected dock badge 9+`);
-      assert.ok(a.dockBadgeBgContrast >= 4.5, `${v.id}: dock badge bg contrast ${a.dockBadgeBgContrast.toFixed(2)} < 4.5`);
-      assert.ok(a.dockBadgeInkContrast >= 4.5, `${v.id}: dock badge ink contrast ${a.dockBadgeInkContrast.toFixed(2)} < 4.5`);
-      assert.ok(a.railBadgeBgContrast >= 4.5, `${v.id}: rail badge bg contrast ${a.railBadgeBgContrast.toFixed(2)} < 4.5`);
-      assert.ok(a.railBadgeInkContrast >= 4.5, `${v.id}: rail badge ink contrast ${a.railBadgeInkContrast.toFixed(2)} < 4.5`);
+      assert.equal(a.dockBtnText, "チャット", `${v.id}: dock button must have clean チャット label`);
+      assert.equal(a.dockDotText, "", `${v.id}: dock dot must have zero numeric text`);
+      assert.equal(a.dockDotVisible, true, `${v.id}: dock unread dot must be visible`);
+      assert.equal(a.railCountBadgeLen, 0, `${v.id}: zero numeric pills on Bot rail`);
+      assert.ok(a.dockTextContrast >= 4.5, `${v.id}: dock chat text contrast ${a.dockTextContrast.toFixed(2)} < 4.5`);
+      assert.ok(a.dockDotContrast >= 4.5, `${v.id}: dock unread dot contrast ${a.dockDotContrast.toFixed(2)} < 4.5`);
+      assert.ok(a.railBubbleContrast >= 4.5, `${v.id}: rail unread bubble contrast ${a.railBubbleContrast.toFixed(2)} < 4.5`);
       assert.notEqual(a.dockIconAnimName, "none", `${v.id}: dock icon animation must run`);
       assert.notEqual(a.railBubbleAnimName, "none", `${v.id}: rail bubble animation must run`);
       if (v.id === "eight" || v.id === "terminal") {
-        assert.equal(a.dockBadgeRadius, "0px", `${v.id}: dock unread badge must be 0px sharp`);
-        assert.equal(a.railBadgeRadius, "0px", `${v.id}: rail unread badge must be 0px sharp`);
+        assert.equal(a.dockDotRadius, "0px", `${v.id}: dock unread dot must be 0px sharp`);
         assert.match(a.dockIconTimingFn, /^steps\(2(?:,\s*(?:end|jump-end))?\)$/, `${v.id}: dock icon must use steps(2, end) (got ${a.dockIconTimingFn})`);
         assert.match(a.railBubbleTimingFn, /^steps\(2(?:,\s*(?:end|jump-end))?\)$/, `${v.id}: rail bubble must use steps(2, end) (got ${a.railBubbleTimingFn})`);
       }
@@ -714,9 +674,9 @@ async function main(): Promise<void> {
     for (const design of ["standard", "eight", "terminal"] as const) {
       await page.goto(`${baseUrl}/?design=${design}`, { waitUntil: "domcontentloaded" });
       await page.waitForSelector("body[data-ready] #card");
-      await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')?.textContent?.trim() === "9+", { timeout: 5_000 });
+      await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')?.dataset.unread === "true", { timeout: 5_000 });
       await sleep(50);
-      const na = await auditUnreadBadgesInTheme(page, `narrow-360-${design}`);
+      const na = await auditUnreadBlinkInTheme(page, `narrow-360-${design}`);
       assert.equal(na.overflowPage, 0, `360px ${design}: page overflow ${na.overflowPage}px`);
       assert.equal(na.dockBtnOverflow, 0, `360px ${design}: dock btn overflow ${na.dockBtnOverflow}px`);
     }
@@ -727,34 +687,29 @@ async function main(): Promise<void> {
     await page.setViewportSize({ width: 393, height: 852 });
     await page.goto(`${baseUrl}/?design=standard`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector("body[data-ready] #card");
-    await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')?.textContent?.trim() === "9+", { timeout: 5_000 });
+    await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')?.dataset.unread === "true", { timeout: 5_000 });
 
     await page.evaluate(() => { document.body.dataset.userMotion = "off"; });
     await sleep(50);
     const motionOffCheck = await page.evaluate(() => {
       const ico = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico')!;
-      const badge = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
+      const dot = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
       const railBubble = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]')!;
-      const railBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]')!;
       return {
         icoAnim: getComputedStyle(ico).animationName,
-        badgeAnim: getComputedStyle(badge).animationName,
-        ringAnim: getComputedStyle(badge, "::after").animationName,
+        dotAnim: getComputedStyle(dot).animationName,
+        ringAnim: getComputedStyle(dot, "::after").animationName,
         railBubbleAnim: getComputedStyle(railBubble).animationName,
-        railBadgeAnim: getComputedStyle(railBadge).animationName,
-        railRingAnim: getComputedStyle(railBadge, "::after").animationName,
-        badgeVisible: !badge.hidden && badge.textContent?.trim() === "9+",
-        railBadgeVisible: railBadge.textContent?.trim() === "9+",
+        dotVisible: !dot.hidden && parseFloat(getComputedStyle(dot).opacity) === 1,
+        railBubbleVisible: parseFloat(getComputedStyle(railBubble).opacity) === 1,
       };
     });
     assert.equal(motionOffCheck.icoAnim, "none", "userMotion=off must stop dock icon animation");
-    assert.equal(motionOffCheck.badgeAnim, "none", "userMotion=off must stop dock badge animation");
+    assert.equal(motionOffCheck.dotAnim, "none", "userMotion=off must stop dock dot animation");
     assert.equal(motionOffCheck.ringAnim, "none", "userMotion=off must stop dock pulse ring");
     assert.equal(motionOffCheck.railBubbleAnim, "none", "userMotion=off must stop rail bubble animation");
-    assert.equal(motionOffCheck.railBadgeAnim, "none", "userMotion=off must stop rail badge animation");
-    assert.equal(motionOffCheck.railRingAnim, "none", "userMotion=off must stop rail pulse ring");
-    assert.equal(motionOffCheck.badgeVisible, true, "userMotion=off must keep dock unread badge visible");
-    assert.equal(motionOffCheck.railBadgeVisible, true, "userMotion=off must keep rail unread badge visible");
+    assert.equal(motionOffCheck.dotVisible, true, "userMotion=off must keep static unread dot visible");
+    assert.equal(motionOffCheck.railBubbleVisible, true, "userMotion=off must keep static rail bubble visible");
 
     const reducedCtx = await browser.newContext({
       viewport: { width: 393, height: 852 },
@@ -766,30 +721,25 @@ async function main(): Promise<void> {
     const rPage = await reducedCtx.newPage();
     await rPage.goto(`${baseUrl}/?design=standard`, { waitUntil: "domcontentloaded" });
     await rPage.waitForSelector("body[data-ready] #card");
-    await rPage.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')?.textContent?.trim() === "9+", { timeout: 5_000 });
+    await rPage.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')?.dataset.unread === "true", { timeout: 5_000 });
     const reducedMediaCheck = await rPage.evaluate(() => {
       const chatBtn = document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')!;
       const ico = chatBtn.querySelector<SVGElement>(".dock-chat-ico")!;
-      const badge = chatBtn.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
+      const dot = chatBtn.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')!;
       const railBubble = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]')!;
-      const railBadge = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-count"]')!;
       return {
         ariaEn: chatBtn.getAttribute("aria-label") ?? "",
         icoAnim: getComputedStyle(ico).animationName,
-        badgeAnim: getComputedStyle(badge).animationName,
+        dotAnim: getComputedStyle(dot).animationName,
         railBubbleAnim: getComputedStyle(railBubble).animationName,
-        railBadgeAnim: getComputedStyle(railBadge).animationName,
-        badgeText: badge.textContent?.trim() ?? "",
-        railBadgeText: railBadge.textContent?.trim() ?? "",
+        dotVisible: !dot.hidden,
       };
     });
-    assert.ok(reducedMediaCheck.ariaEn.includes("12") && /unread/i.test(reducedMediaCheck.ariaEn), `EN aria-label should include 12 unread (got: ${reducedMediaCheck.ariaEn})`);
+    assert.ok(reducedMediaCheck.ariaEn.includes("2") && /unread/i.test(reducedMediaCheck.ariaEn), `EN aria-label should include 2 unread (got: ${reducedMediaCheck.ariaEn})`);
     assert.equal(reducedMediaCheck.icoAnim, "none", "prefers-reduced-motion must stop dock icon animation");
-    assert.equal(reducedMediaCheck.badgeAnim, "none", "prefers-reduced-motion must stop dock badge animation");
+    assert.equal(reducedMediaCheck.dotAnim, "none", "prefers-reduced-motion must stop dock dot animation");
     assert.equal(reducedMediaCheck.railBubbleAnim, "none", "prefers-reduced-motion must stop rail bubble animation");
-    assert.equal(reducedMediaCheck.railBadgeAnim, "none", "prefers-reduced-motion must stop rail badge animation");
-    assert.equal(reducedMediaCheck.badgeText, "9+");
-    assert.equal(reducedMediaCheck.railBadgeText, "9+");
+    assert.equal(reducedMediaCheck.dotVisible, true);
     await reducedCtx.close();
 
     // =========================================================================
@@ -817,7 +767,7 @@ async function main(): Promise<void> {
       const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme: string; mode: string }, opts?: { animate?: boolean }) => void } };
       w.swipedeckPrefs?.set({ scheme: "ink", mode: "dark" }, { animate: false });
     });
-    await dPage.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]')?.textContent?.trim() === "9+", { timeout: 5_000 });
+    await dPage.waitForFunction(() => document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]')?.dataset.unread === "true", { timeout: 5_000 });
     await dPage.evaluate(() => document.fonts.ready);
     await sleep(120);
 
@@ -858,16 +808,18 @@ async function main(): Promise<void> {
       { reply: 2, idx: 3, num: "04", label: "夜間メンテナンスで反映" },
     ]);
 
-    // Capture mu01: Desktop 1440x900 @2x Dark (multi-select ON with identical order + recommended #1 + dock & rail unread badges)
-    await dPage.locator('[data-testid="opt-check-3"]').click(); // visually check #1 (recommended, replyIndex=3)
+    // Capture mu01: Desktop 1440x900 @2x Dark (multi-select ON with identical order + recommended #1 + clean blinking unread icons)
+    await dPage.locator('[data-testid="opt-check-3"]').click();
     await dPage.waitForFunction(() => document.querySelector('[data-testid="opt-check-3"]')?.getAttribute("aria-checked") === "true");
     await dPage.waitForFunction(() => {
       const ico = document.querySelector<SVGElement>('[data-testid="dock-chat-btn"] .dock-chat-ico');
-      return !!ico && parseFloat(getComputedStyle(ico).opacity) >= 0.90;
-    }, { timeout: 5_000 });
-    const dAudit = await auditUnreadBadgesInTheme(dPage, "desktop-1440-dark");
+      const rb = document.querySelector<HTMLElement>('[data-testid="bot-led-RelayBot"] [data-testid="bot-unread-badge"]');
+      return !!ico && !!rb && parseFloat(getComputedStyle(ico).opacity) >= 0.92 && parseFloat(getComputedStyle(rb).opacity) >= 0.92;
+    }, { timeout: 6_000 });
+    const dAudit = await auditUnreadBlinkInTheme(dPage, "desktop-1440-dark");
     assert.equal(dAudit.overflowPage, 0, `desktop 1440 overflow: ${dAudit.overflowPage}px`);
     assert.equal(dAudit.dockBtnOverflow, 0, `desktop 1440 dock btn overflow: ${dAudit.dockBtnOverflow}px`);
+    assert.equal(dAudit.railCountBadgeLen, 0, "desktop 1440 must have zero numeric unread pills");
     const p1 = join(SHOTS, "mu01-multiselect-same-order-dark.png");
     assert.deepEqual(saveCleanPng(p1, await dPage.screenshot({ type: "png", animations: "allow" })), { width: 2880, height: 1800 });
     const red1 = await signalRedShare(dPage, p1);
@@ -888,7 +840,7 @@ async function main(): Promise<void> {
     await dPage.waitForSelector("[data-select=multi]");
     await dPage.keyboard.press("1");
     await dPage.keyboard.press("2");
-    await dPage.keyboard.press("ArrowDown"); // from idx 1 -> idx 2 (replyIndex=1)
+    await dPage.keyboard.press("ArrowDown");
     await dPage.keyboard.press("x");
     const afterKeys3 = await dPage.evaluate(() =>
       [...document.querySelectorAll('[data-testid^="opt-check-"]')]
@@ -897,7 +849,6 @@ async function main(): Promise<void> {
     );
     assert.deepEqual(afterKeys3, [3, 0, 1], `keyboard 1,2,ArrowDown,x should check display rows [3,0,1] (got ${JSON.stringify(afterKeys3)})`);
 
-    // Untoggle idx 2 via 'x' so only screen rows 1 & 2 (replyIndex 3 & 0) remain checked, then send!
     await dPage.keyboard.press("x");
     await dPage.locator('[data-testid="card-confirm-btn"]').click();
     await dPage.waitForSelector("#undoToast:not([hidden])");
@@ -926,12 +877,11 @@ async function main(): Promise<void> {
     assert.equal(trailer2.answers[0].multi, undefined);
 
     // =========================================================================
-    // PART 5: Mark Read -> Immediate Badge Disappearance & Animation Stop
+    // PART 5: Mark Read -> Immediate Unread Clear & Animation Stop
     // =========================================================================
-    // Read AtlasBot (2 unread -> 0) and RelayBot (10 unread -> 0)
     await dPage.locator('[data-testid="bot-led-AtlasBot"]').click();
     await dPage.waitForSelector("#agentDialog[open]");
-    await dPage.waitForFunction(() => document.querySelectorAll('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-count"]').length === 0, { timeout: 5_000 });
+    await dPage.waitForFunction(() => document.querySelectorAll('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-badge"]').length === 0, { timeout: 5_000 });
     await dPage.locator("#agentClose").click();
     await dPage.waitForSelector("#agentDialog", { state: "hidden" });
 
@@ -940,8 +890,8 @@ async function main(): Promise<void> {
     await dPage.waitForFunction(() => {
       const btn = document.querySelector<HTMLElement>('[data-testid="dock-chat-btn"]');
       const dot = document.querySelector<HTMLElement>('[data-testid="dock-chat-unread-dot"]');
-      const railBadges = document.querySelectorAll('[data-testid="bot-unread-badge"], [data-testid="bot-unread-count"]').length;
-      return btn?.dataset.unread === "false" && !!dot && dot.hidden && dot.textContent === "" && railBadges === 0;
+      const railBubbles = document.querySelectorAll('[data-testid="bot-unread-badge"]').length;
+      return btn?.dataset.unread === "false" && !!dot && dot.hidden && railBubbles === 0;
     }, { timeout: 5_000 });
 
     const afterReadAnim = await dPage.evaluate(() => {
@@ -965,10 +915,10 @@ async function main(): Promise<void> {
     ]);
 
     const minContrast = Math.min(
-      ...audits.flatMap((a) => [a.dockBadgeBgContrast, a.dockBadgeInkContrast, a.railBadgeBgContrast, a.railBadgeInkContrast]),
+      ...audits.flatMap((a) => [a.dockTextContrast, a.dockDotContrast, a.railBubbleContrast]),
     );
     console.log(
-      `PASS multiselect-order-unread-blink.e2e.ts: Pillar 1 (recommended=3 exact order parity + click/keyboard + payload + single non-regression) & Pillar 2 (1/2/3/9+ dock+rail badges, live blink oscillation dock=${animProbe.dockMinOp.toFixed(2)}..${animProbe.dockMaxOp.toFixed(2)} rail=${animProbe.railMinOp.toFixed(2)}..${animProbe.railMaxOp.toFixed(2)}, clearanceB=${JSON.stringify(clearanceStageB)}, clearanceC=${JSON.stringify(clearanceStageC)}, immediate read stop, reduced-motion & userMotion=off, ${audits.length} themes WCAG min=${minContrast.toFixed(2)}:1, 0px overflow 360/393/1440, 8-Bit/Terminal 0px + steps(2,end), Signal-Red=${JSON.stringify(redRatios)}, 4 @2x PNGs saved to ${SHOTS}).`,
+      `PASS multiselect-order-unread-blink.e2e.ts (Round 3 icon-only blink): Pillar 1 (recommended=3 exact order parity + click/keyboard + payload + single non-regression) & Pillar 2 (zero numeric pills, live blink oscillation dock=${animProbe.dockMinOp.toFixed(2)}..${animProbe.dockMaxOp.toFixed(2)} rail=${animProbe.railMinOp.toFixed(2)}..${animProbe.railMaxOp.toFixed(2)}, clearance=${JSON.stringify(clearance)}, immediate read stop, reduced-motion & userMotion=off, ${audits.length} themes WCAG min=${minContrast.toFixed(2)}:1, 0px overflow 360/393/1440, 8-Bit/Terminal 0px + steps(2,end), Signal-Red=${JSON.stringify(redRatios)}, 4 @2x PNGs saved to ${SHOTS}).`,
     );
   } finally {
     await browser?.close();

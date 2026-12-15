@@ -1,7 +1,6 @@
 // Small deck chrome renderers: the capsule dock state, monochrome Bot filter chips, snooze restore
 // pills, and the QUEUE ZERO panel (including the calm active-work monitor). Strict textContent only.
 
-import { formatUnreadBadge } from "../shared/chat-unread";
 import type { DockChatTarget } from "../shared/dock-chat";
 import type { SummaryActiveWork } from "../shared/types";
 import { avatarImg } from "./avatars";
@@ -24,19 +23,12 @@ export function syncDock(chat: DockChatState, note: string | null): void {
   const dockComment = $("openNoteDock") as HTMLButtonElement;
 
   const canChat = chat.target !== null;
-  const badgeText = formatUnreadBadge(chat.unreadCount);
-  const hasUnread = badgeText.length > 0;
+  const hasUnread = chat.unreadCount > 0;
   dockChat.disabled = !canChat;
   dockChat.setAttribute("aria-disabled", String(!canChat));
   dockChat.dataset.unread = String(hasUnread);
-  if (hasUnread) {
-    dockChat.dataset.unreadCount = String(chat.unreadCount);
-    if (badgeText.length >= 2) dockChat.dataset.unreadWide = "true";
-    else delete dockChat.dataset.unreadWide;
-  } else {
-    delete dockChat.dataset.unreadCount;
-    delete dockChat.dataset.unreadWide;
-  }
+  if (hasUnread) dockChat.dataset.unreadCount = String(chat.unreadCount);
+  else delete dockChat.dataset.unreadCount;
   if (chat.target) {
     dockChat.dataset.targetAgent = chat.target.agent;
     dockChat.dataset.targetReason = chat.target.reason;
@@ -44,18 +36,7 @@ export function syncDock(chat: DockChatState, note: string | null): void {
     delete dockChat.dataset.targetAgent;
     delete dockChat.dataset.targetReason;
   }
-  if (dockChatDot) {
-    dockChatDot.hidden = !hasUnread;
-    dockChatDot.textContent = badgeText;
-    if (hasUnread) {
-      dockChatDot.dataset.count = String(chat.unreadCount);
-      if (badgeText.length >= 2) dockChatDot.dataset.wide = "true";
-      else delete dockChatDot.dataset.wide;
-    } else {
-      delete dockChatDot.dataset.count;
-      delete dockChatDot.dataset.wide;
-    }
-  }
+  if (dockChatDot) dockChatDot.hidden = !hasUnread;
 
   const agentLabel = chat.displayName || chat.target?.agent || "";
   if (!canChat) {

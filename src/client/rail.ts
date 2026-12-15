@@ -5,7 +5,7 @@
 import { resolveBotMotion } from "../shared/rail-motion";
 import { agentUnreadCount, type ChatUnreadSummary } from "../shared/chat-unread";
 import { avatarImg, avatarUrl, resolveAgentDisplayName } from "./avatars";
-import { createUnreadBubbleBadge, createUnreadCountBadge } from "./chat-unread";
+import { createUnreadBubbleBadge } from "./chat-unread";
 import { $ } from "./dom";
 import { getLocale, t } from "./i18n";
 import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
@@ -157,8 +157,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = displayName;
-    if (unreadN > 0) b.append(face, createUnreadCountBadge(unreadN), name);
-    else b.append(face, name);
+    b.append(face, name);
     if (n > 0 || isSelected) {
       const c = document.createElement("span");
       c.className = "cnt";

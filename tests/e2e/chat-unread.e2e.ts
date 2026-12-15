@@ -386,9 +386,7 @@ async function main(): Promise<void> {
     const baselineLayout = await page.evaluate(() => {
       const ledbar = document.getElementById("ledbar")!;
       const dock = document.getElementById("dock")!;
-      const dockBtns = [...document.querySelectorAll<HTMLElement>(".dock .dock-btn")].map(
-        (b) => b.querySelector<HTMLElement>(".dock-chat-label")?.textContent?.trim() ?? b.textContent?.trim() ?? "",
-      );
+      const dockBtns = [...document.querySelectorAll<HTMLElement>(".dock .dock-btn")].map((b) => b.textContent?.trim() ?? "");
       const card = document.getElementById("card")!;
       const cta = card.querySelector<HTMLElement>("[data-testid=card-confirm-btn]")!;
       const cardRect = card.getBoundingClientRect();
@@ -459,9 +457,7 @@ async function main(): Promise<void> {
       const badge = document.querySelector<HTMLElement>('[data-testid="bot-led-AtlasBot"] [data-testid="bot-unread-badge"]')!;
       const dot = document.querySelector<HTMLElement>('[data-testid="bot-led-AtlasBot"] .dot')!;
       const dock = document.getElementById("dock")!;
-      const dockBtns = [...document.querySelectorAll<HTMLElement>(".dock .dock-btn")].map(
-        (b) => b.querySelector<HTMLElement>(".dock-chat-label")?.textContent?.trim() ?? b.textContent?.trim() ?? "",
-      );
+      const dockBtns = [...document.querySelectorAll<HTMLElement>(".dock .dock-btn")].map((b) => b.textContent?.trim() ?? "");
       const card = document.getElementById("card")!;
       const cta = card.querySelector<HTMLElement>("[data-testid=card-confirm-btn]")!;
       const bs = getComputedStyle(badge);

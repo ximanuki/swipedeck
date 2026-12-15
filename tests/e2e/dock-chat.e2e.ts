@@ -198,7 +198,7 @@ async function auditDockInCurrentTheme(page: Page, id: string): Promise<DockThem
       dockBtnOverflow: maxBtnOverflow,
       dockHeight: Math.round(dock.getBoundingClientRect().height),
       dockBtnCount: dockBtns.length,
-      chatLabel: chatBtn.querySelector<HTMLElement>(".dock-chat-label")?.textContent?.trim() ?? chatBtn.textContent?.trim() ?? "",
+      chatLabel: chatBtn.textContent?.trim() ?? "",
       chatTextContrast,
       unreadDotVisible: dotVisible,
       unreadDotContrast,
