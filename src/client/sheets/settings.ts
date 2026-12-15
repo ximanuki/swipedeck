@@ -12,6 +12,7 @@ import { hideSheet, registerSheet, showSheet } from "./base";
 import { getLocale, setLocale, t, type Locale } from "../i18n";
 import { ApiError, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
+import { isAppleMobile, PhoneNotifications } from "../iphone-push";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
@@ -35,6 +36,7 @@ export interface SettingsDeps {
 
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
+let phoneAlerts: PhoneNotifications | undefined;
 let lastProviders: { orca: boolean; inbox: boolean; demo: boolean } | null = null;
 let connectionCheck = 0;
 let lastQrUrl: string | null = null;
@@ -93,6 +95,8 @@ function syncMcpGuide(): void {
 
 function renderLiveQrMeta(reachability: ConnectQrReachability): void {
   lastQrReachability = reachability;
+  const iphoneNote = document.getElementById("qrIphone");
+  if (iphoneNote) iphoneNote.hidden = reachability === "local_only" || !lastQrUrl?.startsWith("https://");
   const pill = document.getElementById("qrLiveStatusPill");
   if (pill) {
     pill.dataset.reachability = reachability;
@@ -433,9 +437,13 @@ export function syncSettingsUi(): void {
   });
   renderProviderStatus();
   const notify = $("settingsNotify");
-  const notifyOn = getNotificationPreference();
-  notify.setAttribute("aria-checked", String(notifyOn));
-  $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
+  if (phoneAlerts) {
+    phoneAlerts.sync(notify as HTMLButtonElement, $("settingsNotifyLabel"), $("phonePushHint"));
+  } else {
+    const notifyOn = getNotificationPreference();
+    notify.setAttribute("aria-checked", String(notifyOn));
+    $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
+  }
   deps.onSettingsSync?.();
 }
 
@@ -494,6 +502,7 @@ async function refreshSettingsStatus(): Promise<void> {
     const health = await fetchHealth();
     if (generation !== connectionCheck) return;
     if (!health.ok) throw new Error("Missing health status");
+    void phoneAlerts?.refresh(health);
     const providers = health.providers as { orca?: boolean; inbox?: boolean } | undefined;
     lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox, demo: health.demoMode === true };
     $("settingsTestCard").hidden = !lastProviders.inbox || lastProviders.demo;
@@ -501,6 +510,7 @@ async function refreshSettingsStatus(): Promise<void> {
   } catch {
     if (generation !== connectionCheck) return;
     lastProviders = null;
+    void phoneAlerts?.refresh(null);
     retry.hidden = false;
   } finally {
     if (generation === connectionCheck) {
@@ -836,8 +846,17 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   };
   $("settingsTestCard").addEventListener("click", () => void receiveCard(false));
   $("tryInbox").addEventListener("click", () => void receiveCard(true));
+  if (isAppleMobile()) {
+    $("settingsNotify").setAttribute("aria-describedby", "phonePushHint");
+    phoneAlerts = new PhoneNotifications(() => phoneAlerts?.sync($("settingsNotify") as HTMLButtonElement,
+      $("settingsNotifyLabel"), $("phonePushHint")));
+  }
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;
+    if (phoneAlerts) {
+      if (await phoneAlerts.toggle()) fx.lockTick();
+      return;
+    }
     const currentlyOn = getNotificationPreference();
     if (currentlyOn) {
       setNotificationPreference(false);

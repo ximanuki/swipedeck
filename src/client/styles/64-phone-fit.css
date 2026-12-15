@@ -1,0 +1,77 @@
+/* Make room for all four directions before yielding up/down to native scroll.
+   Keep user type sizes, all effects, all risk labels and the footer intact. */
+@media (max-width: 899px) and (orientation: portrait) {
+  #app #arena .card .decision-tools:has(> .context-bar) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  #app #arena .card .decision-tools > .context-bar {
+    order: 2;
+    flex: none;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+  }
+  #app #arena .card .decision-tools .context-bar .terms-toggle {
+    min-height: 34px;
+    font-size: calc(12px * var(--font-scale));
+  }
+  #app #arena :is(#card,#cardUnder).dense:has(.direction-set > :nth-child(4)) {
+    gap: 6px;
+  }
+  #app #arena :is(#card,#cardUnder).dense .direction-set:has(> :nth-child(4)) {
+    gap: 4px;
+  }
+  #app #arena :is(#card,#cardUnder).dense .direction-set:has(> :nth-child(4)) .opt {
+    min-height: 44px;
+    padding-block: 5px;
+    row-gap: 2px;
+  }
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)),
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)) .card-scroll {
+    gap: 4px;
+  }
+  #app #arena :is(#card,#cardUnder).tight .direction-set:has(> :nth-child(4)) .opt {
+    padding-block: 3px;
+    row-gap: 1px;
+  }
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)) .l1-row .l1-k {
+    min-width: 2.5em;
+  }
+  /* For a single image, keep the full thumbnail and its hint side by side.
+     Audio players, video controls, PDF badges and galleries have their own layouts. */
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] {
+    min-height: 54px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+  }
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] > :is(img,svg) {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    object-fit: contain;
+  }
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] > .tap-hint {
+    position: static;
+    width: auto;
+    max-width: 44%;
+    flex: none;
+    margin-inline-end: 8px;
+    border: 0;
+    border-radius: var(--r-opt);
+    padding: 4px 7px;
+    color: var(--ink-secondary);
+    background: var(--well);
+    font-size: calc(10.5px * var(--font-scale));
+    line-height: 1.25;
+  }
+}
+
+/* Keep both lines of the canceled-hold feedback inside the confirm button. */
+html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[data-interrupted] .cc-label {
+  white-space: pre-line;
+  text-align: center;
+  line-height: 1.2;
+}

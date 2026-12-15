@@ -178,6 +178,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `GET /api/demo-share/status` | Browser guard | Status of the isolated LAN guest demo share (`{ ok, active, url, svg, expiresAt, remainingSec, lanAvailable, note }`); `403 demo_share_disabled` in `--demo` mode. |
 | `POST /api/demo-share/start` | Browser CSRF | Starts (or reuses) a strictly isolated LAN guest demo listener on `0.0.0.0` (1–60 min, default 30 min) with zero access to Orca, Inbox, lexicon, or media roots. |
 | `POST /api/demo-share/stop` | Browser CSRF | Immediately stops the isolated LAN guest demo listener (`{ ok: true, active: false }`). |
+| `POST /api/web-push` | Browser CSRF and a matching HTTPS origin | Enable or disable this device's Apple Web Push subscription. Enabling requires the current public key from `/api/health`. Returns `{ ok: true }` or `404` if disabled. |
 | `GET /api/events` | Browser guard | Live SSE stream (`connected`, `queue_changed`, `ask_created`, `ask_resolved`, `ping`; max 32 clients) |
 | `GET /api/history?limit=` | Browser guard | Recent answers across Orca & Inbox (`limit` 1..100, default 20) |
 | `GET /api/outcome?requestId=` | Browser guard | Outcome of an answer by its optional idempotency key (`requestId` on `POST /api/decide` / `clarify` / `comment`, `^[A-Za-z0-9_-]{8,64}$`): `{ ok, state: sent \| inflight \| rejected \| failed \| unknown_after_send \| unknown, result?, status?, code?, message? }`. A retry with the same key replays the saved result (`replayed: true`) instead of sending twice; a key reused for another card or action is `409 request_id_conflict`. |
@@ -219,6 +220,14 @@ To triage live Orca bot queues (requires the local `orca` CLI):
 For writing agent questions that render cleanly in SWIPEDECK's 3-layer format — including structured options, code/diff blocks, and the lexicon loop — see [docs/ASKING.md](ASKING.md).
 
 ---
+
+## iPhone Home Screen notifications
+
+Open the private HTTPS inbox in Safari and choose **Share → Add to Home Screen**. Leave **Open as Web App** enabled if shown. Launch from the icon. See the [Japanese setup guide](IPHONE.md).
+
+Optional iOS/iPadOS 16.4+ alerts require `SWIPEDECK_WEB_PUSH_SUBJECT` on the server. Set it to an operator contact such as `mailto:operator@example.com` (replace with your own address) or a public HTTPS contact URL and restart. This contact is disclosed to Apple's push service. Then enable **Arrival notifications** in Settings on the installed device. A page opened in a regular tab cannot subscribe on iOS.
+
+While any device is subscribed, new Inbox/MCP asks trigger a signal and the existing Orca poller can continue without an open tab. It establishes a baseline before reporting new pending requests. The server must remain online. Notifications are best effort and do not acknowledge a question, submit an answer, or resume a stopped agent session. The hosted and local sample decks never enroll devices.
 
 ## Standalone Android App (`android/`)
 

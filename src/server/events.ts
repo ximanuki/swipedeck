@@ -8,9 +8,9 @@
 //   event: ping           keepalive (25 s)         { at }
 //
 // The inbox pushes its changes. Orca has no push channel, so while at least one stream is open and a
-// polled source is active, a cheap fingerprint (bot list + needs-you item numbers) is taken every 10 s
+// polled source is active (or an opted-in background subscription needs updates), a cheap fingerprint (bot list + needs-you item numbers) is taken every 10 s
 // (never overlapping) and a change becomes `queue_changed`. The poller stops as soon as the last
-// stream closes. Streams are capped (SSE_MAX_CLIENTS) and every timer / subscription is released on
+// stream closes unless background monitoring is active. Streams are capped (SSE_MAX_CLIENTS) and every timer / subscription is released on
 // client abort or stream cancel.
 
 import type { ProviderChangeEvent } from "./providers/types";
@@ -52,6 +52,15 @@ export interface EventHubOptions {
 
 export class EventHub {
   private clients = new Set<Client>();
+  private background = false;
+
+  /** Keep the same non-overlapping Orca poller when iOS suspends the last tab. */
+  setBackgroundPolling(enabled: boolean): void {
+    if (this.background === enabled) return;
+    this.background = enabled;
+    if (enabled) this.startShared();
+    else if (!this.clients.size) this.stopShared();
+  }
   private registry: ProviderRegistry;
   private keepaliveMs: number;
   private pollMs: number;
@@ -119,18 +128,18 @@ export class EventHub {
   }
 
   private async pollOnce(gen: number): Promise<void> {
-    if (gen !== this.generation || this.clients.size === 0) return;
+    if (gen !== this.generation || (!this.clients.size && !this.background)) return;
     try {
       const fp = await this.registry.fingerprint();
       if (gen !== this.generation) return;
       if (this.lastFingerprint !== null && fp !== this.lastFingerprint) this.publish({ type: "queue_changed", source: "orca", reason: "poll" });
       this.lastFingerprint = fp;
-      if (this.onPoll) await this.onPoll();
+      if (this.clients.size && this.onPoll) await this.onPoll();
     } catch (e) {
       this.log(`[events] poll failed: ${(e as Error).message.slice(0, 120)}`);
     }
     // Non-overlapping: the next poll is armed only after this one finished.
-    if (gen === this.generation && this.clients.size > 0) this.schedulePoll(gen, this.pollMs);
+    if (gen === this.generation && (this.clients.size > 0 || this.background)) this.schedulePoll(gen, this.pollMs);
   }
 
   /**
@@ -146,7 +155,7 @@ export class EventHub {
       if (keepalive) clearInterval(keepalive);
       keepalive = null;
       signal?.removeEventListener("abort", onAbort);
-      if (client && this.clients.delete(client) && this.clients.size === 0) this.stopShared();
+      if (client && this.clients.delete(client) && this.clients.size === 0 && !this.background) this.stopShared();
       client = null;
     };
     let ctl: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -191,6 +200,7 @@ export class EventHub {
 
   /** Closes every stream (server shutdown, tests). */
   closeAll(): void {
+    this.background = false;
     for (const c of [...this.clients]) c.close();
     this.stopShared();
   }

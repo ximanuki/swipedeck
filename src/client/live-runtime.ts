@@ -9,6 +9,7 @@ import { $ } from "./dom";
 import { getNotificationPreference } from "./feature-utils";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
+import { isAppleMobile } from "./iphone-push";
 import { backoffDelay, LiveEventClient } from "./sse";
 
 export interface CountdownTicker {
@@ -53,7 +54,8 @@ export function updateAppBadge(count: number): void {
 export function notifyArrival(fx: Pick<Fx, "tone">, added: Card[]): void {
   if (!added.length) return;
   fx.tone("tick");
-  if (!getNotificationPreference() || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  // On iOS only the service worker displays notifications, even when the page is open.
+  if (isAppleMobile() || !getNotificationPreference() || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   try {
     new Notification(t("arrival.title"), { body: `${added[0]!.botName}: ${added[0]!.title}`, tag: `swipedeck-${added[0]!.id}` });
   } catch {
@@ -155,6 +157,15 @@ export function bindViewportSync(opts: {
   };
   opts.ledbar.addEventListener("scroll", opts.updateRailFade, { passive: true });
   window.addEventListener("resize", refit);
+  // The safe-area, iOS browser bars and async media can change the available
+  // card height after the initial fit, without a window resize.
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(refit);
+    observer.observe(opts.cardEl);
+  }
+  opts.cardEl.addEventListener("load", (event) => {
+    if (event.target instanceof HTMLImageElement && event.target.closest(".card-scroll")) refit();
+  }, true);
   void document.fonts?.ready.then(refit);
   document.fonts?.addEventListener?.("loadingdone", refit);
 
@@ -192,6 +203,9 @@ export function bindLifecycle(opts: {
   });
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.data?.type === "swipedeck:open-inbox" && event.origin === location.origin) opts.onVisible();
+    });
   }
 }
 

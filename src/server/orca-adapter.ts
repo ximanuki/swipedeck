@@ -498,6 +498,8 @@ function botsSignature(bots: readonly BotStatus[]): string {
 }
 
 export class OrcaAdapter {
+  /** Only pending identities, never bot activity, titles or message text. */
+  onPendingSnapshot?: (ids: ReadonlyMap<string, ReadonlySet<string> | null>) => void;
   private liveBots = new Set<string>();
   /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
   private queueStarted = 0;
@@ -930,6 +932,8 @@ export class OrcaAdapter {
    * also counts as a change.
    */
   async fingerprint(): Promise<string> {
+    const observe = this.onPendingSnapshot;
+    const pending = new Map<string, Set<string> | null>();
     const bots = await this.fetchBots({ bypassCache: true });
     type FpTask = { kind: "list"; bot: BotStatus } | { kind: "ps" };
     const tasks: FpTask[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), { kind: "ps" }];
@@ -942,11 +946,22 @@ export class OrcaAdapter {
       const b = task.bot;
       try {
         const list = await this.fetchBotNeedsYou(b.name);
+        if (observe) {
+          const ids = new Set<string>();
+          for (const item of list.items ?? []) {
+            const n = Number(item.number);
+            if (Number.isInteger(n) && n > 0) ids.add(JSON.stringify([n, item.question?.eventId ?? null]));
+          }
+          pending.set(b.name, ids);
+        }
         return [b.name, b.paused, Number(list.counts?.in_progress ?? 0), (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null, it.lastEventId ?? null])];
       } catch {
+        if (observe) pending.set(b.name, null);
         return [b.name, "error"];
       }
     });
+    // A partial poll must not make every existing ask look new on recovery.
+    if (observe && this.onPendingSnapshot === observe) observe(pending);
     const parts = raw.slice(0, bots.length) as Array<unknown[]>;
     const motionParts = bots.map((b) => {
       if (b.paused || !psMap) return [b.name, false, 0];
