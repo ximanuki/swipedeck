@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var configStore: ServerConfigStore
     private lateinit var notificationPrefs: NotificationPrefsStore
     private lateinit var voiceBridge: AndroidVoiceBridge
+    private lateinit var fullscreenController: WebFullscreenController
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val healthCheckSeq = AtomicInteger(0)
     private val destroyedWebViews = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
@@ -182,6 +183,9 @@ class MainActivity : ComponentActivity() {
 
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
+            if (::fullscreenController.isInitialized && fullscreenController.onBackPressed()) {
+                return
+            }
             if (showQrScanner) {
                 showQrScanner = false
                 return
@@ -284,6 +288,18 @@ class MainActivity : ComponentActivity() {
             },
         )
 
+        fullscreenController = WebFullscreenController(
+            activity = this,
+            onRestoreAppearance = {
+                val effectiveDark = when {
+                    showQrScanner -> true
+                    showSetup -> isSystemNightMode()
+                    else -> isDarkChrome
+                }
+                applySystemBarAppearance(effectiveDark)
+            },
+        )
+
         onBackPressedDispatcher.addCallback(this, backCallback)
 
         setContent {
@@ -366,6 +382,18 @@ class MainActivity : ComponentActivity() {
                                         configuredServerUrlProvider = { activeServerUrl },
                                         callbacks = WebViewCallbacks(
                                             onShowFileChooser = ::launchFileChooser,
+                                            onShowCustomView = { customView, customCallback ->
+                                                if (createdRef != null && webView === createdRef && !isFinishing && !isDestroyed) {
+                                                    fullscreenController.onShowCustomView(customView, customCallback)
+                                                } else {
+                                                    customCallback?.onCustomViewHidden()
+                                                }
+                                            },
+                                            onHideCustomView = {
+                                                if (::fullscreenController.isInitialized) {
+                                                    fullscreenController.onHideCustomView()
+                                                }
+                                            },
                                             onOpenExternalUrl = { uri ->
                                                 if (createdRef != null && webView === createdRef) {
                                                     SwipedeckWebView.openExternally(this@MainActivity, uri)
@@ -496,6 +524,9 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         healthCheckSeq.incrementAndGet()
         ioExecutor.shutdownNow()
+        if (::fullscreenController.isInitialized) {
+            fullscreenController.destroy()
+        }
         webView?.let { releaseWebView(it) }
         pendingFileChooser.cancel()
         super.onDestroy()
@@ -541,6 +572,9 @@ class MainActivity : ComponentActivity() {
 
     private fun releaseWebView(view: WebView) {
         pendingFileChooser.cancel(forOwner = view)
+        if (webView === view && ::fullscreenController.isInitialized) {
+            fullscreenController.onHideCustomView()
+        }
         if (destroyedWebViews.add(view)) {
             view.stopLoading()
             view.removeJavascriptInterface(AndroidVoiceBridge.JS_INTERFACE_NAME)

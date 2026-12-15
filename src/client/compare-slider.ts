@@ -123,6 +123,10 @@ export interface CompareSliderOptions {
   variant: "card" | "fullscreen";
   renderAsset: (asset: MediaAsset) => Element;
   onPctChange?: (pct: number) => void;
+  /** True when the surrounding fullscreen viewer HUD is currently hidden. */
+  isHudHidden?: () => boolean;
+  /** Called on a pure tap (no drag, not on the handle) on the compare image surface. */
+  onTapSurface?: () => void;
   showExpand?: boolean;
 }
 
@@ -213,6 +217,12 @@ export function createCompareSlider(opts: CompareSliderOptions): CompareSliderIn
   applyPct(pct, false);
 
   let activePid: number | null = null;
+  let downX = 0;
+  let downY = 0;
+  let moved = false;
+  let startedOnHandle = false;
+  let deferredJump = false;
+  const TAP_MOVE_LIMIT_PX = 8;
   const updateFromClientX = (clientX: number): void => {
     const rect = root.getBoundingClientRect();
     applyPct(percentFromClientX(clientX, rect.left, rect.width));
@@ -225,6 +235,11 @@ export function createCompareSlider(opts: CompareSliderOptions): CompareSliderIn
     e.stopPropagation();
     e.preventDefault();
     activePid = e.pointerId;
+    downX = e.clientX;
+    downY = e.clientY;
+    moved = false;
+    startedOnHandle = !!target?.closest(".cmp-handle, [role=slider]");
+    deferredJump = Boolean(opts.isHudHidden?.()) && !startedOnHandle;
     beginCompareDrag(e.pointerId);
     root.classList.add("is-dragging");
     try {
@@ -232,22 +247,28 @@ export function createCompareSlider(opts: CompareSliderOptions): CompareSliderIn
     } catch {
       /* synthetic pointer */
     }
-    updateFromClientX(e.clientX);
+    if (!deferredJump) updateFromClientX(e.clientX);
   });
 
   root.addEventListener("pointermove", (e) => {
     if (activePid !== e.pointerId) return;
     e.stopPropagation();
     e.preventDefault();
-    updateFromClientX(e.clientX);
+    if (!moved && Math.hypot(e.clientX - downX, e.clientY - downY) > TAP_MOVE_LIMIT_PX) {
+      moved = true;
+    }
+    if (!deferredJump || moved) updateFromClientX(e.clientX);
   });
 
   const finishDrag = (e: PointerEvent): void => {
     if (activePid !== e.pointerId) return;
     e.stopPropagation();
+    const isPureSurfaceTap = e.type === "pointerup" && !moved && !startedOnHandle;
     activePid = null;
+    deferredJump = false;
     endCompareDrag(e.pointerId);
     root.classList.remove("is-dragging");
+    if (isPureSurfaceTap) opts.onTapSurface?.();
   };
   root.addEventListener("pointerup", finishDrag);
   root.addEventListener("pointercancel", finishDrag);

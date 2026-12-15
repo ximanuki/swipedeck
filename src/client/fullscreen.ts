@@ -54,7 +54,21 @@ function svgEl(tag: string, attrs: Record<string, string>): SVGElement {
 }
 
 export function mediaIconSvg(
-  kind: "play" | "pause" | "vol-on" | "vol-off" | "video" | "audio" | "image" | "file" | "back10" | "fwd10",
+  kind:
+    | "play"
+    | "pause"
+    | "vol-on"
+    | "vol-off"
+    | "video"
+    | "audio"
+    | "image"
+    | "file"
+    | "back10"
+    | "fwd10"
+    | "fs-enter"
+    | "fs-exit"
+    | "hud-hide"
+    | "hud-show",
   size = 16,
 ): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -109,6 +123,28 @@ export function mediaIconSvg(
       svg.appendChild(svgEl("polyline", { points: "13 17 18 12 13 7" }));
       svg.appendChild(svgEl("polyline", { points: "6 17 11 12 6 7" }));
       break;
+    case "fs-enter":
+      svg.appendChild(svgEl("polyline", { points: "15 3 21 3 21 9" }));
+      svg.appendChild(svgEl("polyline", { points: "9 21 3 21 3 15" }));
+      svg.appendChild(svgEl("line", { x1: "21", y1: "3", x2: "14", y2: "10" }));
+      svg.appendChild(svgEl("line", { x1: "3", y1: "21", x2: "10", y2: "14" }));
+      break;
+    case "fs-exit":
+      svg.appendChild(svgEl("polyline", { points: "4 14 10 14 10 20" }));
+      svg.appendChild(svgEl("polyline", { points: "20 10 14 10 14 4" }));
+      svg.appendChild(svgEl("line", { x1: "14", y1: "10", x2: "21", y2: "3" }));
+      svg.appendChild(svgEl("line", { x1: "3", y1: "21", x2: "10", y2: "14" }));
+      break;
+    case "hud-hide":
+      svg.appendChild(svgEl("path", { d: "M9.88 9.88a3 3 0 1 0 4.24 4.24" }));
+      svg.appendChild(svgEl("path", { d: "M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" }));
+      svg.appendChild(svgEl("path", { d: "M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" }));
+      svg.appendChild(svgEl("line", { x1: "2", y1: "2", x2: "22", y2: "22" }));
+      break;
+    case "hud-show":
+      svg.appendChild(svgEl("path", { d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" }));
+      svg.appendChild(svgEl("circle", { cx: "12", cy: "12", r: "3" }));
+      break;
     default:
       svg.appendChild(svgEl("path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }));
       svg.appendChild(svgEl("polyline", { points: "14 2 14 8 20 8" }));
@@ -128,7 +164,33 @@ function isolateControlEvents(el: HTMLElement): void {
 
 let uidSeq = 0;
 
-function buildInteractiveVideo(asset: MediaAsset, onAspect?: (aspect: number) => void): HTMLElement {
+interface FullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenHTMLElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+export function getNativeFullscreenElement(): Element | null {
+  const doc = document as FullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+export function isNativeFullscreenSupported(el: HTMLElement): boolean {
+  const doc = document as FullscreenDocument;
+  if (doc.fullscreenEnabled === false || doc.webkitFullscreenEnabled === false) return false;
+  const target = el as FullscreenHTMLElement;
+  return typeof target.requestFullscreen === "function" || typeof target.webkitRequestFullscreen === "function";
+}
+
+function buildInteractiveVideo(
+  asset: MediaAsset,
+  onAspect?: (aspect: number) => void,
+  opts?: { onToggleFullscreen?: () => void; isFullscreen?: () => boolean },
+): HTMLElement {
   const shell = document.createElement("div");
   shell.className = "fs-video-shell";
   shell.setAttribute("data-testid", "fs-video-player");
@@ -187,6 +249,15 @@ function buildInteractiveVideo(asset: MediaAsset, onAspect?: (aspect: number) =>
   muteBtn.setAttribute("aria-label", t("fullscreen.mute"));
   muteBtn.appendChild(mediaIconSvg("vol-on", 14));
 
+  const fsActive = Boolean(opts?.isFullscreen?.());
+  const fsBtn = document.createElement("button");
+  fsBtn.type = "button";
+  fsBtn.className = "mv-btn mv-fs";
+  fsBtn.setAttribute("data-testid", "fs-video-fullscreen");
+  fsBtn.setAttribute("aria-pressed", String(fsActive));
+  fsBtn.setAttribute("aria-label", fsActive ? t("fullscreen.exitNative") : t("fullscreen.enterNative"));
+  fsBtn.appendChild(mediaIconSvg(fsActive ? "fs-exit" : "fs-enter", 15));
+
   const syncPlay = () => {
     const playing = !video.paused && !video.ended;
     playBtn.dataset.playing = String(playing);
@@ -210,10 +281,6 @@ function buildInteractiveVideo(asset: MediaAsset, onAspect?: (aspect: number) =>
     else video.pause();
   };
   playBtn.addEventListener("click", togglePlay);
-  video.addEventListener("click", (e) => {
-    e.stopPropagation();
-    togglePlay();
-  });
   video.addEventListener("play", syncPlay);
   video.addEventListener("pause", syncPlay);
   video.addEventListener("ended", syncPlay);
@@ -235,8 +302,11 @@ function buildInteractiveVideo(asset: MediaAsset, onAspect?: (aspect: number) =>
     video.muted = !video.muted;
     syncMute();
   });
+  fsBtn.addEventListener("click", () => {
+    opts?.onToggleFullscreen?.();
+  });
 
-  controls.append(playBtn, timeEl, seek, speedBtn, muteBtn);
+  controls.append(playBtn, timeEl, seek, speedBtn, muteBtn, fsBtn);
   shell.append(video, controls);
   return shell;
 }
@@ -427,7 +497,11 @@ function buildInteractiveAudio(asset: MediaAsset): HTMLElement {
 }
 
 /** Renders a media asset. Inline SVG is server-authored sandbox artwork (trusted). */
-export function renderMedia(asset: MediaAsset, onAspect?: (aspect: number) => void, opts: { interactive?: boolean } = {}): Element {
+export function renderMedia(
+  asset: MediaAsset,
+  onAspect?: (aspect: number) => void,
+  opts: { interactive?: boolean; onToggleFullscreen?: () => void; isFullscreen?: () => boolean } = {},
+): Element {
   if (asset.inlineSvg) {
     const uid = `m${++uidSeq}`;
     const tpl = document.createElement("template");
@@ -436,7 +510,7 @@ export function renderMedia(asset: MediaAsset, onAspect?: (aspect: number) => vo
     if (el) return el;
   }
   if (asset.kind === "video" && asset.url) {
-    if (opts.interactive) return buildInteractiveVideo(asset, onAspect);
+    if (opts.interactive) return buildInteractiveVideo(asset, onAspect, opts);
     const v = document.createElement("video");
     v.src = asset.url;
     v.muted = true;
@@ -556,6 +630,8 @@ export interface FullscreenEls {
   compareBtn?: HTMLButtonElement | null;
   zoomResetBtn: HTMLButtonElement;
   zoomVal: HTMLElement;
+  nativeFsBtn?: HTMLButtonElement | null;
+  hudToggleBtn?: HTMLButtonElement | null;
   pdfBar?: HTMLElement | null;
   pdfPrevBtn?: HTMLButtonElement | null;
   pdfNextBtn?: HTMLButtonElement | null;
@@ -594,15 +670,98 @@ export class FullscreenController {
   private pdfPreloaded = new Set<string>();
   /** User override from 縦横切替. null = automatic. */
   private manualRotate: boolean | null = null;
+  private hudHidden = false;
+  private nativeFullscreen = false;
+  private immersiveFallback = false;
+  private lastNativeExitAt = 0;
+  private listenersAttached = false;
+  private rotateTimer = 0;
+  private layoutRaf = 0;
+  private ghostClickTimer = 0;
+  private ghostClickArmed = false;
   rotated = false;
   onSlideChange?: () => void;
   onClose?: () => void;
   onAfterClose?: () => void;
 
+  private readonly handleResize = (): void => {
+    if (!this.isOpen) return;
+    this.updateLayoutMetrics();
+    this.applyRotation();
+  };
+
+  private readonly handleFullscreenChange = (): void => {
+    if (!this.isOpen) return;
+    const active = Boolean(getNativeFullscreenElement());
+    if (this.nativeFullscreen && !active) {
+      this.lastNativeExitAt = performance.now();
+    }
+    this.nativeFullscreen = active;
+    if (active) {
+      this.immersiveFallback = false;
+    }
+    this.syncFullscreenUi();
+    this.updateLayoutMetrics();
+    this.applyRotation();
+  };
+
+  private readonly handleHudFocusIn = (): void => {
+    if (this.isOpen && this.hudHidden) {
+      this.setHudHidden(false);
+    }
+  };
+
+  /**
+   * 1-shot capture-phase guard that swallows the trailing compatibility `click`
+   * synthesized by mobile browsers right after a `pointerup` tap restores hidden HUD
+   * controls under the same coordinates. Keyboard clicks (`detail === 0` with zeroed
+   * coordinates) pass through untouched, and any new `pointerdown` / `touchstart`
+   * immediately disarms the guard so a fast intentional 2nd tap always succeeds.
+   */
+  private readonly handleGhostClickCapture = (e: Event): void => {
+    if (!this.ghostClickArmed) return;
+    const pe = e as PointerEvent;
+    const isKeyboardClick =
+      pe.detail === 0 &&
+      (pe.pointerType === "" || pe.pointerType === undefined) &&
+      (pe.clientX ?? 0) === 0 &&
+      (pe.clientY ?? 0) === 0;
+    if (isKeyboardClick) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation?.();
+    this.disarmGhostClickGuard();
+  };
+
+  private readonly handleNextPointerDownCapture = (): void => {
+    this.disarmGhostClickGuard();
+  };
+
+  private armGhostClickGuard(): void {
+    this.disarmGhostClickGuard();
+    this.ghostClickArmed = true;
+    this.els.root.addEventListener("click", this.handleGhostClickCapture, true);
+    this.els.root.addEventListener("pointerdown", this.handleNextPointerDownCapture, true);
+    this.els.root.addEventListener("touchstart", this.handleNextPointerDownCapture, { capture: true, passive: true });
+    this.ghostClickTimer = window.setTimeout(() => {
+      this.ghostClickTimer = 0;
+      this.disarmGhostClickGuard();
+    }, 400);
+  }
+
+  private disarmGhostClickGuard(): void {
+    if (this.ghostClickTimer) {
+      clearTimeout(this.ghostClickTimer);
+      this.ghostClickTimer = 0;
+    }
+    if (!this.ghostClickArmed) return;
+    this.ghostClickArmed = false;
+    this.els.root.removeEventListener("click", this.handleGhostClickCapture, true);
+    this.els.root.removeEventListener("pointerdown", this.handleNextPointerDownCapture, true);
+    this.els.root.removeEventListener("touchstart", this.handleNextPointerDownCapture, true);
+  }
+
   constructor(private els: FullscreenEls) {
-    window.addEventListener("resize", () => {
-      if (this.isOpen) this.applyRotation();
-    });
     this.els.closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       this.close();
@@ -615,6 +774,14 @@ export class FullscreenController {
       e.stopPropagation();
       this.next();
     });
+    this.els.nativeFsBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void this.toggleNativeFullscreen();
+    });
+    this.els.hudToggleBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.toggleHud();
+    });
     this.els.pdfPrevBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.prevPdfPage();
@@ -626,6 +793,35 @@ export class FullscreenController {
     this.els.pdfOpenLink?.addEventListener("click", (e) => {
       e.stopPropagation();
     });
+  }
+
+  private attachSessionListeners(): void {
+    if (this.listenersAttached) return;
+    this.listenersAttached = true;
+    window.addEventListener?.("resize", this.handleResize);
+    document.addEventListener?.("fullscreenchange", this.handleFullscreenChange);
+    document.addEventListener?.("webkitfullscreenchange", this.handleFullscreenChange);
+    this.els.hudTop.addEventListener("focusin", this.handleHudFocusIn);
+    this.els.hudBot.addEventListener("focusin", this.handleHudFocusIn);
+  }
+
+  private detachSessionListeners(): void {
+    this.disarmGhostClickGuard();
+    if (!this.listenersAttached) return;
+    this.listenersAttached = false;
+    window.removeEventListener?.("resize", this.handleResize);
+    document.removeEventListener?.("fullscreenchange", this.handleFullscreenChange);
+    document.removeEventListener?.("webkitfullscreenchange", this.handleFullscreenChange);
+    this.els.hudTop.removeEventListener("focusin", this.handleHudFocusIn);
+    this.els.hudBot.removeEventListener("focusin", this.handleHudFocusIn);
+    if (this.rotateTimer) {
+      clearTimeout(this.rotateTimer);
+      this.rotateTimer = 0;
+    }
+    if (this.layoutRaf) {
+      cancelAnimationFrame(this.layoutRaf);
+      this.layoutRaf = 0;
+    }
   }
 
   get isOpen(): boolean {
@@ -688,6 +884,228 @@ export class FullscreenController {
     return comparableImages(this.card?.media ?? []).length >= 2;
   }
 
+  get isHudHidden(): boolean {
+    return this.hudHidden;
+  }
+
+  get isNativeFullscreen(): boolean {
+    return this.nativeFullscreen || Boolean(getNativeFullscreenElement());
+  }
+
+  get isFullscreenMode(): boolean {
+    return this.isNativeFullscreen || this.immersiveFallback;
+  }
+
+  get isImmersiveFallback(): boolean {
+    return this.immersiveFallback;
+  }
+
+  get canToggleHudByTap(): boolean {
+    if (this.compareMode) return this.hudHidden || this.immersiveFallback;
+    const kind = this.els.frame.dataset.kind;
+    if (kind === "image" || kind === "svg" || kind === "animated-svg" || kind === "video") return true;
+    if (kind === "pdf") return !this.pdfFallback;
+    return false;
+  }
+
+  private canShowHudToggleButton(): boolean {
+    return this.canToggleHudByTap || this.compareMode;
+  }
+
+  private canRotateCurrent(): boolean {
+    const kind = this.els.frame.dataset.kind;
+    return (
+      kind === "image" ||
+      kind === "svg" ||
+      kind === "animated-svg" ||
+      kind === "video" ||
+      (kind === "pdf" && !this.pdfFallback)
+    );
+  }
+
+  setHudHidden(hidden: boolean): void {
+    const next = Boolean(hidden) && this.isOpen;
+    this.hudHidden = next;
+    this.els.root.classList.toggle("is-hud-hidden", next);
+    this.els.root.dataset.hud = next ? "hidden" : "visible";
+    if (!next && this.immersiveFallback) {
+      this.immersiveFallback = false;
+      this.syncFullscreenUi();
+    }
+    if (this.els.hudToggleBtn) {
+      this.els.hudToggleBtn.setAttribute("aria-pressed", String(next));
+      this.els.hudToggleBtn.setAttribute("aria-label", next ? t("fullscreen.showHud") : t("fullscreen.hideHud"));
+      this.els.hudToggleBtn.replaceChildren(mediaIconSvg(next ? "hud-show" : "hud-hide", 16));
+    }
+    if (this.isOpen) {
+      this.updateLayoutMetrics();
+      if (this.rotated) {
+        this.updateRotBounds();
+        this.scheduleLayoutRefresh();
+      }
+    }
+  }
+
+  toggleHud(): boolean {
+    if (!this.isOpen) return false;
+    this.setHudHidden(!this.hudHidden);
+    return this.hudHidden;
+  }
+
+  /** Toggle HUD from a pointer/touch tap; arms 1-shot ghost-click guard when restoring hidden HUD. */
+  toggleHudFromPointerTap(): boolean {
+    if (!this.isOpen) return false;
+    const wasHidden = this.hudHidden || this.immersiveFallback;
+    this.setHudHidden(!this.hudHidden);
+    if (wasHidden && !this.hudHidden) {
+      this.armGhostClickGuard();
+    }
+    return this.hudHidden;
+  }
+
+  /** Restore hidden HUD from a pointer/touch tap (e.g. compare image surface) with ghost-click suppression. */
+  restoreHudFromPointerTap(): void {
+    if (!this.isOpen) return;
+    if (!this.hudHidden && !this.immersiveFallback) return;
+    this.setHudHidden(false);
+    this.armGhostClickGuard();
+  }
+
+  private syncFullscreenUi(): void {
+    const nativeOn = this.isNativeFullscreen;
+    const active = nativeOn || this.immersiveFallback;
+    const mode = nativeOn ? "native" : this.immersiveFallback ? "fallback" : "off";
+    this.els.root.classList.toggle("is-native-fs", mode === "native");
+    this.els.root.classList.toggle("is-fs-fallback", mode === "fallback");
+    this.els.root.dataset.fullscreen = mode;
+    const label = active ? t("fullscreen.exitNative") : t("fullscreen.enterNative");
+    const icon = active ? "fs-exit" : "fs-enter";
+    if (this.els.nativeFsBtn) {
+      this.els.nativeFsBtn.setAttribute("aria-pressed", String(active));
+      this.els.nativeFsBtn.setAttribute("aria-label", label);
+      this.els.nativeFsBtn.replaceChildren(mediaIconSvg(icon, 16));
+    }
+    const videoFsBtn = this.els.frame.querySelector<HTMLButtonElement>('[data-testid="fs-video-fullscreen"]');
+    if (videoFsBtn) {
+      videoFsBtn.setAttribute("aria-pressed", String(active));
+      videoFsBtn.setAttribute("aria-label", label);
+      videoFsBtn.replaceChildren(mediaIconSvg(icon, 15));
+    }
+  }
+
+  private activateImmersiveFallback(): void {
+    this.nativeFullscreen = false;
+    this.immersiveFallback = true;
+    this.setHudHidden(true);
+    this.syncFullscreenUi();
+  }
+
+  private async enterNativeFullscreen(): Promise<boolean> {
+    const root = this.els.root as FullscreenHTMLElement;
+    if (!isNativeFullscreenSupported(root)) {
+      this.activateImmersiveFallback();
+      return true;
+    }
+    try {
+      const req =
+        typeof root.requestFullscreen === "function"
+          ? root.requestFullscreen()
+          : root.webkitRequestFullscreen?.();
+      if (req && typeof (req as Promise<void>).then === "function") {
+        await req;
+      }
+    } catch {
+      if (!this.isOpen) return false;
+      this.activateImmersiveFallback();
+      return true;
+    }
+    if (!this.isOpen) {
+      await this.exitNativeFullscreen();
+      return false;
+    }
+    const activeEl = getNativeFullscreenElement();
+    if (activeEl || (typeof root.webkitRequestFullscreen === "function" && typeof root.requestFullscreen !== "function")) {
+      this.nativeFullscreen = true;
+      this.immersiveFallback = false;
+      this.syncFullscreenUi();
+      this.updateLayoutMetrics();
+      this.applyRotation();
+      return true;
+    }
+    this.activateImmersiveFallback();
+    return true;
+  }
+
+  async exitNativeFullscreen(): Promise<void> {
+    const doc = document as FullscreenDocument;
+    // Clear nativeFullscreen BEFORE calling exitFullscreen so the resulting fullscreenchange
+    // is recognized as programmatic (never re-arming the 180ms browser-initiated Esc guard).
+    this.nativeFullscreen = false;
+    this.immersiveFallback = false;
+    if (getNativeFullscreenElement()) {
+      try {
+        const res =
+          typeof doc.exitFullscreen === "function"
+            ? doc.exitFullscreen()
+            : doc.webkitExitFullscreen?.();
+        if (res && typeof (res as Promise<void>).then === "function") {
+          await res.catch(() => {});
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    this.syncFullscreenUi();
+    if (this.isOpen) {
+      this.updateLayoutMetrics();
+      this.applyRotation();
+    }
+  }
+
+  async toggleNativeFullscreen(): Promise<boolean> {
+    if (!this.isOpen) return false;
+    if (this.isNativeFullscreen) {
+      await this.exitNativeFullscreen();
+      return false;
+    }
+    if (this.immersiveFallback) {
+      this.immersiveFallback = false;
+      this.setHudHidden(false);
+      this.syncFullscreenUi();
+      return false;
+    }
+    return this.enterNativeFullscreen();
+  }
+
+  /** Staged Escape: exit native fullscreen or immersive fallback first; close viewer on subsequent Esc. */
+  handleEscape(): "exited-fullscreen" | "closed" {
+    if (!this.isOpen) return "closed";
+    if (this.isNativeFullscreen) {
+      void this.exitNativeFullscreen();
+      return "exited-fullscreen";
+    }
+    if (this.immersiveFallback) {
+      this.immersiveFallback = false;
+      this.setHudHidden(false);
+      this.syncFullscreenUi();
+      return "exited-fullscreen";
+    }
+    if (this.lastNativeExitAt > 0 && performance.now() - this.lastNativeExitAt < 180) {
+      this.lastNativeExitAt = 0;
+      return "exited-fullscreen";
+    }
+    this.close();
+    return "closed";
+  }
+
+  toggleActiveVideoPlayback(): boolean {
+    const video = this.els.frame.querySelector<HTMLVideoElement>("video.fs-video");
+    if (!video) return false;
+    if (video.paused || video.ended) void video.play().catch(() => {});
+    else video.pause();
+    return true;
+  }
+
   /** Safe viewer-only gesture edges: left = next media, right = prev media, down = close, up = wall. Never decides a card. */
   gestureEdges(): Record<Direction, boolean> {
     if (this.compareMode) {
@@ -729,8 +1147,14 @@ export class FullscreenController {
     this.compareB = b;
     this.comparePct = clampComparePct(opts.comparePct ?? 50);
     this.manualRotate = null;
+    this.nativeFullscreen = Boolean(getNativeFullscreenElement());
+    this.immersiveFallback = false;
+    this.lastNativeExitAt = 0;
     this.els.root.hidden = false;
     document.body.classList.add("fs-open");
+    this.attachSessionListeners();
+    this.setHudHidden(false);
+    this.syncFullscreenUi();
     this.buildFilmstrip();
     this.renderSlide();
   }
@@ -892,6 +1316,7 @@ export class FullscreenController {
     this.els.frame.replaceChildren(box);
     this.syncPdfBar(media, false);
     this.syncNavButtons();
+    this.syncHudButtonVisibility();
     this.setZoom(1, 0, 0);
     this.applyRotation();
   }
@@ -998,6 +1423,10 @@ export class FullscreenController {
         onPctChange: (p) => {
           this.comparePct = p;
         },
+        isHudHidden: () => this.hudHidden || this.immersiveFallback,
+        onTapSurface: () => {
+          this.restoreHudFromPointerTap();
+        },
       });
       shell.appendChild(slider.root);
       if (cmpImgs.length >= 3) {
@@ -1030,8 +1459,10 @@ export class FullscreenController {
       this.els.root.dataset.total = String(total);
       this.els.navRow.hidden = true;
       this.els.root.classList.remove("has-multi");
+      this.syncHudButtonVisibility();
       this.setZoom(1, 0, 0);
       this.setStage(0, 0, 0, false);
+      this.updateLayoutMetrics();
       this.applyRotation();
       return;
     }
@@ -1051,7 +1482,11 @@ export class FullscreenController {
         this.openPdfSlide(media);
       } else {
         this.hidePdfBar();
-        const canRotate = media.kind === "image" || media.kind === "svg" || media.kind === "animated-svg";
+        const canRotate =
+          media.kind === "image" ||
+          media.kind === "svg" ||
+          media.kind === "animated-svg" ||
+          media.kind === "video";
         this.aspect = media.aspect;
         this.els.frame.appendChild(
           renderMedia(
@@ -1060,7 +1495,11 @@ export class FullscreenController {
               this.aspect = a;
               this.applyRotation();
             },
-            { interactive: true },
+            {
+              interactive: true,
+              onToggleFullscreen: () => void this.toggleNativeFullscreen(),
+              isFullscreen: () => this.isFullscreenMode,
+            },
           ),
         );
         this.els.frame.setAttribute("aria-label", `${card.title}（${media.name}）`);
@@ -1096,10 +1535,24 @@ export class FullscreenController {
     this.els.nextBtn.disabled = !this.hasNext;
     this.els.root.classList.toggle("has-multi", multi);
 
+    this.syncHudButtonVisibility();
+    this.syncFullscreenUi();
     this.syncFilmstripActive();
     this.setZoom(1, 0, 0);
     this.setStage(0, 0, 0, false);
+    this.updateLayoutMetrics();
     this.applyRotation();
+    this.scheduleLayoutRefresh();
+  }
+
+  private syncHudButtonVisibility(): void {
+    const canToggle = this.canShowHudToggleButton();
+    if (this.els.hudToggleBtn) {
+      this.els.hudToggleBtn.hidden = !canToggle;
+    }
+    if (!canToggle && this.hudHidden && !this.immersiveFallback) {
+      this.setHudHidden(false);
+    }
   }
 
   private buildFilmstrip(): void {
@@ -1164,14 +1617,40 @@ export class FullscreenController {
 
   close(): void {
     ++this.pdfLoadSeq;
+    this.detachSessionListeners();
+    if (getNativeFullscreenElement()) {
+      const doc = document as FullscreenDocument;
+      try {
+        const res =
+          typeof doc.exitFullscreen === "function"
+            ? doc.exitFullscreen()
+            : doc.webkitExitFullscreen?.();
+        if (res && typeof (res as Promise<void>).catch === "function") {
+          void res.catch(() => {});
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    this.nativeFullscreen = false;
+    this.immersiveFallback = false;
+    this.lastNativeExitAt = 0;
+    this.hudHidden = false;
     this.hidePdfBar();
     this.stopActiveMedia();
     resetCompareDrag();
     this.compareMode = false;
     this.els.root.hidden = true;
+    this.els.root.classList.remove("is-hud-hidden", "is-native-fs", "is-fs-fallback");
+    this.els.root.dataset.hud = "visible";
+    this.els.root.dataset.fullscreen = "off";
+    this.els.root.style.removeProperty?.("--fs-hud-top-h");
+    this.els.root.style.removeProperty?.("--fs-hud-bot-h");
+    this.els.frame.classList.remove("turning", "rot");
     this.els.frame.replaceChildren();
     this.els.strip.replaceChildren();
     this.clearRotBounds();
+    this.syncFullscreenUi();
     this.card = null;
     this.index = 0;
     document.body.classList.remove("fs-open");
@@ -1180,20 +1659,40 @@ export class FullscreenController {
   }
 
   toggleRotate(): void {
-    const kind = this.els.frame.dataset.kind;
-    const canRotate = kind === "image" || kind === "svg" || kind === "animated-svg" || (kind === "pdf" && !this.pdfFallback);
-    if (!canRotate) return;
+    if (!this.canRotateCurrent()) return;
     this.manualRotate = !this.rotated;
     const f = this.els.frame;
     f.classList.add("turning");
-    window.setTimeout(() => f.classList.remove("turning"), 280);
+    if (this.rotateTimer) clearTimeout(this.rotateTimer);
+    this.rotateTimer = window.setTimeout(() => {
+      this.rotateTimer = 0;
+      f.classList.remove("turning");
+    }, 280);
     this.applyRotation();
   }
 
   private clearRotBounds(): void {
-    this.els.frame.style.removeProperty("--fs-rot-w");
-    this.els.frame.style.removeProperty("--fs-rot-h");
-    this.els.frame.style.removeProperty("--fs-rot-cy");
+    this.els.frame.style.removeProperty?.("--fs-rot-w");
+    this.els.frame.style.removeProperty?.("--fs-rot-h");
+    this.els.frame.style.removeProperty?.("--fs-rot-cy");
+  }
+
+  private updateLayoutMetrics(): void {
+    if (!this.isOpen) return;
+    const topH = Math.ceil(this.els.hudTop.getBoundingClientRect().height || 0);
+    const botH = Math.ceil(this.els.hudBot.getBoundingClientRect().height || 0);
+    if (topH > 0) this.els.root.style.setProperty("--fs-hud-top-h", `${topH}px`);
+    if (botH > 0) this.els.root.style.setProperty("--fs-hud-bot-h", `${botH}px`);
+  }
+
+  private scheduleLayoutRefresh(): void {
+    if (this.layoutRaf) cancelAnimationFrame(this.layoutRaf);
+    this.layoutRaf = requestAnimationFrame(() => {
+      this.layoutRaf = 0;
+      if (!this.isOpen) return;
+      this.updateLayoutMetrics();
+      if (this.rotated) this.updateRotBounds();
+    });
   }
 
   private updateRotBounds(): void {
@@ -1205,8 +1704,8 @@ export class FullscreenController {
     const vh = window.innerHeight;
     const topH = this.els.hudTop.getBoundingClientRect().height || 56;
     const botH = this.els.hudBot.getBoundingClientRect().height || 88;
-    const safeTop = Math.ceil(topH) + 8;
-    const safeBot = Math.ceil(botH) + 8;
+    const safeTop = this.hudHidden ? 8 : Math.ceil(topH) + 8;
+    const safeBot = this.hudHidden ? 8 : Math.ceil(botH) + 8;
     const safeH = Math.max(120, vh - safeTop - safeBot);
     const safeW = Math.max(120, vw - 16);
     this.els.frame.style.setProperty("--fs-rot-w", `${safeH}px`);
@@ -1215,8 +1714,7 @@ export class FullscreenController {
   }
 
   private applyRotation(): void {
-    const kind = this.els.frame.dataset.kind;
-    const canRotate = kind === "image" || kind === "svg" || kind === "animated-svg" || (kind === "pdf" && !this.pdfFallback);
+    const canRotate = this.canRotateCurrent();
     const auto = canRotate && shouldRotate(this.aspect, window.innerWidth, window.innerHeight);
     this.rotated = canRotate ? (this.manualRotate ?? auto) : false;
     this.els.frame.classList.toggle("rot", this.rotated);
@@ -1226,7 +1724,7 @@ export class FullscreenController {
     this.els.rotateBtn.setAttribute("aria-label", this.rotated ? t("fullscreen.orientationRotated") : t("fullscreen.orientationUpright"));
     if (this.rotated) {
       this.updateRotBounds();
-      requestAnimationFrame(() => this.updateRotBounds());
+      this.scheduleLayoutRefresh();
     } else {
       this.clearRotBounds();
     }

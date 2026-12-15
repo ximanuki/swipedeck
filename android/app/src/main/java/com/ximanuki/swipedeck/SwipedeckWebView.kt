@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -23,6 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class WebViewCallbacks(
     val onOpenExternalUrl: (Uri) -> Unit,
     val onShowFileChooser: (WebView, ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _, _ -> false },
+    val onShowCustomView: (View, WebChromeClient.CustomViewCallback?) -> Unit = { _, cb -> cb?.onCustomViewHidden() },
+    val onHideCustomView: () -> Unit = {},
     val onMainFrameError: (detail: String) -> Unit,
     val onMainFrameReady: () -> Unit,
     val onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
@@ -127,6 +130,18 @@ object SwipedeckWebView {
             }
 
             webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    callbacks.onShowCustomView(view, callback)
+                }
+
+                override fun onHideCustomView() {
+                    callbacks.onHideCustomView()
+                }
+
                 override fun onShowFileChooser(
                     view: WebView?,
                     filePathCallback: ValueCallback<Array<Uri>>?,

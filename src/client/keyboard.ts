@@ -58,16 +58,34 @@ export function bindDeckKeys(d: DeckKeyDeps): void {
     }
     const fs = d.fs;
     if (fs.isOpen) {
-      if ((e.target as HTMLElement | null)?.closest?.("[data-compare-surface], [role=slider]")) {
+      const fsTarget = e.target as HTMLElement | null;
+      const inInput = !!fsTarget?.closest?.("input, textarea, select, [contenteditable=true]");
+      if (fsTarget?.closest?.("[data-compare-surface], [role=slider]")) {
         if (e.key === "Escape") {
           e.preventDefault();
-          fs.close();
+          fs.handleEscape();
         }
         return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        fs.close();
+        fs.handleEscape();
+      } else if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && (e.key === "f" || e.key === "F")) {
+        e.preventDefault();
+        void fs.toggleNativeFullscreen();
+      } else if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && (e.key === "h" || e.key === "H")) {
+        e.preventDefault();
+        fs.toggleHud();
+      } else if (
+        !inInput &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.repeat &&
+        e.key === " " &&
+        !fsTarget?.closest?.("button, a[href], summary")
+      ) {
+        if (fs.toggleActiveVideoPlayback()) e.preventDefault();
       } else if (e.key === "ArrowRight" || e.key === "PageDown") {
         e.preventDefault();
         if (fs.next()) d.fx.lockTick();

@@ -1,5 +1,5 @@
 // Fullscreen viewer wiring: controller construction and the viewer-only gesture map (swipe =
-// previous / next / dismiss, tap closes, double-tap / pinch zoom). It never decides the card.
+// previous / next / dismiss, single-tap toggles HUD, double-tap / pinch zoom). It never decides the card.
 
 import { isCompareDragging } from "./compare-slider";
 import { $ } from "./dom";
@@ -30,6 +30,8 @@ export function createFullscreen(): FullscreenController {
     compareBtn: document.getElementById("fsCompare") as HTMLButtonElement | null,
     zoomResetBtn: $("fsZoomReset") as HTMLButtonElement,
     zoomVal: $("fsZoomVal"),
+    nativeFsBtn: document.getElementById("fsNativeFs") as HTMLButtonElement | null,
+    hudToggleBtn: document.getElementById("fsHudToggle") as HTMLButtonElement | null,
     pdfBar: document.getElementById("fsPdfBar"),
     pdfPrevBtn: document.getElementById("fsPdfPrev") as HTMLButtonElement | null,
     pdfNextBtn: document.getElementById("fsPdfNext") as HTMLButtonElement | null,
@@ -45,17 +47,19 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
     config: { zoomEpsilon: 1.05 },
     isBlocked: isCompareDragging,
   });
-  let fsTapCloseTimer = 0;
-  function clearFsTapClose(): void {
-    window.clearTimeout(fsTapCloseTimer);
-    fsTapCloseTimer = 0;
+  let fsTapHudTimer = 0;
+  function clearFsTapHud(): void {
+    window.clearTimeout(fsTapHudTimer);
+    fsTapHudTimer = 0;
   }
   fs.onSlideChange = () => {
-    clearFsTapClose();
+    clearFsTapHud();
     fsTracker.resetZoom();
   };
-  fs.onClose = () => clearFsTapClose();
+  fs.onClose = () => clearFsTapHud();
   const fsScale = () => Number($("fs").dataset.scale ?? "1");
+  const TAP_IGNORED_SELECTOR =
+    ".fs-audio-shell, .fs-pdf-bar, #fsPdfBar, .fs-pdf-fallback, .cmp-slider, .cmp-pair-bar, [data-compare-surface], .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, .fs-hud-top, .fs-hud-bot, button, input, select, textarea, a";
   bindPointer(
     $("fsStage"),
     fsTracker,
@@ -63,30 +67,32 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
       if (!fs.isOpen || isBusy()) return;
       switch (ev.kind) {
         case "press":
-          // Cancel pending single-tap close immediately when a 2nd tap starts (enables touch double-tap zoom).
-          clearFsTapClose();
+          // Cancel pending single-tap HUD toggle immediately when a 2nd tap starts (enables touch double-tap zoom).
+          clearFsTapHud();
           break;
         case "drag":
-          clearFsTapClose();
+          clearFsTapHud();
           // Safe viewer-only drag feedback: NEVER show decision spotlight or glows.
           fs.setStage(ev.view.x, ev.view.y, 0, false);
           break;
         case "tap":
           fs.setStage(0, 0, 0, true);
-          if (!downTarget?.closest(".fs-video-shell, .fs-audio-shell, .fs-compare-shell, .fs-pdf-bar, #fsPdfBar, .fs-pdf-fallback, .cmp-slider, .cmp-pair-bar, [data-compare-surface], .mv-controls, .au-wave, .au-seek, .au-transport, .au-aux, button, input, select, a")) {
-            clearFsTapClose();
+          if (fs.canToggleHudByTap && !downTarget?.closest(TAP_IGNORED_SELECTOR)) {
+            clearFsTapHud();
             if (fs.isZoomableMedia) {
-              fsTapCloseTimer = window.setTimeout(() => {
-                fsTapCloseTimer = 0;
-                if (fs.isOpen && fsScale() <= 1.05) fs.close();
-              }, 260);
+              if (fsScale() <= 1.05) {
+                fsTapHudTimer = window.setTimeout(() => {
+                  fsTapHudTimer = 0;
+                  if (fs.isOpen && fsScale() <= 1.05) fs.toggleHudFromPointerTap();
+                }, 260);
+              }
             } else {
-              fs.close();
+              fs.toggleHudFromPointerTap();
             }
           }
           break;
         case "double-tap": {
-          clearFsTapClose();
+          clearFsTapHud();
           if (!fs.isZoomableMedia) break;
           if (fsScale() > 1.05) {
             fsTracker.resetZoom();
@@ -100,11 +106,11 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
           break;
         }
         case "zoom":
-          clearFsTapClose();
+          clearFsTapHud();
           if (fs.isZoomableMedia) fs.setZoom(ev.scale, ev.panX, ev.panY);
           break;
         case "commit":
-          clearFsTapClose();
+          clearFsTapHud();
           // Safe viewer-only navigation & dismiss: NEVER decides the underlying card!
           if (ev.dir === "left") {
             if (fs.next()) fx.lockTick();
@@ -121,7 +127,7 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
           break;
         case "wall-bounce":
         case "snap-back":
-          clearFsTapClose();
+          clearFsTapHud();
           fs.setStage(0, 0, 0, true);
           break;
       }
