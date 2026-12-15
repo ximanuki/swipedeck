@@ -15978,6 +15978,12 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
 #agentDialog .is-md h6 { font-size: .96em }
 #agentDialog .is-md :is(h1, h2, h3, h4, h5, h6) + * { margin-block-start: .35em }
 #agentDialog .is-md strong { font-weight: 730 }
+/* The latest preview is muted; its bold also takes the primary ink so it still stands out. */
+#agentDialog .thread-answer.is-md {
+  --md-tint: color-mix(in srgb, currentColor 9%, transparent);
+  --md-radius: calc(8px * var(--corner-k));
+}
+#agentDialog .thread-answer.is-md strong { color: var(--ink-primary) }
 #agentDialog .is-md :is(ul, ol) { padding-inline-start: 1.55em }
 #agentDialog .is-md li + li,
 #agentDialog .is-md li > :not(:first-child) { margin-block-start: .24em }
@@ -16060,7 +16066,7 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
 }
 #agentDialog .is-md td { border-top: 1px solid var(--md-rule) }
 
-html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-copy.is-md {
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.thread-copy, .thread-answer).is-md {
   --md-radius: 0px;
 }
 

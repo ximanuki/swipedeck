@@ -45,6 +45,27 @@ describe("Agent chat Markdown", () => {
     expect(body.querySelector("ul")).toBeNull();
   });
 
+  test("bold and code span a soft line break in paragraphs and list items", () => {
+    const body = copy("**最初の行と\n次の行**のあと\n普通の行\n\n- **項目の\n  続き**です\n- `コード\n  の続き`");
+    expect(Array.from(body.querySelectorAll("strong"), el => el.textContent)).toEqual(["最初の行と\n次の行", "項目の\n続き"]);
+    expect(body.querySelector("p")?.textContent).toBe("最初の行と\n次の行のあと\n普通の行");
+    expect(body.querySelector("li code")?.textContent).toBe("コード\nの続き");
+    expect(body.textContent).not.toContain("**");
+  });
+
+  test("bold edge cases next to Japanese punctuation, emoji, full-width spaces and cells", () => {
+    const body = copy([
+      "結論は、**重要**。（**注意**）です", "✅**完了**🎉と**✅ 完了**", "結果　**成功**　です、**　余白　**も",
+      "これは__太字__です", "**「括弧」**の後と「**括弧**」の中", "コロン：**採用**、本当？**はい**",
+      "| 項目 | 状態 |", "|---|---|", "| **A** | `ok` **済** |",
+    ].join("\n"));
+    expect(Array.from(body.querySelectorAll("strong"), el => el.textContent)).toEqual([
+      "重要", "注意", "完了", "✅ 完了", "成功", "余白", "太字", "「括弧」", "括弧", "採用", "はい", "A", "済",
+    ]);
+    expect(body.textContent).not.toContain("**");
+    expect(body.textContent).not.toContain("__");
+  });
+
   test("nested lists, quote, rule and literal fenced code", () => {
     const body = copy("1. 確認\n   * ** 「共有」 **\n   - 記録\n\n> 大切なこと\n---\n```js\nconst s = '**a**';\n```");
     expect(body.querySelectorAll("ol ul li")).toHaveLength(2);
@@ -111,5 +132,60 @@ describe("Agent chat Markdown", () => {
       node.children.forEach(check);
     }
     check(body as unknown as MiniElement);
+  });
+});
+
+describe("Agent chat latest preview", () => {
+  let renderChatPreview: typeof import("../../src/client/markdown").renderChatPreview;
+  beforeAll(async () => {
+    ({ renderChatPreview } = await import("../../src/client/markdown"));
+  });
+  function preview(raw: string) {
+    const el = document.createElement("div") as unknown as HTMLElement;
+    renderChatPreview(el, raw);
+    return el as unknown as MiniElement;
+  }
+  const strongs = (el: MiniElement) => Array.from(el.querySelectorAll("strong"), s => s.textContent);
+
+  test("bold, code, safe links and inert item chips on one flattened line", () => {
+    const el = preview("完了しました。 - **公開版**: `npm test` も通過。 - **手元**: [整理](item:12) と [手順](https://example.org/doc)");
+    expect(strongs(el)).toEqual(["公開版", "手元"]);
+    expect(el.querySelector("code")?.textContent).toBe("npm test");
+    expect(el.querySelector(".orig-md-item-id")?.textContent).toBe("#12");
+    expect(Array.from(el.querySelectorAll("a"), a => a.href)).toEqual(["https://example.org/doc"]);
+    expect(el.textContent).toBe("完了しました。 - 公開版: npm test も通過。 - 手元: #12整理 と 手順");
+  });
+
+  test("a cut at the end drops the dangling link, bold opener and code opener", () => {
+    expect(preview("次は **[共有の手順の見直し](item:14").textContent).toBe("次は 共有の手順の見直し");
+    expect(preview("最後に [参考資").textContent).toBe("最後に 参考資");
+    expect(preview("採用（2件） 1. **").textContent).toBe("採用（2件） 1. ");
+    expect(preview("結果：**`12 件`（約 3 分）").textContent).toBe("結果：12 件（約 3 分）");
+    expect(preview("実行: `npm te").textContent).toBe("実行: npm te");
+    expect(preview("[注意] と [補足]").textContent).toBe("[注意] と [補足]");
+  });
+
+  test("a cut at the start drops the orphan closer instead of mis-pairing the rest", () => {
+    const el = preview("**（約 3 件） 2. **下書きだけ整理**（約 2 件） 3. **様子を見る**（何もしない）");
+    expect(strongs(el)).toEqual(["下書きだけ整理", "様子を見る"]);
+    expect(el.textContent).not.toContain("**");
+    expect(preview("の見直し](item:14) を進めます").textContent).toBe("の見直し を進めます");
+  });
+
+  test("mid-line heading markers go, while operators, code and plain text stay", () => {
+    expect(preview("まとめ ### 補足 本文 `a # b` C# と #12").textContent).toBe("まとめ  補足 本文 a # b C# と #12");
+    expect(preview("2 ** 3 と 2**10 は演算です").textContent).toBe("2 ** 3 と 2**10 は演算です");
+  });
+
+  test("never creates active tags, event attributes or unsafe links", () => {
+    const el = preview("<img src=x onerror=alert(1)> **<svg onload=alert(1)>** [x](javascript:alert(1)) [y](file:///tmp/a) <javascript:alert(1)>");
+    expect(el.querySelectorAll("a")).toHaveLength(0);
+    function check(node: MiniElement) {
+      expect(node.tagName).toMatch(/^(DIV|STRONG)$/);
+      for (const attr of node.attrs.keys()) expect(attr).not.toMatch(/^(on|href|src|style)/i);
+      node.children.forEach(check);
+    }
+    check(el);
+    expect(el.textContent).not.toContain("/tmp/a");
   });
 });

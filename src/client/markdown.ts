@@ -455,6 +455,94 @@ export function renderMarkdownInline(parent: HTMLElement, raw: string): void {
   renderInlineInto(parent, raw, { allowLinks: true, depth: 0 });
 }
 
+// Heading markers ("### ") that a flattened preview keeps mid-line. Code spans are matched first
+// and kept verbatim.
+const PREVIEW_HEADING_RE = /(`+)[^`]*?\1|(^|\s)#{1,6}(?=\s)/g;
+// A link cut at the end, inside its target ("[label](item:1") or its label ("[lab"), and a link
+// whose start was cut off ("label](item:1)").
+const PREVIEW_CUT_LINK_END_RE = /\[([^[\]]*)\](?:\([^()\s]*)?$|\[([^[\]]*)$/;
+const PREVIEW_CUT_LINK_START_RE = /^([^[\]]*)\]\([^()\s]*\)/;
+
+// A literal marker kept as it is: an operator between spaces ("2 ** 3") or digits ("2**10").
+const keepMarker = (prev: string, next: string) =>
+  (SPACE_RE.test(prev) && SPACE_RE.test(next)) || (ASCII_ALNUM_RE.test(prev) && ASCII_ALNUM_RE.test(next));
+
+/** Start indexes of `**` delimiters outside inline code spans (operators excluded). */
+function boldMarks(s: string): number[] {
+  const marks: number[] = [];
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i]!;
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      const ticks = runLength(s, i, "`");
+      const close = findClosingBackticks(s, i + ticks, ticks);
+      i = close === -1 ? i + ticks : close + ticks;
+      continue;
+    }
+    if (ch === "*") {
+      const n = runLength(s, i, "*");
+      if (n === 2 && !keepMarker(s[i - 1] ?? "", s[i + 2] ?? "")) marks.push(i);
+      i += n;
+      continue;
+    }
+    i++;
+  }
+  return marks;
+}
+
+/** Visits the text nodes of `node` that are outside code. */
+function eachPlainText(node: Node, visit: (text: Node) => void): void {
+  for (const child of Array.from(node.childNodes)) {
+    if (!("tagName" in child)) visit(child);
+    else if (!/^(?:code|pre)$/i.test(String((child as Element).tagName))) eachPlainText(child, visit);
+  }
+}
+
+function literalBoldCount(text: string): number {
+  const scratch = document.createElement("div");
+  renderInlineInto(scratch, text, { chat: true });
+  let n = 0;
+  eachPlainText(scratch, (t) => (n += (t.textContent ?? "").split("**").length - 1));
+  return n;
+}
+
+/**
+ * Renders a bot's one-line chat preview: Orca's `lastSaid`, already flattened to a single line and
+ * cut at a fixed length, often mid-token and at either end. Inline Markdown only (bold, code, links,
+ * item chips) with the same safe chat rules as reply bubbles. Mid-line heading markers, the links
+ * and the bold or code markers a cut left unpaired are dropped; their words stay.
+ */
+export function renderChatPreview(parent: HTMLElement, raw: string): void {
+  let text = String(raw ?? "")
+    .replace(PREVIEW_HEADING_RE, (match, ticks: string | undefined, lead: string | undefined) => (ticks ? match : lead ?? ""))
+    .replace(PREVIEW_CUT_LINK_END_RE, (match, label: string | undefined, partial: string | undefined) =>
+      label !== undefined && !match.includes("](") ? match : (label ?? partial ?? ""),
+    )
+    .replace(PREVIEW_CUT_LINK_START_RE, "$1");
+  // An odd number of `**` means a cut took one partner: drop the orphan at whichever end
+  // pairs the rest correctly (the end on a tie, where Orca usually cuts).
+  const marks = boldMarks(text);
+  if (marks.length % 2 === 1) {
+    const without = (at: number) => text.slice(0, at) + text.slice(at + 2);
+    const dropLast = without(marks[marks.length - 1]!);
+    const dropFirst = without(marks[0]!);
+    text = literalBoldCount(dropFirst) < literalBoldCount(dropLast) ? dropFirst : dropLast;
+  }
+  renderInlineInto(parent, text, { chat: true });
+  // Whatever is still literal never paired: drop it unless it reads as an operator.
+  eachPlainText(parent, (node) => {
+    const value = node.textContent ?? "";
+    if (!value.includes("**") && !value.includes("`")) return;
+    node.textContent = value.replace(/\*\*|`+/g, (marker, at: number, all: string) =>
+      keepMarker(all[at - 1] ?? "", all[at + marker.length] ?? "") ? marker : "",
+    );
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Block-level Markdown parser
 // ---------------------------------------------------------------------------
@@ -600,11 +688,16 @@ function isBlockStart(lines: string[], idx: number): boolean {
 }
 
 function renderInlineLines(target: HTMLElement, textLines: string[], chat: boolean): void {
-  for (let i = 0; i < textLines.length; i++) {
-    // Preserve chat newlines for plain-text reads as well as visual layout.
-    if (i > 0) target.appendChild(chat ? document.createTextNode("\n") : document.createElement("br"));
-    const clean = textLines[i]!.replace(/[ \t]+$/, "").replace(/\\$/, "");
-    renderInlineInto(target, clean, { chat });
+  const lines = textLines.map((line) => line.replace(/[ \t]+$/, "").replace(/\\$/, ""));
+  if (chat) {
+    // Chat keeps newlines as text (for plain-text reads as well as layout), so a single inline pass
+    // lets bold and code span a soft line break, as in CommonMark ("**first\nsecond**").
+    renderInlineInto(target, lines.join("\n"), { chat });
+    return;
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0) target.appendChild(document.createElement("br"));
+    renderInlineInto(target, lines[i]!, { chat });
   }
 }
 
