@@ -677,6 +677,8 @@ export class FullscreenController {
   private listenersAttached = false;
   private rotateTimer = 0;
   private layoutRaf = 0;
+  private ghostClickTimer = 0;
+  private ghostClickArmed = false;
   rotated = false;
   onSlideChange?: () => void;
   onClose?: () => void;
@@ -708,6 +710,56 @@ export class FullscreenController {
       this.setHudHidden(false);
     }
   };
+
+  /**
+   * 1-shot capture-phase guard that swallows the trailing compatibility `click`
+   * synthesized by mobile browsers right after a `pointerup` tap restores hidden HUD
+   * controls under the same coordinates. Keyboard clicks (`detail === 0` with zeroed
+   * coordinates) pass through untouched, and any new `pointerdown` / `touchstart`
+   * immediately disarms the guard so a fast intentional 2nd tap always succeeds.
+   */
+  private readonly handleGhostClickCapture = (e: Event): void => {
+    if (!this.ghostClickArmed) return;
+    const pe = e as PointerEvent;
+    const isKeyboardClick =
+      pe.detail === 0 &&
+      (pe.pointerType === "" || pe.pointerType === undefined) &&
+      (pe.clientX ?? 0) === 0 &&
+      (pe.clientY ?? 0) === 0;
+    if (isKeyboardClick) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation?.();
+    this.disarmGhostClickGuard();
+  };
+
+  private readonly handleNextPointerDownCapture = (): void => {
+    this.disarmGhostClickGuard();
+  };
+
+  private armGhostClickGuard(): void {
+    this.disarmGhostClickGuard();
+    this.ghostClickArmed = true;
+    this.els.root.addEventListener("click", this.handleGhostClickCapture, true);
+    this.els.root.addEventListener("pointerdown", this.handleNextPointerDownCapture, true);
+    this.els.root.addEventListener("touchstart", this.handleNextPointerDownCapture, { capture: true, passive: true });
+    this.ghostClickTimer = window.setTimeout(() => {
+      this.ghostClickTimer = 0;
+      this.disarmGhostClickGuard();
+    }, 400);
+  }
+
+  private disarmGhostClickGuard(): void {
+    if (this.ghostClickTimer) {
+      clearTimeout(this.ghostClickTimer);
+      this.ghostClickTimer = 0;
+    }
+    if (!this.ghostClickArmed) return;
+    this.ghostClickArmed = false;
+    this.els.root.removeEventListener("click", this.handleGhostClickCapture, true);
+    this.els.root.removeEventListener("pointerdown", this.handleNextPointerDownCapture, true);
+    this.els.root.removeEventListener("touchstart", this.handleNextPointerDownCapture, true);
+  }
 
   constructor(private els: FullscreenEls) {
     this.els.closeBtn.addEventListener("click", (e) => {
@@ -754,6 +806,7 @@ export class FullscreenController {
   }
 
   private detachSessionListeners(): void {
+    this.disarmGhostClickGuard();
     if (!this.listenersAttached) return;
     this.listenersAttached = false;
     window.removeEventListener?.("resize", this.handleResize);
@@ -897,6 +950,25 @@ export class FullscreenController {
     if (!this.isOpen) return false;
     this.setHudHidden(!this.hudHidden);
     return this.hudHidden;
+  }
+
+  /** Toggle HUD from a pointer/touch tap; arms 1-shot ghost-click guard when restoring hidden HUD. */
+  toggleHudFromPointerTap(): boolean {
+    if (!this.isOpen) return false;
+    const wasHidden = this.hudHidden || this.immersiveFallback;
+    this.setHudHidden(!this.hudHidden);
+    if (wasHidden && !this.hudHidden) {
+      this.armGhostClickGuard();
+    }
+    return this.hudHidden;
+  }
+
+  /** Restore hidden HUD from a pointer/touch tap (e.g. compare image surface) with ghost-click suppression. */
+  restoreHudFromPointerTap(): void {
+    if (!this.isOpen) return;
+    if (!this.hudHidden && !this.immersiveFallback) return;
+    this.setHudHidden(false);
+    this.armGhostClickGuard();
   }
 
   private syncFullscreenUi(): void {
@@ -1353,9 +1425,7 @@ export class FullscreenController {
         },
         isHudHidden: () => this.hudHidden || this.immersiveFallback,
         onTapSurface: () => {
-          if (this.hudHidden || this.immersiveFallback) {
-            this.setHudHidden(false);
-          }
+          this.restoreHudFromPointerTap();
         },
       });
       shell.appendChild(slider.root);

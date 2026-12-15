@@ -83,11 +83,11 @@ export function bindFullscreenInput(fs: FullscreenController, fx: Fx, isBusy: ()
               if (fsScale() <= 1.05) {
                 fsTapHudTimer = window.setTimeout(() => {
                   fsTapHudTimer = 0;
-                  if (fs.isOpen && fsScale() <= 1.05) fs.toggleHud();
+                  if (fs.isOpen && fsScale() <= 1.05) fs.toggleHudFromPointerTap();
                 }, 260);
               }
             } else {
-              fs.toggleHud();
+              fs.toggleHudFromPointerTap();
             }
           }
           break;

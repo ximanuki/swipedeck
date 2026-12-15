@@ -779,9 +779,82 @@ async function run(): Promise<void> {
     const pctAfterPureTap = Number(await mPage.getAttribute('[data-testid="fs-compare-slider"]', "data-pct"));
     assert.equal(pctAfterPureTap, draggedHiddenPct, "P1-1: pure restore tap did not jump compare split position");
 
+    // P1-R2-1a: Compare Mode ghost-click guard — real touch taps on coordinates of invisible
+    // #fsHudToggle, #fsClose, #fsCompare, and #fsComment must restore HUD without misfiring any button!
+    const cmpBtnCoords = await mPage.evaluate(() => {
+      const centerOf = (sel: string) => {
+        const r = document.querySelector<HTMLElement>(sel)!.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      };
+      return {
+        hudToggle: centerOf('[data-testid="fs-hud-toggle-btn"]'),
+        close: centerOf('[data-testid="fs-close-btn"]'),
+        compare: centerOf('[data-testid="fs-compare-btn"]'),
+        comment: centerOf('[data-testid="fs-comment-btn"]'),
+      };
+    });
+    for (const [label, pt] of Object.entries(cmpBtnCoords)) {
+      await mPage.click('[data-testid="fs-hud-toggle-btn"]');
+      await sleep(160);
+      assert.equal(await mPage.getAttribute("#fs", "data-hud"), "hidden", `P1-R2-1: HUD hidden before Compare ${label} tap`);
+      await tapTouch(cdp, pt.x, pt.y);
+      await sleep(220);
+      assert(await mPage.locator("[data-testid=fullscreen-modal]").isVisible(), `P1-R2-1: Compare tap at invisible ${label} must NOT close viewer`);
+      assert.equal(await mPage.getAttribute("#fs", "data-hud"), "visible", `P1-R2-1: Compare tap at invisible ${label} must restore HUD (no ghost re-hide)`);
+      assert.equal(await mPage.getAttribute("#fs", "data-media-kind"), "compare", `P1-R2-1: Compare tap at invisible ${label} must NOT exit Compare Mode`);
+      assert(await mPage.locator("[data-testid=comment-drawer]").isHidden(), `P1-R2-1: Compare tap at invisible ${label} must NOT open comment drawer`);
+    }
+
     await mPage.click('[data-testid="fs-compare-btn"]'); // exit compare
 
-    // Non-regression: downward flick closes viewer even when HUD is hidden (card untouched)
+    // P1-R2-1b: Video Mode ghost-click guard — real touch taps on invisible #fsClose and video control
+    // buttons while HUD is hidden must restore HUD without closing viewer or toggling playback/mute;
+    // then an intentional immediate 2nd touch tap on #fsClose must close on the 1st try!
+    await mPage.click('[data-testid="fs-thumb-4"]'); // Video 5/6
+    await sleep(240);
+    // Un-rotate to upright so .mv-controls sits cleanly at bottom alongside #fsClose at top-right
+    if ((await mPage.getAttribute("#fs", "data-rotated")) === "true") {
+      await mPage.click('[data-testid="fs-rotate-btn"]');
+      await sleep(280);
+    }
+    const vidBtnCoords = await mPage.evaluate(() => {
+      const centerOf = (sel: string) => {
+        const r = document.querySelector<HTMLElement>(sel)!.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      };
+      return {
+        close: centerOf('[data-testid="fs-close-btn"]'),
+        play: centerOf('[data-testid="fs-video-play"]'),
+        mute: centerOf('[data-testid="fs-video-mute"]'),
+      };
+    });
+    const muteBefore = await mPage.getAttribute('[data-testid="fs-video-mute"]', "aria-pressed");
+    for (const [label, pt] of Object.entries(vidBtnCoords)) {
+      await mPage.click('[data-testid="fs-hud-toggle-btn"]');
+      await sleep(160);
+      assert.equal(await mPage.getAttribute("#fs", "data-hud"), "hidden", `P1-R2-1: HUD hidden before Video ${label} tap`);
+      await tapTouch(cdp, pt.x, pt.y);
+      await sleep(220);
+      assert(await mPage.locator("[data-testid=fullscreen-modal]").isVisible(), `P1-R2-1: Video tap at invisible ${label} must NOT close viewer`);
+      assert.equal(await mPage.getAttribute("#fs", "data-hud"), "visible", `P1-R2-1: Video tap at invisible ${label} must restore HUD`);
+      assert.equal(await mPage.getAttribute('[data-testid="fs-video-mute"]', "aria-pressed"), muteBefore, `P1-R2-1: Video tap at invisible ${label} must NOT toggle mute`);
+      const pausedNow = await mPage.evaluate(() => document.querySelector<HTMLVideoElement>("#fsFrame video")!.paused);
+      assert(pausedNow, `P1-R2-1: Video tap at invisible ${label} must NOT trigger play`);
+    }
+
+    // Immediate intentional 2nd touch tap on now-visible #fsClose (within < 100ms of HUD restore!) closes cleanly on 1st try!
+    await mPage.click('[data-testid="fs-hud-toggle-btn"]');
+    await sleep(160);
+    assert.equal(await mPage.getAttribute("#fs", "data-hud"), "hidden", "P1-R2-1: HUD hidden before fast 2-tap close test");
+    await tapTouch(cdp, vidBtnCoords.close.x, vidBtnCoords.close.y);
+    await sleep(60); // intentionally well under 400ms ghost-click timeout!
+    assert(await mPage.locator("[data-testid=fullscreen-modal]").isVisible(), "P1-R2-1: 1st tap only restored HUD");
+    assert.equal(await mPage.getAttribute("#fs", "data-hud"), "visible", "P1-R2-1: HUD restored before intentional 2nd tap");
+    await tapTouch(cdp, vidBtnCoords.close.x, vidBtnCoords.close.y);
+    await mPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden", timeout: 3000 });
+
+    // Reopen image to verify downward flick close while HUD hidden still works cleanly
+    await openViewerAt(mPage, 0);
     await tapTouch(cdp, 196, 420);
     await sleep(340);
     await flickTouch(cdp, 196, 200, 0, 220);

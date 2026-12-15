@@ -424,4 +424,47 @@ describe("Item #395 Media FullscreenController", () => {
     expect(root.dataset.fullscreen).toBe("off");
     ctrl.close();
   });
+
+  test("P1-R2-1: 1-shot ghost-click guard blocks trailing pointer click on HUD restore, passes keyboard click, and disarms on next pointerdown", () => {
+    const { ctrl, root } = makeViewer();
+    ctrl.open(makeCard([VIDEO_ASSET]), 0);
+
+    // Hide HUD, then restore via pointer tap -> arms 1-shot ghost-click guard
+    ctrl.setHudHidden(true);
+    expect(ctrl.isHudHidden).toBe(true);
+    ctrl.toggleHudFromPointerTap();
+    expect(ctrl.isHudHidden).toBe(false);
+
+    // 1. Keyboard click (detail=0, zero coords) passes straight through without being cancelled
+    const kbClick = new MiniEvent("click", { bubbles: true, detail: 0 });
+    root.dispatchEvent(kbClick);
+    expect(kbClick.defaultPrevented).toBe(false);
+
+    // 2. Trailing compatibility pointer click (detail=1) is swallowed once and disarms the guard
+    const ghostClick = new MiniEvent("click", { bubbles: true, detail: 1 });
+    root.dispatchEvent(ghostClick);
+    expect(ghostClick.defaultPrevented).toBe(true);
+    expect(ghostClick.propagationStopped).toBe(true);
+
+    // 3. Subsequent pointer click after guard disarmed passes through normally
+    const normalClick = new MiniEvent("click", { bubbles: true, detail: 1 });
+    root.dispatchEvent(normalClick);
+    expect(normalClick.defaultPrevented).toBe(false);
+
+    // 4. Next pointerdown immediately disarms the guard before the 400ms timer expires
+    ctrl.setHudHidden(true);
+    ctrl.toggleHudFromPointerTap();
+    root.dispatchEvent(new MiniEvent("pointerdown", { bubbles: true }));
+    const fastSecondTapClick = new MiniEvent("click", { bubbles: true, detail: 1 });
+    root.dispatchEvent(fastSecondTapClick);
+    expect(fastSecondTapClick.defaultPrevented).toBe(false);
+
+    // 5. close() cleanly disarms any armed guard without leaking
+    ctrl.setHudHidden(true);
+    ctrl.toggleHudFromPointerTap();
+    ctrl.close();
+    const afterCloseClick = new MiniEvent("click", { bubbles: true, detail: 1 });
+    root.dispatchEvent(afterCloseClick);
+    expect(afterCloseClick.defaultPrevented).toBe(false);
+  });
 });
