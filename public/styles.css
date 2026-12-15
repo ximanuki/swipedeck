@@ -15099,8 +15099,28 @@ body[data-user-motion="off"] #agentDialog .thread-line[data-role="agent"] .chat-
    ------------------------------------------------------------------------- */
 #agentDialog .thread-line.out[data-state="unknown"] .thread-copy {
   background: color-mix(in srgb, var(--ink-primary) 6.5%, var(--chat-bg));
-  border: 1px dashed color-mix(in srgb, var(--ink-primary) 36%, var(--chat-bg));
+  border: 1px dashed color-mix(in srgb, var(--ink-primary) 52%, var(--chat-bg));
   color: var(--ink-primary);
+}
+
+/* Status bar with inline retry action: stack guidance cleanly above Reload button
+   (prevents awkward 2-char orphan wraps on 415px desktop drawer & compact mobiles)
+   and raise border contrast on Reload button across all 16 theme variants */
+#agentDialog .thread-status[data-has-retry="true"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+#agentDialog .thread-status[data-has-retry="true"] .thread-status-text {
+  max-width: 100%;
+  text-wrap: balance;
+}
+
+#agentDialog .thread-status[data-has-retry="true"] .thread-retry {
+  margin-inline-start: 0;
+  border-color: color-mix(in srgb, var(--ink-primary) 48%, var(--chat-bg));
 }
 
 #agentDialog .thread-line.out[data-state="unknown"] .thread-meta {

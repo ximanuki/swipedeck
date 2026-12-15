@@ -160,7 +160,13 @@ export class AgentThreadCache {
   }
 
   /** Updates cached threads currently showing `(mode, agent, channel)` with a confirmed message. */
-  upsertMessage(mode: AgentViewMode, agent: string, channel: string, message: ChatMessage): void {
+  upsertMessage(
+    mode: AgentViewMode,
+    agent: string,
+    channel: string,
+    message: ChatMessage,
+    seq?: number,
+  ): void {
     for (const [key, rec] of this.entries) {
       let parsed: unknown;
       try {
@@ -177,6 +183,7 @@ export class AgentThreadCache {
       } else {
         rec.thread.messages = [...rec.thread.messages, cloned].slice(-100);
       }
+      if (seq !== undefined) rec.seq = Math.max(rec.seq, seq);
       rec.storedAt = this.now();
     }
   }

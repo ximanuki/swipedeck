@@ -24,7 +24,7 @@ import {
   type ChatUnreadSummary,
 } from "../shared/chat-unread";
 import type { Card, HistoryRecord, HistoryResponse, MediaAsset } from "../shared/types";
-import { OptimisticChatStore, type RenderChatMessage } from "./agent-optimistic";
+import { canonicalAttachment, OptimisticChatStore, type RenderChatMessage } from "./agent-optimistic";
 import { AgentThreadCache } from "./agent-thread-cache";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
@@ -278,10 +278,14 @@ export function initAgentDialog(d: DialogOptions) {
   };
   const setStatus = (message: string, withRetry = false) => {
     if (!withRetry || !message) {
+      delete status.dataset.hasRetry;
       status.textContent = message;
       return;
     }
-    const textNode = document.createTextNode(message);
+    status.dataset.hasRetry = "true";
+    const textSpan = document.createElement("span");
+    textSpan.className = "thread-status-text";
+    textSpan.textContent = message;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "thread-retry";
@@ -290,7 +294,7 @@ export function initAgentDialog(d: DialogOptions) {
     btn.addEventListener("click", () => {
       if (!fetching) void read(data?.selected, !!data);
     });
-    status.replaceChildren(textNode, btn);
+    status.replaceChildren(textSpan, btn);
   };
   const syncHistoryChrome = () => {
     dialog.dataset.view = history ? "history" : "messages";
@@ -487,8 +491,11 @@ export function initAgentDialog(d: DialogOptions) {
       const target = channel();
       const key = draftKey();
       if (!data || !key || !target || target.state !== "open" || !msg.payload) return;
-      const entry = optimistic.getEntry(key, msg.id);
-      const resendAttachments = entry?.attachments ?? msg.attachments ?? [];
+      const isLive = viewing === "live";
+      const fromStore = optimistic.getRecoveryAttachments(key, msg.id, isLive);
+      const resendAttachments = fromStore.length
+        ? fromStore
+        : (msg.attachments ?? []).map((a) => canonicalAttachment(a, isLive));
       const resendText = msg.payload.text;
       optimistic.remove(key, msg.id);
       // If composer still holds the auto-restored draft for this exact failed message, clear it cleanly.
@@ -511,12 +518,17 @@ export function initAgentDialog(d: DialogOptions) {
     onRestoreDraft: (msg) => {
       const key = draftKey();
       if (!key || !msg.payload) return;
+      const isLive = viewing === "live";
+      const fromStore = optimistic.getRecoveryAttachments(key, msg.id, isLive);
+      const restoreAttachments = fromStore.length
+        ? fromStore
+        : (msg.attachments ?? []).map((a) => canonicalAttachment(a, isLive));
       if (msg.payload.text) {
         draft.value = msg.payload.text;
         drafts.set(key, msg.payload.text);
       }
-      if (msg.attachments?.length) {
-        attachments.restoreReadyAttachments(key, msg.attachments);
+      if (restoreAttachments.length) {
+        attachments.restoreReadyAttachments(key, restoreAttachments);
       }
       fitInput();
       enable();
@@ -754,7 +766,7 @@ export function initAgentDialog(d: DialogOptions) {
         $("agentChannelUnreadDot").hidden = true;
         $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
         $("agentChannelArrow").hidden = select.hidden = true;
-        status.textContent = "";
+        setStatus("");
         feed.replaceChildren();
         setRevalidating(false);
         dialog.dataset.busy = "true";
@@ -857,6 +869,7 @@ export function initAgentDialog(d: DialogOptions) {
       channelKey: key,
       payload,
       attachments: optimisticAttachments,
+      serverAttachments: readyAtts.map((a) => canonicalAttachment(a, sendViewing === "live")),
       ownedObjectUrls,
       lastKnownAt: data ? latestMessageAt(data.messages) : 0,
     });
@@ -896,8 +909,10 @@ export function initAgentDialog(d: DialogOptions) {
           throw new AmbiguousSendError("network", "still unconfirmed");
         }
         optimistic.confirm(key, payload.requestId);
-        uncertain.delete(key);
-        threadCache.upsertMessage(sendViewing, payload.agent, payload.channel, result);
+        if (uncertain.get(key)?.requestId === payload.requestId) {
+          uncertain.delete(key);
+        }
+        threadCache.upsertMessage(sendViewing, payload.agent, payload.channel, result, ++responseSeq);
         if (data && draftKey() === key) {
           const existingIdx = data.messages.findIndex((m) => m.id === result!.id);
           if (existingIdx >= 0) data.messages[existingIdx] = result;
@@ -919,6 +934,9 @@ export function initAgentDialog(d: DialogOptions) {
           // NEVER mark as failed and NEVER restore draft: message may already have been delivered.
           optimistic.markUncertain(key, payload.requestId);
           uncertain.set(key, payload);
+          if (data && draftKey() === key) {
+            data.messages = data.messages.filter((m) => !(m.id === payload.requestId && m.status === "sending"));
+          }
           if (dialog.open && draftKey() === key) {
             paintFeed(false);
             setStatus(t("chat.unknown"), true);
@@ -929,15 +947,22 @@ export function initAgentDialog(d: DialogOptions) {
         } else {
           const code = e instanceof ApiError ? e.code : undefined;
           optimistic.markFailed(key, payload.requestId, code);
+          if (data && draftKey() === key) {
+            data.messages = data.messages.filter((m) => !(m.id === payload.requestId && m.status === "sending"));
+          }
           const currentDraft = draftKey() === key ? draft.value : (drafts.get(key) ?? "");
-          if (!currentDraft.trim()) {
+          const hasStagedAtts = attachments.readyIds(key).length > 0 || attachments.isUploading(key);
+          if (!currentDraft.trim() && !hasStagedAtts) {
             if (payload.text) drafts.set(key, payload.text);
             if (draftKey() === key) {
               draft.value = payload.text;
               fitInput();
             }
             if (readyAtts.length > 0) {
-              attachments.restoreReadyAttachments(key, readyAtts);
+              attachments.restoreReadyAttachments(
+                key,
+                readyAtts.map((a) => canonicalAttachment(a, sendViewing === "live")),
+              );
             }
           }
           if (dialog.open && draftKey() === key) {

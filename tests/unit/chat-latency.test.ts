@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { AgentThreadCache } from "../../src/client/agent-thread-cache";
-import { OptimisticChatStore } from "../../src/client/agent-optimistic";
+import { canonicalAttachment, OptimisticChatStore } from "../../src/client/agent-optimistic";
 import { createApp } from "../../src/server";
 import { OrcaChats } from "../../src/server/agent-channels";
 import { BotAvatars } from "../../src/server/bot-avatars";
@@ -364,6 +364,22 @@ describe("Pillar 1: Client AgentThreadCache (SWR memory cache, isolation, LRU, r
     // LRU cap respected
     expect(cache.size).toBeLessThanOrEqual(3);
 
+    // P2-1: upsertMessage advances rec.seq so an older in-flight read() cannot overwrite confirmed message
+    const seqCache = new AgentThreadCache({ maxEntries: 8, maxAgeMs: 10_000, now: () => now });
+    seqCache.set("live", { agent: "Forge" }, makeThread("Forge", homeKey, ["initial"]), 1);
+    // Suppose SWR reopen starts read() with seq=2, user sends M1 -> confirms at seq=3
+    seqCache.upsertMessage(
+      "live",
+      "Forge",
+      homeKey,
+      { id: "m-post-send", role: "owner", text: "confirmed while read in flight", at: 3000, status: "accepted" },
+      3,
+    );
+    // Late read() from seq=2 returns pre-M1 snapshot -> MUST NOT overwrite!
+    seqCache.set("live", { agent: "Forge" }, makeThread("Forge", homeKey, ["initial"]), 2);
+    const afterLateRead = seqCache.get("live", { agent: "Forge" })!;
+    expect(afterLateRead.messages.some((m) => m.id === "m-post-send")).toBe(true);
+
     // Expiry after maxAgeMs
     now += 10_001;
     expect(cache.get("live", { agent: "Forge", cardId: "orca:Forge:12", eventId: "ev1" })).toBeUndefined();
@@ -466,5 +482,73 @@ describe("Pillar 3: Client OptimisticChatStore (rapid sends, dedup, false-failur
     // When user re-sends recovered draft, matching failed bubble is cleaned up cleanly
     store.removeMatchingFailed(k, "再送できる文面");
     expect(store.merge(k, [])).toHaveLength(0);
+  });
+
+  test("P1-1: mid-send server `sending` row never deletes local optimistic entry or revokes ObjectURLs; subsequent 502 marks failed cleanly", () => {
+    const revoked: string[] = [];
+    const store = new OptimisticChatStore({ now: () => 12_000, revokeObjectUrl: (u) => revoked.push(u) });
+    const k = '["live","Forge","' + "a".repeat(32) + '"]';
+    const attId = "1".repeat(32);
+
+    store.addSending({
+      channelKey: k,
+      payload: payload("req-mid-1", "裏ポーリング競合テスト", [attId]),
+      attachments: [{ id: attId, name: "pic.png", mime: "image/png", kind: "image", size: 200, url: "blob:mid-live-1" }],
+      serverAttachments: [{ id: attId, name: "pic.png", mime: "image/png", kind: "image", size: 200, url: `/api/agent/attachment/${attId}` }],
+      ownedObjectUrls: ["blob:mid-live-1"],
+    });
+
+    // Mid-send poll returns the server's tentative `status: "sending"` row
+    const serverSending = [{ id: "req-mid-1", role: "owner" as const, text: "裏ポーリング競合テスト", at: 12_001, status: "sending" as const }];
+    const reconciled = store.reconcile(k, serverSending);
+    expect(reconciled.confirmedIds).toEqual([]);
+    expect(store.hasSending(k)).toBe(true);
+    expect(store.hasAnyUnsent()).toBe(true);
+    expect(revoked).toEqual([]);
+
+    // merge() skips duplicate server `sending` row and preserves local optimistic bubble + blob preview
+    const mergedMid = store.merge(k, serverSending);
+    expect(mergedMid).toHaveLength(1);
+    expect(mergedMid[0]!.optimistic).toBe(true);
+    expect(mergedMid[0]!.status).toBe("sending");
+    expect(mergedMid[0]!.attachments?.[0]?.url).toBe("blob:mid-live-1");
+
+    // POST subsequently fails with 502 -> markFailed succeeds (entry still alive!) and survives next poll
+    const failed = store.markFailed(k, "req-mid-1", "chat_rejected");
+    expect(failed?.status).toBe("failed");
+    const mergedAfterFail = store.merge(k, []);
+    expect(mergedAfterFail).toHaveLength(1);
+    expect(mergedAfterFail[0]!.status).toBe("failed");
+  });
+
+  test("P1-2: failed live image recovery / resend uses canonical server URL, never revoked blob: ObjectURL", () => {
+    const revoked: string[] = [];
+    const store = new OptimisticChatStore({ now: () => 15_000, revokeObjectUrl: (u) => revoked.push(u) });
+    const k = '["live","Forge","' + "a".repeat(32) + '"]';
+    const attId = "2".repeat(32);
+
+    store.addSending({
+      channelKey: k,
+      payload: payload("req-img-fail", "画像再送テスト", [attId]),
+      attachments: [{ id: attId, name: "photo.png", mime: "image/png", kind: "image", size: 300, url: "blob:ephemeral-99" }],
+      serverAttachments: [{ id: attId, name: "photo.png", mime: "image/png", kind: "image", size: 300, url: `/api/agent/attachment/${attId}` }],
+      ownedObjectUrls: ["blob:ephemeral-99"],
+    });
+    store.markFailed(k, "req-img-fail", "chat_rejected");
+
+    const liveRecovered = store.getRecoveryAttachments(k, "req-img-fail", true);
+    expect(liveRecovered).toHaveLength(1);
+    expect(liveRecovered[0]!.url).toBe(`/api/agent/attachment/${attId}`);
+    expect(liveRecovered[0]!.url?.startsWith("blob:")).toBe(false);
+
+    // Removing the failed entry revokes the blob URL, while recovered canonical URL stays valid
+    store.remove(k, "req-img-fail");
+    expect(revoked).toEqual(["blob:ephemeral-99"]);
+    expect(liveRecovered[0]!.url).toBe(`/api/agent/attachment/${attId}`);
+
+    // Fallback normalizer also strips blob: in live mode and preserves blob: in demo mode
+    const blobAtt = { id: attId, name: "a.png", mime: "image/png", kind: "image" as const, size: 10, url: "blob:x" };
+    expect(canonicalAttachment(blobAtt, true).url).toBe(`/api/agent/attachment/${attId}`);
+    expect(canonicalAttachment(blobAtt, false).url).toBe("blob:x");
   });
 });

@@ -20,9 +20,19 @@ export interface OptimisticEntry {
   at: number;
   status: OptimisticStatus;
   attachments?: ChatAttachment[];
+  /** Canonical server-backed attachments (never `blob:` URLs in live mode) for Resend / Restore Draft. */
+  serverAttachments?: ChatAttachment[];
   ownedObjectUrls?: string[];
   payload: ChatSend;
   errorCode?: string;
+}
+
+/** Normalizes any local `blob:` preview URL back to its canonical server attachment URL in live mode. */
+export function canonicalAttachment(att: ChatAttachment, isLive: boolean): ChatAttachment {
+  if (isLive && (!att.url || att.url.startsWith("blob:"))) {
+    return { ...att, url: `/api/agent/attachment/${att.id}` };
+  }
+  return { ...att };
 }
 
 export interface RenderChatMessage extends Omit<ChatMessage, "status"> {
@@ -88,6 +98,7 @@ export class OptimisticChatStore {
       channelKey: string;
       payload: ChatSend;
       attachments?: ChatAttachment[];
+      serverAttachments?: ChatAttachment[];
       ownedObjectUrls?: string[];
       lastKnownAt?: number;
     },
@@ -104,6 +115,9 @@ export class OptimisticChatStore {
       at,
       status: "sending",
       ...(input.attachments?.length ? { attachments: input.attachments.map((a) => ({ ...a })) } : {}),
+      ...(input.serverAttachments?.length
+        ? { serverAttachments: input.serverAttachments.map((a) => ({ ...a })) }
+        : {}),
       ...(input.ownedObjectUrls?.length ? { ownedObjectUrls: [...input.ownedObjectUrls] } : {}),
       payload: {
         ...input.payload,
@@ -112,6 +126,17 @@ export class OptimisticChatStore {
     };
     list.push(entry);
     return entry;
+  }
+
+  /**
+   * Returns safe attachment descriptors for Resend or Restore Draft.
+   * In live mode, NEVER returns a `blob:` ObjectURL that will be revoked on entry removal.
+   */
+  getRecoveryAttachments(channelKey: string, id: string, isLive: boolean): ChatAttachment[] {
+    const entry = this.getEntry(channelKey, id);
+    if (!entry) return [];
+    const source = entry.serverAttachments?.length ? entry.serverAttachments : (entry.attachments ?? []);
+    return source.map((a) => canonicalAttachment(a, isLive));
   }
 
   /** Removes the optimistic entry once the server confirms delivery (`accepted`/`queued`/`received`/`demo`). */
@@ -166,7 +191,9 @@ export class OptimisticChatStore {
   /**
    * Reconciles optimistic entries against the latest server message list:
    * - Confirmed server rows (`accepted`/`queued`/`received`/`demo`) remove the optimistic copy and revoke URLs.
-   * - Server `unknown` / `sending` rows also deduplicate the optimistic copy so zero duplicate bubbles appear.
+   * - Server `unknown` rows remove the local copy ONLY once local status is already `uncertain`.
+   * - Server `sending` rows NEVER remove a local optimistic entry (keeps failure handling, ObjectURLs,
+   *   `hasSending()`, and `beforeunload` protection intact if a mid-send poll arrives before POST settles).
    */
   reconcile(channelKey: string, serverMessages: readonly ChatMessage[]): { confirmedIds: string[] } {
     const list = this.byChannel.get(channelKey);
@@ -183,8 +210,8 @@ export class OptimisticChatStore {
         confirmedIds.push(entry.id);
         list.splice(i, 1);
         this.releaseUrls(entry);
-      } else if (serverMsg.status === "unknown" || serverMsg.status === "sending") {
-        // Server already persists and renders this exact row — drop duplicate local copy.
+      } else if (serverMsg.status === "unknown" && entry.status === "uncertain") {
+        // Server already persists the unconfirmed row and local state is already `uncertain`: drop local copy.
         list.splice(i, 1);
         this.releaseUrls(entry);
       }
@@ -196,15 +223,21 @@ export class OptimisticChatStore {
   /**
    * Produces the deduplicated display list combining server messages and active optimistic entries
    * in stable chronological/insertion order (zero duplicates by `id`).
+   * Skips transient server `sending` rows whenever an active local optimistic entry owns that `id`.
    */
   merge(channelKey: string | undefined, serverMessages: readonly ChatMessage[]): RenderChatMessage[] {
     if (!channelKey) {
       return serverMessages.map((m) => ({ ...m }));
     }
     this.reconcile(channelKey, serverMessages);
-    const out: RenderChatMessage[] = serverMessages.map((m) => ({ ...m }));
-    const seen = new Set(out.map((m) => m.id));
     const list = this.byChannel.get(channelKey) ?? [];
+    const activeLocalIds = new Set(list.map((e) => e.id));
+    const out: RenderChatMessage[] = [];
+    for (const m of serverMessages) {
+      if (activeLocalIds.has(m.id) && (m.status === "sending" || m.status === "unknown")) continue;
+      out.push({ ...m });
+    }
+    const seen = new Set(out.map((m) => m.id));
     for (const entry of list) {
       if (seen.has(entry.id)) continue;
       seen.add(entry.id);

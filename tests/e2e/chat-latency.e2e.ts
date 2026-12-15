@@ -652,11 +652,17 @@ try {
     .locator('.thread-line.out[data-state="unknown"]', { hasText: "タイムアウト応答時は確認中として安全に保留します。" })
     .waitFor();
 
-  const deskOverflow = await deskPage.evaluate(() => {
+  const deskLayout = await deskPage.evaluate(() => {
     const dialog = document.getElementById("agentDialog")!;
-    return Math.max(document.documentElement.scrollWidth - window.innerWidth, dialog.scrollWidth - dialog.clientWidth);
+    const statusText = document.querySelector("#agentStatus .thread-status-text")!.getBoundingClientRect();
+    const retryBtn = document.querySelector("#agentStatus .thread-retry")!.getBoundingClientRect();
+    return {
+      overflow: Math.max(document.documentElement.scrollWidth - window.innerWidth, dialog.scrollWidth - dialog.clientWidth),
+      stackedCleanly: retryBtn.top >= statusText.bottom - 1,
+    };
   });
-  assert.equal(deskOverflow, 0, `Desktop 1440px horizontal overflow: ${deskOverflow}`);
+  assert.equal(deskLayout.overflow, 0, `Desktop 1440px horizontal overflow: ${deskLayout.overflow}`);
+  assert.equal(deskLayout.stackedCleanly, true, "Lane B P2-1: Reload button must stack cleanly below guidance text without orphan wrap");
 
   const shot4 = join(SHOTS, "cl04-send-uncertain-and-desktop-light.png");
   const s4Dims = saveCleanPng(shot4, await deskPage.screenshot());
@@ -771,7 +777,161 @@ try {
   }
   await auditCtx.close();
 
-  console.log("Passed chat-latency E2E: SWR 0ms reopen, cross-bot race guard, optimistic send/attachments/rapid/504/502, 16 theme variants (WCAG AA >= 4.5:1, 0px overflow).");
+  // =========================================================================
+  // PART 5: Round 2 Regression E2E (P1-1 mid-send poll + 502, P1-2 live image
+  //         resend & restore+dismiss ObjectURL safety, P2-2 guards)
+  // =========================================================================
+  const regCtx = await browser.newContext({
+    viewport: { width: 393, height: 852 },
+    isMobile: true,
+    hasTouch: true,
+    locale: "ja-JP",
+    serviceWorkers: "block",
+    reducedMotion: "reduce",
+  });
+  const regPage = await regCtx.newPage();
+  const regErrors: string[] = [];
+  regPage.on("pageerror", (e) => regErrors.push(e.message));
+  regPage.setDefaultTimeout(10_000);
+
+  await regPage.goto(baseUrl + "/?theme=daily", { waitUntil: "domcontentloaded" });
+  await regPage.waitForSelector('body[data-ready] [data-testid="bot-led-Relay"]');
+  await regPage.locator('[data-testid="bot-led-Relay"]').tap();
+  await regPage.locator("#agentDraft:visible").waitFor();
+
+  // --- P1-1: Mid-send background poll returns server `sending` row, then POST fails 502 ---
+  let sawMidSendPoll = false;
+  regPage.on("response", async (res) => {
+    if (res.url().endsWith("/api/agent/thread") && res.status() === 200) {
+      const json = (await res.json().catch(() => null)) as { messages?: Array<{ text: string; status: string }> } | null;
+      if (json?.messages?.some((m) => m.text === "裏ポーリング競合の回帰確認" && m.status === "sending")) {
+        sawMidSendPoll = true;
+      }
+    }
+  });
+  state.sendDelayMs = 600;
+  state.sendMode = "refused";
+  await regPage.locator("#agentDraft").fill("裏ポーリング競合の回帰確認");
+  await regPage.locator("#agentSend").tap();
+  await regPage.waitForSelector('.thread-line.out[data-state="sending"]');
+  // Wait briefly so server has persisted tentative `sending` row, then trigger real visibilitychange background poll!
+  await sleep(180);
+  await regPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await regPage.waitForSelector('.thread-line.out[data-state="failed"]', { timeout: 6000 });
+  assert.equal(sawMidSendPoll, true, "P1-1 setup: mid-send poll must have observed server sending row");
+  assert.equal(
+    await regPage.locator('.thread-line.out[data-state="failed"]', { hasText: "裏ポーリング競合の回帰確認" }).count(),
+    1,
+    "P1-1: mid-send poll must not break transition to failed state",
+  );
+  assert.equal(await regPage.locator('[data-testid="thread-resend-btn"]').count(), 1, "P1-1: Resend button must appear");
+  // Trigger another background poll after failure -> failed bubble must NOT disappear!
+  await regPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await sleep(250);
+  assert.equal(
+    await regPage.locator('.thread-line.out[data-state="failed"]', { hasText: "裏ポーリング競合の回帰確認" }).count(),
+    1,
+    "P1-1: failed bubble must survive subsequent polls",
+  );
+  await regPage.locator('[data-testid="thread-dismiss-btn"]').tap();
+  await regPage.locator("#agentDraft").fill("");
+
+  // --- P1-2A: Failed live image -> Restore Draft -> Dismiss failed bubble -> staged img stays valid (naturalWidth > 0) ---
+  state.sendDelayMs = 80;
+  state.sendMode = "refused";
+  await regPage.setInputFiles("#agentAttachInput", [
+    { name: "restore-img.png", mimeType: "image/png", buffer: makeSamplePng() },
+  ]);
+  await regPage.waitForFunction(
+    () =>
+      document.querySelectorAll("#agentStaging .staged-item").length === 1 &&
+      document.querySelectorAll('#agentStaging .staged-item[data-uploading="true"]').length === 0,
+  );
+  await regPage.locator("#agentDraft").fill("画像復元テスト");
+  await regPage.locator("#agentSend").tap();
+  await regPage.waitForSelector('.thread-line.out[data-state="failed"]');
+  // Clear auto-restored staging and type another note so Restore button is exercised
+  await regPage.locator("#agentStaging .staged-remove").tap();
+  await regPage.locator("#agentDraft").fill("別テキスト");
+  await regPage.locator('[data-testid="thread-restore-btn"]').tap();
+  await regPage.locator('[data-testid="thread-dismiss-btn"]').tap();
+  await regPage.waitForFunction(() => {
+    const img = document.querySelector<HTMLImageElement>("#agentStaging .staged-thumb");
+    return Boolean(img && img.complete && img.naturalWidth > 0);
+  });
+  const restoredImgInfo = await regPage.evaluate(() => {
+    const img = document.querySelector<HTMLImageElement>("#agentStaging .staged-thumb")!;
+    return { src: img.src, naturalWidth: img.naturalWidth };
+  });
+  assert(!restoredImgInfo.src.startsWith("blob:"), `P1-2A: restored thumbnail must not use blob URL (${restoredImgInfo.src})`);
+  assert(restoredImgInfo.src.includes("/api/agent/attachment/"), `P1-2A: expected server attachment URL (${restoredImgInfo.src})`);
+  assert(restoredImgInfo.naturalWidth > 0, "P1-2A: restored thumbnail must load cleanly");
+
+  // --- P1-2B: Failed live image -> Resend -> sending & accepted bubble img uses valid server URL (naturalWidth > 0) ---
+  await regPage.locator("#agentSend").tap(); // still refused -> creates a fresh failed image bubble
+  await regPage.waitForSelector('.thread-line.out[data-state="failed"]');
+  state.sendMode = "ok";
+  state.sendDelayMs = 450;
+  await regPage.locator('[data-testid="thread-resend-btn"]').tap();
+  await regPage.waitForSelector('.thread-line.out[data-state="sending"] [data-testid="chat-att-image"] img');
+  await regPage.waitForFunction(() => {
+    const img = document.querySelector<HTMLImageElement>('.thread-line.out[data-state="sending"] [data-testid="chat-att-image"] img');
+    return Boolean(img && img.complete && img.naturalWidth > 0);
+  });
+  const resendSendingImg = await regPage.evaluate(() => {
+    const img = document.querySelector<HTMLImageElement>('.thread-line.out[data-state="sending"] [data-testid="chat-att-image"] img')!;
+    return { src: img.src, naturalWidth: img.naturalWidth };
+  });
+  assert(!resendSendingImg.src.startsWith("blob:"), `P1-2B: resent image must not reuse revoked blob URL (${resendSendingImg.src})`);
+  assert(resendSendingImg.src.includes("/api/agent/attachment/"), `P1-2B: expected server URL (${resendSendingImg.src})`);
+  assert(resendSendingImg.naturalWidth > 0, "P1-2B: resent image must render with naturalWidth > 0");
+  await regPage.waitForFunction(
+    () => document.querySelectorAll('.thread-line.out[data-state="sending"]').length === 0,
+    { timeout: 6000 },
+  );
+
+  // --- P2-2A: Subsequent successful M2 must NOT clear earlier 504 M1's sameLost guard ---
+  state.sendDelayMs = 30;
+  state.sendMode = "timeout";
+  const ambM1 = "先行504メッセージM1";
+  await regPage.locator("#agentDraft").fill(ambM1);
+  await regPage.locator("#agentSend").tap();
+  await regPage.locator('.thread-line.out[data-state="unknown"]', { hasText: ambM1 }).waitFor();
+
+  state.sendMode = "ok";
+  await regPage.locator("#agentDraft").fill("後続の正常メッセージM2");
+  await regPage.locator("#agentSend").tap();
+  await regPage.locator('.thread-line.out[data-state="accepted"]', { hasText: "後続の正常メッセージM2" }).waitFor();
+
+  // Re-typing M1 must still disable Send because M1 is still unconfirmed!
+  await regPage.locator("#agentDraft").fill(ambM1);
+  assert.equal(
+    await regPage.locator("#agentSend").isDisabled(),
+    true,
+    "P2-2A: subsequent M2 success must not clear earlier 504 M1 sameLost resend guard",
+  );
+  await regPage.locator("#agentDraft").fill("");
+
+  // --- P2-2B: Clear failure must NOT mix old failed text into a newly staged attachment-only draft ---
+  state.sendDelayMs = 450;
+  state.sendMode = "refused";
+  await regPage.locator("#agentDraft").fill("古い失敗メッセージテキスト");
+  await regPage.locator("#agentSend").tap();
+  await regPage.waitForSelector('.thread-line.out[data-state="sending"]');
+  // Immediately stage a new attachment while the first send is in flight (text stays empty)
+  await regPage.setInputFiles("#agentAttachInput", [
+    { name: "new-draft-only.png", mimeType: "image/png", buffer: makeSamplePng() },
+  ]);
+  await regPage.waitForSelector('.thread-line.out[data-state="failed"]', { timeout: 6000 });
+  assert.equal(
+    await regPage.locator("#agentDraft").inputValue(),
+    "",
+    "P2-2B: failed send must not inject old text when user already staged a new attachment",
+  );
+  assert.deepEqual(regErrors, []);
+  await regCtx.close();
+
+  console.log("Passed chat-latency E2E: SWR 0ms reopen, cross-bot race guard, optimistic send/attachments/rapid/504/502, Round 2 P1-1/P1-2/P2-2 regressions, 16 theme variants (WCAG AA >= 4.5:1, 0px overflow).");
   console.log("Screenshots:", JSON.stringify(shotResults, null, 2));
 } finally {
   if (browser) await browser.close();
