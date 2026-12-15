@@ -1037,8 +1037,14 @@ async function main(): Promise<number> {
       assert((await page.getAttribute("#fs", "data-rotated")) === "false", "toggle to upright");
       await page.click("[data-testid=fs-rotate-btn]");
       assert((await page.getAttribute("#fs", "data-rotated")) === "true", "toggle back to rotated");
+      // Item #395: single tap toggles HUD visibility instead of immediately closing; swipe-down / close button closes.
       await tapAt(cdp, 206, 457);
-      await waitFor(() => visible(page, "#fs"), (v) => !v, "re-tap closes fullscreen");
+      await waitFor(() => page.getAttribute("#fs", "data-hud"), (v) => v === "hidden", "single tap hides HUD");
+      assert(await visible(page, "#fs"), "viewer stays open when HUD hides");
+      await tapAt(cdp, 206, 457);
+      await waitFor(() => page.getAttribute("#fs", "data-hud"), (v) => v === "visible", "re-tap restores HUD");
+      await page.click("[data-testid=fs-close-btn]");
+      await waitFor(() => visible(page, "#fs"), (v) => !v, "close button closes fullscreen");
       assert((await cardId(page)) === "orca:BuildBot:501", "same card after closing");
     });
 
@@ -1064,8 +1070,11 @@ async function main(): Promise<number> {
       await waitFor(async () => Number(await page.getAttribute("#fs", "data-scale")), (s) => s === 1, "double-tap resets to 1.0x");
       assert(!(await visible(page, "[data-testid=fs-zoom-reset-btn]")), "reset pill hidden at 1.0x");
       await sleep(350);
+      // Item #395: single tap toggles HUD; downward swipe closes viewer without deciding card.
       await tapAt(cdp, 206, 457);
-      await waitFor(() => visible(page, "#fs"), (v) => !v, "tap closes");
+      await waitFor(() => page.getAttribute("#fs", "data-hud"), (v) => v === "hidden", "tap toggles HUD");
+      await drag(cdp, 206, 300, 0, 220);
+      await waitFor(() => visible(page, "#fs"), (v) => !v, "downward flick closes viewer");
       assert(orcaCalls().filter((c) => c.argv[0] === "orchestration").length === 0, "fullscreen inspection sent nothing");
     });
 

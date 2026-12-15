@@ -993,11 +993,11 @@ async function run() {
     assert((await page.getAttribute("#card", "data-card-id")) === "sandbox:design-103-v2", "Part B: card unchanged after viewer flick");
     assert(await page.locator("[data-testid=undo-toast]").isHidden(), "Part B: no undo toast after viewer flick");
 
-    // Jump via filmstrip to Video (index 4 -> 5 / 6): #fsRotate MUST be hidden on video (P0-1 / Claude-2)!
+    // Jump via filmstrip to Video (index 4 -> 5 / 6): Item #395 enables 90° rotation on video (#fsRotate visible)!
     await page.click("[data-testid=fs-thumb-4]");
     await sleep(260);
     assert((await page.textContent("[data-testid=fs-counter]")) === "5 / 6", "Part B: jumped to video 5 / 6");
-    assert(await page.locator("[data-testid=fs-rotate-btn]").isHidden(), "P0-1/Claude-2: #fsRotate must be hidden on video");
+    assert(await page.locator("[data-testid=fs-rotate-btn]").isVisible(), "Item #395: #fsRotate must be visible on video");
     await page.click("[data-testid=fs-video-play]");
     await sleep(280);
     await page.click("[data-testid=fs-video-speed]");
@@ -1227,10 +1227,10 @@ async function run() {
     await sePage.click("[data-testid=fs-rotate-btn]");
     await sleep(220);
 
-    // Video 5/6 on 320x568: .mv-mute within 320px, zero collision with #fsHudBot / #fsPrev / #fsNext, #fsRotate hidden
+    // Video 5/6 on 320x568: .mv-mute within 320px, zero collision with #fsHudBot / #fsPrev / #fsNext, #fsRotate visible (Item #395)
     await sePage.click("[data-testid=fs-thumb-4]");
     await sleep(240);
-    assert(await sePage.locator("[data-testid=fs-rotate-btn]").isHidden(), "320x568 video: #fsRotate hidden");
+    assert(await sePage.locator("[data-testid=fs-rotate-btn]").isVisible(), "320x568 video: #fsRotate visible (Item #395)");
     const vid320 = await sePage.evaluate(() => {
       const ctrl = document.querySelector<HTMLElement>(".mv-controls")!.getBoundingClientRect();
       const mute = document.querySelector<HTMLElement>("[data-testid=fs-video-mute]")!.getBoundingClientRect();

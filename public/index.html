@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=5da1c8b3bd" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=5da1c8b3bd" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=5da1c8b3bd" />
-<script src="/skin-init.js?v=5da1c8b3bd"></script>
-<link rel="stylesheet" href="/styles.css?v=5da1c8b3bd" />
-<script type="module" src="/dist/app.js?v=5da1c8b3bd"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=895d6bfd0e" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=895d6bfd0e" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=895d6bfd0e" />
+<script src="/skin-init.js?v=895d6bfd0e"></script>
+<link rel="stylesheet" href="/styles.css?v=895d6bfd0e" />
+<script type="module" src="/dist/app.js?v=895d6bfd0e"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -433,6 +433,12 @@
     <span class="fs-counter" id="fsCounter" data-testid="fs-counter">1 / 1</span>
     <span class="fs-kind-badge" id="fsKind" data-testid="fs-kind">写真</span>
     <span class="fs-title" id="fsTitle" data-testid="fs-title" role="heading" aria-level="2" aria-label="全画面のカード名" data-i18n-aria="fullscreen.titleAria"></span>
+    <button type="button" class="fs-hud-btn" id="fsHudToggle" data-testid="fs-hud-toggle-btn" aria-pressed="false" aria-label="ツールバーを隠す" data-i18n-aria="fullscreen.hideHud">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <button type="button" class="fs-hud-btn" id="fsNativeFs" data-testid="fs-native-fullscreen-btn" aria-pressed="false" aria-label="フルスクリーンにする" data-i18n-aria="fullscreen.enterNative">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+    </button>
     <button type="button" class="fs-close" id="fsClose" data-testid="fs-close-btn" aria-label="ビューアーを閉じる" data-i18n-aria="html.closeViewer">
       <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
     </button>

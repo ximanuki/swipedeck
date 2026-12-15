@@ -15351,3 +15351,372 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
     grid-template-columns: 1.06fr 0.82fr 1.04fr 1.08fr;
   }
 }
+/* =========================================================================
+   ITEM #395: TRUE FULLSCREEN MEDIA VIEWER, UNRESTRICTED VIDEO,
+   90° VIDEO ROTATION & IMMERSIVE HUD TOGGLE
+   - 44x44px HUD Fullscreen & Toolbar Toggle buttons + video bar Fullscreen button
+   - Unrestricted responsive video stage (removes legacy 720px / calc(100dvh-280px) caps)
+   - Swapped-axis 90° landscape rotation for videos with usable controls
+   - Smooth top/bottom HUD hide/show that releases viewport space for images & videos
+   - Full 15-theme (16-variant Light/Dark) WCAG 2.1 AA >= 4.5:1 contrast
+   - 8-Bit & Terminal 0px sharp corners, prefers-reduced-motion support
+   ========================================================================= */
+
+/* Native Fullscreen host sizing */
+.fs:fullscreen,
+.fs:-webkit-full-screen {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  background: var(--amoled, #050507);
+}
+
+/* Top HUD icon controls (HUD toggle + Native Fullscreen) */
+.fs-hud-btn {
+  pointer-events: auto;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(24, 26, 32, 0.88);
+  color: #F4F4F4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.fs-hud-btn[hidden] {
+  display: none;
+}
+
+.fs-hud-btn[aria-pressed="true"] {
+  background: #F4F4F4;
+  color: #111216;
+  border-color: transparent;
+}
+
+.fs-hud-btn:focus-visible,
+.fs-close:focus-visible,
+.mv-btn:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .fs-hud-btn:hover {
+    background: rgba(44, 48, 58, 0.96);
+    border-color: rgba(255, 255, 255, 0.44);
+  }
+  .fs-hud-btn[aria-pressed="true"]:hover {
+    background: #FFFFFF;
+    color: #0E0F12;
+  }
+}
+
+/* Smooth HUD show/hide transitions */
+.fs-hud-top,
+.fs-hud-bot {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.fs.is-hud-hidden .fs-hud-top {
+  opacity: 0;
+  transform: translateY(-10px);
+  pointer-events: none;
+}
+
+.fs.is-hud-hidden .fs-hud-bot {
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+}
+
+.fs.is-hud-hidden .fs-hud-top *,
+.fs.is-hud-hidden .fs-hud-bot * {
+  pointer-events: none;
+}
+
+/* Upright image / SVG / PDF stage respects HUD when visible and expands edge-to-edge when hidden */
+.fs-frame:not(.rot)[data-kind="image"],
+.fs-frame:not(.rot)[data-kind="svg"],
+.fs-frame:not(.rot)[data-kind="animated-svg"] {
+  box-sizing: border-box;
+  padding: calc(var(--fs-hud-top-h, 64px) + 4px) 0 calc(var(--fs-hud-bot-h, 96px) + 4px);
+  transition: padding 0.2s ease;
+}
+
+.fs.is-hud-hidden .fs-frame:not(.rot)[data-kind="image"],
+.fs.is-hud-hidden .fs-frame:not(.rot)[data-kind="svg"],
+.fs.is-hud-hidden .fs-frame:not(.rot)[data-kind="animated-svg"] {
+  padding: 0;
+}
+
+.fs.is-hud-hidden .fs-pdf-page-wrap {
+  padding: 6px;
+}
+
+/* Unrestricted Video Player Stage (removes legacy 720px width & 280px height caps) */
+.fs .fs-video-shell {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  padding: calc(var(--fs-hud-top-h, 64px) + 4px) 16px calc(var(--fs-hud-bot-h, 144px) + 6px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  transition: padding 0.2s ease;
+}
+
+.fs:not(.has-multi) .fs-video-shell {
+  padding-bottom: calc(var(--fs-hud-bot-h, 96px) + 6px);
+}
+
+.fs .fs-video {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background: #0B0C10;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+
+.fs .mv-controls {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: min(100%, 1080px);
+  min-height: 52px;
+  padding: 4px 10px;
+  gap: 8px;
+  background: rgba(24, 26, 32, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #F4F4F4;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.fs .mv-btn {
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: #282B33;
+  color: #F4F4F4;
+  cursor: pointer;
+}
+
+.fs .mv-play {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: #F4F4F4;
+  color: #111216;
+  border-color: transparent;
+}
+
+.fs .mv-fs {
+  padding: 0;
+}
+
+.fs .mv-fs[aria-pressed="true"],
+.fs .mv-mute[aria-pressed="true"] {
+  background: #F4F4F4;
+  color: #111216;
+  border-color: transparent;
+}
+
+.fs .mv-time {
+  color: #E4E6EC;
+}
+
+/* HUD hidden: release all video padding and hide video control bar for edge-to-edge 100vw x 100dvh */
+.fs.is-hud-hidden .fs-video-shell {
+  padding: 0;
+  gap: 0;
+}
+
+.fs.is-hud-hidden .fs-video {
+  border: none;
+  border-radius: 0;
+}
+
+.fs.is-hud-hidden .mv-controls {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + var(--sab));
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+}
+
+.fs.is-hud-hidden .mv-controls * {
+  pointer-events: none;
+}
+
+/* 90° Rotated Video: swapped-axis frame fills safeH x safeW cleanly with accessible controls */
+.fs .fs-frame.rot .fs-video-shell {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 0;
+  gap: 6px;
+}
+
+.fs .fs-frame.rot .mv-controls {
+  max-width: 100%;
+  min-height: 48px;
+  padding: 4px 8px;
+}
+
+.fs .fs-frame.rot .fs-video {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+}
+
+/* Narrow viewports (360px phones keep 44x44px fullscreen targets with zero overflow) */
+@media (max-width: 390px) {
+  .fs-hud-top {
+    gap: 5px;
+    padding-inline: 10px;
+  }
+}
+
+@media (max-width: 360px) {
+  .fs .fs-video-shell {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .fs .mv-controls {
+    gap: 4px;
+    padding: 4px 6px;
+    min-height: 48px;
+  }
+  .fs .mv-btn {
+    min-width: 36px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 6px;
+    font-size: 10.5px;
+  }
+  .fs .mv-play {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .fs .mv-fs {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+  .fs .mv-time {
+    font-size: 10px;
+  }
+  .fs .mv-seek {
+    min-width: 36px;
+  }
+}
+
+/* Ultra-compact 320px fallback (iPhone SE 1st-gen regression guard) */
+@media (max-width: 340px) {
+  .fs .mv-btn {
+    min-width: 32px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 5px;
+    font-size: 9.5px;
+  }
+  .fs .mv-play,
+  .fs .mv-fs {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .fs .mv-time {
+    font-size: 9px;
+  }
+  .fs .mv-seek {
+    min-width: 32px;
+  }
+}
+
+/* Short viewports (landscape / compact height) keep full dynamic sizing without legacy 246px cap */
+@media (max-height: 620px) {
+  .fs .fs-video-shell {
+    padding-top: calc(var(--fs-hud-top-h, 52px) + 4px);
+    padding-bottom: calc(var(--fs-hud-bot-h, 128px) + 4px);
+    gap: 6px;
+  }
+  .fs:not(.has-multi) .fs-video-shell {
+    padding-bottom: calc(var(--fs-hud-bot-h, 84px) + 4px);
+  }
+  .fs.is-hud-hidden .fs-video-shell,
+  .fs .fs-frame.rot .fs-video-shell {
+    padding: 0;
+  }
+  .fs .fs-video {
+    max-height: 100%;
+  }
+}
+
+/* Retro sharp-corner themes (8-Bit & Terminal): strict 0px border-radius on viewer controls */
+html:is([data-design="eight"], [data-design="terminal"]) .fs-hud-btn,
+html:is([data-design="eight"], [data-design="terminal"]) .fs-close,
+html:is([data-design="eight"], [data-design="terminal"]) .fs-pill,
+html:is([data-design="eight"], [data-design="terminal"]) .fs-video,
+html:is([data-design="eight"], [data-design="terminal"]) .mv-controls,
+html:is([data-design="eight"], [data-design="terminal"]) .mv-btn,
+html:is([data-design="eight"], [data-design="terminal"]) .mv-play,
+html:is([data-design="eight"], [data-design="terminal"]) .mv-fs {
+  border-radius: 0px;
+  corner-shape: round;
+}
+
+/* Respect reduced motion & user motion=off */
+@media (prefers-reduced-motion: reduce) {
+  .fs-hud-top,
+  .fs-hud-bot,
+  .fs-hud-btn,
+  .fs-frame,
+  .fs-frame.turning,
+  .fs .fs-video-shell,
+  .fs .mv-controls {
+    transition: none !important;
+  }
+}
+
+body[data-user-motion="off"] .fs-hud-top,
+body[data-user-motion="off"] .fs-hud-bot,
+body[data-user-motion="off"] .fs-hud-btn,
+body[data-user-motion="off"] .fs-frame,
+body[data-user-motion="off"] .fs-frame.turning,
+body[data-user-motion="off"] .fs .fs-video-shell,
+body[data-user-motion="off"] .fs .mv-controls {
+  transition: none !important;
+}
