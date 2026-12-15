@@ -44,6 +44,7 @@ bun src/cli.ts start
 
 - **最初の1枚**　質問が届く前は「練習カードを開く」で受信から回答履歴まで試せます。練習結果は自分の受信箱に残ります。
 - **エージェントとの接続**　[接続ガイド](docs/INTEGRATIONS.md) から使うツールを選びます。カードの内容は [質問の書き方](docs/ASKING.md) を参照してください。
+- **Codexで返事を受け取る**　通常の会話は回答の保存だけでは再開しません。[待ち方と作業再開時の確認手順](docs/CODEX.md)に、作業先の `AGENTS.md` に貼れる例があります。
 - **スマホ**　PCでサーバーを起動し、[スマホ用の接続先](docs/REFERENCE.md#orca-integration-and-https-for-mobile-pwa) を設定してから「設定」の「スマホを QR でつなぐ」を開きます。[Androidアプリ](docs/REFERENCE.md#standalone-android-app-android) も利用できます。
 
 > [!IMPORTANT]
@@ -103,7 +104,7 @@ From the project root, run `bun install --frozen-lockfile` and `bun run demo`. O
 
 For your own inbox, run `bun run build` and `bun src/cli.ts start`. Open [SwipeDeck](http://127.0.0.1:4177/). Swipes and arrow keys can submit a choice. Irreversible choices need a 650 ms hold. Undo is available for 8 seconds unless you send immediately or leave the page. Check the recipient before repeating an answer if delivery is uncertain.
 
-[CLI and API reference](docs/REFERENCE.md) · [Integrations](docs/INTEGRATIONS.md) · [Security](SECURITY.md) · [Release checks](docs/RELEASE.md)
+[CLI and API reference](docs/REFERENCE.md) · [Integrations](docs/INTEGRATIONS.md) · [Codex follow-up (JA)](docs/CODEX.md) · [Security](SECURITY.md) · [Release checks](docs/RELEASE.md)
 
 ## License
 

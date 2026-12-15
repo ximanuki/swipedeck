@@ -1,5 +1,7 @@
 # AI エージェントとつなぐ（MCP ＆ HTTP Inbox）
 
+**Codexで質問を送る方へ**　[返事の待ち方と再開時の確認手順](CODEX.md)を参照してください。通常の会話を閉じたあとは、同じIDで回答を取りに行く必要があります。
+
 質問への回答と別にメッセージを受け取るには、[エージェントへのメッセージ](AGENT-MESSAGES.md)の Inbox 接続を参照してください。
 
 SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
@@ -63,7 +65,7 @@ Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／Op
 
 - **推奨パターン（全クライアント共通）**：`ask_owner(..., wait: false, idempotencyKey: "<安定キー>")` で即座に `askId` を受け取り、`get_answer({ askId, waitSeconds: 45 })` をループ呼び出しする。
 - **`wait: true` でも安全**：既定の `timeoutSeconds: 300`（5 分）や `timeoutSeconds: 600`（10 分）を指定しても、1 回の RPC 呼び出しは最長 **45 秒** で正常応答 `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返します（stdio では 15 秒ごとに `notifications/progress` ハートビートも送信。`expiresAt` が未来に残っている間は `cancelOnTimeout: true` でもカードを消さず、実際に `expiresAt` を過ぎた時点でサーバー側が自動取り下げします）。
-- **中断・再起動後の復旧**：`list_asks({ session, status: "pending" })`（または `status: "all"`、`limit` は `1..100` に丸め）で直近の `askId` と回答要約を新しい順に取得できます。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
+- **中断・再起動後の復旧**　保管した `askId` ごとに `get_answer({ askId, waitSeconds: 0 })` で再確認します。IDを探すときは `list_asks({ session, status: "all" })` を使います（`limit` は1〜100件）。未回答だけを返す `pending` では、すでに届いたコメントや聞き返しが見つかりません。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
 - クライアント側のタイムアウトを明示的に延ばしている場合（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）は、`SWIPEDECK_MCP_MAX_WAIT_SECONDS` を最大 `120` まで引き上げることもできます。未回答時は `get_answer({ askId, waitSeconds: 45 })`（または設定した上限値）で継続します。
 
 期限切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true`（かつ期限到達時）で取り下げられます。
@@ -266,6 +268,8 @@ macOS の `~/Library/Application Support/Claude/claude_desktop_config.json`（Wi
 #### OpenAI
 
 ##### 6. OpenAI Codex
+
+[Codexで回答とコメントを回収する](CODEX.md)には、複数のカードを並行して扱う手順と、作業先の `AGENTS.md` に貼れる例があります。
 
 通常のMCPでは、回答を待っている呼び出しに結果が返ります。待機を終えた会話は自動で再開しません。長い待ち時間には同じ `askId` で `get_answer` を繰り返すか、後で回答を読み直します。開発版の[専用会話での再開](CODEX-DESK.md)は、明示的に作成した一問だけが対象です。
 
