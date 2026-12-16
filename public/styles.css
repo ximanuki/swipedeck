@@ -16121,6 +16121,12 @@ html[data-mode="light"] #agentDialog {
 /* Marine: the snippet sits on a mid-tone bubble; full ink keeps a margin above 4.5:1 (eval P2-B4). */
 html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary) }
 
+/* A tap or a long press never paints the platform's tinted tap highlight on the bubble, the menu,
+   the replying bar or a quote frame (owner rule; html/body set it too, this keeps it if they change). */
+#agentDialog :is(.thread-copy, .thread-copy *, .chat-msg-menu, .chat-msg-menu *, .thread-reply-bar, .thread-reply-bar *, .thread-quote, .thread-quote *) {
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* ---- message menu: a vertical card under the pressed bubble, the rest of the screen dimmed ---- */
 /* Inside the sheet the dim is the spread shadow of a box cut to the pressed bubble (see spotlight()
    in chat-message-menu.ts): the bubble keeps its own paint, everything else sinks back. The lift
@@ -16134,6 +16140,20 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   pointer-events: none;
 }
 #agentDialog .chat-msg-scrim[hidden] { display: none }
+/* A bubble shown where it is but cut by the feed (a phone on its side): the box runs past the cut by
+   up to one corner radius, keeping the bubble's corners, and that band is dimmed again, so the cut-out
+   is the bubble exactly as the feed clips it. No lift there: its edge past the cut is not the bubble's. */
+#agentDialog .chat-msg-scrim[data-cut-edge] { box-shadow: 0 0 0 200vmax var(--menu-scrim) }
+#agentDialog .chat-msg-scrim[data-cut-edge]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  corner-shape: inherit;
+  background: linear-gradient(to bottom,
+    var(--menu-scrim) var(--menu-band-top, 0px), transparent var(--menu-band-top, 0px),
+    transparent calc(100% - var(--menu-band-bottom, 0px)), var(--menu-scrim) calc(100% - var(--menu-band-bottom, 0px)));
+}
 /* A previewed bubble (cut by the header or the composer, or taller than the cap): the real bubble's
    visible part is painted as empty sheet under the dim, and a copy from its first line sits in the
    cut-out with the bubble's own fill, padding and type (copied by spotlight()). */
@@ -16144,6 +16164,8 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   pointer-events: none;
 }
 #agentDialog .chat-msg-cover[hidden] { display: none }
+/* A bubble shown where it is, cut by the feed: its own fill fades in over the cut edge (mask set inline). */
+#agentDialog .chat-msg-cover[data-fade] { background: linear-gradient(var(--menu-bubble-bg), var(--menu-bubble-bg)), var(--chat-bg) }
 #agentDialog .chat-msg-preview {
   position: absolute;
   z-index: 29;

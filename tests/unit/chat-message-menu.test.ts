@@ -1,6 +1,6 @@
 // #414 long-press menu: pure placement and movement rules.
 import { describe, expect, test } from "bun:test";
-import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, lineAlignedBottom, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
+import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, lineAlignedBottom, lineGapFrom, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
 
 const bounds = { left: 0, top: 100, right: 390, bottom: 700 };
 const menu = { width: 212, height: 190 };
@@ -127,5 +127,20 @@ describe("lineAlignedBottom (a preview taller than its room is cut between two l
     expect(lineAlignedBottom([{ top: 3, bottom: 19 }, { top: 20, bottom: 36 }], 30, 3)).toBe(20);
     expect(lineAlignedBottom(blocks, 42, 3)).toBe(42);
     expect(lineAlignedBottom(blocks, 1000, 3)).toBe(79);
+  });
+});
+
+describe("lineGapFrom (a card edge laid on a bubble falls between two lines)", () => {
+  const lines = Array.from({ length: 4 }, (_, i) => ({ top: 3 + i * 22, bottom: 19 + i * 22 }));
+  test("a height inside a line moves down to the middle of the gap after it", () => {
+    expect(lineGapFrom(lines, 10)).toBe(22);
+    expect(lineGapFrom(lines, 30)).toBe(44);
+  });
+  test("a height already between lines stays; past the last line it stays too", () => {
+    expect(lineGapFrom(lines, 20)).toBe(20);
+    expect(lineGapFrom(lines, 200)).toBe(200);
+  });
+  test("inside the last line, the gap is its bottom", () => {
+    expect(lineGapFrom(lines, 75)).toBe(85);
   });
 });

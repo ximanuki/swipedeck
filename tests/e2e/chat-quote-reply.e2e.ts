@@ -50,9 +50,9 @@ const ATT_ID = "0123456789abcdef0123456789abcdef";
 const MD_LONG = "md-long-agent";
 const MD_LONG_TEXT = Array.from({ length: 3 }, (_, i) => [
   `## 手順 ${i + 1}`,
-  "設定を確認してから、変更を小さく分けて進めます。途中で止まっても戻れるように、各段階で結果を記録します。",
+  "設定を確認してから、変更を小さく分けて進めます。途中で止まっても戻れるように、各段階で `log` に結果を記録します。",
   "- 最初に現在の値を控える\n- 次に新しい値を試す\n- 最後に結果を比べる",
-  "```\nconst step = " + (i + 1) + ";\nconsole.log(step);\n```",
+  "```ts\nconst step = " + (i + 1) + ";\nconsole.log(step);\n```",
   "| 項目 | 値 |\n| --- | --- |\n| 速さ | 速い |\n| 安定 | 高い |",
   "> 補足: 戻す手順も同じ順で書いておきます。",
   "以上で一区切りです。次の段階に進む前に、記録を見直します。",
@@ -1000,6 +1000,11 @@ try {
         const d = label + " " + JSON.stringify({ at, m, st, clip: clip.slice(0, 20) });
         assert(st.open && !st.reply && !st.selecting && clip === "clipboard-sentinel", "A1 release runs nothing " + d);
         await page.keyboard.press("Escape");
+        // The release's click is spent: a tap right after it (well inside the swallow window) counts.
+        await page.evaluate((sel) => (document.querySelector(sel + " .thread-actions-trigger") as HTMLButtonElement).click(), rowSel(id));
+        await page.waitForTimeout(60);
+        assert.equal(await menuOpen(page), true, "A1 next tap right after a release " + d);
+        await page.keyboard.press("Escape");
         await page.waitForTimeout(60);
       }
     };
@@ -1039,14 +1044,26 @@ try {
           i, tag: k.tagName, copy: k.getBoundingClientRect().top - c0.top, bubble: kids(bubble)[i]!.getBoundingClientRect().top - b0.top - pad,
           top: k.getBoundingClientRect().top,
         })).filter((o) => o.top < cutAt);
-        const lines: DOMRect[] = [];
         const range = document.createRange();
-        const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-        for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-          range.selectNodeContents(t);
-          lines.push(...Array.from(range.getClientRects()).filter((r) => r.height > 0 && r.width > 0));
-        }
+        const textRects = (root: Element) => {
+          const out: DOMRect[] = [];
+          const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+            range.selectNodeContents(t);
+            out.push(...Array.from(range.getClientRects()).filter((r) => r.height > 0 && r.width > 0));
+          }
+          return out;
+        };
+        const lines = textRects(copy);
+        const bubbleLines = textRects(bubble);
         const sliced = lines.filter((r) => r.top < cutAt - 0.5 && r.bottom > cutAt + 0.5).length;
+        // Every line shown sits where it sits in the bubble, and every element shown whole (code,
+        // table, list item...) keeps its height (eval R2-P2-1: a fixed px line height grew code).
+        const lineDrift = Math.max(0, ...lines.map((r, i) => ({ r, o: bubbleLines[i] })).filter(({ r, o }) => o && r.bottom <= cutAt)
+          .map(({ r, o }) => Math.abs((r.top - c0.top) - (o!.top - b0.top - pad))));
+        const bubbleAll = Array.from(bubble.querySelectorAll("*"));
+        const heightDrift = Math.max(0, ...Array.from(copy.querySelectorAll("*")).map((el, i) => ({ c: el.getBoundingClientRect(), o: bubbleAll[i]?.getBoundingClientRect() }))
+          .filter(({ c, o }) => o && c.bottom <= cutAt && c.height > 0).map(({ c, o }) => Math.abs(c.height - o!.height)));
         const style = (root: Element, q: string, prop: string) => {
           const el = root.querySelector(q);
           return el ? getComputedStyle(el).getPropertyValue(prop) : null;
@@ -1059,7 +1076,8 @@ try {
           sliced,
           shown: offsets.length,
           worst: Math.max(...offsets.map((o) => Math.abs(o.copy - o.bubble))),
-          pre: [style(copy, "pre", "background-color"), style(bubble, "pre", "background-color")],
+          lineDrift, heightDrift, lineCount: [lines.length, bubbleLines.length],
+          pre: [style(copy, ".orig-md-codeblock, pre", "background-color"), style(bubble, ".orig-md-codeblock, pre", "background-color")],
           td: [style(copy, "td", "border-top-color"), style(bubble, "td", "border-top-color")],
           quote: [style(copy, "blockquote", "border-left-width"), style(bubble, "blockquote", "border-left-width")],
           gap: [kids(copy)[1] ? getComputedStyle(kids(copy)[1]!).marginTop : null, kids(bubble)[1] ? getComputedStyle(kids(bubble)[1]!).marginTop : null],
@@ -1070,7 +1088,8 @@ try {
       assert(!md.hidden && md.cut && md.sliced === 0, "A2 markdown cut between lines " + d);
       assert.equal(md.classes, md.bubbleClasses.replace(/\s*\bis-menu-target\b/, ""), "A2 same classes " + d);
       assert(md.shown >= 3 && md.worst <= 1, "A2 lines sit as in the bubble " + d);
-      assert.equal(md.pre[0], md.pre[1], "A2 code fill " + d);
+      assert(md.lineCount[0] === md.lineCount[1] && md.lineDrift <= 1 && md.heightDrift <= 1, "A2 every line and block as in the bubble " + d);
+      assert(md.pre[0] === md.pre[1] && md.pre[1] !== "rgba(0, 0, 0, 0)", "A2 code fill " + d);
       assert.equal(md.td[0], md.td[1], "A2 table rule " + d);
       assert.equal(md.quote[0], md.quote[1], "A2 quote rule " + d);
       assert.equal(md.gap[0], md.gap[1], "A2 block gap " + d);
@@ -1102,6 +1121,31 @@ try {
       assert.deepEqual(rtl.direction, ["rtl", "rtl"], "A3 right to left " + d);
       await page.keyboard.press("Escape");
       pass("A3", "RTL copy keeps dir and reads right to left");
+    }
+
+    // Owner rule: a tap or a long press never paints the platform's tinted tap highlight.
+    {
+      await replyTo(page, M1);
+      await center(page, M1);
+      await openViaTrigger(page, M1);
+      const hl = await page.evaluate(() => {
+        const of = (sel: string) => {
+          const el = document.querySelector(sel);
+          return el ? getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color") : "missing";
+        };
+        return {
+          bubble: of('#agentFeed .thread-line[data-msg-id="m1-agent-0001"] .thread-copy'),
+          bubbleText: of('#agentFeed .thread-line[data-msg-id="m1-agent-0001"] .thread-copy *'),
+          menuItem: of("#agentMsgMenu [role=menuitem]"),
+          replyBar: of("#agentReplyBar"),
+          replyCancel: of("#agentReplyCancel"),
+          quoteFrame: of("#agentFeed .thread-quote"),
+        };
+      });
+      for (const [k, v] of Object.entries(hl)) assert(v === "rgba(0, 0, 0, 0)" || v === "transparent", "A6 no tap highlight " + k + " " + JSON.stringify(hl));
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
+      pass("A6", "no tap highlight on bubble, menu item, replying bar, quote frame");
     }
 
     // P1-3: reduced motion, the screen height changes while open: placed again as if reopened.
@@ -1149,8 +1193,31 @@ try {
           const b = bubble.getBoundingClientRect();
           const bs = getComputedStyle(bubble);
           const copy = pv.querySelector<HTMLElement>(":scope > .chat-msg-preview-copy");
+          const scrim = document.querySelector<HTMLElement>(".chat-msg-scrim")!;
+          const sc = getComputedStyle(scrim);
+          const m = document.getElementById("agentMsgMenu")!.getBoundingClientRect();
+          const lines: Array<{ top: number; bottom: number; left: number; right: number }> = [];
+          const range = document.createRange();
+          const walk = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
+          for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+            range.selectNodeContents(t);
+            for (const r of Array.from(range.getClientRects())) if (r.height > 0 && r.width > 0) lines.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+          }
+          const seenTop = Math.max(b.top, feed.top);
+          const seenBottom = Math.min(b.bottom, feed.bottom);
+          // Lines the card's top or bottom edge runs through (only where the feed shows them).
+          const split = lines.filter((l) => l.right > m.left && l.left < m.right && l.bottom > seenTop && l.top < seenBottom)
+            .filter((l) => [m.top, m.bottom].some((y) => y > seenTop + 0.5 && y < seenBottom - 0.5 && l.top < y - 0.5 && l.bottom > y + 0.5)).length;
           return {
             previewed: !pv.hidden, coverHidden: cover.hidden,
+            menu: { top: m.top, bottom: m.bottom }, feedTop: feed.top, split,
+            fade: { on: cover.hasAttribute("data-fade"), mask: getComputedStyle(cover).maskImage, top: cover.getBoundingClientRect().top, bottom: cover.getBoundingClientRect().bottom },
+            cutBelow: lines.some((l) => l.bottom > seenBottom + 0.5), cutAbove: lines.some((l) => l.top < seenTop - 0.5),
+            // How far the bubble runs past each feed edge: the cut-out must follow it by up to a radius.
+            past: [Math.max(0, seenTop - b.top), Math.max(0, b.bottom - seenBottom)],
+            bands: [parseFloat(sc.getPropertyValue("--menu-band-top")) || 0, parseFloat(sc.getPropertyValue("--menu-band-bottom")) || 0],
+            radii: [sc.borderTopLeftRadius, sc.borderTopRightRadius, sc.borderBottomRightRadius, sc.borderBottomLeftRadius, sc.getPropertyValue("corner-shape")],
+            bubbleRadii: [bs.borderTopLeftRadius, bs.borderTopRightRadius, bs.borderBottomRightRadius, bs.borderBottomLeftRadius, bs.getPropertyValue("corner-shape")],
             // What the eye sees of the copy: the box less its padding and border.
             shownHeight: !pv.hidden ? (() => {
               const ps = getComputedStyle(pv);
@@ -1165,13 +1232,25 @@ try {
         const d = id + " " + JSON.stringify(ls);
         if (ls.previewed) assert(ls.shownHeight! >= 2 * ls.lineH - 1, "A5 at least two lines " + d);
         else {
-          assert(ls.coverHidden, "A5 in place, no cover " + d);
-          for (const k of ["top", "bottom", "left", "right"] as const) assert(Math.abs(ls.box[k] - ls.seen[k]) <= 1, "A5 in place " + k + " " + d);
+          // Shown where it is: the cut-out is the bubble as the feed clips it (its own corners, run past
+          // a cut by a band dimmed again), the cut edge fades part way, and the card is neither on the
+          // header nor across a line.
+          for (const k of ["left", "right"] as const) assert(Math.abs(ls.box[k] - ls.seen[k]) <= 1, "A5 in place " + k + " " + d);
+          assert(Math.abs(ls.box.top + ls.bands[0]! - ls.seen.top) <= 1 && Math.abs(ls.box.bottom - ls.bands[1]! - ls.seen.bottom) <= 1, "A5 in place band " + d);
+          assert(ls.bands.every((v) => v >= 0 && v <= parseFloat(ls.bubbleRadii[0]!) + 0.5), "A5 band within a corner radius " + d);
+          // Where the bubble runs on past the feed, so does the cut-out (its corners out of sight):
+          // no square ghost of the bubble's fill around rounded corners drawn at the cut.
+          for (const i of [0, 1] as const) assert(ls.bands[i]! >= Math.min(ls.past[i]!, parseFloat(ls.bubbleRadii[0]!)) - 0.5, "A5 cut-out runs past the cut " + i + " " + d);
+          assert.deepEqual(ls.radii, ls.bubbleRadii, "A5 cut-out keeps the bubble's corners " + d);
+          assert(ls.cutBelow, "A5 the long bubble runs past the feed " + d);
+          assert(ls.fade.on && /gradient/.test(ls.fade.mask) && Math.abs(ls.fade.top - ls.seen.top) <= 1 && Math.abs(ls.fade.bottom - ls.seen.bottom) <= 1, "A5 cut edge fades " + d);
+          assert(ls.menu.top >= ls.feedTop - 0.5, "A5 card off the header " + d);
+          assert.equal(ls.split, 0, "A5 card edge between lines " + d);
         }
         await page.keyboard.press("Escape");
       }
       await page.setViewportSize({ width: 390, height: 852 });
-      pass("A5", "852x390: two lines or in place; release runs nothing");
+      pass("A5", "852x390: two lines or in place (own corners, faded cut, card off the header and between lines); release runs nothing");
     }
     assert(landedOnCard > 0, "A1 at least one release landed on the card (the case that used to run an item) " + landedOnCard);
     await cdp.detach();
