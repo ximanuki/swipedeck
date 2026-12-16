@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent } from "./ask";
+import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent, type RawAskOption } from "./ask";
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
@@ -30,7 +30,8 @@ import {
 import type { ResolvedChatAttachment } from "./chat-attachments";
 import { formatGateBounceMessage, orcaGateInput, type QuestionGate } from "./question-gate";
 import type { GateFinding, GateInput } from "../shared/question-gate";
-import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, RunMode, SummaryActiveWork } from "../shared/types";
+import { COMPARE_KEYS } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, CompareFields, DecisionPayload, DispatchResult, MediaAsset, RunMode, SummaryActiveWork } from "../shared/types";
 
 // Re-exported so existing imports from "./orca-adapter" keep working after the pure helpers moved to card-core.ts.
 export {
@@ -122,7 +123,7 @@ export interface RawBot {
   chats?: { count?: number };
 }
 
-export interface RawReply {
+export interface RawReply extends CompareFields {
   label?: string;
   detail?: string;
   recommended?: boolean;
@@ -206,12 +207,16 @@ export function buildChoices(decisions: RawDecision[] | undefined): { mode: "fix
   return { mode: "dynamic", choices: q.choices, more: q.more };
 }
 
-function legacyQuestion(d: RawDecision): { prompt: string; options: Array<{ label?: string; detail?: string }>; recommended?: number; multi?: boolean } {
+function legacyQuestion(d: RawDecision): { prompt: string; options: RawAskOption[]; recommended?: number; multi?: boolean } {
   const replies = d.replies ?? [];
   const rec = replies.findIndex((r) => r?.recommended === true);
   return {
     prompt: String(d.question ?? ""),
-    options: replies.map((r) => ({ ...(r?.label !== undefined ? { label: r.label } : {}), ...(r?.detail !== undefined ? { detail: r.detail } : {}) })),
+    options: replies.map((r) => ({
+      ...(r?.label !== undefined ? { label: r.label } : {}),
+      ...(r?.detail !== undefined ? { detail: r.detail } : {}),
+      ...Object.fromEntries(COMPARE_KEYS.flatMap((k) => (typeof r?.[k] === "string" ? [[k, r[k]]] : []))),
+    })),
     ...(rec >= 0 ? { recommended: rec } : {}),
     ...(d.multi === true ? { multi: true } : {}),
   };

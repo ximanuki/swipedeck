@@ -1,0 +1,352 @@
+// Comparison fields: parsing, the three entrances, the field-based gate rule and what the card lines up.
+// Every question text in this file is made up for the tests.
+
+import { describe, expect, test } from "bun:test";
+import { compareItemsOf, compareValue } from "../../src/client/card-view";
+import { TOOLS } from "../../src/mcp/protocol";
+import { askToCardParts, composeDetail, optionFieldUse, parseLayers, parsePlainOption, plainForOption, type RawAskOption, type RawAskQuestion } from "../../src/server/ask";
+import { buildInboxCard, GenericInbox, normalizeAskInput } from "../../src/server/inbox";
+import { buildChoices, mapItemToCard, type RawEvent } from "../../src/server/orca-adapter";
+import { formatGateBounceMessage, inboxGateInput, orcaGateInput } from "../../src/server/question-gate";
+import { evaluateQuestionGate, type GateInput } from "../../src/shared/question-gate";
+import { allChoices, type Card } from "../../src/shared/types";
+
+const noMedia = () => null;
+
+function rulesFor(questions: RawAskQuestion[], context = "") {
+  const input = inboxGateInput({ title: "Sample item", context, questions, media: [], links: [] });
+  return evaluateQuestionGate(input).map((f) => f.rule);
+}
+function question(options: RawAskOption[], prompt = "読み込みはどちらの直し方にしますか?"): RawAskQuestion[] {
+  return [{ prompt, options }];
+}
+function cardFor(questions: RawAskQuestion[], context = ""): Card {
+  const parts = askToCardParts({ context, questions }, false);
+  return {
+    id: "inbox:test",
+    source: "live",
+    botName: "DemoAgent",
+    itemNumber: 1,
+    title: "Sample item",
+    gist: "",
+    body: context,
+    doneMeans: "",
+    mode: "dynamic",
+    question: "",
+    choices: parts.questions[0]!.choices,
+    media: [],
+    links: [],
+    status: "needs_you",
+    ...parts,
+  };
+}
+
+describe("detail grammar", () => {
+  test("reads the four fields next to the existing segments", () => {
+    expect(parsePlainOption("変わること: 読む人に月曜 8 時に届く ／ よい点: 予定に使える ／ 悪い点: 先週の話に見える ／ 手間: 5 分 ／ あなた: 何もしない ／ 戻せる")).toEqual({
+      reversible: "yes",
+      change: "読む人に月曜 8 時に届く",
+      pros: "予定に使える",
+      cons: "先週の話に見える",
+      effort: "5 分",
+      youDo: "何もしない",
+    });
+  });
+
+  test("reads English labels and newlines", () => {
+    expect(parsePlainOption("Change: Readers get it on Monday\nPros: fresh week\nCons: stale news\nEffort: 5 min")).toEqual({
+      reversible: "unknown",
+      change: "Readers get it on Monday",
+      pros: "fresh week",
+      cons: "stale news",
+      effort: "5 min",
+    });
+  });
+
+  test("an ASCII slash separates fields only in front of a known label; 注意点 is a downside", () => {
+    expect(parsePlainOption("よい点: 略語がなくなる / 注意点: 3 件のまま / 手間: 1 回確認")).toEqual({
+      reversible: "unknown",
+      pros: "略語がなくなる",
+      cons: "3 件のまま",
+      effort: "1 回確認",
+    });
+    expect(parsePlainOption("CSV / JSON の両方で書き出す").effect).toBe("CSV / JSON の両方で書き出す");
+  });
+
+  test("a repeated label or a synonym keeps every line", () => {
+    expect(parsePlainOption("悪い点: 高い ／ 注意点: 下書きが消える").cons).toBe("高い / 下書きが消える");
+    expect(parsePlainOption("よい点: 速い ／ よい点: 安い").pros).toBe("速い / 安い");
+  });
+
+  test("English labels split on an ASCII slash too", () => {
+    expect(parsePlainOption("Pro: fast / Con: slow")).toEqual({ reversible: "unknown", pros: "fast", cons: "slow" });
+  });
+
+  test("stays fast on a long run of spaces", () => {
+    const started = performance.now();
+    parsePlainOption(`a${" ".repeat(80_000)}b`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test("unlabelled text stays in effect", () => {
+    expect(parsePlainOption("今夜公開します")).toEqual({ reversible: "unknown", effect: "今夜公開します" });
+  });
+
+  test("structured fields win over the same field in detail", () => {
+    expect(plainForOption({ label: "A", detail: "よい点: old", pros: "new", change: "Readers see it first" })).toEqual({
+      reversible: "unknown",
+      pros: "new",
+      change: "Readers see it first",
+    });
+  });
+
+  test("composeDetail writes the fields back in the same grammar", () => {
+    const plain = plainForOption({ label: "A", change: "読む人に月曜に届く", pros: "早い", cons: "古い", effort: "5 分", reversible: true });
+    const detail = composeDetail(plain);
+    expect(detail).toBe("変わること: 読む人に月曜に届く ／ よい点: 早い ／ 悪い点: 古い ／ 手間: 5 分 ／ 戻せる");
+    expect(parsePlainOption(detail)).toEqual(plain);
+  });
+});
+
+describe("optionFieldUse", () => {
+  const cases: Array<[string, RawAskOption, { compares: boolean; states: boolean }]> = [
+    ["nothing", { label: "A" }, { compares: false, states: false }],
+    ["unlabelled text is the effect", { label: "A", detail: "すぐ終わって、画面が速くなる" }, { compares: false, states: true }],
+    ["effect only (older clients)", { label: "A", effect: "画面が速くなる" }, { compares: false, states: true }],
+    ["labelled 起きること", { label: "A", detail: "起きること: 画面が速くなる" }, { compares: false, states: true }],
+    ["structured pros", { label: "A", pros: "速い" }, { compares: true, states: false }],
+    ["labelled 手間 alone", { label: "A", detail: "手間: 30 分" }, { compares: true, states: false }],
+    ["unlabelled text next to 手間", { label: "A", detail: "画面が速くなる ／ 手間: 30 分" }, { compares: true, states: true }],
+    ["the agent's step", { label: "A", detail: "Bot: PR を作り直す ／ 手間: 5 分" }, { compares: true, states: true }],
+    ["why it cannot be undone", { label: "A", detail: "戻せない（下書きが消える） ／ 悪い点: 戻せない" }, { compares: true, states: true }],
+    ["structured change", { label: "A", change: "読む人の画面が 1 秒で出る" }, { compares: true, states: true }],
+    ["labelled 変わること", { label: "A", detail: "変わること: 読む人の画面が 1 秒で出る" }, { compares: true, states: true }],
+    ["blank fields", { label: "A", change: "  ", pros: "" }, { compares: false, states: false }],
+  ];
+  for (const [name, option, expected] of cases) test(name, () => expect(optionFieldUse(option)).toEqual(expected));
+});
+
+describe("field-based rule B", () => {
+  const vague: RawAskOption[] = [
+    { label: "案A", pros: "速い", cons: "作業が多い", effort: "2 時間" },
+    { label: "案B", pros: "軽い", cons: "効果が小さい", effort: "30 分" },
+  ];
+
+  test("fields are used but no option says what changes: held, however much else is written", () => {
+    expect(rulesFor(question(vague))).toEqual(["options_without_outcomes"]);
+    expect(rulesFor(question(vague), "選ぶと何が起きるかは上のとおりです。メリットとデメリットがあります。")).toEqual(["options_without_outcomes"]);
+  });
+
+  test("the same through the detail grammar, as an Orca bot writes it", () => {
+    expect(rulesFor(question([{ label: "案A", detail: "よい点: 速い ／ 手間: 2 時間" }, { label: "案B", detail: "よい点: 軽い ／ 手間: 30 分" }]))).toEqual(["options_without_outcomes"]);
+  });
+
+  test("change on the options passes", () => {
+    expect(rulesFor(question(vague.map((o, i) => ({ ...o, change: `読む人の画面が ${i + 1} 秒で出る` }))))).toEqual([]);
+  });
+
+  test("one option saying what changes is enough (only all-empty is held)", () => {
+    expect(rulesFor(question([{ ...vague[0]!, change: "読む人の画面が 1 秒で出る" }, vague[1]!]))).toEqual([]);
+  });
+
+  test("effect counts as saying what changes", () => {
+    expect(rulesFor(question(vague.map((o) => ({ ...o, effect: "読む人の画面が速く出る" }))))).toEqual([]);
+  });
+
+  const olderBots: Array<[string, string, string]> = [
+    ["prose plus よい点", "毎週月曜の朝にメールで届く ／ よい点: 予定に使える", "毎週金曜の夕方に届く ／ よい点: 記憶が新しい"],
+    ["Bot: plus 手間", "Bot: PR を作り直す ／ 手間: 5 分", "Bot: 今の PR を直す ／ 手間: 10 分"],
+    ["an irreversible reason plus 悪い点", "戻せない（下書きが消える） ／ 悪い点: 戻せない", "戻せる ／ よい点: 安全"],
+  ];
+  for (const [name, a, b] of olderBots) {
+    test(`what older bots already write is not held: ${name}`, () => {
+      expect(rulesFor(question([{ label: "案A", detail: a }, { label: "案B", detail: b }]))).toEqual([]);
+    });
+  }
+
+  const exempt: Array<[string, RawAskQuestion[]]> = [
+    ["a go-ahead", question([{ label: "公開する", effort: "5 分" }, { label: "待つ" }], "今夜公開してよいですか?")],
+    ["yes / no", question([{ label: "はい", effort: "5 分" }, { label: "いいえ" }], "続けますか?")],
+    ["a sign-off", question([{ label: "完了にする", pros: "片付く" }, { label: "直してほしい" }, { label: "あとで" }], "この内容で完了にしてよいですか?")],
+    ["a single option", question([{ label: "案A", pros: "速い" }], "この案でどうですか")],
+    ["no options", [{ prompt: "何か気になる点はありますか?" }]],
+  ];
+  for (const [name, q] of exempt) test(`exempt: ${name}`, () => expect(rulesFor(q)).toEqual([]));
+
+  test("without any of the fields the older reading is untouched", () => {
+    expect(rulesFor(question([{ label: "案A", detail: "今夜終わる" }, { label: "案B", detail: "金曜に終わる" }]))).toEqual([]);
+    expect(rulesFor(question([{ label: "Postgres" }, { label: "SQLite" }], "Which database?"))).toEqual(["options_without_outcomes"]);
+    expect(rulesFor(question([{ label: "案A", effect: "今夜終わる" }, { label: "案B" }]))).toEqual([]);
+  });
+
+  test("each question is judged by its own options", () => {
+    const input = inboxGateInput({
+      title: "Two questions",
+      context: "",
+      questions: [...question([{ label: "案A", detail: "今夜終わる" }, { label: "案B", detail: "金曜に終わる" }]), ...question(vague)],
+      media: [],
+      links: [],
+    });
+    expect(evaluateQuestionGate(input)).toEqual([{ rule: "options_without_outcomes", questions: [1] }]);
+  });
+});
+
+describe("rule A with before / after", () => {
+  const look = question([{ label: "この変更にする", detail: "1 行目に担当者を足す" }, { label: "別の案にする", detail: "2 行に分ける" }], "一覧の見た目はどちらにしますか?");
+
+  test("nothing to look at: held", () => {
+    expect(rulesFor(look)).toEqual(["visual_without_media"]);
+  });
+  test("both halves described: let through", () => {
+    expect(rulesFor(look, "変更前: 1 行目に日付だけ出る\n変更後: 1 行目に日付と担当者が出る")).toEqual([]);
+    expect(rulesFor(look, "Before: the first line shows the date\nAfter: the first line shows the date and the assignee")).toEqual([]);
+  });
+  test("one half is not a comparison", () => {
+    expect(rulesFor(look, "変更前: 1 行目に日付だけ出る")).toEqual(["visual_without_media"]);
+    expect(rulesFor(look, "変更後: 1 行目に日付と担当者が出る")).toEqual(["visual_without_media"]);
+    expect(rulesFor(look, "変更前:\n変更後:")).toEqual(["visual_without_media"]);
+  });
+  test("lines inside a code block are not the asker's comparison", () => {
+    expect(rulesFor(look, "```\n変更前: a\n変更後: b\n```")).toEqual(["visual_without_media"]);
+  });
+});
+
+describe("HTTP inbox / MCP entrance", () => {
+  const body = {
+    title: "週報の送り方",
+    question: "週報はいつ送りますか?",
+    before: "読む人に、月末にまとめて届く",
+    after: "読む人に、毎週届く",
+    options: [
+      { label: "月曜の朝", change: "読む人に月曜 8 時に届く", pros: "予定に使える", cons: "先週の話に見える", effort: "5 分" },
+      { label: "金曜の夕方", change: "読む人に金曜 17 時に届く" },
+    ],
+  };
+
+  test("fields are stored on the options and before / after become context lines", () => {
+    const n = normalizeAskInput(body);
+    expect(n.questions[0]!.options).toEqual(body.options);
+    expect(n.context).toContain("変更前: 読む人に、月末にまとめて届く");
+    expect(n.context).toContain("変更後: 読む人に、毎週届く");
+    expect(inboxGateInput(n).beforeAfter).toBe(true);
+  });
+
+  test("the card and the API view carry them", () => {
+    const inbox = new GenericInbox({ storePath: null, register: noMedia });
+    const { ask } = inbox.create(body);
+    expect(ask.questions[0]!.options[0]).toEqual({
+      label: "月曜の朝",
+      detail: "変わること: 読む人に月曜 8 時に届く ／ よい点: 予定に使える ／ 悪い点: 先週の話に見える ／ 手間: 5 分",
+      change: "読む人に月曜 8 時に届く",
+      pros: "予定に使える",
+      cons: "先週の話に見える",
+      effort: "5 分",
+    });
+    const n = normalizeAskInput(body);
+    const { card } = buildInboxCard({ ...n, id: "a".repeat(24), itemNumber: 1, status: "pending", createdAt: 1, updatedAt: 1 }, noMedia);
+    expect(card.layers.before).toBe("読む人に、月末にまとめて届く");
+    expect(card.layers.after).toBe("読む人に、毎週届く");
+    expect(card.choices.right?.plain?.change).toBe("読む人に月曜 8 時に届く");
+  });
+
+  test("a payload without the fields normalizes exactly as before", () => {
+    const n = normalizeAskInput({ title: "Logs", question: "Keep logs how long?", options: [{ label: "7 days", detail: "small" }, { label: "30 days" }] });
+    expect(n.context).toBe("");
+    expect(n.questions).toEqual([{ prompt: "Keep logs how long?", options: [{ label: "7 days", detail: "small" }, { label: "30 days" }] }]);
+    expect(inboxGateInput(n).beforeAfter).toBe(false);
+  });
+
+  test("field types and lengths are validated like the other option fields", () => {
+    expect(() => normalizeAskInput({ ...body, options: [{ label: "A", pros: 3 }] })).toThrow("options[0].pros must be a string");
+    expect(() => normalizeAskInput({ ...body, options: [{ label: "A", change: "x".repeat(501) }] })).toThrow("options[0].change exceeds 500 chars");
+    expect(() => normalizeAskInput({ ...body, before: "x".repeat(501) })).toThrow("before exceeds 500 chars");
+    expect(() => normalizeAskInput({ ...body, after: 7 })).toThrow("after");
+  });
+
+  test("structured before / after win over the same lines in the raw context", () => {
+    const n = normalizeAskInput({ ...body, context: "変更前: raw before\n変更後: raw after" });
+    expect(parseLayers(n.context, "")).toMatchObject({ before: body.before, after: body.after });
+  });
+
+  test("before / after are single lines and cannot smuggle another layer line in", () => {
+    const n = normalizeAskInput({ ...body, before: "old\n決めること: something else" });
+    expect(parseLayers(n.context, "fallback").decide).toBe("fallback");
+  });
+
+  test("ask_owner advertises the fields", () => {
+    const tool = TOOLS.find((t) => t.name === "ask_owner")!;
+    const schema = tool.inputSchema as unknown as { properties: Record<string, { items?: { properties: Record<string, unknown> } }> };
+    for (const key of ["change", "pros", "cons", "effort"]) expect(Object.keys(schema.properties.options!.items!.properties)).toContain(key);
+    expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(["before", "after"]));
+  });
+});
+
+describe("Orca Item entrance", () => {
+  function item(detail: (i: number) => string, context = "") {
+    const events: RawEvent[] = [
+      {
+        id: "e1",
+        kind: "comment",
+        at: 1,
+        data: { ask: { context, questions: [{ prompt: "読み込みはどちらの直し方にしますか?", options: [{ label: "案A", detail: detail(1) }, { label: "案B", detail: detail(2) }] }] } },
+      },
+    ];
+    const card = mapItemToCard("DemoBot", { number: 7, title: "Sample item", status: "needs_you" }, events, noMedia);
+    return { card, input: orcaGateInput(card, events[0]!.data!.ask!.questions!, [context], false) as GateInput };
+  }
+
+  test("labelled detail becomes table fields on the card", () => {
+    const { card, input } = item((i) => `変わること: 読む人の画面が ${i} 秒で出る ／ 手間: ${i} 時間`);
+    expect(card.questions[0]!.choices.right?.plain).toMatchObject({ change: "読む人の画面が 1 秒で出る", effort: "1 時間" });
+    expect(evaluateQuestionGate(input)).toEqual([]);
+  });
+
+  test("labelled detail without 変わること is handed back with the example and the tools", () => {
+    const { card, input } = item((i) => `よい点: 速い ／ 手間: ${i} 時間`);
+    const findings = evaluateQuestionGate(input);
+    expect(findings).toEqual([{ rule: "options_without_outcomes", questions: [0] }]);
+    const { body } = formatGateBounceMessage(card, findings, input.questions);
+    expect(body).toContain("変わること: 読者のトップ画面の記事が 5 件から 10 件になる");
+    for (const tool of ["run-cognitive-ease-infographic", "erabo", "hyperframes"]) expect(body).toContain(tool);
+    expect(body).toContain("--option '<選択肢> | 変わること: <誰の何がどう変わるか>");
+  });
+
+  test("before / after lines in the ask context reach the gate and the card", () => {
+    const { card, input } = item(() => "1 行目を変える", "変更前: 日付だけ\n変更後: 日付と担当者");
+    expect(input.beforeAfter).toBe(true);
+    expect(card.layers).toMatchObject({ before: "日付だけ", after: "日付と担当者" });
+  });
+
+  test("legacy decision replies keep structured fields", () => {
+    const { choices } = buildChoices([{ question: "Which?", replies: [{ label: "A", change: "Readers see it first" }, { label: "B", cons: "slower" }] }]);
+    expect(choices.right?.plain?.change).toBe("Readers see it first");
+    expect(choices.left?.plain?.cons).toBe("slower");
+  });
+});
+
+describe("what the card lines up", () => {
+  test("no table without the fields, even with effect or detail", () => {
+    expect(compareItemsOf(cardFor(question([{ label: "A", detail: "今夜終わる" }, { label: "B", effect: "金曜に終わる" }])), 0)).toBeNull();
+  });
+
+  test("no table for a single option", () => {
+    expect(compareItemsOf(cardFor(question([{ label: "A", pros: "速い" }])), 0)).toBeNull();
+  });
+
+  test("columns follow the on-screen option order, recommended first", () => {
+    const card = cardFor([{ prompt: "Which?", recommended: 2, options: [{ label: "A", pros: "a" }, { label: "B", pros: "b" }, { label: "C", pros: "c" }] }]);
+    expect(compareItemsOf(card, 0)!.map((it) => it.choice.label)).toEqual(["C", "A", "B"]);
+  });
+
+  test("effect fills the changes row for an option that has no change", () => {
+    const card = cardFor(question([{ label: "A", change: "読む人に月曜に届く", effect: "設定が変わる" }, { label: "B", effect: "読む人に金曜に届く" }]));
+    expect(allChoices(card.choices).map((c) => compareValue(c, "change"))).toEqual(["読む人に月曜に届く", "読む人に金曜に届く"]);
+    expect(allChoices(card.choices).map((c) => compareValue(c, "pros"))).toEqual([undefined, undefined]);
+  });
+
+  test("each question of a sequence has its own table or none", () => {
+    const card = cardFor([...question([{ label: "A", pros: "速い" }, { label: "B" }]), { prompt: "Second?", options: [{ label: "C" }, { label: "D" }] }]);
+    expect(compareItemsOf(card, 0)).not.toBeNull();
+    expect(compareItemsOf(card, 1)).toBeNull();
+  });
+});

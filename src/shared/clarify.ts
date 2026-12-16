@@ -11,7 +11,7 @@ export const REASON_JA: Record<ClarifyReason, { title: string; hint: string; ask
   consequence: {
     title: "選ぶと何が起きるか分からない",
     hint: "選択肢ごとのよい点・悪い点・手間の違いを書き直してもらう",
-    ask: "選択肢ごとに、選ぶと何が起きるか（よい点・悪い点・オーナーの手間の違い）を書き直して、問いを出し直してください。",
+    ask: "選択肢ごとに、選ぶと何が起きるか（よい点・悪い点・オーナーの手間の違い）を書き直して、問いを出し直してください。detail に `変わること: <誰の何がどう変わるか> ／ よい点: … ／ 悪い点: … ／ 手間: …` と書くと、カードに比較表で出ます。",
   },
   context: {
     title: "前提・背景が見えない",
@@ -108,7 +108,7 @@ function questionText(prompt: string, choices: Card["choices"], more: Card["ques
   const items = allChoices(choices, more);
   const parts = [prompt, ...items.map((item) => item.label)];
   for (const c of items) {
-    parts.push(c.detail ?? "", c.plain?.effect ?? "", c.plain?.botDoes ?? "", c.plain?.youDo ?? "", c.plain?.why ?? "");
+    parts.push(c.detail ?? "", c.plain?.change ?? "", c.plain?.pros ?? "", c.plain?.cons ?? "", c.plain?.effort ?? "", c.plain?.effect ?? "", c.plain?.botDoes ?? "", c.plain?.youDo ?? "", c.plain?.why ?? "");
   }
   return stripCandidateNoise(parts.join("\n"));
 }

@@ -99,7 +99,7 @@ export class DragUi {
     $("spReset").hidden = !!view.returning;
     spotlight.dataset.returning = String(!!view.returning);
     $("spLabel").textContent = c.label;
-    const detail = c.plain?.why ?? c.plain?.effect ?? c.detail;
+    const detail = c.plain?.why ?? c.plain?.change ?? c.plain?.effect ?? c.detail;
     $("spDetail").textContent = detail ?? "";
     $("spDetail").hidden = !detail;
     ($("spMeter") as HTMLElement).style.transform = `scaleX(${view.progress})`;

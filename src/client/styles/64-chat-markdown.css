@@ -26,22 +26,32 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
   margin-block-start: .72em;
 }
 
+/* Heading steps stay inside a bubble: at most 1.34x the body, each level clearly apart, and a
+   little tracking so full-width Japanese never looks crammed. */
 #agentDialog .is-md :is(h1, h2, h3, h4, h5, h6) {
   color: inherit;
-  font-weight: 730;
-  line-height: 1.45;
-  letter-spacing: -.01em;
+  font-weight: 700;
+  line-height: 1.42;
+  letter-spacing: .01em;
   white-space: normal;
   overflow: visible;
+  text-wrap: pretty;
 }
 
-#agentDialog .is-md h1 { font-size: 1.32em }
-#agentDialog .is-md h2 { font-size: 1.22em }
-#agentDialog .is-md h3 { font-size: 1.14em }
-#agentDialog .is-md h4 { font-size: 1.08em }
+#agentDialog .is-md h1 {
+  font-size: 1.34em;
+  font-weight: 760;
+  padding-block-end: .2em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+}
+#agentDialog .is-md h2 { font-size: 1.2em; font-weight: 740 }
+#agentDialog .is-md h3 { font-size: 1.1em; font-weight: 720 }
+#agentDialog .is-md h4 { font-size: 1.02em }
 #agentDialog .is-md h5 { font-size: 1em }
-#agentDialog .is-md h6 { font-size: .96em }
+#agentDialog .is-md h6 { font-size: .94em }
+#agentDialog .is-md > * + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: 1.05em }
 #agentDialog .is-md :is(h1, h2, h3, h4, h5, h6) + * { margin-block-start: .35em }
+#agentDialog .is-md h1 + * { margin-block-start: .5em }
 #agentDialog .is-md strong { font-weight: 730 }
 /* The latest preview is muted; its bold also takes the primary ink so it still stands out. */
 #agentDialog .thread-answer.is-md {
@@ -84,33 +94,57 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
 }
 #agentDialog .is-md .orig-md-code { white-space: pre-wrap }
 
-/* Keep both scroll surfaces local to the bubble, with room for Japanese column labels. */
-#agentDialog .is-md :is(.md-table-wrap, pre) {
+/* A reply with a table, code or a fold uses the whole feed width (the feed keeps its side padding). */
+#agentDialog .thread-line.is-wide {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Keep both scroll surfaces local to the bubble, with room for Japanese column labels. The frame
+   draws the border; only the scroller inside moves, and its edge fades while more remains. */
+#agentDialog .is-md .md-scroll {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
-#agentDialog .is-md :is(.md-table-wrap, .orig-md-codeblock, pre) {
+#agentDialog .is-md .md-scroll-frame {
+  max-width: 100%;
+  overflow: hidden;
   border: 1px solid var(--md-rule);
   border-radius: var(--md-radius);
   corner-shape: var(--corner-curve);
 }
-#agentDialog .is-md :is(.orig-md-codeblock, pre) { background: var(--md-tint) }
+#agentDialog .is-md .md-table-wrap {
+  border-radius: var(--md-radius);
+  corner-shape: var(--corner-curve);
+}
+#agentDialog .is-md .orig-md-codeblock { background: var(--md-tint) }
 #agentDialog .is-md pre {
   white-space: pre;
   padding: .65em .8em;
   line-height: 1.5;
-}
-#agentDialog .is-md .orig-md-codeblock pre {
   background: none;
   border: 0;
+  border-radius: 0;
 }
+#agentDialog .is-md pre > code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+/* The language is a small label bar, not a first line of code. */
 #agentDialog .is-md .orig-md-code-lang {
-  font-size: .84em;
-  font-weight: 650;
-  padding: .55em 1em 0;
+  font: 650 .74em/1.3 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: .5em 1.08em .45em;
+  color: color-mix(in srgb, currentColor 86%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  user-select: none;
+  -webkit-user-select: none;
 }
 #agentDialog .is-md table {
   width: 100%;
@@ -118,12 +152,18 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
   font-size: .96em;
   line-height: 1.5;
 }
+/* About seven full-width characters per column; a wider table scrolls inside its frame. */
 #agentDialog .is-md :is(th, td) {
-  min-width: 6.5em;
+  min-width: 7em;
   padding: .52em .7em;
   vertical-align: top;
   text-align: start;
   white-space: normal;
+}
+/* A short column (every cell at most eight characters) is as wide as its content, on one line. */
+#agentDialog .is-md :is(th, td).md-col-short {
+  min-width: 0;
+  white-space: nowrap;
 }
 #agentDialog .is-md th {
   background: var(--md-tint);
