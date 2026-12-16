@@ -270,7 +270,7 @@ SWIPEDECK は、問いをオーナーのスマホに出す前に次の 2 つを�
 
 引っかかった問いは、出した側へ 1 回だけ戻ります。
 
-- **Orca の Bot**：カードは出さず、`SWIPEDECK 差し戻し #<番号>: …` という件名の handoff が届きます。最後の行は `swipedeck: {"v":1,"item":…,"ask":…,"kind":"gate","rules":[…]}` です。これはオーナーの回答ではありません。文面の手順どおりに in-progress へ移し、直した問いを新しいイベントで出し直してください。
+- **Orca の Bot**：カードは出さず、`SWIPEDECK 差し戻し #<番号>: …` という件名の handoff が届きます。最後の行は `swipedeck: {"v":1,"item":…,"ask":…,"kind":"gate","rules":[…]}` です。これはオーナーの回答ではありません。**needs-you は解除せず**、文面の手順どおりに、直した問いを同じ Item へ新しいイベントで出し直してください（新しい問いが前の問いを置き換えます）。
 - **MCP `ask_owner`**：カードは作られず、ツールの結果が `isError: true`、`structuredContent` が `{ "status": "sent_back", "created": false, "gate": { … } }` になります。直してもう一度呼んでください。
 - **HTTP Inbox**：`422` `{ "ok": false, "code": "question_gate", "error": "…", "gate": { "rules": […], "findings": […] } }` が返ります。
 

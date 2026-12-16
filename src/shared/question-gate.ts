@@ -101,7 +101,8 @@ const PICKING =
 const PICTURE_NOUN = String.raw`(?:画像|図|写真|スクショ|スクリーンショット|動画|モック|イメージ|ボード)`;
 const MEDIA_REFERENCE = new RegExp(
   [
-    String.raw`!\[[^\]]*\]\(`,
+    // Bounded alt text: an unbounded class here backtracks quadratically on a long run of "![".
+    String.raw`!\[[^\]\n]{0,300}\]\(`,
     String.raw`\.(?:png|jpe?g|gif|webp|avif|heic|svg|mp4|mov|m4v|webm|pdf|html?)(?![a-z0-9])`,
     String.raw`(?:添付|貼っ|貼り付け|載せ)[^\n。]{0,12}${PICTURE_NOUN}`,
     String.raw`${PICTURE_NOUN}[^\n。]{0,10}(?:を|も|は)[^\n。]{0,8}(?:添付|貼っ|貼り|載せ|付けました|送りました|ご覧|見て|見られ)`,
@@ -131,11 +132,16 @@ function hasViewableLink(texts: readonly string[]): boolean {
   return false;
 }
 
-function weakHits(text: string): number {
-  let n = 0;
-  for (const re of LOOK_WEAK) if (re.test(text)) n++;
-  return n;
+function weakKinds(text: string): Set<number> {
+  const out = new Set<number>();
+  LOOK_WEAK.forEach((re, i) => {
+    if (re.test(text)) out.add(i);
+  });
+  return out;
 }
+
+/** "Which screen's bug first?" names a screen without asking how it should look. */
+const DEFECT_TRIAGE = /バグ|不具合|障害|エラー|クラッシュ|\b(?:bugs?|crash(?:es)?|errors?|outage|incident)\b/i;
 
 function asksAboutLooks(q: GateQuestionInput): boolean {
   const prompt = norm(q.prompt);
@@ -145,11 +151,13 @@ function asksAboutLooks(q: GateQuestionInput): boolean {
   if (q.options.filter((o) => LOOK_STRONG.test(norm(o.label))).length >= 2) return true;
   if (!PICKING.test(prompt)) return false;
   if (LOOK_STRONG.test(prompt)) return true;
+  if (DEFECT_TRIAGE.test(prompt)) return false;
   const options = norm(q.options.map((o) => o.label).join("\n"));
-  const inPrompt = weakHits(prompt);
-  if (inPrompt >= 2) return true;
-  if (inPrompt >= 1 && q.options.length >= 2 && (LOOK_STRONG.test(options) || weakHits(options) >= 1)) return true;
-  return false;
+  const inPrompt = weakKinds(prompt);
+  if (inPrompt.size >= 2) return true;
+  if (inPrompt.size === 0 || q.options.length < 2) return false;
+  // The second signal has to be a different word: "which screen…? [login screen / settings screen]" is one.
+  return LOOK_STRONG.test(options) || [...weakKinds(options)].some((kind) => !inPrompt.has(kind));
 }
 
 function hasSomethingToLookAt(input: GateInput): boolean {
@@ -181,10 +189,10 @@ const OUTCOME_HEADINGS =
   /起きること|何が起き|選ぶと|選んだ(?:場合|とき|ら)|よい点|良い点|悪い点|メリット|デメリット|トレードオフ|\b(?:pros|cons|trade-?offs?|if you (?:pick|choose)|what happens)\b/i;
 
 /** Label punctuation that introduces an explanation: （…）, ：, —, →, ・, ＋ clauses, or a comma clause. */
-const LABEL_EXPLAINS = /[(（][^()（）]{3,}[)）]|[:：]\s*\S|—|–|\s-\s|→|⇒|、\s*\S|,\s+\S/;
+const LABEL_EXPLAINS = /[(（][^()（）]{2,}[)）]|して\S|削減|短縮|[:：]\s*\S|—|–|\s-\s|→|⇒|、\s*\S|,\s+\S/;
 
 /** A label this long is a sentence about the choice, not just its name. */
-const LABEL_SENTENCE_JA = 22;
+const LABEL_SENTENCE_JA = 12;
 const LABEL_SENTENCE_WORDS = 7;
 
 function labelExplainsItself(label: string): boolean {
@@ -227,6 +235,9 @@ function mentionedWithMore(label: string, lines: readonly string[]): boolean {
   return false;
 }
 
+/** The question proposes one thing and asks for a go-ahead or a look. */
+const GO_AHEAD = /(?:よい|いい|良い|よろしい)(?:です)?か\s*[?？]?\s*$|お願いします\s*[。.!！]?\s*$|\b(?:ok(?:ay)?|good to go|shall (?:i|we)|should (?:i|we) (?:proceed|go ahead))\b[^\n]*\?\s*$/i;
+
 /** A choice between several things ("which …"), as opposed to "shall I …?". */
 const WHICH = /どれ|どの|どちら|どっち|いつ|どこ|何|なに|\b(?:which|what|when|where|how)\b/i;
 
@@ -234,7 +245,7 @@ function lacksOutcomes(q: GateQuestionInput, input: GateInput): boolean {
   if (q.options.length < 2) return false;
   if (isSignOff(q.prompt)) return false;
   // "公開してよいですか? [公開する / 待つ]": the question itself says what yes does.
-  if (q.options.length === 2 && !WHICH.test(norm(q.prompt)) && q.options.some((o) => SELF_EVIDENT.test(norm(o.label).trim()))) return false;
+  if (q.options.length === 2 && !WHICH.test(norm(q.prompt)) && (GO_AHEAD.test(norm(q.prompt)) || q.options.some((o) => SELF_EVIDENT.test(norm(o.label).trim())))) return false;
   if (q.options.some((o) => norm(o.explanation).trim())) return false;
   if (q.options.every((o) => SELF_EVIDENT.test(norm(o.label).trim()))) return false;
   if (q.options.some((o) => labelExplainsItself(o.label))) return false;

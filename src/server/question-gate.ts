@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { GATE_RULES, evaluateQuestionGate, type GateFinding, type GateInput, type GateRule } from "../shared/question-gate";
 import type { Card } from "../shared/types";
 import type { RawAskOption, RawAskQuestion } from "./ask";
-import { clearDirective, DispatchError, machineLine, SUBJECT_MAX } from "./card-core";
+import { DispatchError, machineLine, reaskDirective, SUBJECT_MAX } from "./card-core";
 import { writeFileAtomic } from "./inbox";
 import { checkStatePath, resolveDataDir } from "./security";
 
@@ -190,12 +190,14 @@ export class QuestionGate {
   }
 
   /** A failed write never blocks a question: the decision stays in memory and the queue keeps working. */
-  private save(): void {
-    if (!this.path) return;
+  private save(): boolean {
+    if (!this.path) return true;
     try {
       writeFileAtomic(this.path, JSON.stringify(this.state, null, 1) + "\n");
+      return true;
     } catch (e) {
       this.log(`[question-gate] state write failed: ${(e as Error).message.slice(0, 120)}`);
+      return false;
     }
   }
 
@@ -223,8 +225,12 @@ export class QuestionGate {
   setEnabled(on: boolean): void {
     if (on === this.state.enabled) return;
     this.state.enabled = on;
-    // Questions already on the owner's screen stay there when the gate comes back on.
-    if (on) this.state.since = this.now();
+    // Questions already on the owner's screen stay there when the gate comes back on, including
+    // ones that were held before it was switched off.
+    if (on) {
+      this.state.since = this.now();
+      for (const a of Object.values(this.state.asks)) if (a.decision === "bounced") a.decision = "notice";
+    }
     this.save();
     for (const cb of [...this.listeners]) cb();
   }
@@ -286,6 +292,11 @@ export class QuestionGate {
     }
     this.state.asks[q.ask] = { at: now, seen: now, decision: "bounced", rules, flow, sent: "sending" };
     this.state.flows[flow] = { at: now, ask: q.ask };
+    if (!this.save()) {
+      // A bounce that cannot be remembered could be sent again after a restart: show the question instead.
+      this.state.asks[q.ask] = { at: now, seen: now, decision: "notice", rules, flow };
+      return { action: "show", notice: rules };
+    }
     this.record({ at: now, source: "orca", agent: q.bot, rules, attempt: 1, outcome: "bounced", item: q.item, ask: q.ask });
     this.save();
     return { action: "bounce", findings };
@@ -340,8 +351,8 @@ export class QuestionGate {
       return { action: "show" };
     }
     const rules = findings.map((f) => f.rule);
+    // The flow stays until a complete question closes it (or it expires), as on the Orca side.
     if (this.state.flows[flow]) {
-      delete this.state.flows[flow];
       this.record({ at: now, source: "inbox", agent: q.agent, rules, attempt: 2, outcome: "shown_with_notice", why: "still_incomplete" });
       this.save();
       return { action: "show", notice: rules };
@@ -452,7 +463,7 @@ export function formatGateBounceMessage(card: Card, findings: readonly GateFindi
     "",
     "（SWIPEDECK から · 差し戻し）",
     "",
-    clearDirective(card.itemNumber, short, "gate"),
+    reaskDirective(card.itemNumber),
     "",
     machineLine({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "gate", rules }),
   ];

@@ -888,7 +888,10 @@ export class OrcaAdapter {
     // Questions held back by the gate are not waiting on the owner, so they leave the bot's count too.
     const held = new Set<string>();
     for (const [j, r] of shownItems.entries()) {
-      if (!r.probe || !this.applyGate(r.card, r.probe)) continue;
+      if (!r.probe) continue;
+      // A read a newer one has already overtaken must not spend an item's bounce on an old question.
+      if (gen <= this.queueApplied && !this.gate?.knows(r.probe.ask)) continue;
+      if (!this.applyGate(r.card, r.probe)) continue;
       held.add(r.card.id);
       const bot = jobs[j]!.bot;
       bot.needsYou = Math.max(0, bot.needsYou - 1);

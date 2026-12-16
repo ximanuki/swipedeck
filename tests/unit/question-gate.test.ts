@@ -2,7 +2,7 @@
 // Every question text in this file is made up for the tests.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMcpHandler } from "../../src/mcp/protocol";
@@ -62,6 +62,8 @@ describe("rule A: a choice about looks with nothing to look at", () => {
     ["an engineering choice", input("キャッシュの方式はどれにしますか?", detailed)],
     ["sign-off on finished work", input("配色の修正が終わりました。この内容で完了にしてよいですか?", ["完了にする", "もう少し直す"])],
     ["no picking involved", input("レイアウトの修正を反映しました。", [])],
+    ["which screen's bug first", input("どの画面のバグから直しますか?", [{ label: "ログイン画面のクラッシュ修正", explanation: "30分" }, { label: "設定画面の保存失敗の修正", explanation: "1時間" }])],
+    ["the same weak word twice is one signal", input("どのボタンを先に作業しますか?", [{ label: "保存ボタン", explanation: "30分" }, { label: "削除ボタン", explanation: "1時間" }])],
   ];
   for (const [name, i] of passes) test(`lets through: ${name}`, () => expect(rules(i)).not.toContain("visual_without_media"));
 });
@@ -87,9 +89,21 @@ describe("rule B: options with no word about what choosing them does", () => {
     ["start / skip", input("開始しますか?", ["開始する", "スキップ"])],
     ["sign-off", input("この内容で完了にしてよいですか?", ["完了にする", "あとで見る"])],
     ["a single option", input("確認してください", ["見ました"])],
+    ["go-ahead with a rethink option", input("この方針で進めてよいですか?", ["この方針で進める", "方針を見直す"])],
+    ["please check", input("作業を終えました。確認お願いします", ["確認した", "直してほしい"])],
+    ["labels that state the effect", input("画像の圧縮方式はどれにしますか?", ["WebPに変換して容量を約30%削減", "AVIFに変換して容量を約50%削減"], { hasMedia: true })],
+    ["a two-character note", input("何を足しますか?", ["lucide を追加（軽い）", "自作"])],
     ["no options", input("ひとことください", [])],
   ];
   for (const [name, i] of passes) test(`lets through: ${name}`, () => expect(rules(i)).not.toContain("options_without_outcomes"));
+});
+
+describe("rule text matching", () => {
+  test("stays fast on a long run of image-embed openers", () => {
+    const started = performance.now();
+    evaluateQuestionGate(input("トップページの配色はどれにしますか?", detailed, { context: "![".repeat(64_000) }));
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
 });
 
 describe("findings", () => {
@@ -196,13 +210,35 @@ describe("QuestionGate state", () => {
     expect(gate.checkOrca({ ...ask("e10", bad, clock.t + 1), item: 9 }).action).toBe("bounce");
   });
 
-  test("inbox: first is refused, second is let through with a notice, third is refused again", () => {
+  test("inbox: first is refused, later incomplete ones are shown with a notice until a complete one closes the flow", () => {
     const { gate } = make();
     const q = { agent: "demo-agent", session: "s1", input: bad() };
     expect(gate.checkInbox(q).action).toBe("reject");
     expect(gate.checkInbox(q)).toEqual({ action: "show", notice: ["options_without_outcomes"] });
+    expect(gate.checkInbox(q)).toEqual({ action: "show", notice: ["options_without_outcomes"] });
+    expect(gate.checkInbox({ ...q, input: good() })).toEqual({ action: "show" });
     expect(gate.checkInbox(q).action).toBe("reject");
     expect(gate.checkInbox({ ...q, session: "s2" }).action).toBe("reject");
+  });
+
+  test("a question held before the gate was switched off is not hidden again when it comes back on", () => {
+    const { gate } = make();
+    gate.checkOrca(ask("e1"));
+    gate.markSend("e1", true);
+    gate.setEnabled(false);
+    gate.setEnabled(true);
+    expect(gate.holds("e1")).toBe(false);
+    expect(gate.checkOrca(ask("e1"))).toEqual({ action: "show", notice: ["options_without_outcomes"] });
+  });
+
+  test("when the bounce cannot be written down it is not sent", () => {
+    const dir = tempDir();
+    const path = join(dir, "state", "question-gate.json");
+    const { gate } = make(path);
+    rmSync(join(dir, "state"), { recursive: true, force: true });
+    writeFileSync(join(dir, "state"), "a file where the directory should be");
+    expect(gate.checkOrca(ask("e1"))).toEqual({ action: "show", notice: ["options_without_outcomes"] });
+    expect(gate.stats().bounced).toBe(0);
   });
 
   test("inbox: an old bounce no longer counts as the first try", () => {
@@ -320,7 +356,8 @@ describe("Orca entrance", () => {
     expect(body).toContain("B. 選択肢に、選ぶと何が起きるかが書かれていない");
     expect(body).toContain("対象: 1 問目「保存先はどれにしますか?」");
     expect(body).toContain("選択肢ごとに、選ぶと何が起きるか・よい点・悪い点・手間を書いて出し直して");
-    expect(body).toContain("--status in-progress");
+    expect(body).toContain("--status needs-you");
+    expect(body).not.toContain("--status in-progress");
     expect(body).toContain('swipedeck: {"v":1,"item":7,"ask":"e1","kind":"gate","rules":["options_without_outcomes"]}');
   });
 

@@ -220,7 +220,7 @@ export const DIRECTIVE_SUMMARY_MAX = 80;
  * same ask is not shown to the owner again. The summary is put inside single quotes in a shell
  * command, so quotes and line breaks are removed and the length is capped.
  */
-export type DirectiveKind = "answer" | "comment" | "clarify" | "gate";
+export type DirectiveKind = "answer" | "comment" | "clarify";
 
 /** Removes what could break out of single quotes or a Markdown inline code span, and caps the length. */
 function safeSummary(summary: string): string {
@@ -241,19 +241,32 @@ export function clearDirective(itemNumber: number, summary: string, kind: Direct
     answer: `これはオーナーからの #${n} に対する正式な回答です。まず最優先で §1 の確認待ち（needs-you）を解除してください（まだ完了していない別の問い・残作業がなければ進行中または完了処理へ）。`,
     comment: `これはオーナーからの #${n} に対するコメント・補足です。まず最優先で §1 の確認待ち（needs-you）を解除して（--status in-progress）内容を確認してください。`,
     clarify: `これはオーナーからの #${n} に対する言い直し依頼です（まだ決定していません）。まず確認待ち（needs-you）を一度解除（--status in-progress）してから、分かりやすく書き直した問いを新しいイベントで出し直してください。`,
-    gate: `これは SWIPEDECK の自動チェックからの #${n} の差し戻しです（オーナーの回答ではありません）。まず確認待ち（needs-you）を一度解除（--status in-progress）してから、上の直し方どおりに直した問いを新しいイベントで出し直してください。`,
   };
   const prefix: Record<DirectiveKind, string> = {
     answer: "SWIPEDECK から回答",
     comment: "SWIPEDECK からコメント",
     clarify: "SWIPEDECK から分からん依頼",
-    gate: "SWIPEDECK から差し戻し",
   };
   return [
     "【受信 Bot への最優先手順】",
     lead[kind],
     `1. \`orca bot item show ${n}\` で現在の Version を確認`,
     `2. \`orca bot item set ${n} --expected-version <Version> --status in-progress --comment '${prefix[kind]}: ${safe}'\` でステータスを進行中へ更新`,
+  ].join("\n");
+}
+
+/**
+ * Steps for a question-gate bounce. Unlike an answer, the item must stay in needs-you: the bot replaces
+ * the question in place, and if it never does, SWIPEDECK can still find the question and show it.
+ */
+export function reaskDirective(itemNumber: number): string {
+  const n = Number.isInteger(itemNumber) && itemNumber > 0 ? itemNumber : 0;
+  return [
+    "【受信 Bot への最優先手順】",
+    `これは SWIPEDECK の自動チェックからの #${n} の差し戻しです（オーナーの回答ではありません）。確認待ち（needs-you）は解除せず、上の直し方どおりに直した問いを同じ Item に出し直してください。新しい問いを出すと、前の問いは置き換わります。`,
+    `1. \`orca bot item show ${n}\` で現在の Version を確認`,
+    `2. \`orca bot item set ${n} --expected-version <Version> --status needs-you --comment '<状況>' --ask '<直した問い>' --option '<選択肢> | <選ぶと何が起きるか>' --file <画像や動画のパス>\` で出し直す（付けるものが無ければ --file は省く）`,
+    "出し直せないときは、何も変えなくて大丈夫です。30 分後に、元の問いが注記付きでオーナーに出ます。",
   ].join("\n");
 }
 
