@@ -16681,3 +16681,109 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#agentDialog .is-md
 :is(#origBody, #readerBody, #historyDetailBody) * {
   -webkit-tap-highlight-color: transparent;
 }
+/* "What differs" under the card text: before / after, and the options' comparison fields as a small
+   table. Every color comes from the theme's ink, so all schemes and designs inherit their contrast. */
+#app .card .cmp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+#app .card .cmp-box {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 16%, transparent);
+  border-radius: calc(13px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 3%, transparent);
+  color: var(--ink-primary);
+}
+#app .card .cmp-table {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.42;
+  color: inherit;
+}
+#app .card .cmp-table :is(th, td) {
+  padding: 5px 6px;
+  vertical-align: top;
+  text-align: start;
+  font-weight: 450;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+  line-break: strict;
+}
+#app .card .cmp-table .cmp-key-col { width: calc(3.6em + 12px); }
+html:lang(en) #app .card .cmp-table .cmp-key-col { width: calc(4.5em + 10px); }
+#app .card .cmp .cmp-key {
+  color: var(--ink-secondary);
+  font-size: calc(10.5px * var(--font-scale, 1));
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+#app .card .cmp-table.cols .cmp-key { padding-inline: 8px 2px; overflow-wrap: normal; word-break: keep-all; }
+html:lang(en) #app .card .cmp-table.cols .cmp-key { padding-inline: 7px 1px; font-size: calc(9.5px * var(--font-scale, 1)); }
+#app .card .cmp-table.cols tbody tr { border-top: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
+#app .card .cmp-table.cols :is(thead th, tbody td) { border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
+#app .card .cmp-table .is-rec { background: color-mix(in srgb, var(--ink-primary) 6%, transparent); }
+#app .card .cmp-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 620;
+}
+#app .card .cmp-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 13px;
+  height: 1.42em;
+  color: var(--ink-secondary);
+  font-size: 0.85em;
+  font-weight: 600;
+}
+#app .card .cmp-mark .line-icon { width: 13px; height: 13px; stroke-width: 2.2; }
+#app .card .cmp-label { min-width: 0; overflow-wrap: anywhere; }
+#app .card .cmp-none { color: var(--ink-secondary); }
+/* Four or more options: one block per row heading, the options listed under it. */
+#app .card .cmp-table.rows tbody + tbody { border-top: 1px solid color-mix(in srgb, var(--ink-primary) 14%, transparent); }
+#app .card .cmp-table.rows .cmp-key { padding: 6px 9px 1px; }
+#app .card .cmp-table.rows tr > th[scope="row"] { width: 38%; padding: 3px 5px 3px 8px; }
+#app .card .cmp-table.rows tr > th[scope="row"] .cmp-opt { font-weight: 560; }
+#app .card .cmp-table.rows td { padding: 3px 8px 3px 4px; }
+#app .card .cmp-table.rows tbody tr:last-child > * { padding-bottom: 6px; }
+#app .card .cmp-ba {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+#app .card .cmp-ba-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 9px 7px;
+}
+#app .card .cmp-ba-side + .cmp-ba-side {
+  border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  background: color-mix(in srgb, var(--ink-primary) 6%, transparent);
+}
+#app .card .cmp-ba-text {
+  margin: 0;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.45;
+  font-weight: 450;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+  line-break: strict;
+}
