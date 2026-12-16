@@ -201,7 +201,8 @@ function fill(template, vars) {
 /** Title + options for showNotification. Same text and tag rules as the page (src/client/arrival.ts). */
 function buildNotification(msg, language) {
   const text = PUSH_TEXT[typeof language === "string" && language.toLowerCase().startsWith("ja") ? "ja" : "en"];
-  const base = { icon: "/icons/icon-192.png", badge: "/icons/badge-96.png", renotify: false };
+  // Versioned like SHELL, so the cached copies are the ones the notification uses.
+  const base = { icon: "/icons/icon-192.png?v=__ASSET_VER__", badge: "/icons/badge-96.png?v=__ASSET_VER__", renotify: false };
   if (!msg) return { title: "SwipeDeck", options: { ...base, body: text.fixed, tag: "swipedeck-inbox", data: {} } };
   if (msg.kind === "test") return { title: "SwipeDeck", options: { ...base, body: text.test, tag: "test", data: {} } };
   if (msg.kind === "card") {
@@ -264,6 +265,20 @@ self.addEventListener("push", (event) => {
 // pushsubscriptionchange: deliberately not handled. The worker has no CSRF token, so it cannot
 // re-register; the page re-enrolls a replaced subscription on its next health check.
 
+/**
+ * Before opening a window on a tapped link, record the tap where only this origin can write
+ * (src/client/deep-link.ts consumeTapMarker). The opened page then treats that one URL as a tap
+ * (it may wake a snoozed card or mark the chat read); any other `?open=` URL only moves the view.
+ */
+async function rememberTap(path) {
+  try {
+    const cache = await caches.open("swipedeck-tap");
+    await cache.put("/__swipedeck-tap", new Response(JSON.stringify({ path, at: Date.now() }), {
+      headers: { "Content-Type": "application/json" },
+    }));
+  } catch { /* Without the record the page still opens the link, view only. */ }
+}
+
 async function handleNotificationClick(notification) {
   const path = safePath(notification.data?.path);
   const origin = self.location.origin;
@@ -279,6 +294,7 @@ async function handleNotificationClick(notification) {
       return;
     } catch { /* The tab may have closed while the notification was opening. */ }
   }
+  if (path) await rememberTap(path);
   await self.clients.openWindow(origin + (path ?? "/"));
 }
 

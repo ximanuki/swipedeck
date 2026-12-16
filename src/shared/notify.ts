@@ -68,9 +68,16 @@ export interface NotifyDelivery {
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
 const HAS_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
+/**
+ * Invisible format characters (Unicode Cf): bidi overrides and isolates (U+202A–202E, U+2066–2069,
+ * U+200E/200F, U+061C), zero-width space / joiners, BOM, soft hyphen… They can reorder or hide text
+ * on a lock screen. ZWJ (U+200D) stays so emoji sequences keep their shape.
+ */
+const FORMAT_CHARS = /(?!\u200d)\p{Cf}/gu;
+
 /** Single-line display text clipped to `max` characters (code points), ellipsis when cut. */
 export function clipNotifyText(raw: unknown, max = NOTIFY_TITLE_MAX): string {
-  const clean = String(raw ?? "").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
+  const clean = String(raw ?? "").replace(FORMAT_CHARS, "").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
   const chars = Array.from(clean);
   if (chars.length <= max) return clean;
   return max <= 1 ? chars.slice(0, max).join("") : `${chars.slice(0, max - 1).join("").trimEnd()}…`;

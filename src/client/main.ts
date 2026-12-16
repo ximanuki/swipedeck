@@ -15,7 +15,7 @@ import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAl
 import { isCompareDragging } from "./compare-slider";
 import { createArrivalAnnouncer, createChatArrivalTracker, trackVisibleTab, withoutViewedChannel, type ArrivalItem } from "./arrival";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
-import { createDeepLinkRouter } from "./deep-link";
+import { consumeTapMarker, createDeepLinkRouter } from "./deep-link";
 import { getNotificationPreference } from "./feature-utils";
 import { activeRegistration } from "./web-push-client";
 import { AssetVersionGuard } from "./asset-guard";
@@ -65,7 +65,7 @@ import { createChatUnreadController } from "./chat-unread";
 import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initAgentDialog } from "./agent-dialog";
-import { SnoozeStore, snoozeKey } from "./snooze";
+import { SnoozeStore, isSnoozedBy, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { realTimers, UndoQueue } from "./undo";
@@ -760,13 +760,15 @@ const openAgentFromRail = (agent: string) => {
 };
 /** Web Push key from /api/health: null when the server has Web Push off, undefined until health answers. */
 let webPushKey: string | null | undefined;
+// Only a visible tab that has its queue (and so plays the arrival sound) holds the others back.
+const visibleTab = trackVisibleTab(document, navigator.locks, () => loaded && !queueFailure);
 const arrivals = createArrivalAnnouncer({
   playSound: () => {
     fx.tone("tick");
     document.dispatchEvent(new Event("swipedeck:arrival-sound"));
   },
   visible: () => document.visibilityState === "visible",
-  otherTabVisible: trackVisibleTab(document, navigator.locks),
+  otherTabVisible: visibleTab,
   enabled: getNotificationPreference,
   permission: () => (typeof Notification === "undefined" ? "unsupported" : Notification.permission),
   registration: async () => ("serviceWorker" in navigator ? activeRegistration(navigator.serviceWorker) : undefined),
@@ -1713,10 +1715,12 @@ function deepLinkBlocked(): boolean {
 const deepLinks = createDeepLinkRouter({
   isBlocked: deepLinkBlocked,
   refresh: () => void load({ background: true }),
-  showCard(cardId) {
+  showCard(cardId, trusted) {
     const card = state.byId(cardId);
     if (!card) return false;
     if (!state.focusAsk(card.id, card.eventId)) {
+      // A link from anywhere only moves the view: a snoozed card stays snoozed (the owner is told).
+      if (!trusted) return isSnoozedBy(snoozeStore.activeIds(), card) ? "snoozed" : false;
       // The owner asked for this card by tapping its notification: a local snooze does not hide it.
       snoozeStore.restore(card);
       state.setSnoozedIds(snoozeStore.activeIds());
@@ -1727,7 +1731,7 @@ const deepLinks = createDeepLinkRouter({
     render();
     return true;
   },
-  async openChat(agent, channel) {
+  async openChat(agent, channel, trusted) {
     const listed = () => state.bots.some((bot) => bot.name === agent) ||
       dockChatCandidates().some((bot) => bot.name === agent);
     if (!listed() && !Object.hasOwn((await chatUnread.refresh()).byAgent, agent)) return false;
@@ -1736,12 +1740,13 @@ const deepLinks = createDeepLinkRouter({
       showMessage(t("deeplink.busy"), "info", 4500);
       return true;
     }
-    conversations.open(agent, undefined, channel);
+    // A link shows the conversation without marking it read until the owner interacts with it.
+    conversations.open(agent, undefined, channel, { peek: !trusted });
     return true;
   },
-  notice: (key) => showMessage(t(key), key === "deeplink.busy" ? "info" : "error", 4500),
+  notice: (key) => showMessage(t(key), key === "deeplink.busy" || key === "deeplink.snoozed" ? "info" : "error", 4500),
 });
-deepLinks.takeFromLocation(window.location, window.history);
+deepLinks.takeFromLocation(window.location, window.history, (path) => consumeTapMarker(path));
 
 bindLifecycle({
   onPageHide: () => { fx.silenceVoice(); void undoQ.flushAll(); },
@@ -1879,6 +1884,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     }
   } finally {
     loading = false;
+    visibleTab.sync();
     refreshBtn.classList.remove("is-spinning");
     refreshBtn.disabled = false;
     refreshBtn.removeAttribute("aria-busy");

@@ -9,6 +9,7 @@
 
 import type { ChatUnreadSummary } from "../shared/chat-unread";
 import { NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX, cardOpenPath, chatOpenPath, clipNotifyText } from "../shared/notify";
+import { ASSET_VERSION } from "./build-meta";
 
 export type ArrivalItem =
   | { kind: "card"; cardId: string; agent: string; title: string }
@@ -160,37 +161,59 @@ export async function pushCoverage(registration: PushRegistration, serverKey: st
 }
 
 const VISIBLE_TAB_LOCK = "swipedeck:visible";
+/** Versioned like the worker's SHELL entry, so the cached icon is the one shown. */
+const NOTIFY_ICON = `/icons/icon-192.png?v=${ASSET_VERSION}`;
+
+export type VisibleTabProbe = (() => Promise<boolean>) & {
+  /** Re-reads visibility and readiness (call when `ready()` may have changed). */
+  sync(): void;
+};
 
 /**
- * Holds a shared Web Lock while this page is visible and returns a probe for "is any tab of this
- * app visible?". Without Web Locks the probe answers false and each tab decides for itself.
+ * Holds a shared Web Lock while this page is visible and able to announce (`ready`: the queue is
+ * loaded and not failing), and returns a probe for "is another tab of this app taking care of
+ * arrivals?". A visible tab that cannot load stays silent, so it must not hold the others back.
+ * Without Web Locks (or when `request` throws) the probe answers false and each tab decides alone.
  */
 export function trackVisibleTab(
   doc: Pick<Document, "visibilityState" | "addEventListener">,
   locks: Pick<LockManager, "request" | "query"> | undefined,
-): () => Promise<boolean> {
-  if (!locks) return async () => false;
+  ready: () => boolean = () => true,
+): VisibleTabProbe {
   let release: (() => void) | null = null;
   const sync = (): void => {
-    if (doc.visibilityState !== "visible") {
+    if (!locks) return;
+    if (doc.visibilityState !== "visible" || !ready()) {
       release?.();
       release = null;
     } else if (!release) {
+      let resolveHeld!: () => void;
       const held = new Promise<void>((resolve) => {
-        release = resolve;
+        resolveHeld = resolve;
       });
-      void locks.request(VISIBLE_TAB_LOCK, { mode: "shared" }, () => held).catch(() => {});
+      release = resolveHeld;
+      try {
+        void locks.request(VISIBLE_TAB_LOCK, { mode: "shared" }, () => held).catch(() => {
+          if (release === resolveHeld) release = null;
+        });
+      } catch {
+        // A non-standard implementation that throws instead of rejecting: behave as without locks.
+        release = null;
+      }
     }
   };
-  doc.addEventListener("visibilitychange", sync);
+  if (locks) doc.addEventListener("visibilitychange", sync);
   sync();
-  return async () => {
+  const probe = (async () => {
+    if (!locks) return false;
     try {
       return ((await locks.query()).held ?? []).some((lock) => lock.name === VISIBLE_TAB_LOCK);
     } catch {
       return false;
     }
-  };
+  }) as VisibleTabProbe;
+  probe.sync = sync;
+  return probe;
 }
 
 export interface ArrivalRegistration extends PushRegistration {
@@ -236,7 +259,7 @@ export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: rea
           await registration.showNotification(n.title, {
             body: n.body,
             tag: n.tag,
-            icon: "/icons/icon-192.png",
+            icon: NOTIFY_ICON,
             data: { path: n.path },
           });
         } catch {

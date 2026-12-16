@@ -200,6 +200,8 @@ export function initAgentDialog(d: DialogOptions) {
   let lastFeed = "";
   let fetching = false;
   let suspended = false;
+  /** Opened by a link (#411): show the conversation, but leave it unread until the owner acts in it. */
+  let peek = false;
   let viewing: "sample" | "live" = "live";
   let workerDetailsOpen = false;
   let lastBannerIconKind: RailMotionKind | "" = "";
@@ -739,7 +741,7 @@ export function initAgentDialog(d: DialogOptions) {
     const version = ++generation;
     const reqSeq = ++responseSeq;
     const reqViewing = viewing;
-    const shouldMarkRead = !history && !document.hidden;
+    const shouldMarkRead = !history && !document.hidden && !peek;
     const query: ChatQuery & { markRead?: boolean } = {...origin, channel: key, ...(!shouldMarkRead ? { markRead: false } : {})};
     clearTimeout(timer);
     fetching = true;
@@ -1011,8 +1013,9 @@ export function initAgentDialog(d: DialogOptions) {
     });
   }
 
-  function open(agent: string, card?: Card, initialChannel?: string) {
+  function open(agent: string, card?: Card, initialChannel?: string, opts: { peek?: boolean } = {}) {
     if (dialog.open) return;
+    peek = opts.peek === true;
     d.onChatActivity?.(agent);
     origin = {agent,cardId:card?.id,eventId:card?.eventId};
     history = false;
@@ -1049,8 +1052,17 @@ export function initAgentDialog(d: DialogOptions) {
     onDismiss: () => dialog.close(),
     isBlocked: () => suspended,
   });
+  // The owner touching or typing in a conversation opened by a link counts as reading it.
+  const endPeek = () => {
+    if (!peek || !dialog.open) return;
+    peek = false;
+    void read(data?.selected, true);
+  };
+  dialog.addEventListener("pointerdown", endPeek, true);
+  dialog.addEventListener("keydown", endPeek, true);
   dialog.addEventListener("close",()=>{
     if (dialog.open || suspended) return;
+    peek = false;
     keep();
     ++generation;
     clearTimeout(timer);

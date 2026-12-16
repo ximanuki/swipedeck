@@ -43,6 +43,50 @@ export function stripMarkdownToPlainText(raw: string): string {
     .trim();
 }
 
+/** Lock-screen stand-ins for content that must not be shown as text (#411). */
+export const NOTIFY_CODE_PLACEHOLDER = "（コード）";
+export const NOTIFY_IMAGE_PLACEHOLDER = "（画像）";
+
+/**
+ * Plain text for a notification excerpt (a reply's opening on a lock screen, #411). Stricter than
+ * `stripMarkdownToPlainText`: a fenced code block (or `<pre>`) can hold settings or secrets, so its
+ * contents become `（コード）`; an image can carry a signed URL, so it becomes `（画像）`; links keep
+ * their text only; emphasis marks, HTML tags and table rules go. Inline code keeps its text.
+ * The result still goes through `clipNotifyText` (control, bidi and zero-width characters, length).
+ */
+export function notifyPlainText(raw: string): string {
+  return String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    // Fenced code (``` or ~~~, any length), also when the closing fence is missing.
+    .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1[`~]*[ \t]*(?=\n|(?![\s\S]))|(?![\s\S]))|(?![\s\S]))/gm, ` ${NOTIFY_CODE_PLACEHOLDER} `)
+    .replace(/<pre\b[^>]*>[\s\S]*?(?:<\/pre\s*>|$)/gi, ` ${NOTIFY_CODE_PLACEHOLDER} `)
+    // Images: Markdown inline / reference, and HTML.
+    .replace(/!\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])?/g, ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
+    .replace(/<img\b[^>]*>/gi, ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
+    // Links keep their text; autolinks keep the address.
+    .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, "$1")
+    .replace(/<((?:https?|mailto):[^>\s]+)>/gi, "$1")
+    // HTML tags (the text between them stays).
+    .replace(/<\/?[A-Za-z][\w-]*(?:\s[^<>]*)?\/?>/g, " ")
+    // Tables: separator rows go, cell rules become spaces.
+    .replace(/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*$/gm, " ")
+    .replace(/^[ \t]*\|/gm, "")
+    .replace(/\|[ \t]*$/gm, "")
+    .replace(/[ \t]*\|[ \t]*/g, " ")
+    .replace(/^[ \t]*(?:>[ \t]*)+/gm, "")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, "")
+    .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, " ")
+    // Emphasis and strike-through (marks only).
+    .replace(/\*\*|__|~~/g, "")
+    .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1$2")
+    .replace(/`+/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** Plain single-paragraph active-work summary text clipped cleanly to at most `max` characters. */
 export function cleanActiveWorkText(raw: string, max = SUMMARY_ASK_MAX): string {
   const clean = stripMarkdownToPlainText(raw);

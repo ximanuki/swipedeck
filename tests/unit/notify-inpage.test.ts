@@ -17,6 +17,7 @@ import {
   type NotifyPermission,
   type PushCoverage,
 } from "../../src/client/arrival";
+import { ASSET_VERSION } from "../../src/client/build-meta";
 import { createDeepLinkRouter, parseOpenPath, parseOpenSearch, type DeepLinkDeps } from "../../src/client/deep-link";
 import { setLocale, t } from "../../src/client/i18n";
 import { ChatLog, type ChatRow } from "../../src/server/chat-log";
@@ -99,7 +100,7 @@ describe("arrival announcer", () => {
     expect(h.state.sounds).toBe(0);
     expect(h.shown).toEqual([{
       title: "Forge から新しい質問",
-      options: { body: "本番に反映してよいですか", tag: "card:inbox:ask1", icon: "/icons/icon-192.png", data: { path: "/?open=card&id=inbox%3Aask1" } },
+      options: { body: "本番に反映してよいですか", tag: "card:inbox:ask1", icon: `/icons/icon-192.png?v=${ASSET_VERSION}`, data: { path: "/?open=card&id=inbox%3Aask1" } },
     }]);
   });
 
@@ -137,7 +138,7 @@ describe("arrival announcer", () => {
     expect(away.state.sounds).toBe(0);
     expect(away.shown).toEqual([{
       title: "新しい質問 3 件",
-      options: { body: "Forge: 一つめ（ほか 2 件）", tag: "cards", icon: "/icons/icon-192.png", data: { path: "/" } },
+      options: { body: "Forge: 一つめ（ほか 2 件）", tag: "cards", icon: `/icons/icon-192.png?v=${ASSET_VERSION}`, data: { path: "/" } },
     }]);
   });
 
@@ -582,7 +583,7 @@ describe("service worker notificationclick", () => {
     const w = worker([]);
     await w.fire("push", { data: { text: () => `{"path":"${cardPath}"}` } });
     // PR3: the shared notification options add the status-bar badge and an empty data object.
-    expect(w.shown).toEqual([{ title: "SwipeDeck", options: { body: "新しい質問が届きました。", tag: "swipedeck-inbox", icon: "/icons/icon-192.png", badge: "/icons/badge-96.png", renotify: false, data: {} } }]);
+    expect(w.shown).toEqual([{ title: "SwipeDeck", options: { body: "新しい質問が届きました。", tag: "swipedeck-inbox", icon: "/icons/icon-192.png?v=test", badge: "/icons/badge-96.png?v=test", renotify: false, data: {} } }]);
   });
 });
 

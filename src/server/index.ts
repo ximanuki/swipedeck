@@ -57,7 +57,7 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
-import { buildDemoSummary, buildSummary, isCardUrgent, stripMarkdownToPlainText } from "./summary";
+import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import {
   buildAllowedHosts,
@@ -760,7 +760,7 @@ export function createApp(opts: AppOptions = {}): App {
         for (const r of messageLog.forChannel(channelKey)) {
           if (r.role === "agent" && (!newest || r.at >= newest.at)) newest = r;
         }
-        return newest ? { agent: newest.agent, label: newest.title, text: stripMarkdownToPlainText(newest.text) } : null;
+        return newest ? { agent: newest.agent, label: newest.title, text: notifyPlainText(newest.text) } : null;
       },
     };
     const hub = new NotificationHub({
