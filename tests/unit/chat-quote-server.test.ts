@@ -234,6 +234,15 @@ describe("A. server validation", () => {
     expect(msg.quote).toEqual({ messageId: replyId, role: "agent", at: expect.any(Number), snippet: "答えです" });
     expect(JSON.stringify(polled)).not.toContain("wireText");
   });
+
+  test("A14 docs/AGENT-MESSAGES.md documents the quote contract for bots", () => {
+    const doc = readFileSync(join(import.meta.dir, "../../docs/AGENT-MESSAGES.md"), "utf8");
+    expect(doc).toContain("messages[].quote");
+    expect(doc).toContain('quote: { "messageId"');
+    expect(doc).toContain("409 quote_unavailable");
+    expect(doc).toContain("[引用ここまで]");
+    expect(doc).toContain("オーナー");
+  });
 });
 
 describe("B. server-built snippet", () => {
