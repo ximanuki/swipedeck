@@ -256,3 +256,29 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 - `options[]` は `detail` の日英記法でも、構造化フィールド（`effect` / `agentDoes` / `youDo` / `reversible` / `why`）でも書けます。
 - 答えは Orca のメッセージではなく、構造化した `resolution` で返ります（§5 の受信 Bot の最優先手順＝`orca bot item …` は付きません）。`status` が `clarify` のときは §6 と同じく、言葉を言い換えて新しい問いとして出し直してください。
 - 「分からん」で選ばれた言葉は、Orca の問いと同じく用語辞書（`~/.swipedeck/lexicon.md` 等）に入ります（出典は `<エージェント名>#<番号>`）。次に問いを書く前に `get_lexicon` / `swipedeck://lexicon` / `GET /api/inbox/lexicon` で読み、言い直し時に `terms` を付けるか `fill_lexicon_note` / `PATCH /api/inbox/lexicon` で `（言い直し待ち）` を埋めてください。オーナーが追加を依頼した語、または知らないと示した語に限り、`add_lexicon_word` / `POST /api/inbox/lexicon` で説明付きの1件を追加します。
+
+---
+
+## 9. 問いの自動チェック（差し戻し）
+
+SWIPEDECK は、問いをオーナーのスマホに出す前に次の 2 つを確かめます。文字のルールだけで判定し、モデルは使いません。迷う形は通します。
+
+| 決まり | 止める条件 | 通る直し方 |
+|---|---|---|
+| A. `visual_without_media` | 見た目（配色・レイアウト・画面のデザインなど）を選ばせているのに、画像・動画・ファイル・開ける URL・画像への言及がどれも無い | スクリーンショットや動画を付ける。開いて見られるプレビューの URL を書いてもよい |
+| B. `options_without_outcomes` | 選択肢が 2 つ以上あり、選択肢にも問いの周りにも、選ぶと何が起きるかが書かれていない（はい／いいえ、「公開する／待つ」、完了の確認は対象外） | 選択肢ごとに、選ぶと何が起きるか・よい点・悪い点・手間を `detail` などに書く |
+
+引っかかった問いは、出した側へ 1 回だけ戻ります。
+
+- **Orca の Bot**：カードは出さず、`SWIPEDECK 差し戻し #<番号>: …` という件名の handoff が届きます。最後の行は `swipedeck: {"v":1,"item":…,"ask":…,"kind":"gate","rules":[…]}` です。これはオーナーの回答ではありません。**needs-you は解除せず**、文面の手順どおりに、直した問いを同じ Item へ新しいイベントで出し直してください（新しい問いが前の問いを置き換えます）。
+- **MCP `ask_owner`**：カードは作られず、ツールの結果が `isError: true`、`structuredContent` が `{ "status": "sent_back", "created": false, "gate": { … } }` になります。直してもう一度呼んでください。
+- **HTTP Inbox**：`422` `{ "ok": false, "code": "question_gate", "error": "…", "gate": { "rules": […], "findings": […] } }` が返ります。
+
+問いが消えたままになることはありません。
+
+- 同じ Item（MCP / HTTP は同じ `agent` と `session`）で、出し直した問いがまだ引っかかる場合は、「抜けがあるかもしれません（画像なし／結果の説明なし）」を付けてオーナーに出します。
+- Orca で、差し戻しを送れなかったとき、または 30 分以内に出し直しが無いときも、同じ注記を付けて元の問いを出します。
+- この機能を入れる前から待っていた問いには触れません。
+- CLI フックの承認依頼（`X-Swipedeck-Ask-Kind: approval`）は対象外です。
+
+設定の「表示と通知」→「質問の自動チェック」でオフにできます（初期値はオン。環境変数 `SWIPEDECK_QUESTION_GATE=off` で初期値をオフにできます）。差し戻した記録は、データディレクトリの `question-gate-events.jsonl` に 1 行ずつ残ります（日時・エージェント名・決まり・何回目か。問いの本文は書きません）。

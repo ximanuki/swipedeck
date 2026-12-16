@@ -33,6 +33,7 @@ import { isValidBotName } from "../shared/bot-name";
 import { mergeBotWorkers } from "../shared/rail-motion";
 import { REASON_JA } from "../shared/clarify";
 import { fromErabo } from "./erabo";
+import { GATE_RULES, type GateRule } from "../shared/question-gate";
 import type { EraboBrief } from "../shared/types";
 import { sanitizeHttpUrl } from "../shared/links";
 import type { ChatAttachment } from "../shared/agent-chat";
@@ -165,6 +166,8 @@ interface StoredAsk {
   id: string;
   /** Only set by the local practice route, never copied from an ask payload. */
   practice?: true;
+  /** Question-gate rules this ask still tripped when it was let through. Set by the server, never by a payload. */
+  gateNotice?: GateRule[];
   itemNumber: number;
   agent: string;
   title: string;
@@ -622,6 +625,7 @@ export function buildInboxCard(rec: StoredAsk, register: InboxRegister): { card:
   const original = rec.context;
   const layers = { ...parseLayers(original, rec.title), original };
   const card: Card = {
+    ...(rec.gateNotice?.length ? { gateNotice: [...rec.gateNotice] } : {}),
     id: `${CARD_PREFIX}${rec.id}`,
     source: "live",
     botName: rec.agent,
@@ -904,6 +908,7 @@ export class GenericInbox {
             }
           : {}),
         snapshot: sanitizeSnapshot(rec.snapshot),
+        gateNotice: Array.isArray(rec.gateNotice) ? GATE_RULES.filter((r) => rec.gateNotice!.includes(r)) : undefined,
       };
       this.asks.set(fixed.id, fixed);
       maxItem = Math.max(maxItem, fixed.itemNumber);
@@ -1108,7 +1113,11 @@ export class GenericInbox {
 
   // ---- create / cancel -----------------------------------------------------
 
-  create(raw: unknown, defaultAgent?: string, practice = false): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
+  /**
+   * `check` runs on a valid, new ask right before it is stored (never for an idempotent replay). It may
+   * throw to refuse the ask, or return the question-gate rules to show as a notice on the card.
+   */
+  create(raw: unknown, defaultAgent?: string, practice = false, check?: (ask: NormalizedAsk) => GateRule[] | undefined): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
     const n = normalizeAskInput(raw, defaultAgent, this.now());
     if (n.idempotencyKey) {
       const existing = this.findActiveByIdempotencyKey(n.idempotencyKey, n.agent);
@@ -1118,6 +1127,7 @@ export class GenericInbox {
     if (this.pendingCount >= INBOX_PENDING_MAX) {
       throw new DispatchError("inbox_full", `the inbox already holds ${INBOX_PENDING_MAX} pending asks; cancel or wait for answers first`, 429);
     }
+    const gateNotice = check?.(n);
     let id = randomBytes(12).toString("hex");
     while (this.asks.has(id)) id = randomBytes(12).toString("hex");
     const at = this.now();
@@ -1125,6 +1135,7 @@ export class GenericInbox {
     const rec: StoredAsk = {
       id,
       ...(practice ? { practice: true as const } : {}),
+      ...(gateNotice?.length ? { gateNotice: [...gateNotice] } : {}),
       itemNumber: this.nextItemNumber++,
       agent: n.agent,
       title: n.title,

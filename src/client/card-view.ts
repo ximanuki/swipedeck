@@ -1210,6 +1210,14 @@ export function renderCardContent(
   // The phone uses the row before the choices. Desktops keep the header trigger.
   const tools = optsHead ?? el("div", "opts-head");
   tools.classList.add("decision-tools");
+  if (card.gateNotice?.length) {
+    // Let through by the question gate: one quiet line, below any irreversible warning.
+    const what = card.gateNotice.map((rule) => t(`card.gateNotice.${rule}`)).join(getLocale() === "ja" ? "／" : " / ");
+    const note = el("p", "gate-note", t("card.gateNotice", { what }));
+    note.setAttribute("data-testid", "gate-note");
+    note.setAttribute("role", "note");
+    overview.prepend(note);
+  }
   if (risk) overview.prepend(risk);
   if (typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches) tools.prepend(original);
   scroll.appendChild(tools);

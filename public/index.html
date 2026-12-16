@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=ba6c97c026" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=ba6c97c026" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=ba6c97c026" />
-<script src="/skin-init.js?v=ba6c97c026"></script>
-<link rel="stylesheet" href="/styles.css?v=ba6c97c026" />
-<script type="module" src="/dist/app.js?v=ba6c97c026"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=d01083e8fd" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=d01083e8fd" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=d01083e8fd" />
+<script src="/skin-init.js?v=d01083e8fd"></script>
+<link rel="stylesheet" href="/styles.css?v=d01083e8fd" />
+<script type="module" src="/dist/app.js?v=d01083e8fd"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -755,6 +755,10 @@
         <button type="button" class="st-item st-item-btn" id="settingsNotify" data-testid="settings-notify-toggle" role="switch" aria-checked="false" aria-label="新着通知" data-i18n-aria="settings.notifyAria"><span data-icon="bell"></span>
           <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span><span class="st-badge-exp" id="phonePushBadge" data-testid="phone-push-badge" data-i18n="phonePush.badge" hidden>実験的</span></span>
           <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
+        </button>
+        <button type="button" class="st-item st-item-btn" id="settingsQuestionGate" hidden data-testid="settings-question-gate" role="switch" aria-checked="true" aria-label="質問の自動チェック" data-i18n-aria="settings.questionGate"><span data-icon="inbox"></span>
+          <span class="st-item-left st-gate-text"><span class="st-item-title" data-i18n="settings.questionGate">質問の自動チェック</span><span class="st-gate-hint" id="settingsQuestionGateHint"></span></span>
+          <span class="st-switch-wrap"><span class="st-switch-state" id="settingsQuestionGateLabel">ON</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
         </button>
         </div>
         <p id="phonePushHint" role="status" hidden></p>

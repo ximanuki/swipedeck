@@ -49,6 +49,7 @@ import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexicon
 import { GenericInbox, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
+import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
 import { inboxHistoryRecord, InboxProvider } from "./providers/inbox-provider";
 import { OrcaProvider } from "./providers/orca-provider";
 import { ProviderRegistry } from "./providers/registry";
@@ -297,6 +298,13 @@ export interface AppOptions {
   historyStorePath?: string | null;
   /** Rail order/visibility prefs file (default <data dir>/rail-prefs.json). null = memory only. */
   railPrefsPath?: string | null;
+  /**
+   * Question-gate state file (default <data dir>/question-gate.json). null = memory only. Memory only as
+   * well in demo mode and when the inbox store is memory only, unless set explicitly.
+   */
+  questionGatePath?: string | null;
+  /** Switch position when no question-gate state exists yet (default: on, unless SWIPEDECK_QUESTION_GATE=off). */
+  questionGateEnabled?: boolean;
   /** Read-only, in-process projection. Only installed for an explicitly started Codex desk. */
   codexReceipt?: (item: HistoryRecord) => CodexReceipt | undefined;
   /** Live stream keepalive / Orca fingerprint poll interval (ms). Defaults 25 s / 10 s. */
@@ -402,6 +410,8 @@ export interface App {
   history: HistoryStore;
   /** Persisted bot rail order & visibility preferences (~/.swipedeck/rail-prefs.json). */
   railPrefs: RailPrefsStore;
+  /** Holds incomplete questions back from the owner once (~/.swipedeck/question-gate.json). */
+  questionGate: QuestionGate;
   /** Isolated 30-minute LAN guest demo share manager (null when disabled or in demoMode). */
   demoShare: DemoShareManager | null;
   /** Chat unread tracking service. */
@@ -498,10 +508,21 @@ export function createApp(opts: AppOptions = {}): App {
   const registry = new MediaRegistry(policy);
   const pdfRenderer = opts.pdfRenderer ?? new PdfRenderer();
   const runner = opts.runner ?? bunRunner(resolveOrcaBin());
-  const adapter = new OrcaAdapter(runner, (p, name) => registry.register(p, name), opts.adapterOptions);
   const liveEnabled = opts.liveEnabled ?? process.env.SWIPEDECK_LIVE !== "0";
   const log = opts.log ?? (() => {});
   const demoMode = opts.demoMode ?? process.env.SWIPEDECK_DEMO === "1";
+  const questionGatePath = opts.questionGatePath !== undefined ? opts.questionGatePath : demoMode || !liveEnabled || opts.inboxStorePath !== undefined || opts.runner !== undefined ? null : undefined;
+  // An explicit inbox store or an injected Orca runner means a test, a preview or a dedicated desk:
+  // nothing is written to the owner's data dir and the gate is opt-in.
+  const questionGateEnabled = opts.questionGateEnabled ?? (opts.inboxStorePath !== undefined || opts.runner !== undefined ? false : undefined);
+  let questionGate: QuestionGate;
+  try {
+    questionGate = new QuestionGate({ path: questionGatePath, defaultEnabled: questionGateEnabled, log });
+  } catch (e) {
+    log(`[question-gate] ${(e as Error).message.slice(0, 200)}; keeping its state in memory`);
+    questionGate = new QuestionGate({ path: null, defaultEnabled: questionGateEnabled, log });
+  }
+  const adapter = new OrcaAdapter(runner, (p, name) => registry.register(p, name), { ...opts.adapterOptions, gate: questionGate });
   const demoShareAllowed = !demoMode && (opts.demoShareEnabled ?? liveEnabled);
   const demoShare = demoShareAllowed
     ? new DemoShareManager({ publicDir, log, ...opts.demoShareOptions })
@@ -1097,7 +1118,21 @@ export function createApp(opts: AppOptions = {}): App {
     if (path === "/api/inbox/asks") {
       if (method === "POST") {
         const body = await readJson<unknown>(req);
-        const { ask, warnings, deduplicated } = box.create(body, inboxDefaultAgent);
+        // Permission requests from the CLI hook are not questions about a choice: they are never held back.
+        const approval = req.headers.get("x-swipedeck-ask-kind") === "approval";
+        let created;
+        try {
+          created = box.create(body, inboxDefaultAgent, false, approval ? undefined : (normalized) => {
+            const input = inboxGateInput(normalized);
+            const verdict = questionGate.checkInbox({ agent: normalized.agent, session: normalized.session, input });
+            if (verdict.action === "reject") throw new QuestionGateError(verdict.findings, input.questions);
+            return verdict.notice;
+          });
+        } catch (e) {
+          if (!(e instanceof QuestionGateError)) throw e;
+          return json({ ok: false, code: e.code, error: e.message, gate: e.gate }, e.status);
+        }
+        const { ask, warnings, deduplicated } = created;
         if (deduplicated) {
           log(`[inbox] deduplicated ask #${ask.itemNumber} (${ask.status}) from ${sanitizeLogValue(ask.agent)}`);
           return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings, deduplicated: true }, 200);
@@ -1225,6 +1260,18 @@ export function createApp(opts: AppOptions = {}): App {
         if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled");
         const { bots } = await providerRegistry.fetchBots(path);
         return json({ mode: "live", bots: avatars.decorate(withExternalAgents(bots)) });
+      }
+      if (path === "/api/question-gate") {
+        if (method === "GET") return json({ ok: true, enabled: questionGate.enabled, stats: questionGate.stats() });
+        if (method === "PUT") {
+          if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+          const body = await readJson<{ enabled?: unknown }>(req);
+          if (typeof body.enabled !== "boolean") return fail(400, "bad_body", "enabled must be a boolean");
+          questionGate.setEnabled(body.enabled);
+          events.publish({ type: "queue_changed", source: "question-gate", reason: "updated" });
+          return json({ ok: true, enabled: questionGate.enabled, stats: questionGate.stats() });
+        }
+        return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
       }
       if (path === "/api/rail-prefs") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -1665,7 +1712,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, notifyHub, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, notifyHub, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
