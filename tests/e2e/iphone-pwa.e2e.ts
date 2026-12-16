@@ -466,6 +466,57 @@ try {
     "landscape sheet stays on screen " + JSON.stringify(sheetBox));
   await land.close();
 
+  // R2 P1-1: with --sab 0 the check above passes on padding alone. A physical iPhone
+  // adds a 21px Home indicator inset, which used to push the pinned reply row over the input.
+  for (const vp of [{ width: 812, height: 375 }, { width: 844, height: 390 }]) {
+    const lp = await phone(true, vp);
+    await render(lp, "standard");
+    await lp.evaluate(() => {
+      document.documentElement.style.setProperty("--sat", "0px");
+      document.documentElement.style.setProperty("--sab", "21px");
+      window.dispatchEvent(new Event("resize"));
+    });
+    await lp.locator("#openNoteDock").tap();
+    await lp.locator("#commentInput").waitFor();
+    await lp.waitForTimeout(300);
+    const geo = await lp.locator("#drawer").evaluate((d) => {
+      const box = (sel: string) => {
+        const r = d.querySelector(sel)!.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      };
+      const sheet = d.getBoundingClientRect();
+      const buttons = [...d.querySelectorAll<HTMLElement>(".dr-actions .btn")]
+        .filter((b) => b.getClientRects().length)
+        .map((b) => b.getBoundingClientRect());
+      return {
+        sab: getComputedStyle(d).getPropertyValue("--sab").trim(),
+        scrollTop: d.scrollTop,
+        viewport: innerHeight,
+        sheet: { top: sheet.top, bottom: sheet.bottom },
+        composer: box("#commentComposer"),
+        input: box("#commentInput"),
+        voice: box("#voiceBtn"),
+        actions: box(".dr-actions"),
+        buttons: { top: Math.min(...buttons.map((r) => r.top)), bottom: Math.max(...buttons.map((r) => r.bottom)) },
+      };
+    });
+    const why = JSON.stringify({ vp, ...geo });
+    const overlap = (a: typeof geo.input, b: typeof geo.input) =>
+      Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+      Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    assert.equal(geo.sab, "21px", why);
+    assert.equal(geo.scrollTop, 0, "measured as opened, before any scrolling " + why);
+    assert(geo.sheet.top >= 8, "sheet stays below the top edge " + why);
+    assert.equal(overlap(geo.composer, geo.actions), 0, "reply row must not cover the input box " + why);
+    assert.equal(overlap(geo.input, geo.actions), 0, "reply row must not cover the textarea " + why);
+    assert.equal(overlap(geo.voice, geo.actions), 0, "reply row must not cover the voice button " + why);
+    assert(geo.composer.top >= geo.sheet.top, "the input box is not scrolled out of the sheet " + why);
+    assert(geo.buttons.bottom <= geo.viewport - 21, "reply buttons clear the Home indicator " + why);
+    console.log(JSON.stringify(vp), "sab 21: input", geo.composer.top.toFixed(1) + "-" + geo.composer.bottom.toFixed(1),
+      "reply row from", geo.actions.top.toFixed(1), "clearance", (geo.actions.top - geo.composer.bottom).toFixed(1) + "px");
+    await lp.close();
+  }
+
   // iOS permission revoked while the browser still holds an old subscription:
   // nothing can be shown, so the switch must not read ON.
   const denied = await phone({ home: true, enrolled: true, permission: "denied" });
@@ -474,19 +525,91 @@ try {
   await denied.locator("#phonePushHint").filter({ hasText: "通知を許可してください" }).waitFor();
   assert.equal(await denied.locator("#settingsNotify").getAttribute("aria-checked"), "false");
   assert.equal(await denied.locator("#settingsNotifyLabel").textContent(), "OFF");
+  // R2 P2-2: the switch is unavailable, but the leftover enrollment can still be removed.
+  // A failed attempt keeps the handle and the control; the retry deletes it on the server.
+  assert(await denied.locator("#settingsNotify").isDisabled());
+  const forget = denied.locator("#phonePushForget");
+  await forget.waitFor();
+  assert.equal(await forget.innerText(), "この端末の登録を解除");
+  assert((await forget.boundingBox())!.height >= 44);
+  const beforeForget = registrationWrites.length;
+  registrationOffline = true;
+  await forget.tap();
+  await denied.locator("#phonePushHint").filter({ hasText: "解除が完了していません" }).waitFor();
+  assert.equal(await denied.locator("#settingsNotify").getAttribute("aria-checked"), "false");
+  assert.equal(await denied.evaluate(() => sessionStorage.getItem("mock-enrolled")), "yes");
+  assert(await forget.isVisible());
+  registrationOffline = false;
+  const [removal] = await Promise.all([
+    denied.waitForResponse((r) => new URL(r.url()).pathname === "/api/web-push"),
+    forget.tap(),
+  ]);
+  assert.equal(removal.status(), 200);
+  await forget.waitFor({ state: "hidden" });
+  assert.deepEqual(registrationWrites.slice(beforeForget), [false, false]);
+  assert.equal(await denied.evaluate(() => sessionStorage.getItem("mock-enrolled")), null);
+  assert.equal(await denied.locator("#settingsNotify").getAttribute("aria-checked"), "false");
+  await denied.locator("#phonePushHint").filter({ hasText: "通知を許可してください" }).waitFor();
   await denied.close();
+
+  // R2 P2-3: an existing subscription whose resync is refused for its address
+  // must not read ON next to "cannot be enabled from this address".
+  for (const code of ["push_origin", "bad_origin"] as const) {
+    refusePush = code;
+    const ep = await phone({ home: true, enrolled: true });
+    await render(ep, "standard");
+    await ep.locator("#openSettings").tap();
+    await ep.locator("#phonePushHint").filter({ hasText: "このアドレスからは通知を登録できません" }).waitFor();
+    assert.deepEqual(
+      await ep.locator("#settingsNotify").evaluate((b) => ({
+        checked: b.getAttribute("aria-checked"),
+        disabled: (b as HTMLButtonElement).disabled,
+        state: b.dataset.pushState,
+        label: document.getElementById("settingsNotifyLabel")!.textContent,
+      })),
+      { checked: "false", disabled: true, state: "origin", label: "OFF" },
+      code,
+    );
+    assert(await ep.locator("#phonePushForget").isHidden());
+    await ep.close();
+  }
+  refusePush = "";
 
   // P2-5: device still enrolled, server Web Push turned off. Truthful OFF + disabled look + reason.
   serverPushOff = true;
   const off = await phone({ home: true, enrolled: true });
-  await render(off, "standard");
-  await off.locator("#openSettings").tap();
-  await off.locator("#phonePushHint").filter({ hasText: "サーバー側で通知が無効" }).waitFor();
+  for (const theme of ["onair", "mist", "standard"]) {
+    await render(off, theme);
+    await off.locator("#openSettings").tap();
+    await off.locator("#phonePushHint").filter({ hasText: "サーバー側で通知が無効" }).waitFor();
+    // R2 P2-1: the state label is muted by colour, never by an ancestor's opacity.
+    const painted = await off.locator("#settingsNotifyLabel").evaluate((label) => {
+      const chain: Element[] = [];
+      for (let e: Element | null = label; e; e = e.parentElement) chain.unshift(e);
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      const paint = (color: string) => {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      let bg = paint("#fff");
+      let opacity = 1;
+      for (const e of chain) {
+        bg = paint(getComputedStyle(e).backgroundColor);
+        opacity *= Number(getComputedStyle(e).opacity);
+      }
+      return { bg, ink: paint(getComputedStyle(label).color), opacity };
+    });
+    const labelRatio = contrast(painted.ink, painted.bg);
+    assert(painted.opacity === 1 && labelRatio >= 4.5, theme + ": server-off label >= 4.5:1 " + JSON.stringify({ ...painted, labelRatio }));
+    console.log(theme, "server-off label", labelRatio.toFixed(2) + ":1");
+    if (theme !== "standard") await off.locator("#settingsClose").tap();
+  }
   const offState = await off.locator("#settingsNotify").evaluate((b) => ({
     checked: b.getAttribute("aria-checked"),
     disabled: (b as HTMLButtonElement).disabled,
     state: b.dataset.pushState,
-    opacity: Number(getComputedStyle(b.querySelector(".st-switch-wrap")!).opacity),
+    opacity: Number(getComputedStyle(b.querySelector(".st-switch")!).opacity),
     label: document.getElementById("settingsNotifyLabel")!.textContent,
     labelShown: getComputedStyle(document.getElementById("settingsNotifyLabel")!).display !== "none",
     titleDim: Number(getComputedStyle(b.querySelector(".st-item-title")!).opacity),

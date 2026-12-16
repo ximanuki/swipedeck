@@ -75,13 +75,16 @@ export class PhoneNotifications {
     } catch { /* Private mode can still retry in the current session. */ }
   }
 
-  sync(button: HTMLButtonElement, label: HTMLElement, hint: HTMLElement): void {
+  sync(button: HTMLButtonElement, label: HTMLElement, hint: HTMLElement, forget: HTMLButtonElement): void {
     // The switch shows whether alerts will actually arrive. A device that is
     // still enrolled while the server has Web Push turned off receives
     // nothing, so it reads OFF and explains why instead of a stale ON.
-    // Likewise when iOS notification permission was revoked: nothing can be
-    // shown, so a lingering browser subscription must not read as ON.
-    const on = !!this.subscription && this.state !== "serverOff" && this.state !== "denied";
+    // Likewise when iOS notification permission was revoked (nothing can be
+    // shown) or the server refuses this address (nothing can be enrolled):
+    // a lingering browser subscription must not read as ON.
+    const revoked = typeof Notification !== "undefined" && Notification.permission === "denied";
+    const on = !!this.subscription && !revoked
+      && this.state !== "serverOff" && this.state !== "denied" && this.state !== "origin";
     button.setAttribute("aria-checked", String(on));
     label.textContent = on ? "ON" : this.state === "serverOff" ? t("phonePush.serverOffShort")
       : this.state === "retry" || this.state === "checking" ? "—" : "OFF";
@@ -90,7 +93,13 @@ export class PhoneNotifications {
     button.setAttribute("aria-busy", String(this.busy));
     button.dataset.pushState = this.state;
     hint.hidden = false;
-    hint.textContent = t(`phonePush.${this.state}`);
+    hint.textContent = t(`phonePush.${this.state === "stopping" && revoked ? "stoppingDenied" : this.state}`);
+    // With permission revoked the switch is unavailable, so removal gets its
+    // own control. It needs the server to be reachable for Web Push: without
+    // a key only the browser handle would go and the server entry would stay.
+    forget.hidden = !(revoked && this.subscription && this.publicKey
+      && (this.state === "denied" || this.state === "stopping"));
+    forget.disabled = this.busy;
   }
 
   private finish(): void {
@@ -189,6 +198,22 @@ export class PhoneNotifications {
     setNotificationPreference(false);
     this.rememberStop(false);
     return this.idleState();
+  }
+
+  /** Remove a leftover enrollment while the switch is unavailable (permission revoked). */
+  async forget(): Promise<boolean> {
+    if (this.busy || !this.subscription || !this.publicKey) return false;
+    this.busy = true;
+    this.redraw();
+    try {
+      this.state = await this.remove(this.subscription);
+      return !this.stopping;
+    } catch (e) {
+      this.state = this.failure(e);
+      return false;
+    } finally {
+      this.finish();
+    }
   }
 
   async toggle(): Promise<boolean> {

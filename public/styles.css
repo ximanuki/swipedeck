@@ -16226,7 +16226,8 @@ html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm
 #settingsSheet #settingsNotify:disabled {
   cursor: default;
 }
-#settingsSheet #settingsNotify:disabled .st-switch-wrap {
+/* Only the track is faded: opacity on the wrapper would also fade the state label. */
+#settingsSheet #settingsNotify:disabled .st-switch {
   opacity: .42;
   filter: saturate(0);
 }
@@ -16238,10 +16239,11 @@ html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm
 #settingsSheet #settingsNotify:disabled:not([aria-busy="true"]) :is(> [data-icon], > .line-icon, .st-item-title) {
   opacity: .5;
 }
-/* Server-side off: a short state label beside the switch. */
+/* Server-side off: a short state label beside the switch, muted by colour
+   (not opacity) so it stays at 4.5:1 or better. */
 #settingsSheet #settingsNotify[data-push-state="serverOff"] .st-switch-state {
   display: inline;
-  color: var(--panel-ink);
+  color: color-mix(in srgb, var(--panel-ink) 76%, transparent);
   font: 500 12px/1.3 var(--panel-type);
   margin-right: 8px;
 }
@@ -16271,6 +16273,20 @@ html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm
   color: var(--panel-ink);
   font-weight: 560;
 }
+
+/* Permission revoked with a leftover enrollment: the way to remove it. */
+#settingsSheet #phonePushForget {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 45%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 13px/1.4 var(--panel-type);
+}
+#settingsSheet #phonePushForget:disabled { border-style: dashed; cursor: default; }
+#settingsSheet #phonePushForget[hidden] { display: none; }
 
 /* 5. "Reset order" while there is nothing to reset: an explicit disabled look
       (no fill, dashed edge) at >= 4.5:1 text contrast instead of 45% opacity. */
@@ -16335,14 +16351,34 @@ html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm
   }
   .drawer > *, .hold-sheet > * { flex-shrink: 0; }
   /* The comment sheet scrolls; its reply buttons stay pinned above the
-     Home indicator so the primary action is never below the fold. */
-  #drawer { padding-bottom: 0; }
+     Home indicator so the primary action is never below the fold. The Home
+     indicator inset is counted once (max, not 21px + inset), and everything
+     above the buttons must fit as opened: a wider sheet keeps the quick-reply
+     chips on one row (extra or longer chips scroll sideways), so the input
+     and the voice button end above the pinned row on a 375px-tall screen. */
+  #drawer {
+    max-width: 640px;
+    gap: 8px;
+    padding-bottom: 0;
+    scroll-padding-bottom: calc(52px + max(21px, var(--sab, 0px)));
+  }
+  #drawer .dr-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    /* Room for the 44px tap tracks and focus rings inside the scroller. */
+    padding: 4px 3px;
+    margin: -4px -3px;
+  }
+  #drawer .dr-chips::-webkit-scrollbar { display: none; }
+  #drawer .dr-chips .chip { flex: none; }
   #drawer .dr-actions {
     position: sticky;
     bottom: 0;
     z-index: 2;
     margin-top: 0;
-    padding: 8px 0 calc(21px + var(--sab, 0px));
+    padding: 8px 0 max(21px, var(--sab, 0px));
     background: var(--sheet-bg);
   }
 }

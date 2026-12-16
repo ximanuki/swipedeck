@@ -446,7 +446,8 @@ export function syncSettingsUi(): void {
   renderProviderStatus();
   const notify = $("settingsNotify");
   if (phoneAlerts) {
-    phoneAlerts.sync(notify as HTMLButtonElement, $("settingsNotifyLabel"), $("phonePushHint"));
+    phoneAlerts.sync(notify as HTMLButtonElement, $("settingsNotifyLabel"), $("phonePushHint"),
+      $("phonePushForget") as HTMLButtonElement);
   } else {
     const notifyOn = getNotificationPreference();
     notify.setAttribute("aria-checked", String(notifyOn));
@@ -864,7 +865,10 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     // Home Screen Web Push is not yet verified on a physical iPhone.
     $("phonePushBadge").hidden = false;
     phoneAlerts = new PhoneNotifications(() => phoneAlerts?.sync($("settingsNotify") as HTMLButtonElement,
-      $("settingsNotifyLabel"), $("phonePushHint")));
+      $("settingsNotifyLabel"), $("phonePushHint"), $("phonePushForget") as HTMLButtonElement));
+    $("phonePushForget").addEventListener("click", async () => {
+      if (await phoneAlerts?.forget()) fx.lockTick();
+    });
   }
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;
