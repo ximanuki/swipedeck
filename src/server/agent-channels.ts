@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AgentThread, ChatChannel } from "../shared/agent-chat";
-import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_CHARS } from "../shared/agent-chat";
+import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_CHARS, saidPreviews } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import type { BotStatus, Card } from "../shared/types";
 import { DispatchError } from "./card-core";
@@ -421,8 +421,22 @@ export class OrcaChats {
     }
   }
 
-  /** The last `lastSaid` per channel that was looked up in the journal, so each is read once. */
+  /** The last `lastSaid` (with its activity time) per channel looked up in the journal, read once. */
   private checkedSaid = new Map<string, string>();
+  /**
+   * Per channel, the journal's latest bot reply when sync found it in a bubble (the last reply of a
+   * turn sent from here), with the chat's activity time when it was read.
+   */
+  private placedReply = new Map<string, { at: number; text: string }>();
+
+  /**
+   * Whether the chat's latest reply preview (`said`, at activity time `at`) is the very reply sync
+   * last placed in a bubble: the same reply, not just the same words in an older bubble.
+   */
+  saidPlaced(channelKey: string, said: string, at: number): boolean {
+    const placed = this.placedReply.get(channelKey);
+    return !!placed && placed.at === at && saidPreviews(placed.text, said);
+  }
 
   /**
    * Strictly sync replies only for turns sent from SWIPEDECK via `orca agent send`.
@@ -431,7 +445,9 @@ export class OrcaChats {
    * bubble under the same message. With nothing pending, the journal is read only when the chat's
    * latest bot reply (`unseenSaid`, Orca's `lastSaid`) is in no bubble yet, once per such reply.
    */
-  async sync(agent: string, route: Destination, log: ChatLog, opts: { unseenSaid?: string } = {}): Promise<{ working: boolean }> {
+  async sync(
+    agent: string, route: Destination, log: ChatLog, opts: { unseenSaid?: string; saidAt?: number } = {},
+  ): Promise<{ working: boolean }> {
     if (!route.chatId) return { working: false };
     const owners = log.forChannel(route.channel.key)
       .filter(r => r.role === "owner" && r.transport === "agent")
@@ -439,11 +455,12 @@ export class OrcaChats {
     const pending = owners.filter(r => r.status === "accepted" || r.status === "unknown");
     const received = owners.filter(r => r.status === "received");
     const unseen = opts.unseenSaid ?? "";
-    const lookUp = !pending.length && !!unseen && received.length > 0 && this.checkedSaid.get(route.channel.key) !== unseen;
+    const seenKey = (opts.saidAt ?? "") + "\u0000" + unseen;
+    const lookUp = !pending.length && !!unseen && received.length > 0 && this.checkedSaid.get(route.channel.key) !== seenKey;
     if (!pending.length && !lookUp) return { working: false };
     const read = await this.readChat(route.chatId, AGENT_READ_LIMIT);
     if (!read) return { working: false };
-    if (lookUp) this.checkedSaid.set(route.channel.key, unseen);
+    if (lookUp) this.checkedSaid.set(route.channel.key, seenKey);
     const ownerTexts = new Set(owners.map(r => normChatText(r.wireText ?? r.text)).filter(Boolean));
     const turns = extractAgentTurns(read.entries, { ownerTexts });
     const allTexts = (t: AgentTurn) => [...t.assistantTexts, ...t.followUpTexts];
@@ -534,6 +551,15 @@ export class OrcaChats {
       if (row) updates.set(moreId, row);
     }
     log.save(...updates.values());
+    // The journal's latest bot reply is the last reply of its last turn; remember it when that turn
+    // is one of ours, now in a bubble, so its preview is not shown twice.
+    const lastTurn = turns.at(-1);
+    const lastReply = lastTurn ? allTexts(lastTurn).at(-1) : undefined;
+    if (lastReply && opts.saidAt !== undefined && answered.some(a => a.turn === lastTurn)) {
+      this.placedReply.set(route.channel.key, { at: opts.saidAt, text: lastReply });
+    } else {
+      this.placedReply.delete(route.channel.key);
+    }
     return { working };
   }
 }

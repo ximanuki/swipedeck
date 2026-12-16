@@ -171,3 +171,13 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#agentDialog .is-md
   color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
+
+/* A tap on a phone never paints the browser's own colored highlight (Android's light blue) on a chat
+   bubble or anything a reply or the card original draws: folds, image links, footnotes, tables and
+   code that scroll sideways. Set here as well as on <html>, so no later rule can bring it back. */
+#agentFeed .thread-line,
+#agentFeed .thread-line *,
+:is(#origBody, #readerBody, #historyDetailBody),
+:is(#origBody, #readerBody, #historyDetailBody) * {
+  -webkit-tap-highlight-color: transparent;
+}

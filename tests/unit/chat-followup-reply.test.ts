@@ -250,6 +250,37 @@ describe("sync: a reply sent again in the same turn becomes a bubble", () => {
     expect(t.recent?.said).toBeUndefined();
   });
 
+  test("a short reply after mail that repeats a paragraph of an older bubble still becomes a bubble", async () => {
+    const h = harness();
+    await h.send("最初の質問");
+    h.botSays([bot("前置きの説明です。\n\n了解しました。")], "done");
+    await h.thread();
+    await Bun.sleep(5); // a later message, not the same millisecond
+    await h.send("二つ目の質問");
+    h.botSays([bot("二つ目の答えです。")], "done");
+    expect(h.bubbles(await h.thread()).length).toBe(4);
+    h.botSays([user(MAIL), bot("了解しました。")], "done");
+    const t = await h.thread();
+    expect(h.bubbles(t)).toEqual([
+      ["owner", "最初の質問", "received"],
+      ["agent", "前置きの説明です。\n\n了解しました。", "received"],
+      ["owner", "二つ目の質問", "received"],
+      ["agent", "二つ目の答えです。", "received"],
+      ["agent", "了解しました。", "received"],
+    ]);
+    expect(t.recent?.said).toBeUndefined();
+  });
+
+  test("a desktop reply with the same words as the last placed reply still shows as the preview", async () => {
+    const h = harness();
+    await h.send("表を直して");
+    h.chat.lastAsked = ORCA_RESUME_PROMPT;
+    h.botSays([bot("途中まで。"), user(ORCA_RESUME_PROMPT), bot("残りも直しました。")], "done");
+    expect((await h.thread()).recent?.said).toBeUndefined();
+    h.botSays([user("デスクトップから"), bot("残りも直しました。")], "done");
+    expect((await h.thread()).recent?.said).toBe("残りも直しました。");
+  });
+
   test("a desktop turn's reply is not imported; its preview stays, read once", async () => {
     const h = harness();
     await h.send("進捗は？");
@@ -273,9 +304,9 @@ describe("the recent preview", () => {
     expect(saidShownIn(bubble, "まったく別の返事で、どの吹き出しにもありません。")).toBe(false);
     // Too short to be sure: not hidden.
     expect(saidShownIn([{ text: "はい、わかりました。それでは" }], "わかりました")).toBe(false);
-    // A short last reply joined after an earlier one is a whole paragraph of the bubble: shown.
-    expect(saidShownIn([{ text: "途中まで。\n\n残りも直しました。" }], "残りも直しました。")).toBe(true);
-    expect(saidShownIn([{ text: "途中まで。\n\n残りも直しました。続きは明日。" }], "残りも直しました。")).toBe(false);
+    // A short sentence that only matches a paragraph inside a bubble may be a new reply: not hidden
+    // here (the server decides when it is the very reply it placed).
+    expect(saidShownIn([{ text: "途中まで。\n\n残りも直しました。" }], "残りも直しました。")).toBe(false);
   });
 
   test("Orca's cut is marked by the server", async () => {

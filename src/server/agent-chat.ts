@@ -129,7 +129,7 @@ export class AgentChat {
       const known = this.log.forChannel(choice.channel.key);
       const unseenSaid = said && !saidShownIn(known.map((r) => ({ text: r.wireText ?? r.text })), said) &&
         !saidShownIn(known, said) ? said : undefined;
-      try { ({ working } = await this.orca.sync(agent,choice,this.log,{ unseenSaid })); }
+      try { ({ working } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
       catch { /* The ledger and the agent's latest preview are still readable. */ }
     }
     const selected = choice?.channel.key;
@@ -160,7 +160,10 @@ export class AgentChat {
       let safeSaid = recent.said ?? "";
       let saidCut = recent.saidCut === true;
       if (safeSaid) {
-        const matchedSaid = saidShownIn(wireMessages, safeSaid) || saidShownIn(messages, safeSaid);
+        // Also hidden when it is the very reply sync placed last (a short last reply joined after an
+        // earlier one in the same bubble); the same words in some older bubble never hide it.
+        const matchedSaid = saidShownIn(wireMessages, safeSaid) || saidShownIn(messages, safeSaid) ||
+          (!!selected && !!this.orca?.saidPlaced(selected, safeSaid, recent.at));
         safeSaid = matchedSaid ? "" : stripLocalMediaPreviewNoise(safeSaid);
       }
       // A preview at Orca's full length may still be a whole reply: the journal says whether Orca cut

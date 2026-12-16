@@ -312,7 +312,19 @@ async function audit(page: Page) {
     };
     const overflow = Math.max(document.documentElement.scrollWidth - innerWidth,
       ...[document.getElementById("agentDialog")!, feed, md].map(el => el.scrollWidth - el.clientWidth));
+    // A tap on a phone never paints the browser's own colored highlight (Android's light blue).
+    const row = md.closest<HTMLElement>(".thread-line")!;
+    const tapTargets: Array<[string, Element | null]> = [
+      ["agent bubble", row], ["owner bubble", feed.querySelector(".thread-line.out")], ["bubble text", md],
+      ["details summary", md.querySelector("summary")], ["image link", md.querySelector("a.md-image-link")],
+      ["link", md.querySelector("a:not(.md-image-link)")], ["footnote ref", md.querySelector("sup.md-fn-ref")],
+      ["footnote list", md.querySelector(".md-footnotes li")],
+      ["table scroll", md.querySelector(".md-table-frame .md-scroll")], ["code scroll", md.querySelector("pre.md-scroll")],
+    ];
+    const tap = tapTargets.map(([name, el]) => [name, el ? getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color") : "missing"])
+      .filter(([, value]) => value !== "rgba(0, 0, 0, 0)");
     return {
+      tap,
       design: document.documentElement.dataset.design ?? "standard", mode: document.documentElement.dataset.mode,
       base, sizes, ratios, boxes, disc, leftovers, overflow,
       code: {
@@ -374,7 +386,13 @@ async function auditCard(page: Page) {
     });
     const details = Array.from(md.querySelectorAll("details"));
     const body = document.getElementById("origBody")!;
+    const tap = [["sheet", body], ["details summary", md.querySelector("summary")], ["image link", md.querySelector("a.md-image-link")],
+      ["link", md.querySelector("a:not(.md-image-link)")], ["footnote ref", md.querySelector("sup.md-fn-ref")],
+      ["table scroll", md.querySelector(".md-table-frame .md-scroll")], ["code scroll", md.querySelector("pre.md-scroll")],
+    ].map(([name, el]) => [name, el ? getComputedStyle(el as Element).getPropertyValue("-webkit-tap-highlight-color") : "missing"])
+      .filter(([, value]) => value !== "rgba(0, 0, 0, 0)");
     return {
+      tap,
       sizes, ratios, boxes,
       bullets: all("li.md-task").map(li => getComputedStyle(li).listStyleType),
       leftovers: all("li").filter(li => /^\s*\[[ xX]\]/.test(li.textContent ?? "")).length,
@@ -445,6 +463,7 @@ try {
       assert.equal(result.mode, mode, detail);
       assert.equal(result.overflow, 0, detail);
       assert.equal(result.bad, 0, detail);
+      assert.deepEqual(result.tap, [], label + " tap highlight " + JSON.stringify(result.tap));
       // Headings: H1 > H2 > H3 > H4 > body, at most 1.35x the body.
       const [h1, h2, h3, h4] = result.sizes as [number, number, number, number];
       assert(h1 <= 1.35 && h1 > h2 && h2 > h3 && h3 > h4 && h4 > 1, detail);
@@ -561,6 +580,7 @@ try {
       assert(card.sheetOpaque, label + " card original sheet is see-through: " + card.sheetBg);
       assert.equal(card.overflow, 0, cardDetail);
       assert.equal(card.bad, 0, cardDetail);
+      assert.deepEqual(card.tap, [], label + " card tap highlight " + JSON.stringify(card.tap));
     }
     if (id === "standard" || id === "onair" || id === "terminal") {
       await page.evaluate(() => {
