@@ -8,6 +8,7 @@
 import type {
   AskQuestionCard,
   CardKind,
+  CompareFields,
   CodeBlock,
   CardLayers,
   CardRisk,
@@ -17,11 +18,11 @@ import type {
   Reversible,
   Term,
 } from "../shared/types";
-import { allChoices } from "../shared/types";
+import { allChoices, COMPARE_KEYS } from "../shared/types";
 import type { MultiSource } from "../shared/types";
 import { multiHint } from "../shared/multi-hint";
 
-export interface RawAskOption {
+export interface RawAskOption extends CompareFields {
   label?: string;
   detail?: string;
   /**
@@ -90,6 +91,8 @@ const LINE_KEYS = {
   stopped: /^\s*(?:[-*]\s*)?(?:\*\*)?止まっているもの(?:\*\*)?\s*[:：]\s*(.+)$/,
   reassurance: /^\s*(?:[-*]\s*)?(?:\*\*)?安心材料(?:\*\*)?\s*[:：]\s*(.+)$/,
   terms: /^\s*(?:[-*]\s*)?(?:\*\*)?用語(?:\*\*)?\s*[:：]\s*(.+)$/,
+  before: /^\s*(?:[-*]\s*)?(?:\*\*)?(?:変更前|Before)(?:\*\*)?\s*[:：](?:\*\*)?\s*(\S.*)$/,
+  after: /^\s*(?:[-*]\s*)?(?:\*\*)?(?:変更後|After)(?:\*\*)?\s*[:：](?:\*\*)?\s*(\S.*)$/,
 } as const;
 
 /** `npm＝配る置き場 ／ OIDC＝…` (also accepts `=`, `:` and `；` / `;` separators). */
@@ -171,6 +174,16 @@ export function parseLayers(context: string | undefined, firstPrompt: string): C
       layers.reassurance = m[1]!.trim();
       continue;
     }
+    m = line.match(LINE_KEYS.before);
+    if (m) {
+      layers.before = m[1]!.trim();
+      continue;
+    }
+    m = line.match(LINE_KEYS.after);
+    if (m) {
+      layers.after = m[1]!.trim();
+      continue;
+    }
     m = line.match(LINE_KEYS.terms);
     if (m) layers.terms.push(...parseTerms(m[1]!));
   }
@@ -181,6 +194,39 @@ export function parseLayers(context: string | undefined, firstPrompt: string): C
 // Layer 2: one option's detail
 // ---------------------------------------------------------------------------
 
+/** `detail` labels of the comparison fields, Japanese and English. */
+const COMPARE_SEGMENTS: ReadonlyArray<readonly [keyof CompareFields, RegExp]> = [
+  ["change", /^(?:変わること|何が変わるか|change)\s*[:：]\s*(.+)$/i],
+  ["pros", /^(?:よい点|良い点|pros?)\s*[:：]\s*(.+)$/i],
+  ["cons", /^(?:悪い点|注意点|cons?)\s*[:：]\s*(.+)$/i],
+  ["effort", /^(?:手間|effort)\s*[:：]\s*(.+)$/i],
+];
+
+const EFFECT_SEGMENT = /^(?:起きること|effect)\s*[:：]\s*(.+)$/i;
+
+/** ／ and newlines always separate segments; an ASCII " / " only does when a known label follows it. */
+const SEGMENT_BREAK = /\s*(?:／|\r?\n)\s*|\s+\/\s+(?=(?:変わること|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること)\s*[:：])/;
+
+function detailSegments(detail: string | undefined): string[] {
+  return String(detail ?? "")
+    .split(SEGMENT_BREAK)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Which fixed fields an option came with, read from the structured fields and the labelled `detail`
+ * segments only. Unlabelled prose never counts: the question gate must not guess from free text.
+ */
+export function optionFieldUse(o: RawAskOption): { compares: boolean; states: boolean } {
+  const segments = detailSegments(o.detail);
+  const has = (key: keyof CompareFields) => str(o[key]) !== undefined || segments.some((s) => COMPARE_SEGMENTS.find(([k]) => k === key)![1].test(s));
+  return {
+    compares: COMPARE_KEYS.some(has),
+    states: has("change") || str(o.effect) !== undefined || segments.some((s) => EFFECT_SEGMENT.test(s)),
+  };
+}
+
 /**
  * Splits `起きること: … ／ Bot: … ／ あなた: … ／ 戻せない（理由）` (segments separated by ／ or newlines).
  * English labels work the same way: `Effect:`, `Agent:` / `Bot:`, `You:`, `Reversible`,
@@ -190,9 +236,12 @@ export function parseLayers(context: string | undefined, firstPrompt: string): C
 export function parsePlainOption(detail: string | undefined): PlainOption {
   const plain: PlainOption = { reversible: "unknown" };
   const effect: string[] = [];
-  for (const raw of String(detail ?? "").split(/\s*(?:／|\r?\n)\s*/)) {
-    const seg = raw.trim();
-    if (!seg) continue;
+  for (const seg of detailSegments(detail)) {
+    const field = COMPARE_SEGMENTS.find(([, re]) => re.test(seg));
+    if (field) {
+      plain[field[0]] = seg.match(field[1])![1]!.trim();
+      continue;
+    }
     let m = seg.match(/^(?:戻せない|irreversible)\s*(?:[（(](.+?)[)）]|[:：]\s*(.+))?$/i);
     if (m) {
       plain.reversible = "no";
@@ -214,7 +263,7 @@ export function parsePlainOption(detail: string | undefined): PlainOption {
       plain.botDoes = m[1]!.trim();
       continue;
     }
-    m = seg.match(/^(?:起きること|effect)\s*[:：]\s*(.+)$/i);
+    m = seg.match(EFFECT_SEGMENT);
     effect.push((m ? m[1]! : seg).trim());
   }
   if (effect.length) plain.effect = effect.join(" ");
@@ -235,7 +284,7 @@ export function normalizeReversible(v: unknown): Reversible | undefined {
 
 /** True when the option carries any structured layer-2 field. */
 export function hasStructuredFields(o: RawAskOption): boolean {
-  return [o.effect, o.agentDoes, o.botDoes, o.youDo, o.why].some((v) => str(v) !== undefined) || normalizeReversible(o.reversible) !== undefined;
+  return [o.effect, o.agentDoes, o.botDoes, o.youDo, o.why, ...COMPARE_KEYS.map((k) => o[k])].some((v) => str(v) !== undefined) || normalizeReversible(o.reversible) !== undefined;
 }
 
 /** Layer 2 of one option: `detail` parsed, then the structured fields laid over it. */
@@ -247,6 +296,10 @@ export function plainForOption(o: RawAskOption): PlainOption {
   const why = str(o.why);
   const rev = normalizeReversible(o.reversible);
   if (effect) plain.effect = effect;
+  for (const key of COMPARE_KEYS) {
+    const value = str(o[key]);
+    if (value) plain[key] = value;
+  }
   if (agent) plain.botDoes = agent;
   if (you) plain.youDo = you;
   if (rev) plain.reversible = rev;
@@ -258,7 +311,11 @@ export function plainForOption(o: RawAskOption): PlainOption {
 /** The Orca detail grammar for a structured option, so text-only viewers (layer 3, MCP) read the same thing. */
 export function composeDetail(p: PlainOption): string {
   const parts: string[] = [];
+  if (p.change) parts.push(`変わること: ${p.change}`);
   if (p.effect) parts.push(`起きること: ${p.effect}`);
+  if (p.pros) parts.push(`よい点: ${p.pros}`);
+  if (p.cons) parts.push(`悪い点: ${p.cons}`);
+  if (p.effort) parts.push(`手間: ${p.effort}`);
   if (p.botDoes) parts.push(`Bot: ${p.botDoes}`);
   if (p.youDo) parts.push(`あなた: ${p.youDo}`);
   if (p.reversible === "yes") parts.push("戻せる");

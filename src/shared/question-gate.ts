@@ -4,9 +4,12 @@
 // Two rules, both written to let a question through whenever there is doubt:
 //   visual_without_media     — the owner is asked to choose how something looks, and nothing to look
 //                              at came with it (no attachment, no media URL, no preview link, no
-//                              reference to an image or video).
-//   options_without_outcomes — there are 2+ options and nowhere (label, detail, structured fields,
-//                              question text) is it written what happens when one is chosen.
+//                              reference to an image or video, no before / after description).
+//   options_without_outcomes — there are 2+ options and it is not written what choosing one does.
+//                              When the asker used the comparison fields (change / pros / cons /
+//                              effort), this is decided by the fields alone: some option has to say
+//                              what changes. Without the fields, the older reading of the text applies
+//                              (label, detail, question text), so existing askers are unaffected.
 
 export type GateRule = "visual_without_media" | "options_without_outcomes";
 
@@ -16,6 +19,10 @@ export interface GateOptionInput {
   label: string;
   /** detail / effect / agentDoes / youDo / why, joined: anything the asker wrote about this option. */
   explanation?: string;
+  /** At least one comparison field (change / pros / cons / effort) came with this option. */
+  compares?: boolean;
+  /** What changes is written in a fixed field (change, or effect). */
+  states?: boolean;
 }
 
 export interface GateQuestionInput {
@@ -32,6 +39,8 @@ export interface GateInput {
   hasMedia: boolean;
   /** Link targets shown on the card. */
   links: string[];
+  /** Both a "how it is now" and a "how it will be" description came with the question. */
+  beforeAfter?: boolean;
 }
 
 export interface GateFinding {
@@ -161,7 +170,7 @@ function asksAboutLooks(q: GateQuestionInput): boolean {
 }
 
 function hasSomethingToLookAt(input: GateInput): boolean {
-  if (input.hasMedia) return true;
+  if (input.hasMedia || input.beforeAfter) return true;
   const texts = [
     input.title,
     input.context,
@@ -246,8 +255,10 @@ function lacksOutcomes(q: GateQuestionInput, input: GateInput): boolean {
   if (isSignOff(q.prompt)) return false;
   // "公開してよいですか? [公開する / 待つ]": the question itself says what yes does.
   if (q.options.length === 2 && !WHICH.test(norm(q.prompt)) && (GO_AHEAD.test(norm(q.prompt)) || q.options.some((o) => SELF_EVIDENT.test(norm(o.label).trim())))) return false;
-  if (q.options.some((o) => norm(o.explanation).trim())) return false;
   if (q.options.every((o) => SELF_EVIDENT.test(norm(o.label).trim()))) return false;
+  // The asker is comparing the options field by field, so whether the fields are filled decides.
+  if (q.options.some((o) => o.compares)) return !q.options.some((o) => o.states);
+  if (q.options.some((o) => norm(o.explanation).trim())) return false;
   if (q.options.some((o) => labelExplainsItself(o.label))) return false;
   if (OUTCOME_WORDS.test(norm(q.prompt))) return false;
   const surrounding = norm(`${input.context}\n${q.prompt}`);
