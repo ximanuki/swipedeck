@@ -265,7 +265,7 @@ export function reaskDirective(itemNumber: number): string {
     "【受信 Bot への最優先手順】",
     `これは SWIPEDECK の自動チェックからの #${n} の差し戻しです（オーナーの回答ではありません）。確認待ち（needs-you）は解除せず、上の直し方どおりに直した問いを同じ Item に出し直してください。新しい問いを出すと、前の問いは置き換わります。`,
     `1. \`orca bot item show ${n}\` で現在の Version を確認`,
-    `2. \`orca bot item set ${n} --expected-version <Version> --status needs-you --comment '<状況>' --ask '<直した問い>' --option '<選択肢> | <選ぶと何が起きるか>' --file <画像や動画のパス>\` で出し直す（付けるものが無ければ --file は省く）`,
+    `2. \`orca bot item set ${n} --expected-version <Version> --status needs-you --comment '<状況>' --ask '<直した問い>' --option '<選択肢> | 変わること: <誰の何がどう変わるか> ／ よい点: … ／ 悪い点: … ／ 手間: …' --file <画像や動画のパス>\` で出し直す（付けるものが無ければ --file は省く）`,
     "出し直せないときは、何も変えなくて大丈夫です。30 分後に、元の問いが注記付きでオーナーに出ます。",
   ].join("\n");
 }

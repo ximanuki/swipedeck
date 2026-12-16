@@ -38,7 +38,8 @@ import type { EraboBrief } from "../shared/types";
 import { sanitizeHttpUrl } from "../shared/links";
 import type { ChatAttachment } from "../shared/agent-chat";
 import { MAX_ANSWERS } from "../shared/answer";
-import type { BotStatus, Card, CardLink, ChoiceKind, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, MediaAsset, MultiBy, QuestionContext, Reversible, Term } from "../shared/types";
+import { COMPARE_KEYS } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceKind, CompareFields, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, MediaAsset, MultiBy, QuestionContext, Reversible, Term } from "../shared/types";
 import { attachmentView, sanitizeAttachmentList, type ResolvedChatAttachment } from "./chat-attachments";
 import { checkStatePath, resolveDataDir } from "./security";
 import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot, buildInboxSnapshotFromStored, sanitizeSnapshot } from "./history-detail";
@@ -199,7 +200,7 @@ interface StoredAsk {
 }
 
 /** A structured answer option as API callers see it. */
-export interface InboxOptionView {
+export interface InboxOptionView extends CompareFields {
   label: string;
   detail?: string;
   effect?: string;
@@ -320,11 +321,11 @@ export function sanitizeAgentName(raw: unknown, fallback = DEFAULT_AGENT_NAME): 
   return valid(cleaned) ? cleaned : fb;
 }
 
-const OPTION_TEXT_FIELDS = ["effect", "agentDoes", "botDoes", "youDo", "why"] as const;
+const OPTION_TEXT_FIELDS = ["effect", "agentDoes", "botDoes", "youDo", "why", ...COMPARE_KEYS] as const;
 
 function checkOptions(v: unknown, field: string): RawAskOption[] {
   if (v === undefined || v === null) return [];
-  if (!Array.isArray(v)) throw bad(`${field} must be an array of { label, detail?, effect?, agentDoes?, youDo?, reversible?, why? }`);
+  if (!Array.isArray(v)) throw bad(`${field} must be an array of { label, detail?, change?, pros?, cons?, effort?, effect?, agentDoes?, youDo?, reversible?, why? }`);
   return v.map((o, i) => {
     if (!o || typeof o !== "object") throw bad(`${field}[${i}] must be an object`);
     const r = o as Record<string, unknown>;
@@ -470,11 +471,13 @@ function checkLinks(v: unknown): { links: CardLink[]; dropped: number } {
 }
 
 /** Builds the stored context: `決めること:` / `止まっているもの:` / `安心材料:` / `用語:` lines, then the raw context. */
-export function composeContext(f: { context?: string; decide?: string; stopped?: string; reassurance?: string; terms: Term[] }): string {
+export function composeContext(f: { context?: string; decide?: string; stopped?: string; reassurance?: string; before?: string; after?: string; terms: Term[] }): string {
   const lines: string[] = [];
   if (f.decide) lines.push(`決めること: ${f.decide}`);
   if (f.stopped) lines.push(`止まっているもの: ${f.stopped}`);
   if (f.reassurance) lines.push(`安心材料: ${f.reassurance}`);
+  if (f.before) lines.push(`変更前: ${f.before}`);
+  if (f.after) lines.push(`変更後: ${f.after}`);
   if (f.terms.length) lines.push(`用語: ${f.terms.map((t) => `${t.word}＝${t.note}`).join(" ／ ")}`);
   const raw = (f.context ?? "").trim();
   if (lines.length && raw) return `${lines.join("\n")}\n\n${raw}`;
@@ -524,6 +527,11 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
   const stopped = stoppedRaw && oneLine(stoppedRaw) ? oneLine(stoppedRaw) : undefined;
   const reassurance = reassuranceRaw && oneLine(reassuranceRaw) ? oneLine(reassuranceRaw) : undefined;
   const terms = checkTerms(b.terms);
+  const [before, after] = (["before", "after"] as const).map((k) => {
+    const line = oneLine(optString(b[k], k) ?? "");
+    if (line.length > INBOX_OPTION_FIELD_MAX) throw bad(`${k} exceeds ${INBOX_OPTION_FIELD_MAX} chars`);
+    return line || undefined;
+  });
 
   const hasSingle = b.question !== undefined || b.options !== undefined || b.recommended !== undefined || b.multi !== undefined;
   if (hasSingle && b.questions !== undefined) throw bad("send either question/options/recommended/multi or questions, not both");
@@ -568,7 +576,7 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
   return {
     agent,
     title: t,
-    context: composeContext({ context, decide, stopped, reassurance, terms }),
+    context: composeContext({ context, decide, stopped, reassurance, before, after, terms }),
     ...(brief ? {erabo: brief} : {}),
     ...(decide ? { decide } : {}),
     ...(stopped ? { stopped } : {}),
@@ -680,6 +688,7 @@ function optionView(o: RawAskOption): InboxOptionView {
   const detail = o.detail ? o.detail : structured ? composeDetail(plainForOption(o)) : "";
   if (detail) out.detail = detail;
   if (o.effect) out.effect = o.effect;
+  for (const key of COMPARE_KEYS) if (o[key]) out[key] = o[key];
   if (o.agentDoes ?? o.botDoes) out.agentDoes = (o.agentDoes ?? o.botDoes)!;
   if (o.youDo) out.youDo = o.youDo;
   const rev = normalizeReversible(o.reversible);

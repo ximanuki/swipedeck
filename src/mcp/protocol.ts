@@ -148,6 +148,10 @@ const OPTION_SCHEMA = {
       description:
         "Optional layer-2 detail: `起きること: … ／ Bot: … ／ あなた: … ／ 戻せる` or `戻せない（理由）` (English: `Effect: … ／ Agent: … ／ You: … ／ Reversible` or `Irreversible (reason)`). An irreversible option with a reason turns the card red and needs a 0.65 s hold. Or use the structured fields below.",
     },
+    change: { type: "string", description: "What changes if this is chosen, starting with the subject: whose what becomes what (e.g. \"Readers see 10 articles on the home screen instead of 5\"). One short line." },
+    pros: { type: "string", description: "The upside of this option. One short line." },
+    cons: { type: "string", description: "The downside of this option. One short line." },
+    effort: { type: "string", description: "Time or work this option takes (e.g. \"30 min\", \"none\")." },
     effect: { type: "string", description: "What happens if this is chosen." },
     agentDoes: { type: "string", description: "What you (the agent) will do." },
     youDo: { type: "string", description: "What the owner has to do by hand (empty = nothing)." },
@@ -196,7 +200,8 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       `Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most ${capS} s (server cap; configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
       `Prefer ask_owner(..., wait: false, idempotencyKey: "...") to get askId immediately, then loop get_answer({ askId, waitSeconds: ${capS} }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. ` +
       "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again. " +
-      "SWIPEDECK checks a question before the owner sees it: attach an image or video when the owner has to judge how something looks, and say what happens for each option (detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
+      "When options differ, fill change / pros / cons / effort on each option (change = whose what becomes what): the card shows them as a comparison table, which is faster to decide from than prose. " +
+      "SWIPEDECK checks a question before the owner sees it: attach an image or video (or pass before and after) when the owner has to judge how something looks, and say what changes for each option (change, or detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
       "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }. " +
       "With multi: true (top level or per question) the owner may check several options; that answer has option: null, label \"A, B\", multi: true, options and labels (multiBy says who made it multi: ask / hint / owner).",
     inputSchema: {
@@ -207,6 +212,8 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
         decide: { type: "string", description: "決めること: one sentence describing the decision." },
         stopped: { type: "string", description: "止まっているもの: what is blocked until the owner answers." },
         reassurance: { type: "string", description: "安心材料: why this is safe / what is not at risk." },
+        before: { type: "string", description: "How it is now, in one line. With `after`, shown side by side on the card; use for a change the owner has to picture when you have no screenshot." },
+        after: { type: "string", description: "How it will be, in one line (pair with `before`)." },
         context: { type: "string", description: "Original longer text (layer 3, shown on tap)." },
         terms: { type: "array", items: TERM_SCHEMA, maxItems: 12, description: "用語: words the owner may not know." },
         question: { type: "string", description: "Single question prompt (use with options)." },
@@ -652,7 +659,7 @@ function askIdArg(args: Record<string, unknown>): string {
 }
 
 /** Fields of ask_owner that are forwarded to POST /api/inbox/asks as is (the server validates them). */
-const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "context", "terms", "question", "options", "recommended", "multi", "questions", "media", "links", "session", "doneMeans", "code", "expiresAt", "idempotencyKey"] as const;
+const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "before", "after", "context", "terms", "question", "options", "recommended", "multi", "questions", "media", "links", "session", "doneMeans", "code", "expiresAt", "idempotencyKey"] as const;
 
 interface LexiconView {
   persistent: boolean;
