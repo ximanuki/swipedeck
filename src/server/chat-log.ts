@@ -10,6 +10,7 @@ import {
   type ChatSource,
 } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
+import { copyChatQuote, isChatQuote } from "../shared/chat-quote";
 import { REQUEST_ID_RE } from "../shared/types";
 import { DispatchError } from "./card-core";
 import { writeFileAtomic } from "./inbox";
@@ -60,9 +61,11 @@ const isRow = (r: ChatRow) =>
   (r.transport === undefined || r.transport === "agent" || r.transport === "orchestration") &&
   (r.priorMatches === undefined || (typeof r.priorMatches === "number" && Number.isInteger(r.priorMatches) && r.priorMatches >= 0)) &&
   (r.wireText === undefined || (typeof r.wireText === "string" && r.wireText.length <= CHAT_WIRE_TEXT_MAX)) &&
-  (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta)));
+  (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta))) &&
+  (r.quote === undefined || (r.role === "owner" && isChatQuote(r.quote)));
 
-export function messageView({id, text, at, role, status, attachments}: ChatRow): ChatMessage {
+export function messageView({id, text, at, role, status, attachments, quote}: ChatRow): ChatMessage {
+  const quoted = quote ? { quote: copyChatQuote(quote) } : {};
   return attachments?.length
     ? {
         id,
@@ -78,8 +81,9 @@ export function messageView({id, text, at, role, status, attachments}: ChatRow):
           size: a.size,
           url: `/api/agent/attachment/${a.id}`,
         })),
+        ...quoted,
       }
-    : {id, text, at, role, status};
+    : {id, text, at, role, status, ...quoted};
 }
 
 export class ChatLog {

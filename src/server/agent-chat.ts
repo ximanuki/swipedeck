@@ -3,9 +3,18 @@ import {
   PREVIEW_ASKED_MAX,
   PREVIEW_SAID_MAX,
   type AgentThread,
+  type ChatQuote,
   type ChatReceipt,
 } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
+import {
+  buildQuoteWireText,
+  formatQuoteHHMM,
+  makeChatQuote,
+  QUOTE_OWNER_WIRE_SPEAKER,
+  stripWireQuoteBlock,
+} from "../shared/chat-quote";
+import { REQUEST_ID_RE } from "../shared/types";
 import type { Card, HistoryRecord } from "../shared/types";
 import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats } from "./agent-channels";
 import { stripLocalMediaPreviewNoise } from "./bot-reply-attachments";
@@ -33,6 +42,14 @@ function name(value: unknown) {
 function key(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new DispatchError("bad_channel","invalid channel");
   return value;
+}
+/** Reads only `quote.messageId`; every other client-declared key (snippet, role, at) is ignored. */
+function parseQuoteRef(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new DispatchError("bad_quote","invalid quote");
+  const messageId = (value as Record<string, unknown>).messageId;
+  if (typeof messageId !== "string" || !REQUEST_ID_RE.test(messageId)) throw new DispatchError("bad_quote","invalid quote");
+  return messageId;
 }
 function receipt(row: ChatRow): ChatReceipt {
   return {ok:true, agent:row.agent,channel:row.channel,message:messageView(row)};
@@ -66,6 +83,18 @@ export class AgentChat {
       catch { unavailable = true; fromCache = false; }
     }
     return {routes, unavailable, fromCache};
+  }
+
+  /**
+   * The quoted message must be a settled row of the same agent and channel. Missing, foreign-agent
+   * and foreign-channel ids get one identical refusal so a caller cannot probe which ids exist.
+   */
+  private resolveQuote(agent: string, channel: string, quoteId: string): ChatQuote {
+    const row = this.log.find(quoteId);
+    if (!row || row.agent !== agent || row.channel !== channel || row.status === "sending") {
+      throw new DispatchError("quote_unavailable","quoted message unavailable",409);
+    }
+    return makeChatQuote(row);
   }
 
   private computePriorMatches(channel: string, wireText: string, journalMatches: number): number {
@@ -133,8 +162,12 @@ export class AgentChat {
       const wireMessages = channelRows.map((r) => ({ text: r.wireText ?? r.text }));
       let safeAsked = recent.asked ?? "";
       if (safeAsked) {
-        const matchedAsked = matchesMessagePreview(wireMessages, safeAsked, PREVIEW_ASKED_MAX);
-        safeAsked = matchedAsked ? "" : stripWireAttachmentBlock(safeAsked);
+        if (matchesMessagePreview(wireMessages, safeAsked, PREVIEW_ASKED_MAX)) safeAsked = "";
+        else {
+          // Quote header first, then the attachment block: snippets never hold ASCII brackets.
+          safeAsked = stripWireAttachmentBlock(stripWireQuoteBlock(safeAsked));
+          if (safeAsked && matchesMessagePreview(messages, safeAsked, PREVIEW_ASKED_MAX)) safeAsked = "";
+        }
       }
       let safeSaid = recent.said ?? "";
       if (safeSaid) {
@@ -165,6 +198,7 @@ export class AgentChat {
     const attachmentIds = parseAttachmentIds(query.attachmentIds);
     const text = attachmentIds.length > 0 ? optionalMessageText(query.text) : messageText(query.text);
     const id = checkRequestId(query.requestId);
+    const quoteId = parseQuoteRef(query.quote);
     const existing = () => {
       const previous = this.log.find(id);
       if (!previous) return;
@@ -173,7 +207,8 @@ export class AgentChat {
         previous.channel !== channel ||
         previous.role !== "owner" ||
         previous.text !== text ||
-        !sameAttachmentIds(previous.attachments, attachmentIds)
+        !sameAttachmentIds(previous.attachments, attachmentIds) ||
+        (previous.quote?.messageId ?? null) !== (quoteId ?? null)
       ) {
         throw new DispatchError("request_id_conflict","message id already used",409);
       }
@@ -182,9 +217,19 @@ export class AgentChat {
     const replay = existing();
     if (replay) return replay;
 
+    // Refused before any save, Orca call or attachment reference: a rejected quote has no side effect.
+    const quote = quoteId === undefined ? undefined : this.resolveQuote(agent, channel, quoteId);
     const resolvedAttachments = resolveAttachmentIds(attachmentIds, this.attachments);
     const publicAttachments = resolvedAttachments.length ? resolvedAttachments.map((a) => attachmentView(a)) : undefined;
-    const wireText = resolvedAttachments.length ? buildWireText(text, resolvedAttachments) : text;
+    const body = resolvedAttachments.length ? buildWireText(text, resolvedAttachments) : text;
+    const wireText = quote
+      ? buildQuoteWireText({
+          quote,
+          speaker: quote.role === "owner" ? QUOTE_OWNER_WIRE_SPEAKER : agent,
+          hhmm: formatQuoteHHMM(quote.at),
+          body,
+        })
+      : body;
 
     let target: Destination | undefined = this.inbox?.list(agent).find(r => r.channel.key === channel);
     let usedCachedDestination = false;
@@ -211,7 +256,9 @@ export class AgentChat {
     const row: ChatRow = {
       id,agent,channel,text,at:Date.now(),role:"owner",title:target.channel.title,
       source:target.channel.source,status:target.chatId ? "sending" : "queued",
-      ...(publicAttachments ? { attachments: publicAttachments, wireText } : {}),
+      ...(publicAttachments ? { attachments: publicAttachments } : {}),
+      ...(quote ? { quote } : {}),
+      ...(publicAttachments || quote ? { wireText } : {}),
     };
     if (target.chatId) {
       row.transport = "agent";

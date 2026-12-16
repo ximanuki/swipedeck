@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AgentThread, ChatChannel } from "../shared/agent-chat";
 import { CHAT_TEXT_MAX } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
+import { quoteBodyOffset } from "../shared/chat-quote";
 import type { BotStatus, Card } from "../shared/types";
 import { DispatchError } from "./card-core";
 import { extractBotReplyAttachments, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -84,7 +85,10 @@ export function matchesUserTurn(ownerText: string, turn: Pick<AgentTurn, "userTe
   if (seen === target) return true;
   if (!turn.shortened) return false;
   const prefix = seen.replace(/(?:\u2026|\.{3})$/, "").trimEnd();
-  if (prefix.length < Math.min(20, target.length)) return false;
+  // Replies quoting the same message share their whole quote block: a shortened turn must
+  // reach into the owner's own words before it can count as a match (0 without a quote).
+  const bodyAt = quoteBodyOffset(target);
+  if (prefix.length < bodyAt + Math.min(20, target.length - bodyAt)) return false;
   return target.startsWith(prefix);
 }
 
