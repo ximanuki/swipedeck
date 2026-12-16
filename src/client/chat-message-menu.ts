@@ -6,16 +6,21 @@ import { icon } from "./icons";
 
 export type MenuAction = "reply" | "copy" | "select";
 export interface MenuRect { left: number; top: number; right: number; bottom: number }
-export interface MenuPlacement { left: number; top: number; side: "above" | "below" | "over"; arrowX: number }
+export interface MenuPlacement { left: number; top: number; side: "above" | "below" | "over" }
 
 export const LONG_PRESS_MS = 400;
 /** Same slop as the header pull (`HEADER_PULL_SLOP_PX`). */
 export const LONG_PRESS_SLOP_PX = 10;
 /** A press that lands this soon after the feed scrolled is a fling-stopping tap, not a hold. */
 export const SCROLL_QUIET_MS = 150;
-const ARROW_INSET = 16;
 
-/** Pure placement used by the menu and its unit tests. All rects share one coordinate space. */
+/**
+ * Pure placement used by the menu and its unit tests. All rects share one coordinate space.
+ * `bubble` is the visible part of the pressed bubble; `bounds` is where the menu may go (the whole
+ * dimmed sheet, so a menu may cover the header or the composer, never the bubble). The vertical
+ * card opens just below the bubble's row (its time line included), then above it, then below the
+ * bubble itself, and only over a bubble taller than the screen.
+ */
 export function placeMenu(input: {
   bubble: MenuRect;
   bounds: MenuRect;
@@ -35,13 +40,13 @@ export function placeMenu(input: {
   const belowFrom = Math.max(bubble.bottom, input.belowFrom ?? bubble.bottom);
   let side: MenuPlacement["side"];
   let top: number;
-  if (bubble.top - gap - menu.height >= minTop) {
-    side = "above";
-    top = bubble.top - gap - menu.height;
-  } else if (belowFrom + gap + menu.height <= bounds.bottom - margin) {
+  if (belowFrom + gap <= maxTop) {
     side = "below";
     top = belowFrom + gap;
-  } else if (bubble.bottom + gap + menu.height <= bounds.bottom - margin) {
+  } else if (bubble.top - gap - menu.height >= minTop) {
+    side = "above";
+    top = bubble.top - gap - menu.height;
+  } else if (bubble.bottom + gap <= maxTop) {
     side = "below";
     top = bubble.bottom + gap;
   } else {
@@ -49,19 +54,15 @@ export function placeMenu(input: {
     const visibleTop = Math.max(bubble.top, bounds.top);
     const visibleBottom = Math.min(bubble.bottom, bounds.bottom);
     const y = pointer ? pointer.y : (visibleTop + visibleBottom) / 2;
-    top = y - menu.height - gap * 2;
-    if (top < minTop) top = y + gap * 2;
+    top = y + gap * 2;
+    if (top > maxTop) top = y - menu.height - gap * 2;
   }
   top = Math.max(minTop, Math.min(top, maxTop));
   const minLeft = bounds.left + margin;
   const maxLeft = bounds.right - margin - menu.width;
   let left = align === "start" ? bubble.left : bubble.right - menu.width;
   left = maxLeft < minLeft ? minLeft : Math.max(minLeft, Math.min(left, maxLeft));
-  const reach = Math.min(28, (bubble.right - bubble.left) / 2);
-  let anchor = align === "start" ? bubble.left + reach : bubble.right - reach;
-  if (pointer && pointer.x >= bubble.left && pointer.x <= bubble.right && side !== "over") anchor = pointer.x;
-  const arrowX = Math.max(ARROW_INSET, Math.min(menu.width - ARROW_INSET, anchor - left));
-  return { left: Math.round(left), top: Math.round(top), side, arrowX: Math.round(arrowX) };
+  return { left: Math.round(left), top: Math.round(top), side };
 }
 
 /** Pure long-press movement rule: any travel beyond the slop is a scroll or a drag. */
@@ -141,7 +142,15 @@ export function createMessageMenu(o: MessageMenuOptions) {
   menu.setAttribute("role", "menu");
   menu.setAttribute("data-testid", "chat-msg-menu");
   menu.hidden = true;
-  dialog.append(menu);
+  // The dimmed sheet behind the menu: one box over the pressed bubble whose spread shadow covers
+  // everything else, so the bubble stays sharp without being lifted out of the feed's layout or
+  // stacking. It never takes a press; outside presses are handled on the dialog below.
+  const scrim = document.createElement("div");
+  scrim.className = "chat-msg-scrim";
+  scrim.setAttribute("aria-hidden", "true");
+  scrim.setAttribute("data-testid", "chat-msg-scrim");
+  scrim.hidden = true;
+  dialog.append(scrim, menu);
 
   let openId: string | null = null;
   let openWidth = 0;
@@ -193,14 +202,23 @@ export function createMessageMenu(o: MessageMenuOptions) {
     if (!row) return close(false);
     const bubble = row.querySelector<HTMLElement>(".thread-copy") ?? row;
     const vv = window.visualViewport;
+    const d = dialog.getBoundingClientRect();
     const feedRect = feed.getBoundingClientRect();
     const vvLeft = vv?.offsetLeft ?? 0;
     const vvTop = vv?.offsetTop ?? 0;
+    const vvRight = vvLeft + (vv?.width ?? innerWidth);
+    const vvBottom = vvTop + (vv?.height ?? innerHeight);
+    // The whole sheet is dimmed, so the card may cover the header or the composer.
     const bounds: MenuRect = {
-      left: Math.max(feedRect.left, vvLeft),
-      top: Math.max(feedRect.top, vvTop),
-      right: Math.min(feedRect.right, vvLeft + (vv?.width ?? innerWidth)),
-      bottom: Math.min(feedRect.bottom, vvTop + (vv?.height ?? innerHeight)),
+      left: Math.max(d.left, vvLeft),
+      top: Math.max(d.top, vvTop),
+      right: Math.min(d.right, vvRight),
+      bottom: Math.min(d.bottom, vvBottom),
+    };
+    // Only the part of the bubble the feed shows counts (a long bubble scrolled under the header).
+    const view = {
+      top: Math.max(feedRect.top + feed.clientTop, vvTop),
+      bottom: Math.min(feedRect.top + feed.clientTop + feed.clientHeight, vvBottom),
     };
     menu.style.maxWidth = Math.max(120, bounds.right - bounds.left - 16) + "px";
     menu.style.left = "0px";
@@ -208,20 +226,48 @@ export function createMessageMenu(o: MessageMenuOptions) {
     const size = menu.getBoundingClientRect();
     const b = bubble.getBoundingClientRect();
     const rowRect = row.getBoundingClientRect();
+    const seen: MenuRect = { left: b.left, right: b.right, top: Math.max(b.top, view.top), bottom: Math.min(b.bottom, view.bottom) };
+    const align = row.classList.contains("out") ? "end" : "start";
     const placed = placeMenu({
-      bubble: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+      bubble: seen.bottom > seen.top ? seen : { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
       bounds,
       menu: { width: size.width, height: size.height },
-      align: row.classList.contains("out") ? "end" : "start",
+      align,
       pointer: anchorPointer,
-      belowFrom: rowRect.bottom,
+      belowFrom: Math.min(rowRect.bottom, view.bottom),
     });
-    const d = dialog.getBoundingClientRect();
-    menu.style.left = placed.left - d.left - dialog.clientLeft + "px";
-    menu.style.top = placed.top - d.top - dialog.clientTop + "px";
-    menu.style.setProperty("--menu-arrow-x", placed.arrowX + "px");
+    const dx = d.left + dialog.clientLeft;
+    const dy = d.top + dialog.clientTop;
+    menu.style.left = placed.left - dx + "px";
+    menu.style.top = placed.top - dy + "px";
     menu.dataset.side = placed.side;
+    menu.dataset.align = align;
+    spotlight(bubble, seen, dx, dy);
     makeRoom(row, rowRect, placed, size.height);
+  }
+
+  /** Cuts the dim around the visible part of the pressed bubble, with the bubble's own corners. */
+  function spotlight(bubble: HTMLElement, seen: MenuRect, dx: number, dy: number) {
+    const width = seen.right - seen.left;
+    const height = seen.bottom - seen.top;
+    const s = scrim.style;
+    s.left = seen.left - dx + "px";
+    s.top = seen.top - dy + "px";
+    s.width = Math.max(0, width) + "px";
+    s.height = Math.max(0, height) + "px";
+    const cs = getComputedStyle(bubble);
+    const b = bubble.getBoundingClientRect();
+    // An edge cut by the feed is straight: rounding it would show a corner the bubble does not have.
+    const cutTop = seen.top > b.top + 0.5;
+    const cutBottom = seen.bottom < b.bottom - 0.5;
+    s.borderTopLeftRadius = cutTop ? "0" : cs.borderTopLeftRadius;
+    s.borderTopRightRadius = cutTop ? "0" : cs.borderTopRightRadius;
+    s.borderBottomLeftRadius = cutBottom ? "0" : cs.borderBottomLeftRadius;
+    s.borderBottomRightRadius = cutBottom ? "0" : cs.borderBottomRightRadius;
+    const shape = cs.getPropertyValue("corner-shape");
+    if (shape) s.setProperty("corner-shape", shape);
+    else s.removeProperty("corner-shape");
+    scrim.hidden = false;
   }
 
   /**
@@ -332,6 +378,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     anchorPointer = undefined;
     clearRoom();
     menu.hidden = true;
+    scrim.hidden = true;
     menu.replaceChildren();
     row?.classList.remove("is-menu-target");
     const trigger = triggerOf(row);

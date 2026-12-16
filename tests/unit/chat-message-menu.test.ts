@@ -3,49 +3,49 @@ import { describe, expect, test } from "bun:test";
 import { classifyLongPressMove, feedRevealDelta, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
 
 const bounds = { left: 0, top: 100, right: 390, bottom: 700 };
-const menu = { width: 260, height: 54 };
+const menu = { width: 212, height: 190 };
 const inside = (p: { left: number; top: number }) =>
   p.left >= bounds.left + 8 && p.left + menu.width <= bounds.right - 8 && p.top >= bounds.top + 8 && p.top + menu.height <= bounds.bottom - 8;
 
-describe("placeMenu", () => {
-  test("above when there is room, aligned to the agent bubble's left edge", () => {
-    const p = placeMenu({ bubble: { left: 18, top: 400, right: 300, bottom: 460 }, bounds, menu, align: "start" });
-    expect(p.side).toBe("above");
-    expect(p.top).toBe(400 - 8 - 54);
+describe("placeMenu (vertical card)", () => {
+  test("just below the bubble's row when it fits, aligned to the agent bubble's left edge", () => {
+    const p = placeMenu({ bubble: { left: 18, top: 200, right: 300, bottom: 260 }, bounds, menu, align: "start", belowFrom: 278 });
+    expect(p.side).toBe("below");
+    expect(p.top).toBe(278 + 8);
     expect(p.left).toBe(18);
     expect(inside(p)).toBe(true);
   });
-  test("below when the bubble touches the top", () => {
-    const p = placeMenu({ bubble: { left: 18, top: 110, right: 300, bottom: 170 }, bounds, menu, align: "start" });
-    expect(p.side).toBe("below");
-    expect(p.top).toBe(178);
+  test("above when the screen has no room below", () => {
+    const p = placeMenu({ bubble: { left: 18, top: 480, right: 300, bottom: 540 }, bounds, menu, align: "start", belowFrom: 556 });
+    expect(p.side).toBe("above");
+    expect(p.top).toBe(480 - 8 - 190);
     expect(inside(p)).toBe(true);
   });
-  test("over a bubble taller than the feed, near the finger, still inside", () => {
-    const p = placeMenu({ bubble: { left: 18, top: 50, right: 372, bottom: 900 }, bounds, menu, align: "start", pointer: { x: 200, y: 400 } });
-    expect(p.side).toBe("over");
-    expect(p.top).toBeLessThan(400);
+  test("below the bubble itself (over its time line) only when neither the row nor the top has room", () => {
+    const p = placeMenu({ bubble: { left: 18, top: 150, right: 300, bottom: 480 }, bounds, menu, align: "start", belowFrom: 500 });
+    expect(p.side).toBe("below");
+    expect(p.top).toBe(488);
     expect(inside(p)).toBe(true);
-    const top = placeMenu({ bubble: { left: 18, top: 50, right: 372, bottom: 900 }, bounds, menu, align: "start", pointer: { x: 200, y: 105 } });
-    expect(inside(top)).toBe(true);
+  });
+  test("over a bubble taller than the screen, under the finger, still inside", () => {
+    const p = placeMenu({ bubble: { left: 18, top: 50, right: 372, bottom: 900 }, bounds, menu, align: "start", pointer: { x: 200, y: 300 } });
+    expect(p.side).toBe("over");
+    expect(p.top).toBe(316);
+    expect(inside(p)).toBe(true);
+    const low = placeMenu({ bubble: { left: 18, top: 50, right: 372, bottom: 900 }, bounds, menu, align: "start", pointer: { x: 200, y: 650 } });
+    expect(low.top).toBeLessThan(650);
+    expect(inside(low)).toBe(true);
   });
   test("owner bubbles align to the right edge and clamp at both screen edges", () => {
-    const p = placeMenu({ bubble: { left: 200, top: 400, right: 372, bottom: 450 }, bounds, menu, align: "end" });
+    const p = placeMenu({ bubble: { left: 200, top: 200, right: 372, bottom: 250 }, bounds, menu, align: "end" });
     expect(p.left + menu.width).toBe(372);
-    const narrow = placeMenu({ bubble: { left: 340, top: 400, right: 389, bottom: 450 }, bounds, menu, align: "start" });
-    expect(narrow.left).toBe(390 - 8 - 260);
-    const leftEdge = placeMenu({ bubble: { left: -40, top: 400, right: 50, bottom: 450 }, bounds, menu, align: "end" });
+    const narrow = placeMenu({ bubble: { left: 340, top: 200, right: 389, bottom: 250 }, bounds, menu, align: "start" });
+    expect(narrow.left).toBe(390 - 8 - 212);
+    const leftEdge = placeMenu({ bubble: { left: -40, top: 200, right: 50, bottom: 250 }, bounds, menu, align: "end" });
     expect(leftEdge.left).toBe(8);
   });
-  test("arrow points into the bubble and stays on the menu", () => {
-    const p = placeMenu({ bubble: { left: 200, top: 400, right: 372, bottom: 450 }, bounds, menu, align: "end", pointer: { x: 250, y: 420 } });
-    expect(p.arrowX).toBe(250 - p.left);
-    const q = placeMenu({ bubble: { left: 0, top: 400, right: 20, bottom: 450 }, bounds, menu, align: "start" });
-    expect(q.arrowX).toBeGreaterThanOrEqual(16);
-    expect(q.arrowX).toBeLessThanOrEqual(menu.width - 16);
-  });
   test("a menu wider than the bounds starts at the margin", () => {
-    const p = placeMenu({ bubble: { left: 18, top: 400, right: 300, bottom: 460 }, bounds: { ...bounds, right: 200 }, menu, align: "end" });
+    const p = placeMenu({ bubble: { left: 18, top: 200, right: 300, bottom: 260 }, bounds: { ...bounds, right: 200 }, menu, align: "end" });
     expect(p.left).toBe(8);
   });
 });

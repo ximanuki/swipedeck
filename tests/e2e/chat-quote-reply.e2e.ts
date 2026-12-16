@@ -179,6 +179,45 @@ async function menuRect(page: Page) {
     return { l: r.left, t: r.top, r: r.right, b: r.bottom, vw: vv.width, vh: vv.height, vx: vv.offsetLeft, vy: vv.offsetTop, d: { l: d.left, t: d.top, r: d.right, b: d.bottom } };
   });
 }
+/**
+ * The vertical card (owner request after #414 review): rows stacked top to bottom with the icon
+ * left of the words, 48px or taller, a hairline only between Reply and the copy / select group,
+ * and the dim cut exactly to the visible part of the pressed bubble.
+ */
+async function cardShape(page: Page, id: string) {
+  return page.evaluate((sel) => {
+    const menu = document.getElementById("agentMsgMenu")!;
+    const m = menu.getBoundingClientRect();
+    const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
+    const boxes = items.map((b) => b.getBoundingClientRect());
+    const iconLeft = items.every((b) => {
+      const ico = b.querySelector("svg")!.getBoundingClientRect();
+      const words = b.querySelector("span")!.getBoundingClientRect();
+      return ico.right <= words.left && Math.abs((ico.top + ico.bottom) / 2 - (words.top + words.bottom) / 2) < 3;
+    });
+    const stacked = boxes.every((r, i) => i === 0 || (r.top >= boxes[i - 1]!.bottom - 0.5 && Math.abs(r.left - boxes[0]!.left) < 0.5));
+    const rules = items.map((b) => getComputedStyle(b, "::before").content !== "none" && getComputedStyle(b, "::before").height === "1px");
+    const row = document.querySelector<HTMLElement>(sel)!;
+    const copy = row.querySelector<HTMLElement>(".thread-copy")!;
+    const c = copy.getBoundingClientRect();
+    const feed = document.getElementById("agentFeed")!;
+    const f = feed.getBoundingClientRect();
+    const seenTop = Math.max(c.top, f.top + feed.clientTop);
+    const seenBottom = Math.min(c.bottom, f.top + feed.clientTop + feed.clientHeight);
+    const scrim = document.querySelector<HTMLElement>(".chat-msg-scrim")!;
+    const h = scrim.getBoundingClientRect();
+    const hole = !scrim.hidden && Math.abs(h.left - c.left) < 1 && Math.abs(h.right - c.right) < 1 &&
+      Math.abs(h.top - seenTop) < 1 && Math.abs(h.bottom - seenBottom) < 1 && getComputedStyle(scrim).boxShadow.includes("rgba");
+    const side = menu.dataset.side!;
+    const coversBubble = m.bottom > seenTop && m.top < seenBottom && m.right > c.left && m.left < c.right;
+    return {
+      side, stacked, iconLeft, rules, hole, coversBubble,
+      heights: boxes.map((r) => Math.round(r.height)), widths: boxes.map((r) => Math.round(r.width)),
+      menuTop: m.top, rowBottom: row.getBoundingClientRect().bottom, bubbleTop: c.top, menuBottom: m.bottom,
+      radius: getComputedStyle(menu).borderTopLeftRadius,
+    };
+  }, rowSel(id));
+}
 async function screenshot(page: Page, file: string) {
   const png = await page.screenshot({ animations: "disabled" });
   const { width, height } = page.viewportSize()!;
@@ -237,13 +276,24 @@ try {
     await longPressRow(page, cdp, M1);
     assert.equal(await menuOpen(page), true, "G1 open");
     assert.deepEqual(await menuItems(page), ["reply", "copy", "select"], "G1 items");
-    pass("G1");
+    {
+      const shape = await cardShape(page, M1);
+      const detail = JSON.stringify(shape);
+      assert(shape.stacked && shape.iconLeft, "G1 vertical card " + detail);
+      assert(shape.heights.every((h) => h >= 48), "G1 row height " + detail);
+      assert.deepEqual(shape.rules, [false, true, false], "G1 hairline only between groups " + detail);
+      assert(shape.hole, "G1 dim cut to the bubble " + detail);
+      assert.equal(shape.coversBubble, false, "G1 card never covers the bubble " + detail);
+      if (shape.side === "below") assert(shape.menuTop >= shape.rowBottom, "G1 below the time line " + detail);
+      else assert.equal(shape.side, "above", "G1 side " + detail);
+      pass("G1", `${shape.side} rows=${shape.heights.join("/")}`);
+    }
     await screenshot(page, "qr01-390-dark-menu.png");
 
     // I5: 44px targets.
     const sizes = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#agentMsgMenu [role=menuitem]"))
       .map((b) => [b.getBoundingClientRect().width, b.getBoundingClientRect().height]));
-    assert(sizes.every(([w, h]) => w! >= 44 && h! >= 44), "I5 " + JSON.stringify(sizes));
+    assert(sizes.every(([w, h]) => w! >= 44 && h! >= 48), "I5 " + JSON.stringify(sizes));
 
     // H6 roles on touch too.
     const roles = await page.evaluate(() => ({
@@ -256,6 +306,7 @@ try {
     await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop -= 80; });
     await page.waitForTimeout(120);
     assert.equal(await menuOpen(page), false, "G7");
+    assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>(".chat-msg-scrim")!.hidden), true, "G7 dim gone");
     pass("G7");
 
     // G6: an outside tap closes the menu, swallows the tap (no link, no dialog close).
@@ -665,7 +716,7 @@ try {
     // I1 / I3 / I4 on 390px: five placements inside the visual viewport.
     await page.locator("body[data-ready] #card .bot-chip").click();
     await page.locator(rowSel(M1)).waitFor();
-    for (const [label, id, edge] of [["first", "filler-0000", "start"], ["last", LAST, "center"], ["agent", M1, "center"], ["owner", OWNER_OLD, "center"], ["long", LONG, "center"]] as const) {
+    for (const [label, id, edge] of [["first", "filler-0000", "start"], ["last", LAST, "center"], ["agent", M1, "center"], ["middle", "filler-0013", "center"], ["owner", OWNER_OLD, "center"], ["long", LONG, "center"]] as const) {
       if (label === "first") {
         await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop = 0; });
         await page.waitForTimeout(220);
@@ -696,12 +747,25 @@ try {
       });
       const side = await page.evaluate(() => document.getElementById("agentMsgMenu")!.dataset.side);
       if (side !== "over") assert.deepEqual(hits, [], "P2-B5 " + label + " " + side + " " + JSON.stringify(r));
+      // Below first: a bubble with room under it gets the card right under its time line.
+      const pressed = label === "last"
+        ? await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#agentFeed .thread-line[data-msg-id]")).at(-1)!.dataset.msgId!)
+        : id;
+      const shape = await cardShape(page, pressed);
+      assert(shape.stacked && shape.hole, "I1 card " + label + " " + JSON.stringify(shape));
+      if (side !== "over") assert.equal(shape.coversBubble, false, "I1 bubble stays clear " + label + " " + JSON.stringify(shape));
+      if (label === "first" || label === "middle") {
+        assert.equal(side, "below", "I1 below first " + label + " " + JSON.stringify(shape));
+        assert(shape.menuTop >= shape.rowBottom && shape.menuTop - shape.rowBottom <= 12, "I1 just below " + label + " " + JSON.stringify(shape));
+      }
+      if (label === "last") assert.equal(side, "above", "I1 no room below " + JSON.stringify(shape));
+      if (label === "long") assert.equal(side, "over", "I1 long " + JSON.stringify(shape));
       await page.keyboard.press("Escape");
       const left = await page.evaluate(() => document.querySelectorAll("#agentFeed [data-menu-room]").length);
       assert.equal(left, 0, "P2-B5 room cleared " + label);
     }
     pass("I1");
-    pass("P2-B5", "no neighbour under the menu (first/last/agent/owner/long)");
+    pass("P2-B5", "no neighbour under the menu (first/last/agent/middle/owner/long)");
     await replyTo(page, LONG);
     const lines = await page.evaluate(() => {
       const one = (el: Element) => { const cs = getComputedStyle(el); return el.getBoundingClientRect().height <= parseFloat(cs.lineHeight) * 1.2; };
@@ -737,8 +801,24 @@ try {
     const p = await pointIn(page, M1);
     await page.mouse.click(p.x, p.y, { button: "right" });
     assert.equal(await menuOpen(page), true, "H1");
+    {
+      const shape = await cardShape(page, M1);
+      assert(shape.stacked && shape.iconLeft && shape.hole && shape.heights.every((h) => h >= 48), "H1 same card " + JSON.stringify(shape));
+      assert.deepEqual(await menuItems(page), ["reply", "copy", "select"], "H1 items");
+      // Reduced motion: no entrance for the card or the dim.
+      const still = await page.evaluate(() => [".chat-msg-menu", ".chat-msg-scrim"].map((s) => getComputedStyle(document.querySelector(s)!).animationName));
+      assert.deepEqual(still, ["none", "none"], "H1 reduced motion");
+    }
     pass("H1");
     await page.keyboard.press("Escape");
+    // Without the reduced-motion preference the card grows in and the dim fades in.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.mouse.click(p.x, p.y, { button: "right" });
+    const moving = await page.evaluate(() => [".chat-msg-menu", ".chat-msg-scrim"].map((s) => getComputedStyle(document.querySelector(s)!).animationName));
+    assert.deepEqual(moving, ["chat-menu-in", "chat-scrim-in"], "H1 motion");
+    await page.keyboard.press("Escape");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    pass("I9", "menu: reduced motion stops the entrance");
 
     // H2: a selection or a link keeps the native context menu.
     await page.evaluate(() => {
@@ -814,8 +894,10 @@ try {
     pass("H6"); pass("H7", "first Esc");
     await page.keyboard.press("Enter");
     assert.equal(await menuOpen(page), true, "H4 enter");
-    await page.keyboard.press("ArrowRight");
-    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.action), "copy", "H4 arrow down");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.action), "reply", "H4 arrow up");
     await page.keyboard.press("Enter");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "agentDraft", "H4 focus draft");
     await page.keyboard.type("キーボードだけで送る");

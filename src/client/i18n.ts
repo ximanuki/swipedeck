@@ -828,7 +828,7 @@ export const JA = {
   "chat.dismissFailed": "消す",
   "chat.quote.reply": "返信",
   "chat.quote.copy": "全文コピー",
-  "chat.quote.select": "文字選択",
+  "chat.quote.select": "テキストを選択",
   "chat.quote.menu": "メッセージの操作",
   "chat.quote.trigger": "{who} {time} の発言の操作",
   "chat.quote.triggerOwn": "あなた {time} の発言の操作",

@@ -14,7 +14,12 @@
   --quote-bar: var(--quote-rule);
   --quote-head-weight: 680;
   --quote-snippet-ink: color-mix(in srgb, var(--ink-primary) 95%, var(--chat-bg));
-  --menu-bg: color-mix(in srgb, var(--chat-bg) 95%, var(--ink-primary));
+  /* Dark sheets: the card is one step lighter than the sheet. */
+  --menu-bg: color-mix(in srgb, var(--chat-bg) 89%, var(--ink-primary));
+  --menu-edge: color-mix(in srgb, var(--ink-primary) 12%, transparent);
+  --menu-rule: color-mix(in srgb, var(--ink-primary) 14%, transparent);
+  --menu-press: color-mix(in srgb, var(--ink-primary) 9%, transparent);
+  --menu-scrim: rgb(0 0 0 / 62%);
 }
 /* Light themes: the frame must not out-shout the owner's own words (eval P2-B2). A faint neutral
    tint, a softer bar and a lighter head keep it a quiet reference; text stays at 4.5:1 or more. */
@@ -22,85 +27,86 @@ html[data-mode="light"] #agentDialog {
   --quote-tint: color-mix(in srgb, var(--ink-primary) 4%, transparent);
   --quote-bar: color-mix(in srgb, var(--chat-accent) 78%, var(--chat-bg));
   --quote-head-weight: 600;
+  /* Light sheets: the card is the brightest surface on a dimmed sheet. */
+  --menu-bg: color-mix(in srgb, var(--chat-bg) 35%, #fff);
+  --menu-edge: color-mix(in srgb, var(--ink-primary) 8%, transparent);
+  --menu-rule: color-mix(in srgb, var(--ink-primary) 12%, transparent);
+  --menu-press: color-mix(in srgb, var(--ink-primary) 7%, transparent);
+  --menu-scrim: rgb(12 14 20 / 34%);
 }
 /* Marine: the snippet sits on a mid-tone bubble; full ink keeps a margin above 4.5:1 (eval P2-B4). */
 html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary) }
 
-/* ---- message menu ---- */
+/* ---- message menu: a vertical card under the pressed bubble, the rest of the sheet dimmed ---- */
+/* The dim is the spread shadow of a box cut to the pressed bubble (see spotlight() in
+   chat-message-menu.ts): the bubble keeps its own paint, everything else sinks back. */
+#agentDialog .chat-msg-scrim {
+  position: absolute;
+  z-index: 29;
+  box-sizing: border-box;
+  border-radius: 0;
+  box-shadow: 0 0 0 200vmax var(--menu-scrim);
+  pointer-events: none;
+}
+#agentDialog .chat-msg-scrim[hidden] { display: none }
 #agentDialog .chat-msg-menu {
   position: absolute;
   z-index: 30;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: stretch;
-  gap: 2px;
+  min-width: 216px;
   width: max-content;
   box-sizing: border-box;
-  padding: 5px;
-  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
-  border-radius: calc(16px * var(--corner-k, 1));
+  padding: 8px 0;
+  border: 1px solid var(--menu-edge);
+  border-radius: calc(22px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   background: var(--menu-bg);
   color: var(--ink-primary);
-  box-shadow: 0 10px 34px rgb(0 0 0 / 22%), 0 2px 6px rgb(0 0 0 / 10%);
+  box-shadow: 0 18px 46px rgb(0 0 0 / 26%), 0 3px 10px rgb(0 0 0 / 12%);
 }
 #agentDialog .chat-msg-menu[hidden] { display: none }
-#agentDialog .chat-msg-menu::after {
-  content: "";
-  position: absolute;
-  left: calc(var(--menu-arrow-x, 24px) - 6px);
-  width: 10px;
-  height: 10px;
-  background: var(--menu-bg);
-  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
-  transform: rotate(45deg);
-  pointer-events: none;
-}
-#agentDialog .chat-msg-menu[data-side="above"]::after { bottom: -6px; border-top: 0; border-left: 0 }
-#agentDialog .chat-msg-menu[data-side="below"]::after { top: -6px; border-bottom: 0; border-right: 0 }
-#agentDialog .chat-msg-menu[data-side="over"]::after { display: none }
 
+/* Each row: icon on the left, words on the right, 52px tall with wide side margins. */
 #agentDialog .chat-msg-menu-item {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 16px;
   min-width: 44px;
-  min-height: 44px;
-  padding: 0 13px;
-  border-radius: calc(11px * var(--corner-k, 1));
+  min-height: 52px;
+  margin: 0 6px;
+  padding: 0 28px 0 18px;
+  border-radius: calc(14px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
-  font: 640 13px/1.2 var(--font-ui);
+  background: transparent;
+  font: 500 16px/1.3 var(--font-ui);
   letter-spacing: .01em;
+  text-align: start;
   white-space: nowrap;
   color: var(--ink-primary);
 }
-#agentDialog .chat-msg-menu-item .line-icon { width: 16px; height: 16px; flex: none; stroke-width: 2 }
-#agentDialog .chat-msg-menu-item[data-action="reply"] {
-  background: var(--chat-accent);
-  color: var(--canvas);
-}
-#agentDialog .chat-msg-menu-item:not([data-action="reply"]) + .chat-msg-menu-item:not([data-action="reply"])::before {
+#agentDialog .chat-msg-menu-item .line-icon { width: 20px; height: 20px; flex: none; stroke-width: 1.75 }
+/* A hairline only between groups: Reply on its own, then Copy / Select. */
+#agentDialog .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item { margin-top: 13px }
+#agentDialog .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item::before {
   content: "";
   position: absolute;
-  left: -1px;
-  top: 12px;
-  bottom: 12px;
-  width: 1px;
-  background: color-mix(in srgb, var(--ink-primary) 16%, transparent);
+  inset-inline: 12px;
+  top: -7px;
+  height: 1px;
+  background: var(--menu-rule);
+  pointer-events: none;
 }
+#agentDialog .chat-msg-menu-item:active { background: var(--menu-press) }
 @media (hover: hover) {
-  #agentDialog .chat-msg-menu-item:not([data-action="reply"]):hover { background: var(--chat-low) }
+  #agentDialog .chat-msg-menu-item:hover { background: var(--menu-press) }
 }
 #agentDialog .chat-msg-menu-item:focus-visible {
   outline: 2px solid var(--quote-rule);
-  outline-offset: 2px;
-}
-
-#agentDialog .thread-line.is-menu-target .thread-copy {
-  outline: 2px solid var(--quote-rule);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 /* ---- keyboard trigger: invisible until reached with the keyboard ---- */
@@ -320,13 +326,22 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
 }
 #agentDialog .chat-quote-toast[data-show="true"] { opacity: 1; visibility: visible }
 
+/* The card grows out of the bubble's corner it hangs from; the dim fades in. Reduced motion: no entrance. */
+#agentDialog .chat-msg-menu[data-side="below"] { transform-origin: top left }
+#agentDialog .chat-msg-menu[data-side="below"][data-align="end"] { transform-origin: top right }
+#agentDialog .chat-msg-menu[data-side="above"] { transform-origin: bottom left }
+#agentDialog .chat-msg-menu[data-side="above"][data-align="end"] { transform-origin: bottom right }
 @media (prefers-reduced-motion: no-preference) {
   body:not([data-user-motion="off"]) #agentDialog .chat-msg-menu:not([hidden]) {
-    animation: chat-menu-in .16s cubic-bezier(.2, .8, .22, 1);
+    animation: chat-menu-in .2s cubic-bezier(.2, .8, .22, 1);
+  }
+  body:not([data-user-motion="off"]) #agentDialog .chat-msg-scrim:not([hidden]) {
+    animation: chat-scrim-in .18s ease-out;
   }
   body:not([data-user-motion="off"]) #agentDialog .chat-quote-toast { transition: opacity .18s ease, visibility .18s }
 }
-@keyframes chat-menu-in { from { opacity: 0; transform: scale(.96) } }
+@keyframes chat-menu-in { from { opacity: 0; transform: scale(.92) } }
+@keyframes chat-scrim-in { from { box-shadow: 0 0 0 200vmax transparent } }
 @media (prefers-reduced-motion: no-preference) {
   body:not([data-user-motion="off"]) #agentDialog .thread-feed > * { transition: translate .16s cubic-bezier(.2, .8, .22, 1) }
 }
