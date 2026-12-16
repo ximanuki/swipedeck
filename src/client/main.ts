@@ -62,7 +62,7 @@ import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initAgentDialog } from "./agent-dialog";
-import { SNOOZE_DURATION_MS, SnoozeStore, snoozeDurationFor, snoozeKey } from "./snooze";
+import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, snoozeDurationFor, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { deadlineUndoWindow, realTimers, UndoQueue } from "./undo";
@@ -284,11 +284,77 @@ function scheduleSnoozeExpiry(): void {
   }, waitMs);
 }
 
+/**
+ * Re-reads the snoozes into the deck. Every path goes through here, so a snooze that runs out while
+ * another card is snoozed or restored is never dropped without its notice. Returns the cards that came
+ * back before their deadline (deadlineReturns).
+ */
+function applySnoozes(): Card[] {
+  const before = state.snoozedIds;
+  const after = snoozeStore.activeIds();
+  state.setSnoozedIds(after);
+  scheduleSnoozeExpiry();
+  return loaded ? deadlineReturns(before, after, state.cards) : [];
+}
+
 function syncSnoozedState(): void {
   const expired = snoozeStore.pruneExpired();
-  state.setSnoozedIds(snoozeStore.activeIds());
-  scheduleSnoozeExpiry();
-  if (expired.length > 0 && loaded && !busy) render();
+  const returned = applySnoozes();
+  if (!loaded) return;
+  if ((expired.length > 0 || returned.length > 0) && !busy) render();
+  noticeReturnedCards(returned);
+}
+
+/** "h:mm" in local time, as the snooze notices write it. */
+function clockTime(ms: number): string {
+  const at = new Date(ms);
+  return `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+let returnNoticeTimer = 0;
+/**
+ * A card that "後で" brought back before its deadline may land behind the card on screen. Say so, and
+ * offer to show it, without replacing the card in use (EVAL_421_U2_R3 P2-2). Waits while a card is
+ * flying out or an error notice is up, and drops cards that were answered or whose deadline passed.
+ */
+function noticeReturnedCards(returned: readonly Card[]): void {
+  if (returnNoticeTimer) {
+    window.clearTimeout(returnNoticeTimer);
+    returnNoticeTimer = 0;
+  }
+  const now = Date.now();
+  const live = returned.filter((c) => {
+    const queued = state.byId(c.id);
+    return !!queued && queued.eventId === c.eventId && typeof c.expiresAt === "number" && c.expiresAt > now;
+  });
+  if (live.length === 0) return;
+  const msg = $("arenaMsg");
+  if (busy || (!msg.hidden && msg.dataset.tone === "error")) {
+    returnNoticeTimer = window.setTimeout(() => {
+      returnNoticeTimer = 0;
+      noticeReturnedCards(live);
+    }, 1000);
+    return;
+  }
+  const first = live[0]!;
+  const deadline = first.expiresAt as number;
+  const chars = [...first.title.trim()];
+  const title = chars.length > 24 ? `${chars.slice(0, 23).join("")}…` : chars.join("");
+  const vars = { bot: resolveAgentDisplayName(first.botName), n: first.itemNumber, title, time: clockTime(deadline), more: live.length - 1 };
+  const text = live.length > 1 ? t("snooze.backMany", vars) : t("snooze.back", vars);
+  const onScreen = state.current()?.id === first.id;
+  fx.tone("undo");
+  fx.vibrate(8);
+  showMessage(text, "ok", Math.max(4000, deadline - now), onScreen ? undefined : {
+    label: t("snooze.backShow"),
+    run: () => {
+      if (!state.focusAsk(first.id, first.eventId)) return;
+      cancelActiveHold();
+      stopInlineAudio();
+      fx.lockTick();
+      render();
+    },
+  });
 }
 
 function snoozeCurrentCard(card: Card): void {
@@ -303,14 +369,13 @@ function snoozeCurrentCard(card: Card): void {
     return;
   }
   const until = snoozeStore.snooze(snoozeKey(card), now, ms);
-  state.setSnoozedIds(snoozeStore.activeIds());
-  scheduleSnoozeExpiry();
+  const returned = applySnoozes();
   fx.shelve();
   fx.vibrate(8);
-  const at = new Date(until);
-  const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+  const time = clockTime(until);
   showMessage(ms < SNOOZE_DURATION_MS ? t("snooze.hiddenUntilDeadline", { time }) : t("snooze.hidden"), "ok", 2800);
   render();
+  noticeReturnedCards(returned);
 }
 
 function restoreAllSnoozed(): void {
@@ -825,13 +890,14 @@ const navigation = initNavigator({
     }
     if (restore) {
       snoozeStore.restore(card);
-      state.setSnoozedIds(snoozeStore.activeIds());
-      scheduleSnoozeExpiry();
     }
+    // The card picked here is the one the owner brought back; only others that ran out are announced.
+    const returned = applySnoozes().filter((c) => c.id !== card.id);
     if (!state.focusAsk(card.id, card.eventId)) return false;
     cancelActiveHold();
     fx.lockTick();
     render();
+    noticeReturnedCards(returned);
     return true;
   },
 });
@@ -1819,8 +1885,8 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (delta.activeLeft) cancelActiveHold();
     }
     loaded = true;
-    state.setSnoozedIds(snoozeStore.activeIds());
-    scheduleSnoozeExpiry();
+    // A snooze that ran out while the timer could not fire (a frozen tab) still says the card is back.
+    const returned = applySnoozes();
     void loadLexicon();
     void chatUnread.refresh();
     const current = state.current();
@@ -1832,6 +1898,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     queueMicrotask(() => assetGuard.check());
     if (!state.current()) void refreshSummary(true);
     if (background && added.length) notifyArrival(fx, added);
+    noticeReturnedCards(returned);
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";
   } catch (e) {

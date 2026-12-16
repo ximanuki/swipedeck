@@ -46,6 +46,23 @@ export function isSnoozedBy(keys: ReadonlySet<string>, card: { id: string; event
   return keys.size > 0 && (keys.has(snoozeKey(card)) || keys.has(card.id));
 }
 
+/**
+ * Cards a snooze just let go of (hidden by `before`, not by `after`) whose deadline default is still
+ * ahead, soonest deadline first. These came back a minute before their deadline, often behind the card
+ * on screen, so the deck tells the owner (EVAL_421_U2_R3 P2-2).
+ */
+export function deadlineReturns<C extends { id: string; eventId?: string | undefined; expiresAt?: number | undefined; onTimeout?: unknown }>(
+  before: ReadonlySet<string>,
+  after: ReadonlySet<string>,
+  cards: readonly C[],
+  now = Date.now(),
+): C[] {
+  if (before.size === 0) return [];
+  return cards
+    .filter((c) => !!c.onTimeout && typeof c.expiresAt === "number" && c.expiresAt > now && isSnoozedBy(before, c) && !isSnoozedBy(after, c))
+    .sort((a, b) => (a.expiresAt as number) - (b.expiresAt as number));
+}
+
 /** Parses a raw JSON snooze map, retaining only finite future timestamps (> now). */
 export function parseSnoozeMap(raw: string | null | undefined, now = Date.now()): { map: SnoozeMap; pruned: boolean } {
   if (!raw) return { map: {}, pruned: false };

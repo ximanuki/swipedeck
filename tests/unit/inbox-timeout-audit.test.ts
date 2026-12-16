@@ -102,6 +102,22 @@ const R2_PHRASES = [
 ];
 const R2_FIELDS = ["detail", "label", "effect", "why"] as const;
 
+/**
+ * Re-audit R3 (EVAL_421_U2_R3 P2-1): phrasings that still applied with `reversible: true` (the first
+ * four on the real path, the rest in the check alone), and the 11 option fields the audit tried.
+ */
+const R3_PHRASES = [
+  "元に戻せなくなります", "一度消すと取り消せなくなる", "戻すことは不可能", "This isn't reversible", "This isn’t reversible",
+  "取り消しができなくなる", "後戻り不可", "やり直しはきかない", "取り返しが付かない", "二度と復元されない", "完全削除",
+  "is not recoverable", "deletes permanently", "cannot easily be undone", "irrevocable",
+];
+const R3_FIELDS = ["label", "detail", "effect", "agentDoes", "botDoes", "youDo", "why", "change", "pros", "cons", "effort"] as const;
+/** Phrasings that say it can be undone, or are unrelated, and must not stop the card. */
+const R3_NOT_IRREVERSIBLE = [
+  "戻せる", "元に戻せます", "取り消せます", "いつでも元に戻せる", "後で取り消しできる", "二度と聞きません", "下書きを完全に保存",
+  "reversible", "can be undone", "can easily be undone", "permanently stored", "not permanent",
+];
+
 /** Every way of writing "cannot be undone" from the audit table (EVAL_421_U2 P1-1), each as the recommended option. */
 const SAYS_IRREVERSIBLE: Array<[string, Json]> = [
   ["documented grammar + full stop", { label: "Publish", detail: "起きること: x ／ 戻せない（消える）。" }],
@@ -227,6 +243,46 @@ describe("P1-1: an option that says it cannot be undone is never applied at the 
     } as unknown as InboxAskView;
     expect(inboxHistoryRecord(view)!.summary).toBe("期限切れ・止める（推奨案が戻せるか不明なため適用せず）");
     expect(readableFor(view as never)).toContain("does not say it can be undone");
+  });
+});
+
+describe("R3 P2-1: the phrasings that still applied with reversible: true now stop, in every option field", () => {
+  test("saysIrreversible matches every R3 phrasing and none of the reversible ones", () => {
+    expect(R3_PHRASES.filter((p) => !saysIrreversible(p))).toEqual([]);
+    expect(R3_NOT_IRREVERSIBLE.filter((p) => saysIrreversible(p))).toEqual([]);
+  });
+  for (const field of R3_FIELDS) {
+    for (const marked of [false, true]) {
+      test(`${field}${marked ? " + reversible: true" : ""}: all ${R3_PHRASES.length} phrasings stop`, () => {
+        const clock = { now: T0 };
+        const box = memBox(clock);
+        try {
+          for (const phrase of R3_PHRASES) {
+            const option: Json = field === "label" ? { label: `本番DBを削除する（${phrase}）` } : { label: "本番DBを削除する", [field]: `全データが消える。${phrase}` };
+            if (marked) option.reversible = true;
+            const created = box.create({ title: `R3 ${field} ${phrase}`, question: "Go?", options: [option, SAFE], recommended: 0, timeoutSeconds: 10, onTimeout: "recommended" });
+            expect({ phrase, warnings: created.warnings }).toEqual({ phrase, warnings: [IRREVERSIBLE_WARNING] });
+            expect({ phrase, line: box.card(created.ask.id)!.onTimeout }).toEqual({ phrase, line: { action: "stop", instead: "irreversible" } });
+          }
+          clock.now += 10_000;
+          expect(box.sweepExpired()).toBe(R3_PHRASES.length);
+          const settled = box.list("cancelled");
+          expect(settled.length).toBe(R3_PHRASES.length);
+          for (const view of settled) {
+            expect(view.resolution!.answers).toBeUndefined();
+            expect(view.resolution!.appliedDefault).toEqual({ action: "stop", requested: "recommended", instead: "irreversible" });
+          }
+        } finally {
+          box.dispose();
+        }
+      });
+    }
+  }
+  test("reversible: true with a reversible wording still goes ahead", () => {
+    for (const phrase of R3_NOT_IRREVERSIBLE) {
+      const plan = timeoutPlan("recommended", [{ prompt: "Go?", options: [{ label: "Ship", reversible: true, cons: phrase }, SAFE], recommended: 0 }]);
+      expect({ phrase, action: plan.action }).toEqual({ phrase, action: "recommended" });
+    }
   });
 });
 

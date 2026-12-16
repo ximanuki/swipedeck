@@ -546,36 +546,48 @@ export interface TimeoutPlan {
  */
 export const IRREVERSIBLE_JA = new RegExp(
   [
-    // 取り消せない / 戻せません / もどせない / 消せない / やり直せない / 取り返せない
-    "(?:取り?消|取消|戻|もど|消|やり直|取り返)せ(?:ない|ません|ず)",
-    // 戻らない / 元に戻りません
-    "戻(?:らない|りません|らず)",
-    // 取り消しはできません / 元に戻すことはできません / 後戻りできない / ロールバックできない / 復元できない
-    "(?:取り?消し?|取消し?|元に戻す?|戻す?|もどす?|やり直し?|後戻り|ロールバック|復元|復旧|回復|元通りに)(?:する|す)?(?:こと|方法)?(?:は|が|も)?(?:でき|出来)(?:ない|ません|ず)",
+    // 取り消せない / 戻せません / もどせない / 消せない / やり直せない / 取り返せない / 元に戻せなくなります
+    "(?:取り?消|取消|戻|もど|消|やり直|取り返)せ(?:ない|なく|ません|ず)",
+    // 戻らない / 元に戻りません / 戻らなくなる
+    "戻(?:らない|らなく|りません|らず)",
+    // 取り消しはできません / 元に戻すことはできません / 後戻りできない / ロールバックできない / 復元できない / 取り消しができなくなる
+    "(?:取り?消し?|取消し?|元に戻す?|戻す?|もどす?|やり直し?|後戻り|ロールバック|復元|復旧|回復|元通りに)(?:する|す)?(?:こと|方法)?(?:は|が|も)?(?:でき|出来)(?:ない|なく|ません|ず)",
+    // 戻すことは不可能 / 取り消すのは不可能 / 復元することが不可能
+    "(?:元に戻す|戻す|もどす|取り消す|取消す|復元する|復旧する|やり直す|ロールバックする)(?:こと|の)(?:は|が|も)?不可能",
+    // やり直しはきかない / 後戻りは利かない
+    "(?:やり直し|後戻り|取り返し|取り消し)(?:は|が|も)?(?:きか|効か|利か)(?:ない|なく|ず)",
+    // 二度と復元されない / 二度と元に戻らない
+    "二度と(?:元に戻|戻|もど|復元|復旧|回復|取り戻|取り消|やり直)",
     // 戻す方法はない / 取り消す方法がありません
     "(?:元に戻す|戻す|もどす|取り消す|復元する|やり直す)方法(?:は|が|も)?(?:ない|ありません|なし)",
     // 取り消し不能 / 復元は不可 / 復元不可
-    "(?:取り?消し?|取消し?|復元|復旧|回復|ロールバック)(?:は|が)?(?:不可|不能)",
+    // 後戻り不可 / 取り消し不可能
+    "(?:取り?消し?|取消し?|復元|復旧|回復|ロールバック|後戻り|やり直し)(?:は|が)?(?:不可|不能)",
     "不可逆",
-    // 取り返しがつかない / 取り返しのつかない
-    "取り返し(?:が|の)?つか(?:ない|ず|ぬ)",
+    // 取り返しがつかない / 取り返しのつかない / 取り返しが付かない
+    "取り返し(?:が|の)?(?:つか|付か)(?:ない|なく|ず|ぬ)",
     // 永久に削除されます / 永久削除 / 完全に削除される
     "永久(?:に)?(?:削除|消去|消え|消し|失わ)",
     "完全に(?:削除|消去|消え|消し|失わ)",
+    "完全(?:削除|消去)",
   ].join("|"),
 );
 export const IRREVERSIBLE_EN = new RegExp(
   [
     "\\birreversibl(?:e|y)\\b",
-    "\\bnot reversible\\b",
+    // not reversible / isn't reversible / is not recoverable / not undoable
+    "(?:\\bnot|n't) (?:reversible|recoverable|undoable|revertible|restorable)\\b",
+    "\\birrevocabl(?:e|y)\\b",
     "\\bnon-?reversible\\b",
     // cannot be undone / can't be reverted / could not be undone / cannot undo / unable to restore
-    "\\b(?:cannot|can't|can not|could not|couldn't|won't|will not|unable to|is not able to|isn't able to)(?: be)? (?:undone|undo|reverted|revert|restored|restore|reversed|reverse|rolled back|roll back|recovered|recover|retrieved|retrieve)\\b",
+    "\\b(?:cannot|can't|can not|could not|couldn't|won't|will not|unable to|is not able to|isn't able to)(?: (?:easily|ever|really|safely))?(?: be)?(?: (?:easily|ever|safely))? (?:undone|undo|reverted|revert|restored|restore|reversed|reverse|rolled back|roll back|recovered|recover|retrieved|retrieve)\\b",
     // not be recoverable / never be undone
     "\\b(?:not|never) be (?:recoverable|undone|restored|reverted|recovered|reversed)\\b",
     "\\b(?:un|non-?)recoverable\\b",
     // permanently deletes / permanent deletion / permanently removed
     "\\bpermanent(?:ly)? (?:delet|remov|eras|destroy|wip)",
+    // deletes permanently / removed permanently / is erased for good
+    "\\b(?:delet|remov|eras|destroy|wip)\\w* (?:permanently|forever|for good)\\b",
     "\\bno (?:undo|way back|going back|way to (?:undo|revert|restore|recover|roll back|reverse))\\b",
     "\\bone-way\\b",
     "\\bone way door\\b",

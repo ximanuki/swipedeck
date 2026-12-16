@@ -640,6 +640,33 @@ try {
   }
   console.log("  ✓ T10 an option name with no break opportunity wraps inside the card");
 
+  // T11 R3 P2-2: a card that "後で" brings back before its deadline lands behind the card on screen.
+  // The deck says it is back and offers to show it, without replacing the card in use.
+  await cancelAll(page).catch(() => {});
+  const backDeadline = Date.now() + 64_000;
+  const back = await postAsk({ ...weekly, title: "後で戻るカード", expiresAt: backDeadline, onTimeout: "recommended" });
+  expect(back.status === 201, `T11: accepted ${JSON.stringify(back.body)}`);
+  await waitCard(page, "後で戻るカード");
+  expect((await postAsk({ ...weekly, title: "手前のカード" })).status === 201, "T11: a second card");
+  await Bun.sleep(1_500);
+  await page.locator('#card [data-testid="card-snooze-btn"]').click();
+  await page.locator('#card [data-testid="card-title"]', { hasText: "手前のカード" }).waitFor({ timeout: 5_000 });
+  const backNotice = page.locator('[data-testid="arena-message"]', { hasText: "戻りました" });
+  await backNotice.waitFor({ timeout: Math.max(5_000, backDeadline - 60_000 - Date.now() + 3_000) });
+  const backText = (await backNotice.textContent()) ?? "";
+  const bd = new Date(backDeadline);
+  const backTime = `${bd.getHours()}:${String(bd.getMinutes()).padStart(2, "0")}`;
+  expect(backText.includes("「後で戻るカード」が戻りました。") && backText.includes(`期限は ${backTime} です。`), `T11: names the card and its deadline (got ${backText})`);
+  expect(((await page.locator('#card [data-testid="card-title"]').textContent()) ?? "").includes("手前のカード"), "T11: the card on screen stays");
+  checkBanner(await probeBanner(page), "T11");
+  await page.screenshot({ path: join(SHOTS, "snooze-back-notice-390.png"), animations: "disabled" });
+  const show = page.locator('[data-testid="arena-message-action"]');
+  expect((await show.textContent()) === "このカードを見る", `T11: a way to show it (got ${await show.textContent()})`);
+  await show.click();
+  await page.locator('#card [data-testid="card-title"]', { hasText: "後で戻るカード" }).waitFor({ timeout: 5_000 });
+  expect(await page.locator('[data-testid="arena-message"]').isHidden(), "T11: the notice closes when the card is shown");
+  console.log("  ✓ T11 a card back from 後で before its deadline is announced and one tap shows it");
+
   // T5
   const themes = [
     { name: "standard-light", design: "standard", query: "?design=standard&scheme=smoke&mode=light" },
