@@ -15,6 +15,7 @@ import {
 import { CHAT_WIRE_TEXT_MAX, ChatLog, messageView, type ChatRow } from "./chat-log";
 import type { GenericInbox } from "./inbox";
 import { chatReference, parseJson, type OrcaAdapter, type RunResult, type Runner } from "./orca-adapter";
+import { datesBefore } from "./chat-reply-repair";
 import { checkRequestId } from "./providers/registry";
 
 export interface Destination {
@@ -26,6 +27,10 @@ export interface Destination {
 }
 function digest(...parts: string[]) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+}
+/** The id of the first follow-up bubble under an owner message (the one every version knows). */
+export function followUpBubbleId(channel: string, parentId: string): string {
+  return digest("agent-reply-more", channel, parentId);
 }
 
 export function messageText(value: unknown): string {
@@ -448,13 +453,11 @@ export class OrcaChats {
    * `orca agent read` gives no ID and no time per reply, so a reply is known by its place: the owner
    * message its turn was matched to, and its position among that turn's replies. Each bubble records
    * the replies it holds (`replySpan`) and a later sync, after a restart too, only places the replies
-   * after them, never the same reply twice. A bubble is dated when the bot said its replies, as far
-   * as Orca tells: Orca's last activity time (`saidAt`, with its preview `said`) for the journal's
-   * latest reply, and never later than the owner's next message the journal shows after the turn
-   * (see `replyTime`).
+   * after them, never the same reply twice. A new bubble is dated when it arrived, at the end of the
+   * chat, unless the journal proves it older than a reply already shown here (see below).
    */
   async sync(
-    agent: string, route: Destination, log: ChatLog, opts: { unseenSaid?: string; said?: string; saidAt?: number } = {},
+    agent: string, route: Destination, log: ChatLog, opts: { unseenSaid?: string; saidAt?: number } = {},
   ): Promise<{ working: boolean }> {
     if (!route.chatId) return { working: false };
     const channelKey = route.channel.key;
@@ -535,20 +538,17 @@ export class OrcaChats {
     const now = this.now();
     const lastTurn = turns.at(-1);
     const lastReply = lastTurn ? allTexts(lastTurn).at(-1) : undefined;
-    // Orca's last activity time dates the journal's latest reply, when its preview is that reply.
-    const saidAt = opts.saidAt !== undefined && Number.isFinite(opts.saidAt) && !!opts.said && !!lastReply &&
-      saidPreviews(lastReply, opts.said) ? Math.min(opts.saidAt, now) : undefined;
     const updates = new Map<string, ChatRow>();
     const current = (id: string) => updates.get(id) ?? log.find(id);
     // One bot bubble: attachments swapped for their cards, the raw text kept only when they were.
-    const replyRow = (parent: ChatRow, id: string, texts: string[], from: number, at: number): ChatRow => {
+    const replyRow = (parent: ChatRow, id: string, texts: string[], from: number): ChatRow => {
       const shown = texts.slice(from);
       const rawReply = shown.join(REPLY_JOIN);
       const extracted = extractBotReplyAttachments(rawReply, this.replyAttachments);
       const replyAttachments = extracted.attachments.length ? extracted.attachments : undefined;
       return {
         id, role: "agent", agent, channel: parent.channel, title: parent.title,
-        replyTo: parent.id, source: "orca", text: extracted.text, at, status: "received",
+        replyTo: parent.id, source: "orca", text: extracted.text, at: now, status: "received",
         replySpan: { from, count: shown.length },
         ...(replyAttachments ? { attachments: replyAttachments } : {}),
         ...(extracted.hadReplacements ? { wireText: rawReply.slice(0, CHAT_WIRE_TEXT_MAX) } : {}),
@@ -567,13 +567,12 @@ export class OrcaChats {
       return count;
     };
     const placedTurns = new Set<AgentTurn>();
-    for (const { parent, turn, primaryTexts } of answered) {
+    // New bubbles that reached the end of the chat are dated in the journal's order from now on.
+    let freshAt = now;
+    for (const { parent, turn, primaryTexts } of [...answered].sort((x, y) => x.turn.userIndex - y.turn.userIndex)) {
       const texts = allTexts(turn);
-      // The owner's next message in the journal after this turn: the bot said these replies before it.
-      let nextOwnerAt = Number.POSITIVE_INFINITY;
-      for (const [index, owner] of turnOwner) if (index > turn.userIndex) nextOwnerAt = Math.min(nextOwnerAt, owner.at);
-      const at = (after: number, holdsLatest: boolean) =>
-        replyTime({ after, now, nextOwnerAt, saidAt: turn === lastTurn ? saidAt : undefined, holdsLatest });
+      const fresh: ChatRow[] = [];
+      let anchorAt = parent.at;
 
       const primaryId = digest("agent-reply", channelKey, parent.id);
       let prev = current(primaryId);
@@ -581,15 +580,15 @@ export class OrcaChats {
       if (!prev) {
         if (!primaryTexts) continue;
         const count = primaryTexts.length;
-        prev = replyRow(parent, primaryId, texts.slice(0, count), 0, at(parent.at, count === texts.length));
-        updates.set(primaryId, prev);
+        prev = replyRow(parent, primaryId, texts.slice(0, count), 0);
+        fresh.push(prev);
         from = count;
       } else {
         const count = spanOf(prev, texts, 0);
         if (count === null) continue;
         from = count;
+        anchorAt = prev.at;
       }
-      if (parent.status !== "received") updates.set(parent.id, { ...parent, status: "received" });
 
       // Replies the bubbles do not hold yet (a reply sent again after Orca mail cut in, or the rest of
       // a turn after its first bubble was saved) go into one more bubble under the message. The first
@@ -600,14 +599,32 @@ export class OrcaChats {
         const count = spanOf(row, texts, from);
         if (count === null) { known = false; break; }
         from += count;
-        prev = row;
+        anchorAt = row.at;
         id = digest("agent-reply-more", channelKey, parent.id, String(from));
       }
-      if (!known || from > texts.length) continue;
-      if (from < texts.length) {
-        updates.set(id, replyRow(parent, id, texts, from, at(prev.at, true)));
+      if (known && from < texts.length) fresh.push(replyRow(parent, id, texts, from));
+      if (known && from <= texts.length) placedTurns.add(turn);
+      if (parent.status !== "received") updates.set(parent.id, { ...parent, status: "received" });
+      if (!fresh.length) continue;
+
+      // A reply found only after a later message of the owner's was already answered here belongs
+      // before that message: the journal shows the bot said it first. It is dated back (still new to
+      // the owner, see `placedAt`). Any other new reply is dated when it arrived, at the end.
+      let laterOwnerAt = Number.POSITIVE_INFINITY;
+      let laterAnswered = false;
+      for (const [index, owner] of turnOwner) {
+        if (index <= turn.userIndex) continue;
+        laterOwnerAt = Math.min(laterOwnerAt, owner.at);
+        if (log.find(digest("agent-reply", channelKey, owner.id))) laterAnswered = true;
       }
-      placedTurns.add(turn);
+      const dates = laterAnswered && Number.isFinite(laterOwnerAt)
+        ? datesBefore(anchorAt, laterOwnerAt, fresh.length)
+        : fresh.map((_, i) => Math.max(anchorAt + 1 + i, freshAt + i));
+      fresh.forEach((row, i) => {
+        const at = dates[i]!;
+        updates.set(row.id, { ...row, at, ...(at < now ? { placedAt: now } : {}) });
+      });
+      if (!laterAnswered) freshAt = dates.at(-1)! + 1;
     }
     log.save(...updates.values());
     // The journal's latest bot reply is the last reply of its last turn; remember it when that turn
@@ -619,24 +636,6 @@ export class OrcaChats {
     }
     return { working };
   }
-}
-
-/**
- * When a new reply bubble is dated. `orca agent read` gives no time per reply, so the bubble takes
- * the best time Orca does give, within what the journal proves:
- * - after `after` (its message, or the bubble before it under the same message);
- * - before the owner's next message the journal shows after this turn (`nextOwnerAt`): the bot said
- *   these replies before that message reached it;
- * - for the bubble that holds the journal's latest reply (`holdsLatest`), Orca's last activity time
- *   (`saidAt`, only when its preview is that reply); every other bubble of that turn is before it.
- * Otherwise it is the time the reply was read (`now`): for a turn still going on, about when it was
- * said, as the chat is read every few seconds while a reply is awaited.
- */
-export function replyTime(o: { after: number; now: number; nextOwnerAt: number; saidAt?: number; holdsLatest: boolean }): number {
-  let latest = o.nextOwnerAt - 1;
-  if (o.saidAt !== undefined && !o.holdsLatest) latest = Math.min(latest, o.saidAt - 1);
-  const guess = o.saidAt !== undefined && o.holdsLatest ? o.saidAt : o.now;
-  return Math.max(o.after + 1, Math.min(guess, latest));
 }
 
 // Inbox agents opt in by polling a named channel. Merely submitting an ask never

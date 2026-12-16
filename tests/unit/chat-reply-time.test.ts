@@ -2,16 +2,21 @@
 // bot had said hours before (after Orca mail, or after Orca's automatic resume) at the time they were
 // read, at the end of the chat, so the owner saw a question the bot had asked once "asked again".
 // `orca agent read` gives no ID and no time per reply: a reply is known by its place in its turn
-// (`replySpan`), and a bubble is dated by Orca's last activity time and the journal's order.
+// (`replySpan`). A new reply is dated when it arrived; only a reply the journal proves older than one
+// already shown is dated back, and it still counts as new to the owner (`placedAt`).
 import { describe, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server";
-import { replyTime, type RawAgentReadEntry } from "../../src/server/agent-channels";
+import { followUpBubbleId, type RawAgentReadEntry } from "../../src/server/agent-channels";
 import { ChatLog, type ChatRow } from "../../src/server/chat-log";
-import { misdatedReplies, repairReplyTimes, undoReplyTimeRepair, type ReplyTimeRepairRecord } from "../../src/server/chat-reply-repair";
+import {
+  datesBefore, mergeFollowUps, misdatedReplies, repairFiles, repairReplyTimes, undoReplyTimeRepair, type ReplyTimeRepairRecord,
+} from "../../src/server/chat-reply-repair";
+import { runChatRepair } from "../../src/cli/chat-repair";
+import { computeChatUnread } from "../../src/shared/chat-unread";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import type { RunResult } from "../../src/server/orca-adapter";
 import { ORCA_RESUME_PROMPT, type AgentThread } from "../../src/shared/agent-chat";
@@ -79,7 +84,7 @@ function tmpLedger(rows: ChatRow[]) {
   return { dir, historyPath, ledger: historyPath + ".messages" };
 }
 
-function start(historyPath: string, chat: { lastSaid: string; lastActivityAt: number }, entries: RawAgentReadEntry[]) {
+function start(historyPath: string, chat: { lastSaid: string; lastActivityAt: number }, entries: RawAgentReadEntry[], state = "done") {
   const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
   const app = createApp({
     demoMode: false, liveEnabled: true, demoShareEnabled: false, providers: "all", publicUrl: null,
@@ -91,7 +96,7 @@ function start(historyPath: string, chat: { lastSaid: string; lastActivityAt: nu
         case "bot list": return ok({ bots: [{ id: "bot-1", name: AGENT, paused: false }] });
         case "bot chats": return ok({ bot: AGENT, chats: [{ id: CHAT, title: "Home", home: true, lastAsked: "", ...chat }] });
         case "bot item": return ok({ items: [], counts: {} });
-        case "agent read": return ok({ orcaSessionId: args[2], kind: "chat", state: "done", entries });
+        case "agent read": return ok({ orcaSessionId: args[2], kind: "chat", state, entries });
         default: throw new Error("unexpected CLI: " + args.join(" "));
       }
     },
@@ -109,13 +114,15 @@ function start(historyPath: string, chat: { lastSaid: string; lastActivityAt: nu
 
 const ledgerRows = (path: string) => (JSON.parse(readFileSync(path, "utf8")) as { rows: ChatRow[] }).rows;
 
+/** Unread replies in the test channel for a read mark at `readAt`. */
+const unreadAfter = (rows: ChatRow[], readAt: number) => computeChatUnread(rows, { [CHANNEL]: readAt }).totalUnread;
+
 describe("a restart with replies said hours ago (the 08:02 report)", () => {
-  test("each reply is placed once, in the journal's order, dated by Orca, never by the read", async () => {
+  test("each reply is placed once; one already passed by is dated back yet still new to the owner", async () => {
     const T = Date.now() - 7 * 60 * MIN;
     const { rows, handoff, what, tap, yes } = ledgerBefore(T);
     const { historyPath, ledger } = tmpLedger(rows);
-    const doneAt = T + 5 * 60 * MIN; // Orca's last activity: when the bot said the last #420 report
-    const chat = { lastSaid: DONE, lastActivityAt: doneAt };
+    const chat = { lastSaid: DONE, lastActivityAt: T + 5 * 60 * MIN };
     const startedAt = Date.now();
     const t = await start(historyPath, chat, journalOfTheNight()).thread();
 
@@ -132,20 +139,21 @@ describe("a restart with replies said hours ago (the 08:02 report)", () => {
       ["agent", REBUILT + "\n\n" + DONE],
     ]);
     const at = (text: string) => t.messages.find((m) => m.text === text)!.at;
-    // The handoff's reply came before the owner's next message; the question after mail came before
-    // the owner's "yes" (which answered it).
+    // The journal proves these were said before the owner's next message, which is answered here.
     expect(at(HANDOFF_REPLY)).toBe(what.at - 1);
     expect(at(QUESTION)).toBe(yes.at - 1);
-    expect(at(QUESTION)).toBeGreaterThan(at(TAP_REPLY));
-    // The latest reply is dated by Orca's last activity time.
-    expect(at(REBUILT + "\n\n" + DONE)).toBe(doneAt);
-    // Nothing is dated by the read.
-    expect(t.messages.every((m) => m.at < startedAt)).toBe(true);
+    // The last turn's new reply arrived now: dated now, at the end.
+    expect(at(REBUILT + "\n\n" + DONE)).toBeGreaterThanOrEqual(startedAt);
     // The question is in the chat once, and the preview does not show the last reply again.
     expect(t.messages.filter((m) => m.text.includes("追加しましょうか")).length).toBe(1);
     expect(t.recent?.said).toBeUndefined();
-    // Each bubble records which replies of its turn it holds.
+    // All three are new to an owner who last read the chat before the restart.
     const saved = ledgerRows(ledger);
+    expect(unreadAfter(saved, startedAt - 1)).toBe(3);
+    const backdated = saved.filter((r) => r.placedAt !== undefined);
+    expect(backdated.map((r) => r.text).sort()).toEqual([HANDOFF_REPLY, QUESTION].sort());
+    expect(backdated.every((r) => r.placedAt! >= startedAt && r.placedAt! > r.at)).toBe(true);
+    // Each bubble records which replies of its turn it holds.
     expect(saved.find((r) => r.id === digest("agent-reply", CHANNEL, handoff.id))?.replySpan).toEqual({ from: 0, count: 1 });
     expect(saved.find((r) => r.id === digest("agent-reply-more", CHANNEL, tap.id))?.replySpan).toEqual({ from: 1, count: 1 });
     expect(saved.find((r) => r.id === digest("agent-reply-more", CHANNEL, yes.id))?.replySpan).toEqual({ from: 1, count: 2 });
@@ -165,21 +173,67 @@ describe("a restart with replies said hours ago (the 08:02 report)", () => {
     expect(readFileSync(ledger, "utf8")).toBe(saved);
   });
 
-  test("a later reply after mail is a new bubble with only that reply, dated by Orca", async () => {
+  test("a later reply after mail is a new bubble with only that reply, at the end", async () => {
     const T = Date.now() - 7 * 60 * MIN;
     const { historyPath } = tmpLedger(ledgerBefore(T).rows);
     const entries = journalOfTheNight();
-    const chat = { lastSaid: DONE, lastActivityAt: T + 5 * 60 * MIN };
-    await start(historyPath, chat, entries).thread();
+    const first = await start(historyPath, { lastSaid: DONE, lastActivityAt: T + 5 * 60 * MIN }, entries).thread();
     const later = "#420 の公開版も、手元の本番と同じ中身になりました。";
     entries.push(mail("WORKER-420"), bot(later));
-    const laterAt = T + 6 * 60 * MIN;
-    const t = await start(historyPath, { lastSaid: later, lastActivityAt: laterAt }, entries).thread();
-    expect(t.messages.slice(-3).map((m) => [m.text, m.at])).toEqual([
-      [YES_REPLY, T + 28 * MIN + 16_000],
-      [REBUILT + "\n\n" + DONE, T + 5 * 60 * MIN],
-      [later, laterAt],
-    ]);
+    const before = Date.now();
+    const t = await start(historyPath, { lastSaid: later, lastActivityAt: before }, entries).thread();
+    expect(t.messages.slice(0, -1)).toEqual(first.messages);
+    expect(t.messages.at(-1)!.text).toBe(later);
+    expect(t.messages.at(-1)!.at).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe("the owner sends again before the bot answers (audit case A)", () => {
+  test("the reply that arrives afterwards is dated when it arrived, after both messages, and is unread", async () => {
+    const T = Date.now() - 10 * MIN;
+    const m1 = ownerRow("一つ目の質問", T, "accepted");
+    const m2 = ownerRow("二つ目の質問（答えを待たずに送った）", T + MIN, "accepted");
+    const { historyPath, ledger } = tmpLedger([m1, m2]);
+    const now = Date.now();
+    const t = await start(historyPath, { lastSaid: "一つ目の答え", lastActivityAt: now }, [user(m1.text), bot("一つ目の答え"), user(m2.text)]).thread();
+    expect(t.messages.map((m) => m.text)).toEqual([m1.text, m2.text, "一つ目の答え"]);
+    const reply = ledgerRows(ledger).find((r) => r.text === "一つ目の答え")!;
+    expect(reply.at).toBeGreaterThanOrEqual(now);
+    expect(reply.placedAt).toBeUndefined();
+    // The owner had the chat open at T+2 min: the reply is still new.
+    expect(unreadAfter(ledgerRows(ledger), T + 2 * MIN)).toBe(1);
+  });
+});
+
+describe("two new bubbles under one message in one sync (audit case B)", () => {
+  test("arriving at the end: in the journal's order, never at the same time as a message", async () => {
+    const T = Date.now() - 10 * MIN;
+    const m1 = ownerRow("一つ目の質問", T, "accepted");
+    const m2 = ownerRow("二つ目の質問", T + MIN, "accepted");
+    const { historyPath, ledger } = tmpLedger([m1, m2]);
+    const entries = [user(m1.text), bot("答え A"), mail("XBR"), bot("メールのあとの答え B"), user(m2.text), bot("二つ目の答え C")];
+    const t = await start(historyPath, { lastSaid: "二つ目の答え C", lastActivityAt: Date.now() }, entries).thread();
+    const ats = t.messages.map((m) => m.at);
+    expect(new Set(ats).size).toBe(ats.length);
+    expect([...ats].sort((a, b) => a - b)).toEqual(ats);
+    expect(t.messages.map((m) => m.text)).toEqual([m1.text, m2.text, "答え A", "メールのあとの答え B", "二つ目の答え C"]);
+    expect(unreadAfter(ledgerRows(ledger), T + 2 * MIN)).toBe(3);
+  });
+
+  test("dated back before the next message: both before it, in order, and both unread", async () => {
+    const T = Date.now() - 10 * MIN;
+    const m1 = ownerRow("一つ目の質問", T, "accepted");
+    const m2 = ownerRow("二つ目の質問", T + MIN);
+    const c = replyRow(m2, "二つ目の答え C", m2.at + 5_000);
+    const { historyPath, ledger } = tmpLedger([m1, m2, c]);
+    const entries = [user(m1.text), bot("答え A"), mail("XBR"), bot("メールのあとの答え B"), user(m2.text), bot(c.text)];
+    const t = await start(historyPath, { lastSaid: c.text, lastActivityAt: c.at }, entries).thread();
+    expect(t.messages.map((m) => m.text)).toEqual([m1.text, "答え A", "メールのあとの答え B", m2.text, c.text]);
+    const at = (text: string) => t.messages.find((m) => m.text === text)!.at;
+    expect(at("答え A")).toBe(m2.at - 2);
+    expect(at("メールのあとの答え B")).toBe(m2.at - 1);
+    // The owner had read up to C; A and B reached the ledger only now, so both are new.
+    expect(unreadAfter(ledgerRows(ledger), c.at)).toBe(2);
   });
 });
 
@@ -196,8 +250,11 @@ describe("bubbles saved before #406's follow-ups, and after them", () => {
     expect(t.messages.filter((m) => m.text === QUESTION).map((m) => m.at)).toEqual([yes.at - 1]);
     expect(t.messages.map((m) => m.text).filter((x) => x === TAP_REPLY || x === QUESTION).length).toBe(2);
     const saved = ledgerRows(ledger);
+    const question = saved.find((r) => r.id === digest("agent-reply-more", CHANNEL, tap.id))!;
+    expect(question.replySpan).toEqual({ from: 1, count: 1 });
+    // Moved back, it keeps when it was first placed: as new to the owner as it was before.
+    expect(question.placedAt).toBe(misdated);
     expect(saved.find((r) => r.id === digest("agent-reply", CHANNEL, tap.id))?.replySpan).toEqual({ from: 0, count: 1 });
-    expect(saved.find((r) => r.id === digest("agent-reply-more", CHANNEL, tap.id))?.replySpan).toEqual({ from: 1, count: 1 });
     expect(saved.some((r) => r.id === digest("agent-reply-more", CHANNEL, tap.id, "2"))).toBe(false);
   });
 
@@ -230,19 +287,12 @@ describe("bubbles saved before #406's follow-ups, and after them", () => {
   });
 });
 
-describe("replyTime", () => {
-  test("after its message, before the owner's next one, Orca's time for the latest reply", () => {
-    const base = { after: 1_000, now: 9_000, nextOwnerAt: Number.POSITIVE_INFINITY, holdsLatest: false };
-    // A turn still going on: the read time.
-    expect(replyTime(base)).toBe(9_000);
-    // Before the owner's next message in the journal.
-    expect(replyTime({ ...base, nextOwnerAt: 5_000 })).toBe(4_999);
-    // The latest reply takes Orca's last activity time; the replies before it come before that.
-    expect(replyTime({ ...base, saidAt: 7_000, holdsLatest: true })).toBe(7_000);
-    expect(replyTime({ ...base, saidAt: 7_000, holdsLatest: false })).toBe(6_999);
-    // Never at or before its own message.
-    expect(replyTime({ ...base, nextOwnerAt: 900 })).toBe(1_001);
-    expect(replyTime({ ...base, saidAt: 500, holdsLatest: true })).toBe(1_001);
+describe("datesBefore", () => {
+  test("in order, the last just before the next message, never at or before the bubble before", () => {
+    expect(datesBefore(1_000, 5_000, 1)).toEqual([4_999]);
+    expect(datesBefore(1_000, 5_000, 3)).toEqual([4_997, 4_998, 4_999]);
+    // No room: after the bubble before, in order.
+    expect(datesBefore(4_998, 5_000, 3)).toEqual([4_999, 5_000, 5_001]);
   });
 });
 
@@ -276,6 +326,26 @@ describe("repairing bubbles already dated by the read", () => {
     ]);
   });
 
+  test("two misdated bubbles under one message go before the next message, in order (P2-1)", () => {
+    const T = Date.now() - 60 * MIN;
+    const p = ownerRow("一つ目", T);
+    const q = ownerRow("二つ目", T + MIN);
+    const late = T + 30 * MIN;
+    const rows = [p, q, replyRow(q, "二つ目の答え", q.at + 5_000), replyRow(p, "答え A", late), replyRow(p, "答え B", late + 1, "")];
+    const fixes = misdatedReplies(rows);
+    expect(fixes.map((f) => f.after)).toEqual([q.at - 2, q.at - 1]);
+  });
+
+  test("only owner messages that reached the bot bound the repair (P2-3)", () => {
+    const T = Date.now() - 60 * MIN;
+    const p = ownerRow("一つ目", T);
+    const unsent = { ...ownerRow("届いていない", T + MIN, "accepted") };
+    const noTransport = { ...ownerRow("古い行", T + 2 * MIN), transport: undefined };
+    const r = ownerRow("三つ目", T + 3 * MIN);
+    const rows = [p, unsent, noTransport, r, replyRow(r, "三つ目の答え", r.at + 5_000), replyRow(p, "答え", T + 30 * MIN)];
+    expect(misdatedReplies(rows).map((f) => f.after)).toEqual([r.at - 1]);
+  });
+
   test("at start-up: a backup first, a record of every change, owner messages untouched, once", async () => {
     const T = Date.now() - 7 * 60 * MIN;
     const { rows, tap, yes, what, handoff } = nightAsLeftAt0802(T);
@@ -305,6 +375,8 @@ describe("repairing bubbles already dated by the read", () => {
       if (moved.has(r.id)) continue;
       expect(after.find((x) => x.id === r.id)?.at).toBe(r.at);
     }
+    // Moved bubbles are exactly as new to the owner as before the repair.
+    for (const readAt of [T, T + 6 * 60 * MIN, T + 6 * 60 * MIN + 5]) expect(unreadAfter(after, readAt)).toBe(unreadAfter(before, readAt));
     // The chat reads in order: the question before the owner's "yes", the handoff reply before "what".
     const texts = t.messages.map((m) => m.text);
     expect(texts.indexOf(QUESTION)).toBe(texts.indexOf(YES) - 1);
@@ -317,10 +389,10 @@ describe("repairing bubbles already dated by the read", () => {
     await start(historyPath, chat, journal).thread();
     expect(readdirSync(dir).filter((f) => f.startsWith("history.json.messages.bak-")).length).toBe(1);
 
-    // The record puts every time back.
+    // The record puts every time back, byte for byte.
     const log = new ChatLog(ledger);
     expect(undoReplyTimeRepair(log, record)).toBe(2);
-    for (const f of record.fixes) expect(log.find(f.id)?.at).toBe(f.before);
+    expect(readFileSync(ledger, "utf8")).toBe(original);
   });
 
   test("when the backup cannot be made, the ledger is left as it was", () => {
@@ -334,5 +406,82 @@ describe("repairing bubbles already dated by the read", () => {
     expect(() => repairReplyTimes(log, ledger, () => 0)).toThrow();
     expect(readFileSync(ledger, "utf8")).toBe(original);
     expect(existsSync(`${ledger}.reply-times-${stamp}.json`)).toBe(false);
+  });
+});
+
+describe("swipedeck chat-repair (P2-2)", () => {
+  async function repairedLedger() {
+    const T = Date.now() - 7 * 60 * MIN;
+    const { rows, what, handoff } = ledgerBefore(T);
+    handoff.status = "received";
+    rows.push(replyRow(handoff, HANDOFF_REPLY, T + 6 * 60 * MIN));
+    const files = tmpLedger(rows);
+    const original = readFileSync(files.ledger, "utf8");
+    const record = repairReplyTimes(new ChatLog(files.ledger), files.ledger)!;
+    expect(record.fixes.length).toBe(1);
+    return { ...files, original, record, what };
+  }
+  const run = async (args: string[], flags: Record<string, string | true>, running = false) => {
+    const lines: string[] = [];
+    const code = await runChatRepair(args, flags, { out: (l) => lines.push(l), serverRunning: async () => running });
+    return { code, text: lines.join("\n") };
+  };
+
+  test("list, then undo from the record (refused while the server runs)", async () => {
+    const { ledger, original } = await repairedLedger();
+    const listed = await run(["list"], { ledger });
+    expect(listed.code).toBe(0);
+    expect(listed.text).toContain("backups (1)");
+    expect(listed.text).toContain("(1 change(s))");
+    const record = repairFiles(ledger).records[0]!;
+    const refused = await run(["undo", record], { ledger }, true);
+    expect(refused.code).toBe(1);
+    expect(refused.text).toContain("server is running");
+    const undone = await run(["undo", record], { ledger });
+    expect(undone.code).toBe(0);
+    expect(undone.text).toContain("put back 1 of 1");
+    expect(readFileSync(ledger, "utf8")).toBe(original);
+  });
+
+  test("clean shows what it would remove, removes only with --yes, and can keep the newest", async () => {
+    const { ledger } = await repairedLedger();
+    expect(repairFiles(ledger).backups.length).toBe(1);
+    const dry = await run(["clean"], { ledger });
+    expect(dry.text).toContain("would remove 2 file(s)");
+    expect(repairFiles(ledger).backups.length).toBe(1);
+    const kept = await run(["clean"], { ledger, keep: "1", yes: true });
+    expect(kept.text).toBe("nothing to remove");
+    const removed = await run(["clean"], { ledger, yes: true });
+    expect(removed.text).toBe("removed 2 file(s)");
+    expect(repairFiles(ledger)).toEqual({ backups: [], records: [] });
+    expect(existsSync(ledger)).toBe(true);
+  });
+});
+
+describe("before a rollback to an older SWIPEDECK (P2-4)", () => {
+  test("merge-follow-ups joins later follow-up bubbles into the first, as the older version keeps them", async () => {
+    const T = Date.now() - 7 * 60 * MIN;
+    const { historyPath, ledger } = tmpLedger(ledgerBefore(T).rows);
+    const entries = journalOfTheNight();
+    await start(historyPath, { lastSaid: DONE, lastActivityAt: T + 5 * 60 * MIN }, entries).thread();
+    const later = "#420 の公開版も、手元の本番と同じ中身になりました。";
+    entries.push(mail("WORKER-420"), bot(later));
+    await start(historyPath, { lastSaid: later, lastActivityAt: Date.now() }, entries).thread();
+    const yes = ledgerRows(ledger).find((r) => r.text === YES)!;
+    const ids = (rows: ChatRow[]) => rows.filter((r) => r.replyTo === yes.id).map((r) => r.id);
+    expect(ids(ledgerRows(ledger)).length).toBe(3);
+
+    const lines: string[] = [];
+    const code = await runChatRepair(["merge-follow-ups"], { ledger }, { out: (l) => lines.push(l), serverRunning: async () => false });
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain("joined 1 follow-up bubble(s)");
+    const rows = ledgerRows(ledger);
+    expect(ids(rows)).toEqual([digest("agent-reply", CHANNEL, yes.id), followUpBubbleId(CHANNEL, yes.id)]);
+    // The older version writes `agent-reply-more` as every reply after the first bubble's: the same
+    // text, so it has nothing to place again.
+    expect(rows.find((r) => r.id === followUpBubbleId(CHANNEL, yes.id))!.text).toBe([REBUILT, DONE, later].join("\n\n"));
+    expect(repairFiles(ledger).backups.length).toBe(1);
+    // Nothing more to join the second time.
+    expect(mergeFollowUps(new ChatLog(ledger), ledger, followUpBubbleId).merged).toBe(0);
   });
 });

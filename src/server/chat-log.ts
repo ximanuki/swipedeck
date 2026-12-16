@@ -37,6 +37,12 @@ export interface ChatRow extends ChatMessage {
    * Later syncs place replies by this position, never by comparing texts again.
    */
   replySpan?: ReplySpan;
+  /**
+   * Server-only. When a reply bubble reached the ledger, set only when that is later than `at` (a
+   * reply found after the owner had moved on, dated back to where it belongs). Unread counts use
+   * the later of the two, so a reply dated back is still new to the owner.
+   */
+  placedAt?: number;
 }
 
 export interface ReplySpan { from: number; count: number }
@@ -72,6 +78,7 @@ const isRow = (r: ChatRow) =>
   (r.priorMatches === undefined || (typeof r.priorMatches === "number" && Number.isInteger(r.priorMatches) && r.priorMatches >= 0)) &&
   (r.wireText === undefined || (typeof r.wireText === "string" && r.wireText.length <= CHAT_WIRE_TEXT_MAX)) &&
   (r.replySpan === undefined || isReplySpan(r.replySpan)) &&
+  (r.placedAt === undefined || (typeof r.placedAt === "number" && Number.isFinite(r.placedAt))) &&
   (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta)));
 
 export function messageView({id, text, at, role, status, attachments}: ChatRow): ChatMessage {
