@@ -15,7 +15,7 @@ import { remainingParts } from "../../src/client/feature-utils";
 import { createMcpHandler } from "../../src/mcp/protocol";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { createApp, type App, type AppOptions } from "../../src/server/index";
-import { GenericInbox, timeoutPlan, type InboxChange } from "../../src/server/inbox";
+import { GenericInbox, INBOX_TIMEOUT_GRACE_MS, timeoutPlan, type InboxChange } from "../../src/server/inbox";
 import { inboxHistoryRecord } from "../../src/server/providers/inbox-provider";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
@@ -104,9 +104,11 @@ describe("AC1: past the deadline the agent reads 'expired' and the applied defau
       const created = (await res.json()) as Json;
       expect(created.warnings).toEqual([]);
       expect(created.ask.onTimeout).toBe("recommended");
-      // Before the deadline nothing happens.
+      // Before the deadline nothing happens; nor in the grace after it (a last-moment answer may still arrive).
       expect(app.inbox!.sweepExpired(Date.now() + 30_000)).toBe(0);
-      expect(app.inbox!.sweepExpired(Date.now() + 61_000)).toBe(1);
+      expect(app.inbox!.sweepExpired(Date.now() + 61_000)).toBe(0);
+      expect(created.ask.defaultAt).toBe(created.ask.expiresAt + INBOX_TIMEOUT_GRACE_MS);
+      expect(app.inbox!.sweepExpired(Date.now() + 61_000 + INBOX_TIMEOUT_GRACE_MS)).toBe(1);
       const got = (await (await inboxReq(app, "GET", `/api/inbox/asks/${created.id}`)).json()) as Json;
       expect(got.ask.status).toBe("answered");
       const r = got.ask.resolution;
@@ -150,19 +152,51 @@ describe("AC1: past the deadline the agent reads 'expired' and the applied defau
     }
   });
 
-  test("the background timer settles the ask by itself (no read needed)", async () => {
-    const box = new GenericInbox({ storePath: null, register: () => null });
+  test("the background timer settles the ask by itself (no read needed); recommended waits out the grace", async () => {
+    // The clock can be moved ahead after creation; the next create re-arms the timer from it.
+    let offset = 0;
+    const box = new GenericInbox({ storePath: null, register: () => null, now: () => Date.now() + offset });
     try {
       // expiresAt is raised to now + 5 s at least; read nothing until the timer fired.
-      const a = box.create({ ...REC_ASK, expiresAt: Date.now() + 5_000, onTimeout: "recommended" }).ask;
-      const statusNow = () => (box as unknown as { asks: Map<string, { status: string }> }).asks.get(a.id)!.status;
+      const stop = box.create({ ...REC_ASK, title: "Stop", expiresAt: Date.now() + 5_000, onTimeout: "stop" }).ask;
+      const rec = box.create({ ...REC_ASK, title: "Rec", expiresAt: Date.now() + 5_000, onTimeout: "recommended" }).ask;
+      const statusOf = (id: string) => (box as unknown as { asks: Map<string, { status: string }> }).asks.get(id)!.status;
       const end = Date.now() + 8_000;
-      while (statusNow() === "pending" && Date.now() < end) await Bun.sleep(50);
-      expect(statusNow()).toBe("answered");
+      while (statusOf(stop.id) === "pending" && Date.now() < end) await Bun.sleep(50);
+      expect(statusOf(stop.id)).toBe("cancelled");
+      // At the deadline the recommended one is still open for the owner's last-moment answer.
+      expect(statusOf(rec.id)).toBe("pending");
+      // Jump past most of the grace; arming again (a create with a default) uses the new time.
+      offset = INBOX_TIMEOUT_GRACE_MS - 1_000;
+      box.create({ ...REC_ASK, title: "Re-arm", timeoutSeconds: 600, onTimeout: "stop" });
+      const end2 = Date.now() + 4_000;
+      while (statusOf(rec.id) === "pending" && Date.now() < end2) await Bun.sleep(50);
+      expect(statusOf(rec.id)).toBe("answered");
     } finally {
       box.dispose();
     }
-  }, 12_000);
+  }, 15_000);
+
+  test("an answer that arrives in the grace after the deadline wins over the recommended default", () => {
+    const clock = { now: T0 };
+    const box = memBox(clock);
+    try {
+      const a = box.create({ ...REC_ASK, timeoutSeconds: 10, onTimeout: "recommended" }).ask;
+      clock.now += 10_000 + 4_000;
+      expect(box.sweepExpired()).toBe(0);
+      const card = box.card(a.id)!;
+      box.decide({ cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, direction: "left", mode: "live", confirmLive: true });
+      const view = box.get(a.id)!;
+      expect(view.status).toBe("answered");
+      expect(view.resolution!.reason).toBeUndefined();
+      expect(view.resolution!.answers![0]!.label).toBe("A");
+      clock.now += INBOX_TIMEOUT_GRACE_MS;
+      expect(box.sweepExpired()).toBe(0);
+      expect(box.get(a.id)!.resolution!.answers![0]!.label).toBe("A");
+    } finally {
+      box.dispose();
+    }
+  });
 
   test("MCP: get_answer says it expired and which default applied; list_asks filters cancelled", async () => {
     const app = makeApp();
@@ -174,7 +208,7 @@ describe("AC1: past the deadline the agent reads 'expired' and the applied defau
       const recId = rec.result.structuredContent.askId;
       expect(stop.result.structuredContent.onTimeout).toBe("stop");
       expect(typeof stop.result.structuredContent.expiresAt).toBe("number");
-      app.inbox!.sweepExpired(Date.now() + 61_000);
+      app.inbox!.sweepExpired(Date.now() + 61_000 + INBOX_TIMEOUT_GRACE_MS);
 
       const s = (await call(h, "get_answer", { askId: stopId })).result;
       expect(s.structuredContent.status).toBe("cancelled");
@@ -239,7 +273,7 @@ describe("AC3: the history keeps the expiry and the applied default", () => {
       for (const [title, onTimeout] of [["Rec", "recommended"], ["Stop", "stop"], ["Cancel", "cancel"]] as const) {
         expect((await inboxReq(app, "POST", "/api/inbox/asks", { ...REC_ASK, title, timeoutSeconds: 60, onTimeout })).status).toBe(201);
       }
-      app.inbox!.sweepExpired(Date.now() + 61_000);
+      app.inbox!.sweepExpired(Date.now() + 61_000 + INBOX_TIMEOUT_GRACE_MS);
       const res = await ownerGet(app, "/api/history?limit=10");
       expect(res.status).toBe(200);
       const items = ((await res.json()) as Json).items as Json[];
@@ -401,7 +435,7 @@ describe("Q5: an option that cannot be undone is never applied at the deadline",
         const created = box.create({ title: "Risky", question: "Go?", options: [option, { label: "Wait", change: "Nothing happens yet" }], recommended: 0, timeoutSeconds: 10, onTimeout: "recommended" });
         expect(created.warnings).toEqual(['onTimeout "recommended": the recommended option cannot be undone, so it is never applied without the owner; the card stops at the deadline instead ("stop")']);
         expect(box.card(created.ask.id)!.onTimeout).toEqual({ action: "stop", instead: "irreversible" });
-        clock.now += 10_000;
+        clock.now += 10_000 + INBOX_TIMEOUT_GRACE_MS;
         expect(box.sweepExpired()).toBe(1);
         const view = box.get(created.ask.id)!;
         expect(view.status).toBe("cancelled");
@@ -477,7 +511,7 @@ describe("idempotencyKey: never 409; a different question under the same key is 
     const box = memBox(clock);
     try {
       const first = box.create({ ...REC_ASK, idempotencyKey: "k-2", timeoutSeconds: 10, onTimeout: "recommended" });
-      clock.now += 10_000;
+      clock.now += 10_000 + INBOX_TIMEOUT_GRACE_MS;
       box.sweepExpired();
       const replay = box.create({ ...REC_ASK, idempotencyKey: "k-2", timeoutSeconds: 10, onTimeout: "recommended" });
       expect(replay.deduplicated).toBe(true);
@@ -521,7 +555,7 @@ describe("write failures back off for every kind of default", () => {
       try {
         const a = box.create({ ...REC_ASK, timeoutSeconds: 10, onTimeout }).ask;
         chmodSync(sub, 0o500);
-        clock.now += 10_000;
+        clock.now += 10_000 + (onTimeout === "recommended" ? INBOX_TIMEOUT_GRACE_MS : 0);
         expect(box.sweepExpired()).toBe(0);
         expect(box.get(a.id)!.status).toBe("pending");
         expect(logs.some((l) => l.includes("expiry sweep failed") && l.includes("backing off 1000ms"))).toBe(true);

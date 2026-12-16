@@ -4,7 +4,7 @@
 
 import { attachmentOnlyCommentText } from "../card-core";
 import { sanitizeAttachmentList, type ResolvedChatAttachment } from "../chat-attachments";
-import { isInboxCardId, type GenericInbox, type InboxAppliedDefault, type InboxAskView } from "../inbox";
+import { expiredRejection, isInboxCardId, type GenericInbox, type InboxAppliedDefault, type InboxAskView } from "../inbox";
 import { clipSummary } from "../history";
 import type { Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryKind, HistoryRecord } from "../../shared/types";
 import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
@@ -17,6 +17,7 @@ function expiredSummary(applied: InboxAppliedDefault | undefined): string {
   if (applied?.instead === "irreversible") return "期限切れ・止める（推奨案は取り消せないため適用せず）";
   if (applied?.instead === "renotify") return "期限切れ・止める（再通知は未対応）";
   if (applied?.instead === "no_recommendation") return "期限切れ・止める（推奨案なし）";
+  if (applied?.instead === "reversible_unconfirmed") return "期限切れ・止める（推奨案が戻せるか不明なため適用せず）";
   return "期限切れ・止める（未回答）";
 }
 
@@ -105,6 +106,13 @@ export class InboxProvider implements QueueProvider {
 
   comment(p: CommentPayload, attachments?: readonly ResolvedChatAttachment[]): DispatchResult {
     return this.box().comment(p, attachments);
+  }
+
+  /** An ask settled by its deadline default: the 409 that says so (expired_default / expired_stopped). */
+  goneReason(cardId: string): Error | null {
+    if (!this.inbox || !isInboxCardId(cardId)) return null;
+    const ask = this.inbox.get(cardId.slice("inbox:".length));
+    return ask ? expiredRejection(ask) : null;
   }
 
   /** The pending card behind an id (null once answered, withdrawn or expired). */

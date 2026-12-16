@@ -16,7 +16,7 @@ export interface HistoryEntry {
   comboBefore: number;
   pendingId: number | null;
   /** A refused or ambiguous send stays out of the deck, but never counts as delivered. */
-  deliveryIssue?: "unknown" | "changed";
+  deliveryIssue?: "unknown" | "changed" | "expired";
 }
 
 export const FEVER_AT = 3;

@@ -204,7 +204,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       "SWIPEDECK checks a question before the owner sees it: attach an image or video (or pass before and after) when the owner has to judge how something looks, and say what changes for each option (change, or detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
       "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }. " +
       "With multi: true (top level or per question) the owner may check several options; that answer has option: null, label \"A, B\", multi: true, options and labels (multiBy says who made it multi: ask / hint / owner). " +
-      "Set onTimeout to say what happens if the owner does not reply before the card's deadline (the card shows it under the decision): \"stop\" (withdraw the card; you stop this work), \"recommended\" (answer with the recommended option of every question; needs an explicit recommended on each, never applied to an option that cannot be undone — that stops instead), \"cancel\" (same as cancelOnTimeout: true) or \"renotify\" (not available yet: runs as \"stop\" with a warning). " +
+      "Set onTimeout to say what happens if the owner does not reply before the card's deadline (the card shows it under the decision): \"stop\" (withdraw the card; you stop this work), \"recommended\" (answer with the recommended option of every question; needs an explicit recommended on each, never applied to an option that cannot be undone — that stops instead; applied 10 s after the deadline so a last-moment owner answer still wins, see defaultAt), \"cancel\" (same as cancelOnTimeout: true) or \"renotify\" (not available yet: runs as \"stop\" with a warning). " +
       "Then the result has reason: \"expired\" and appliedDefault { action, requested, instead?, answers? }; a recommended default comes back as status answered with via: \"default\", stop and cancel as status cancelled. Without onTimeout the card keeps waiting after its deadline, as before.",
     inputSchema: {
       type: "object",
@@ -480,6 +480,7 @@ interface AskView {
   expiresAt?: number;
   cancelOnExpiry?: boolean;
   onTimeout?: string;
+  defaultAt?: number;
   idempotencyKey?: string;
   resolution: null | {
     status: string;
@@ -501,6 +502,7 @@ function insteadText(instead: string | undefined): string {
   if (instead === "irreversible") return " (the recommended option cannot be undone, so it was not applied without the owner)";
   if (instead === "renotify") return " (renotify is not available yet)";
   if (instead === "no_recommendation") return " (no recommended option)";
+  if (instead === "reversible_unconfirmed") return " (the recommended option does not say it can be undone, so it was not applied without the owner)";
   return "";
 }
 
@@ -561,6 +563,7 @@ export function structuredFor(ask: AskView, extra: Record<string, unknown> = {})
     ...(r?.reason ? { reason: r.reason } : {}),
     ...(r?.appliedDefault ? { appliedDefault: r.appliedDefault } : {}),
     ...(ask.onTimeout ? { onTimeout: ask.onTimeout } : {}),
+    ...(ask.status === "pending" && typeof ask.defaultAt === "number" ? { defaultAt: ask.defaultAt } : {}),
     ...(r ? { answeredAt: r.answeredAt, summary: r.summary } : {}),
   };
 }
@@ -616,6 +619,10 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
       }
       return `${head}: withdrawn (the card was removed without an answer).`;
     default:
+      if (ask.onTimeout === "recommended" && typeof ask.expiresAt === "number" && typeof ask.defaultAt === "number" && ask.expiresAt <= Date.now()) {
+        const left = Math.max(1, Math.ceil((ask.defaultAt - Date.now()) / 1000));
+        return `${head}: the deadline has passed. An answer the owner gave just before it may still arrive; if none does, the server applies the recommended option at defaultAt (in about ${left} s). Call get_answer({ askId: "${ask.id}", waitSeconds: ${Math.min(capS, left + 5)} }) to read which one it was.`;
+      }
       if (opts.waitSliceEnded) {
         return `${head}: still pending after the ${capS}s RPC wait slice. The card remains open on SWIPEDECK; call get_answer({ askId: "${ask.id}", waitSeconds: ${capS} }) to keep waiting without re-sending.`;
       }
@@ -927,10 +934,13 @@ export function createMcpHandler(cfg: McpConfig) {
             return toolResult(data, readable(ask, { waitSliceEnded: true }));
           }
           if (cancelOnTimeout && (!deduplicated || ask.cancelOnExpiry === true)) {
-            ask = (await http("DELETE", `/api/inbox/asks/${ask.id}`, undefined, signal)).ask as AskView;
+            // Same record as the server's "cancel" default (reason expired), also for a card under 5 s that
+            // has no server deadline.
+            ask = (await http("DELETE", `/api/inbox/asks/${ask.id}?reason=expired`, undefined, signal)).ask as AskView;
           } else if (ask.onTimeout && typeof ask.expiresAt === "number" && !signal.aborted) {
-            // The deadline is due within a second: let the server apply the card's default, then read it.
-            const due = ask.expiresAt - Date.now();
+            // The default is due within a second ("recommended" waits INBOX_TIMEOUT_GRACE_MS after the deadline
+            // for a last-moment answer, and the result then says how long to keep waiting).
+            const due = (typeof ask.defaultAt === "number" ? ask.defaultAt : ask.expiresAt) - Date.now();
             if (due > 0) await new Promise((r) => setTimeout(r, Math.min(due + 50, 1_500)));
             if (!signal.aborted) ask = (await http("GET", `/api/inbox/asks/${ask.id}`, undefined, signal)).ask as AskView;
           }

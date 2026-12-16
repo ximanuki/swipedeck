@@ -386,9 +386,18 @@ export function formatDeadline(expiresAt: number): string {
 }
 
 /** What the card does by itself at the deadline, in the owner's words. */
-export function timeoutText(timeout: NonNullable<Card["onTimeout"]>): string {
+/** Longest option name the "if no reply" line spells out; the option itself shows the full name. */
+export const TIMEOUT_LABEL_MAX = 40;
+
+/** An option name cut to TIMEOUT_LABEL_MAX characters (code points), ending in "…" when cut. */
+export function clipTimeoutLabel(label: string): string {
+  const chars = Array.from(label.trim());
+  return chars.length > TIMEOUT_LABEL_MAX ? `${chars.slice(0, TIMEOUT_LABEL_MAX - 1).join("").trimEnd()}…` : chars.join("");
+}
+
+export function timeoutText(timeout: NonNullable<Card["onTimeout"]>, clip = true): string {
   if (timeout.action === "recommended") {
-    const labels = timeout.labels ?? [];
+    const labels = (timeout.labels ?? []).map((l) => (clip ? clipTimeoutLabel(l) : l.trim()));
     if (labels.length === 1) return t("card.onTimeout.recommendedOne", { label: labels[0]! });
     return t("card.onTimeout.recommendedMany", { labels: labels.join(getLocale() === "ja" ? "／" : " / ") });
   }
@@ -415,7 +424,12 @@ function timeoutLine(card: Card): HTMLElement | null {
   // A narrow colon in both languages: a full-width one keeps its own trailing space in most system fonts.
   key.appendChild(el("span", "tl-colon", ":"));
   const head = el("span", "tl-head");
-  head.append(key, el("span", "tl-v", timeoutText(card.onTimeout)));
+  const value = el("span", "tl-v", timeoutText(card.onTimeout));
+  // A clipped option name keeps its full text on hover (the option row shows it in full too).
+  if ((card.onTimeout.labels ?? []).some((l) => clipTimeoutLabel(l) !== l.trim())) {
+    value.title = timeoutText(card.onTimeout, false);
+  }
+  head.append(key, value);
   const at = el("time", "tl-at", formatDeadline(card.expiresAt));
   at.setAttribute("datetime", new Date(card.expiresAt).toISOString());
   const countdown = el("span", "card-countdown tl-left");

@@ -11,7 +11,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clipCode, CODE_BLOCKS_MAX, CODE_LABEL_MAX, CODE_LANG_RE, composeDetail, hasStructuredFields, normalizeReversible, parseLayers, plainForOption, type RawAsk, type RawAskOption, type RawAskQuestion } from "./ask";
+import { clipCode, CODE_BLOCKS_MAX, CODE_LABEL_MAX, CODE_LANG_RE, composeDetail, hasStructuredFields, normalizeReversible, parseLayers, parsePlainOption, plainForOption, type RawAsk, type RawAskOption, type RawAskQuestion } from "./ask";
 import {
   applyAskToCard,
   buildDecisionMessage,
@@ -112,7 +112,7 @@ export type InboxOnTimeout = TimeoutAction | "renotify";
 export const INBOX_ON_TIMEOUT_VALUES: readonly InboxOnTimeout[] = ["stop", "recommended", "renotify", "cancel"];
 
 /** Why the server ran a different default than the one the agent asked for. */
-export type InboxTimeoutInstead = "renotify" | "irreversible" | "no_recommendation";
+export type InboxTimeoutInstead = "renotify" | "irreversible" | "no_recommendation" | "reversible_unconfirmed";
 
 /** What the server did when the deadline passed (resolution.appliedDefault). */
 export interface InboxAppliedDefault {
@@ -257,6 +257,8 @@ export interface InboxAskView {
   cancelOnExpiry?: boolean;
   /** The ask's `onTimeout` as sent ("cancel" for `cancelOnTimeout: true`); absent = the card keeps waiting. */
   onTimeout?: InboxOnTimeout;
+  /** Pending with onTimeout: when the server applies it (expiresAt, or INBOX_TIMEOUT_GRACE_MS later for "recommended"). */
+  defaultAt?: number;
   idempotencyKey?: string;
   resolution: InboxResolution | null;
 }
@@ -535,9 +537,45 @@ export interface TimeoutPlan {
   picks?: TimeoutPick[];
 }
 
-/** True when the option cannot be undone: `reversible: false` or the `戻せない` / `Irreversible` detail grammar. */
-function irreversibleOption(o: RawAskOption | undefined): boolean {
-  return !!o && plainForOption(o).reversible === "no";
+/**
+ * Words that say an option cannot be undone, wherever the agent wrote them (label, detail, effect, why…).
+ * Any match keeps the deadline from applying the option without the owner. A list of words always
+ * misses some phrasing; `TIMEOUT_AUTO_APPLY = "explicit_reversible"` closes that gap.
+ */
+export const IRREVERSIBLE_WORDS =
+  /(?:取り消|取消|戻)せ(?:ない|ません)|元に戻(?:らない|りません|せない|せません)|(?:復元|復旧|取り消し|取消し?)(?:不可|でき(?:ない|ません))|不可逆|irreversible|not reversible|non-?reversible|(?:can(?:no|')?t|can not) be (?:undone|reverted|restored|reversed|rolled back)|no (?:undo|way back|going back)/i;
+
+/**
+ * Which recommended options the deadline may apply by itself.
+ * - "unless_irreversible": any option, except one that says it cannot be undone (reversible: false, the
+ *   `戻せない` grammar, `why`, or IRREVERSIBLE_WORDS in any field). Current default.
+ * - "explicit_reversible": only an option that says it can be undone (`reversible: true` / `戻せる`);
+ *   anything else stops at the deadline with instead "reversible_unconfirmed".
+ * Switching is this one constant (the owner decides which one ships).
+ */
+export type TimeoutAutoApply = "unless_irreversible" | "explicit_reversible";
+export const TIMEOUT_AUTO_APPLY: TimeoutAutoApply = "unless_irreversible";
+
+/** All the text an option shows, for the IRREVERSIBLE_WORDS check. */
+function optionText(o: RawAskOption): string {
+  const fields: unknown[] = [o.label, o.detail, o.effect, o.agentDoes, o.botDoes, o.youDo, o.why, ...COMPARE_KEYS.map((k) => o[k])];
+  return fields.filter((v): v is string => typeof v === "string" && !!v.trim()).join("\n");
+}
+
+/**
+ * How sure the server is that an option can be undone: "no" when anything says it cannot ("no" from
+ * `reversible`, from the detail grammar, a `why`, or IRREVERSIBLE_WORDS anywhere; a later
+ * `reversible: "unknown"` never overrides a "no"), "yes" when it says it can and nothing says otherwise,
+ * else "unknown".
+ */
+export function optionReversibility(o: RawAskOption | undefined): Reversible {
+  if (!o) return "unknown";
+  const parsed = parsePlainOption(o.detail).reversible;
+  const declared = normalizeReversible(o.reversible);
+  if (parsed === "no" || declared === "no") return "no";
+  if (typeof o.why === "string" && o.why.trim()) return "no";
+  if (IRREVERSIBLE_WORDS.test(optionText(o))) return "no";
+  return parsed === "yes" || declared === "yes" ? "yes" : "unknown";
 }
 
 /**
@@ -546,7 +584,7 @@ function irreversibleOption(o: RawAskOption | undefined): boolean {
  * undone (that needs the owner's hold) and never a guess: a question without an explicit recommendation
  * stops the card instead. Both fall back to "stop" and say why.
  */
-export function timeoutPlan(requested: InboxOnTimeout, questions: readonly RawAskQuestion[], fallbackPrompt = ""): TimeoutPlan {
+export function timeoutPlan(requested: InboxOnTimeout, questions: readonly RawAskQuestion[], fallbackPrompt = "", policy: TimeoutAutoApply = TIMEOUT_AUTO_APPLY): TimeoutPlan {
   if (requested === "renotify") return { action: "stop", requested, instead: "renotify" };
   if (requested !== "recommended") return { action: requested, requested };
   const picks: TimeoutPick[] = [];
@@ -556,7 +594,9 @@ export function timeoutPlan(requested: InboxOnTimeout, questions: readonly RawAs
     if (typeof option !== "number" || !chosen || typeof chosen.label !== "string" || !chosen.label.trim()) {
       return { action: "stop", requested, instead: "no_recommendation" };
     }
-    if (irreversibleOption(chosen)) return { action: "stop", requested, instead: "irreversible" };
+    const reversible = optionReversibility(chosen);
+    if (reversible === "no") return { action: "stop", requested, instead: "irreversible" };
+    if (policy === "explicit_reversible" && reversible !== "yes") return { action: "stop", requested, instead: "reversible_unconfirmed" };
     picks.push({ q, option, label: chosen.label.trim(), prompt: String(question.prompt ?? "").trim() || fallbackPrompt });
   }
   if (!picks.length) return { action: "stop", requested, instead: "no_recommendation" };
@@ -573,6 +613,35 @@ function cardTimeout(rec: StoredAsk): CardTimeout | undefined {
     ...(plan.picks ? { labels: plan.picks.map((p) => p.label) } : {}),
     ...(plan.instead === "renotify" || plan.instead === "irreversible" ? { instead: plan.instead } : {}),
   };
+}
+
+/**
+ * How long after `expiresAt` a "recommended" default waits before it answers for the owner: the client's
+ * 8 s undo window plus sending time. An answer the owner gave just before the deadline is still in that
+ * window, and it wins. "stop" and "cancel" do not wait (withdrawing loses nothing the owner sent).
+ */
+export const INBOX_TIMEOUT_GRACE_MS = 10_000;
+
+/** When the server applies the ask's deadline default (undefined when it has none). */
+export function defaultDueAt(rec: Pick<StoredAsk, "onTimeout" | "cancelOnExpiry" | "expiresAt">): number | undefined {
+  const requested = storedOnTimeout(rec);
+  if (!requested || typeof rec.expiresAt !== "number") return undefined;
+  return requested === "recommended" ? rec.expiresAt + INBOX_TIMEOUT_GRACE_MS : rec.expiresAt;
+}
+
+/**
+ * The 409 for an answer that arrived after the deadline default settled the ask, so the owner learns
+ * what happened instead of a generic "left the queue": `expired_default` when the recommended option was
+ * applied for them, `expired_stopped` when the card was stopped or withdrawn. Null for any other ask.
+ */
+export function expiredRejection(a: { status: string; itemNumber: number; resolution?: InboxResolution | null }): DispatchError | null {
+  const r = a.resolution;
+  if (a.status === "pending" || !r || r.reason !== "expired") return null;
+  if (r.status === "answered") {
+    const labels = (r.answers ?? []).map((x) => x.label).join(" / ");
+    return new DispatchError("expired_default", `the deadline passed and the recommended option was applied (${labels}); your answer was not sent`, 409);
+  }
+  return new DispatchError("expired_stopped", "the deadline passed and the card was stopped; your answer was not sent", 409);
 }
 
 /** The ask's deadline default: `onTimeout`, or "cancel" for a legacy `cancelOnExpiry` record. */
@@ -592,7 +661,7 @@ function badTimeout(message: string): DispatchError {
  * option that cannot be undone, and "renotify", are accepted with a warning and stop instead.
  * Without a deadline nothing happens by itself, so the value is dropped (with a warning if it was sent).
  */
-function checkOnTimeout(v: unknown, cancelOnTimeout: boolean, questions: readonly RawAskQuestion[], links: readonly CardLink[], expiresAt: number | undefined, warnings: string[]): InboxOnTimeout | undefined {
+function checkOnTimeout(v: unknown, cancelOnTimeout: boolean, questions: readonly RawAskQuestion[], links: readonly CardLink[], expiresAt: number | undefined, warnings: string[], erabo?: EraboBrief): InboxOnTimeout | undefined {
   let requested: InboxOnTimeout | undefined;
   if (v !== undefined && v !== null) {
     if (typeof v !== "string" || !(INBOX_ON_TIMEOUT_VALUES as readonly string[]).includes(v)) {
@@ -618,6 +687,11 @@ function checkOnTimeout(v: unknown, cancelOnTimeout: boolean, questions: readonl
     if (links.some((l) => l.kind === "creative-review")) {
       throw badTimeout('onTimeout: "recommended" cannot be used on a creative-review card: it shows no recommendation');
     }
+    // An Erabo card that needs the owner's own pick (requireExplicit, preselect: false, a riskNote or an
+    // option that is not reversible) must never be answered by the deadline.
+    if (erabo?.requireExplicit) {
+      throw badTimeout('onTimeout: "recommended" cannot be used on an Erabo card that needs the owner\'s own choice (requireExplicit, preselect: false, riskNote, or an option that is not reversible); use onTimeout: "stop"');
+    }
   }
   if (expiresAt === undefined) {
     warnings.push(`onTimeout "${requested}" ignored: the card has no deadline (send expiresAt or timeoutSeconds)`);
@@ -626,6 +700,7 @@ function checkOnTimeout(v: unknown, cancelOnTimeout: boolean, questions: readonl
   const plan = timeoutPlan(requested, questions);
   if (plan.instead === "renotify") warnings.push('onTimeout "renotify" is not available yet (owner re-notification); the card stops at the deadline instead ("stop")');
   if (plan.instead === "irreversible") warnings.push('onTimeout "recommended": the recommended option cannot be undone, so it is never applied without the owner; the card stops at the deadline instead ("stop")');
+  if (plan.instead === "reversible_unconfirmed") warnings.push('onTimeout "recommended": the recommended option does not say it can be undone (set reversible: true), so it is not applied without the owner; the card stops at the deadline instead ("stop")');
   return requested;
 }
 
@@ -727,7 +802,7 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
     throw bad("cancelOnTimeout must be a boolean");
   }
   const cancelOnExpiry = b.cancelOnTimeout === true && expiresAt !== undefined ? true : undefined;
-  const onTimeout = checkOnTimeout(b.onTimeout, b.cancelOnTimeout === true, questions, links, expiresAt, warnings);
+  const onTimeout = checkOnTimeout(b.onTimeout, b.cancelOnTimeout === true, questions, links, expiresAt, warnings, brief);
   const idempotencyKey = checkIdempotencyKey(b.idempotencyKey);
   return {
     agent,
@@ -925,9 +1000,8 @@ export class GenericInbox {
     if (this.storeReadOnly) return;
     let earliest = Number.POSITIVE_INFINITY;
     for (const a of this.asks.values()) {
-      if (a.status === "pending" && storedOnTimeout(a) && typeof a.expiresAt === "number") {
-        if (a.expiresAt < earliest) earliest = a.expiresAt;
-      }
+      const due = a.status === "pending" ? defaultDueAt(a) : undefined;
+      if (due !== undefined && due < earliest) earliest = due;
     }
     if (!Number.isFinite(earliest)) return;
     const now = this.now();
@@ -948,7 +1022,8 @@ export class GenericInbox {
 
   /**
    * Settles every pending ask with a deadline default (`onTimeout`, or legacy `cancelOnExpiry: true`)
-   * whose `expiresAt` has passed: "stop" / "cancel" withdraw it (status cancelled), "recommended"
+   * whose deadline default is due (`expiresAt`; "recommended" INBOX_TIMEOUT_GRACE_MS later, so a last-moment
+   * answer still in the owner's undo window wins): "stop" / "cancel" withdraw it (status cancelled), "recommended"
    * answers it with the recommended options (status answered, via "default"). The resolution carries
    * reason "expired" and appliedDefault. Persists atomically, wakes all waiters, and emits ask_resolved.
    * On store write failure, applies exponential backoff (1s -> 60s) for every kind of default, so neither
@@ -960,9 +1035,8 @@ export class GenericInbox {
     if (this.sweepBackoffUntil > now) return 0;
     const expired: StoredAsk[] = [];
     for (const a of this.asks.values()) {
-      if (a.status === "pending" && storedOnTimeout(a) && typeof a.expiresAt === "number" && now >= a.expiresAt) {
-        expired.push(a);
-      }
+      const due = a.status === "pending" ? defaultDueAt(a) : undefined;
+      if (due !== undefined && now >= due) expired.push(a);
     }
     if (expired.length === 0) {
       if (this.sweepFailureBackoffMs > 0) {
@@ -1045,7 +1119,9 @@ export class GenericInbox {
           ? "再通知はまだ使えないため、止めました。"
           : plan.instead === "no_recommendation"
             ? "推奨案が無いため、止めました。"
-            : "";
+            : plan.instead === "reversible_unconfirmed"
+              ? "推奨案が取り消せる操作か確かめられないため、オーナーなしでは選びませんでした。"
+              : "";
     return {
       status: "cancelled",
       summary: `期限切れ: オーナーの返事がなかったため、カードを下げました（オーナーは未回答）。既定どおり、この件は止めてください。${why}`,
@@ -1219,6 +1295,7 @@ export class GenericInbox {
       ...(typeof rec.expiresAt === "number" ? { expiresAt: rec.expiresAt } : {}),
       ...(rec.cancelOnExpiry ? { cancelOnExpiry: true } : {}),
       ...(storedOnTimeout(rec) ? { onTimeout: storedOnTimeout(rec) } : {}),
+      ...(rec.status === "pending" && defaultDueAt(rec) !== undefined ? { defaultAt: defaultDueAt(rec) } : {}),
       ...(rec.idempotencyKey ? { idempotencyKey: rec.idempotencyKey } : {}),
       resolution: rec.resolution ?? null,
     };
@@ -1414,10 +1491,22 @@ export class GenericInbox {
   }
 
   /** Withdraws a pending ask (the card leaves the deck). Settled asks are returned unchanged. */
-  cancel(id: string): InboxAskView | null {
+  /**
+   * Withdraws a pending ask. `reason: "expired"` is the agent's own deadline for a card too short for a
+   * server deadline (MCP `cancelOnTimeout` under 5 s): it is recorded like the server's "cancel" default.
+   */
+  cancel(id: string, opts: { reason?: "expired" } = {}): InboxAskView | null {
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
     if (!rec) return null;
-    if (rec.status === "pending") this.settle(rec, { status: "cancelled", summary: "エージェントが問いを取り下げました（オーナーは未回答）。", answeredAt: this.now() });
+    if (rec.status === "pending") {
+      const now = this.now();
+      this.settle(
+        rec,
+        opts.reason === "expired"
+          ? { status: "cancelled", summary: "期限切れにより自動的に取り下げられました（オーナーは未回答）。", reason: "expired", appliedDefault: { action: "cancel", requested: "cancel" }, answeredAt: now }
+          : { status: "cancelled", summary: "エージェントが問いを取り下げました（オーナーは未回答）。", answeredAt: now },
+      );
+    }
     return this.view(rec);
   }
 
@@ -1469,7 +1558,7 @@ export class GenericInbox {
     const id = typeof p.cardId === "string" ? p.cardId.slice(CARD_PREFIX.length) : "";
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
     if (!rec) throw new DispatchError("unknown_card", "card is not in the current queue; refresh first", 409);
-    if (rec.status !== "pending") throw new DispatchError("already_resolved", "this ask was already answered or withdrawn; refresh first", 409);
+    if (rec.status !== "pending") throw expiredRejection(rec) ?? new DispatchError("already_resolved", "this ask was already answered or withdrawn; refresh first", 409);
     if (p.botName !== rec.agent || p.itemNumber !== rec.itemNumber) throw new DispatchError("unknown_card", "card does not match the agent / item number; refresh first", 409);
     let built = this.cards.get(rec.id);
     if (!built) {

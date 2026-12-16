@@ -283,7 +283,7 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 
 ### 8.1 返事がないときの扱い（`onTimeout`）
 
-期限（`expiresAt` か `timeoutSeconds`）を付けたカードには、`onTimeout` で「返事がなければどうするか」を書けます。カードでは「決めること」のすぐ下に、`返事がなければ  推奨「B」で進めます  12/18 10:00 残り 1時間59分` のような 1 行が出ます（残り時間はこの行に移ります）。
+期限（`expiresAt` か `timeoutSeconds`）を付けたカードには、`onTimeout` で「返事がなければどうするか」を書けます。カードでは「決めること」のすぐ下に、`返事がなければ  推奨「B」で進めます  12/18 10:00 残り 1時間59分` のような 1 行が出ます（残り時間はこの行に移ります）。狭い画面では、期限と残り時間が次の行に回ります。選択肢名は 40 字ほどで「…」と省略します（全文は選択肢の側に出ます）。
 
 | `onTimeout` | 期限が来たとき | エージェントに返る `status` |
 |---|---|---|
@@ -295,7 +295,9 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 
 - 期限切れで決まったものは、`resolution.reason` が `"expired"`、`resolution.appliedDefault` が `{ action, requested, instead?, answers? }` になります。`action` が実際にしたこと、`requested` が頼まれたこと、`instead` は違ったときの理由です。新しい状態の名前は増やしていません。
 - `"recommended"` は、**すべての問いに `recommended` を明示したときだけ**使えます。推奨が無い問い（カード上で 1 番目が推奨に見えるだけのものを含む）、選択肢の無いカード、推奨を出さない種類のカード（制作物の確認）では、`400`（`code: "bad_on_timeout"`）で作成を断ります。
-- **取り消せない操作は、期限切れで実行しません。** 推奨案が戻せない選択肢（`reversible: false`、`戻せない（理由）`）なら、作成時に `warnings` で知らせ、期限が来たら `"stop"` として止めます（`appliedDefault.instead: "irreversible"`）。カードの 1 行にも「止めます（推奨は取り消せないため）」と出ます。
+- **取り消せない操作は、期限切れで実行しません。** 推奨案が戻せない選択肢なら、作成時に `warnings` で知らせ、期限が来たら `"stop"` として止めます（`appliedDefault.instead: "irreversible"`）。戻せないと見なすのは、`reversible: false`、`戻せない（理由）` の書式、`why` があるとき、それに選択肢名・`detail`・`effect`・`cons` などどの欄でも「取り消せない」「戻せません」「復元不可」「Irreversible」「Cannot be undone」のような言葉があるときです。`reversible: "unknown"` を付けても「戻せない」は消えません。カードの 1 行は「止めて、カードを下げます」になります。
+- Erabo のカードで、オーナー自身に選ばせる作り（`requireExplicit`、`preselect: false`、`riskNote` あり、`reversible` が `true` でない選択肢あり）なら、`"recommended"` は `400` で断ります。`"stop"` は使えます。
+- **期限の直前に出した回答が勝ちます。** オーナーの回答は画面で数秒の「取り消す」猶予を置いてから届くため、`"recommended"` は期限の 10 秒後に適用します。その間に届いた回答は、ふつうの回答として受け付けます。適用する時刻は、待ちのあいだ `defaultAt`（エポック ms）で読めます。画面でも、期限付きのカードでは猶予を「期限までの残り − 1 秒」（最長 8 秒）に縮め、残りが 1 秒を切っていればすぐ送ります。それでも既定の動作が先に決めたときは、オーナーの画面に「期限が来たため、推奨「B」で進みました。あなたの回答「A」は届いていません」と出し、エージェントへ伝えるボタンを添えます（HTTP では `409`、`code` は `expired_default` か `expired_stopped`）。
 - 期限が無いのに `onTimeout` を付けた場合は、`warnings` で知らせて無視します。
 - 答えの履歴にも 1 行で残ります（例: `期限切れ・推奨案で進行: B`、`期限切れ・止める（未回答）`）。この項目が入る前の記録（`reason` なし）は、ふつうの「取り下げ」として読みます。
 - 期限の上限: HTTP は 7 日まで。MCP の `ask_owner` の `timeoutSeconds` は 3600 秒までです（`wait: true` の呼び出しが待つ時間と結び付いているため変えていません）。MCP でもそれより長い期限が要るときは `expiresAt`（エポック ms、7 日まで）を渡してください。

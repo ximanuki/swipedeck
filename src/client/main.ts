@@ -65,7 +65,7 @@ import { initAgentDialog } from "./agent-dialog";
 import { SnoozeStore, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
-import { realTimers, UndoQueue } from "./undo";
+import { deadlineUndoWindow, realTimers, UndoQueue } from "./undo";
 import { OutcomeVerifier, type VerifyEnd } from "./send-outcome";
 import { drawerElements, mergeNote, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
@@ -365,7 +365,7 @@ const undoQ = new UndoQueue<Pending>({
       if (isTargetRejection(e)) {
         // The server refused because the snapshotted card left the queue (or its ask changed): nothing
         // was sent anywhere. Do not resurrect the card; give the owner their words back on that target.
-        handleTargetRejection(p);
+        handleTargetRejection(p, e);
         throw e;
       }
       if (e instanceof AmbiguousSendError) {
@@ -446,7 +446,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
     case "rejected":
       undoQ.settle(id, "failed", end.error.message);
       if (isTargetRejection(end.error)) {
-        handleTargetRejection(p);
+        handleTargetRejection(p, end.error);
         return;
       }
       state.restore(p.entry);
@@ -477,8 +477,40 @@ function isTargetRejection(e: unknown): boolean {
   return (
     e instanceof ApiError &&
     e.status === 409 &&
-    (e.code === "stale_target" || e.code === "target_mismatch" || e.code === "unknown_card" || e.code === "already_resolved" || e.code === "already_sending")
+    (e.code === "stale_target" || e.code === "target_mismatch" || e.code === "unknown_card" || e.code === "already_resolved" || e.code === "already_sending" || isDeadlineRejection(e))
   );
+}
+
+/** 409 `expired_default` / `expired_stopped`: the card's deadline default settled it before the answer arrived. */
+function isDeadlineRejection(e: unknown): e is ApiError {
+  return e instanceof ApiError && e.status === 409 && (e.code === "expired_default" || e.code === "expired_stopped");
+}
+
+/**
+ * The notice for an answer refused because the deadline default got there first: what the card did
+ * instead (from the card the owner saw), that their answer did not arrive, and a way to tell the agent.
+ */
+function deadlineRejectionNotice(p: Pending, e: ApiError): void {
+  const snap = p.target;
+  const answer =
+    p.kind === "decide"
+      ? t("send.expiredAnswer", { label: p.answerText ?? "" })
+      : p.kind === "comment"
+        ? t("send.expiredComment")
+        : t("send.expiredClarify");
+  const labels = (p.entry.card.onTimeout?.labels ?? []).join(" / ");
+  const text =
+    e.code === "expired_default" && labels
+      ? t("send.expiredDefault", { bot: snap.bot, n: snap.itemNumber, labels, answer })
+      : t("send.expiredStopped", { bot: snap.bot, n: snap.itemNumber, answer });
+  showMessage(text, "error", 0, {
+    label: t("send.tellAgent", { bot: snap.bot }),
+    run: () => {
+      if (drawer.isOpen || fs.isOpen || sheetOpen()) return;
+      cancelActiveHold();
+      conversations.open(snap.bot);
+    },
+  });
 }
 
 /** A refused comment / 分からん waiting to be handed back once no drawer or sheet is open. */
@@ -522,8 +554,8 @@ const scheduleSurface = (): void =>
     assetGuard.check();
   });
 
-function handleTargetRejection(p: Pending): void {
-  p.entry.deliveryIssue = "changed";
+function handleTargetRejection(p: Pending, e?: unknown): void {
+  p.entry.deliveryIssue = isDeadlineRejection(e) ? "expired" : "changed";
   const snap = p.target;
   const answerWords = p.kind === "decide" ? commentAnswersDraft(p.body as DecisionPayload) : "";
   if (p.kind === "comment" && p.draft) {
@@ -546,7 +578,10 @@ function handleTargetRejection(p: Pending): void {
     enqueueRejection({ kind: "clarify", target: snap, note: p.clarifyDraft ?? body.note ?? "", reason: body.reason ?? null, words: (body.unknownTerms ?? []).slice() });
   }
   const deferred = (p.kind === "comment" && !!p.draft) || p.kind === "clarify" || !!answerWords;
-  if (deferred && !sheetsIdle()) {
+  if (isDeadlineRejection(e)) {
+    // Say what really happened: the card's deadline default went ahead without this answer.
+    deadlineRejectionNotice(p, e);
+  } else if (deferred && !sheetsIdle()) {
     // Never disturb what the owner is typing right now; the refused draft surfaces once it closes.
     showMessage(t("send.staleDeferred", { bot: snap.bot, n: snap.itemNumber }), "error");
   } else {
@@ -1160,8 +1195,9 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
     body: payload,
     entry,
     target: snap,
+    answerText: multiSet ? multiSet.map((o) => o.label).join(" / ") : (multi ?? lastChoice.label),
     label: `${s.text.replace(/!+$/, "")}${what ? ` ${what}` : ""}${payload.note ? ` ${t("main.noteTag")}` : ""} ${t("main.toArrow")} ${card.botName} #${card.itemNumber}`,
-  });
+  }, { delayMs: deadlineUndoWindow(card) });
   render();
   dragUi.flyOut(source, dir, inFs, () => {
     if (inFs) {
@@ -1216,7 +1252,7 @@ function submitComment(target: TargetSnapshot | null, text: string, chips: strin
     target,
     draft: { text, chips },
     label: t("main.commentPending", { bot: target.bot, n: target.itemNumber }),
-  });
+  }, { delayMs: deadlineUndoWindow(entry.card) });
   if (inFs) fs.close();
   render();
   return true;
@@ -1238,7 +1274,7 @@ function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: 
     target,
     clarifyDraft: body.note ?? "",
     label: t("main.clarifyPending", { reason: reasonTitle, bot: target.bot, n: target.itemNumber }),
-  });
+  }, { delayMs: deadlineUndoWindow(entry.card) });
   render();
   return true;
 }

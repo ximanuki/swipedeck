@@ -1109,7 +1109,9 @@ export function createApp(opts: AppOptions = {}): App {
       return ask ? json({ ok: true, ask }) : fail(404, "not_found", "unknown ask id");
     }
     if (method === "DELETE") {
-      const ask = box.cancel(id);
+      const reason = url.searchParams.get("reason");
+      if (reason !== null && reason !== "expired") return fail(400, "bad_reason", 'reason must be "expired" (or omitted)');
+      const ask = box.cancel(id, reason === "expired" ? { reason: "expired" } : {});
       if (!ask) return fail(404, "not_found", "unknown ask id");
       log(`[inbox] cancel #${ask.itemNumber} -> ${ask.status}`);
       return json({ ok: true, ask });

@@ -24,7 +24,7 @@ export interface ProviderQueue {
 export type ProviderChangeEvent =
   | { type: "queue_changed"; source: ProviderId; reason?: string }
   | { type: "ask_created"; source: ProviderId; askId: string; cardId: string; agent: string; itemNumber: number; title: string }
-  | { type: "ask_resolved"; source: ProviderId; askId: string; cardId: string; agent: string; itemNumber: number; title: string; status: string };
+  | { type: "ask_resolved"; source: ProviderId; askId: string; cardId: string; agent: string; itemNumber: number; title: string; status: string; reason?: "expired" };
 
 export interface ClarifyOutcome {
   result: DispatchResult;
@@ -60,6 +60,11 @@ export interface QueueProvider {
   fingerprint?(): Promise<string>;
   /** The cached card behind an id, read before an answer is sent (history title / agent). */
   peekCard?(cardId: string): Card | null;
+  /**
+   * Why a card that `peekCard` no longer finds refuses answers, when the source knows better than
+   * "left the queue" (an inbox ask settled by its deadline default). Null otherwise.
+   */
+  goneReason?(cardId: string): Error | null;
   /** Answers settled outside the registry's own log (the inbox store), newest first. */
   settledHistory?(limit: number): HistoryRecord[];
   /** Hidden-after-answer count, also reported when the provider's queue failed. */

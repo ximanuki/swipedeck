@@ -1,15 +1,21 @@
 // Arena banner: the quiet loading line ("info") and dismissible "ok" / "error" notices that float
-// above the card (z-index in styles.css). Text only (textContent).
+// above the card (z-index in styles.css). Text only (textContent), plus at most one action button.
 
 import { $ } from "./dom";
 import { t } from "./i18n";
 
 export type BannerTone = "info" | "ok" | "error";
 
+/** One button on an ok / error banner (e.g. "tell the agent"); pressing it dismisses the banner first. */
+export interface BannerAction {
+  label: string;
+  run: () => void;
+}
+
 let msgTimer = 0;
 
 /** Shows (or clears with null) the arena banner. autoClearMs > 0 hides it later. */
-export function showMessage(text: string | null, tone: BannerTone = "info", autoClearMs = 0): void {
+export function showMessage(text: string | null, tone: BannerTone = "info", autoClearMs = 0, action?: BannerAction): void {
   const arenaMsg = $("arenaMsg");
   if (msgTimer) {
     clearTimeout(msgTimer);
@@ -20,6 +26,19 @@ export function showMessage(text: string | null, tone: BannerTone = "info", auto
   arenaMsg.dataset.tone = tone;
   arenaMsg.setAttribute("role", tone === "error" ? "alert" : "status");
   const dismissible = !!text && (tone === "error" || tone === "ok");
+  if (text && dismissible && action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "arena-msg-action";
+    button.dataset.testid = "arena-message-action";
+    button.textContent = action.label;
+    button.addEventListener("click", (e) => {
+      e.stopPropagation();
+      showMessage(null);
+      action.run();
+    });
+    arenaMsg.append(" ", button);
+  }
   if (dismissible) {
     arenaMsg.tabIndex = 0;
     arenaMsg.setAttribute("aria-label", `${tone === "error" ? t("banner.error") : t("banner.notice")}: ${text}${t("banner.dismissHint")}`);
@@ -49,6 +68,11 @@ export function bindBanner(): void {
   arenaMsg.addEventListener("click", () => void dismissArenaMsg());
   arenaMsg.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " " && e.key !== "Escape") return;
+    if (e.key !== "Escape" && e.target instanceof HTMLElement && e.target.closest("button")) {
+      // The action button handles its own Enter / Space; only keep the key away from the deck.
+      e.stopPropagation();
+      return;
+    }
     // Keep the key away from the global deck shortcuts (Space / Enter decide cards).
     e.preventDefault();
     e.stopPropagation();

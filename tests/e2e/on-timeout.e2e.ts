@@ -4,6 +4,10 @@
 //   T2  a card without onTimeout looks as it always did: the countdown beside the agent name, no line.
 //   T3  a recommended option that cannot be undone: the line says the card stops instead.
 //   T4  past the deadline the card leaves the deck by itself and the agent reads reason "expired".
+//   T6  the owner answers 4 s before the deadline: the undo window shrinks so the answer arrives first,
+//       and the owner's answer (not the recommended one) is what the agent reads.
+//   T7  the recommended default got there first: the owner is told which option went ahead, that
+//       their answer did not arrive, and can open the agent's chat from the notice.
 //   T5  standard light, standard dark, terminal and on air at 390px: the line reads as one sentence,
 //       every part meets WCAG AA contrast, the countdown is plain text in units with the numbers leading,
 //       going ahead is marked and a stop is quiet.
@@ -16,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createMcpHandler } from "../../src/mcp/protocol";
 import { BotAvatars } from "../../src/server/bot-avatars";
+import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
@@ -364,6 +369,58 @@ try {
   expect(read.structuredContent.status === "cancelled" && read.structuredContent.reason === "expired", `T4: expired ${JSON.stringify(read.structuredContent)}`);
   expect(JSON.stringify(read.structuredContent.appliedDefault) === '{"action":"stop","requested":"stop"}', "T4: appliedDefault stop");
   console.log("  ✓ T4 past the deadline the card leaves the deck and the agent reads reason expired");
+
+  // T6
+  await cancelAll(page);
+  const pick = async (label: string) => {
+    await page.locator('#card [data-testid^="opt-"]', { hasText: label }).first().click();
+    await page.locator('#card [data-testid="card-confirm-btn"]').click();
+  };
+  const lateDeadline = Date.now() + 14_000;
+  const late = await postAsk({ ...weekly, title: "期限直前に答えるカード", expiresAt: lateDeadline, onTimeout: "recommended" });
+  expect(late.status === 201, `T6: accepted ${JSON.stringify(late.body)}`);
+  await waitCard(page, "期限直前に答えるカード");
+  await Bun.sleep(Math.max(0, lateDeadline - 4_000 - Date.now()));
+  await pick("金曜の夕方");
+  const answeredAt = Date.now();
+  await page.locator("#undoSecs").waitFor({ timeout: 2_000 });
+  const undoSecs = (await page.locator("#undoSecs").textContent()) ?? "";
+  const secs = Number((undoSecs.match(/\d+/) ?? ["99"])[0]);
+  expect(secs <= 3, `T6: the undo window shrinks to the time left minus 1 s (toast says ${undoSecs})`);
+  await Bun.sleep(Math.max(0, lateDeadline + INBOX_TIMEOUT_GRACE_MS + 1_500 - Date.now()));
+  const lateRead = await mcpCall("get_answer", { askId: late.body.id });
+  const lr = lateRead.structuredContent;
+  expect(lr.status === "answered" && lr.via !== "default" && lr.reason === undefined, `T6: the owner's answer stands ${JSON.stringify(lr)}`);
+  expect(lr.answers?.[0]?.label === "金曜の夕方", `T6: the agent reads the owner's choice (got ${lr.answers?.[0]?.label})`);
+  console.log(`  ✓ T6 an answer 4 s before the deadline wins (answered ${lateDeadline - answeredAt} ms before it, undo ${undoSecs})`);
+
+  // T7
+  await cancelAll(page).catch(() => {});
+  const lost = await postAsk({ ...weekly, title: "既定が先に決まるカード", timeoutSeconds: 600, onTimeout: "recommended" });
+  expect(lost.status === 201, "T7: accepted");
+  await waitCard(page, "既定が先に決まるカード");
+  await pick("金曜の夕方");
+  await page.locator("#undoSecs").waitFor({ timeout: 2_000 });
+  // The owner's answer is still in its undo window when the default runs (e.g. the app was in the background).
+  expect(app.inbox!.sweepExpired(Date.now() + 600_000 + INBOX_TIMEOUT_GRACE_MS) === 1, "T7: the default ran");
+  await page.locator("#sendNowBtn").evaluate((el) => (el as HTMLButtonElement).click());
+  const notice = page.locator('[data-testid="arena-message"]');
+  await notice.filter({ hasText: "届いていません" }).waitFor({ timeout: 10_000 });
+  const noticeText = (await notice.textContent()) ?? "";
+  expect(noticeText.includes("期限が来たため、推奨「月曜の朝」で進みました"), `T7: says which option went ahead (got ${noticeText})`);
+  expect(noticeText.includes("あなたの回答「金曜の夕方」は届いていません"), `T7: says the owner's answer did not arrive (got ${noticeText})`);
+  const tell = page.locator('[data-testid="arena-message-action"]');
+  expect((await tell.textContent()) === "DemoAgent に伝える", `T7: a way to tell the agent (got ${await tell.textContent()})`);
+  await page.locator("#queueZero", { hasText: "期限が来て、既定どおりに進みました" }).waitFor({ timeout: 5_000 });
+  expect(!((await page.locator("#queueZero").textContent()) ?? "").includes("質問が更新されました"), "T7: the empty deck does not say the question changed");
+  await page.screenshot({ path: join(SHOTS, "expired-default-notice-390.png"), animations: "disabled" });
+  await tell.click();
+  await page.locator("#agentDialog[open]").waitFor({ timeout: 5_000 });
+  const lostRead = (await mcpCall("get_answer", { askId: lost.body.id })).structuredContent;
+  expect(lostRead.via === "default" && lostRead.answers?.[0]?.label === "月曜の朝", `T7: the agent reads the default ${JSON.stringify(lostRead)}`);
+  await page.keyboard.press("Escape");
+  await page.locator("#agentDialog[open]").waitFor({ state: "detached", timeout: 5_000 }).catch(() => {});
+  console.log("  ✓ T7 a refused late answer says the recommended option went ahead and offers the agent's chat");
 
   // T5
   const themes = [
