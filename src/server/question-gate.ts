@@ -14,7 +14,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "
 import { dirname, join } from "node:path";
 import { GATE_RULES, evaluateQuestionGate, type GateFinding, type GateInput, type GateRule } from "../shared/question-gate";
 import type { Card } from "../shared/types";
-import type { RawAskOption, RawAskQuestion } from "./ask";
+import { optionFieldUse, parseLayers, type RawAskOption, type RawAskQuestion } from "./ask";
 import { DispatchError, machineLine, reaskDirective, SUBJECT_MAX } from "./card-core";
 import { writeFileAtomic } from "./inbox";
 import { checkStatePath, resolveDataDir } from "./security";
@@ -369,14 +369,20 @@ export class QuestionGate {
 // ---------------------------------------------------------------------------
 
 function optionExplanation(o: RawAskOption): string {
-  return [o.detail, o.effect, o.agentDoes, o.youDo, o.why].filter((s): s is string => typeof s === "string" && s.trim() !== "").join("\n");
+  return [o.detail, o.change, o.effect, o.pros, o.cons, o.effort, o.agentDoes, o.youDo, o.why].filter((s): s is string => typeof s === "string" && s.trim() !== "").join("\n");
 }
 
 function gateQuestions(questions: readonly RawAskQuestion[]): GateInput["questions"] {
   return questions.map((q) => ({
     prompt: String(q.prompt ?? ""),
-    options: (q.options ?? []).flatMap((o) => (typeof o?.label === "string" && o.label.trim() ? [{ label: o.label, explanation: optionExplanation(o) }] : [])),
+    options: (q.options ?? []).flatMap((o) => (typeof o?.label === "string" && o.label.trim() ? [{ label: o.label, explanation: optionExplanation(o), ...optionFieldUse(o) }] : [])),
   }));
+}
+
+/** True when the text has both a `変更前:` and a `変更後:` line (the inbox writes its before / after fields that way). */
+function hasBeforeAfter(context: string): boolean {
+  const layers = parseLayers(context, "");
+  return !!layers.before && !!layers.after;
 }
 
 /** Gate input for a normalized inbox ask. */
@@ -396,6 +402,7 @@ export function inboxGateInput(ask: {
     questions: gateQuestions(ask.questions),
     hasMedia: ask.media.length > 0,
     links: ask.links.flatMap((l) => (l.url ? [l.url] : [])),
+    beforeAfter: hasBeforeAfter(ask.context),
   };
 }
 
@@ -407,6 +414,7 @@ export function orcaGateInput(card: Card, questions: readonly RawAskQuestion[], 
     questions: gateQuestions(questions),
     hasMedia: card.media.length > 0 || turnHasAttachment,
     links: card.links.flatMap((l) => (l.url ? [l.url] : [])),
+    beforeAfter: hasBeforeAfter([...texts, card.layers.original ?? ""].join("\n")),
   };
 }
 
@@ -414,18 +422,22 @@ export function orcaGateInput(card: Card, questions: readonly RawAskQuestion[], 
 // Messages back to the asking agent
 // ---------------------------------------------------------------------------
 
+/** Tools on the owner's machine that can turn a comparison into something to look at. */
+const COMPARE_TOOLS = "比べる図や動画は、図解カード run-cognitive-ease-infographic、erabo、hyperframes で作れます。";
+const COMPARE_TOOLS_EN = "Tools that can make a comparison picture or video: run-cognitive-ease-infographic, erabo, hyperframes.";
+
 const RULE_TEXT: Record<GateRule, { short: string; rule: string; fix: string; fixEn: string }> = {
   visual_without_media: {
     short: "画像か動画を付けて",
-    rule: "A. 見た目を決める問いなのに、見るもの（画像・動画・プレビュー）が付いていない",
-    fix: "画像（スクリーンショット）や動画を付けて出し直して。候補が複数あるなら、候補ごとの見た目が分かる 1 枚か、候補の数だけ付けてください。開いて見られる URL を問いに書いても通ります。",
-    fixEn: "Attach a screenshot, image or video of what is being judged (or put a viewable preview URL in the question) and ask again.",
+    rule: "A. 見た目を決める問いなのに、見るもの（画像・動画・プレビュー）も、前後の比較も付いていない",
+    fix: `画像（スクリーンショット）や動画を付けて出し直して。変わる前と後の 2 枚があるといちばん早く決まります。画像にできないときは、context に「変更前: 一覧の 1 行目に日付だけ出る」「変更後: 一覧の 1 行目に日付と担当者が出る」の 2 行（MCP / HTTP は before / after の欄）でも通ります。${COMPARE_TOOLS}`,
+    fixEn: `Attach a screenshot, image or video of what is being judged (ideally before and after), or describe both in before / after, then ask again. ${COMPARE_TOOLS_EN}`,
   },
   options_without_outcomes: {
     short: "選択肢の結果を書いて",
-    rule: "B. 選択肢に、選ぶと何が起きるかが書かれていない",
-    fix: "選択肢ごとに、選ぶと何が起きるか・よい点・悪い点・手間を書いて出し直して。各選択肢の detail に 1〜2 行ずつ書けば通ります（例: 「起きること: 今夜公開します ／ よい点: すぐ使える ／ 悪い点: 戻すのに 10 分 ／ 手間: なし」）。",
-    fixEn: "For every option, say what happens if it is chosen, the upside, the downside and the effort (in the option's detail or effect), then ask again.",
+    rule: "B. 選択肢に、選ぶと何が変わるかが書かれていない",
+    fix: `選択肢ごとに、選ぶと何が変わるかを主語から書いて出し直して（誰の・何が・どう変わるか）。detail に書く例: 「変わること: 読者のトップ画面の記事が 5 件から 10 件になる ／ よい点: 探さずに見つかる ／ 悪い点: 開くのが 1 秒遅くなる ／ 手間: 30 分」。MCP / HTTP は各選択肢の change / pros / cons / effort の欄です。書いた欄は、カードで比較表になります。${COMPARE_TOOLS}`,
+    fixEn: `For every option, fill in change (whose what becomes what if this is chosen), and pros / cons / effort where they differ, e.g. change: "Readers see 10 articles on the home screen instead of 5". They are shown to the owner as a comparison table. ${COMPARE_TOOLS_EN}`,
   },
 };
 
