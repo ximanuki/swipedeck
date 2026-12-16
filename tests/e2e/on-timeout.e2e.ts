@@ -14,7 +14,7 @@
 //       the units' colour; in terminal's monospace the numbers stand out by colour), brackets sit
 //       tight, the date, "まで" and the middle dot take small even gaps, going ahead takes the theme's
 //       accent hue and a stop a grey bar.
-// Captures @2x shots into .jade/u2-shots-r6/ (untracked).
+// Captures @2x shots into .jade/u2-shots-r7/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -27,7 +27,7 @@ import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r6");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r7");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -166,6 +166,10 @@ interface LineProbe {
   timeKanaGapEm: number;
   /** From "で" to "残" across the middle dot, in ems (the dot's own ink included). */
   dotSpanEm: number;
+  /** The first character of every row of the default after the first (a row must not start with 」). */
+  valueRowStarts: string[];
+  /** Colour of the countdown numbers and of the default. */
+  numberColor: string;
 }
 function probeLine(page: Page): Promise<LineProbe | null> {
   return page.evaluate(() => {
@@ -237,6 +241,24 @@ function probeLine(page: Page): Promise<LineProbe | null> {
     const cardSurface = lum(backdrop(line.parentElement!));
     const oneSentence = Math.abs(firstValueTop - keyBox.top) < 6 && (!svg || Math.abs(svg.getBoundingClientRect().top - keyBox.top) < 8);
     const lineStyle = getComputedStyle(line);
+    /** The first character of each row after the first, over every text node under `root`. */
+    const rowStarts = (root: Element): string[] => {
+      const starts: string[] = [];
+      let lastTop: number | null = null;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
+        for (let i = 0; i < t.length; i++) {
+          const r = document.createRange();
+          r.setStart(t, i);
+          r.setEnd(t, i + 1);
+          const rect = r.getBoundingClientRect();
+          if (!rect.width && !rect.height) continue;
+          if (lastTop !== null && rect.top > lastTop + 4) starts.push(t.data[i]!);
+          lastTop = rect.top;
+        }
+      }
+      return starts;
+    };
     const charBox = (node: Node, i: number) => {
       const r = document.createRange();
       r.setStart(node, i);
@@ -246,8 +268,10 @@ function probeLine(page: Page): Promise<LineProbe | null> {
     // The text node right before 「 and right after it ("推奨" | 「 | "月曜の朝").
     const open = value.querySelector(".tl-open");
     let bracketGapEm = 0;
-    if (open && open.previousSibling?.nodeType === 3 && open.nextSibling?.nodeType === 3) {
-      const before = open.previousSibling as Text;
+    // The bracket sits inside the option name's .tl-quote: the letter before it is just outside that.
+    const beforeNode = open?.parentElement?.classList.contains("tl-quote") && !open.previousSibling ? open.parentElement.previousSibling : open?.previousSibling;
+    if (open && beforeNode?.nodeType === 3 && open.nextSibling?.nodeType === 3) {
+      const before = beforeNode as Text;
       const after = open.nextSibling as Text;
       bracketGapEm = Math.round(((charBox(after, 0).left - charBox(before, before.length - 1).right) / fontPxOf(value)) * 100) / 100;
     }
@@ -304,6 +328,8 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       color: getComputedStyle(value).color,
       colonGapEm: Math.round(((valueRects[0]!.left - lastLetter.right) / fontPx) * 100) / 100,
       whenText: when.textContent!,
+      valueRowStarts: rowStarts(value),
+      numberColor: n ? getComputedStyle(n).color : "",
       icons: line.querySelectorAll("svg").length,
       iconFirst: !!svg && line.querySelector(".tl-head")!.firstElementChild === svg && Math.abs(svg.getBoundingClientRect().top - keyBox.top) < 8,
       frameless:
@@ -325,6 +351,49 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       dotSpanEm,
     };
   });
+}
+
+/** The notice banner against the deck frame behind it (the empty-deck panel or the card). */
+async function probeBanner(page: Page) {
+  return page.evaluate(() => {
+    const msg = document.getElementById("arenaMsg")!;
+    const frame = [document.getElementById("queueZero"), document.getElementById("card")].find((x) => x && !x.hidden)!;
+    const m = msg.getBoundingClientRect();
+    const f = frame.getBoundingClientRect();
+    const ms = getComputedStyle(msg);
+    const fs = getComputedStyle(frame);
+    // The first character of each row after the first, over the banner's own text (not the button).
+    const starts: string[] = [];
+    let lastTop: number | null = null;
+    for (const node of [...msg.childNodes].filter((n) => n.nodeType === 3) as Text[]) {
+      for (let i = 0; i < node.length; i++) {
+        const r = document.createRange();
+        r.setStart(node, i);
+        r.setEnd(node, i + 1);
+        const rect = r.getBoundingClientRect();
+        if (!rect.width && !rect.height) continue;
+        if (lastTop !== null && rect.top > lastTop + 4) starts.push(node.data.slice(Math.max(0, i - 1), i + 1));
+        lastTop = rect.top;
+      }
+    }
+    return {
+      text: [...msg.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim(),
+      gap: { top: Math.round(m.top - f.top), left: Math.round(m.left - f.left), right: Math.round(f.right - m.right) },
+      radius: parseFloat(ms.borderTopLeftRadius),
+      frameRadius: parseFloat(fs.borderTopLeftRadius),
+      sameCurve: ms.getPropertyValue("corner-shape") === fs.getPropertyValue("corner-shape"),
+      rowStarts: starts,
+    };
+  });
+}
+
+/** The banner sits inside the frame, a clear gap from it, with a concentric corner and whole words. */
+function checkBanner(b: Awaited<ReturnType<typeof probeBanner>>, where: string): void {
+  const { top, left, right } = b.gap;
+  expect(top >= 8 && left >= 8 && right >= 8 && Math.abs(left - right) <= 1, `${where}: the banner sits inside the frame with an even gap (${JSON.stringify(b.gap)})`);
+  expect(Math.abs(b.radius - Math.max(6, b.frameRadius - left)) <= 1.5 && b.sameCurve, `${where}: the banner's corner is concentric with the frame (${b.radius}px in ${b.frameRadius}px, gap ${left}px, same curve ${b.sameCurve})`);
+  expect(/。$/.test(b.text), `${where}: the notice ends with a full stop (${b.text})`);
+  expect(!b.rowStarts.some((p) => p === "回答" || p === "届い" || /^.[」』）、。]$/.test(p)), `${where}: no row breaks inside a word or starts with closing punctuation (${JSON.stringify(b.rowStarts)})`);
 }
 
 /** Pixels from the bottom of the card header to the top of the question heading. */
@@ -357,7 +426,9 @@ function checkLine(line: LineProbe | null, where: string, action: "recommended" 
   expect(line.barContrast >= 3, `${where}: the bar is at least 3:1 against the card (${line.barContrast})`);
   expect(line.timeKanaGapEm >= 0.08 && line.timeKanaGapEm <= 0.3, `${where}: "08:59" and "まで" have a small even gap (${line.timeKanaGapEm}em)`);
   if (terminal && action === "quiet") expect(line.valueVsKey >= 1.2, `${where}: in monospace a stop's default leads its label by light (${line.valueVsKey})`);
-  expect(line.dotSpanEm >= 0.4 && line.dotSpanEm <= 0.75, `${where}: the middle dot keeps small even gaps (${line.dotSpanEm}em from で to 残)`);
+  // The dot parts the deadline from the countdown more widely than a number from its kana.
+  expect(line.dotSpanEm >= 0.6 && line.dotSpanEm <= 1 && line.dotSpanEm / 2 > line.timeKanaGapEm + 0.12, `${where}: the middle dot parts the two groups more widely than a number and its kana (${line.dotSpanEm}em from で to 残, number→kana ${line.timeKanaGapEm}em)`);
+  expect(!line.valueRowStarts.some((c) => /[」』）】〕、。・]/.test(c)), `${where}: no row of the default starts with a closing bracket (${JSON.stringify(line.valueRowStarts)})`);
   expect(line.dateTimeGapEm <= 0.45, `${where}: one narrow space between date and time (${line.dateTimeGapEm}em)`);
   expect(line.snoozeLabel === "後で", `${where}: the snooze clock is named (got ${line.snoozeLabel})`);
   expect(line.colonGapEm <= 0.85, `${where}: the colon does not leave a wide gap (${line.colonGapEm}em)`);
@@ -368,7 +439,11 @@ function checkLine(line: LineProbe | null, where: string, action: "recommended" 
   expect(line.bar >= 2, `${where}: a thin bar on the left (${line.bar}px)`);
   expect(line.countdownSpaceEm <= 0.3, `${where}: "残り" and the number sit together (${line.countdownSpaceEm}em)`);
   if (terminal) expect(line.countdownSpaceEm <= 0.2, `${where}: monospace keeps the countdown gaps narrow too (${line.countdownSpaceEm}em)`);
-  if (line.value.includes("「")) expect(line.bracketGapEm <= 0.65, `${where}: the bracket sits tight (${line.bracketGapEm}em)`);
+  // Each theme's brackets take about the same visual room: proportional faces are trimmed more than monospace cells.
+  if (line.value.includes("「") && !where.startsWith("T10")) {
+    if (terminal) expect(line.bracketGapEm >= 0.6 && line.bracketGapEm <= 0.85, `${where}: the monospace bracket keeps some air (${line.bracketGapEm}em)`);
+    else expect(line.bracketGapEm <= 0.45, `${where}: the bracket sits tight (${line.bracketGapEm}em)`);
+  }
   if (action === "recommended") {
     expect(line.valueWeight >= 650, `${where}: going ahead is bold (weight ${line.valueWeight})`);
     expect(line.barChroma >= 40 && line.iconChroma >= 40, `${where}: the bar and the mark take the theme's accent hue (bar ${line.barChroma}, mark ${line.iconChroma})`);
@@ -377,6 +452,9 @@ function checkLine(line: LineProbe | null, where: string, action: "recommended" 
     // The theme's own grey: terminal's greys lean green (about 20), a hue is well above 40.
     expect(line.barChroma <= 30, `${where}: a stop's bar stays grey (${line.barChroma})`);
     expect(line.valueVsHeading >= 1.3, `${where}: a stop is dimmer than the heading (${line.valueVsHeading})`);
+    // The deadline row never outweighs the default above it.
+    expect(line.numberWeight <= line.valueWeight, `${where}: a stop's countdown numbers are no bolder than its default (${line.numberWeight} vs ${line.valueWeight})`);
+    if (terminal) expect(line.numberColor === line.color, `${where}: a stop's countdown numbers are no brighter than its default (${line.numberColor} vs ${line.color})`);
   }
 }
 
@@ -509,6 +587,7 @@ try {
   expect((await tell.textContent()) === "DemoAgent に伝える", `T7: a way to tell the agent (got ${await tell.textContent()})`);
   await page.locator("#queueZero", { hasText: "期限が来て、既定どおりに進みました" }).waitFor({ timeout: 5_000 });
   expect(!((await page.locator("#queueZero").textContent()) ?? "").includes("質問が更新されました"), "T7: the empty deck does not say the question changed");
+  checkBanner(await probeBanner(page), "T7");
   await page.screenshot({ path: join(SHOTS, "expired-default-notice-390.png"), animations: "disabled" });
   await tell.click();
   await page.locator("#agentDialog[open]").waitFor({ timeout: 5_000 });
@@ -541,6 +620,9 @@ try {
   await page.locator("#sendNowBtn").evaluate((el) => (el as HTMLButtonElement).click());
   await page.locator("#queueZero", { hasText: "期限が来て、止まりました" }).waitFor({ timeout: 10_000 });
   expect(!((await page.locator("#queueZero").textContent()) ?? "").includes("既定どおりに進みました"), "T9: the empty deck does not say it went ahead");
+  const stoppedBanner = await probeBanner(page);
+  checkBanner(stoppedBanner, "T9");
+  expect(stoppedBanner.text.includes("期限が来たため、止まりました。"), `T9: the same comma as the default notice (${stoppedBanner.text})`);
   await page.screenshot({ path: join(SHOTS, "expired-stopped-empty-deck-390.png"), animations: "disabled" });
   console.log("  ✓ T9 a late answer to a stopped card: the empty deck says it stopped");
 

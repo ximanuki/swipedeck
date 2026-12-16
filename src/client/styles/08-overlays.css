@@ -57,11 +57,21 @@ body.undo-open .arena { padding-bottom: 66px; }
   color: var(--ink-secondary);
   corner-shape: var(--corner-curve, round);
 }
+/* The deck frame (the card or the empty-deck panel) is the anchor: a notice sits inside it, a fixed gap
+   from its edges, with a concentric corner (the frame's radius minus the gap, same curve), so the two
+   outlines never run a few px apart like a double line. Without a visible frame it keeps its old place. */
+#arena > #card:not([hidden]),
+#arena > .queue-zero:not([hidden]) { anchor-name: --sd-deck-frame; }
 .arena-msg[data-tone="error"],
 .arena-msg[data-tone="ok"] {
-  inset: 8px 10px auto 10px;
+  --msg-gap: 10px;
+  position-anchor: --sd-deck-frame;
+  inset: auto;
+  top: calc(anchor(top, 0px) + var(--msg-gap));
+  left: calc(anchor(left, 0px) + var(--msg-gap));
+  right: calc(anchor(right, 0px) + var(--msg-gap));
   padding: 10px 12px;
-  border-radius: calc(var(--r-opt) * var(--corner-k));
+  border-radius: max(6px, calc(var(--r-card) * var(--corner-k) - var(--msg-gap)));
   corner-shape: var(--corner-curve, round);
   background: var(--card);
   color: var(--ink-primary);
@@ -71,7 +81,10 @@ body.undo-open .arena { padding-bottom: 66px; }
   cursor: pointer;
   text-align: left;
   line-height: 1.45;
-  word-break: break-word;
+  /* Japanese breaks between phrases (never inside a word like 回答); anything too long still wraps. */
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
+  line-break: strict;
 }
 .arena-msg[data-tone="error"] {
   border-color: var(--border-strong);
@@ -79,8 +92,10 @@ body.undo-open .arena { padding-bottom: 66px; }
 .arena-msg[data-tone="ok"] {
   border-color: var(--border-strong);
 }
+/* The action sits on its own row under the sentence, so no row of the sentence grows to the button's height. */
 .arena-msg-action {
-  display: inline-block;
+  display: block;
+  width: fit-content;
   margin-top: 6px;
   padding: 4px 10px;
   font: inherit;

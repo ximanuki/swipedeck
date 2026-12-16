@@ -457,24 +457,56 @@ function timeoutLine(card: Card): HTMLElement | null {
 const OPEN_BRACKETS = "「『（【〔";
 const CLOSE_BRACKETS = "」』）】〕";
 
+/** An option name this short never wraps: it moves to the next row whole, brackets included. */
+const QUOTE_NOWRAP_MAX = 16;
+/** A run this long with no space or CJK letter (DEPLOY_PRODUCTION_RELEASE_…) wraps anywhere inside the brackets. */
+const UNBROKEN_RUN = /[^\s\u3000-\u9fff\uff00-\uffef]{16,}/;
+
 /**
- * Text with each full-width bracket in its own span, so CSS can take back the half-em of space the
- * bracket carries outside its ink (`.tl-open` / `.tl-close`). The text itself is unchanged.
+ * Text with each full-width bracket in its own span, so CSS can take back the space the bracket carries
+ * outside its ink (`.tl-open` / `.tl-close`), and each outermost 「…」 (the option name) in one
+ * `.tl-quote`, so a row never starts with the closing bracket: a short name stays whole
+ * (`data-fit="short"`), a long one wraps inside its brackets (`data-wrap="anywhere"` when it has no
+ * break opportunity of its own). The text itself is unchanged.
  */
 export function tightBrackets(text: string): Node[] {
   const out: Node[] = [];
+  let quote: HTMLElement | null = null;
+  let inner = "";
+  let depth = 0;
   let run = "";
+  const flush = () => {
+    if (!run) return;
+    (quote ?? { append: (n: Node) => out.push(n) }).append(document.createTextNode(run));
+    run = "";
+  };
   for (const ch of text) {
     const open = OPEN_BRACKETS.includes(ch);
-    if (!open && !CLOSE_BRACKETS.includes(ch)) {
+    const close = CLOSE_BRACKETS.includes(ch);
+    if (!open && !close) {
       run += ch;
+      if (quote) inner += ch;
       continue;
     }
-    if (run) out.push(document.createTextNode(run));
-    run = "";
-    out.push(el("span", open ? "tl-open" : "tl-close", ch));
+    flush();
+    if (open && depth === 0) {
+      quote = el("span", "tl-quote");
+      inner = "";
+    } else if (quote && depth > 0) inner += ch;
+    const mark = el("span", open ? "tl-open" : "tl-close", ch);
+    if (quote) quote.append(mark);
+    else out.push(mark);
+    depth = Math.max(0, depth + (open ? 1 : -1));
+    if (close && depth === 0 && quote) {
+      if (Array.from(inner).length <= QUOTE_NOWRAP_MAX) quote.dataset.fit = "short";
+      else if (UNBROKEN_RUN.test(inner)) quote.dataset.wrap = "anywhere";
+      out.push(quote);
+      quote = null;
+    }
   }
-  if (run) out.push(document.createTextNode(run));
+  flush();
+  // An unclosed bracket keeps its text as it is.
+  if (quote) out.push(quote);
   return out;
 }
 
