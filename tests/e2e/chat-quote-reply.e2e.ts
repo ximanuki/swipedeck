@@ -203,11 +203,12 @@ async function cardShape(page: Page, id: string) {
     const feed = document.getElementById("agentFeed")!;
     const f = feed.getBoundingClientRect();
     const feedTop = f.top + feed.clientTop;
-    // A bubble cut by the header is redrawn 10px under it with its own corners and top padding.
+    // A bubble cut by the header is previewed from its first line, at least 10px under the header.
     const redrawnTop = c.top < feedTop - 0.5;
-    const scrim0 = document.querySelector<HTMLElement>(".chat-msg-scrim")!.getBoundingClientRect();
-    // A redrawn top sits 10px under the header or lower, at the gap between two lines.
-    const seenTop = redrawnTop ? scrim0.top : Math.max(c.top, feedTop);
+    const previewEl = document.querySelector<HTMLElement>(".chat-msg-preview")!;
+    const previewed = !previewEl.hidden;
+    const pv = previewEl.getBoundingClientRect();
+    const seenTop = Math.max(c.top, feedTop);
     const seenBottom = Math.min(c.bottom, f.top + feed.clientTop + feed.clientHeight);
     const scrim = document.querySelector<HTMLElement>(".chat-msg-scrim")!;
     const h = scrim.getBoundingClientRect();
@@ -216,9 +217,13 @@ async function cardShape(page: Page, id: string) {
     const sheet = Math.min(d.bottom, visualViewport!.height) - Math.max(d.top, 0);
     // A bubble taller than ~42% of the sheet is brought forward from its top only and fades out.
     const capped = scrim.hasAttribute("data-capped");
-    const holeBottomOk = capped ? h.bottom < seenBottom - 1 && h.height <= sheet * 0.45 : Math.abs(h.bottom - seenBottom) < 1;
+    // Shown where it is (whole), or previewed: the copy fills the cut-out, never under the header,
+    // never taller than ~45% of the sheet.
+    const holeY = previewed
+      ? Math.abs(pv.top - h.top) < 0.5 && Math.abs(pv.bottom - h.bottom) < 0.5 && h.top >= feedTop + 9.5 && h.height <= sheet * 0.45 + 1
+      : Math.abs(h.top - seenTop) < 1 && Math.abs(h.bottom - seenBottom) < 1;
     const hole = !scrim.hidden && Math.abs(h.left - c.left) < 1 && Math.abs(h.right - c.right) < 1 &&
-      Math.abs(h.top - seenTop) < 1 && holeBottomOk && getComputedStyle(scrim).boxShadow.includes("rgba");
+      holeY && getComputedStyle(scrim).boxShadow.includes("rgba");
     const side = menu.dataset.side!;
     const coversBubble = m.bottom > h.top && m.top < h.bottom && m.right > h.left && m.left < h.right;
     // The dim reaches the whole screen: the dialog's backdrop (app header, page) takes the same veil.
@@ -260,23 +265,36 @@ async function cardShape(page: Page, id: string) {
       menuShadowMax: Math.max(0, ...alphas(getComputedStyle(menu).boxShadow)),
       mode: document.documentElement.dataset.mode ?? "",
       lineH: parseFloat(cc.lineHeight),
-      // Text lines cut by the redrawn top padding's lower edge (must be none: the first line is whole).
-      slicedLines: (() => {
-        const edge = h.top + parseFloat(cc.paddingTop);
+      previewed,
+      // The copy, from the message's first words; whole when it fits, else cut between two lines
+      // with the same space under the last line as over the first, and only the last line faded.
+      preview: (() => {
+        if (!previewed) return null;
+        const text = previewEl.querySelector<HTMLElement>(".chat-msg-preview-text")!;
+        const ps = getComputedStyle(previewEl);
+        const inner = text.getBoundingClientRect();
         const range = document.createRange();
-        const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-        let n = 0;
+        const walk = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+        const rects: DOMRect[] = [];
         for (let t = walk.nextNode(); t; t = walk.nextNode()) {
           range.selectNodeContents(t);
-          for (const r of Array.from(range.getClientRects())) if (r.top < edge - 0.5 && r.bottom > edge + 0.5) n++;
+          rects.push(...Array.from(range.getClientRects()).filter((r) => r.height > 0 && r.width > 0));
         }
-        return n;
-      })(),
-      coverCutRadii: (() => {
-        const k = document.querySelector<HTMLElement>(".chat-msg-cover-cut");
-        if (!k) return null;
-        const ks = getComputedStyle(k);
-        return [ks.borderTopLeftRadius, ks.borderTopRightRadius, ks.borderBottomRightRadius, ks.borderBottomLeftRadius];
+        const shown = rects.filter((r) => r.bottom <= inner.bottom + 0.5);
+        const sliced = rects.filter((r) => r.top < inner.bottom - 0.5 && r.bottom > inner.bottom + 0.5).length;
+        const first = Math.min(...rects.map((r) => r.top));
+        const last = Math.max(...shown.map((r) => r.bottom));
+        const norm = (v: string | null) => (v ?? "").replace(/\s+/g, "");
+        return {
+          head: norm(text.textContent).slice(0, 12) === norm(copy.textContent).slice(0, 12),
+          cut: text.hasAttribute("data-cut"),
+          mask: ps.maskImage !== "none" || getComputedStyle(text).maskImage !== "none",
+          fade: parseFloat(getComputedStyle(text).getPropertyValue("--menu-fade")) || 0,
+          sliced,
+          spaceTop: first - pv.top,
+          spaceBottom: pv.bottom - last,
+          bg: ps.backgroundImage,
+        };
       })(),
     };
   }, rowSel(id));
@@ -796,7 +814,7 @@ try {
     // I1 / I3 / I4 on 390px: five placements inside the visual viewport.
     await page.locator("body[data-ready] #card .bot-chip").click();
     await page.locator(rowSel(M1)).waitFor();
-    for (const [label, id, edge] of [["first", "filler-0000", "start"], ["last", LAST, "center"], ["agent", M1, "center"], ["middle", "filler-0013", "center"], ["owner", OWNER_OLD, "center"], ["long", LONG, "center"], ["longcut", LONG, "center"]] as const) {
+    for (const [label, id, edge] of [["first", "filler-0000", "start"], ["last", LAST, "center"], ["agent", M1, "center"], ["middle", "filler-0013", "center"], ["owner", OWNER_OLD, "center"], ["long", LONG, "center"], ["longcut", LONG, "center"], ["shortcut", M1, "center"]] as const) {
       if (label === "first") {
         await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop = 0; });
         await page.waitForTimeout(220);
@@ -811,6 +829,15 @@ try {
         if (label === "longcut") {
           // Its top slides under the header.
           await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop += 240; });
+          await page.waitForTimeout(220);
+        }
+        if (label === "shortcut") {
+          // A short bubble whose top is 15px under the header.
+          await page.evaluate((sel) => {
+            const feed = document.getElementById("agentFeed")!;
+            const top = document.querySelector(sel + " .thread-copy")!.getBoundingClientRect().top;
+            feed.scrollTop += top - (feed.getBoundingClientRect().top + feed.clientTop) + 15;
+          }, rowSel(id));
           await page.waitForTimeout(220);
         }
         await hold(page, cdp, await pointIn(page, id), 470);
@@ -845,29 +872,38 @@ try {
       }
       if (label === "last") assert(side === "above" && shape.cardGap! >= 4 && shape.cardGap! <= 8, "I1 no room below " + JSON.stringify(shape));
       if (label === "long" || label === "longcut") {
-        // Capped lift: the card goes above or below the brought-forward part, never on the words.
-        assert(side !== "over" && shape.capped && !shape.coversBubble, "I1 " + label + " " + JSON.stringify(shape));
-        assert(shape.holeRadius !== "0px", "I1 " + label + " keeps its top corners " + JSON.stringify(shape));
-        // A whole box: the bubble's four corners, the lift outline and drop, a clear gap to the card,
-        // and the rest of the bubble under the dim painted as empty sheet (no sliced body).
-        assert.deepEqual(shape.scrimRadii, shape.bubbleRadii, "I1 " + label + " box corners " + JSON.stringify(shape));
-        assert(shape.lift >= 3, "I1 " + label + " box lift " + JSON.stringify(shape));
-        assert(shape.boxGap! >= 10, "I1 " + label + " clear gap " + JSON.stringify(shape));
-        assert(!shape.cover.hidden && Math.abs(shape.cover.bottom - shape.seenBottom) < 1.5 && shape.cover.top < shape.holeBottom, "I1 " + label + " cover " + JSON.stringify(shape));
-        assert.deepEqual(shape.coverCutRadii, shape.scrimRadii, "I1 " + label + " cover cut in the box's shape " + JSON.stringify(shape));
+        // Taller than the cap: previewed from its first words, cut between two lines, never under the card.
+        const d = JSON.stringify(shape);
+        assert(side !== "over" && shape.capped && shape.previewed && !shape.coversBubble, "I1 " + label + " " + d);
+        const pv = shape.preview!;
+        assert(pv.head, "I1 " + label + " starts at the message's first words " + d);
+        assert(pv.cut && pv.mask && pv.sliced === 0, "I1 " + label + " cut between lines " + d);
+        // Only the last line fades (one line at most); top and bottom spaces match.
+        assert(pv.fade > 0 && pv.fade <= shape.lineH + 0.5, "I1 " + label + " fade within one line " + d);
+        assert(Math.abs(pv.spaceTop - pv.spaceBottom) <= 2, "I1 " + label + " even top/bottom space " + d);
+        // The box: the bubble's four corners and lift, an opaque fill, the usual gap to the card.
+        assert.deepEqual(shape.scrimRadii, shape.bubbleRadii, "I1 " + label + " box corners " + d);
+        assert(shape.lift >= 3 && /gradient/.test(pv.bg), "I1 " + label + " box lift and fill " + d);
+        assert(shape.boxGap! >= 4 && shape.boxGap! <= 8, "I1 " + label + " same gap as a short bubble " + d);
+        // The real bubble under the dim reads as empty sheet.
+        assert(!shape.cover.hidden && Math.abs(shape.cover.bottom - shape.seenBottom) < 1.5, "I1 " + label + " cover " + d);
       }
       if (label === "longcut") {
-        // Its top is under the header: redrawn 10px below it with the bubble's own corners and padding.
-        // Its top is redrawn 10px under the header or one line lower at most, so the first line is whole.
-        assert(shape.redrawnTop && shape.redrawnAttr && shape.holeTop - shape.feedTop >= 9.5 && shape.holeTop - shape.feedTop <= 10 + shape.lineH + 1, "I1 longcut top " + JSON.stringify(shape));
-        assert.equal(shape.slicedLines, 0, "I1 longcut first line whole " + JSON.stringify(shape));
+        assert(shape.redrawnTop && shape.redrawnAttr && Math.abs(shape.holeTop - shape.feedTop - 10) < 1, "I1 longcut top " + JSON.stringify(shape));
+      }
+      if (label === "shortcut") {
+        // Fits: the copy is whole, from its first words, with no cut and no fade.
+        const d = JSON.stringify(shape);
+        assert(shape.redrawnTop && shape.previewed && !shape.capped && Math.abs(shape.holeTop - shape.feedTop - 10) < 1, "I1 shortcut " + d);
+        assert(shape.preview!.head && !shape.preview!.cut && !shape.preview!.mask && shape.preview!.sliced === 0, "I1 shortcut whole " + d);
+        assert(Math.abs(shape.preview!.spaceTop - shape.preview!.spaceBottom) <= 2, "I1 shortcut even space " + d);
       }
       await page.keyboard.press("Escape");
       const left = await page.evaluate(() => document.querySelectorAll("#agentFeed [data-menu-room]").length);
       assert.equal(left, 0, "P2-B5 room cleared " + label);
     }
     pass("I1");
-    pass("P2-B5", "no neighbour under the menu (first/last/agent/middle/owner/long/longcut)");
+    pass("P2-B5", "no neighbour under the menu (first/last/agent/middle/owner/long/longcut/shortcut)");
     await replyTo(page, LONG);
     const lines = await page.evaluate(() => {
       const one = (el: Element) => { const cs = getComputedStyle(el); return el.getBoundingClientRect().height <= parseFloat(cs.lineHeight) * 1.2; };

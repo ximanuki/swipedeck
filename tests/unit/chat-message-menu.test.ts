@@ -1,6 +1,6 @@
 // #414 long-press menu: pure placement and movement rules.
 import { describe, expect, test } from "bun:test";
-import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, lineAlignedTop, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
+import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, lineAlignedBottom, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
 
 const bounds = { left: 0, top: 100, right: 390, bottom: 700 };
 const menu = { width: 212, height: 190 };
@@ -94,22 +94,27 @@ describe("feedRevealDelta (eval P2-3: the feed scrolls itself, never scrollIntoV
   });
 });
 
-describe("lineAlignedTop (a bubble redrawn under the header keeps its first line whole)", () => {
+describe("lineAlignedBottom (a preview taller than its room is cut between two lines)", () => {
   // 22px lines whose glyph boxes are 16px tall (3px half-leading above and below).
   const lines = Array.from({ length: 8 }, (_, i) => ({ top: 3 + i * 22, bottom: 19 + i * 22 }));
-  test("the box's top padding ends in the gap between two lines, never across one", () => {
-    const top = lineAlignedTop(lines, 30, 10)!;
-    expect(top).toBe(44 - 10);
-    expect(top).toBeGreaterThanOrEqual(30);
-    const edge = top + 10;
-    expect(lines.every((l) => l.bottom <= edge || l.top >= edge)).toBe(true);
+  test("the cut sits in the gap after the last whole line, never across a line", () => {
+    const cut = lineAlignedBottom(lines, 100)!;
+    expect(cut).toBe(88);
+    expect(lines.every((l) => l.bottom <= cut || l.top >= cut)).toBe(true);
+    // The space under the last line shown equals the space over the first line (3px half-leading).
+    expect(cut - 85).toBe(lines[0]!.top);
   });
-  test("an edge that already sits in a gap is kept; fragments of one line count once", () => {
-    const split = [...lines, { top: 47, bottom: 63 }, { top: 48, bottom: 62 }];
-    expect(lineAlignedTop(split, 34, 10)).toBe(34);
+  test("a limit inside a gap keeps the line above it whole", () => {
+    expect(lineAlignedBottom(lines, 64)).toBe(64);
+    expect(lineAlignedBottom(lines, 63)).toBe(63);
+    expect(lineAlignedBottom(lines, 62)).toBe(44);
   });
-  test("no line low enough: the caller keeps its own top", () => {
-    expect(lineAlignedTop(lines, 400, 10)).toBeNull();
-    expect(lineAlignedTop([], 30, 10)).toBeNull();
+  test("fragments of one line count once; the last line ends at its own bottom", () => {
+    const split = [...lines, { top: 4, bottom: 18 }];
+    expect(lineAlignedBottom(split, 1000)).toBe(173);
+  });
+  test("not even one line fits: the caller keeps its own limit", () => {
+    expect(lineAlignedBottom(lines, 10)).toBeNull();
+    expect(lineAlignedBottom([], 30)).toBeNull();
   });
 });
