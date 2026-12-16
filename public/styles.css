@@ -16408,3 +16408,27 @@ html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm
     scroll-padding-bottom: calc(112px + max(21px, var(--sab, 0px)));
   }
 }
+/* Question gate: the quiet line on a question that was let through incomplete, and its settings row. */
+.gate-note {
+  margin: 0 0 6px;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+#settingsQuestionGate[hidden] { display: none; }
+#settingsQuestionGate .st-gate-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+#settingsQuestionGate .st-gate-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 450;
+  color: var(--ink-secondary);
+  white-space: normal;
+}
