@@ -199,6 +199,18 @@ export interface EraboBrief {
   options: {id: string; summary: string; source: string}[];
 }
 
+/** What an inbox ask does by itself once its deadline passes. "renotify" is accepted on input but runs as "stop" until push re-notification exists. */
+export type TimeoutAction = "stop" | "recommended" | "cancel";
+
+/** The card's "if there is no reply" line. */
+export interface CardTimeout {
+  action: TimeoutAction;
+  /** "recommended": the label that will be chosen, one per question (agent order). */
+  labels?: string[];
+  /** Set when the agent asked for something else and the server runs `action` instead. */
+  instead?: "renotify" | "irreversible";
+}
+
 export interface Card {
   /** Inert text only. Option IDs follow agent order, independent of swipe directions. */
   erabo?: EraboBrief;
@@ -239,6 +251,8 @@ export interface Card {
   chatRef?: string;
   /** Epoch ms after which the asking agent stops waiting (live countdown on the card). */
   expiresAt?: number;
+  /** What happens when `expiresAt` passes unanswered (inbox asks that set `onTimeout`; absent = the card keeps waiting). */
+  onTimeout?: CardTimeout;
   /** Question-gate rules this question still trips: it is shown anyway, with a quiet notice. */
   gateNotice?: Array<"visual_without_media" | "options_without_outcomes">;
 }

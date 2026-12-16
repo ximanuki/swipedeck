@@ -45,7 +45,7 @@ Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics
 - **3-Layer Decision Cards, Code/Diff Blocks & Countdown**
   - **Question.** What needs deciding (`決めること`), what is blocked (`止まっている`), reassurance (`安心材料`), and inline glossary terms (`用語`) — lexicon entries stay visible even on tall cards.
   - **Collapsible command / code / diff blocks:** Pass structured `code: [{ label?, lang?, content }]` (up to 8 blocks) or Markdown fenced blocks (` ``` `) in `context`. Rendered as collapsible `<details>` blocks using strict text-only DOM nodes (`textContent`, never `innerHTML`) with subtle monochrome diff line styling and horizontal touch scroll that never commits the card.
-  - **Live MCP countdown badge (`expiresAt`):** Asks with `expiresAt` or `timeoutSeconds` (and waiting `ask_owner` calls ≥ 5 s) display a live remaining-time pill on the card header, shifting to an urgent state in the final 60 seconds and showing explicit expiry.
+  - **Live MCP countdown badge (`expiresAt`):** Asks with `expiresAt` or `timeoutSeconds` (and waiting `ask_owner` calls ≥ 5 s) display a live remaining-time pill on the card header, shifting to an urgent state in the final 60 seconds and showing explicit expiry. A card with `onTimeout` carries the pill on its "If no reply" line under the decision instead (see [Deadline defaults](#deadline-defaults-ontimeout)).
   - **Options.** Structured option rows (`01`–`04`) parsed from Japanese (`起きること:` / `Bot:` / `あなた:` / `戻せる` / `戻せない（理由）`) or English (`Effect:` / `Agent:` / `You:` / `Reversible` / `Irreversible (reason)`) detail lines — or passed directly as structured fields (`effect`, `agentDoes`, `youDo`, `reversible`, `why`).
   - **Layer 3 (On demand):** Full original report, complete option details, and external links via the **原文 / Original** sheet.
   - **Multi-step sequences (`2`–`N` questions):** Step through dependent questions (`問い 1 / N` → `N / N`) and submit all answers in one structured response.
@@ -166,8 +166,8 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | Endpoint | Auth | Returns |
 |---|---|---|
 | `POST /mcp` | Bearer + Host/Origin | Streamable HTTP MCP (JSON-RPC 2.0 single/batch → `200`, notifications → `202`); `GET /mcp` → `405`, `DELETE /mcp` → `200`. |
-| `POST /api/inbox/asks` | Bearer | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `multi: true` (top level or per question; 2+ options), `code[]`, `expiresAt` / `timeoutSeconds`, `cancelOnTimeout`, and optional per-agent `idempotencyKey` deduplication across active & retained settled asks returning `200` with `deduplicated: true`) |
-| `GET /api/inbox/asks?status=pending\|answered\|all&session=&agent=&limit=` | Bearer | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment`; `session`/`agent` case-insensitive substring filters; integer `limit` clamped to `1..100`) |
+| `POST /api/inbox/asks` | Bearer | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `multi: true` (top level or per question; 2+ options), `code[]`, `expiresAt` / `timeoutSeconds`, `onTimeout` (`stop` \| `recommended` \| `renotify` \| `cancel`; see [Deadline defaults](#deadline-defaults-ontimeout)), `cancelOnTimeout`, and optional per-agent `idempotencyKey` deduplication across non-cancelled active & retained settled asks returning `200` with `deduplicated: true` — never `409`; a different question under the same key gets a `warnings` entry and the existing ask) |
+| `GET /api/inbox/asks?status=pending\|answered\|cancelled\|all&session=&agent=&limit=` | Bearer | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment` and a recommended default applied at the deadline; `cancelled` = withdrawn by the agent or at the deadline; `session`/`agent` case-insensitive substring filters; integer `limit` clamped to `1..100`) |
 | `GET /api/inbox/asks/:id` | Bearer | `{ ok, ask }` / `404` |
 | `GET /api/inbox/asks/:id/wait?timeoutMs=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call) |
 | `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404` |
@@ -180,7 +180,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `POST /api/demo-share/start` | Browser CSRF | Starts (or reuses) a strictly isolated LAN guest demo listener on `0.0.0.0` (1–60 min, default 30 min) with zero access to Orca, Inbox, lexicon, or media roots. |
 | `POST /api/demo-share/stop` | Browser CSRF | Immediately stops the isolated LAN guest demo listener (`{ ok: true, active: false }`). |
 | `POST /api/web-push` | Browser CSRF and an allowlisted HTTPS origin | Enable or disable this device's Apple Web Push subscription. Enabling requires the current public key from `/api/health`. Returns `{ ok: true }`; `404` if disabled, `400` for a non-Apple or over-1 KiB endpoint, `403 push_origin` for a non-HTTPS origin (an origin outside the allowlist is refused earlier by the shared guard with `403 bad_origin` / `bad_host`), `409 push_key_changed` after a key change, `409 push_limit` beyond 20 devices. |
-| `GET /api/events` | Browser guard | Live SSE stream (`connected`, `queue_changed`, `ask_created`, `ask_resolved`, `ping`; max 32 clients) |
+| `GET /api/events` | Browser guard | Live SSE stream (`connected`, `queue_changed`, `ask_created`, `ask_resolved` (with `reason: "expired"` when a deadline default settled it), `ping`; max 32 clients) |
 | `GET /api/history?limit=` | Browser guard | Recent answers across Orca & Inbox (`limit` 1..100, default 20) |
 | `GET /api/outcome?requestId=` | Browser guard | Outcome of an answer by its optional idempotency key (`requestId` on `POST /api/decide` / `clarify` / `comment`, `^[A-Za-z0-9_-]{8,64}$`): `{ ok, state: sent \| inflight \| rejected \| failed \| unknown_after_send \| unknown, result?, status?, code?, message? }`. A retry with the same key replays the saved result (`replayed: true`) instead of sending twice; a key reused for another card or action is `409 request_id_conflict`. |
 | `POST /api/test-card` | Browser CSRF | Dispatches one harmless sample card (`201 { ok, ask, cardId }`; `409` if inbox off) |
@@ -191,7 +191,36 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | 500 settled inbox records / 500 history records | Bounds store size on rewrite; pending asks are never dropped. `idempotencyKey` deduplication is scoped per agent and holds across pending and retained settled asks (last 500). |
 | 120 s per HTTP wait call (default 60 s) | Stays under proxy/client idle timeouts; MCP long-polls in 15 s slices (`notifications/progress` heartbeat). |
 | `ask_owner` default `timeoutSeconds` 300 s (5 min card lifetime, max 3600 s); single-RPC wait capped at 45 s (`SWIPEDECK_MCP_MAX_WAIT_SECONDS` 5..120) | Safely below 60 s, 120 s, and 180 s MCP client cutoffs; returns `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` cleanly while the card stays open. Continue with `get_answer({ askId, waitSeconds: 45 })` or recover via `list_asks`. |
+| Card deadline: `timeoutSeconds` max 3600 s on MCP `ask_owner`, `expiresAt` / `timeoutSeconds` up to 7 days on HTTP (raised to at least 5 s ahead) | The MCP 3600 s cap is kept because `ask_owner` with `wait: true` ties the card lifetime to the call it is waiting in. A longer deadline is still possible over MCP: send `expiresAt` (epoch ms), which is passed through and capped at 7 days like HTTP. |
 | Title 200 chars · 8 questions · 12 terms · 8 code blocks | Keeps mobile cards scannable and predictable. |
+
+### Deadline defaults (`onTimeout`)
+
+A card with a deadline (`expiresAt` / `timeoutSeconds`) may say what happens if the owner does not reply in time. Without `onTimeout` nothing changes: the countdown runs out and the card **keeps waiting** on the deck.
+
+| `onTimeout` | At the deadline | `status` | `resolution` |
+|---|---|---|---|
+| *(absent)* | Nothing; the card keeps waiting | `pending` | `null` |
+| `"stop"` | The card leaves the deck; the agent stops this work | `cancelled` | `reason: "expired"`, `appliedDefault: { action: "stop", requested: "stop" }` |
+| `"recommended"` | Answered with each question's recommended option | `answered` | `via: "default"`, `held: false`, `answers`, `reason: "expired"`, `appliedDefault: { action: "recommended", requested, answers }` |
+| `"cancel"` (= `cancelOnTimeout: true`) | The card is withdrawn | `cancelled` | `reason: "expired"`, `appliedDefault: { action: "cancel", requested: "cancel" }` |
+| `"renotify"` | Not available yet (needs owner re-notification): runs as `"stop"`, with a `warnings` entry at creation | `cancelled` | `appliedDefault: { action: "stop", requested: "renotify", instead: "renotify" }` |
+
+- **No new status names.** Old clients keep branching on `answered` / `cancelled`; new clients read `resolution.reason` and `resolution.appliedDefault`. A settled record written before this field (no `reason`) reads as an ordinary withdrawal.
+- **`"recommended"` is refused with `400 bad_on_timeout`** unless every question carries an explicit `recommended` (the implicit "first option" on the card does not count), and on cards that hide their recommendation (`creative-review` links). A card without options is refused too.
+- **An option that cannot be undone is never applied without the owner.** If a recommended option is irreversible (`reversible: false`, or the `戻せない` / `Irreversible` detail grammar), the ask is accepted with a warning and the deadline runs `"stop"` instead: `appliedDefault: { action: "stop", requested: "recommended", instead: "irreversible" }`.
+- `onTimeout` without any deadline is dropped with a warning. `cancelOnTimeout: true` together with a different `onTimeout` is `400`.
+- The card shows one line right under the decision: `返事がなければ: <default>` with the deadline (`12/18 10:00`) and the countdown on the same line. Cards without `onTimeout` keep the countdown beside the agent name.
+- The history keeps one line per expiry (`期限切れ・推奨案で進行: B`, `期限切れ・止める（未回答）`, `期限切れ・取り下げ（未回答）`, `期限切れ・止める（推奨案は取り消せないため適用せず）`).
+- MCP `get_answer` / `ask_owner` results carry `reason`, `appliedDefault` and `onTimeout`; `list_asks` accepts `status: "cancelled"`.
+- If writing the store fails while applying a default, the ask stays pending and the sweep backs off (1 s doubling to 60 s) for every kind of default.
+
+### `idempotencyKey`
+
+- Scope: the declared agent name (case-insensitive) plus the key, over pending asks and the last 500 settled ones.
+- A replay returns the newest **non-cancelled** ask with that key (`200`, `deduplicated: true`), whatever its status — an ask answered by a deadline default (`answered`) is matched too.
+- **Cancelled asks are not matched**, including asks withdrawn at their deadline (`stop` / `cancel` / `renotify`). Re-sending the same key after that creates a new card.
+- If the replayed content differs from the stored ask (title, text, questions, options, media, links, session, `doneMeans`, code, `onTimeout`; the deadline itself is ignored), the existing ask is still returned — never `409`, for compatibility — and `warnings` says the new content was not used. Send a new key for a different question.
 
 ---
 

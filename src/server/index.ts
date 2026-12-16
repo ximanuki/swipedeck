@@ -46,7 +46,7 @@ import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
-import { GenericInbox, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
+import { GenericInbox, INBOX_LIST_STATUSES, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
@@ -1071,8 +1071,8 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (method === "GET") {
         const status = url.searchParams.get("status") ?? "pending";
-        if (status !== "pending" && status !== "answered" && status !== "all") {
-          throw new DispatchError("bad_status", "status must be pending, answered, or all");
+        if (!(INBOX_LIST_STATUSES as readonly string[]).includes(status)) {
+          throw new DispatchError("bad_status", "status must be pending, answered, cancelled, or all");
         }
         const session = url.searchParams.get("session") ?? undefined;
         const agent = url.searchParams.get("agent") ?? undefined;

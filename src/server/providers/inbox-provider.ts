@@ -4,12 +4,21 @@
 
 import { attachmentOnlyCommentText } from "../card-core";
 import { sanitizeAttachmentList, type ResolvedChatAttachment } from "../chat-attachments";
-import { isInboxCardId, type GenericInbox, type InboxAskView } from "../inbox";
+import { isInboxCardId, type GenericInbox, type InboxAppliedDefault, type InboxAskView } from "../inbox";
 import { clipSummary } from "../history";
 import type { Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryKind, HistoryRecord } from "../../shared/types";
 import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
 
 const KIND: Record<string, HistoryKind> = { answered: "decide", clarify: "clarify", comment: "comment", cancelled: "cancelled" };
+
+/** History line of an ask withdrawn at its deadline (status cancelled, reason "expired"). */
+function expiredSummary(applied: InboxAppliedDefault | undefined): string {
+  if (applied?.action === "cancel") return "期限切れ・取り下げ（未回答）";
+  if (applied?.instead === "irreversible") return "期限切れ・止める（推奨案は取り消せないため適用せず）";
+  if (applied?.instead === "renotify") return "期限切れ・止める（再通知は未対応）";
+  if (applied?.instead === "no_recommendation") return "期限切れ・止める（推奨案なし）";
+  return "期限切れ・止める（未回答）";
+}
 
 /** One settled inbox ask as a history row (null while it is still pending). */
 export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
@@ -19,6 +28,8 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
   switch (r.status) {
     case "answered":
       summary = (r.answers ?? []).map((x) => (x.via === "comment" ? `[コメント] ${x.label}` : x.label)).join(" / ") + (r.note ? ` — ${r.note}` : "");
+      // Nobody answered: the deadline applied the recommended option(s).
+      if (r.reason === "expired") summary = `期限切れ・推奨案で進行: ${summary}`;
       break;
     case "clarify":
       summary = `分からん: ${r.clarify?.reasonText ?? ""}${r.clarify?.unknownTerms.length ? `（${r.clarify.unknownTerms.join("、")}）` : ""}`;
@@ -34,7 +45,8 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
       break;
     }
     default:
-      summary = "取り下げ（未回答）";
+      // Records written before onTimeout carry no reason: they read as a plain withdrawal.
+      summary = r.reason === "expired" ? expiredSummary(r.appliedDefault) : "取り下げ（未回答）";
   }
   const safeAttachments = r.status === "comment" ? sanitizeAttachmentList(r.comment?.attachments) : [];
   return {

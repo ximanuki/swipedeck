@@ -8,7 +8,7 @@
 // - State is persisted atomically (temp file + rename, 0600 in a 0700 directory) so pending asks and the
 //   item-number counter survive restarts. `storePath: null` keeps everything in memory (tests).
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { clipCode, CODE_BLOCKS_MAX, CODE_LABEL_MAX, CODE_LANG_RE, composeDetail, hasStructuredFields, normalizeReversible, parseLayers, plainForOption, type RawAsk, type RawAskOption, type RawAskQuestion } from "./ask";
@@ -39,7 +39,7 @@ import { sanitizeHttpUrl } from "../shared/links";
 import type { ChatAttachment } from "../shared/agent-chat";
 import { MAX_ANSWERS } from "../shared/answer";
 import { COMPARE_KEYS } from "../shared/types";
-import type { BotStatus, Card, CardLink, ChoiceKind, CompareFields, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, MediaAsset, MultiBy, QuestionContext, Reversible, Term } from "../shared/types";
+import type { BotStatus, Card, CardLink, CardTimeout, ChoiceKind, CompareFields, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, MediaAsset, MultiBy, QuestionContext, Reversible, Term, TimeoutAction } from "../shared/types";
 import { attachmentView, sanitizeAttachmentList, type ResolvedChatAttachment } from "./chat-attachments";
 import { checkStatePath, resolveDataDir } from "./security";
 import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot, buildInboxSnapshotFromStored, sanitizeSnapshot } from "./history-detail";
@@ -101,7 +101,30 @@ const STORE_VERSION = 1;
 // ---------------------------------------------------------------------------
 
 export type InboxStatus = "pending" | "answered" | "clarify" | "comment" | "cancelled";
-export type InboxListStatus = "pending" | "answered" | "all";
+export type InboxListStatus = "pending" | "answered" | "cancelled" | "all";
+export const INBOX_LIST_STATUSES: readonly InboxListStatus[] = ["pending", "answered", "cancelled", "all"];
+
+/**
+ * `onTimeout`: what an ask does by itself once `expiresAt` passes unanswered. Without it the card keeps
+ * waiting (as before). "renotify" is accepted but runs as "stop" until owner re-notification exists.
+ */
+export type InboxOnTimeout = TimeoutAction | "renotify";
+export const INBOX_ON_TIMEOUT_VALUES: readonly InboxOnTimeout[] = ["stop", "recommended", "renotify", "cancel"];
+
+/** Why the server ran a different default than the one the agent asked for. */
+export type InboxTimeoutInstead = "renotify" | "irreversible" | "no_recommendation";
+
+/** What the server did when the deadline passed (resolution.appliedDefault). */
+export interface InboxAppliedDefault {
+  /** What was done: "stop" / "cancel" (status cancelled) or "recommended" (status answered). */
+  action: TimeoutAction;
+  /** What the agent asked for with `onTimeout` (or "cancel" for `cancelOnTimeout: true`). */
+  requested: InboxOnTimeout;
+  /** Set when `action` differs from `requested`: why. */
+  instead?: InboxTimeoutInstead;
+  /** "recommended": the answers that were applied (the same list as resolution.answers). */
+  answers?: InboxAnswer[];
+}
 
 export interface InboxListOptions {
   status?: InboxListStatus;
@@ -152,8 +175,12 @@ export interface InboxResolution {
   note?: string | null;
   /** True when an irreversible choice was confirmed with the 0.65 s hold. */
   held?: boolean;
-  /** swipe-<dir> / tap / sequence (answers only). */
+  /** swipe-<dir> / tap / sequence (answers only); "default" when the recommended option was applied at the deadline. */
   via?: string;
+  /** "expired": the deadline passed without an answer and the ask's `onTimeout` default was applied. */
+  reason?: "expired";
+  /** With reason "expired": which default was applied (absent on records written before `onTimeout`). */
+  appliedDefault?: InboxAppliedDefault;
   answeredAt: number;
 }
 
@@ -189,6 +216,8 @@ interface StoredAsk {
   expiresAt?: number;
   /** When true (from cancelOnTimeout: true with expiresAt), the server withdraws the ask once now >= expiresAt. */
   cancelOnExpiry?: boolean;
+  /** What to do once now >= expiresAt (only stored with expiresAt). Absent = keep waiting. */
+  onTimeout?: InboxOnTimeout;
   /** Optional caller-supplied deduplication key (1..128 chars). */
   idempotencyKey?: string;
   status: InboxStatus;
@@ -226,6 +255,8 @@ export interface InboxAskView {
   session?: string;
   expiresAt?: number;
   cancelOnExpiry?: boolean;
+  /** The ask's `onTimeout` as sent ("cancel" for `cancelOnTimeout: true`); absent = the card keeps waiting. */
+  onTimeout?: InboxOnTimeout;
   idempotencyKey?: string;
   resolution: InboxResolution | null;
 }
@@ -233,7 +264,7 @@ export interface InboxAskView {
 /** Change notifications (SSE `ask_created` / `ask_resolved`). Sent only after the store was written. */
 export type InboxChange =
   | { type: "ask_created"; askId: string; cardId: string; agent: string; itemNumber: number; title: string }
-  | { type: "ask_resolved"; askId: string; cardId: string; agent: string; itemNumber: number; title: string; status: Exclude<InboxStatus, "pending"> };
+  | { type: "ask_resolved"; askId: string; cardId: string; agent: string; itemNumber: number; title: string; status: Exclude<InboxStatus, "pending">; reason?: "expired" };
 
 export interface InboxWaitResult {
   ok: true;
@@ -484,6 +515,129 @@ export function composeContext(f: { context?: string; decide?: string; stopped?:
   return lines.length ? lines.join("\n") : raw;
 }
 
+// ---------------------------------------------------------------------------
+// onTimeout: what an unanswered ask does at its deadline
+// ---------------------------------------------------------------------------
+
+/** One recommended answer applied at the deadline. */
+interface TimeoutPick {
+  q: number;
+  option: number;
+  label: string;
+  prompt: string;
+}
+
+/** What the deadline will actually do for these questions: the requested action, or "stop" and why not. */
+export interface TimeoutPlan {
+  action: TimeoutAction;
+  requested: InboxOnTimeout;
+  instead?: InboxTimeoutInstead;
+  picks?: TimeoutPick[];
+}
+
+/** True when the option cannot be undone: `reversible: false` or the `戻せない` / `Irreversible` detail grammar. */
+function irreversibleOption(o: RawAskOption | undefined): boolean {
+  return !!o && plainForOption(o).reversible === "no";
+}
+
+/**
+ * The plan for a requested `onTimeout`. "renotify" runs as "stop" (no owner re-notification yet).
+ * "recommended" applies the recommended option of every question, but never an option that cannot be
+ * undone (that needs the owner's hold) and never a guess: a question without an explicit recommendation
+ * stops the card instead. Both fall back to "stop" and say why.
+ */
+export function timeoutPlan(requested: InboxOnTimeout, questions: readonly RawAskQuestion[], fallbackPrompt = ""): TimeoutPlan {
+  if (requested === "renotify") return { action: "stop", requested, instead: "renotify" };
+  if (requested !== "recommended") return { action: requested, requested };
+  const picks: TimeoutPick[] = [];
+  for (const [q, question] of questions.entries()) {
+    const option = question.recommended;
+    const chosen = typeof option === "number" ? question.options?.[option] : undefined;
+    if (typeof option !== "number" || !chosen || typeof chosen.label !== "string" || !chosen.label.trim()) {
+      return { action: "stop", requested, instead: "no_recommendation" };
+    }
+    if (irreversibleOption(chosen)) return { action: "stop", requested, instead: "irreversible" };
+    picks.push({ q, option, label: chosen.label.trim(), prompt: String(question.prompt ?? "").trim() || fallbackPrompt });
+  }
+  if (!picks.length) return { action: "stop", requested, instead: "no_recommendation" };
+  return { action: "recommended", requested, picks };
+}
+
+/** The card's "if there is no reply" line for a stored ask (undefined when it keeps waiting). */
+function cardTimeout(rec: StoredAsk): CardTimeout | undefined {
+  const requested = storedOnTimeout(rec);
+  if (!requested || typeof rec.expiresAt !== "number") return undefined;
+  const plan = timeoutPlan(requested, rec.questions, rec.title);
+  return {
+    action: plan.action,
+    ...(plan.picks ? { labels: plan.picks.map((p) => p.label) } : {}),
+    ...(plan.instead === "renotify" || plan.instead === "irreversible" ? { instead: plan.instead } : {}),
+  };
+}
+
+/** The ask's deadline default: `onTimeout`, or "cancel" for a legacy `cancelOnExpiry` record. */
+function storedOnTimeout(rec: Pick<StoredAsk, "onTimeout" | "cancelOnExpiry" | "expiresAt">): InboxOnTimeout | undefined {
+  if (typeof rec.expiresAt !== "number") return undefined;
+  if (rec.onTimeout) return rec.onTimeout;
+  return rec.cancelOnExpiry === true ? "cancel" : undefined;
+}
+
+function badTimeout(message: string): DispatchError {
+  return new DispatchError("bad_on_timeout", message, 400);
+}
+
+/**
+ * Validates `onTimeout` (and folds `cancelOnTimeout: true` into "cancel"). "recommended" is refused
+ * (400) unless every question carries an explicit `recommended` that the card shows; a recommended
+ * option that cannot be undone, and "renotify", are accepted with a warning and stop instead.
+ * Without a deadline nothing happens by itself, so the value is dropped (with a warning if it was sent).
+ */
+function checkOnTimeout(v: unknown, cancelOnTimeout: boolean, questions: readonly RawAskQuestion[], links: readonly CardLink[], expiresAt: number | undefined, warnings: string[]): InboxOnTimeout | undefined {
+  let requested: InboxOnTimeout | undefined;
+  if (v !== undefined && v !== null) {
+    if (typeof v !== "string" || !(INBOX_ON_TIMEOUT_VALUES as readonly string[]).includes(v)) {
+      throw badTimeout(`onTimeout must be one of ${INBOX_ON_TIMEOUT_VALUES.map((x) => `"${x}"`).join(", ")}`);
+    }
+    requested = v as InboxOnTimeout;
+  }
+  if (cancelOnTimeout) {
+    if (requested !== undefined && requested !== "cancel") throw badTimeout(`cancelOnTimeout: true means onTimeout: "cancel"; it cannot be combined with onTimeout: "${requested}"`);
+    // Legacy flag: same behaviour as before, no new warning.
+    return expiresAt !== undefined ? "cancel" : undefined;
+  }
+  if (requested === undefined) return undefined;
+  if (requested === "recommended") {
+    if (!questions.length || questions.every((q) => !(q.options ?? []).length)) {
+      throw badTimeout('onTimeout: "recommended" needs options with a recommended one; this card has no options');
+    }
+    const missing = questions.findIndex((q) => typeof q.recommended !== "number");
+    if (missing >= 0) {
+      const where = questions.length > 1 ? `questions[${missing}]` : "the question";
+      throw badTimeout(`onTimeout: "recommended" needs an explicit recommended option on every question; ${where} has none (set recommended, or use onTimeout: "stop")`);
+    }
+    if (links.some((l) => l.kind === "creative-review")) {
+      throw badTimeout('onTimeout: "recommended" cannot be used on a creative-review card: it shows no recommendation');
+    }
+  }
+  if (expiresAt === undefined) {
+    warnings.push(`onTimeout "${requested}" ignored: the card has no deadline (send expiresAt or timeoutSeconds)`);
+    return undefined;
+  }
+  const plan = timeoutPlan(requested, questions);
+  if (plan.instead === "renotify") warnings.push('onTimeout "renotify" is not available yet (owner re-notification); the card stops at the deadline instead ("stop")');
+  if (plan.instead === "irreversible") warnings.push('onTimeout "recommended": the recommended option cannot be undone, so it is never applied without the owner; the card stops at the deadline instead ("stop")');
+  return requested;
+}
+
+/**
+ * What makes two asks with the same idempotencyKey "the same question": everything the owner sees and
+ * answers, except the deadline (a relative `timeoutSeconds` moves with every retry).
+ */
+function askFingerprint(a: Pick<NormalizedAsk, "title" | "context" | "questions" | "media" | "links" | "session" | "doneMeans" | "onTimeout" | "erabo"> & { code?: CodeBlock[] }): string {
+  const body = JSON.stringify([a.title, a.context, a.questions, a.media.map((m) => [m.path, m.name]), a.links, a.session ?? "", a.doneMeans, a.code ?? [], a.onTimeout ?? "", a.erabo ?? null]);
+  return createHash("sha256").update(body).digest("hex");
+}
+
 export interface NormalizedAsk {
   erabo?: EraboBrief;
   agent: string;
@@ -501,6 +655,7 @@ export interface NormalizedAsk {
   code: CodeBlock[];
   expiresAt?: number;
   cancelOnExpiry?: boolean;
+  onTimeout?: InboxOnTimeout;
   idempotencyKey?: string;
   warnings: string[];
 }
@@ -572,6 +727,7 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
     throw bad("cancelOnTimeout must be a boolean");
   }
   const cancelOnExpiry = b.cancelOnTimeout === true && expiresAt !== undefined ? true : undefined;
+  const onTimeout = checkOnTimeout(b.onTimeout, b.cancelOnTimeout === true, questions, links, expiresAt, warnings);
   const idempotencyKey = checkIdempotencyKey(b.idempotencyKey);
   return {
     agent,
@@ -590,6 +746,7 @@ export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAM
     code,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     ...(cancelOnExpiry ? { cancelOnExpiry } : {}),
+    ...(onTimeout ? { onTimeout } : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
     warnings,
   };
@@ -673,7 +830,11 @@ export function buildInboxCard(rec: StoredAsk, register: InboxRegister): { card:
     card.chatTitle = rec.session;
     card.chatKind = "inbox";
   }
-  if (typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt)) card.expiresAt = rec.expiresAt;
+  if (typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt)) {
+    card.expiresAt = rec.expiresAt;
+    const timeout = cardTimeout(rec);
+    if (timeout) card.onTimeout = timeout;
+  }
   return { card, attached };
 }
 
@@ -758,13 +919,13 @@ export class GenericInbox {
     }
   }
 
-  /** Arms a single unref'd timer for the next-nearest pending ask with cancelOnExpiry: true. */
+  /** Arms a single unref'd timer for the next-nearest pending ask that has a deadline default (onTimeout / cancelOnExpiry). */
   private armExpiryTimer(): void {
     this.clearExpiryTimer();
     if (this.storeReadOnly) return;
     let earliest = Number.POSITIVE_INFINITY;
     for (const a of this.asks.values()) {
-      if (a.status === "pending" && a.cancelOnExpiry === true && typeof a.expiresAt === "number") {
+      if (a.status === "pending" && storedOnTimeout(a) && typeof a.expiresAt === "number") {
         if (a.expiresAt < earliest) earliest = a.expiresAt;
       }
     }
@@ -786,10 +947,12 @@ export class GenericInbox {
   }
 
   /**
-   * Withdraws any pending asks opted into `cancelOnExpiry: true` whose `expiresAt` has passed.
-   * Persists atomically, wakes all waiters with status "cancelled", and emits ask_resolved for SSE.
-   * On store write failure, applies exponential backoff (1s -> 60s) so neither the background timer
-   * nor read paths spin against a failing disk. Asks without `cancelOnExpiry: true` are never auto-cancelled.
+   * Settles every pending ask with a deadline default (`onTimeout`, or legacy `cancelOnExpiry: true`)
+   * whose `expiresAt` has passed: "stop" / "cancel" withdraw it (status cancelled), "recommended"
+   * answers it with the recommended options (status answered, via "default"). The resolution carries
+   * reason "expired" and appliedDefault. Persists atomically, wakes all waiters, and emits ask_resolved.
+   * On store write failure, applies exponential backoff (1s -> 60s) for every kind of default, so neither
+   * the background timer nor read paths spin against a failing disk. Asks without a default keep waiting.
    */
   sweepExpired(now = this.now()): number {
     if (this.sweeping) return 0;
@@ -797,7 +960,7 @@ export class GenericInbox {
     if (this.sweepBackoffUntil > now) return 0;
     const expired: StoredAsk[] = [];
     for (const a of this.asks.values()) {
-      if (a.status === "pending" && a.cancelOnExpiry === true && typeof a.expiresAt === "number" && now >= a.expiresAt) {
+      if (a.status === "pending" && storedOnTimeout(a) && typeof a.expiresAt === "number" && now >= a.expiresAt) {
         expired.push(a);
       }
     }
@@ -815,11 +978,7 @@ export class GenericInbox {
       for (const rec of expired) {
         if (rec.status !== "pending") continue;
         try {
-          this.settle(rec, {
-            status: "cancelled",
-            summary: "期限切れにより自動的に取り下げられました（オーナーは未回答）。",
-            answeredAt: now,
-          });
+          this.settle(rec, this.expiredResolution(rec, now));
           count++;
         } catch (e) {
           failed = true;
@@ -844,6 +1003,56 @@ export class GenericInbox {
       if (count > 0 || failed) this.armExpiryTimer();
     }
     return count;
+  }
+
+  /** The resolution of an ask whose deadline passed unanswered: its `onTimeout` default, applied. */
+  private expiredResolution(rec: StoredAsk, now: number): InboxResolution {
+    const requested = storedOnTimeout(rec) ?? "stop";
+    const plan = timeoutPlan(requested, rec.questions, rec.title);
+    const applied = { action: plan.action, requested, ...(plan.instead ? { instead: plan.instead } : {}) };
+    if (plan.action === "recommended" && plan.picks) {
+      const answers = plan.picks.map(({ q, option, label, prompt }): InboxAnswer => {
+        const original = rec.erabo?.options[option];
+        return {
+          q,
+          prompt,
+          option,
+          label,
+          kind: "reply",
+          ...(original && rec.erabo ? { erabo: { questionId: rec.erabo.questionId, optionId: original.id } } : {}),
+        };
+      });
+      const lines = answers.map((a) => (answers.length > 1 ? `${a.q + 1}. ${a.prompt} → ${a.label}` : `→ ${a.label}`));
+      return {
+        status: "answered",
+        summary: `期限切れ: オーナーの返事がなかったため、既定どおり推奨案で進めます（オーナーは未回答）。\n${lines.join("\n")}`,
+        answers,
+        note: null,
+        held: false,
+        via: "default",
+        reason: "expired",
+        appliedDefault: { ...applied, answers: answers.map((a) => ({ ...a })) },
+        answeredAt: now,
+      };
+    }
+    if (plan.action === "cancel") {
+      return { status: "cancelled", summary: "期限切れにより自動的に取り下げられました（オーナーは未回答）。", reason: "expired", appliedDefault: applied, answeredAt: now };
+    }
+    const why =
+      plan.instead === "irreversible"
+        ? "推奨案は取り消せない操作なので、オーナーなしでは選びませんでした。"
+        : plan.instead === "renotify"
+          ? "再通知はまだ使えないため、止めました。"
+          : plan.instead === "no_recommendation"
+            ? "推奨案が無いため、止めました。"
+            : "";
+    return {
+      status: "cancelled",
+      summary: `期限切れ: オーナーの返事がなかったため、カードを下げました（オーナーは未回答）。既定どおり、この件は止めてください。${why}`,
+      reason: "expired",
+      appliedDefault: applied,
+      answeredAt: now,
+    };
   }
 
   // ---- persistence ---------------------------------------------------------
@@ -895,6 +1104,10 @@ export class GenericInbox {
         expiresAt: typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt) ? rec.expiresAt : undefined,
         cancelOnExpiry:
           rec.cancelOnExpiry === true && typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt) ? true : undefined,
+        onTimeout:
+          typeof rec.onTimeout === "string" && INBOX_ON_TIMEOUT_VALUES.includes(rec.onTimeout) && typeof rec.expiresAt === "number" && Number.isFinite(rec.expiresAt)
+            ? rec.onTimeout
+            : undefined,
         idempotencyKey:
           typeof rec.idempotencyKey === "string" &&
           rec.idempotencyKey.trim().length >= 1 &&
@@ -927,7 +1140,7 @@ export class GenericInbox {
     this.nextItemNumber = Math.max(Number.isInteger(stored) && stored > 0 ? stored : 1, maxItem + 1);
     // Re-register media of pending asks so /api/media/:id keeps working after a restart.
     for (const rec of this.asks.values()) if (rec.status === "pending") this.cards.set(rec.id, buildInboxCard(rec, this.register));
-    // Sweep any cancelOnExpiry asks that expired while the server was down, then arm the next expiry timer.
+    // Apply the deadline default of any ask that expired while the server was down, then arm the next expiry timer.
     this.sweepExpired();
     this.armExpiryTimer();
   }
@@ -1005,6 +1218,7 @@ export class GenericInbox {
       ...(rec.session ? { session: rec.session } : {}),
       ...(typeof rec.expiresAt === "number" ? { expiresAt: rec.expiresAt } : {}),
       ...(rec.cancelOnExpiry ? { cancelOnExpiry: true } : {}),
+      ...(storedOnTimeout(rec) ? { onTimeout: storedOnTimeout(rec) } : {}),
       ...(rec.idempotencyKey ? { idempotencyKey: rec.idempotencyKey } : {}),
       resolution: rec.resolution ?? null,
     };
@@ -1054,6 +1268,7 @@ export class GenericInbox {
     const matched = [...this.asks.values()].filter((a) => {
       if (status === "pending" && a.status !== "pending") return false;
       if (status === "answered" && a.status !== "answered" && a.status !== "clarify" && a.status !== "comment") return false;
+      if (status === "cancelled" && a.status !== "cancelled") return false;
       if (sessionNeedle && !(a.session ?? "").toLowerCase().includes(sessionNeedle)) return false;
       if (agentNeedle && !a.agent.toLowerCase().includes(agentNeedle)) return false;
       return true;
@@ -1130,7 +1345,14 @@ export class GenericInbox {
     const n = normalizeAskInput(raw, defaultAgent, this.now());
     if (n.idempotencyKey) {
       const existing = this.findActiveByIdempotencyKey(n.idempotencyKey, n.agent);
-      if (existing) return { ask: this.view(existing), warnings: [], deduplicated: true };
+      if (existing) {
+        // Same key, different question: never a second card (compatibility), but say so instead of a silent 200.
+        const differs = askFingerprint(n) !== askFingerprint({ ...existing, onTimeout: storedOnTimeout(existing) });
+        const warnings = differs
+          ? [`idempotencyKey matched ask #${existing.itemNumber} (${existing.status}) whose content differs; the existing ask was returned and this content was not used (send a new idempotencyKey for a different question)`]
+          : [];
+        return { ask: this.view(existing), warnings, deduplicated: true };
+      }
     }
     this.assertWritable();
     if (this.pendingCount >= INBOX_PENDING_MAX) {
@@ -1162,6 +1384,7 @@ export class GenericInbox {
       ...(n.code.length ? { code: n.code } : {}),
       ...(n.expiresAt !== undefined ? { expiresAt: n.expiresAt } : {}),
       ...(n.cancelOnExpiry ? { cancelOnExpiry: true } : {}),
+      ...(n.onTimeout ? { onTimeout: n.onTimeout } : {}),
       ...(n.idempotencyKey ? { idempotencyKey: n.idempotencyKey } : {}),
       status: "pending",
       createdAt: at,
@@ -1185,7 +1408,7 @@ export class GenericInbox {
     }
     this.sweepFailureBackoffMs = 0;
     this.sweepBackoffUntil = 0;
-    if (rec.cancelOnExpiry && !this.sweeping) this.armExpiryTimer();
+    if (storedOnTimeout(rec) && !this.sweeping) this.armExpiryTimer();
     this.emit({ type: "ask_created", askId: id, cardId: `${CARD_PREFIX}${id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title });
     return { ask: this.view(rec), warnings, deduplicated: false };
   }
@@ -1221,8 +1444,8 @@ export class GenericInbox {
       if (built) this.cards.set(rec.id, built);
       throw e;
     }
-    if (rec.cancelOnExpiry && !this.sweeping) this.armExpiryTimer();
-    this.emit({ type: "ask_resolved", askId: rec.id, cardId: `${CARD_PREFIX}${rec.id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title, status: resolution.status });
+    if (storedOnTimeout(rec) && !this.sweeping) this.armExpiryTimer();
+    this.emit({ type: "ask_resolved", askId: rec.id, cardId: `${CARD_PREFIX}${rec.id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title, status: resolution.status, ...(resolution.reason ? { reason: resolution.reason } : {}) });
     const ws = this.waiters.get(rec.id);
     if (ws) {
       this.waiters.delete(rec.id);

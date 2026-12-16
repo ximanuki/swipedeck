@@ -378,6 +378,47 @@ export function renderCodeBlock(block: NonNullable<Card["layers"]["codeBlocks"]>
   return details;
 }
 
+/** "12/18 10:00": the card's deadline in local time (same shape in both languages). */
+export function formatDeadline(expiresAt: number): string {
+  const d = new Date(expiresAt);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** What the card does by itself at the deadline, in the owner's words. */
+export function timeoutText(timeout: NonNullable<Card["onTimeout"]>): string {
+  if (timeout.action === "recommended") {
+    const labels = timeout.labels ?? [];
+    if (labels.length === 1) return t("card.onTimeout.recommendedOne", { label: labels[0]! });
+    return t("card.onTimeout.recommendedMany", { labels: labels.join(getLocale() === "ja" ? "／" : " / ") });
+  }
+  if (timeout.action === "cancel") return t("card.onTimeout.cancel");
+  if (timeout.instead === "irreversible") return t("card.onTimeout.stopIrreversible");
+  if (timeout.instead === "renotify") return t("card.onTimeout.stopRenotify");
+  return t("card.onTimeout.stop");
+}
+
+/**
+ * One line right under the decision: "If no reply: <default> (12/18 10:00 · 4:59 left)". It carries the
+ * card's countdown, so a card with `onTimeout` shows its deadline here instead of beside the agent name.
+ */
+function timeoutLine(card: Card): HTMLElement | null {
+  if (!card.onTimeout || typeof card.expiresAt !== "number" || !Number.isFinite(card.expiresAt)) return null;
+  const line = el("p", "timeout-line");
+  line.setAttribute("data-testid", "card-on-timeout");
+  line.dataset.action = card.onTimeout.action;
+  const when = el("span", "tl-when");
+  const at = el("time", "tl-at", formatDeadline(card.expiresAt));
+  at.setAttribute("datetime", new Date(card.expiresAt).toISOString());
+  const countdown = el("span", "card-countdown");
+  countdown.setAttribute("data-testid", "card-countdown");
+  countdown.setAttribute("role", "timer");
+  updateCountdownBadge(countdown, card.expiresAt);
+  when.append(at, countdown);
+  line.append(el("span", "tl-k", t("card.onTimeout")), el("span", "tl-v", timeoutText(card.onTimeout)), when);
+  return line;
+}
+
 export function updateCountdownBadge(badge: HTMLElement, expiresAt: number, now = Date.now()): void {
   const remaining = expiresAt - now;
   badge.textContent = formatCountdown(expiresAt, getLocale(), now);
@@ -978,6 +1019,8 @@ function layerOne(card: Card, compact: boolean, ui: CardUi): HTMLElement {
     appendRichText(h, L.decide || card.question || card.title);
     sec.appendChild(h);
   }
+  const timeout = timeoutLine(card);
+  if (timeout) sec.appendChild(timeout);
   if (compact) return sec;
   const row = (cls: string, k: string, v: string | undefined, id: string) => {
     if (!v) return;
@@ -1283,7 +1326,8 @@ export function renderCardContent(
 
   const metaWrap = el("div", "card-meta-wrap");
   metaWrap.appendChild(who);
-  if (typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt)) {
+  // A card with onTimeout keeps its countdown on the "if no reply" line under the decision instead.
+  if (typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt) && !card.onTimeout) {
     const countdown = el("span", "card-countdown");
     countdown.setAttribute("data-testid", "card-countdown");
     countdown.setAttribute("role", "timer");

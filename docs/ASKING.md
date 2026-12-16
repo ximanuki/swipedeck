@@ -273,11 +273,39 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 | 添付（`@"/abs/path"`・`files`） | `media: [{ path, name? }]` |
 | `context` の `変更前:` / `変更後:` | `before` / `after` |
 | *(なし)* | `expiresAt`（エポック ms）または `timeoutSeconds`（カードに残り時間カウントダウン表示） |
+| *(なし)* | `onTimeout`（期限までに返事がないときの扱い。§8.1） |
 
 - 構造化した欄（`decide` など）は、`context` の先頭に `決めること:` などの行として足され、原文を消しません。`context` の中に同じ行があっても、構造化した欄が優先されます。
 - `options[]` は `detail` の日英記法でも、構造化フィールド（`change` / `pros` / `cons` / `effort` / `effect` / `agentDoes` / `youDo` / `reversible` / `why`）でも書けます。
 - 答えは Orca のメッセージではなく、構造化した `resolution` で返ります（§5 の受信 Bot の最優先手順＝`orca bot item …` は付きません）。`status` が `clarify` のときは §6 と同じく、言葉を言い換えて新しい問いとして出し直してください。
+- 期限と `onTimeout` の扱い、`idempotencyKey` の照合は §8.1・§8.2 にあります。
 - 「分からん」で選ばれた言葉は、Orca の問いと同じく用語辞書（`~/.swipedeck/lexicon.md` 等）に入ります（出典は `<エージェント名>#<番号>`）。次に問いを書く前に `get_lexicon` / `swipedeck://lexicon` / `GET /api/inbox/lexicon` で読み、言い直し時に `terms` を付けるか `fill_lexicon_note` / `PATCH /api/inbox/lexicon` で `（言い直し待ち）` を埋めてください。オーナーが追加を依頼した語、または知らないと示した語に限り、`add_lexicon_word` / `POST /api/inbox/lexicon` で説明付きの1件を追加します。
+
+### 8.1 返事がないときの扱い（`onTimeout`）
+
+期限（`expiresAt` か `timeoutSeconds`）を付けたカードには、`onTimeout` で「返事がなければどうするか」を書けます。カードでは「決めること」のすぐ下に、`返事がなければ  推奨「B」で進めます  12/18 10:00 残り 1時間59分` のような 1 行が出ます（残り時間はこの行に移ります）。
+
+| `onTimeout` | 期限が来たとき | エージェントに返る `status` |
+|---|---|---|
+| 付けない | 何もしない。カードは期限を過ぎても待ち続ける（今までと同じ） | `pending` のまま |
+| `"stop"` | カードを下げる。エージェントはこの件を止める | `cancelled`（`reason: "expired"`） |
+| `"recommended"` | 各問いの推奨案で答えたことにして進める | `answered`（`via: "default"`・`reason: "expired"`） |
+| `"cancel"` | 取り下げる（`cancelOnTimeout: true` と同じ） | `cancelled`（`reason: "expired"`） |
+| `"renotify"` | まだ使えない。`"stop"` として動き、作成時に `warnings` で知らせる | `cancelled`（`reason: "expired"`） |
+
+- 期限切れで決まったものは、`resolution.reason` が `"expired"`、`resolution.appliedDefault` が `{ action, requested, instead?, answers? }` になります。`action` が実際にしたこと、`requested` が頼まれたこと、`instead` は違ったときの理由です。新しい状態の名前は増やしていません。
+- `"recommended"` は、**すべての問いに `recommended` を明示したときだけ**使えます。推奨が無い問い（カード上で 1 番目が推奨に見えるだけのものを含む）、選択肢の無いカード、推奨を出さない種類のカード（制作物の確認）では、`400`（`code: "bad_on_timeout"`）で作成を断ります。
+- **取り消せない操作は、期限切れで実行しません。** 推奨案が戻せない選択肢（`reversible: false`、`戻せない（理由）`）なら、作成時に `warnings` で知らせ、期限が来たら `"stop"` として止めます（`appliedDefault.instead: "irreversible"`）。カードの 1 行にも「止めます（推奨は取り消せないため）」と出ます。
+- 期限が無いのに `onTimeout` を付けた場合は、`warnings` で知らせて無視します。
+- 答えの履歴にも 1 行で残ります（例: `期限切れ・推奨案で進行: B`、`期限切れ・止める（未回答）`）。この項目が入る前の記録（`reason` なし）は、ふつうの「取り下げ」として読みます。
+- 期限の上限: HTTP は 7 日まで。MCP の `ask_owner` の `timeoutSeconds` は 3600 秒までです（`wait: true` の呼び出しが待つ時間と結び付いているため変えていません）。MCP でもそれより長い期限が要るときは `expiresAt`（エポック ms、7 日まで）を渡してください。
+- 期限切れの記録をディスクに書けなかったときは、カードは待ちのまま残り、1 秒から 60 秒まで間隔を延ばしながら書き直します（どの `onTimeout` でも同じ）。
+
+### 8.2 `idempotencyKey`（同じ問いを二重に出さない）
+
+- 同じエージェント名（大文字小文字は区別しない）と同じキーで、**取り下げ（`cancelled`）になっていない**問いがあれば、新しいカードは作らず、その問いを返します（`deduplicated: true`）。待ち中の問いと、決まった問いの直近 500 件が対象です。期限の推奨案で決まった問い（`answered`）も照合されます。
+- 取り下げられた問いは照合しません。期限切れで止めた・取り下げた問いも同じなので、同じキーで出し直すと新しいカードになります。
+- 同じキーで中身が違う問いを送った場合も `409` にはせず、前の問いを返し、`warnings` で「中身が違うので使わなかった」と知らせます。別の問いには新しいキーを使ってください。期限そのものの違いは中身の違いに数えません（`timeoutSeconds` は再送のたびに変わるため）。
 
 ---
 
