@@ -13,6 +13,8 @@ import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
+const fixShots = process.env.SWIPEDECK_QR_FIX_SHOTS_DIR ? resolve(process.env.SWIPEDECK_QR_FIX_SHOTS_DIR) : "";
+const fixShotThemes = new Set(["standard-dark", "standard-light", "marine", "daily", "dawn", "sky", "night", "onair", "terminal"]);
 const shots = resolve(process.env.SWIPEDECK_QR_SHOTS_DIR || join(import.meta.dir, "../../.jade/quote-reply-shots"));
 const chrome = [
   process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -551,6 +553,30 @@ try {
     await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
     await page.fill("#agentDraft", "");
 
+    // F6b (eval P2-1): restoring an unquoted failure drops a reply target picked since then, the
+    // restore button goes away, and the next send carries no quote.
+    await page.route("**/api/agent/message", (route) => route.fulfill({ status: 502, json: { ok: false, code: "chat_rejected", message: "x" } }), { times: 1 });
+    await sendDraft(page, "引用なしの失敗文");
+    await page.locator('.thread-line.out[data-state="failed"]').waitFor();
+    assert.equal(await page.evaluate(() => document.getElementById("agentReplyBar")!.hidden), true, "F6b failed bar");
+    await page.fill("#agentDraft", "");
+    await replyTo(page, M1);
+    await page.evaluate(() => (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-restore-btn"]') as HTMLButtonElement).click());
+    const f6b = await page.evaluate(() => ({
+      draft: (document.getElementById("agentDraft") as HTMLTextAreaElement).value,
+      bar: !document.getElementById("agentReplyBar")!.hidden,
+      restoreBtn: document.querySelectorAll('.thread-line.out[data-state="failed"] [data-testid="thread-restore-btn"]').length,
+    }));
+    assert.deepEqual(f6b, { draft: "引用なしの失敗文", bar: false, restoreBtn: 0 }, "F6b restore");
+    const f6bBody = await lastRequestBody(page, () => page.evaluate(() => document.getElementById("agentSend")!.click()));
+    assert.equal(f6bBody.text, "引用なしの失敗文", "F6b text");
+    assert.equal("quote" in f6bBody, false, "F6b no quote");
+    await page.waitForFunction(() => !document.querySelector('.thread-line.out[data-state="sending"]'));
+    if (await page.locator('.thread-line.out[data-state="failed"]').count()) {
+      await page.evaluate(() => (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-dismiss-btn"]') as HTMLButtonElement).click());
+    }
+    pass("F6b");
+
     // F9: 409 quote_unavailable: own wording, no resend, restore without the quote, no silent unquoted send.
     await replyTo(page, M1);
     let posts = 0;
@@ -657,9 +683,25 @@ try {
       assert.equal(await menuOpen(page), true, "I1 open " + label);
       const r = await menuRect(page);
       assert(r.l >= r.vx && r.t >= r.vy && r.r <= r.vx + r.vw && r.b <= r.vy + r.vh, "I1 " + label + " " + JSON.stringify(r));
+      // eval P2-B5: no neighbouring bubble, time or attachment chip peeks out from under the menu.
+      const hits = await page.evaluate(() => {
+        const menu = document.getElementById("agentMsgMenu")!;
+        const m = menu.getBoundingClientRect();
+        const f = document.getElementById("agentFeed")!.getBoundingClientRect();
+        return Array.from(document.querySelectorAll<HTMLElement>("#agentFeed > *"))
+          .filter((el) => !el.classList.contains("is-menu-target"))
+          .map((el) => ({ id: el.dataset.msgId ?? el.className, r: el.getBoundingClientRect() }))
+          .filter(({ r }) => r.bottom > f.top && r.top < f.bottom && r.bottom > m.top - 4 && r.top < m.bottom + 4 && r.right > m.left && r.left < m.right)
+          .map(({ id, r }) => `${id}@${Math.round(r.top)}-${Math.round(r.bottom)}`);
+      });
+      const side = await page.evaluate(() => document.getElementById("agentMsgMenu")!.dataset.side);
+      if (side !== "over") assert.deepEqual(hits, [], "P2-B5 " + label + " " + side + " " + JSON.stringify(r));
       await page.keyboard.press("Escape");
+      const left = await page.evaluate(() => document.querySelectorAll("#agentFeed [data-menu-room]").length);
+      assert.equal(left, 0, "P2-B5 room cleared " + label);
     }
     pass("I1");
+    pass("P2-B5", "no neighbour under the menu (first/last/agent/owner/long)");
     await replyTo(page, LONG);
     const lines = await page.evaluate(() => {
       const one = (el: Element) => { const cs = getComputedStyle(el); return el.getBoundingClientRect().height <= parseFloat(cs.lineHeight) * 1.2; };
@@ -848,6 +890,19 @@ try {
     assert(clipped.every((c) => !c.cut), "I6 " + locale + " " + JSON.stringify(clipped));
     const r = await menuRect(page);
     assert(r.l >= 0 && r.r <= r.vw, "I6 bounds " + locale);
+    await page.keyboard.press("Escape");
+    if (locale === "en-US") {
+      // eval P2-5: the owner's own message reads "your message", never "You's message".
+      const labels = await page.evaluate((ids) => ids.map((id) =>
+        document.querySelector(`#agentFeed .thread-line[data-msg-id="${id}"] .thread-actions-trigger`)!.getAttribute("aria-label")!), [OWNER_OLD, M1]);
+      assert.match(labels[0]!, /^Actions for your message at /, "I6 en own trigger");
+      assert.match(labels[1]!, /^Actions for Azara's message at /, "I6 en agent trigger");
+      await replyTo(page, OWNER_OLD);
+      const head = await page.evaluate(() => document.getElementById("agentReplyHead")!.textContent!);
+      assert.match(head, /^Replying to your message \(/, "I6 en own bar " + head);
+      assert.equal(await page.evaluate(() => document.body.innerHTML.includes("You's")), false, "I6 en no You's");
+      pass("P2-5", labels[0] + " / " + head);
+    }
     pass("I6", locale + " " + clipped.map((c) => c.text).join("/"));
     await ctx.close();
   }
@@ -903,7 +958,7 @@ try {
           barSnippet: contrast(q("#agentReplySnippet"), getComputedStyle(q("#agentReplySnippet")).color),
           frameHead: contrast(frame.querySelector(".thread-quote-who")!, getComputedStyle(frame.querySelector(".thread-quote-who")!).color),
           frameSnippet: contrast(frame.querySelector(".thread-quote-snippet")!, getComputedStyle(frame.querySelector(".thread-quote-snippet")!).color),
-          rule: contrast(frame, getComputedStyle(frame).borderInlineStartColor),
+          rule: contrast(frame, getComputedStyle(frame, "::after").backgroundColor),
           ring: contrast(menu, rule),
           select: contrast(selectRow.parentElement!, getComputedStyle(selectRow).outlineColor),
           highlight: contrast(q('#agentFeed .thread-line[data-msg-id="m1-agent-0001"]'), rule),
@@ -923,6 +978,20 @@ try {
       await page.evaluate(() => { delete (document.querySelector('#agentFeed .thread-line[data-msg-id="last-agent-01"]') as HTMLElement).dataset.selecting; });
       if (id === "terminal") await screenshot(page, "qr05-390-terminal-menu-bar.png");
       if (id === "standard" && mode === "light") await screenshot(page, "qr06-390-light-menu-bar.png");
+      if (fixShots && fixShotThemes.has(label)) {
+        // Review shot (opt-in): replying bar, quote frames and the menu on a quoted owner bubble.
+        await page.keyboard.press("Escape");
+        await page.evaluate(() => { const f = document.getElementById("agentFeed")!; f.scrollTop = f.scrollHeight; });
+        await page.waitForTimeout(220);
+        const quoted = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#agentFeed .thread-line.out"))
+          .filter((r) => r.querySelector(".thread-quote")).at(-2)!.dataset.msgId!);
+        await center(page, quoted);
+        await openViaTrigger(page, quoted);
+        await page.waitForTimeout(250);
+        const png = await page.screenshot({ animations: "disabled" });
+        writeFileSync(join(fixShots, `qf-390-${label}.png`), png);
+        console.log("fix shot", label);
+      }
       await page.keyboard.press("Escape");
       await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
     }

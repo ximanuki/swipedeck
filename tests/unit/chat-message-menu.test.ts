@@ -1,6 +1,6 @@
 // #414 long-press menu: pure placement and movement rules.
 import { describe, expect, test } from "bun:test";
-import { classifyLongPressMove, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
+import { classifyLongPressMove, feedRevealDelta, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
 
 const bounds = { left: 0, top: 100, right: 390, bottom: 700 };
 const menu = { width: 260, height: 54 };
@@ -57,5 +57,22 @@ describe("classifyLongPressMove", () => {
     expect(classifyLongPressMove({ x: 0, y: 0 }, { x: 6, y: 8 })).toBe("hold");
     expect(classifyLongPressMove({ x: 0, y: 0 }, { x: 6, y: 8.1 })).toBe("cancel");
     expect(classifyLongPressMove({ x: 0, y: 0 }, { x: 0, y: 40 })).toBe("cancel");
+  });
+});
+
+describe("feedRevealDelta (eval P2-3: the feed scrolls itself, never scrollIntoView)", () => {
+  const view = { top: 100, bottom: 700 };
+  test("a bubble above the feed is brought to the top edge", () => {
+    expect(feedRevealDelta(view, { top: -300, bottom: -240 })).toBe(-300 - 108);
+  });
+  test("a bubble below the feed is brought to the bottom edge", () => {
+    expect(feedRevealDelta(view, { top: 900, bottom: 960 })).toBe(960 - 692);
+  });
+  test("a bubble taller than the feed shows its top first", () => {
+    expect(feedRevealDelta(view, { top: 900, bottom: 2000 })).toBe(900 - 108);
+  });
+  test("a bubble already in view does not move the feed", () => {
+    expect(feedRevealDelta(view, { top: 300, bottom: 360 })).toBe(0);
+    expect(feedRevealDelta(view, { top: 50, bottom: 150 })).toBe(0);
   });
 });

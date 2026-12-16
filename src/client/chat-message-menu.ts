@@ -24,17 +24,23 @@ export function placeMenu(input: {
   pointer?: { x: number; y: number };
   gap?: number;
   margin?: number;
+  /** Bottom of the bubble's own row (its time / status line): a menu below starts under it. */
+  belowFrom?: number;
 }): MenuPlacement {
   const { bubble, bounds, menu, align, pointer } = input;
   const gap = input.gap ?? 8;
   const margin = input.margin ?? 8;
   const minTop = bounds.top + margin;
   const maxTop = bounds.bottom - margin - menu.height;
+  const belowFrom = Math.max(bubble.bottom, input.belowFrom ?? bubble.bottom);
   let side: MenuPlacement["side"];
   let top: number;
   if (bubble.top - gap - menu.height >= minTop) {
     side = "above";
     top = bubble.top - gap - menu.height;
+  } else if (belowFrom + gap + menu.height <= bounds.bottom - margin) {
+    side = "below";
+    top = belowFrom + gap;
   } else if (bubble.bottom + gap + menu.height <= bounds.bottom - margin) {
     side = "below";
     top = bubble.bottom + gap;
@@ -61,6 +67,37 @@ export function placeMenu(input: {
 /** Pure long-press movement rule: any travel beyond the slop is a scroll or a drag. */
 export function classifyLongPressMove(start: { x: number; y: number }, now: { x: number; y: number }, slop = LONG_PRESS_SLOP_PX): "hold" | "cancel" {
   return Math.hypot(now.x - start.x, now.y - start.y) > slop ? "cancel" : "hold";
+}
+
+/**
+ * Pure "nearest" reveal for a bubble that sits outside the feed's visible box: how far the feed's
+ * scrollTop must move so the bubble's near edge lands `pad` px inside (top edge first when the
+ * bubble is taller than the feed). 0 when it already overlaps the visible box.
+ */
+export function feedRevealDelta(view: { top: number; bottom: number }, bubble: { top: number; bottom: number }, pad = 8): number {
+  if (bubble.top < view.top + pad && bubble.bottom <= view.top + pad) return bubble.top - (view.top + pad);
+  if (bubble.top >= view.bottom - pad) {
+    const alignBottom = bubble.bottom - (view.bottom - pad);
+    const alignTop = bubble.top - (view.top + pad);
+    return Math.min(alignBottom, alignTop);
+  }
+  return 0;
+}
+
+/**
+ * Pure room rule (eval P2-B5): how far the neighbouring rows must slide away so a menu at
+ * `menu` (client px) keeps `gap` px clear of them. `prevBottom` / `nextTop` are the layout edges
+ * of the row before / after the pressed one; `undefined` when there is none. Never negative.
+ */
+export function menuRoom(
+  side: MenuPlacement["side"],
+  menu: { top: number; bottom: number },
+  neighbours: { prevBottom?: number; nextTop?: number },
+  gap = 8,
+): { before: number; after: number } {
+  const before = side === "above" && neighbours.prevBottom !== undefined ? Math.ceil(neighbours.prevBottom - (menu.top - gap)) : 0;
+  const after = side === "below" && neighbours.nextTop !== undefined ? Math.ceil(menu.bottom + gap - neighbours.nextTop) : 0;
+  return { before: Math.max(0, before), after: Math.max(0, after) };
 }
 
 /** Elements that keep their own press / long-press behaviour. */
@@ -119,6 +156,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
   let swallowUntil = 0;
   let rovingId: string | null = null;
   let selectingId: string | null = null;
+  /** Feed children slid out of the open menu's way (see makeRoom). */
+  let roomed: HTMLElement[] = [];
 
   const rows = () => Array.from(feed.querySelectorAll<HTMLElement>(".thread-line[data-msg-id]"));
   const findRow = (id: string | null) => (id === null ? null : rows().find((r) => r.dataset.msgId === id) ?? null);
@@ -168,18 +207,57 @@ export function createMessageMenu(o: MessageMenuOptions) {
     menu.style.top = "0px";
     const size = menu.getBoundingClientRect();
     const b = bubble.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
     const placed = placeMenu({
       bubble: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
       bounds,
       menu: { width: size.width, height: size.height },
       align: row.classList.contains("out") ? "end" : "start",
       pointer: anchorPointer,
+      belowFrom: rowRect.bottom,
     });
     const d = dialog.getBoundingClientRect();
     menu.style.left = placed.left - d.left - dialog.clientLeft + "px";
     menu.style.top = placed.top - d.top - dialog.clientTop + "px";
     menu.style.setProperty("--menu-arrow-x", placed.arrowX + "px");
     menu.dataset.side = placed.side;
+    makeRoom(row, rowRect, placed, size.height);
+  }
+
+  /**
+   * Slides the rows before (menu above) or after (menu below) the pressed one out of the menu's way
+   * with `translate`, so no neighbouring bubble, time or attachment chip peeks out from under the
+   * menu (eval P2-B5). Layout, scrollTop and the pressed bubble stay put: no scroll event, no feed
+   * jump, and a repaint only has to re-apply it. Edges come from offsetTop (transform-free), so a
+   * running slide never skews the next measurement.
+   */
+  function makeRoom(row: HTMLElement, rowRect: DOMRect, placed: MenuPlacement, menuHeight: number) {
+    clearRoom();
+    if (placed.side === "over") return;
+    const siblings = Array.from(feed.children).filter((el): el is HTMLElement => el instanceof HTMLElement);
+    const at = siblings.indexOf(row);
+    if (at < 0) return;
+    const prev = siblings[at - 1];
+    const next = siblings[at + 1];
+    const room = menuRoom(placed.side, { top: placed.top, bottom: placed.top + menuHeight }, {
+      prevBottom: prev ? rowRect.top + (prev.offsetTop + prev.offsetHeight - row.offsetTop) : undefined,
+      nextTop: next ? rowRect.top + (next.offsetTop - row.offsetTop) : undefined,
+    });
+    const moved = room.before ? siblings.slice(0, at) : room.after ? siblings.slice(at + 1) : [];
+    const shift = room.before ? -room.before : room.after;
+    for (const el of moved) {
+      el.style.translate = `0 ${shift}px`;
+      el.dataset.menuRoom = "true";
+    }
+    roomed = moved;
+  }
+
+  function clearRoom() {
+    for (const el of roomed) {
+      el.style.removeProperty("translate");
+      delete el.dataset.menuRoom;
+    }
+    roomed = [];
   }
 
   function open(id: string, via: "touch" | "mouse" | "keyboard", pointer?: { x: number; y: number }) {
@@ -221,13 +299,19 @@ export function createMessageMenu(o: MessageMenuOptions) {
     trigger?.setAttribute("aria-expanded", "true");
     if (trigger) setRoving(id);
     // A menu for a row that is scrolled away (programmatic or assistive activation) would float
-    // over unrelated messages: bring the bubble back into the feed first.
+    // over unrelated messages: bring the bubble back into the feed first. Only the feed moves
+    // (never scrollIntoView, which would also scroll the dialog and the page; SPEC §6.9).
     const bubble = row.querySelector<HTMLElement>(".thread-copy") ?? row;
     const fr = feed.getBoundingClientRect();
     const br = bubble.getBoundingClientRect();
     if (br.bottom <= fr.top + 8 || br.top >= fr.bottom - 8) {
+      const top = feed.scrollTop + feedRevealDelta(
+        { top: fr.top + feed.clientTop, bottom: fr.top + feed.clientTop + feed.clientHeight },
+        { top: br.top, bottom: br.bottom },
+      );
+      const max = Math.max(0, feed.scrollHeight - feed.clientHeight);
       programmaticUntil = now() + 200;
-      bubble.scrollIntoView({ block: "nearest", inline: "nearest" });
+      feed.scrollTop = Math.max(0, Math.min(max, top));
     }
     position();
     // Moving focus off a visible keyboard trigger must never nudge the feed under the menu.
@@ -246,6 +330,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     const row = findRow(openId);
     openId = null;
     anchorPointer = undefined;
+    clearRoom();
     menu.hidden = true;
     menu.replaceChildren();
     row?.classList.remove("is-menu-target");

@@ -9,7 +9,7 @@ export const QUOTE_HIGHLIGHT_MS = 1600;
 export interface QuoteLabels {
   speaker: (quote: ChatQuote) => string;
   time: (quote: ChatQuote) => string;
-  jumpAria: (vars: { who: string; time: string; snippet: string }) => string;
+  jumpAria: (quote: ChatQuote, vars: { who: string; time: string; snippet: string }) => string;
 }
 
 /** `button.thread-quote`: "↩ speaker · time" over a one-line snippet. */
@@ -21,7 +21,7 @@ export function renderQuoteFrame(quote: ChatQuote, labels: QuoteLabels, onJump: 
   btn.className = "thread-quote";
   btn.dataset.quoteId = quote.messageId;
   btn.setAttribute("data-testid", "thread-quote");
-  btn.setAttribute("aria-label", labels.jumpAria({ who, time, snippet: quote.snippet }));
+  btn.setAttribute("aria-label", labels.jumpAria(quote, { who, time, snippet: quote.snippet }));
   const head = document.createElement("span");
   head.className = "thread-quote-head";
   const name = document.createElement("span");

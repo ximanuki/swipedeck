@@ -16,7 +16,7 @@ import {
   type ChatReceipt,
   type ChatSend,
 } from "../shared/agent-chat";
-import { copyChatQuote, makeChatQuote } from "../shared/chat-quote";
+import { copyChatQuote, makeChatQuote, restoredQuoteFor } from "../shared/chat-quote";
 import { resolveBotMotion, type RailMotionKind } from "../shared/rail-motion";
 import {
   isChannelUnread,
@@ -341,7 +341,8 @@ export function initAgentDialog(d: DialogOptions) {
   const quoteLabels: QuoteLabels = {
     speaker: (q) => speakerOf(q.role),
     time: (q) => formatAnsweredAt(q.at),
-    jumpAria: (vars) => t("chat.quote.jump", vars),
+    // English needs its own wording for the owner ("your message", not "You's message").
+    jumpAria: (q, vars) => t(q.role === "owner" ? "chat.quote.jumpOwn" : "chat.quote.jump", vars),
   };
   const showQuoteToast = (message: string) => {
     clearTimeout(quoteToastTimer);
@@ -360,7 +361,9 @@ export function initAgentDialog(d: DialogOptions) {
     const atEnd = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 32;
     paintReplyBar(
       { bar: replyBar, head: replyHead, snippet: replySnippet },
-      visible && q ? { head: t("chat.quote.replying", { who: speakerOf(q.role), time: formatAnsweredAt(q.at) }), snippet: q.snippet } : null,
+      visible && q
+        ? { head: t(q.role === "owner" ? "chat.quote.replyingOwn" : "chat.quote.replying", { who: speakerOf(q.role), time: formatAnsweredAt(q.at) }), snippet: q.snippet }
+        : null,
     );
     if (wasHidden && visible && atEnd) feed.scrollTop = feed.scrollHeight;
   };
@@ -607,9 +610,11 @@ export function initAgentDialog(d: DialogOptions) {
       if (restoreAttachments.length) {
         attachments.restoreReadyAttachments(key, restoreAttachments);
       }
-      // A refused quote is restored as plain words only; the owner decides whether to send again.
-      if (msg.payload.quote && msg.errorCode !== "quote_unavailable") quotes.set(key, copyChatQuote(msg.payload.quote));
-      else if (msg.errorCode === "quote_unavailable") quotes.delete(key);
+      // The composer mirrors the failed row: its quote, or none (a reply target picked since then is
+      // dropped). A refused quote is restored as plain words only; the owner decides whether to send again.
+      const restoredQuote = restoredQuoteFor({ quote: msg.payload.quote, errorCode: msg.errorCode });
+      if (restoredQuote) quotes.set(key, restoredQuote);
+      else quotes.delete(key);
       fitInput();
       enable();
       renderReplyBar();
@@ -628,7 +633,7 @@ export function initAgentDialog(d: DialogOptions) {
       const key = draftKey();
       const sameText = draft.value.trim() === msg.payload.text;
       const sameAtts = sameIds(attachments.readyIds(key), msg.payload.attachmentIds);
-      const wantQuote = msg.errorCode === "quote_unavailable" ? undefined : msg.payload.quote;
+      const wantQuote = restoredQuoteFor({ quote: msg.payload.quote, errorCode: msg.errorCode });
       const sameQ = sameQuote(key ? quotes.get(key) : undefined, wantQuote);
       return !(sameText && sameAtts && sameQ);
     },
@@ -1173,7 +1178,7 @@ export function initAgentDialog(d: DialogOptions) {
     },
     triggerLabel: (id) => {
       const m = paintedMessages.get(id);
-      return t("chat.quote.trigger", { who: m ? speakerOf(m.role) : "", time: m ? formatAnsweredAt(m.at) : "" });
+      return t(m?.role === "owner" ? "chat.quote.triggerOwn" : "chat.quote.trigger", { who: m ? speakerOf(m.role) : "", time: m ? formatAnsweredAt(m.at) : "" });
     },
     onAction: (action, id) => {
       const m = paintedMessages.get(id);

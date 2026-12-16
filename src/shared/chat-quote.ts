@@ -14,14 +14,43 @@ export const QUOTE_OWNER_WIRE_SPEAKER = "オーナー";
 
 const ELLIPSIS = "\u2026";
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/g;
-// Bidi controls (ALM, LRM, RLM, LRE..RLO, LRI..PDI) and invisible zero-width marks.
-const INVISIBLE_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u200B\u2060\uFEFF]/g;
+// Everything Unicode marks as default-ignorable (bidi controls, zero-width marks, soft hyphen, CGJ,
+// Hangul fillers, Mongolian / Unicode variation selectors, tag characters that can smuggle hidden
+// ASCII) plus the interlinear annotation controls. None of them may reach the snippet or the wire
+// text, where they could make the visible quote differ from what the receiving AI reads.
+const IGNORABLE_RE = /[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB]/u;
+const EMOJI_RE = /\p{Emoji}/u;
+const PICTO_RE = /\p{Extended_Pictographic}/u;
+const SKIN_TONE_RE = /[\u{1F3FB}-\u{1F3FF}]/u;
+
+/**
+ * Drops default-ignorable code points. Emoji keep their own glue so they still render: VS15 / VS16
+ * right after an emoji, and a ZWJ only between two pictographs (👨‍👩‍👧). No lookbehind, so the
+ * shared module still parses on older mobile browsers.
+ */
+function stripInvisible(value: string): string {
+  if (!IGNORABLE_RE.test(value)) return value;
+  const points = Array.from(value);
+  let out = "";
+  let last = "";
+  for (let i = 0; i < points.length; i++) {
+    const c = points[i]!;
+    if (IGNORABLE_RE.test(c)) {
+      const keep =
+        ((c === "\uFE0E" || c === "\uFE0F") && last !== "" && EMOJI_RE.test(last)) ||
+        (c === "\u200D" && (PICTO_RE.test(last) || SKIN_TONE_RE.test(last) || last === "\uFE0F") &&
+          PICTO_RE.test(points[i + 1] ?? ""));
+      if (!keep) continue;
+    }
+    out += c;
+    last = c;
+  }
+  return out;
+}
 
 /** §3.1 steps 3-6: one safe plain line. */
 function plainLine(value: string): string {
-  return value
-    .replace(CONTROL_RE, " ")
-    .replace(INVISIBLE_RE, "")
+  return stripInvisible(value.replace(CONTROL_RE, " "))
     .replace(/\[/g, "\uFF3B")
     .replace(/\]/g, "\uFF3D")
     .replace(/\s+/g, " ")
@@ -119,6 +148,15 @@ export function isChatQuote(value: unknown): value is ChatQuote {
     typeof q.snippet === "string" &&
     Array.from(q.snippet).length <= QUOTE_SNIPPET_MAX + 1
   );
+}
+
+/**
+ * Quote the composer should hold after "restore draft" on a failed row (§6.8): exactly the failed
+ * payload's quote, or none. A refused quote (`quote_unavailable`) is never restored.
+ */
+export function restoredQuoteFor(failed: { quote?: ChatQuote; errorCode?: string }): ChatQuote | undefined {
+  if (!failed.quote || failed.errorCode === "quote_unavailable") return undefined;
+  return copyChatQuote(failed.quote);
 }
 
 /** Explicit four-key copy (never spread untrusted objects into views). */
