@@ -4,7 +4,7 @@
 import type { ResolvedChatAttachment } from "../chat-attachments";
 import type { OrcaAdapter } from "../orca-adapter";
 import type { BotStatus, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult } from "../../shared/types";
-import type { ClarifyOutcome, ProviderQueue, QueueProvider } from "./types";
+import type { ClarifyOutcome, FingerprintOptions, ProviderQueue, QueueProvider } from "./types";
 
 export const ORCA_CARD_PREFIX = "orca:";
 
@@ -50,8 +50,8 @@ export class OrcaProvider implements QueueProvider {
     return this.adapter.dispatchComment(p, "live", attachments);
   }
 
-  fingerprint(): Promise<string> {
-    return this.adapter.fingerprint();
+  fingerprint(opts?: FingerprintOptions): Promise<string> {
+    return this.adapter.fingerprint(opts);
   }
 
   peekCard(cardId: string) {

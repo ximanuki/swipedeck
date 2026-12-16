@@ -54,7 +54,8 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
-import { buildDemoSummary, buildSummary } from "./summary";
+import { buildDemoSummary, buildSummary, isCardUrgent, stripMarkdownToPlainText } from "./summary";
+import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import {
   buildAllowedHosts,
   buildMediaPolicy,
@@ -79,6 +80,7 @@ import {
 } from "./security";
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
+import { isNotifyTargetId } from "../shared/notify";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -312,6 +314,15 @@ export interface AppOptions {
   chatUnreadSyncCooldownMs?: number;
   /** Short TTL cache window for Orca bot chats list in ms (default 8000; 0 disables). */
   chatCacheTtlMs?: number;
+  /**
+   * Notification sender (#411). PR3 supplies the Web Push sender when SWIPEDECK_WEB_PUSH_SUBJECT is
+   * set (D6); tests inject a fake. Without one no NotificationHub exists and nothing extra is polled.
+   */
+  notifySink?: NotifySink | null;
+  /** Notification coalescing window in ms (default NOTIFY_COALESCE_MS = 2000). */
+  notifyCoalesceMs?: number;
+  /** Clock for notification presence expiry (tests). */
+  notifyNow?: () => number;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -390,6 +401,8 @@ export interface App {
   demoShare: DemoShareManager | null;
   /** Chat unread tracking service. */
   chatUnread: ChatUnreadService;
+  /** Background notification hub (null in demo / LIVE off / no sender). */
+  notifyHub: NotificationHub | null;
   /** Immediately invalidates server-side bot list & chat destination caches. */
   invalidateChatCache: () => void;
 }
@@ -671,12 +684,18 @@ export function createApp(opts: AppOptions = {}): App {
           : null;
   const chatReadStore = new ChatReadStore(chatReadPath, log);
   let eventsRef: EventHub | null = null;
+  let notifyHub: NotificationHub | null = null;
+  /** Chat unread changed: tell open pages, and let the notification hub look for new replies. */
+  const chatUnreadChanged = (reason: string) => {
+    eventsRef?.publish({ type: "chat_unread_changed", at: Date.now(), reason });
+    if (reason !== "read") notifyHub?.checkChat();
+  };
   const chatUnread = new ChatUnreadService({
     log: messageLog,
     readStore: chatReadStore,
     orca: orcaChats,
     syncCooldownMs: opts.chatUnreadSyncCooldownMs,
-    onChanged: (reason) => eventsRef?.publish({ type: "chat_unread_changed", at: Date.now(), reason }),
+    onChanged: (reason) => chatUnreadChanged(reason),
   });
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({
@@ -691,6 +710,41 @@ export function createApp(opts: AppOptions = {}): App {
     },
   });
   eventsRef = events;
+  // Notifications (#411): only for a LIVE, non-demo server with a sender and a card source. The hub
+  // stays idle (no background polling, no extra CLI calls) until a device subscribes.
+  if (opts.notifySink && !demoMode && liveEnabled && (providers.orca || inbox)) {
+    const chatSource: ChatSource = {
+      summary: () => chatUnread.summary(),
+      latestReply: (channelKey) => {
+        let newest: { agent: string; title: string; text: string; at: number } | null = null;
+        for (const r of messageLog.forChannel(channelKey)) {
+          if (r.role === "agent" && (!newest || r.at >= newest.at)) newest = r;
+        }
+        return newest ? { agent: newest.agent, label: newest.title, text: stripMarkdownToPlainText(newest.text) } : null;
+      },
+    };
+    const hub = new NotificationHub({
+      sink: opts.notifySink,
+      chat: chatSource,
+      log,
+      now: opts.notifyNow,
+      coalesceMs: opts.notifyCoalesceMs,
+      inboxPending: () => inbox?.pendingCount ?? 0,
+      cardUrgent: (cardId) => {
+        const card = cardId.startsWith("inbox:") ? (inbox?.card(cardId.slice("inbox:".length)) ?? null) : adapter.peekCard(cardId);
+        return card ? isCardUrgent(card, Date.now()) : false;
+      },
+      onActiveChange: (active) => {
+        // Orca has no push channel: keep the existing 10 s poller (and its chat sync) running while
+        // a device is subscribed. Inbox asks and inbox chat replies arrive without polling.
+        adapter.onPendingCards = active && providers.orca ? (snapshot) => hub.observeOrca(snapshot) : undefined;
+        events.setBackgroundPolling(active && providers.orca);
+      },
+    });
+    providerRegistry.subscribe((e) => hub.onProviderEvent(e));
+    notifyHub = hub;
+    hub.syncTargets();
+  }
   const lexiconFor = (mode: RunMode): Lexicon => {
     if (mode === "sandbox") return sandboxLexicon;
     if (!lexicon) throw new DispatchError("lexicon_unavailable", lexiconError || "lexicon unavailable", 503);
@@ -911,7 +965,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (method !== "POST") return fail(405, "method", "method not allowed");
       const raw = await readJson<Record<string, unknown>>(req);
       const result = agentChat.inbox!.handle(raw);
-      if (raw.action === "reply") events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "inbox_reply" });
+      if (raw.action === "reply") chatUnreadChanged("inbox_reply");
       return json(result);
     }
     if (path === "/api/inbox/attachment") {
@@ -1200,6 +1254,17 @@ export function createApp(opts: AppOptions = {}): App {
         if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
         return json(providerRegistry.outcome(url.searchParams.get("requestId") ?? ""));
       }
+      if (path === "/api/notify/presence") {
+        // An open page with a notification subscription says "I am on screen" (every 20 s while
+        // visible, and on visibility change), so its device gets no OS notification meanwhile.
+        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+        if (!notifyHub) return fail(404, "notify_disabled", "notifications are not configured on this server");
+        const body = await readJson<Record<string, unknown>>(req);
+        if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.visible !== "boolean" || !isNotifyTargetId(body.id)) {
+          return fail(400, "bad_presence", "expected { id, visible }");
+        }
+        return json({ ok: true, tracked: notifyHub.setPresence(body.id, body.visible) });
+      }
       if (path === "/api/agent/unread") {
         if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
         if (demoMode) return json(EMPTY_CHAT_UNREAD);
@@ -1221,7 +1286,7 @@ export function createApp(opts: AppOptions = {}): App {
           if (thread.selected && body.markRead !== false) {
             chatUnread.markChannelViewed(thread.selected, thread.messages);
           } else if (chatUnread.signature() !== beforeSig) {
-            events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "sync" });
+            chatUnreadChanged("sync");
           }
           return json(thread);
         }
@@ -1300,7 +1365,7 @@ export function createApp(opts: AppOptions = {}): App {
           throw new DispatchError("bad_mode", 'mode must be "live" or "demo"', 400);
         }
         const useDemo = rawMode === "demo" || demoMode;
-        if (useDemo) return json(buildDemoSummary(Date.now()));
+        if (useDemo) return json({ ...buildDemoSummary(Date.now()), chat: { totalUnread: 0, latest: null } } satisfies SummaryResponse);
         if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDECK_LIVE=0)");
         let cards;
         try {
@@ -1316,6 +1381,10 @@ export function createApp(opts: AppOptions = {}): App {
         }
         const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
         const summary: SummaryResponse = buildSummary({ cards, activeWork, updatedAtByCardId, serverTime: Date.now() });
+        // Chat replies for the Android app (#411). Same sync rule as GET /api/agent/unread: only
+        // channels with an accepted owner message are checked; a CLI failure keeps the last state.
+        const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
+        summary.chat = { totalUnread: unread.totalUnread, latest: unread.latest ? { ...unread.latest } : null };
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];
           const receipt = latest && withReceipt(latest).codexReceipt;
@@ -1526,7 +1595,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, railPrefs, demoShare, chatUnread, invalidateChatCache };
+  return { fetch, token, adapter, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, railPrefs, demoShare, chatUnread, notifyHub, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {

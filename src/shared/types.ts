@@ -593,8 +593,15 @@ export interface SummaryActiveWork {
 }
 
 /** Unified lightweight snapshot for Android widgets/notifications and Web UI status views (`GET /api/summary`). */
+/** `GET /api/summary` chat block (#411, for the Android app). Older servers omit it. */
+export interface SummaryChat {
+  totalUnread: number;
+  latest: { agent: string; channelKey: string; channelLabel?: string; at: number } | null;
+}
+
 export interface SummaryResponse {
   latestCodex?: { itemNumber: number; title: string; receipt: CodexReceipt };
+  chat?: SummaryChat;
   ok: true;
   pendingCount: number;
   urgentCount: number;
