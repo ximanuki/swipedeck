@@ -4,6 +4,8 @@ import android.content.Context
 
 class ServerConfigStore(context: Context) {
 
+    private val appContext = context.applicationContext
+
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun getSavedUrl(): String? {
@@ -39,12 +41,14 @@ class ServerConfigStore(context: Context) {
         val result = ServerUrlValidator.validate(rawInput.trim())
         if (result is ServerUrlResult.Valid) {
             prefs.edit().putString(KEY_SERVER_URL, result.normalizedUrl).apply()
+            SwipedeckNotifications.forgetSeen(appContext)
         }
         return result
     }
 
     fun clearUrl() {
         prefs.edit().remove(KEY_SERVER_URL).apply()
+        SwipedeckNotifications.forgetSeen(appContext)
     }
 
     companion object {

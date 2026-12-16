@@ -76,13 +76,7 @@ object ChatNotificationDeduper {
 
         val merged = LinkedHashMap(state.notifiedAt)
         merged[latest.channelKey] = latest.at
-        val bounded = if (merged.size <= MAX_TRACKED_CHANNELS) {
-            merged
-        } else {
-            merged.entries.sortedByDescending { it.value }
-                .take(MAX_TRACKED_CHANNELS)
-                .associate { it.key to it.value }
-        }
+        val bounded = boundChannels(merged)
 
         val body = clip(latest.text.orEmpty())
             .ifEmpty { clip(latest.channelLabel.orEmpty()) }
@@ -100,6 +94,16 @@ object ChatNotificationDeduper {
             shouldCancel = false,
         )
     }
+
+    /** At most [MAX_TRACKED_CHANNELS] entries, keeping the channels with the newest times. */
+    internal fun boundChannels(times: Map<String, Long>): Map<String, Long> =
+        if (times.size <= MAX_TRACKED_CHANNELS) {
+            times
+        } else {
+            times.entries.sortedByDescending { it.value }
+                .take(MAX_TRACKED_CHANNELS)
+                .associate { it.key to it.value }
+        }
 
     /** Single-line display text, at most 80 code points (the server clips the same way). */
     internal fun clip(raw: String): String {

@@ -50,7 +50,7 @@ sealed class OpenTarget {
 
         // The longest valid value is well under this (64-char agent + 32-char key); anything larger
         // is rejected before any parsing.
-        private const val MAX_RAW_LENGTH = 512
+        internal const val MAX_RAW_LENGTH = 512
 
         /** Same limit as `NOTIFY_AGENT_MAX` in `src/shared/notify.ts`. */
         private const val MAX_AGENT_LENGTH = 64

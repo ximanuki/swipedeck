@@ -124,7 +124,7 @@ class NotificationBridgeTest {
         try {
             showing("https://evil.example/")
             reportSeen("""["inbox:evil"]""", """{"$key":1000}""")
-            assertEquals(emptyList<String>(), DeckSnapshot.cardIds)
+            assertNull(DeckSnapshot.cardIds)
             assertNull(DeckSnapshot.replies)
 
             showing("$server/")

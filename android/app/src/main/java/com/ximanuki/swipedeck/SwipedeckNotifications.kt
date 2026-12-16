@@ -215,26 +215,38 @@ object SwipedeckNotifications {
      * was on screen, so what the user just saw would be announced by the next periodic check: mark it
      * as handled. Only what the page had reported by now ([DeckSnapshot]) is marked — asking the
      * server after leaving would also silence questions and replies that arrived since. The live
-     * monitor already advances the dedupe state as things arrive.
+     * monitor already advances the dedupe state as things arrive, except for cards behind the top of
+     * the queue, so the loaded cards are remembered either way.
+     *
+     * Known gap: a server whose web page predates these reports never reports, so with this APK what
+     * was seen there is announced once more after leaving (nothing is lost). Left as is on purpose.
+     * Fetching the summary after leaving would bring back the silenced late arrivals, and the last
+     * summary fetched before leaving adds nothing because [processSummaryAndNotify] already marked
+     * it; closing the gap needs polling while the deck is on screen. Updating the server removes it.
      */
     fun onAppBackgrounded(context: Context, deckOnScreen: Boolean) {
         synchronized(notifyLock) {
             val prefs = NotificationPrefsStore(context)
-            if (deckOnScreen && prefs.isNotificationsEnabled() && !prefs.isLiveMonitorEnabled()) {
-                markSeen(prefs, DeckSnapshot.cardIds, DeckSnapshot.replies)
+            if (deckOnScreen && prefs.isNotificationsEnabled()) {
+                DeckSnapshot.cardIds?.let { prefs.saveSeenCardIds(it) }
+                if (!prefs.isLiveMonitorEnabled()) markRepliesSeen(prefs, DeckSnapshot.replies)
             }
             AppVisibility.foreground = false
         }
     }
 
-    private fun markSeen(prefs: NotificationPrefsStore, cardIds: List<String>, replies: Map<String, Long>?) {
-        if (cardIds.isNotEmpty()) {
-            val ids = LinkedHashSet(prefs.getNotifiedCardIds())
-            ids.removeAll(cardIds.toSet())
-            // The store keeps the last entries: the front of the queue goes in last.
-            ids.addAll(cardIds.asReversed())
-            prefs.saveNotifiedCardIds(ids)
+    /**
+     * Drops what the page reported and what was remembered from it: after a server or connection
+     * change the ids belong to another queue, and with notifications off nothing is tracked.
+     */
+    fun forgetSeen(context: Context) {
+        synchronized(notifyLock) {
+            DeckSnapshot.clear()
+            NotificationPrefsStore(context).saveSeenCardIds(emptyList())
         }
+    }
+
+    private fun markRepliesSeen(prefs: NotificationPrefsStore, replies: Map<String, Long>?) {
         if (replies == null) return
         val state = prefs.getChatDedupState()
         val notifiedAt = LinkedHashMap(state.notifiedAt)
@@ -293,8 +305,10 @@ object SwipedeckNotifications {
             payload = payload,
             previouslyNotifiedIds = prefs.getNotifiedCardIds(),
             nowMs = nowMs,
+            seenIds = prefs.getSeenCardIds(),
         )
         prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds)
+        prefs.saveSeenCardIds(outcome.updatedSeenIds)
         val alert = outcome.alert
         when {
             outcome.shouldCancelNotifications -> cancelDecisionAlert(context)
@@ -342,6 +356,7 @@ object SwipedeckNotifications {
         } else {
             PendingCheckWorker.cancelPeriodic(appContext)
             LiveMonitorService.stop(appContext)
+            forgetSeen(appContext)
             cancelDecisionAlert(appContext)
             cancelChatAlert(appContext)
         }

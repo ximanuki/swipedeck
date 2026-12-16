@@ -308,12 +308,151 @@ class SwipedeckNotificationsTest {
 
     @Test
     fun theFrontOfALongQueueStaysMarked() {
-        prefs.saveNotifiedCardIds((1..150).mapTo(LinkedHashSet()) { "inbox:old$it" })
         pageShows((1..300).map { "inbox:q$it" })
         background(deckOnScreen = true)
-        val marked = prefs.getNotifiedCardIds()
-        assertTrue(marked.containsAll((1..5).map { "inbox:q$it" }))
-        assertEquals(NotificationPrefsStore.MAX_NOTIFIED_IDS, marked.size)
+        assertEquals(
+            (1..NotificationPrefsStore.MAX_NOTIFIED_IDS).mapTo(HashSet()) { "inbox:q$it" },
+            prefs.getSeenCardIds(),
+        )
+    }
+
+    private fun queue(range: IntRange) = range.map { "inbox:q$it" }
+
+    /** Regression: the check after leaving used to drop the marks of everything behind the top 5. */
+    @Test
+    fun aSeenQuestionFromBehindTheTopFiveIsNotAnnouncedWhenItMovesUp() {
+        pageShows(queue(1..8))
+        background(deckOnScreen = true)
+
+        process(summary(cardIds = queue(1..5), pendingCount = 8))
+        process(summary(cardIds = queue(2..6), pendingCount = 7))
+        process(summary(cardIds = queue(4..8), pendingCount = 5))
+        assertNull(decision())
+    }
+
+    @Test
+    fun aSeenQuestionPushedOutOfTheTopFiveIsNotAnnouncedWhenItComesBack() {
+        pageShows(queue(1..5))
+        background(deckOnScreen = true)
+
+        process(summary(cardIds = listOf("inbox:new") + queue(1..4), pendingCount = 6))
+        assertEquals(setOf("inbox:new"), prefs.getPostedDecisionCardIds())
+        manager.cancel(SwipedeckNotifications.NOTIF_ID_DECISION)
+
+        process(summary(cardIds = queue(1..5)))
+        assertNull(decision())
+    }
+
+    @Test
+    fun anUnseenQuestionMovingUpIsStillAnnounced() {
+        pageShows(queue(1..6))
+        background(deckOnScreen = true)
+
+        process(summary(cardIds = queue(3..7), pendingCount = 5))
+        assertEquals(setOf("inbox:q7"), prefs.getPostedDecisionCardIds())
+    }
+
+    @Test
+    fun aSeenIdIsForgottenOnceTheWholeQueueNoLongerHasIt() {
+        pageShows(queue(1..2))
+        background(deckOnScreen = true)
+
+        process(summary(cardIds = queue(2..2)))
+        assertEquals(setOf("inbox:q2"), prefs.getSeenCardIds())
+        // The same id asked again later is a new question.
+        process(summary(cardIds = queue(1..2)))
+        assertEquals(setOf("inbox:q1"), prefs.getPostedDecisionCardIds())
+    }
+
+    @Test
+    fun anEmptyQueueForgetsEverySeenId() {
+        pageShows(queue(1..8))
+        background(deckOnScreen = true)
+        process(summary())
+        assertEquals(emptySet<String>(), prefs.getSeenCardIds())
+    }
+
+    @Test
+    fun theNextReportReplacesTheSeenIds() {
+        pageShows(queue(1..8))
+        background(deckOnScreen = true)
+        pageShows(queue(7..8))
+        background(deckOnScreen = true)
+        assertEquals(queue(7..8).toSet(), prefs.getSeenCardIds())
+    }
+
+    @Test
+    fun withTheLiveMonitorOnASeenQuestionFromBehindTheTopFiveIsNotAnnounced() {
+        prefs.setLiveMonitorEnabled(true)
+        pageShows(queue(1..8))
+        AppVisibility.foreground = true
+        process(summary(cardIds = queue(1..5), pendingCount = 8))
+        background(deckOnScreen = true)
+
+        process(summary(cardIds = queue(2..6), pendingCount = 7))
+        assertNull(decision())
+    }
+
+    @Test
+    fun repliesMarkedOverSeveralVisitsStayBounded() {
+        fun keys(range: IntRange) = range.associate { "%032x".format(it) to it.toLong() }
+        prefs.saveChatDedupState(ChatDedupState(notifiedAt = keys(1..150)))
+        DeckSnapshot.reportReplies(org.json.JSONObject(keys(151..300)).toString())
+        background(deckOnScreen = true)
+        assertEquals(keys(101..300), prefs.getChatDedupState().notifiedAt)
+    }
+
+    @Test
+    fun aReplyTimeFromTheFarFutureDoesNotSilenceTheChannel() {
+        pageShows(replyAt = Long.MAX_VALUE)
+        background(deckOnScreen = true)
+        process(summary(chatAt = 1_000L))
+        assertNotNull(chat())
+    }
+
+    private fun assertNothingRemembered() {
+        assertNull(DeckSnapshot.cardIds)
+        assertNull(DeckSnapshot.replies)
+        assertEquals(emptySet<String>(), prefs.getSeenCardIds())
+    }
+
+    @Test
+    fun switchingServersForgetsWhatThePreviousOneShowed() {
+        pageShows(listOf("orca:Forge:12"), replyAt = 1_000L)
+        background(deckOnScreen = true)
+        ServerConfigStore(app).saveUrl("https://other.example.ts.net:7443")
+        assertNothingRemembered()
+
+        // Leaving before the new page has reported marks nothing, so the same id is announced.
+        background(deckOnScreen = true)
+        process(summary(cardIds = listOf("orca:Forge:12")))
+        assertEquals(setOf("orca:Forge:12"), prefs.getPostedDecisionCardIds())
+    }
+
+    @Test
+    fun aRejectedServerUrlKeepsWhatWasSeen() {
+        pageShows(listOf("inbox:abc"))
+        background(deckOnScreen = true)
+        ServerConfigStore(app).saveUrl("not a url")
+        assertEquals(listOf("inbox:abc"), DeckSnapshot.cardIds)
+        assertEquals(setOf("inbox:abc"), prefs.getSeenCardIds())
+    }
+
+    @Test
+    fun clearingTheConnectionSettingsForgetsWhatWasSeen() {
+        pageShows(listOf("inbox:abc"), replyAt = 1_000L)
+        background(deckOnScreen = true)
+        ServerConfigStore(app).clearUrl()
+        assertNothingRemembered()
+    }
+
+    @Test
+    fun turningTheSwitchOffForgetsWhatWasSeen() {
+        pageShows(listOf("inbox:abc"), replyAt = 1_000L)
+        background(deckOnScreen = true)
+        prefs.setNotificationsEnabled(false)
+        SwipedeckNotifications.syncBackgroundMonitoring(app)
+        assertNothingRemembered()
     }
 
     @Test

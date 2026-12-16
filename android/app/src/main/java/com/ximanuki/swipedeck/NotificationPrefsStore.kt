@@ -47,6 +47,20 @@ class NotificationPrefsStore(context: Context) {
         prefs.edit().remove(KEY_NOTIFIED_CARD_IDS).apply()
     }
 
+    /** Waiting cards that were loaded in the deck when the owner last left it. */
+    fun getSeenCardIds(): Set<String> =
+        prefs.getStringSet(KEY_SEEN_CARD_IDS, null)?.toSet() ?: emptySet()
+
+    fun saveSeenCardIds(ids: Collection<String>) {
+        prefs.edit().apply {
+            if (ids.isEmpty()) {
+                remove(KEY_SEEN_CARD_IDS)
+            } else {
+                putStringSet(KEY_SEEN_CARD_IDS, ids.take(MAX_NOTIFIED_IDS).toCollection(LinkedHashSet()))
+            }
+        }.apply()
+    }
+
     /** Card ids behind the decision notification currently shown (empty when none). */
     fun getPostedDecisionCardIds(): Set<String> =
         prefs.getStringSet(KEY_POSTED_CARD_IDS, null)?.toSet() ?: emptySet()
@@ -81,7 +95,7 @@ class NotificationPrefsStore(context: Context) {
         // No baseline yet: writing anything would make the next check look like a later one.
         val baselineAt = state.baselineAt ?: return
         val json = JSONObject()
-        for ((key, at) in state.notifiedAt) json.put(key, at)
+        for ((key, at) in ChatNotificationDeduper.boundChannels(state.notifiedAt)) json.put(key, at)
         prefs.edit().apply {
             putString(KEY_CHAT_NOTIFIED_AT, json.toString())
             putLong(KEY_CHAT_BASELINE_AT, baselineAt)
@@ -117,6 +131,7 @@ class NotificationPrefsStore(context: Context) {
         private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
         private const val KEY_LIVE_MONITOR_ENABLED = "live_monitor_enabled"
         private const val KEY_NOTIFIED_CARD_IDS = "notified_card_ids"
+        private const val KEY_SEEN_CARD_IDS = "seen_card_ids"
         private const val KEY_POSTED_CARD_IDS = "posted_decision_card_ids"
         private const val KEY_CHAT_NOTIFIED_AT = "chat_notified_at"
         private const val KEY_CHAT_BASELINE_AT = "chat_baseline_at"
