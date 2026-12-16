@@ -217,10 +217,10 @@ async function cardShape(page: Page, id: string) {
     const sheet = Math.min(d.bottom, visualViewport!.height) - Math.max(d.top, 0);
     // A bubble taller than ~42% of the sheet is brought forward from its top only and fades out.
     const capped = scrim.hasAttribute("data-capped");
-    // Shown where it is (whole), or previewed: the copy fills the cut-out, never under the header,
-    // never taller than ~45% of the sheet.
+    // Shown where it is (whole), or previewed: the copy fills the cut-out, its side margin (16-18px)
+    // or more away from the header.
     const holeY = previewed
-      ? Math.abs(pv.top - h.top) < 0.5 && Math.abs(pv.bottom - h.bottom) < 0.5 && h.top >= feedTop + 9.5 && h.height <= sheet * 0.45 + 1
+      ? Math.abs(pv.top - h.top) < 0.5 && Math.abs(pv.bottom - h.bottom) < 0.5 && h.top >= feedTop + 15.5
       : Math.abs(h.top - seenTop) < 1 && Math.abs(h.bottom - seenBottom) < 1;
     const hole = !scrim.hidden && Math.abs(h.left - c.left) < 1 && Math.abs(h.right - c.right) < 1 &&
       holeY && getComputedStyle(scrim).boxShadow.includes("rgba");
@@ -266,6 +266,15 @@ async function cardShape(page: Page, id: string) {
       mode: document.documentElement.dataset.mode ?? "",
       lineH: parseFloat(cc.lineHeight),
       previewed,
+      // The line the eye sees under the feed: the top of the composer's content (or the bar over it).
+      composerTop: (() => {
+        for (let el = feed.nextElementSibling; el; el = el.nextElementSibling) {
+          const r = el.getBoundingClientRect();
+          const es = getComputedStyle(el);
+          if (r.height > 0 && r.top >= f.top + feed.clientTop + feed.clientHeight - 1) return r.top + parseFloat(es.borderTopWidth) + parseFloat(es.paddingTop);
+        }
+        return null;
+      })(),
       // The copy, from the message's first words; whole when it fits, else cut between two lines
       // with the same space under the last line as over the first, and only the last line faded.
       preview: (() => {
@@ -888,13 +897,19 @@ try {
         // The real bubble under the dim reads as empty sheet.
         assert(!shape.cover.hidden && Math.abs(shape.cover.bottom - shape.seenBottom) < 1.5, "I1 " + label + " cover " + d);
       }
-      if (label === "longcut") {
-        assert(shape.redrawnTop && shape.redrawnAttr && Math.abs(shape.holeTop - shape.feedTop - 10) < 1, "I1 longcut top " + JSON.stringify(shape));
+      if (label === "long" || label === "longcut") {
+        // The box and its card are one group, centred between the header and the composer: the
+        // margins above and below match, each at least the bubble's side margin (16px).
+        const above = shape.holeTop - shape.rim - shape.feedTop;
+        const below = shape.composerTop! - shape.menuBottom;
+        assert(shape.side === "below" && above >= 15.5 && Math.abs(above - below) <= 2, "I1 " + label + " balanced " + JSON.stringify({ above, below, shape }));
       }
+      if (label === "longcut") assert(shape.redrawnTop && shape.redrawnAttr, "I1 longcut top " + JSON.stringify(shape));
       if (label === "shortcut") {
         // Fits: the copy is whole, from its first words, with no cut and no fade.
         const d = JSON.stringify(shape);
-        assert(shape.redrawnTop && shape.previewed && !shape.capped && Math.abs(shape.holeTop - shape.feedTop - 10) < 1, "I1 shortcut " + d);
+        const above = shape.holeTop - shape.rim - shape.feedTop;
+        assert(shape.redrawnTop && shape.previewed && !shape.capped && above >= 15.5 && above <= 18.5, "I1 shortcut " + d);
         assert(shape.preview!.head && !shape.preview!.cut && !shape.preview!.mask && shape.preview!.sliced === 0, "I1 shortcut whole " + d);
         assert(Math.abs(shape.preview!.spaceTop - shape.preview!.spaceBottom) <= 2, "I1 shortcut even space " + d);
       }

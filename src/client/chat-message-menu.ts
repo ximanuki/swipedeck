@@ -20,8 +20,9 @@ const MENU_GAP = 6;
 /** The lift scale of a whole bubble (65-chat-quote.css `scale: 1.025`), grown from its outer edge. */
 const LIFT_SCALE = 1.025;
 const ROOM_GAP = 20;
-/** A preview of a bubble that does not fit where it is starts at least this far under the header. */
-const TOP_INSET = 10;
+/** A preview keeps about the bubble's own side margin (16-18px) to the header and the composer. */
+const PREVIEW_INSET_MIN = 16;
+const PREVIEW_INSET_MAX = 18;
 
 /**
  * Pure placement used by the menu and its unit tests. All rects share one coordinate space.
@@ -287,36 +288,60 @@ export function createMessageMenu(o: MessageMenuOptions) {
       .filter((el): el is HTMLElement => el instanceof HTMLElement && el !== bubble && !el.classList.contains("thread-meta"))
       .map((el) => el.getBoundingClientRect().bottom));
     // A bubble the feed shows whole and no taller than the cap is brought forward where it is. Any
-    // other is previewed from its first line: in its own place when it fits there, otherwise slid
-    // inside the feed (at least TOP_INSET under the header); taller than the room, it is cut in the
-    // gap between two lines, the space under the last line matching the space over the first.
+    // other is previewed from its first line, at least its side margin away from the header and the
+    // composer; taller than the room left by the card, it is cut in the gap between two lines, the
+    // space under the last line matching the space over the first.
     const cap = Math.round((bounds.bottom - bounds.top) * LIFT_MAX_SHARE);
     const height = b.bottom - b.top;
     const whole = b.top >= view.top - 0.5 && b.bottom <= view.bottom + 0.5 && height <= cap + 0.5;
     let hole: MenuRect = { ...b };
     let cutAt = 0;
+    // The edge the eye sees: the lift rim (dark themes draw a 1px outline outside the bubble).
+    const rim = parseFloat(getComputedStyle(dialog).getPropertyValue("--menu-rim")) || 0;
     if (!whole) {
       const bcs = getComputedStyle(bubble);
       const px = (v: string) => parseFloat(v) || 0;
       const padTop = px(bcs.paddingTop) + px(bcs.borderTopWidth);
       const padBottom = px(bcs.paddingBottom) + px(bcs.borderBottomWidth);
-      const minTop = view.top + TOP_INSET;
-      const room = Math.max(0, Math.min(cap, view.bottom - minTop));
-      let boxHeight = Math.min(height, room);
+      // The same margin above and below as the bubble keeps at its side of the feed.
+      const side = align === "start" ? b.left - feedRect.left - feed.clientLeft : feedRect.right - feed.clientLeft - b.right;
+      const inset = Math.max(PREVIEW_INSET_MIN, Math.min(PREVIEW_INSET_MAX, side));
+      // Measured from the lines the eye sees: the header's bottom and the top of the first thing
+      // under the feed (the composer, or the replying bar over it).
+      let below = view.bottom;
+      for (let el = feed.nextElementSibling; el; el = el.nextElementSibling) {
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.top >= view.bottom - 1) {
+          const es = getComputedStyle(el);
+          below = Math.min(r.top + (parseFloat(es.borderTopWidth) || 0) + (parseFloat(es.paddingTop) || 0), vvBottom);
+          break;
+        }
+      }
+      const minTop = view.top + inset;
+      const maxBottom = below - inset;
+      // The room the box may take: the feed minus both margins, the card and its gap (rims included).
+      const room = Math.max(0, maxBottom - minTop - size.height - MENU_GAP - 2 * rim);
+      let boxHeight = height;
       if (height > room + 0.5) {
         const contentTop = b.top + padTop;
         const limit = contentTop + Math.max(0, room - padTop - padBottom);
         cutAt = Math.max(0, (lineAlignedBottom(textLines(bubble), limit) ?? limit) - contentTop);
         boxHeight = cutAt + padTop + padBottom;
       }
-      const top = Math.max(minTop, Math.min(b.top, view.bottom - boxHeight));
+      // A copy that fits stays near its own place when the card still fits beside it. A cut one (or
+      // one with no room for the card where it is) and its card form one group, centred between the
+      // two margins so neither the header nor the composer side is left empty.
+      const own = Math.max(minTop + rim, Math.min(b.top, maxBottom - rim - boxHeight));
+      const need = MENU_GAP + size.height + rim;
+      const fitsOwn = maxBottom - (own + boxHeight + rim) >= need || own - rim - minTop >= need;
+      const top = cutAt > 0 || !fitsOwn
+        ? minTop + rim + Math.max(0, (maxBottom - minTop) - (boxHeight + 2 * rim + MENU_GAP + size.height)) / 2
+        : own;
       hole = { left: b.left, right: b.right, top, bottom: top + boxHeight };
     }
     const fades = cutAt > 0;
-    // The edge the eye sees: the lift rim (dark themes draw a 1px outline outside the bubble) and,
-    // for a whole bubble with motion, its slight growth from the outer edge and vertical centre.
-    // The card lines up with that edge, rim and scale included.
-    const rim = parseFloat(getComputedStyle(dialog).getPropertyValue("--menu-rim")) || 0;
+    // A whole bubble with motion also grows slightly from its outer edge and vertical centre.
+    // The card lines up with the edge the eye sees, rim and scale included.
     const moving = matchMedia("(prefers-reduced-motion: no-preference)").matches && document.body.dataset.userMotion !== "off";
     const grow = whole && moving ? LIFT_SCALE - 1 : 0;
     const base = hole.bottom > hole.top ? hole : b;
