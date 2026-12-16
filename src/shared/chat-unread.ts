@@ -34,6 +34,8 @@ export interface AgentUnreadEntry {
 export interface ChannelUnreadEntry {
   unreadCount: number;
   latestAt: number;
+  /** Plain-text opening of the newest unread reply, for notifications. Absent when it has no text. */
+  excerpt?: string;
 }
 
 export interface LatestUnreadTarget {

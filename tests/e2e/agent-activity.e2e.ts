@@ -25,6 +25,14 @@ const { app, server } = startServer({
   botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
   runner: async args => {
     if (args[0] === "bot" && args[1] === "chats") return response({ chats: [] });
+    // The rail shows a solid arc only while the bot itself is working.
+    if (args[0] === "worktree" && args[1] === "ps") {
+      return response({ worktrees: ["Muse", "Forge"].map(name => ({
+        bot: name, botHome: true, worktreeId: "home-" + name,
+        agents: [{ state: (name === "Muse" ? working : parallel) ? "working" : "done" }],
+      })) });
+    }
+    if (args.slice(0, 3).join(" ") === "bot work list") return response({ items: [] });
     if (args[0] === "bot" && args[1] === "list") {
       return response({ bots: ["Muse", "Forge"].map(name => ({ name, id: name, paused: name === "Muse" && paused })) });
     }

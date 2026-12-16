@@ -9,7 +9,7 @@ export type NotifyKind = "card" | "chat";
 export const NOTIFY_KINDS: readonly NotifyKind[] = ["card", "chat"];
 
 /** `inbox:<id>` or `orca:<bot>:<n>` (SPEC §3.6). Anything else never becomes a deep link. */
-export const NOTIFY_CARD_ID_RE = /^(inbox:[A-Za-z0-9_-]{1,64}|orca:[^:/?#\s]{1,64}:\d{1,9})$/;
+export const NOTIFY_CARD_ID_RE = /^(inbox:[A-Za-z0-9_-]{1,64}|orca:[^:/?#]{1,64}:\d{1,9})$/;
 /** Server-issued opaque chat channel key. */
 export const NOTIFY_CHANNEL_RE = /^[0-9a-f]{32}$/;
 /** Server-issued subscription id (PR3 issues 16 random bytes as base64url = 22 chars). */

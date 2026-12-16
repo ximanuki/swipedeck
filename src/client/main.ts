@@ -13,7 +13,10 @@ import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
-import { attachDirectConfirm, cancelActiveHold, confirmSettling, initConfirm, noteActiveAsk } from "./confirm";
+import { createArrivalAnnouncer, createChatArrivalTracker, trackVisibleTab, withoutViewedChannel, type ArrivalItem } from "./arrival";
+import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
+import { createDeepLinkRouter } from "./deep-link";
+import { activeRegistration } from "./iphone-push";
 import { AssetVersionGuard } from "./asset-guard";
 import { ASSET_VERSION } from "./build-meta";
 import { $ } from "./dom";
@@ -25,16 +28,15 @@ import { bindFullscreenInput, createFullscreen } from "./fs-input";
 import { Fx } from "./fx";
 import { GestureTracker, type EdgeAvailability } from "./gestures";
 import { applyI18n, getLocale, t } from "./i18n";
-import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, notifyArrival, stampForChoice, updateAppBadge } from "./live-runtime";
+import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, stampForChoice, updateAppBadge } from "./live-runtime";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
 import { attachDragScroll, bindPointer, type PointerInfo } from "./pointer";
-import { initSheets, hideSheet, modalSheetOpen, onSheetHidden, sheetOpen } from "./sheets/base";
-import { createDeepLinkRouter } from "./deep-link";
+import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
 import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
-import { closeSettings, initSettingsSheet, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
+import { closeSettings, initSettingsSheet, recoverPhoneNotifications, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
@@ -59,9 +61,10 @@ import {
   type RecentChatRecord,
 } from "../shared/dock-chat";
 import { createChatUnreadController } from "./chat-unread";
-import { createAndroidSeenReporter } from "./android-notify";
+import { createAndroidSeenReporter, pageNotificationsEnabled } from "./android-notify";
 import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
+import { initQuestionGateUi } from "./question-gate-ui";
 import { initAgentDialog } from "./agent-dialog";
 import { SnoozeStore, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
@@ -689,6 +692,7 @@ function syncOpenTargets(): void {
 // Sheets
 // ---------------------------------------------------------------------------
 initSheets({ fx, drawerOpen: () => drawer.isOpen });
+const questionGateUi = initQuestionGateUi(fx);
 const railPrefsUi = initRailPrefsUi({
   state,
   fx,
@@ -704,6 +708,7 @@ const settingsBackdrop = initSettingsSheet({
   onSettingsOpen: () => {
     railPrefsUi.render();
     void railPrefsUi.syncFromServer();
+    void questionGateUi.sync();
   },
   onSettingsSync: () => railPrefsUi.render(),
 });
@@ -756,11 +761,35 @@ const openAgentFromRail = (agent: string) => {
   cancelActiveHold();
   conversations.open(agent, undefined, latestUnreadChannelForAgent(chatUnread.getSummary(), agent));
 };
+/** Web Push key from /api/health: null when the server has Web Push off, undefined until health answers. */
+let webPushKey: string | null | undefined;
+const arrivals = createArrivalAnnouncer({
+  playSound: () => {
+    fx.tone("tick");
+    document.dispatchEvent(new Event("swipedeck:arrival-sound"));
+  },
+  visible: () => document.visibilityState === "visible",
+  otherTabVisible: trackVisibleTab(document, navigator.locks),
+  // Inside the Android app the native side owns OS notifications (#411 PR4).
+  enabled: pageNotificationsEnabled,
+  permission: () => (typeof Notification === "undefined" ? "unsupported" : Notification.permission),
+  registration: async () => ("serviceWorker" in navigator ? activeRegistration(navigator.serviceWorker) : undefined),
+  serverKey: () => webPushKey,
+  t,
+  displayName: resolveAgentDisplayName,
+  now: () => performance.now(),
+});
+const chatArrivals = createChatArrivalTracker();
 const androidSeen = createAndroidSeenReporter();
 const chatUnread = createChatUnreadController({
   isDemo: () => summaryMode === "demo",
   onChange: (unreadSummary) => {
     if (summaryMode !== "demo") androidSeen.replies(unreadSummary.byChannel);
+    void arrivals.announce(withoutViewedChannel(
+      chatArrivals.observe(unreadSummary),
+      document.visibilityState === "visible",
+      conversations.viewingChannel(),
+    ));
     renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary);
     conversations.syncUnread();
     syncDockControls();
@@ -1648,6 +1677,8 @@ const liveSync = createLiveSync({
   onStatus: updateLiveConnectionStatus,
   isLoaded: () => loaded,
   onHealth: (health) => {
+    webPushKey = typeof health.webPushKey === "string" && health.webPushKey ? health.webPushKey : null;
+    recoverPhoneNotifications(health);
     summaryMode = health.demoMode === true ? "demo" : "live";
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
@@ -1671,8 +1702,67 @@ window.addEventListener("online", () => {
   void chatUnread.refresh();
 });
 
+// ---------------------------------------------------------------------------
+// Notification deep links: `/?open=…` on a cold start, or a path from the service worker on a tap.
+// Opening only moves the view. It never answers or sends anything.
+// ---------------------------------------------------------------------------
+function deepLinkBlocked(): boolean {
+  if (busy || pointerPressed || holdInProgress() || drawer.isOpen || fs.isOpen || sheetOpen() || navigation.isOpen()) return true;
+  if (document.querySelector("dialog[open]")) return true;
+  const card = state.current();
+  const ui = card ? uiByCard.get(card.id) : undefined;
+  if (!ui) return false;
+  return !!(ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim() ||
+    ui.answerDrafts?.some((d) => d?.note?.trim() || d?.draftNote?.trim()));
+}
+
+const deepLinks = createDeepLinkRouter({
+  isBlocked: deepLinkBlocked,
+  refresh: () => void load({ background: true }),
+  showCard(cardId) {
+    const card = state.byId(cardId);
+    if (!card) return false;
+    if (!state.focusAsk(card.id, card.eventId)) {
+      // The owner asked for this card by tapping its notification: a local snooze does not hide it.
+      snoozeStore.restore(card);
+      state.setSnoozedIds(snoozeStore.activeIds());
+      scheduleSnoozeExpiry();
+      if (!state.focusAsk(card.id, card.eventId)) return false;
+    }
+    cancelActiveHold();
+    render();
+    return true;
+  },
+  async openChat(agent, channel) {
+    const listed = () => state.bots.some((bot) => bot.name === agent) ||
+      dockChatCandidates().some((bot) => bot.name === agent);
+    if (!listed() && !Object.hasOwn((await chatUnread.refresh()).byAgent, agent)) return false;
+    // The owner may have started typing while the unread request was in flight.
+    if (deepLinkBlocked()) {
+      showMessage(t("deeplink.busy"), "info", 4500);
+      return true;
+    }
+    conversations.open(agent, undefined, channel);
+    return true;
+  },
+  notice: (key) => showMessage(t(key), key === "deeplink.busy" ? "info" : "error", 4500),
+});
+// The Android app opens a tapped notification's target through this entry point (#411 PR4).
+(window as Window & { __swipedeckOpen?: (path: unknown) => boolean }).__swipedeckOpen = (path) => deepLinks.open(path);
+deepLinks.takeFromLocation(window.location, window.history);
+
 bindLifecycle({
   onPageHide: () => { fx.silenceVoice(); void undoQ.flushAll(); },
+  onOpenPath: (path) => void deepLinks.open(path),
+  onOpenInbox: () => {
+    // Leave editors, pending confirmations and drafts on their current target.
+    // A notification carries no action and no trusted card or bot identity.
+    if (busy || pointerPressed || drawer.isOpen || fs.isOpen || document.querySelector("dialog[open]")) return;
+    if (!settingsBackdrop.hidden && !document.body.classList.contains("sheet-open")) closeSettings();
+    if (sheetOpen()) return;
+    if (navigation.isOpen()) navigation.close();
+    if (state.filterBot) applyBotFilter(null);
+  },
   onVisible: () => {
     pokeVerifiers();
     // Refresh the queue FIRST so an action whose undo window ran out while hidden is reconciled
@@ -1693,53 +1783,6 @@ bindLifecycle({
     countdown.stop();
   },
 });
-
-// ---------------------------------------------------------------------------
-// Notification deep links (#411): `/?open=…` and `window.__swipedeckOpen(path)` from the Android app.
-// ---------------------------------------------------------------------------
-function makeRoomForDeepLink(): void {
-  cancelActiveHold();
-  if (sheetOpen()) closeSettings();
-  const agentDialog = $("agentDialog") as HTMLDialogElement;
-  if (agentDialog.open) agentDialog.close();
-}
-
-const deepLinks = createDeepLinkRouter({
-  isBlocked: () =>
-    busy || pointerPressed || drawer.isOpen || fs.isOpen || modalSheetOpen() ||
-    // Every menu / queue / editor dialog blocks. The chat dialog only blocks while it holds unsent words.
-    !!document.querySelector("dialog[open]:not(#agentDialog)") ||
-    (($("agentDialog") as HTMLDialogElement).open &&
-      (($("agentDraft") as HTMLTextAreaElement).value.trim() !== "" || !$("agentStaging").hidden)),
-  refresh: () => liveSync.schedule(0),
-  showCard(cardId) {
-    const card = state.byId(cardId);
-    if (!card) return false;
-    if (!state.focusAsk(card.id, card.eventId)) {
-      snoozeStore.restore(card);
-      state.setSnoozedIds(snoozeStore.activeIds());
-      scheduleSnoozeExpiry();
-      if (!state.focusAsk(card.id, card.eventId)) return false;
-    }
-    makeRoomForDeepLink();
-    render();
-    return true;
-  },
-  async openChat(agent, channel) {
-    const unread = await chatUnread.refresh();
-    const known = Object.hasOwn(unread.byAgent, agent) ||
-      dockChatCandidates().some((bot) => bot.name === agent || bot.id === agent);
-    if (!known) return false;
-    makeRoomForDeepLink();
-    // A closing dialog finishes its cleanup in the queued `close` event.
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-    conversations.open(agent, undefined, channel);
-    return true;
-  },
-  notice: (key) => showMessage(t(key), key === "deeplink.busy" ? "info" : "error", 4500),
-});
-(window as Window & { __swipedeckOpen?: (path: unknown) => boolean }).__swipedeckOpen = (path) => deepLinks.open(path);
-deepLinks.takeFromLocation(window.location, window.history);
 
 // ---------------------------------------------------------------------------
 // Load: first fetch initializes the deck; later refreshes diff-merge (DeckState.sync)
@@ -1825,7 +1868,9 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     // A sync may drop the UI state of delivered cards (unsent checks / picks): a deferred reload can run now.
     queueMicrotask(() => assetGuard.check());
     if (!state.current()) void refreshSummary(true);
-    if (background && added.length) notifyArrival(fx, added);
+    if (background && added.length) {
+      void arrivals.announce(added.map((c): ArrivalItem => ({ kind: "card", cardId: c.id, agent: c.botName, title: c.title })));
+    }
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";
     deepLinks.loadSucceeded(deepLinkLoad);

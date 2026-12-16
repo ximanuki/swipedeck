@@ -16,8 +16,8 @@ import {
   type DeepLinkDeps,
   type DeepLinkNotice,
 } from "../../src/client/deep-link";
-import { notifyArrival } from "../../src/client/live-runtime";
-import type { Card } from "../../src/shared/types";
+import { createArrivalAnnouncer, type ArrivalRegistration } from "../../src/client/arrival";
+import { pageNotificationsEnabled } from "../../src/client/android-notify";
 import { cardOpenPath, chatOpenPath } from "../../src/shared/notify";
 
 const KEY = "0123456789abcdef0123456789abcdef";
@@ -120,26 +120,36 @@ describe("Android notification settings bridge", () => {
     }
   });
 
-  test("notifyArrival never touches the Notification API inside the Android app", () => {
+  test("a hidden page never posts an OS notification inside the Android app", async () => {
     const g = globalThis as unknown as Record<string, unknown>;
-    const saved = { Notification: g.Notification, SwipedeckAndroid: g.SwipedeckAndroid, localStorage: Object.getOwnPropertyDescriptor(g, "localStorage") };
+    const saved = { SwipedeckAndroid: g.SwipedeckAndroid, localStorage: Object.getOwnPropertyDescriptor(g, "localStorage") };
     let shown = 0;
-    let tones = 0;
-    const FakeNotification = function () { shown++; } as unknown as { permission: string };
-    FakeNotification.permission = "granted";
-    const card = { id: "inbox:a", botName: "Forge", title: "t" } as unknown as Card;
+    const registration: ArrivalRegistration = {
+      pushManager: { getSubscription: async () => null },
+      showNotification: async () => void shown++,
+    };
+    const announcer = createArrivalAnnouncer({
+      playSound: () => {},
+      visible: () => false,
+      otherTabVisible: async () => false,
+      enabled: () => pageNotificationsEnabled(),
+      permission: () => "granted",
+      registration: async () => registration,
+      serverKey: () => null,
+      t: (key) => key,
+      displayName: (agent) => agent,
+      now: () => 0,
+    });
+    const card = { kind: "card" as const, cardId: "inbox:a", agent: "Forge", title: "t" };
     try {
-      g.Notification = FakeNotification;
       Object.defineProperty(g, "localStorage", { configurable: true, value: { getItem: () => "1", setItem: () => {}, removeItem: () => {} } });
       delete g.SwipedeckAndroid;
-      notifyArrival({ tone: () => { tones++; } } as never, [card]);
+      await announcer.announce([card]);
       expect(shown).toBe(1);
       g.SwipedeckAndroid = fakeBridge({ enabled: true, permission: "granted", live: false }).bridge;
-      notifyArrival({ tone: () => { tones++; } } as never, [card]);
+      await announcer.announce([card]);
       expect(shown).toBe(1);
-      expect(tones).toBe(2);
     } finally {
-      if (saved.Notification === undefined) delete g.Notification; else g.Notification = saved.Notification;
       if (saved.SwipedeckAndroid === undefined) delete g.SwipedeckAndroid; else g.SwipedeckAndroid = saved.SwipedeckAndroid;
       if (saved.localStorage) Object.defineProperty(g, "localStorage", saved.localStorage); else delete g.localStorage;
     }
@@ -176,12 +186,16 @@ describe("notification deep-link parsing", () => {
     expect(parseOpenPath(path)).toBeNull();
   });
 
-  // Same vectors as OpenTargetTest.whitespaceAndLengthFollowTheJsRules on the Android side.
+  // Same vectors as OpenTargetTest.whitespaceAndLengthFollowTheJsRules on the Android side (except card
+  // ids with whitespace, see below).
   test("whitespace and length rules the Android app mirrors", () => {
     const card = (bot: string) => parseOpenSearch(new URLSearchParams({ open: "card", id: `orca:${bot}:1` }).toString());
     const chat = (agent: string) => parseOpenSearch(new URLSearchParams({ open: "chat", agent, channel: KEY }).toString());
+    // Card ids follow the server's bot names, which may contain spaces (`orca:Forge Bot:7`, #411 PR1),
+    // so the page accepts whitespace inside the bot segment. OpenTarget.kt still refuses it (the PR2
+    // rule it was written against): an Android notification for such a bot does not open yet.
+    expect(card("Forge Bot")).toEqual({ kind: "card", cardId: "orca:Forge Bot:1" });
     for (const ch of "\t\n\u000B\u000C\r         　﻿") {
-      expect(card(`a${ch}b`)).toBeNull();
       expect(chat(ch)).toBeNull();
     }
     for (const ch of "᠎​⁠") {

@@ -10,8 +10,9 @@ import { $ } from "../dom";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { getLocale, setLocale, t, type Locale } from "../i18n";
-import { ApiError, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
+import { ApiError, type HealthResponse, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
+import { isAppleMobile, PhoneNotifications } from "../iphone-push";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { createAndroidNotifySwitch, getAndroidNotifyBridge, type AndroidNotifySwitch } from "../android-notify";
 import { showMessage } from "../banner";
@@ -36,6 +37,7 @@ export interface SettingsDeps {
 
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
+let phoneAlerts: PhoneNotifications | undefined;
 let lastProviders: { orca: boolean; inbox: boolean; demo: boolean } | null = null;
 let connectionCheck = 0;
 let lastQrUrl: string | null = null;
@@ -94,6 +96,16 @@ function syncMcpGuide(): void {
 
 function renderLiveQrMeta(reachability: ConnectQrReachability): void {
   lastQrReachability = reachability;
+  const iphoneNote = document.getElementById("qrIphone");
+  const https = lastQrUrl?.startsWith("https://");
+  if (iphoneNote) iphoneNote.hidden = reachability === "local_only" || !https;
+  const notice = document.getElementById("qrLiveTailscaleNotice");
+  if (notice) {
+    if (reachability === "local_only") notice.textContent = t("settings.qrLiveLocalNotice");
+    else if (!https) notice.textContent = t("settings.qrLiveHttpNotice");
+    else if (reachability === "tailscale") notice.textContent = t("settings.qrLiveTailscaleNotice");
+    else notice.textContent = t("settings.qrLiveRemoteNotice");
+  }
   const pill = document.getElementById("qrLiveStatusPill");
   if (pill) {
     pill.dataset.reachability = reachability;
@@ -101,7 +113,7 @@ function renderLiveQrMeta(reachability: ConnectQrReachability): void {
       reachability === "tailscale"
         ? "settings.qrLivePillTailscale"
         : reachability === "remote"
-          ? "settings.qrLivePillRemote"
+          ? https ? "settings.qrLivePillRemote" : "settings.qrLivePillHttp"
           : "settings.qrLivePillLocal";
     pill.textContent = t(key);
   }
@@ -434,16 +446,23 @@ export function syncSettingsUi(): void {
   });
   renderProviderStatus();
   const notify = $("settingsNotify");
-  const notifyOn = androidNotify ? androidNotify.state().enabled : getNotificationPreference();
-  notify.setAttribute("aria-checked", String(notifyOn));
-  $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
   const live = $("settingsNotifyLive") as HTMLButtonElement;
   live.hidden = !androidNotify;
   if (androidNotify) {
+    const notifyOn = androidNotify.state().enabled;
+    notify.setAttribute("aria-checked", String(notifyOn));
+    $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
     const liveOn = androidNotify.state().live;
     live.disabled = !notifyOn;
     live.setAttribute("aria-checked", String(liveOn));
     $("settingsNotifyLiveLabel").textContent = liveOn ? "ON" : "OFF";
+  } else if (phoneAlerts) {
+    phoneAlerts.sync(notify as HTMLButtonElement, $("settingsNotifyLabel"), $("phonePushHint"),
+      $("phonePushForget") as HTMLButtonElement);
+  } else {
+    const notifyOn = getNotificationPreference();
+    notify.setAttribute("aria-checked", String(notifyOn));
+    $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
   }
   deps.onSettingsSync?.();
 }
@@ -507,6 +526,7 @@ async function refreshSettingsStatus(): Promise<void> {
     const health = await fetchHealth();
     if (generation !== connectionCheck) return;
     if (!health.ok) throw new Error("Missing health status");
+    void phoneAlerts?.refresh(health);
     const providers = health.providers as { orca?: boolean; inbox?: boolean } | undefined;
     lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox, demo: health.demoMode === true };
     $("settingsTestCard").hidden = !lastProviders.inbox || lastProviders.demo;
@@ -514,6 +534,7 @@ async function refreshSettingsStatus(): Promise<void> {
   } catch {
     if (generation !== connectionCheck) return;
     lastProviders = null;
+    void phoneAlerts?.refresh(null);
     retry.hidden = false;
   } finally {
     if (generation === connectionCheck) {
@@ -530,6 +551,11 @@ export function updateLiveConnectionStatus(status: "connected" | "connecting" | 
   el.dataset.status = status;
   const key = status === "connected" ? "conn.connected" : status === "connecting" ? "conn.connecting" : "conn.offline";
   el.textContent = t(key);
+}
+
+/** The live health probe also runs at startup and when connectivity returns. */
+export function recoverPhoneNotifications(health: HealthResponse): void {
+  if (phoneAlerts?.needsRecovery) void phoneAlerts.refresh(health);
 }
 
 export function closeSettings(): void {
@@ -849,6 +875,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   };
   $("settingsTestCard").addEventListener("click", () => void receiveCard(false));
   $("tryInbox").addEventListener("click", () => void receiveCard(true));
+  // Inside the Android app the switches show and change the native settings (#411 PR4).
   const androidBridge = getAndroidNotifyBridge();
   androidNotify = androidBridge
     ? createAndroidNotifySwitch(androidBridge, {
@@ -862,11 +889,25 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     androidNotify.toggleLive();
     fx.lockTick();
   });
+  if (!androidNotify && isAppleMobile()) {
+    $("settingsNotify").setAttribute("aria-describedby", "phonePushBadge phonePushHint");
+    // Home Screen Web Push is not yet verified on a physical iPhone.
+    $("phonePushBadge").hidden = false;
+    phoneAlerts = new PhoneNotifications(() => phoneAlerts?.sync($("settingsNotify") as HTMLButtonElement,
+      $("settingsNotifyLabel"), $("phonePushHint"), $("phonePushForget") as HTMLButtonElement));
+    $("phonePushForget").addEventListener("click", async () => {
+      if (await phoneAlerts?.forget()) fx.lockTick();
+    });
+  }
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;
     if (androidNotify) {
       androidNotify.toggle();
       fx.lockTick();
+      return;
+    }
+    if (phoneAlerts) {
+      if (await phoneAlerts.toggle()) fx.lockTick();
       return;
     }
     const currentlyOn = getNotificationPreference();

@@ -105,3 +105,43 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(staticAsset(req));
   }
 });
+
+// Visible notification for every Apple Web Push, including while the app is
+// closed. Never display supplied data, follow a payload URL or submit an answer.
+self.addEventListener("push", (event) => {
+  const ja = self.navigator.language?.startsWith("ja");
+  event.waitUntil(self.registration.showNotification("SwipeDeck", {
+    body: ja ? "新しい質問が届きました。" : "New questions in your inbox.",
+    tag: "swipedeck-inbox", icon: "/icons/icon-192.png",
+  }));
+});
+
+// The only paths a tap may follow: one card or one chat on this origin. Everything else, including
+// a Web Push notification (which carries no data), opens the inbox. The page validates them again.
+const OPEN_PATH = /^\/\?open=(?:card&id=[\w%.~!'()*-]+|chat&agent=[\w%.~!'()*-]+&channel=[0-9a-f]{32})$/;
+
+function openPathOf(notification) {
+  const path = notification.data?.path;
+  return typeof path === "string" && path.length <= 2048 && OPEN_PATH.test(path) ? path : null;
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const path = openPathOf(event.notification);
+  event.waitUntil((async () => {
+    const origin = self.location.origin;
+    const tabs = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => {
+      const url = new URL(tab.url);
+      return url.origin === origin && (url.pathname === "/" || url.pathname === "/index.html");
+    });
+    const inbox = tabs.find((tab) => tab.visibilityState === "visible") ?? tabs[0];
+    if (inbox) {
+      try {
+        await inbox.focus();
+        inbox.postMessage(path ? { type: "swipedeck:open", path } : { type: "swipedeck:open-inbox" });
+        return;
+      } catch { /* The tab may have closed while the notification was opening. */ }
+    }
+    await self.clients.openWindow(origin + (path ?? "/"));
+  })());
+});

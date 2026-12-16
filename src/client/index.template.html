@@ -753,14 +753,20 @@
         </div>
           </div>
         <button type="button" class="st-item st-item-btn" id="settingsNotify" data-testid="settings-notify-toggle" role="switch" aria-checked="false" aria-label="新着通知" data-i18n-aria="settings.notifyAria"><span data-icon="bell"></span>
-          <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span></span>
+          <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span><span class="st-badge-exp" id="phonePushBadge" data-testid="phone-push-badge" data-i18n="phonePush.badge" hidden>実験的</span></span>
           <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
         </button>
         <button type="button" class="st-item st-item-btn" id="settingsNotifyLive" data-testid="settings-notify-live-toggle" role="switch" aria-checked="false" aria-label="すぐに知らせる（常駐）" data-i18n-aria="settings.notifyLive" hidden><span data-icon="bell"></span>
           <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notifyLive">すぐに知らせる（常駐）</span></span>
           <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLiveLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
         </button>
+        <button type="button" class="st-item st-item-btn" id="settingsQuestionGate" hidden data-testid="settings-question-gate" role="switch" aria-checked="true" aria-label="質問の自動チェック" data-i18n-aria="settings.questionGate"><span data-icon="inbox"></span>
+          <span class="st-item-left st-gate-text"><span class="st-item-title" data-i18n="settings.questionGate">質問の自動チェック</span><span class="st-gate-hint" id="settingsQuestionGateHint"></span></span>
+          <span class="st-switch-wrap"><span class="st-switch-state" id="settingsQuestionGateLabel">ON</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
+        </button>
         </div>
+        <p id="phonePushHint" role="status" hidden></p>
+        <button type="button" id="phonePushForget" data-testid="phone-push-forget" data-i18n="phonePush.forget" hidden>この端末の登録を解除</button>
       </section>
       <p class="prefs-feedback" id="notifyFeedback" role="alert" hidden></p>
       <section class="prefs-section" id="pref-rail" data-testid="settings-rail-prefs">
@@ -840,6 +846,7 @@
               </div>
               <code class="mcp-code-line" id="settingsQrUrl" data-testid="settings-qr-url"></code>
             </div>
+            <p class="mcp-guide-note" id="qrIphone" data-i18n="settings.qrIphone" hidden>iPhoneではQRをSafariで開き、共有 → ホーム画面に追加。「Webアプリとして開く」が表示されたらオンにします。</p>
             <p class="mcp-guide-note qr-reassurance" id="settingsQrNote" data-testid="settings-qr-note" data-i18n="settings.qrReassurance">URL のみ埋め込み（トークンや認証情報は含まれません）</p>
           </div>
 

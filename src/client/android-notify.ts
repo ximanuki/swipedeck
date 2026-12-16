@@ -2,6 +2,8 @@
 // OS notifications itself; this page only shows and flips it through `window.SwipedeckAndroid`, and
 // never touches the Notification / Push APIs while that bridge exists.
 
+import { getNotificationPreference } from "./feature-utils";
+
 export interface AndroidNotifyBridge {
   getNotificationState(): string;
   setNotificationsEnabled(enabled: boolean): void;
@@ -135,4 +137,12 @@ export function createAndroidSeenReporter(host: unknown = globalThis): AndroidSe
       send("reportSeenReplies", () =>
         Object.fromEntries(Object.entries(byChannel).map(([key, entry]) => [key, entry.latestAt]))),
   };
+}
+
+/**
+ * Whether the page itself may post an OS notification for an arrival: the owner's switch is on and
+ * this is not the Android app, whose native side owns OS notifications (#411 PR4).
+ */
+export function pageNotificationsEnabled(host: unknown = globalThis): boolean {
+  return !getAndroidNotifyBridge(host) && getNotificationPreference();
 }

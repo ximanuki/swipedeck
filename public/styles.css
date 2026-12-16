@@ -8374,7 +8374,9 @@ html[data-design=halo] .echo-shimmer { background:linear-gradient(114deg,transpa
 }
 @keyframes terminal-ready { 50% { opacity:.23; } }
 @media(prefers-reduced-motion:reduce) {
-  .app *, .sheet-backdrop *, dialog *, .app *::before,.app *::after { animation-duration:.01ms !important; transition-duration:0s !important; }
+  /* Include the app itself so a safe-area change cannot animate the top padding
+     for one frame after fitCard has already measured the old viewport. */
+  .app, .app *, .sheet-backdrop *, dialog *, .app *::before,.app *::after { animation-duration:.01ms !important; transition-duration:0s !important; }
 }
 
 /* Indicators translate between tabs while the new content settles below. */
@@ -10028,6 +10030,17 @@ html[data-design="mist"] body:not([data-user-heading]) #app {
 html:not([data-design]) body #app {
   --native-text:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
   --font-sans:var(--native-text);--font-ui:var(--native-text);--font-display:var(--native-text);
+}
+/* On iOS the weighted system alias can resolve to a Latin-only face.
+   Select the Japanese family directly for Standard; preserve the theme editor. */
+@supports (-webkit-touch-callout: none) {
+  html:not([data-design]) body #app {
+    --native-text:"Hiragino Sans","Hiragino Kaku Gothic ProN","SD Neo Sans",system-ui,sans-serif;
+  }
+  /* The attachment counter also includes the translated media type. */
+  #app .cm-badge {
+    font-family: "Hiragino Sans", "SD Neo Sans Bold", sans-serif;
+  }
 }
 html:not([data-design]) body:not([data-user-heading]) #app #arena :is(.l1-decide,.seq-prompt),
 html:not([data-design]) body:not([data-user-copy]) #app #arena :is(.bot-chip,.opt-label,.card-link-pill,.cc-label){
@@ -15978,6 +15991,12 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
 #agentDialog .is-md h6 { font-size: .96em }
 #agentDialog .is-md :is(h1, h2, h3, h4, h5, h6) + * { margin-block-start: .35em }
 #agentDialog .is-md strong { font-weight: 730 }
+/* The latest preview is muted; its bold also takes the primary ink so it still stands out. */
+#agentDialog .thread-answer.is-md {
+  --md-tint: color-mix(in srgb, currentColor 9%, transparent);
+  --md-radius: calc(8px * var(--corner-k));
+}
+#agentDialog .thread-answer.is-md strong { color: var(--ink-primary) }
 #agentDialog .is-md :is(ul, ol) { padding-inline-start: 1.55em }
 #agentDialog .is-md li + li,
 #agentDialog .is-md li > :not(:first-child) { margin-block-start: .24em }
@@ -16060,11 +16079,353 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
 }
 #agentDialog .is-md td { border-top: 1px solid var(--md-rule) }
 
-html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-copy.is-md {
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.thread-copy, .thread-answer).is-md {
   --md-radius: 0px;
 }
 
 html:is([data-design="eight"], [data-design="terminal"]) #agentDialog,
 html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-line .thread-copy {
   border-radius: 0;
+}
+/* Keep installation and notification help near the control it describes. */
+#settingsSheet #phonePushHint,
+#settingsSheet #qrIphone {
+  margin: 0;
+  font: 450 12.5px/1.55 "Hiragino Sans", var(--panel-type);
+  color: var(--panel-ink);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+#settingsSheet #phonePushHint { padding-inline: 5px; }
+
+/* Make room for all four directions before yielding up/down to native scroll.
+   Keep user type sizes, all effects, all risk labels and the footer intact. */
+@media (max-width: 899px) and (orientation: portrait) {
+  #app #arena .card .decision-tools:has(> .context-bar) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  #app #arena .card .decision-tools > .context-bar {
+    order: 2;
+    flex: none;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+  }
+  #app #arena .card .decision-tools .context-bar .terms-toggle {
+    min-height: 34px;
+    font-size: calc(12px * var(--font-scale));
+  }
+  #app #arena :is(#card,#cardUnder).dense:has(.direction-set > :nth-child(4)) {
+    gap: 6px;
+  }
+  #app #arena :is(#card,#cardUnder).dense .direction-set:has(> :nth-child(4)) {
+    gap: 4px;
+  }
+  #app #arena :is(#card,#cardUnder).dense .direction-set:has(> :nth-child(4)) .opt {
+    min-height: 44px;
+    padding-block: 5px;
+    row-gap: 2px;
+  }
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)),
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)) .card-scroll {
+    gap: 4px;
+  }
+  #app #arena :is(#card,#cardUnder).tight .direction-set:has(> :nth-child(4)) .opt {
+    padding-block: 3px;
+    row-gap: 1px;
+  }
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)) .l1-row .l1-k {
+    min-width: 2.5em;
+  }
+  /* For a single image, keep the full thumbnail and its hint side by side.
+     Audio players, video controls, PDF badges and galleries have their own layouts. */
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] {
+    min-height: 54px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+  }
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] > :is(img,svg) {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    object-fit: contain;
+  }
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] > .tap-hint {
+    position: static;
+    width: auto;
+    max-width: 44%;
+    flex: none;
+    margin-inline-end: 8px;
+    border: 0;
+    border-radius: var(--r-opt);
+    padding: 4px 7px;
+    color: var(--ink-secondary);
+    background: var(--well);
+    font-size: calc(10.5px * var(--font-scale));
+    line-height: 1.25;
+  }
+}
+
+/* Keep both lines of the canceled-hold feedback inside the confirm button. */
+html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[data-interrupted] .cc-label {
+  white-space: pre-line;
+  text-align: center;
+  line-height: 1.2;
+}
+/* iPhone polish (Item #408).
+
+   1. iOS Safari zooms the page when a text field, text area or select with a
+      computed font size below 16px receives focus, and does not zoom back.
+      On phone widths every typed control gets at least 16px. Pinch zoom stays
+      allowed: the viewport never sets maximum-scale or user-scalable=no.
+      Non-text controls (checkbox, radio, range, color, file, buttons) never
+      trigger the zoom and keep their own sizing. `!important` is needed
+      because component rules use ID selectors and inline sizes.
+      Phone widths OR any touch-first device: a Plus/Pro Max iPhone in
+      landscape (932–956px) and iPads are wider than 899px but zoom too. */
+@media (max-width: 899px), (pointer: coarse) {
+  :is(
+    textarea,
+    select,
+    input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file],
+      [type=button], [type=submit], [type=reset], [type=image], [type=hidden])
+  ) {
+    font-size: max(16px, 1em) !important;
+  }
+  /* Keep the compact theme-editor hex fields aligned at 16px: tighter
+     tracking and a narrower monospace column than the 10–11px desktop type. */
+  #settingsSheet .cs-hexin {
+    letter-spacing: 0;
+    width: 7.2ch;
+    font-weight: 600;
+  }
+  #settingsSheet .cs-adv-ctrl .cs-hexin { width: auto; }
+  /* The palette-copy select sits beside a 13px pill: at 16px it stays a
+     regular weight so the row keeps its balance, and grows to the pill height. */
+  #settingsSheet .cs-copy {
+    height: 34px;
+    font-weight: 500;
+  }
+}
+
+/* 2. Glossary toggle: a centered 44px tap track like the 原文 pill
+      (51-integrated-polish). The visible control keeps its compact height. */
+#app #arena .card .context-bar .terms-toggle {
+  position: relative;
+}
+#app #arena .card .context-bar .terms-toggle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  min-width: 44px;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+/* 3. iPhone alert switch: a disabled switch must read as unavailable, not as
+      an ordinary OFF. The hint below explains why (setup, server off, etc.). */
+#settingsSheet #settingsNotify:disabled {
+  cursor: default;
+}
+/* Only the track is faded: opacity on the wrapper would also fade the state label. */
+#settingsSheet #settingsNotify:disabled .st-switch {
+  opacity: .42;
+  filter: saturate(0);
+}
+#settingsSheet #settingsNotify:disabled:hover {
+  background: transparent;
+}
+/* Dim the row's icon and title too, so "unavailable" reads without the hint.
+   Skip the brief busy state of a tap so the row does not flash. */
+#settingsSheet #settingsNotify:disabled:not([aria-busy="true"]) :is(> [data-icon], > .line-icon, .st-item-title) {
+  opacity: .5;
+}
+/* Server-side off: a short state label beside the switch, muted by colour
+   (not opacity) so it stays at 4.5:1 or better. */
+#settingsSheet #settingsNotify[data-push-state="serverOff"] .st-switch-state {
+  display: inline;
+  color: color-mix(in srgb, var(--panel-ink) 76%, transparent);
+  font: 500 12px/1.3 var(--panel-type);
+  margin-right: 8px;
+}
+/* "Experimental" badge: Home Screen Web Push is not yet verified on a device. */
+#settingsSheet #settingsNotify .st-item-title { flex: 0 1 auto; white-space: nowrap; }
+#settingsSheet .st-badge-exp {
+  flex: none;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 45%, transparent);
+  border-radius: 999px;
+  color: var(--panel-ink);
+  font: 600 11px/1.5 var(--panel-type);
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+#settingsSheet .st-badge-exp[hidden] { display: none; }
+
+/* 4. Help text below the alert switch: the same regular weight and tone as the
+      other settings notes; only states that need the owner's action stand out. */
+#settingsSheet #phonePushHint,
+#settingsSheet #qrIphone {
+  font: 420 12.5px/1.55 var(--panel-type);
+  color: var(--panel-sub);
+}
+#settingsSheet:has(#settingsNotify:is([data-push-state="serverOff"], [data-push-state="origin"], [data-push-state="full"])) #phonePushHint {
+  color: var(--panel-ink);
+  font-weight: 560;
+}
+
+/* Permission revoked with a leftover enrollment: the way to remove it. */
+#settingsSheet #phonePushForget {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 45%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 13px/1.4 var(--panel-type);
+}
+#settingsSheet #phonePushForget:disabled { border-style: dashed; cursor: default; }
+#settingsSheet #phonePushForget[hidden] { display: none; }
+
+/* 5. "Reset order" while there is nothing to reset: an explicit disabled look
+      (no fill, dashed edge) at >= 4.5:1 text contrast instead of 45% opacity. */
+.rp-reset-btn:disabled {
+  opacity: 1;
+  background: transparent;
+  border-style: dashed;
+  color: color-mix(in srgb, var(--panel-ink) 52%, transparent);
+}
+
+@media (max-width: 899px) {
+  /* 6. Tap tracks of at least 44px without changing what is drawn. */
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button,
+  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn),
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn),
+  :is(#historyClose, #lexClose) {
+    position: relative;
+  }
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button::after,
+  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn)::after,
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn)::after,
+  :is(#historyClose, #lexClose)::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: max(100%, 44px);
+    transform: translateY(-50%);
+  }
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button { min-width: 44px; }
+  /* Quick-reply chips: 36px chips on a 46px row pitch, so neighbouring rows
+     tap tracks never overlap. */
+  :is(#drawer, #clarifySheet) .dr-chips { row-gap: 10px; }
+  :is(#drawer, #clarifySheet) .dr-chips .chip { min-height: 36px; }
+
+  /* The five-step text size gets its own full-width row under its label,
+     so every step is at least 44px wide. */
+  #settingsSheet .st-item:has(> #fontScaleSeg) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-block: 10px 12px;
+  }
+  #settingsSheet #fontScaleSeg {
+    flex: 1 0 calc(100% - 30px);
+    margin-left: 30px;
+  }
+  #settingsSheet #fontScaleSeg .st-inline-btn {
+    flex: 1 1 0;
+    min-height: 34px;
+  }
+}
+
+/* 7. Landscape phones: a sheet taller than the screen used to start above
+      the top edge. Keep a gap under the top edge and clear the Home indicator. */
+@media (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
+  .drawer, .hold-sheet {
+    max-height: calc(100dvh - 10px - var(--sat, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: calc(21px + var(--sab, 0px));
+  }
+  .drawer > *, .hold-sheet > * { flex-shrink: 0; }
+  /* The comment sheet scrolls; its reply buttons stay pinned above the
+     Home indicator so the primary action is never below the fold. The Home
+     indicator inset is counted once (max, not 21px + inset), and everything
+     above the buttons must fit as opened: a wider sheet keeps the quick-reply
+     chips on one row (extra or longer chips scroll sideways), so the input
+     and the voice button end above the pinned row on a 375px-tall screen. */
+  #drawer {
+    max-width: 640px;
+    gap: 8px;
+    padding-bottom: 0;
+    /* The pinned row is 52px + inset. The extra 16px keeps the input box's
+       bottom edge above it, both on scroll-into-view (which aligns the
+       textarea) and while typing (which aligns the caret line). */
+    scroll-padding-bottom: calc(68px + max(21px, var(--sab, 0px)));
+  }
+  #drawer .dr-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    /* Room for the 44px tap tracks and focus rings inside the scroller. */
+    padding: 4px 3px;
+    margin: -4px -3px;
+  }
+  #drawer .dr-chips::-webkit-scrollbar { display: none; }
+  #drawer .dr-chips .chip { flex: none; }
+  #drawer .dr-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-top: 0;
+    padding: 8px 0 max(21px, var(--sab, 0px));
+    background: var(--sheet-bg);
+  }
+  /* On Air sheets are paper stock; a flat pinned row reads as a lighter band. */
+  html[data-design=onair] body #drawer .dr-actions {
+    background-image: var(--air-stock);
+    background-blend-mode: multiply;
+    background-size: 384px;
+  }
+}
+/* Landscape with the keyboard up (resizes-content): there is still room for
+   the one-line input box and the voice button above the pinned row, so
+   scroll far enough to show both. A grown input keeps the space for text. */
+@media (max-width: 899px) and (min-height: 188px) and (max-height: 260px) and (orientation: landscape) {
+  #drawer:has(#commentComposer[data-multiline="false"]) {
+    scroll-padding-bottom: calc(112px + max(21px, var(--sab, 0px)));
+  }
+}
+/* Question gate: the quiet line on a question that was let through incomplete, and its settings row. */
+.gate-note {
+  margin: 0 0 6px;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+#settingsQuestionGate[hidden] { display: none; }
+#settingsQuestionGate .st-gate-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+#settingsQuestionGate .st-gate-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 450;
+  color: var(--ink-secondary);
+  white-space: normal;
 }

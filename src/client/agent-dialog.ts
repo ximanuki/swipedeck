@@ -32,7 +32,7 @@ import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { $ } from "./dom";
 import { t } from "./i18n";
-import { renderMarkdownBlock } from "./markdown";
+import { renderChatPreview, renderMarkdownBlock } from "./markdown";
 import { chatMotionSvg } from "./rail-motion";
 import { icon } from "./icons";
 import { bindAgentHeaderPull } from "./sheet-header-pull";
@@ -611,7 +611,12 @@ export function initAgentDialog(d: DialogOptions) {
           latest.append(text("thread-subject",recent.asked));
         }
         if (recent.said && !matchesMessagePreview(messages, recent.said, PREVIEW_SAID_MAX)) {
-          latest.append(text("thread-answer",recent.said));
+          // The bot's own words: the same safe inline Markdown as its reply bubbles.
+          const said = document.createElement("div");
+          said.className = "thread-answer is-md";
+          said.dir = "auto";
+          renderChatPreview(said, recent.said);
+          latest.append(said);
         }
         if (latest.childElementCount > 1) content.append(latest);
       };
@@ -1153,5 +1158,8 @@ export function initAgentDialog(d: DialogOptions) {
     if (document.hidden) clearTimeout(timer);
     else if (dialog.open && !fetching) void read(data?.selected,!!data);
   });
-  return {open, syncCount, syncUnread, hasUnsent: () => !!(drafts.size || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
+  /** The live channel whose messages are on screen (a media viewer opened from the chat included). */
+  const viewingChannel = (): string | null =>
+    (dialog.open || suspended) && viewing === "live" && !history ? data?.selected ?? null : null;
+  return {open, syncCount, syncUnread, viewingChannel, hasUnsent: () => !!(drafts.size || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
 }

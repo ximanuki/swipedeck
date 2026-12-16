@@ -1,0 +1,460 @@
+// #411 PR1: in-page arrival sound and notifications, and notification deep links, in a real
+// Chromium with the real service worker. Ephemeral 127.0.0.1 server, synthetic inbox, mock Orca
+// runner: no real CLI, inbox, bots or push service.
+import { strict as assert } from "node:assert";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, devices, type BrowserContext, type Page, type Worker } from "playwright-core";
+import type { RawAgentReadEntry } from "../../src/server/agent-channels";
+import { BotAvatars } from "../../src/server/bot-avatars";
+import { startServer } from "../../src/server/index";
+import type { Runner } from "../../src/server/orca-adapter";
+import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
+
+const executablePath = [
+  process.env.SWIPEDECK_CHROME,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  Bun.which("chromium"),
+  Bun.which("google-chrome"),
+  Bun.which("chrome"),
+].find((f): f is string => !!f && existsSync(f));
+if (!executablePath) throw new Error("Set SWIPEDECK_CHROME");
+
+const tmp = mkdtempSync(join(tmpdir(), "sd-notifications-e2e-"));
+const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+const BOT = "AtlasBot";
+const CHAT_ID = "atlas-home-01";
+const entries: RawAgentReadEntry[] = [];
+const runner: Runner = async (args) => {
+  switch (args.slice(0, 2).join(" ")) {
+    case "bot list":
+      return ok({ bots: [{ id: "atlas-1", name: BOT, paused: false, chats: { count: 1 } }] });
+    case "bot chats":
+      return ok({ bot: BOT, chats: [{ id: CHAT_ID, title: "Home", home: true, lastActivityAt: Date.now() - 30_000 }] });
+    case "bot item":
+      return ok({ items: [], counts: {} });
+    case "agent read":
+      return ok({ orcaSessionId: args[2], kind: "chat", state: "done", entries: [...entries] });
+    case "agent send": {
+      const textArg = args.find((a) => a.startsWith("--text=")) ?? "";
+      entries.push({ kind: "message", role: "user", text: textArg.slice("--text=".length) });
+      return ok({ status: "accepted", receipt: { requestId: randomUUID(), delivery: "admitted_submitted" } });
+    }
+    default:
+      throw new Error("unexpected CLI: " + args.join(" "));
+  }
+};
+
+const { app, server } = startServer({
+  host: "127.0.0.1",
+  port: 0,
+  runner,
+  providers: "all",
+  liveEnabled: true,
+  demoMode: false,
+  ssePollMs: 300,
+  chatUnreadSyncCooldownMs: 0,
+  chatCacheTtlMs: 0,
+  inboxToken: randomUUID(),
+  inboxStorePath: null,
+  historyStorePath: join(tmp, "history.json"),
+  lexiconPath: null,
+  demoShareEnabled: false,
+  publicUrl: null,
+  allowedHosts: buildAllowedHosts(""),
+  mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
+  botAvatars: new BotAvatars({ botsDir: join(tmp, "no-bots"), assetsDir: join(tmp, "no-assets") }),
+  log: () => {},
+});
+assert(app.selfTest.ok, JSON.stringify(app.selfTest.checks));
+const origin = server.url.origin;
+
+function ask(title: string): string {
+  const made = app.inbox!.create({
+    agent: "Forge",
+    title,
+    session: "notifications",
+    question: title,
+    stopped: "確認を待っています。",
+    options: [
+      { label: "進める", effect: "そのまま続けます。" },
+      { label: "止める", effect: "ここで止めます。" },
+    ],
+  }) as { id?: string; ask?: { id: string } };
+  const id = made.id ?? made.ask?.id;
+  assert(id, "inbox ask id: " + JSON.stringify(made));
+  return `inbox:${id}`;
+}
+
+interface Shown {
+  title: string;
+  body: string;
+  tag: string;
+  path: string | undefined;
+}
+const notifications = (page: Page): Promise<Shown[]> =>
+  page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.ready;
+    return (await reg.getNotifications()).map((n) => ({ title: n.title, body: n.body, tag: n.tag, path: (n.data as { path?: string } | null)?.path }));
+  });
+const clearNotifications = (page: Page) =>
+  page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.ready;
+    for (const n of await reg.getNotifications()) n.close();
+  });
+async function waitForNotifications(page: Page, count: number): Promise<Shown[]> {
+  const until = Date.now() + 12_000;
+  for (;;) {
+    const list = await notifications(page);
+    if (list.length === count) return list;
+    if (Date.now() > until) assert.fail(`expected ${count} notification(s), got ${JSON.stringify(list)}`);
+    await Bun.sleep(100);
+  }
+}
+const sounds = (page: Page) => page.evaluate(() => (window as unknown as { __sounds: number }).__sounds);
+const setHidden = (page: Page, hidden: boolean) =>
+  page.evaluate((value) => {
+    (window as unknown as { __hidden: boolean }).__hidden = value;
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+const waitForQueued = (page: Page, n: number) =>
+  page.waitForFunction((want) => document.getElementById("qCount")?.textContent === want, String(n));
+const currentCard = (page: Page) => page.locator("#card").getAttribute("data-card-id");
+
+const errors: string[] = [];
+const answerWrites: string[] = [];
+function watch(page: Page): void {
+  page.setDefaultTimeout(12_000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (r.method() === "POST" && ["/api/decide", "/api/comment", "/api/clarify"].includes(path)) answerWrites.push(path);
+  });
+}
+
+async function serviceWorkerOf(context: BrowserContext): Promise<Worker> {
+  return context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+}
+/**
+ * Fires `notificationclick` inside the real worker. A synthetic event has no user activation and
+ * cannot extend its lifetime, so waitUntil, focus and openWindow are stubbed in the worker scope;
+ * the routing and the postMessage to the page are the shipped code.
+ */
+async function tapNotification(worker: Worker, path: string | null, noTabs = false): Promise<string[]> {
+  return worker.evaluate(async ({ path: target, noTabs: empty }) => {
+    const scope = self as unknown as {
+      clients: { matchAll: (o: unknown) => Promise<unknown[]>; openWindow: (url: string) => Promise<unknown> };
+      registration: { getNotifications(): Promise<Array<{ data: unknown; close(): void }>> };
+      WindowClient: { prototype: { focus: () => Promise<unknown> } };
+      NotificationEvent: new (type: string, init: unknown) => Event;
+      dispatchEvent(e: Event): boolean;
+      showNotification?: unknown;
+    };
+    const reg = self as unknown as { registration: { showNotification(t: string, o: unknown): Promise<void> } };
+    const tag = "e2e-tap";
+    await reg.registration.showNotification("tap", { tag, ...(target ? { data: { path: target } } : {}) });
+    const notification = (await scope.registration.getNotifications()).find((n) => (n as unknown as { tag: string }).tag === tag);
+    if (!notification) throw new Error("test notification was not created");
+    const opened: string[] = [];
+    const { matchAll, openWindow } = scope.clients;
+    const focus = scope.WindowClient.prototype.focus;
+    scope.WindowClient.prototype.focus = async function () { return this; };
+    scope.clients.openWindow = async (url: string) => void opened.push(url);
+    if (empty) scope.clients.matchAll = async () => [];
+    let work: Promise<unknown> | undefined;
+    const event = new scope.NotificationEvent("notificationclick", { notification });
+    Object.defineProperty(event, "waitUntil", { value: (p: Promise<unknown>) => { work = p; } });
+    scope.dispatchEvent(event);
+    try {
+      if (!work) throw new Error("notificationclick handler did not run");
+      await work;
+    } finally {
+      scope.clients.matchAll = matchAll;
+      scope.clients.openWindow = openWindow;
+      scope.WindowClient.prototype.focus = focus;
+    }
+    return opened;
+  }, { path, noTabs });
+}
+const cardPath = (id: string) => `/?open=card&id=${encodeURIComponent(id)}`;
+
+const browser = await chromium.launch({ executablePath, headless: true, args: ["--disable-gpu"] });
+try {
+  ask("最初の質問");
+  const context = await browser.newContext({ ...devices["Pixel 7"], locale: "ja-JP", reducedMotion: "reduce" });
+  await context.grantPermissions(["notifications"], { origin });
+  await context.addInitScript(() => {
+    if (localStorage.getItem("swipedeck.notify") === null) localStorage.setItem("swipedeck.notify", "1");
+    const w = window as unknown as { __hidden: boolean; __sounds: number; __constructed: number };
+    w.__hidden = false;
+    w.__sounds = 0;
+    w.__constructed = 0;
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (w.__hidden ? "hidden" : "visible") });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => w.__hidden });
+    document.addEventListener("swipedeck:arrival-sound", () => { w.__sounds += 1; });
+    // Android Chrome: the constructor exists but throws.
+    window.Notification = new Proxy(window.Notification, {
+      construct() {
+        w.__constructed += 1;
+        throw new TypeError("Illegal constructor");
+      },
+    });
+  });
+  const page = await context.newPage();
+  watch(page);
+  await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("body[data-ready] #card");
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  assert.match(await page.evaluate(() => navigator.userAgent), /Android/);
+  assert.equal(await page.evaluate(() => Notification.permission), "granted");
+  await waitForQueued(page, 1);
+  assert.equal(await sounds(page), 0, "cards already queued at launch are not arrivals");
+
+  // AC-E2: visible -> one sound, no OS notification.
+  ask("表示中に届いた質問");
+  await waitForQueued(page, 2);
+  await page.waitForFunction(() => (window as unknown as { __sounds: number }).__sounds === 1);
+  await page.waitForTimeout(600);
+  assert.deepEqual(await notifications(page), []);
+  assert.equal(await sounds(page), 1);
+  console.log("PASS visible: sound only");
+
+  // AC-E1: hidden on Android Chrome -> one notification through the service worker, no sound.
+  await setHidden(page, true);
+  const awayId = ask("本番に反映してよいですか");
+  assert.deepEqual(await waitForNotifications(page, 1), [
+    { title: "Forge から新しい質問", body: "本番に反映してよいですか", tag: `card:${awayId}`, path: cardPath(awayId) },
+  ]);
+  assert.equal(await sounds(page), 1);
+  assert.equal(await page.evaluate(() => (window as unknown as { __constructed: number }).__constructed), 0);
+  assert.deepEqual(errors, []);
+  console.log("PASS hidden (Pixel 7): showNotification, no constructor, no sound");
+
+  // §7 #11: three at once -> one notification.
+  await clearNotifications(page);
+  await waitForQueued(page, 3);
+  ask("まとめて一つめ");
+  ask("まとめて二つめ");
+  ask("まとめて三つめ");
+  await waitForQueued(page, 6);
+  const grouped = await waitForNotifications(page, 1);
+  assert.equal(grouped[0]!.title, "新しい質問 3 件");
+  assert.match(grouped[0]!.body, /^Forge: まとめて.+（ほか 2 件）$/);
+  assert.equal(grouped[0]!.tag, "cards");
+  assert.equal(grouped[0]!.path, "/");
+  console.log("PASS three at once: one notification");
+
+  // Switch off -> nothing while hidden.
+  await clearNotifications(page);
+  await page.evaluate(() => localStorage.setItem("swipedeck.notify", "0"));
+  ask("スイッチが切れている間の質問");
+  await waitForQueued(page, 7);
+  await page.waitForTimeout(900);
+  assert.deepEqual(await notifications(page), []);
+  assert.equal(await sounds(page), 1);
+  await page.evaluate(() => localStorage.setItem("swipedeck.notify", "1"));
+  console.log("PASS switch off: silent");
+
+  // §5.4: a reply in a conversation the owner started -> sender + opening, same switch.
+  const token = await page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="swipedeck-token"]')?.content ?? "");
+  const channel = await page.evaluate(async ({ t, agent }) => {
+    const r = await fetch("/api/agent/thread", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": t },
+      body: JSON.stringify({ agent }),
+    });
+    const data = await r.json() as { channels: Array<{ key: string }> };
+    return data.channels[0]!.key;
+  }, { t: token, agent: BOT });
+  // Every reply answers a new owner message: the server only polls channels with one waiting.
+  let turn = 0;
+  const reply = async (text: string, from: Page = page) => {
+    turn += 1;
+    const sent = await from.evaluate(async ({ t, agent, key, id, said }) => {
+      const r = await fetch("/api/agent/message", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": t },
+        body: JSON.stringify({ agent, channel: key, text: said, requestId: id, confirmSend: true }),
+      });
+      return r.ok;
+    }, { t: token, agent: BOT, key: channel, id: randomUUID(), said: `進み具合を教えて (${turn})` });
+    assert.equal(sent, true);
+    await Bun.sleep(40);
+    entries.push({ kind: "message", role: "assistant", text });
+    await app.chatUnread.syncPendingOrca({ force: true });
+  };
+  await reply("**本番**への反映が終わりました。`v2` です。");
+  assert.deepEqual(await waitForNotifications(page, 1), [{
+    title: `${BOT} から返信`,
+    body: "本番への反映が終わりました。v2 です。",
+    tag: `chat:${channel}`,
+    path: `/?open=chat&agent=${BOT}&channel=${channel}`,
+  }]);
+  assert.equal(await sounds(page), 1);
+  await page.locator('[data-testid="bot-unread-badge"]').waitFor();
+  console.log("PASS hidden reply: sender + opening, blink unchanged");
+
+  // AC-E4: tapping that notification opens the conversation and clears the blink.
+  await clearNotifications(page);
+  await setHidden(page, false);
+  const worker = await serviceWorkerOf(context);
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  await page.locator("#agentDialog[open]").waitFor();
+  await page.locator("#agentFeed").filter({ hasText: "反映が終わりました" }).waitFor();
+  await page.locator('[data-testid="bot-unread-badge"]').waitFor({ state: "detached" });
+  const unread = await page.evaluate(() => fetch("/api/agent/unread?sync=0").then((r) => r.json())) as { totalUnread: number };
+  assert.equal(unread.totalUnread, 0);
+  assert.equal(new URL(page.url()).search, "");
+  console.log("PASS chat tap: conversation opened and marked read");
+
+  // §7 #12: a reply to the conversation on screen -> no sound, no notification.
+  await clearNotifications(page);
+  const beforeOpenReply = await sounds(page);
+  // Hold the dialog's own polling back, so the page learns about the reply from the unread summary
+  // (the path that would otherwise tick) before the dialog can mark it read.
+  await page.route("**/api/agent/thread", (route) => route.abort());
+  const sawUnread = page.waitForResponse(async (r) =>
+    new URL(r.url()).pathname === "/api/agent/unread" &&
+    !!((await r.json().catch(() => null)) as { byChannel?: Record<string, unknown> } | null)?.byChannel?.[channel]);
+  await reply("開いている会話への返信です。");
+  await sawUnread;
+  await page.waitForTimeout(1200);
+  assert.equal(await sounds(page), beforeOpenReply);
+  assert.deepEqual(await notifications(page), []);
+  await page.unroute("**/api/agent/thread");
+  await page.locator("#agentClose").click();
+  await page.locator("#agentDialog").waitFor({ state: "hidden" });
+  console.log("PASS open conversation: silent");
+
+  // The same reply with the dialog closed and the page visible -> sound only.
+  await page.waitForTimeout(1200);
+  const beforeClosedReply = await sounds(page);
+  await reply("閉じたあとに届いた返信です。");
+  await page.waitForFunction((n) => (window as unknown as { __sounds: number }).__sounds === n + 1, beforeClosedReply);
+  assert.deepEqual(await notifications(page), []);
+  console.log("PASS visible reply: sound only");
+
+  // Two tabs, one on screen: that tab plays the sound, so the hidden one must not also notify.
+  const other = await context.newPage();
+  watch(other);
+  await other.goto(origin + "/", { waitUntil: "domcontentloaded" });
+  await other.waitForSelector("body[data-ready] #card");
+  await setHidden(page, true);
+  ask("別のタブを見ている間の質問");
+  await other.waitForFunction(() => (window as unknown as { __sounds: number }).__sounds === 1);
+  await waitForQueued(page, 8);
+  await page.waitForTimeout(900);
+  assert.deepEqual(await notifications(page), []);
+  await other.close();
+  ask("どのタブも見ていない間の質問");
+  assert.equal((await waitForNotifications(page, 1))[0]!.body, "どのタブも見ていない間の質問");
+  await clearNotifications(page);
+  await setHidden(page, false);
+  console.log("PASS two tabs: sound in the visible one, no duplicate notification");
+
+  // Card tap with the page already open: the service worker hands the path over.
+  assert.notEqual(await currentCard(page), awayId);
+  await tapNotification(worker, cardPath(awayId));
+  await page.locator(`#card[data-card-id="${awayId}"]`).waitFor();
+  assert.equal(new URL(page.url()).search, "");
+  console.log("PASS card tap: the tapped question is in view");
+
+  // With no tab, the worker opens the deep link itself.
+  assert.deepEqual(await tapNotification(worker, cardPath(awayId), true), [origin + cardPath(awayId)]);
+  assert.deepEqual(await tapNotification(worker, "https://evil.example/", true), [origin + "/"]);
+  assert.deepEqual(await tapNotification(worker, null, true), [origin + "/"]);
+  console.log("PASS no tab: opens the deep link, or / for anything else");
+  await clearNotifications(page);
+
+  // A card that arrived a moment before the tap is fetched, then shown.
+  const freshId = ask("タップ直前に届いた質問");
+  await tapNotification(worker, cardPath(freshId));
+  await page.locator(`#card[data-card-id="${freshId}"]`).waitFor();
+  console.log("PASS fresh card tap");
+
+  // An answered or expired question: toast, deck stays where it was.
+  const stay = await currentCard(page);
+  await tapNotification(worker, cardPath("inbox:already-answered"));
+  await page.getByText("この質問は回答済みか、期限切れです").first().waitFor();
+  assert.equal(await currentCard(page), stay);
+  console.log("PASS missing card tap: toast");
+
+  // AC-C4: a sheet with unsent words is never interrupted.
+  await page.locator("#openNoteDock").click();
+  const input = page.locator("#commentInput");
+  await input.fill("書きかけの指示");
+  await tapNotification(worker, cardPath(awayId));
+  await page.getByText("入力や操作の途中のため、通知の内容は開きませんでした").first().waitFor({ state: "attached" });
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  await page.waitForTimeout(500);
+  assert(await input.isVisible());
+  assert.equal(await input.inputValue(), "書きかけの指示");
+  assert.equal(await currentCard(page), stay);
+  assert.equal(await page.locator("#agentDialog[open]").count(), 0);
+  console.log("PASS draft: not interrupted");
+
+  // A message that does not come from the service worker is ignored.
+  const forged = await context.newPage();
+  watch(forged);
+  await forged.goto(origin + "/", { waitUntil: "domcontentloaded" });
+  await forged.waitForSelector("body[data-ready] #card");
+  const forgedBefore = await currentCard(forged);
+  assert.notEqual(forgedBefore, freshId);
+  await forged.evaluate((path) => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "swipedeck:open", path }, origin: location.origin }));
+  }, cardPath(freshId));
+  await forged.waitForTimeout(700);
+  assert.equal(await currentCard(forged), forgedBefore);
+  console.log("PASS forged message: ignored");
+
+  // AC-E3: cold start on a deep link.
+  await forged.goto(origin + cardPath(freshId), { waitUntil: "domcontentloaded" });
+  await forged.locator(`#card[data-card-id="${freshId}"]`).waitFor();
+  assert.equal(new URL(forged.url()).search, "");
+  assert.equal(new URL(forged.url()).pathname, "/");
+  await forged.goto(origin + cardPath("inbox:already-answered"), { waitUntil: "domcontentloaded" });
+  await forged.getByText("この質問は回答済みか、期限切れです").first().waitFor();
+  assert.equal(new URL(forged.url()).search, "");
+  console.log("PASS cold start: card, and the toast for an answered question");
+
+  // AC-E4 as a cold start, with a real unread reply.
+  await forged.waitForTimeout(400);
+  await page.close();
+  await forged.goto(origin + "/", { waitUntil: "domcontentloaded" });
+  await forged.waitForSelector("body[data-ready] #card");
+  await reply("起動前に届いていた返信です。", forged);
+  await forged.locator('[data-testid="bot-unread-badge"]').waitFor();
+  await forged.goto(`${origin}/?open=chat&agent=${BOT}&channel=${channel}`, { waitUntil: "domcontentloaded" });
+  await forged.locator("#agentDialog[open]").waitFor();
+  await forged.locator("#agentFeed").filter({ hasText: "起動前に届いていた返信です" }).waitFor();
+  await forged.locator('[data-testid="bot-unread-badge"]').waitFor({ state: "detached" });
+  assert.equal(new URL(forged.url()).search, "");
+  await forged.locator("#agentClose").click();
+
+  // An agent that is not in the bot list, and malformed links.
+  await forged.goto(`${origin}/?open=chat&agent=Nobody&channel=${channel}`, { waitUntil: "domcontentloaded" });
+  await forged.getByText("このチャットは見つかりませんでした").first().waitFor();
+  assert.equal(await forged.locator("#agentDialog[open]").count(), 0);
+  for (const query of ["?open=card&id=javascript:alert(1)", `?open=chat&agent=${BOT}&channel=${"A".repeat(32)}`, "?open=unknown"]) {
+    await forged.goto(origin + "/" + query, { waitUntil: "domcontentloaded" });
+    await forged.waitForSelector("body[data-ready] #card");
+    assert.equal(new URL(forged.url()).search, "", query);
+    assert.equal(await forged.locator("#agentDialog[open]").count(), 0, query);
+  }
+  console.log("PASS cold start: chat marked read, unknown agent and malformed links refused");
+
+  // AC-S5: opening from a notification never answered or sent anything.
+  assert.deepEqual(answerWrites, []);
+  assert.deepEqual(errors, []);
+  console.log("PASS notifications: arrival rules, deep links, service worker routing");
+  await context.close();
+} finally {
+  await browser.close();
+  app.events.closeAll();
+  server.stop(true);
+  rmSync(tmp, { recursive: true, force: true });
+}

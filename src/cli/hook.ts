@@ -575,7 +575,7 @@ async function requestSwipedeckApproval(opts: {
     const createResult = await withDeadline(deadlineMs, opts.now, async (signal) => {
       const createRes = await opts.doFetch(`${opts.baseUrl}/api/inbox/asks`, {
         method: "POST",
-        headers: { ...authHeader, "Content-Type": "application/json" },
+        headers: { ...authHeader, "Content-Type": "application/json", "X-Swipedeck-Ask-Kind": "approval" },
         body: JSON.stringify(payload),
         signal,
       });

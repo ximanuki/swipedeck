@@ -1,4 +1,4 @@
-// Live client runtime helpers: 1s expiry countdown ticker, PWA app badge, arrival notifications,
+// Live client runtime helpers: 1s expiry countdown ticker, PWA app badge,
 // SSE / background refresh scheduling, viewport refit observers, and page lifecycle wiring.
 
 import type { Card, ChoiceOption } from "../shared/types";
@@ -6,8 +6,6 @@ import type { DensityMode, FontScale } from "../shared/themes";
 import { fetchHealth, type HealthResponse } from "./api";
 import { updateCountdownBadge } from "./card-view";
 import { $ } from "./dom";
-import { getAndroidNotifyBridge } from "./android-notify";
-import { getNotificationPreference } from "./feature-utils";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
 import { backoffDelay, LiveEventClient } from "./sse";
@@ -48,19 +46,6 @@ export function updateAppBadge(count: number): void {
     else void appBadge.clearAppBadge?.().catch(() => {});
   } catch {
     /* optional browser API */
-  }
-}
-
-export function notifyArrival(fx: Pick<Fx, "tone">, added: Card[]): void {
-  if (!added.length) return;
-  fx.tone("tick");
-  // Inside the Android app the native side owns OS notifications.
-  if (getAndroidNotifyBridge()) return;
-  if (!getNotificationPreference() || typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  try {
-    new Notification(t("arrival.title"), { body: `${added[0]!.botName}: ${added[0]!.title}`, tag: `swipedeck-${added[0]!.id}` });
-  } catch {
-    /* notification APIs may be unavailable despite the global existing */
   }
 }
 
@@ -158,6 +143,15 @@ export function bindViewportSync(opts: {
   };
   opts.ledbar.addEventListener("scroll", opts.updateRailFade, { passive: true });
   window.addEventListener("resize", refit);
+  // The safe-area, iOS browser bars and async media can change the available
+  // card height after the initial fit, without a window resize.
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(refit);
+    observer.observe(opts.cardEl);
+  }
+  opts.cardEl.addEventListener("load", (event) => {
+    if (event.target instanceof HTMLImageElement && event.target.closest(".card-scroll")) refit();
+  }, true);
   void document.fonts?.ready.then(refit);
   document.fonts?.addEventListener?.("loadingdone", refit);
 
@@ -183,6 +177,9 @@ export function bindViewportSync(opts: {
 
 export function bindLifecycle(opts: {
   onPageHide: () => void;
+  onOpenInbox: () => void;
+  /** A tapped notification asks for one card or chat. `path` is untrusted until the router parses it. */
+  onOpenPath: (path: unknown) => void;
   onVisible: () => void;
   onHidden: () => void;
 }): void {
@@ -195,6 +192,16 @@ export function bindLifecycle(opts: {
   });
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.origin !== location.origin) return;
+      if (event.data?.type === "swipedeck:open-inbox") {
+        opts.onOpenInbox();
+        opts.onVisible();
+      } else if (event.data?.type === "swipedeck:open" && typeof ServiceWorker !== "undefined" && event.source instanceof ServiceWorker) {
+        opts.onOpenPath(event.data.path);
+        opts.onVisible();
+      }
+    });
   }
 }
 
