@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=0b907376b4" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=0b907376b4" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=0b907376b4" />
-<script src="/skin-init.js?v=0b907376b4"></script>
-<link rel="stylesheet" href="/styles.css?v=0b907376b4" />
-<script type="module" src="/dist/app.js?v=0b907376b4"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=7c63a9115d" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=7c63a9115d" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=7c63a9115d" />
+<script src="/skin-init.js?v=7c63a9115d"></script>
+<link rel="stylesheet" href="/styles.css?v=7c63a9115d" />
+<script type="module" src="/dist/app.js?v=7c63a9115d"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -753,10 +753,12 @@
         </div>
           </div>
         <button type="button" class="st-item st-item-btn" id="settingsNotify" data-testid="settings-notify-toggle" role="switch" aria-checked="false" aria-label="新着通知" data-i18n-aria="settings.notifyAria"><span data-icon="bell"></span>
-          <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span></span>
+          <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span><span class="st-badge-exp" id="phonePushBadge" data-testid="phone-push-badge" data-i18n="phonePush.badge" hidden>実験的</span></span>
           <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
         </button>
         </div>
+        <p id="phonePushHint" role="status" hidden></p>
+        <button type="button" id="phonePushForget" data-testid="phone-push-forget" data-i18n="phonePush.forget" hidden>この端末の登録を解除</button>
       </section>
       <p class="prefs-feedback" id="notifyFeedback" role="alert" hidden></p>
       <section class="prefs-section" id="pref-rail" data-testid="settings-rail-prefs">
@@ -836,6 +838,7 @@
               </div>
               <code class="mcp-code-line" id="settingsQrUrl" data-testid="settings-qr-url"></code>
             </div>
+            <p class="mcp-guide-note" id="qrIphone" data-i18n="settings.qrIphone" hidden>iPhoneではQRをSafariで開き、共有 → ホーム画面に追加。「Webアプリとして開く」が表示されたらオンにします。</p>
             <p class="mcp-guide-note qr-reassurance" id="settingsQrNote" data-testid="settings-qr-note" data-i18n="settings.qrReassurance">URL のみ埋め込み（トークンや認証情報は含まれません）</p>
           </div>
 

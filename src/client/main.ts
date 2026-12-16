@@ -33,7 +33,7 @@ import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovere
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
-import { closeSettings, initSettingsSheet, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
+import { closeSettings, initSettingsSheet, recoverPhoneNotifications, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
@@ -1644,6 +1644,7 @@ const liveSync = createLiveSync({
   onStatus: updateLiveConnectionStatus,
   isLoaded: () => loaded,
   onHealth: (health) => {
+    recoverPhoneNotifications(health);
     summaryMode = health.demoMode === true ? "demo" : "live";
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
@@ -1669,6 +1670,15 @@ window.addEventListener("online", () => {
 
 bindLifecycle({
   onPageHide: () => { fx.silenceVoice(); void undoQ.flushAll(); },
+  onOpenInbox: () => {
+    // Leave editors, pending confirmations and drafts on their current target.
+    // A notification carries no action and no trusted card or bot identity.
+    if (busy || pointerPressed || drawer.isOpen || fs.isOpen || document.querySelector("dialog[open]")) return;
+    if (!settingsBackdrop.hidden && !document.body.classList.contains("sheet-open")) closeSettings();
+    if (sheetOpen()) return;
+    if (navigation.isOpen()) navigation.close();
+    if (state.filterBot) applyBotFilter(null);
+  },
   onVisible: () => {
     pokeVerifiers();
     // Refresh the queue FIRST so an action whose undo window ran out while hidden is reconciled

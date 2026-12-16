@@ -421,8 +421,13 @@ async function main(): Promise<void> {
     // At 320×568, the tall specimen keeps its glossary scrollable and still opens the single image.
     await page.setViewportSize({ width: 320, height: 568 });
     await testCard(created.tall!);
+    // Long glossaries start collapsed so all directions remain swipeable.
+    const glossaryToggle = page.locator("#card .terms-toggle");
+    if (await glossaryToggle.getAttribute("aria-expanded") === "false") await glossaryToggle.tap();
+    await page.waitForSelector("#card [data-testid=card-terms]:visible");
+    expect(await page.locator("#card [data-testid=card-terms] .term").count() === 12, "all twelve definitions are available");
     expect(await page.getAttribute("[data-testid=deck-card]", "data-overflow") === "true", "tall card enters constrained overflow mode at 320×568");
-    expect(await page.locator("[data-testid=card-terms] .term").count() >= 4, "all glossary terms remain attached");
+    await page.locator("#card [data-testid=card-media]").scrollIntoViewIfNeeded();
     await page.locator("[data-testid=card-media]").click();
     await page.waitForSelector("#fs:not([hidden])");
     await page.locator("[data-testid=fs-close-btn]").click();
