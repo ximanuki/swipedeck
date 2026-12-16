@@ -53,6 +53,34 @@ describe("Agent chat Markdown", () => {
     expect(body.textContent).not.toContain("**");
   });
 
+  test("a bare URL on every line of a paragraph or list item becomes a link", () => {
+    const body = copy([
+      "URL:", "https://example.org/a", "See https://example.org/b.", "See (https://example.org/c)", "最後 https://example.org/d",
+      "", "- https://example.org/e", "  続き https://example.org/f", "- **確認 https://example.org/g", "  お願いします**",
+    ].join("\n"));
+    const hrefs = Array.from(body.querySelectorAll("a"), a => a.href);
+    expect(hrefs).toEqual(["a", "b", "c", "d", "e", "f", "g"].map(k => "https://example.org/" + k));
+    expect(body.querySelector("strong a")?.getAttribute("href")).toBe("https://example.org/g");
+    expect(body.querySelector("p")?.textContent).toBe("URL:\nhttps://example.org/a\nSee https://example.org/b.\nSee (https://example.org/c)\n最後 https://example.org/d");
+  });
+
+  test("a control character right after a bare URL still blocks the link, line breaks or not", () => {
+    for (const ctl of ["\u0001", "\u0085", "\t", "\u007f"]) {
+      const body = copy("前 https://example.org/x" + ctl + "bad\n次の行 https://example.org/y" + ctl + "z");
+      expect(Array.from(body.querySelectorAll("a"), a => a.href)).toEqual([]);
+    }
+    expect(copy("https://example.org/%0a\nhttps://example.org/%c2%80").querySelectorAll("a")).toHaveLength(0);
+  });
+
+  test("exponent operators never pair into bold, while padded and intraword bold still do", () => {
+    const strongs = (raw: string) => Array.from(copy(raw).querySelectorAll("strong"), el => el.textContent);
+    expect(strongs("2 ** 3 と 4 ** 5")).toEqual([]);
+    expect(strongs("2**10 と 3**20、f(x)**(n)")).toEqual([]);
+    expect(strongs("2 ** 3\n4 ** 5")).toEqual([]);
+    expect(copy("2 ** 3\n4 ** 5").textContent).toBe("2 ** 3\n4 ** 5");
+    expect(strongs("x ** 2 と **太字**、** 「要点」 **、the**bold**word、**3件**")).toEqual(["太字", "「要点」", "bold", "3件"]);
+  });
+
   test("bold edge cases next to Japanese punctuation, emoji, full-width spaces and cells", () => {
     const body = copy([
       "結論は、**重要**。（**注意**）です", "✅**完了**🎉と**✅ 完了**", "結果　**成功**　です、**　余白　**も",
@@ -175,6 +203,27 @@ describe("Agent chat latest preview", () => {
   test("mid-line heading markers go, while operators, code and plain text stay", () => {
     expect(preview("まとめ ### 補足 本文 `a # b` C# と #12").textContent).toBe("まとめ  補足 本文 a # b C# と #12");
     expect(preview("2 ** 3 と 2**10 は演算です").textContent).toBe("2 ** 3 と 2**10 は演算です");
+    expect(strongs(preview("2 ** 3 と 4 ** 5、2**10 と 3**20"))).toEqual([]);
+    expect(preview("2 ** 3 と 4 ** 5、2**10 と 3**20").textContent).toBe("2 ** 3 と 4 ** 5、2**10 と 3**20");
+    expect(strongs(preview("x ** 2 と **太字**"))).toEqual(["太字"]);
+  });
+
+  test("padded bold survives whole, and loses only its markers when cut", () => {
+    expect(strongs(preview("まとめ ** 「要点」 **"))).toEqual(["「要点」"]);
+    expect(strongs(preview("** 「要点」 ** と **次** の手順"))).toEqual(["「要点」", "次"]);
+    const cut = preview("まとめ ** 「要点」");
+    expect(strongs(cut)).toEqual([]);
+    expect(cut.textContent).not.toContain("**");
+    expect(cut.textContent).toContain("「要点」");
+  });
+
+  test("link cuts never reach into code spans", () => {
+    expect(preview('コマンド: `grep "[" file.txt` を実行').querySelector("code")?.textContent).toBe('grep "[" file.txt');
+    expect(preview("文字 `[` です").querySelector("code")?.textContent).toBe("[");
+    expect(preview("例: `[a](b`").querySelector("code")?.textContent).toBe("[a](b");
+    expect(preview("`a]b` と [手順の見直し](item:14").textContent).toBe("a]b と 手順の見直し");
+    expect(preview("[`npm` の手順](item:1").textContent).toBe("npm の手順");
+    expect(preview("`x](item:1)` の後").querySelector("code")?.textContent).toBe("x](item:1)");
   });
 
   test("never creates active tags, event attributes or unsafe links", () => {
