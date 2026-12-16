@@ -158,16 +158,23 @@ export class AgentChat {
         safeAsked = matchedAsked ? "" : stripWireAttachmentBlock(safeAsked);
       }
       let safeSaid = recent.said ?? "";
+      let saidCut = recent.saidCut === true;
       if (safeSaid) {
         const matchedSaid = saidShownIn(wireMessages, safeSaid) || saidShownIn(messages, safeSaid);
         safeSaid = matchedSaid ? "" : stripLocalMediaPreviewNoise(safeSaid);
+      }
+      // A preview at Orca's full length may still be a whole reply: the journal says whether Orca cut
+      // it (an unreadable journal keeps the length's guess).
+      if (safeSaid && saidCut && choice?.chatId && this.orca) {
+        try { if (await this.orca.saidWasCut(choice.chatId, recent.said ?? "", recent.at) === false) saidCut = false; }
+        catch { /* The length's guess stands. */ }
       }
       if (!safeAsked && !safeSaid && !auto) {
         recent = undefined;
       } else {
         recent = {
           ...(safeAsked ? { asked: safeAsked } : {}),
-          ...(safeSaid ? { said: safeSaid, ...(recent.saidCut ? { saidCut: true as const } : {}) } : {}),
+          ...(safeSaid ? { said: safeSaid, ...(saidCut ? { saidCut: true as const } : {}) } : {}),
           at: recent.at,
           ...(auto ? { auto } : {}),
         };

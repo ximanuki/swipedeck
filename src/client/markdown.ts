@@ -580,7 +580,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
     }
 
     // 3b. Footnote reference "[^label]" (block rendering only): a defined label becomes a superscript
-    // number; an undefined numeric one ("[^1]") is just its number. Others stay as written.
+    // number. One with no definition stays exactly as written, so no character is lost.
     if (ch === "[" && text[i + 1] === "^" && footnotes) {
       FOOTNOTE_REF_RE.lastIndex = i;
       const ref = FOOTNOTE_REF_RE.exec(text);
@@ -592,11 +592,6 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
           sup.setAttribute("aria-label", t("markdown.footnoteRef", { n }));
           sup.textContent = String(n);
           pushNode(sup);
-          i += ref[0].length;
-          continue;
-        }
-        if (/^\d{1,4}$/.test(ref[1]!)) {
-          buf += ref[1]!;
           i += ref[0].length;
           continue;
         }
@@ -841,25 +836,59 @@ function openCodeTicks(s: string): number {
   return 0;
 }
 
-const CUT_MARK_RE = /\*\*|~~/g;
+const CUT_MARK_RE = /\*+|~+/g;
 
 /**
- * Ends a preview Orca cut at its fixed length: an ellipsis marks the cut, and a bold, strike or code
- * span the cut left open is closed after it, so its words keep their style and no stray `**` or
- * backtick shows. A lone `*` or `~` at the very end (half of a cut pair) is dropped.
+ * Ends a preview Orca cut at its fixed length: an ellipsis marks the cut, and every emphasis
+ * (`*`, `**`, `***`), strike or code span the cut left open is closed after it, innermost first, so
+ * its words keep their style and no stray `*` or backtick shows. Whether a run opens or closes is
+ * the inline renderer's own rule (`delimiterFlags`), so a run it keeps as a character ("2 * 3",
+ * "~~）") is never counted. A mark at the very end that closes nothing (half of a cut pair) is dropped.
  */
-function closeCutPreview(s: string): string {
+function closeCutPreview(s: string): { text: string; closers: string[] } {
   let text = s.trimEnd();
-  if (!text) return text;
+  if (!text) return { text, closers: [] };
   const ticks = openCodeTicks(text);
-  if (ticks) return text + "\u2026" + "`".repeat(ticks);
-  if (/[^*~][*~]$|^[*~]$/.test(text)) text = text.slice(0, -1).trimEnd();
+  const masked = maskInlineCode(text);
   const open: string[] = [];
-  for (const m of maskInlineCode(text).matchAll(CUT_MARK_RE)) {
-    if (open.at(-1) === m[0]) open.pop();
-    else open.push(m[0]);
+  let dropFrom = -1;
+  for (const m of masked.matchAll(CUT_MARK_RE)) {
+    const run = m[0];
+    const at = m.index!;
+    const ch = run[0]!;
+    // Only a pair strikes through; one `~` or three and more stay as written (one at the end is
+    // still half of a cut pair).
+    if (ch === "~" && run.length !== 2) {
+      if (at + run.length === text.length && run.length === 1) dropFrom = at;
+      continue;
+    }
+    const prev = charBefore(text, at);
+    const next = charAtPoint(text, at + run.length);
+    const flags = delimiterFlags(ch, run.length, prev, next, ch === "*" && wordDigitsBold(text, at, run.length, ch));
+    if (next === "") {
+      // At the cut: closes the innermost open span only when it is exactly as long; anything else
+      // there is half of a pair the cut split ("**太字*"), dropped.
+      if (flags.canClose && open.at(-1) === run) open.pop();
+      else if (run.length < 4) dropFrom = at;
+      continue;
+    }
+    let left = run.length;
+    if (flags.canClose) {
+      // Closes what it can, innermost first ("***a** b" leaves "*" open).
+      while (left > 0 && open.length && open.at(-1)![0] === ch) {
+        const top = open.pop()!;
+        const use = Math.min(top.length, left);
+        left -= use;
+        if (top.length > use) {
+          open.push(ch.repeat(top.length - use));
+          break;
+        }
+      }
+    }
+    if (left && flags.canOpen && left < 4) open.push(ch.repeat(left));
   }
-  return text + "\u2026" + open.reverse().join("");
+  if (!ticks && dropFrom >= 0) text = text.slice(0, dropFrom).trimEnd();
+  return { text: text + "\u2026", closers: [...(ticks ? ["`".repeat(ticks)] : []), ...open.reverse()] };
 }
 
 /**
@@ -870,7 +899,20 @@ function closeCutPreview(s: string): string {
  */
 export function renderChatPreview(parent: HTMLElement, raw: string, opts: { cut?: boolean } = {}): void {
   const text = dropCutLinks(dropHeadingMarkers(String(raw ?? "").replace(/\r\n?/g, "\n")));
-  renderInlineInto(parent, opts.cut ? closeCutPreview(text) : text, { chat: true });
+  if (!opts.cut) {
+    renderInlineInto(parent, text, { chat: true });
+    return;
+  }
+  // Closers run together can fail to close an outer span (CommonMark's rule of three): drop the
+  // outermost one until the ellipsis ends the preview. A span left open just shows its mark as written.
+  const { text: cut, closers } = closeCutPreview(text);
+  let n = closers.length;
+  for (; n > 0; n--) {
+    const probe = document.createElement("span");
+    renderInlineInto(probe, cut + closers.slice(0, n).join(""), { chat: true });
+    if ((probe.textContent ?? "").endsWith("\u2026")) break;
+  }
+  renderInlineInto(parent, cut + closers.slice(0, n).join(""), { chat: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -1103,7 +1145,17 @@ function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLEle
   };
   scroller.addEventListener("scroll", update, { passive: true });
   if (typeof ResizeObserver === "function") {
-    const observer = new ResizeObserver(update);
+    // Once the frame has been on the page and is taken off (the chat feed is redrawn), the observer
+    // lets go of it, so redraws never pile observers up.
+    let shown = false;
+    const observer = new ResizeObserver(() => {
+      if (frame.isConnected) shown = true;
+      else if (shown) {
+        observer.disconnect();
+        return;
+      }
+      update();
+    });
     observer.observe(scroller);
     observer.observe(content);
   }

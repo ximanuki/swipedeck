@@ -221,7 +221,7 @@ describe("images, footnotes and other syntax", () => {
       const refs = root.querySelectorAll("sup.md-fn-ref");
       expect(refs.map(r => r.textContent)).toEqual(["1", "2", "1"]);
       expect(refs[0]!.getAttribute("aria-label")).toBe("脚注 1");
-      expect(root.querySelector("p")!.textContent).toBe("先1と後2、もう一度1。定義なし9と[^注記]。");
+      expect(root.querySelector("p")!.textContent).toBe("先1と後2、もう一度1。定義なし[^9]と[^注記]。");
       const notes = root.querySelector(".md-footnotes")!;
       expect(root.children[root.children.length - 1]).toBe(notes);
       expect(notes.querySelectorAll("li").map(li => li.textContent)).toEqual([
@@ -235,9 +235,9 @@ describe("images, footnotes and other syntax", () => {
     }
   });
 
-  test("without definitions only numeric references lose their brackets; regex-like text stays", () => {
+  test("without definitions every reference stays as written; regex-like text stays", () => {
     const root = render("参照[^1]と [^a-z] と `[^2]` と \\[^3]");
-    expect(root.textContent).toBe("参照1と [^a-z] と [^2] と [^3]");
+    expect(root.textContent).toBe("参照[^1]と [^a-z] と [^2] と [^3]");
     expect(root.querySelectorAll("sup, .md-footnotes").length).toBe(0);
     const inline = document.createElement("span");
     md.renderMarkdownInline(inline, "選択肢[^1]");
@@ -297,13 +297,14 @@ describe("scroll frames and wide replies", () => {
     }
   });
 
-  test("an agent reply with a table, code or fold takes the full width; others keep their shape", () => {
+  test("an agent reply with a table or code takes the full width; a fold alone and others keep their shape", () => {
     const row = (text: string) => bubble({ text, role: "agent", at: 1, status: "demo", id: "x" }, { onOpenMedia() {}, onOpenText() {} });
     expect(row("短い返事").classList.contains("is-wide")).toBe(false);
     expect(row("- [x] 済み").classList.contains("is-wide")).toBe(false);
     expect(row("```\ncode\n```").classList.contains("is-wide")).toBe(true);
     expect(row("| a | b |\n|---|---|\n| 1 | 2 |").classList.contains("is-wide")).toBe(true);
-    expect(row("<details><summary>題</summary>本文</details>").classList.contains("is-wide")).toBe(true);
+    expect(row("<details><summary>題</summary>本文</details>").classList.contains("is-wide")).toBe(false);
+    expect(row("<details><summary>題</summary>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n</details>").classList.contains("is-wide")).toBe(true);
     expect(bubble({ text: "```\ncode\n```", role: "owner", at: 1, status: "demo", id: "y" }, { onOpenMedia() {}, onOpenText() {} })
       .classList.contains("is-wide")).toBe(false);
   });
@@ -409,6 +410,13 @@ describe("seeded fuzz: no character lost, nothing unsafe", () => {
           boxes += root.querySelectorAll(".md-task-box").length;
           runs++;
         }
+        // A preview Orca cut anywhere: it ends with the ellipsis and its marks never trail it.
+        const cutAt = Math.floor(rand() * (src.length + 1));
+        const preview = document.createElement("div") as unknown as MiniElement;
+        md.renderChatPreview(preview as unknown as HTMLElement, src.slice(0, cutAt).replace(/\n/g, " "), { cut: true });
+        const shown = preview.textContent ?? "";
+        if (shown && !/\u2026$/.test(shown)) throw new Error(`cut preview ${JSON.stringify(shown)} for ${JSON.stringify(src.slice(0, cutAt))}`);
+        if (preview.querySelectorAll("script, img, iframe").length) throw new Error("cut preview element");
       }
     }
     // The fuzz must actually reach the new syntax, not only plain text.

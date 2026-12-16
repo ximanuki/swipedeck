@@ -101,7 +101,7 @@ describe("extractAgentTurns: what cuts into a turn", () => {
     expect(extractAgentTurns(entries).map((t) => [t.userText, t.assistantTexts, t.isLastTurn])).toEqual([
       ["表を直して", ["途中まで直しました。", "残りも直しました。"], true],
     ]);
-    expect(extractAgentTurns(entries, { resumeIsTurn: true }).map((t) => [t.userText, t.assistantTexts])).toEqual([
+    expect(extractAgentTurns(entries, { ownerTexts: new Set([ORCA_RESUME_PROMPT]) }).map((t) => [t.userText, t.assistantTexts])).toEqual([
       ["表を直して", ["途中まで直しました。"]],
       [ORCA_RESUME_PROMPT, ["残りも直しました。"]],
     ]);
@@ -109,10 +109,24 @@ describe("extractAgentTurns: what cuts into a turn", () => {
     expect(extractAgentTurns([user("表を直して"), user("Continue where you left off."), bot("はい")]).length).toBe(2);
   });
 
+  test("text the owner sent is the owner's turn, even when it reads like Orca mail", () => {
+    const entries = [user("進捗は？"), bot("順調です。"), user(MAIL), bot("メールの件、了解です。")];
+    expect(extractAgentTurns(entries).map((t) => [t.userText, t.assistantTexts, t.followUpTexts])).toEqual([
+      ["進捗は？", ["順調です。"], ["メールの件、了解です。"]],
+    ]);
+    expect(extractAgentTurns(entries, { ownerTexts: new Set([MAIL]) }).map((t) => [t.userText, t.assistantTexts, t.followUpTexts])).toEqual([
+      ["進捗は？", ["順調です。"], []],
+      [MAIL, ["メールの件、了解です。"], []],
+    ]);
+  });
+
   test("heldReplyCount finds how many replies a saved bubble holds", () => {
     expect(heldReplyCount({ text: "a\n\nb" }, ["a", "b", "c"])).toBe(2);
     expect(heldReplyCount({ text: "a" }, ["a", "b"])).toBe(1);
     expect(heldReplyCount({ text: "x" }, ["a", "b"])).toBe(0);
+    // A first reply over the kept length fills the bubble alone: the later replies are not in it.
+    const long = "長".repeat(2100);
+    expect(heldReplyCount({ text: long.slice(0, 2000) }, [long, "b", "c"])).toBe(1);
   });
 });
 
@@ -151,6 +165,23 @@ describe("sync: a reply sent again in the same turn becomes a bubble", () => {
     expect(h.bubbles(t).slice(1)).toEqual([
       ["agent", FIRST + "\n\n" + ANSWER, "received"],
       ["agent", AGAIN + "\n\n追記: 表の 5 行目も直しました。", "received"],
+    ]);
+  });
+
+  test("a first reply over 2000 characters: the reply after mail is still its own bubble", async () => {
+    const h = harness();
+    const LONG = ANSWER + "\n\n" + "補足の段落です。表の行ごとに、気づいた点と直し方を順に書きます。".repeat(70);
+    expect(LONG.length).toBeGreaterThan(2000);
+    await h.send("実装依頼書の内容どう思った？");
+    h.botSays([bot(LONG), user(MAIL)], "working");
+    let t = await h.thread();
+    expect(h.bubbles(t).at(-1)).toEqual(["agent", LONG.slice(0, 2000), "received"]);
+    h.botSays([bot(AGAIN)], "done");
+    t = await h.thread();
+    expect(h.bubbles(t)).toEqual([
+      ["owner", "実装依頼書の内容どう思った？", "received"],
+      ["agent", LONG.slice(0, 2000), "received"],
+      ["agent", AGAIN, "received"],
     ]);
   });
 
@@ -209,6 +240,16 @@ describe("sync: a reply sent again in the same turn becomes a bubble", () => {
     expect(t.recent?.said).toBeUndefined();
   });
 
+  test("a short reply after the resume, joined into one bubble, is not shown again as the preview", async () => {
+    const h = harness();
+    await h.send("表を直して");
+    h.chat.lastAsked = ORCA_RESUME_PROMPT;
+    h.botSays([bot("途中まで。"), user(ORCA_RESUME_PROMPT), bot("残りも直しました。")], "done");
+    const t = await h.thread();
+    expect(h.bubbles(t).slice(1)).toEqual([["agent", "途中まで。\n\n残りも直しました。", "received"]]);
+    expect(t.recent?.said).toBeUndefined();
+  });
+
   test("a desktop turn's reply is not imported; its preview stays, read once", async () => {
     const h = harness();
     await h.send("進捗は？");
@@ -232,6 +273,9 @@ describe("the recent preview", () => {
     expect(saidShownIn(bubble, "まったく別の返事で、どの吹き出しにもありません。")).toBe(false);
     // Too short to be sure: not hidden.
     expect(saidShownIn([{ text: "はい、わかりました。それでは" }], "わかりました")).toBe(false);
+    // A short last reply joined after an earlier one is a whole paragraph of the bubble: shown.
+    expect(saidShownIn([{ text: "途中まで。\n\n残りも直しました。" }], "残りも直しました。")).toBe(true);
+    expect(saidShownIn([{ text: "途中まで。\n\n残りも直しました。続きは明日。" }], "残りも直しました。")).toBe(false);
   });
 
   test("Orca's cut is marked by the server", async () => {
@@ -240,6 +284,25 @@ describe("the recent preview", () => {
     expect((await h.thread()).recent).toMatchObject({ saidCut: true });
     h.chat.lastSaid = "短い返事です。";
     expect((await h.thread()).recent?.saidCut).toBeUndefined();
+  });
+
+  test("a whole reply exactly Orca's length is not marked cut; the journal is asked once", async () => {
+    const h = harness();
+    const whole = "ちょうど二百八十字の返事。".repeat(40).slice(0, ORCA_PREVIEW_CHARS);
+    h.journal.entries.push(user("デスクトップから"), bot(whole));
+    h.chat.lastSaid = whole;
+    let t = await h.thread();
+    expect(t.recent?.said).toBe(whole);
+    expect(t.recent?.saidCut).toBeUndefined();
+    const reads = h.reads.length;
+    await h.thread();
+    expect(h.reads.length).toBe(reads);
+    // The same start, but the reply in the journal goes on: Orca cut it.
+    h.journal.entries.push(user("もう一度"), bot(whole + "の続きです。"));
+    h.chat.lastSaid = orcaCut(whole + "の続きです。");
+    h.chat.lastActivityAt += 1;
+    t = await h.thread();
+    expect(t.recent?.saidCut).toBe(true);
   });
 });
 
@@ -273,6 +336,25 @@ describe("renderChatPreview with a cut end", () => {
     const half = preview("ここで **太字は閉じた** あとに *", true);
     expect(half.textContent).toBe("ここで 太字は閉じた あとに…");
     expect(half.querySelectorAll("strong").length).toBe(1);
+  });
+
+  test("single and triple emphasis close too; open bold and code both close, code first", () => {
+    const mixed = preview("a **b `c", true);
+    expect(mixed.textContent).toBe("a b c…");
+    expect(mixed.querySelector("strong code")?.textContent).toBe("c…");
+    const em = preview("*斜体の途中", true);
+    expect(em.querySelector("em")?.textContent).toBe("斜体の途中…");
+    const both = preview("***三つ", true);
+    expect(both.textContent).toBe("三つ…");
+    expect(both.querySelector("em strong")?.textContent).toBe("三つ…");
+    const nested = preview("**a *b", true);
+    expect(nested.querySelector("strong em")?.textContent).toBe("b…");
+    // Half of a cut closing pair is dropped; a closed span and a spaced * stay as they are.
+    expect(preview("**太字*", true).querySelector("strong")?.textContent).toBe("太字…");
+    expect(preview("*斜体*", true).querySelector("em")?.textContent).toBe("斜体");
+    const math = preview("2 * 3 = 6 と **強", true);
+    expect(math.textContent).toBe("2 * 3 = 6 と 強…");
+    expect(math.querySelector("strong")?.textContent).toBe("強…");
   });
 
   test("a whole preview is unchanged: no ellipsis, an unpaired ** stays visible", () => {

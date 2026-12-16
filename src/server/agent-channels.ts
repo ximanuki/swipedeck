@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AgentThread, ChatChannel } from "../shared/agent-chat";
-import { CHAT_TEXT_MAX, isOrcaResumePrompt, ORCA_PREVIEW_CHARS } from "../shared/agent-chat";
+import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_CHARS } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import type { BotStatus, Card } from "../shared/types";
 import { DispatchError } from "./card-core";
@@ -100,15 +100,17 @@ export function matchesUserTurn(ownerText: string, turn: Pick<AgentTurn, "userTe
  * - Orca mail notices (Orca's `──── From: …` header) are never a turn. They close the owner turn's
  *   main reply (so mail never stalls it), and the bot's replies after them, up to the next real
  *   prompt, are kept as that turn's `followUpTexts`.
- * - Orca's automatic resume after a usage limit (its exact prompt) continues the same turn, unless
- *   `resumeIsTurn` says the owner sent that very text from SWIPEDECK.
+ * - Orca's automatic resume after a usage limit (its exact prompt) continues the same turn.
+ * Either rule yields to `ownerTexts`: a text the owner sent from SWIPEDECK (normalized with
+ * `normChatText`) is always the owner's turn, even when it reads like a mail notice or the resume.
  * Empty and `NO_REPLY` assistant entries are ignored. `isLastTurn` is true only when no later `user`
  * entry other than a resume appeared after that turn.
  */
 export function extractAgentTurns(
   entries: readonly RawAgentReadEntry[] | undefined,
-  opts: { resumeIsTurn?: boolean } = {},
+  opts: { ownerTexts?: ReadonlySet<string> } = {},
 ): AgentTurn[] {
+  const owned = opts.ownerTexts;
   const turns: AgentTurn[] = [];
   let current: AgentTurn | null = null;
   let lastWasCandidate = false;
@@ -123,12 +125,13 @@ export function extractAgentTurns(
         lastWasCandidate = false;
         continue;
       }
-      if (isOrcaMailHeader(text)) {
+      const ownerSent = owned?.has(text) === true;
+      if (!ownerSent && isOrcaMailHeader(text)) {
         lastWasCandidate = false;
         afterMail = true;
         continue;
       }
-      if (!opts.resumeIsTurn && isOrcaResumePrompt(text)) continue;
+      if (!ownerSent && isOrcaResumePrompt(text)) continue;
       current = {
         userIndex: idx++,
         userText: text,
@@ -161,7 +164,9 @@ const REPLY_JOIN = "\n\n";
 export function heldReplyCount(saved: Pick<ChatRow, "text" | "wireText">, texts: readonly string[]): number {
   const want = saved.wireText ?? saved.text;
   const max = saved.wireText !== undefined ? CHAT_WIRE_TEXT_MAX : CHAT_TEXT_MAX;
-  for (let k = texts.length; k >= 1; k--) {
+  // Smallest first: once the first k replies already fill the kept length, every larger k cuts to the
+  // same text, and only the smallest one says which replies the bubble really shows.
+  for (let k = 1; k <= texts.length; k++) {
     if (texts.slice(0, k).join(REPLY_JOIN).slice(0, max) === want) return k;
   }
   return 0;
@@ -304,7 +309,8 @@ export class OrcaChats {
         c.id.length > 0 && c.id.length <= 256 && !/^-|[\s\x00-\x1F\x7F]/.test(c.id)).map(c => {
         const asked = clean(c.lastAsked, 800);
         const said = clean(c.lastSaid, 1000);
-        // Orca keeps only the first ORCA_PREVIEW_CHARS of the reply, with no mark of the cut.
+        // Orca keeps only the first ORCA_PREVIEW_CHARS of the reply, with no mark of the cut. A preview
+        // this long may be cut; `saidWasCut` asks the journal before the "…" is shown.
         const saidCut = said && typeof c.lastSaid === "string" && c.lastSaid.length >= ORCA_PREVIEW_CHARS - 1;
         return {
           channel: { key: digest("orca", bot.id, agent, c.id), source: "orca", title: clean(c.title), home: !!c.home, state: bot.paused ? "paused" : "open" },
@@ -374,12 +380,42 @@ export class OrcaChats {
     return { latest, asked: "" };
   }
 
+  /** The last preview per chat whose cut was decided from the journal (see `saidWasCut`). */
+  private saidCutChecked = new Map<string, { said: string; at: number; cut: boolean | null }>();
+
+  /**
+   * Whether Orca's `lastSaid` preview is a cut of a longer reply. Orca leaves no mark of its cut, so
+   * the journal decides: the latest bot reply that the preview starts is longer than the preview
+   * (whitespace compared loosely, as Orca flattens it). Null when the journal is unreadable or holds
+   * no such reply. Each chat's preview is looked up once (per activity time `at`, since a new reply
+   * may start the same way).
+   */
+  async saidWasCut(chatId: string, said: string, at: number): Promise<boolean | null> {
+    const seen = this.saidCutChecked.get(chatId);
+    if (seen && seen.said === said && seen.at === at) return seen.cut;
+    const read = await this.readChat(chatId, AGENT_READ_LIMIT);
+    if (!read) return null;
+    const needle = normPreview(said, Number.POSITIVE_INFINITY);
+    let cut: boolean | null = null;
+    const entries = read.entries ?? [];
+    for (let i = entries.length - 1; i >= 0 && needle; i--) {
+      const entry = entries[i];
+      if (!entry || entry.kind !== "message" || entry.role !== "assistant" || typeof entry.text !== "string") continue;
+      const hay = normPreview(entry.text, Number.POSITIVE_INFINITY);
+      if (hay === needle) { cut = false; break; }
+      if (hay.startsWith(needle)) { cut = true; break; }
+    }
+    this.saidCutChecked.set(chatId, { said, at, cut });
+    return cut;
+  }
+
   /** Counts existing matching user turns right before sending, to disambiguate repeated texts. */
   async countPriorMatches(chatId: string, text: string): Promise<number | undefined> {
     try {
       const read = await this.readChat(chatId, AGENT_READ_LIMIT);
       if (!read) return undefined;
-      return extractAgentTurns(read.entries).filter(turn => matchesUserTurn(text, turn)).length;
+      return extractAgentTurns(read.entries, { ownerTexts: new Set([normChatText(text)]) })
+        .filter(turn => matchesUserTurn(text, turn)).length;
     } catch {
       return undefined;
     }
@@ -408,8 +444,8 @@ export class OrcaChats {
     const read = await this.readChat(route.chatId, AGENT_READ_LIMIT);
     if (!read) return { working: false };
     if (lookUp) this.checkedSaid.set(route.channel.key, unseen);
-    const resumeIsTurn = owners.some(r => isOrcaResumePrompt(r.wireText ?? r.text));
-    const turns = extractAgentTurns(read.entries, { resumeIsTurn });
+    const ownerTexts = new Set(owners.map(r => normChatText(r.wireText ?? r.text)).filter(Boolean));
+    const turns = extractAgentTurns(read.entries, { ownerTexts });
     const allTexts = (t: AgentTurn) => [...t.assistantTexts, ...t.followUpTexts];
     const claimed = new Set<number>();
     // Owner rows whose reply is in place, with their turn: candidates for a follow-up bubble.

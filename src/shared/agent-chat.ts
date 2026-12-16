@@ -111,11 +111,14 @@ export function matchesMessagePreview(messages: readonly Pick<ChatMessage, "text
 /**
  * Whether a bubble already holds the bot's latest reply preview (Orca's `lastSaid`). That preview is
  * only the last of a turn's replies, flattened and cut at a fixed length, so besides the usual match
- * from the start it also counts when it appears later inside a bubble (at least 20 characters).
+ * from the start it also counts when it appears later inside a bubble (at least 20 characters), or
+ * when it is a whole paragraph of a bubble (a short last reply joined after an earlier one).
  */
 export function saidShownIn(messages: readonly Pick<ChatMessage, "text">[], said: string): boolean {
   if (matchesMessagePreview(messages, said, PREVIEW_SAID_MAX)) return true;
-  const needle = normPreview(said, PREVIEW_SAID_MAX).replace(/(?:\u2026|\.{3})$/, "").trimEnd();
+  const whole = normPreview(said, PREVIEW_SAID_MAX);
+  if (whole && messages.some((m) => m.text.split(/\n[ \t]*\n/).some((p) => normPreview(p, PREVIEW_SAID_MAX) === whole))) return true;
+  const needle = whole.replace(/(?:\u2026|\.{3})$/, "").trimEnd();
   if ([...needle].length < 20) return false;
   return messages.some((m) => normPreview(m.text, Number.POSITIVE_INFINITY).includes(needle));
 }

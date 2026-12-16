@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { ORCA_PREVIEW_CHARS, ORCA_RESUME_PROMPT } from "../../src/shared/agent-chat";
+import { CHAT_TEXT_MAX, ORCA_PREVIEW_CHARS, ORCA_RESUME_PROMPT } from "../../src/shared/agent-chat";
 import type { RawAgentReadEntry } from "../../src/server/agent-channels";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
@@ -36,7 +36,11 @@ const ANSWER = [
   "",
   "## 実装依頼書の感想",
   "**全体として、よくできた依頼書です。** 3 人分の要望の重なりをまとめています。",
+  "",
+  // Long enough that the first reply alone fills the kept 2000 characters (audit P1-1).
+  "補足です。表の行ごとに、気づいた点と直し方を順に書いていきます。".repeat(65) + "この段落の終わりは保存の上限を越えます。",
 ].join("\n");
+assert(FIRST.length + 2 + ANSWER.length > CHAT_TEXT_MAX);
 const AGAIN = [
   "途中で英語の一言が混ざってしまいました。すみません。その一言の内容は「フェーズ 0 の最中の統合実装チャットに、調整点を送ります」で、送信は済んでいます。改めて、回答をまとめてお送りします。",
   "",
@@ -222,6 +226,8 @@ try {
     assert.deepEqual(v.bubbles.map(b => b[0]), ["owner", "agent", "agent", "owner", "agent"], detail);
     const texts = v.bubbles.map(b => b[1] ?? "");
     assert(texts[1]!.startsWith(FIRST) && texts[1]!.includes("全体として、よくできた依頼書です。"), detail);
+    // The first reply over 2000 characters is kept to 2000; the reply after the mail is still a bubble.
+    assert(texts[1]!.includes("補足です。") && !texts[1]!.includes("保存の上限を越えます"), detail);
     assert(texts[2]!.startsWith("途中で英語の一言が混ざってしまいました。") && texts[2]!.endsWith("判断カードでまとめて届きます。"), detail);
     assert(texts[4]!.startsWith("表の 5 行目まで直しました。"), detail);
     assert.deepEqual(v.markdown, [true, true, true], detail);

@@ -73,7 +73,7 @@ const showcase = [
   "",
   "## 7. 🔗 そのほかの書き方",
   "素の URL: https://example.org/guide/start と ![画面の例](https://example.org/shot.png) と ![](https://example.org/empty.png)",
-  "脚注つきの文です[^1]。定義のない参照[^9]は番号だけ。",
+  "脚注つきの文です[^1]。定義のない参照[^9]は書いたまま。",
   "",
   "[^1]: これが脚注です。回答の末尾にまとまります。",
   "",
@@ -274,8 +274,8 @@ async function audit(page: Page) {
         refs: all("sup.md-fn-ref").map(r => r.textContent),
         list: all(".md-footnotes li").map(li => li.textContent),
         last: md.lastElementChild?.classList.contains("md-footnotes") ?? false,
-        inline: text.includes("脚注つきの文です1。定義のない参照9は番号だけ。"),
-        leftover: text.includes("[^"),
+        inline: text.includes("脚注つきの文です1。定義のない参照[^9]は書いたまま。"),
+        leftover: (text.match(/\[\^/g) ?? []).length,
         raised: getComputedStyle(md.querySelector("sup.md-fn-ref")!).verticalAlign,
       },
       // The mark and the label's first word share one line (one span, never broken across lines).
@@ -385,7 +385,7 @@ async function auditCard(page: Page) {
       fnRefs: all("sup.md-fn-ref").map(r => r.textContent),
       fnList: all(".md-footnotes li").map(li => li.textContent),
       fnLast: md.lastElementChild?.classList.contains("md-footnotes") ?? false,
-      leftover: (md.textContent ?? "").includes("[^"),
+      leftover: ((md.textContent ?? "").match(/\[\^/g) ?? []).length,
       imageMark: all("a.md-image-link").every(a => a.querySelector(":scope > .md-image-lead:first-child > .md-image-mark:first-child[role=img]") !== null) && all(".md-image-lead").every(l => getComputedStyle(l).whiteSpace === "nowrap" && l.getClientRects().length === 1) && !(md.textContent ?? "").includes("!画面の例"),
       band: all(".md-table-frame").every(f => f.dataset.head === "band" && /gradient/.test(getComputedStyle(f).backgroundImage) &&
         Array.from(f.querySelectorAll("th")).every(th => getComputedStyle(th).backgroundColor === "rgba(0, 0, 0, 0)")),
@@ -479,7 +479,7 @@ try {
       assert(x.bareUrl, detail);
       assert.deepEqual(x.images, ["画面の例", "https://example.org/empty.png"], detail);
       assert.deepEqual(x.footnote, { refs: ["1"], list: ["これが脚注です。回答の末尾にまとまります。"], last: true,
-        inline: true, leftover: false, raised: "super" }, detail);
+        inline: true, leftover: 1, raised: "super" }, detail);
       assert(x.imageMark && x.quoteLabel && x.band, detail);
       assert.deepEqual(x.ol3, { start: 3, items: 2, marker: "decimal" }, detail);
       assert.deepEqual(x.align, ["left", "center", "right"], detail);
@@ -511,6 +511,32 @@ try {
       });
       writeFileSync(join(shots, file + "-3c-auto-resume.png"), await page.screenshot({ animations: "disabled" }));
     }
+    if (strict && themes[0]!.id === id && themes[0]!.mode === mode) {
+      // The next poll redraws the feed (a new preview arrives): folds the reader opened and the code
+      // they scrolled sideways stay as they were, and the code's edge fade follows the offset.
+      const before = await page.evaluate(() => {
+        const row = document.querySelector<HTMLElement>("#agentFeed .thread-line[data-role=agent]")!;
+        row.dataset.beforeRedraw = "1";
+        const folds = Array.from(row.querySelectorAll("details"));
+        folds.forEach((d, i) => { d.open = i === 1; });
+        const pre = row.querySelector<HTMLElement>("pre.md-scroll")!;
+        pre.scrollLeft = 120;
+        pre.dispatchEvent(new Event("scroll"));
+        return { open: folds.map(d => d.open), left: pre.scrollLeft, fade: pre.closest<HTMLElement>(".md-scroll-frame")!.dataset.overflow };
+      });
+      chat.lastSaid = "描き直しの確認です。";
+      chat.lastActivityAt = Date.now();
+      await page.waitForFunction(() => !document.querySelector("#agentFeed [data-before-redraw]"), null, { timeout: 40_000 });
+      const after = await page.evaluate(() => {
+        const row = document.querySelector<HTMLElement>("#agentFeed .thread-line[data-role=agent]")!;
+        const pre = row.querySelector<HTMLElement>("pre.md-scroll")!;
+        return { open: Array.from(row.querySelectorAll("details"), d => d.open), left: pre.scrollLeft,
+          fade: pre.closest<HTMLElement>(".md-scroll-frame")!.dataset.overflow };
+      });
+      assert.deepEqual(before, { open: [false, true], left: 120, fade: "both" }, "before redraw");
+      assert.deepEqual(after, before, "after redraw " + JSON.stringify(after));
+      console.log("redraw keeps folds and scroll", JSON.stringify(after));
+    }
     await page.locator("#agentDialog .thread-close").click();
     await page.locator("#agentDialog").waitFor({ state: "hidden" });
 
@@ -530,7 +556,7 @@ try {
       assert.deepEqual(card.label, ["ts", "sh"], cardDetail);
       assert(card.frames.includes("end") && card.firstNowrap === "nowrap" && card.colMin >= 70, cardDetail);
       assert.deepEqual([card.fnRefs, card.fnList, card.fnLast, card.leftover],
-        [["1"], ["これが脚注です。回答の末尾にまとまります。"], true, false], cardDetail);
+        [["1"], ["これが脚注です。回答の末尾にまとまります。"], true, 1], cardDetail);
       assert(card.imageMark && card.quoteLabel && card.band, cardDetail);
       assert(card.sheetOpaque, label + " card original sheet is see-through: " + card.sheetBg);
       assert.equal(card.overflow, 0, cardDetail);
