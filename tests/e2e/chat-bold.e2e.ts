@@ -231,13 +231,15 @@ try {
   if (strict) {
     assert(!result.bubbleText.includes("**"), result.bubbleText);
     assert(result.bubbleStrong.includes("次の確認では、\n二行にまたがる太字"), JSON.stringify(result.bubbleStrong));
-    // The preview shows Markdown too: bold, inline code, item chips and safe links, no stray markers.
+    // The preview shows Markdown too: bold, inline code, item chips and safe links. The cut link's
+    // syntax goes, but the `**` whose partner the cut took stays as a character (never guessed away).
     assert.deepEqual(result.previewStrong, [SAMPLE, "公開版", "手元", "#13共有の手順"]);
     assert.deepEqual(result.previewChips, ["#12記録の整理", "#13共有の手順"]);
     assert.deepEqual(result.previewCode, ["npm test"]);
     assert.deepEqual(result.previewLinks, ["https://example.org/guide"]);
-    assert(!/\*\*|\]\(|###|\[共有の手順の見直し/.test(result.previewText), result.previewText);
-    assert(result.previewText.endsWith("最後に 共有の手順の見直し"), result.previewText);
+    assert(!/\]\(|###|\[共有の手順の見直し/.test(result.previewText), result.previewText);
+    assert(result.previewText.endsWith("最後に **共有の手順の見直し"), result.previewText);
+    assert.equal(result.previewText.split("**").length, 2, result.previewText);
     // Bold has to stand out on the phone: clearly more ink than the same words in regular weight.
     assert(bubbleRatio >= 1.3, `bubble bold ink ratio ${bubbleRatio}`);
     assert(previewRatio >= 1.3, `preview bold ink ratio ${previewRatio}`);
