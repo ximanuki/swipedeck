@@ -60,6 +60,7 @@ import {
 import { createChatUnreadController } from "./chat-unread";
 import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
+import { initQuestionGateUi } from "./question-gate-ui";
 import { initAgentDialog } from "./agent-dialog";
 import { SnoozeStore, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
@@ -687,6 +688,7 @@ function syncOpenTargets(): void {
 // Sheets
 // ---------------------------------------------------------------------------
 initSheets({ fx, drawerOpen: () => drawer.isOpen });
+const questionGateUi = initQuestionGateUi(fx);
 const railPrefsUi = initRailPrefsUi({
   state,
   fx,
@@ -702,6 +704,7 @@ const settingsBackdrop = initSettingsSheet({
   onSettingsOpen: () => {
     railPrefsUi.render();
     void railPrefsUi.syncFromServer();
+    void questionGateUi.sync();
   },
   onSettingsSync: () => railPrefsUi.render(),
 });

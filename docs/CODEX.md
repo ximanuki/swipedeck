@@ -28,7 +28,10 @@ ask_owner({
   session: "intro-review",
   title: "冒頭の字幕を確認してください",
   question: "この字幕で進めますか？",
-  options: [{ label: "このまま進める" }, { label: "修正する" }],
+  options: [
+    { label: "このまま進める", detail: "この字幕のまま書き出します" },
+    { label: "修正する", detail: "直す箇所を聞いて、書き出しは止めておきます" }
+  ],
   idempotencyKey: "intro-review-v1",
   wait: false
 })
