@@ -424,12 +424,17 @@ function timeoutLine(card: Card): HTMLElement | null {
   // A narrow colon in both languages: a full-width one keeps its own trailing space in most system fonts.
   key.appendChild(el("span", "tl-colon", ":"));
   const head = el("span", "tl-head");
-  const value = el("span", "tl-v", timeoutText(card.onTimeout));
+  // A small mark says what kind of line this is (a notice, not a control): a timer when it goes ahead by
+  // itself, a pause when it only stops (not the clock: that is the snooze button in the card head).
+  const mark = icon(card.onTimeout.action === "recommended" ? "timer" : "pause");
+  mark.classList.add("tl-icon");
+  const value = el("span", "tl-v");
+  value.append(...tightBrackets(timeoutText(card.onTimeout)));
   // A clipped option name keeps its full text on hover (the option row shows it in full too).
   if ((card.onTimeout.labels ?? []).some((l) => clipTimeoutLabel(l) !== l.trim())) {
     value.title = timeoutText(card.onTimeout, false);
   }
-  head.append(key, value);
+  head.append(mark, key, value);
   const at = el("time", "tl-at", formatDeadline(card.expiresAt));
   at.setAttribute("datetime", new Date(card.expiresAt).toISOString());
   const countdown = el("span", "card-countdown tl-left");
@@ -444,14 +449,51 @@ function timeoutLine(card: Card): HTMLElement | null {
   return line;
 }
 
+/** Full-width brackets that carry half an em of their own space on the outer side. */
+const OPEN_BRACKETS = "「『（【〔";
+const CLOSE_BRACKETS = "」』）】〕";
+
+/**
+ * Text with each full-width bracket in its own span, so CSS can take back the half-em of space the
+ * bracket carries outside its ink (`.tl-open` / `.tl-close`). The text itself is unchanged.
+ */
+export function tightBrackets(text: string): Node[] {
+  const out: Node[] = [];
+  let run = "";
+  for (const ch of text) {
+    const open = OPEN_BRACKETS.includes(ch);
+    if (!open && !CLOSE_BRACKETS.includes(ch)) {
+      run += ch;
+      continue;
+    }
+    if (run) out.push(document.createTextNode(run));
+    run = "";
+    out.push(el("span", open ? "tl-open" : "tl-close", ch));
+  }
+  if (run) out.push(document.createTextNode(run));
+  return out;
+}
+
+/** Narrow no-break space: keeps "残り 1時間 59分" one tight group that never breaks apart. */
+const NNBSP = "\u202F";
+
 export function updateCountdownBadge(badge: HTMLElement, expiresAt: number, now = Date.now()): void {
   const remaining = expiresAt - now;
   if (badge.dataset.format === "units") {
-    // Numbers first: each number in its own element, units beside it ("残り 1時間 59分", "29分 05秒").
+    // Numbers first: each number in its own element, units beside it ("残り 1時間 59分", "29分 05秒"),
+    // the same colour as the units; only the weight sets the numbers apart.
     const parts = remainingParts(expiresAt, getLocale(), now);
     if (!parts) badge.textContent = formatCountdown(expiresAt, getLocale(), now);
     else {
-      badge.replaceChildren(...(parts.prefix ? [parts.prefix] : []), ...parts.units.flatMap(([n, unit], i) => [...(i ? [" "] : []), el("b", "cd-n", n), unit]), ...(parts.suffix ? [parts.suffix] : []));
+      // Narrow spaces between the parts, so the countdown reads as one group (also in monospace).
+      // Each gap is its own element so a monospace theme can narrow it further (`.cd-gap`).
+      const prefix = parts.prefix.trimEnd();
+      const gap = () => el("span", "cd-gap", NNBSP);
+      badge.replaceChildren(
+        ...(prefix ? [prefix, gap()] : []),
+        ...parts.units.flatMap(([n, unit], i) => [...(i ? [gap()] : []), el("b", "cd-n", n), unit]),
+        ...(parts.suffix ? [parts.suffix] : []),
+      );
     }
     badge.setAttribute("aria-label", badge.textContent ?? "");
   } else badge.textContent = formatCountdown(expiresAt, getLocale(), now);

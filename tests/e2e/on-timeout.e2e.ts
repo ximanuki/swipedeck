@@ -9,9 +9,10 @@
 //   T7  the recommended default got there first: the owner is told which option went ahead, that
 //       their answer did not arrive, and can open the agent's chat from the notice.
 //   T5  standard light, standard dark, terminal and on air at 390px: the line reads as one sentence,
-//       every part meets WCAG AA contrast, the countdown is plain text in units with the numbers leading,
-//       going ahead is marked and a stop is quiet.
-// Captures @2x shots into .jade/u2-shots-r3/ (untracked).
+//       every part meets WCAG AA contrast, the line has no frame or fill (only a left bar and a small
+//       mark), the countdown is one tight group with bold numbers in the units' colour, brackets sit
+//       tight, going ahead takes the accent bar and a stop a neutral one.
+// Captures @2x shots into .jade/u2-shots-r4/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -24,7 +25,7 @@ import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r3");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r4");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -132,8 +133,16 @@ interface LineProbe {
   /** The deadline group's text (must not open with a bracket). */
   whenText: string;
   icons: number;
-  radius: number;
-  cornerShape: string;
+  /** The mark sits before the label, on the first row. */
+  iconFirst: boolean;
+  /** No border (other than the left bar), no shadow, no fill, no rounded corners. */
+  frameless: boolean;
+  /** WCAG contrast of the left bar against the card. */
+  barContrast: number;
+  /** Advance from the letter before 「 to the letter after it, in ems (the bracket's own space included). */
+  bracketGapEm: number;
+  /** Space between "残り" and the first number, in ems. */
+  countdownSpaceEm: number;
   /** Luminance ratio of the default against the decision heading (a quiet line must differ). */
   valueVsHeading: number;
   /** Luminance ratio of the line's surface against the card behind it. */
@@ -196,7 +205,7 @@ function probeLine(page: Page): Promise<LineProbe | null> {
     const wrappedLeft = whenBox.top > lastValue.top + 4 && Math.abs(whenBox.left - (lineBox.left + padLeft)) < 2;
     // The label, the icon and the first words of the value share the first row.
     const keyBox = q(".tl-k").getBoundingClientRect();
-    const svg = value.querySelector("svg");
+    const svg = line.querySelector("svg");
     const firstValueTop = valueRects[0]!.top;
     const keyText = q(".tl-k").firstChild as Text;
     const range = document.createRange();
@@ -210,6 +219,31 @@ function probeLine(page: Page): Promise<LineProbe | null> {
     const lineSurface = lum(backdrop(line));
     const cardSurface = lum(backdrop(line.parentElement!));
     const oneSentence = Math.abs(firstValueTop - keyBox.top) < 6 && (!svg || Math.abs(svg.getBoundingClientRect().top - keyBox.top) < 8);
+    const lineStyle = getComputedStyle(line);
+    const charBox = (node: Node, i: number) => {
+      const r = document.createRange();
+      r.setStart(node, i);
+      r.setEnd(node, i + 1);
+      return r.getBoundingClientRect();
+    };
+    // The text node right before 「 and right after it ("推奨" | 「 | "月曜の朝").
+    const open = value.querySelector(".tl-open");
+    let bracketGapEm = 0;
+    if (open && open.previousSibling?.nodeType === 3 && open.nextSibling?.nodeType === 3) {
+      const before = open.previousSibling as Text;
+      const after = open.nextSibling as Text;
+      bracketGapEm = Math.round(((charBox(after, 0).left - charBox(before, before.length - 1).right) / fontPxOf(value)) * 100) / 100;
+    }
+    function fontPxOf(el: Element) {
+      return parseFloat(getComputedStyle(el).fontSize);
+    }
+    const firstNum = cd.querySelector(".cd-n");
+    const lead = cd.firstChild;
+    const countdownSpaceEm = firstNum && lead && lead.nodeType === 3
+      ? Math.round(((firstNum.getBoundingClientRect().left - charBox(lead, (lead as Text).length - 1).right) / fontPxOf(cd)) * 100) / 100
+      : 0;
+    const barRgb = over(rgba(lineStyle.borderLeftColor), backdrop(line));
+    const barContrast = ratio(lum(barRgb), lum(backdrop(line)));
     const cdStyle = getComputedStyle(cd);
     const n = cd.querySelector(".cd-n");
     const snooze = document.querySelector('#card [data-testid="card-snooze-btn"] .snooze-label');
@@ -237,8 +271,13 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       colonGapEm: Math.round(((valueRects[0]!.left - lastLetter.right) / fontPx) * 100) / 100,
       whenText: when.textContent!,
       icons: line.querySelectorAll("svg").length,
-      radius: parseFloat(getComputedStyle(line).borderTopLeftRadius),
-      cornerShape: getComputedStyle(line).getPropertyValue("corner-shape"),
+      iconFirst: !!svg && line.querySelector(".tl-head")!.firstElementChild === svg && Math.abs(svg.getBoundingClientRect().top - keyBox.top) < 8,
+      frameless:
+        parseFloat(lineStyle.borderTopWidth) === 0 && parseFloat(lineStyle.borderRightWidth) === 0 && parseFloat(lineStyle.borderBottomWidth) === 0 &&
+        lineStyle.boxShadow === "none" && rgba(lineStyle.backgroundColor)[3] === 0 && parseFloat(lineStyle.borderTopLeftRadius) === 0,
+      barContrast,
+      bracketGapEm,
+      countdownSpaceEm,
       valueVsHeading: ratio(lumOf(getComputedStyle(value).color, value), lumOf(getComputedStyle(decideEl).color, decideEl)),
       surfaceVsCard: ratio(lineSurface, cardSurface),
       numbersVsText: n ? ratio(lumOf(getComputedStyle(n).color, n), lumOf(cdStyle.color, cd)) : 1,
@@ -265,22 +304,26 @@ function checkLine(line: LineProbe | null, where: string, action: "recommended" 
   expect(line.spill <= 0.5 && line.pageOverflowX <= 1, `${where}: fits 390px ${JSON.stringify(line)}`);
   for (const [part, ratio] of Object.entries(line.contrast)) expect(ratio >= 4.5, `${where}: ${part} contrast ${ratio} < 4.5 (WCAG AA)`);
   expect(line.countdownPlain, `${where}: the countdown is plain text, not a pill`);
-  expect(/^残り \d+(日|時間|分|秒)( \d+(時間|分|秒))?$/.test(line.remaining), `${where}: countdown in units (got ${line.remaining})`);
+  expect(/^残り\u202F\d+(日|時間|分|秒)(\u202F\d+(時間|分|秒))?$/.test(line.remaining), `${where}: countdown in units joined by narrow spaces (got ${JSON.stringify(line.remaining)})`);
   expect(line.numbers.length >= 1 && line.numberWeight > line.unitWeight, `${where}: the numbers lead (number ${line.numberWeight}, unit ${line.unitWeight})`);
+  expect(line.numbersVsText < 1.05, `${where}: numbers and units share one colour (${line.numbersVsText})`);
   expect(line.snoozeLabel === "後で", `${where}: the snooze clock is named (got ${line.snoozeLabel})`);
   expect(line.colonGapEm <= 0.85, `${where}: the colon does not leave a wide gap (${line.colonGapEm}em)`);
   expect(!/^[（(「]/.test(line.whenText), `${where}: the deadline does not open with a bracket (got ${line.whenText})`);
-  expect(/^\d+\/\d+ \d\d:\d\dまで・残り /.test(line.whenText), `${where}: deadline wording (got ${line.whenText})`);
-  expect(line.icons === 0, `${where}: no icon between the colon and the default`);
-  expect(line.numbersVsText >= 1.15, `${where}: the countdown numbers stand out from the text around them (${line.numbersVsText})`);
+  expect(/^\d+\/\d+ \d\d:\d\dまで・残り\u202F/.test(line.whenText), `${where}: deadline wording (got ${line.whenText})`);
+  expect(line.icons === 1 && line.iconFirst, `${where}: one small mark before the label (icons ${line.icons})`);
+  expect(line.frameless && line.surfaceVsCard < 1.02, `${where}: no frame, fill or corners, so it does not look like an option button (surface ${line.surfaceVsCard})`);
+  expect(line.bar >= 2, `${where}: a thin bar on the left (${line.bar}px)`);
   const terminal = where.includes("terminal");
+  expect(line.countdownSpaceEm <= 0.3, `${where}: "残り" and the number sit together (${line.countdownSpaceEm}em)`);
+  if (terminal) expect(line.countdownSpaceEm <= 0.2, `${where}: monospace keeps the countdown gaps narrow too (${line.countdownSpaceEm}em)`);
+  else if (line.value.includes("「")) expect(line.bracketGapEm <= 0.65, `${where}: the bracket sits tight (${line.bracketGapEm}em)`);
   if (action === "recommended") {
     expect(line.valueWeight >= 650, `${where}: going ahead is bold (weight ${line.valueWeight})`);
-    expect(line.surfaceVsCard >= 1.1, `${where}: the marked surface stands off the card (${line.surfaceVsCard})`);
-    if (terminal) expect(line.radius === 0, `${where}: terminal keeps square corners (${line.radius})`);
-    else expect(line.radius >= 8 && (!line.cornerShape || line.cornerShape.includes("superellipse") || line.cornerShape === "round"), `${where}: the theme's corners (${line.radius}px ${line.cornerShape})`);
+    expect(line.barContrast >= 3, `${where}: the accent bar stands off the card (${line.barContrast})`);
   } else {
-    expect(line.surfaceVsCard < 1.02 && line.valueWeight < 600, `${where}: a stop stays quiet (surface ${line.surfaceVsCard}, weight ${line.valueWeight})`);
+    expect(line.valueWeight < 600, `${where}: a stop stays quiet (weight ${line.valueWeight})`);
+    expect(line.barContrast < 3, `${where}: a stop's bar stays neutral and light (${line.barContrast})`);
     expect(line.valueVsHeading >= 1.3, `${where}: a stop is dimmer than the heading (${line.valueVsHeading})`);
   }
 }
@@ -331,7 +374,7 @@ try {
   const d = new Date(deadline);
   const expectedAt = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   expect(line.at === expectedAt, `T1: deadline ${expectedAt} (got ${line.at})`);
-  expect(/^残り [12]時間 \d\d分$/.test(line.remaining), `T1: hours and minutes (got ${line.remaining})`);
+  expect(/^残り\u202F[12]時間\u202F\d\d分$/.test(line.remaining), `T1: hours and minutes (got ${line.remaining})`);
   console.log("  ✓ T1 the line shows the default, the deadline and the countdown under the decision");
 
   // T2
@@ -353,7 +396,7 @@ try {
   // The risk band and the option already explain that it cannot be undone: the line only says what happens.
   expect(line.value === "止めて、カードを下げます", `T3: the line says it stops (got ${line.value})`);
   expect(!line.text.includes("取り消せない") && !line.text.includes("戻せない"), "T3: the line does not repeat the irreversible warning");
-  expect(/^残り 29分 \d\d秒$|^残り 30分 00秒$/.test(line.remaining), `T3: minutes and seconds (got ${line.remaining})`);
+  expect(/^残り\u202F(29分\u202F\d\d|30分\u202F00)秒$/.test(line.remaining), `T3: minutes and seconds (got ${line.remaining})`);
   console.log("  ✓ T3 an irreversible recommendation stops instead, quietly, without a third warning");
 
   // T4
@@ -445,7 +488,7 @@ try {
       line = await probeLine(page);
       checkLine(line, `T5 ${fixture.file} ${theme.name}`, fixture.action);
       colors.add(line.color);
-      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)} surface ${line.surfaceVsCard} numbers ${line.numbersVsText} vsHeading ${line.valueVsHeading} colon ${line.colonGapEm}em radius ${line.radius} ${line.cornerShape}`);
+      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)} bar ${line.bar}px/${line.barContrast} numbers ${line.numbersVsText} (${line.numberWeight}/${line.unitWeight}) vsHeading ${line.valueVsHeading} colon ${line.colonGapEm}em bracket ${line.bracketGapEm}em 残り→数字 ${line.countdownSpaceEm}em`);
       if (theme.name === "onair") headGap.set(fixture.file, await probeHeadGap(page));
       await shot(page, `${fixture.file}-${theme.name}-390.png`);
     }
