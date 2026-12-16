@@ -189,7 +189,10 @@
     max-width: 640px;
     gap: 8px;
     padding-bottom: 0;
-    scroll-padding-bottom: calc(52px + max(21px, var(--sab, 0px)));
+    /* The pinned row is 52px + inset. The extra 16px keeps the input box's
+       bottom edge above it, both on scroll-into-view (which aligns the
+       textarea) and while typing (which aligns the caret line). */
+    scroll-padding-bottom: calc(68px + max(21px, var(--sab, 0px)));
   }
   #drawer .dr-chips {
     flex-wrap: nowrap;
@@ -209,5 +212,19 @@
     margin-top: 0;
     padding: 8px 0 max(21px, var(--sab, 0px));
     background: var(--sheet-bg);
+  }
+  /* On Air sheets are paper stock; a flat pinned row reads as a lighter band. */
+  html[data-design=onair] body #drawer .dr-actions {
+    background-image: var(--air-stock);
+    background-blend-mode: multiply;
+    background-size: 384px;
+  }
+}
+/* Landscape with the keyboard up (resizes-content): there is still room for
+   the one-line input box and the voice button above the pinned row, so
+   scroll far enough to show both. A grown input keeps the space for text. */
+@media (max-width: 899px) and (min-height: 188px) and (max-height: 260px) and (orientation: landscape) {
+  #drawer:has(#commentComposer[data-multiline="false"]) {
+    scroll-padding-bottom: calc(112px + max(21px, var(--sab, 0px)));
   }
 }

@@ -80,11 +80,11 @@ export class PhoneNotifications {
     // still enrolled while the server has Web Push turned off receives
     // nothing, so it reads OFF and explains why instead of a stale ON.
     // Likewise when iOS notification permission was revoked (nothing can be
-    // shown) or the server refuses this address (nothing can be enrolled):
-    // a lingering browser subscription must not read as ON.
+    // shown) or the server refuses this address or has no free device slot
+    // (nothing is enrolled): a lingering browser subscription must not read as ON.
     const revoked = typeof Notification !== "undefined" && Notification.permission === "denied";
     const on = !!this.subscription && !revoked
-      && this.state !== "serverOff" && this.state !== "denied" && this.state !== "origin";
+      && this.state !== "serverOff" && this.state !== "denied" && this.state !== "origin" && this.state !== "full";
     button.setAttribute("aria-checked", String(on));
     label.textContent = on ? "ON" : this.state === "serverOff" ? t("phonePush.serverOffShort")
       : this.state === "retry" || this.state === "checking" ? "—" : "OFF";
@@ -178,9 +178,23 @@ export class PhoneNotifications {
       const expected = toBytes(this.publicKey);
       if (bytes.length !== expected.length || expected.some((b, i) => bytes[i] !== b)) return "renew";
     }
-    await this.save(sub, true);
+    try {
+      await this.save(sub, true);
+    } catch (e) {
+      // No slot on the server, so this grant delivers nothing. Releasing it
+      // lets a later tap enroll again once a slot is free.
+      if (e instanceof ApiError && e.code === "push_limit") await this.release(sub);
+      throw e;
+    }
     setNotificationPreference(true);
     return "on";
+  }
+
+  /** Drop a browser grant the server refused to hold. A failed unsubscribe keeps the handle. */
+  private async release(sub: PushSubscription): Promise<void> {
+    if (!await sub.unsubscribe().catch(() => false)) return;
+    this.subscription = undefined;
+    setNotificationPreference(false);
   }
 
   private save(sub: PushSubscription, enabled: boolean): Promise<unknown> {
@@ -234,7 +248,7 @@ export class PhoneNotifications {
         // The server refused this device (origin or device limit): drop the
         // unused browser grant so the switch returns to a truthful OFF.
         if (e instanceof ApiError && (e.code === "push_origin" || e.code === "bad_origin" || e.code === "push_limit")) {
-          if (await sub.unsubscribe().catch(() => false)) this.subscription = undefined;
+          await this.release(sub);
         }
         throw e;
       }

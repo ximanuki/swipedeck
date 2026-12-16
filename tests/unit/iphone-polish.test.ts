@@ -1,9 +1,11 @@
 // Item #408 polish: iPhone input zoom, Service Worker activation wait and
 // the documentation promises that ship with Home Screen Web Push.
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { activeRegistration, WORKER_READY_TIMEOUT_MS } from "../../src/client/iphone-push";
+import { setToken } from "../../src/client/api";
+import { activeRegistration, PhoneNotifications, WORKER_READY_TIMEOUT_MS } from "../../src/client/iphone-push";
+import type { HealthResponse } from "../../src/client/api";
 import { MAX_PUSH_DEVICES, PUSH_TTL_SECONDS } from "../../src/server/web-push";
 
 const root = join(import.meta.dir, "../..");
@@ -32,6 +34,126 @@ describe("Service Worker activation wait (P2-6)", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(35);
     expect(WORKER_READY_TIMEOUT_MS).toBeGreaterThanOrEqual(5000);
   });
+});
+
+describe("Web Push device limit (R3 P2-1)", () => {
+  const names = ["navigator", "window", "location", "Notification", "localStorage", "fetch"] as const;
+  const saved = names.map(n => [n, Object.getOwnPropertyDescriptor(globalThis, n)] as const);
+  afterEach(() => {
+    for (const [n, d] of saved) {
+      if (d) Object.defineProperty(globalThis, n, d);
+      else delete (globalThis as Record<string, unknown>)[n];
+    }
+    setToken("");
+  });
+
+  const health = { webPushKey: "AQID", liveEnabled: true, demoMode: false } as unknown as HealthResponse;
+  function phone(opts: { enrolled: boolean; unsubscribe: () => Promise<boolean> }) {
+    let unsubscribed = 0;
+    const sub = {
+      endpoint: "https://web.push.apple.com/unit",
+      options: { userVisibleOnly: true, applicationServerKey: null },
+      unsubscribe: () => { unsubscribed++; return opts.unsubscribe(); },
+    };
+    let current: typeof sub | null = opts.enrolled ? sub : null;
+    const pushManager = {
+      getSubscription: async () => current,
+      subscribe: async () => (current = sub),
+    };
+    const answers: Response[] = [];
+    const store = new Map<string, string>();
+    const stub = (name: string, value: unknown) =>
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    stub("navigator", {
+      standalone: true,
+      serviceWorker: { getRegistration: async () => ({ active: {}, pushManager }) },
+    });
+    stub("window", { matchMedia: () => ({ matches: true }) });
+    stub("location", { protocol: "https:" });
+    stub("Notification", { permission: "granted" });
+    stub("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    stub("fetch", async () => answers.shift() ?? Response.json({ ok: true }));
+    setToken("unit");
+    const alerts = new PhoneNotifications(() => {});
+    const view = () => {
+      const attrs: Record<string, string> = {};
+      const button = {
+        disabled: false,
+        dataset: {} as Record<string, string>,
+        setAttribute: (k: string, v: string) => { attrs[k] = v; },
+      };
+      const label = { textContent: "" };
+      alerts.sync(button as unknown as HTMLButtonElement, label as unknown as HTMLElement,
+        { hidden: false, textContent: "" } as unknown as HTMLElement,
+        { hidden: false, disabled: false } as unknown as HTMLButtonElement);
+      return { state: button.dataset.pushState, checked: attrs["aria-checked"], disabled: button.disabled, label: label.textContent };
+    };
+    const refuse = () => answers.push(Response.json({ ok: false, code: "push_limit" }, { status: 409 }));
+    return { alerts, view, refuse, unsubscribed: () => unsubscribed };
+  }
+
+  const fullOff = { state: "full", checked: "false", disabled: true, label: "OFF" };
+
+  test("a refused resync releases the grant, reads OFF and can enroll again later", async () => {
+    const p = phone({ enrolled: true, unsubscribe: async () => true });
+    p.refuse();
+    await p.alerts.refresh(health);
+    expect(p.unsubscribed()).toBe(1);
+    expect(p.view()).toEqual(fullOff);
+    // A slot was freed: the next probe offers the switch and a tap enrolls.
+    (navigator.serviceWorker as unknown as { getRegistration: () => Promise<any> }).getRegistration = async () => ({
+      active: {},
+      pushManager: {
+        getSubscription: async () => null,
+        subscribe: async () => ({ endpoint: "https://web.push.apple.com/unit-2" }),
+      },
+    });
+    await p.alerts.refresh(health);
+    expect(p.view()).toMatchObject({ state: "ready", checked: "false", disabled: false });
+    expect(await p.alerts.toggle()).toBe(true);
+    expect(p.view()).toMatchObject({ state: "on", checked: "true", label: "ON" });
+  });
+
+  for (const [name, unsubscribe] of [
+    ["returns false", async () => false],
+    ["rejects", async () => { throw new Error("push service unavailable"); }],
+  ] as const) {
+    test(`a refused resync reads OFF even when unsubscribe ${name}`, async () => {
+      const p = phone({ enrolled: true, unsubscribe });
+      p.refuse();
+      await p.alerts.refresh(health);
+      expect(p.unsubscribed()).toBe(1);
+      expect(p.view()).toEqual(fullOff);
+    });
+
+    test(`a refused tap reads OFF even when unsubscribe ${name}`, async () => {
+      const p = phone({ enrolled: false, unsubscribe });
+      await p.alerts.refresh(health);
+      p.refuse();
+      expect(await p.alerts.toggle()).toBe(false);
+      expect(p.unsubscribed()).toBe(1);
+      expect(p.view()).toEqual(fullOff);
+    });
+  }
+
+  test("a resync that fails for another reason keeps the grant and stays ON", async () => {
+    const p = phone({ enrolled: true, unsubscribe: async () => true });
+    stubFailure();
+    await p.alerts.refresh(health);
+    expect(p.unsubscribed()).toBe(0);
+    expect(p.view()).toEqual({ state: "syncError", checked: "true", disabled: false, label: "ON" });
+  });
+
+  function stubFailure() {
+    Object.defineProperty(globalThis, "fetch", {
+      value: async () => Response.json({ ok: false, code: "push_store" }, { status: 503 }),
+      configurable: true, writable: true,
+    });
+  }
 });
 
 describe("iOS input zoom (P1-1)", () => {

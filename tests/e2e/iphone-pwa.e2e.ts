@@ -514,6 +514,31 @@ try {
     assert(geo.buttons.bottom <= geo.viewport - 21, "reply buttons clear the Home indicator " + why);
     console.log(JSON.stringify(vp), "sab 21: input", geo.composer.top.toFixed(1) + "-" + geo.composer.bottom.toFixed(1),
       "reply row from", geo.actions.top.toFixed(1), "clearance", (geo.actions.top - geo.composer.bottom).toFixed(1) + "px");
+    // R3 Nit-1: with the keyboard up, scrolling to the field and typing into it
+    // both leave the whole input box and the voice button above the reply row.
+    await lp.locator("#commentInput").focus();
+    await lp.setViewportSize({ width: vp.width, height: 190 });
+    for (const how of ["scrollIntoView", "typing"] as const) {
+      await lp.locator("#drawer").evaluate((d) => { d.scrollTop = 0; });
+      if (how === "typing") await lp.keyboard.type("a");
+      else await lp.locator("#commentInput").evaluate((e) => e.scrollIntoView({ block: "nearest" }));
+      await lp.waitForTimeout(300);
+      const kb = await lp.locator("#drawer").evaluate((d) => {
+        const box = (sel: string) => d.querySelector(sel)!.getBoundingClientRect();
+        return {
+          scrollTop: d.scrollTop,
+          sheetTop: d.getBoundingClientRect().top,
+          inputTop: box("#commentInput").top,
+          composerBottom: box("#commentComposer").bottom,
+          voiceBottom: box("#voiceBtn").bottom,
+          actionsTop: box(".dr-actions").top,
+        };
+      });
+      const where = JSON.stringify({ vp, how, ...kb });
+      assert(kb.inputTop >= kb.sheetTop, "the textarea stays inside the sheet " + where);
+      assert(kb.composerBottom <= kb.actionsTop, "reply row must not cover the input box's bottom edge " + where);
+      assert(kb.voiceBottom <= kb.actionsTop, "reply row must not cover the voice button " + where);
+    }
     await lp.close();
   }
 
@@ -573,6 +598,24 @@ try {
     assert(await ep.locator("#phonePushForget").isHidden());
     await ep.close();
   }
+  // R3 P2-1: a resync refused by the device limit also reads OFF, and the grant
+  // is released so a later tap can enroll again once a slot is free.
+  refusePush = "push_limit";
+  const fp = await phone({ home: true, enrolled: true });
+  await render(fp, "standard");
+  await fp.locator("#openSettings").tap();
+  await fp.locator("#phonePushHint").filter({ hasText: "上限（20台）" }).waitFor();
+  assert.deepEqual(
+    await fp.locator("#settingsNotify").evaluate((b) => ({
+      checked: b.getAttribute("aria-checked"),
+      disabled: (b as HTMLButtonElement).disabled,
+      state: b.dataset.pushState,
+      label: document.getElementById("settingsNotifyLabel")!.textContent,
+    })),
+    { checked: "false", disabled: true, state: "full", label: "OFF" },
+  );
+  assert.equal(await fp.evaluate(() => sessionStorage.getItem("mock-enrolled")), null, "release the refused browser grant");
+  await fp.close();
   refusePush = "";
 
   // P2-5: device still enrolled, server Web Push turned off. Truthful OFF + disabled look + reason.
