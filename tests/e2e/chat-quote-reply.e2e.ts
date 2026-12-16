@@ -1148,6 +1148,90 @@ try {
       pass("A6", "no tap highlight on bubble, menu item, replying bar, quote frame");
     }
 
+    // Owner rule: every corner around the menu is SWIPEDECK's continuous curve. Rectangles take
+    // superellipse(1.4) at 1.26x the round radius, capsules superellipse(1.25), true circles stay
+    // round; without corner-shape support all fall back to round at 1x. The cut-out and the copy take
+    // the bubble's own corners, so the three outlines lie on one another.
+    {
+      const corners = (id: string) => page.evaluate((sel) => {
+        const of = (el: Element | null, pseudo?: string) => {
+          if (!el) return null;
+          const cs = getComputedStyle(el, pseudo);
+          return { r: [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius], shape: cs.getPropertyValue("corner-shape").trim() };
+        };
+        const pv = document.querySelector<HTMLElement>(".chat-msg-preview")!;
+        return {
+          supports: CSS.supports("corner-shape: superellipse(2)"),
+          menu: of(document.getElementById("agentMsgMenu")), item: of(document.querySelector("#agentMsgMenu [role=menuitem]")),
+          bubble: of(document.querySelector(sel + " .thread-copy")), scrim: of(document.querySelector(".chat-msg-scrim")),
+          preview: pv.hidden ? null : of(pv),
+          replyBar: of(document.getElementById("agentReplyBar")), replyRule: of(document.getElementById("agentReplyBar"), "::after"),
+          cancel: of(document.getElementById("agentReplyCancel"), "::before"),
+          quote: of(document.querySelector("#agentFeed .thread-quote")), quoteRule: of(document.querySelector("#agentFeed .thread-quote"), "::after"),
+        };
+      }, rowSel(id));
+      type Corner = { r: string[]; shape: string } | null;
+      const isRound = (shape: string) => shape === "round" || shape === "superellipse(1)" || shape === "";
+      const near = (got: Corner, want: number[], label: string, d: string) => {
+        assert(got, "A7 missing " + label + " " + d);
+        got.r.forEach((v, i) => assert(Math.abs(parseFloat(v) - want[i]!) < 0.02 && v.endsWith("px"), "A7 radius " + label + " " + i + " " + d));
+      };
+      const check = async (id: string, owner: boolean, fallback: boolean, label: string) => {
+        await center(page, id);
+        await openViaTrigger(page, id);
+        await page.waitForTimeout(50);
+        const c = await corners(id);
+        const d = label + " " + JSON.stringify(c);
+        const k = c.supports && !fallback ? 1.26 : 1;
+        const rect = c.supports && !fallback ? (s: string) => s === "superellipse(1.4)" : isRound;
+        const pill = c.supports && !fallback ? (s: string) => s === "superellipse(1.25)" : isRound;
+        near(c.menu, [22 * k, 22 * k, 22 * k, 22 * k], "menu", d);
+        near(c.item, [14 * k, 14 * k, 14 * k, 14 * k], "item", d);
+        near(c.bubble, owner ? [17 * k, 17 * k, 5 * k, 17 * k] : [17 * k, 17 * k, 17 * k, 5 * k], "bubble", d);
+        near(c.replyBar, [14 * k, 14 * k, 14 * k, 14 * k], "replying bar", d);
+        near(c.quote, [8 * k, 8 * k, 8 * k, 8 * k], "quote frame", d);
+        for (const part of ["menu", "item", "bubble", "replyBar", "quote"] as const) assert(rect(c[part]!.shape), "A7 shape " + part + " " + d);
+        // The bars' straight strokes are capsules; the cancel button's disc is a circle.
+        near(c.replyRule, [3, 3, 3, 3], "replying rule", d);
+        near(c.quoteRule, [3, 3, 3, 3], "quote rule", d);
+        for (const part of ["replyRule", "quoteRule"] as const) assert(pill(c[part]!.shape), "A7 capsule " + part + " " + d);
+        assert(c.cancel && c.cancel.r.every((v) => v === "50%") && isRound(c.cancel.shape), "A7 circle cancel " + d);
+        // One outline: the cut-out in the dim and the copy are the bubble's own corners.
+        assert.deepEqual(c.scrim, c.bubble, "A7 cut-out is the bubble's shape " + d);
+        if (c.preview) assert.deepEqual(c.preview, c.bubble, "A7 copy is the bubble's shape " + d);
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(60);
+        return c;
+      };
+      await replyTo(page, M1);
+      const whole = await check(M1, false, false, "whole agent");
+      assert(whole.supports, "A7 this Chrome draws corner-shape (the squircle path is the one under test)");
+      const copied = await check(LONG, false, false, "copy");
+      assert(copied.preview, "A7 a long bubble is shown as a copy " + JSON.stringify(copied));
+      await check(OWNER_OLD, true, false, "owner");
+      // The centred card on a screen too small for a copy keeps the card's corners.
+      await page.setViewportSize({ width: 852, height: 300 });
+      await page.waitForTimeout(150);
+      await center(page, LONG);
+      await openViaTrigger(page, LONG);
+      await page.waitForTimeout(50);
+      const centred = await corners(LONG);
+      assert.equal(await page.evaluate(() => document.getElementById("agentMsgMenu")!.dataset.side), "over", "A7 centred card");
+      near(centred.menu, [27.72, 27.72, 27.72, 27.72], "centred menu", JSON.stringify(centred));
+      assert.equal(centred.menu!.shape, "superellipse(1.4)", "A7 centred menu shape " + JSON.stringify(centred));
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 390, height: 852 });
+      await page.waitForTimeout(150);
+      // A browser without corner-shape: the @supports block does not apply, so the tokens stay 1 / round.
+      await page.addStyleTag({ content: ":root { --corner-k: 1 !important; --corner-curve: round !important; --corner-curve-pill: round !important }" });
+      await check(M1, false, true, "fallback whole");
+      await check(LONG, false, true, "fallback copy");
+      await check(OWNER_OLD, true, true, "fallback owner");
+      await page.evaluate(() => document.querySelectorAll("style").forEach((el) => { if (el.textContent!.includes("--corner-k: 1 !important")) el.remove(); }));
+      await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
+      pass("A7", "corners: card 22, item 14, bubble 17/5, replying bar 14, quote frame 8 at x1.26 superellipse(1.4); rules superellipse(1.25); cancel round; cut-out and copy = bubble; centred card; fallback round x1");
+    }
+
     // P1-3: reduced motion, the screen height changes while open: placed again as if reopened.
     {
       const placed = () => page.evaluate(() => {
@@ -1594,7 +1678,8 @@ try {
           ring: contrast(menu, rule),
           select: contrast(selectRow.parentElement!, getComputedStyle(selectRow).outlineColor),
           highlight: contrast(q('#agentFeed .thread-line[data-msg-id="m1-agent-0001"]'), rule),
-          radii: [radiusOf("#agentMsgMenu"), radiusOf("#agentMsgMenu [role=menuitem]"), radiusOf("#agentReplyBar"), getComputedStyle(frame).borderTopLeftRadius],
+          radii: [radiusOf("#agentMsgMenu"), radiusOf("#agentMsgMenu [role=menuitem]"), radiusOf("#agentReplyBar"), getComputedStyle(frame).borderTopLeftRadius,
+            radiusOf('#agentFeed .thread-line[data-msg-id="m1-agent-0001"] .thread-copy'), radiusOf(".chat-msg-scrim")],
           design: document.documentElement.dataset.design ?? "standard",
         };
       });
@@ -1603,7 +1688,7 @@ try {
       assert.equal(m.design, id, detail);
       for (const k of ["menuText", "overlapText", "barHead", "barSnippet", "frameHead", "frameSnippet"] as const) assert(m[k] >= 4.5, k + " " + detail);
       for (const k of ["rule", "ring", "select", "highlight"] as const) assert(m[k] >= 3, k + " " + detail);
-      if (id === "eight" || id === "terminal") assert.deepEqual(m.radii, ["0px", "0px", "0px", "0px"], "I8 " + detail);
+      if (id === "eight" || id === "terminal") assert.deepEqual(m.radii, ["0px", "0px", "0px", "0px", "0px", "0px"], "I8 " + detail);
       {
         // Every theme: the sheet's edge goes under the one dim; the card lines up with the agent
         // bubble's left edge and the owner bubble's right edge, rim and border included.

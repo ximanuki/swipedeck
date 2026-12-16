@@ -9821,10 +9821,13 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 #agentDialog .thread-copy {
   white-space:pre-wrap;overflow-wrap:anywhere;line-break:strict;text-wrap:pretty;font-size:13.5px;
   line-height:1.62;font-weight:460;letter-spacing:.005em;padding:10px 14px;
-  background:var(--chat-low);color:var(--ink-primary);border-radius:17px 17px 17px 5px;
+  background:var(--chat-low);color:var(--ink-primary);
+  /* Continuous corners at 1.26x the round radius where corner-shape works (round x1 elsewhere). */
+  --bubble-r:calc(17px * var(--corner-k,1));--bubble-tail:calc(5px * var(--corner-k,1));
+  border-radius:var(--bubble-r) var(--bubble-r) var(--bubble-r) var(--bubble-tail);
   corner-shape:var(--corner-curve,round);
 }
-#agentDialog .out .thread-copy{background:color-mix(in srgb,var(--chat-accent) 13%,var(--chat-low));border-radius:17px 17px 5px 17px}
+#agentDialog .out .thread-copy{background:color-mix(in srgb,var(--chat-accent) 13%,var(--chat-low));border-radius:var(--bubble-r) var(--bubble-r) var(--bubble-tail) var(--bubble-r)}
 #agentDialog .thread-meta{display:flex;gap:6px;align-items:center;color:var(--ink-muted);font-size:10.5px;margin:4px 3px 0;font-variant-numeric:tabular-nums}
 #agentDialog .out .thread-meta{justify-content:flex-end}
 #agentDialog .thread-meta svg{width:12px;height:12px}
@@ -16294,6 +16297,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   place-items: center;
   padding: 0 7px;
   border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
   background: var(--chat-low);
   color: var(--ink-primary);
   outline: 2px solid var(--quote-rule);
@@ -16332,7 +16336,9 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   inset-block: 5px;
   inset-inline-start: 4px;
   width: 3px;
+  /* A capsule: the pill curve, at the round radius. */
   border-radius: 3px;
+  corner-shape: var(--corner-curve-pill, round);
   background: var(--quote-bar);
   pointer-events: none;
 }
@@ -16420,7 +16426,9 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   content: "";
   position: absolute;
   inset: 6px;
+  /* A true circle stays round. */
   border-radius: 50%;
+  corner-shape: round;
   background: var(--chat-low);
 }
 #agentDialog .thread-reply-cancel .line-icon { position: relative; width: 16px; height: 16px; stroke-width: 2.2 }
