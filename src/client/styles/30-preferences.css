@@ -197,8 +197,14 @@ html[data-design] #settingsSheet .color-tools { display:none; }
 }
 
 /* Keep context visible outside the sheet. Keep the sheet type clean. */
-html body #settingsBackdrop > #settingsSheet,html body #origBackdrop > #origSheet {
+html body #settingsBackdrop > #settingsSheet {
   background:color-mix(in srgb,var(--sheet-bg) 96%,transparent);
+}
+/* The card original covers the card it quotes: opaque on every theme, or the card's own text
+   shows through where a theme has no backdrop blur (On Air). Only the color, so a theme's paper
+   texture stays. */
+html body #origBackdrop > #origSheet {
+  background-color:var(--sheet-bg);
 }
 html[data-design=bloom] body:not([data-variant]) #settingsBackdrop > #settingsSheet,
 html[data-design=bloom] body:not([data-variant]) #origBackdrop > #origSheet { background:var(--panel); }

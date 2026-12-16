@@ -353,9 +353,9 @@ describe("Orca entrance", () => {
     expect(args[args.indexOf("--type") + 1]).toBe("handoff");
     expect(args[args.indexOf("--subject") + 1]).toBe("SWIPEDECK 差し戻し #7: 選択肢の結果を書いて");
     expect(body).toContain("送り主はオーナーではなく SWIPEDECK です");
-    expect(body).toContain("B. 選択肢に、選ぶと何が起きるかが書かれていない");
+    expect(body).toContain("B. 選択肢に、選ぶと何が変わるかが書かれていない");
     expect(body).toContain("対象: 1 問目「保存先はどれにしますか?」");
-    expect(body).toContain("選択肢ごとに、選ぶと何が起きるか・よい点・悪い点・手間を書いて出し直して");
+    expect(body).toContain("選択肢ごとに、選ぶと何が変わるかを主語から書いて出し直して");
     expect(body).toContain("--status needs-you");
     expect(body).not.toContain("--status in-progress");
     expect(body).toContain('swipedeck: {"v":1,"item":7,"ask":"e1","kind":"gate","rules":["options_without_outcomes"]}');
@@ -531,7 +531,7 @@ describe("HTTP inbox and MCP entrance", () => {
     expect(body.error).toContain("SWIPEDECK 差し戻し");
     expect(body.gate.rules).toEqual(["options_without_outcomes"]);
     expect(body.gate.findings[0]!.questions).toEqual([0]);
-    expect(body.gate.findings[0]!.fix).toContain("選ぶと何が起きるか");
+    expect(body.gate.findings[0]!.fix).toContain("選ぶと何が変わるか");
     expect(await deck(a)).toEqual([]);
   });
 
@@ -616,7 +616,7 @@ describe("HTTP inbox and MCP entrance", () => {
     expect(first.structuredContent.status).toBe("sent_back");
     expect(first.structuredContent.created).toBe(false);
     expect((first.structuredContent.gate as { rules: string[] }).rules).toEqual(["options_without_outcomes"]);
-    expect(first.content[0]!.text).toContain("選択肢ごとに、選ぶと何が起きるか");
+    expect(first.content[0]!.text).toContain("選択肢ごとに、選ぶと何が変わるか");
     expect(await deck(a)).toEqual([]);
     const second = await ask(2, full);
     expect(second.isError).toBe(false);
