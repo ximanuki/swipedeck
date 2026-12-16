@@ -22,16 +22,23 @@ const SPACE_RE = /\s/;
 const UNDERSCORE_OPEN_PREV_RE = /[\s([（「『【〈《"']/;
 const UNDERSCORE_CLOSE_NEXT_RE = /[\s.,;:!?)\]）」「』】〉》、。"'/]/;
 
-// `**` as an exponent operator, never a bold delimiter: "2**10", "x**2", "f(x)**(n)", "2 ** 3".
-const POW_LEFT_RE = /[A-Za-z0-9)]/;
-const POW_COMPACT_RIGHT_RE = /^(?:\(|\d[\d.]*(?=$|[\s)\],.;:!?+\-*/=<>]))/;
-const POW_SPACED_RIGHT_RE = /[A-Za-z0-9(]/;
+// `**` written as an exponent: a number or identifier (or ")") right before it and a number (signed
+// or not) or "(" right after it, either both tight ("2**10", "x**2", "f(x)**(n)") or both spaced
+// ("2 ** 3"). Japanese punctuation and words may follow the number ("2**10、", "2**10です").
+const POW_LEFT_RE = /[A-Za-z0-9_)]/;
+const POW_RIGHT_RE = /^(?:\(|-?\d[\d.]*(?![A-Za-z0-9_]))/;
 function isPowerOperator(s: string, at: number): boolean {
   const prev = s[at - 1] ?? "";
   const next = s[at + 2] ?? "";
-  if (POW_LEFT_RE.test(prev) && POW_COMPACT_RIGHT_RE.test(s.slice(at + 2, at + 24))) return true;
-  return (prev === " " || prev === "\t") && (next === " " || next === "\t") &&
-    POW_LEFT_RE.test(s[at - 2] ?? "") && POW_SPACED_RIGHT_RE.test(s[at + 3] ?? "");
+  if ((prev === " " || prev === "\t") && (next === " " || next === "\t")) {
+    return POW_LEFT_RE.test(s[at - 2] ?? "") && POW_RIGHT_RE.test(s.slice(at + 3, at + 40));
+  }
+  return POW_LEFT_RE.test(prev) && POW_RIGHT_RE.test(s.slice(at + 2, at + 40));
+}
+
+/** Both sides of the `**` are ASCII identifier characters ("a**b", "2**10"): never a cut-off marker. */
+function isTightAscii(s: string, at: number): boolean {
+  return /[A-Za-z0-9_)]/.test(s[at - 1] ?? "") && /[A-Za-z0-9_(-]/.test(s[at + 2] ?? "");
 }
 
 const MAX_INLINE_DEPTH = 6;
@@ -41,6 +48,8 @@ interface InlineOptions {
   chat?: boolean;
   allowLinks?: boolean;
   depth?: number;
+  /** Cut-off previews only: drop a backtick run that opens nothing and is not set off by spaces. */
+  dropUnpaired?: boolean;
 }
 
 /** Counts consecutive copies of `ch` starting at `pos`. */
@@ -194,6 +203,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
   const allowLinks = opts.allowLinks ?? true;
   const chat = opts.chat ?? false;
   const depth = opts.depth ?? 0;
+  const dropUnpaired = opts.dropUnpaired ?? false;
   if (!text) return;
   if (depth >= MAX_INLINE_DEPTH) {
     parent.appendChild(document.createTextNode(text));
@@ -236,7 +246,10 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
         i = close + ticks;
         continue;
       }
-      buf += text.slice(i, i + ticks);
+      // A lone backtick between spaces is just a character; any other unclosed run is a cut opener.
+      if (!dropUnpaired || (SPACE_RE.test(text[i - 1] ?? "") && SPACE_RE.test(text[i + ticks] ?? ""))) {
+        buf += text.slice(i, i + ticks);
+      }
       i += ticks;
       continue;
     }
@@ -341,18 +354,26 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
       }
     }
 
-    // 7. Accept paired padding in generated prose, e.g. ** 「要点」 **. Exponents ("2 ** 3") stay text.
-    if (ch === "*" && text[i + 1] === "*" && text[i + 2] !== "*" && i + 2 < text.length && !isPowerOperator(text, i)) {
-      const padded = SPACE_RE.test(text[i + 2]!);
-      const close = findClosingDelim(text, i + 2, "**", (idx) => text[idx + 2] !== "*" && !isPowerOperator(text, idx), padded);
-      const content = close < 0 ? "" : text.slice(i + 2, close).trim();
-      if (content && (!padded || SPACE_RE.test(text[close - 1]!))) {
-        flush();
-        const strong = document.createElement("strong");
-        renderInlineInto(strong, content, { chat, allowLinks, depth: depth + 1 });
-        parent.appendChild(strong);
-        i = close + 2;
-        continue;
+    // 7. Accept paired padding in generated prose, e.g. ** 「要点」 **.
+    if (ch === "*" && text[i + 1] === "*" && text[i + 2] !== "*") {
+      if (i + 2 < text.length) {
+        const padded = SPACE_RE.test(text[i + 2]!);
+        const close = findClosingDelim(text, i + 2, "**", (idx) => text[idx + 2] !== "*", padded);
+        const content = close < 0 ? "" : text.slice(i + 2, close).trim();
+        // An exponent ("2**10", "2 ** 3") stays text only when that is certain: its would-be partner
+        // is on another line, is an exponent too ("2**10、3**20"), or plainly opens the next bold
+        // ("x ** 2 と **太字**"). Bold wins every other doubt.
+        const exponent = isPowerOperator(text, i) &&
+          (close < 0 || text.slice(i, close).includes("\n") || isPowerOperator(text, close) ||
+            (SPACE_RE.test(text[close - 1]!) && !SPACE_RE.test(text[close + 2] ?? " ")));
+        if (content && !exponent && (!padded || SPACE_RE.test(text[close - 1]!))) {
+          flush();
+          const strong = document.createElement("strong");
+          renderInlineInto(strong, content, { chat, allowLinks, depth: depth + 1 });
+          parent.appendChild(strong);
+          i = close + 2;
+          continue;
+        }
       }
     }
 
@@ -468,9 +489,8 @@ export function renderMarkdownInline(parent: HTMLElement, raw: string): void {
   renderInlineInto(parent, raw, { allowLinks: true, depth: 0 });
 }
 
-// Heading markers ("### ") that a flattened preview keeps mid-line. Code spans are matched first
-// and kept verbatim.
-const PREVIEW_HEADING_RE = /(`+)[^`]*?\1|(^|\s)#{1,6}(?=\s)/g;
+// Heading markers ("### ") that a flattened preview keeps mid-line (found on the code-masked text).
+const PREVIEW_HEADING_RE = /(^|\s)(#{1,6})(?=\s)/g;
 // A link cut at the end, inside its target ("[label](item:1") or its label ("[lab"), and a link
 // whose start was cut off ("label](item:1)").
 const PREVIEW_CUT_LINK_END_RE = /\[([^[\]]*)\](?:\([^()\s]*)?$|\[([^[\]]*)$/;
@@ -504,6 +524,18 @@ function maskInlineCode(s: string): string {
   return out;
 }
 
+/** Drops mid-line heading markers outside code spans; everything else stays as written. */
+function dropHeadingMarkers(s: string): string {
+  let out = "";
+  let last = 0;
+  for (const m of maskInlineCode(s).matchAll(PREVIEW_HEADING_RE)) {
+    const at = m.index! + m[1]!.length;
+    out += s.slice(last, at);
+    last = at + m[2]!.length;
+  }
+  return out + s.slice(last);
+}
+
 /** Drops the link syntax a cut left at either end of a preview; the label words stay. */
 function dropCutLinks(s: string): string {
   let text = s;
@@ -518,7 +550,10 @@ function dropCutLinks(s: string): string {
   return text;
 }
 
-/** Start indexes of `**` delimiters outside inline code spans (operators excluded). */
+/**
+ * Start indexes of the `**` runs that can be bold delimiters: outside escapes, code spans and bare
+ * URLs, and not an exponent or a run between ASCII identifier characters ("2**10", "a**b").
+ */
 function boldMarks(s: string): number[] {
   const marks: number[] = [];
   let i = 0;
@@ -534,9 +569,16 @@ function boldMarks(s: string): number[] {
       i = close === -1 ? i + ticks : close + ticks;
       continue;
     }
+    if ((ch === "h" || ch === "H") && (i === 0 || !ASCII_ALNUM_RE.test(s[i - 1]!))) {
+      const url = s.slice(i).match(BARE_URL_AT_RE);
+      if (url) {
+        i += url[0].length;
+        continue;
+      }
+    }
     if (ch === "*") {
       const n = runLength(s, i, "*");
-      if (n === 2 && !isPowerOperator(s, i)) marks.push(i);
+      if (n === 2 && !isPowerOperator(s, i) && !isTightAscii(s, i)) marks.push(i);
       i += n;
       continue;
     }
@@ -545,14 +587,15 @@ function boldMarks(s: string): number[] {
   return marks;
 }
 
-/** Visits the text nodes of `node` that are outside code. */
+/** Visits the text nodes of `node` outside code and links. */
 function eachPlainText(node: Node, visit: (text: Node) => void): void {
   for (const child of Array.from(node.childNodes)) {
     if (!("tagName" in child)) visit(child);
-    else if (!/^(?:code|pre)$/i.test(String((child as Element).tagName))) eachPlainText(child, visit);
+    else if (!/^(?:code|pre|a)$/i.test(String((child as Element).tagName))) eachPlainText(child, visit);
   }
 }
 
+/** `**` left as literal text when `text` is rendered without dropping anything. */
 function literalBoldCount(text: string): number {
   const scratch = document.createElement("div");
   renderInlineInto(scratch, text, { chat: true });
@@ -561,34 +604,45 @@ function literalBoldCount(text: string): number {
   return n;
 }
 
+/** Pairs (in order) whose inner side touches a space: "** 2. **" rather than "**下書き**". */
+function loosePairCount(text: string): number {
+  const marks = boldMarks(text);
+  let n = 0;
+  for (let k = 0; k + 1 < marks.length; k += 2) {
+    if (SPACE_RE.test(text[marks[k]! + 2] ?? "") || SPACE_RE.test(text[marks[k + 1]! - 1] ?? "")) n++;
+  }
+  return n;
+}
+
 /**
  * Renders a bot's one-line chat preview: Orca's `lastSaid`, already flattened to a single line and
  * cut at a fixed length, often mid-token and at either end. Inline Markdown only (bold, code, links,
- * item chips) with the same safe chat rules as reply bubbles. Mid-line heading markers, the links
- * and the bold or code markers a cut left unpaired are dropped; their words stay.
+ * item chips) with the same safe chat rules as reply bubbles. Mid-line heading markers, cut links,
+ * and a bold marker whose partner a cut took are dropped; every other character stays.
  */
 export function renderChatPreview(parent: HTMLElement, raw: string): void {
-  let text = dropCutLinks(String(raw ?? "")
-    .replace(PREVIEW_HEADING_RE, (match, ticks: string | undefined, lead: string | undefined) => (ticks ? match : lead ?? "")));
-  // An odd number of `**` means a cut took one partner: drop the orphan at whichever end
-  // pairs the rest correctly (the end on a tie, where Orca usually cuts).
-  const marks = boldMarks(text);
-  if (marks.length % 2 === 1) {
+  let text = dropCutLinks(dropHeadingMarkers(String(raw ?? "")));
+  // A cut can orphan at most one `**` at each end. Drop the first or the last candidate marker only
+  // when that leaves fewer literal `**` behind (then fewer space-padded pairs; the end wins a tie,
+  // as Orca usually cuts there). Exponents, runs inside words or URLs, and escapes are never dropped.
+  for (let round = 0; round < 2; round++) {
+    const stray = literalBoldCount(text);
+    const marks = boldMarks(text);
+    if (stray === 0 || marks.length === 0) break;
     const without = (at: number) => text.slice(0, at) + text.slice(at + 2);
-    const dropLast = without(marks[marks.length - 1]!);
-    const dropFirst = without(marks[0]!);
-    text = literalBoldCount(dropFirst) < literalBoldCount(dropLast) ? dropFirst : dropLast;
+    const options = [without(marks[marks.length - 1]!), without(marks[0]!)].map((t) => ({
+      t,
+      stray: literalBoldCount(t),
+      loose: loosePairCount(t),
+    }));
+    const best = options[1]!.stray < options[0]!.stray ||
+      (options[1]!.stray === options[0]!.stray && options[1]!.loose < options[0]!.loose)
+      ? options[1]!
+      : options[0]!;
+    if (best.stray >= stray) break;
+    text = best.t;
   }
-  renderInlineInto(parent, text, { chat: true });
-  // Whatever is still literal never paired: drop it, except exponents and a lone spaced backtick.
-  eachPlainText(parent, (node) => {
-    const value = node.textContent ?? "";
-    if (!value.includes("**") && !value.includes("`")) return;
-    node.textContent = value.replace(/\*\*|`+/g, (marker, at: number, all: string) => {
-      if (marker === "**") return isPowerOperator(all, at) ? marker : "";
-      return SPACE_RE.test(all[at - 1] ?? "") && SPACE_RE.test(all[at + marker.length] ?? "") ? marker : "";
-    });
-  });
+  renderInlineInto(parent, text, { chat: true, dropUnpaired: true });
 }
 
 // ---------------------------------------------------------------------------

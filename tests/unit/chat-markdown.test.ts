@@ -238,3 +238,103 @@ describe("Agent chat latest preview", () => {
     expect(el.textContent).not.toContain("/tmp/a");
   });
 });
+
+describe("Bold beside brackets and exponents (chat, card original and preview alike)", () => {
+  let renderMarkdownBlock: typeof import("../../src/client/markdown").renderMarkdownBlock;
+  let renderChatPreview: typeof import("../../src/client/markdown").renderChatPreview;
+  beforeAll(async () => {
+    ({ renderMarkdownBlock, renderChatPreview } = await import("../../src/client/markdown"));
+  });
+  const strongs = (el: MiniElement) => Array.from(el.querySelectorAll("strong"), s => s.textContent);
+  function views(raw: string): [string, MiniElement][] {
+    const card = document.createElement("div") as unknown as HTMLElement;
+    renderMarkdownBlock(card, raw, { chat: false });
+    const flat = document.createElement("div") as unknown as HTMLElement;
+    renderChatPreview(flat, raw.replace(/\n/g, " "));
+    return [
+      ["chat", copy(raw) as unknown as MiniElement],
+      ["card", card as unknown as MiniElement],
+      ["preview", flat as unknown as MiniElement],
+    ];
+  }
+
+  const boldCases: [string, string[], string][] = [
+    ["**API**(v2) の変更点", ["API"], "API(v2) の変更点"],
+    ["**URL**(https://example.org/doc) を確認", ["URL"], "URL(https://example.org/doc) を確認"],
+    ["**PR #123**(draft) と **Issue #456**(open)", ["PR #123", "Issue #456"], "PR #123(draft) と Issue #456(open)"],
+    ["**foo**(bar) and **baz**", ["foo", "baz"], "foo(bar) and baz"],
+    ["まとめ ** API ** (2件)", ["API"], "まとめ API (2件)"],
+    ["手順 ** foo ** 2件", ["foo"], "手順 foo 2件"],
+    ["Result: ** foo ** done", ["foo"], "Result: foo done"],
+    ["Result: ** foo ** and ** bar **", ["foo", "bar"], "Result: foo and bar"],
+    ["**2件**、**3件**。", ["2件", "3件"], "2件、3件。"],
+    ["**v2**（新版）と**v3**「次版」", ["v2", "v3"], "v2（新版）とv3「次版」"],
+    ["v2**3つの改善**", ["3つの改善"], "v23つの改善"],
+    ["x ** 2 と **太字**", ["太字"], "x ** 2 と 太字"],
+  ];
+  for (const [raw, bold, text] of boldCases) {
+    test("bold closes before a bracket or word: " + raw, () => {
+      for (const [where, el] of views(raw)) {
+        expect([where, strongs(el)]).toEqual([where, bold]);
+        expect([where, el.textContent]).toEqual([where, text]);
+      }
+    });
+  }
+
+  test("numbered steps with a bracket right after the bold", () => {
+    for (const [where, el] of views("1. **Step 1**(準備)\n2. **Step 2**(実行)")) {
+      expect([where, strongs(el)]).toEqual([where, ["Step 1", "Step 2"]]);
+      expect([where, el.textContent?.includes("Step 1(準備)") && el.textContent?.includes("Step 2(実行)")]).toEqual([where, true]);
+    }
+  });
+
+  const literalCases = [
+    "2**10、3**20、4**30",
+    "2**10（1024）と2**20（1048576）",
+    "2**10と3**20は同じ形式",
+    "10**-3 と 10**-6",
+    "2**10、合計1024",
+    "2**10です",
+    "2**10（1024）",
+    "2**3**4、完了",
+    "2**10。次に3**20「指数」",
+    "2 ** 3 と 4 ** 5",
+  ];
+  for (const raw of literalCases) {
+    test("exponents keep every character: " + raw, () => {
+      for (const [where, el] of views(raw)) {
+        expect([where, strongs(el)]).toEqual([where, []]);
+        expect([where, el.textContent]).toEqual([where, raw]);
+      }
+    });
+  }
+
+  test("a cut preview drops the orphan at the right end, never a real pair", () => {
+    const p = (raw: string) => {
+      const el = document.createElement("div") as unknown as HTMLElement;
+      renderChatPreview(el, raw);
+      return el as unknown as MiniElement;
+    };
+    expect(strongs(p("確認** 完了。 **要点** は **2件** です。"))).toEqual(["要点", "2件"]);
+    expect(strongs(p("** 2. **下書き** 3. **確認**"))).toEqual(["下書き", "確認"]);
+    expect(p("確認** 完了。 **要点** は **2件** です。").textContent).toBe("確認 完了。 要点 は 2件 です。");
+    expect(p("2**10です **太字").textContent).toBe("2**10です 太字");
+    expect(p("API**(v2) の変更点").textContent).toBe("API**(v2) の変更点");
+  });
+
+  test("preview leaves code, URLs, escapes and triple stars as written", () => {
+    const p = (raw: string) => {
+      const el = document.createElement("div") as unknown as HTMLElement;
+      renderChatPreview(el, raw);
+      return el as unknown as MiniElement;
+    };
+    expect(p("``foo ### bar ` baz``").querySelector("code")?.textContent).toBe("foo ### bar ` baz");
+    const one = p("See https://example.org/a**b").querySelector("a")!;
+    expect([one.getAttribute("href"), one.textContent]).toEqual(["https://example.org/a**b", "https://example.org/a**b"]);
+    const two = p("See https://example.org/a**b**c").querySelector("a")!;
+    expect([two.getAttribute("href"), two.textContent]).toEqual(["https://example.org/a**b**c", "https://example.org/a**b**c"]);
+    expect(p("\\*\\*escaped\\*\\* と \\`tick\\`").textContent).toBe("**escaped** と `tick`");
+    expect(p("前 *** 後").textContent).toBe("前 *** 後");
+    expect(p("前 ***太字").textContent).toBe("前 ***太字");
+  });
+});
