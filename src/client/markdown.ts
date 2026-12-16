@@ -1132,7 +1132,17 @@ function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLEle
   // A table's header tint is drawn by the frame, as tall as the header row, so the edge fade (a mask
   // on the scroller) dims the header's words but never cuts its band short of the frame's edge.
   const head = content.querySelector("thead") as HTMLElement | null;
+  const table = content.tagName === "TABLE";
   const update = () => {
+    // A table that cannot fit even with its cells wrapped scrolls anyway: then (data-wide) each cell
+    // keeps its text on one line up to 14em, so a short heading never breaks inside a word. Measured
+    // in the wrapped layout, so a table that fits by wrapping keeps fitting.
+    if (table) {
+      const wide = frame.dataset.wide === "1";
+      if (wide) delete frame.dataset.wide;
+      if (scroller.scrollWidth - scroller.clientWidth > 1) frame.dataset.wide = "1";
+      else if (wide) scroller.scrollLeft = 0;
+    }
     const max = scroller.scrollWidth - scroller.clientWidth;
     const at = Math.abs(scroller.scrollLeft);
     const state = max <= 1 ? "none" : at <= 1 ? "end" : at >= max - 1 ? "start" : "both";
@@ -1519,7 +1529,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, c
         const th = document.createElement("th");
         const align = tbl.aligns[colIdx];
         if (align) th.style.textAlign = align;
-        renderInlineInto(th, cell, { chat });
+        renderInlineInto(cellBox(th), cell, { chat });
         hRow.appendChild(th);
         columns[colIdx]!.push(th);
       });
@@ -1540,7 +1550,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, c
           const td = document.createElement("td");
           const align = tbl.aligns[colIdx];
           if (align) td.style.textAlign = align;
-          renderInlineInto(td, cells[colIdx] ?? "", { chat });
+          renderInlineInto(cellBox(td), cells[colIdx] ?? "", { chat });
           tr.appendChild(td);
           columns[colIdx]!.push(td);
         }
@@ -1707,5 +1717,93 @@ export function renderMarkdownBlock(parent: HTMLElement, raw: string, { chat = f
     if (defs.size) renderFootnotes(parent, footnotes, chat);
   } finally {
     footnotes = outer;
+  }
+  trimAdjacentPunctuation(parent);
+}
+
+/**
+ * A table cell's content box: one line up to a maximum width, wrapping only past it (see the CSS),
+ * so a scrolling table never breaks a short heading inside a word.
+ */
+function cellBox(cell: HTMLElement): HTMLElement {
+  const box = document.createElement("span");
+  box.className = "md-cell";
+  cell.appendChild(box);
+  return box;
+}
+
+// Full-width punctuation, by where its blank half sits (JIS X 4051 classes).
+const YAKU_OPEN = new Set([..."（「『【〔〈《［｛〘〖〝"]);
+const YAKU_CLOSE = new Set([..."）」』】〕〉》］｝〙〗〟、。，．"]);
+const YAKU_MIDDLE = new Set([..."・：；"]);
+// Inline elements a run of text continues through; any other element starts a new run.
+const INLINE_TAGS = new Set(["A", "B", "DEL", "EM", "I", "S", "SPAN", "STRONG", "SUP", "SUB", "U", "MARK"]);
+const CODE_TAGS = new Set(["CODE", "PRE", "KBD", "SAMP"]);
+
+/**
+ * Takes away one blank half where two full-width punctuation marks meet, as CSS Text 4's
+ * `trim-adjacent` does: a closing mark followed by a closing or middle mark loses its end half
+ * ("）："), and an opening mark after an opening, middle or closing mark loses its start half
+ * ("。（", "：【"). The mark is wrapped in a span the CSS pulls in by half an em; no character is
+ * added, dropped or moved. Runs continue through inline elements (bold, links) and stop at blocks,
+ * line breaks and code.
+ */
+function trimAdjacentPunctuation(root: Node): void {
+  const marks: Array<{ node: Text; index: number; side: "start" | "end" }> = [];
+  let prev: { node: Text; index: number; ch: string } | null = null;
+  const visit = (node: Node) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        const text = child as Text;
+        const value = text.data ?? text.textContent ?? "";
+        for (let i = 0; i < value.length; i++) {
+          const ch = value[i]!;
+          if (prev) {
+            if (YAKU_CLOSE.has(prev.ch) && (YAKU_CLOSE.has(ch) || YAKU_MIDDLE.has(ch))) {
+              marks.push({ node: prev.node, index: prev.index, side: "end" });
+            } else if (YAKU_OPEN.has(ch) && (YAKU_OPEN.has(prev.ch) || YAKU_MIDDLE.has(prev.ch) || YAKU_CLOSE.has(prev.ch))) {
+              marks.push({ node: text, index: i, side: "start" });
+            }
+          }
+          prev = { node: text, index: i, ch };
+        }
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const tag = (child as Element).tagName;
+      if (CODE_TAGS.has(tag)) {
+        prev = null;
+        continue;
+      }
+      const inline = INLINE_TAGS.has(tag) && !(child as Element).classList?.contains("md-cell");
+      if (!inline) prev = null;
+      visit(child);
+      if (!inline) prev = null;
+    }
+  };
+  visit(root);
+  if (!marks.length) return;
+  // Wrap from the last mark of each text node back, so earlier indexes stay valid.
+  const byNode = new Map<Text, Array<{ index: number; side: "start" | "end" }>>();
+  for (const m of marks) {
+    const list = byNode.get(m.node) ?? [];
+    if (!list.some(x => x.index === m.index)) list.push({ index: m.index, side: m.side });
+    byNode.set(m.node, list);
+  }
+  for (const [node, list] of byNode) {
+    const parent = node.parentNode;
+    if (!parent) continue;
+    const value = node.data ?? node.textContent ?? "";
+    let last = 0;
+    for (const { index, side } of list.sort((a, b) => a.index - b.index)) {
+      if (index > last) parent.insertBefore(document.createTextNode(value.slice(last, index)), node);
+      const span = document.createElement("span");
+      span.className = side === "end" ? "md-yaku-end" : "md-yaku-start";
+      span.textContent = value[index]!;
+      parent.insertBefore(span, node);
+      last = index + 1;
+    }
+    if (last < value.length) parent.insertBefore(document.createTextNode(value.slice(last)), node);
+    parent.removeChild(node);
   }
 }
