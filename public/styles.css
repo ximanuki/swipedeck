@@ -16140,20 +16140,8 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   pointer-events: none;
 }
 #agentDialog .chat-msg-scrim[hidden] { display: none }
-/* A bubble shown where it is but cut by the feed (a phone on its side): the box runs past the cut by
-   up to one corner radius, keeping the bubble's corners, and that band is dimmed again, so the cut-out
-   is the bubble exactly as the feed clips it. No lift there: its edge past the cut is not the bubble's. */
-#agentDialog .chat-msg-scrim[data-cut-edge] { box-shadow: 0 0 0 200vmax var(--menu-scrim) }
-#agentDialog .chat-msg-scrim[data-cut-edge]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  corner-shape: inherit;
-  background: linear-gradient(to bottom,
-    var(--menu-scrim) var(--menu-band-top, 0px), transparent var(--menu-band-top, 0px),
-    transparent calc(100% - var(--menu-band-bottom, 0px)), var(--menu-scrim) calc(100% - var(--menu-band-bottom, 0px)));
-}
+/* Only the card (a screen too small for a copy beside it): one dim, nothing cut out, no lift. */
+#agentDialog .chat-msg-scrim[data-empty] { box-shadow: 0 0 0 200vmax var(--menu-scrim) }
 /* A previewed bubble (cut by the header or the composer, or taller than the cap): the real bubble's
    visible part is painted as empty sheet under the dim, and a copy from its first line sits in the
    cut-out with the bubble's own fill, padding and type (copied by spotlight()). */
@@ -16164,8 +16152,6 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   pointer-events: none;
 }
 #agentDialog .chat-msg-cover[hidden] { display: none }
-/* A bubble shown where it is, cut by the feed: its own fill fades in over the cut edge (mask set inline). */
-#agentDialog .chat-msg-cover[data-fade] { background: linear-gradient(var(--menu-bubble-bg), var(--menu-bubble-bg)), var(--chat-bg) }
 #agentDialog .chat-msg-preview {
   position: absolute;
   z-index: 29;
@@ -16514,6 +16500,9 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
 #agentDialog .chat-msg-menu[data-side="below"][data-align="end"] { transform-origin: top right }
 #agentDialog .chat-msg-menu[data-side="above"] { transform-origin: bottom left }
 #agentDialog .chat-msg-menu[data-side="above"][data-align="end"] { transform-origin: bottom right }
+/* Beside the bubble (a phone on its side): it grows from the top corner next to the bubble. */
+#agentDialog .chat-msg-menu[data-side="beside"] { transform-origin: top left }
+#agentDialog .chat-msg-menu[data-side="beside"][data-align="end"] { transform-origin: top right }
 @media (prefers-reduced-motion: no-preference) {
   body:not([data-user-motion="off"]) #agentDialog .chat-msg-menu:not([hidden]) {
     animation: chat-menu-in .2s cubic-bezier(.2, .8, .22, 1);

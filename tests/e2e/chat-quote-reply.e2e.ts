@@ -1175,82 +1175,129 @@ try {
       pass("A4", "reduced motion: height 852→520→852→600→852 placed as on reopen (±2px)");
     }
 
-    // P2-2: a phone on its side: a copy keeps at least two lines, or the bubble is shown in place.
+    // A phone on its side (too short to stack a copy and the card): the card goes into the room beside
+    // the bubble (right of an agent's, left of the owner's), never on its words, top-aligned with a copy
+    // from the first words that uses the height between the header and the composer, cut between lines
+    // with only the last line faded and its corners kept. Too small even for that: only the card,
+    // centred over the dim.
     {
+      const sideways = (sel: string) => page.evaluate((sel) => {
+        const dialog = document.getElementById("agentDialog")!;
+        const feedEl = document.getElementById("agentFeed")!;
+        const feed = feedEl.getBoundingClientRect();
+        const feedTop = feed.top + feedEl.clientTop;
+        const feedBottom = feedTop + feedEl.clientHeight;
+        // The composer's line the eye sees, as the menu measures it.
+        let below = feedBottom;
+        for (let el = feedEl.nextElementSibling; el; el = el.nextElementSibling) {
+          const r = el.getBoundingClientRect();
+          if (r.height > 0 && r.top >= feedBottom - 1) {
+            const es = getComputedStyle(el);
+            below = r.top + (parseFloat(es.borderTopWidth) || 0) + (parseFloat(es.paddingTop) || 0);
+            break;
+          }
+        }
+        const bubble = document.querySelector<HTMLElement>(sel + " .thread-copy")!;
+        const b = bubble.getBoundingClientRect();
+        const bs = getComputedStyle(bubble);
+        const pv = document.querySelector<HTMLElement>(".chat-msg-preview")!;
+        const ps = getComputedStyle(pv);
+        const cover = document.querySelector<HTMLElement>(".chat-msg-cover")!;
+        const scrim = document.querySelector<HTMLElement>(".chat-msg-scrim")!;
+        const sc = getComputedStyle(scrim);
+        const menu = document.getElementById("agentMsgMenu")!;
+        const m = menu.getBoundingClientRect();
+        const d = dialog.getBoundingClientRect();
+        const copy = pv.querySelector<HTMLElement>(":scope > .chat-msg-preview-copy");
+        const c = copy?.getBoundingClientRect();
+        const lines: Array<{ top: number; bottom: number }> = [];
+        if (copy) {
+          const range = document.createRange();
+          const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+          for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+            if (!t.nodeValue?.trim()) continue;
+            range.selectNodeContents(t);
+            for (const r of Array.from(range.getClientRects())) if (r.height > 0 && r.width > 0) lines.push({ top: r.top, bottom: r.bottom });
+          }
+        }
+        const rect = (r: DOMRect) => ({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+        const shown = c ? lines.filter((l) => l.bottom <= c.bottom + 0.5) : [];
+        return {
+          previewed: !pv.hidden, coverHidden: cover.hidden, empty: scrim.hasAttribute("data-empty"),
+          side: menu.dataset.side, align: menu.dataset.align, vw: innerWidth, vh: innerHeight,
+          rim: parseFloat(getComputedStyle(dialog).getPropertyValue("--menu-rim")) || 0,
+          dialog: rect(d), feedTop, feedBottom, below, menu: rect(m), bubble: rect(b),
+          box: rect(pv.getBoundingClientRect()), hole: rect(scrim.getBoundingClientRect()), cover: rect(cover.getBoundingClientRect()),
+          copyTop: c ? c.top : null, padTop: parseFloat(ps.paddingTop) + parseFloat(ps.borderTopWidth),
+          // Lines the copy's bottom edge runs through, and the lines shown whole above it.
+          sliced: c ? lines.filter((l) => l.top < c.bottom - 0.5 && l.bottom > c.bottom + 0.5).length : -1,
+          shownLines: new Set(shown.map((l) => Math.round(l.top))).size,
+          cut: copy?.hasAttribute("data-cut") ?? false, mask: copy ? getComputedStyle(copy).maskImage : "",
+          fade: copy ? parseFloat(copy.style.getPropertyValue("--menu-fade")) || 0 : 0,
+          lineH: parseFloat(bs.lineHeight),
+          radii: [ps.borderTopLeftRadius, ps.borderTopRightRadius, ps.borderBottomRightRadius, ps.borderBottomLeftRadius],
+          holeRadii: [sc.borderTopLeftRadius, sc.borderTopRightRadius, sc.borderBottomRightRadius, sc.borderBottomLeftRadius],
+          bubbleRadii: [bs.borderTopLeftRadius, bs.borderTopRightRadius, bs.borderBottomRightRadius, bs.borderBottomLeftRadius],
+        };
+      }, sel);
       await page.setViewportSize({ width: 852, height: 390 });
       await page.waitForTimeout(150);
-      for (const id of [LONG, MD_LONG]) {
+      for (const [id, long] of [[LONG, true], [MD_LONG, true], [M1, false], [OWNER_OLD, false]] as const) {
         await releaseCheck(id, "852x390 " + id);
         await center(page, id);
         await openViaTrigger(page, id);
         await page.waitForTimeout(50);
-        const ls = await page.evaluate((sel) => {
-          const bubble = document.querySelector<HTMLElement>(sel + " .thread-copy")!;
-          const feed = document.getElementById("agentFeed")!.getBoundingClientRect();
-          const pv = document.querySelector<HTMLElement>(".chat-msg-preview")!;
-          const cover = document.querySelector<HTMLElement>(".chat-msg-cover")!;
-          const s = document.querySelector<HTMLElement>(".chat-msg-scrim")!.getBoundingClientRect();
-          const b = bubble.getBoundingClientRect();
-          const bs = getComputedStyle(bubble);
-          const copy = pv.querySelector<HTMLElement>(":scope > .chat-msg-preview-copy");
-          const scrim = document.querySelector<HTMLElement>(".chat-msg-scrim")!;
-          const sc = getComputedStyle(scrim);
-          const m = document.getElementById("agentMsgMenu")!.getBoundingClientRect();
-          const lines: Array<{ top: number; bottom: number; left: number; right: number }> = [];
-          const range = document.createRange();
-          const walk = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
-          for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-            range.selectNodeContents(t);
-            for (const r of Array.from(range.getClientRects())) if (r.height > 0 && r.width > 0) lines.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
-          }
-          const seenTop = Math.max(b.top, feed.top);
-          const seenBottom = Math.min(b.bottom, feed.bottom);
-          // Lines the card's top or bottom edge runs through (only where the feed shows them).
-          const split = lines.filter((l) => l.right > m.left && l.left < m.right && l.bottom > seenTop && l.top < seenBottom)
-            .filter((l) => [m.top, m.bottom].some((y) => y > seenTop + 0.5 && y < seenBottom - 0.5 && l.top < y - 0.5 && l.bottom > y + 0.5)).length;
-          return {
-            previewed: !pv.hidden, coverHidden: cover.hidden,
-            menu: { top: m.top, bottom: m.bottom }, feedTop: feed.top, split,
-            fade: { on: cover.hasAttribute("data-fade"), mask: getComputedStyle(cover).maskImage, top: cover.getBoundingClientRect().top, bottom: cover.getBoundingClientRect().bottom },
-            cutBelow: lines.some((l) => l.bottom > seenBottom + 0.5), cutAbove: lines.some((l) => l.top < seenTop - 0.5),
-            // How far the bubble runs past each feed edge: the cut-out must follow it by up to a radius.
-            past: [Math.max(0, seenTop - b.top), Math.max(0, b.bottom - seenBottom)],
-            bands: [parseFloat(sc.getPropertyValue("--menu-band-top")) || 0, parseFloat(sc.getPropertyValue("--menu-band-bottom")) || 0],
-            radii: [sc.borderTopLeftRadius, sc.borderTopRightRadius, sc.borderBottomRightRadius, sc.borderBottomLeftRadius, sc.getPropertyValue("corner-shape")],
-            bubbleRadii: [bs.borderTopLeftRadius, bs.borderTopRightRadius, bs.borderBottomRightRadius, bs.borderBottomLeftRadius, bs.getPropertyValue("corner-shape")],
-            // What the eye sees of the copy: the box less its padding and border.
-            shownHeight: !pv.hidden ? (() => {
-              const ps = getComputedStyle(pv);
-              const inner = pv.getBoundingClientRect().height - ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((t, k) => t + parseFloat(ps[k as "paddingTop"]), 0);
-              return copy ? Math.min(inner, copy.getBoundingClientRect().height) : inner;
-            })() : null,
-            lineH: parseFloat(bs.lineHeight),
-            box: { top: s.top, bottom: s.bottom, left: s.left, right: s.right },
-            seen: { top: Math.max(b.top, feed.top), bottom: Math.min(b.bottom, feed.bottom), left: b.left, right: b.right },
-          };
-        }, rowSel(id));
+        const ls = await sideways(rowSel(id));
         const d = id + " " + JSON.stringify(ls);
-        if (ls.previewed) assert(ls.shownHeight! >= 2 * ls.lineH - 1, "A5 at least two lines " + d);
-        else {
-          // Shown where it is: the cut-out is the bubble as the feed clips it (its own corners, run past
-          // a cut by a band dimmed again), the cut edge fades part way, and the card is neither on the
-          // header nor across a line.
-          for (const k of ["left", "right"] as const) assert(Math.abs(ls.box[k] - ls.seen[k]) <= 1, "A5 in place " + k + " " + d);
-          assert(Math.abs(ls.box.top + ls.bands[0]! - ls.seen.top) <= 1 && Math.abs(ls.box.bottom - ls.bands[1]! - ls.seen.bottom) <= 1, "A5 in place band " + d);
-          assert(ls.bands.every((v) => v >= 0 && v <= parseFloat(ls.bubbleRadii[0]!) + 0.5), "A5 band within a corner radius " + d);
-          // Where the bubble runs on past the feed, so does the cut-out (its corners out of sight):
-          // no square ghost of the bubble's fill around rounded corners drawn at the cut.
-          for (const i of [0, 1] as const) assert(ls.bands[i]! >= Math.min(ls.past[i]!, parseFloat(ls.bubbleRadii[0]!)) - 0.5, "A5 cut-out runs past the cut " + i + " " + d);
-          assert.deepEqual(ls.radii, ls.bubbleRadii, "A5 cut-out keeps the bubble's corners " + d);
-          assert(ls.cutBelow, "A5 the long bubble runs past the feed " + d);
-          assert(ls.fade.on && /gradient/.test(ls.fade.mask) && Math.abs(ls.fade.top - ls.seen.top) <= 1 && Math.abs(ls.fade.bottom - ls.seen.bottom) <= 1, "A5 cut edge fades " + d);
-          assert(ls.menu.top >= ls.feedTop - 0.5, "A5 card off the header " + d);
-          assert.equal(ls.split, 0, "A5 card edge between lines " + d);
+        assert(ls.previewed && !ls.coverHidden && !ls.empty, "A5 a copy from the first words " + d);
+        assert.equal(ls.side, "beside", "A5 card beside the bubble " + d);
+        assert(Math.abs(ls.copyTop! - (ls.box.top + ls.padTop)) <= 1, "A5 copy starts at its first line " + d);
+        for (const k of ["left", "right", "top", "bottom"] as const) assert(Math.abs(ls.hole[k] - ls.box[k]) <= 0.5, "A5 cut-out is the copy " + k + " " + d);
+        // The words never under the card: it sits in the open side's room, clear of the copy and its rim.
+        if (ls.align === "start") {
+          assert(ls.menu.left >= ls.box.right + ls.rim - 0.5, "A5 card right of an agent bubble " + d);
+          assert(Math.abs(ls.box.left - ls.bubble.left) <= 1, "A5 copy keeps the bubble's left edge " + d);
+        } else {
+          assert(ls.menu.right <= ls.box.left - ls.rim + 0.5, "A5 card left of the owner's bubble " + d);
+          assert(Math.abs(ls.box.right - ls.bubble.right) <= 1, "A5 copy keeps the bubble's right edge " + d);
         }
+        assert(ls.menu.left >= ls.dialog.left && ls.menu.right <= ls.dialog.right, "A5 card inside the sheet " + d);
+        assert(ls.menu.top >= ls.feedTop - 0.5 && ls.menu.bottom <= ls.below + 0.5, "A5 card between the header and the composer " + d);
+        assert(Math.abs(ls.menu.top - (ls.box.top - ls.rim)) <= 1, "A5 card top-aligned with the copy " + d);
+        assert(ls.box.top - ls.rim >= ls.feedTop + 15.5 && ls.box.bottom + ls.rim <= ls.below - 15.5, "A5 copy between the margins " + d);
+        assert.deepEqual(ls.radii, ls.bubbleRadii, "A5 copy keeps the bubble's corners " + d);
+        assert.deepEqual(ls.holeRadii, ls.bubbleRadii, "A5 cut-out keeps the bubble's corners " + d);
+        // The real bubble's visible part is covered over its whole width (the copy may be narrower).
+        assert(Math.abs(ls.cover.left - ls.bubble.left) <= 0.5 && Math.abs(ls.cover.right - ls.bubble.right) <= 0.5, "A5 cover spans the bubble " + d);
+        assert(Math.abs(ls.cover.top - Math.max(ls.bubble.top, ls.feedTop)) <= 0.5 && Math.abs(ls.cover.bottom - Math.min(ls.bubble.bottom, ls.feedBottom)) <= 0.5, "A5 cover on the bubble " + d);
+        if (long) {
+          // The full height: from the top margin, cut no more than a line short of the bottom margin.
+          assert(ls.box.top - ls.rim - ls.feedTop <= 18.5, "A5 long copy from the top margin " + d);
+          assert(ls.below - (ls.box.bottom + ls.rim) <= 18.5 + ls.lineH, "A5 long copy uses the height " + d);
+          assert(ls.shownLines >= 2, "A5 at least two lines " + d);
+          assert.equal(ls.sliced, 0, "A5 cut between lines " + d);
+          assert(ls.cut && /gradient/.test(ls.mask) && ls.fade > 0 && ls.fade <= ls.lineH + 0.5, "A5 only the last line fades " + d);
+        } else assert(!ls.cut && ls.sliced === 0, "A5 a short copy whole " + d);
+        await page.keyboard.press("Escape");
+      }
+      // Too small even for a two-line copy: no copy, no cut-out; only the card, centred on the dim.
+      await page.setViewportSize({ width: 852, height: 300 });
+      await page.waitForTimeout(150);
+      for (const id of [LONG, M1, OWNER_OLD]) {
+        await center(page, id);
+        await openViaTrigger(page, id);
+        await page.waitForTimeout(50);
+        const ls = await sideways(rowSel(id));
+        const d = id + " 852x300 " + JSON.stringify(ls);
+        assert(!ls.previewed && ls.coverHidden && ls.empty, "A5 only the card " + d);
+        assert.equal(ls.side, "over", "A5 card over the dim " + d);
+        assert(Math.abs((ls.menu.left + ls.menu.right) / 2 - (ls.dialog.left + ls.dialog.right) / 2) <= 1, "A5 card centred " + d);
+        assert(ls.menu.top >= 0 && ls.menu.bottom <= ls.vh, "A5 card on screen " + d);
+        assert(ls.hole.right - ls.hole.left <= 0.5 && ls.hole.bottom - ls.hole.top <= 0.5, "A5 no cut-out " + d);
         await page.keyboard.press("Escape");
       }
       await page.setViewportSize({ width: 390, height: 852 });
-      pass("A5", "852x390: two lines or in place (own corners, faded cut, card off the header and between lines); release runs nothing");
+      pass("A5", "852x390: card beside the bubble (agent right, owner left), off the words, top-aligned with a first-words copy using the height (cut between lines, last line faded, corners kept); 852x300: only the card, centred; release runs nothing");
     }
     assert(landedOnCard > 0, "A1 at least one release landed on the card (the case that used to run an item) " + landedOnCard);
     await cdp.detach();
