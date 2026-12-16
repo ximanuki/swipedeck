@@ -1,0 +1,155 @@
+/* Item #406 polish, shared by the agent chat (#agentDialog .is-md) and the card original / reader /
+   history detail (same renderer): scroll-edge fades, GFM task boxes and the <details> fold.
+   Marks use currentColor or the accent, so they keep the text's contrast on all 16 variants. */
+
+/* Fade the side of a code block or table that still has more to scroll to (markdown.ts sets
+   data-overflow on the frame). The mask sits on the scroller, so the frame's border stays whole. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="end"] > .md-scroll {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 2.4em);
+  mask-image: linear-gradient(to left, transparent, #000 2.4em);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="start"] > .md-scroll {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em);
+  mask-image: linear-gradient(to right, transparent, #000 2.4em);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="both"] > .md-scroll {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
+}
+
+/* GFM task list: a checkbox look in the bullet's place (no bullet). It hangs in the list gutter,
+   so wrapped lines still line up with the first. Checked = filled with the check cut out. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) li.md-task {
+  list-style: none;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-task-box {
+  --md-task-ink: var(--chat-accent, var(--ink-primary));
+  display: inline-block;
+  box-sizing: border-box;
+  width: 1.05em;
+  height: 1.05em;
+  margin-inline: -1.4em .35em;
+  vertical-align: -.16em;
+  border: 1.5px solid color-mix(in srgb, currentColor 72%, transparent);
+  border-radius: calc(4px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-task-box { --md-task-ink: var(--ink-primary) }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-task-box[data-checked="true"] {
+  background: var(--md-task-ink);
+  border-color: var(--md-task-ink);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M0 0h16v16H0zM6.5 12.3 2.8 8.6l1.5-1.5 2.2 2.2 5.2-5.2 1.5 1.5z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M0 0h16v16H0zM6.5 12.3 2.8 8.6l1.5-1.5 2.2 2.2 5.2-5.2 1.5 1.5z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+}
+
+/* <details>: a framed fold with a chevron that turns down when open. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details {
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-details { margin: .65em 0 }
+:is(#origBody, #readerBody, #historyDetailBody) .md-details:last-child { margin-bottom: 0 }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-summary {
+  display: flex;
+  align-items: center;
+  gap: .6em;
+  padding: .55em .85em;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 680;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  -webkit-tap-highlight-color: transparent;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-summary::-webkit-details-marker { display: none }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details-mark {
+  flex: none;
+  box-sizing: border-box;
+  width: .52em;
+  height: .52em;
+  margin-inline: .08em .04em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform .16s ease;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details[open] > .md-summary {
+  border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details[open] > .md-summary > .md-details-mark {
+  transform: translateY(-.12em) rotate(45deg);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-summary-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details-body {
+  padding: .65em .85em .75em;
+}
+#agentDialog .is-md .md-details-body > * + * { margin-block-start: .72em }
+:is(#origBody, #readerBody, #historyDetailBody) .md-details-body > :first-child { margin-top: 0 }
+:is(#origBody, #readerBody, #historyDetailBody) .md-details-body > :last-child { margin-bottom: 0 }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details-mark { transition: none }
+}
+
+/* Sharp 0px geometry on the retro themes (8-Bit & Terminal), like the other Markdown surfaces. */
+html:is([data-design="eight"], [data-design="terminal"]) :is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) :is(.md-details, .md-task-box) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Image syntax: never loaded, drawn as a link with a small picture mark (currentColor). */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-image-mark {
+  display: inline-block;
+  width: 1.05em;
+  height: 1.05em;
+  margin-inline-end: .22em;
+  vertical-align: -.17em;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1 2.5h14v11H1zM2.6 4.1v7.8h10.8V4.1zM3.6 11l2.9-3.4 2.1 2.3 1.5-1.5L13 11z'/%3E%3Ccircle cx='10.7' cy='6.2' r='1.2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1 2.5h14v11H1zM2.6 4.1v7.8h10.8V4.1zM3.6 11l2.9-3.4 2.1 2.3 1.5-1.5L13 11z'/%3E%3Ccircle cx='10.7' cy='6.2' r='1.2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* GFM footnotes: superscript numbers in the text, the definitions numbered at the end. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-fn-ref {
+  font-size: .72em;
+  font-weight: 700;
+  line-height: 0;
+  vertical-align: super;
+  margin-inline: .1em .05em;
+  color: var(--chat-accent, var(--ink-primary));
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-fn-ref { color: var(--ink-primary) }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-footnotes {
+  padding-top: .55em;
+  border-top: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  font-size: .9em;
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-footnotes { margin-top: .85em }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-footnote-list {
+  margin: 0;
+  padding-inline-start: 1.6em;
+  list-style: decimal;
+}
+#agentDialog .is-md .md-footnote { white-space: pre-line }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-footnote + .md-footnote { margin-top: .2em }
+
+/* Orca's automatic resume after a usage limit: one small muted line, not the English prompt. */
+#agentDialog .thread-recent .thread-auto {
+  margin-block: 4px 2px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}

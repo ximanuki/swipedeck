@@ -50,12 +50,25 @@ export interface AgentThread {
   messages: ChatMessage[];
   history: HistoryRecord[];
   /** A preview from the selected chat, not proof that a particular send was read. */
-  recent?: { asked?: string; said?: string; at: number };
+  recent?: {
+    asked?: string;
+    said?: string;
+    at: number;
+    /** The chat's latest prompt was Orca's own automatic resume, drawn as one muted line. */
+    auto?: "resume";
+    /** Orca cut `said` at its preview length: drawn with an ellipsis and no mark left open. */
+    saidCut?: true;
+  };
   /** True while the selected chat is actively generating a reply for our sent message. */
   working?: boolean;
   unavailable?: boolean;
 }
 
+/**
+ * Orca's own preview length for a chat's last prompt and reply (`bot chats` `lastAsked` /
+ * `lastSaid`): it keeps this many UTF-16 units (one fewer rather than split a surrogate pair).
+ */
+export const ORCA_PREVIEW_CHARS = 280;
 export const PREVIEW_ASKED_MAX = 800;
 export const PREVIEW_SAID_MAX = 1000;
 export const PREVIEW_ORDER_TOLERANCE_MS = 2000;
@@ -64,6 +77,18 @@ export const POLL_IDLE_MS = 12500;
 
 export function normPreview(value: string, max: number): string {
   return value.replace(/[\x00-\x1F\x7F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/**
+ * Orca's own prompt when a usage limit resets: a `user` message with no sender, carrying exactly
+ * this text. Orca recognises it only by the exact text, and so does SWIPEDECK: nothing looser, so a
+ * person's own words are never hidden.
+ */
+export const ORCA_RESUME_PROMPT =
+  "Continue where you left off. Retry with the same models you were using, including for subagents.";
+
+export function isOrcaResumePrompt(value: string | undefined | null): boolean {
+  return typeof value === "string" && value.replace(/\r\n?/g, "\n").trim() === ORCA_RESUME_PROMPT;
 }
 
 export function isMailHeaderPreview(value: string): boolean {
@@ -81,6 +106,33 @@ export function matchesMessagePreview(messages: readonly Pick<ChatMessage, "text
     const minPrefix = Math.min(20, target.length, hay.length);
     return minPrefix >= 20 && (hay.startsWith(target) || target.startsWith(hay));
   });
+}
+
+/**
+ * Whether a bubble already holds the bot's latest reply preview (Orca's `lastSaid`). That preview is
+ * only the last of a turn's replies, flattened and cut at a fixed length, so besides the usual match
+ * from the start it also counts when it appears later inside a bubble (at least 20 characters).
+ */
+export function saidShownIn(messages: readonly Pick<ChatMessage, "text">[], said: string): boolean {
+  if (matchesMessagePreview(messages, said, PREVIEW_SAID_MAX)) return true;
+  const needle = normPreview(said, PREVIEW_SAID_MAX).replace(/(?:\u2026|\.{3})$/, "").trimEnd();
+  if ([...needle].length < 20) return false;
+  return messages.some((m) => normPreview(m.text, Number.POSITIVE_INFINITY).includes(needle));
+}
+
+/**
+ * What the "recent conversation" preview shows for the prompt: the asked text (unless it is Orca
+ * mail, already a bubble, or Orca's automatic resume) and whether to add the muted resume line.
+ * The resume counts only by its exact text and only when the owner did not send it from here.
+ */
+export function recentAskedView(
+  recent: { asked?: string; auto?: "resume" },
+  messages: readonly Pick<ChatMessage, "text">[],
+): { asked: string | null; autoResume: boolean } {
+  const resumeAsked = !!recent.asked && isOrcaResumePrompt(recent.asked) && !messages.some((m) => isOrcaResumePrompt(m.text));
+  const asked = recent.asked && !resumeAsked && !isMailHeaderPreview(recent.asked) &&
+    !matchesMessagePreview(messages, recent.asked, PREVIEW_ASKED_MAX) ? recent.asked : null;
+  return { asked, autoResume: recent.auto === "resume" || resumeAsked };
 }
 
 export function shouldShowRecentFirst(recentAt: number, messages: readonly Pick<ChatMessage, "at">[]): boolean {

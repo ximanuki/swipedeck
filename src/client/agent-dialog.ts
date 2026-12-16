@@ -1,11 +1,9 @@
 import {
   CHAT_TEXT_MAX,
-  isMailHeaderPreview,
-  matchesMessagePreview,
   nextPollDelayMs,
   POLL_ACTIVE_MS,
-  PREVIEW_ASKED_MAX,
-  PREVIEW_SAID_MAX,
+  recentAskedView,
+  saidShownIn,
   shouldShowRecentFirst,
   type AgentThread,
   type ChatAttachment,
@@ -95,6 +93,8 @@ export function bubble(
     if (message.role === "agent") {
       body.classList.add("is-md");
       renderMarkdownBlock(body, message.text, { chat: true });
+      // A reply with a table, code or a fold takes the full feed width, so less has to scroll.
+      if (body.querySelector(".md-scroll-frame, .md-details")) row.classList.add("is-wide");
     } else {
       body.textContent = message.text;
     }
@@ -607,15 +607,21 @@ export function initAgentDialog(d: DialogOptions) {
         if (!recent) return;
         const latest = text("thread-recent","");
         latest.append(text("thread-meta",t("chat.preview")+" · "+formatAnsweredAt(recent.at)));
-        if (recent.asked && !isMailHeaderPreview(recent.asked) && !matchesMessagePreview(messages, recent.asked, PREVIEW_ASKED_MAX)) {
-          latest.append(text("thread-subject",recent.asked));
+        // Orca's automatic resume (exact text, and not something the owner sent here) is one muted
+        // line, never the English prompt itself. The server already swaps it; this guards old data.
+        const view = recentAskedView(recent, messages);
+        if (view.asked) latest.append(text("thread-subject", view.asked));
+        if (view.autoResume) {
+          const auto = text("thread-auto", t("chat.autoResume"));
+          auto.setAttribute("data-testid", "chat-auto-resume");
+          latest.append(auto);
         }
-        if (recent.said && !matchesMessagePreview(messages, recent.said, PREVIEW_SAID_MAX)) {
+        if (recent.said && !saidShownIn(messages, recent.said)) {
           // The bot's own words: the same safe inline Markdown as its reply bubbles.
           const said = document.createElement("div");
           said.className = "thread-answer is-md";
           said.dir = "auto";
-          renderChatPreview(said, recent.said);
+          renderChatPreview(said, recent.said, { cut: recent.saidCut === true });
           latest.append(said);
         }
         if (latest.childElementCount > 1) content.append(latest);

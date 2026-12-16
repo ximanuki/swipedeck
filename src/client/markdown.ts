@@ -2,6 +2,7 @@
 // Builds DOM strictly via document.createElement / createTextNode (NEVER innerHTML or insertAdjacentHTML).
 
 import { sanitizeHttpUrl, trimUrlTail } from "../shared/links";
+import { t } from "./i18n";
 
 const ESCAPABLE = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "|", "~", "<", ">"]);
 // Test the original token before URL parsing can silently strip controls.
@@ -36,6 +37,18 @@ const UNDERSCORE_OPEN_PREV_RE = /[\s([（「『【〈《"']/;
 const UNDERSCORE_CLOSE_NEXT_RE = /[\s.,;:!?)\]）」「』】〉》、。"'/]/;
 const BARE_URL_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/iy;
 const ITEM_REF_RE = /item:(\d+)\b/y;
+
+const FOOTNOTE_REF_RE = /\[\^([^\]\s^[]{1,32})\]/y;
+const FOOTNOTE_DEF_RE = /^ {0,3}\[\^([^\]\s^[]{1,32})\]:[ \t]?(.*)$/;
+
+/** Footnotes of the block being rendered: definitions by label, numbered in order of first use. */
+interface Footnotes {
+  defs: Map<string, string>;
+  order: string[];
+  number(label: string): number;
+}
+// Set only while renderMarkdownBlock runs (synchronous), so inline-only surfaces never see it.
+let footnotes: Footnotes | null = null;
 
 const MAX_INLINE_DEPTH = 6;
 const MAX_BLOCK_DEPTH = 8;
@@ -566,6 +579,54 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
       continue;
     }
 
+    // 3b. Footnote reference "[^label]" (block rendering only): a defined label becomes a superscript
+    // number; an undefined numeric one ("[^1]") is just its number. Others stay as written.
+    if (ch === "[" && text[i + 1] === "^" && footnotes) {
+      FOOTNOTE_REF_RE.lastIndex = i;
+      const ref = FOOTNOTE_REF_RE.exec(text);
+      if (ref && text[i + ref[0].length] !== "(") {
+        const n = footnotes.number(ref[1]!);
+        if (n) {
+          const sup = document.createElement("sup");
+          sup.className = "md-fn-ref";
+          sup.setAttribute("aria-label", t("markdown.footnoteRef", { n }));
+          sup.textContent = String(n);
+          pushNode(sup);
+          i += ref[0].length;
+          continue;
+        }
+        if (/^\d{1,4}$/.test(ref[1]!)) {
+          buf += ref[1]!;
+          i += ref[0].length;
+          continue;
+        }
+      }
+    }
+
+    // 3a. Image syntax "![alt](https://...)": no external image is ever loaded. A safe target becomes
+    // an ordinary link (labelled by its alt text, or the URL); anything else falls through to 3.
+    if (ch === "!" && text[i + 1] === "[" && tables) {
+      const link = matchMarkdownLink(text, i + 1, tables);
+      const safeHref = link && !ITEM_LINK_RE.test(link.target) ? markdownHref(link.target) : null;
+      if (link && safeHref) {
+        const labelText = link.label.trim();
+        const a = makeSafeLink(safeHref, (anchor) => {
+          // A small picture mark, named "画像" / "Image" for screen readers, before the label.
+          const mark = document.createElement("span");
+          mark.className = "md-image-mark";
+          mark.setAttribute("role", "img");
+          mark.setAttribute("aria-label", t("markdown.image"));
+          anchor.appendChild(mark);
+          if (labelText) renderInlineInto(anchor, labelText, { allowLinks: false, depth: depth + 1 });
+          else anchor.appendChild(document.createTextNode(safeHref));
+        });
+        a.classList.add("md-image-link");
+        pushNode(a);
+        i = link.end;
+        continue;
+      }
+    }
+
     // 3. Markdown links & Orca item links: [label](target)
     if (ch === "[" && tables) {
       const link = matchMarkdownLink(text, i, tables);
@@ -759,15 +820,56 @@ function dropCutLinks(s: string): string {
   return text;
 }
 
+/** Backtick count of a code span left open at the end of `s` (0 when every span closes). */
+function openCodeTicks(s: string): number {
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === "\\" && i + 1 < s.length) {
+      i += 2;
+      continue;
+    }
+    if (s[i] === "`") {
+      const ticks = runLength(s, i, "`");
+      const close = findClosingBackticks(s, i + ticks, ticks);
+      if (close === -1) return ticks;
+      i = close + ticks;
+      continue;
+    }
+    i++;
+  }
+  return 0;
+}
+
+const CUT_MARK_RE = /\*\*|~~/g;
+
+/**
+ * Ends a preview Orca cut at its fixed length: an ellipsis marks the cut, and a bold, strike or code
+ * span the cut left open is closed after it, so its words keep their style and no stray `**` or
+ * backtick shows. A lone `*` or `~` at the very end (half of a cut pair) is dropped.
+ */
+function closeCutPreview(s: string): string {
+  let text = s.trimEnd();
+  if (!text) return text;
+  const ticks = openCodeTicks(text);
+  if (ticks) return text + "\u2026" + "`".repeat(ticks);
+  if (/[^*~][*~]$|^[*~]$/.test(text)) text = text.slice(0, -1).trimEnd();
+  const open: string[] = [];
+  for (const m of maskInlineCode(text).matchAll(CUT_MARK_RE)) {
+    if (open.at(-1) === m[0]) open.pop();
+    else open.push(m[0]);
+  }
+  return text + "\u2026" + open.reverse().join("");
+}
+
 /**
  * Renders a bot's one-line chat preview: Orca's `lastSaid`, already flattened to a single line and
- * cut at a fixed length, often mid-token and at either end. Inline Markdown only (bold, code, links,
- * item chips) with exactly the reply bubbles' rules, so a `**` or backtick whose partner was cut off
- * stays as a visible character. Only heading markers and the syntax of a cut link are dropped.
+ * often cut mid-token at either end. Inline Markdown only (bold, code, links, item chips) with exactly
+ * the reply bubbles' rules. Heading markers and the syntax of a cut link are dropped; when `cut` says
+ * Orca cut the end, the preview ends with an ellipsis and closes what the cut left open.
  */
-export function renderChatPreview(parent: HTMLElement, raw: string): void {
-  const text = String(raw ?? "").replace(/\r\n?/g, "\n");
-  renderInlineInto(parent, dropCutLinks(dropHeadingMarkers(text)), { chat: true });
+export function renderChatPreview(parent: HTMLElement, raw: string, opts: { cut?: boolean } = {}): void {
+  const text = dropCutLinks(dropHeadingMarkers(String(raw ?? "").replace(/\r\n?/g, "\n")));
+  renderInlineInto(parent, opts.cut ? closeCutPreview(text) : text, { chat: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -911,6 +1013,7 @@ function isBlockStart(lines: string[], idx: number): boolean {
   const list = matchListLine(line);
   if (list && list.indent <= 3) return true;
   if (isTableStart(lines, idx)) return true;
+  if (DETAILS_OPEN_RE.test(line)) return true;
   return false;
 }
 
@@ -956,22 +1059,59 @@ function parseFencedCode(
   }
 
   const pre = document.createElement("pre");
-  pre.className = "orig-md-pre";
+  pre.className = "orig-md-pre md-scroll";
   if (lang) pre.dataset.lang = lang;
   const code = document.createElement("code");
   code.textContent = codeLines.join("\n");
   pre.appendChild(code);
 
+  // The frame carries the border and the language label; only the <pre> inside scrolls sideways.
+  const wrap = document.createElement("div");
+  wrap.className = "orig-md-codeblock md-scroll-frame";
   if (lang) {
-    const wrap = document.createElement("div");
-    wrap.className = "orig-md-codeblock";
     const badge = document.createElement("div");
     badge.className = "orig-md-code-lang";
     badge.textContent = lang;
-    wrap.append(badge, pre);
-    return { node: wrap, nextIdx: i };
+    wrap.append(badge);
   }
-  return { node: pre, nextIdx: i };
+  wrap.append(pre);
+  watchScroll(wrap, pre, code);
+  return { node: wrap, nextIdx: i };
+}
+
+/**
+ * Marks `frame` with where hidden content remains in `scroller` (data-overflow = none | end | start
+ * | both), so CSS can fade the edge that has more to scroll to. Updated on scroll and on resize of
+ * the scroller or its content (fonts, a <details> opening, rotation).
+ */
+function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLElement): void {
+  frame.dataset.overflow = "none";
+  const update = () => {
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    const at = Math.abs(scroller.scrollLeft);
+    const state = max <= 1 ? "none" : at <= 1 ? "end" : at >= max - 1 ? "start" : "both";
+    if (frame.dataset.overflow !== state) frame.dataset.overflow = state;
+  };
+  scroller.addEventListener("scroll", update, { passive: true });
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    observer.observe(content);
+  }
+}
+
+// GFM task list item: "- [ ] todo" / "- [x] done" (the marker needs a space and some text after it).
+const TASK_RE = /^\[([ xX])\][ \t]+(\S.*)$/;
+
+/** A checkbox look for a task item: not focusable or clickable, state exposed to assistive tech. */
+function taskBox(checked: boolean): HTMLSpanElement {
+  const box = document.createElement("span");
+  box.className = "md-task-box";
+  box.dataset.checked = String(checked);
+  box.setAttribute("role", "checkbox");
+  box.setAttribute("aria-checked", String(checked));
+  box.setAttribute("aria-disabled", "true");
+  return box;
 }
 
 function parseList(
@@ -1009,8 +1149,13 @@ function parseList(
 
     const li = document.createElement("li");
     li.className = "orig-md-li";
-    const textLines: string[] = [item.content];
+    const task = TASK_RE.exec(item.content);
+    const textLines: string[] = [task ? task[2]! : item.content];
     let flushedOnce = false;
+    if (task) {
+      li.classList.add("md-task");
+      li.dataset.checked = String(task[1] !== " ");
+    }
 
     const flushText = () => {
       if (textLines.length === 0) return;
@@ -1018,6 +1163,12 @@ function parseList(
         const span = document.createElement("span");
         span.className = "orig-md-li-body";
         renderInlineLines(span, textLines, chat);
+        if (task) {
+          span.classList.add("md-task-label");
+          const box = taskBox(task[1] !== " ");
+          box.setAttribute("aria-label", span.textContent ?? "");
+          li.appendChild(box);
+        }
         li.appendChild(span);
         flushedOnce = true;
       } else {
@@ -1121,6 +1272,84 @@ function parseList(
   return { node: listEl, nextIdx: i };
 }
 
+// A table column whose every cell (the header too) is at most this many characters long is sized
+// to its content and never wraps: a number, a status or a name. Longer columns keep a minimum width.
+const SHORT_CELL = 8;
+
+// <details> is the only HTML drawn as itself, and only in this exact shape, each tag on a line of
+// its own or together on one line:
+//   <details>                      <details><summary>Title</summary>
+//   <summary>Title</summary>       Body (Markdown)
+//   Body (Markdown)                </details>
+//   </details>
+// Attributes on either tag are accepted but never copied. Anything else (no closing tag, no
+// <summary> first, an empty title, or nesting deeper than MAX_DETAILS_DEPTH) stays as text.
+const DETAILS_OPEN_RE = /^ {0,3}<details(?:\s[^<>]*)?>(.*)$/i;
+const DETAILS_CLOSE = "</details>";
+const SUMMARY_RE = /^\s*<summary(?:\s[^<>]*)?>(.*?)<\/summary>(.*)$/i;
+const MAX_DETAILS_DEPTH = 2;
+
+function isDetailsClose(line: string): boolean {
+  return line.trimEnd().toLowerCase().endsWith(DETAILS_CLOSE);
+}
+
+/** The text before a line's closing `</details>`. */
+function beforeDetailsClose(line: string): string {
+  const t = line.trimEnd();
+  return t.slice(0, t.length - DETAILS_CLOSE.length);
+}
+
+/**
+ * Pairs each `<details>` line with its closing line in one pass (a stack, so nested pairs match
+ * inside out), skipping fenced code. Unpaired openers are left out.
+ */
+function detailsPairs(lines: string[]): Map<number, number> {
+  const pairs = new Map<number, number>();
+  const open: number[] = [];
+  let fence: { ch: string; len: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const exp = expandLeadingIndent(line);
+    if (fence) {
+      const t = exp.trim();
+      if (t.length >= fence.len && t === fence.ch.repeat(t.length)) fence = null;
+      continue;
+    }
+    const f = exp.match(FENCE_OPEN_RE);
+    if (f && f[1]!.length <= 3) {
+      fence = { ch: f[2]![0]!, len: f[2]!.length };
+      continue;
+    }
+    const opens = DETAILS_OPEN_RE.exec(line);
+    if (opens) {
+      if (isDetailsClose(opens[1]!)) pairs.set(i, i);
+      else open.push(i);
+    } else if (isDetailsClose(line) && open.length) {
+      pairs.set(open.pop()!, i);
+    }
+  }
+  return pairs;
+}
+
+/** Splits a paired `<details>` (lines `start`..`end`) into its summary and body, or null if malformed. */
+function parseDetails(lines: string[], start: number, end: number): { summary: string; body: string[] } | null {
+  const rest = DETAILS_OPEN_RE.exec(lines[start]!)![1]!;
+  const inner = start === end
+    ? [beforeDetailsClose(rest)]
+    : [rest, ...lines.slice(start + 1, end), beforeDetailsClose(lines[end]!)];
+  let k = 0;
+  while (k < inner.length && isBlank(inner[k]!)) k++;
+  const m = k < inner.length ? SUMMARY_RE.exec(inner[k]!) : null;
+  if (!m || !m[1]!.trim()) return null;
+  return { summary: m[1]!.trim(), body: [m[2]!, ...inner.slice(k + 1)] };
+}
+
+function detailsDepth(el: HTMLElement): number {
+  let n = 0;
+  for (let e: HTMLElement | null = el; e; e = e.parentElement) if (e.tagName === "DETAILS") n++;
+  return n;
+}
+
 function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, chat: boolean): void {
   if (depth >= MAX_BLOCK_DEPTH) {
     const p = document.createElement("p");
@@ -1130,6 +1359,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, c
     return;
   }
 
+  let pairs: Map<number, number> | null = null;
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
@@ -1197,12 +1427,14 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, c
       table.className = "orig-md-table";
       const thead = document.createElement("thead");
       const hRow = document.createElement("tr");
+      const columns: HTMLElement[][] = tbl.header.map(() => []);
       tbl.header.forEach((cell, colIdx) => {
         const th = document.createElement("th");
         const align = tbl.aligns[colIdx];
         if (align) th.style.textAlign = align;
         renderInlineInto(th, cell, { chat });
         hRow.appendChild(th);
+        columns[colIdx]!.push(th);
       });
       thead.appendChild(hRow);
       table.appendChild(thead);
@@ -1223,14 +1455,57 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, c
           if (align) td.style.textAlign = align;
           renderInlineInto(td, cells[colIdx] ?? "", { chat });
           tr.appendChild(td);
+          columns[colIdx]!.push(td);
         }
         tbody.appendChild(tr);
         i++;
       }
       if (tbody.childNodes.length > 0) table.appendChild(tbody);
+      // A short column (a number, a status or a name) takes only its content's width, on one line,
+      // so the longer columns get the room. With one column there is nothing to give room to.
+      if (tbl.header.length > 1) {
+        columns.forEach((cells, colIdx) => {
+          if (!cells.every(cell => [...(cell.textContent ?? "")].length <= SHORT_CELL)) return;
+          for (const cell of cells) cell.classList.add("md-col-short");
+          if (colIdx === 0) table.classList.add("md-table-short-first");
+        });
+      }
+      // The frame carries the border; only the wrap inside scrolls sideways, with a fade at the edge.
+      const frame = document.createElement("div");
+      frame.className = "md-scroll-frame md-table-frame";
+      wrap.classList.add("md-scroll");
       wrap.appendChild(table);
-      parent.appendChild(wrap);
+      frame.appendChild(wrap);
+      watchScroll(frame, wrap, table);
+      parent.appendChild(frame);
       continue;
+    }
+
+    // 5b. <details><summary>…</summary>…</details>: the one HTML form drawn as itself (see parseDetails).
+    if (DETAILS_OPEN_RE.test(line)) {
+      pairs ??= detailsPairs(lines);
+      const close = pairs.get(i);
+      const parts = close === undefined ? null : parseDetails(lines, i, close);
+      if (parts && detailsDepth(parent) < MAX_DETAILS_DEPTH) {
+        const details = document.createElement("details");
+        details.className = "md-details";
+        const summary = document.createElement("summary");
+        summary.className = "md-summary";
+        const mark = document.createElement("span");
+        mark.className = "md-details-mark";
+        mark.setAttribute("aria-hidden", "true");
+        const label = document.createElement("span");
+        label.className = "md-summary-text";
+        renderInlineInto(label, parts.summary, { chat });
+        summary.append(mark, label);
+        const body = document.createElement("div");
+        body.className = "md-details-body";
+        details.append(summary, body);
+        parent.appendChild(details);
+        renderBlocksInto(body, parts.body, depth + 1, chat);
+        i = close! + 1;
+        continue;
+      }
     }
 
     // 6. Lists (unordered & ordered, arbitrarily nested)
@@ -1256,9 +1531,94 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, c
   }
 }
 
+/**
+ * Takes GFM footnote definitions ("[^1]: text", with lines indented 4+ spaces continuing it) out of
+ * the top-level lines, outside fenced code. A removed line becomes blank so blocks stay apart. Only
+ * the first definition of a label is taken; a repeated one stays as text.
+ */
+function takeFootnotes(lines: string[]): Map<string, string> {
+  const defs = new Map<string, string>();
+  let fence: { ch: string; len: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const exp = expandLeadingIndent(lines[i]!);
+    if (fence) {
+      const trimmed = exp.trim();
+      if (trimmed.length >= fence.len && trimmed === fence.ch.repeat(trimmed.length)) fence = null;
+      continue;
+    }
+    const f = exp.match(FENCE_OPEN_RE);
+    if (f && f[1]!.length <= 3) {
+      fence = { ch: f[2]![0]!, len: f[2]!.length };
+      continue;
+    }
+    const m = FOOTNOTE_DEF_RE.exec(lines[i]!);
+    if (!m) continue;
+    const key = m[1]!.toLowerCase();
+    if (defs.has(key)) {
+      // A repeated definition stays exactly as written: escape its "[" so it is not a reference.
+      const at = lines[i]!.indexOf("[");
+      lines[i] = lines[i]!.slice(0, at) + "\\" + lines[i]!.slice(at);
+      continue;
+    }
+    const body = [m[2]!];
+    lines[i] = "";
+    while (i + 1 < lines.length && !isBlank(lines[i + 1]!) && leadingSpaces(lines[i + 1]!) >= 4) {
+      body.push(lines[++i]!.trim());
+      lines[i] = "";
+    }
+    defs.set(key, body.join("\n").trim());
+  }
+  return defs;
+}
+
+/** The numbered footnote list at the end of a block, each definition through the inline renderer. */
+function renderFootnotes(parent: HTMLElement, notes: Footnotes, chat: boolean): void {
+  // Definitions nobody refers to still show (after the referenced ones), so no text is lost.
+  for (const key of notes.defs.keys()) notes.number(key);
+  const section = document.createElement("div");
+  section.className = "md-footnotes";
+  section.setAttribute("role", "note");
+  section.setAttribute("aria-label", t("markdown.footnotes"));
+  const list = document.createElement("ol");
+  list.className = "md-footnote-list";
+  for (let k = 0; k < notes.order.length; k++) {
+    const li = document.createElement("li");
+    li.className = "md-footnote";
+    renderInlineInto(li, notes.defs.get(notes.order[k]!) ?? "", { chat, brElements: !chat });
+    list.appendChild(li);
+  }
+  section.appendChild(list);
+  parent.appendChild(section);
+}
+
 /** Renders block-level + inline Markdown into `parent` (strictly DOM APIs, zero innerHTML). */
 export function renderMarkdownBlock(parent: HTMLElement, raw: string, { chat = false } = {}): void {
   const text = String(raw ?? "").replace(/\r\n?/g, "\n");
   if (!text.trim()) return;
-  renderBlocksInto(parent, text.split("\n"), 0, chat);
+  const lines = text.split("\n");
+  const defs = text.includes("[^") ? takeFootnotes(lines) : new Map<string, string>();
+  const order: string[] = [];
+  const numbers = new Map<string, number>();
+  const outer = footnotes;
+  footnotes = {
+    defs,
+    order,
+    number(label) {
+      const key = label.toLowerCase();
+      if (!defs.has(key)) return 0;
+      let n = numbers.get(key);
+      if (!n) {
+        order.push(key);
+        n = order.length;
+        numbers.set(key, n);
+      }
+      return n;
+    },
+  };
+  try {
+    renderBlocksInto(parent, lines, 0, chat);
+    if (defs.size) renderFootnotes(parent, footnotes, chat);
+  } finally {
+    footnotes = outer;
+  }
 }
