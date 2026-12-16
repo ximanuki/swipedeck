@@ -11,6 +11,8 @@ import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
 import { composeBotActivity, parseWorktreePsActivity, type ParsedBotActivity, type RawBotWorkItem, type RawWorktreePsRow } from "./rail-motion";
 import { cleanActiveWorkText } from "./summary";
+import type { OrcaPendingCard, OrcaPendingSnapshot } from "./notify/hub";
+import type { FingerprintOptions } from "./providers/types";
 import {
   applyAskToCard,
   buildDecisionMessage,
@@ -497,18 +499,24 @@ function botsSignature(bots: readonly BotStatus[]): string {
   return JSON.stringify(bots.map((b) => [b.id, b.name, b.paused]));
 }
 
-type PendingObserver = (ids: ReadonlyMap<string, ReadonlySet<string> | null>) => void;
-type HistoryKey = { revision: string; id: string | null };
+type PendingObserver = (snapshot: OrcaPendingSnapshot) => void;
+/** Per item: the revision (lastEventId) a history lookup was made for and the pending ask it found. */
+type PendingHistoryKey = { revision: string; card: OrcaPendingCard | null };
 
 export class OrcaAdapter {
   private pendingObserver?: PendingObserver;
-  private historyKeys = new Map<string, HistoryKey>();
+  private pendingHistory = new Map<string, PendingHistoryKey>();
 
-  /** Only pending identities, never bot activity, titles or message text. */
-  get onPendingSnapshot(): PendingObserver | undefined { return this.pendingObserver; }
-  set onPendingSnapshot(value: PendingObserver | undefined) {
+  /**
+   * Notification hub observer (#411): receives, on every fingerprint poll, each bot's pending asks
+   * (ids, owner name and item title only; never message text or media). Unset = no extra work.
+   */
+  get onPendingCards(): PendingObserver | undefined {
+    return this.pendingObserver;
+  }
+  set onPendingCards(value: PendingObserver | undefined) {
     this.pendingObserver = value;
-    this.historyKeys.clear();
+    this.pendingHistory.clear();
   }
   private liveBots = new Set<string>();
   /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
@@ -936,24 +944,28 @@ export class OrcaAdapter {
     }
   }
 
-  // Older Orca lists omit the active ask ID. A new lastEventId can be a
-  // comment, answer or new ask. Resolve it with the same history rule used
-  // when answering, and reuse the result while that revision is unchanged.
-  private async pushIdentities(bot: string, list: RawItemList, next: Map<string, HistoryKey>): Promise<Set<string>> {
-    const ids = new Set<string>();
+  /**
+   * The pending asks of one bot's needs-you list, for the notification hub. An item whose list entry
+   * carries the active ask id costs nothing extra. Older Orca lists omit it: a new `lastEventId` may
+   * be a comment, an answer or a new ask, so the item history is read with the same rule used when
+   * answering, and the result is reused while that revision is unchanged.
+   */
+  private async pendingCardsOf(bot: string, list: RawItemList, next: Map<string, PendingHistoryKey>): Promise<OrcaPendingCard[]> {
+    const out: OrcaPendingCard[] = [];
     for (const item of list.items ?? []) {
       const n = Number(item.number);
       if (!Number.isInteger(n) || n <= 0) continue;
+      const base = { cardId: `orca:${bot}:${n}`, agent: item.owner?.name || bot, title: String(item.title ?? `#${n}`) };
       if (item.question?.eventId) {
-        ids.add(JSON.stringify([n, item.question.eventId]));
+        out.push({ key: JSON.stringify([n, item.question.eventId]), ...base });
         continue;
       }
-      const key = JSON.stringify([bot, n]);
+      const historyKey = JSON.stringify([bot, n]);
       const revision = item.lastEventId;
-      const cached = this.historyKeys.get(key);
+      const cached = this.pendingHistory.get(historyKey);
       if (revision && cached?.revision === revision) {
-        next.set(key, cached);
-        if (cached.id) ids.add(cached.id);
+        next.set(historyKey, cached);
+        if (cached.card) out.push(cached.card);
         continue;
       }
       const shown = await this.fetchItemWithEvents(n);
@@ -961,24 +973,39 @@ export class OrcaAdapter {
       const events = shown.events ?? [];
       const open = !detail.status || /^needs[-_]you$/.test(detail.status);
       const pending = findPendingAsk(events);
-      const answered = !pending && events.some(e => e.data?.ask?.questions?.length);
-      const id = open && (!detail.owner?.name || detail.owner.name === bot) && !answered
-        ? JSON.stringify([n, pending?.eventId ?? detail.question?.eventId ?? null]) : null;
-      if (revision) next.set(key, { revision, id });
-      if (id) ids.add(id);
+      const answered = !pending && events.some((e) => e.data?.ask?.questions?.length);
+      const card: OrcaPendingCard | null =
+        open && (!detail.owner?.name || detail.owner.name === bot) && !answered
+          ? {
+              key: JSON.stringify([n, pending?.eventId ?? detail.question?.eventId ?? null]),
+              cardId: base.cardId,
+              agent: detail.owner?.name || bot,
+              title: String(detail.title ?? base.title),
+            }
+          : null;
+      if (revision) next.set(historyKey, { revision, card });
+      if (card) out.push(card);
     }
-    return ids;
+    return out;
   }
 
-  /** The live stream alone never loads item histories. Only opted-in
-   * notifications need the history-only fallback above. */
-  async fingerprint(): Promise<string> {
-    const observe = this.onPendingSnapshot;
-    const pending = new Map<string, Set<string> | null>();
-    const nextHistory = new Map<string, HistoryKey>();
+  /**
+   * Cheap change detector for the live stream: paused/working state + needs-you item numbers and ask
+   * event ids (no `item show`, no media). A bot whose list fails contributes "error" so a recovery
+   * also counts as a change.
+   *
+   * `light` (background-only poll, no stream open): skips the fleet-wide `worktree ps`, which only
+   * feeds the on-screen activity, and leaves the activity cache untouched.
+   * With a notification observer set, each bot's pending asks are reported too (see pendingCardsOf).
+   */
+  async fingerprint(opts: FingerprintOptions = {}): Promise<string> {
+    const light = opts.light === true;
+    const observe = this.onPendingCards;
+    const pending = new Map<string, OrcaPendingCard[] | null>();
+    const nextHistory = new Map<string, PendingHistoryKey>();
     const bots = await this.fetchBots({ bypassCache: true });
     type FpTask = { kind: "list"; bot: BotStatus } | { kind: "ps" };
-    const tasks: FpTask[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), { kind: "ps" }];
+    const tasks: FpTask[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), ...(light ? [] : [{ kind: "ps" as const }])];
     let psMap: Map<string, ParsedBotActivity> | null = null;
     const raw = await mapBounded(tasks, QUEUE_CONCURRENCY, async (task) => {
       if (task.kind === "ps") {
@@ -989,9 +1016,12 @@ export class OrcaAdapter {
       try {
         const list = await this.fetchBotNeedsYou(b.name);
         if (observe) {
-          // A failed notification lookup must not turn a valid SSE list into a failure.
-          try { pending.set(b.name, await this.pushIdentities(b.name, list, nextHistory)); }
-          catch { pending.set(b.name, null); }
+          // A failed notification lookup must not turn a valid stream fingerprint into a failure.
+          try {
+            pending.set(b.name, await this.pendingCardsOf(b.name, list, nextHistory));
+          } catch {
+            pending.set(b.name, null);
+          }
         }
         return [b.name, b.paused, Number(list.counts?.in_progress ?? 0), (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null, it.lastEventId ?? null])];
       } catch {
@@ -999,12 +1029,22 @@ export class OrcaAdapter {
         return [b.name, "error"];
       }
     });
-    // A partial poll must not make every existing ask look new on recovery.
-    if (observe && this.onPendingSnapshot === observe) {
-      this.historyKeys = nextHistory;
-      observe(pending);
+    // Reported only when the observer did not change meanwhile (a stale snapshot never reaches a new hub).
+    if (observe && this.onPendingCards === observe) {
+      // Keep cached lookups of bots that failed this time, so a recovery does not re-read every item.
+      for (const [key, v] of this.pendingHistory) {
+        const bot = (JSON.parse(key) as [string, number])[0];
+        if (pending.get(bot) === null && !nextHistory.has(key)) nextHistory.set(key, v);
+      }
+      this.pendingHistory = nextHistory;
+      try {
+        observe(pending);
+      } catch {
+        /* observer isolation: the stream fingerprint never fails because of notifications */
+      }
     }
     const parts = raw.slice(0, bots.length) as Array<unknown[]>;
+    if (light) return createHash("sha256").update(JSON.stringify(["light", parts])).digest("hex").slice(0, 32);
     const motionParts = bots.map((b) => {
       if (b.paused || !psMap) return [b.name, false, 0];
       const act = composeBotActivity(psMap.get(b.name), null, false);
