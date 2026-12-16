@@ -57,6 +57,7 @@ function harness(overrides: {
   serverKey?: string | null;
   noWorker?: boolean;
   otherTabVisible?: boolean;
+  delivering?: boolean;
 } = {}) {
   const shown: Array<{ title: string; options: NotificationOptions }> = [];
   const state = { sounds: 0, now: 10_000, visible: overrides.visible ?? false };
@@ -76,6 +77,7 @@ function harness(overrides: {
     permission: () => overrides.permission ?? "granted",
     registration: async () => (overrides.noWorker ? undefined : registration),
     serverKey: () => (overrides.serverKey === undefined ? null : overrides.serverKey),
+    pushDelivering: () => overrides.delivering,
     t,
     displayName: (agent) => agent,
     now: () => state.now,
@@ -109,6 +111,15 @@ describe("arrival announcer", () => {
     await h.announcer.announce([card(1), chat()]);
     expect(h.state.sounds).toBe(0);
     expect(h.shown).toEqual([]);
+  });
+
+  test("P2-10: hidden with a subscription the Web Push client reports as stale or over the limit: the page notifies", async () => {
+    const off = harness({ subscribed: true, serverKey: "AAAA", delivering: false });
+    await off.announcer.announce([card(1)]);
+    expect(off.shown.length).toBe(1);
+    const on = harness({ subscribed: true, serverKey: "AAAA", delivering: true });
+    await on.announcer.announce([card(1)]);
+    expect(on.shown).toEqual([]);
   });
 
   test("hidden with a subscription the server cannot use: the page notifies", async () => {
@@ -229,6 +240,12 @@ describe("push coverage", () => {
     expect(await pushCoverage(reg(withKey(key)), undefined)).toBe("active");
     expect(await pushCoverage(reg({ options: { applicationServerKey: null } }), encoded)).toBe("active");
     expect(await pushCoverage({ pushManager: { getSubscription: async () => { throw new Error("blocked"); } } }, encoded)).toBe("none");
+    // P2-10: a matching subscription the client reports as not delivering (stale, device limit…)
+    // does not silence the hidden tab; unknown (still checking) keeps the old assumption.
+    expect(await pushCoverage(reg(withKey(key)), encoded, false)).toBe("inactive");
+    expect(await pushCoverage(reg(withKey(key)), encoded, true)).toBe("active");
+    expect(await pushCoverage(reg(withKey(key)), encoded, undefined)).toBe("active");
+    expect(decideArrival({ visible: false, enabled: true, permission: "granted", push: "inactive" }).osNotification).toBe(true);
   });
 });
 

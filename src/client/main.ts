@@ -37,7 +37,7 @@ import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovere
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
-import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
+import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, updateLiveConnectionStatus, webPushDelivering } from "./sheets/settings";
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
@@ -773,6 +773,7 @@ const arrivals = createArrivalAnnouncer({
   permission: () => (typeof Notification === "undefined" ? "unsupported" : Notification.permission),
   registration: async () => ("serviceWorker" in navigator ? activeRegistration(navigator.serviceWorker) : undefined),
   serverKey: () => webPushKey,
+  pushDelivering: webPushDelivering,
   t,
   displayName: resolveAgentDisplayName,
   now: () => performance.now(),

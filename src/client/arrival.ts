@@ -21,9 +21,11 @@ export type NotifyPermission = NotificationPermission | "unsupported";
 
 /**
  * `active`: a Web Push subscription that the server can deliver to; `unconfigured`: a subscription
- * exists but the server has Web Push off or uses another key; `none`: no subscription.
+ * exists but the server has Web Push off or uses another key; `inactive`: the subscription matches,
+ * but this device's Web Push client says it is not delivering (stale, over the device limit, not
+ * saved); `none`: no subscription. Only `active` keeps a hidden tab from notifying.
  */
-export type PushCoverage = "none" | "active" | "unconfigured";
+export type PushCoverage = "none" | "active" | "unconfigured" | "inactive";
 
 export interface ArrivalEnv {
   visible: boolean;
@@ -145,8 +147,14 @@ interface PushRegistration {
 /**
  * `serverKey` is the key `/api/health` advertises: null when the server has Web Push off, undefined
  * while health has not answered yet (an existing subscription is then assumed to work).
+ * `delivering` is the Web Push client's verdict: true only in its `on` state, false in any other
+ * settled state, undefined while it is still checking (EVAL_411_PR3 P2-10).
  */
-export async function pushCoverage(registration: PushRegistration, serverKey: string | null | undefined): Promise<PushCoverage> {
+export async function pushCoverage(
+  registration: PushRegistration,
+  serverKey: string | null | undefined,
+  delivering?: boolean,
+): Promise<PushCoverage> {
   let subscription;
   try {
     subscription = await registration.pushManager?.getSubscription();
@@ -157,7 +165,8 @@ export async function pushCoverage(registration: PushRegistration, serverKey: st
   if (serverKey === undefined) return "active";
   if (serverKey === null) return "unconfigured";
   const key = subscription.options?.applicationServerKey;
-  return key && !sameKey(key, serverKey) ? "unconfigured" : "active";
+  if (key && !sameKey(key, serverKey)) return "unconfigured";
+  return delivering === false ? "inactive" : "active";
 }
 
 const VISIBLE_TAB_LOCK = "swipedeck:visible";
@@ -229,6 +238,8 @@ export interface ArrivalDeps {
   permission(): NotifyPermission;
   registration(): Promise<ArrivalRegistration | undefined>;
   serverKey(): string | null | undefined;
+  /** The Web Push client's verdict (see `pushCoverage`); omitted = unknown. */
+  pushDelivering?(): boolean | undefined;
   t: Translate;
   displayName(agent: string): string;
   now(): number;
@@ -250,7 +261,7 @@ export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: rea
       if (await deps.otherTabVisible()) return;
       const registration = await deps.registration().catch(() => undefined);
       if (!registration) return;
-      const push = await pushCoverage(registration, deps.serverKey());
+      const push = await pushCoverage(registration, deps.serverKey(), deps.pushDelivering?.());
       // Re-read after the awaits: the owner may have come back or turned the switch off meanwhile.
       const env = { visible: deps.visible(), enabled: deps.enabled(), permission: deps.permission(), push };
       if (!decideArrival(env).osNotification) return;

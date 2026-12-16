@@ -551,6 +551,17 @@ export function updateLiveConnectionStatus(status: "connected" | "connecting" | 
  * subscription the server does not know (or knows without its keys) is enrolled again, an
  * interrupted removal is retried (SPEC §5.2).
  */
+/**
+ * Whether this device's Web Push currently delivers: true only when the client is `on`, undefined
+ * while it is still checking (or not set up yet), false otherwise (stale, device limit, sync error…).
+ * A hidden tab notifies by itself unless this is true or unknown.
+ */
+export function webPushDelivering(): boolean | undefined {
+  const state = pushAlerts?.current;
+  if (state === undefined || state === "checking") return undefined;
+  return state === "on";
+}
+
 export function reconcileWebPush(health: HealthResponse): void {
   void pushAlerts?.refresh(health, { background: true });
 }
