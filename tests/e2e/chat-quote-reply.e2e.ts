@@ -206,12 +206,24 @@ async function cardShape(page: Page, id: string) {
     const seenBottom = Math.min(c.bottom, f.top + feed.clientTop + feed.clientHeight);
     const scrim = document.querySelector<HTMLElement>(".chat-msg-scrim")!;
     const h = scrim.getBoundingClientRect();
+    const dialog = document.getElementById("agentDialog")!;
+    const d = dialog.getBoundingClientRect();
+    const sheet = Math.min(d.bottom, visualViewport!.height) - Math.max(d.top, 0);
+    // A bubble taller than ~42% of the sheet is brought forward from its top only and fades out.
+    const capped = scrim.hasAttribute("data-capped");
+    const holeBottomOk = capped ? h.bottom < seenBottom - 1 && h.height <= sheet * 0.45 : Math.abs(h.bottom - seenBottom) < 1;
     const hole = !scrim.hidden && Math.abs(h.left - c.left) < 1 && Math.abs(h.right - c.right) < 1 &&
-      Math.abs(h.top - seenTop) < 1 && Math.abs(h.bottom - seenBottom) < 1 && getComputedStyle(scrim).boxShadow.includes("rgba");
+      Math.abs(h.top - seenTop) < 1 && holeBottomOk && getComputedStyle(scrim).boxShadow.includes("rgba");
     const side = menu.dataset.side!;
-    const coversBubble = m.bottom > seenTop && m.top < seenBottom && m.right > c.left && m.left < c.right;
+    const coversBubble = m.bottom > h.top && m.top < h.bottom && m.right > h.left && m.left < h.right;
+    // The dim reaches the whole screen: the dialog's backdrop (app header, page) takes the same veil.
+    const veil = getComputedStyle(dialog, "::backdrop").backgroundImage;
+    const lift = (getComputedStyle(scrim).boxShadow.match(/rgba?\(/g) ?? []).length;
+    const gaps = boxes.slice(1).map((r, i) => Math.round(r.top - boxes[i]!.bottom));
+    const icons = items.map((b) => Math.round(b.querySelector("svg")!.getBoundingClientRect().width));
     return {
-      side, stacked, iconLeft, rules, hole, coversBubble,
+      side, stacked, iconLeft, rules, hole, coversBubble, capped, veil, lift, gaps, icons, sheet: Math.round(sheet), holeH: Math.round(h.height),
+      menuOpen: dialog.dataset.menuOpen, overlap: menu.hasAttribute("data-overlap"),
       heights: boxes.map((r) => Math.round(r.height)), widths: boxes.map((r) => Math.round(r.width)),
       menuTop: m.top, rowBottom: row.getBoundingClientRect().bottom, bubbleTop: c.top, menuBottom: m.bottom,
       radius: getComputedStyle(menu).borderTopLeftRadius,
@@ -283,6 +295,11 @@ try {
       assert(shape.heights.every((h) => h >= 48), "G1 row height " + detail);
       assert.deepEqual(shape.rules, [false, true, false], "G1 hairline only between groups " + detail);
       assert(shape.hole, "G1 dim cut to the bubble " + detail);
+      assert(shape.menuOpen === "true" && /rgba?\(/.test(shape.veil) && !/rgba\(0, 0, 0, 0\)|transparent/.test(shape.veil), "G1 whole-screen dim " + detail);
+      assert(shape.lift >= 3, "G1 lift shadow " + detail);
+      assert(shape.gaps[0]! <= 10 && shape.gaps[1]! <= 1, "G1 tight hairline gap " + detail);
+      assert(shape.icons[0]! >= shape.icons[1]! * 1.15, "G1 reply arrow drawn larger " + detail);
+      assert.equal(shape.overlap, false, "G1 no overlap " + detail);
       assert.equal(shape.coversBubble, false, "G1 card never covers the bubble " + detail);
       if (shape.side === "below") assert(shape.menuTop >= shape.rowBottom, "G1 below the time line " + detail);
       else assert.equal(shape.side, "above", "G1 side " + detail);
@@ -306,7 +323,12 @@ try {
     await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop -= 80; });
     await page.waitForTimeout(120);
     assert.equal(await menuOpen(page), false, "G7");
-    assert.equal(await page.evaluate(() => document.querySelector<HTMLElement>(".chat-msg-scrim")!.hidden), true, "G7 dim gone");
+    assert.deepEqual(await page.evaluate(() => {
+      const dialog = document.getElementById("agentDialog")!;
+      return { scrim: document.querySelector<HTMLElement>(".chat-msg-scrim")!.hidden, open: dialog.dataset.menuOpen ?? null,
+        veil: /rgba?\(0, 0, 0, 0\)|transparent/.test(getComputedStyle(dialog, "::backdrop").backgroundImage),
+        lift: document.querySelector(".thread-line[data-menu-lift]") === null };
+    }), { scrim: true, open: null, veil: true, lift: true }, "G7 dim gone");
     pass("G7");
 
     // G6: an outside tap closes the menu, swallows the tap (no link, no dialog close).
@@ -759,7 +781,10 @@ try {
         assert(shape.menuTop >= shape.rowBottom && shape.menuTop - shape.rowBottom <= 12, "I1 just below " + label + " " + JSON.stringify(shape));
       }
       if (label === "last") assert.equal(side, "above", "I1 no room below " + JSON.stringify(shape));
-      if (label === "long") assert.equal(side, "over", "I1 long " + JSON.stringify(shape));
+      if (label === "long") {
+        // Capped lift: the card goes above or below the brought-forward part, never on the words.
+        assert(side !== "over" && shape.capped && !shape.coversBubble, "I1 long " + JSON.stringify(shape));
+      }
       await page.keyboard.press("Escape");
       const left = await page.evaluate(() => document.querySelectorAll("#agentFeed [data-menu-room]").length);
       assert.equal(left, 0, "P2-B5 room cleared " + label);
@@ -808,6 +833,10 @@ try {
       // Reduced motion: no entrance for the card or the dim.
       const still = await page.evaluate(() => [".chat-msg-menu", ".chat-msg-scrim"].map((s) => getComputedStyle(document.querySelector(s)!).animationName));
       assert.deepEqual(still, ["none", "none"], "H1 reduced motion");
+      // Reduced motion keeps the lift shadow but never scales the bubble.
+      const scales = await page.evaluate((sel) => [getComputedStyle(document.querySelector(sel + " .thread-copy")!).scale, getComputedStyle(document.querySelector(".chat-msg-scrim")!).scale], rowSel(M1));
+      assert.deepEqual(scales, ["none", "none"], "H1 reduced motion scale");
+      assert(shape.lift >= 3, "H1 lift shadow " + JSON.stringify(shape));
     }
     pass("H1");
     await page.keyboard.press("Escape");
@@ -816,8 +845,29 @@ try {
     await page.mouse.click(p.x, p.y, { button: "right" });
     const moving = await page.evaluate(() => [".chat-msg-menu", ".chat-msg-scrim"].map((s) => getComputedStyle(document.querySelector(s)!).animationName));
     assert.deepEqual(moving, ["chat-menu-in", "chat-scrim-in"], "H1 motion");
+    // The whole bubble and its cut-out grow together.
+    await page.waitForTimeout(320);
+    const grown = await page.evaluate((sel) => [getComputedStyle(document.querySelector(sel + " .thread-copy")!).scale, getComputedStyle(document.querySelector(".chat-msg-scrim")!).scale], rowSel(M1));
+    assert.deepEqual(grown, ["1.025", "1.025"], "H1 lift scale");
+    // Placed from the card's layout size, not its half-grown entrance box: it never lands on the bubble.
+    for (const which of ["agent", "newest"] as const) {
+      await page.keyboard.press("Escape");
+      let id: string = M1;
+      if (which === "newest") {
+        await page.evaluate(() => { const f = document.getElementById("agentFeed")!; f.scrollTop = f.scrollHeight; });
+        await page.waitForTimeout(220);
+        id = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#agentFeed .thread-line[data-msg-id]")).at(-1)!.dataset.msgId!);
+      }
+      const at = await pointIn(page, id);
+      await page.mouse.click(at.x, at.y, { button: "right" });
+      await page.waitForTimeout(320);
+      const settled = await cardShape(page, id);
+      assert.equal(settled.coversBubble, false, "H1 motion placement " + id + " " + JSON.stringify(settled));
+      if (which === "newest") assert.equal(settled.side, "above", "H1 motion above " + JSON.stringify(settled));
+    }
     await page.keyboard.press("Escape");
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await center(page, M1);
     pass("I9", "menu: reduced motion stops the entrance");
 
     // H2: a selection or a link keeps the native context menu.
@@ -994,7 +1044,7 @@ try {
   // =========================================================================
   const themes = [{ id: "standard", mode: "dark" }, { id: "standard", mode: "light" }, ...surfaces];
   assert.equal(themes.length, 16);
-  const table: string[] = ["| theme | menu text | bar head | bar snippet | frame head | frame snippet | rule | ring | select | highlight | radius |", "|---|---|---|---|---|---|---|---|---|---|---|"];
+  const table: string[] = ["| theme | menu text | menu text (overlap) | bar head | bar snippet | frame head | frame snippet | rule | ring | select | highlight | radius |", "|---|---|---|---|---|---|---|---|---|---|---|---|"];
   {
     const ctx = await newContext(browser, true);
     const page = await ctx.newPage();
@@ -1031,11 +1081,16 @@ try {
         probe.remove();
         const items = Array.from(menu.querySelectorAll("[role=menuitem]"));
         const menuText = Math.min(...items.map((b) => contrast(b, getComputedStyle(b).color)));
+        // The stronger card used when it has to sit on the brought-forward bubble.
+        menu.toggleAttribute("data-overlap", true);
+        const overlapText = Math.min(...items.map((b) => contrast(b, getComputedStyle(b).color)));
+        menu.toggleAttribute("data-overlap", false);
         const frame = Array.from(document.querySelectorAll(".thread-line.out .thread-quote")).at(-1)!;
         const selectRow = q('#agentFeed .thread-line[data-msg-id="last-agent-01"] .thread-copy');
         const radiusOf = (sel: string) => getComputedStyle(q(sel)).borderTopLeftRadius;
         return {
           menuText,
+          overlapText,
           barHead: contrast(q("#agentReplyHead"), getComputedStyle(q("#agentReplyHead")).color),
           barSnippet: contrast(q("#agentReplySnippet"), getComputedStyle(q("#agentReplySnippet")).color),
           frameHead: contrast(frame.querySelector(".thread-quote-who")!, getComputedStyle(frame.querySelector(".thread-quote-who")!).color),
@@ -1051,11 +1106,11 @@ try {
       const label = id + (id === "standard" ? "-" + mode : "");
       const detail = label + " " + JSON.stringify(m);
       assert.equal(m.design, id, detail);
-      for (const k of ["menuText", "barHead", "barSnippet", "frameHead", "frameSnippet"] as const) assert(m[k] >= 4.5, k + " " + detail);
+      for (const k of ["menuText", "overlapText", "barHead", "barSnippet", "frameHead", "frameSnippet"] as const) assert(m[k] >= 4.5, k + " " + detail);
       for (const k of ["rule", "ring", "select", "highlight"] as const) assert(m[k] >= 3, k + " " + detail);
       if (id === "eight" || id === "terminal") assert.deepEqual(m.radii, ["0px", "0px", "0px", "0px"], "I8 " + detail);
       const f = (v: number) => v.toFixed(2);
-      table.push(`| ${label} | ${f(m.menuText)} | ${f(m.barHead)} | ${f(m.barSnippet)} | ${f(m.frameHead)} | ${f(m.frameSnippet)} | ${f(m.rule)} | ${f(m.ring)} | ${f(m.select)} | ${f(m.highlight)} | ${m.radii.join(" ")} |`);
+      table.push(`| ${label} | ${f(m.menuText)} | ${f(m.overlapText)} | ${f(m.barHead)} | ${f(m.barSnippet)} | ${f(m.frameHead)} | ${f(m.frameSnippet)} | ${f(m.rule)} | ${f(m.ring)} | ${f(m.select)} | ${f(m.highlight)} | ${m.radii.join(" ")} |`);
       // The selecting outline was only a contrast probe: keep it out of the shots.
       await page.evaluate(() => { delete (document.querySelector('#agentFeed .thread-line[data-msg-id="last-agent-01"]') as HTMLElement).dataset.selecting; });
       if (id === "terminal") await screenshot(page, "qr05-390-terminal-menu-bar.png");

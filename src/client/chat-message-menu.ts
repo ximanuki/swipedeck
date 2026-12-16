@@ -13,6 +13,11 @@ export const LONG_PRESS_MS = 400;
 export const LONG_PRESS_SLOP_PX = 10;
 /** A press that lands this soon after the feed scrolled is a fling-stopping tap, not a hold. */
 export const SCROLL_QUIET_MS = 150;
+/** A pressed bubble is brought forward at most this share of the sheet's height; the rest fades. */
+export const LIFT_MAX_SHARE = 0.42;
+/** Card to bubble, and the wider clearance kept to the neighbouring rows, so the card reads as the bubble's. */
+const MENU_GAP = 6;
+const ROOM_GAP = 20;
 
 /**
  * Pure placement used by the menu and its unit tests. All rects share one coordinate space.
@@ -208,7 +213,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     const vvTop = vv?.offsetTop ?? 0;
     const vvRight = vvLeft + (vv?.width ?? innerWidth);
     const vvBottom = vvTop + (vv?.height ?? innerHeight);
-    // The whole sheet is dimmed, so the card may cover the header or the composer.
+    // The whole screen is dimmed, so the card may cover the header or the composer.
     const bounds: MenuRect = {
       left: Math.max(d.left, vvLeft),
       top: Math.max(d.top, vvTop),
@@ -223,18 +228,25 @@ export function createMessageMenu(o: MessageMenuOptions) {
     menu.style.maxWidth = Math.max(120, bounds.right - bounds.left - 16) + "px";
     menu.style.left = "0px";
     menu.style.top = "0px";
-    const size = menu.getBoundingClientRect();
-    const b = bubble.getBoundingClientRect();
+    // Layout size, not getBoundingClientRect: the entrance animation scales the card while it opens.
+    const size = { width: menu.offsetWidth, height: menu.offsetHeight };
+    const b = layoutRect(bubble);
     const rowRect = row.getBoundingClientRect();
     const seen: MenuRect = { left: b.left, right: b.right, top: Math.max(b.top, view.top), bottom: Math.min(b.bottom, view.bottom) };
+    // A bubble taller than the cap is brought forward from its visible top and fades out at the cap.
+    const cap = Math.round((bounds.bottom - bounds.top) * LIFT_MAX_SHARE);
+    const capped = seen.bottom - seen.top > cap;
+    const hole: MenuRect = capped ? { ...seen, bottom: seen.top + cap } : seen;
+    const whole = !capped && seen.top <= b.top + 0.5 && seen.bottom >= b.bottom - 0.5;
     const align = row.classList.contains("out") ? "end" : "start";
     const placed = placeMenu({
-      bubble: seen.bottom > seen.top ? seen : { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+      bubble: hole.bottom > hole.top ? hole : b,
       bounds,
       menu: { width: size.width, height: size.height },
       align,
       pointer: anchorPointer,
-      belowFrom: Math.min(rowRect.bottom, view.bottom),
+      gap: MENU_GAP,
+      belowFrom: capped ? hole.bottom : Math.min(rowRect.bottom, view.bottom),
     });
     const dx = d.left + dialog.clientLeft;
     const dy = d.top + dialog.clientTop;
@@ -242,24 +254,38 @@ export function createMessageMenu(o: MessageMenuOptions) {
     menu.style.top = placed.top - dy + "px";
     menu.dataset.side = placed.side;
     menu.dataset.align = align;
-    spotlight(bubble, seen, dx, dy);
+    // A card that still lies on the brought-forward bubble gets more contrast and a deeper shadow.
+    const overlaps = placed.top < hole.bottom && placed.top + size.height > hole.top &&
+      placed.left < hole.right && placed.left + size.width > hole.left;
+    menu.toggleAttribute("data-overlap", overlaps);
+    // Only a bubble shown whole is scaled up; a cut or capped one keeps its place and gets the shadow only.
+    row.dataset.menuLift = whole ? "scale" : "flat";
+    spotlight(bubble, b, hole, capped ? seen.bottom - hole.bottom : 0, whole, dx, dy);
     makeRoom(row, rowRect, placed, size.height);
   }
 
-  /** Cuts the dim around the visible part of the pressed bubble, with the bubble's own corners. */
-  function spotlight(bubble: HTMLElement, seen: MenuRect, dx: number, dy: number) {
-    const width = seen.right - seen.left;
-    const height = seen.bottom - seen.top;
+  /** The bubble's untransformed box in client px (the lift scale keeps its centre). */
+  function layoutRect(el: HTMLElement): MenuRect {
+    const r = el.getBoundingClientRect();
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    if (Math.abs(r.width - w) < 1 && Math.abs(r.height - h) < 1) return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    const cx = (r.left + r.right) / 2;
+    const cy = (r.top + r.bottom) / 2;
+    return { left: cx - w / 2, top: cy - h / 2, right: cx + w / 2, bottom: cy + h / 2 };
+  }
+
+  /** Cuts the dim around the brought-forward part of the pressed bubble, with the bubble's own corners. */
+  function spotlight(bubble: HTMLElement, b: MenuRect, hole: MenuRect, rest: number, whole: boolean, dx: number, dy: number) {
     const s = scrim.style;
-    s.left = seen.left - dx + "px";
-    s.top = seen.top - dy + "px";
-    s.width = Math.max(0, width) + "px";
-    s.height = Math.max(0, height) + "px";
+    s.left = hole.left - dx + "px";
+    s.top = hole.top - dy + "px";
+    s.width = Math.max(0, hole.right - hole.left) + "px";
+    s.height = Math.max(0, hole.bottom - hole.top) + "px";
     const cs = getComputedStyle(bubble);
-    const b = bubble.getBoundingClientRect();
-    // An edge cut by the feed is straight: rounding it would show a corner the bubble does not have.
-    const cutTop = seen.top > b.top + 0.5;
-    const cutBottom = seen.bottom < b.bottom - 0.5;
+    // An edge cut by the feed or the cap is straight: rounding it would show a corner the bubble does not have.
+    const cutTop = hole.top > b.top + 0.5;
+    const cutBottom = hole.bottom < b.bottom - 0.5;
     s.borderTopLeftRadius = cutTop ? "0" : cs.borderTopLeftRadius;
     s.borderTopRightRadius = cutTop ? "0" : cs.borderTopRightRadius;
     s.borderBottomLeftRadius = cutBottom ? "0" : cs.borderBottomLeftRadius;
@@ -267,7 +293,13 @@ export function createMessageMenu(o: MessageMenuOptions) {
     const shape = cs.getPropertyValue("corner-shape");
     if (shape) s.setProperty("corner-shape", shape);
     else s.removeProperty("corner-shape");
+    // Past the cap the rest of the bubble is covered like an empty dimmed sheet (the cut fades into it),
+    // so the card below never sits on half-visible words of the same message.
+    scrim.toggleAttribute("data-capped", rest > 0);
+    s.setProperty("--menu-rest", Math.max(0, Math.ceil(rest)) + "px");
+    scrim.dataset.lift = whole ? "scale" : "flat";
     scrim.hidden = false;
+    dialog.dataset.menuOpen = "true";
   }
 
   /**
@@ -288,7 +320,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     const room = menuRoom(placed.side, { top: placed.top, bottom: placed.top + menuHeight }, {
       prevBottom: prev ? rowRect.top + (prev.offsetTop + prev.offsetHeight - row.offsetTop) : undefined,
       nextTop: next ? rowRect.top + (next.offsetTop - row.offsetTop) : undefined,
-    });
+    }, ROOM_GAP);
     const moved = room.before ? siblings.slice(0, at) : room.after ? siblings.slice(at + 1) : [];
     const shift = room.before ? -room.before : room.after;
     for (const el of moved) {
@@ -379,8 +411,10 @@ export function createMessageMenu(o: MessageMenuOptions) {
     clearRoom();
     menu.hidden = true;
     scrim.hidden = true;
+    delete dialog.dataset.menuOpen;
     menu.replaceChildren();
     row?.classList.remove("is-menu-target");
+    if (row) delete row.dataset.menuLift;
     const trigger = triggerOf(row);
     trigger?.setAttribute("aria-expanded", "false");
     if (focusTrigger && trigger) trigger.focus({ preventScroll: true });

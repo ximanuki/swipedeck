@@ -16090,6 +16090,10 @@ html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-li
   --menu-rule: color-mix(in srgb, var(--ink-primary) 14%, transparent);
   --menu-press: color-mix(in srgb, var(--ink-primary) 9%, transparent);
   --menu-scrim: rgb(0 0 0 / 62%);
+  /* The pressed bubble's lift: a faint rim and a soft drop, drawn over the dim around it. */
+  --menu-lift: 0 0 0 1px rgb(255 255 255 / 12%), 0 14px 34px rgb(0 0 0 / 55%), 0 3px 10px rgb(0 0 0 / 35%);
+  /* A card that has to sit on the bubble's own body steps further out. */
+  --menu-bg-strong: color-mix(in srgb, var(--menu-bg) 90%, var(--ink-primary));
 }
 /* Light themes: the frame must not out-shout the owner's own words (eval P2-B2). A faint neutral
    tint, a softer bar and a lighter head keep it a quiet reference; text stays at 4.5:1 or more. */
@@ -16103,22 +16107,50 @@ html[data-mode="light"] #agentDialog {
   --menu-rule: color-mix(in srgb, var(--ink-primary) 12%, transparent);
   --menu-press: color-mix(in srgb, var(--ink-primary) 7%, transparent);
   --menu-scrim: rgb(12 14 20 / 34%);
+  --menu-lift: 0 14px 32px rgb(10 14 24 / 30%), 0 3px 8px rgb(10 14 24 / 18%);
+  --menu-bg-strong: #fff;
 }
 /* Marine: the snippet sits on a mid-tone bubble; full ink keeps a margin above 4.5:1 (eval P2-B4). */
 html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary) }
 
-/* ---- message menu: a vertical card under the pressed bubble, the rest of the sheet dimmed ---- */
-/* The dim is the spread shadow of a box cut to the pressed bubble (see spotlight() in
-   chat-message-menu.ts): the bubble keeps its own paint, everything else sinks back. */
+/* ---- message menu: a vertical card under the pressed bubble, the rest of the screen dimmed ---- */
+/* Inside the sheet the dim is the spread shadow of a box cut to the pressed bubble (see spotlight()
+   in chat-message-menu.ts): the bubble keeps its own paint, everything else sinks back. The lift
+   shadow is the same box's inner shadows, painted over the dim. */
 #agentDialog .chat-msg-scrim {
   position: absolute;
   z-index: 29;
   box-sizing: border-box;
   border-radius: 0;
-  box-shadow: 0 0 0 200vmax var(--menu-scrim);
+  box-shadow: var(--menu-lift), 0 0 0 200vmax var(--menu-scrim);
   pointer-events: none;
 }
 #agentDialog .chat-msg-scrim[hidden] { display: none }
+/* A bubble taller than the cap is brought forward from its top and fades out at the cap. */
+#agentDialog .chat-msg-scrim[data-capped] {
+  --menu-cut: linear-gradient(to bottom, transparent calc(100% - 64px), var(--menu-scrim)),
+    linear-gradient(to bottom, transparent calc(100% - 64px), var(--chat-bg));
+  background: var(--menu-cut);
+  /* No rim or drop here: their straight sides would stop dead where the bubble fades out. */
+  box-shadow: 0 0 0 200vmax var(--menu-scrim);
+}
+#agentDialog .chat-msg-scrim[data-capped]::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: var(--menu-rest, 0px);
+  background: linear-gradient(var(--menu-scrim), var(--menu-scrim)), var(--chat-bg);
+}
+/* Outside the sheet (app header, page) the backdrop takes the same dim, so the whole screen sinks
+   together. ::backdrop does not reliably inherit custom properties, so the colours are repeated. */
+@property --menu-veil { syntax: "<color>"; inherits: false; initial-value: transparent }
+#agentDialog::backdrop { background-image: linear-gradient(var(--menu-veil), var(--menu-veil)) }
+#agentDialog[data-menu-open]::backdrop { --menu-veil: rgb(0 0 0 / 62%) }
+html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rgb(12 14 20 / 34%) }
+/* The sheet's own hairline edge sits outside the in-sheet dim: fade it with the rest. */
+#agentDialog[data-menu-open] { border-color: color-mix(in srgb, var(--ink-primary) 5%, transparent) }
 #agentDialog .chat-msg-menu {
   position: absolute;
   z-index: 30;
@@ -16128,7 +16160,7 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   min-width: 216px;
   width: max-content;
   box-sizing: border-box;
-  padding: 8px 0;
+  padding: 6px 0;
   border: 1px solid var(--menu-edge);
   border-radius: calc(22px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
@@ -16137,8 +16169,13 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   box-shadow: 0 18px 46px rgb(0 0 0 / 26%), 0 3px 10px rgb(0 0 0 / 12%);
 }
 #agentDialog .chat-msg-menu[hidden] { display: none }
+#agentDialog .chat-msg-menu[data-overlap] {
+  --menu-bg: var(--menu-bg-strong);
+  border-color: color-mix(in srgb, var(--ink-primary) 22%, transparent);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 18%), 0 22px 56px rgb(0 0 0 / 50%), 0 4px 14px rgb(0 0 0 / 30%);
+}
 
-/* Each row: icon on the left, words on the right, 52px tall with wide side margins. */
+/* Each row: icon on the left, words on the right, 50px tall with wide side margins. */
 #agentDialog .chat-msg-menu-item {
   position: relative;
   display: flex;
@@ -16146,7 +16183,7 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   justify-content: flex-start;
   gap: 16px;
   min-width: 44px;
-  min-height: 52px;
+  min-height: 50px;
   margin: 0 6px;
   padding: 0 28px 0 18px;
   border-radius: calc(14px * var(--corner-k, 1));
@@ -16159,13 +16196,16 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   color: var(--ink-primary);
 }
 #agentDialog .chat-msg-menu-item .line-icon { width: 20px; height: 20px; flex: none; stroke-width: 1.75 }
+/* The reply arrow covers about 16x11 of its 24px grid against ~20x20 for copy / select: draw it
+   larger (without moving the words) so the three marks read the same size. */
+#agentDialog .chat-msg-menu-item[data-action="reply"] .line-icon { scale: 1.22; stroke-width: 1.6 }
 /* A hairline only between groups: Reply on its own, then Copy / Select. */
-#agentDialog .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item { margin-top: 13px }
+#agentDialog .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item { margin-top: 9px }
 #agentDialog .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item::before {
   content: "";
   position: absolute;
   inset-inline: 12px;
-  top: -7px;
+  top: -5px;
   height: 1px;
   background: var(--menu-rule);
   pointer-events: none;
@@ -16408,10 +16448,15 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   body:not([data-user-motion="off"]) #agentDialog .chat-msg-scrim:not([hidden]) {
     animation: chat-scrim-in .18s ease-out;
   }
+  body:not([data-user-motion="off"]) #agentDialog::backdrop { transition: --menu-veil .18s ease-out }
+  /* Lift: a whole bubble grows slightly together with its cut-out; reduced motion keeps the shadow only. */
+  body:not([data-user-motion="off"]) #agentDialog .thread-line .thread-copy { transition: scale .2s cubic-bezier(.2, .8, .22, 1) }
+  body:not([data-user-motion="off"]) #agentDialog .thread-line.is-menu-target[data-menu-lift="scale"] .thread-copy,
+  body:not([data-user-motion="off"]) #agentDialog .chat-msg-scrim[data-lift="scale"] { scale: 1.025 }
   body:not([data-user-motion="off"]) #agentDialog .chat-quote-toast { transition: opacity .18s ease, visibility .18s }
 }
 @keyframes chat-menu-in { from { opacity: 0; transform: scale(.92) } }
-@keyframes chat-scrim-in { from { box-shadow: 0 0 0 200vmax transparent } }
+@keyframes chat-scrim-in { from { opacity: 0; scale: 1 } }
 @media (prefers-reduced-motion: no-preference) {
   body:not([data-user-motion="off"]) #agentDialog .thread-feed > * { transition: translate .16s cubic-bezier(.2, .8, .22, 1) }
 }

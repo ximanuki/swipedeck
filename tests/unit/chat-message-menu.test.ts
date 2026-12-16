@@ -1,6 +1,6 @@
 // #414 long-press menu: pure placement and movement rules.
 import { describe, expect, test } from "bun:test";
-import { classifyLongPressMove, feedRevealDelta, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
+import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
 
 const bounds = { left: 0, top: 100, right: 390, bottom: 700 };
 const menu = { width: 212, height: 190 };
@@ -43,6 +43,16 @@ describe("placeMenu (vertical card)", () => {
     expect(narrow.left).toBe(390 - 8 - 212);
     const leftEdge = placeMenu({ bubble: { left: -40, top: 200, right: 50, bottom: 250 }, bounds, menu, align: "end" });
     expect(leftEdge.left).toBe(8);
+  });
+  test("a long bubble is brought forward at most ~40-45% of the sheet, leaving room for the card", () => {
+    expect(LIFT_MAX_SHARE).toBeGreaterThanOrEqual(0.4);
+    expect(LIFT_MAX_SHARE).toBeLessThanOrEqual(0.45);
+    const cap = Math.round((bounds.bottom - bounds.top) * LIFT_MAX_SHARE);
+    const hole = { left: 18, top: 108, right: 372, bottom: 108 + cap };
+    const p = placeMenu({ bubble: hole, bounds, menu, align: "start", gap: 6, belowFrom: hole.bottom });
+    expect(p.side).toBe("below");
+    expect(p.top).toBe(hole.bottom + 6);
+    expect(inside(p)).toBe(true);
   });
   test("a menu wider than the bounds starts at the margin", () => {
     const p = placeMenu({ bubble: { left: 18, top: 200, right: 300, bottom: 260 }, bounds: { ...bounds, right: 200 }, menu, align: "end" });
