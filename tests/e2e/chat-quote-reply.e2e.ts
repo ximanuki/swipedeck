@@ -1,0 +1,943 @@
+// #414 quote reply: long-press menu, reply bar, quote frame, select mode and keyboard paths.
+// Real server and UI; Orca is an in-memory runner only (SWIPEDECK_ORCA_BIN points nowhere).
+process.env.TZ = "Asia/Tokyo";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
+import { surfaces } from "../../src/client/surfaces";
+import type { RawAgentReadEntry } from "../../src/server/agent-channels";
+import { BotAvatars } from "../../src/server/bot-avatars";
+import { startServer } from "../../src/server/index";
+import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
+
+const shots = resolve(process.env.SWIPEDECK_QR_SHOTS_DIR || join(import.meta.dir, "../../.jade/quote-reply-shots"));
+const chrome = [
+  process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium", Bun.which("chromium"), Bun.which("google-chrome"),
+].find((p): p is string => !!p && existsSync(p));
+assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), "chat-quote-reply-")));
+process.env.SWIPEDECK_DATA_DIR = tmp;
+process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
+
+const digest = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+const agent = "Azara";
+const botId = "azara-bot";
+const C1 = digest("orca", botId, agent, "chat-c1");
+const C2 = digest("orca", botId, agent, "chat-c2");
+const JST = 9 * 3600_000;
+const jstNow = new Date(Date.now() + JST);
+const yesterdayAt = (h: number, m: number) =>
+  Date.UTC(jstNow.getUTCFullYear(), jstNow.getUTCMonth(), jstNow.getUTCDate() - 1, h, m) - JST;
+const M1 = "m1-agent-0001";
+const M1_TEXT = "LLM-Wikiの自動マージ設定、Forgeへ依頼済みです。";
+const XSS = "xss-agent-001";
+const XSS_TEXT = '<img src=x onerror="window.__pwn=1"><script>window.__pwn=2</script>';
+const JSLINK = "jslink-agent1";
+const LINK = "link-agent-01";
+const LONG = "long-agent-01";
+const LONG_TEXT = "とても長い説明文です。".repeat(182).slice(0, 2000);
+const OWNER_OLD = "owner-old-001";
+const ATT_ONLY = "att-only-0001";
+const LAST = "last-agent-01";
+const ATT_ID = "0123456789abcdef0123456789abcdef";
+
+const row = (id: string, role: "owner" | "agent", text: string, at: number, extra: Record<string, unknown> = {}) => ({
+  id, agent, channel: C1, title: "Home", source: "orca", role, status: "received", text, at,
+  ...(role === "owner" ? { transport: "agent" } : {}), ...extra,
+});
+const seed = [
+  ...Array.from({ length: 24 }, (_, i) => row(`filler-${String(i).padStart(4, "0")}`, i % 2 ? "agent" : "owner", `メモ ${i + 1}: 進捗の共有です。`, yesterdayAt(7, i))),
+  row(LINK, "agent", "参考は [ガイド](https://example.org/guide) です。", yesterdayAt(7, 40)),
+  row(XSS, "agent", XSS_TEXT, yesterdayAt(7, 50)),
+  row(JSLINK, "agent", "[click](javascript:alert(1))", yesterdayAt(7, 55)),
+  row(LONG, "agent", LONG_TEXT, yesterdayAt(8, 0)),
+  row(OWNER_OLD, "owner", "オーナーの過去発言です", yesterdayAt(8, 10)),
+  row(ATT_ONLY, "agent", "", yesterdayAt(8, 20), {
+    attachments: [{ id: ATT_ID, name: "memo.md", mime: "text/markdown", kind: "text", size: 12, url: `/api/agent/attachment/${ATT_ID}` }],
+  }),
+  row(M1, "agent", M1_TEXT, yesterdayAt(8, 30)),
+  row(LAST, "agent", "SWIPEDECKチャットのMarkdown表示も別件でForgeへ依頼しました！", yesterdayAt(8, 31)),
+  { ...row("c2-agent-0001", "agent", "別チャンネルの発言", yesterdayAt(8, 0)), channel: C2, title: "Side" },
+];
+writeFileSync(join(tmp, "history.json.messages"), JSON.stringify({ v: 1, rows: seed }) + "\n");
+
+const entries: RawAgentReadEntry[] = [];
+const sentWires: string[] = [];
+const chats = [
+  { id: "chat-c1", title: "Home", home: true, lastActivityAt: Date.now(), lastAsked: "", lastSaid: "" },
+  { id: "chat-c2", title: "Side", home: false, lastActivityAt: Date.now(), lastAsked: "", lastSaid: "" },
+];
+const item = {
+  number: 414, status: "needs-you", title: "引用リプライの確認", owner: { name: agent }, chat: chats[0],
+  question: { eventId: "quote", text: "引用リプライを試しますか？" },
+};
+const { app, server } = startServer({
+  host: "127.0.0.1", port: 0, providers: "orca", liveEnabled: true, demoMode: false, demoShareEnabled: false,
+  allowedHosts: buildAllowedHosts("127.0.0.1"), publicUrl: null, inboxStorePath: null, lexiconPath: null,
+  historyStorePath: join(tmp, "history.json"), chatAttachmentsDir: join(tmp, "uploads"), mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
+  botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+  runner: async (args) => {
+    const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+    switch (args.slice(0, 2).join(" ")) {
+      case "bot list": return ok({ bots: [{ id: botId, name: agent, paused: false, chats: { count: 2 } }] });
+      case "bot chats": return ok({ bot: agent, chats });
+      case "bot item": return ok(args[2] === "list" ? { items: [item], counts: { needs_you: 1 } } : { item, events: [] });
+      case "agent read": return ok({ orcaSessionId: args[2], state: "done", kind: "chat", entries: args[2] === "chat-c1" ? entries : [] });
+      case "agent send": {
+        const text = args.find((a) => a.startsWith("--text="))!.slice(7);
+        sentWires.push(text);
+        chats[0]!.lastAsked = text.replace(/\n+/g, " ");
+        chats[0]!.lastActivityAt = Date.now();
+        return ok({ status: "accepted", receipt: { requestId: crypto.randomUUID() } });
+      }
+      default: throw Error("Unexpected mock request " + args.slice(0, 2).join(" "));
+    }
+  },
+});
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+const results: string[] = [];
+const pass = (id: string, detail = "") => { results.push(`PASS ${id}${detail ? " " + detail : ""}`); console.log(`PASS ${id}${detail ? " " + detail : ""}`); };
+const menuOpen = (page: Page) => page.evaluate(() => !document.getElementById("agentMsgMenu")!.hidden);
+const menuItems = (page: Page) => page.evaluate(() =>
+  Array.from(document.querySelectorAll<HTMLElement>("#agentMsgMenu [role=menuitem]")).map((b) => b.dataset.action!));
+const rowSel = (id: string) => `#agentFeed .thread-line[data-msg-id="${id}"]`;
+
+async function openChat(page: Page, url = "/?theme=standard&mode=dark&scheme=cobalt") {
+  await page.goto(server.url.origin + url);
+  await page.locator("body[data-ready] #card .bot-chip").click();
+  await page.locator("#agentDraft:enabled").waitFor();
+  await page.locator(rowSel(M1)).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+}
+/** Scrolls the feed so the row's copy is in the middle, then waits past the scroll-quiet window. */
+async function center(page: Page, id: string, edge: "center" | "start" = "center") {
+  await page.evaluate(({ sel, edge }) => {
+    const feed = document.getElementById("agentFeed")!;
+    const el = (document.querySelector(sel + " .thread-copy") ?? document.querySelector(sel)) as HTMLElement;
+    const f = feed.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    feed.scrollTop += edge === "start" ? r.top - f.top - 12 : r.top - f.top - (feed.clientHeight - Math.min(r.height, feed.clientHeight)) / 2;
+  }, { sel: rowSel(id), edge });
+  await page.waitForTimeout(220);
+}
+async function pointIn(page: Page, id: string, part = ".thread-copy") {
+  // A quoted bubble's frame is a button; press its words instead.
+  if (part === ".thread-copy" && await page.locator(rowSel(id) + " .thread-copy-text").count()) part = ".thread-copy-text";
+  const box = (await page.locator(rowSel(id) + " " + part).first().boundingBox())!;
+  const feed = (await page.locator("#agentFeed").boundingBox())!;
+  const top = Math.max(box.y, feed.y) + 4;
+  const bottom = Math.min(box.y + box.height, feed.y + feed.height) - 4;
+  return { x: box.x + Math.min(30, box.width / 2), y: (top + bottom) / 2 };
+}
+async function touch(cdp: CDPSession, type: "touchStart" | "touchMove" | "touchEnd", points: Array<{ x: number; y: number }>) {
+  await cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map((p, i) => ({ ...p, id: i })) });
+}
+async function hold(page: Page, cdp: CDPSession, at: { x: number; y: number }, ms: number) {
+  await touch(cdp, "touchStart", [at]);
+  await page.waitForTimeout(ms);
+  await touch(cdp, "touchEnd", []);
+}
+async function tap(page: Page, cdp: CDPSession, at: { x: number; y: number }) {
+  await hold(page, cdp, at, 40);
+  await page.waitForTimeout(80);
+}
+async function longPressRow(page: Page, cdp: CDPSession, id: string, part = ".thread-copy") {
+  await center(page, id);
+  await hold(page, cdp, await pointIn(page, id, part), 470);
+  await page.waitForTimeout(60);
+}
+async function openViaTrigger(page: Page, id: string) {
+  await page.evaluate((sel) => (document.querySelector(sel + " .thread-actions-trigger") as HTMLButtonElement).click(), rowSel(id));
+  await page.waitForFunction(() => !document.getElementById("agentMsgMenu")!.hidden);
+}
+async function chooseMenu(page: Page, action: "reply" | "copy" | "select") {
+  await page.evaluate((a) => (document.querySelector(`#agentMsgMenu [data-action="${a}"]`) as HTMLButtonElement).click(), action);
+}
+async function replyTo(page: Page, id: string) {
+  await openViaTrigger(page, id);
+  await chooseMenu(page, "reply");
+  await page.locator("#agentReplyBar:not([hidden])").waitFor();
+}
+async function sendDraft(page: Page, text: string) {
+  await page.fill("#agentDraft", text);
+  await page.evaluate(() => document.getElementById("agentSend")!.click());
+}
+async function menuRect(page: Page) {
+  return page.evaluate(() => {
+    const r = document.getElementById("agentMsgMenu")!.getBoundingClientRect();
+    const vv = window.visualViewport!;
+    const d = document.getElementById("agentDialog")!.getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom, vw: vv.width, vh: vv.height, vx: vv.offsetLeft, vy: vv.offsetTop, d: { l: d.left, t: d.top, r: d.right, b: d.bottom } };
+  });
+}
+async function screenshot(page: Page, file: string) {
+  const png = await page.screenshot({ animations: "disabled" });
+  const { width, height } = page.viewportSize()!;
+  assert.equal(png.readUInt32BE(16), width * 2);
+  assert.equal(png.readUInt32BE(20), height * 2);
+  writeFileSync(join(shots, file), png);
+  console.log("shot", file, width * 2, height * 2);
+}
+async function lastRequestBody(page: Page, run: () => Promise<void>) {
+  const req = page.waitForRequest((r) => r.url().endsWith("/api/agent/message") && r.method() === "POST");
+  await run();
+  return (await req).postDataJSON() as Record<string, any>;
+}
+
+const errors: string[] = [];
+let browser: Browser | undefined;
+const newContext = (b: Browser, mobile: boolean, extra: Record<string, unknown> = {}) => b.newContext({
+  viewport: { width: mobile ? 390 : 1280, height: mobile ? 852 : 900 }, deviceScaleFactor: 2, locale: "ja-JP",
+  timezoneId: "Asia/Tokyo", isMobile: mobile, hasTouch: mobile, serviceWorkers: "block", reducedMotion: "reduce", ...extra,
+});
+const watch = (page: Page) => {
+  page.on("pageerror", (e) => errors.push("pageerror " + e.message));
+  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push("console " + m.text()); });
+  page.on("dialog", (d) => { errors.push("dialog " + d.message()); void d.dismiss(); });
+};
+
+try {
+  mkdirSync(shots, { recursive: true });
+  browser = await chromium.launch({ executablePath: chrome, headless: true });
+
+  // =========================================================================
+  // Touch 390x852
+  // =========================================================================
+  {
+    const ctx = await newContext(browser, true);
+    await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url.origin });
+    const page = await ctx.newPage();
+    watch(page);
+    await openChat(page);
+    const cdp = await ctx.newCDPSession(page);
+
+    // I10: nothing visible was added around bubbles.
+    const triggerSizes = await page.evaluate(() => Array.from(document.querySelectorAll(".thread-actions-trigger"))
+      .map((b) => { const r = b.getBoundingClientRect(); return Math.max(r.width, r.height); }));
+    assert(triggerSizes.length >= 30 && triggerSizes.every((s) => s <= 1), "I10 " + triggerSizes.join(","));
+    pass("I10", `triggers=${triggerSizes.length} visible=0`);
+
+    // G2: a 250 ms tap does not open the menu.
+    await center(page, M1);
+    await hold(page, cdp, await pointIn(page, M1), 250);
+    await page.waitForTimeout(300);
+    assert.equal(await menuOpen(page), false, "G2");
+    pass("G2");
+
+    // G1: 450 ms hold shows reply / copy / select.
+    await longPressRow(page, cdp, M1);
+    assert.equal(await menuOpen(page), true, "G1 open");
+    assert.deepEqual(await menuItems(page), ["reply", "copy", "select"], "G1 items");
+    pass("G1");
+    await screenshot(page, "qr01-390-dark-menu.png");
+
+    // I5: 44px targets.
+    const sizes = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#agentMsgMenu [role=menuitem]"))
+      .map((b) => [b.getBoundingClientRect().width, b.getBoundingClientRect().height]));
+    assert(sizes.every(([w, h]) => w! >= 44 && h! >= 44), "I5 " + JSON.stringify(sizes));
+
+    // H6 roles on touch too.
+    const roles = await page.evaluate(() => ({
+      menu: document.getElementById("agentMsgMenu")!.getAttribute("role"),
+      items: Array.from(document.querySelectorAll("#agentMsgMenu > *")).every((b) => b.getAttribute("role") === "menuitem"),
+    }));
+    assert.deepEqual(roles, { menu: "menu", items: true });
+
+    // G7: scrolling the feed closes the menu.
+    await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop -= 80; });
+    await page.waitForTimeout(120);
+    assert.equal(await menuOpen(page), false, "G7");
+    pass("G7");
+
+    // G6: an outside tap closes the menu, swallows the tap (no link, no dialog close).
+    await longPressRow(page, cdp, M1);
+    assert.equal(await menuOpen(page), true);
+    const pagesBefore = ctx.pages().length;
+    await page.evaluate(() => { (window as any).__linkClicks = 0; document.addEventListener("click", (e) => { if ((e.target as Element).closest?.("a")) (window as any).__linkClicks++; }, true); });
+    const linkBox = (await page.locator(rowSel(LINK) + " a").boundingBox());
+    if (linkBox && linkBox.y > 0) {
+      await tap(page, cdp, { x: linkBox.x + linkBox.width / 2, y: linkBox.y + linkBox.height / 2 });
+    } else {
+      await tap(page, cdp, await pointIn(page, LAST));
+    }
+    assert.equal(await menuOpen(page), false, "G6 closed");
+    assert.equal(await page.evaluate(() => (document.getElementById("agentDialog") as HTMLDialogElement).open), true, "G6 dialog");
+    assert.equal(await page.evaluate(() => (window as any).__linkClicks), 0, "G6 link");
+    assert.equal(ctx.pages().length, pagesBefore, "G6 popup");
+    // Backdrop tap above the sheet while the menu is open keeps the dialog.
+    await longPressRow(page, cdp, M1);
+    await tap(page, cdp, { x: 195, y: 60 });
+    assert.equal(await menuOpen(page), false);
+    assert.equal(await page.evaluate(() => (document.getElementById("agentDialog") as HTMLDialogElement).open), true, "G6 backdrop");
+    pass("G6", "link+backdrop");
+
+    // G3: moving 40px within 100 ms cancels and the feed scrolls.
+    await center(page, M1);
+    const start = await pointIn(page, M1);
+    const before = await page.evaluate(() => document.getElementById("agentFeed")!.scrollTop);
+    await touch(cdp, "touchStart", [start]);
+    for (let i = 1; i <= 4; i++) { await touch(cdp, "touchMove", [{ x: start.x, y: start.y + i * 10 }]); await page.waitForTimeout(15); }
+    await page.waitForTimeout(640);
+    await touch(cdp, "touchEnd", []);
+    await page.waitForTimeout(120);
+    const after = await page.evaluate(() => document.getElementById("agentFeed")!.scrollTop);
+    assert.equal(await menuOpen(page), false, "G3 menu");
+    assert.notEqual(after, before, "G3 scroll");
+    pass("G3", `scroll ${before}->${after}`);
+
+    // G4: two fingers never open the menu.
+    await center(page, M1);
+    const p = await pointIn(page, M1);
+    await touch(cdp, "touchStart", [p, { x: p.x + 60, y: p.y }]);
+    await page.waitForTimeout(600);
+    await touch(cdp, "touchEnd", []);
+    await page.waitForTimeout(100);
+    assert.equal(await menuOpen(page), false, "G4");
+    pass("G4");
+
+    // G5: link and attachment long-press stay native.
+    await longPressRow(page, cdp, LINK, "a");
+    assert.equal(await menuOpen(page), false, "G5 link");
+    await longPressRow(page, cdp, ATT_ONLY, "button");
+    assert.equal(await menuOpen(page), false, "G5 attachment");
+    // The attachment keeps its own activation (the text preview); close it again.
+    if (await page.evaluate(() => !document.getElementById("chatTextPreview")!.hidden)) {
+      await page.evaluate(() => document.getElementById("chatTextClose")!.click());
+      await page.waitForFunction(() => document.getElementById("chatTextPreview")!.hidden);
+    }
+
+    // G8: reply bar, focus in the draft.
+    await longPressRow(page, cdp, M1);
+    await chooseMenu(page, "reply");
+    const bar = await page.evaluate(() => ({
+      hidden: document.getElementById("agentReplyBar")!.hidden,
+      head: document.getElementById("agentReplyHead")!.textContent,
+      snippet: document.getElementById("agentReplySnippet")!.textContent,
+      cancel: !!document.getElementById("agentReplyCancel")!.getBoundingClientRect().width,
+      active: document.activeElement?.id,
+    }));
+    assert.equal(bar.hidden, false);
+    assert.match(bar.head!, /^Azara（(\d+\/\d+ )?08:30）に返信中$/);
+    assert.equal(bar.snippet, M1_TEXT);
+    assert(bar.cancel);
+    assert.equal(bar.active, "agentDraft");
+    pass("G8", bar.head!);
+    // I5: the menu items (measured at G1) and the replying bar's × are 44x44 or larger.
+    const cancelBox = await page.evaluate(() => { const r = document.getElementById("agentReplyCancel")!.getBoundingClientRect(); return [r.width, r.height]; });
+    assert(cancelBox[0]! >= 44 && cancelBox[1]! >= 44, "I5 cancel " + JSON.stringify(cancelBox));
+    pass("I5", `menu ${JSON.stringify(sizes.map(([w, h]) => `${Math.round(w!)}x${Math.round(h!)}`))} cancel ${cancelBox.map(Math.round).join("x")}`);
+    await screenshot(page, "qr02-390-dark-reply-bar.png");
+
+    // F1 / F2: optimistic bubble keeps the quote while the POST is in flight; the bar auto-clears.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    await page.route("**/api/agent/message", async (route) => { await gate; await route.continue(); }, { times: 1 });
+    await sendDraft(page, "こっち優先で");
+    await page.locator('.thread-line.out[data-state="sending"] .thread-quote').waitFor();
+    assert.equal(await page.evaluate(() => document.getElementById("agentReplyBar")!.hidden), true, "F2");
+    pass("F1"); pass("F2");
+    release();
+    await page.locator('.thread-line.out[data-state="accepted"] .thread-quote').last().waitFor();
+    const wire = sentWires.at(-1)!;
+    assert.match(wire, /^\[引用返信: Azara 08:30の発言\]\n> LLM-Wikiの自動マージ設定、Forgeへ依頼済みです。\n\[引用ここまで\]\n\nこっち優先で$/);
+    pass("C1-e2e");
+
+    // D5: the same words never show twice (bubble + recent preview).
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForTimeout(600);
+    const recentDup = await page.evaluate(() => Array.from(document.querySelectorAll("#agentFeed .thread-recent")).map((e) => e.textContent ?? ""));
+    assert(recentDup.every((t) => !t.includes("こっち優先で") && !t.includes("[引用")), "D5 " + recentDup.join("|"));
+    pass("D5");
+    await screenshot(page, "qr03-390-dark-quote-frame.png");
+
+    // G15: tapping the frame jumps to M1 and flashes it for < 2 s.
+    const quote = page.locator(".thread-line.out .thread-quote").last();
+    await page.evaluate(() => { const f = document.getElementById("agentFeed")!; f.scrollTop = f.scrollHeight; });
+    await page.waitForTimeout(220);
+    // G5: long press on the quote frame is not a menu.
+    const qb = (await quote.boundingBox())!;
+    await hold(page, cdp, { x: qb.x + 20, y: qb.y + qb.height / 2 }, 470);
+    await page.waitForTimeout(80);
+    assert.equal(await menuOpen(page), false, "G5 quote");
+    pass("G5", "link/attachment/quote");
+    await page.waitForTimeout(300);
+    const jumpStart = Date.now();
+    await tap(page, cdp, { x: qb.x + 20, y: qb.y + qb.height / 2 });
+    await page.waitForTimeout(150);
+    const jumped = await page.evaluate((sel) => {
+      const feed = document.getElementById("agentFeed")!.getBoundingClientRect();
+      const r = document.querySelector(sel)!.getBoundingClientRect();
+      return { inView: r.top >= feed.top - 1 && r.bottom <= feed.bottom + 1, flagged: document.querySelector(sel)!.classList.contains("is-quote-target") };
+    }, rowSel(M1));
+    assert(jumped.inView && jumped.flagged, "G15 " + JSON.stringify(jumped));
+    await page.waitForFunction((sel) => !document.querySelector(sel)!.classList.contains("is-quote-target"), rowSel(M1), { timeout: 2000 });
+    pass("G15", `cleared<${Date.now() - jumpStart}ms`);
+
+    // G9: copy the full text.
+    await longPressRow(page, cdp, M1);
+    await chooseMenu(page, "copy");
+    await page.locator('#agentQuoteToast[data-show="true"]').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), M1_TEXT, "G9");
+    pass("G9");
+
+    // G10 / G11 / G12: select mode.
+    await longPressRow(page, cdp, LAST);
+    await chooseMenu(page, "select");
+    const sel = await page.evaluate((s) => ({
+      target: getComputedStyle(document.querySelector(s + " .thread-copy")!).userSelect,
+      other: getComputedStyle(document.querySelector('#agentFeed .thread-line[data-msg-id="m1-agent-0001"] .thread-copy')!).userSelect,
+      bar: !document.getElementById("agentSelectBar")!.hidden,
+      done: document.getElementById("agentSelectDone")!.getBoundingClientRect().height > 0,
+    }), rowSel(LAST));
+    assert.deepEqual(sel, { target: "text", other: "none", bar: true, done: true }, "G10");
+    pass("G10");
+    await page.evaluate((s) => { (window as any).__selRow = document.querySelector(s); }, rowSel(LAST));
+    await page.route("**/api/agent/thread", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      body.messages.push({ id: "poll-new-0001", role: "agent", text: "新着です", at: Date.now(), status: "received" });
+      await route.fulfill({ response: res, json: body });
+    }, { times: 1 });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForTimeout(700);
+    const held = await page.evaluate(() => ({
+      same: (window as any).__selRow.isConnected, fresh: !!document.querySelector('.thread-line[data-msg-id="poll-new-0001"]'),
+    }));
+    assert.deepEqual(held, { same: true, fresh: false }, "G11 held");
+    await page.evaluate(() => (document.getElementById("agentSelectDone") as HTMLButtonElement).click());
+    await page.locator('.thread-line[data-msg-id="poll-new-0001"]').waitFor();
+    assert.equal(await page.evaluate((s) => document.querySelector(s)!.hasAttribute("data-selecting"), rowSel(LAST)), false);
+    pass("G11"); pass("G12", "done");
+    // Esc ends select mode.
+    await longPressRow(page, cdp, LAST);
+    await chooseMenu(page, "select");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => !!document.querySelector("[data-selecting]")), false, "G12 esc");
+    assert.equal(await page.evaluate(() => (document.getElementById("agentDialog") as HTMLDialogElement).open), true);
+    // Outside tap ends select mode.
+    await longPressRow(page, cdp, LAST);
+    await chooseMenu(page, "select");
+    await tap(page, cdp, await pointIn(page, M1));
+    assert.equal(await page.evaluate(() => !!document.querySelector("[data-selecting]")), false, "G12 outside");
+    pass("G12", "esc+outside");
+
+    // G16: the quoted message is not in the list.
+    await page.route("**/api/agent/thread", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      body.messages = body.messages.filter((m: any) => m.id !== M1);
+      await route.fulfill({ response: res, json: body });
+    }, { times: 1 });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForFunction((sel) => !document.querySelector(sel), rowSel(M1));
+    await page.evaluate(() => { const f = document.getElementById("agentFeed")!; f.scrollTop = f.scrollHeight; });
+    await page.waitForTimeout(220);
+    const errBefore = errors.length;
+    const scrollBefore = await page.evaluate(() => document.getElementById("agentFeed")!.scrollTop);
+    const qb2 = (await page.locator(".thread-line.out .thread-quote").last().boundingBox())!;
+    await tap(page, cdp, { x: qb2.x + 20, y: qb2.y + qb2.height / 2 });
+    await page.waitForTimeout(150);
+    const miss = await page.evaluate(() => ({ text: document.getElementById("agentQuoteToast")!.textContent, scroll: document.getElementById("agentFeed")!.scrollTop }));
+    assert.equal(miss.text, "元の発言はこの画面にありません");
+    assert.equal(miss.scroll, scrollBefore);
+    assert.equal(errors.length, errBefore);
+    pass("G16");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.locator(rowSel(M1)).waitFor();
+
+    // G13: no reply on sending / failed / unknown rows, nor on a paused channel; attachment-only has reply only.
+    await openViaTrigger(page, ATT_ONLY);
+    assert.deepEqual(await menuItems(page), ["reply"], "G13 attachment-only");
+    await page.keyboard.press("Escape");
+    let releaseSend!: () => void;
+    const sendGate = new Promise<void>((r) => { releaseSend = r; });
+    await page.route("**/api/agent/message", async (route) => { await sendGate; await route.fulfill({ status: 502, json: { ok: false, code: "chat_rejected", message: "x" } }); }, { times: 1 });
+    await sendDraft(page, "送信中の行");
+    const sendingId = await page.locator('.thread-line.out[data-state="sending"]').last().getAttribute("data-msg-id");
+    await longPressRow(page, cdp, sendingId!);
+    assert.deepEqual(await menuItems(page), ["copy", "select"], "G13 sending");
+    await page.keyboard.press("Escape");
+    releaseSend();
+    await page.locator('.thread-line.out[data-state="failed"]').last().waitFor();
+    await page.fill("#agentDraft", "");
+    const failedId = await page.locator('.thread-line.out[data-state="failed"]').last().getAttribute("data-msg-id");
+    await longPressRow(page, cdp, failedId!);
+    assert.deepEqual(await menuItems(page), ["copy", "select"], "G13 failed");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-dismiss-btn"]') as HTMLButtonElement).click());
+    await page.route("**/api/agent/message", (route) => route.fulfill({ status: 504, json: { code: "send_unknown" } }), { times: 1 });
+    await sendDraft(page, "不確定の行");
+    await page.locator('.thread-line.out[data-state="unknown"]').last().waitFor();
+    const unknownId = await page.locator('.thread-line.out[data-state="unknown"]').last().getAttribute("data-msg-id");
+    await longPressRow(page, cdp, unknownId!);
+    assert.deepEqual(await menuItems(page), ["copy", "select"], "G13 unknown");
+    await page.keyboard.press("Escape");
+    await page.route("**/api/agent/thread", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      body.channels = body.channels.map((c: any) => ({ ...c, state: "paused" }));
+      await route.fulfill({ response: res, json: body });
+    }, { times: 1 });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForFunction(() => document.getElementById("agentInput")!.hidden);
+    await longPressRow(page, cdp, M1);
+    assert.deepEqual(await menuItems(page), ["copy", "select"], "G13 paused");
+    await page.keyboard.press("Escape");
+    pass("G13", "sending/failed/unknown/paused/attachment-only");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.locator("#agentInput:not([hidden])").waitFor();
+
+    // F8: 504 keeps the frame, never failed.
+    await replyTo(page, M1);
+    await page.route("**/api/agent/message", (route) => route.fulfill({ status: 504, json: { code: "send_unknown" } }), { times: 1 });
+    await sendDraft(page, "不確定でも枠は残る");
+    await page.locator('.thread-line.out[data-state="unknown"] .thread-quote').last().waitFor();
+    assert.equal(await page.locator('.thread-line.out[data-state="failed"]').count(), 0);
+    pass("F8");
+
+    // F4 / F5: 502 restores text + bar; resend keeps quote.messageId.
+    await replyTo(page, M1);
+    await page.route("**/api/agent/message", (route) => route.fulfill({ status: 502, json: { ok: false, code: "chat_rejected", message: "x" } }), { times: 1 });
+    await sendDraft(page, "失敗しても戻る");
+    await page.locator('.thread-line.out[data-state="failed"] .thread-quote').waitFor();
+    const restored = await page.evaluate(() => ({ text: (document.getElementById("agentDraft") as HTMLTextAreaElement).value, bar: !document.getElementById("agentReplyBar")!.hidden }));
+    assert.deepEqual(restored, { text: "失敗しても戻る", bar: true }, "F4");
+    pass("F4");
+    const resendBody = await lastRequestBody(page, () => page.evaluate(() =>
+      (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-resend-btn"]') as HTMLButtonElement).click()));
+    assert.equal(resendBody.quote?.messageId, M1, "F5");
+    await page.waitForFunction(() => !document.querySelector('.thread-line.out[data-state="failed"]'));
+    assert.equal(await page.evaluate(() => document.getElementById("agentReplyBar")!.hidden), true, "F5 composer cleared");
+    pass("F5");
+
+    // F6: restore draft after clearing the composer.
+    await replyTo(page, M1);
+    await page.route("**/api/agent/message", (route) => route.fulfill({ status: 502, json: { ok: false, code: "chat_rejected", message: "x" } }), { times: 1 });
+    await sendDraft(page, "下書きに戻す確認");
+    await page.locator('.thread-line.out[data-state="failed"]').waitFor();
+    await page.fill("#agentDraft", "");
+    await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
+    await page.evaluate(() => (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-restore-btn"]') as HTMLButtonElement).click());
+    const back = await page.evaluate(() => ({ text: (document.getElementById("agentDraft") as HTMLTextAreaElement).value, snippet: document.getElementById("agentReplySnippet")!.textContent, bar: !document.getElementById("agentReplyBar")!.hidden }));
+    assert.deepEqual(back, { text: "下書きに戻す確認", snippet: M1_TEXT, bar: true }, "F6");
+    pass("F6");
+    await page.evaluate(() => (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-dismiss-btn"]') as HTMLButtonElement).click());
+
+    // F7: a failure never overwrites another draft or another reply target.
+    await page.fill("#agentDraft", "失敗させる文");
+    await page.route("**/api/agent/message", async (route) => {
+      await page.evaluate(() => {
+        const d = document.getElementById("agentDraft") as HTMLTextAreaElement;
+        d.value = "別の下書き";
+        d.dispatchEvent(new Event("input"));
+      });
+      await route.fulfill({ status: 502, json: { ok: false, code: "chat_rejected", message: "x" } });
+    }, { times: 1 });
+    await page.evaluate(() => document.getElementById("agentSend")!.click());
+    await page.locator('.thread-line.out[data-state="failed"]').waitFor();
+    await replyTo(page, LAST);
+    const kept = await page.evaluate(() => ({ text: (document.getElementById("agentDraft") as HTMLTextAreaElement).value, snippet: document.getElementById("agentReplySnippet")!.textContent }));
+    assert.equal(kept.text, "別の下書き", "F7");
+    assert.match(kept.snippet!, /^SWIPEDECK/);
+    pass("F7");
+    await page.evaluate(() => (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-dismiss-btn"]') as HTMLButtonElement).click());
+    await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
+    await page.fill("#agentDraft", "");
+
+    // F9: 409 quote_unavailable: own wording, no resend, restore without the quote, no silent unquoted send.
+    await replyTo(page, M1);
+    let posts = 0;
+    page.on("request", (r) => { if (r.url().endsWith("/api/agent/message")) posts++; });
+    await page.route("**/api/agent/message", (route) => route.fulfill({ status: 409, json: { ok: false, code: "quote_unavailable", message: "quoted message unavailable" } }), { times: 1 });
+    await sendDraft(page, "引用先が消えた");
+    await page.locator('.thread-line.out[data-state="failed"]').waitFor();
+    const f9 = await page.evaluate(() => ({
+      status: document.getElementById("agentStatus")!.textContent,
+      resend: !!document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-resend-btn"]'),
+      draft: (document.getElementById("agentDraft") as HTMLTextAreaElement).value,
+      bar: !document.getElementById("agentReplyBar")!.hidden,
+    }));
+    assert.deepEqual(f9, { status: "返信先の発言が見つかりません。引用を外して送れます", resend: false, draft: "引用先が消えた", bar: false }, "F9");
+    await page.fill("#agentDraft", "");
+    await page.evaluate(() => (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-restore-btn"]') as HTMLButtonElement).click());
+    const f9b = await page.evaluate(() => ({ draft: (document.getElementById("agentDraft") as HTMLTextAreaElement).value, bar: !document.getElementById("agentReplyBar")!.hidden }));
+    assert.deepEqual(f9b, { draft: "引用先が消えた", bar: false }, "F9 restore");
+    await page.waitForTimeout(400);
+    assert.equal(posts, 1, "F9 no auto send");
+    pass("F9");
+    await page.evaluate(() => (document.querySelector('.thread-line.out[data-state="failed"] [data-testid="thread-dismiss-btn"]') as HTMLButtonElement).click());
+    await page.fill("#agentDraft", "");
+
+    // F10: replying state belongs to one channel.
+    await replyTo(page, M1);
+    await page.selectOption("#agentChannel", C2);
+    await page.locator('#agentFeed .thread-line[data-msg-id="c2-agent-0001"]').waitFor();
+    assert.equal(await page.evaluate(() => document.getElementById("agentReplyBar")!.hidden), true, "F10 C2");
+    await page.selectOption("#agentChannel", C1);
+    await page.locator(rowSel(M1)).waitFor();
+    assert.equal(await page.evaluate(() => document.getElementById("agentReplyBar")!.hidden), false, "F10 C1");
+    pass("F10");
+
+    // F11: × removes the quote from the request.
+    await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
+    const plainBody = await lastRequestBody(page, () => sendDraft(page, "引用なしで送る"));
+    assert.equal("quote" in plainBody, false, "F11");
+    pass("F11");
+
+    // E1 / E2: XSS text and javascript: links stay inert in the bar, the frame and after reload.
+    await replyTo(page, XSS);
+    const xssBar = await page.evaluate(() => ({ text: document.getElementById("agentReplySnippet")!.textContent, nodes: document.querySelectorAll("#agentReplyBar img, #agentReplyBar script, #agentReplyBar a").length }));
+    assert.equal(xssBar.nodes, 0);
+    assert(xssBar.text!.includes("<img src=x"), "E1 bar " + xssBar.text);
+    await sendDraft(page, "XSS 確認");
+    await page.locator(".thread-line.out .thread-quote").last().waitFor();
+    await replyTo(page, JSLINK);
+    assert.equal(await page.locator("#agentReplyBar a").count(), 0, "E2 bar");
+    await sendDraft(page, "リンク確認");
+    await page.waitForFunction(() => !document.querySelector('.thread-line.out[data-state="sending"]'));
+    const frameCheck = () => page.evaluate(() => ({
+      pwn: (window as any).__pwn,
+      nodes: document.querySelectorAll(".thread-quote img, .thread-quote script, .thread-quote a").length,
+      xss: Array.from(document.querySelectorAll(".thread-quote-snippet")).some((e) => e.textContent!.includes("<script>")),
+    }));
+    assert.deepEqual(await frameCheck(), { pwn: undefined, nodes: 0, xss: true }, "E1/E2 frame");
+
+    // F3: SWR reopen and reload keep frames.
+    await page.evaluate(() => (document.getElementById("agentClose") as HTMLButtonElement).click());
+    await page.locator("#agentDialog").waitFor({ state: "hidden" });
+    await page.locator("body[data-ready] #card .bot-chip").click();
+    const swr = await page.evaluate(() => document.querySelectorAll(".thread-line.out .thread-quote").length);
+    assert(swr >= 3, "F3 swr " + swr);
+    await page.reload();
+    await page.locator("body[data-ready] #card .bot-chip").click();
+    await page.locator(".thread-line.out .thread-quote").first().waitFor();
+    assert.deepEqual(await frameCheck(), { pwn: undefined, nodes: 0, xss: true }, "E1 reload");
+    pass("F3", `swr=${swr}`); pass("E1"); pass("E2");
+
+    // G14: header pull still closes; dragging down on the feed does not.
+    const feedBox = (await page.locator("#agentFeed").boundingBox())!;
+    await touch(cdp, "touchStart", [{ x: 200, y: feedBox.y + 40 }]);
+    for (let i = 1; i <= 8; i++) { await touch(cdp, "touchMove", [{ x: 200, y: feedBox.y + 40 + i * 25 }]); await page.waitForTimeout(16); }
+    await touch(cdp, "touchEnd", []);
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => (document.getElementById("agentDialog") as HTMLDialogElement).open), true, "G14 feed");
+    const header = (await page.locator("#agentDialog .thread-top").boundingBox())!;
+    await page.mouse.move(header.x + 34, header.y + 24);
+    await page.mouse.down();
+    await page.mouse.move(header.x + 34, header.y + 166, { steps: 5 });
+    await page.mouse.up();
+    await page.locator("#agentDialog").waitFor({ state: "hidden" });
+    pass("G14");
+
+    // I1 / I3 / I4 on 390px: five placements inside the visual viewport.
+    await page.locator("body[data-ready] #card .bot-chip").click();
+    await page.locator(rowSel(M1)).waitFor();
+    for (const [label, id, edge] of [["first", "filler-0000", "start"], ["last", LAST, "center"], ["agent", M1, "center"], ["owner", OWNER_OLD, "center"], ["long", LONG, "center"]] as const) {
+      if (label === "first") {
+        await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop = 0; });
+        await page.waitForTimeout(220);
+        await hold(page, cdp, await pointIn(page, id), 470);
+      } else if (label === "last") {
+        await page.evaluate(() => { const f = document.getElementById("agentFeed")!; f.scrollTop = f.scrollHeight; });
+        await page.waitForTimeout(220);
+        const lastId = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#agentFeed .thread-line[data-msg-id]")).at(-1)!.dataset.msgId!);
+        await hold(page, cdp, await pointIn(page, lastId), 470);
+      } else {
+        await center(page, id, edge);
+        await hold(page, cdp, await pointIn(page, id), 470);
+      }
+      await page.waitForTimeout(60);
+      assert.equal(await menuOpen(page), true, "I1 open " + label);
+      const r = await menuRect(page);
+      assert(r.l >= r.vx && r.t >= r.vy && r.r <= r.vx + r.vw && r.b <= r.vy + r.vh, "I1 " + label + " " + JSON.stringify(r));
+      await page.keyboard.press("Escape");
+    }
+    pass("I1");
+    await replyTo(page, LONG);
+    const lines = await page.evaluate(() => {
+      const one = (el: Element) => { const cs = getComputedStyle(el); return el.getBoundingClientRect().height <= parseFloat(cs.lineHeight) * 1.2; };
+      return { bar: one(document.getElementById("agentReplySnippet")!), overflow: document.documentElement.scrollWidth - innerWidth,
+        dialog: ["agentDialog", "agentFeed"].map((id) => { const e = document.getElementById(id)!; return e.scrollWidth - e.clientWidth; }) };
+    });
+    assert(lines.bar, "I4 bar");
+    await sendDraft(page, "長文への返信");
+    await page.waitForFunction(() => !document.querySelector('.thread-line.out[data-state="sending"]'));
+    const frameOne = await page.evaluate(() => {
+      const el = Array.from(document.querySelectorAll(".thread-quote-snippet")).at(-1)!;
+      return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) * 1.2;
+    });
+    assert(frameOne, "I4 frame");
+    assert.equal(lines.overflow, 0, "I3 page");
+    assert.deepEqual(lines.dialog, [0, 0], "I3 dialog/feed");
+    pass("I4"); pass("I3", "390");
+    await cdp.detach();
+    await ctx.close();
+  }
+
+  // =========================================================================
+  // Desktop 1280x900: mouse and keyboard
+  // =========================================================================
+  {
+    const ctx = await newContext(browser, false);
+    const page = await ctx.newPage();
+    watch(page);
+    await openChat(page, "/?theme=standard&mode=light&scheme=cobalt");
+
+    // H1: right click opens the menu.
+    await center(page, M1);
+    const p = await pointIn(page, M1);
+    await page.mouse.click(p.x, p.y, { button: "right" });
+    assert.equal(await menuOpen(page), true, "H1");
+    pass("H1");
+    await page.keyboard.press("Escape");
+
+    // H2: a selection or a link keeps the native context menu.
+    await page.evaluate(() => {
+      (window as any).__cm = [];
+      window.addEventListener("contextmenu", (e) => (window as any).__cm.push(e.defaultPrevented));
+    });
+    await page.evaluate((sel) => {
+      const copy = document.querySelector(sel + " .thread-copy p") ?? document.querySelector(sel + " .thread-copy")!;
+      const range = document.createRange();
+      range.setStart(copy.firstChild!.nodeType === 3 ? copy.firstChild! : copy, 0);
+      range.setEnd(copy.firstChild!.nodeType === 3 ? copy.firstChild! : copy, 5);
+      const s = getSelection()!; s.removeAllRanges(); s.addRange(range);
+    }, rowSel(M1));
+    await page.mouse.click(p.x, p.y, { button: "right" });
+    assert.equal(await menuOpen(page), false, "H2 selection");
+    await center(page, LINK);
+    const lb = (await page.locator(rowSel(LINK) + " a").boundingBox())!;
+    await page.mouse.click(lb.x + 4, lb.y + lb.height / 2, { button: "right" });
+    assert.equal(await menuOpen(page), false, "H2 link");
+    assert.deepEqual(await page.evaluate(() => (window as any).__cm), [false, false], "H2 defaultPrevented");
+    pass("H2");
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+
+    // H3: mouse drag selects text directly.
+    await center(page, LAST);
+    const lbox = (await page.locator(rowSel(LAST) + " .thread-copy").boundingBox())!;
+    await page.mouse.move(lbox.x + 16, lbox.y + 21);
+    await page.mouse.down();
+    await page.mouse.move(lbox.x + lbox.width - 20, lbox.y + 21, { steps: 6 });
+    await page.mouse.up();
+    const picked = await page.evaluate(() => getSelection()!.toString());
+    assert(picked.length > 3, "H3 " + picked);
+    pass("H3", JSON.stringify(picked.slice(0, 12)));
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+
+    // H5 / H6 / H4: one tab stop, arrows, Enter and Shift+F10, reply and send from the keyboard only.
+    await page.evaluate(() => (document.getElementById("agentDraft") as HTMLTextAreaElement).focus());
+    await page.keyboard.press("Shift+Tab");
+    let guard = 0;
+    while (guard++ < 40 && !(await page.evaluate(() => document.activeElement?.classList.contains("thread-actions-trigger")))) {
+      await page.keyboard.press("Shift+Tab");
+    }
+    const stops = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>(".thread-actions-trigger")).filter((b) => b.tabIndex === 0).length);
+    const count = await page.evaluate(() => document.querySelectorAll(".thread-actions-trigger").length);
+    assert.equal(stops, 1, "H5 stops");
+    assert(count >= 30, "H5 rows " + count);
+    const lastFocused = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.msgId);
+    await page.keyboard.press("ArrowUp");
+    const upFocused = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.msgId);
+    assert.notEqual(upFocused, lastFocused, "H5 arrow");
+    pass("H5", `rows=${count} stops=1`);
+    // Move to M1 from the newest row.
+    await page.keyboard.press("End");
+    for (let i = 0; i < 40; i++) {
+      const id = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.msgId);
+      if (id === M1) break;
+      await page.keyboard.press("ArrowUp");
+    }
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.msgId), M1);
+    await page.keyboard.press("Shift+F10");
+    assert.equal(await menuOpen(page), true, "H4 shift+f10");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "menuitem");
+    const expanded = await page.evaluate((sel) => document.querySelector(sel + " .thread-actions-trigger")!.getAttribute("aria-expanded"), rowSel(M1));
+    assert.equal(expanded, "true", "H6 expanded");
+    // H7: Esc closes only the menu and returns focus to the trigger.
+    await page.keyboard.press("Escape");
+    const h7 = await page.evaluate(() => ({
+      menu: !document.getElementById("agentMsgMenu")!.hidden, dialog: (document.getElementById("agentDialog") as HTMLDialogElement).open,
+      focus: (document.activeElement as HTMLElement).dataset.msgId, expanded: document.activeElement!.getAttribute("aria-expanded"),
+      popup: document.activeElement!.getAttribute("aria-haspopup"),
+    }));
+    assert.deepEqual(h7, { menu: false, dialog: true, focus: M1, expanded: "false", popup: "menu" }, "H7");
+    pass("H6"); pass("H7", "first Esc");
+    await page.keyboard.press("Enter");
+    assert.equal(await menuOpen(page), true, "H4 enter");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "agentDraft", "H4 focus draft");
+    await page.keyboard.type("キーボードだけで送る");
+    const kbBody = await lastRequestBody(page, () => page.keyboard.press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter"));
+    assert.equal(kbBody.quote?.messageId, M1, "H4 quote");
+    await page.locator('.thread-line.out[data-state="accepted"] .thread-quote').last().waitFor();
+    pass("H4");
+
+    // H8: dialog cancel (Android back) closes only the menu.
+    await openViaTrigger(page, M1);
+    await page.evaluate(() => document.getElementById("agentDialog")!.dispatchEvent(new Event("cancel", { cancelable: true })));
+    assert.equal(await menuOpen(page), false);
+    assert.equal(await page.evaluate(() => (document.getElementById("agentDialog") as HTMLDialogElement).open), true, "H8");
+    pass("H8");
+    // H7 second Esc: the historical behaviour (dialog closes).
+    await page.evaluate(() => (document.querySelector(".thread-actions-trigger[tabindex='0']") as HTMLElement).focus());
+    await page.keyboard.press("Escape");
+    await page.locator("#agentDialog").waitFor({ state: "hidden" });
+    pass("H7", "second Esc closes dialog");
+
+    // I2 / I3 desktop.
+    await page.locator("body[data-ready] #card .bot-chip").click();
+    await page.locator(rowSel(M1)).waitFor();
+    for (const [label, id] of [["first", "filler-0000"], ["agent", M1], ["owner", OWNER_OLD], ["long", LONG], ["last", LAST]] as const) {
+      if (label === "first") { await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop = 0; }); await page.waitForTimeout(220); }
+      else await center(page, id);
+      const q = await pointIn(page, id);
+      await page.mouse.click(q.x, q.y, { button: "right" });
+      assert.equal(await menuOpen(page), true, "I2 open " + label);
+      const r = await menuRect(page);
+      assert(r.l >= r.d.l && r.t >= r.d.t && r.r <= r.d.r && r.b <= r.d.b, "I2 " + label + " " + JSON.stringify(r));
+      await page.keyboard.press("Escape");
+    }
+    pass("I2");
+    await replyTo(page, LONG);
+    const dOverflow = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth,
+      ...["agentDialog", "agentFeed"].map((id) => { const e = document.getElementById(id)!; return e.scrollWidth - e.clientWidth; })]);
+    assert.deepEqual(dOverflow, [0, 0, 0], "I3 desktop");
+    pass("I3", "1280");
+    await openViaTrigger(page, M1);
+    await screenshot(page, "qr04-1280-light-menu-bar-frame.png");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
+
+    // I9: reduced motion jumps without smooth scroll or flashing.
+    await page.evaluate(() => { const f = document.getElementById("agentFeed")!; f.scrollTop = f.scrollHeight; });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => (document.querySelectorAll(".thread-line.out .thread-quote")[0] as HTMLButtonElement).click());
+    const i9 = await page.evaluate(() => {
+      const row = document.querySelector(".is-quote-target") as HTMLElement;
+      const copy = row.querySelector(".thread-copy")!;
+      const feed = document.getElementById("agentFeed")!.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      return { motion: row.dataset.quoteMotion, animation: getComputedStyle(copy).animationName, inView: r.top >= feed.top - 1 && r.top < feed.bottom };
+    });
+    assert.deepEqual(i9, { motion: "static", animation: "none", inView: true }, "I9");
+    pass("I9");
+    await ctx.close();
+  }
+
+  // =========================================================================
+  // I6 en / ja labels at 390px
+  // =========================================================================
+  for (const locale of ["ja-JP", "en-US"]) {
+    const ctx = await newContext(browser, true, { locale });
+    const page = await ctx.newPage();
+    watch(page);
+    await openChat(page);
+    await openViaTrigger(page, M1);
+    const clipped = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("#agentMsgMenu [role=menuitem] span"))
+      .map((s) => ({ text: s.textContent, cut: s.scrollWidth > s.clientWidth + 0.5 || s.getBoundingClientRect().right > document.getElementById("agentMsgMenu")!.getBoundingClientRect().right })));
+    assert(clipped.every((c) => !c.cut), "I6 " + locale + " " + JSON.stringify(clipped));
+    const r = await menuRect(page);
+    assert(r.l >= 0 && r.r <= r.vw, "I6 bounds " + locale);
+    pass("I6", locale + " " + clipped.map((c) => c.text).join("/"));
+    await ctx.close();
+  }
+
+  // =========================================================================
+  // I7 / I8: 16 variants, measured on composited backgrounds
+  // =========================================================================
+  const themes = [{ id: "standard", mode: "dark" }, { id: "standard", mode: "light" }, ...surfaces];
+  assert.equal(themes.length, 16);
+  const table: string[] = ["| theme | menu text | bar head | bar snippet | frame head | frame snippet | rule | ring | select | highlight | radius |", "|---|---|---|---|---|---|---|---|---|---|---|"];
+  {
+    const ctx = await newContext(browser, true);
+    const page = await ctx.newPage();
+    watch(page);
+    for (const { id, mode } of themes) {
+      await openChat(page, "/?theme=" + id + (id === "standard" ? "&mode=" + mode + "&scheme=cobalt" : ""));
+      await replyTo(page, M1);
+      await openViaTrigger(page, M1);
+      await page.evaluate(() => { const r = document.querySelector('#agentFeed .thread-line[data-msg-id="last-agent-01"]') as HTMLElement; r.dataset.selecting = "true"; });
+      const m = await page.evaluate(() => {
+        const ctx2 = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+        const paint = (css: string) => { ctx2.fillStyle = css; ctx2.fillRect(0, 0, 1, 1); };
+        const lum = () => {
+          const d = ctx2.getImageData(0, 0, 1, 1).data;
+          const lin = (v: number) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+          return .2126 * lin(d[0]! / 255) + .7152 * lin(d[1]! / 255) + .0722 * lin(d[2]! / 255);
+        };
+        const contrast = (el: Element, color: string) => {
+          paint("white");
+          const chain: Element[] = [];
+          for (let e: Element | null = el; e; e = e.parentElement) chain.push(e);
+          for (const layer of chain.reverse()) paint(getComputedStyle(layer).backgroundColor);
+          const bg = lum();
+          paint(color);
+          const fg = lum();
+          return (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
+        };
+        const q = (s: string) => document.querySelector(s)!;
+        const menu = q("#agentMsgMenu");
+        const probe = document.createElement("span");
+        probe.style.color = "var(--quote-rule)";
+        menu.append(probe);
+        const rule = getComputedStyle(probe).color;
+        probe.remove();
+        const items = Array.from(menu.querySelectorAll("[role=menuitem]"));
+        const menuText = Math.min(...items.map((b) => contrast(b, getComputedStyle(b).color)));
+        const frame = Array.from(document.querySelectorAll(".thread-line.out .thread-quote")).at(-1)!;
+        const selectRow = q('#agentFeed .thread-line[data-msg-id="last-agent-01"] .thread-copy');
+        const radiusOf = (sel: string) => getComputedStyle(q(sel)).borderTopLeftRadius;
+        return {
+          menuText,
+          barHead: contrast(q("#agentReplyHead"), getComputedStyle(q("#agentReplyHead")).color),
+          barSnippet: contrast(q("#agentReplySnippet"), getComputedStyle(q("#agentReplySnippet")).color),
+          frameHead: contrast(frame.querySelector(".thread-quote-who")!, getComputedStyle(frame.querySelector(".thread-quote-who")!).color),
+          frameSnippet: contrast(frame.querySelector(".thread-quote-snippet")!, getComputedStyle(frame.querySelector(".thread-quote-snippet")!).color),
+          rule: contrast(frame, getComputedStyle(frame).borderInlineStartColor),
+          ring: contrast(menu, rule),
+          select: contrast(selectRow.parentElement!, getComputedStyle(selectRow).outlineColor),
+          highlight: contrast(q('#agentFeed .thread-line[data-msg-id="m1-agent-0001"]'), rule),
+          radii: [radiusOf("#agentMsgMenu"), radiusOf("#agentMsgMenu [role=menuitem]"), radiusOf("#agentReplyBar"), getComputedStyle(frame).borderTopLeftRadius],
+          design: document.documentElement.dataset.design ?? "standard",
+        };
+      });
+      const label = id + (id === "standard" ? "-" + mode : "");
+      const detail = label + " " + JSON.stringify(m);
+      assert.equal(m.design, id, detail);
+      for (const k of ["menuText", "barHead", "barSnippet", "frameHead", "frameSnippet"] as const) assert(m[k] >= 4.5, k + " " + detail);
+      for (const k of ["rule", "ring", "select", "highlight"] as const) assert(m[k] >= 3, k + " " + detail);
+      if (id === "eight" || id === "terminal") assert.deepEqual(m.radii, ["0px", "0px", "0px", "0px"], "I8 " + detail);
+      const f = (v: number) => v.toFixed(2);
+      table.push(`| ${label} | ${f(m.menuText)} | ${f(m.barHead)} | ${f(m.barSnippet)} | ${f(m.frameHead)} | ${f(m.frameSnippet)} | ${f(m.rule)} | ${f(m.ring)} | ${f(m.select)} | ${f(m.highlight)} | ${m.radii.join(" ")} |`);
+      // The selecting outline was only a contrast probe: keep it out of the shots.
+      await page.evaluate(() => { delete (document.querySelector('#agentFeed .thread-line[data-msg-id="last-agent-01"]') as HTMLElement).dataset.selecting; });
+      if (id === "terminal") await screenshot(page, "qr05-390-terminal-menu-bar.png");
+      if (id === "standard" && mode === "light") await screenshot(page, "qr06-390-light-menu-bar.png");
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => document.getElementById("agentReplyCancel")!.click());
+    }
+    await ctx.close();
+  }
+  pass("I7", "16 variants");
+  pass("I8", "eight/terminal 0px");
+  writeFileSync(join(shots, "contrast-table.md"), table.join("\n") + "\n");
+  console.log(table.join("\n"));
+
+  assert.deepEqual(errors, [], "page errors");
+  console.log(`Chat quote reply passed: ${results.length} checks, no dialogs or page errors`);
+} finally {
+  await browser?.close();
+  app.inbox?.dispose();
+  server.stop(true);
+  rmSync(tmp, { recursive: true, force: true });
+}

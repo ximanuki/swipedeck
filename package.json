@@ -34,7 +34,7 @@
     "build": "bun scripts/build.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test tests/unit",
-    "test:e2e": "bun run build && bun tests/e2e/mobile.e2e.ts && bun tests/e2e/themes-v2.e2e.ts && bun tests/e2e/v2-features.e2e.ts && bun tests/e2e/phase2-web-ui.e2e.ts && bun tests/e2e/sequence-comment.e2e.ts && bun tests/e2e/send-outcome.e2e.ts && bun tests/e2e/multi-select.e2e.ts && bun tests/e2e/designs.e2e.ts && bun tests/e2e/appearance.e2e.ts && bun tests/e2e/journey.e2e.ts && bun tests/e2e/squircle-corners.e2e.ts && bun tests/e2e/agent-icons.e2e.ts && bun tests/e2e/codex-desk.e2e.ts && bun tests/e2e/agent-activity.e2e.ts && bun tests/e2e/agent-chat.e2e.ts",
+    "test:e2e": "bun run build && bun tests/e2e/mobile.e2e.ts && bun tests/e2e/themes-v2.e2e.ts && bun tests/e2e/v2-features.e2e.ts && bun tests/e2e/phase2-web-ui.e2e.ts && bun tests/e2e/sequence-comment.e2e.ts && bun tests/e2e/send-outcome.e2e.ts && bun tests/e2e/multi-select.e2e.ts && bun tests/e2e/designs.e2e.ts && bun tests/e2e/appearance.e2e.ts && bun tests/e2e/journey.e2e.ts && bun tests/e2e/squircle-corners.e2e.ts && bun tests/e2e/agent-icons.e2e.ts && bun tests/e2e/codex-desk.e2e.ts && bun tests/e2e/agent-activity.e2e.ts && bun tests/e2e/agent-chat.e2e.ts && bun tests/e2e/chat-quote-reply.e2e.ts",
     "cli": "bun src/cli.ts"
   },
   "dependencies": {},

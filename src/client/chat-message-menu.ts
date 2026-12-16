@@ -1,0 +1,498 @@
+// Message menu for the agent chat feed (#414): long press (touch / pen), right click (mouse),
+// and a keyboard trigger per row. Also owns the "select text" mode that hands selection back to
+// the platform. DOM is built with createElement / textContent only; message ids never enter a
+// CSS selector string.
+import { icon } from "./icons";
+
+export type MenuAction = "reply" | "copy" | "select";
+export interface MenuRect { left: number; top: number; right: number; bottom: number }
+export interface MenuPlacement { left: number; top: number; side: "above" | "below" | "over"; arrowX: number }
+
+export const LONG_PRESS_MS = 400;
+/** Same slop as the header pull (`HEADER_PULL_SLOP_PX`). */
+export const LONG_PRESS_SLOP_PX = 10;
+/** A press that lands this soon after the feed scrolled is a fling-stopping tap, not a hold. */
+export const SCROLL_QUIET_MS = 150;
+const ARROW_INSET = 16;
+
+/** Pure placement used by the menu and its unit tests. All rects share one coordinate space. */
+export function placeMenu(input: {
+  bubble: MenuRect;
+  bounds: MenuRect;
+  menu: { width: number; height: number };
+  align: "start" | "end";
+  pointer?: { x: number; y: number };
+  gap?: number;
+  margin?: number;
+}): MenuPlacement {
+  const { bubble, bounds, menu, align, pointer } = input;
+  const gap = input.gap ?? 8;
+  const margin = input.margin ?? 8;
+  const minTop = bounds.top + margin;
+  const maxTop = bounds.bottom - margin - menu.height;
+  let side: MenuPlacement["side"];
+  let top: number;
+  if (bubble.top - gap - menu.height >= minTop) {
+    side = "above";
+    top = bubble.top - gap - menu.height;
+  } else if (bubble.bottom + gap + menu.height <= bounds.bottom - margin) {
+    side = "below";
+    top = bubble.bottom + gap;
+  } else {
+    side = "over";
+    const visibleTop = Math.max(bubble.top, bounds.top);
+    const visibleBottom = Math.min(bubble.bottom, bounds.bottom);
+    const y = pointer ? pointer.y : (visibleTop + visibleBottom) / 2;
+    top = y - menu.height - gap * 2;
+    if (top < minTop) top = y + gap * 2;
+  }
+  top = Math.max(minTop, Math.min(top, maxTop));
+  const minLeft = bounds.left + margin;
+  const maxLeft = bounds.right - margin - menu.width;
+  let left = align === "start" ? bubble.left : bubble.right - menu.width;
+  left = maxLeft < minLeft ? minLeft : Math.max(minLeft, Math.min(left, maxLeft));
+  const reach = Math.min(28, (bubble.right - bubble.left) / 2);
+  let anchor = align === "start" ? bubble.left + reach : bubble.right - reach;
+  if (pointer && pointer.x >= bubble.left && pointer.x <= bubble.right && side !== "over") anchor = pointer.x;
+  const arrowX = Math.max(ARROW_INSET, Math.min(menu.width - ARROW_INSET, anchor - left));
+  return { left: Math.round(left), top: Math.round(top), side, arrowX: Math.round(arrowX) };
+}
+
+/** Pure long-press movement rule: any travel beyond the slop is a scroll or a drag. */
+export function classifyLongPressMove(start: { x: number; y: number }, now: { x: number; y: number }, slop = LONG_PRESS_SLOP_PX): "hold" | "cancel" {
+  return Math.hypot(now.x - start.x, now.y - start.y) > slop ? "cancel" : "hold";
+}
+
+/** Elements that keep their own press / long-press behaviour. */
+export const PRESS_EXCLUDED = "a,button,img,input,textarea,select,video,audio,summary,label";
+
+export interface MessageMenuOptions {
+  dialog: HTMLDialogElement;
+  feed: HTMLElement;
+  selectBar: HTMLElement;
+  selectDone: HTMLButtonElement;
+  label: (action: MenuAction) => string;
+  menuLabel: () => string;
+  actionsFor: (id: string) => MenuAction[];
+  triggerLabel: (id: string) => string;
+  onAction: (action: MenuAction, id: string) => void;
+  onSelectEnd: () => void;
+  haptic?: () => void;
+  now?: () => number;
+}
+
+interface Press {
+  pointerId: number;
+  x: number;
+  y: number;
+  row: HTMLElement;
+  timer: number;
+}
+
+const rowOf = (node: EventTarget | null): HTMLElement | null =>
+  node instanceof Element ? node.closest<HTMLElement>(".thread-line[data-msg-id]") : null;
+const copyOf = (node: EventTarget | null): HTMLElement | null =>
+  node instanceof Element ? node.closest<HTMLElement>(".thread-copy") : null;
+const excluded = (node: EventTarget | null) => node instanceof Element && !!node.closest(PRESS_EXCLUDED);
+
+export function createMessageMenu(o: MessageMenuOptions) {
+  const now = o.now ?? (() => performance.now());
+  const { dialog, feed } = o;
+  const menu = document.createElement("div");
+  menu.className = "chat-msg-menu";
+  menu.id = "agentMsgMenu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("data-testid", "chat-msg-menu");
+  menu.hidden = true;
+  dialog.append(menu);
+
+  let openId: string | null = null;
+  let openWidth = 0;
+  let anchorPointer: { x: number; y: number } | undefined;
+  let press: Press | null = null;
+  let lastScrollAt = -Infinity;
+  /** Scroll events caused by our own repaint (follow-to-bottom, restore) are not the user scrolling. */
+  let programmaticUntil = 0;
+  /** Feed offset when the menu opened: a late scroll event that did not move the feed is stale. */
+  let openTop = 0;
+  let lastTouchAt = -Infinity;
+  let swallowUntil = 0;
+  let rovingId: string | null = null;
+  let selectingId: string | null = null;
+
+  const rows = () => Array.from(feed.querySelectorAll<HTMLElement>(".thread-line[data-msg-id]"));
+  const findRow = (id: string | null) => (id === null ? null : rows().find((r) => r.dataset.msgId === id) ?? null);
+  const triggerOf = (row: HTMLElement | null) => row?.querySelector<HTMLButtonElement>(".thread-actions-trigger") ?? null;
+  const triggers = () => Array.from(feed.querySelectorAll<HTMLButtonElement>(".thread-actions-trigger"));
+  const items = () => Array.from(menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]"));
+
+  const swallowNextClick = (ms = 800) => { swallowUntil = now() + ms; };
+  window.addEventListener("click", (event) => {
+    if (now() > swallowUntil) return;
+    if (event.target instanceof Node && menu.contains(event.target)) return;
+    swallowUntil = 0;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  const cancelPress = () => {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press = null;
+  };
+
+  function setRoving(id: string | null) {
+    const all = triggers();
+    if (!all.length) return;
+    const current = all.find((b) => b.dataset.msgId === id) ?? all[all.length - 1]!;
+    rovingId = current.dataset.msgId ?? null;
+    for (const b of all) b.tabIndex = b === current ? 0 : -1;
+  }
+
+  function position() {
+    const row = findRow(openId);
+    if (!row) return close(false);
+    const bubble = row.querySelector<HTMLElement>(".thread-copy") ?? row;
+    const vv = window.visualViewport;
+    const feedRect = feed.getBoundingClientRect();
+    const vvLeft = vv?.offsetLeft ?? 0;
+    const vvTop = vv?.offsetTop ?? 0;
+    const bounds: MenuRect = {
+      left: Math.max(feedRect.left, vvLeft),
+      top: Math.max(feedRect.top, vvTop),
+      right: Math.min(feedRect.right, vvLeft + (vv?.width ?? innerWidth)),
+      bottom: Math.min(feedRect.bottom, vvTop + (vv?.height ?? innerHeight)),
+    };
+    menu.style.maxWidth = Math.max(120, bounds.right - bounds.left - 16) + "px";
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    const size = menu.getBoundingClientRect();
+    const b = bubble.getBoundingClientRect();
+    const placed = placeMenu({
+      bubble: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+      bounds,
+      menu: { width: size.width, height: size.height },
+      align: row.classList.contains("out") ? "end" : "start",
+      pointer: anchorPointer,
+    });
+    const d = dialog.getBoundingClientRect();
+    menu.style.left = placed.left - d.left - dialog.clientLeft + "px";
+    menu.style.top = placed.top - d.top - dialog.clientTop + "px";
+    menu.style.setProperty("--menu-arrow-x", placed.arrowX + "px");
+    menu.dataset.side = placed.side;
+  }
+
+  function open(id: string, via: "touch" | "mouse" | "keyboard", pointer?: { x: number; y: number }) {
+    const actions = o.actionsFor(id);
+    if (!actions.length) return false;
+    if (selectingId !== null) endSelect(false);
+    if (openId !== null) close(false);
+    const row = findRow(id);
+    if (!row) return false;
+    openId = id;
+    openWidth = innerWidth;
+    anchorPointer = via === "keyboard" ? undefined : pointer;
+    menu.setAttribute("aria-label", o.menuLabel());
+    menu.dataset.via = via;
+    menu.replaceChildren(...actions.map((action, index) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chat-msg-menu-item";
+      btn.setAttribute("role", "menuitem");
+      btn.dataset.action = action;
+      btn.setAttribute("data-testid", "chat-menu-" + action);
+      btn.tabIndex = index === 0 ? 0 : -1;
+      const ico = icon(action === "reply" ? "reply" : action === "copy" ? "copy" : "textSelect");
+      const label = document.createElement("span");
+      label.textContent = o.label(action);
+      btn.append(ico, label);
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const target = openId;
+        close(action !== "reply" && action !== "select");
+        if (target !== null) o.onAction(action, target);
+      });
+      return btn;
+    }));
+    menu.hidden = false;
+    row.classList.add("is-menu-target");
+    const trigger = triggerOf(row);
+    trigger?.setAttribute("aria-expanded", "true");
+    if (trigger) setRoving(id);
+    // A menu for a row that is scrolled away (programmatic or assistive activation) would float
+    // over unrelated messages: bring the bubble back into the feed first.
+    const bubble = row.querySelector<HTMLElement>(".thread-copy") ?? row;
+    const fr = feed.getBoundingClientRect();
+    const br = bubble.getBoundingClientRect();
+    if (br.bottom <= fr.top + 8 || br.top >= fr.bottom - 8) {
+      programmaticUntil = now() + 200;
+      bubble.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    position();
+    // Moving focus off a visible keyboard trigger must never nudge the feed under the menu.
+    const keepTop = feed.scrollTop;
+    items()[0]?.focus({ preventScroll: true });
+    if (feed.scrollTop !== keepTop) {
+      programmaticUntil = now() + 120;
+      feed.scrollTop = keepTop;
+    }
+    openTop = feed.scrollTop;
+    return true;
+  }
+
+  function close(focusTrigger: boolean) {
+    if (openId === null) return;
+    const row = findRow(openId);
+    openId = null;
+    anchorPointer = undefined;
+    menu.hidden = true;
+    menu.replaceChildren();
+    row?.classList.remove("is-menu-target");
+    const trigger = triggerOf(row);
+    trigger?.setAttribute("aria-expanded", "false");
+    if (focusTrigger && trigger) trigger.focus({ preventScroll: true });
+  }
+
+  function startSelect(id: string) {
+    close(false);
+    const row = findRow(id);
+    if (!row) return;
+    selectingId = id;
+    row.dataset.selecting = "true";
+    o.selectBar.hidden = false;
+    if (matchMedia("(hover: hover)").matches) {
+      const body = row.querySelector<HTMLElement>(".thread-copy-text") ?? row.querySelector<HTMLElement>(".thread-copy");
+      if (body) window.getSelection()?.selectAllChildren(body);
+    }
+  }
+
+  function endSelect(flush = true) {
+    if (selectingId === null) return;
+    const row = findRow(selectingId);
+    selectingId = null;
+    o.selectBar.hidden = true;
+    if (row) {
+      delete row.dataset.selecting;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && row.contains(sel.anchorNode)) sel.removeAllRanges();
+    }
+    if (flush) o.onSelectEnd();
+  }
+
+  // ---- long press (touch / pen) ----
+  feed.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse") return;
+    lastTouchAt = now();
+    if (press) {
+      // A second finger is a pinch or a scroll, never a hold.
+      cancelPress();
+      return;
+    }
+    if (!event.isPrimary || excluded(event.target)) return;
+    const row = rowOf(event.target);
+    if (!row || !copyOf(event.target) || row.dataset.selecting === "true") return;
+    if (now() - lastScrollAt < SCROLL_QUIET_MS) return;
+    const id = row.dataset.msgId!;
+    press = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      row,
+      timer: window.setTimeout(() => {
+        const fired = press;
+        press = null;
+        // A poll may have repainted the feed during the hold: find the row again by id.
+        const current = fired && (fired.row.isConnected ? fired.row : findRow(id));
+        if (!fired || !current) return;
+        if (open(id, "touch", { x: fired.x, y: fired.y })) {
+          o.haptic?.();
+          swallowNextClick(1200);
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount && current.contains(sel.anchorNode)) sel.removeAllRanges();
+        }
+      }, LONG_PRESS_MS),
+    };
+  });
+  feed.addEventListener("pointermove", (event) => {
+    if (!press || event.pointerId !== press.pointerId) return;
+    if (classifyLongPressMove(press, { x: event.clientX, y: event.clientY }) === "cancel") cancelPress();
+  });
+  for (const type of ["pointerup", "pointercancel"] as const) {
+    feed.addEventListener(type, (event) => {
+      if (press && event.pointerId === press.pointerId) cancelPress();
+    });
+  }
+  feed.addEventListener("scroll", () => {
+    if (now() < programmaticUntil) return;
+    if (openId !== null && Math.abs(feed.scrollTop - openTop) < 1) return;
+    lastScrollAt = now();
+    cancelPress();
+    if (openId !== null) close(false);
+  }, { passive: true });
+
+  // ---- right click and touch-derived contextmenu ----
+  feed.addEventListener("contextmenu", (event) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest(".thread-actions-trigger")) {
+      event.preventDefault();
+      return;
+    }
+    const row = rowOf(target);
+    const copy = copyOf(target);
+    if (!row || !copy || row.dataset.selecting === "true" || excluded(target)) return;
+    const pointerType = (event as PointerEvent).pointerType;
+    const touchish = pointerType === "touch" || pointerType === "pen" || (!pointerType && now() - lastTouchAt < 1500);
+    if (touchish) {
+      // The platform's own long-press menu or selection must not appear over ours.
+      event.preventDefault();
+      return;
+    }
+    if (event.shiftKey) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).intersectsNode(copy)) return;
+    if (open(row.dataset.msgId!, "mouse", { x: event.clientX, y: event.clientY })) event.preventDefault();
+  });
+
+  // ---- outside press, Escape, Android back ----
+  dialog.addEventListener("pointerdown", (event) => {
+    const target = event.target;
+    if (openId !== null && !(target instanceof Node && menu.contains(target))) {
+      close(false);
+      swallowNextClick();
+    }
+    if (selectingId !== null) {
+      const row = findRow(selectingId);
+      const inside = target instanceof Node && ((row && row.contains(target)) || o.selectBar.contains(target));
+      if (!inside) endSelect();
+    }
+  }, true);
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    if (openId !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    } else if (selectingId !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      endSelect();
+    }
+  }, true);
+  dialog.addEventListener("cancel", (event) => {
+    if (openId !== null) {
+      event.preventDefault();
+      close(true);
+    } else if (selectingId !== null) {
+      event.preventDefault();
+      endSelect();
+    }
+  });
+  dialog.addEventListener("close", () => {
+    close(false);
+    endSelect(false);
+    cancelPress();
+  });
+  const onResize = () => {
+    if (openId === null) return;
+    // A keyboard folding away (height only) keeps the menu; a width change re-flows the feed.
+    if (innerWidth !== openWidth) close(false);
+    else position();
+  };
+  window.addEventListener("resize", onResize);
+  window.visualViewport?.addEventListener("resize", onResize);
+
+  // ---- menu keyboard ----
+  menu.addEventListener("keydown", (event) => {
+    const list = items();
+    const index = list.indexOf(document.activeElement as HTMLButtonElement);
+    let next = -1;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % list.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + list.length) % list.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = list.length - 1;
+    else if (event.key === "Tab") {
+      event.preventDefault();
+      close(true);
+      return;
+    }
+    if (next < 0) return;
+    event.preventDefault();
+    list.forEach((b, i) => { b.tabIndex = i === next ? 0 : -1; });
+    list[next]!.focus();
+  });
+
+  // ---- per-row trigger (keyboard, switch access, TalkBack) ----
+  feed.addEventListener("keydown", (event) => {
+    const trigger = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".thread-actions-trigger") : null;
+    if (!trigger) return;
+    const all = triggers();
+    const index = all.indexOf(trigger);
+    let next = -1;
+    if (event.key === "ArrowDown") next = Math.min(all.length - 1, index + 1);
+    else if (event.key === "ArrowUp") next = Math.max(0, index - 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = all.length - 1;
+    else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      event.preventDefault();
+      open(trigger.dataset.msgId!, "keyboard");
+      return;
+    }
+    if (next < 0) return;
+    event.preventDefault();
+    const target = all[next]!;
+    setRoving(target.dataset.msgId ?? null);
+    target.focus();
+  });
+  feed.addEventListener("focusin", (event) => {
+    const trigger = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".thread-actions-trigger") : null;
+    if (trigger && trigger.dataset.msgId !== rovingId) setRoving(trigger.dataset.msgId ?? null);
+  });
+  o.selectDone.addEventListener("click", () => endSelect());
+
+  return {
+    isOpen: () => openId !== null,
+    isSelecting: () => selectingId !== null,
+    openFor: (id: string, via: "touch" | "mouse" | "keyboard" = "keyboard") => open(id, via),
+    close: (focusTrigger = false) => close(focusTrigger),
+    startSelect,
+    endSelect: (flush = true) => endSelect(flush),
+    /** Adds the visually hidden keyboard trigger to a freshly painted row. */
+    decorate(row: HTMLElement, id: string) {
+      if (!o.actionsFor(id).length) return;
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "thread-actions-trigger";
+      trigger.dataset.msgId = id;
+      trigger.tabIndex = -1;
+      trigger.setAttribute("aria-haspopup", "menu");
+      trigger.setAttribute("aria-controls", menu.id);
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.setAttribute("aria-label", o.triggerLabel(id));
+      trigger.setAttribute("data-testid", "thread-actions-trigger");
+      trigger.append(icon("list"));
+      trigger.addEventListener("click", (event) => {
+        event.preventDefault();
+        if (openId === id) close(true);
+        else open(id, event.detail === 0 ? "keyboard" : "mouse");
+      });
+      (row.querySelector(".thread-meta") ?? row).append(trigger);
+    },
+    /** Re-binds roving focus, the open menu and selection mode after the feed was repainted. */
+    afterPaint() {
+      programmaticUntil = now() + 120;
+      setRoving(rovingId);
+      if (openId !== null) {
+        const row = findRow(openId);
+        if (!row || !o.actionsFor(openId).length) close(false);
+        else {
+          row.classList.add("is-menu-target");
+          triggerOf(row)?.setAttribute("aria-expanded", "true");
+          position();
+        }
+      }
+    },
+  };
+}
+
+export type MessageMenu = ReturnType<typeof createMessageMenu>;

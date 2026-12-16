@@ -1,0 +1,325 @@
+/* =========================================================================
+   ITEM #414: CHAT QUOTE REPLY (LONG-PRESS MENU, LINE STYLE)
+   - Message menu (reply / copy text / select text) anchored to the pressed bubble
+   - "Replying to" bar above the composer, quote frame inside the owner bubble
+   - Jump highlight and select-text mode
+   - Built from the existing --chat-* / --ink-* tokens so all 15 themes follow;
+     8-Bit and Terminal stay at 0px corners.
+   ========================================================================= */
+
+#agentDialog {
+  --quote-rule: color-mix(in srgb, var(--chat-accent) 88%, var(--ink-primary));
+  --quote-tint: color-mix(in srgb, var(--chat-accent) 8%, transparent);
+  --menu-bg: color-mix(in srgb, var(--chat-bg) 95%, var(--ink-primary));
+}
+
+/* ---- message menu ---- */
+#agentDialog .chat-msg-menu {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 2px;
+  width: max-content;
+  box-sizing: border-box;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+  border-radius: calc(16px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--menu-bg);
+  color: var(--ink-primary);
+  box-shadow: 0 10px 34px rgb(0 0 0 / 22%), 0 2px 6px rgb(0 0 0 / 10%);
+}
+#agentDialog .chat-msg-menu[hidden] { display: none }
+#agentDialog .chat-msg-menu::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--menu-arrow-x, 24px) - 6px);
+  width: 10px;
+  height: 10px;
+  background: var(--menu-bg);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+#agentDialog .chat-msg-menu[data-side="above"]::after { bottom: -6px; border-top: 0; border-left: 0 }
+#agentDialog .chat-msg-menu[data-side="below"]::after { top: -6px; border-bottom: 0; border-right: 0 }
+#agentDialog .chat-msg-menu[data-side="over"]::after { display: none }
+
+#agentDialog .chat-msg-menu-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: calc(11px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  font: 640 13px/1.2 var(--font-ui);
+  letter-spacing: .01em;
+  white-space: nowrap;
+  color: var(--ink-primary);
+}
+#agentDialog .chat-msg-menu-item .line-icon { width: 16px; height: 16px; flex: none; stroke-width: 2 }
+#agentDialog .chat-msg-menu-item[data-action="reply"] {
+  background: var(--chat-accent);
+  color: var(--canvas);
+}
+#agentDialog .chat-msg-menu-item:not([data-action="reply"]) + .chat-msg-menu-item:not([data-action="reply"])::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 12px;
+  bottom: 12px;
+  width: 1px;
+  background: color-mix(in srgb, var(--ink-primary) 16%, transparent);
+}
+@media (hover: hover) {
+  #agentDialog .chat-msg-menu-item:not([data-action="reply"]):hover { background: var(--chat-low) }
+}
+#agentDialog .chat-msg-menu-item:focus-visible {
+  outline: 2px solid var(--quote-rule);
+  outline-offset: 2px;
+}
+
+#agentDialog .thread-line.is-menu-target .thread-copy {
+  outline: 2px solid var(--quote-rule);
+  outline-offset: 2px;
+}
+
+/* ---- keyboard trigger: invisible until reached with the keyboard ---- */
+#agentDialog .thread-actions-trigger {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#agentDialog .thread-meta { position: relative }
+/* Shown beside the meta line without changing the row's height (no feed jump on focus moves). */
+#agentDialog .thread-actions-trigger:focus-visible {
+  top: 50%;
+  left: calc(100% + 6px);
+  transform: translateY(-50%);
+  width: auto;
+  height: 24px;
+  clip-path: none;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 7px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  background: var(--chat-low);
+  color: var(--ink-primary);
+  outline: 2px solid var(--quote-rule);
+  outline-offset: 1px;
+}
+#agentDialog .thread-line.out .thread-actions-trigger:focus-visible { left: auto; right: calc(100% + 6px) }
+#agentDialog .thread-actions-trigger .line-icon { width: 14px; height: 14px }
+
+/* ---- quote frame inside the owner bubble ---- */
+#agentDialog .thread-copy.has-quote {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+#agentDialog .thread-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 0 7px;
+  padding: 5px 10px 6px 9px;
+  border-inline-start: 3px solid var(--quote-rule);
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--quote-tint);
+  text-align: start;
+  white-space: normal;
+  font: inherit;
+  color: var(--ink-primary);
+}
+#agentDialog .thread-copy.has-quote:not(:has(.thread-copy-text)) .thread-quote { margin-bottom: 0 }
+#agentDialog .thread-quote-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font: 680 11.5px/1.45 var(--font-ui);
+  color: var(--chat-accent);
+  font-variant-numeric: tabular-nums;
+}
+#agentDialog .thread-quote-head .line-icon { width: 12px; height: 12px; flex: none; stroke-width: 2.2 }
+#agentDialog :is(.thread-quote-who, .thread-quote-snippet, .thread-reply-snippet, #agentReplyHead) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#agentDialog .thread-quote-snippet {
+  display: block;
+  font: 470 12.5px/1.5 var(--font-ui);
+  color: color-mix(in srgb, var(--ink-primary) 91%, var(--chat-bg));
+}
+#agentDialog .thread-copy-text { display: block; white-space: pre-wrap }
+@media (hover: hover) {
+  #agentDialog .thread-quote:hover { background: color-mix(in srgb, var(--chat-accent) 14%, transparent) }
+}
+#agentDialog .thread-quote:focus-visible { outline: 2px solid var(--quote-rule); outline-offset: 2px }
+
+/* ---- jump highlight ---- */
+#agentDialog .thread-line.is-quote-target .thread-copy {
+  outline: 2px solid var(--quote-rule);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) #agentDialog .thread-line.is-quote-target[data-quote-motion="flash"] .thread-copy {
+    animation: chat-quote-flash .8s ease-in-out 2;
+  }
+}
+@keyframes chat-quote-flash {
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--chat-accent) 22%, transparent) }
+}
+
+/* ---- "replying to" bar ---- */
+#agentDialog .thread-reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 0 3px 12px;
+  border: 1px solid color-mix(in srgb, var(--chat-accent) 34%, transparent);
+  border-inline-start: 3px solid var(--quote-rule);
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--chat-accent) 7%, var(--chat-bg));
+}
+#agentDialog .thread-reply-bar[hidden] { display: none }
+#agentDialog .thread-reply-copy { flex: 1; min-width: 0; padding: 4px 0 }
+#agentDialog .thread-reply-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font: 700 12px/1.45 var(--font-ui);
+  color: var(--chat-accent);
+}
+#agentDialog .thread-reply-head .line-icon { width: 13px; height: 13px; flex: none; stroke-width: 2.2 }
+#agentDialog .thread-reply-snippet {
+  font: 470 12.5px/1.5 var(--font-ui);
+  color: color-mix(in srgb, var(--ink-primary) 91%, var(--chat-bg));
+}
+#agentDialog .thread-reply-cancel {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--ink-secondary);
+}
+#agentDialog .thread-reply-cancel::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: var(--chat-low);
+}
+#agentDialog .thread-reply-cancel .line-icon { position: relative; width: 15px; height: 15px; stroke-width: 2.2 }
+
+/* ---- select-text mode ---- */
+#agentDialog .thread-select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 0 0 4px;
+  font: 560 12px/1.45 var(--font-ui);
+  color: var(--ink-primary);
+}
+#agentDialog .thread-select-bar[hidden] { display: none }
+#agentDialog .thread-select-done {
+  min-height: 36px;
+  min-width: 64px;
+  padding: 0 16px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--chat-accent) !important;
+  color: var(--canvas) !important;
+  font: 680 12.5px/1 var(--font-ui);
+  position: relative;
+}
+#agentDialog .thread-select-done::before { content: ""; position: absolute; inset: -4px 0 }
+#agentDialog .thread-line[data-selecting="true"] .thread-copy {
+  outline: 2px dashed var(--quote-rule);
+  outline-offset: 3px;
+}
+
+/* Touch: the app's long press comes first; the platform selection returns in select mode only. */
+@media (hover: none) and (pointer: coarse) {
+  #agentDialog .thread-feed .thread-line .thread-copy {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  #agentDialog .thread-feed .thread-line[data-selecting="true"] .thread-copy {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+  }
+}
+
+/* ---- in-dialog toast (the page toast sits under the modal top layer) ---- */
+#agentDialog .chat-quote-toast {
+  position: absolute;
+  z-index: 31;
+  top: 74px;
+  left: 50%;
+  max-width: calc(100% - 40px);
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--ink-primary);
+  color: var(--canvas);
+  font: 620 12px/1.4 var(--font-ui);
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+#agentDialog .chat-quote-toast[data-show="true"] { opacity: 1; visibility: visible }
+
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) #agentDialog .chat-msg-menu:not([hidden]) {
+    animation: chat-menu-in .16s cubic-bezier(.2, .8, .22, 1);
+  }
+  body:not([data-user-motion="off"]) #agentDialog .chat-quote-toast { transition: opacity .18s ease, visibility .18s }
+}
+@keyframes chat-menu-in { from { opacity: 0; transform: scale(.96) } }
+
+/* 8-Bit and Terminal: sharp everywhere. */
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(
+  .chat-msg-menu,
+  .chat-msg-menu-item,
+  .thread-actions-trigger,
+  .thread-quote,
+  .thread-reply-bar,
+  .thread-select-done,
+  .chat-quote-toast
+),
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-reply-cancel::before {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Sky's translucent chat fill: give the bar and the menu the sheet surface (as #406 does for Markdown). */
+html[data-design="sky"] #agentDialog { --menu-bg: var(--sheet-bg) }
+html[data-design="sky"] #agentDialog .thread-reply-bar {
+  background: color-mix(in srgb, var(--chat-accent) 6%, var(--sheet-bg));
+}
