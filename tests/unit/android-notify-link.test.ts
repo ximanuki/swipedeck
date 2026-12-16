@@ -154,6 +154,24 @@ describe("notification deep-link parsing", () => {
     expect(parseOpenPath(path)).toBeNull();
   });
 
+  // Same vectors as OpenTargetTest.whitespaceAndLengthFollowTheJsRules on the Android side.
+  test("whitespace and length rules the Android app mirrors", () => {
+    const card = (bot: string) => parseOpenSearch(new URLSearchParams({ open: "card", id: `orca:${bot}:1` }).toString());
+    const chat = (agent: string) => parseOpenSearch(new URLSearchParams({ open: "chat", agent, channel: KEY }).toString());
+    for (const ch of "\t\n\u000B\u000C\r         　﻿") {
+      expect(card(`a${ch}b`)).toBeNull();
+      expect(chat(ch)).toBeNull();
+    }
+    for (const ch of "᠎​⁠") {
+      expect(card(`a${ch}b`)).not.toBeNull();
+      expect(chat(ch)).not.toBeNull();
+    }
+    expect(card("🦆".repeat(32))).not.toBeNull();
+    expect(card("🦆".repeat(33))).toBeNull();
+    expect(card("a".repeat(64))).not.toBeNull();
+    expect(card("a".repeat(65))).toBeNull();
+  });
+
   test("rejects non-strings", () => {
     for (const value of [null, undefined, 4, {}]) expect(parseOpenPath(value)).toBeNull();
     expect(parseOpenSearch("")).toBeNull();

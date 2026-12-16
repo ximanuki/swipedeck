@@ -32,6 +32,7 @@ class ChatNotificationDeduperTest {
         assertEquals("Forge から返信", alert!!.title)
         assertEquals("マージしておきました", alert.body)
         assertEquals(OpenTarget.Chat("Forge", keyA), alert.target)
+        assertEquals(keyA, alert.channelKey)
 
         val second = ChatNotificationDeduper.evaluate(chat(), first.state)
         assertNull(second.alert)
@@ -104,6 +105,42 @@ class ChatNotificationDeduperTest {
         assertEquals(ChatNotificationDeduper.MAX_TRACKED_CHANNELS, outcome.state.notifiedAt.size)
         assertEquals(1_000_000L, outcome.state.notifiedAt[keyA])
         assertFalse("oldest entry is evicted", outcome.state.notifiedAt.containsKey("1".padStart(32, '0')))
+    }
+
+    @Test
+    fun senderNamesBeyondTheDeepLinkLimitAreAnnouncedWithoutATarget() {
+        for (length in listOf(65, 80, 120)) {
+            val outcome = ChatNotificationDeduper.evaluate(chat(agent = "a".repeat(length)), ChatDedupState())
+            assertNotNull("length $length", outcome.alert)
+            assertNull("length $length", outcome.alert!!.target)
+            assertEquals(mapOf(keyA to 1_000L), outcome.state.notifiedAt)
+        }
+    }
+
+    @Test
+    fun theDeepLinkKeepsTheRawSenderNameAndOnlyTheTitleIsTidied() {
+        val alert = ChatNotificationDeduper.evaluate(chat(agent = "Relay  A"), ChatDedupState()).alert!!
+        assertEquals(OpenTarget.Chat("Relay  A", keyA), alert.target)
+        assertEquals("Relay A から返信", alert.title)
+    }
+
+    @Test
+    fun firstCheckOnlyRecordsABaselineForEveryChannel() {
+        val first = ChatNotificationDeduper.evaluate(chat(keyA, at = 5_000L, unread = 2), ChatDedupState(baselineAt = null))
+        assertNull(first.alert)
+        assertFalse(first.shouldCancel)
+        assertEquals(5_000L, first.state.baselineAt)
+
+        // After the newest channel is read, an older unread reply elsewhere becomes `latest`.
+        assertNull(ChatNotificationDeduper.evaluate(chat(keyB, at = 4_000L), first.state).alert)
+        assertNotNull(ChatNotificationDeduper.evaluate(chat(keyB, at = 6_000L), first.state).alert)
+    }
+
+    @Test
+    fun firstCheckWithNothingUnreadStartsFromZero() {
+        val first = ChatNotificationDeduper.evaluate(SummaryChat(0, null), ChatDedupState(baselineAt = null))
+        assertEquals(0L, first.state.baselineAt)
+        assertNotNull(ChatNotificationDeduper.evaluate(chat(), first.state).alert)
     }
 
     @Test

@@ -7,10 +7,17 @@ data class ChatDedupState(
     /** Newest reply timestamp already handled, per channel key. */
     val notifiedAt: Map<String, Long> = emptyMap(),
     val posted: ChatPosted? = null,
+    /**
+     * Replies up to this time were already waiting at the first check and are never announced.
+     * Null until that first check has happened (fresh install, or update from an older APK).
+     */
+    val baselineAt: Long? = 0L,
 )
 
 data class ChatAlert(
-    val target: OpenTarget.Chat,
+    val channelKey: String,
+    /** Null when the sender name cannot be a deep link: the tap then opens the deck. */
+    val target: OpenTarget.Chat?,
     val at: Long,
     val title: String,
     val body: String,
@@ -30,6 +37,7 @@ data class ChatDedupOutcome(
  * - `totalUnread == 0`, or the newest unread reply becoming older than the one on screen (that
  *   channel was read elsewhere), cancels the shown notification.
  * - A server without the `chat` block changes nothing.
+ * - The very first check only records a baseline, so old unread replies are not announced.
  */
 object ChatNotificationDeduper {
 
@@ -40,14 +48,22 @@ object ChatNotificationDeduper {
         if (chat == null) return ChatDedupOutcome(null, state, shouldCancel = false)
 
         if (chat.totalUnread <= 0) {
-            return ChatDedupOutcome(null, state.copy(posted = null), shouldCancel = true)
+            return ChatDedupOutcome(
+                null,
+                state.copy(posted = null, baselineAt = state.baselineAt ?: 0L),
+                shouldCancel = true,
+            )
         }
 
         val latest = chat.latest ?: return ChatDedupOutcome(null, state, shouldCancel = false)
-        val target = OpenTarget.chat(clip(latest.agent), latest.channelKey)
-            ?: return ChatDedupOutcome(null, state, shouldCancel = false)
+        if (!OpenTarget.isChannelKey(latest.channelKey)) {
+            return ChatDedupOutcome(null, state, shouldCancel = false)
+        }
+        // `latest` is the newest unread reply, so its time covers the other channels too.
+        val baselineAt = state.baselineAt
+            ?: return ChatDedupOutcome(null, state.copy(baselineAt = latest.at), shouldCancel = false)
 
-        val seenAt = state.notifiedAt[latest.channelKey] ?: 0L
+        val seenAt = maxOf(state.notifiedAt[latest.channelKey] ?: 0L, baselineAt)
         if (latest.at <= seenAt) {
             val posted = state.posted
             val postedWasRead = posted != null && posted.at > latest.at
@@ -73,9 +89,11 @@ object ChatNotificationDeduper {
             .ifEmpty { "新しい返信が届きました" }
         return ChatDedupOutcome(
             alert = ChatAlert(
-                target = target,
+                channelKey = latest.channelKey,
+                // Validated on the raw name; only the title uses the display form.
+                target = OpenTarget.chat(latest.agent, latest.channelKey),
                 at = latest.at,
-                title = "${target.agent} から返信",
+                title = "${clip(latest.agent)} から返信",
                 body = body,
             ),
             state = state.copy(notifiedAt = bounded),

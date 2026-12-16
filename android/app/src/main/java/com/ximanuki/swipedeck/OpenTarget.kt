@@ -55,22 +55,35 @@ sealed class OpenTarget {
         /** Same limit as `NOTIFY_AGENT_MAX` in `src/shared/notify.ts`. */
         private const val MAX_AGENT_LENGTH = 64
 
+        // Whitespace in the bot segment is rejected by [isJsWhitespace]: `\s` means different sets of
+        // characters in JS, the JVM and ART.
         private val cardIdRegex =
-            Regex("^(?:inbox:[A-Za-z0-9_-]{1,64}|orca:[^/?#:\\s]{1,64}:[0-9]{1,9})$")
+            Regex("^(?:inbox:[A-Za-z0-9_-]{1,64}|orca:[^/?#:]+:[0-9]{1,9})$")
+        private const val ORCA_PREFIX = "orca:"
+
+        /** JS counts UTF-16 units (no `u` flag), JVM regex quantifiers count code points. */
+        private const val MAX_BOT_LENGTH = 64
         private val channelRegex = Regex("^[0-9a-f]{32}$")
 
         fun card(cardId: String?): Card? {
             if (cardId == null || !cardIdRegex.matches(cardId)) return null
-            if (cardId.any { it.isWhitespace() || isUnsafeChar(it) }) return null
+            if (cardId.any { isJsWhitespace(it) || isUnsafeChar(it) }) return null
+            if (cardId.startsWith(ORCA_PREFIX) &&
+                cardId.lastIndexOf(':') - ORCA_PREFIX.length > MAX_BOT_LENGTH
+            ) {
+                return null
+            }
             return Card(cardId)
         }
 
         fun chat(agent: String?, channelKey: String?): Chat? {
             if (agent == null || channelKey == null) return null
-            if (agent.isBlank() || agent.length > MAX_AGENT_LENGTH || agent.any(::isUnsafeChar)) return null
-            if (!channelRegex.matches(channelKey)) return null
+            if (agent.all(::isJsWhitespace) || agent.length > MAX_AGENT_LENGTH || agent.any(::isUnsafeChar)) return null
+            if (!isChannelKey(channelKey)) return null
             return Chat(agent, channelKey)
         }
+
+        fun isChannelKey(value: String): Boolean = channelRegex.matches(value)
 
         fun parse(raw: String?): OpenTarget? {
             if (raw.isNullOrEmpty() || raw.length > MAX_RAW_LENGTH) return null
@@ -99,6 +112,17 @@ sealed class OpenTarget {
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
             // A hostile extras bundle may fail to unparcel; treat that as "no target".
             return parse(runCatching { intent.getStringExtra(EXTRA_OPEN_TARGET) }.getOrNull())
+        }
+
+        /**
+         * What JS `\s` and `String.prototype.trim()` treat as whitespace, so this side accepts exactly
+         * what the page router accepts. `Char.isWhitespace` differs (it misses U+FEFF, for one).
+         */
+        private fun isJsWhitespace(ch: Char): Boolean = when (ch) {
+            '\t', '\n', '\u000B', '\u000C', '\r', ' ', '\u00A0', '\u1680', in '\u2000'..'\u200A',
+            '\u2028', '\u2029', '\u202F', '\u205F', '\u3000', '\uFEFF',
+            -> true
+            else -> false
         }
 
         private fun isUnsafeChar(ch: Char): Boolean =

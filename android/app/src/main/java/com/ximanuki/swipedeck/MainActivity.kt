@@ -571,7 +571,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        SwipedeckNotifications.onAppBackgrounded()
+        SwipedeckNotifications.onAppBackgrounded(
+            applicationContext,
+            deckOnScreen = webView != null && !showSetup && !showQrScanner &&
+                offlineError == null && !waitingForFrame,
+        )
         webView?.onPause()
         super.onPause()
     }

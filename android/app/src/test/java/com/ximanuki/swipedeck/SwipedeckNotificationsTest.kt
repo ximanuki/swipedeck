@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -35,7 +36,28 @@ class SwipedeckNotificationsTest {
         // The App Startup provider does not run under Robolectric.
         runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
         prefs.setNotificationsEnabled(true)
+        // The first chat check has already happened.
+        prefs.saveChatDedupState(ChatDedupState())
         AppVisibility.foreground = false
+    }
+
+    private fun forgetChatState() {
+        app.getSharedPreferences("swipedeck_notification_prefs", Context.MODE_PRIVATE).edit()
+            .remove("chat_notified_at").remove("chat_baseline_at").commit()
+    }
+
+    private fun background(deckOnScreen: Boolean = false) =
+        SwipedeckNotifications.onAppBackgrounded(app, deckOnScreen)
+
+    private fun markSeenWorkIds() = WorkManager.getInstance(app)
+        .getWorkInfosForUniqueWork(PendingCheckWorker.UNIQUE_MARK_SEEN_WORK).get()
+        .mapTo(HashSet()) { it.id }
+
+    /** WorkManager is a process-wide singleton, so compare against what earlier tests left behind. */
+    private fun queuesMarkSeenCheck(deckOnScreen: Boolean): Boolean {
+        val before = markSeenWorkIds()
+        background(deckOnScreen)
+        return (markSeenWorkIds() - before).isNotEmpty()
     }
 
     @After
@@ -140,6 +162,106 @@ class SwipedeckNotificationsTest {
     }
 
     @Test
+    fun replyNotificationHidesTheOpeningInItsPublicVersion() {
+        process(summary(chatAt = 1_000L))
+        val notification = chat()!!
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+        val public = notification.publicVersion!!
+        assertEquals("Relay から返信", public.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertNull(public.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertNull(public.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        assertNull(public.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+    }
+
+    @Test
+    fun replyFromASenderTooLongForADeepLinkIsStillAnnounced() {
+        val agent = "a".repeat(70)
+        val raw = """{"ok":true,"pendingCount":0,"topCards":[],"chat":{"totalUnread":1,"latest":{"agent":"$agent","channelKey":"$key","text":"完了","at":1000}}}"""
+        process(SummaryFetchResult.Success(SummaryClient.parseSummaryJson(raw)!!, raw))
+        val intent = tapIntent(chat()!!)
+        assertNull(intent.getStringExtra(OpenTarget.EXTRA_OPEN_TARGET))
+        assertTrue(intent.getBooleanExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, false))
+        assertEquals(ChatPosted(key, 1_000L), prefs.getChatDedupState().posted)
+    }
+
+    @Test
+    fun firstCheckAfterAnUpdateDoesNotAnnounceOldReplies() {
+        forgetChatState()
+        process(summary(chatAt = 1_000L))
+        assertNull(chat())
+        assertEquals(1_000L, prefs.getChatDedupState().baselineAt)
+        process(summary(chatAt = 1_000L))
+        assertNull(chat())
+        process(summary(chatAt = 2_000L))
+        assertNotNull(chat())
+    }
+
+    @Test
+    fun firstReplyAfterAnEmptyFirstCheckIsAnnounced() {
+        forgetChatState()
+        process(summary(unread = 0))
+        process(summary(chatAt = 1_000L))
+        assertNotNull(chat())
+    }
+
+    @Test
+    fun serverWithoutChatBlockOrAForegroundingDoesNotEstablishTheBaseline() {
+        forgetChatState()
+        process(summary(withChatBlock = false))
+        SwipedeckNotifications.onAppForegrounded(app)
+        background()
+        assertNull(prefs.getChatDedupState().baselineAt)
+    }
+
+    @Test
+    fun whatWasSeenOnScreenIsMarkedByTheCheckQueuedOnPause() {
+        SwipedeckNotifications.processSummaryAndNotify(
+            app, summary(cardIds = listOf("inbox:abc"), chatAt = 1_000L), markSeenOnly = true,
+        )
+        assertNull(decision())
+        assertNull(chat())
+
+        process(summary(cardIds = listOf("inbox:abc"), chatAt = 1_000L))
+        assertNull(decision())
+        assertNull(chat())
+
+        process(summary(cardIds = listOf("inbox:abc", "inbox:def"), chatAt = 2_000L))
+        assertNotNull(decision())
+        assertNotNull(chat())
+    }
+
+    @Test
+    fun leavingTheDeckQueuesTheMarkSeenCheck() {
+        assertTrue(queuesMarkSeenCheck(deckOnScreen = true))
+    }
+
+    @Test
+    fun noMarkSeenCheckWhenTheDeckWasNotOnScreen() {
+        assertFalse(queuesMarkSeenCheck(deckOnScreen = false))
+    }
+
+    @Test
+    fun noMarkSeenCheckWithTheLiveMonitorOn() {
+        prefs.setLiveMonitorEnabled(true)
+        assertFalse(queuesMarkSeenCheck(deckOnScreen = true))
+    }
+
+    @Test
+    fun noMarkSeenCheckWithNotificationsOff() {
+        prefs.setNotificationsEnabled(false)
+        assertFalse(queuesMarkSeenCheck(deckOnScreen = true))
+    }
+
+    @Test
+    fun aLateMarkSeenResultIsDropped() {
+        assertTrue(PendingCheckWorker.isMarkSeenFresh(10_000L, 10_000L))
+        assertTrue(PendingCheckWorker.isMarkSeenFresh(10_000L, 25_000L))
+        assertFalse(PendingCheckWorker.isMarkSeenFresh(10_000L, 25_001L))
+        // Elapsed time restarted: the device rebooted in between.
+        assertFalse(PendingCheckWorker.isMarkSeenFresh(10_000L, 9_999L))
+    }
+
+    @Test
     fun replyIsAnnouncedOncePerTimestamp() {
         process(summary(chatAt = 1_000L))
         manager.cancel(SwipedeckNotifications.NOTIF_ID_CHAT)
@@ -163,6 +285,7 @@ class SwipedeckNotificationsTest {
         process(summary(withChatBlock = false))
         assertNull(chat())
         assertEquals(ChatDedupState(), prefs.getChatDedupState())
+        assertNull(decision())
     }
 
     @Test
@@ -176,7 +299,7 @@ class SwipedeckNotificationsTest {
         assertNull(prefs.getChatDedupState().posted)
 
         // What was seen on screen is not announced after leaving the app.
-        SwipedeckNotifications.onAppBackgrounded()
+        background()
         process(summary(cardIds = listOf("inbox:abc"), chatAt = 1_000L))
         assertNull(decision())
         assertNull(chat())
@@ -205,7 +328,7 @@ class SwipedeckNotificationsTest {
     fun cardAnsweredElsewhereCancelsItsNotification() {
         process(summary(cardIds = listOf("inbox:old")))
         SwipedeckNotifications.onAppForegrounded(app)
-        SwipedeckNotifications.onAppBackgrounded()
+        background()
         process(summary(cardIds = listOf("inbox:old", "inbox:new")))
         assertNotNull(decision())
         assertEquals(setOf("inbox:new"), prefs.getPostedDecisionCardIds())

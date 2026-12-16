@@ -1,9 +1,11 @@
 package com.ximanuki.swipedeck
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.workDataOf
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
@@ -27,11 +29,42 @@ class PendingCheckWorker(
             ?: return Result.success()
 
         val result = SummaryClient.fetch(serverUrl)
-        SwipedeckNotifications.processSummaryAndNotify(applicationContext, result)
+        val pausedAt = inputData.getLong(KEY_PAUSED_AT, NOT_MARK_SEEN)
+        if (pausedAt == NOT_MARK_SEEN) {
+            SwipedeckNotifications.processSummaryAndNotify(applicationContext, result)
+        } else if (isMarkSeenFresh(pausedAt, SystemClock.elapsedRealtime())) {
+            SwipedeckNotifications.processSummaryAndNotify(applicationContext, result, markSeenOnly = true)
+        }
         return Result.success()
     }
 
     companion object {
+        const val UNIQUE_MARK_SEEN_WORK = "swipedeck_pending_check_mark_seen"
+        private const val KEY_PAUSED_AT = "markSeenPausedAt"
+        private const val NOT_MARK_SEEN = -1L
+
+        /**
+         * A summary only stands for "what was on screen" right after leaving the deck. The fetch may
+         * take [SummaryClient]'s connect + read timeouts (6 s + 6 s), plus a little for WorkManager to
+         * start. A later result is dropped, otherwise it would silence questions that arrived since.
+         */
+        const val MARK_SEEN_MAX_AGE_MS = 15_000L
+
+        fun isMarkSeenFresh(pausedAtMs: Long, nowMs: Long): Boolean =
+            nowMs - pausedAtMs in 0L..MARK_SEEN_MAX_AGE_MS
+
+        /** No network constraint: offline it must fail now instead of running much later. */
+        fun enqueueMarkSeen(context: Context) {
+            val request = OneTimeWorkRequestBuilder<PendingCheckWorker>()
+                .setInputData(workDataOf(KEY_PAUSED_AT to SystemClock.elapsedRealtime()))
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                UNIQUE_MARK_SEEN_WORK,
+                ExistingWorkPolicy.REPLACE,
+                request,
+            )
+        }
+
         const val UNIQUE_PERIODIC_WORK = "swipedeck_pending_check_periodic"
         const val UNIQUE_IMMEDIATE_WORK = "swipedeck_pending_check_now"
 

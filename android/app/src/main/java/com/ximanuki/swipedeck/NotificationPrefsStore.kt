@@ -69,14 +69,22 @@ class NotificationPrefsStore(context: Context) {
         val postedKey = prefs.getString(KEY_CHAT_POSTED_CHANNEL, null)
         val postedAt = prefs.getLong(KEY_CHAT_POSTED_AT, 0L)
         val posted = if (postedKey != null && postedAt > 0L) ChatPosted(postedKey, postedAt) else null
-        return ChatDedupState(notifiedAt = notifiedAt, posted = posted)
+        val baselineAt = when {
+            prefs.contains(KEY_CHAT_BASELINE_AT) -> prefs.getLong(KEY_CHAT_BASELINE_AT, 0L)
+            prefs.contains(KEY_CHAT_NOTIFIED_AT) -> 0L
+            else -> null
+        }
+        return ChatDedupState(notifiedAt = notifiedAt, posted = posted, baselineAt = baselineAt)
     }
 
     fun saveChatDedupState(state: ChatDedupState) {
+        // No baseline yet: writing anything would make the next check look like a later one.
+        val baselineAt = state.baselineAt ?: return
         val json = JSONObject()
         for ((key, at) in state.notifiedAt) json.put(key, at)
         prefs.edit().apply {
             putString(KEY_CHAT_NOTIFIED_AT, json.toString())
+            putLong(KEY_CHAT_BASELINE_AT, baselineAt)
             val posted = state.posted
             if (posted == null) {
                 remove(KEY_CHAT_POSTED_CHANNEL)
@@ -111,6 +119,7 @@ class NotificationPrefsStore(context: Context) {
         private const val KEY_NOTIFIED_CARD_IDS = "notified_card_ids"
         private const val KEY_POSTED_CARD_IDS = "posted_decision_card_ids"
         private const val KEY_CHAT_NOTIFIED_AT = "chat_notified_at"
+        private const val KEY_CHAT_BASELINE_AT = "chat_baseline_at"
         private const val KEY_CHAT_POSTED_CHANNEL = "chat_posted_channel"
         private const val KEY_CHAT_POSTED_AT = "chat_posted_at"
         private const val KEY_LAST_SUMMARY_JSON = "last_summary_json"

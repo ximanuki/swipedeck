@@ -174,6 +174,16 @@ object SwipedeckNotifications {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
+            // With "hide sensitive content" on the lock screen, only the sender is shown.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_CHAT)
+                    .setSmallIcon(R.drawable.ic_notification_swipedeck)
+                    .setColor(COLOR_SMOKED_SLATE)
+                    .setContentTitle(alert.title)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .build(),
+            )
             .setContentIntent(createOpenPendingIntent(context, REQUEST_CHAT, alert.target))
             .build()
 
@@ -200,8 +210,16 @@ object SwipedeckNotifications {
         }
     }
 
-    /** `MainActivity.onPause`. */
-    fun onAppBackgrounded() {
+    /**
+     * `MainActivity.onPause`. Without the live monitor nothing has checked the server while the deck
+     * was on screen, so what the user just saw would be announced by the next periodic check: queue
+     * one check that only marks it as handled. The live monitor already does this as things arrive.
+     */
+    fun onAppBackgrounded(context: Context, deckOnScreen: Boolean) {
+        val prefs = NotificationPrefsStore(context)
+        if (deckOnScreen && prefs.isNotificationsEnabled() && !prefs.isLiveMonitorEnabled()) {
+            runCatching { PendingCheckWorker.enqueueMarkSeen(context) }
+        }
         AppVisibility.foreground = false
     }
 
@@ -224,6 +242,7 @@ object SwipedeckNotifications {
         context: Context,
         result: SummaryFetchResult,
         nowMs: Long = System.currentTimeMillis(),
+        markSeenOnly: Boolean = false,
     ) {
         if (result !is SummaryFetchResult.Success) return
         val prefs = NotificationPrefsStore(context)
@@ -233,7 +252,7 @@ object SwipedeckNotifications {
         synchronized(notifyLock) {
             if (!prefs.isNotificationsEnabled()) return
             // While the deck is on screen the dedupe state still advances, but nothing is posted.
-            val foreground = AppVisibility.foreground
+            val foreground = markSeenOnly || AppVisibility.foreground
             processCards(context, prefs, result.payload, nowMs, foreground)
             processChat(context, prefs, result.payload.chat, foreground)
         }
@@ -273,7 +292,7 @@ object SwipedeckNotifications {
         if (outcome.shouldCancel) {
             cancelChatAlert(context)
         } else if (alert != null && !foreground && postChatAlert(context, alert)) {
-            next = next.copy(posted = ChatPosted(alert.target.channelKey, alert.at))
+            next = next.copy(posted = ChatPosted(alert.channelKey, alert.at))
         }
         prefs.saveChatDedupState(next)
     }

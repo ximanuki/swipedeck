@@ -63,6 +63,28 @@ class OpenTargetTest {
         for (raw in rejected) assertNull("Expected rejection of <$raw>", OpenTarget.parse(raw))
     }
 
+    /** Same vectors as the page router test in `tests/unit/android-notify-link.test.ts`. */
+    @Test
+    fun whitespaceAndLengthFollowTheJsRules() {
+        val jsWhitespace = "\t\n\u000B\u000C\r \u00A0\u1680\u2000\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF"
+        for (ch in jsWhitespace) {
+            val label = "U+%04X".format(ch.code)
+            assertNull(label, OpenTarget.card("orca:a${ch}b:1"))
+            assertNull(label, OpenTarget.chat(ch.toString(), key))
+        }
+        // Not whitespace in JS.
+        for (ch in "\u180E\u200B\u2060") {
+            val label = "U+%04X".format(ch.code)
+            assertNotNull(label, OpenTarget.card("orca:a${ch}b:1"))
+            assertNotNull(label, OpenTarget.chat(ch.toString(), key))
+        }
+        // JS counts UTF-16 units: an emoji is two.
+        assertNotNull(OpenTarget.card("orca:${"🦆".repeat(32)}:1"))
+        assertNull(OpenTarget.card("orca:${"🦆".repeat(33)}:1"))
+        assertNotNull(OpenTarget.card("orca:${"a".repeat(64)}:1"))
+        assertNull(OpenTarget.card("orca:${"a".repeat(65)}:1"))
+    }
+
     @Test
     fun extraRoundTrips() {
         val targets = listOf(OpenTarget.Card("orca:Forge:12"), OpenTarget.Chat("Relay: A", key))
