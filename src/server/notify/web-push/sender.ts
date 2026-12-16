@@ -25,8 +25,8 @@ export const PUSH_TTL_SECONDS = 86_400;
 /** One push request may take this long before it is abandoned. */
 export const PUSH_TIMEOUT_MS = 10_000;
 /**
- * A Retry-After longer than the message's own lifetime (TTL) is not waited for: the push service
- * would drop the message by then anyway. Anything shorter holds the device and is honoured.
+ * A Retry-After longer than the message's own lifetime (TTL) is not waited for by that message: the
+ * push service would drop it by then anyway. The device is still held, for at most this long.
  */
 export const PUSH_RETRY_AFTER_MAX_MS = PUSH_TTL_SECONDS * 1000;
 /** Retry-After missing or unreadable: wait this long before the single retry. */
@@ -179,8 +179,12 @@ export class WebPushSender {
           if (!this.closed) this.log("[web-push] delivery failed");
         }
         if (retryIn === null || this.closed) continue;
+        // The device is held first, whatever happens to this message: a second 429 (or a Retry-After
+        // longer than a message lives) must still keep the other messages back. The hold itself is
+        // capped at a message's lifetime (EVAL_411_PR3_R2 R-1).
+        const holdFor = Math.min(retryIn, PUSH_RETRY_AFTER_MAX_MS);
+        this.holdUntil.set(id, Math.max(this.holdUntil.get(id) ?? 0, this.now() + holdFor));
         if (item.tries >= 1 || retryIn > PUSH_RETRY_AFTER_MAX_MS) continue; // tried twice, or it would expire first
-        this.holdUntil.set(id, Math.max(this.holdUntil.get(id) ?? 0, this.now() + retryIn));
         // Back in the queue unless a newer message of its topic arrived (that one carries the news).
         if (!waiting.has(topic)) waiting.set(topic, { message: item.message, tries: item.tries + 1 });
         else waiting.set(topic, merge(item, waiting.get(topic)!));

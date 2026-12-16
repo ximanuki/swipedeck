@@ -543,6 +543,38 @@ describe("Sender", () => {
     expect(bodies.map((p) => p.cardId ?? p.kind)).toEqual(["inbox:1", "chat", "inbox:1"]);
   });
 
+  test("R2 R-1: a second 429 still holds the device for its Retry-After", async () => {
+    let cards = 0;
+    const h = harness((r) => {
+      const busy = r.headers.get("Topic") === "card" && ++cards <= 2;
+      return new Response(null, { status: busy ? 429 : 201, headers: busy ? { "Retry-After": "3600" } : {} });
+    });
+    const { id } = h.add(APPLE);
+    const first = h.svc.deliver(id, card("inbox:1"));
+    void h.svc.deliver(id, chat());
+    await first;
+    // card 429 → hold → chat 201 → card retry 429: the message is dropped, the hold stays.
+    expect(h.requests.map((r) => r.headers.get("Topic"))).toEqual(["card", "chat", "card"]);
+    expect(h.sleeps.length).toBe(1);
+    await h.svc.deliver(id, card("inbox:2"));
+    expect(h.sleeps.length).toBe(2);
+    expect(h.sleeps[1]).toBeGreaterThan(3_590_000);
+    expect(h.requests.length).toBe(4);
+  });
+
+  test("R2 R-1: a Retry-After beyond a message's lifetime drops it but holds the device for at most the TTL", async () => {
+    let n = 0;
+    const h = harness(() => new Response(null, { status: ++n === 1 ? 503 : 201, headers: n === 1 ? { "Retry-After": "90000" } : {} }));
+    const { id } = h.add(APPLE);
+    await h.svc.deliver(id, card("inbox:1"));
+    expect(h.requests.length).toBe(1);
+    await h.svc.deliver(id, chat());
+    expect(h.requests.length).toBe(2);
+    expect(h.sleeps.length).toBe(1);
+    expect(h.sleeps[0]).toBeLessThanOrEqual(PUSH_RETRY_AFTER_MAX_MS);
+    expect(h.sleeps[0]).toBeGreaterThan(PUSH_RETRY_AFTER_MAX_MS - 10_000);
+  });
+
   test("P2-1: a thrown send (network error, timeout) is tried once more, never a third time", async () => {
     const h = harness(() => {
       throw new Error("ECONNRESET https://web.push.apple.com/secret-capability");
