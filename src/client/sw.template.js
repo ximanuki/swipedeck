@@ -105,3 +105,33 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(staticAsset(req));
   }
 });
+
+// Visible notification for every Apple Web Push, including while the app is
+// closed. Never display supplied data, follow a payload URL or submit an answer.
+self.addEventListener("push", (event) => {
+  const ja = self.navigator.language?.startsWith("ja");
+  event.waitUntil(self.registration.showNotification("SwipeDeck", {
+    body: ja ? "新しい質問が届きました。" : "New questions in your inbox.",
+    tag: "swipedeck-inbox", icon: "/icons/icon-192.png",
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const origin = self.location.origin;
+    const tabs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const inbox = tabs.find((tab) => {
+      const url = new URL(tab.url);
+      return url.origin === origin && (url.pathname === "/" || url.pathname === "/index.html");
+    });
+    if (inbox) {
+      try {
+        await inbox.focus();
+        inbox.postMessage({ type: "swipedeck:open-inbox" });
+        return;
+      } catch { /* The tab may have closed while the notification was opening. */ }
+    }
+    await self.clients.openWindow(origin + "/");
+  })());
+});

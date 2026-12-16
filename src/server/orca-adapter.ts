@@ -497,7 +497,19 @@ function botsSignature(bots: readonly BotStatus[]): string {
   return JSON.stringify(bots.map((b) => [b.id, b.name, b.paused]));
 }
 
+type PendingObserver = (ids: ReadonlyMap<string, ReadonlySet<string> | null>) => void;
+type HistoryKey = { revision: string; id: string | null };
+
 export class OrcaAdapter {
+  private pendingObserver?: PendingObserver;
+  private historyKeys = new Map<string, HistoryKey>();
+
+  /** Only pending identities, never bot activity, titles or message text. */
+  get onPendingSnapshot(): PendingObserver | undefined { return this.pendingObserver; }
+  set onPendingSnapshot(value: PendingObserver | undefined) {
+    this.pendingObserver = value;
+    this.historyKeys.clear();
+  }
   private liveBots = new Set<string>();
   /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
   private queueStarted = 0;
@@ -924,12 +936,46 @@ export class OrcaAdapter {
     }
   }
 
-  /**
-   * Cheap change detector for the live stream: paused/working state + needs-you item numbers and ask
-   * event ids (no `item show`, no media). A bot whose list fails contributes "error" so a recovery
-   * also counts as a change.
-   */
+  // Older Orca lists omit the active ask ID. A new lastEventId can be a
+  // comment, answer or new ask. Resolve it with the same history rule used
+  // when answering, and reuse the result while that revision is unchanged.
+  private async pushIdentities(bot: string, list: RawItemList, next: Map<string, HistoryKey>): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const item of list.items ?? []) {
+      const n = Number(item.number);
+      if (!Number.isInteger(n) || n <= 0) continue;
+      if (item.question?.eventId) {
+        ids.add(JSON.stringify([n, item.question.eventId]));
+        continue;
+      }
+      const key = JSON.stringify([bot, n]);
+      const revision = item.lastEventId;
+      const cached = this.historyKeys.get(key);
+      if (revision && cached?.revision === revision) {
+        next.set(key, cached);
+        if (cached.id) ids.add(cached.id);
+        continue;
+      }
+      const shown = await this.fetchItemWithEvents(n);
+      const detail = shown.item ?? item;
+      const events = shown.events ?? [];
+      const open = !detail.status || /^needs[-_]you$/.test(detail.status);
+      const pending = findPendingAsk(events);
+      const answered = !pending && events.some(e => e.data?.ask?.questions?.length);
+      const id = open && (!detail.owner?.name || detail.owner.name === bot) && !answered
+        ? JSON.stringify([n, pending?.eventId ?? detail.question?.eventId ?? null]) : null;
+      if (revision) next.set(key, { revision, id });
+      if (id) ids.add(id);
+    }
+    return ids;
+  }
+
+  /** The live stream alone never loads item histories. Only opted-in
+   * notifications need the history-only fallback above. */
   async fingerprint(): Promise<string> {
+    const observe = this.onPendingSnapshot;
+    const pending = new Map<string, Set<string> | null>();
+    const nextHistory = new Map<string, HistoryKey>();
     const bots = await this.fetchBots({ bypassCache: true });
     type FpTask = { kind: "list"; bot: BotStatus } | { kind: "ps" };
     const tasks: FpTask[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), { kind: "ps" }];
@@ -942,11 +988,22 @@ export class OrcaAdapter {
       const b = task.bot;
       try {
         const list = await this.fetchBotNeedsYou(b.name);
+        if (observe) {
+          // A failed notification lookup must not turn a valid SSE list into a failure.
+          try { pending.set(b.name, await this.pushIdentities(b.name, list, nextHistory)); }
+          catch { pending.set(b.name, null); }
+        }
         return [b.name, b.paused, Number(list.counts?.in_progress ?? 0), (list.items ?? []).map((it) => [it.number ?? null, it.question?.eventId ?? null, it.status ?? null, it.lastEventId ?? null])];
       } catch {
+        if (observe) pending.set(b.name, null);
         return [b.name, "error"];
       }
     });
+    // A partial poll must not make every existing ask look new on recovery.
+    if (observe && this.onPendingSnapshot === observe) {
+      this.historyKeys = nextHistory;
+      observe(pending);
+    }
     const parts = raw.slice(0, bots.length) as Array<unknown[]>;
     const motionParts = bots.map((b) => {
       if (b.paused || !psMap) return [b.name, false, 0];
