@@ -64,6 +64,9 @@ export class WebPushService implements NotifySink {
       }
     }
     this.store = new WebPushStore(path, this.now);
+    if (this.store.dropped > 0) {
+      log(`[web-push] ignored ${this.store.dropped} unusable saved device(s); they register again the next time they open SwipeDeck`);
+    }
     const vapid = new VapidSigner(this.store.key, opts.subject, this.now);
     this.publicKey = vapid.publicKey;
     this.sender = new WebPushSender({

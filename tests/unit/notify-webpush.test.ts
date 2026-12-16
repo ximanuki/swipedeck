@@ -375,21 +375,61 @@ describe("web-push-state (store v2, v1 migration)", () => {
     expect(insideGitWorkTree(outside)).toBe(false);
   });
 
-  test("a tampered v2 file is refused (unknown fields, foreign endpoint, duplicates)", () => {
+  test("P2-7: a tampered entry (unknown field, foreign endpoint, duplicate) is left out; the others keep working", () => {
     const dir = tmp();
     const path = join(dir, "web-push-state");
-    new WebPushService({ subject, path }, () => {}).register({ endpoint: APPLE });
+    const first = new WebPushService({ subject, path }, () => {});
+    first.register({ endpoint: APPLE });
+    first.register({ endpoint: APPLE + "-2" });
     const good = JSON.parse(readFileSync(path, "utf8"));
+    const [a, b] = good.subscriptions;
     const write = (data: unknown) => writeFileSync(path, JSON.stringify(data), { mode: 0o600 });
     for (const bad of [
-      { ...good, subscriptions: [{ ...good.subscriptions[0], endpoint: "https://evil.example/x" }] },
-      { ...good, subscriptions: [{ ...good.subscriptions[0], extra: 1 }] },
-      { ...good, subscriptions: [good.subscriptions[0], good.subscriptions[0]] },
-      { ...good, v: 3 },
+      { ...b, endpoint: "https://evil.example/x" },
+      { ...b, extra: 1 },
+      { ...b, endpoint: APPLE + "%2Fx" },
+      a, // duplicate id and endpoint
+      "not an object",
     ]) {
-      write(bad);
+      write({ ...good, subscriptions: [a, bad] });
+      const written = readFileSync(path, "utf8");
+      const logs: string[] = [];
+      const svc = new WebPushService({ subject, path }, (l) => logs.push(l));
+      expect(svc.size).toBe(1);
+      expect(logs.join("\n")).toContain("[web-push] ignored 1 unusable saved device(s)");
+      expect(logs.join("\n")).not.toContain("evil.example");
+      // Reading does not rewrite the file; the next change does, without the bad entry.
+      expect(readFileSync(path, "utf8")).toBe(written);
+      svc.register({ endpoint: APPLE + "-3" });
+      const saved = JSON.parse(readFileSync(path, "utf8")).subscriptions as Array<{ endpoint: string }>;
+      expect(saved.map((x) => x.endpoint)).toEqual([APPLE, APPLE + "-3"]);
+      write(good);
+    }
+    // Over the device limit: the first MAX_PUSH_SUBSCRIPTIONS are kept.
+    const many = Array.from({ length: MAX_PUSH_SUBSCRIPTIONS + 2 }, (_, i) => ({ ...a, id: a.id.slice(0, -2) + String(i).padStart(2, "0"), endpoint: `${APPLE}-m${i}` }));
+    write({ ...good, subscriptions: many });
+    expect(new WebPushStore(path).list().length).toBe(MAX_PUSH_SUBSCRIPTIONS);
+    expect(new WebPushStore(path).dropped).toBe(2);
+    // The file as a whole is still refused when it cannot be read as a state file.
+    for (const broken of [{ ...good, v: 3 }, { ...good, subscriptions: "x" }, { ...good, privateKey: "x" }]) {
+      write(broken);
       expect(() => new WebPushStore(path)).toThrow();
     }
+  });
+
+  test("P2-7: a v1 file with one endpoint today's policy refuses still migrates the others", () => {
+    const dir = tmp();
+    const path = join(dir, "web-push-state");
+    new WebPushService({ subject, path }, () => {});
+    const { privateKey } = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ privateKey, endpoints: [APPLE, APPLE + "%2Fx", APPLE, "https://evil.example/x"] }), { mode: 0o600 });
+    const logs: string[] = [];
+    const svc = new WebPushService({ subject, path }, (l) => logs.push(l));
+    expect(svc.size).toBe(1);
+    expect(logs.join("\n")).toContain("[web-push] ignored 3 unusable saved device(s)");
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    expect(saved.v).toBe(2);
+    expect(saved.subscriptions.map((s: { endpoint: string }) => s.endpoint)).toEqual([APPLE]);
   });
 });
 

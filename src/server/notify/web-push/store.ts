@@ -150,6 +150,8 @@ export function insideGitWorkTree(dir: string): boolean {
 
 export class WebPushStore {
   readonly key: KeyObject;
+  /** Saved entries left out when the file was read (invalid, duplicate, or over the device limit). */
+  readonly dropped: number = 0;
   private subs: StoredSubscription[] = [];
 
   /**
@@ -180,20 +182,29 @@ export class WebPushStore {
       if (this.key.asymmetricKeyType !== "ec" || this.key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
         throw new PushStoreError("Invalid Web Push state (key)");
       }
+      // One bad entry must not silence every device (EVAL_411_PR3 P2-7): entries that fail the checks,
+      // repeat an id or endpoint, or exceed the device limit are left out and counted in `dropped`
+      // (the service logs the count, never the values). Such a device re-registers on its next visit.
       if (data.v === 2) {
         const list = data.subscriptions;
-        if (!Array.isArray(list) || list.length > MAX_PUSH_SUBSCRIPTIONS || !list.every(validStored)) throw new PushStoreError("Invalid Web Push state");
-        const ids = new Set(list.map((s) => s.id));
-        const endpoints = new Set(list.map((s) => s.endpoint));
-        if (ids.size !== list.length || endpoints.size !== list.length) throw new PushStoreError("Invalid Web Push state (duplicates)");
-        this.subs = list.map((s) => ({ ...s, kinds: parseKinds(s.kinds)! }));
+        if (!Array.isArray(list)) throw new PushStoreError("Invalid Web Push state");
+        const ids = new Set<string>();
+        const endpoints = new Set<string>();
+        for (const s of list) {
+          if (!validStored(s) || ids.has(s.id) || endpoints.has(s.endpoint) || this.subs.length >= MAX_PUSH_SUBSCRIPTIONS) continue;
+          ids.add(s.id);
+          endpoints.add(s.endpoint);
+          this.subs.push({ ...s, kinds: parseKinds(s.kinds)! });
+        }
+        this.dropped = list.length - this.subs.length;
       } else if (data.v === undefined && Array.isArray(data.endpoints)) {
-        // v1 -> v2. The first release accepted Apple endpoints only, so every one passes the policy.
-        const endpoints = data.endpoints as unknown[];
-        if (!endpoints.every(isPushEndpoint) || new Set(endpoints).size !== endpoints.length) throw new PushStoreError("Invalid Web Push state");
-        if (endpoints.length > MAX_PUSH_SUBSCRIPTIONS) throw new PushStoreError("Invalid Web Push state (too many devices)");
+        // v1 -> v2. The first release accepted Apple endpoints only; one it took that today's policy
+        // refuses (an encoded slash, say) is left out rather than failing the migration.
+        const all = data.endpoints as unknown[];
+        const endpoints = [...new Set(all.filter((e): e is string => isPushEndpoint(e)))].slice(0, MAX_PUSH_SUBSCRIPTIONS);
+        this.dropped = all.length - endpoints.length;
         const at = this.now();
-        this.subs = (endpoints as string[]).map((endpoint) => ({
+        this.subs = endpoints.map((endpoint) => ({
           id: newSubscriptionId(),
           endpoint,
           kinds: ["card"],
