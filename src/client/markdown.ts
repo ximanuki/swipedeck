@@ -17,8 +17,10 @@ const ANGLE_DANGEROUS_AT_RE = /^<((?:javascript|data|vbscript|file):[^\s<>]+)>/i
 
 const ASCII_WORD_RE = /[A-Za-z0-9_]/;
 const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
+const ASCII_DIGIT_RE = /[0-9]/;
 const SPACE_RE = /\s/;
 const PUNCT_RE = /[\p{P}\p{S}]/u;
+const NON_CONTENT_PUNCT_RE = /\p{P}/u;
 // Japanese puts no spaces around emphasis ("これは**「重要」**です"), so kana, kanji and full-width
 // punctuation or brackets beside a delimiter run count as a boundary, like a space or punctuation.
 const JA_RE = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
@@ -33,6 +35,9 @@ const ITEM_REF_RE = /item:(\d+)\b/y;
 
 const MAX_INLINE_DEPTH = 6;
 const MAX_BLOCK_DEPTH = 8;
+// Emphasis nested deeper than this keeps its markers as characters, so a hostile run of thousands of
+// nested "**" or "~~" never builds a deep DOM (layout cost, renderer crash) or a deep call stack.
+const MAX_EMPHASIS_DEPTH = 8;
 
 interface InlineOptions {
   chat?: boolean;
@@ -186,6 +191,8 @@ interface Inline {
   node?: Node;
   tag?: "strong" | "em" | "del";
   first?: Inline | null;
+  /** The delimiters an emphasis used ("**", "_", "~~"), written back when it nests too deep. */
+  marker?: string;
   // Delimiter runs ("*", "**", "_", "~~"): what is left unmatched, and the delimiter stack links.
   ch?: string;
   count?: number;
@@ -193,6 +200,9 @@ interface Inline {
   pos?: number;
   canOpen?: boolean;
   canClose?: boolean;
+  /** Opens or closes only thanks to full-width punctuation just inside (see delimiterFlags). */
+  weakOpen?: boolean;
+  weakClose?: boolean;
   below?: Inline | null;
   above?: Inline | null;
 }
@@ -215,18 +225,51 @@ const isSpaceChar = (c: string) => c === "" || SPACE_RE.test(c);
 const isPunctChar = (c: string) => c !== "" && PUNCT_RE.test(c);
 const isBoundaryChar = (c: string) => isSpaceChar(c) || isPunctChar(c) || JA_RE.test(c);
 
+interface DelimiterFlags {
+  canOpen: boolean;
+  canClose: boolean;
+  weakOpen: boolean;
+  weakClose: boolean;
+}
+
 /**
  * Whether a run of `len` copies of `ch` between `prev` and `next` may open and/or close emphasis.
  * CommonMark flanking (no space just inside the delimiter; punctuation inside only with a boundary
- * outside), where Japanese text counts as a boundary and a bracket fixes the direction. Like `_` in
- * CommonMark, a `*` run between two ASCII letters or digits ("2**10", "a**b") is part of a word and
- * stays a character.
+ * outside), where Japanese text counts as a boundary and a bracket fixes the direction. As in the
+ * CJK-friendly extension of CommonMark, full-width punctuation or a bracket just inside the run
+ * needs no boundary outside, so "**結論：**A案" and "API**「推奨」**です" are bold.
+ *
+ * A `**` (or longer) run right before an ASCII digit, after an ASCII letter, digit or closing
+ * bracket ("2**10", "x**2", "f(x)**2"), is an exponent and stays a character. Any other `**` may
+ * sit inside a word as in CommonMark ("**10**GB", "**API**s", "foo**bar**"). A single `*` inside a
+ * word, a path or a product ("a*b", "/api/*", "2*3") is never italic.
  */
-function delimiterFlags(ch: string, len: number, prev: string, next: string): { canOpen: boolean; canClose: boolean } {
-  const left = !isSpaceChar(next) && (!isPunctChar(next) || isBoundaryChar(prev)) && !CLOSE_PUNCT_RE.test(next);
-  const right = !isSpaceChar(prev) && (!isPunctChar(prev) || isBoundaryChar(next)) && !OPEN_PUNCT_RE.test(prev);
+function delimiterFlags(ch: string, len: number, prev: string, next: string): DelimiterFlags {
+  const strict = flankingFlags(ch, len, prev, next, false);
+  const cjk = flankingFlags(ch, len, prev, next, true);
+  return {
+    canOpen: cjk.canOpen,
+    canClose: cjk.canClose,
+    weakOpen: cjk.canOpen && !strict.canOpen,
+    weakClose: cjk.canClose && !strict.canClose,
+  };
+}
+
+function flankingFlags(
+  ch: string,
+  len: number,
+  prev: string,
+  next: string,
+  cjkInside: boolean,
+): { canOpen: boolean; canClose: boolean } {
+  const left = !isSpaceChar(next) && (!isPunctChar(next) || isBoundaryChar(prev) || (cjkInside && JA_RE.test(next)))
+    && !CLOSE_PUNCT_RE.test(next);
+  const right = !isSpaceChar(prev) && (!isPunctChar(prev) || isBoundaryChar(next) || (cjkInside && JA_RE.test(prev)))
+    && !OPEN_PUNCT_RE.test(prev);
   if (ch === "*") {
-    if (ASCII_ALNUM_RE.test(prev) && ASCII_ALNUM_RE.test(next)) return { canOpen: false, canClose: false };
+    if (len >= 2 && ASCII_DIGIT_RE.test(next) && (ASCII_ALNUM_RE.test(prev) || prev === ")" || prev === "]")) {
+      return { canOpen: false, canClose: false };
+    }
     if (len === 1) {
       // A single star in a path, glob or product (/api/*, *.ts, 2*3) is never italic.
       return {
@@ -266,7 +309,7 @@ function unlinkDelimiter(d: Inline): void {
  * delimiters in between become plain text. `floors` remembers where a failed search ended, so the
  * whole pass is linear in the number of delimiter runs.
  */
-function processEmphasis(bottom: Inline | null, underscoreBetween: (from: number, to: number) => boolean): void {
+function processEmphasis(bottom: Inline | null, between: Between): void {
   const floors = new Map<string, Inline | null>();
   let closer = bottom;
   while (closer) {
@@ -274,13 +317,13 @@ function processEmphasis(bottom: Inline | null, underscoreBetween: (from: number
       closer = closer.above ?? null;
       continue;
     }
-    const key = closer.ch! + (closer.canOpen ? "1" : "0") + (closer.orig! % 3);
+    const key = closer.ch! + (closer.canOpen ? "1" : "0") + (closer.weakClose ? "w" : "") + (closer.orig! % 3);
     const floor = floors.get(key) ?? null;
     let opener = closer.below ?? null;
     let use = 0;
     while (opener && opener !== floor) {
       if (opener.ch === closer.ch && opener.canOpen) {
-        use = matchLength(opener, closer, underscoreBetween);
+        use = matchLength(opener, closer, between);
         if (use) break;
       }
       opener = opener.below ?? null;
@@ -293,15 +336,16 @@ function processEmphasis(bottom: Inline | null, underscoreBetween: (from: number
       continue;
     }
 
+    // `text` is rebuilt from `count` once, when the line is written out (a run of thousands of
+    // stars is matched two at a time).
     opener.count! -= use;
-    opener.text = opener.ch!.repeat(opener.count!);
     closer.count! -= use;
-    closer.text = closer.ch!.repeat(closer.count!);
     const wrap: Inline = {
       kind: "wrap",
       text: "",
       tag: closer.ch === "~" ? "del" : use === 2 ? "strong" : "em",
       first: null,
+      marker: closer.ch!.repeat(use),
       prev: opener,
       next: closer,
     };
@@ -327,40 +371,76 @@ function processEmphasis(bottom: Inline | null, underscoreBetween: (from: number
   }
 }
 
+/** Facts about the source text between two delimiter runs, each answered in O(1). */
+interface Between {
+  /** Any "_" in `text[from, to)`. */
+  underscore(from: number, to: number): boolean;
+  /** Anything but spaces, punctuation and "~" in `text[from, to)`. */
+  content(from: number, to: number): boolean;
+}
+
 /** How many delimiters `opener` and `closer` can use together (0 when they cannot pair). */
-function matchLength(opener: Inline, closer: Inline, underscoreBetween: (from: number, to: number) => boolean): number {
+function matchLength(opener: Inline, closer: Inline, between: Between): number {
   if (closer.ch === "~") return opener.count === 2 && closer.count === 2 ? 2 : 0;
   // CommonMark's rule of three keeps "*foo**bar*" from pairing the wrong runs.
   if ((closer.canOpen || opener.canClose) && closer.orig! % 3 !== 0 && (opener.orig! + closer.orig!) % 3 === 0) return 0;
   const use = opener.count! >= 2 && closer.count! >= 2 ? 2 : 1;
   // A single-underscore emphasis never spans another underscore (_private_helper_).
-  if (closer.ch === "_" && use === 1 && underscoreBetween(opener.pos! + opener.orig!, closer.pos!)) return 0;
+  if (closer.ch === "_" && use === 1 && between.underscore(opener.pos! + opener.orig!, closer.pos!)) return 0;
+  // A run that opens or closes only thanks to full-width punctuation inside ("、**3件") never wraps
+  // punctuation alone, so a stray space-padded "** 要点 **、**3件**" keeps "3件" bold.
+  if ((opener.weakOpen || closer.weakClose) && !between.content(opener.pos! + opener.orig!, closer.pos!)) return 0;
   return use;
 }
 
-function emitInline(first: Inline | null, parent: Node, brElements: boolean): void {
+/**
+ * Writes the matched inline list into `root` without recursion. Emphasis deeper than
+ * MAX_EMPHASIS_DEPTH is written as its markers and contents, so no character is ever lost.
+ */
+function emitInline(first: Inline | null, root: Node, brElements: boolean): void {
+  interface Frame { n: Inline | null; parent: Node; depth: number; after: string }
+  const stack: Frame[] = [];
+  let frame: Frame = { n: first, parent: root, depth: 0, after: "" };
   let buf = "";
   const flush = () => {
-    if (buf) parent.appendChild(document.createTextNode(buf));
+    if (buf) frame.parent.appendChild(document.createTextNode(buf));
     buf = "";
   };
-  for (let n = first; n; n = n.next) {
-    if (n.kind === "text" || n.kind === "delim") {
+  for (;;) {
+    const n = frame.n;
+    if (!n) {
+      buf += frame.after;
+      const up = stack.pop();
+      if (!up) break;
+      // Leaving an element: its text goes in before the walk returns to the outer parent.
+      if (up.parent !== frame.parent) flush();
+      frame = up;
+      continue;
+    }
+    frame.n = n.next;
+    if (n.kind === "text") {
       buf += n.text;
+    } else if (n.kind === "delim") {
+      buf += n.ch!.repeat(n.count!);
     } else if (n.kind === "br" && !brElements) {
       buf += "\n";
+    } else if (n.kind === "br") {
+      flush();
+      frame.parent.appendChild(document.createElement("br"));
+    } else if (n.kind === "node") {
+      flush();
+      frame.parent.appendChild(n.node!);
+    } else if (frame.depth >= MAX_EMPHASIS_DEPTH) {
+      buf += n.marker!;
+      stack.push(frame);
+      frame = { n: n.first ?? null, parent: frame.parent, depth: frame.depth, after: n.marker! };
     } else {
       flush();
-      if (n.kind === "br") {
-        parent.appendChild(document.createElement("br"));
-      } else if (n.kind === "node") {
-        parent.appendChild(n.node!);
-      } else {
-        const el = document.createElement(n.tag!);
-        if (n.tag === "del") el.className = "orig-md-del";
-        emitInline(n.first ?? null, el, brElements);
-        parent.appendChild(el);
-      }
+      const el = document.createElement(n.tag!);
+      if (n.tag === "del") el.className = "orig-md-del";
+      frame.parent.appendChild(el);
+      stack.push(frame);
+      frame = { n: n.first ?? null, parent: el, depth: frame.depth + 1, after: "" };
     }
   }
   flush();
@@ -384,13 +464,27 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
 
   const closeTicks = backtickCloser(text);
   const tables = allowLinks && text.includes("[") ? linkTables(text, closeTicks) : null;
+  // Prefix counts, built on first use: "_" characters and content characters.
   let underscores: Int32Array | null = null;
-  const underscoreBetween = (from: number, to: number) => {
-    if (!underscores) {
-      underscores = new Int32Array(text.length + 1);
-      for (let k = 0; k < text.length; k++) underscores[k + 1] = underscores[k]! + (text[k] === "_" ? 1 : 0);
-    }
-    return to > from && underscores[to]! - underscores[from]! > 0;
+  let contents: Int32Array | null = null;
+  const between: Between = {
+    underscore(from, to) {
+      if (!underscores) {
+        underscores = new Int32Array(text.length + 1);
+        for (let k = 0; k < text.length; k++) underscores[k + 1] = underscores[k]! + (text[k] === "_" ? 1 : 0);
+      }
+      return to > from && underscores[to]! - underscores[from]! > 0;
+    },
+    content(from, to) {
+      if (!contents) {
+        contents = new Int32Array(text.length + 1);
+        for (let k = 0; k < text.length; k++) {
+          const c = text[k]!;
+          contents[k + 1] = contents[k]! + (c === "~" || SPACE_RE.test(c) || NON_CONTENT_PUNCT_RE.test(c) ? 0 : 1);
+        }
+      }
+      return to > from && contents[to]! - contents[from]! > 0;
+    },
   };
 
   const head: Inline = { kind: "text", text: "", prev: null, next: null };
@@ -529,7 +623,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
     if (ch === "*" || ch === "_" || ch === "~") {
       const n = runLength(text, i, ch);
       const flags = ch === "~" && n !== 2
-        ? { canOpen: false, canClose: false }
+        ? { canOpen: false, canClose: false, weakOpen: false, weakClose: false }
         : delimiterFlags(ch, n, charBefore(text, i), charAtPoint(text, i + n));
       if (flags.canOpen || flags.canClose) {
         flush();
@@ -544,6 +638,8 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
           pos: i,
           canOpen: flags.canOpen,
           canClose: flags.canClose,
+          weakOpen: flags.weakOpen,
+          weakClose: flags.weakClose,
           below: top,
           above: null,
         };
@@ -571,7 +667,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
   }
   flush();
 
-  processEmphasis(bottom, underscoreBetween);
+  processEmphasis(bottom, between);
   emitInline(head, parent, opts.brElements ?? false);
 }
 

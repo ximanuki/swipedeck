@@ -74,15 +74,17 @@ describe("Agent chat Markdown", () => {
     expect(copy("https://example.org/%0a\nhttps://example.org/%c2%80").querySelectorAll("a")).toHaveLength(0);
   });
 
-  test("exponents, ASCII-intraword and space-padded `**` stay characters", () => {
+  test("exponents and space-padded `**` stay characters; `**` inside a word is bold", () => {
     const strongs = (raw: string) => Array.from(copy(raw).querySelectorAll("strong"), el => el.textContent);
     expect(strongs("2 ** 3 と 4 ** 5")).toEqual([]);
     expect(strongs("2**10 と 3**20、f(x)**(n)")).toEqual([]);
     expect(strongs("2 ** 3\n4 ** 5")).toEqual([]);
     expect(copy("2 ** 3\n4 ** 5").textContent).toBe("2 ** 3\n4 ** 5");
-    expect(strongs("x ** 2 と **太字**、** 「要点」 **、the**bold**word、**3件**")).toEqual(["太字", "3件"]);
-    expect(copy("x ** 2 と **太字**、** 「要点」 **、the**bold**word、**3件**").textContent)
-      .toBe("x ** 2 と 太字、** 「要点」 **、the**bold**word、3件");
+    expect(strongs("x ** 2 と **太字**、** 「要点」 **、**3件**")).toEqual(["太字", "3件"]);
+    expect(copy("x ** 2 と **太字**、** 「要点」 **、**3件**").textContent)
+      .toBe("x ** 2 と 太字、** 「要点」 **、3件");
+    expect(strongs("x**2 と the**bold**word")).toEqual(["bold"]);
+    expect(copy("x**2 と the**bold**word").textContent).toBe("x**2 と theboldword");
   });
 
   test("bold edge cases next to Japanese punctuation, emoji, full-width spaces and cells", () => {
@@ -324,6 +326,31 @@ describe("Bold rules shared by chat, card original and preview", () => {
     ["**2件**、**3件**。", ["2件", "3件"], "2件、3件。"],
     ["**v2**（新版）と**v3**「次版」", ["v2", "v3"], "v2（新版）とv3「次版」"],
     ["x ** 2 と **太字**", ["太字"], "x ** 2 と 太字"],
+    // Full-width punctuation or a bracket just inside the markers needs no boundary outside (R4 P1-1)
+    ["**結論：**A案を推奨します", ["結論："], "結論：A案を推奨します"],
+    ["**原因：**API のタイムアウト", ["原因："], "原因：API のタイムアウト"],
+    ["**対応：**PR #123 で修正", ["対応："], "対応：PR #123 で修正"],
+    ["**メリット：**Bun が速い", ["メリット："], "メリット：Bun が速い"],
+    ["**「推奨」**A案", ["「推奨」"], "「推奨」A案"],
+    ["**（注）**URL は後述", ["（注）"], "（注）URL は後述"],
+    ["API**「推奨」**です", ["「推奨」"], "API「推奨」です"],
+    ["**重要！**OK と **確認？**Yes", ["重要！", "確認？"], "重要！OK と 確認？Yes"],
+    ["**手順：**https://example.org/a", ["手順："], "手順：https://example.org/a"],
+    ["**注意、**v2 から", ["注意、"], "注意、v2 から"],
+    // ...but such a run never wraps punctuation alone, so a stray space-padded pair before it is harmless
+    ["** 要点 **、**3件**", ["3件"], "** 要点 **、3件"],
+    ["** 要点 **：**A案**です", ["A案"], "** 要点 **：A案です"],
+    // `**` inside an ASCII word is bold, as in CommonMark (R4 P2-1)
+    ["**10**GB の容量", ["10"], "10GB の容量"],
+    ["**API**s を追加", ["API"], "APIs を追加"],
+    ["foo**bar**", ["bar"], "foobar"],
+    ["**foo**bar と **100**ms 短縮", ["foo", "100"], "foobar と 100ms 短縮"],
+    ["the**bold**word", ["bold"], "theboldword"],
+    ["**a**b**c**", ["a", "c"], "abc"],
+    // An exponent after a closing parenthesis stays a character; the bold after it still pairs (R4 P2-2)
+    ["f(x)**2は**二乗**", ["二乗"], "f(x)**2は二乗"],
+    ["(a+b)**2は**展開**です", ["展開"], "(a+b)**2は展開です"],
+    ["a[1]**2 と **太字**", ["太字"], "a[1]**2 と 太字"],
   ];
   for (const [raw, bold, text] of boldCases) {
     test("bold: " + raw, () => {
@@ -339,7 +366,7 @@ describe("Bold rules shared by chat, card original and preview", () => {
     "2**10、3**20、4**30", "2**10、3**20", "2**10（1024）と2**20（1048576）", "2**10と3**20は同じ形式",
     "10**-3 と 10**-6", "2**10、合計1024", "2**10です", "2**10（1024）", "2**3**4、完了", "2**10。次に3**20「指数」",
     "2 ** 3 と 4 ** 5", "2 ** 3 は ** 太字 **", "2**+3 と 2**+4", "v2**3**(詳細)", "v2**(重要)**(補足)",
-    "v2**3つの改善**", "the**bold**word", "x**2**y", "まとめ ** API ** (2件)", "手順 ** foo ** 2件",
+    "v2**3つの改善**", "x**2**y", "f(x)**2**3", "**100%**OK", "まとめ ** API ** (2件)", "手順 ** foo ** 2件",
     "Result: ** foo ** and ** bar **", "前 *** 後", "前 ***太字", "**** と",
   ];
   for (const raw of literalCases) {
@@ -350,6 +377,19 @@ describe("Bold rules shared by chat, card original and preview", () => {
       }
     });
   }
+
+  test("full-width punctuation inside bold works in list items and table cells", () => {
+    for (const el of [copy("- **結論：**A案\n- **原因：**API") as unknown as MiniElement, card("- **結論：**A案\n- **原因：**API")]) {
+      expect(strongs(el)).toEqual(["結論：", "原因："]);
+      expect(el.querySelectorAll("li strong")).toHaveLength(2);
+    }
+    const table = "| 項目 | 状態 |\n|---|---|\n| **状態：**OK | **（注）**URL |";
+    for (const el of [copy(table) as unknown as MiniElement, card(table)]) {
+      expect(strongs(el)).toEqual(["状態：", "（注）"]);
+      expect(el.querySelectorAll("td strong")).toHaveLength(2);
+    }
+    expect(strongs(preview("- **結論：**A案 | **状態：**OK |"))).toEqual(["結論：", "状態："]);
+  });
 
   test("1. **Step 1**(準備) list items bold in every view", () => {
     for (const [where, el] of views("1. **Step 1**(準備)\n2. **Step 2**(実行)")) {
@@ -394,6 +434,64 @@ describe("Bold rules shared by chat, card original and preview", () => {
     for (const el of [copy("**前の段落\n\n次の段落**") as unknown as MiniElement, card("**前の段落\n\n次の段落**")]) {
       expect(strongs(el)).toEqual([]);
       expect(el.textContent).toBe("**前の段落次の段落**");
+    }
+  });
+
+  /** Depth of the deepest element below `el` (`el` itself is 0). */
+  function elementDepth(el: MiniElement): number {
+    let best = 0;
+    const stack: [MiniElement, number][] = [[el, 0]];
+    while (stack.length) {
+      const [n, d] = stack.pop()!;
+      best = Math.max(best, d);
+      for (const c of Array.from(n.children ?? [])) stack.push([c as MiniElement, d + 1]);
+    }
+    return best;
+  }
+  /** No character but markers changes, and each element used exactly its markers. */
+  function keepsEveryCharacter(raw: string, el: MiniElement): boolean {
+    const text = el.textContent ?? "";
+    const strip = (x: string) => x.replace(/[\s*_~]/g, "");
+    const markers = (x: string) => (x.match(/[*_~]/g) ?? []).length;
+    const used = 4 * el.querySelectorAll("strong").length + 2 * el.querySelectorAll("em").length
+      + 4 * el.querySelectorAll("del").length;
+    return strip(text) === strip(raw) && markers(raw) - markers(text) === used;
+  }
+
+  test("emphasis nests at most eight deep; deeper markers stay characters", () => {
+    for (const [where, el] of views("~~a ".repeat(10) + "b" + " c~~".repeat(10))) {
+      expect([where, el.querySelectorAll("del").length]).toEqual([where, 8]);
+      expect([where, el.querySelector("del del del del del del del del")?.textContent]).toEqual([where, "a ~~a ~~a b c~~ c~~ c"]);
+      expect([where, keepsEveryCharacter("~~a ".repeat(10) + "b" + " c~~".repeat(10), el)]).toEqual([where, true]);
+    }
+    for (const [where, el] of views("*".repeat(40) + "a" + "*".repeat(40))) {
+      expect([where, el.querySelectorAll("strong").length, el.querySelector("strong")?.textContent])
+        .toEqual([where, 8, "*".repeat(24) + "a" + "*".repeat(24)]);
+    }
+    for (const [where, el] of views("**一**二**三**")) expect([where, strongs(el)]).toEqual([where, ["一", "三"]]);
+  });
+
+  test("deeply nested emphasis (16–32 KB) renders fast, shallow and without losing a character", () => {
+    const inputs = [
+      "~~a ".repeat(2000) + " a~~".repeat(2000),
+      "~~a ".repeat(2500) + " a~~".repeat(2500),
+      "*".repeat(16000) + "a" + "*".repeat(16000),
+      "*".repeat(10000) + "a" + "*".repeat(10000),
+      "_".repeat(10000) + "a" + "_".repeat(10000),
+      "**a ".repeat(2500) + "b" + " c**".repeat(2500),
+      "*a ".repeat(3300) + " a*".repeat(3300),
+    ];
+    for (const raw of inputs) {
+      const started = performance.now();
+      const rendered = views(raw);
+      const elapsed = performance.now() - started;
+      // Unbounded nesting crashed Chrome (16 KB of "~~"), overflowed the stack (32 KB of "*") or took
+      // ~200 ms (20 KB of "**"). A bounded depth renders all three views in a few ms.
+      expect([raw.slice(0, 6), raw.length, elapsed < 150]).toEqual([raw.slice(0, 6), raw.length, true]);
+      for (const [where, el] of rendered) {
+        expect([where, raw.slice(0, 6), elementDepth(el) <= 10]).toEqual([where, raw.slice(0, 6), true]);
+        expect([where, raw.slice(0, 6), keepsEveryCharacter(raw, el)]).toEqual([where, raw.slice(0, 6), true]);
+      }
     }
   });
 
