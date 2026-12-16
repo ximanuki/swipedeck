@@ -119,7 +119,11 @@ const PUSH_MAX_BYTES = 1024;
 const CARD_ID = /^(inbox:[A-Za-z0-9_-]{1,64}|orca:[^:/?#]{1,64}:\d{1,9})$/;
 const CHANNEL = /^[0-9a-f]{32}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-const BIDI = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+// Same rule as clipNotifyText (src/shared/notify.ts): invisible format characters (Cf: bidi
+// overrides, zero-width space, BOM…) are refused, except ZWJ / ZWNJ, which emoji sequences
+// and scripts need, and tag characters inside a complete subdivision flag (U+1F3F4 + tags + U+E007F).
+const FLAG_TAGS = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}/gu;
+const FORMAT = /(?![\u200c\u200d])\p{Cf}/u;
 const PUSH_FIELDS = {
   card: ["v", "kind", "count", "badge", "urgent", "cardId", "agent", "title"],
   chat: ["v", "kind", "count", "badge", "agent", "channel", "label", "text"],
@@ -147,7 +151,7 @@ const PUSH_TEXT = {
 };
 
 function plainText(value, max) {
-  return typeof value === "string" && !CONTROL.test(value) && !BIDI.test(value) && Array.from(value).length <= max;
+  return typeof value === "string" && !CONTROL.test(value) && !FORMAT.test(value.replace(FLAG_TAGS, "\u{1F3F4}")) && Array.from(value).length <= max;
 }
 function count(value, max) {
   return Number.isInteger(value) && value >= 0 && value <= max;

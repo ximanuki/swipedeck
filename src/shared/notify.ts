@@ -70,17 +70,47 @@ const HAS_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 /**
  * Invisible format characters (Unicode Cf): bidi overrides and isolates (U+202A–202E, U+2066–2069,
- * U+200E/200F, U+061C), zero-width space / joiners, BOM, soft hyphen… They can reorder or hide text
- * on a lock screen. ZWJ (U+200D) stays so emoji sequences keep their shape.
+ * U+200E/200F, U+061C), zero-width space, word joiner, BOM, soft hyphen… They can reorder or hide
+ * text on a lock screen, so they are dropped. Three kinds stay because emoji and scripts need them:
+ * ZWJ (U+200D: 🧑‍💻, 👨‍👩‍👧, 🏳️‍🌈, Sinhala/Indic conjuncts), ZWNJ (U+200C: Persian, Indic), and tag
+ * characters only inside a complete subdivision flag (🏴 + U+E0020–E007E… + U+E007F, e.g. England) —
+ * loose tags can carry hidden ASCII, so they go. Variation selectors, skin-tone modifiers and
+ * regional-indicator flags are not Cf and are never touched.
+ *
+ * The service worker (`src/client/sw.template.js`, `FLAG_TAGS` / `FORMAT`) accepts exactly what this
+ * leaves; `tests/unit/notify-eval-followup.test.ts` checks every code point against both.
  */
-const FORMAT_CHARS = /(?!\u200d)\p{Cf}/gu;
+const FLAG_TAGS_OR_FORMAT = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}|(?![\u200c\u200d])\p{Cf}/gu;
 
-/** Single-line display text clipped to `max` characters (code points), ellipsis when cut. */
+const segmenter: { segment(s: string): Iterable<{ segment: string }> } | null =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+
+/** User-perceived characters (grapheme clusters); code points where Intl.Segmenter is missing. */
+function graphemes(text: string): string[] {
+  return segmenter ? Array.from(segmenter.segment(text), (s) => s.segment) : Array.from(text);
+}
+
+/**
+ * Single-line display text of at most `max` code points (the limit the service worker checks),
+ * ellipsis when cut. A cut never splits an emoji sequence or a flag: it falls between graphemes.
+ */
 export function clipNotifyText(raw: unknown, max = NOTIFY_TITLE_MAX): string {
-  const clean = String(raw ?? "").replace(FORMAT_CHARS, "").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
-  const chars = Array.from(clean);
-  if (chars.length <= max) return clean;
-  return max <= 1 ? chars.slice(0, max).join("") : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
+  const clean = String(raw ?? "")
+    .replace(FLAG_TAGS_OR_FORMAT, (m) => (m.startsWith("\u{1F3F4}") ? m : ""))
+    .replace(CONTROL, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (Array.from(clean).length <= max) return clean;
+  const budget = max <= 1 ? max : max - 1;
+  let out = "";
+  let used = 0;
+  for (const g of graphemes(clean)) {
+    const size = Array.from(g).length;
+    if (used + size > budget) break;
+    out += g;
+    used += size;
+  }
+  return max <= 1 ? out : `${out.trimEnd()}…`;
 }
 
 export function isNotifyCardId(value: unknown): value is string {
