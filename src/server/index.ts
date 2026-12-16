@@ -41,6 +41,7 @@ import { renderQrSvg } from "../shared/qr";
 import { BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
 import { loadConfigEnv } from "./config-env";
 import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
+import { PushDeviceLimitError, WebPush, isAppleEndpoint, type WebPushOptions } from "./web-push";
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
@@ -66,6 +67,7 @@ import {
   guardRequest,
   hostnameFromHostHeader,
   isAllowedHost,
+  isAllowedOrigin,
   isLoopbackHost,
   MediaRegistry,
   mintToken,
@@ -250,6 +252,8 @@ const STATIC_TYPES: Record<string, string> = {
 };
 
 export interface AppOptions {
+  /** Optional owner-configured Apple Web Push. Never used for demo or read-only mode. */
+  webPush?: WebPushOptions | null;
   publicDir?: string;
   /** Overrides the advertised client bundle hash (tests); defaults to the built ASSET_VERSION. */
   assetVersion?: string;
@@ -390,6 +394,7 @@ export interface App {
   providerRegistry: ProviderRegistry;
   /** Live stream hub (`GET /api/events`). */
   events: EventHub;
+  webPush: WebPush | null;
   /** Recorded answers (Orca / demo); inbox answers come from the inbox store. */
   history: HistoryStore;
   /** Persisted bot rail order & visibility preferences (~/.swipedeck/rail-prefs.json). */
@@ -493,10 +498,10 @@ export function createApp(opts: AppOptions = {}): App {
   const liveEnabled = opts.liveEnabled ?? process.env.SWIPEDECK_LIVE !== "0";
   const log = opts.log ?? (() => {});
   const demoMode = opts.demoMode ?? process.env.SWIPEDECK_DEMO === "1";
-  const questionGatePath = opts.questionGatePath !== undefined ? opts.questionGatePath : demoMode || !liveEnabled || opts.inboxStorePath === null || opts.runner !== undefined ? null : undefined;
-  // A memory-only inbox or an injected Orca runner means a test or a throwaway preview: nothing is
-  // written to the data dir and the gate is opt-in.
-  const questionGateEnabled = opts.questionGateEnabled ?? (opts.inboxStorePath === null || opts.runner !== undefined ? false : undefined);
+  const questionGatePath = opts.questionGatePath !== undefined ? opts.questionGatePath : demoMode || !liveEnabled || opts.inboxStorePath !== undefined || opts.runner !== undefined ? null : undefined;
+  // An explicit inbox store or an injected Orca runner means a test, a preview or a dedicated desk:
+  // nothing is written to the owner's data dir and the gate is opt-in.
+  const questionGateEnabled = opts.questionGateEnabled ?? (opts.inboxStorePath !== undefined || opts.runner !== undefined ? false : undefined);
   let questionGate: QuestionGate;
   try {
     questionGate = new QuestionGate({ path: questionGatePath, defaultEnabled: questionGateEnabled, log });
@@ -712,6 +717,28 @@ export function createApp(opts: AppOptions = {}): App {
     },
   });
   eventsRef = events;
+  let webPush: WebPush | null = null;
+  const contact = process.env.SWIPEDECK_WEB_PUSH_SUBJECT?.trim();
+  const pushConfig = opts.webPush === undefined
+    ? (contact && opts.inboxStorePath !== null ? { subject: contact } : null)
+    : opts.webPush;
+  if (pushConfig && !demoMode && liveEnabled && (providers.orca || inbox)) {
+    try {
+      const notifier = new WebPush(pushConfig, log);
+      let unsubscribe: (() => void) | undefined;
+      notifier.watch((active) => {
+        unsubscribe?.();
+        unsubscribe = active ? providerRegistry.subscribe(e => {
+          if (e.type === "ask_created") void notifier.notify();
+        }) : undefined;
+        adapter.onPendingSnapshot = active ? ids => notifier.observeOrca(ids) : undefined;
+        events.setBackgroundPolling(active && providers.orca);
+      });
+      webPush = notifier;
+    } catch {
+      log("[web-push] unavailable: check the VAPID contact and private state file");
+    }
+  }
   const lexiconFor = (mode: RunMode): Lexicon => {
     if (mode === "sandbox") return sandboxLexicon;
     if (!lexicon) throw new DispatchError("lexicon_unavailable", lexiconError || "lexicon unavailable", 503);
@@ -1128,7 +1155,31 @@ export function createApp(opts: AppOptions = {}): App {
           // Non-secret: which sources run and how many inbox asks wait. Never the inbox token.
           providers: { orca: providers.orca, inbox: inbox !== null },
           inboxPending: inbox?.pendingCount ?? 0,
+          ...(webPush ? { webPushKey: webPush.publicKey } : {}),
         });
+      }
+      if (method === "POST" && path === "/api/web-push") {
+        if (!webPush) return fail(404, "push_disabled", "Web Push is not configured");
+        // Same browser guard as all UI writes. Require HTTPS on the device and
+        // the guard's allowlisted origin, not Host equality: a private reverse
+        // proxy may rewrite Host (e.g. to 127.0.0.1:port) and reach this
+        // loopback server over HTTP.
+        const origin = req.headers.get("origin");
+        if (!origin?.startsWith("https://") || !isAllowedOrigin(origin, allowed)) {
+          return fail(403, "push_origin", "Web Push needs an allowed HTTPS origin");
+        }
+        const body = await readJson<Record<string, unknown>>(req);
+        if (typeof body.enabled !== "boolean" || !isAppleEndpoint(body.endpoint))
+          return fail(400, "invalid_subscription", "Expected an Apple Web Push subscription");
+        if (body.enabled && body.key !== webPush.publicKey)
+          return fail(409, "push_key_changed", "Reload and enable notifications again");
+        try { webPush.setSubscription(body.endpoint, body.enabled); }
+        catch (e) {
+          if (e instanceof PushDeviceLimitError)
+            return fail(409, "push_limit", "Too many devices receive notifications; turn one off first");
+          return fail(503, "push_store", "Could not update the Web Push subscription");
+        }
+        return json({ ok: true });
       }
       if (method === "GET" && path === "/api/bots") {
         const backend = backendParam(url);
@@ -1573,7 +1624,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, history, railPrefs, demoShare, chatUnread, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -1588,7 +1639,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     );
   }
   const server = Bun.serve(serveOptions(app, hostname, opts.port ?? Number(process.env.SWIPEDECK_PORT ?? 4177)));
-  if (app.lexiconSync.getStatus().enabled) {
+  if (app.webPush || app.lexiconSync.getStatus().enabled) {
     // Bun exposes stop() and Symbol.dispose, with no close event.
     const stop = server.stop.bind(server);
     const dispose = server[Symbol.dispose].bind(server);
@@ -1614,6 +1665,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     process.on("SIGTERM", onTerminate);
     const shutdown = () => {
       if (!stopping) detachSignals();
+      app.webPush?.dispose();
       app.lexiconSync.dispose();
     };
     server.stop = async (force) => {

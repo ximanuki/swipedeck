@@ -15,6 +15,7 @@ delete process.env.SWIPEDECK_PUBLIC_URL;
 // The question gate holds back deliberately bare fixture questions; its own tests switch it on explicitly.
 delete process.env.SWIPEDECK_QUESTION_GATE_STORE;
 process.env.SWIPEDECK_QUESTION_GATE = "off";
+delete process.env.SWIPEDECK_WEB_PUSH_SUBJECT;
 // An inherited hook could run a real sync program or append test events to a live file.
 for (const key of Object.keys(process.env)) {
   if (/^SWIPEDECK_(LEXICON_SYNC_|CLARIFY_CAPTURE_|WIKI_WAKARAN_|WIKI_CLI_NAME$)/.test(key)) delete process.env[key];

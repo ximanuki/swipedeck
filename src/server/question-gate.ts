@@ -291,6 +291,18 @@ export class QuestionGate {
     return { action: "bounce", findings };
   }
 
+  /** True once this question has been judged. */
+  knows(ask: string): boolean {
+    return Object.prototype.hasOwnProperty.call(this.state.asks, ask);
+  }
+
+  /** True while this question is being kept off the owner's screen. */
+  holds(ask: string): boolean {
+    if (!this.state.enabled || !this.knows(ask)) return false;
+    const a = this.state.asks[ask]!;
+    return a.decision === "bounced" && a.sent !== "failed" && this.now() - a.at < GATE_REASK_TIMEOUT_MS;
+  }
+
   /** Result of sending the bounce for `ask`. A failed send makes the next read show the question. */
   markSend(ask: string, ok: boolean): void {
     const rec = this.state.asks[ask];

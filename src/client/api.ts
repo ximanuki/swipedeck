@@ -95,6 +95,7 @@ export interface PostOptions {
   retry?: boolean;
   /** Survive page unload (default true; decisions are flushed on pagehide). */
   keepalive?: boolean;
+  signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }
 
@@ -118,6 +119,7 @@ async function apiWrite<T = unknown>(method: "POST" | "PUT", path: string, body:
       headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": getToken() },
       body: payload,
       keepalive,
+      ...(opts.signal ? { signal: opts.signal } : {}),
       credentials: "same-origin",
     });
   } catch (e) {

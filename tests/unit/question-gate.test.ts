@@ -395,6 +395,20 @@ describe("Orca entrance", () => {
     expect((await w.read()).cards[0]?.gateNotice).toEqual(["options_without_outcomes"]);
   });
 
+  test("a held question does not reach phone notifications; the fixed one does", async () => {
+    const w = orcaWorld();
+    const heard: string[][] = [];
+    w.adapter.onPendingSnapshot = (ids) => void heard.push([...(ids.get("DemoBot") ?? [])]);
+    w.ask("保存先はどれにしますか?", bare);
+    await w.adapter.fingerprint();
+    await w.adapter.gateSettled();
+    expect(heard).toEqual([[]]);
+    expect(w.world.sent).toHaveLength(1);
+    const id = w.ask("保存先はどれにしますか?", full);
+    await w.adapter.fingerprint();
+    expect(heard[1]).toEqual([JSON.stringify([7, id])]);
+  });
+
   test("switched off: shown as is, nothing sent", async () => {
     const w = orcaWorld();
     w.gate.setEnabled(false);

@@ -110,6 +110,7 @@ bun src/cli.ts hook snippet claude
 - **最初の1枚**　質問が届く前は「練習カードを開く」で受信から回答履歴まで試せます。練習結果は自分の受信箱に残ります。
 - **エージェントとの接続**　[接続ガイド（全 27 ツール）](docs/INTEGRATIONS.md) から使うツールを選びます。カードの内容は [質問の書き方](docs/ASKING.md) を参照してください。
 - **Codex で返事を受け取る**　通常の会話は回答の保存だけでは再開しません。[待ち方と作業再開時の確認手順（docs/CODEX.md）](docs/CODEX.md)に、作業先の `AGENTS.md` に貼れる例があります。
+- **iPhone・iPad**　[ホーム画面に追加する手順と新着通知の設定](docs/IPHONE.md)。Safariから接続し、アプリを閉じている間の通知も必要に応じて設定できます（通知は実験的機能（実機確認前）です）。
 - **スマホ**　PC でサーバーを起動し、[スマホ用の接続先（Tailscale Serve 等・所有者端末限定）](docs/REFERENCE.md#orca-integration-and-https-for-mobile-pwa) を設定してから「設定」の「スマホを QR でつなぐ」を開きます。[Android アプリ（ソースビルド用）](docs/REFERENCE.md#standalone-android-app-android) も利用できます。
 
 > [!IMPORTANT]
@@ -155,6 +156,8 @@ bun src/cli.ts hook snippet claude
 SwipeDeck brings approval prompts and questions from **Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Zed, and any MCP / HTTP AI agent** into one mobile-first inbox — **no external orchestrator required** (if you also use Orca, a local multi-agent workspace tool, its queues integrate automatically).
 
 Swipe in one of four directions on your phone, or review the original request side-by-side on desktop (`Terminal` opens the original pane automatically; other themes toggle it with `I` or the top-right document icon at `≥ 1,200 px`). Highlights include the **Claude Code approval hook (`swipedeck hook claude`)** with automatic red hold-to-confirm guards on dangerous commands and `<REDACTED>` secret masking, bidirectional image/PDF/text attachments, instant cached chat & optimistic send, native fullscreen + 90° video rotation + Before/After image compare, 15 designs (14 themes + Standard) with 65 palettes, and a source-buildable Android wrapper under `android/` (no prebuilt signed APK is distributed yet).
+
+[iPhone setup and optional Web Push](docs/REFERENCE.md#iphone-home-screen-notifications) (notifications are experimental: not yet verified on a physical iPhone / 実験的機能（実機確認前）)
 
 ### Try the Hosted Demo
 

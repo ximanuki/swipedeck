@@ -93,7 +93,9 @@ html[data-design=halo] .echo-shimmer { background:linear-gradient(114deg,transpa
 }
 @keyframes terminal-ready { 50% { opacity:.23; } }
 @media(prefers-reduced-motion:reduce) {
-  .app *, .sheet-backdrop *, dialog *, .app *::before,.app *::after { animation-duration:.01ms !important; transition-duration:0s !important; }
+  /* Include the app itself so a safe-area change cannot animate the top padding
+     for one frame after fitCard has already measured the old viewport. */
+  .app, .app *, .sheet-backdrop *, dialog *, .app *::before,.app *::after { animation-duration:.01ms !important; transition-duration:0s !important; }
 }
 
 /* Indicators translate between tabs while the new content settles below. */

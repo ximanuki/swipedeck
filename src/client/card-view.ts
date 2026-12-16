@@ -1489,6 +1489,24 @@ export function fitCard(root: HTMLElement): number {
       options.parentElement?.insertBefore(controls, options);
     }
     controls.classList.remove("pinned-tools");
+
+    // Reuse the glossary control alongside Original and Multi on a four-way
+    // phone card. Keep definitions below the toggle so opening a long list
+    // doesn't push the close button past the bottom of the viewport.
+    const overview = sc.querySelector<HTMLElement>(":scope > .l1");
+    const terms = sc.querySelector<HTMLElement>(".context-bar > .terms-toggle:only-child")?.parentElement;
+    if (overview && terms) {
+      const definitions = sc.querySelector<HTMLElement>(".l1-terms");
+      const shareRow = phone && matchMedia("(orientation: portrait)").matches
+        && options?.matches(".direction-set:not([data-select=multi])") && options.childElementCount === 4;
+      if (shareRow) {
+        if (terms.parentElement !== controls) source.after(terms);
+        if (definitions && controls.nextElementSibling !== definitions) controls.after(definitions);
+      } else if (terms.parentElement === controls) {
+        overview.appendChild(terms);
+        if (definitions) overview.appendChild(definitions);
+      }
+    }
   }
   for (const lex of root.querySelectorAll<HTMLElement>(".l1-terms .term.lex")) lex.hidden = false;
   const over = () => root.scrollHeight > root.clientHeight + 1 || (!!sc && sc.scrollHeight > sc.clientHeight + 1);
