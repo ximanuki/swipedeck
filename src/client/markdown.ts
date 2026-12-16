@@ -12,23 +12,43 @@ function markdownHref(target: string): string | null {
 }
 
 const ITEM_LINK_RE = /^\s*item:(\d+)\s*$/i;
-const BARE_URL_AT_RE = /^https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/i;
 const ANGLE_URL_AT_RE = /^<(https?:\/\/[^\s<>]+)>/i;
 const ANGLE_DANGEROUS_AT_RE = /^<((?:javascript|data|vbscript|file):[^\s<>]+)>/i;
 
 const ASCII_WORD_RE = /[A-Za-z0-9_]/;
 const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
+const ASCII_DIGIT_RE = /[0-9]/;
+const ASCII_LETTER_RE = /[A-Za-z]/;
+// Digits wrapped whole in `**` right after a word ("Step**1**", "Phase**2**完了"): the closing run
+// ends the word, so it is bold rather than an exponent. "x**2**y" (an ASCII word goes on) is not.
+const WORD_DIGITS_BOLD_RE = /[0-9]+\*\*(?![*A-Za-z0-9])/y;
 const SPACE_RE = /\s/;
+const PUNCT_RE = /[\p{P}\p{S}]/u;
+const NON_CONTENT_PUNCT_RE = /\p{P}/u;
+// Japanese puts no spaces around emphasis ("これは**「重要」**です"), so kana, kanji and full-width
+// punctuation or brackets beside a delimiter run count as a boundary, like a space or punctuation.
+const JA_RE = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+// Bold right after an opening bracket or quote starts there ("「**括弧**」"); right before a closing
+// one it ends there. So a run beside a bracket never takes the other role.
+const OPEN_PUNCT_RE = /[\p{Ps}\p{Pi}]/u;
+const CLOSE_PUNCT_RE = /[\p{Pe}\p{Pf}]/u;
 const UNDERSCORE_OPEN_PREV_RE = /[\s([（「『【〈《"']/;
 const UNDERSCORE_CLOSE_NEXT_RE = /[\s.,;:!?)\]）」「』】〉》、。"'/]/;
+const BARE_URL_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/iy;
+const ITEM_REF_RE = /item:(\d+)\b/y;
 
 const MAX_INLINE_DEPTH = 6;
 const MAX_BLOCK_DEPTH = 8;
+// Emphasis nested deeper than this keeps its markers as characters, so a hostile run of thousands of
+// nested "**" or "~~" never builds a deep DOM (layout cost, renderer crash) or a deep call stack.
+const MAX_EMPHASIS_DEPTH = 8;
 
 interface InlineOptions {
   chat?: boolean;
   allowLinks?: boolean;
   depth?: number;
+  /** Render a soft line break ("\n") as <br> instead of keeping it as text. */
+  brElements?: boolean;
 }
 
 /** Counts consecutive copies of `ch` starting at `pos`. */
@@ -36,42 +56,6 @@ function runLength(s: string, pos: number, ch: string): number {
   let n = 0;
   while (pos + n < s.length && s[pos + n] === ch) n++;
   return n;
-}
-
-/** Finds the closing delimiter `delim` starting from `from`, skipping inline code spans and escapes. */
-function findClosingDelim(
-  s: string,
-  from: number,
-  delim: string,
-  validateClose?: (idx: number) => boolean,
-  allowPadding = false,
-): number {
-  const len = delim.length;
-  let i = from;
-  while (i <= s.length - len) {
-    const ch = s[i]!;
-    if (ch === "\\" && i + 1 < s.length && ESCAPABLE.has(s[i + 1]!)) {
-      i += 2;
-      continue;
-    }
-    if (ch === "`") {
-      const ticks = runLength(s, i, "`");
-      const closeTick = findClosingBackticks(s, i + ticks, ticks);
-      if (closeTick !== -1) {
-        i = closeTick + ticks;
-        continue;
-      }
-      i += ticks;
-      continue;
-    }
-    if (s.startsWith(delim, i)) {
-      if (i > from && (allowPadding || !SPACE_RE.test(s[i - 1]!))) {
-        if (!validateClose || validateClose(i)) return i;
-      }
-    }
-    i++;
-  }
-  return -1;
 }
 
 /** Finds an exact `count`-backtick closing fence starting at `from`. */
@@ -90,55 +74,80 @@ function findClosingBackticks(s: string, from: number, count: number): number {
 }
 
 /**
- * Parses `[label](target)` starting at `start` (`s[start] === "["`).
- * Supports nested brackets in `label` (skipping code spans) and one level of balanced parentheses in `target`.
+ * Closing backticks with a memo of failed searches: once no `count`-run closes after `from`, none
+ * closes after any later start either, so a text full of stray backticks is scanned once per length.
  */
-function matchMarkdownLink(s: string, start: number): { label: string; target: string; end: number } | null {
-  let i = start + 1;
-  let bracketDepth = 1;
-  while (i < s.length && bracketDepth > 0) {
+function backtickCloser(s: string): (from: number, count: number) => number {
+  const failedFrom = new Map<number, number>();
+  return (from, count) => {
+    const failed = failedFrom.get(count);
+    if (failed !== undefined && from >= failed) return -1;
+    const close = findClosingBackticks(s, from, count);
+    if (close === -1) failedFrom.set(count, from);
+    return close;
+  };
+}
+
+interface LinkTables {
+  /** "[" index -> its matching "]" on the same line (outside code spans and escapes). */
+  bracket: Map<number, number>;
+  /** "(" index -> its matching ")" on the same line (outside escapes). */
+  paren: Map<number, number>;
+}
+
+/** Matches every bracket and parenthesis in one pass, so finding a link is O(1) per "[". */
+function linkTables(s: string, closeTicks: (from: number, count: number) => number): LinkTables {
+  const bracket = new Map<number, number>();
+  const paren = new Map<number, number>();
+  const brackets: number[] = [];
+  const parens: number[] = [];
+  let i = 0;
+  while (i < s.length) {
     const ch = s[i]!;
-    if (ch === "\n") return null;
-    if (ch === "\\" && i + 1 < s.length && ESCAPABLE.has(s[i + 1]!)) {
+    if (ch === "\n") {
+      brackets.length = 0;
+      parens.length = 0;
+    } else if (ch === "\\" && i + 1 < s.length && ESCAPABLE.has(s[i + 1]!)) {
       i += 2;
       continue;
-    }
-    if (ch === "`") {
+    } else if (ch === "`") {
+      // Brackets inside a code span never delimit a label; parentheses in a target are plain text.
       const ticks = runLength(s, i, "`");
-      const closeTick = findClosingBackticks(s, i + ticks, ticks);
-      if (closeTick !== -1) {
-        i = closeTick + ticks;
+      const close = closeTicks(i + ticks, ticks);
+      if (close !== -1) {
+        for (let k = i + ticks; k < close; k++) {
+          if (s[k] === "\n") parens.length = 0;
+          else if (s[k] === "\\" && k + 1 < close && ESCAPABLE.has(s[k + 1]!)) k++;
+          else if (s[k] === "(") parens.push(k);
+          else if (s[k] === ")" && parens.length) paren.set(parens.pop()!, k);
+        }
+        i = close + ticks;
         continue;
       }
       i += ticks;
       continue;
-    }
-    if (ch === "[") bracketDepth++;
-    else if (ch === "]") bracketDepth--;
+    } else if (ch === "[") brackets.push(i);
+    else if (ch === "]" && brackets.length) bracket.set(brackets.pop()!, i);
+    else if (ch === "(") parens.push(i);
+    else if (ch === ")" && parens.length) paren.set(parens.pop()!, i);
     i++;
   }
-  if (bracketDepth !== 0) return null;
-  const labelEnd = i - 1;
-  if (s[i] !== "(") return null;
+  return { bracket, paren };
+}
 
-  let j = i + 1;
-  let parenDepth = 1;
-  while (j < s.length && parenDepth > 0) {
-    const ch = s[j]!;
-    if (ch === "\n") return null;
-    if (ch === "\\" && j + 1 < s.length && ESCAPABLE.has(s[j + 1]!)) {
-      j += 2;
-      continue;
-    }
-    if (ch === "(") parenDepth++;
-    else if (ch === ")") parenDepth--;
-    j++;
-  }
-  if (parenDepth !== 0) return null;
-  const label = s.slice(start + 1, labelEnd);
-  const target = s.slice(i + 1, j - 1);
+/** Parses `[label](target)` at `start` (`s[start] === "["`), with nested brackets and parentheses. */
+function matchMarkdownLink(
+  s: string,
+  start: number,
+  tables: LinkTables,
+): { label: string; target: string; end: number } | null {
+  const labelEnd = tables.bracket.get(start);
+  if (labelEnd === undefined || s[labelEnd + 1] !== "(") return null;
+  const close = tables.paren.get(labelEnd + 1);
+  if (close === undefined) return null;
+  const target = s.slice(labelEnd + 2, close);
   if (!target) return null;
-  return { label, target, end: j };
+  return { label: s.slice(start + 1, labelEnd), target, end: close + 1 };
 }
 
 function makeSafeLink(href: string, labelNode?: (a: HTMLAnchorElement) => void, plainText?: string): HTMLAnchorElement {
@@ -173,10 +182,303 @@ function makeItemRef(itemId: string, label: string, depth: number): HTMLSpanElem
   return chip;
 }
 
-function appendText(parent: Node, buf: string): void {
-  if (buf) parent.appendChild(document.createTextNode(buf));
+// ---------------------------------------------------------------------------
+// Emphasis: CommonMark delimiter runs and the "process emphasis" matching
+// ---------------------------------------------------------------------------
+
+/** One piece of an inline line: text, a finished node, a soft break, a delimiter run, or emphasis. */
+interface Inline {
+  kind: "text" | "node" | "br" | "delim" | "wrap";
+  text: string;
+  prev: Inline | null;
+  next: Inline | null;
+  node?: Node;
+  tag?: "strong" | "em" | "del";
+  first?: Inline | null;
+  /** The delimiters an emphasis used ("**", "_", "~~"), written back when it nests too deep. */
+  marker?: string;
+  // Delimiter runs ("*", "**", "_", "~~"): what is left unmatched, and the delimiter stack links.
+  ch?: string;
+  count?: number;
+  orig?: number;
+  pos?: number;
+  canOpen?: boolean;
+  canClose?: boolean;
+  /** Opens or closes only thanks to full-width punctuation just inside (see delimiterFlags). */
+  weakOpen?: boolean;
+  weakClose?: boolean;
+  below?: Inline | null;
+  above?: Inline | null;
 }
 
+/** Whether the `**` at `i` is right after an ASCII letter and wraps only digits ("Step**1**"). */
+function wordDigitsBold(text: string, i: number, n: number, ch: string): boolean {
+  if (ch !== "*" || n !== 2 || i === 0 || !ASCII_LETTER_RE.test(text[i - 1]!)) return false;
+  WORD_DIGITS_BOLD_RE.lastIndex = i + n;
+  return WORD_DIGITS_BOLD_RE.test(text);
+}
+
+/** The character before `i` and the one at `i`, whole code points ("" at either end). */
+function charBefore(s: string, i: number): string {
+  if (i <= 0) return "";
+  const low = s.charCodeAt(i - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && i >= 2) {
+    const high = s.charCodeAt(i - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return s.slice(i - 2, i);
+  }
+  return s[i - 1]!;
+}
+function charAtPoint(s: string, i: number): string {
+  return i < s.length ? String.fromCodePoint(s.codePointAt(i)!) : "";
+}
+
+const isSpaceChar = (c: string) => c === "" || SPACE_RE.test(c);
+const isPunctChar = (c: string) => c !== "" && PUNCT_RE.test(c);
+const isBoundaryChar = (c: string) => isSpaceChar(c) || isPunctChar(c) || JA_RE.test(c);
+
+interface DelimiterFlags {
+  canOpen: boolean;
+  canClose: boolean;
+  weakOpen: boolean;
+  weakClose: boolean;
+}
+
+/**
+ * Whether a run of `len` copies of `ch` between `prev` and `next` may open and/or close emphasis.
+ * CommonMark flanking (no space just inside the delimiter; punctuation inside only with a boundary
+ * outside), where Japanese text counts as a boundary and a bracket fixes the direction. As in the
+ * CJK-friendly extension of CommonMark, full-width punctuation or a bracket just inside the run
+ * needs no boundary outside, so "**結論：**A案" and "API**「推奨」**です" are bold.
+ *
+ * A `**` (or longer) run right before an ASCII digit, after an ASCII letter, digit or closing
+ * bracket ("2**10", "x**2", "f(x)**2"), is an exponent and stays a character, unless `wordDigits`
+ * says the digits after it are bold-wrapped right after a word ("Step**1**"). Any other `**` may
+ * sit inside a word as in CommonMark ("**10**GB", "**API**s", "foo**bar**"). A single `*` inside a
+ * word, a path or a product ("a*b", "/api/*", "2*3") is never italic.
+ */
+function delimiterFlags(ch: string, len: number, prev: string, next: string, wordDigits = false): DelimiterFlags {
+  const strict = flankingFlags(ch, len, prev, next, false, wordDigits);
+  const cjk = flankingFlags(ch, len, prev, next, true, wordDigits);
+  return {
+    canOpen: cjk.canOpen,
+    canClose: cjk.canClose,
+    weakOpen: cjk.canOpen && !strict.canOpen,
+    weakClose: cjk.canClose && !strict.canClose,
+  };
+}
+
+function flankingFlags(
+  ch: string,
+  len: number,
+  prev: string,
+  next: string,
+  cjkInside: boolean,
+  wordDigits: boolean,
+): { canOpen: boolean; canClose: boolean } {
+  const left = !isSpaceChar(next) && (!isPunctChar(next) || isBoundaryChar(prev) || (cjkInside && JA_RE.test(next)))
+    && !CLOSE_PUNCT_RE.test(next);
+  const right = !isSpaceChar(prev) && (!isPunctChar(prev) || isBoundaryChar(next) || (cjkInside && JA_RE.test(prev)))
+    && !OPEN_PUNCT_RE.test(prev);
+  if (ch === "*") {
+    if (len >= 2 && !wordDigits && ASCII_DIGIT_RE.test(next) && (ASCII_ALNUM_RE.test(prev) || prev === ")" || prev === "]")) {
+      return { canOpen: false, canClose: false };
+    }
+    if (len === 1) {
+      // A single star in a path, glob or product (/api/*, *.ts, 2*3) is never italic.
+      return {
+        canOpen: left && !ASCII_ALNUM_RE.test(prev) && prev !== "/" && prev !== "\\" && next !== "/" && next !== ".",
+        canClose: right && !ASCII_ALNUM_RE.test(next) && prev !== "/" && prev !== "\\",
+      };
+    }
+    return { canOpen: left, canClose: right };
+  }
+  if (ch === "_") {
+    // Never inside identifiers (CONTACT_KV, 0001_leads.sql, FOO__BAR).
+    const canOpen = left && (!right || isBoundaryChar(prev));
+    const canClose = right && (!left || isBoundaryChar(next));
+    if (len === 1) {
+      return {
+        canOpen: canOpen && (prev === "" || UNDERSCORE_OPEN_PREV_RE.test(prev)),
+        canClose: canClose && (next === "" || UNDERSCORE_CLOSE_NEXT_RE.test(next)),
+      };
+    }
+    return { canOpen: canOpen && !ASCII_WORD_RE.test(prev), canClose: canClose && !ASCII_WORD_RE.test(next) };
+  }
+  return { canOpen: left, canClose: right };
+}
+
+function unlinkInline(n: Inline): void {
+  if (n.prev) n.prev.next = n.next;
+  if (n.next) n.next.prev = n.prev;
+}
+
+function unlinkDelimiter(d: Inline): void {
+  if (d.below) d.below.above = d.above ?? null;
+  if (d.above) d.above.below = d.below ?? null;
+}
+
+/**
+ * CommonMark's "process emphasis": each closer takes the nearest compatible opener below it;
+ * delimiters in between become plain text. `floors` remembers where a failed search ended, so the
+ * whole pass is linear in the number of delimiter runs.
+ */
+function processEmphasis(bottom: Inline | null, between: Between): void {
+  const floors = new Map<string, Inline | null>();
+  let closer = bottom;
+  while (closer) {
+    if (!closer.canClose) {
+      closer = closer.above ?? null;
+      continue;
+    }
+    const key = closer.ch! + (closer.canOpen ? "1" : "0") + (closer.weakClose ? "w" : "") + (closer.orig! % 3);
+    const floor = floors.get(key) ?? null;
+    let opener = closer.below ?? null;
+    let use = 0;
+    while (opener && opener !== floor) {
+      if (opener.ch === closer.ch && opener.canOpen) {
+        use = matchLength(opener, closer, between);
+        if (use) break;
+      }
+      opener = opener.below ?? null;
+    }
+    if (opener && use === -1) {
+      // A separator such as "Note**：**": both runs stay characters and leave the stack, so neither
+      // pairs later with a far-off run ("Note**：**以下を確認。**必須**" bolds only "必須").
+      const above = closer.above ?? null;
+      unlinkDelimiter(opener);
+      unlinkDelimiter(closer);
+      closer = above;
+      continue;
+    }
+    if (!opener || !use) {
+      floors.set(key, closer.below ?? null);
+      const above = closer.above ?? null;
+      if (!closer.canOpen) unlinkDelimiter(closer);
+      closer = above;
+      continue;
+    }
+
+    // `text` is rebuilt from `count` once, when the line is written out (a run of thousands of
+    // stars is matched two at a time).
+    opener.count! -= use;
+    closer.count! -= use;
+    const wrap: Inline = {
+      kind: "wrap",
+      text: "",
+      tag: closer.ch === "~" ? "del" : use === 2 ? "strong" : "em",
+      first: null,
+      marker: closer.ch!.repeat(use),
+      prev: opener,
+      next: closer,
+    };
+    if (opener.next !== closer) {
+      wrap.first = opener.next;
+      wrap.first!.prev = null;
+      closer.prev!.next = null;
+    }
+    opener.next = wrap;
+    closer.prev = wrap;
+    opener.above = closer;
+    closer.below = opener;
+    if (opener.count === 0) {
+      unlinkInline(opener);
+      unlinkDelimiter(opener);
+    }
+    if (closer.count === 0) {
+      const above = closer.above ?? null;
+      unlinkInline(closer);
+      unlinkDelimiter(closer);
+      closer = above;
+    }
+  }
+}
+
+/** Facts about the source text between two delimiter runs, each answered in O(1). */
+interface Between {
+  /** Any "_" in `text[from, to)`. */
+  underscore(from: number, to: number): boolean;
+  /** Anything but spaces, punctuation and "~" in `text[from, to)`. */
+  content(from: number, to: number): boolean;
+}
+
+/**
+ * How many delimiters `opener` and `closer` can use together: 0 when they cannot pair, and -1 when
+ * both are a separator that must stay characters.
+ */
+function matchLength(opener: Inline, closer: Inline, between: Between): number {
+  if (closer.ch === "~") return opener.count === 2 && closer.count === 2 ? 2 : 0;
+  // CommonMark's rule of three keeps "*foo**bar*" from pairing the wrong runs.
+  if ((closer.canOpen || opener.canClose) && closer.orig! % 3 !== 0 && (opener.orig! + closer.orig!) % 3 === 0) return 0;
+  const use = opener.count! >= 2 && closer.count! >= 2 ? 2 : 1;
+  // A single-underscore emphasis never spans another underscore (_private_helper_).
+  if (closer.ch === "_" && use === 1 && between.underscore(opener.pos! + opener.orig!, closer.pos!)) return 0;
+  // A run that opens or closes only thanks to full-width punctuation inside ("、**3件") never wraps
+  // punctuation alone, so a stray space-padded "** 要点 **、**3件**" keeps "3件" bold. A weak opener
+  // whose nearest partner wraps punctuation alone ("Step**：**", "OK**！**") is a separator: -1.
+  if ((opener.weakOpen || closer.weakClose) && !between.content(opener.pos! + opener.orig!, closer.pos!)) {
+    return opener.weakOpen ? -1 : 0;
+  }
+  return use;
+}
+
+/**
+ * Writes the matched inline list into `root` without recursion. Emphasis deeper than
+ * MAX_EMPHASIS_DEPTH is written as its markers and contents, so no character is ever lost.
+ */
+function emitInline(first: Inline | null, root: Node, brElements: boolean): void {
+  interface Frame { n: Inline | null; parent: Node; depth: number; after: string }
+  const stack: Frame[] = [];
+  let frame: Frame = { n: first, parent: root, depth: 0, after: "" };
+  let buf = "";
+  const flush = () => {
+    if (buf) frame.parent.appendChild(document.createTextNode(buf));
+    buf = "";
+  };
+  for (;;) {
+    const n = frame.n;
+    if (!n) {
+      buf += frame.after;
+      const up = stack.pop();
+      if (!up) break;
+      // Leaving an element: its text goes in before the walk returns to the outer parent.
+      if (up.parent !== frame.parent) flush();
+      frame = up;
+      continue;
+    }
+    frame.n = n.next;
+    if (n.kind === "text") {
+      buf += n.text;
+    } else if (n.kind === "delim") {
+      buf += n.ch!.repeat(n.count!);
+    } else if (n.kind === "br" && !brElements) {
+      buf += "\n";
+    } else if (n.kind === "br") {
+      flush();
+      frame.parent.appendChild(document.createElement("br"));
+    } else if (n.kind === "node") {
+      flush();
+      frame.parent.appendChild(n.node!);
+    } else if (frame.depth >= MAX_EMPHASIS_DEPTH) {
+      buf += n.marker!;
+      stack.push(frame);
+      frame = { n: n.first ?? null, parent: frame.parent, depth: frame.depth, after: n.marker! };
+    } else {
+      flush();
+      const el = document.createElement(n.tag!);
+      if (n.tag === "del") el.className = "orig-md-del";
+      frame.parent.appendChild(el);
+      stack.push(frame);
+      frame = { n: n.first ?? null, parent: el, depth: frame.depth + 1, after: "" };
+    }
+  }
+  flush();
+}
+
+/**
+ * Inline Markdown into `parent`. Escapes, code spans, links, autolinks, bare URLs and item chips are
+ * cut out first as finished pieces, so a `*` inside them is never a delimiter. Emphasis is then
+ * matched with CommonMark's rules; an unmatched `*`, `_` or `~` simply stays in the text.
+ */
 function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): void {
   const text = String(raw ?? "");
   const allowLinks = opts.allowLinks ?? true;
@@ -188,12 +490,48 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
     return;
   }
 
+  const closeTicks = backtickCloser(text);
+  const tables = allowLinks && text.includes("[") ? linkTables(text, closeTicks) : null;
+  // Prefix counts, built on first use: "_" characters and content characters.
+  let underscores: Int32Array | null = null;
+  let contents: Int32Array | null = null;
+  const between: Between = {
+    underscore(from, to) {
+      if (!underscores) {
+        underscores = new Int32Array(text.length + 1);
+        for (let k = 0; k < text.length; k++) underscores[k + 1] = underscores[k]! + (text[k] === "_" ? 1 : 0);
+      }
+      return to > from && underscores[to]! - underscores[from]! > 0;
+    },
+    content(from, to) {
+      if (!contents) {
+        contents = new Int32Array(text.length + 1);
+        for (let k = 0; k < text.length; k++) {
+          const c = text[k]!;
+          contents[k + 1] = contents[k]! + (c === "~" || SPACE_RE.test(c) || NON_CONTENT_PUNCT_RE.test(c) ? 0 : 1);
+        }
+      }
+      return to > from && contents[to]! - contents[from]! > 0;
+    },
+  };
+
+  const head: Inline = { kind: "text", text: "", prev: null, next: null };
+  let tail = head;
+  let bottom: Inline | null = null;
+  let top: Inline | null = null;
   let buf = "";
+  const push = (n: Inline) => {
+    n.prev = tail;
+    tail.next = n;
+    tail = n;
+  };
   const flush = () => {
-    if (buf) {
-      appendText(parent, buf);
-      buf = "";
-    }
+    if (buf) push({ kind: "text", text: buf, prev: null, next: null });
+    buf = "";
+  };
+  const pushNode = (node: Node) => {
+    flush();
+    push({ kind: "node", text: "", node, prev: null, next: null });
   };
 
   let i = 0;
@@ -210,17 +548,16 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
     // 2. Inline code span (`...` or ``...``) — verbatim, highest precedence
     if (ch === "`") {
       const ticks = runLength(text, i, "`");
-      const close = findClosingBackticks(text, i + ticks, ticks);
+      const close = closeTicks(i + ticks, ticks);
       if (close !== -1) {
         let content = text.slice(i + ticks, close);
         if (content.length >= 2 && content.startsWith(" ") && content.endsWith(" ") && content.trim().length > 0) {
           content = content.slice(1, -1);
         }
-        flush();
         const code = document.createElement("code");
         code.className = "orig-md-code";
         code.textContent = content;
-        parent.appendChild(code);
+        pushNode(code);
         i = close + ticks;
         continue;
       }
@@ -230,25 +567,22 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
     }
 
     // 3. Markdown links & Orca item links: [label](target)
-    if (ch === "[" && allowLinks) {
-      const link = matchMarkdownLink(text, i);
+    if (ch === "[" && tables) {
+      const link = matchMarkdownLink(text, i, tables);
       if (link) {
         const itemMatch = link.target.match(ITEM_LINK_RE);
         if (itemMatch) {
-          flush();
-          parent.appendChild(makeItemRef(itemMatch[1]!, link.label, depth));
+          pushNode(makeItemRef(itemMatch[1]!, link.label, depth));
           i = link.end;
           continue;
         }
         const safeHref = markdownHref(link.target);
         if (safeHref) {
-          flush();
           const labelText = link.label.trim();
-          const a = makeSafeLink(safeHref, (anchor) => {
+          pushNode(makeSafeLink(safeHref, (anchor) => {
             if (labelText) renderInlineInto(anchor, labelText, { allowLinks: false, depth: depth + 1 });
             else anchor.textContent = safeHref;
-          });
-          parent.appendChild(a);
+          }));
         } else if (!chat && !/^\s*(?:javascript|data|vbscript|file):/i.test(link.target)) {
           // Keep unsupported references visible in the original document.
           buf += text.slice(i, link.end);
@@ -264,13 +598,12 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
 
     // 4. Angle-bracket autolinks: <https://...> or dangerous <javascript:...>
     if (ch === "<" && allowLinks) {
-      const slice = text.slice(i);
+      const slice = text.slice(i, i + 4096);
       const safeAngle = slice.match(ANGLE_URL_AT_RE);
       if (safeAngle) {
         const safeHref = markdownHref(safeAngle[1]!);
         if (safeHref) {
-          flush();
-          parent.appendChild(makeSafeLink(safeHref, undefined, safeAngle[1]!));
+          pushNode(makeSafeLink(safeHref, undefined, safeAngle[1]!));
           i += safeAngle[0].length;
           continue;
         }
@@ -284,19 +617,20 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
       }
     }
 
-    // 5. Bare http(s) URLs
+    // 5. Bare http(s) URLs, cut out before emphasis so a `*` inside a URL is never touched.
+    // Trailing punctuation (including "*", "~~") is left outside, as in GFM: "**https://a.example**".
     if ((ch === "h" || ch === "H") && allowLinks && (i === 0 || !ASCII_ALNUM_RE.test(text[i - 1]!))) {
-      const bareMatch = text.slice(i).match(BARE_URL_AT_RE);
+      BARE_URL_RE.lastIndex = i;
+      const bareMatch = BARE_URL_RE.exec(text);
       if (bareMatch) {
         let urlText = trimUrlTail(bareMatch[0]);
-        // Strip trailing ~~ if it belongs to closing strikethrough
         while (urlText.endsWith("~~")) urlText = urlText.slice(0, -2);
-        // Do not link just the prefix of a control-split bare URL.
+        // Do not link just the prefix of a control-split bare URL. A soft line break ("\n") after
+        // the URL is a line end, not a control split.
         const next = text[i + bareMatch[0].length] ?? "";
-        const safeHref = URL_CONTROL_RE.test(next) ? null : markdownHref(urlText);
+        const safeHref = next !== "\n" && URL_CONTROL_RE.test(next) ? null : markdownHref(urlText);
         if (safeHref && urlText.length > 0) {
-          flush();
-          parent.appendChild(makeSafeLink(safeHref, undefined, urlText));
+          pushNode(makeSafeLink(safeHref, undefined, urlText));
           i += urlText.length;
           continue;
         }
@@ -304,155 +638,136 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
     }
 
     if (chat && allowLinks && ch === "i" && (i === 0 || !ASCII_WORD_RE.test(text[i - 1]!))) {
-      const ref = text.slice(i).match(/^item:(\d+)\b/);
+      ITEM_REF_RE.lastIndex = i;
+      const ref = ITEM_REF_RE.exec(text);
       if (ref) {
-        flush();
-        parent.appendChild(makeItemRef(ref[1]!, "", depth));
+        pushNode(makeItemRef(ref[1]!, "", depth));
         i += ref[0].length;
         continue;
       }
     }
 
-    // 6. Bold + Italic (***...***)
-    if (ch === "*" && text.startsWith("***", i) && i + 3 < text.length && !SPACE_RE.test(text[i + 3]!) && text[i + 3] !== "*") {
-      const close = findClosingDelim(text, i + 3, "***");
-      if (close !== -1) {
+    // 6. Delimiter runs for emphasis (*, _), bold (**, __) and strikethrough (~~)
+    if (ch === "*" || ch === "_" || ch === "~") {
+      const n = runLength(text, i, ch);
+      const flags = ch === "~" && n !== 2
+        ? { canOpen: false, canClose: false, weakOpen: false, weakClose: false }
+        : delimiterFlags(ch, n, charBefore(text, i), charAtPoint(text, i + n), wordDigitsBold(text, i, n, ch));
+      if (flags.canOpen || flags.canClose) {
         flush();
-        const strong = document.createElement("strong");
-        const em = document.createElement("em");
-        renderInlineInto(em, text.slice(i + 3, close), { chat, allowLinks, depth: depth + 1 });
-        strong.appendChild(em);
-        parent.appendChild(strong);
-        i = close + 3;
-        continue;
+        const d: Inline = {
+          kind: "delim",
+          text: text.slice(i, i + n),
+          prev: null,
+          next: null,
+          ch,
+          count: n,
+          orig: n,
+          pos: i,
+          canOpen: flags.canOpen,
+          canClose: flags.canClose,
+          weakOpen: flags.weakOpen,
+          weakClose: flags.weakClose,
+          below: top,
+          above: null,
+        };
+        push(d);
+        if (top) top.above = d;
+        else bottom = d;
+        top = d;
+      } else {
+        buf += text.slice(i, i + n);
       }
+      i += n;
+      continue;
     }
 
-    // 7. Accept paired padding in generated prose, e.g. ** 「要点」 **.
-    if (ch === "*" && text[i + 1] === "*" && text[i + 2] !== "*" && i + 2 < text.length) {
-      const padded = SPACE_RE.test(text[i + 2]!);
-      const close = findClosingDelim(text, i + 2, "**", (idx) => text[idx + 2] !== "*", padded);
-      const content = close < 0 ? "" : text.slice(i + 2, close).trim();
-      if (content && (!padded || SPACE_RE.test(text[close - 1]!))) {
-        flush();
-        const strong = document.createElement("strong");
-        renderInlineInto(strong, content, { chat, allowLinks, depth: depth + 1 });
-        parent.appendChild(strong);
-        i = close + 2;
-        continue;
-      }
-    }
-
-    // 8. Bold (__...__) — strict word-boundary only (never inside identifiers like FOO__BAR)
-    if (
-      ch === "_" &&
-      text[i + 1] === "_" &&
-      text[i + 2] !== "_" &&
-      i + 2 < text.length &&
-      !SPACE_RE.test(text[i + 2]!) &&
-      (i === 0 || !ASCII_WORD_RE.test(text[i - 1]!))
-    ) {
-      const close = findClosingDelim(
-        text,
-        i + 2,
-        "__",
-        (idx) => text[idx + 2] !== "_" && (idx + 2 >= text.length || !ASCII_WORD_RE.test(text[idx + 2]!)),
-      );
-      if (close !== -1) {
-        flush();
-        const strong = document.createElement("strong");
-        renderInlineInto(strong, text.slice(i + 2, close), { chat, allowLinks, depth: depth + 1 });
-        parent.appendChild(strong);
-        i = close + 2;
-        continue;
-      }
-    }
-
-    // 9. Strikethrough (~~...~~)
-    if (ch === "~" && text[i + 1] === "~" && text[i + 2] !== "~" && i + 2 < text.length && !SPACE_RE.test(text[i + 2]!)) {
-      const close = findClosingDelim(text, i + 2, "~~", (idx) => text[idx + 2] !== "~");
-      if (close !== -1) {
-        flush();
-        const del = document.createElement("del");
-        del.className = "orig-md-del";
-        renderInlineInto(del, text.slice(i + 2, close), { chat, allowLinks, depth: depth + 1 });
-        parent.appendChild(del);
-        i = close + 2;
-        continue;
-      }
-    }
-
-    // 10. Italic (*...*) — guards paths (/for/*), globs (*.ts), math (2*3*4, 2 * 3), single *
-    if (ch === "*" && text[i - 1] !== "*" && text[i + 1] !== "*") {
-      const prev = i > 0 ? text[i - 1]! : "";
-      const next = i + 1 < text.length ? text[i + 1]! : "";
-      const validOpen =
-        next !== "" &&
-        !SPACE_RE.test(next) &&
-        next !== "/" &&
-        next !== "." &&
-        prev !== "/" &&
-        prev !== "\\" &&
-        !ASCII_ALNUM_RE.test(prev);
-      if (validOpen) {
-        const close = findClosingDelim(text, i + 1, "*", (idx) => {
-          if (text[idx + 1] === "*") return false;
-          if (idx > 0 && (text[idx - 1] === "*" || text[idx - 1] === "/" || text[idx - 1] === "\\")) return false;
-          const after = idx + 1 < text.length ? text[idx + 1]! : "";
-          if (after && ASCII_ALNUM_RE.test(after)) return false;
-          return true;
-        });
-        if (close !== -1) {
-          flush();
-          const em = document.createElement("em");
-          renderInlineInto(em, text.slice(i + 1, close), { chat, allowLinks, depth: depth + 1 });
-          parent.appendChild(em);
-          i = close + 1;
-          continue;
-        }
-      }
-    }
-
-    // 11. Italic (_..._) — strictly bounded, NEVER converts intraword underscores (CONTACT_KV, 0001_leads.sql, etc.)
-    if (ch === "_" && text[i + 1] !== "_") {
-      const prev = i > 0 ? text[i - 1]! : "";
-      const next = i + 1 < text.length ? text[i + 1]! : "";
-      const validOpen =
-        (i === 0 || UNDERSCORE_OPEN_PREV_RE.test(prev)) &&
-        next !== "" &&
-        !SPACE_RE.test(next) &&
-        next !== "_";
-      if (validOpen) {
-        const close = findClosingDelim(text, i + 1, "_", (idx) => {
-          if (text[idx + 1] === "_") return false;
-          const after = idx + 1 < text.length ? text[idx + 1]! : "";
-          if (after && !UNDERSCORE_CLOSE_NEXT_RE.test(after)) return false;
-          // Reject snake_case identifiers like _foo_bar_
-          const inner = text.slice(i + 1, idx);
-          if (inner.includes("_")) return false;
-          return true;
-        });
-        if (close !== -1) {
-          flush();
-          const em = document.createElement("em");
-          renderInlineInto(em, text.slice(i + 1, close), { chat, allowLinks, depth: depth + 1 });
-          parent.appendChild(em);
-          i = close + 1;
-          continue;
-        }
-      }
+    // 7. Soft line break inside a paragraph (counts as a space next to delimiters)
+    if (ch === "\n") {
+      flush();
+      push({ kind: "br", text: "", prev: null, next: null });
+      i++;
+      continue;
     }
 
     buf += ch;
     i++;
   }
-
   flush();
+
+  processEmphasis(bottom, between);
+  emitInline(head, parent, opts.brElements ?? false);
 }
 
 /** Renders inline Markdown tokens into `parent` (strictly DOM APIs, zero innerHTML). */
 export function renderMarkdownInline(parent: HTMLElement, raw: string): void {
   renderInlineInto(parent, raw, { allowLinks: true, depth: 0 });
+}
+
+// A heading marker that a flattened preview keeps: any "#".."######" at the very start, or a run of
+// two to six mid-line ("まとめ ### 補足"). "C#", "#12" and a lone " # " stay as written.
+const PREVIEW_HEADING_RE = /(^|\s)(#{1,6})(?=\s)/g;
+// A link cut inside its target at the end ("[label](item:1"), and one whose start was cut off
+// ("label](item:1)"). Only the link syntax goes; the label words stay.
+const PREVIEW_CUT_LINK_END_RE = /\[([^[\]]*)\]\([^()\s]*$/;
+const PREVIEW_CUT_LINK_START_RE = /^([^[\]]*)\]\([^()\s]*\)/;
+
+/** Same length as `s`, with escapes and code spans (closed or cut off) blanked out. */
+function maskInlineCode(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === "\\" && i + 1 < s.length) {
+      out += "\u0001\u0001";
+      i += 2;
+      continue;
+    }
+    if (s[i] === "`") {
+      const ticks = runLength(s, i, "`");
+      const close = findClosingBackticks(s, i + ticks, ticks);
+      const end = close === -1 ? s.length : close + ticks;
+      out += "\u0001".repeat(end - i);
+      i = end;
+      continue;
+    }
+    out += s[i];
+    i++;
+  }
+  return out;
+}
+
+/** Drops heading markers outside code spans; everything else stays as written. */
+function dropHeadingMarkers(s: string): string {
+  let out = "";
+  let last = 0;
+  for (const m of maskInlineCode(s).matchAll(PREVIEW_HEADING_RE)) {
+    if (m.index! > 0 && m[2]!.length < 2) continue;
+    const at = m.index! + m[1]!.length;
+    out += s.slice(last, at);
+    last = at + m[2]!.length;
+  }
+  return out + s.slice(last);
+}
+
+/** Drops the link syntax a cut left at either end of a preview; the label words stay. */
+function dropCutLinks(s: string): string {
+  let text = s;
+  const end = PREVIEW_CUT_LINK_END_RE.exec(maskInlineCode(text));
+  if (end) text = text.slice(0, end.index) + text.slice(end.index + 1, end.index + 1 + end[1]!.length);
+  const start = PREVIEW_CUT_LINK_START_RE.exec(maskInlineCode(text));
+  if (start) text = text.slice(0, start[1]!.length) + text.slice(start[0].length);
+  return text;
+}
+
+/**
+ * Renders a bot's one-line chat preview: Orca's `lastSaid`, already flattened to a single line and
+ * cut at a fixed length, often mid-token and at either end. Inline Markdown only (bold, code, links,
+ * item chips) with exactly the reply bubbles' rules, so a `**` or backtick whose partner was cut off
+ * stays as a visible character. Only heading markers and the syntax of a cut link are dropped.
+ */
+export function renderChatPreview(parent: HTMLElement, raw: string): void {
+  const text = String(raw ?? "").replace(/\r\n?/g, "\n");
+  renderInlineInto(parent, dropCutLinks(dropHeadingMarkers(text)), { chat: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -600,12 +915,11 @@ function isBlockStart(lines: string[], idx: number): boolean {
 }
 
 function renderInlineLines(target: HTMLElement, textLines: string[], chat: boolean): void {
-  for (let i = 0; i < textLines.length; i++) {
-    // Preserve chat newlines for plain-text reads as well as visual layout.
-    if (i > 0) target.appendChild(chat ? document.createTextNode("\n") : document.createElement("br"));
-    const clean = textLines[i]!.replace(/[ \t]+$/, "").replace(/\\$/, "");
-    renderInlineInto(target, clean, { chat });
-  }
+  const lines = textLines.map((line) => line.replace(/[ \t]+$/, "").replace(/\\$/, ""));
+  // One inline pass per paragraph, so bold and code may span a soft line break, as in CommonMark
+  // ("**first\nsecond**"). Chat keeps the break as text (plain-text reads and pre-line layout);
+  // the card original draws it as <br>.
+  renderInlineInto(target, lines.join("\n"), { chat, brElements: !chat });
 }
 
 function parseFencedCode(
