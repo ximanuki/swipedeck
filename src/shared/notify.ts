@@ -117,6 +117,13 @@ export function clipNotifyText(raw: unknown, max = NOTIFY_TITLE_MAX): string {
   return max <= 1 ? out : `${out.trimEnd()}…`;
 }
 
+/**
+ * How long the page waits before re-reading the lists to confirm that a shown notification's
+ * question or reply is really gone (EVAL_411_PR3_R2 N-1). One server poll (`SSE_POLL_MS`), so the
+ * confirming list comes from a later look at Orca rather than the same momentary gap.
+ */
+export const NOTIFY_CONFIRM_DELAY_MS = 10_000;
+
 export function isNotifyCardId(value: unknown): value is string {
   return typeof value === "string" && NOTIFY_CARD_ID_RE.test(value);
 }

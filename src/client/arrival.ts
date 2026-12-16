@@ -242,6 +242,45 @@ export interface ResolvedScope {
   asOf: number;
 }
 
+/** One complete list of what is waiting (card ids, or channels with unread replies). */
+export interface WaitingList {
+  ids: ReadonlySet<string>;
+  /** When it was requested (ms since epoch). */
+  asOf: number;
+}
+
+export interface WaitingConfirmer {
+  /**
+   * A list that answered completely (no failed source). Returns what may be treated as resolved:
+   * everything waiting in this list or the one before it, judged as of the earlier request — so
+   * only something missing from two lists in a row counts as done. Null for the first list.
+   */
+  observe(list: WaitingList): WaitingList | null;
+  /** A fetch failed or came back partial: it proves nothing, and the next list starts over. */
+  reset(): void;
+}
+
+/**
+ * One empty or short list is not proof that a question was answered: Orca's bot list can be briefly
+ * empty and an item can be missing for one poll, both without an error (the hub guards the same gap
+ * on the server). A notification is closed only when two complete lists in a row lack it; a failed
+ * or partial fetch breaks the run (EVAL_411_PR3_R2 N-1).
+ */
+export function createWaitingConfirmer(): WaitingConfirmer {
+  let previous: WaitingList | null = null;
+  return {
+    observe(list) {
+      const before = previous;
+      previous = { ids: new Set(list.ids), asOf: list.asOf };
+      if (!before) return null;
+      return { ids: new Set([...before.ids, ...list.ids]), asOf: Math.min(before.asOf, list.asOf) };
+    },
+    reset() {
+      previous = null;
+    },
+  };
+}
+
 /** True when the notification with `tag` is about nothing that is still waiting. */
 export function isResolvedTag(tag: string, scope: ResolvedScope): boolean {
   if (scope.cards) {
@@ -272,22 +311,27 @@ function shownAt(n: ShownNotification): number | undefined {
   return typeof n.timestamp === "number" && n.timestamp > 0 ? n.timestamp : undefined;
 }
 
-/** Closes this device's notifications whose question or reply has been dealt with. Returns how many. */
-export async function closeResolvedNotifications(
-  registration: { getNotifications?(): Promise<readonly ShownNotification[]> } | undefined,
-  scope: ResolvedScope,
-): Promise<number> {
-  if (!registration || typeof registration.getNotifications !== "function") return 0;
+type NotificationSource = { getNotifications?(): Promise<readonly ShownNotification[]> } | undefined;
+
+/** This device's notifications that `scope` shows to be resolved (shown before `scope.asOf`). */
+export async function resolvedNotifications(registration: NotificationSource, scope: ResolvedScope): Promise<ShownNotification[]> {
+  if (!registration || typeof registration.getNotifications !== "function") return [];
   let shown: readonly ShownNotification[];
   try {
     shown = await registration.getNotifications();
   } catch {
-    return 0;
+    return [];
   }
-  let closed = 0;
-  for (const n of shown) {
+  return shown.filter((n) => {
     const at = shownAt(n);
-    if (at === undefined || at >= scope.asOf || !isResolvedTag(n.tag, scope)) continue;
+    return at !== undefined && at < scope.asOf && isResolvedTag(n.tag, scope);
+  });
+}
+
+/** Closes this device's notifications whose question or reply has been dealt with. Returns how many. */
+export async function closeResolvedNotifications(registration: NotificationSource, scope: ResolvedScope): Promise<number> {
+  let closed = 0;
+  for (const n of await resolvedNotifications(registration, scope)) {
     try {
       n.close();
       closed += 1;

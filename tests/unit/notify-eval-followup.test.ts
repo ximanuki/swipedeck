@@ -5,9 +5,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildDeliveries } from "../../src/server/notify/hub";
-import { closeResolvedNotifications, isResolvedTag, type ResolvedScope } from "../../src/client/arrival";
+import { closeResolvedNotifications, createWaitingConfirmer, isResolvedTag, resolvedNotifications, type ResolvedScope } from "../../src/client/arrival";
+import { SSE_POLL_MS } from "../../src/server/events";
 import { notifyPlainText } from "../../src/server/summary";
-import { cardOpenPath, chatOpenPath, clipNotifyText, NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX } from "../../src/shared/notify";
+import { cardOpenPath, chatOpenPath, clipNotifyText, NOTIFY_CONFIRM_DELAY_MS, NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX } from "../../src/shared/notify";
 
 const template = readFileSync(join(import.meta.dir, "../../src/client/sw.template.js"), "utf8");
 
@@ -238,5 +239,76 @@ describe("P2-6: notifications about answered questions and read replies are clos
     expect(at).toBeGreaterThanOrEqual(before);
     expect(at).toBeLessThanOrEqual(Date.now());
     expect(w.shown[0]!.options.data.path).toBe(cardOpenPath("inbox:abc"));
+  });
+});
+
+describe("R2 N-1: one empty or short list never closes a question that is still waiting", () => {
+  type Fetch = { cards: string[]; errors?: string[] } | "throws";
+
+  /** Replays main.ts's queue handling: each fetch is requested at t = 1000·i, the notification shown at 0. */
+  async function replay(fetches: Fetch[]): Promise<string[]> {
+    const open = new Set(["card:inbox:waiting", "card:inbox:answered"]);
+    const registration = {
+      getNotifications: async () => [...open].map((tag) => ({ tag, data: { shownAt: 0 }, close: () => void open.delete(tag) })),
+    };
+    const confirmer = createWaitingConfirmer();
+    for (const [i, f] of fetches.entries()) {
+      const asOf = 1000 * (i + 1);
+      if (f === "throws" || f.errors?.length) {
+        confirmer.reset();
+        continue;
+      }
+      const confirmed = confirmer.observe({ ids: new Set(f.cards), asOf });
+      if (confirmed) await closeResolvedNotifications(registration, { cards: confirmed.ids, asOf: confirmed.asOf });
+    }
+    return [...open].sort();
+  }
+  const normal = { cards: ["inbox:waiting"] };
+  const empty = { cards: [] };
+
+  test("the report's table: unchanged / empty once without errors / empty once with errors", async () => {
+    expect(await replay([normal, normal, normal])).toEqual(["card:inbox:waiting"]);
+    expect(await replay([normal, empty, normal])).toEqual(["card:inbox:waiting"]);
+    // A partial list proves nothing and restarts the run, so even the answered one waits for confirmation.
+    expect(await replay([normal, { cards: [], errors: ["Forge: orca failed"] }, normal])).toEqual(["card:inbox:answered", "card:inbox:waiting"]);
+  });
+
+  test("the server repro: normal → bot list empty → no items → normal keeps the waiting question", async () => {
+    // The waiting card is missing from one list only, so the run never confirms it…
+    expect(await replay([normal, empty, normal, normal])).toEqual(["card:inbox:waiting"]);
+    // …while an item missing for one poll inside an otherwise full list is kept too.
+    expect(await replay([{ cards: ["inbox:waiting", "inbox:x"] }, { cards: ["inbox:x"] }, normal])).toEqual(["card:inbox:waiting"]);
+  });
+
+  test("a question missing from two complete lists in a row is closed; a failure in between starts over", async () => {
+    expect(await replay([normal, normal])).toEqual(["card:inbox:waiting"]);
+    expect(await replay([empty, empty])).toEqual([]);
+    expect(await replay([empty, "throws", empty])).toEqual(["card:inbox:answered", "card:inbox:waiting"]);
+    expect(await replay([empty, { cards: [], errors: ["x"] }, empty, empty])).toEqual([]);
+  });
+
+  test("the confirmer judges as of the earlier request and keeps anything either list has", () => {
+    const c = createWaitingConfirmer();
+    expect(c.observe({ ids: new Set(["a", "b"]), asOf: 100 })).toBeNull();
+    const confirmed = c.observe({ ids: new Set(["b", "c"]), asOf: 200 })!;
+    expect([...confirmed.ids].sort()).toEqual(["a", "b", "c"]);
+    expect(confirmed.asOf).toBe(100);
+    c.reset();
+    expect(c.observe({ ids: new Set(), asOf: 300 })).toBeNull();
+  });
+
+  test("resolvedNotifications reports what the newest list alone would close (drives the confirming read)", async () => {
+    const registration = {
+      getNotifications: async () => [
+        { tag: "card:inbox:gone", data: { shownAt: 10 }, close() {} },
+        { tag: "card:inbox:a", data: { shownAt: 10 }, close() {} },
+      ],
+    };
+    expect((await resolvedNotifications(registration, { cards: new Set(["inbox:a"]), asOf: 50 })).map((n) => n.tag)).toEqual(["card:inbox:gone"]);
+    expect(await resolvedNotifications(registration, { cards: new Set(["inbox:a", "inbox:gone"]), asOf: 50 })).toEqual([]);
+  });
+
+  test("the confirming read waits one server poll", () => {
+    expect(NOTIFY_CONFIRM_DELAY_MS).toBe(SSE_POLL_MS);
   });
 });
