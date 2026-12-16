@@ -86,6 +86,20 @@ class OpenTargetTest {
     }
 
     @Test
+    fun unpairedSurrogatesAreRejected() {
+        val broken = listOf("a\uD800b", "a\uDC00b", "a\uDC00\uD800b", "a\uD800", "\uDFFFa")
+        for (value in broken) {
+            val label = value.map { "%04X".format(it.code) }.joinToString(" ")
+            assertNull(label, OpenTarget.card("orca:$value:1"))
+            assertNull(label, OpenTarget.chat(value, key))
+            assertNull(label, OpenTarget.parse("card:orca:$value:1"))
+            assertNull(label, OpenTarget.parse("chat:$value:$key"))
+        }
+        assertNotNull(OpenTarget.card("orca:a\uD83E\uDD86b:1"))
+        assertNotNull(OpenTarget.chat("a\uD83E\uDD86b", key))
+    }
+
+    @Test
     fun extraRoundTrips() {
         val targets = listOf(OpenTarget.Card("orca:Forge:12"), OpenTarget.Chat("Relay: A", key))
         for (target in targets) assertEquals(target, OpenTarget.parse(target.toExtra()))

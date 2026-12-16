@@ -212,15 +212,40 @@ object SwipedeckNotifications {
 
     /**
      * `MainActivity.onPause`. Without the live monitor nothing has checked the server while the deck
-     * was on screen, so what the user just saw would be announced by the next periodic check: queue
-     * one check that only marks it as handled. The live monitor already does this as things arrive.
+     * was on screen, so what the user just saw would be announced by the next periodic check: mark it
+     * as handled. Only what the page had reported by now ([DeckSnapshot]) is marked — asking the
+     * server after leaving would also silence questions and replies that arrived since. The live
+     * monitor already advances the dedupe state as things arrive.
      */
     fun onAppBackgrounded(context: Context, deckOnScreen: Boolean) {
-        val prefs = NotificationPrefsStore(context)
-        if (deckOnScreen && prefs.isNotificationsEnabled() && !prefs.isLiveMonitorEnabled()) {
-            runCatching { PendingCheckWorker.enqueueMarkSeen(context) }
+        synchronized(notifyLock) {
+            val prefs = NotificationPrefsStore(context)
+            if (deckOnScreen && prefs.isNotificationsEnabled() && !prefs.isLiveMonitorEnabled()) {
+                markSeen(prefs, DeckSnapshot.cardIds, DeckSnapshot.replies)
+            }
+            AppVisibility.foreground = false
         }
-        AppVisibility.foreground = false
+    }
+
+    private fun markSeen(prefs: NotificationPrefsStore, cardIds: List<String>, replies: Map<String, Long>?) {
+        if (cardIds.isNotEmpty()) {
+            val ids = LinkedHashSet(prefs.getNotifiedCardIds())
+            ids.removeAll(cardIds.toSet())
+            // The store keeps the last entries: the front of the queue goes in last.
+            ids.addAll(cardIds.asReversed())
+            prefs.saveNotifiedCardIds(ids)
+        }
+        if (replies == null) return
+        val state = prefs.getChatDedupState()
+        val notifiedAt = LinkedHashMap(state.notifiedAt)
+        for ((key, at) in replies) notifiedAt[key] = maxOf(notifiedAt[key] ?: 0L, at)
+        prefs.saveChatDedupState(
+            state.copy(
+                notifiedAt = notifiedAt,
+                // Before the first check, what the page shows as waiting is the baseline.
+                baselineAt = state.baselineAt ?: replies.values.maxOrNull() ?: 0L,
+            ),
+        )
     }
 
     fun buildLiveMonitorNotification(context: Context, statusText: String): Notification {
@@ -242,7 +267,6 @@ object SwipedeckNotifications {
         context: Context,
         result: SummaryFetchResult,
         nowMs: Long = System.currentTimeMillis(),
-        markSeenOnly: Boolean = false,
     ) {
         if (result !is SummaryFetchResult.Success) return
         val prefs = NotificationPrefsStore(context)
@@ -252,7 +276,7 @@ object SwipedeckNotifications {
         synchronized(notifyLock) {
             if (!prefs.isNotificationsEnabled()) return
             // While the deck is on screen the dedupe state still advances, but nothing is posted.
-            val foreground = markSeenOnly || AppVisibility.foreground
+            val foreground = AppVisibility.foreground
             processCards(context, prefs, result.payload, nowMs, foreground)
             processChat(context, prefs, result.payload.chat, foreground)
         }

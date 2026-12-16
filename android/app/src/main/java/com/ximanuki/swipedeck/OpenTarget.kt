@@ -68,6 +68,7 @@ sealed class OpenTarget {
         fun card(cardId: String?): Card? {
             if (cardId == null || !cardIdRegex.matches(cardId)) return null
             if (cardId.any { isJsWhitespace(it) || isUnsafeChar(it) }) return null
+            if (hasUnpairedSurrogate(cardId)) return null
             if (cardId.startsWith(ORCA_PREFIX) &&
                 cardId.lastIndexOf(':') - ORCA_PREFIX.length > MAX_BOT_LENGTH
             ) {
@@ -79,7 +80,7 @@ sealed class OpenTarget {
         fun chat(agent: String?, channelKey: String?): Chat? {
             if (agent == null || channelKey == null) return null
             if (agent.all(::isJsWhitespace) || agent.length > MAX_AGENT_LENGTH || agent.any(::isUnsafeChar)) return null
-            if (!isChannelKey(channelKey)) return null
+            if (hasUnpairedSurrogate(agent) || !isChannelKey(channelKey)) return null
             return Chat(agent, channelKey)
         }
 
@@ -124,6 +125,13 @@ sealed class OpenTarget {
             -> true
             else -> false
         }
+
+        /**
+         * A lone surrogate has no UTF-8 form: `Uri.encode` turns it into `?`, so the page router would
+         * see (and may reject) a different value than the one validated here.
+         */
+        private fun hasUnpairedSurrogate(value: String): Boolean =
+            value.codePoints().anyMatch { it in 0xD800..0xDFFF }
 
         private fun isUnsafeChar(ch: Char): Boolean =
             ch.isISOControl() || ch == '\u2028' || ch == '\u2029'

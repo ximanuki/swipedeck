@@ -39,6 +39,7 @@ class SwipedeckNotificationsTest {
         // The first chat check has already happened.
         prefs.saveChatDedupState(ChatDedupState())
         AppVisibility.foreground = false
+        DeckSnapshot.clear()
     }
 
     private fun forgetChatState() {
@@ -49,20 +50,16 @@ class SwipedeckNotificationsTest {
     private fun background(deckOnScreen: Boolean = false) =
         SwipedeckNotifications.onAppBackgrounded(app, deckOnScreen)
 
-    private fun markSeenWorkIds() = WorkManager.getInstance(app)
-        .getWorkInfosForUniqueWork(PendingCheckWorker.UNIQUE_MARK_SEEN_WORK).get()
-        .mapTo(HashSet()) { it.id }
-
-    /** WorkManager is a process-wide singleton, so compare against what earlier tests left behind. */
-    private fun queuesMarkSeenCheck(deckOnScreen: Boolean): Boolean {
-        val before = markSeenWorkIds()
-        background(deckOnScreen)
-        return (markSeenWorkIds() - before).isNotEmpty()
+    /** What the page reported while the deck was on screen. */
+    private fun pageShows(cardIds: List<String> = emptyList(), replyAt: Long? = null) {
+        DeckSnapshot.reportCards(cardIds.joinToString(",", "[", "]") { "\"$it\"" })
+        DeckSnapshot.reportReplies(if (replyAt == null) "{}" else """{"$key":$replyAt}""")
     }
 
     @After
     fun tearDown() {
         AppVisibility.foreground = false
+        DeckSnapshot.clear()
     }
 
     private fun summary(
@@ -214,51 +211,109 @@ class SwipedeckNotificationsTest {
     }
 
     @Test
-    fun whatWasSeenOnScreenIsMarkedByTheCheckQueuedOnPause() {
-        SwipedeckNotifications.processSummaryAndNotify(
-            app, summary(cardIds = listOf("inbox:abc"), chatAt = 1_000L), markSeenOnly = true,
-        )
-        assertNull(decision())
-        assertNull(chat())
+    fun whatWasOnScreenWhenLeavingIsNotAnnounced() {
+        AppVisibility.foreground = true
+        pageShows(listOf("inbox:abc", "orca:Forge:12"), replyAt = 1_000L)
+        background(deckOnScreen = true)
+        assertFalse(AppVisibility.foreground)
 
-        process(summary(cardIds = listOf("inbox:abc"), chatAt = 1_000L))
+        process(summary(cardIds = listOf("inbox:abc", "orca:Forge:12"), chatAt = 1_000L))
         assertNull(decision())
         assertNull(chat())
+    }
+
+    /** Regression: these used to be marked by a summary fetched after leaving, and never announced. */
+    @Test
+    fun aQuestionArrivingAfterLeavingIsAnnouncedByTheFirstCheck() {
+        pageShows(listOf("inbox:abc"))
+        background(deckOnScreen = true)
+
+        process(summary(cardIds = listOf("inbox:abc", "orca:Forge:13")))
+        assertEquals("card:orca:Forge:13", tapIntent(decision()!!).getStringExtra(OpenTarget.EXTRA_OPEN_TARGET))
+        assertEquals(setOf("orca:Forge:13"), prefs.getPostedDecisionCardIds())
+    }
+
+    @Test
+    fun aReplyArrivingAfterLeavingIsAnnouncedByTheFirstCheck() {
+        pageShows(replyAt = 1_000L)
+        background(deckOnScreen = true)
+
+        process(summary(chatAt = 1_001L))
+        assertNotNull(chat())
+    }
+
+    @Test
+    fun whatThePageLoadsAfterLeavingDoesNotCountAsSeen() {
+        pageShows(listOf("inbox:abc"), replyAt = 1_000L)
+        background(deckOnScreen = true)
+        pageShows(listOf("inbox:abc", "inbox:def"), replyAt = 2_000L)
 
         process(summary(cardIds = listOf("inbox:abc", "inbox:def"), chatAt = 2_000L))
+        assertEquals(setOf("inbox:def"), prefs.getPostedDecisionCardIds())
+        assertNotNull(chat())
+    }
+
+    @Test
+    fun nothingIsMarkedBeforeThePageHasReported() {
+        background(deckOnScreen = true)
+        process(summary(cardIds = listOf("inbox:abc"), chatAt = 1_000L))
         assertNotNull(decision())
         assertNotNull(chat())
     }
 
     @Test
-    fun leavingTheDeckQueuesTheMarkSeenCheck() {
-        assertTrue(queuesMarkSeenCheck(deckOnScreen = true))
+    fun nothingIsMarkedWhenTheDeckWasNotOnScreen() {
+        pageShows(listOf("inbox:abc"), replyAt = 1_000L)
+        background(deckOnScreen = false)
+        assertEquals(emptySet<String>(), prefs.getNotifiedCardIds())
+        assertEquals(ChatDedupState(), prefs.getChatDedupState())
     }
 
     @Test
-    fun noMarkSeenCheckWhenTheDeckWasNotOnScreen() {
-        assertFalse(queuesMarkSeenCheck(deckOnScreen = false))
-    }
-
-    @Test
-    fun noMarkSeenCheckWithTheLiveMonitorOn() {
+    fun nothingIsMarkedWithTheLiveMonitorOn() {
         prefs.setLiveMonitorEnabled(true)
-        assertFalse(queuesMarkSeenCheck(deckOnScreen = true))
+        pageShows(listOf("inbox:abc"), replyAt = 1_000L)
+        background(deckOnScreen = true)
+        assertEquals(emptySet<String>(), prefs.getNotifiedCardIds())
+        assertEquals(ChatDedupState(), prefs.getChatDedupState())
     }
 
     @Test
-    fun noMarkSeenCheckWithNotificationsOff() {
+    fun nothingIsMarkedWithNotificationsOff() {
         prefs.setNotificationsEnabled(false)
-        assertFalse(queuesMarkSeenCheck(deckOnScreen = true))
+        pageShows(listOf("inbox:abc"), replyAt = 1_000L)
+        background(deckOnScreen = true)
+        assertEquals(emptySet<String>(), prefs.getNotifiedCardIds())
+        assertEquals(ChatDedupState(), prefs.getChatDedupState())
     }
 
     @Test
-    fun aLateMarkSeenResultIsDropped() {
-        assertTrue(PendingCheckWorker.isMarkSeenFresh(10_000L, 10_000L))
-        assertTrue(PendingCheckWorker.isMarkSeenFresh(10_000L, 25_000L))
-        assertFalse(PendingCheckWorker.isMarkSeenFresh(10_000L, 25_001L))
-        // Elapsed time restarted: the device rebooted in between.
-        assertFalse(PendingCheckWorker.isMarkSeenFresh(10_000L, 9_999L))
+    fun leavingBeforeTheFirstChatCheckTakesTheBaselineFromThePage() {
+        forgetChatState()
+        pageShows(replyAt = 1_000L)
+        background(deckOnScreen = true)
+        assertEquals(1_000L, prefs.getChatDedupState().baselineAt)
+        process(summary(chatAt = 2_000L))
+        assertNotNull(chat())
+    }
+
+    @Test
+    fun leavingWithNothingUnreadBeforeTheFirstChatCheckAnnouncesTheNextReply() {
+        forgetChatState()
+        pageShows()
+        background(deckOnScreen = true)
+        process(summary(chatAt = 1_000L))
+        assertNotNull(chat())
+    }
+
+    @Test
+    fun theFrontOfALongQueueStaysMarked() {
+        prefs.saveNotifiedCardIds((1..150).mapTo(LinkedHashSet()) { "inbox:old$it" })
+        pageShows((1..300).map { "inbox:q$it" })
+        background(deckOnScreen = true)
+        val marked = prefs.getNotifiedCardIds()
+        assertTrue(marked.containsAll((1..5).map { "inbox:q$it" }))
+        assertEquals(NotificationPrefsStore.MAX_NOTIFIED_IDS, marked.size)
     }
 
     @Test

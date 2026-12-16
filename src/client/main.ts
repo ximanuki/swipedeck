@@ -59,6 +59,7 @@ import {
   type RecentChatRecord,
 } from "../shared/dock-chat";
 import { createChatUnreadController } from "./chat-unread";
+import { createAndroidSeenReporter } from "./android-notify";
 import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initAgentDialog } from "./agent-dialog";
@@ -755,9 +756,11 @@ const openAgentFromRail = (agent: string) => {
   cancelActiveHold();
   conversations.open(agent, undefined, latestUnreadChannelForAgent(chatUnread.getSummary(), agent));
 };
+const androidSeen = createAndroidSeenReporter();
 const chatUnread = createChatUnreadController({
   isDemo: () => summaryMode === "demo",
   onChange: (unreadSummary) => {
+    if (summaryMode !== "demo") androidSeen.replies(unreadSummary.byChannel);
     renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary);
     conversations.syncUnread();
     syncDockControls();
@@ -1817,6 +1820,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     const same = !!current && previous?.id === current.id && cardEl.dataset.cardId === current.id &&
       priorView === JSON.stringify([current, state.filteredPosition()]);
     render(same);
+    if (summaryMode !== "demo") androidSeen.cards(data.cards);
     syncOpenTargets();
     // A sync may drop the UI state of delivered cards (unsent checks / picks): a deferred reload can run now.
     queueMicrotask(() => assetGuard.check());

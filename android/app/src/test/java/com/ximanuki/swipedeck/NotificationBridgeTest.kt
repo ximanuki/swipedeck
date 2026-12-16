@@ -111,6 +111,35 @@ class NotificationBridgeTest {
         assertEquals(emptyList<String>(), host.calls)
     }
 
+    private fun reportSeen(cards: String, replies: String) {
+        bridge.reportSeenCards(cards)
+        bridge.reportSeenReplies(replies)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun onlyTheServerPageCanReportWhatIsOnScreen() {
+        val key = "0123456789abcdef0123456789abcdef"
+        DeckSnapshot.clear()
+        try {
+            showing("https://evil.example/")
+            reportSeen("""["inbox:evil"]""", """{"$key":1000}""")
+            assertEquals(emptyList<String>(), DeckSnapshot.cardIds)
+            assertNull(DeckSnapshot.replies)
+
+            showing("$server/")
+            reportSeen("""["inbox:a","orca:Forge:1",7,""]""", """{"$key":1000,"not-a-key":5}""")
+            assertEquals(listOf("inbox:a", "orca:Forge:1"), DeckSnapshot.cardIds)
+            assertEquals(mapOf(key to 1_000L), DeckSnapshot.replies)
+
+            reportSeen("nope", "nope")
+            assertEquals(listOf("inbox:a", "orca:Forge:1"), DeckSnapshot.cardIds)
+            assertEquals(mapOf(key to 1_000L), DeckSnapshot.replies)
+        } finally {
+            DeckSnapshot.clear()
+        }
+    }
+
     @Test
     fun stateReadFromTheBridgeThreadHopsToTheMainThread() {
         showing("$server/")

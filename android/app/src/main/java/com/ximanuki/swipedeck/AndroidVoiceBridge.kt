@@ -132,6 +132,22 @@ class AndroidVoiceBridge(
         }
     }
 
+    /** JSON array of the waiting card ids the page has loaded; see [DeckSnapshot]. */
+    @JavascriptInterface
+    fun reportSeenCards(json: String?) {
+        runIfSameOrigin {
+            DeckSnapshot.reportCards(json)
+        }
+    }
+
+    /** JSON object `{channelKey: newest unread reply time}` the page knows of; see [DeckSnapshot]. */
+    @JavascriptInterface
+    fun reportSeenReplies(json: String?) {
+        runIfSameOrigin {
+            DeckSnapshot.reportReplies(json)
+        }
+    }
+
     fun deliverNotificationState() {
         runIfSameOrigin { webView ->
             val quoted = JSONObject.quote(notificationSettings.stateJson())

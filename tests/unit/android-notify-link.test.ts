@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   createAndroidNotifySwitch,
+  createAndroidSeenReporter,
   getAndroidNotifyBridge,
   parseAndroidNotifyState,
   type AndroidNotifyBridge,
@@ -96,6 +97,27 @@ describe("Android notification settings bridge", () => {
     host.__swipedeckAndroidNotifyState!(deniedState);
     host.__swipedeckAndroidNotifyState!(deniedState);
     expect(denied).toBe(1);
+  });
+
+  test("reports the loaded cards and unread replies to apps that take them, and nothing otherwise", () => {
+    const calls: string[] = [];
+    const bridge = {
+      reportSeenCards(this: unknown, json: string) { calls.push(`${this === bridge}:cards:${json}`); },
+      reportSeenReplies(this: unknown, json: string) { calls.push(`${this === bridge}:replies:${json}`); },
+    };
+    const reporter = createAndroidSeenReporter({ SwipedeckAndroid: bridge });
+    reporter.cards([{ id: "inbox:a" }, { id: "orca:Forge:12" }]);
+    reporter.replies({ [KEY]: { latestAt: 1000 } });
+    reporter.replies({});
+    expect(calls).toEqual([
+      'true:cards:["inbox:a","orca:Forge:12"]',
+      `true:replies:{"${KEY}":1000}`,
+      "true:replies:{}",
+    ]);
+    for (const host of [{}, { SwipedeckAndroid: null }, { SwipedeckAndroid: { isVoiceAvailable: () => true } }]) {
+      const silent = createAndroidSeenReporter(host);
+      expect(() => { silent.cards([{ id: "inbox:a" }]); silent.replies({}); }).not.toThrow();
+    }
   });
 
   test("notifyArrival never touches the Notification API inside the Android app", () => {

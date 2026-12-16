@@ -107,3 +107,32 @@ export function createAndroidNotifySwitch(
     },
   };
 }
+
+export interface AndroidSeenReporter {
+  cards(cards: readonly { id: string }[]): void;
+  replies(byChannel: Readonly<Record<string, { latestAt: number }>>): void;
+}
+
+/**
+ * Tells the Android app which waiting cards and unread replies this page has loaded. When the owner
+ * leaves the app, only these count as seen; whatever arrives later is still announced. Does nothing
+ * in a browser or in an app version without the methods.
+ */
+export function createAndroidSeenReporter(host: unknown = globalThis): AndroidSeenReporter {
+  const send = (method: "reportSeenCards" | "reportSeenReplies", value: () => unknown): void => {
+    const bridge = (host as { SwipedeckAndroid?: Record<string, unknown> | null } | null)?.SwipedeckAndroid;
+    if (!bridge || typeof bridge[method] !== "function") return;
+    try {
+      // Called as a member: injected Java methods need their object as `this`.
+      (bridge as Record<string, (json: string) => void>)[method]!(JSON.stringify(value()));
+    } catch {
+      /* The app then announces these later, which is the safe side. */
+    }
+  };
+  return {
+    cards: (cards) => send("reportSeenCards", () => cards.map((card) => card.id)),
+    replies: (byChannel) =>
+      send("reportSeenReplies", () =>
+        Object.fromEntries(Object.entries(byChannel).map(([key, entry]) => [key, entry.latestAt]))),
+  };
+}

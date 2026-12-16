@@ -504,8 +504,9 @@ class MainActivity : ComponentActivity() {
         }
         val target = OpenTarget.fromIntent(intent)
         if (target != null && openTarget(target)) return
-        // A target that fails validation falls back to the plain "open the deck" behaviour.
-        if (OpenTarget.isPresentIn(intent) || intent.getBooleanExtra(EXTRA_REFRESH_WEBVIEW, false)) {
+        // Only an explicit refresh reloads. A target that fails validation just brings the deck to
+        // the front: reloading for it would let any app discard unsent input.
+        if (intent.getBooleanExtra(EXTRA_REFRESH_WEBVIEW, false)) {
             val targetUrl = activeServerUrl
             if (targetUrl != null) {
                 showQrScanner = false

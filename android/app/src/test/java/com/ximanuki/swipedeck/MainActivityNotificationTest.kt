@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.os.Looper
+import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -83,6 +84,44 @@ class MainActivityNotificationTest {
         controller.newIntent(tap("card:inbox:abc"))
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(controller.get().pendingOpenTarget)
+    }
+
+    private class CountingWebView(app: Application) : WebView(app) {
+        var loads = 0
+        override fun reload() {
+            loads++
+        }
+        override fun loadUrl(url: String) {
+            loads++
+        }
+    }
+
+    /** How often a loaded deck is reloaded or navigated when `intent` reaches the running activity. */
+    private fun loadsCausedBy(intent: Intent): Int {
+        val server = "https://deck.example.ts.net:7443"
+        ServerConfigStore(app).saveUrl(server)
+        val controller = launch(Intent(app, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_SETUP))
+        val activity = controller.get()
+        val deck = CountingWebView(app)
+        fun set(name: String, value: Any) =
+            MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
+        set("webView", deck)
+        set("lastLoadedUrl", ServerConfigStore(app).getEffectiveUrl()!!)
+        controller.newIntent(intent)
+        shadowOf(Looper.getMainLooper()).idle()
+        return deck.loads
+    }
+
+    @Test
+    fun aTargetWithAnUnpairedSurrogateDoesNotReloadTheDeck() {
+        assertEquals(0, loadsCausedBy(tap("card:orca:a\uD800b:1")))
+        assertEquals(0, loadsCausedBy(tap("chat:a\uDC00b:0123456789abcdef0123456789abcdef")))
+    }
+
+    @Test
+    fun anExplicitRefreshStillReloadsTheDeck() {
+        val refresh = Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, true)
+        assertEquals(1, loadsCausedBy(refresh))
     }
 
     @Test
