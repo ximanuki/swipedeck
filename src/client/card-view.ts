@@ -12,7 +12,7 @@ import { setHeading, typesetCard } from "./typography";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
-import { classifyDiffLine, formatCountdown } from "./feature-utils";
+import { classifyDiffLine, formatCountdown, remainingParts } from "./feature-utils";
 import { renderMarkdownBlock, renderMarkdownInline } from "./markdown";
 
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
@@ -393,35 +393,50 @@ export function timeoutText(timeout: NonNullable<Card["onTimeout"]>): string {
     return t("card.onTimeout.recommendedMany", { labels: labels.join(getLocale() === "ja" ? "／" : " / ") });
   }
   if (timeout.action === "cancel") return t("card.onTimeout.cancel");
-  if (timeout.instead === "irreversible") return t("card.onTimeout.stopIrreversible");
+  // An irreversible recommendation stops like any other stop: the risk band and the option already say why.
   if (timeout.instead === "renotify") return t("card.onTimeout.stopRenotify");
   return t("card.onTimeout.stop");
 }
 
 /**
- * One line right under the decision: "If no reply: <default> (12/18 10:00 · 4:59 left)". It carries the
- * card's countdown, so a card with `onTimeout` shows its deadline here instead of beside the agent name.
+ * One line right under the decision, read as one sentence that wraps from the left:
+ * "If no reply: <default> (12/18 10:00 · 1h 59m left)". It carries the card's countdown, so a card with
+ * `onTimeout` shows its deadline here instead of beside the agent name. Going ahead on the recommended
+ * option is marked; a stop stays quiet.
  */
 function timeoutLine(card: Card): HTMLElement | null {
   if (!card.onTimeout || typeof card.expiresAt !== "number" || !Number.isFinite(card.expiresAt)) return null;
+  const ja = getLocale() === "ja";
   const line = el("p", "timeout-line");
   line.setAttribute("data-testid", "card-on-timeout");
   line.dataset.action = card.onTimeout.action;
-  const when = el("span", "tl-when");
+  const value = el("span", "tl-v");
+  if (card.onTimeout.action === "recommended") value.appendChild(icon("swipeRight"));
+  value.appendChild(el("span", "", timeoutText(card.onTimeout)));
   const at = el("time", "tl-at", formatDeadline(card.expiresAt));
   at.setAttribute("datetime", new Date(card.expiresAt).toISOString());
-  const countdown = el("span", "card-countdown");
+  const countdown = el("span", "card-countdown tl-left");
   countdown.setAttribute("data-testid", "card-countdown");
   countdown.setAttribute("role", "timer");
+  countdown.dataset.format = "units";
   updateCountdownBadge(countdown, card.expiresAt);
-  when.append(at, countdown);
-  line.append(el("span", "tl-k", t("card.onTimeout")), el("span", "tl-v", timeoutText(card.onTimeout)), when);
+  const when = el("span", "tl-when");
+  when.append(ja ? "（" : " (", at, el("span", "tl-sep", ja ? "・" : " · "), countdown, ja ? "）" : ")");
+  line.append(el("span", "tl-k", `${t("card.onTimeout")}${ja ? "：" : ":"}`), value, when);
   return line;
 }
 
 export function updateCountdownBadge(badge: HTMLElement, expiresAt: number, now = Date.now()): void {
   const remaining = expiresAt - now;
-  badge.textContent = formatCountdown(expiresAt, getLocale(), now);
+  if (badge.dataset.format === "units") {
+    // Numbers first: each number in its own element, units beside it ("残り 1時間 59分", "29分 05秒").
+    const parts = remainingParts(expiresAt, getLocale(), now);
+    if (!parts) badge.textContent = formatCountdown(expiresAt, getLocale(), now);
+    else {
+      badge.replaceChildren(...(parts.prefix ? [parts.prefix] : []), ...parts.units.flatMap(([n, unit], i) => [...(i ? [" "] : []), el("b", "cd-n", n), unit]), ...(parts.suffix ? [parts.suffix] : []));
+    }
+    badge.setAttribute("aria-label", badge.textContent ?? "");
+  } else badge.textContent = formatCountdown(expiresAt, getLocale(), now);
   badge.dataset.urgent = String(remaining > 0 && remaining <= 60_000);
   badge.dataset.expired = String(remaining <= 0);
 }
@@ -1320,6 +1335,11 @@ export function renderCardContent(
   const snoozeBtn = tapButton("snooze", "pill-act pill-snooze", "", t("card.snoozeAria"), "card-snooze-btn");
   snoozeBtn.title = t("card.snooze30m");
   snoozeBtn.appendChild(clockIcon());
+  // Beside a deadline line the clock would read as a second timer: name the action instead.
+  if (card.onTimeout && typeof card.expiresAt === "number") {
+    snoozeBtn.classList.add("has-label");
+    snoozeBtn.appendChild(el("span", "snooze-label", t("card.snoozeShort")));
+  }
   const original = tapButton("original", "pill-act", t("card.original"), t("card.originalAria"), "card-original-btn");
   original.prepend(icon("sourceSheet"));
   actions.append(snoozeBtn, original);

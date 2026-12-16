@@ -4,8 +4,10 @@
 //   T2  a card without onTimeout looks as it always did: the countdown beside the agent name, no line.
 //   T3  a recommended option that cannot be undone: the line says the card stops instead.
 //   T4  past the deadline the card leaves the deck by itself and the agent reads reason "expired".
-//   T5  standard light, standard dark and terminal at 390px: the line is there and inherits the theme.
-// Captures @2x shots into .jade/u2-shots/ (untracked).
+//   T5  standard light, standard dark, terminal and on air at 390px: the line reads as one sentence,
+//       every part meets WCAG AA contrast, the countdown is plain text in units with the numbers leading,
+//       going ahead is marked and a stop is quiet.
+// Captures @2x shots into .jade/u2-shots-r2/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -17,7 +19,7 @@ import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r2");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -98,12 +100,27 @@ interface LineProbe {
   key: string;
   value: string;
   at: string;
+  remaining: string;
+  /** Number elements in the countdown ("1", "59"). */
+  numbers: string[];
   countdownInLine: boolean;
   headerCountdowns: number;
   rightAfterDecide: boolean;
+  /** The deadline group follows the text on the same row, or starts the next row at the line's left edge. */
+  whenFlows: boolean;
   /** Right edge of the line minus the right edge of the card (negative = inside). */
   spill: number;
   pageOverflowX: number;
+  /** WCAG contrast of each part against what is painted behind it. */
+  contrast: Record<"key" | "value" | "at" | "remaining", number>;
+  /** The countdown draws no frame, no fill and no rounded corners. */
+  countdownPlain: boolean;
+  /** Left bar width (recommended lines are marked). */
+  bar: number;
+  valueWeight: number;
+  numberWeight: number;
+  unitWeight: number;
+  snoozeLabel: string;
   color: string;
 }
 function probeLine(page: Page): Promise<LineProbe | null> {
@@ -112,19 +129,101 @@ function probeLine(page: Page): Promise<LineProbe | null> {
     if (!line) return null;
     const card = document.getElementById("card")!;
     const decide = document.querySelector('#card [data-testid="card-decide"]');
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    const rgba = (c: string): [number, number, number, number] => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "#000";
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+      const d = ctx.getImageData(0, 0, 1, 1).data;
+      return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+    };
+    const over = (top: [number, number, number, number], under: [number, number, number]): [number, number, number] =>
+      [0, 1, 2].map((i) => top[i]! * top[3] + under[i]! * (1 - top[3])) as [number, number, number];
+    const backdrop = (el: Element): [number, number, number] => {
+      const chain: Element[] = [];
+      for (let n: Element | null = el; n; n = n.parentElement) chain.push(n);
+      let rgb: [number, number, number] = [255, 255, 255];
+      for (const n of chain.reverse()) {
+        const bg = rgba(getComputedStyle(n).backgroundColor);
+        if (bg[3] > 0) rgb = over(bg, rgb);
+      }
+      return rgb;
+    };
+    const lum = ([r, g, b]: [number, number, number]) => {
+      const f = (v: number) => {
+        const x = v / 255;
+        return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const contrastOf = (el: Element) => {
+      const back = backdrop(el);
+      const fore = over(rgba(getComputedStyle(el).color), back);
+      const [a, b] = [lum(fore), lum(back)].sort((x, y) => y - x);
+      return Math.round(((a! + 0.05) / (b! + 0.05)) * 100) / 100;
+    };
+    const q = (sel: string) => line.querySelector<HTMLElement>(sel)!;
+    const value = q(".tl-v");
+    const when = q(".tl-when");
+    const cd = q('[data-testid="card-countdown"]');
+    const lineBox = line.getBoundingClientRect();
+    const padLeft = parseFloat(getComputedStyle(line).paddingLeft) + parseFloat(getComputedStyle(line).borderLeftWidth);
+    const whenBox = when.getBoundingClientRect();
+    const valueRects = [...value.getClientRects()];
+    const lastValue = valueRects[valueRects.length - 1]!;
+    const sameRow = Math.abs(whenBox.top - lastValue.top) < 4 && whenBox.left >= lastValue.right - 1;
+    const wrappedLeft = whenBox.top > lastValue.top + 4 && Math.abs(whenBox.left - (lineBox.left + padLeft)) < 2;
+    // The label, the icon and the first words of the value share the first row.
+    const keyBox = q(".tl-k").getBoundingClientRect();
+    const svg = value.querySelector("svg");
+    const firstValueTop = valueRects[0]!.top;
+    const oneSentence = Math.abs(firstValueTop - keyBox.top) < 6 && (!svg || Math.abs(svg.getBoundingClientRect().top - keyBox.top) < 8);
+    const cdStyle = getComputedStyle(cd);
+    const n = cd.querySelector(".cd-n");
+    const snooze = document.querySelector('#card [data-testid="card-snooze-btn"] .snooze-label');
     return {
       text: line.textContent!,
-      key: line.querySelector(".tl-k")!.textContent!,
-      value: line.querySelector(".tl-v")!.textContent!,
-      at: line.querySelector(".tl-at")!.textContent!,
-      countdownInLine: !!line.querySelector('[data-testid="card-countdown"]'),
+      key: q(".tl-k").textContent!,
+      value: value.textContent!,
+      at: q(".tl-at").textContent!,
+      remaining: cd.textContent!,
+      numbers: [...cd.querySelectorAll(".cd-n")].map((x) => x.textContent!),
+      countdownInLine: true,
       headerCountdowns: document.querySelectorAll('#card .card-head [data-testid="card-countdown"]').length,
       rightAfterDecide: !!decide && decide.nextElementSibling === line,
-      spill: Math.max(...[...line.querySelectorAll<HTMLElement>("*")].map((n) => n.getBoundingClientRect().right), line.getBoundingClientRect().right) - card.getBoundingClientRect().right,
+      whenFlows: (sameRow || wrappedLeft) && oneSentence,
+      spill: Math.max(...[...line.querySelectorAll<HTMLElement>("*")].map((x) => x.getBoundingClientRect().right), lineBox.right) - card.getBoundingClientRect().right,
       pageOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      color: getComputedStyle(line.querySelector(".tl-v")!).color,
+      contrast: { key: contrastOf(q(".tl-k")), value: contrastOf(value), at: contrastOf(q(".tl-at")), remaining: contrastOf(cd) },
+      countdownPlain: parseFloat(cdStyle.borderTopWidth) === 0 && parseFloat(cdStyle.borderTopLeftRadius) === 0 && rgba(cdStyle.backgroundColor)[3] === 0,
+      bar: parseFloat(getComputedStyle(line).borderLeftWidth),
+      valueWeight: Number(getComputedStyle(value).fontWeight),
+      numberWeight: n ? Number(getComputedStyle(n).fontWeight) : 0,
+      unitWeight: Number(cdStyle.fontWeight),
+      snoozeLabel: snooze?.textContent ?? "",
+      color: getComputedStyle(value).color,
     };
   });
+}
+
+/** The visual rules every "if no reply" line keeps, in every theme. */
+function checkLine(line: LineProbe | null, where: string, action: "recommended" | "quiet"): asserts line is LineProbe {
+  expect(line, `${where}: the line is on the card`);
+  expect(line.key === "返事がなければ：", `${where}: the label ends with a colon (got ${line.key})`);
+  expect(line.countdownInLine && line.headerCountdowns === 0, `${where}: the countdown is on the line, not beside the name`);
+  expect(line.rightAfterDecide, `${where}: right under the decision`);
+  expect(line.whenFlows, `${where}: the deadline follows the text or starts the next row on the left`);
+  expect(line.spill <= 0.5 && line.pageOverflowX <= 1, `${where}: fits 390px ${JSON.stringify(line)}`);
+  for (const [part, ratio] of Object.entries(line.contrast)) expect(ratio >= 4.5, `${where}: ${part} contrast ${ratio} < 4.5 (WCAG AA)`);
+  expect(line.countdownPlain, `${where}: the countdown is plain text, not a pill`);
+  expect(/^残り \d+(日|時間|分|秒)( \d+(時間|分|秒))?$/.test(line.remaining), `${where}: countdown in units (got ${line.remaining})`);
+  expect(line.numbers.length >= 1 && line.numberWeight > line.unitWeight, `${where}: the numbers lead (number ${line.numberWeight}, unit ${line.unitWeight})`);
+  expect(line.snoozeLabel === "後で", `${where}: the snooze clock is named (got ${line.snoozeLabel})`);
+  if (action === "recommended") expect(line.bar >= 2 && line.valueWeight >= 650, `${where}: going ahead is marked (bar ${line.bar}, weight ${line.valueWeight})`);
+  else expect(line.bar === 0 && line.valueWeight < 600, `${where}: a stop stays quiet (bar ${line.bar}, weight ${line.valueWeight})`);
 }
 
 const weekly = {
@@ -138,6 +237,20 @@ const weekly = {
     { label: "金曜の夕方", change: "読む人の受信箱に、金曜 17 時に届く", pros: "記憶が新しい", cons: "週末に埋もれやすい", effort: "設定 5 分" },
   ],
   recommended: 0,
+};
+
+const riskyBody = {
+  agent: "DemoAgent",
+  session: "cleanup",
+  title: "古い試験フォルダの片付け",
+  decide: "試験用フォルダを消すか、残すか",
+  question: "試験用フォルダを消しますか?",
+  options: [
+    { label: "消す", change: "試験用フォルダがディスクから消える", reversible: false, why: "消したファイルは戻らない" },
+    { label: "残す", change: "試験用フォルダがそのまま残る" },
+  ],
+  recommended: 0,
+  onTimeout: "recommended",
 };
 
 let browser: Browser | null = null;
@@ -154,17 +267,12 @@ try {
   expect(JSON.stringify(created.body.warnings) === "[]", "T1: no warning");
   await waitCard(page, "週報の送り方");
   let line = await probeLine(page);
-  expect(line, "T1: the line is on the card");
-  expect(line.key === "返事がなければ", `T1: key (got ${line.key})`);
+  checkLine(line, "T1", "recommended");
   expect(line.value === "推奨「月曜の朝」で進めます", `T1: value (got ${line.value})`);
   const d = new Date(deadline);
   const expectedAt = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   expect(line.at === expectedAt, `T1: deadline ${expectedAt} (got ${line.at})`);
-  expect(line.countdownInLine && line.headerCountdowns === 0, `T1: the countdown moved onto the line ${JSON.stringify(line)}`);
-  expect(line.rightAfterDecide, "T1: the line sits right under the decision");
-  expect(line.spill <= 0.5 && line.pageOverflowX <= 1, `T1: fits 390px ${JSON.stringify(line)}`);
-  const remaining = await page.locator('#card [data-testid="card-on-timeout"] [data-testid="card-countdown"]').textContent();
-  expect(remaining?.startsWith("残り"), `T1: countdown text (got ${remaining})`);
+  expect(/^残り [12]時間 \d\d分$/.test(line.remaining), `T1: hours and minutes (got ${line.remaining})`);
   console.log("  ✓ T1 the line shows the default, the deadline and the countdown under the decision");
 
   // T2
@@ -173,31 +281,21 @@ try {
   await waitCard(page, "期限だけのカード");
   expect((await probeLine(page)) === null, "T2: no line without onTimeout");
   expect((await page.locator('#card .card-head [data-testid="card-countdown"]').count()) === 1, "T2: the countdown stays beside the agent name");
+  expect((await page.locator('#card [data-testid="card-snooze-btn"] .snooze-label').count()) === 0, "T2: the snooze clock stays an icon");
   console.log("  ✓ T2 a card without onTimeout is unchanged");
 
   // T3
   await cancelAll(page);
-  const risky = await postAsk({
-    agent: "DemoAgent",
-    session: "cleanup",
-    title: "古い試験フォルダの片付け",
-    decide: "試験用フォルダを消すか、残すか",
-    question: "試験用フォルダを消しますか?",
-    options: [
-      { label: "消す", change: "試験用フォルダがディスクから消える", reversible: false, why: "消したファイルは戻らない" },
-      { label: "残す", change: "試験用フォルダがそのまま残る" },
-    ],
-    recommended: 0,
-    timeoutSeconds: 1800,
-    onTimeout: "recommended",
-  });
+  const risky = await postAsk({ ...riskyBody, timeoutSeconds: 1800 });
   expect(risky.status === 201 && risky.body.warnings.length === 1, `T3: accepted with a warning ${JSON.stringify(risky.body.warnings)}`);
   await waitCard(page, "古い試験フォルダの片付け");
   line = await probeLine(page);
-  expect(line && line.value === "止めます（推奨は取り消せないため）", `T3: the line says it stops (got ${line?.value})`);
-  expect(line.spill <= 0.5 && line.pageOverflowX <= 1, `T3: fits 390px ${JSON.stringify(line)}`);
-  await shot(page, "irreversible-standard-dark-390.png");
-  console.log("  ✓ T3 an irreversible recommendation stops instead, and the card says so");
+  checkLine(line, "T3", "quiet");
+  // The risk band and the option already explain that it cannot be undone: the line only says what happens.
+  expect(line.value === "止めて、カードを下げます", `T3: the line says it stops (got ${line.value})`);
+  expect(!line.text.includes("取り消せない") && !line.text.includes("戻せない"), "T3: the line does not repeat the irreversible warning");
+  expect(/^残り 29分 \d\d秒$|^残り 30分 00秒$/.test(line.remaining), `T3: minutes and seconds (got ${line.remaining})`);
+  console.log("  ✓ T3 an irreversible recommendation stops instead, quietly, without a third warning");
 
   // T4
   await cancelAll(page);
@@ -205,7 +303,8 @@ try {
   expect(short.isError === false && short.structuredContent.onTimeout === "stop", `T4: MCP accepted ${JSON.stringify(short.structuredContent)}`);
   await waitCard(page, "すぐ期限が来るカード");
   line = await probeLine(page);
-  expect(line && line.value === "止めて、カードを下げます", `T4: line (got ${line?.value})`);
+  checkLine(line, "T4", "quiet");
+  expect(line.value === "止めて、カードを下げます", `T4: line (got ${line.value})`);
   await page.locator('#card [data-testid="card-title"]:visible', { hasText: "すぐ期限が来るカード" }).waitFor({ state: "detached", timeout: 15_000 });
   const read = await mcpCall("get_answer", { askId: short.structuredContent.askId });
   expect(read.structuredContent.status === "cancelled" && read.structuredContent.reason === "expired", `T4: expired ${JSON.stringify(read.structuredContent)}`);
@@ -213,25 +312,33 @@ try {
   console.log("  ✓ T4 past the deadline the card leaves the deck and the agent reads reason expired");
 
   // T5
-  expect((await postAsk({ ...weekly, expiresAt: deadline, onTimeout: "recommended" })).status === 201, "T5: fixture");
   const themes = [
     { name: "standard-light", design: "standard", query: "?design=standard&scheme=smoke&mode=light" },
     { name: "standard-dark", design: "standard", query: "?design=standard&scheme=smoke&mode=dark" },
     { name: "terminal", design: "terminal", query: "?design=terminal" },
+    { name: "onair", design: "onair", query: "?design=onair" },
+  ];
+  const fixtures = [
+    { file: "recommended", title: "週報の送り方", action: "recommended" as const, body: { ...weekly, expiresAt: deadline, onTimeout: "recommended" } },
+    { file: "irreversible-stop", title: "古い試験フォルダの片付け", action: "quiet" as const, body: { ...riskyBody, timeoutSeconds: 1800 } },
   ];
   const colors = new Set<string>();
-  for (const theme of themes) {
-    await page.evaluate((design) => localStorage.setItem("swipedeck.design", design), theme.design);
-    await page.goto(base + theme.query, { waitUntil: "load" });
-    await waitCard(page, "週報の送り方");
-    line = await probeLine(page);
-    expect(line && line.value === "推奨「月曜の朝」で進めます", `T5 ${theme.name}: line`);
-    expect(line.spill <= 0.5 && line.pageOverflowX <= 1, `T5 ${theme.name}: fits 390px ${JSON.stringify(line)}`);
-    colors.add(line.color);
-    await shot(page, `on-timeout-${theme.name}-390.png`);
+  for (const fixture of fixtures) {
+    await cancelAll(page);
+    expect((await postAsk(fixture.body)).status === 201, `T5 ${fixture.file}: fixture`);
+    for (const theme of themes) {
+      await page.evaluate((design) => localStorage.setItem("swipedeck.design", design), theme.design);
+      await page.goto(base + theme.query, { waitUntil: "load" });
+      await waitCard(page, fixture.title);
+      line = await probeLine(page);
+      checkLine(line, `T5 ${fixture.file} ${theme.name}`, fixture.action);
+      colors.add(line.color);
+      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)}`);
+      await shot(page, `${fixture.file}-${theme.name}-390.png`);
+    }
   }
-  expect(colors.size >= 2, `T5: the line takes the theme's ink (got ${[...colors].join(", ")})`);
-  console.log("  ✓ T5 standard light / dark and terminal at 390px");
+  expect(colors.size >= 3, `T5: the line takes the theme's ink (got ${[...colors].join(", ")})`);
+  console.log("  ✓ T5 standard light / dark, terminal and on air at 390px");
   console.log(`on-timeout e2e: ok (shots in ${SHOTS})`);
 } finally {
   await browser?.close();

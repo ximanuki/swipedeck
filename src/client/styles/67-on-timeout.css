@@ -1,17 +1,73 @@
-/* "If no reply" line (U2): right under the decision, one quiet row that also carries the card's countdown. */
-.timeout-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
-  row-gap: 2px;
-  margin: 4px 0 6px;
-  font-size: calc(12.5px * var(--font-scale, 1));
-  line-height: 1.45;
+/* "If no reply" line (U2): right under the decision, read as one sentence that wraps from the left.
+   The label is set apart by weight and colon; the deadline and the countdown follow the text in one
+   unbreakable group. Going ahead on the recommended option is marked; a stop stays quiet. */
+#app .card .timeout-line {
+  display: block;
+  margin: 4px 0 8px;
+  font-size: calc(13px * var(--font-scale, 1));
+  line-height: 1.6;
+  color: var(--ink-primary);
+  text-wrap: pretty;
+}
+#app .card .timeout-line .tl-k {
+  margin-inline-end: 0.35em;
+  font-size: 0.88em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--ink-secondary);
 }
-.timeout-line .tl-k { flex: none; font-weight: 600; color: var(--ink-secondary); }
-.timeout-line .tl-v { min-width: 0; color: var(--ink-primary); font-weight: 500; }
-.timeout-line .tl-when { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; white-space: nowrap; }
-.timeout-line .tl-at { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 0.9em; color: var(--ink-secondary); }
-.timeout-line .card-countdown { align-self: center; }
+#app .card .timeout-line .tl-k,
+#app .card .timeout-line .tl-v,
+#app .card .timeout-line .tl-v > span { display: inline; }
+#app .card .timeout-line .tl-v { font-weight: 500; }
+#app .card .timeout-line .tl-v svg { display: inline-block; width: 1em; height: 1em; margin-inline-end: 0.2em; vertical-align: -0.14em; }
+#app .card .timeout-line .tl-when {
+  display: inline-block;
+  white-space: nowrap;
+  font-weight: 450;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+#app .card .timeout-line .tl-at { font: inherit; color: inherit; }
+/* The countdown is text here, not a pill: nothing on this line looks pressable. */
+#app .card .timeout-line .card-countdown {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+#app .card .timeout-line .card-countdown::before { content: none; }
+#app .card .timeout-line .cd-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Goes ahead without the owner: a marked line. */
+#app .card .timeout-line[data-action="recommended"] {
+  padding: 5px 10px 6px;
+  border-inline-start: 3px solid var(--ink-primary);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--ink-primary) 7%, transparent);
+}
+#app .card .timeout-line[data-action="recommended"] .tl-v { font-weight: 700; }
+#app .card .timeout-line[data-action="recommended"] .card-countdown[data-urgent="true"] .cd-n { text-decoration: underline 2px var(--needs-you-orange); text-underline-offset: 3px; }
+
+/* Stops or withdraws: nothing happens behind the owner's back, so no emphasis and no urgency. */
+#app .card .timeout-line:not([data-action="recommended"]) .tl-v,
+#app .card .timeout-line:not([data-action="recommended"]) .tl-when { color: var(--ink-secondary); font-weight: 450; }
+#app .card .timeout-line:not([data-action="recommended"]) .cd-n { font-weight: 600; }
+
+/* Beside a deadline line the snooze clock carries its name, so it reads as an action, not a timer. */
+#app .card-head .head-actions .pill-snooze.has-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-width: 0;
+  padding: 0 9px 0 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}

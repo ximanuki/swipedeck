@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { remainingParts } from "../../src/client/feature-utils";
 import { createMcpHandler } from "../../src/mcp/protocol";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { createApp, type App, type AppOptions } from "../../src/server/index";
@@ -546,4 +547,21 @@ describe("write failures back off for every kind of default", () => {
       }
     });
   }
+});
+
+describe("card countdown on the 'if no reply' line: always units, numbers first", () => {
+  const parts = (ms: number, locale: "ja" | "en" = "ja") => {
+    const p = remainingParts(T0 + ms, locale, T0);
+    return p && `${p.prefix}${p.units.map(([n, u]) => `${n}${u}`).join(" ")}${p.suffix}`;
+  };
+  test("days, hours, minutes and seconds use the same two-level unit form", () => {
+    expect(parts(2 * 86_400_000 + 3 * 3600_000)).toBe("残り 2日 3時間");
+    expect(parts(2 * 3600_000 - 60_000)).toBe("残り 1時間 59分");
+    expect(parts(3600_000 + 5 * 60_000)).toBe("残り 1時間 05分");
+    expect(parts(30 * 60_000)).toBe("残り 30分 00秒");
+    expect(parts(29 * 60_000 + 5_000)).toBe("残り 29分 05秒");
+    expect(parts(45_000)).toBe("残り 45秒");
+    expect(parts(2 * 3600_000 - 60_000, "en")).toBe("1h 59m left");
+    expect(parts(0)).toBeNull();
+  });
 });
