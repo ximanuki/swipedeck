@@ -581,7 +581,8 @@ describe("service worker notificationclick", () => {
   test("a push without payload still shows the fixed copy and carries no path", async () => {
     const w = worker([]);
     await w.fire("push", { data: { text: () => `{"path":"${cardPath}"}` } });
-    expect(w.shown).toEqual([{ title: "SwipeDeck", options: { body: "新しい質問が届きました。", tag: "swipedeck-inbox", icon: "/icons/icon-192.png" } }]);
+    // PR3: the shared notification options add the status-bar badge and an empty data object.
+    expect(w.shown).toEqual([{ title: "SwipeDeck", options: { body: "新しい質問が届きました。", tag: "swipedeck-inbox", icon: "/icons/icon-192.png", badge: "/icons/badge-96.png", renotify: false, data: {} } }]);
   });
 });
 

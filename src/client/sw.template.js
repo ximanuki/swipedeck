@@ -12,6 +12,7 @@ const SHELL = [
   "/icons/icon-512.png?v=__ASSET_VER__",
   "/icons/icon-maskable-192.png?v=__ASSET_VER__",
   "/icons/icon-maskable-512.png?v=__ASSET_VER__",
+  "/icons/badge-96.png?v=__ASSET_VER__",
   "/sfx/tick.mp3?v=__ASSET_VER__",
   "/sfx/slam.mp3?v=__ASSET_VER__",
   "/sfx/reject.mp3?v=__ASSET_VER__",
@@ -106,42 +107,182 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// Visible notification for every Apple Web Push, including while the app is
-// closed. Never display supplied data, follow a payload URL or submit an answer.
-self.addEventListener("push", (event) => {
-  const ja = self.navigator.language?.startsWith("ja");
-  event.waitUntil(self.registration.showNotification("SwipeDeck", {
-    body: ja ? "新しい質問が届きました。" : "New questions in your inbox.",
-    tag: "swipedeck-inbox", icon: "/icons/icon-192.png",
-  }));
-});
+// ---- Web Push (#411) ---------------------------------------------------------------------------
+// The server encrypts a small JSON message (RFC 8291); the browser decrypts it before this worker
+// sees it. Nothing in it is trusted: the schema is checked field by field, display text is plain text
+// only, and a tap can only open one card or one chat on this origin. Anything unexpected (including
+// a payload-free push from a device enrolled by the first iPhone release) shows fixed text and opens
+// the inbox. A tap never answers or sends anything.
 
-// The only paths a tap may follow: one card or one chat on this origin. Everything else, including
-// a Web Push notification (which carries no data), opens the inbox. The page validates them again.
+/** Largest message accepted (the server keeps payloads under 1 KB). */
+const PUSH_MAX_BYTES = 1024;
+const CARD_ID = /^(inbox:[A-Za-z0-9_-]{1,64}|orca:[^:/?#]{1,64}:\d{1,9})$/;
+const CHANNEL = /^[0-9a-f]{32}$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const BIDI = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+const PUSH_FIELDS = {
+  card: ["v", "kind", "count", "badge", "urgent", "cardId", "agent", "title"],
+  chat: ["v", "kind", "count", "badge", "agent", "channel", "label", "text"],
+  test: ["v", "kind"],
+};
+const PUSH_TEXT = {
+  ja: {
+    card: "{agent} から新しい質問",
+    cards: "新しい質問 {n} 件",
+    chat: "{agent} から返信",
+    chats: "新しい返信 {n} 件",
+    chatFallback: "返信が届きました",
+    fixed: "新しい質問が届きました。",
+    test: "通知のテストです。この端末に届いています。",
+  },
+  en: {
+    card: "New question from {agent}",
+    cards: "{n} new questions",
+    chat: "Reply from {agent}",
+    chats: "{n} new replies",
+    chatFallback: "A new reply arrived",
+    fixed: "New questions in your inbox.",
+    test: "Test notification. Alerts reach this device.",
+  },
+};
+
+function plainText(value, max) {
+  return typeof value === "string" && !CONTROL.test(value) && !BIDI.test(value) && Array.from(value).length <= max;
+}
+function count(value, max) {
+  return Number.isInteger(value) && value >= 0 && value <= max;
+}
+
+/** Decrypted push data -> a checked message, or null (no data, too large, not JSON, any unexpected field). */
+function parsePayload(data) {
+  if (!data || typeof data.text !== "function") return null;
+  let text;
+  try {
+    text = data.text();
+  } catch {
+    return null;
+  }
+  if (typeof text !== "string" || new TextEncoder().encode(text).byteLength > PUSH_MAX_BYTES) return null;
+  let msg;
+  try {
+    msg = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.v !== 1) return null;
+  const fields = Object.prototype.hasOwnProperty.call(PUSH_FIELDS, msg.kind) ? PUSH_FIELDS[msg.kind] : null;
+  if (!fields || Object.keys(msg).some((k) => !fields.includes(k))) return null;
+  if (msg.kind === "test") return { v: 1, kind: "test" };
+  if (!count(msg.count, 9999) || msg.count < 1 || !count(msg.badge, 99999)) return null;
+  if (msg.agent !== undefined && (!plainText(msg.agent, 64) || !msg.agent.trim())) return null;
+  if (msg.kind === "card") {
+    if (typeof msg.urgent !== "boolean") return null;
+    if (msg.title !== undefined && !plainText(msg.title, 80)) return null;
+    if (msg.cardId !== undefined && (typeof msg.cardId !== "string" || !CARD_ID.test(msg.cardId) || msg.count !== 1 || msg.agent === undefined)) return null;
+  } else {
+    if (msg.label !== undefined && !plainText(msg.label, 80)) return null;
+    if (msg.text !== undefined && !plainText(msg.text, 80)) return null;
+    if (msg.channel !== undefined && (typeof msg.channel !== "string" || !CHANNEL.test(msg.channel) || msg.count !== 1 || msg.agent === undefined)) return null;
+  }
+  return msg;
+}
+
+/** The only paths a tap may follow: one card or one chat on this origin. */
 const OPEN_PATH = /^\/\?open=(?:card&id=[\w%.~!'()*-]+|chat&agent=[\w%.~!'()*-]+&channel=[0-9a-f]{32})$/;
 
-function openPathOf(notification) {
-  const path = notification.data?.path;
+function safePath(path) {
   return typeof path === "string" && path.length <= 2048 && OPEN_PATH.test(path) ? path : null;
+}
+
+function fill(template, vars) {
+  return template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
+}
+
+/** Title + options for showNotification. Same text and tag rules as the page (src/client/arrival.ts). */
+function buildNotification(msg, language) {
+  const text = PUSH_TEXT[typeof language === "string" && language.toLowerCase().startsWith("ja") ? "ja" : "en"];
+  const base = { icon: "/icons/icon-192.png", badge: "/icons/badge-96.png", renotify: false };
+  if (!msg) return { title: "SwipeDeck", options: { ...base, body: text.fixed, tag: "swipedeck-inbox", data: {} } };
+  if (msg.kind === "test") return { title: "SwipeDeck", options: { ...base, body: text.test, tag: "test", data: {} } };
+  if (msg.kind === "card") {
+    const options = { ...base, requireInteraction: msg.urgent === true };
+    if (msg.cardId) {
+      const path = safePath("/?open=card&id=" + encodeURIComponent(msg.cardId));
+      return { title: fill(text.card, { agent: msg.agent }), options: { ...options, body: msg.title ?? "", tag: "card:" + msg.cardId, data: path ? { path } : {} } };
+    }
+    return { title: fill(text.cards, { n: msg.count }), options: { ...options, body: "", tag: "cards", data: {} } };
+  }
+  if (msg.channel) {
+    const path = safePath("/?open=chat&agent=" + encodeURIComponent(msg.agent) + "&channel=" + msg.channel);
+    return { title: fill(text.chat, { agent: msg.agent }), options: { ...base, body: msg.text || text.chatFallback, tag: "chat:" + msg.channel, data: path ? { path } : {} } };
+  }
+  return { title: fill(text.chats, { n: msg.count }), options: { ...base, body: "", tag: "chats", data: {} } };
+}
+
+/** Apple ends a subscription whose pushes are not shown, so an Apple push is always displayed. */
+async function isApplePush() {
+  try {
+    const sub = await self.registration.pushManager?.getSubscription();
+    return !sub || new URL(sub.endpoint).hostname === "web.push.apple.com";
+  } catch {
+    return true;
+  }
+}
+
+async function focusedAppWindows() {
+  const origin = self.location.origin;
+  const tabs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  return tabs.filter((tab) => {
+    try {
+      return new URL(tab.url).origin === origin && tab.visibilityState === "visible" && tab.focused;
+    } catch {
+      return false;
+    }
+  });
+}
+
+async function handlePush(data) {
+  const msg = parsePayload(data);
+  const note = buildNotification(msg, self.navigator.language);
+  // An app window on screen plays its own sound and blink (the server also skips devices that report
+  // themselves visible). Outside Apple a focused window takes over; the test message always shows.
+  const focused = msg && msg.kind !== "test" && !(await isApplePush()) ? await focusedAppWindows() : [];
+  if (focused.length) {
+    for (const tab of focused) tab.postMessage({ type: "swipedeck:arrival" });
+  } else {
+    await self.registration.showNotification(note.title, note.options);
+  }
+  if (msg && msg.kind !== "test" && typeof self.navigator.setAppBadge === "function") {
+    await (msg.badge > 0 ? self.navigator.setAppBadge(msg.badge) : self.navigator.clearAppBadge?.())?.catch?.(() => {});
+  }
+}
+
+self.addEventListener("push", (event) => {
+  event.waitUntil(handlePush(event.data));
+});
+
+// pushsubscriptionchange: deliberately not handled. The worker has no CSRF token, so it cannot
+// re-register; the page re-enrolls a replaced subscription on its next health check.
+
+async function handleNotificationClick(notification) {
+  const path = safePath(notification.data?.path);
+  const origin = self.location.origin;
+  const tabs = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => {
+    const url = new URL(tab.url);
+    return url.origin === origin && (url.pathname === "/" || url.pathname === "/index.html");
+  });
+  const inbox = tabs.find((tab) => tab.visibilityState === "visible") ?? tabs[0];
+  if (inbox) {
+    try {
+      await inbox.focus();
+      inbox.postMessage(path ? { type: "swipedeck:open", path } : { type: "swipedeck:open-inbox" });
+      return;
+    } catch { /* The tab may have closed while the notification was opening. */ }
+  }
+  await self.clients.openWindow(origin + (path ?? "/"));
 }
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const path = openPathOf(event.notification);
-  event.waitUntil((async () => {
-    const origin = self.location.origin;
-    const tabs = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => {
-      const url = new URL(tab.url);
-      return url.origin === origin && (url.pathname === "/" || url.pathname === "/index.html");
-    });
-    const inbox = tabs.find((tab) => tab.visibilityState === "visible") ?? tabs[0];
-    if (inbox) {
-      try {
-        await inbox.focus();
-        inbox.postMessage(path ? { type: "swipedeck:open", path } : { type: "swipedeck:open-inbox" });
-        return;
-      } catch { /* The tab may have closed while the notification was opening. */ }
-    }
-    await self.clients.openWindow(origin + (path ?? "/"));
-  })());
+  event.waitUntil(handleNotificationClick(event.notification));
 });

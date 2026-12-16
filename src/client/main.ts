@@ -17,7 +17,7 @@ import { createArrivalAnnouncer, createChatArrivalTracker, trackVisibleTab, with
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
 import { createDeepLinkRouter } from "./deep-link";
 import { getNotificationPreference } from "./feature-utils";
-import { activeRegistration } from "./iphone-push";
+import { activeRegistration } from "./web-push-client";
 import { AssetVersionGuard } from "./asset-guard";
 import { ASSET_VERSION } from "./build-meta";
 import { $ } from "./dom";
@@ -37,7 +37,7 @@ import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovere
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
-import { closeSettings, initSettingsSheet, recoverPhoneNotifications, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
+import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
@@ -1672,7 +1672,7 @@ const liveSync = createLiveSync({
   isLoaded: () => loaded,
   onHealth: (health) => {
     webPushKey = typeof health.webPushKey === "string" && health.webPushKey ? health.webPushKey : null;
-    recoverPhoneNotifications(health);
+    reconcileWebPush(health);
     summaryMode = health.demoMode === true ? "demo" : "live";
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
@@ -1746,6 +1746,11 @@ deepLinks.takeFromLocation(window.location, window.history);
 bindLifecycle({
   onPageHide: () => { fx.silenceVoice(); void undoQ.flushAll(); },
   onOpenPath: (path) => void deepLinks.open(path),
+  // The page's own arrival rules (sound, blink) run on the refreshed queue and unread summary.
+  onArrival: () => {
+    liveSync.schedule(0);
+    void chatUnread.refresh({ sync: false });
+  },
   onOpenInbox: () => {
     // Leave editors, pending confirmations and drafts on their current target.
     // A notification carries no action and no trusted card or bot identity.
