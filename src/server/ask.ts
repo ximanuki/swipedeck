@@ -176,12 +176,13 @@ export function parseLayers(context: string | undefined, firstPrompt: string): C
     }
     m = line.match(LINE_KEYS.before);
     if (m) {
-      layers.before = m[1]!.trim();
+      // First one wins: the inbox writes its structured fields above the agent's raw context.
+      layers.before ??= m[1]!.trim();
       continue;
     }
     m = line.match(LINE_KEYS.after);
     if (m) {
-      layers.after = m[1]!.trim();
+      layers.after ??= m[1]!.trim();
       continue;
     }
     m = line.match(LINE_KEYS.terms);
@@ -204,8 +205,11 @@ const COMPARE_SEGMENTS: ReadonlyArray<readonly [keyof CompareFields, RegExp]> = 
 
 const EFFECT_SEGMENT = /^(?:起きること|effect)\s*[:：]\s*(.+)$/i;
 
-/** ／ and newlines always separate segments; an ASCII " / " only does when a known label follows it. */
-const SEGMENT_BREAK = /\s*(?:／|\r?\n)\s*|\s+\/\s+(?=(?:変わること|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること)\s*[:：])/;
+/**
+ * ／ and newlines always separate segments; an ASCII " / " only does when a known label follows it.
+ * No `\s*` around the separators (segments are trimmed instead): that backtracks quadratically on long runs of spaces.
+ */
+const SEGMENT_BREAK = /／|\n|(?<=\s)\/(?=\s+(?:変わること|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること|change|pros?|cons?|effort|effect)\s*[:：])/i;
 
 function detailSegments(detail: string | undefined): string[] {
   return String(detail ?? "")
@@ -215,15 +219,15 @@ function detailSegments(detail: string | undefined): string[] {
 }
 
 /**
- * Which fixed fields an option came with, read from the structured fields and the labelled `detail`
- * segments only. Unlabelled prose never counts: the question gate must not guess from free text.
+ * What the question gate needs to know about an option's fields. `compares`: it came with a comparison
+ * field. `states`: the card will have something to say about what choosing it does: a change, an effect
+ * (which is also where unlabelled `detail` text goes), what the agent will do, or why it can't be undone.
  */
 export function optionFieldUse(o: RawAskOption): { compares: boolean; states: boolean } {
-  const segments = detailSegments(o.detail);
-  const has = (key: keyof CompareFields) => str(o[key]) !== undefined || segments.some((s) => COMPARE_SEGMENTS.find(([k]) => k === key)![1].test(s));
+  const p = plainForOption(o);
   return {
-    compares: COMPARE_KEYS.some(has),
-    states: has("change") || str(o.effect) !== undefined || segments.some((s) => EFFECT_SEGMENT.test(s)),
+    compares: COMPARE_KEYS.some((key) => !!p[key]),
+    states: !!(p.change || p.effect || p.botDoes || p.why),
   };
 }
 
@@ -239,7 +243,9 @@ export function parsePlainOption(detail: string | undefined): PlainOption {
   for (const seg of detailSegments(detail)) {
     const field = COMPARE_SEGMENTS.find(([, re]) => re.test(seg));
     if (field) {
-      plain[field[0]] = seg.match(field[1])![1]!.trim();
+      // A repeated label (or 悪い点 next to 注意点) adds to the cell: no line of the asker's is dropped.
+      const value = seg.match(field[1])![1]!.trim();
+      plain[field[0]] = plain[field[0]] ? `${plain[field[0]]} / ${value}` : value;
       continue;
     }
     let m = seg.match(/^(?:戻せない|irreversible)\s*(?:[（(](.+?)[)）]|[:：]\s*(.+))?$/i);

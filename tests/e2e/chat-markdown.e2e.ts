@@ -37,7 +37,9 @@ const rich = [
   "作業中は**「流れて終わる進行管理（フロー）」**、完了後は**「終わってもずっと残る知恵（ストック）」**として扱います。",
   "", "#### 使い分けの目安",
   "| 種類 | 記録内容 | 見直す時期 | 担当 |", "|---|---|---|---|",
-  "| **フロー** | 次の作業 | 毎朝 | 担当者 |", "| **ストック** | 判断の理由 | 完了時 | チーム |",
+  // Three long columns keep their room, so this table scrolls sideways on a phone; the short one fits.
+  "| **フロー** | 次の作業とその期限 | 毎朝の打ち合わせの前 | 作業を担当する人や班 |",
+  "| **ストック** | 判断の理由とその根拠 | 作業が完了したとき | チーム全体と依頼者 |",
   "", "#### 記録の手順",
   "1. **進行連絡票**は**`task` 型**で作成します。",
   "2. 完了したら、次の人が迷いそうな点を振り返ります。",
@@ -128,12 +130,27 @@ async function audit(page: Page) {
     );
     const overflow = Math.max(document.documentElement.scrollWidth - innerWidth,
       ...all("#agentDialog,#agentFeed,.thread-line,.thread-copy").map(el => el.scrollWidth - el.clientWidth));
+    // A short column (a number, a status or a name) stays on one line at its own width; every other
+    // column keeps room for Japanese labels.
     const tables = all(".is-md .md-table-wrap").map(el => {
       const cells = Array.from(el.querySelectorAll("th"));
+      const short = el.querySelector("table")!.classList.contains("md-table-short-first");
+      const firsts = Array.from(el.querySelectorAll<HTMLElement>("tr > :first-child"));
       el.scrollLeft = el.scrollWidth;
       const scrolled = el.scrollLeft;
       el.scrollLeft = 0;
-      return { scrolled, columns: cells.length, min: Math.min(...cells.map(c => c.clientWidth)) };
+      return {
+        scrolled, columns: cells.length, fits: el.scrollWidth <= el.clientWidth,
+        // Short columns fit their content; the rest keep room (null when every column is short).
+        min: cells.some(c => !c.classList.contains("md-col-short"))
+          ? Math.min(...cells.filter(c => !c.classList.contains("md-col-short")).map(c => c.clientWidth)) : null,
+        // Measured on the cell's text: the row grows with its longest cell.
+        firstOneLine: !short || firsts.every(c => {
+          const text = document.createRange();
+          text.selectNodeContents(c);
+          return getComputedStyle(c).whiteSpace === "nowrap" && text.getBoundingClientRect().height < parseFloat(getComputedStyle(c).lineHeight) * 1.5;
+        }),
+      };
     });
 
     // Canvas resolves color-mix, wide gamut and alpha. Paint ancestors from back to front.
@@ -164,11 +181,11 @@ async function audit(page: Page) {
       return { sel, count: nodes.length, ratio: Math.min(...nodes.map(el => contrast(el, getComputedStyle(el).color))) };
     });
     ratios.push({ sel: "owner", count: 1, ratio: contrast(ownerCopy, getComputedStyle(ownerCopy).color) });
-    const edges = all(".is-md :is(.md-table-wrap,.orig-md-codeblock,td,blockquote)").map(el => {
+    const edges = all(".is-md :is(.md-table-frame,.orig-md-codeblock,td,blockquote)").map(el => {
       const css = getComputedStyle(el);
       return contrast(el, el.matches("blockquote") ? css.borderInlineStartColor : css.borderTopColor);
     });
-    const corners = all("#agentDialog,.thread-copy,.is-md :is(pre,.md-table-wrap,.orig-md-code,.orig-md-codeblock,.orig-md-item-ref)");
+    const corners = all("#agentDialog,.thread-copy,.is-md :is(.md-scroll-frame,.md-table-wrap,.orig-md-code,.orig-md-codeblock,.orig-md-item-ref)");
     return {
       design: document.documentElement.dataset.design ?? "standard", mode: document.documentElement.dataset.mode,
       overflow, tables, ratios, edge: Math.min(...edges), bad: bad.length,
@@ -228,7 +245,7 @@ try {
       assert.equal(result.mode, mode, detail);
       assert.equal(result.overflow, 0, detail);
       assert.equal(result.tables.length, 3, detail);
-      assert(result.tables.every(t => t.columns === 4 && t.min >= 80 && (!mobile || t.scrolled > 0)), detail);
+      assert(result.tables.every(t => t.columns === 4 && (t.min === null || t.min >= 80) && t.firstOneLine && (t.fits || t.scrolled > 0)), detail);
       assert(result.ratios.every(r => r.count > 0 && r.ratio >= 4.5), detail);
       assert(result.edge >= 3 && result.codeScroll && result.literal, detail);
       assert(result.stress && !result.leaked && result.links === 2 && result.bad === 0, detail);
@@ -236,7 +253,7 @@ try {
       else assert(result.curves.every(c => c.startsWith("superellipse")), detail);
       const min = Math.min(...result.ratios.map(r => r.ratio));
       console.log(label, "overflow=0px text=" + min.toFixed(3), "edge=" + result.edge.toFixed(3),
-        "cell=" + Math.min(...result.tables.map(t => t.min)), "scroll=" + result.tables[1]!.scrolled, "unsafe=0");
+        "cell=" + Math.min(...result.tables.map(t => t.min ?? Infinity)), "scroll=" + result.tables[1]!.scrolled, "unsafe=0");
       if (width === 390 && id === "standard" && mode === "dark")
         await screenshot(page, "cmd01-mobile-dark-rich-markdown.png", 1);
       if (width === 390 && id === "standard" && mode === "light")
