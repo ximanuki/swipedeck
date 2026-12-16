@@ -158,6 +158,17 @@ describe("P2-4: reply excerpts hide code, images and link targets in every Markd
     ['<img alt="a>b" src="https://x.example/?sig=abc"> です', "（画像） です"],
     ["<img src='https://x.example/?sig=abc'", "（画像）"],
     ["[リンク](https://x.example/(a)?t=abc) と <https://ok.example>", "リンク と https://ok.example"],
+    // R2 R-2: the rarer shapes the re-audit found.
+    ["![図](https://x.example/a_(b_(c))?sig=abc) です", "（画像） です"],
+    ["[資料](https://x.example/((a)(b(c)))?token=abc) 参照", "資料 参照"],
+    ["[資料](https://x.example/a\\)b?token=abc) 参照", "資料 参照"],
+    ["参照 [doc][1]\n\n[1]:\n  https://example.com/?token=abc\n\n本文", "参照 doc 本文"],
+    ["![長い\n代替文](https://x.example/?sig=abc) です", "（画像） です"],
+    ["[二行の\nリンク](https://x.example/?token=abc) です", "二行の リンク です"],
+    ["[![badge](https://x.example/b.svg?sig=abc)](https://x.example/?token=abc) 次", "（画像） 次"],
+    ["[a](<https://x.example/(?token=abc> \"t\") 次", "a 次"],
+    ["[[[x](https://x.example/?token=abc)](https://x.example/?token=abc)](https://x.example/?token=abc) 次", "[x] 次"],
+    ["](https://x.example/?token=abc) 次の行\nok", "] 次の行 ok"],
     // Ordinary prose is untouched.
     ["a <b なら c", "a <b なら c"],
     ["1. 一つ目\n2. 二つ目\n   - 子", "一つ目 二つ目 子"],

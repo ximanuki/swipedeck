@@ -47,8 +47,66 @@ export function stripMarkdownToPlainText(raw: string): string {
 export const NOTIFY_CODE_PLACEHOLDER = "（コード）";
 export const NOTIFY_IMAGE_PLACEHOLDER = "（画像）";
 
-/** A link / image destination: `<…>`, or text with one level of balanced parentheses; unterminated runs to the line end. */
-const LINK_DEST = String.raw`\((?:<[^>\n]*>[^)\n]*|(?:[^()\n]|\([^()\n]*\))*)(?:\)|(?=\n)|(?![\s\S]))`;
+/**
+ * `[text](` / `![alt](` / `[text][ref]` / `![alt][ref]`. The bracketed part may run over single line
+ * breaks (not a blank line), as in a paragraph.
+ */
+const LINK_START = /(!?)\[((?:[^[\]\n]|\n(?![ \t]*\n))*)\](?:(\()|\[[^\]\n]*\])/g;
+
+/**
+ * Index just past a link destination whose `(` is at `open`: an optional `<…>`, then up to the `)`
+ * that balances it at any depth (backslash escapes skipped). One that never closes ends at the line
+ * break, so its address is still removed.
+ */
+function destinationEnd(text: string, open: number): number {
+  let i = open + 1;
+  if (text[i] === "<") {
+    const close = text.indexOf(">", i);
+    const lineEnd = text.indexOf("\n", i);
+    if (close !== -1 && (lineEnd === -1 || close < lineEnd)) i = close + 1;
+  }
+  let depth = 1;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\n") return i;
+    if (c === "\\") i += 1;
+    else if (c === "(") depth += 1;
+    else if (c === ")" && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+/** One left-to-right pass: images become `（画像）`, links keep their text. */
+function linkPass(text: string): string {
+  let out = "";
+  let last = 0;
+  LINK_START.lastIndex = 0;
+  for (let m = LINK_START.exec(text); m; m = LINK_START.exec(text)) {
+    const end = m[3] ? destinationEnd(text, m.index + m[0].length - 1) : m.index + m[0].length;
+    out += text.slice(last, m.index) + (m[1] ? ` ${NOTIFY_IMAGE_PLACEHOLDER} ` : m[2]);
+    last = end;
+    LINK_START.lastIndex = end;
+  }
+  return last === 0 ? text : out + text.slice(last);
+}
+
+/**
+ * Links and images without their addresses. Two passes cover the nesting Markdown actually uses (a
+ * link around an image, as in badges); any `](…)` still left after that — deeper, deliberately odd
+ * nesting — loses its destination in one linear sweep, so no address survives and the work stays
+ * proportional to the text (EVAL_411_PR3_R2 R-2).
+ */
+function withoutLinks(text: string): string {
+  const linked = linkPass(linkPass(text));
+  let out = "";
+  let last = 0;
+  for (let i = linked.indexOf("]("); i !== -1; i = linked.indexOf("](", last)) {
+    out += linked.slice(last, i + 1);
+    last = destinationEnd(linked, i + 1);
+  }
+  return out + linked.slice(last);
+}
+
 /** An HTML start tag whose quoted attribute values may contain `>`; unterminated runs to the end. */
 const TAG_REST = String.raw`(?:"[^"]*"|'[^']*'|[^'">])*(?:>|(?![\s\S]))`;
 
@@ -61,7 +119,7 @@ const TAG_REST = String.raw`(?:"[^"]*"|'[^']*'|[^'">])*(?:>|(?![\s\S]))`;
  * The result still goes through `clipNotifyText` (control, bidi and zero-width characters, length).
  */
 export function notifyPlainText(raw: string): string {
-  return String(raw ?? "")
+  const blocks = String(raw ?? "")
     .replace(/\r\n?/g, "\n")
     // Quote and list markers first, so a fence or indented code inside `> ` or `- ` is still code.
     .replace(/^(?:[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))+/gm, "")
@@ -70,12 +128,13 @@ export function notifyPlainText(raw: string): string {
     // Indented code: lines indented 4+ spaces (or a tab) at the start or after a blank line.
     .replace(/(^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?:(?: {4}|\t)[^\n]*|[ \t]*(?=\n)))*/g, `$1 ${NOTIFY_CODE_PLACEHOLDER} `)
     .replace(new RegExp(String.raw`<pre\b${TAG_REST}[\s\S]*?(?:<\/pre\s*>|(?![\s\S]))`, "gi"), ` ${NOTIFY_CODE_PLACEHOLDER} `)
-    // Images: Markdown inline / reference, and HTML.
-    .replace(new RegExp(String.raw`!\[[^\]\n]*\](?:${LINK_DEST}|\[[^\]\n]*\])?`, "g"), ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
+    // Reference definitions (`[x]: https://…`, the address possibly on the next line) go.
+    .replace(/^[ \t]{0,3}\[[^\]\n]+\]:(?:[ \t]*\n[^\n]*|[^\n]*)/gm, " ");
+  // Images (Markdown inline / reference) become （画像）; links keep their text.
+  return withoutLinks(blocks)
+    .replace(/!\[[^\]\n]*\]/g, ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
     .replace(new RegExp(String.raw`<img\b${TAG_REST}`, "gi"), ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
-    // Reference definitions (`[x]: https://…`) go; links keep their text; autolinks keep the address.
-    .replace(/^[ \t]{0,3}\[[^\]\n]+\]:[^\n]*/gm, " ")
-    .replace(new RegExp(String.raw`\[([^\]\n]+)\](?:${LINK_DEST}|\[[^\]\n]*\])`, "g"), "$1")
+    // Autolinks keep the address.
     .replace(/<((?:https?|mailto):[^>\s]+)>/gi, "$1")
     // HTML tags (the text between them stays).
     .replace(/<\/?[A-Za-z][\w-]*(?:\s(?:"[^"]*"|'[^']*'|[^'"<>])*)?\/?>/g, " ")
