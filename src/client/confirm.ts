@@ -51,6 +51,11 @@ export function initConfirm(d: ConfirmDeps): void {
   deps = d;
 }
 
+/** True while the owner is holding a confirm button down. */
+export function holdInProgress(): boolean {
+  return activeHoldBtn !== null;
+}
+
 /** Cancels an in-flight direct hold (sheet opens, re-render, card switch...). */
 export function cancelActiveHold(): void {
   activeCancel?.();

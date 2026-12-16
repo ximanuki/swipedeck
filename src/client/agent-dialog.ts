@@ -1158,5 +1158,8 @@ export function initAgentDialog(d: DialogOptions) {
     if (document.hidden) clearTimeout(timer);
     else if (dialog.open && !fetching) void read(data?.selected,!!data);
   });
-  return {open, syncCount, syncUnread, hasUnsent: () => !!(drafts.size || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
+  /** The live channel whose messages are on screen (a media viewer opened from the chat included). */
+  const viewingChannel = (): string | null =>
+    (dialog.open || suspended) && viewing === "live" && !history ? data?.selected ?? null : null;
+  return {open, syncCount, syncUnread, viewingChannel, hasUnsent: () => !!(drafts.size || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
 }
