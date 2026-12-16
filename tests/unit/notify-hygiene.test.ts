@@ -2,11 +2,16 @@
 // Scans every tracked file (`git ls-files`) — tests generate their keys at run time and the only
 // fixed crypto values are RFC 8291's public test vector, written as raw base64url (no PEM).
 import { describe, expect, test } from "bun:test";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
-const tracked = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root }).stdout.toString().split("\0").filter(Boolean);
+/**
+ * The tracked-file scans need a git checkout. From a release archive (no `.git`) there is nothing
+ * to commit, so they are skipped rather than failed (EVAL_411_PR3 P2-9).
+ */
+const inRepo = existsSync(join(root, ".git"));
+const tracked = inRepo ? Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root }).stdout.toString().split("\0").filter(Boolean) : [];
 
 // Built from parts so this file does not match its own patterns. A PEM private key is the header
 // followed by base64 key material; redaction tests elsewhere contain a bare header line on purpose
@@ -37,12 +42,12 @@ function textOf(file: string): string | null {
 }
 
 describe("Web Push secrets stay out of the repository (AC-O1..O3)", () => {
-  test("the scan sees the repository", () => {
+  test.skipIf(!inRepo)("the scan sees the repository", () => {
     expect(tracked.length).toBeGreaterThan(100);
     expect(tracked).toContain("src/server/notify/web-push/store.ts");
   });
 
-  test("AC-O1: no tracked file holds a PEM private key", () => {
+  test.skipIf(!inRepo)("AC-O1: no tracked file holds a PEM private key", () => {
     const hits = tracked.filter((f) => {
       const text = textOf(f);
       return text !== null && PEM_BLOCK.test(text);
@@ -50,7 +55,7 @@ describe("Web Push secrets stay out of the repository (AC-O1..O3)", () => {
     expect(hits).toEqual([]);
   });
 
-  test("AC-O2: no web-push-state file is tracked and no real push endpoint appears", () => {
+  test.skipIf(!inRepo)("AC-O2: no web-push-state file is tracked and no real push endpoint appears", () => {
     expect(tracked.filter((f) => basename(f).startsWith("web-push-state"))).toEqual([]);
     const hits: string[] = [];
     for (const f of tracked) {

@@ -328,7 +328,10 @@ describe("web-push-state (store v2, v1 migration)", () => {
   });
 
   test("AC-U14: a data directory inside a git work tree disables Web Push with a warning", () => {
-    const repo = resolve(import.meta.dir, "../..");
+    // A throwaway work tree (a `.git` folder is all the check looks for), so this also passes from a
+    // release archive without `.git` (EVAL_411_PR3 P2-9).
+    const repo = tmp();
+    mkdirSync(join(repo, ".git"));
     expect(insideGitWorkTree(repo)).toBe(true);
     const inside = join(repo, "tmp", "push-hygiene-" + process.pid);
     const saved = process.env.SWIPEDECK_DATA_DIR;
@@ -345,6 +348,31 @@ describe("web-push-state (store v2, v1 migration)", () => {
       rmSync(inside, { recursive: true, force: true });
     }
     expect(insideGitWorkTree(tmp())).toBe(false);
+  });
+
+  test("P2-5: a data directory that is a symbolic link into a work tree is refused too", () => {
+    const repo = tmp();
+    mkdirSync(join(repo, ".git"));
+    mkdirSync(join(repo, "data"));
+    const outside = tmp();
+    const link = join(outside, "swipedeck-data");
+    symlinkSync(join(repo, "data"), link);
+    expect(insideGitWorkTree(link)).toBe(true);
+    // A not-yet-created folder under the link resolves through it as well.
+    expect(insideGitWorkTree(join(link, "later", "deeper"))).toBe(true);
+    const saved = process.env.SWIPEDECK_DATA_DIR;
+    const logs: string[] = [];
+    try {
+      process.env.SWIPEDECK_DATA_DIR = link;
+      const app = createApp({ providers: "inbox", token: "t", inboxStorePath: null, lexiconPath: null, historyStorePath: null, mediaPolicy: { roots: [], denied: [] }, webPush: { subject }, log: (s) => logs.push(s) });
+      expect(app.webPush).toBeNull();
+      expect(logs.join("\n")).toContain("[web-push] disabled: the data directory is inside a git work tree");
+      expect(existsSync(join(repo, "data", "web-push-state"))).toBe(false);
+    } finally {
+      if (saved === undefined) delete process.env.SWIPEDECK_DATA_DIR;
+      else process.env.SWIPEDECK_DATA_DIR = saved;
+    }
+    expect(insideGitWorkTree(outside)).toBe(false);
   });
 
   test("a tampered v2 file is refused (unknown fields, foreign endpoint, duplicates)", () => {

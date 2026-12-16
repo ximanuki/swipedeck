@@ -14,8 +14,8 @@
 // API responses.
 
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, parse } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, parse, resolve } from "node:path";
 import { isNotifyTargetId, NOTIFY_KINDS, type NotifyKind } from "../../../shared/notify";
 import { AUTH_SECRET_BYTES, P256_PUBLIC_KEY_BYTES } from "./ece";
 import { isPushEndpoint } from "./endpoint-policy";
@@ -111,8 +111,7 @@ function validStored(s: unknown): s is StoredSubscription {
   return true;
 }
 
-/** True when `dir` or one of its ancestors holds `.git` (the data would sit inside a work tree). */
-export function insideGitWorkTree(dir: string): boolean {
+function hasGitAncestor(dir: string): boolean {
   let cur = dir;
   const root = parse(cur).root;
   for (;;) {
@@ -122,6 +121,31 @@ export function insideGitWorkTree(dir: string): boolean {
     if (up === cur) return false;
     cur = up;
   }
+}
+
+/** `dir` with symbolic links resolved; the part that does not exist yet is appended unchanged. */
+function realPathOf(dir: string): string {
+  const rest: string[] = [];
+  let cur = resolve(dir);
+  for (;;) {
+    try {
+      return join(realpathSync(cur), ...rest);
+    } catch {
+      const up = dirname(cur);
+      if (up === cur) return resolve(dir);
+      rest.unshift(basename(cur));
+      cur = up;
+    }
+  }
+}
+
+/**
+ * True when `dir` or one of its ancestors holds `.git` (the data would sit inside a work tree).
+ * Checked on the path as written and with symbolic links resolved, so a link that points into a
+ * repository is caught too (EVAL_411_PR3 P2-5).
+ */
+export function insideGitWorkTree(dir: string): boolean {
+  return hasGitAncestor(resolve(dir)) || hasGitAncestor(realPathOf(dir));
 }
 
 export class WebPushStore {
