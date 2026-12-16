@@ -73,14 +73,18 @@ const HAS_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
  * U+200E/200F, U+061C), zero-width space, word joiner, BOM, soft hyphen… They can reorder or hide
  * text on a lock screen, so they are dropped. Three kinds stay because emoji and scripts need them:
  * ZWJ (U+200D: 🧑‍💻, 👨‍👩‍👧, 🏳️‍🌈, Sinhala/Indic conjuncts), ZWNJ (U+200C: Persian, Indic), and tag
- * characters only inside a complete subdivision flag (🏴 + U+E0020–E007E… + U+E007F, e.g. England) —
- * loose tags can carry hidden ASCII, so they go. Variation selectors, skin-tone modifiers and
+ * characters only inside a well-formed subdivision flag (🏴 + a tag-letter subdivision id + U+E007F,
+ * e.g. England) — other tags can carry hidden ASCII, so they go. Variation selectors, skin-tone modifiers and
  * regional-indicator flags are not Cf and are never touched.
  *
  * The service worker (`src/client/sw.template.js`, `FLAG_TAGS` / `FORMAT`) accepts exactly what this
  * leaves; `tests/unit/notify-eval-followup.test.ts` checks every code point against both.
  */
-const FLAG_TAGS_OR_FORMAT = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}|(?![\u200c\u200d])\p{Cf}/gu;
+// A subdivision flag (UTS #51): 🏴, the subdivision id in tag letters — a region (two letters or three
+// digits) and one to four letters or digits, e.g. "gbeng" — then CANCEL TAG. Anything longer is not a
+// flag and could carry hidden ASCII, so its tags go (EVAL_411_PR3_R2 N-2).
+const FLAG_TAGS_OR_FORMAT =
+  /\u{1F3F4}(?:[\u{E0061}-\u{E007A}]{2}|[\u{E0030}-\u{E0039}]{3})[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,4}\u{E007F}|(?![\u200c\u200d])\p{Cf}/gu;
 
 const segmenter: { segment(s: string): Iterable<{ segment: string }> } | null =
   typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;

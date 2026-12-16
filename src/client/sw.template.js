@@ -121,8 +121,9 @@ const CHANNEL = /^[0-9a-f]{32}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 // Same rule as clipNotifyText (src/shared/notify.ts): invisible format characters (Cf: bidi
 // overrides, zero-width space, BOM…) are refused, except ZWJ / ZWNJ, which emoji sequences
-// and scripts need, and tag characters inside a complete subdivision flag (U+1F3F4 + tags + U+E007F).
-const FLAG_TAGS = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}/gu;
+// and scripts need, and tag characters inside a well-formed subdivision flag (U+1F3F4 + region + 1-4
+// letters/digits as tags + U+E007F).
+const FLAG_TAGS = /\u{1F3F4}(?:[\u{E0061}-\u{E007A}]{2}|[\u{E0030}-\u{E0039}]{3})[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,4}\u{E007F}/gu;
 const FORMAT = /(?![\u200c\u200d])\p{Cf}/u;
 const PUSH_FIELDS = {
   card: ["v", "kind", "count", "badge", "urgent", "cardId", "agent", "title"],
