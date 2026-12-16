@@ -6,6 +6,7 @@ import type { DensityMode, FontScale } from "../shared/themes";
 import { fetchHealth, type HealthResponse } from "./api";
 import { updateCountdownBadge } from "./card-view";
 import { $ } from "./dom";
+import { getAndroidNotifyBridge } from "./android-notify";
 import { getNotificationPreference } from "./feature-utils";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
@@ -53,6 +54,8 @@ export function updateAppBadge(count: number): void {
 export function notifyArrival(fx: Pick<Fx, "tone">, added: Card[]): void {
   if (!added.length) return;
   fx.tone("tick");
+  // Inside the Android app the native side owns OS notifications.
+  if (getAndroidNotifyBridge()) return;
   if (!getNotificationPreference() || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   try {
     new Notification(t("arrival.title"), { body: `${added[0]!.botName}: ${added[0]!.title}`, tag: `swipedeck-${added[0]!.id}` });

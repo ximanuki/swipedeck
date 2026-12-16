@@ -806,6 +806,24 @@ describe("GET /api/summary chat block", () => {
     expect(s.data.chat.totalUnread).toBe(1);
     expect(s.data.chat.latest).toMatchObject({ agent: "RelayBot", channelKey, channelLabel: "相談B" });
     expect(typeof s.data.chat.latest.at).toBe("number");
+    expect(s.data.chat.latest.text).toBe("完了です");
+  });
+
+  test("live: the reply opening is plain text clipped to 80 characters", async () => {
+    const { call } = harness({}, { providers: "inbox" });
+    const chId = "inbox-ch-summary-long";
+    await call("/api/inbox/chat", { auth: "agent", body: { agent: "RelayBot", session: "長文", action: "poll", channelId: chId } });
+    const channelKey = (await call("/api/agent/thread", { body: { agent: "RelayBot" } })).data.selected as string;
+    await call("/api/agent/message", { body: { agent: "RelayBot", channel: channelKey, text: "報告して", requestId: "req-sum-02", confirmSend: true } });
+    await call("/api/inbox/chat", {
+      auth: "agent",
+      body: { agent: "RelayBot", session: "長文", action: "reply", channelId: chId, replyTo: "req-sum-02", text: `**結論**\n\n${"あ".repeat(200)}`, requestId: "rep-sum-02" },
+    });
+    const s = await call("/api/summary");
+    const text = s.data.chat.latest.text as string;
+    expect(Array.from(text)).toHaveLength(80);
+    expect(text.startsWith("結論 あ")).toBe(true);
+    expect(text.endsWith("…")).toBe(true);
   });
 
   test("demo: chat.totalUnread === 0", async () => {

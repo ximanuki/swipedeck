@@ -28,6 +28,20 @@ data class ActiveWorkItem(
     val updatedAt: Long,
 )
 
+data class SummaryChatReply(
+    val agent: String,
+    val channelKey: String,
+    val channelLabel: String?,
+    /** Opening of the newest reply as plain text; absent on servers that do not send it. */
+    val text: String?,
+    val at: Long,
+)
+
+data class SummaryChat(
+    val totalUnread: Int,
+    val latest: SummaryChatReply?,
+)
+
 data class SummaryPayload(
     val ok: Boolean,
     val pendingCount: Int,
@@ -35,6 +49,8 @@ data class SummaryPayload(
     val topCards: List<SummaryCard>,
     val activeWork: List<ActiveWorkItem>,
     val serverTime: Long,
+    /** Null on servers without chat notifications (or when the block is malformed). */
+    val chat: SummaryChat? = null,
 )
 
 sealed class SummaryFetchResult {
@@ -124,7 +140,31 @@ object SummaryClient {
             topCards = topCards,
             activeWork = activeWork,
             serverTime = serverTime,
+            chat = parseChat(json.optJSONObject("chat")),
         )
+    }
+
+    /** A missing or malformed chat block never invalidates the card part of the summary. */
+    private fun parseChat(obj: JSONObject?): SummaryChat? {
+        if (obj == null) return null
+        val totalUnread = parseNonNegativeInt(obj, "totalUnread") ?: return null
+        val latest = obj.optJSONObject("latest")?.let { item ->
+            val agent = (item.opt("agent") as? String)?.trim().orEmpty()
+            val channelKey = item.opt("channelKey") as? String ?: ""
+            val at = (item.opt("at") as? Number)?.toLong() ?: 0L
+            if (agent.isEmpty() || channelKey.isEmpty() || at <= 0L) {
+                null
+            } else {
+                SummaryChatReply(
+                    agent = agent,
+                    channelKey = channelKey,
+                    channelLabel = (item.opt("channelLabel") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    text = (item.opt("text") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    at = at,
+                )
+            }
+        }
+        return SummaryChat(totalUnread = totalUnread, latest = latest)
     }
 
     private fun parseNonNegativeInt(obj: JSONObject, key: String): Int? {

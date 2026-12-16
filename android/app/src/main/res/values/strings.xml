@@ -13,6 +13,8 @@
     <string name="notif_channel_pending_desc">新しい判断・確認待ちカードが届いたときに通知します</string>
     <string name="notif_channel_urgent_name">緊急・不可逆カード</string>
     <string name="notif_channel_urgent_desc">不可逆操作や期限が近いカードを優先通知します</string>
+    <string name="notif_channel_chat_name">エージェントからの返信</string>
+    <string name="notif_channel_chat_desc">SWIPEDECK から話しかけたエージェントの返信が届いたときに通知します</string>
     <string name="notif_channel_live_name">リアルタイム監視</string>
     <string name="notif_channel_live_desc">即時通知のために SWIPEDECK サーバーへ接続中であることを表示します</string>
 </resources>

@@ -28,7 +28,8 @@ import { applyI18n, getLocale, t } from "./i18n";
 import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, notifyArrival, stampForChoice, updateAppBadge } from "./live-runtime";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
 import { attachDragScroll, bindPointer, type PointerInfo } from "./pointer";
-import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
+import { initSheets, hideSheet, modalSheetOpen, onSheetHidden, sheetOpen } from "./sheets/base";
+import { createDeepLinkRouter } from "./deep-link";
 import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
@@ -1691,6 +1692,53 @@ bindLifecycle({
 });
 
 // ---------------------------------------------------------------------------
+// Notification deep links (#411): `/?open=…` and `window.__swipedeckOpen(path)` from the Android app.
+// ---------------------------------------------------------------------------
+function makeRoomForDeepLink(): void {
+  cancelActiveHold();
+  if (sheetOpen()) closeSettings();
+  const agentDialog = $("agentDialog") as HTMLDialogElement;
+  if (agentDialog.open) agentDialog.close();
+}
+
+const deepLinks = createDeepLinkRouter({
+  isBlocked: () =>
+    busy || pointerPressed || drawer.isOpen || fs.isOpen || modalSheetOpen() ||
+    // Every menu / queue / editor dialog blocks. The chat dialog only blocks while it holds unsent words.
+    !!document.querySelector("dialog[open]:not(#agentDialog)") ||
+    (($("agentDialog") as HTMLDialogElement).open &&
+      (($("agentDraft") as HTMLTextAreaElement).value.trim() !== "" || !$("agentStaging").hidden)),
+  refresh: () => liveSync.schedule(0),
+  showCard(cardId) {
+    const card = state.byId(cardId);
+    if (!card) return false;
+    if (!state.focusAsk(card.id, card.eventId)) {
+      snoozeStore.restore(card);
+      state.setSnoozedIds(snoozeStore.activeIds());
+      scheduleSnoozeExpiry();
+      if (!state.focusAsk(card.id, card.eventId)) return false;
+    }
+    makeRoomForDeepLink();
+    render();
+    return true;
+  },
+  async openChat(agent, channel) {
+    const unread = await chatUnread.refresh();
+    const known = Object.hasOwn(unread.byAgent, agent) ||
+      dockChatCandidates().some((bot) => bot.name === agent || bot.id === agent);
+    if (!known) return false;
+    makeRoomForDeepLink();
+    // A closing dialog finishes its cleanup in the queued `close` event.
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    conversations.open(agent, undefined, channel);
+    return true;
+  },
+  notice: (key) => showMessage(t(key), key === "deeplink.busy" ? "info" : "error", 4500),
+});
+(window as Window & { __swipedeckOpen?: (path: unknown) => boolean }).__swipedeckOpen = (path) => deepLinks.open(path);
+deepLinks.takeFromLocation(window.location, window.history);
+
+// ---------------------------------------------------------------------------
 // Load: first fetch initializes the deck; later refreshes diff-merge (DeckState.sync)
 // ---------------------------------------------------------------------------
 /** Fetches the LIVE queue. A failure shows an error banner; there is no offline fallback deck. */
@@ -1704,6 +1752,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     return;
   }
   loading = true;
+  const deepLinkLoad = deepLinks.loadStarted();
   const background = !!opts.background && loaded;
   if (!background) {
     refreshBtn.classList.add("is-spinning");
@@ -1775,6 +1824,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     if (background && added.length) notifyArrival(fx, added);
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";
+    deepLinks.loadSucceeded(deepLinkLoad);
   } catch (e) {
     queueFailure = (e as Error).message || t("queue.offline");
     // A refresh failure never discards a selection or an unsent draft.

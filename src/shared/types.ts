@@ -596,7 +596,8 @@ export interface SummaryActiveWork {
 /** `GET /api/summary` chat block (#411, for the Android app). Older servers omit it. */
 export interface SummaryChat {
   totalUnread: number;
-  latest: { agent: string; channelKey: string; channelLabel?: string; at: number } | null;
+  /** `text`: opening of that channel's newest agent reply, plain text, at most 80 characters. */
+  latest: { agent: string; channelKey: string; channelLabel?: string; text?: string; at: number } | null;
 }
 
 export interface SummaryResponse {

@@ -13,6 +13,7 @@ import { getLocale, setLocale, t, type Locale } from "../i18n";
 import { ApiError, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
+import { createAndroidNotifySwitch, getAndroidNotifyBridge, type AndroidNotifySwitch } from "../android-notify";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
 import { copyText } from "../clipboard";
@@ -433,9 +434,17 @@ export function syncSettingsUi(): void {
   });
   renderProviderStatus();
   const notify = $("settingsNotify");
-  const notifyOn = getNotificationPreference();
+  const notifyOn = androidNotify ? androidNotify.state().enabled : getNotificationPreference();
   notify.setAttribute("aria-checked", String(notifyOn));
   $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
+  const live = $("settingsNotifyLive") as HTMLButtonElement;
+  live.hidden = !androidNotify;
+  if (androidNotify) {
+    const liveOn = androidNotify.state().live;
+    live.disabled = !notifyOn;
+    live.setAttribute("aria-checked", String(liveOn));
+    $("settingsNotifyLiveLabel").textContent = liveOn ? "ON" : "OFF";
+  }
   deps.onSettingsSync?.();
 }
 
@@ -458,8 +467,12 @@ function editCustom(patch: Partial<CustomModePalette>, animate = false): void {
   window.swipedeckPrefs?.set({ scheme: "custom", custom: { [mode]: patch }, customEdited: { [mode]: true } }, { animate });
 }
 
+/** Set only inside the Android app: the notify switches then show and change the native settings. */
+let androidNotify: AndroidNotifySwitch | null = null;
+
 export function openSettings(): void {
   $("notifyFeedback").hidden = $("testFeedback").hidden = true;
+  androidNotify?.refresh();
   syncSettingsUi();
   $("openSettings").setAttribute("aria-expanded", "true");
   $("openSettings").classList.add("is-active");
@@ -836,8 +849,26 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   };
   $("settingsTestCard").addEventListener("click", () => void receiveCard(false));
   $("tryInbox").addEventListener("click", () => void receiveCard(true));
+  const androidBridge = getAndroidNotifyBridge();
+  androidNotify = androidBridge
+    ? createAndroidNotifySwitch(androidBridge, {
+        onChange: () => syncSettingsUi(),
+        onDenied: () => feedback("notifyFeedback", t("settings.notifyDeniedAndroid")),
+      })
+    : null;
+  $("settingsNotifyLive").addEventListener("click", () => {
+    if (!androidNotify) return;
+    $("notifyFeedback").hidden = true;
+    androidNotify.toggleLive();
+    fx.lockTick();
+  });
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;
+    if (androidNotify) {
+      androidNotify.toggle();
+      fx.lockTick();
+      return;
+    }
     const currentlyOn = getNotificationPreference();
     if (currentlyOn) {
       setNotificationPreference(false);
