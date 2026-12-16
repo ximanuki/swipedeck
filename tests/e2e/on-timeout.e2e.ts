@@ -9,10 +9,12 @@
 //   T7  the recommended default got there first: the owner is told which option went ahead, that
 //       their answer did not arrive, and can open the agent's chat from the notice.
 //   T5  standard light, standard dark, terminal and on air at 390px: the line reads as one sentence,
-//       every part meets WCAG AA contrast, the line has no frame or fill (only a left bar and a small
-//       mark), the countdown is one tight group with bold numbers in the units' colour, brackets sit
-//       tight, going ahead takes the accent bar and a stop a neutral one.
-// Captures @2x shots into .jade/u2-shots-r4/ (untracked).
+//       every part meets WCAG AA contrast, the line has no frame or fill (only a left bar of 3:1 and a
+//       small mark), the default leads the label, the countdown is one tight group (bold numbers in
+//       the units' colour; in terminal's monospace the numbers stand out by colour), brackets sit
+//       tight, the date, "まで" and the middle dot take small even gaps, going ahead takes the theme's
+//       accent hue and a stop a grey bar.
+// Captures @2x shots into .jade/u2-shots-r5/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -25,7 +27,7 @@ import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r4");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r5");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -149,6 +151,21 @@ interface LineProbe {
   surfaceVsCard: number;
   /** Luminance ratio of the countdown numbers against the text around them. */
   numbersVsText: number;
+  /** The numbers' colour differs from the units' (luminance or hue). */
+  numbersColored: boolean;
+  /** Label weight (the default must outweigh it). */
+  keyWeight: number;
+  /** Luminance ratio of the default against the label. */
+  valueVsKey: number;
+  /** Largest channel spread of the bar and of the mark (0 = grey, a hue is well above 40). */
+  barChroma: number;
+  iconChroma: number;
+  /** Space between the date and the time ("12/17" | "08:59"), in ems, ink to ink. */
+  dateTimeGapEm: number;
+  /** Space between "08:59" and "まで", in ems, ink to ink. */
+  timeKanaGapEm: number;
+  /** From "で" to "残" across the middle dot, in ems (the dot's own ink included). */
+  dotSpanEm: number;
 }
 function probeLine(page: Page): Promise<LineProbe | null> {
   return page.evaluate(() => {
@@ -244,6 +261,23 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       : 0;
     const barRgb = over(rgba(lineStyle.borderLeftColor), backdrop(line));
     const barContrast = ratio(lum(barRgb), lum(backdrop(line)));
+    const chroma = (rgb: [number, number, number]) => Math.max(...rgb) - Math.min(...rgb);
+    const textOf = (root: Element, pred: (t: Text) => boolean) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) if (pred(t)) return t;
+      return null;
+    };
+    const atEl = q(".tl-at");
+    const dateText = atEl.firstChild as Text;
+    const timeText = atEl.lastChild as Text;
+    const madeText = textOf(when, (t) => t.data.startsWith("まで"));
+    const sep = when.querySelector(".tl-sep");
+    const zanText = cd.firstChild as Text;
+    const em = (px: number, el: Element) => Math.round((px / fontPxOf(el)) * 100) / 100;
+    const dateTimeGapEm = dateText && timeText && dateText !== timeText ? em(charBox(timeText, 0).left - charBox(dateText, dateText.length - 1).right, atEl) : 0;
+    const timeKanaGapEm = madeText ? em(charBox(madeText, 0).left - charBox(timeText, timeText.length - 1).right, when) : 0;
+    const dotSpanEm = madeText && sep && zanText?.nodeType === 3 ? em(charBox(zanText, 0).left - charBox(madeText, madeText.length - 1).right, when) : 0;
+    const svgColor = svg ? over(rgba(getComputedStyle(svg).color), backdrop(line)) : ([0, 0, 0] as [number, number, number]);
     const cdStyle = getComputedStyle(cd);
     const n = cd.querySelector(".cd-n");
     const snooze = document.querySelector('#card [data-testid="card-snooze-btn"] .snooze-label');
@@ -260,7 +294,7 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       whenFlows: (sameRow || wrappedLeft) && oneSentence,
       spill: Math.max(...[...line.querySelectorAll<HTMLElement>("*")].map((x) => x.getBoundingClientRect().right), lineBox.right) - card.getBoundingClientRect().right,
       pageOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      contrast: { key: contrastOf(q(".tl-k")), value: contrastOf(value), at: contrastOf(q(".tl-at")), remaining: contrastOf(cd) },
+      contrast: { key: contrastOf(q(".tl-k")), value: contrastOf(value), at: contrastOf(q(".tl-at")), remaining: contrastOf(cd), ...(n ? { numbers: contrastOf(n) } : {}) },
       countdownPlain: parseFloat(cdStyle.borderTopWidth) === 0 && parseFloat(cdStyle.borderTopLeftRadius) === 0 && rgba(cdStyle.backgroundColor)[3] === 0,
       bar: parseFloat(getComputedStyle(line).borderLeftWidth),
       valueWeight: Number(getComputedStyle(value).fontWeight),
@@ -281,6 +315,14 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       valueVsHeading: ratio(lumOf(getComputedStyle(value).color, value), lumOf(getComputedStyle(decideEl).color, decideEl)),
       surfaceVsCard: ratio(lineSurface, cardSurface),
       numbersVsText: n ? ratio(lumOf(getComputedStyle(n).color, n), lumOf(cdStyle.color, cd)) : 1,
+      numbersColored: !!n && getComputedStyle(n).color !== cdStyle.color,
+      keyWeight: Number(getComputedStyle(q(".tl-k")).fontWeight),
+      valueVsKey: ratio(lumOf(getComputedStyle(value).color, value), lumOf(getComputedStyle(q(".tl-k")).color, q(".tl-k"))),
+      barChroma: chroma(barRgb),
+      iconChroma: chroma(svgColor),
+      dateTimeGapEm,
+      timeKanaGapEm,
+      dotSpanEm,
     };
   });
 }
@@ -306,7 +348,17 @@ function checkLine(line: LineProbe | null, where: string, action: "recommended" 
   expect(line.countdownPlain, `${where}: the countdown is plain text, not a pill`);
   expect(/^残り\u202F\d+(日|時間|分|秒)(\u202F\d+(時間|分|秒))?$/.test(line.remaining), `${where}: countdown in units joined by narrow spaces (got ${JSON.stringify(line.remaining)})`);
   expect(line.numbers.length >= 1 && line.numberWeight > line.unitWeight, `${where}: the numbers lead (number ${line.numberWeight}, unit ${line.unitWeight})`);
-  expect(line.numbersVsText < 1.05, `${where}: numbers and units share one colour (${line.numbersVsText})`);
+  const terminal = where.includes("terminal");
+  // Terminal's monospace face shows no bold, so there the numbers stand out by colour; elsewhere they
+  // share the units' colour and lead by weight only.
+  if (terminal) expect(line.numbersColored, `${where}: monospace numbers stand out by colour`);
+  else expect(line.numbersVsText < 1.05, `${where}: numbers and units share one colour (${line.numbersVsText})`);
+  expect(line.valueWeight > line.keyWeight, `${where}: the default leads the label (value ${line.valueWeight}, label ${line.keyWeight})`);
+  expect(line.barContrast >= 3, `${where}: the bar is at least 3:1 against the card (${line.barContrast})`);
+  expect(line.timeKanaGapEm >= 0.08 && line.timeKanaGapEm <= 0.3, `${where}: "08:59" and "まで" have a small even gap (${line.timeKanaGapEm}em)`);
+  if (terminal && action === "quiet") expect(line.valueVsKey >= 1.2, `${where}: in monospace a stop's default leads its label by light (${line.valueVsKey})`);
+  expect(line.dotSpanEm >= 0.4 && line.dotSpanEm <= 0.75, `${where}: the middle dot keeps small even gaps (${line.dotSpanEm}em from で to 残)`);
+  expect(line.dateTimeGapEm <= 0.45, `${where}: one narrow space between date and time (${line.dateTimeGapEm}em)`);
   expect(line.snoozeLabel === "後で", `${where}: the snooze clock is named (got ${line.snoozeLabel})`);
   expect(line.colonGapEm <= 0.85, `${where}: the colon does not leave a wide gap (${line.colonGapEm}em)`);
   expect(!/^[（(「]/.test(line.whenText), `${where}: the deadline does not open with a bracket (got ${line.whenText})`);
@@ -314,16 +366,16 @@ function checkLine(line: LineProbe | null, where: string, action: "recommended" 
   expect(line.icons === 1 && line.iconFirst, `${where}: one small mark before the label (icons ${line.icons})`);
   expect(line.frameless && line.surfaceVsCard < 1.02, `${where}: no frame, fill or corners, so it does not look like an option button (surface ${line.surfaceVsCard})`);
   expect(line.bar >= 2, `${where}: a thin bar on the left (${line.bar}px)`);
-  const terminal = where.includes("terminal");
   expect(line.countdownSpaceEm <= 0.3, `${where}: "残り" and the number sit together (${line.countdownSpaceEm}em)`);
   if (terminal) expect(line.countdownSpaceEm <= 0.2, `${where}: monospace keeps the countdown gaps narrow too (${line.countdownSpaceEm}em)`);
-  else if (line.value.includes("「")) expect(line.bracketGapEm <= 0.65, `${where}: the bracket sits tight (${line.bracketGapEm}em)`);
+  if (line.value.includes("「")) expect(line.bracketGapEm <= 0.65, `${where}: the bracket sits tight (${line.bracketGapEm}em)`);
   if (action === "recommended") {
     expect(line.valueWeight >= 650, `${where}: going ahead is bold (weight ${line.valueWeight})`);
-    expect(line.barContrast >= 3, `${where}: the accent bar stands off the card (${line.barContrast})`);
+    expect(line.barChroma >= 40 && line.iconChroma >= 40, `${where}: the bar and the mark take the theme's accent hue (bar ${line.barChroma}, mark ${line.iconChroma})`);
   } else {
     expect(line.valueWeight < 600, `${where}: a stop stays quiet (weight ${line.valueWeight})`);
-    expect(line.barContrast < 3, `${where}: a stop's bar stays neutral and light (${line.barContrast})`);
+    // The theme's own grey: terminal's greys lean green (about 20), a hue is well above 40.
+    expect(line.barChroma <= 30, `${where}: a stop's bar stays grey (${line.barChroma})`);
     expect(line.valueVsHeading >= 1.3, `${where}: a stop is dimmer than the heading (${line.valueVsHeading})`);
   }
 }
@@ -488,7 +540,7 @@ try {
       line = await probeLine(page);
       checkLine(line, `T5 ${fixture.file} ${theme.name}`, fixture.action);
       colors.add(line.color);
-      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)} bar ${line.bar}px/${line.barContrast} numbers ${line.numbersVsText} (${line.numberWeight}/${line.unitWeight}) vsHeading ${line.valueVsHeading} colon ${line.colonGapEm}em bracket ${line.bracketGapEm}em 残り→数字 ${line.countdownSpaceEm}em`);
+      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)} bar ${line.bar}px/${line.barContrast}/chroma ${line.barChroma} mark ${line.iconChroma} numbers ${line.numbersVsText} (${line.numberWeight}/${line.unitWeight}) vsHeading ${line.valueVsHeading} colon ${line.colonGapEm}em bracket ${line.bracketGapEm}em 残り→数字 ${line.countdownSpaceEm}em 日付→時刻 ${line.dateTimeGapEm}em 時刻→まで ${line.timeKanaGapEm}em で→残 ${line.dotSpanEm}em label ${line.keyWeight}`);
       if (theme.name === "onair") headGap.set(fixture.file, await probeHeadGap(page));
       await shot(page, `${fixture.file}-${theme.name}-390.png`);
     }

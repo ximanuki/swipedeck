@@ -435,7 +435,10 @@ function timeoutLine(card: Card): HTMLElement | null {
     value.title = timeoutText(card.onTimeout, false);
   }
   head.append(mark, key, value);
-  const at = el("time", "tl-at", formatDeadline(card.expiresAt));
+  // The space between date and time is its own element so a monospace theme can narrow it (`.tl-gap`).
+  const at = el("time", "tl-at");
+  const [date, ...clock] = formatDeadline(card.expiresAt).split(" ");
+  at.append(date!, ...(clock.length ? [el("span", "tl-gap", " "), clock.join(" ")] : []));
   at.setAttribute("datetime", new Date(card.expiresAt).toISOString());
   const countdown = el("span", "card-countdown tl-left");
   countdown.setAttribute("data-testid", "card-countdown");
@@ -443,7 +446,8 @@ function timeoutLine(card: Card): HTMLElement | null {
   countdown.dataset.format = "units";
   updateCountdownBadge(countdown, card.expiresAt);
   const when = el("span", "tl-when");
-  if (ja) when.append(at, "まで", el("span", "tl-sep", "・"), countdown);
+  // A full-width middle dot, trimmed in CSS to the same space as between a number and a kana (`.tl-sep-ja`).
+  if (ja) when.append(at, "まで", el("span", "tl-sep tl-sep-ja", "・"), countdown);
   else when.append("until ", at, el("span", "tl-sep", " · "), countdown);
   line.append(head, when);
   return line;
