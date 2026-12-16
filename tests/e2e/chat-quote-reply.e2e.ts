@@ -202,7 +202,10 @@ async function cardShape(page: Page, id: string) {
     const c = copy.getBoundingClientRect();
     const feed = document.getElementById("agentFeed")!;
     const f = feed.getBoundingClientRect();
-    const seenTop = Math.max(c.top, f.top + feed.clientTop);
+    const feedTop = f.top + feed.clientTop;
+    // A bubble cut by the header is redrawn 10px under it with its own corners and top padding.
+    const redrawnTop = c.top < feedTop - 0.5;
+    const seenTop = redrawnTop ? feedTop + 10 : Math.max(c.top, feedTop);
     const seenBottom = Math.min(c.bottom, f.top + feed.clientTop + feed.clientHeight);
     const scrim = document.querySelector<HTMLElement>(".chat-msg-scrim")!;
     const h = scrim.getBoundingClientRect();
@@ -220,10 +223,17 @@ async function cardShape(page: Page, id: string) {
     const veil = getComputedStyle(dialog, "::backdrop").backgroundImage;
     const lift = (getComputedStyle(scrim).boxShadow.match(/rgba?\(/g) ?? []).length;
     const gaps = boxes.slice(1).map((r, i) => Math.round(r.top - boxes[i]!.bottom));
+    const meta = row.querySelector<HTMLElement>(".thread-meta");
+    const contentBottom = Math.max(c.bottom, ...Array.from(row.children)
+      .filter((el) => el !== copy && !el.classList.contains("thread-meta")).map((el) => el.getBoundingClientRect().bottom));
     const icons = items.map((b) => Math.round(b.querySelector("svg")!.getBoundingClientRect().width));
     return {
       side, stacked, iconLeft, rules, hole, coversBubble, capped, veil, lift, gaps, icons, sheet: Math.round(sheet), holeH: Math.round(h.height),
       menuOpen: dialog.dataset.menuOpen, overlap: menu.hasAttribute("data-overlap"),
+      redrawnTop, redrawnAttr: scrim.hasAttribute("data-redrawn-top"), holeTop: h.top, feedTop, holeRadius: getComputedStyle(scrim).borderTopLeftRadius,
+      metaHidden: meta ? getComputedStyle(meta).visibility === "hidden" : null, contentBottom, menuLeft: m.left, bubbleLeft: c.left, bubbleRight: c.right, menuRight: m.right,
+      // The card to the bubble (or its attachments), the same on either side.
+      cardGap: side === "below" ? m.top - contentBottom : side === "above" ? c.top - m.bottom : null,
       heights: boxes.map((r) => Math.round(r.height)), widths: boxes.map((r) => Math.round(r.width)),
       menuTop: m.top, rowBottom: row.getBoundingClientRect().bottom, bubbleTop: c.top, menuBottom: m.bottom,
       radius: getComputedStyle(menu).borderTopLeftRadius,
@@ -301,8 +311,9 @@ try {
       assert(shape.icons[0]! >= shape.icons[1]! * 1.15, "G1 reply arrow drawn larger " + detail);
       assert.equal(shape.overlap, false, "G1 no overlap " + detail);
       assert.equal(shape.coversBubble, false, "G1 card never covers the bubble " + detail);
-      if (shape.side === "below") assert(shape.menuTop >= shape.rowBottom, "G1 below the time line " + detail);
-      else assert.equal(shape.side, "above", "G1 side " + detail);
+      // Below: right under the bubble at the same distance as above; the row's own time line steps aside.
+      if (shape.side === "below") assert(shape.metaHidden === true && shape.cardGap! >= 4 && shape.cardGap! <= 8, "G1 just below the bubble " + detail);
+      else assert(shape.side === "above" && shape.cardGap! >= 4 && shape.cardGap! <= 8, "G1 side " + detail);
       pass("G1", `${shape.side} rows=${shape.heights.join("/")}`);
     }
     await screenshot(page, "qr01-390-dark-menu.png");
@@ -327,8 +338,9 @@ try {
       const dialog = document.getElementById("agentDialog")!;
       return { scrim: document.querySelector<HTMLElement>(".chat-msg-scrim")!.hidden, open: dialog.dataset.menuOpen ?? null,
         veil: /rgba?\(0, 0, 0, 0\)|transparent/.test(getComputedStyle(dialog, "::backdrop").backgroundImage),
-        lift: document.querySelector(".thread-line[data-menu-lift]") === null };
-    }), { scrim: true, open: null, veil: true, lift: true }, "G7 dim gone");
+        lift: document.querySelector(".thread-line[data-menu-lift]") === null,
+        meta: document.querySelector(".thread-line[data-menu-below]") === null };
+    }), { scrim: true, open: null, veil: true, lift: true, meta: true }, "G7 dim gone");
     pass("G7");
 
     // G6: an outside tap closes the menu, swallows the tap (no link, no dialog close).
@@ -738,7 +750,7 @@ try {
     // I1 / I3 / I4 on 390px: five placements inside the visual viewport.
     await page.locator("body[data-ready] #card .bot-chip").click();
     await page.locator(rowSel(M1)).waitFor();
-    for (const [label, id, edge] of [["first", "filler-0000", "start"], ["last", LAST, "center"], ["agent", M1, "center"], ["middle", "filler-0013", "center"], ["owner", OWNER_OLD, "center"], ["long", LONG, "center"]] as const) {
+    for (const [label, id, edge] of [["first", "filler-0000", "start"], ["last", LAST, "center"], ["agent", M1, "center"], ["middle", "filler-0013", "center"], ["owner", OWNER_OLD, "center"], ["long", LONG, "center"], ["longcut", LONG, "center"]] as const) {
       if (label === "first") {
         await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop = 0; });
         await page.waitForTimeout(220);
@@ -750,6 +762,11 @@ try {
         await hold(page, cdp, await pointIn(page, lastId), 470);
       } else {
         await center(page, id, edge);
+        if (label === "longcut") {
+          // Its top slides under the header.
+          await page.evaluate(() => { document.getElementById("agentFeed")!.scrollTop += 240; });
+          await page.waitForTimeout(220);
+        }
         await hold(page, cdp, await pointIn(page, id), 470);
       }
       await page.waitForTimeout(60);
@@ -778,19 +795,24 @@ try {
       if (side !== "over") assert.equal(shape.coversBubble, false, "I1 bubble stays clear " + label + " " + JSON.stringify(shape));
       if (label === "first" || label === "middle") {
         assert.equal(side, "below", "I1 below first " + label + " " + JSON.stringify(shape));
-        assert(shape.menuTop >= shape.rowBottom && shape.menuTop - shape.rowBottom <= 12, "I1 just below " + label + " " + JSON.stringify(shape));
+        assert(shape.metaHidden === true && shape.cardGap! >= 4 && shape.cardGap! <= 8, "I1 just below " + label + " " + JSON.stringify(shape));
       }
-      if (label === "last") assert.equal(side, "above", "I1 no room below " + JSON.stringify(shape));
-      if (label === "long") {
+      if (label === "last") assert(side === "above" && shape.cardGap! >= 4 && shape.cardGap! <= 8, "I1 no room below " + JSON.stringify(shape));
+      if (label === "long" || label === "longcut") {
         // Capped lift: the card goes above or below the brought-forward part, never on the words.
-        assert(side !== "over" && shape.capped && !shape.coversBubble, "I1 long " + JSON.stringify(shape));
+        assert(side !== "over" && shape.capped && !shape.coversBubble, "I1 " + label + " " + JSON.stringify(shape));
+        assert(shape.holeRadius !== "0px", "I1 " + label + " keeps its top corners " + JSON.stringify(shape));
+      }
+      if (label === "longcut") {
+        // Its top is under the header: redrawn 10px below it with the bubble's own corners and padding.
+        assert(shape.redrawnTop && shape.redrawnAttr && Math.abs(shape.holeTop - shape.feedTop - 10) < 1, "I1 longcut top " + JSON.stringify(shape));
       }
       await page.keyboard.press("Escape");
       const left = await page.evaluate(() => document.querySelectorAll("#agentFeed [data-menu-room]").length);
       assert.equal(left, 0, "P2-B5 room cleared " + label);
     }
     pass("I1");
-    pass("P2-B5", "no neighbour under the menu (first/last/agent/middle/owner/long)");
+    pass("P2-B5", "no neighbour under the menu (first/last/agent/middle/owner/long/longcut)");
     await replyTo(page, LONG);
     const lines = await page.evaluate(() => {
       const one = (el: Element) => { const cs = getComputedStyle(el); return el.getBoundingClientRect().height <= parseFloat(cs.lineHeight) * 1.2; };
@@ -863,6 +885,9 @@ try {
       await page.waitForTimeout(320);
       const settled = await cardShape(page, id);
       assert.equal(settled.coversBubble, false, "H1 motion placement " + id + " " + JSON.stringify(settled));
+      // The scaled bubble grows from its outer edge: it stays flush with the card's edge.
+      const flush = which === "agent" ? settled.bubbleLeft - settled.menuLeft : settled.menuRight - settled.bubbleRight;
+      assert(Math.abs(flush) < 1, "H1 flush edge " + which + " " + JSON.stringify(settled));
       if (which === "newest") assert.equal(settled.side, "above", "H1 motion above " + JSON.stringify(settled));
     }
     await page.keyboard.press("Escape");

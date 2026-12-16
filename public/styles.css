@@ -16127,10 +16127,32 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
 }
 #agentDialog .chat-msg-scrim[hidden] { display: none }
 /* A bubble taller than the cap is brought forward from its top and fades out at the cap. */
+#agentDialog .chat-msg-scrim {
+  --menu-clear: linear-gradient(transparent, transparent);
+  --menu-band-a: var(--menu-clear);
+  --menu-band-b: var(--menu-clear);
+  --menu-cut-a: var(--menu-clear);
+  --menu-cut-b: var(--menu-clear);
+  background: var(--menu-band-a), var(--menu-band-b), var(--menu-cut-a), var(--menu-cut-b);
+}
+/* A bubble whose top is under the header: its corners and top padding are redrawn TOP_INSET below
+   the header (the bubble's own fill over the sheet), and the sliced part above is covered. */
+#agentDialog .chat-msg-scrim[data-redrawn-top] {
+  --menu-band-a: linear-gradient(to bottom, var(--menu-bubble-bg) 0 var(--menu-bubble-pad), transparent calc(var(--menu-bubble-pad) + 22px));
+  --menu-band-b: linear-gradient(to bottom, var(--chat-bg) 0 var(--menu-bubble-pad), transparent calc(var(--menu-bubble-pad) + 22px));
+}
+#agentDialog .chat-msg-scrim[data-redrawn-top]::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: 100%;
+  height: var(--menu-above, 0px);
+  background: linear-gradient(var(--menu-scrim), var(--menu-scrim)), var(--chat-bg);
+}
 #agentDialog .chat-msg-scrim[data-capped] {
-  --menu-cut: linear-gradient(to bottom, transparent calc(100% - 64px), var(--menu-scrim)),
-    linear-gradient(to bottom, transparent calc(100% - 64px), var(--chat-bg));
-  background: var(--menu-cut);
+  --menu-cut-a: linear-gradient(to bottom, transparent calc(100% - 64px), var(--menu-scrim));
+  --menu-cut-b: linear-gradient(to bottom, transparent calc(100% - 64px), var(--chat-bg));
   /* No rim or drop here: their straight sides would stop dead where the bubble fades out. */
   box-shadow: 0 0 0 200vmax var(--menu-scrim);
 }
@@ -16436,6 +16458,12 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
 }
 #agentDialog .chat-quote-toast[data-show="true"] { opacity: 1; visibility: visible }
 
+#agentDialog .thread-line .thread-copy,
+#agentDialog .chat-msg-scrim { transform-origin: left center }
+#agentDialog .thread-line.out .thread-copy,
+#agentDialog .chat-msg-scrim[data-align="end"] { transform-origin: right center }
+/* A card right under the bubble: the row's own time line steps aside while it is open. */
+#agentDialog .thread-line.is-menu-target[data-menu-below] .thread-meta { visibility: hidden }
 /* The card grows out of the bubble's corner it hangs from; the dim fades in. Reduced motion: no entrance. */
 #agentDialog .chat-msg-menu[data-side="below"] { transform-origin: top left }
 #agentDialog .chat-msg-menu[data-side="below"][data-align="end"] { transform-origin: top right }
@@ -16449,7 +16477,8 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
     animation: chat-scrim-in .18s ease-out;
   }
   body:not([data-user-motion="off"]) #agentDialog::backdrop { transition: --menu-veil .18s ease-out }
-  /* Lift: a whole bubble grows slightly together with its cut-out; reduced motion keeps the shadow only. */
+  /* Lift: a whole bubble grows slightly together with its cut-out, from its outer edge (left for the
+     agent, right for the owner) so it stays flush with the card; reduced motion keeps the shadow only. */
   body:not([data-user-motion="off"]) #agentDialog .thread-line .thread-copy { transition: scale .2s cubic-bezier(.2, .8, .22, 1) }
   body:not([data-user-motion="off"]) #agentDialog .thread-line.is-menu-target[data-menu-lift="scale"] .thread-copy,
   body:not([data-user-motion="off"]) #agentDialog .chat-msg-scrim[data-lift="scale"] { scale: 1.025 }
