@@ -44,6 +44,9 @@ const LONG = "long-agent-01";
 const LONG_TEXT = "とても長い説明文です。".repeat(182).slice(0, 2000);
 const OWNER_OLD = "owner-old-001";
 const ATT_ONLY = "att-only-0001";
+// Short bubbles (narrower than the copy's width floor): an owner's "OK" and an agent's lone link.
+const SHORT_OK = "short-ok-0001";
+const LINK_ONLY = "link-only-001";
 const LAST = "last-agent-01";
 const ATT_ID = "0123456789abcdef0123456789abcdef";
 // Long Markdown (heading, paragraphs, list, code, table, quote) and a long right-to-left message.
@@ -66,6 +69,8 @@ const row = (id: string, role: "owner" | "agent", text: string, at: number, extr
 });
 const seed = [
   ...Array.from({ length: 24 }, (_, i) => row(`filler-${String(i).padStart(4, "0")}`, i % 2 ? "agent" : "owner", `メモ ${i + 1}: 進捗の共有です。`, yesterdayAt(7, i))),
+  row(SHORT_OK, "owner", "OK", yesterdayAt(7, 24)),
+  row(LINK_ONLY, "agent", "[ガイド](https://example.org/guide)", yesterdayAt(7, 25)),
   row(MD_LONG, "agent", MD_LONG_TEXT, yesterdayAt(7, 30)),
   row(RTL, "agent", RTL_TEXT, yesterdayAt(7, 35)),
   row(LINK, "agent", "参考は [ガイド](https://example.org/guide) です。", yesterdayAt(7, 40)),
@@ -1305,6 +1310,10 @@ try {
           }
         }
         const rect = (r: DOMRect) => ({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+        // The message above the pressed one (a short copy lifted in place never covers it).
+        let prev = bubble.closest(".thread-line")!.previousElementSibling;
+        while (prev && prev.getBoundingClientRect().height === 0) prev = prev.previousElementSibling;
+        const items = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]"));
         const shown = c ? lines.filter((l) => l.bottom <= c.bottom + 0.5) : [];
         return {
           previewed: !pv.hidden, coverHidden: cover.hidden, empty: scrim.hasAttribute("data-empty"),
@@ -1319,6 +1328,12 @@ try {
           cut: copy?.hasAttribute("data-cut") ?? false, mask: copy ? getComputedStyle(copy).maskImage : "",
           fade: copy ? parseFloat(copy.style.getPropertyValue("--menu-fade")) || 0 : 0,
           lineH: parseFloat(bs.lineHeight),
+          prevBottom: prev ? prev.getBoundingClientRect().bottom : -1,
+          // The width floor of a copy narrowed for the card: padding, border and 10em of words.
+          floor: ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((t, k) => t + parseFloat(bs[k as "paddingLeft"]), 0) + 10 * parseFloat(bs.fontSize),
+          compact: menu.hasAttribute("data-compact"), itemH: Math.min(...items.map((el) => el.getBoundingClientRect().height)),
+          scrollH: menu.scrollHeight, clientH: menu.clientHeight,
+          lastItem: items.length ? rect(items.at(-1)!.getBoundingClientRect()) : null, focusLast: document.activeElement === items.at(-1),
           radii: [ps.borderTopLeftRadius, ps.borderTopRightRadius, ps.borderBottomRightRadius, ps.borderBottomLeftRadius],
           holeRadii: [sc.borderTopLeftRadius, sc.borderTopRightRadius, sc.borderBottomRightRadius, sc.borderBottomLeftRadius],
           bubbleRadii: [bs.borderTopLeftRadius, bs.borderTopRightRadius, bs.borderBottomRightRadius, bs.borderBottomLeftRadius],
@@ -1326,8 +1341,9 @@ try {
       }, sel);
       await page.setViewportSize({ width: 852, height: 390 });
       await page.waitForTimeout(150);
-      for (const [id, long] of [[LONG, true], [MD_LONG, true], [M1, false], [OWNER_OLD, false]] as const) {
-        await releaseCheck(id, "852x390 " + id);
+      for (const [id, long] of [[LONG, true], [MD_LONG, true], [M1, false], [OWNER_OLD, false], [SHORT_OK, false], [LINK_ONLY, false]] as const) {
+        // A touch on a lone link is the link's own (pressed links are excluded): opened by its trigger only.
+        if (id !== LINK_ONLY) await releaseCheck(id, "852x390 " + id);
         await center(page, id);
         await openViaTrigger(page, id);
         await page.waitForTimeout(50);
@@ -1347,8 +1363,10 @@ try {
         }
         assert(ls.menu.left >= ls.dialog.left && ls.menu.right <= ls.dialog.right, "A5 card inside the sheet " + d);
         assert(ls.menu.top >= ls.feedTop - 0.5 && ls.menu.bottom <= ls.below + 0.5, "A5 card between the header and the composer " + d);
-        assert(Math.abs(ls.menu.top - (ls.box.top - ls.rim)) <= 1, "A5 card top-aligned with the copy " + d);
-        assert(ls.box.top - ls.rim >= ls.feedTop + 15.5 && ls.box.bottom + ls.rim <= ls.below - 15.5, "A5 copy between the margins " + d);
+        // Top-aligned with the copy's edge, moved only as far as needed to stay one gap above the composer.
+        const cardTop = Math.max(ls.feedTop, Math.min(ls.box.top - ls.rim, ls.below - 6 - (ls.menu.bottom - ls.menu.top)));
+        assert(Math.abs(ls.menu.top - cardTop) <= 1 && ls.menu.bottom <= ls.below - 6 + 1, "A5 card top-aligned with the copy, moved only as far as the composer needs " + d);
+        assert(ls.box.top - ls.rim >= ls.feedTop - 0.5 && ls.box.bottom + ls.rim <= ls.below + 0.5, "A5 copy between the header and the composer " + d);
         assert.deepEqual(ls.radii, ls.bubbleRadii, "A5 copy keeps the bubble's corners " + d);
         assert.deepEqual(ls.holeRadii, ls.bubbleRadii, "A5 cut-out keeps the bubble's corners " + d);
         // The real bubble's visible part is covered over its whole width (the copy may be narrower).
@@ -1356,32 +1374,61 @@ try {
         assert(Math.abs(ls.cover.top - Math.max(ls.bubble.top, ls.feedTop)) <= 0.5 && Math.abs(ls.cover.bottom - Math.min(ls.bubble.bottom, ls.feedBottom)) <= 0.5, "A5 cover on the bubble " + d);
         if (long) {
           // The full height: from the top margin, cut no more than a line short of the bottom margin.
-          assert(ls.box.top - ls.rim - ls.feedTop <= 18.5, "A5 long copy from the top margin " + d);
+          assert(ls.box.top - ls.rim - ls.feedTop <= 18.5 && ls.box.top - ls.rim - ls.feedTop >= 15.5, "A5 long copy from the top margin " + d);
           assert(ls.below - (ls.box.bottom + ls.rim) <= 18.5 + ls.lineH, "A5 long copy uses the height " + d);
           assert(ls.shownLines >= 2, "A5 at least two lines " + d);
           assert.equal(ls.sliced, 0, "A5 cut between lines " + d);
           assert(ls.cut && /gradient/.test(ls.mask) && ls.fade > 0 && ls.fade <= ls.lineH + 0.5, "A5 only the last line fades " + d);
-        } else assert(!ls.cut && ls.sliced === 0, "A5 a short copy whole " + d);
+        } else {
+          assert(!ls.cut && ls.sliced === 0, "A5 a short copy whole " + d);
+          // It fits between the header and the composer where it is: lifted in place, never over the
+          // message above it.
+          assert(Math.abs(ls.box.top - ls.bubble.top) <= 0.5, "A5 short copy lifted in place " + d);
+          assert(ls.box.top - ls.rim >= ls.prevBottom - 0.5, "A5 short copy off the message above " + d);
+        }
+        if (id === SHORT_OK || id === LINK_ONLY) {
+          // Narrower than the floor from the start: copied at its own width, never swapped for the centred card.
+          assert(ls.bubble.right - ls.bubble.left < ls.floor, "A5 bubble narrower than the floor " + d);
+          assert(Math.abs(ls.box.left - ls.bubble.left) <= 0.5 && Math.abs(ls.box.right - ls.bubble.right) <= 0.5, "A5 narrow copy keeps its width " + d);
+        }
         await page.keyboard.press("Escape");
       }
       // Too small even for a two-line copy: no copy, no cut-out; only the card, centred on the dim.
       await page.setViewportSize({ width: 852, height: 300 });
       await page.waitForTimeout(150);
-      for (const id of [LONG, M1, OWNER_OLD]) {
-        await center(page, id);
-        await openViaTrigger(page, id);
-        await page.waitForTimeout(50);
-        const ls = await sideways(rowSel(id));
-        const d = id + " 852x300 " + JSON.stringify(ls);
-        assert(!ls.previewed && ls.coverHidden && ls.empty, "A5 only the card " + d);
-        assert.equal(ls.side, "over", "A5 card over the dim " + d);
-        assert(Math.abs((ls.menu.left + ls.menu.right) / 2 - (ls.dialog.left + ls.dialog.right) / 2) <= 1, "A5 card centred " + d);
-        assert(ls.menu.top >= 0 && ls.menu.bottom <= ls.vh, "A5 card on screen " + d);
-        assert(ls.hole.right - ls.hole.left <= 0.5 && ls.hole.bottom - ls.hole.top <= 0.5, "A5 no cut-out " + d);
-        await page.keyboard.press("Escape");
+      // The compact card (44px rows) sits between the header's rule and the composer's frame; on a
+      // screen shorter still it scrolls inside itself, and the keyboard reaches its last row.
+      for (const [height, scrolls] of [[300, false], [250, true]] as const) {
+        await page.setViewportSize({ width: 852, height });
+        await page.waitForTimeout(150);
+        for (const id of [LONG, M1, OWNER_OLD, SHORT_OK]) {
+          await center(page, id);
+          await openViaTrigger(page, id);
+          await page.waitForTimeout(50);
+          if (scrolls) {
+            await page.keyboard.press("End");
+            await page.waitForTimeout(50);
+          }
+          const ls = await sideways(rowSel(id));
+          const d = id + " 852x" + height + " " + JSON.stringify(ls);
+          assert(!ls.previewed && ls.coverHidden && ls.empty, "A5 only the card " + d);
+          assert.equal(ls.side, "over", "A5 card over the dim " + d);
+          assert(Math.abs((ls.menu.left + ls.menu.right) / 2 - (ls.dialog.left + ls.dialog.right) / 2) <= 1, "A5 card centred " + d);
+          assert(ls.hole.right - ls.hole.left <= 0.5 && ls.hole.bottom - ls.hole.top <= 0.5, "A5 no cut-out " + d);
+          assert(ls.compact && ls.itemH >= 44 - 0.5, "A5 compact card, rows still 44px " + d);
+          assert(ls.menu.top >= ls.feedTop - 0.5 && ls.menu.bottom <= ls.below + 0.5, "A5 card off the header's rule and the composer's frame " + d);
+          assert(Math.abs((ls.menu.top + ls.menu.bottom) / 2 - (ls.feedTop + ls.below) / 2) <= 1, "A5 card centred between them " + d);
+          if (scrolls) {
+            assert(ls.scrollH > ls.clientH + 1, "A5 a card too tall scrolls " + d);
+            assert(ls.focusLast && ls.lastItem!.top >= ls.menu.top - 0.5 && ls.lastItem!.bottom <= ls.menu.bottom + 0.5, "A5 the last row scrolled into the card " + d);
+          } else assert(ls.scrollH <= ls.clientH + 1, "A5 the compact card fits whole " + d);
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(60);
+          assert.equal(await page.evaluate(() => document.getElementById("agentMsgMenu")!.hasAttribute("data-compact") || !!document.getElementById("agentMsgMenu")!.style.maxHeight), false, "A5 compact cleared on close " + d);
+        }
       }
       await page.setViewportSize({ width: 390, height: 852 });
-      pass("A5", "852x390: card beside the bubble (agent right, owner left), off the words, top-aligned with a first-words copy using the height (cut between lines, last line faded, corners kept); 852x300: only the card, centred; release runs nothing");
+      pass("A5", "852x390: card beside the bubble (agent right, owner left), off the words, top-aligned (moved only for the composer); long copies from the first words using the height (cut between lines, last line faded, corners kept); short ones lifted in place, narrow ones ('OK', a lone link) at their own width; 852x300: compact card centred between header and composer; 852x250: it scrolls; release runs nothing");
     }
     assert(landedOnCard > 0, "A1 at least one release landed on the card (the case that used to run an item) " + landedOnCard);
     await cdp.detach();

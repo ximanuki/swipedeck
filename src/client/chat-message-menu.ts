@@ -27,6 +27,10 @@ const PREVIEW_MIN_EM = 10;
 /** A preview keeps about the bubble's own side margin (16-18px) to the header and the composer. */
 const PREVIEW_INSET_MIN = 16;
 const PREVIEW_INSET_MAX = 18;
+/** The centred card keeps this much air to the header's rule and the composer's frame. */
+const CENTRED_GAP = 2;
+/** The compact card never gets shorter than one 44px row (plus its padding and border): it scrolls. */
+const CENTRED_MIN_HEIGHT = 52;
 
 /**
  * Pure placement used by the menu and its unit tests. All rects share one coordinate space.
@@ -289,6 +293,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
     menu.style.maxWidth = Math.max(120, bounds.right - bounds.left - 16) + "px";
     menu.style.left = "0px";
     menu.style.top = "0px";
+    // The full card is measured first; only the centred card is made compact (below).
+    menu.removeAttribute("data-compact");
+    menu.style.removeProperty("max-height");
     // Layout size, not getBoundingClientRect: the entrance animation scales the card while it opens.
     const size = { width: menu.offsetWidth, height: menu.offsetHeight };
     const align = row.classList.contains("out") ? "end" : "start";
@@ -351,10 +358,13 @@ export function createMessageMenu(o: MessageMenuOptions) {
         if (align === "start") right = Math.min(b.right, bounds.right - need);
         else left = Math.max(b.left, bounds.left + need);
         limit = Math.max(0, maxBottom - minTop - 2 * rim);
+        // The width floor only bounds a copy that had to be narrowed: a bubble already narrower
+        // than that (an "OK", a lone link) is copied at its own width.
         const minWidth = px(bcs.paddingLeft) + px(bcs.paddingRight) + px(bcs.borderLeftWidth) + px(bcs.borderRightWidth) + PREVIEW_MIN_EM * px(bcs.fontSize);
-        menuOnly = right - left < minWidth || limit < twoLines || size.height > below - view.top;
-        // The card's lowest top: inside the bottom margin when it fits there, else against the composer.
-        cardTopMax = Math.max(view.top, Math.min(maxBottom, below) - size.height);
+        const narrowed = right - left < b.right - b.left - 0.5;
+        menuOnly = (narrowed && right - left < minWidth) || limit < twoLines || size.height > below - view.top;
+        // The card's lowest top: one gap above the composer's frame.
+        cardTopMax = Math.max(view.top, below - MENU_GAP - size.height);
       }
       if (!menuOnly) {
         // The copy is laid out first, then cut on its own lines: Markdown blocks, quote frames and
@@ -375,9 +385,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
         const own = Math.max(minTop + rim, Math.min(b.top, maxBottom - rim - boxHeight));
         let top: number;
         if (sideways) {
-          // Beside the card: a cut copy fills the height from the top margin; a short one stays put
-          // unless the card, top-aligned with it, would then run into the composer.
-          top = cutAt > 0 ? minTop + rim : Math.max(minTop + rim, Math.min(own, cardTopMax + rim));
+          // Beside the card: a cut copy fills the height from the top margin; a short one is lifted
+          // where it is when it fits between the header and the composer (never over its
+          // neighbours), else brought just inside the margins. The card moves, not the copy.
+          const inPlace = b.top - rim >= view.top - 0.5 && b.top + boxHeight + rim <= below + 0.5;
+          top = cutAt > 0 ? minTop + rim : inPlace ? b.top : own;
         } else {
           // A copy that fits stays near its own place when the card still fits beside it. A cut one
           // (or one with no room for the card where it is) and its card form one group, centred
@@ -411,10 +423,16 @@ export function createMessageMenu(o: MessageMenuOptions) {
     };
     let placed: MenuPlacement;
     if (menuOnly) {
+      // Compact rows (44px, the tap-target floor) and tighter padding, centred between the header's
+      // rule and the composer's frame; still too tall, the card scrolls inside itself.
+      menu.toggleAttribute("data-compact", true);
+      menu.style.maxHeight = Math.max(CENTRED_MIN_HEIGHT, below - view.top - 2 * CENTRED_GAP) + "px";
+      size.width = menu.offsetWidth;
+      size.height = menu.offsetHeight;
       const top = (view.top + below - size.height) / 2;
       placed = {
         left: (bounds.left + bounds.right - size.width) / 2,
-        top: Math.round(Math.max(bounds.top + 8, Math.min(top, bounds.bottom - 8 - size.height))),
+        top: Math.round(Math.max(bounds.top, Math.min(top, bounds.bottom - size.height))),
         side: "over",
       };
       // Nothing is cut out of the dim: a point at the card's centre casts it over the whole sheet.
@@ -422,9 +440,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
       const cy = placed.top + size.height / 2;
       hole = { left: cx, right: cx, top: cy, bottom: cy };
     } else if (sideways) {
-      // Top-aligned with the copy, kept between the header and the composer.
       placed = {
         left: align === "start" ? seen.right + MENU_GAP : seen.left - MENU_GAP - size.width,
+        // Top-aligned with the copy's edge; moved only as far as the composer needs.
         top: Math.round(Math.max(view.top, Math.min(seen.top, cardTopMax))),
         side: "beside",
       };
@@ -689,6 +707,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
     anchorPointer = undefined;
     clearRoom();
     menu.hidden = true;
+    menu.removeAttribute("data-compact");
+    menu.style.removeProperty("max-height");
     scrim.hidden = true;
     cover.hidden = true;
     preview.hidden = true;

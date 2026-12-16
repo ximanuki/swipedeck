@@ -16274,6 +16274,16 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   outline: 2px solid var(--quote-rule);
   outline-offset: -2px;
 }
+/* The centred card on a screen too short for the full one (a phone on its side with little height):
+   44px rows (the tap-target floor), tighter padding and group gap; past its max-height it scrolls. */
+#agentDialog .chat-msg-menu[data-compact] {
+  padding: 3px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#agentDialog .chat-msg-menu[data-compact] .chat-msg-menu-item { min-height: 44px; flex: none }
+#agentDialog .chat-msg-menu[data-compact] .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item { margin-top: 3px }
+#agentDialog .chat-msg-menu[data-compact] .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item::before { top: -2px }
 
 /* ---- keyboard trigger: invisible until reached with the keyboard ---- */
 #agentDialog .thread-actions-trigger {
