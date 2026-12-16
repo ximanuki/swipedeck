@@ -22,11 +22,27 @@ const IGNORABLE_RE = /[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB]/u;
 const EMOJI_RE = /\p{Emoji}/u;
 const PICTO_RE = /\p{Extended_Pictographic}/u;
 const SKIN_TONE_RE = /[\u{1F3FB}-\u{1F3FF}]/u;
+const IVS_RE = /[\u{E0100}-\u{E01EF}]/u;
+const HAN_RE = /\p{Script=Han}/u;
+const LETTER_RE = /\p{L}/u;
+const MARK_RE = /\p{M}/u;
+const ZWNJ_SCRIPT_RE =
+  /[\p{Script_Extensions=Arabic}\p{Script_Extensions=Syriac}\p{Script_Extensions=Devanagari}\p{Script_Extensions=Bengali}\p{Script_Extensions=Gurmukhi}\p{Script_Extensions=Gujarati}\p{Script_Extensions=Oriya}\p{Script_Extensions=Tamil}\p{Script_Extensions=Telugu}\p{Script_Extensions=Kannada}\p{Script_Extensions=Malayalam}\p{Script_Extensions=Sinhala}]/u;
+const BLACK_FLAG = "\u{1F3F4}";
+/**
+ * The only tag sequences kept after 🏴: England, Scotland, Wales (the RGI subdivision flags), with
+ * their CANCEL TAG. An open "any tag letters" rule would let hidden words ride behind a black flag.
+ */
+const FLAG_TAG_SEQUENCES = ["gbeng", "gbsct", "gbwls"].map(
+  (code) => String.fromCodePoint(...Array.from(code, (ch) => 0xe0000 + ch.charCodeAt(0)), 0xe007f),
+);
 
 /**
- * Drops default-ignorable code points. Emoji keep their own glue so they still render: VS15 / VS16
- * right after an emoji, and a ZWJ only between two pictographs (👨‍👩‍👧). No lookbehind, so the
- * shared module still parses on older mobile browsers.
+ * Drops default-ignorable code points, except where they are needed to compose the right glyphs:
+ * VS15 / VS16 right after an emoji, a ZWJ between two pictographs (👨‍👩‍👧), an ideographic variation
+ * selector right after a Han character (葛󠄀), the tag sequence of a known subdivision flag (🏴󠁧󠁢󠁳󠁣󠁴󠁿), and a
+ * ZWNJ between an Arabic / Indic letter or mark and an Arabic / Indic letter (می‌خواهم). No
+ * lookbehind, so the shared module still parses on older mobile browsers.
  */
 function stripInvisible(value: string): string {
   if (!IGNORABLE_RE.test(value)) return value;
@@ -35,11 +51,24 @@ function stripInvisible(value: string): string {
   let last = "";
   for (let i = 0; i < points.length; i++) {
     const c = points[i]!;
+    if (c === BLACK_FLAG) {
+      const tags = points.slice(i + 1, i + 7).join("");
+      if (FLAG_TAG_SEQUENCES.includes(tags)) {
+        out += c + tags;
+        last = c;
+        i += 6;
+        continue;
+      }
+    }
     if (IGNORABLE_RE.test(c)) {
+      const next = points[i + 1] ?? "";
       const keep =
         ((c === "\uFE0E" || c === "\uFE0F") && last !== "" && EMOJI_RE.test(last)) ||
         (c === "\u200D" && (PICTO_RE.test(last) || SKIN_TONE_RE.test(last) || last === "\uFE0F") &&
-          PICTO_RE.test(points[i + 1] ?? ""));
+          PICTO_RE.test(next)) ||
+        (IVS_RE.test(c) && HAN_RE.test(last)) ||
+        (c === "\u200C" && (LETTER_RE.test(last) || MARK_RE.test(last)) && ZWNJ_SCRIPT_RE.test(last) &&
+          LETTER_RE.test(next) && ZWNJ_SCRIPT_RE.test(next));
       if (!keep) continue;
     }
     out += c;
@@ -60,7 +89,8 @@ function plainLine(value: string): string {
 function cutCodePoints(value: string, max: number): string {
   const points = Array.from(value);
   if (points.length <= max) return value;
-  return points.slice(0, max).join("").trimEnd() + ELLIPSIS;
+  // The cut can split a flag's tag sequence or leave a joiner without its right-hand side.
+  return stripInvisible(points.slice(0, max).join("")).trimEnd() + ELLIPSIS;
 }
 
 /** §3.1 step 2: drop Markdown presentation marks, keep the words. */

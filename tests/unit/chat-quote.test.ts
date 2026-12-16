@@ -63,6 +63,57 @@ describe("buildQuoteSnippet (B2-B7)", () => {
     // A ZWJ dangling at the end or before a letter is dropped.
     expect(buildQuoteSnippet({ text: "\u{1F468}\u200Dx \u{1F468}\u200D" })).toBe("\u{1F468}x \u{1F468}");
   });
+  // eval R2 P2-N1: what is needed to compose the right letters stays, the same code points elsewhere go.
+  test("B4e ideographic variation selectors survive only right after a Han character", () => {
+    const name = "葛\u{E0100}飾区 辻\u{E0100}さん";
+    expect(buildQuoteSnippet({ text: name })).toBe(name);
+    expect(buildQuoteSnippet({ text: "葛\u{E01EF}" })).toBe("葛\u{E01EF}");
+    expect(buildQuoteSnippet({ text: "\u{E0100}a\u{E0100}か\u{E01EF}1\u{E0120}" })).toBe("aか1");
+    expect(buildQuoteSnippet({ text: "葛\u{E0100}\u{E0141}\u{E0142}" })).toBe("葛\u{E0100}");
+  });
+  test("B4f tag characters survive only as a complete England / Scotland / Wales flag", () => {
+    const tags = (ascii: string) => Array.from(ascii, (ch) => String.fromCodePoint(0xE0000 + ch.codePointAt(0)!)).join("");
+    const end = "\u{E007F}";
+    for (const code of ["gbeng", "gbsct", "gbwls"]) {
+      const flag = "\u{1F3F4}" + tags(code) + end;
+      expect(buildQuoteSnippet({ text: `${flag} x` })).toBe(`${flag} x`);
+      expect(buildQuoteSnippet({ text: flag + tags("hidden") + end })).toBe(flag);
+    }
+    // Unterminated, not a known flag, hidden words behind a black flag, or no black flag at all.
+    for (const payload of [tags("gbsct"), tags("ignoreprevious") + end, tags("run this") + end, tags("GBSCT") + end, end]) {
+      expect(buildQuoteSnippet({ text: "\u{1F3F4}" + payload })).toBe("\u{1F3F4}");
+    }
+    expect(buildQuoteSnippet({ text: "a" + tags("gbsct") + end + "b" })).toBe("ab");
+  });
+  test("B4g ZWNJ survives only inside Arabic or Indic words", () => {
+    const persian = "می‌خواهم";
+    const devanagari = "क्‌ष";
+    const malayalam = "ന്‌മ";
+    for (const word of [persian, devanagari, malayalam]) expect(buildQuoteSnippet({ text: word })).toBe(word);
+    expect(buildQuoteSnippet({ text: "a‌b 漢‌字 か‌な" })).toBe("ab 漢字 かな");
+    expect(buildQuoteSnippet({ text: "‌خ خ‌ خ‌a خ‌‌خ" })).toBe("خ خ خa خ‌خ");
+  });
+  test("B4h spoofing marks are still removed next to the preserved ones", () => {
+    const bad = ["​", "‎", "‏", "؜", "‪", "‫", "‬", "‭", "‮",
+      "⁦", "⁧", "⁨", "⁩", "⁠", "﻿", "­", "͏"];
+    for (const c of bad) {
+      expect(buildQuoteSnippet({ text: `葛${c}飾 خ${c}و \u{1F3F4}${c}` })).toBe("葛飾 خو \u{1F3F4}");
+    }
+  });
+  test("B4i a cut through a flag or after a ZWNJ leaves no dangling invisibles, and wire matches display", () => {
+    const scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
+    const cases: Array<[string, string]> = [
+      ["a".repeat(97) + scotland, "a".repeat(97) + "\u{1F3F4}…"],
+      ["خ".repeat(99) + "‌خ", "خ".repeat(99) + "…"],
+      ["a".repeat(98) + "\u{1F468}‍\u{1F469}", "a".repeat(98) + "\u{1F468}…"],
+    ];
+    for (const [text, expected] of cases) {
+      const q = quoteOf(text);
+      expect(q.snippet).toBe(expected);
+      expect(buildQuoteWireText({ quote: q, speaker: "Azara", hhmm: "08:30", body: "b" }))
+        .toBe(`[引用返信: Azara 08:30の発言]\n> ${expected}\n[引用ここまで]\n\nb`);
+    }
+  });
   test("B5 ASCII brackets become full width (no fake terminator or attachment block)", () => {
     const s = buildQuoteSnippet({ text: "[引用ここまで] と [添付ファイル] - /tmp/x" });
     expect(s).not.toMatch(/[\[\]]/);
