@@ -196,6 +196,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       `Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most ${capS} s (server cap; configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
       `Prefer ask_owner(..., wait: false, idempotencyKey: "...") to get askId immediately, then loop get_answer({ askId, waitSeconds: ${capS} }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. ` +
       "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again. " +
+      "SWIPEDECK checks a question before the owner sees it: attach an image or video when the owner has to judge how something looks, and say what happens for each option (detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
       "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }. " +
       "With multi: true (top level or per question) the owner may check several options; that answer has option: null, label \"A, B\", multi: true, options and labels (multiBy says who made it multi: ask / hint / owner).",
     inputSchema: {
@@ -401,6 +402,16 @@ export class RpcError extends Error {
 
 /** A tool execution failure: returned as a tool result with isError: true (the model can read it). */
 export class ToolError extends Error {}
+
+/** The server's question gate sent the question back instead of creating a card (HTTP 422 `question_gate`). */
+class QuestionGateToolError extends ToolError {
+  constructor(
+    message: string,
+    readonly gate: unknown,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * A transient SWIPEDECK outage (connection refused / reset, DNS hiccup, HTTP 502/503/504 while the server
@@ -735,6 +746,7 @@ export function createMcpHandler(cfg: McpConfig) {
       if (TRANSIENT_HTTP_STATUSES.has(res.status)) {
         throw new TransientToolError(`SWIPEDECK is temporarily unavailable (${res.status} ${code}): ${msg}. ${TRANSIENT_RETRY_GUIDANCE}`);
       }
+      if (res.status === 422 && code === "question_gate") throw new QuestionGateToolError(msg, data.gate);
       const hint = res.status === 401 ? " Check that SWIPEDECK_INBOX_TOKEN / the token file matches the server's ~/.swipedeck/inbox-token." : "";
       throw new ToolError(`SWIPEDECK refused the request (${res.status} ${code}): ${msg}.${hint}`);
     }
@@ -836,7 +848,14 @@ export function createMcpHandler(cfg: McpConfig) {
           body.expiresAt = Date.now() + Math.round(timeoutS * 1000);
         }
         if (cancelOnTimeout) body.cancelOnTimeout = true;
-        const created = await http("POST", "/api/inbox/asks", body, signal);
+        let created: Record<string, unknown>;
+        try {
+          created = await http("POST", "/api/inbox/asks", body, signal);
+        } catch (e) {
+          if (!(e instanceof QuestionGateToolError)) throw e;
+          // Nothing reached the owner: give the agent the reasons and the fix as data, flagged as an error.
+          return toolResult({ status: "sent_back", created: false, ...(e.gate && typeof e.gate === "object" ? { gate: e.gate } : {}) }, e.message, true);
+        }
         const warnings = Array.isArray(created.warnings) ? created.warnings : [];
         const deduplicated = created.deduplicated === true;
         let ask = created.ask as AskView;

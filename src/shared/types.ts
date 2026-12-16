@@ -220,6 +220,19 @@ export interface Card {
   chatRef?: string;
   /** Epoch ms after which the asking agent stops waiting (live countdown on the card). */
   expiresAt?: number;
+  /** Question-gate rules this question still trips: it is shown anyway, with a quiet notice. */
+  gateNotice?: Array<"visual_without_media" | "options_without_outcomes">;
+}
+
+/** `GET` / `PUT /api/question-gate`: the switch and how often it has acted. */
+export interface QuestionGateResponse {
+  ok: true;
+  enabled: boolean;
+  stats: {
+    bounced: number;
+    shownWithNotice: number;
+    byRule: Record<"visual_without_media" | "options_without_outcomes", number>;
+  };
 }
 
 export type LedState = "needs-you" | "in-progress" | "idle" | "paused";

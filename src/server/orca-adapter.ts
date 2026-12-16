@@ -28,6 +28,8 @@ import {
   type ClarifyRequest,
 } from "./card-core";
 import type { ResolvedChatAttachment } from "./chat-attachments";
+import { formatGateBounceMessage, orcaGateInput, type QuestionGate } from "./question-gate";
+import type { GateFinding, GateInput } from "../shared/question-gate";
 import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, MediaAsset, RunMode, SummaryActiveWork } from "../shared/types";
 
 // Re-exported so existing imports from "./orca-adapter" keep working after the pure helpers moved to card-core.ts.
@@ -371,6 +373,37 @@ export function chatReference(bot: string, chatId: string): string {
   return createHash("sha256").update(JSON.stringify([bot, chatId])).digest("hex").slice(0, 32);
 }
 
+/** True when anything was attached to the current turn, including files the media policy refuses. */
+export function turnHasAttachment(events: RawEvent[] | undefined, targetEventId: string): boolean {
+  const list = events ?? [];
+  const askIdx = list.findIndex((ev) => ev.id === targetEventId);
+  if (askIdx < 0) return false;
+  for (let i = askIdx; i >= 0; i--) {
+    const ev = list[i]!;
+    if (i < askIdx && isCycleBoundary(ev)) break;
+    if ((ev.data?.images?.length ?? 0) > 0 || (ev.data?.files?.length ?? 0) > 0 || extractInlineMediaPaths(ev).length > 0) return true;
+  }
+  return false;
+}
+
+/** What the question gate needs to know about a pending ask (null: nothing to judge). */
+interface GateProbe {
+  ask: string;
+  askedAt: number | undefined;
+  input: () => GateInput;
+}
+
+function gateProbe(card: Card, events: RawEvent[]): GateProbe | null {
+  const pending = findPendingAsk(events);
+  if (!pending || pending.eventId !== card.eventId) return null;
+  const questions = pending.ask.questions ?? [];
+  return {
+    ask: pending.eventId,
+    askedAt: events.find((ev) => ev.id === pending.eventId)?.at,
+    input: () => orcaGateInput(card, questions.slice(0, 8), [pending.ask.context ?? "", pending.text ?? ""], turnHasAttachment(events, pending.eventId)),
+  };
+}
+
 export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[] | undefined, register: RegisterMedia): Card {
   const number = Number(item.number);
   // A bot that received a SWIPEDECK answer moves the item to in-progress; Orca never marks
@@ -484,6 +517,8 @@ export interface AdapterOptions {
   botsTtlMs?: number;
   /** `--from` sender handle (default: SWIPEDECK_ORCA_FROM, then DEFAULT_ORCA_FROM). */
   from?: string;
+  /** Holds incomplete questions back and hands them back to their bot. Absent: every question is shown. */
+  gate?: QuestionGate;
 }
 
 function cloneBotStatus(bot: BotStatus): BotStatus {
@@ -519,6 +554,9 @@ export class OrcaAdapter {
   readonly botsTtlMs: number;
   /** Sender handle passed as `--from`. Never taken from ORCA_TERMINAL_HANDLE (self-send would be rejected). */
   readonly sender: string;
+  private readonly gate: QuestionGate | undefined;
+  /** Bounce hand-offs still in flight (see `gateSettled`). */
+  private readonly gateSends = new Set<Promise<void>>();
 
   constructor(
     private runner: Runner,
@@ -526,6 +564,7 @@ export class OrcaAdapter {
     opts: AdapterOptions = {},
   ) {
     this.now = opts.now ?? Date.now;
+    this.gate = opts.gate;
     const envTtl = Number(process.env.SWIPEDECK_SENT_TTL_MS);
     this.sentTtlMs = opts.sentTtlMs ?? (Number.isFinite(envTtl) && envTtl >= 0 && process.env.SWIPEDECK_SENT_TTL_MS ? envTtl : SENT_TTL_MS);
     this.activeWorkTtlMs = opts.activeWorkTtlMs ?? ACTIVE_WORK_TTL_MS;
@@ -825,12 +864,21 @@ export class OrcaAdapter {
       const { bot, it, n } = task.job;
       try {
         const shown = await this.fetchItemWithEvents(n);
-        return { card: mapItemToCard(bot.name, shown.item ?? it, shown.events, this.register), error: null as string | null };
+        const card = mapItemToCard(bot.name, shown.item ?? it, shown.events, this.register);
+        return { card, error: null as string | null, probe: this.gate ? gateProbe(card, shown.events ?? []) : null };
       } catch (e) {
         return { card: mapItemToCard(bot.name, it, [], this.register), error: `${bot.name}#${n}: ${(e as Error).message}` };
       }
     });
-    const shownItems = stage2Results.slice(0, jobs.length) as Array<{ card: Card; error: string | null }>;
+    const shownItems = stage2Results.slice(0, jobs.length) as Array<{ card: Card; error: string | null; probe?: GateProbe | null }>;
+    // Questions held back by the gate are not waiting on the owner, so they leave the bot's count too.
+    const held = new Set<string>();
+    for (const [j, r] of shownItems.entries()) {
+      if (!r.probe || !this.applyGate(r.card, r.probe)) continue;
+      held.add(r.card.id);
+      const bot = jobs[j]!.bot;
+      bot.needsYou = Math.max(0, bot.needsYou - 1);
+    }
     for (const bot of bots) {
       this.applyBotActivity(bot, psMap, workListMap.get(bot.name) ?? null);
     }
@@ -856,7 +904,7 @@ export class OrcaAdapter {
         if (!present.has(id) && listed.has(bot)) this.sent.delete(id);
       }
     }
-    const shown = all.filter((c) => !this.isSuppressed(c));
+    const shown = all.filter((c) => !this.isSuppressed(c) && !held.has(c.id));
     // Only the newest read replaces the answer-target cache (a slow older read must not resurrect a
     // card that already left "Needs you").
     if (newest) {
@@ -866,6 +914,49 @@ export class OrcaAdapter {
     }
     // A newer read already applied: answer with that fresher cache instead of this stale snapshot.
     return { bots, cards: [...this.cards.values()].filter((c) => !this.isSuppressed(c)), errors, awaitingBot: this.sent.size };
+  }
+
+  /** Applies the gate to one freshly read card. True: keep it off the owner's screen. */
+  private applyGate(card: Card, probe: GateProbe): boolean {
+    const gate = this.gate;
+    if (!gate || this.isSuppressed(card)) return false;
+    let verdict;
+    try {
+      verdict = gate.checkOrca({ bot: card.botName, item: card.itemNumber, ...probe });
+    } catch {
+      return false;
+    }
+    if (verdict.action === "show") {
+      if (verdict.notice?.length) card.gateNotice = verdict.notice;
+      return false;
+    }
+    if (verdict.action === "bounce") {
+      const job: Promise<void> = this.sendGateBounce(gate, card, probe, verdict.findings).finally(() => {
+        this.gateSends.delete(job);
+      });
+      this.gateSends.add(job);
+    }
+    return true;
+  }
+
+  private async sendGateBounce(gate: QuestionGate, card: Card, probe: GateProbe, findings: readonly GateFinding[]): Promise<void> {
+    try {
+      if (!this.liveBots.has(card.botName)) throw new DispatchError("unknown_bot", "bot is not in the live bot list");
+      const { subject, body } = formatGateBounceMessage(card, findings, probe.input().questions);
+      await this.assertLive(card);
+      await this.send(card.botName, card.itemNumber, subject, body);
+      gate.markSend(probe.ask, true);
+    } catch (e) {
+      // `send_unknown` may have been delivered, and `stale_target` means the question is gone anyway.
+      // Everything else definitely did not reach the bot: the next read shows the question.
+      const code = e instanceof DispatchError ? e.code : "";
+      gate.markSend(probe.ask, code === "send_unknown" || code === "stale_target");
+    }
+  }
+
+  /** Resolves once every bounce hand-off started so far has finished (tests). */
+  async gateSettled(): Promise<void> {
+    while (this.gateSends.size) await Promise.all([...this.gateSends]);
   }
 
   /** The cached card a payload points at (read only; used for the answer history). */
@@ -959,7 +1050,9 @@ export class OrcaAdapter {
       this.activeWorkCache = null;
       this.notifyBotsInvalidated();
     }
-    return createHash("sha256").update(JSON.stringify([parts, motionParts])).digest("hex").slice(0, 32);
+    // A question the gate releases (timeout, failed bounce, switch off) changes the deck without any Orca change.
+    const gatePart = this.gate ? [this.gate.enabled, this.gate.releasedCount()] : [];
+    return createHash("sha256").update(JSON.stringify([parts, motionParts, ...gatePart])).digest("hex").slice(0, 32);
   }
 
   /** Validates bot/item against the live allowlist and the server-side card cache. */

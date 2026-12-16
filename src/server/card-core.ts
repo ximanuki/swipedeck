@@ -220,7 +220,7 @@ export const DIRECTIVE_SUMMARY_MAX = 80;
  * same ask is not shown to the owner again. The summary is put inside single quotes in a shell
  * command, so quotes and line breaks are removed and the length is capped.
  */
-export type DirectiveKind = "answer" | "comment" | "clarify";
+export type DirectiveKind = "answer" | "comment" | "clarify" | "gate";
 
 /** Removes what could break out of single quotes or a Markdown inline code span, and caps the length. */
 function safeSummary(summary: string): string {
@@ -241,11 +241,13 @@ export function clearDirective(itemNumber: number, summary: string, kind: Direct
     answer: `これはオーナーからの #${n} に対する正式な回答です。まず最優先で §1 の確認待ち（needs-you）を解除してください（まだ完了していない別の問い・残作業がなければ進行中または完了処理へ）。`,
     comment: `これはオーナーからの #${n} に対するコメント・補足です。まず最優先で §1 の確認待ち（needs-you）を解除して（--status in-progress）内容を確認してください。`,
     clarify: `これはオーナーからの #${n} に対する言い直し依頼です（まだ決定していません）。まず確認待ち（needs-you）を一度解除（--status in-progress）してから、分かりやすく書き直した問いを新しいイベントで出し直してください。`,
+    gate: `これは SWIPEDECK の自動チェックからの #${n} の差し戻しです（オーナーの回答ではありません）。まず確認待ち（needs-you）を一度解除（--status in-progress）してから、上の直し方どおりに直した問いを新しいイベントで出し直してください。`,
   };
   const prefix: Record<DirectiveKind, string> = {
     answer: "SWIPEDECK から回答",
     comment: "SWIPEDECK からコメント",
     clarify: "SWIPEDECK から分からん依頼",
+    gate: "SWIPEDECK から差し戻し",
   };
   return [
     "【受信 Bot への最優先手順】",
@@ -255,7 +257,16 @@ export function clearDirective(itemNumber: number, summary: string, kind: Direct
   ].join("\n");
 }
 
-export function machineLine(line: SwipeDeckLine): string {
+/** Machine line of a question-gate bounce: no answers, only which rules held the ask back. */
+export interface SwipeDeckGateLine {
+  v: 1;
+  item: number;
+  ask: string | null;
+  kind: "gate";
+  rules: string[];
+}
+
+export function machineLine(line: SwipeDeckLine | SwipeDeckGateLine): string {
   return `swipedeck: ${JSON.stringify(line)}`;
 }
 

@@ -259,6 +259,8 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_DATA_DIR` | `~/.swipedeck` | Unified state directory (`0700`) for `config.env`, `inbox.json`, `inbox-token`, `history.json`, and `lexicon.md`. |
 | `SWIPEDECK_CONFIG_ENV` | `<data dir>/config.env` | Override path for `config.env` (absolute, regular non-symlink file, `≤ 64 KiB`, outside credential dirs). |
 | `SWIPEDECK_PROVIDERS` | `auto` | Card sources: `auto` (inbox always, Orca when CLI is installed), `all`, `orca`, or `inbox`. |
+| `SWIPEDECK_QUESTION_GATE` | `on` | Initial position of the question gate switch (`off` to start disabled). After that the value saved from Settings wins. See [ASKING.md §9](ASKING.md#9-問いの自動チェック差し戻し). |
+| `SWIPEDECK_QUESTION_GATE_STORE` | `<data dir>/question-gate.json` | Question gate state (switch, per-question decisions, counters). The block log is `question-gate-events.jsonl` next to it. |
 | `SWIPEDECK_INBOX_STORE` | `<data dir>/inbox.json` | Inbox store (`0600`, atomic temp file + `rename`). |
 | `SWIPEDECK_INBOX_TOKEN` / `SWIPEDECK_INBOX_TOKEN_FILE` | `<data dir>/inbox-token` | Bearer token for `/api/inbox/*` and `/mcp`. Env value must be `≥ 32` chars with no whitespace/control chars; file is minted (256-bit, `0600`) on first start. |
 | `SWIPEDECK_AGENT_NAME` | `Agent` | Default display name for inbox / MCP asks that omit `agent`. |
