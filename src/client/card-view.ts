@@ -399,10 +399,11 @@ export function timeoutText(timeout: NonNullable<Card["onTimeout"]>): string {
 }
 
 /**
- * One line right under the decision, read as one sentence that wraps from the left:
- * "If no reply: <default> (12/18 10:00 · 1h 59m left)". It carries the card's countdown, so a card with
- * `onTimeout` shows its deadline here instead of beside the agent name. Going ahead on the recommended
- * option is marked; a stop stays quiet.
+ * One line right under the decision: "If no reply: <default>" then "12/18 10:00 まで・残り 1時間 59分".
+ * The two parts are flex items, so the deadline either follows on the same row or starts the next row
+ * flush left (no opening bracket, no gap at the start of a row). It carries the card's countdown, so a
+ * card with `onTimeout` shows its deadline here instead of beside the agent name. Going ahead on the
+ * recommended option is marked; a stop stays quiet.
  */
 function timeoutLine(card: Card): HTMLElement | null {
   if (!card.onTimeout || typeof card.expiresAt !== "number" || !Number.isFinite(card.expiresAt)) return null;
@@ -410,9 +411,11 @@ function timeoutLine(card: Card): HTMLElement | null {
   const line = el("p", "timeout-line");
   line.setAttribute("data-testid", "card-on-timeout");
   line.dataset.action = card.onTimeout.action;
-  const value = el("span", "tl-v");
-  if (card.onTimeout.action === "recommended") value.appendChild(icon("swipeRight"));
-  value.appendChild(el("span", "", timeoutText(card.onTimeout)));
+  const key = el("span", "tl-k", t("card.onTimeout"));
+  // A narrow colon in both languages: a full-width one keeps its own trailing space in most system fonts.
+  key.appendChild(el("span", "tl-colon", ":"));
+  const head = el("span", "tl-head");
+  head.append(key, el("span", "tl-v", timeoutText(card.onTimeout)));
   const at = el("time", "tl-at", formatDeadline(card.expiresAt));
   at.setAttribute("datetime", new Date(card.expiresAt).toISOString());
   const countdown = el("span", "card-countdown tl-left");
@@ -421,8 +424,9 @@ function timeoutLine(card: Card): HTMLElement | null {
   countdown.dataset.format = "units";
   updateCountdownBadge(countdown, card.expiresAt);
   const when = el("span", "tl-when");
-  when.append(ja ? "（" : " (", at, el("span", "tl-sep", ja ? "・" : " · "), countdown, ja ? "）" : ")");
-  line.append(el("span", "tl-k", `${t("card.onTimeout")}${ja ? "：" : ":"}`), value, when);
+  if (ja) when.append(at, "まで", el("span", "tl-sep", "・"), countdown);
+  else when.append("until ", at, el("span", "tl-sep", " · "), countdown);
+  line.append(head, when);
   return line;
 }
 

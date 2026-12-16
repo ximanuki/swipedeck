@@ -7,7 +7,7 @@
 //   T5  standard light, standard dark, terminal and on air at 390px: the line reads as one sentence,
 //       every part meets WCAG AA contrast, the countdown is plain text in units with the numbers leading,
 //       going ahead is marked and a stop is quiet.
-// Captures @2x shots into .jade/u2-shots-r2/ (untracked).
+// Captures @2x shots into .jade/u2-shots-r3/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -19,7 +19,7 @@ import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r2");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r3");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -122,6 +122,19 @@ interface LineProbe {
   unitWeight: number;
   snoozeLabel: string;
   color: string;
+  /** Space from the label's last letter to the default, in ems of the line (colon included). */
+  colonGapEm: number;
+  /** The deadline group's text (must not open with a bracket). */
+  whenText: string;
+  icons: number;
+  radius: number;
+  cornerShape: string;
+  /** Luminance ratio of the default against the decision heading (a quiet line must differ). */
+  valueVsHeading: number;
+  /** Luminance ratio of the line's surface against the card behind it. */
+  surfaceVsCard: number;
+  /** Luminance ratio of the countdown numbers against the text around them. */
+  numbersVsText: number;
 }
 function probeLine(page: Page): Promise<LineProbe | null> {
   return page.evaluate(() => {
@@ -180,6 +193,17 @@ function probeLine(page: Page): Promise<LineProbe | null> {
     const keyBox = q(".tl-k").getBoundingClientRect();
     const svg = value.querySelector("svg");
     const firstValueTop = valueRects[0]!.top;
+    const keyText = q(".tl-k").firstChild as Text;
+    const range = document.createRange();
+    range.setStart(keyText, keyText.length - 1);
+    range.setEnd(keyText, keyText.length);
+    const lastLetter = range.getBoundingClientRect();
+    const fontPx = parseFloat(getComputedStyle(line).fontSize);
+    const lumOf = (c: string, el: Element) => lum(over(rgba(c), backdrop(el)));
+    const ratio = (a: number, b: number) => Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100;
+    const decideEl = decide ?? line;
+    const lineSurface = lum(backdrop(line));
+    const cardSurface = lum(backdrop(line.parentElement!));
     const oneSentence = Math.abs(firstValueTop - keyBox.top) < 6 && (!svg || Math.abs(svg.getBoundingClientRect().top - keyBox.top) < 8);
     const cdStyle = getComputedStyle(cd);
     const n = cd.querySelector(".cd-n");
@@ -205,14 +229,31 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       unitWeight: Number(cdStyle.fontWeight),
       snoozeLabel: snooze?.textContent ?? "",
       color: getComputedStyle(value).color,
+      colonGapEm: Math.round(((valueRects[0]!.left - lastLetter.right) / fontPx) * 100) / 100,
+      whenText: when.textContent!,
+      icons: line.querySelectorAll("svg").length,
+      radius: parseFloat(getComputedStyle(line).borderTopLeftRadius),
+      cornerShape: getComputedStyle(line).getPropertyValue("corner-shape"),
+      valueVsHeading: ratio(lumOf(getComputedStyle(value).color, value), lumOf(getComputedStyle(decideEl).color, decideEl)),
+      surfaceVsCard: ratio(lineSurface, cardSurface),
+      numbersVsText: n ? ratio(lumOf(getComputedStyle(n).color, n), lumOf(cdStyle.color, cd)) : 1,
     };
+  });
+}
+
+/** Pixels from the bottom of the card header to the top of the question heading. */
+function probeHeadGap(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const head = document.querySelector("#card .card-head")!.getBoundingClientRect();
+    const decide = document.querySelector('#card [data-testid="card-decide"]')!.getBoundingClientRect();
+    return Math.round(decide.top - head.bottom);
   });
 }
 
 /** The visual rules every "if no reply" line keeps, in every theme. */
 function checkLine(line: LineProbe | null, where: string, action: "recommended" | "quiet"): asserts line is LineProbe {
   expect(line, `${where}: the line is on the card`);
-  expect(line.key === "返事がなければ：", `${where}: the label ends with a colon (got ${line.key})`);
+  expect(line.key === "返事がなければ:", `${where}: the label ends with a colon (got ${line.key})`);
   expect(line.countdownInLine && line.headerCountdowns === 0, `${where}: the countdown is on the line, not beside the name`);
   expect(line.rightAfterDecide, `${where}: right under the decision`);
   expect(line.whenFlows, `${where}: the deadline follows the text or starts the next row on the left`);
@@ -222,8 +263,21 @@ function checkLine(line: LineProbe | null, where: string, action: "recommended" 
   expect(/^残り \d+(日|時間|分|秒)( \d+(時間|分|秒))?$/.test(line.remaining), `${where}: countdown in units (got ${line.remaining})`);
   expect(line.numbers.length >= 1 && line.numberWeight > line.unitWeight, `${where}: the numbers lead (number ${line.numberWeight}, unit ${line.unitWeight})`);
   expect(line.snoozeLabel === "後で", `${where}: the snooze clock is named (got ${line.snoozeLabel})`);
-  if (action === "recommended") expect(line.bar >= 2 && line.valueWeight >= 650, `${where}: going ahead is marked (bar ${line.bar}, weight ${line.valueWeight})`);
-  else expect(line.bar === 0 && line.valueWeight < 600, `${where}: a stop stays quiet (bar ${line.bar}, weight ${line.valueWeight})`);
+  expect(line.colonGapEm <= 0.85, `${where}: the colon does not leave a wide gap (${line.colonGapEm}em)`);
+  expect(!/^[（(「]/.test(line.whenText), `${where}: the deadline does not open with a bracket (got ${line.whenText})`);
+  expect(/^\d+\/\d+ \d\d:\d\dまで・残り /.test(line.whenText), `${where}: deadline wording (got ${line.whenText})`);
+  expect(line.icons === 0, `${where}: no icon between the colon and the default`);
+  expect(line.numbersVsText >= 1.15, `${where}: the countdown numbers stand out from the text around them (${line.numbersVsText})`);
+  const terminal = where.includes("terminal");
+  if (action === "recommended") {
+    expect(line.valueWeight >= 650, `${where}: going ahead is bold (weight ${line.valueWeight})`);
+    expect(line.surfaceVsCard >= 1.1, `${where}: the marked surface stands off the card (${line.surfaceVsCard})`);
+    if (terminal) expect(line.radius === 0, `${where}: terminal keeps square corners (${line.radius})`);
+    else expect(line.radius >= 8 && (!line.cornerShape || line.cornerShape.includes("superellipse") || line.cornerShape === "round"), `${where}: the theme's corners (${line.radius}px ${line.cornerShape})`);
+  } else {
+    expect(line.surfaceVsCard < 1.02 && line.valueWeight < 600, `${where}: a stop stays quiet (surface ${line.surfaceVsCard}, weight ${line.valueWeight})`);
+    expect(line.valueVsHeading >= 1.3, `${where}: a stop is dimmer than the heading (${line.valueVsHeading})`);
+  }
 }
 
 const weekly = {
@@ -323,6 +377,7 @@ try {
     { file: "irreversible-stop", title: "古い試験フォルダの片付け", action: "quiet" as const, body: { ...riskyBody, timeoutSeconds: 1800 } },
   ];
   const colors = new Set<string>();
+  const headGap = new Map<string, number>();
   for (const fixture of fixtures) {
     await cancelAll(page);
     expect((await postAsk(fixture.body)).status === 201, `T5 ${fixture.file}: fixture`);
@@ -333,11 +388,23 @@ try {
       line = await probeLine(page);
       checkLine(line, `T5 ${fixture.file} ${theme.name}`, fixture.action);
       colors.add(line.color);
-      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)}`);
+      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)} surface ${line.surfaceVsCard} numbers ${line.numbersVsText} vsHeading ${line.valueVsHeading} colon ${line.colonGapEm}em radius ${line.radius} ${line.cornerShape}`);
+      if (theme.name === "onair") headGap.set(fixture.file, await probeHeadGap(page));
       await shot(page, `${fixture.file}-${theme.name}-390.png`);
     }
   }
   expect(colors.size >= 3, `T5: the line takes the theme's ink (got ${[...colors].join(", ")})`);
+  // On air: the space between the dashed header and the question is the theme's own, not this line's.
+  await cancelAll(page);
+  expect((await postAsk({ ...weekly, title: "期限なしのカード" })).status === 201, "T5 plain: fixture");
+  await page.evaluate(() => localStorage.setItem("swipedeck.design", "onair"));
+  await page.goto(base + "?design=onair", { waitUntil: "load" });
+  await waitCard(page, "期限なしのカード");
+  const plainGap = await probeHeadGap(page);
+  await shot(page, "plain-onair-390.png");
+  console.log(`    onair header → question gap: plain ${plainGap}px, ${[...headGap].map(([k, v]) => `${k} ${v}px`).join(", ")}`);
+  // The gap is on air's own layout (the same card without the line has it too); the line never adds to it.
+  for (const [k, v] of headGap) expect(v <= plainGap + 4, `T5 onair ${k}: the line does not widen the header gap (${v}px vs ${plainGap}px without the line)`);
   console.log("  ✓ T5 standard light / dark, terminal and on air at 390px");
   console.log(`on-timeout e2e: ok (shots in ${SHOTS})`);
 } finally {
