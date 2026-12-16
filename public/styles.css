@@ -7791,8 +7791,14 @@ html[data-design] #settingsSheet .color-tools { display:none; }
 }
 
 /* Keep context visible outside the sheet. Keep the sheet type clean. */
-html body #settingsBackdrop > #settingsSheet,html body #origBackdrop > #origSheet {
+html body #settingsBackdrop > #settingsSheet {
   background:color-mix(in srgb,var(--sheet-bg) 96%,transparent);
+}
+/* The card original covers the card it quotes: opaque on every theme, or the card's own text
+   shows through where a theme has no backdrop blur (On Air). Only the color, so a theme's paper
+   texture stays. */
+html body #origBackdrop > #origSheet {
+  background-color:var(--sheet-bg);
 }
 html[data-design=bloom] body:not([data-variant]) #settingsBackdrop > #settingsSheet,
 html[data-design=bloom] body:not([data-variant]) #origBackdrop > #origSheet { background:var(--panel); }
@@ -16511,6 +16517,19 @@ html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm
   mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
 }
 
+/* Tables: once the header row is measured (data-head), its tint is a band on the frame rather than
+   on the cells, so the edge fade above dims only words and the band runs to the frame's edge. */
+#agentDialog .is-md .md-table-frame[data-head] {
+  background: linear-gradient(var(--md-tint), var(--md-tint)) top / 100% var(--md-head) no-repeat;
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] {
+  --md-head-tint: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  background: linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat, var(--sheet-bg);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
+  background: none;
+}
+
 /* GFM task list: a checkbox look in the bullet's place (no bullet). It hangs in the list gutter,
    so wrapped lines still line up with the first. Checked = filled with the check cut out. */
 :is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) li.md-task {
@@ -16613,6 +16632,11 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#agentDialog .is-md
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1 2.5h14v11H1zM2.6 4.1v7.8h10.8V4.1zM3.6 11l2.9-3.4 2.1 2.3 1.5-1.5L13 11z'/%3E%3Ccircle cx='10.7' cy='6.2' r='1.2'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1 2.5h14v11H1zM2.6 4.1v7.8h10.8V4.1zM3.6 11l2.9-3.4 2.1 2.3 1.5-1.5L13 11z'/%3E%3Ccircle cx='10.7' cy='6.2' r='1.2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* The mark and the label's first word wrap together, never apart. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-image-lead {
+  white-space: nowrap;
 }
 
 /* GFM footnotes: superscript numbers in the text, the definitions numbered at the end. */

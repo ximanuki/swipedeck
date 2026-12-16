@@ -619,6 +619,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
           anchor.appendChild(mark);
           if (labelText) renderInlineInto(anchor, labelText, { allowLinks: false, depth: depth + 1 });
           else anchor.appendChild(document.createTextNode(safeHref));
+          keepWithFirstWord(anchor, mark);
         });
         a.classList.add("md-image-link");
         pushNode(a);
@@ -1086,11 +1087,19 @@ function parseFencedCode(
  */
 function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLElement): void {
   frame.dataset.overflow = "none";
+  // A table's header tint is drawn by the frame, as tall as the header row, so the edge fade (a mask
+  // on the scroller) dims the header's words but never cuts its band short of the frame's edge.
+  const head = content.querySelector("thead") as HTMLElement | null;
   const update = () => {
     const max = scroller.scrollWidth - scroller.clientWidth;
     const at = Math.abs(scroller.scrollLeft);
     const state = max <= 1 ? "none" : at <= 1 ? "end" : at >= max - 1 ? "start" : "both";
     if (frame.dataset.overflow !== state) frame.dataset.overflow = state;
+    const height = head?.getBoundingClientRect?.().height;
+    if (height && height > 0) {
+      frame.style.setProperty("--md-head", height + "px");
+      frame.dataset.head = "band";
+    }
   };
   scroller.addEventListener("scroll", update, { passive: true });
   if (typeof ResizeObserver === "function") {
@@ -1098,6 +1107,32 @@ function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLEle
     observer.observe(scroller);
     observer.observe(content);
   }
+}
+
+/**
+ * Keeps an image link's mark on the line of the label's first word: both go into one span that does
+ * not wrap. Only when the label starts with plain text; no character is added or dropped.
+ */
+function keepWithFirstWord(anchor: HTMLElement, mark: HTMLElement): void {
+  const next = mark.nextSibling;
+  if (!next || next.nodeType !== 3) return;
+  const text = next.textContent ?? "";
+  let word = [...text][0] ?? "";
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    for (const part of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
+      word = part.segment;
+      break;
+    }
+  }
+  if (!word.trim()) return;
+  const lead = document.createElement("span");
+  lead.className = "md-image-lead";
+  anchor.insertBefore(lead, mark);
+  lead.appendChild(mark);
+  lead.appendChild(document.createTextNode(word));
+  const rest = text.slice(word.length);
+  if (rest) next.textContent = rest;
+  else anchor.removeChild(next);
 }
 
 // GFM task list item: "- [ ] todo" / "- [x] done" (the marker needs a space and some text after it).

@@ -278,8 +278,12 @@ async function audit(page: Page) {
         leftover: text.includes("[^"),
         raised: getComputedStyle(md.querySelector("sup.md-fn-ref")!).verticalAlign,
       },
-      imageMark: all("a.md-image-link").every(a => a.firstElementChild?.matches(".md-image-mark[role=img]") ?? false)
+      // The mark and the label's first word share one line (one span, never broken across lines).
+      imageMark: all("a.md-image-link").every(a => a.querySelector(":scope > .md-image-lead:first-child > .md-image-mark:first-child[role=img]") !== null) && all(".md-image-lead").every(l => getComputedStyle(l).whiteSpace === "nowrap" && l.getClientRects().length === 1)
         && !text.includes("!画面の例") && getComputedStyle(md.querySelector(".md-image-mark")!).width !== "0px",
+      // Table header tint is a band on the frame, so the edge fade never cuts it short.
+      band: all(".md-table-frame").every(f => f.dataset.head === "band" && /gradient/.test(getComputedStyle(f).backgroundImage) &&
+        Array.from(f.querySelectorAll("th")).every(th => getComputedStyle(th).backgroundColor === "rgba(0, 0, 0, 0)")),
       quoteLabel: (() => {
         const label = md.querySelector<HTMLElement>("blockquote .orig-md-code-lang")!;
         const code = label.parentElement!.querySelector("code")!;
@@ -382,7 +386,16 @@ async function auditCard(page: Page) {
       fnList: all(".md-footnotes li").map(li => li.textContent),
       fnLast: md.lastElementChild?.classList.contains("md-footnotes") ?? false,
       leftover: (md.textContent ?? "").includes("[^"),
-      imageMark: all("a.md-image-link").every(a => a.firstElementChild?.matches(".md-image-mark") ?? false) && !(md.textContent ?? "").includes("!画面の例"),
+      imageMark: all("a.md-image-link").every(a => a.querySelector(":scope > .md-image-lead:first-child > .md-image-mark:first-child[role=img]") !== null) && all(".md-image-lead").every(l => getComputedStyle(l).whiteSpace === "nowrap" && l.getClientRects().length === 1) && !(md.textContent ?? "").includes("!画面の例"),
+      band: all(".md-table-frame").every(f => f.dataset.head === "band" && /gradient/.test(getComputedStyle(f).backgroundImage) &&
+        Array.from(f.querySelectorAll("th")).every(th => getComputedStyle(th).backgroundColor === "rgba(0, 0, 0, 0)")),
+      // The sheet covers the card it quotes: an opaque color, or an opaque gradient (Bloom).
+      sheetOpaque: (() => {
+        const css = getComputedStyle(document.getElementById("origSheet")!);
+        const alpha = (c: string) => { const m = /\/\s*([\d.]+)\s*\)$/.exec(c) ?? /rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)/.exec(c); return m ? parseFloat(m[1]!) : 1; };
+        return alpha(css.backgroundColor) === 1 || (/^linear-gradient/.test(css.backgroundImage) && !/rgba|\//.test(css.backgroundImage));
+      })(),
+      sheetBg: getComputedStyle(document.getElementById("origSheet")!).backgroundColor,
       quoteLabel: (() => {
         const label = md.querySelector<HTMLElement>("blockquote .orig-md-code-lang")!;
         const code = label.parentElement!.querySelector("code")!;
@@ -467,7 +480,7 @@ try {
       assert.deepEqual(x.images, ["画面の例", "https://example.org/empty.png"], detail);
       assert.deepEqual(x.footnote, { refs: ["1"], list: ["これが脚注です。回答の末尾にまとまります。"], last: true,
         inline: true, leftover: false, raised: "super" }, detail);
-      assert(x.imageMark && x.quoteLabel, detail);
+      assert(x.imageMark && x.quoteLabel && x.band, detail);
       assert.deepEqual(x.ol3, { start: 3, items: 2, marker: "decimal" }, detail);
       assert.deepEqual(x.align, ["left", "center", "right"], detail);
       assert.deepEqual(x.headingCode, ["inline code"], detail);
@@ -518,7 +531,8 @@ try {
       assert(card.frames.includes("end") && card.firstNowrap === "nowrap" && card.colMin >= 70, cardDetail);
       assert.deepEqual([card.fnRefs, card.fnList, card.fnLast, card.leftover],
         [["1"], ["これが脚注です。回答の末尾にまとまります。"], true, false], cardDetail);
-      assert(card.imageMark && card.quoteLabel, cardDetail);
+      assert(card.imageMark && card.quoteLabel && card.band, cardDetail);
+      assert(card.sheetOpaque, label + " card original sheet is see-through: " + card.sheetBg);
       assert.equal(card.overflow, 0, cardDetail);
       assert.equal(card.bad, 0, cardDetail);
     }

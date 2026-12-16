@@ -177,12 +177,30 @@ describe("images, footnotes and other syntax", () => {
 
   test("an image link carries a picture mark named for screen readers, and no '!'", () => {
     const a = render("画像: ![ロゴ](https://example.org/logo.png)").querySelector("a.md-image-link")!;
-    const mark = a.firstElementChild!;
+    const mark = a.querySelector(".md-image-mark")!;
     expect(mark.className).toBe("md-image-mark");
     expect(mark.getAttribute("role")).toBe("img");
     expect(mark.getAttribute("aria-label")).toBe("画像");
     expect(a.textContent).toBe("ロゴ");
     expect(a.parentElement!.textContent).toBe("画像: ロゴ");
+  });
+
+  test("the picture mark and the label's first word sit in one span that never wraps apart", () => {
+    for (const chat of [true, false]) {
+      const root = render("見本 ![画面の例](https://example.org/a.png) と ![](https://example.org/b.png) と ![**太字**の図](https://example.org/c.png)", chat);
+      const [first, bare, bold] = root.querySelectorAll("a.md-image-link");
+      const lead = first!.firstElementChild!;
+      expect(lead.className).toBe("md-image-lead");
+      expect(lead.firstElementChild!.className).toBe("md-image-mark");
+      expect(lead.textContent).toBe("画面");
+      expect(first!.textContent).toBe("画面の例");
+      // A bare URL label keeps its first word with the mark; the text stays whole.
+      expect(bare!.firstElementChild!.className).toBe("md-image-lead");
+      expect(bare!.textContent).toBe("https://example.org/b.png");
+      // A label that starts with formatting keeps the mark as before.
+      expect(bold!.firstElementChild!.className).toBe("md-image-mark");
+      expect(bold!.textContent).toBe("太字の図");
+    }
   });
 
   test("footnotes: superscript numbers in order of use, definitions listed at the end", () => {
