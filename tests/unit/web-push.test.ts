@@ -382,7 +382,8 @@ describe("Apple Web Push — private signals", () => {
       ]),
     );
     await settle(push);
-    expect(n).toBe(1);
+    // One notification: the send that threw is tried once more (EVAL_411_PR3 P2-1), never a third time.
+    expect(n).toBe(2);
     expect(log.join(" ")).not.toContain(endpoint);
     push.unregister(endpoint);
     expect(app.events.pollerActive).toBe(false);

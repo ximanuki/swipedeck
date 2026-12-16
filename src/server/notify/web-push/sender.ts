@@ -4,10 +4,13 @@
 //   2xx            lastOkAt updated, failure streak cleared
 //   404 / 410      subscription expired: removed at once (file updated)
 //   413            payload too large: a bug; logged without the endpoint, message dropped
-//   429 / 5xx      wait Retry-After (seconds or HTTP date, capped) and send once more; then drop
+//   429 / 5xx      the device is held until Retry-After (seconds or HTTP date); the message stays
+//                  queued (newest per topic) and is sent once more when the hold ends; then dropped.
+//                  Other messages for that device wait for the same hold instead of hammering it.
 //   400 / 401 / 403  VAPID mismatch: logged as "[web-push] rejected (HTTP n)"; 3 in a row mark the
 //                  subscription stale (settings asks the owner to turn notifications off and on)
-//   exception      "[web-push] delivery failed" only (a fetch error can carry the capability URL)
+//   exception      "[web-push] delivery failed" only (a fetch error can carry the capability URL);
+//                  sent once more after PUSH_RETRY_DEFAULT_MS (a network blip after sleep, a timeout)
 //
 // Headers: TTL 86400, Urgency high|normal, Topic card|chat|test (RFC 8030 replacement key), and for
 // an encrypted body Content-Encoding aes128gcm + Content-Type application/octet-stream.
@@ -21,8 +24,11 @@ import type { VapidSigner } from "./vapid";
 export const PUSH_TTL_SECONDS = 86_400;
 /** One push request may take this long before it is abandoned. */
 export const PUSH_TIMEOUT_MS = 10_000;
-/** Retry-After beyond this is not waited for: the next arrival tries again (keeps a device queue moving). */
-export const PUSH_RETRY_AFTER_MAX_MS = 60_000;
+/**
+ * A Retry-After longer than the message's own lifetime (TTL) is not waited for: the push service
+ * would drop the message by then anyway. Anything shorter holds the device and is honoured.
+ */
+export const PUSH_RETRY_AFTER_MAX_MS = PUSH_TTL_SECONDS * 1000;
 /** Retry-After missing or unreadable: wait this long before the single retry. */
 export const PUSH_RETRY_DEFAULT_MS = 1_000;
 /** Consecutive 400/401/403 answers before a subscription is marked stale. */
@@ -38,6 +44,20 @@ export interface PushMessage {
   payload: object;
   topic: "card" | "chat" | "test";
   urgency: "high" | "normal";
+}
+
+/** A queued message and how many times it was already tried. */
+interface Queued {
+  message: PushMessage;
+  tries: number;
+}
+
+/** Replacing an unsent message keeps the stronger urgency (an urgent question must not become normal). */
+function merge(older: Queued | undefined, newer: Queued): Queued {
+  if (older?.message.urgency === "high" && newer.message.urgency !== "high") {
+    return { ...newer, message: { ...newer.message, urgency: "high" } };
+  }
+  return newer;
 }
 
 export interface SenderHooks {
@@ -78,10 +98,13 @@ export class WebPushSender {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   /** Per device: the running chain and the messages waiting behind it (at most one per topic). */
-  private queues = new Map<string, { running: Promise<void>; waiting: Map<string, PushMessage> }>();
+  private queues = new Map<string, { running: Promise<void>; waiting: Map<string, Queued> }>();
+  /** Per device: do not send before this time (a push service asked us to back off). */
+  private holdUntil = new Map<string, number>();
   /** Consecutive VAPID rejections per device (memory only). */
   private rejections = new Map<string, number>();
   private readonly abort = new AbortController();
+  private readonly aborted: Promise<void>;
   private closed = false;
 
   constructor(opts: SenderOptions) {
@@ -90,7 +113,13 @@ export class WebPushSender {
     this.send = opts.send ?? fetch;
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? Date.now;
-    this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms).unref?.()));
+    this.aborted = new Promise((r) => this.abort.signal.addEventListener("abort", () => r(), { once: true }));
+  }
+
+  /** Waits `ms`, or less when the sender is disposed. */
+  private pause(ms: number): Promise<void> {
+    return Promise.race([this.sleep(ms), this.aborted]);
   }
 
   /**
@@ -102,16 +131,14 @@ export class WebPushSender {
     if (this.closed) return Promise.resolve();
     const q = this.queues.get(id);
     if (q) {
+      const next = merge(q.waiting.get(message.topic), { message, tries: 0 });
       q.waiting.delete(message.topic);
-      q.waiting.set(message.topic, message);
+      q.waiting.set(message.topic, next);
       return q.running;
     }
-    const waiting = new Map([[message.topic, message]]);
-    const entry = { running: Promise.resolve(), waiting };
-    entry.running = this.drain(id, waiting).finally(() => {
-      if (this.queues.get(id) === entry) this.queues.delete(id);
-    });
+    const entry = { running: Promise.resolve(), waiting: new Map([[message.topic, { message, tries: 0 }]]) };
     this.queues.set(id, entry);
+    entry.running = this.drain(id, entry);
     return entry.running;
   }
 
@@ -127,19 +154,41 @@ export class WebPushSender {
 
   forget(id: string): void {
     this.rejections.delete(id);
+    this.holdUntil.delete(id);
   }
 
-  private async drain(id: string, waiting: Map<string, PushMessage>): Promise<void> {
-    // Let the caller finish its synchronous work (and add more messages) before the first send.
-    await Promise.resolve();
-    while (!this.closed && waiting.size) {
-      const [topic, message] = waiting.entries().next().value as [string, PushMessage];
-      waiting.delete(topic);
-      try {
-        await this.deliverOne(id, message);
-      } catch {
-        if (!this.closed) this.log("[web-push] delivery failed");
+  private async drain(id: string, entry: { waiting: Map<string, Queued> }): Promise<void> {
+    const waiting = entry.waiting;
+    try {
+      // Let the caller finish its synchronous work (and add more messages) before the first send.
+      await Promise.resolve();
+      while (!this.closed && waiting.size) {
+        const hold = (this.holdUntil.get(id) ?? 0) - this.now();
+        if (hold > 0) {
+          // Messages arriving meanwhile replace their topic's older one and go out after the hold.
+          await this.pause(hold);
+          this.holdUntil.delete(id);
+          continue;
+        }
+        const [topic, item] = waiting.entries().next().value as [string, Queued];
+        waiting.delete(topic);
+        let retryIn: number | null = null;
+        try {
+          retryIn = await this.deliverOne(id, item.message);
+        } catch {
+          if (!this.closed) this.log("[web-push] delivery failed");
+        }
+        if (retryIn === null || this.closed) continue;
+        if (item.tries >= 1 || retryIn > PUSH_RETRY_AFTER_MAX_MS) continue; // tried twice, or it would expire first
+        this.holdUntil.set(id, Math.max(this.holdUntil.get(id) ?? 0, this.now() + retryIn));
+        // Back in the queue unless a newer message of its topic arrived (that one carries the news).
+        if (!waiting.has(topic)) waiting.set(topic, { message: item.message, tries: item.tries + 1 });
+        else waiting.set(topic, merge(item, waiting.get(topic)!));
       }
+    } finally {
+      // Same synchronous step as the last `waiting.size` check: a message queued after this point
+      // starts a new drain instead of joining one that has already finished.
+      if (this.queues.get(id) === entry) this.queues.delete(id);
     }
   }
 
@@ -170,61 +219,54 @@ export class WebPushSender {
     });
   }
 
-  private async deliverOne(id: string, message: PushMessage): Promise<void> {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const sub = this.hooks.lookup(id);
-      if (!sub || this.closed) return;
-      let request: Request;
-      try {
-        request = this.build(sub, message);
-      } catch (e) {
-        this.log(e instanceof EceInputError ? `[web-push] message not sent (${e.message})` : "[web-push] message not sent");
-        return;
-      }
-      let response: Response;
-      try {
-        response = await this.send(request);
-      } catch {
-        if (!this.closed) this.log("[web-push] delivery failed");
-        return;
-      }
-      await response.body?.cancel().catch(() => {});
-      if (this.closed) return;
-      const status = response.status;
-      if (status >= 200 && status < 300) {
-        const had = this.rejections.get(id) ?? 0;
-        this.rejections.delete(id);
-        const now = this.now();
-        const persist = !!sub.stale || now - sub.lastOkAt >= PUSH_LAST_OK_PERSIST_MS;
-        this.hooks.record(id, { lastOkAt: now, ...(sub.stale || had ? { stale: false } : {}) }, persist);
-        return;
-      }
-      if (status === 404 || status === 410) {
-        this.rejections.delete(id);
-        this.hooks.expire(id);
-        return;
-      }
-      if (status === 413) {
-        this.log("[web-push] payload rejected (HTTP 413)");
-        return;
-      }
-      if (status === 400 || status === 401 || status === 403) {
-        this.log(`[web-push] rejected (HTTP ${status})`);
-        const n = (this.rejections.get(id) ?? 0) + 1;
-        this.rejections.set(id, n);
-        if (n >= PUSH_STALE_AFTER && !sub.stale) this.hooks.record(id, { stale: true }, true);
-        return;
-      }
-      if (status === 429 || status >= 500) {
-        this.log(`[web-push] delivery failed (HTTP ${status})`);
-        if (attempt > 0) return;
-        const wait = retryAfterMs(response.headers.get("retry-after"), this.now());
-        if (wait > PUSH_RETRY_AFTER_MAX_MS) return;
-        await this.sleep(wait);
-        continue;
-      }
-      this.log(`[web-push] delivery failed (HTTP ${status})`);
-      return;
+  /** Sends one message once. Returns a delay when it should be tried again, else null. */
+  private async deliverOne(id: string, message: PushMessage): Promise<number | null> {
+    const sub = this.hooks.lookup(id);
+    if (!sub || this.closed) return null;
+    let request: Request;
+    try {
+      request = this.build(sub, message);
+    } catch (e) {
+      this.log(e instanceof EceInputError ? `[web-push] message not sent (${e.message})` : "[web-push] message not sent");
+      return null;
     }
+    let response: Response;
+    try {
+      response = await this.send(request);
+    } catch {
+      if (this.closed) return null;
+      this.log("[web-push] delivery failed");
+      return PUSH_RETRY_DEFAULT_MS;
+    }
+    await response.body?.cancel().catch(() => {});
+    if (this.closed) return null;
+    const status = response.status;
+    if (status >= 200 && status < 300) {
+      const had = this.rejections.get(id) ?? 0;
+      this.rejections.delete(id);
+      const now = this.now();
+      const persist = !!sub.stale || now - sub.lastOkAt >= PUSH_LAST_OK_PERSIST_MS;
+      this.hooks.record(id, { lastOkAt: now, ...(sub.stale || had ? { stale: false } : {}) }, persist);
+      return null;
+    }
+    if (status === 404 || status === 410) {
+      this.rejections.delete(id);
+      this.hooks.expire(id);
+      return null;
+    }
+    if (status === 413) {
+      this.log("[web-push] payload rejected (HTTP 413)");
+      return null;
+    }
+    if (status === 400 || status === 401 || status === 403) {
+      this.log(`[web-push] rejected (HTTP ${status})`);
+      const n = (this.rejections.get(id) ?? 0) + 1;
+      this.rejections.set(id, n);
+      if (n >= PUSH_STALE_AFTER && !sub.stale) this.hooks.record(id, { stale: true }, true);
+      return null;
+    }
+    this.log(`[web-push] delivery failed (HTTP ${status})`);
+    if (status === 429 || status >= 500) return retryAfterMs(response.headers.get("retry-after"), this.now());
+    return null;
   }
 }

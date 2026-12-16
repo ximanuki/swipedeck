@@ -449,7 +449,7 @@ describe("Sender", () => {
     expect(h.requests.length).toBe(2);
     expect(h.sleeps).toEqual([1000]);
     expect(h.svc.size).toBe(1);
-    // 503 then 201: delivered on the retry. A Retry-After beyond the cap is not waited for.
+    // 503 then 201: delivered on the retry. A Retry-After beyond the message's TTL is not waited for.
     const h2 = harness((_, n) => new Response(null, { status: n === 1 ? 503 : 201 }));
     const b = h2.add(APPLE);
     await h2.svc.deliver(b.id, card("inbox:a"));
@@ -459,6 +459,66 @@ describe("Sender", () => {
     await h3.svc.deliver(c.id, card("inbox:a"));
     expect(h3.requests.length).toBe(1);
     expect(h3.sleeps).toEqual([]);
+  });
+
+  test("P2-1: a long Retry-After holds the device; the message and later ones go out when it ends", async () => {
+    let n = 0;
+    const h = harness(() => new Response(null, { status: ++n === 1 ? 429 : 201, headers: n === 1 ? { "Retry-After": "3600" } : {} }));
+    const { id, keys } = h.add(APPLE);
+    const first = h.svc.deliver(id, card("inbox:1"));
+    // A chat arriving during the hold waits for it instead of going out at once.
+    void h.svc.deliver(id, chat());
+    await first;
+    expect(h.sleeps).toEqual([3_600_000]);
+    expect(h.requests.length).toBe(3);
+    const bodies = await Promise.all(h.requests.map(async (r) => JSON.parse(decryptAes128gcm(new Uint8Array(await r.arrayBuffer()), keys!).toString())));
+    expect(bodies.map((p) => p.cardId ?? p.kind)).toEqual(["inbox:1", "chat", "inbox:1"]);
+  });
+
+  test("P2-1: a thrown send (network error, timeout) is tried once more, never a third time", async () => {
+    const h = harness(() => {
+      throw new Error("ECONNRESET https://web.push.apple.com/secret-capability");
+    });
+    const { id } = h.add(APPLE);
+    await h.svc.deliver(id, card("inbox:1"));
+    expect(h.requests.length).toBe(2);
+    expect(h.sleeps).toEqual([1000]);
+    expect(h.logs.join("\n")).not.toContain("secret-capability");
+  });
+
+  test("P2-2: replacing an unsent urgent question keeps Urgency: high", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const h = harness(async (_r, n) => {
+      if (n === 1) await gate;
+      return new Response(null, { status: 201 });
+    });
+    const { id, keys } = h.add(APPLE);
+    void h.svc.deliver(id, chat());
+    await Bun.sleep(1);
+    void h.svc.deliver(id, card("inbox:urgent", true));
+    void h.svc.deliver(id, card("inbox:normal"));
+    release();
+    await h.svc.idle();
+    expect(h.requests.length).toBe(2);
+    const last = h.requests[1]!;
+    expect(last.headers.get("Urgency")).toBe("high");
+    expect(JSON.parse(decryptAes128gcm(new Uint8Array(await last.arrayBuffer()), keys!).toString()).cardId).toBe("inbox:normal");
+  });
+
+  test("P2-3: a message queued as a device queue finishes is still sent", async () => {
+    const h = harness(() => new Response(null, { status: 201 }));
+    const { id } = h.add(APPLE);
+    for (let gap = 0; gap < 12; gap++) {
+      const before = h.requests.length;
+      const running = h.svc.deliver(id, card(`inbox:a${gap}`));
+      // Enqueue again after `gap` microtask turns: some land while the drain loop is ending.
+      for (let i = 0; i < gap; i++) await Promise.resolve();
+      const late = h.svc.deliver(id, chat());
+      await Promise.all([running, late]);
+      await h.svc.idle();
+      expect(h.requests.length - before).toBe(2);
+    }
   });
 
   test("AC-U17: three 400/401/403 in a row mark the device stale; the API reports it; new keys clear it", async () => {
