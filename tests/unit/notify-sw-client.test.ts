@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setToken } from "../../src/client/api";
-import { notifyCapability, PUSH_ID_KEY, WebPushClient, type CapabilityEnv } from "../../src/client/web-push-client";
+import { hasAndroidBridge, notifyCapability, PUSH_ID_KEY, WebPushClient, type CapabilityEnv } from "../../src/client/web-push-client";
 import { buildDeliveries } from "../../src/server/notify/hub";
 import { cardOpenPath, chatOpenPath } from "../../src/shared/notify";
 
@@ -204,6 +204,13 @@ describe("capability routing (AC-C6)", () => {
     expect(notifyCapability(base)).toBe("push");
     expect(notifyCapability({ ...base, androidBridge: true })).toBe("android-app");
     expect(notifyCapability({ ...base, androidBridge: true, pushManager: true, notification: true })).toBe("android-app");
+    // P2-8: today's app has a bridge without the (PR4) notification methods; it still counts.
+    expect(hasAndroidBridge({ SwipedeckAndroid: { setThemeMode() {} } })).toBe(true);
+    expect(hasAndroidBridge({ SwipedeckAndroid: { getNotificationState() {}, openSettings() {} } })).toBe(true);
+    expect(hasAndroidBridge({})).toBe(false);
+    expect(hasAndroidBridge({ SwipedeckAndroid: null })).toBe(false);
+    expect(hasAndroidBridge({ SwipedeckAndroid: "x" })).toBe(false);
+    expect(hasAndroidBridge(undefined)).toBe(false);
     expect(notifyCapability({ ...base, appleMobile: true })).toBe("ios-needs-install");
     expect(notifyCapability({ ...base, appleMobile: true, standalone: true })).toBe("push");
     expect(notifyCapability({ ...base, secure: false })).toBe("needs-https");

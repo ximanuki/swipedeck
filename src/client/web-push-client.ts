@@ -51,10 +51,19 @@ export function notifyCapability(env: CapabilityEnv): NotifyCapability {
   return "push";
 }
 
+/**
+ * True inside the SwipeDeck Android app. Any `SwipedeckAndroid` bridge counts — today's app exposes
+ * only speech / theme methods, and the notification methods arrive later (PR4) — so the WebView
+ * never subscribes to Web Push on its own (EVAL_411_PR3 P2-8).
+ */
+export function hasAndroidBridge(w: unknown): boolean {
+  const bridge = (w as { SwipedeckAndroid?: unknown } | null | undefined)?.SwipedeckAndroid;
+  return (typeof bridge === "object" && bridge !== null) || typeof bridge === "function";
+}
+
 export function currentCapabilityEnv(): CapabilityEnv {
-  const w = typeof window !== "undefined" ? (window as unknown as { SwipedeckAndroid?: { getNotificationState?: unknown } }) : undefined;
   return {
-    androidBridge: typeof w?.SwipedeckAndroid?.getNotificationState === "function",
+    androidBridge: hasAndroidBridge(typeof window !== "undefined" ? window : undefined),
     secure: typeof isSecureContext === "boolean" ? isSecureContext : typeof location !== "undefined" && location.protocol === "https:",
     appleMobile: isAppleMobile(),
     standalone: typeof window !== "undefined" && installed(),
