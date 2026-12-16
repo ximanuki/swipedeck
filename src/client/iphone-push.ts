@@ -79,10 +79,15 @@ export class PhoneNotifications {
     // The switch shows whether alerts will actually arrive. A device that is
     // still enrolled while the server has Web Push turned off receives
     // nothing, so it reads OFF and explains why instead of a stale ON.
-    const on = !!this.subscription && this.state !== "serverOff";
+    // Likewise when iOS notification permission was revoked: nothing can be
+    // shown, so a lingering browser subscription must not read as ON.
+    const on = !!this.subscription && this.state !== "serverOff" && this.state !== "denied";
     button.setAttribute("aria-checked", String(on));
-    label.textContent = on ? "ON" : this.state === "retry" || this.state === "checking" ? "—" : "OFF";
+    label.textContent = on ? "ON" : this.state === "serverOff" ? t("phonePush.serverOffShort")
+      : this.state === "retry" || this.state === "checking" ? "—" : "OFF";
     button.disabled = this.busy || (!on && this.state !== "ready");
+    // A momentary busy state must not flash the "unavailable" look.
+    button.setAttribute("aria-busy", String(this.busy));
     button.dataset.pushState = this.state;
     hint.hidden = false;
     hint.textContent = t(`phonePush.${this.state}`);
@@ -103,7 +108,9 @@ export class PhoneNotifications {
 
   private failure(error?: unknown): Note {
     if (this.stopping) return "stopping";
-    if (error instanceof ApiError && error.code === "push_origin") return "origin";
+    // push_origin: not HTTPS. bad_origin: the shared guard refused an origin
+    // outside the allowlist (e.g. a proxy that rewrites Host to an allowed one).
+    if (error instanceof ApiError && (error.code === "push_origin" || error.code === "bad_origin")) return "origin";
     if (error instanceof ApiError && error.code === "push_limit") return "full";
     if (this.subscription) return "syncError";
     return typeof Notification !== "undefined" && Notification.permission === "denied" ? "denied" : "retry";
@@ -201,7 +208,7 @@ export class PhoneNotifications {
       } catch (e) {
         // The server refused this device (origin or device limit): drop the
         // unused browser grant so the switch returns to a truthful OFF.
-        if (e instanceof ApiError && (e.code === "push_origin" || e.code === "push_limit")) {
+        if (e instanceof ApiError && (e.code === "push_origin" || e.code === "bad_origin" || e.code === "push_limit")) {
           if (await sub.unsubscribe().catch(() => false)) this.subscription = undefined;
         }
         throw e;

@@ -37,7 +37,7 @@ describe("Service Worker activation wait (P2-6)", () => {
 describe("iOS input zoom (P1-1)", () => {
   const css = read("src/client/styles/65-iphone-polish.css");
   test("phone widths raise every typed control to 16px without disabling pinch zoom", () => {
-    expect(css).toMatch(/@media \(max-width: 899px\)/);
+    expect(css).toMatch(/@media \(max-width: 899px\), \(pointer: coarse\)/);
     expect(css).toMatch(/font-size: max\(16px, 1em\) !important/);
     for (const tag of ["textarea", "select", "input:not("]) expect(css).toContain(tag);
     const viewport = read("src/client/index.template.html").match(/<meta name="viewport" content="([^"]+)"/)?.[1] ?? "";

@@ -860,7 +860,9 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   $("settingsTestCard").addEventListener("click", () => void receiveCard(false));
   $("tryInbox").addEventListener("click", () => void receiveCard(true));
   if (isAppleMobile()) {
-    $("settingsNotify").setAttribute("aria-describedby", "phonePushHint");
+    $("settingsNotify").setAttribute("aria-describedby", "phonePushBadge phonePushHint");
+    // Home Screen Web Push is not yet verified on a physical iPhone.
+    $("phonePushBadge").hidden = false;
     phoneAlerts = new PhoneNotifications(() => phoneAlerts?.sync($("settingsNotify") as HTMLButtonElement,
       $("settingsNotifyLabel"), $("phonePushHint")));
   }

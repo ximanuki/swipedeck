@@ -22,7 +22,7 @@ const errors: string[] = [];
 const deliveries: Request[] = [];
 let registrationOffline = false;
 // Simulated server answers for the polish checks (P2-1, P2-2, P2-5).
-let refusePush: "" | "push_origin" | "push_limit" = "";
+let refusePush: "" | "push_origin" | "bad_origin" | "push_limit" = "";
 let serverPushOff = false;
 const registrationWrites: boolean[] = [];
 const examples = join(import.meta.dir, "../../assets");
@@ -67,13 +67,13 @@ const ask = (extra = "") =>
     ],
   });
 
-type PhoneMock = { home: boolean; enrolled?: boolean; lateWorker?: boolean };
-async function phone(installed: boolean | PhoneMock, viewport = { width: 390, height: 746 }) {
+type PhoneMock = { home: boolean; enrolled?: boolean; lateWorker?: boolean; permission?: NotificationPermission };
+async function phone(installed: boolean | PhoneMock, viewport = { width: 390, height: 746 }, touch = true) {
   const mock: PhoneMock = typeof installed === "boolean" ? { home: installed } : installed;
   const p = await browser.newPage({
     locale: "ja-JP",
-    hasTouch: true,
-    isMobile: true,
+    hasTouch: touch,
+    isMobile: touch,
     viewport,
     deviceScaleFactor: 2,
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
@@ -97,7 +97,7 @@ async function phone(installed: boolean | PhoneMock, viewport = { width: 390, he
         return route.fulfill({ status: 503, json: { ok: false, code: "push_store" } });
       }
       if (refusePush) {
-        const status = refusePush === "push_origin" ? 403 : 409;
+        const status = refusePush === "push_limit" ? 409 : 403;
         return route.fulfill({ status, json: { ok: false, code: refusePush, error: refusePush } });
       }
     }
@@ -115,10 +115,10 @@ async function phone(installed: boolean | PhoneMock, viewport = { width: 390, he
       body: Buffer.from(await response.arrayBuffer()),
     });
   });
-  await p.addInitScript(({ home, enrolled, lateWorker }: PhoneMock) => {
+  await p.addInitScript(({ home, enrolled, lateWorker, permission }: PhoneMock) => {
     if (enrolled) sessionStorage.setItem("mock-enrolled", "yes");
     Object.defineProperty(navigator, "standalone", { value: home });
-    Object.defineProperty(window, "Notification", { value: { permission: "default" } });
+    Object.defineProperty(window, "Notification", { value: { permission: permission ?? "default" } });
     function restore(options: PushSubscriptionOptions) {
       return {
         endpoint: "https://web.push.apple.com/mock-browser",
@@ -232,7 +232,12 @@ try {
   }
   await p.setViewportSize({ width: 320, height: 500 });
   await p.waitForSelector('#card[data-overflow="true"] .card-scroll');
-  await p.locator('[data-testid="opt-down"]').scrollIntoViewIfNeeded();
+  // The resize refits the card and may replace the option nodes: re-resolve
+  // the option on every attempt instead of holding a stale element handle.
+  await p.waitForFunction(() => {
+    document.querySelector('#card [data-testid="opt-down"]')?.scrollIntoView({ block: "nearest" });
+    return (document.querySelector<HTMLElement>("#card .card-scroll")?.scrollTop ?? 0) > 0;
+  });
   assert(await p.locator("#card .card-scroll").evaluate((e) => e.scrollTop > 0));
   assert.equal(app.inbox!.pendingCount, 1);
   await p.setViewportSize({ width: 390, height: 746 });
@@ -344,6 +349,8 @@ try {
     { width: 390, height: 844 },
     { width: 375, height: 667 },
     { width: 844, height: 390 },
+    // iPhone Pro Max landscape: wider than 899px, still a touch device.
+    { width: 932, height: 430 },
   ]) {
     const zp = await phone(true, vp);
     await render(zp, "standard");
@@ -358,8 +365,8 @@ try {
     console.log(JSON.stringify(vp), "all", scan.count, "typed controls >= 16px");
     await zp.close();
   }
-  // Desktop keeps its compact type: the rule is scoped to phone widths.
-  const desk = await phone(true, { width: 1280, height: 800 });
+  // A desktop (fine pointer) keeps its compact type: the rule is for phones and touch devices.
+  const desk = await phone(true, { width: 1280, height: 800 }, false);
   await render(desk, "standard");
   assert.equal(await desk.locator("#termInput").evaluate((e) => getComputedStyle(e).fontSize), "14px");
   await desk.close();
@@ -376,6 +383,8 @@ try {
   // P2-1 / P2-2: a server refusal is explained and the unused grant is released.
   for (const [code, text] of [
     ["push_origin", "このアドレスからは通知を登録できません"],
+    // A proxy that rewrites Host to an allowed one but keeps an unlisted Origin.
+    ["bad_origin", "このアドレスからは通知を登録できません"],
     ["push_limit", "上限（20台）"],
   ] as const) {
     refusePush = code;
@@ -391,6 +400,82 @@ try {
   }
   refusePush = "";
 
+  // Visual audit: experimental badge, 44px tap tracks, readable help text,
+  // reset contrast and a landscape sheet that stays on screen.
+  const relLum = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const contrast = (a: number[], b: number[]) => { const [x, y] = [relLum(a), relLum(b)].sort((m, n) => n - m); return (x! + 0.05) / (y! + 0.05); };
+  const tapTrack = (page: Page, sels: string[]) =>
+    page.evaluate((list) => list.flatMap((sel) => [...document.querySelectorAll<HTMLElement>(sel)].filter((e) => e.getClientRects().length).map((b) => {
+      const r = b.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const hit = (x: number, y: number) => b.contains(document.elementFromPoint(x, y));
+      return { sel, w: r.width, ok: [-21.5, 21.5].every((d) => hit(cx, cy + d)) && (r.width < 44 || [-21.5, 21.5].every((d) => hit(cx + d, cy))) };
+    })), sels);
+  for (const vp of [{ width: 390, height: 844 }, { width: 375, height: 667 }]) {
+    const vs = await phone(true, vp);
+    await render(vs, "standard");
+    await vs.locator("#openSettings").tap();
+    await vs.waitForSelector("#settingsNotify:enabled");
+    assert(await vs.locator("#phonePushBadge").isVisible(), "the alert row shows the experimental badge");
+    assert.equal(await vs.locator("#phonePushBadge").innerText(), "実験的");
+    const badgeInk = await vs.locator("#phonePushBadge").evaluate((e) => getComputedStyle(e).color);
+    assert.match(badgeInk, /rgb\(/);
+    const hint = await vs.locator("#phonePushHint").evaluate((e) => ({ weight: Number(getComputedStyle(e).fontWeight) }));
+    assert(hint.weight < 500, "normal help text is not bold " + JSON.stringify(hint));
+    await vs.locator("#fontScaleSeg").scrollIntoViewIfNeeded();
+    const seg = await tapTrack(vs, ["#fontScaleSeg button", "#densitySeg button", "#languageSeg button", "#settingsClose"]);
+    assert(seg.length === 10 && seg.every((r) => r.ok), JSON.stringify(vp) + " settings tap tracks " + JSON.stringify(seg));
+    assert((await vs.locator("#fontScaleSeg button").evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect().width))).every((w) => w >= 44));
+    const reset = await vs.locator("#railPrefsReset").evaluate((b) => {
+      const parse = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+      // Text over the sheet: blend the text alpha onto the sheet colour.
+      const sheet = parse(getComputedStyle(document.getElementById("settingsSheet")!).backgroundColor);
+      const ink = parse(getComputedStyle(b).color);
+      return { disabled: (b as HTMLButtonElement).disabled, sheet, ink, opacity: getComputedStyle(b).opacity };
+    });
+    const isSrgb = reset.ink.length >= 3 && reset.ink[0]! <= 1;
+    const inkRgb = isSrgb ? reset.ink.slice(0, 3).map((v) => v * 255) : reset.ink.slice(0, 3);
+    const alpha = (isSrgb ? reset.ink[3] : reset.ink[3]) ?? 1;
+    const sheet = reset.sheet.slice(0, 3);
+    const blended = inkRgb.map((v, i) => v * alpha + sheet[i]! * (1 - alpha));
+    const ratio = contrast(blended, sheet);
+    assert(reset.opacity === "1" && ratio >= 4.5, "disabled reset text >= 4.5:1, got " + ratio.toFixed(2));
+    console.log(JSON.stringify(vp), "badge, 44px settings tracks, reset", ratio.toFixed(2) + ":1");
+    await vs.locator("#settingsClose").tap();
+    await vs.locator("#openNoteDock").tap();
+    await vs.locator("#commentInput").waitFor();
+    const drawer = await tapTrack(vs, ["#drawerChips .chip", "#drawerClose", "#voiceBtn"]);
+    assert(drawer.length >= 8 && drawer.every((r) => r.ok), JSON.stringify(vp) + " comment tap tracks " + JSON.stringify(drawer));
+    await vs.close();
+  }
+  const land = await phone(true, { width: 844, height: 390 });
+  await render(land, "standard");
+  await land.locator("#openNoteDock").tap();
+  await land.locator("#commentInput").waitFor();
+  await land.waitForTimeout(300);
+  const sheetBox = await land.locator("#drawer").evaluate((d) => {
+    const r = d.getBoundingClientRect();
+    const buttons = [...d.querySelectorAll<HTMLElement>(".dr-actions .btn")].filter((b) => b.getClientRects().length);
+    const cta = { top: Math.min(...buttons.map((b) => b.getBoundingClientRect().top)), bottom: Math.max(...buttons.map((b) => b.getBoundingClientRect().bottom)) };
+    return { top: r.top, bottom: innerHeight - r.bottom, ctaTop: cta.top, ctaGap: innerHeight - cta.bottom };
+  });
+  // The sheet starts below the top edge and its reply buttons stay visible above the Home indicator.
+  assert(sheetBox.top >= 8 && sheetBox.bottom >= 0 && sheetBox.ctaGap >= 21 && sheetBox.ctaTop > sheetBox.top,
+    "landscape sheet stays on screen " + JSON.stringify(sheetBox));
+  await land.close();
+
+  // iOS permission revoked while the browser still holds an old subscription:
+  // nothing can be shown, so the switch must not read ON.
+  const denied = await phone({ home: true, enrolled: true, permission: "denied" });
+  await render(denied, "standard");
+  await denied.locator("#openSettings").tap();
+  await denied.locator("#phonePushHint").filter({ hasText: "通知を許可してください" }).waitFor();
+  assert.equal(await denied.locator("#settingsNotify").getAttribute("aria-checked"), "false");
+  assert.equal(await denied.locator("#settingsNotifyLabel").textContent(), "OFF");
+  await denied.close();
+
   // P2-5: device still enrolled, server Web Push turned off. Truthful OFF + disabled look + reason.
   serverPushOff = true;
   const off = await phone({ home: true, enrolled: true });
@@ -403,10 +488,13 @@ try {
     state: b.dataset.pushState,
     opacity: Number(getComputedStyle(b.querySelector(".st-switch-wrap")!).opacity),
     label: document.getElementById("settingsNotifyLabel")!.textContent,
+    labelShown: getComputedStyle(document.getElementById("settingsNotifyLabel")!).display !== "none",
+    titleDim: Number(getComputedStyle(b.querySelector(".st-item-title")!).opacity),
+    badge: !document.getElementById("phonePushBadge")!.hidden,
   }));
   assert.deepEqual(
-    { ...offState, opacity: offState.opacity < 0.6 },
-    { checked: "false", disabled: true, state: "serverOff", opacity: true, label: "OFF" },
+    { ...offState, opacity: offState.opacity < 0.6, titleDim: offState.titleDim < 0.6 },
+    { checked: "false", disabled: true, state: "serverOff", opacity: true, label: "無効", labelShown: true, titleDim: true, badge: true },
   );
   // The browser enrollment is kept so alerts resume when the server turns them back on.
   assert.equal(await off.evaluate(() => sessionStorage.getItem("mock-enrolled")), "yes");

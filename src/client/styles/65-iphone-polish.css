@@ -6,8 +6,10 @@
       allowed: the viewport never sets maximum-scale or user-scalable=no.
       Non-text controls (checkbox, radio, range, color, file, buttons) never
       trigger the zoom and keep their own sizing. `!important` is needed
-      because component rules use ID selectors and inline sizes. */
-@media (max-width: 899px) {
+      because component rules use ID selectors and inline sizes.
+      Phone widths OR any touch-first device: a Plus/Pro Max iPhone in
+      landscape (932–956px) and iPads are wider than 899px but zoom too. */
+@media (max-width: 899px), (pointer: coarse) {
   :is(
     textarea,
     select,
@@ -60,7 +62,116 @@
 #settingsSheet #settingsNotify:disabled:hover {
   background: transparent;
 }
-/* The server-side states need action from the owner: stronger weight. */
+/* Dim the row's icon and title too, so "unavailable" reads without the hint.
+   Skip the brief busy state of a tap so the row does not flash. */
+#settingsSheet #settingsNotify:disabled:not([aria-busy="true"]) :is(> [data-icon], > .line-icon, .st-item-title) {
+  opacity: .5;
+}
+/* Server-side off: a short state label beside the switch. */
+#settingsSheet #settingsNotify[data-push-state="serverOff"] .st-switch-state {
+  display: inline;
+  color: var(--panel-ink);
+  font: 500 12px/1.3 var(--panel-type);
+  margin-right: 8px;
+}
+/* "Experimental" badge: Home Screen Web Push is not yet verified on a device. */
+#settingsSheet #settingsNotify .st-item-title { flex: 0 1 auto; white-space: nowrap; }
+#settingsSheet .st-badge-exp {
+  flex: none;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 45%, transparent);
+  border-radius: 999px;
+  color: var(--panel-ink);
+  font: 600 11px/1.5 var(--panel-type);
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+#settingsSheet .st-badge-exp[hidden] { display: none; }
+
+/* 4. Help text below the alert switch: the same regular weight and tone as the
+      other settings notes; only states that need the owner's action stand out. */
+#settingsSheet #phonePushHint,
+#settingsSheet #qrIphone {
+  font: 420 12.5px/1.55 var(--panel-type);
+  color: var(--panel-sub);
+}
 #settingsSheet:has(#settingsNotify:is([data-push-state="serverOff"], [data-push-state="origin"], [data-push-state="full"])) #phonePushHint {
-  font-weight: 650;
+  color: var(--panel-ink);
+  font-weight: 560;
+}
+
+/* 5. "Reset order" while there is nothing to reset: an explicit disabled look
+      (no fill, dashed edge) at >= 4.5:1 text contrast instead of 45% opacity. */
+.rp-reset-btn:disabled {
+  opacity: 1;
+  background: transparent;
+  border-style: dashed;
+  color: color-mix(in srgb, var(--panel-ink) 52%, transparent);
+}
+
+@media (max-width: 899px) {
+  /* 6. Tap tracks of at least 44px without changing what is drawn. */
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button,
+  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn),
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn),
+  :is(#historyClose, #lexClose) {
+    position: relative;
+  }
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button::after,
+  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn)::after,
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn)::after,
+  :is(#historyClose, #lexClose)::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: max(100%, 44px);
+    transform: translateY(-50%);
+  }
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button { min-width: 44px; }
+  /* Quick-reply chips: 36px chips on a 46px row pitch, so neighbouring rows
+     tap tracks never overlap. */
+  :is(#drawer, #clarifySheet) .dr-chips { row-gap: 10px; }
+  :is(#drawer, #clarifySheet) .dr-chips .chip { min-height: 36px; }
+
+  /* The five-step text size gets its own full-width row under its label,
+     so every step is at least 44px wide. */
+  #settingsSheet .st-item:has(> #fontScaleSeg) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-block: 10px 12px;
+  }
+  #settingsSheet #fontScaleSeg {
+    flex: 1 0 calc(100% - 30px);
+    margin-left: 30px;
+  }
+  #settingsSheet #fontScaleSeg .st-inline-btn {
+    flex: 1 1 0;
+    min-height: 34px;
+  }
+}
+
+/* 7. Landscape phones: a sheet taller than the screen used to start above
+      the top edge. Keep a gap under the top edge and clear the Home indicator. */
+@media (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
+  .drawer, .hold-sheet {
+    max-height: calc(100dvh - 10px - var(--sat, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: calc(21px + var(--sab, 0px));
+  }
+  .drawer > *, .hold-sheet > * { flex-shrink: 0; }
+  /* The comment sheet scrolls; its reply buttons stay pinned above the
+     Home indicator so the primary action is never below the fold. */
+  #drawer { padding-bottom: 0; }
+  #drawer .dr-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-top: 0;
+    padding: 8px 0 calc(21px + var(--sab, 0px));
+    background: var(--sheet-bg);
+  }
 }
