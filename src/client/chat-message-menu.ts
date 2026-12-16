@@ -4,7 +4,7 @@
 // CSS selector string.
 import { icon } from "./icons";
 
-export type MenuAction = "reply" | "copy" | "select";
+export type MenuAction = "reply" | "copy" | "copyLink" | "select";
 export interface MenuRect { left: number; top: number; right: number; bottom: number }
 export interface MenuPlacement { left: number; top: number; side: "above" | "below" | "over" | "beside" }
 
@@ -151,6 +151,12 @@ export function menuRoom(
 
 /** Elements that keep their own press / long-press behaviour. */
 export const PRESS_EXCLUDED = "a,button,img,input,textarea,select,video,audio,summary,label";
+/**
+ * A link or an image (an image link included) inside a bubble: a touch long press on it opens the
+ * message menu, as on any other part of the bubble, instead of the platform's link menu (a plain
+ * tap still follows the link). A right click there keeps the browser's own link menu.
+ */
+export const BUBBLE_LINK = "a[href],img";
 
 export interface MessageMenuOptions {
   dialog: HTMLDialogElement;
@@ -173,6 +179,8 @@ interface Press {
   y: number;
   row: HTMLElement;
   timer: number;
+  /** Opens the menu for this hold (at the timer, or earlier at the platform's own long press). */
+  fire: () => void;
 }
 
 const rowOf = (node: EventTarget | null): HTMLElement | null =>
@@ -180,6 +188,14 @@ const rowOf = (node: EventTarget | null): HTMLElement | null =>
 const copyOf = (node: EventTarget | null): HTMLElement | null =>
   node instanceof Element ? node.closest<HTMLElement>(".thread-copy") : null;
 const excluded = (node: EventTarget | null) => node instanceof Element && !!node.closest(PRESS_EXCLUDED);
+/** Excluded for a touch press: as above, but a link or an image inside a bubble is the bubble's. */
+const touchExcluded = (node: EventTarget | null) => {
+  if (!(node instanceof Element)) return false;
+  for (let hit = node.closest(PRESS_EXCLUDED); hit; hit = hit.parentElement?.closest(PRESS_EXCLUDED) ?? null) {
+    if (!hit.matches(BUBBLE_LINK) || !hit.parentElement?.closest(".thread-copy")) return true;
+  }
+  return false;
+};
 
 export function createMessageMenu(o: MessageMenuOptions) {
   const now = o.now ?? (() => performance.now());
@@ -227,6 +243,10 @@ export function createMessageMenu(o: MessageMenuOptions) {
   let openTop = 0;
   let lastTouchAt = -Infinity;
   let swallowUntil = 0;
+  /** The finger whose hold opened the menu: its release's click is swallowed however long it held. */
+  let heldPointer: number | null = null;
+  /** The swallow armed at that release: a click it makes comes before any next press, or never. */
+  let releaseArmed = false;
   let rovingId: string | null = null;
   let selectingId: string | null = null;
   /** Feed children slid out of the open menu's way (see makeRoom). */
@@ -248,6 +268,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // The press's own click is spent either way: on the card it reaches the item, which ignores a
     // release it did not see start (menuPressed); a later tap anywhere is a tap again.
     swallowUntil = 0;
+    releaseArmed = false;
     if (event.target instanceof Node && menu.contains(event.target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -352,6 +373,14 @@ export function createMessageMenu(o: MessageMenuOptions) {
       let right = b.right;
       let limit = room;
       if (sideways) {
+        // Beside the bubble the card keeps a gap to the header and to the composer. A card too tall for
+        // that (a fourth row) takes the compact rows here too, before anything is placed beside it.
+        const fitsBeside = () => size.height + 2 * MENU_GAP <= below - view.top;
+        if (!fitsBeside()) {
+          menu.toggleAttribute("data-compact", true);
+          size.width = menu.offsetWidth;
+          size.height = menu.offsetHeight;
+        }
         // The card beside the bubble's open side (right of an agent bubble, left of an owner's),
         // inside the sheet; a copy narrower than the bubble only when that side is short of it.
         const need = size.width + MENU_GAP + rim + 8;
@@ -362,7 +391,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
         // than that (an "OK", a lone link) is copied at its own width.
         const minWidth = px(bcs.paddingLeft) + px(bcs.paddingRight) + px(bcs.borderLeftWidth) + px(bcs.borderRightWidth) + PREVIEW_MIN_EM * px(bcs.fontSize);
         const narrowed = right - left < b.right - b.left - 0.5;
-        menuOnly = (narrowed && right - left < minWidth) || limit < twoLines || size.height > below - view.top;
+        menuOnly = (narrowed && right - left < minWidth) || limit < twoLines || !fitsBeside();
         // The card's lowest top: one gap above the composer's frame.
         cardTopMax = Math.max(view.top, below - MENU_GAP - size.height);
       }
@@ -648,7 +677,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       btn.dataset.action = action;
       btn.setAttribute("data-testid", "chat-menu-" + action);
       btn.tabIndex = index === 0 ? 0 : -1;
-      const ico = icon(action === "reply" ? "reply" : action === "copy" ? "copy" : "textSelect");
+      const ico = icon(action === "reply" ? "reply" : action === "copy" ? "copy" : action === "copyLink" ? "link" : "textSelect");
       const label = document.createElement("span");
       label.textContent = o.label(action);
       btn.append(ico, label);
@@ -761,30 +790,51 @@ export function createMessageMenu(o: MessageMenuOptions) {
       cancelPress();
       return;
     }
-    if (!event.isPrimary || excluded(event.target)) return;
+    if (!event.isPrimary || touchExcluded(event.target)) return;
     const row = rowOf(event.target);
     if (!row || !copyOf(event.target) || row.dataset.selecting === "true") return;
     if (now() - lastScrollAt < SCROLL_QUIET_MS) return;
     const id = row.dataset.msgId!;
-    press = {
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      row,
-      timer: window.setTimeout(() => {
-        const fired = press;
-        press = null;
-        // A poll may have repainted the feed during the hold: find the row again by id.
-        const current = fired && (fired.row.isConnected ? fired.row : findRow(id));
-        if (!fired || !current) return;
-        if (open(id, "touch", { x: fired.x, y: fired.y })) {
-          o.haptic?.();
-          swallowNextClick(1200);
-          const sel = window.getSelection();
-          if (sel && sel.rangeCount && current.contains(sel.anchorNode)) sel.removeAllRanges();
-        }
-      }, LONG_PRESS_MS),
+    const fire = () => {
+      const fired = press;
+      if (!fired || fired.fire !== fire) return;
+      clearTimeout(fired.timer);
+      press = null;
+      // A poll may have repainted the feed during the hold: find the row again by id.
+      const current = fired.row.isConnected ? fired.row : findRow(id);
+      if (!current) return;
+      if (open(id, "touch", { x: fired.x, y: fired.y })) {
+        o.haptic?.();
+        swallowNextClick(1200);
+        heldPointer = fired.pointerId;
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount && current.contains(sel.anchorNode)) sel.removeAllRanges();
+      }
     };
+    press = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, row, timer: window.setTimeout(fire, LONG_PRESS_MS), fire };
+  });
+  // The holding finger lifts (over a link, the card or anywhere): the click it makes is not a tap,
+  // even after a hold longer than the swallow window. Never navigates a link it was held on.
+  for (const type of ["pointerup", "pointercancel"] as const) {
+    window.addEventListener(type, (event) => {
+      if (heldPointer === null || event.pointerId !== heldPointer) return;
+      heldPointer = null;
+      if (type === "pointerup") {
+        swallowNextClick();
+        releaseArmed = true;
+      }
+    }, true);
+  }
+  // A platform that sends no click after a long press (Android) leaves that swallow armed: the next
+  // press is a new tap (a link tapped right after closing the menu still opens).
+  window.addEventListener("pointerdown", () => {
+    if (!releaseArmed) return;
+    releaseArmed = false;
+    swallowUntil = 0;
+  }, true);
+  // A held link or image is never dragged out of the bubble (Android starts a drag on a long press).
+  feed.addEventListener("dragstart", (event) => {
+    if ((press || heldPointer !== null) && copyOf(event.target)) event.preventDefault();
   });
   feed.addEventListener("pointermove", (event) => {
     if (!press || event.pointerId !== press.pointerId) return;
@@ -812,14 +862,18 @@ export function createMessageMenu(o: MessageMenuOptions) {
     }
     const row = rowOf(target);
     const copy = copyOf(target);
-    if (!row || !copy || row.dataset.selecting === "true" || excluded(target)) return;
+    if (!row || !copy || row.dataset.selecting === "true") return;
     const pointerType = (event as PointerEvent).pointerType;
     const touchish = pointerType === "touch" || pointerType === "pen" || (!pointerType && now() - lastTouchAt < 1500);
     if (touchish) {
-      // The platform's own long-press menu or selection must not appear over ours.
+      if (touchExcluded(target)) return;
+      // The platform's own long-press menu (a link's "copy link" included) or selection must not
+      // appear over ours; when it comes before our timer, the hold opens the menu now.
       event.preventDefault();
+      if (press && press.row.contains(target as Node)) press.fire();
       return;
     }
+    if (excluded(target)) return;
     if (event.shiftKey) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).intersectsNode(copy)) return;

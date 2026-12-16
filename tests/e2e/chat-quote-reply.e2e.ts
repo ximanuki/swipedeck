@@ -179,7 +179,7 @@ async function openViaTrigger(page: Page, id: string) {
   await page.evaluate((sel) => (document.querySelector(sel + " .thread-actions-trigger") as HTMLButtonElement).click(), rowSel(id));
   await page.waitForFunction(() => !document.getElementById("agentMsgMenu")!.hidden);
 }
-async function chooseMenu(page: Page, action: "reply" | "copy" | "select") {
+async function chooseMenu(page: Page, action: "reply" | "copy" | "copyLink" | "select") {
   await page.evaluate((a) => (document.querySelector(`#agentMsgMenu [data-action="${a}"]`) as HTMLButtonElement).click(), action);
 }
 async function replyTo(page: Page, id: string) {
@@ -482,9 +482,79 @@ try {
     assert.equal(await menuOpen(page), false, "G4");
     pass("G4");
 
-    // G5: link and attachment long-press stay native.
+    // G5: a long press on a link inside a bubble opens the menu, as on the rest of the bubble: the
+    // link is not followed (not on release, not after a hold longer than the swallow window) and the
+    // platform's link menu is held back; a plain tap still follows the link. Attachments stay native.
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__nav = 0; w.__cmNative = 0; w.__cmSeen = 0;
+      // Bubble phase on the document: after the menu's window-capture swallow has had its say.
+      document.addEventListener("click", (e) => { if ((e.target as Element).closest?.("#agentFeed .thread-copy a") && !e.defaultPrevented) w.__nav++; });
+      document.addEventListener("contextmenu", (e) => { if ((e.target as Element).closest?.("#agentFeed .thread-copy")) { w.__cmSeen++; if (!e.defaultPrevented) w.__cmNative++; } });
+    });
+    const linkAt = async (id: string) => {
+      await center(page, id);
+      const r = (await page.locator(rowSel(id) + " .thread-copy a").boundingBox())!;
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    };
+    for (const id of [LINK, LINK_ONLY]) {
+      for (const ms of [470, 1800]) {
+        const pagesBefore = ctx.pages().length;
+        const urlBefore = page.url();
+        const at = await linkAt(id);
+        assert.equal(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("a"), at), true, "G5 pressing the link itself " + id);
+        await touch(cdp, "touchStart", [at]);
+        await page.waitForTimeout(ms);
+        const during = { open: await menuOpen(page), items: await menuItems(page) };
+        await touch(cdp, "touchEnd", []);
+        await page.waitForTimeout(250);
+        const after = await page.evaluate(() => ({ nav: (window as any).__nav, cmNative: (window as any).__cmNative, open: !document.getElementById("agentMsgMenu")!.hidden }));
+        const d = id + " " + ms + "ms " + JSON.stringify({ during, after, pages: ctx.pages().length, pagesBefore });
+        assert(during.open, "G5 a long press on a link opens the menu " + d);
+        assert.deepEqual(during.items.filter((a) => a !== "reply"), ["copy", "copyLink", "select"], "G5 copy link offered for a bubble with one link " + d);
+        assert(after.open && after.nav === 0 && after.cmNative === 0, "G5 release follows no link, no platform link menu " + d);
+        assert(ctx.pages().length === pagesBefore && page.url() === urlBefore, "G5 no navigation, no new tab " + d);
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(60);
+      }
+    }
+    // Copy link puts the link's address on the clipboard.
+    await page.evaluate(() => navigator.clipboard.writeText("clipboard-sentinel"));
     await longPressRow(page, cdp, LINK, "a");
-    assert.equal(await menuOpen(page), false, "G5 link");
+    await chooseMenu(page, "copyLink");
+    await page.locator('#agentQuoteToast[data-show="true"]').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "https://example.org/guide", "G5 copy link");
+    // A bubble without a link (or with no lone link) offers no "copy link".
+    await longPressRow(page, cdp, M1);
+    assert.equal((await menuItems(page)).includes("copyLink"), false, "G5 no copy link without a link");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(60);
+    // Right after a long press is put away, a short tap on the link follows it (a new tab here).
+    for (const id of [LINK, LINK_ONLY]) {
+      await longPressRow(page, cdp, id, "a");
+      assert.equal(await menuOpen(page), true, "G5 open before the tap " + id);
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(120);
+      const at = await linkAt(id);
+      const popup = ctx.waitForEvent("page", { timeout: 5000 });
+      await tap(page, cdp, at);
+      const opened = await popup;
+      assert.equal(await menuOpen(page), false, "G5 a tap opens no menu " + id);
+      assert.equal(await page.evaluate(() => (window as any).__nav), 1, "G5 the tap follows the link " + id);
+      await opened.close();
+      await page.evaluate(() => { (window as any).__nav = 0; });
+    }
+    assert(await page.evaluate(() => (window as any).__cmNative) === 0, "G5 the platform link menu never showed");
+    // Select mode keeps the platform's own press on the selected bubble, links included.
+    await longPressRow(page, cdp, LINK, "a");
+    await chooseMenu(page, "select");
+    await hold(page, cdp, await linkAt(LINK), 470);
+    await page.waitForTimeout(60);
+    assert.equal(await menuOpen(page), false, "G5 select mode: no menu on its link");
+    assert.equal(await page.evaluate((s) => document.querySelector(s)!.getAttribute("data-selecting"), rowSel(LINK)), "true", "G5 still selecting");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(60);
+    pass("G5", "link long press: menu (copy link for a lone link), no navigation on release or after 1.8s, platform link menu held back; tap follows the link; select mode untouched");
     await longPressRow(page, cdp, ATT_ONLY, "button");
     assert.equal(await menuOpen(page), false, "G5 attachment");
     // The attachment keeps its own activation (the text preview); close it again.
@@ -546,7 +616,7 @@ try {
     await hold(page, cdp, { x: qb.x + 20, y: qb.y + qb.height / 2 }, 470);
     await page.waitForTimeout(80);
     assert.equal(await menuOpen(page), false, "G5 quote");
-    pass("G5", "link/attachment/quote");
+    pass("G5", "attachment/quote frame stay native");
     await page.waitForTimeout(300);
     const jumpStart = Date.now();
     await tap(page, cdp, { x: qb.x + 20, y: qb.y + qb.height / 2 });

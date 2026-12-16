@@ -1160,6 +1160,13 @@ export function initAgentDialog(d: DialogOptions) {
   const canReply = (m: RenderChatMessage) =>
     CONFIRMED_STATUSES.has(m.status) && !m.optimistic && !history && Boolean(draftKey()) &&
     channel()?.state === "open" && !$("agentInput").hidden && !isOfflineExternal();
+  // The one web link a painted bubble holds (null for none or several): "Copy link" stands in for
+  // the platform's link menu, which a long press on the link no longer shows.
+  const loneLink = (id: string) => {
+    const row = Array.from(feed.querySelectorAll<HTMLElement>(".thread-line[data-msg-id]")).find((r) => r.dataset.msgId === id);
+    const links = Array.from(row?.querySelectorAll<HTMLAnchorElement>(".thread-copy a[href]") ?? []).filter((a) => a.protocol === "https:" || a.protocol === "http:");
+    return links.length === 1 ? links[0]!.href : null;
+  };
   // Registered before the history `cancel` handler below so Escape / Android back closes the menu first.
   const menu = createMessageMenu({
     dialog,
@@ -1173,7 +1180,9 @@ export function initAgentDialog(d: DialogOptions) {
       if (!m || history) return [];
       const actions: MenuAction[] = [];
       if (canReply(m)) actions.push("reply");
-      if (m.text) actions.push("copy", "select");
+      if (m.text) actions.push("copy");
+      if (loneLink(id)) actions.push("copyLink");
+      if (m.text) actions.push("select");
       return actions;
     },
     triggerLabel: (id) => {
@@ -1193,6 +1202,9 @@ export function initAgentDialog(d: DialogOptions) {
         draft.focus();
       } else if (action === "copy") {
         void copyText(m.text).then((ok) => showQuoteToast(t(ok ? "chat.quote.copied" : "chat.quote.copyFailed")));
+      } else if (action === "copyLink") {
+        const href = loneLink(id);
+        if (href) void copyText(href).then((ok) => showQuoteToast(t(ok ? "chat.quote.linkCopied" : "chat.quote.copyFailed")));
       } else {
         selectHint.textContent = t(matchMedia("(hover: hover)").matches ? "chat.quote.selectHintPointer" : "chat.quote.selectHint");
         menu.startSelect(id);
