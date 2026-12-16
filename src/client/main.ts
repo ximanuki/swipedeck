@@ -13,7 +13,7 @@ import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
-import { createArrivalAnnouncer, createChatArrivalTracker, trackVisibleTab, withoutViewedChannel, type ArrivalItem } from "./arrival";
+import { closeResolvedNotifications, createArrivalAnnouncer, createChatArrivalTracker, trackVisibleTab, withoutViewedChannel, type ArrivalItem, type ResolvedScope } from "./arrival";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
 import { consumeTapMarker, createDeepLinkRouter } from "./deep-link";
 import { getNotificationPreference } from "./feature-utils";
@@ -778,10 +778,21 @@ const arrivals = createArrivalAnnouncer({
   displayName: resolveAgentDisplayName,
   now: () => performance.now(),
 });
+/** Closes notifications about questions answered or replies read elsewhere (SPEC §7 #10). */
+function closeResolved(scope: ResolvedScope): void {
+  if (summaryMode === "demo" || !("serviceWorker" in navigator)) return;
+  void navigator.serviceWorker.getRegistration("/")
+    .then((registration) => closeResolvedNotifications(registration, scope))
+    .catch(() => {});
+}
 const chatArrivals = createChatArrivalTracker();
 const chatUnread = createChatUnreadController({
   isDemo: () => summaryMode === "demo",
-  onChange: (unreadSummary) => {
+  onChange: (unreadSummary, asOf) => {
+    closeResolved({
+      unreadChannels: new Set(Object.keys(unreadSummary.byChannel).filter((k) => unreadSummary.byChannel[k]!.unreadCount > 0)),
+      asOf,
+    });
     void arrivals.announce(withoutViewedChannel(
       chatArrivals.observe(unreadSummary),
       document.visibilityState === "visible",
@@ -1814,6 +1825,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     }
   }
   try {
+    const queueAsOf = Date.now();
     const data = await fetchQueue();
     queueFailure = "";
     const previous = state.current();
@@ -1858,6 +1870,8 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (delta.activeLeft) cancelActiveHold();
     }
     loaded = true;
+    // A source that failed to answer leaves its cards out of the list: judge nothing then.
+    if (!data.errors?.length) closeResolved({ cards: new Set(data.cards.map((c) => c.id)), asOf: queueAsOf });
     state.setSnoozedIds(snoozeStore.activeIds());
     scheduleSnoozeExpiry();
     void loadLexicon();

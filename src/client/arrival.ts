@@ -225,6 +225,79 @@ export function trackVisibleTab(
   return probe;
 }
 
+/**
+ * What is still waiting, for closing notifications that were dealt with elsewhere (SPEC §7 #10:
+ * answered on another device, read in another window). A list left undefined is unknown, and
+ * notifications of that kind are left alone.
+ */
+export interface ResolvedScope {
+  /** Ids of every card still waiting on the server. */
+  cards?: ReadonlySet<string>;
+  /** Channels that still have unread replies. */
+  unreadChannels?: ReadonlySet<string>;
+  /**
+   * When the lists were requested (ms since epoch). Only notifications shown before then are judged:
+   * a newer one may be about something the lists do not include yet.
+   */
+  asOf: number;
+}
+
+/** True when the notification with `tag` is about nothing that is still waiting. */
+export function isResolvedTag(tag: string, scope: ResolvedScope): boolean {
+  if (scope.cards) {
+    if (tag.startsWith("card:")) return !scope.cards.has(tag.slice("card:".length));
+    if (tag === "cards" || tag === "swipedeck-inbox") return scope.cards.size === 0;
+  }
+  if (scope.unreadChannels) {
+    if (tag.startsWith("chat:")) return !scope.unreadChannels.has(tag.slice("chat:".length));
+    if (tag === "chats") return scope.unreadChannels.size === 0;
+  }
+  return false;
+}
+
+interface ShownNotification {
+  readonly tag: string;
+  readonly timestamp?: number;
+  readonly data?: unknown;
+  close(): void;
+}
+
+/**
+ * When a notification was shown: `data.shownAt` (set by the worker and the page), else the browser's
+ * `timestamp` (Chrome). Undefined when neither is known (then it is never judged).
+ */
+function shownAt(n: ShownNotification): number | undefined {
+  const at = (n.data as { shownAt?: unknown } | null | undefined)?.shownAt;
+  if (typeof at === "number" && Number.isFinite(at)) return at;
+  return typeof n.timestamp === "number" && n.timestamp > 0 ? n.timestamp : undefined;
+}
+
+/** Closes this device's notifications whose question or reply has been dealt with. Returns how many. */
+export async function closeResolvedNotifications(
+  registration: { getNotifications?(): Promise<readonly ShownNotification[]> } | undefined,
+  scope: ResolvedScope,
+): Promise<number> {
+  if (!registration || typeof registration.getNotifications !== "function") return 0;
+  let shown: readonly ShownNotification[];
+  try {
+    shown = await registration.getNotifications();
+  } catch {
+    return 0;
+  }
+  let closed = 0;
+  for (const n of shown) {
+    const at = shownAt(n);
+    if (at === undefined || at >= scope.asOf || !isResolvedTag(n.tag, scope)) continue;
+    try {
+      n.close();
+      closed += 1;
+    } catch {
+      /* Already gone. */
+    }
+  }
+  return closed;
+}
+
 export interface ArrivalRegistration extends PushRegistration {
   showNotification(title: string, options?: NotificationOptions): Promise<void>;
 }
@@ -271,7 +344,7 @@ export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: rea
             body: n.body,
             tag: n.tag,
             icon: NOTIFY_ICON,
-            data: { path: n.path },
+            data: { path: n.path, shownAt: Date.now() },
           });
         } catch {
           /* Permission can be revoked between the check and the call. */

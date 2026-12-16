@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildDeliveries } from "../../src/server/notify/hub";
+import { closeResolvedNotifications, isResolvedTag, type ResolvedScope } from "../../src/client/arrival";
 import { notifyPlainText } from "../../src/server/summary";
 import { cardOpenPath, chatOpenPath, clipNotifyText, NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX } from "../../src/shared/notify";
 
@@ -150,4 +151,62 @@ describe("P2-4: reply excerpts hide code, images and link targets in every Markd
       expect(out).not.toMatch(/abc|SECRET|TOKEN|sig=|token=/);
     });
   }
+});
+
+describe("P2-6: notifications about answered questions and read replies are closed (SPEC §7 #10)", () => {
+  const cards = new Set(["inbox:a", "orca:Forge:12"]);
+  const unreadChannels = new Set(["f".repeat(32)]);
+
+  test("which tags count as resolved", () => {
+    const both: ResolvedScope = { cards, unreadChannels, asOf: 0 };
+    expect(isResolvedTag("card:inbox:a", both)).toBe(false);
+    expect(isResolvedTag("card:orca:Forge:12", both)).toBe(false);
+    expect(isResolvedTag("card:inbox:gone", both)).toBe(true);
+    expect(isResolvedTag("cards", both)).toBe(false);
+    expect(isResolvedTag("cards", { cards: new Set(), asOf: 0 })).toBe(true);
+    expect(isResolvedTag("swipedeck-inbox", { cards: new Set(), asOf: 0 })).toBe(true);
+    expect(isResolvedTag("chat:" + "f".repeat(32), both)).toBe(false);
+    expect(isResolvedTag("chat:" + "0".repeat(32), both)).toBe(true);
+    expect(isResolvedTag("chats", { unreadChannels: new Set(), asOf: 0 })).toBe(true);
+    // A list that is unknown leaves its kind alone; other tags are never touched.
+    expect(isResolvedTag("card:inbox:gone", { unreadChannels, asOf: 0 })).toBe(false);
+    expect(isResolvedTag("chat:" + "0".repeat(32), { cards, asOf: 0 })).toBe(false);
+    expect(isResolvedTag("test", both)).toBe(false);
+  });
+
+  test("closes only resolved notifications shown before the lists were requested", async () => {
+    const closed: string[] = [];
+    const note = (tag: string, at: { shownAt?: number; timestamp?: number }) => ({
+      tag,
+      timestamp: at.timestamp,
+      data: at.shownAt === undefined ? {} : { shownAt: at.shownAt },
+      close: () => void closed.push(`${tag}@${at.shownAt ?? at.timestamp ?? "?"}`),
+    });
+    const registration = {
+      getNotifications: async () => [
+        note("card:inbox:gone", { shownAt: 100 }), // answered elsewhere: closed
+        note("card:inbox:a", { shownAt: 100 }), // still waiting
+        note("card:inbox:new", { shownAt: 500 }), // shown after the request: may be newer than the list
+        note("card:inbox:chrome", { timestamp: 100 }), // Chrome's own timestamp
+        note("card:inbox:unknown", {}), // no time at all: never judged
+        note("chat:" + "0".repeat(32), { shownAt: 100 }), // chats unknown in this scope
+      ],
+    };
+    expect(await closeResolvedNotifications(registration, { cards, asOf: 400 })).toBe(2);
+    expect(closed).toEqual(["card:inbox:gone@100", "card:inbox:chrome@100"]);
+    expect(await closeResolvedNotifications(undefined, { cards, asOf: 400 })).toBe(0);
+    expect(await closeResolvedNotifications({}, { cards, asOf: 400 })).toBe(0);
+    expect(await closeResolvedNotifications({ getNotifications: async () => { throw new Error("no"); } }, { cards, asOf: 400 })).toBe(0);
+  });
+
+  test("the worker stamps shownAt on what it shows", async () => {
+    const w = worker();
+    const [d] = buildDeliveries([{ kind: "card", cardId: "inbox:abc", agent: "Forge", title: "題名", urgent: false, at: 1 }], 1);
+    const before = Date.now();
+    await w.push(d!.payload);
+    const at = w.shown[0]!.options.data.shownAt;
+    expect(at).toBeGreaterThanOrEqual(before);
+    expect(at).toBeLessThanOrEqual(Date.now());
+    expect(w.shown[0]!.options.data.path).toBe(cardOpenPath("inbox:abc"));
+  });
 });

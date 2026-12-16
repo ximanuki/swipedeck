@@ -255,7 +255,8 @@ async function handlePush(data) {
   if (focused.length) {
     for (const tab of focused) tab.postMessage({ type: "swipedeck:arrival" });
   } else {
-    await self.registration.showNotification(note.title, note.options);
+    // shownAt lets a page close it later only if it predates the page's view of what is resolved.
+    await self.registration.showNotification(note.title, { ...note.options, data: { ...note.options.data, shownAt: Date.now() } });
   }
   if (msg && msg.kind !== "test" && typeof self.navigator.setAppBadge === "function") {
     await (msg.badge > 0 ? self.navigator.setAppBadge(msg.badge) : self.navigator.clearAppBadge?.())?.catch?.(() => {});
