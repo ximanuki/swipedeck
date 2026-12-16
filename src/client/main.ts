@@ -62,7 +62,7 @@ import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initAgentDialog } from "./agent-dialog";
-import { SnoozeStore, snoozeKey } from "./snooze";
+import { SNOOZE_DURATION_MS, SnoozeStore, snoozeDurationFor, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { deadlineUndoWindow, realTimers, UndoQueue } from "./undo";
@@ -295,12 +295,21 @@ function snoozeCurrentCard(card: Card): void {
   if (busy) return;
   cancelActiveHold();
   stopInlineAudio();
-  snoozeStore.snooze(snoozeKey(card));
+  // A card with a deadline default comes back a minute before its deadline when that is sooner than 30 minutes.
+  const now = Date.now();
+  const ms = snoozeDurationFor(card, now);
+  if (ms <= 0) {
+    showMessage(t("snooze.tooClose"), "info", 2800);
+    return;
+  }
+  const until = snoozeStore.snooze(snoozeKey(card), now, ms);
   state.setSnoozedIds(snoozeStore.activeIds());
   scheduleSnoozeExpiry();
   fx.shelve();
   fx.vibrate(8);
-  showMessage(t("snooze.hidden"), "ok", 2800);
+  const at = new Date(until);
+  const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+  showMessage(ms < SNOOZE_DURATION_MS ? t("snooze.hiddenUntilDeadline", { time }) : t("snooze.hidden"), "ok", 2800);
   render();
 }
 
@@ -555,7 +564,8 @@ const scheduleSurface = (): void =>
   });
 
 function handleTargetRejection(p: Pending, e?: unknown): void {
-  p.entry.deliveryIssue = isDeadlineRejection(e) ? "expired" : "changed";
+  // A deadline default that went ahead ("expired") and one that stopped the card ("stopped") read differently.
+  p.entry.deliveryIssue = isDeadlineRejection(e) ? (e.code === "expired_stopped" ? "stopped" : "expired") : "changed";
   const snap = p.target;
   const answerWords = p.kind === "decide" ? commentAnswersDraft(p.body as DecisionPayload) : "";
   if (p.kind === "comment" && p.draft) {

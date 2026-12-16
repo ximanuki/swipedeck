@@ -78,7 +78,7 @@ function call(h: ReturnType<typeof createMcpHandler>, name: string, args: Json):
   return h.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) as Promise<Json>;
 }
 
-/** Two options with outcomes; option 1 ("B") is the explicit recommendation. */
+/** Two options with outcomes; option 1 ("B") is the explicit recommendation, marked reversible so the deadline may apply it. */
 const REC_ASK = {
   title: "Pick the release channel",
   agent: "Tester",
@@ -86,7 +86,7 @@ const REC_ASK = {
   question: "Which channel?",
   options: [
     { label: "A", change: "The build goes to channel A" },
-    { label: "B", change: "The build goes to channel B" },
+    { label: "B", change: "The build goes to channel B", reversible: true },
   ],
   recommended: 1,
 };
@@ -412,8 +412,8 @@ describe("Q4: onTimeout 'recommended' needs an explicit recommendation (400 othe
         timeoutSeconds: 60,
         onTimeout: "recommended",
         questions: [
-          { prompt: "First?", options: [{ label: "A" }, { label: "B" }], recommended: 0 },
-          { prompt: "Second?", options: [{ label: "C" }, { label: "D" }], recommended: 1 },
+          { prompt: "First?", options: [{ label: "A", reversible: true }, { label: "B" }], recommended: 0 },
+          { prompt: "Second?", options: [{ label: "C" }, { label: "D", reversible: true }], recommended: 1 },
         ],
       }).ask;
       expect(box.card(a.id)!.onTimeout).toEqual({ action: "recommended", labels: ["A", "D"] });

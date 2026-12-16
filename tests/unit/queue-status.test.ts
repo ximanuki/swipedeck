@@ -48,6 +48,14 @@ describe("inbox states", () => {
     expect(selectedCount(state)).toBe(0);
     expect(queueStage(state, context)).toBe("uncertain");
   });
+  test("an answer refused by a deadline default: went ahead (expired) and stopped read differently", () => {
+    const state = afterSelection();
+    state.history[0]!.deliveryIssue = "expired";
+    expect(queueStage(state, context)).toBe("expired");
+    state.history[0]!.deliveryIssue = "stopped";
+    expect(selectedCount(state)).toBe(0);
+    expect(queueStage(state, context)).toBe("stopped");
+  });
   test("a hold or a small title drag does not dismiss a sheet", () => {
     expect(shouldDismiss(39, 7, 510)).toBe(false);
     expect(shouldDismiss(52, 360, 510)).toBe(false);

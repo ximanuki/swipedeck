@@ -289,15 +289,21 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 |---|---|---|
 | 付けない | 何もしない。カードは期限を過ぎても待ち続ける（今までと同じ） | `pending` のまま |
 | `"stop"` | カードを下げる。エージェントはこの件を止める | `cancelled`（`reason: "expired"`） |
-| `"recommended"` | 各問いの推奨案で答えたことにして進める | `answered`（`via: "default"`・`reason: "expired"`） |
+| `"recommended"` | 各問いの推奨案で答えたことにして進める（推奨案に `reversible: true` があるときだけ。無ければ止める） | `answered`（`via: "default"`・`reason: "expired"`） |
 | `"cancel"` | 取り下げる（`cancelOnTimeout: true` と同じ） | `cancelled`（`reason: "expired"`） |
 | `"renotify"` | まだ使えない。`"stop"` として動き、作成時に `warnings` で知らせる | `cancelled`（`reason: "expired"`） |
 
 - 期限切れで決まったものは、`resolution.reason` が `"expired"`、`resolution.appliedDefault` が `{ action, requested, instead?, answers? }` になります。`action` が実際にしたこと、`requested` が頼まれたこと、`instead` は違ったときの理由です。新しい状態の名前は増やしていません。
 - `"recommended"` は、**すべての問いに `recommended` を明示したときだけ**使えます。推奨が無い問い（カード上で 1 番目が推奨に見えるだけのものを含む）、選択肢の無いカード、推奨を出さない種類のカード（制作物の確認）では、`400`（`code: "bad_on_timeout"`）で作成を断ります。
-- **取り消せない操作は、期限切れで実行しません。** 推奨案が戻せない選択肢なら、作成時に `warnings` で知らせ、期限が来たら `"stop"` として止めます（`appliedDefault.instead: "irreversible"`）。戻せないと見なすのは、`reversible: false`、`戻せない（理由）` の書式、`why` があるとき、それに選択肢名・`detail`・`effect`・`cons` などどの欄でも「取り消せない」「戻せません」「復元不可」「Irreversible」「Cannot be undone」のような言葉があるときです。`reversible: "unknown"` を付けても「戻せない」は消えません。カードの 1 行は「止めて、カードを下げます」になります。
+- **自動で進むのは、推奨案に「戻せる」と明示したときだけです。** 期限切れで推奨案を適用するには、各問いの推奨案に `reversible: true`（または `detail` の `戻せる` / `Reversible`）が要ります。明示が無い推奨案でも作成は受け付けますが、`warnings` で知らせ、期限が来たら `"stop"` として止めます（`appliedDefault.instead: "reversible_unconfirmed"`）。カードの 1 行も「止めて、カードを下げます」になり、推奨で進むとは書きません。
+
+```json
+{ "options": [{ "label": "月曜の朝", "change": "受信箱に月曜 8 時に届く", "reversible": true }, { "label": "金曜の夕方" }], "recommended": 0, "timeoutSeconds": 3600, "onTimeout": "recommended" }
+```
+
+- **取り消せない操作は、期限切れで実行しません。** `reversible: true` を付けていても、文面に戻せないことが書いてあれば止めます（`appliedDefault.instead: "irreversible"`、作成時に `warnings`）。戻せないと見なすのは、`reversible: false`、`戻せない（理由）` の書式、`why` があるとき、それに選択肢名・`detail`・`effect`・`cons` などどの欄でも「取り消せない」「元に戻すことはできません」「取り消しはできません」「永久に削除されます」「取り返しがつかない」「Irreversible」「This can’t be undone」「permanently deletes」のような言葉があるときです（日本語は途中の空白や改行を無視して読みます）。`reversible: "unknown"` を付けても「戻せない」は消えません。
 - Erabo のカードで、オーナー自身に選ばせる作り（`requireExplicit`、`preselect: false`、`riskNote` あり、`reversible` が `true` でない選択肢あり）なら、`"recommended"` は `400` で断ります。`"stop"` は使えます。
-- **期限の直前に出した回答が勝ちます。** オーナーの回答は画面で数秒の「取り消す」猶予を置いてから届くため、`"recommended"` は期限の 10 秒後に適用します。その間に届いた回答は、ふつうの回答として受け付けます。適用する時刻は、待ちのあいだ `defaultAt`（エポック ms）で読めます。画面でも、期限付きのカードでは猶予を「期限までの残り − 1 秒」（最長 8 秒）に縮め、残りが 1 秒を切っていればすぐ送ります。それでも既定の動作が先に決めたときは、オーナーの画面に「期限が来たため、推奨「B」で進みました。あなたの回答「A」は届いていません」と出し、エージェントへ伝えるボタンを添えます（HTTP では `409`、`code` は `expired_default` か `expired_stopped`）。
+- **期限の直前に出した回答が勝ちます。** オーナーの回答は画面で数秒の「取り消す」猶予を置いてから届くため、推奨案を実際に適用する `"recommended"` は期限の 10 秒後に適用します（止めるだけになる場合は、`"stop"` と同じく期限ちょうどに止めます）。その間に届いた回答は、ふつうの回答として受け付けます。適用する時刻は、待ちのあいだ `defaultAt`（エポック ms）で読めます。画面でも、期限付きのカードでは猶予を「期限までの残り − 1 秒」（最長 8 秒）に縮め、残りが 1 秒を切っていればすぐ送ります。それでも既定の動作が先に決めたときは、オーナーの画面に「期限が来たため、推奨「B」で進みました。あなたの回答「A」は届いていません」と出し、エージェントへ伝えるボタンを添えます（HTTP では `409`、`code` は `expired_default` か `expired_stopped`）。
 - 期限が無いのに `onTimeout` を付けた場合は、`warnings` で知らせて無視します。
 - 答えの履歴にも 1 行で残ります（例: `期限切れ・推奨案で進行: B`、`期限切れ・止める（未回答）`）。この項目が入る前の記録（`reason` なし）は、ふつうの「取り下げ」として読みます。
 - 期限の上限: HTTP は 7 日まで。MCP の `ask_owner` の `timeoutSeconds` は 3600 秒までです（`wait: true` の呼び出しが待つ時間と結び付いているため変えていません）。MCP でもそれより長い期限が要るときは `expiresAt`（エポック ms、7 日まで）を渡してください。

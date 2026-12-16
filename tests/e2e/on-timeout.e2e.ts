@@ -14,7 +14,7 @@
 //       the units' colour; in terminal's monospace the numbers stand out by colour), brackets sit
 //       tight, the date, "まで" and the middle dot take small even gaps, going ahead takes the theme's
 //       accent hue and a stop a grey bar.
-// Captures @2x shots into .jade/u2-shots-r5/ (untracked).
+// Captures @2x shots into .jade/u2-shots-r6/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -27,7 +27,7 @@ import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r5");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r6");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -387,7 +387,8 @@ const weekly = {
   decide: "週報を、毎週月曜の朝に送るか、金曜の夕方に送るか",
   question: "週報はいつ送りますか?",
   options: [
-    { label: "月曜の朝", change: "読む人の受信箱に、月曜 8 時に届く", pros: "週の予定に使える", cons: "先週の話に見える", effort: "設定 5 分" },
+    // Plan B: the deadline goes ahead only on a recommended option marked reversible.
+    { label: "月曜の朝", change: "読む人の受信箱に、月曜 8 時に届く", pros: "週の予定に使える", cons: "先週の話に見える", effort: "設定 5 分", reversible: true },
     { label: "金曜の夕方", change: "読む人の受信箱に、金曜 17 時に届く", pros: "記憶が新しい", cons: "週末に埋もれやすい", effort: "設定 5 分" },
   ],
   recommended: 0,
@@ -516,6 +517,46 @@ try {
   await page.keyboard.press("Escape");
   await page.locator("#agentDialog[open]").waitFor({ state: "detached", timeout: 5_000 }).catch(() => {});
   console.log("  ✓ T7 a refused late answer says the recommended option went ahead and offers the agent's chat");
+
+  // T8 plan B: a recommended option without reversible: true is accepted, warned about, and the line stops.
+  await cancelAll(page).catch(() => {});
+  const unmarked = { ...weekly, options: weekly.options.map(({ reversible: _r, ...o }) => o) };
+  const unconfirmed = await postAsk({ ...unmarked, title: "戻せるか書いていないカード", timeoutSeconds: 3600, onTimeout: "recommended" });
+  expect(unconfirmed.status === 201, `T8: accepted, not 400 (got ${unconfirmed.status})`);
+  expect(JSON.stringify(unconfirmed.body.warnings).includes("set reversible: true"), `T8: the warning asks for reversible: true ${JSON.stringify(unconfirmed.body.warnings)}`);
+  await waitCard(page, "戻せるか書いていないカード");
+  line = await probeLine(page);
+  checkLine(line, "T8", "quiet");
+  expect(line.value === "止めて、カードを下げます", `T8: the line says it stops, not that it goes ahead (got ${line.value})`);
+  console.log("  ✓ T8 plan B: without reversible: true the card is accepted with a warning and its line says it stops");
+
+  // T9 R2 P2-2: a late answer to a card that stopped: the empty deck says it stopped, not that it went ahead.
+  await cancelAll(page).catch(() => {});
+  const stopped = await postAsk({ ...weekly, title: "止まるカード", timeoutSeconds: 600, onTimeout: "stop" });
+  expect(stopped.status === 201, "T9: accepted");
+  await waitCard(page, "止まるカード");
+  await pick("金曜の夕方");
+  await page.locator("#undoSecs").waitFor({ timeout: 2_000 });
+  expect(app.inbox!.sweepExpired(Date.now() + 600_000) === 1, "T9: the stop ran");
+  await page.locator("#sendNowBtn").evaluate((el) => (el as HTMLButtonElement).click());
+  await page.locator("#queueZero", { hasText: "期限が来て、止まりました" }).waitFor({ timeout: 10_000 });
+  expect(!((await page.locator("#queueZero").textContent()) ?? "").includes("既定どおりに進みました"), "T9: the empty deck does not say it went ahead");
+  await page.screenshot({ path: join(SHOTS, "expired-stopped-empty-deck-390.png"), animations: "disabled" });
+  console.log("  ✓ T9 a late answer to a stopped card: the empty deck says it stopped");
+
+  // T10 R2 P2-4: an option name with no break opportunity wraps inside the card.
+  for (const name of ["DEPLOY_PRODUCTION_RELEASE_CANDIDATE_2026", "X".repeat(120)]) {
+    await cancelAll(page).catch(() => {});
+    const title = `切れ目のない名前 ${name.length}`;
+    const longAsk = await postAsk({ ...weekly, title, options: [{ ...weekly.options[0]!, label: name }, weekly.options[1]!], timeoutSeconds: 3600, onTimeout: "recommended" });
+    expect(longAsk.status === 201, `T10: accepted ${JSON.stringify(longAsk.body)}`);
+    await waitCard(page, title);
+    line = await probeLine(page);
+    checkLine(line, `T10 ${name.length}`, "recommended");
+    expect(line.text.includes("」で進めます"), `T10: the closing bracket and the rest stay visible (got ${line.text})`);
+    if (name.length > 40) await shot(page, "unbroken-name-390.png");
+  }
+  console.log("  ✓ T10 an option name with no break opportunity wraps inside the card");
 
   // T5
   const themes = [

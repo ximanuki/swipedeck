@@ -155,7 +155,7 @@ const OPTION_SCHEMA = {
     effect: { type: "string", description: "What happens if this is chosen." },
     agentDoes: { type: "string", description: "What you (the agent) will do." },
     youDo: { type: "string", description: "What the owner has to do by hand (empty = nothing)." },
-    reversible: { type: "boolean", description: "Whether the choice can be undone (true = reversible, false = irreversible)." },
+    reversible: { type: "boolean", description: "Whether the choice can be undone (true = reversible, false = irreversible). onTimeout: \"recommended\" applies the recommended option at the deadline only when it has reversible: true (or 戻せる / Reversible in detail) and no words saying it cannot be undone." },
     why: { type: "string", description: "Why it cannot be undone (required for a red, hold-to-confirm card)." },
   },
   required: ["label"],
@@ -204,7 +204,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       "SWIPEDECK checks a question before the owner sees it: attach an image or video (or pass before and after) when the owner has to judge how something looks, and say what changes for each option (change, or detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
       "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }. " +
       "With multi: true (top level or per question) the owner may check several options; that answer has option: null, label \"A, B\", multi: true, options and labels (multiBy says who made it multi: ask / hint / owner). " +
-      "Set onTimeout to say what happens if the owner does not reply before the card's deadline (the card shows it under the decision): \"stop\" (withdraw the card; you stop this work), \"recommended\" (answer with the recommended option of every question; needs an explicit recommended on each, never applied to an option that cannot be undone — that stops instead; applied 10 s after the deadline so a last-moment owner answer still wins, see defaultAt), \"cancel\" (same as cancelOnTimeout: true) or \"renotify\" (not available yet: runs as \"stop\" with a warning). " +
+      "Set onTimeout to say what happens if the owner does not reply before the card's deadline (the card shows it under the decision): \"stop\" (withdraw the card; you stop this work), \"recommended\" (answer with the recommended option of every question; needs an explicit recommended on each, and goes ahead only when each recommended option has reversible: true (or 戻せる / Reversible) and no words such as 取り消せない / cannot be undone — otherwise the ask is accepted with a warning and stops at the deadline instead; applied 10 s after the deadline so a last-moment owner answer still wins, see defaultAt), \"cancel\" (same as cancelOnTimeout: true) or \"renotify\" (not available yet: runs as \"stop\" with a warning). " +
       "Then the result has reason: \"expired\" and appliedDefault { action, requested, instead?, answers? }; a recommended default comes back as status answered with via: \"default\", stop and cancel as status cancelled. Without onTimeout the card keeps waiting after its deadline, as before.",
     inputSchema: {
       type: "object",
@@ -275,7 +275,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
           enum: ["stop", "recommended", "renotify", "cancel"],
           description:
             "What SWIPEDECK does by itself when the card's deadline (timeoutSeconds / expiresAt) passes unanswered. Omit to keep the card waiting. " +
-            "\"stop\": withdraw the card (status cancelled, reason expired) and you stop. \"recommended\": answer with each question's recommended option (status answered, via default); refused unless every question has an explicit recommended, and an option that cannot be undone is never applied (stops instead). \"cancel\": withdraw (= cancelOnTimeout: true). \"renotify\": not available yet, runs as \"stop\". " +
+            "\"stop\": withdraw the card (status cancelled, reason expired) and you stop. \"recommended\": answer with each question's recommended option (status answered, via default); refused unless every question has an explicit recommended, and applied only when each recommended option has reversible: true (or 戻せる / Reversible) with no words saying it cannot be undone; otherwise it stops instead, with a warning. \"cancel\": withdraw (= cancelOnTimeout: true). \"renotify\": not available yet, runs as \"stop\". " +
             "timeoutSeconds is capped at 3600 here; for a longer deadline send expiresAt (epoch ms, up to 7 days ahead).",
         },
       },
@@ -619,7 +619,9 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
       }
       return `${head}: withdrawn (the card was removed without an answer).`;
     default:
-      if (ask.onTimeout === "recommended" && typeof ask.expiresAt === "number" && typeof ask.defaultAt === "number" && ask.expiresAt <= Date.now()) {
+      // Only a default that will really apply the recommended option waits after the deadline (defaultAt is
+      // later than expiresAt); one that stops instead is due at the deadline and never says "applies".
+      if (ask.onTimeout === "recommended" && typeof ask.expiresAt === "number" && typeof ask.defaultAt === "number" && ask.defaultAt > ask.expiresAt && ask.expiresAt <= Date.now()) {
         const left = Math.max(1, Math.ceil((ask.defaultAt - Date.now()) / 1000));
         return `${head}: the deadline has passed. An answer the owner gave just before it may still arrive; if none does, the server applies the recommended option at defaultAt (in about ${left} s). Call get_answer({ askId: "${ask.id}", waitSeconds: ${Math.min(capS, left + 5)} }) to read which one it was.`;
       }

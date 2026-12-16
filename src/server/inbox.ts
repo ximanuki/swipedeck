@@ -257,7 +257,7 @@ export interface InboxAskView {
   cancelOnExpiry?: boolean;
   /** The ask's `onTimeout` as sent ("cancel" for `cancelOnTimeout: true`); absent = the card keeps waiting. */
   onTimeout?: InboxOnTimeout;
-  /** Pending with onTimeout: when the server applies it (expiresAt, or INBOX_TIMEOUT_GRACE_MS later for "recommended"). */
+  /** Pending with onTimeout: when the server applies it (expiresAt, or INBOX_TIMEOUT_GRACE_MS later when it applies the recommended option). */
   defaultAt?: number;
   idempotencyKey?: string;
   resolution: InboxResolution | null;
@@ -539,24 +539,70 @@ export interface TimeoutPlan {
 
 /**
  * Words that say an option cannot be undone, wherever the agent wrote them (label, detail, effect, why…).
- * Any match keeps the deadline from applying the option without the owner. A list of words always
- * misses some phrasing; `TIMEOUT_AUTO_APPLY = "explicit_reversible"` closes that gap.
+ * Any match keeps the deadline from applying the option without the owner, even with `reversible: true`.
+ * Japanese is matched with every space and line break taken out (「戻 せ ない」), English in lower case
+ * with curly apostrophes straightened ("can’t"). A list of words always misses some phrasing, so the
+ * deadline also needs an explicit `reversible: true` / `戻せる` (TIMEOUT_AUTO_APPLY "explicit_reversible").
  */
-export const IRREVERSIBLE_WORDS =
-  /(?:取り消|取消|戻)せ(?:ない|ません)|元に戻(?:らない|りません|せない|せません)|(?:復元|復旧|取り消し|取消し?)(?:不可|でき(?:ない|ません))|不可逆|irreversible|not reversible|non-?reversible|(?:can(?:no|')?t|can not) be (?:undone|reverted|restored|reversed|rolled back)|no (?:undo|way back|going back)/i;
+export const IRREVERSIBLE_JA = new RegExp(
+  [
+    // 取り消せない / 戻せません / もどせない / 消せない / やり直せない / 取り返せない
+    "(?:取り?消|取消|戻|もど|消|やり直|取り返)せ(?:ない|ません|ず)",
+    // 戻らない / 元に戻りません
+    "戻(?:らない|りません|らず)",
+    // 取り消しはできません / 元に戻すことはできません / 後戻りできない / ロールバックできない / 復元できない
+    "(?:取り?消し?|取消し?|元に戻す?|戻す?|もどす?|やり直し?|後戻り|ロールバック|復元|復旧|回復|元通りに)(?:する|す)?(?:こと|方法)?(?:は|が|も)?(?:でき|出来)(?:ない|ません|ず)",
+    // 戻す方法はない / 取り消す方法がありません
+    "(?:元に戻す|戻す|もどす|取り消す|復元する|やり直す)方法(?:は|が|も)?(?:ない|ありません|なし)",
+    // 取り消し不能 / 復元は不可 / 復元不可
+    "(?:取り?消し?|取消し?|復元|復旧|回復|ロールバック)(?:は|が)?(?:不可|不能)",
+    "不可逆",
+    // 取り返しがつかない / 取り返しのつかない
+    "取り返し(?:が|の)?つか(?:ない|ず|ぬ)",
+    // 永久に削除されます / 永久削除 / 完全に削除される
+    "永久(?:に)?(?:削除|消去|消え|消し|失わ)",
+    "完全に(?:削除|消去|消え|消し|失わ)",
+  ].join("|"),
+);
+export const IRREVERSIBLE_EN = new RegExp(
+  [
+    "\\birreversibl(?:e|y)\\b",
+    "\\bnot reversible\\b",
+    "\\bnon-?reversible\\b",
+    // cannot be undone / can't be reverted / could not be undone / cannot undo / unable to restore
+    "\\b(?:cannot|can't|can not|could not|couldn't|won't|will not|unable to|is not able to|isn't able to)(?: be)? (?:undone|undo|reverted|revert|restored|restore|reversed|reverse|rolled back|roll back|recovered|recover|retrieved|retrieve)\\b",
+    // not be recoverable / never be undone
+    "\\b(?:not|never) be (?:recoverable|undone|restored|reverted|recovered|reversed)\\b",
+    "\\b(?:un|non-?)recoverable\\b",
+    // permanently deletes / permanent deletion / permanently removed
+    "\\bpermanent(?:ly)? (?:delet|remov|eras|destroy|wip)",
+    "\\bno (?:undo|way back|going back|way to (?:undo|revert|restore|recover|roll back|reverse))\\b",
+    "\\bone-way\\b",
+    "\\bone way door\\b",
+  ].join("|"),
+);
+
+/** True when the text says it cannot be undone (IRREVERSIBLE_JA / IRREVERSIBLE_EN, after normalising). */
+export function saysIrreversible(text: string): boolean {
+  if (!text) return false;
+  if (IRREVERSIBLE_JA.test(text.replace(/\s+/g, ""))) return true;
+  const en = text.toLowerCase().replace(/[\u2018\u2019\u02BC\uFF07`´]/g, "'").replace(/\s+/g, " ");
+  return IRREVERSIBLE_EN.test(en);
+}
 
 /**
  * Which recommended options the deadline may apply by itself.
- * - "unless_irreversible": any option, except one that says it cannot be undone (reversible: false, the
- *   `戻せない` grammar, `why`, or IRREVERSIBLE_WORDS in any field). Current default.
- * - "explicit_reversible": only an option that says it can be undone (`reversible: true` / `戻せる`);
- *   anything else stops at the deadline with instead "reversible_unconfirmed".
- * Switching is this one constant (the owner decides which one ships).
+ * - "explicit_reversible": only an option that says it can be undone (`reversible: true` / `戻せる`) and
+ *   that nothing else says cannot be (reversible: false, the `戻せない` grammar, `why`, or words in any
+ *   field). Anything else stops at the deadline: instead "irreversible" when something says it cannot be
+ *   undone, "reversible_unconfirmed" when nothing says either way. The owner's decision (plan B).
+ * - "unless_irreversible": any option except one that says it cannot be undone. Kept for comparison; a
+ *   list of words always misses some phrasing.
  */
 export type TimeoutAutoApply = "unless_irreversible" | "explicit_reversible";
-export const TIMEOUT_AUTO_APPLY: TimeoutAutoApply = "unless_irreversible";
+export const TIMEOUT_AUTO_APPLY: TimeoutAutoApply = "explicit_reversible";
 
-/** All the text an option shows, for the IRREVERSIBLE_WORDS check. */
+/** All the text an option shows, for the saysIrreversible check. */
 function optionText(o: RawAskOption): string {
   const fields: unknown[] = [o.label, o.detail, o.effect, o.agentDoes, o.botDoes, o.youDo, o.why, ...COMPARE_KEYS.map((k) => o[k])];
   return fields.filter((v): v is string => typeof v === "string" && !!v.trim()).join("\n");
@@ -564,7 +610,7 @@ function optionText(o: RawAskOption): string {
 
 /**
  * How sure the server is that an option can be undone: "no" when anything says it cannot ("no" from
- * `reversible`, from the detail grammar, a `why`, or IRREVERSIBLE_WORDS anywhere; a later
+ * `reversible`, from the detail grammar, a `why`, or saysIrreversible anywhere; a later
  * `reversible: "unknown"` never overrides a "no"), "yes" when it says it can and nothing says otherwise,
  * else "unknown".
  */
@@ -574,7 +620,7 @@ export function optionReversibility(o: RawAskOption | undefined): Reversible {
   const declared = normalizeReversible(o.reversible);
   if (parsed === "no" || declared === "no") return "no";
   if (typeof o.why === "string" && o.why.trim()) return "no";
-  if (IRREVERSIBLE_WORDS.test(optionText(o))) return "no";
+  if (saysIrreversible(optionText(o))) return "no";
   return parsed === "yes" || declared === "yes" ? "yes" : "unknown";
 }
 
@@ -588,6 +634,9 @@ export function timeoutPlan(requested: InboxOnTimeout, questions: readonly RawAs
   if (requested === "renotify") return { action: "stop", requested, instead: "renotify" };
   if (requested !== "recommended") return { action: requested, requested };
   const picks: TimeoutPick[] = [];
+  // "Cannot be undone" on any question wins over "not confirmed" on another, so the warning names the real reason.
+  let unconfirmed = false;
+  let irreversible = false;
   for (const [q, question] of questions.entries()) {
     const option = question.recommended;
     const chosen = typeof option === "number" ? question.options?.[option] : undefined;
@@ -595,11 +644,13 @@ export function timeoutPlan(requested: InboxOnTimeout, questions: readonly RawAs
       return { action: "stop", requested, instead: "no_recommendation" };
     }
     const reversible = optionReversibility(chosen);
-    if (reversible === "no") return { action: "stop", requested, instead: "irreversible" };
-    if (policy === "explicit_reversible" && reversible !== "yes") return { action: "stop", requested, instead: "reversible_unconfirmed" };
+    if (reversible === "no") irreversible = true;
+    else if (policy === "explicit_reversible" && reversible !== "yes") unconfirmed = true;
     picks.push({ q, option, label: chosen.label.trim(), prompt: String(question.prompt ?? "").trim() || fallbackPrompt });
   }
   if (!picks.length) return { action: "stop", requested, instead: "no_recommendation" };
+  if (irreversible) return { action: "stop", requested, instead: "irreversible" };
+  if (unconfirmed) return { action: "stop", requested, instead: "reversible_unconfirmed" };
   return { action: "recommended", requested, picks };
 }
 
@@ -622,11 +673,16 @@ function cardTimeout(rec: StoredAsk): CardTimeout | undefined {
  */
 export const INBOX_TIMEOUT_GRACE_MS = 10_000;
 
-/** When the server applies the ask's deadline default (undefined when it has none). */
-export function defaultDueAt(rec: Pick<StoredAsk, "onTimeout" | "cancelOnExpiry" | "expiresAt">): number | undefined {
+/**
+ * When the server applies the ask's deadline default (undefined when it has none). Only a default that
+ * really applies the recommended option waits INBOX_TIMEOUT_GRACE_MS; a "recommended" that stops instead
+ * (irreversible, not confirmed reversible, no recommendation) is due at the deadline like "stop".
+ */
+export function defaultDueAt(rec: Pick<StoredAsk, "onTimeout" | "cancelOnExpiry" | "expiresAt" | "questions" | "title">): number | undefined {
   const requested = storedOnTimeout(rec);
   if (!requested || typeof rec.expiresAt !== "number") return undefined;
-  return requested === "recommended" ? rec.expiresAt + INBOX_TIMEOUT_GRACE_MS : rec.expiresAt;
+  if (requested !== "recommended") return rec.expiresAt;
+  return timeoutPlan(requested, rec.questions, rec.title).action === "recommended" ? rec.expiresAt + INBOX_TIMEOUT_GRACE_MS : rec.expiresAt;
 }
 
 /**

@@ -16581,7 +16581,8 @@ html:lang(en) #app .card .cmp-table.cols .cmp-key { padding-inline: 7px 1px; fon
      the dot. It stops at element edges, so the countdown ("1時間59分") stays one tight group. */
   text-autospace: normal;
 }
-#app .card .timeout-line .tl-head { min-width: 0; }
+/* An option name with no break opportunity (DEPLOY_PRODUCTION_RELEASE_…) wraps inside the card. */
+#app .card .timeout-line .tl-head { min-width: 0; overflow-wrap: anywhere; }
 #app .card .timeout-line .tl-k,
 #app .card .timeout-line .tl-v,
 #app .card .timeout-line .tl-colon { display: inline; }

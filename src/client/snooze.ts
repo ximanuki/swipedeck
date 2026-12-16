@@ -3,6 +3,18 @@
 
 export const SNOOZE_STORAGE_KEY = "swipedeck.snoozed";
 export const SNOOZE_DURATION_MS = 30 * 60_000;
+/** A snoozed card with a deadline default comes back this long before the deadline, so the owner sees it first. */
+export const SNOOZE_DEADLINE_LEAD_MS = 60_000;
+
+/**
+ * How long to snooze a card: 30 minutes, or until a minute before its deadline default when that comes
+ * sooner (otherwise the card would go ahead or stop while hidden, though it says it comes back).
+ * 0 = too close to the deadline to snooze.
+ */
+export function snoozeDurationFor(card: { expiresAt?: number | undefined; onTimeout?: unknown }, now = Date.now()): number {
+  if (!card.onTimeout || typeof card.expiresAt !== "number" || !Number.isFinite(card.expiresAt)) return SNOOZE_DURATION_MS;
+  return Math.max(0, Math.min(SNOOZE_DURATION_MS, card.expiresAt - SNOOZE_DEADLINE_LEAD_MS - now));
+}
 
 export interface SnoozeStorage {
   getItem(key: string): string | null;

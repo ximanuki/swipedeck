@@ -11,7 +11,7 @@ import { deadlineUndoWindow, UndoQueue, UNDO_WINDOW_MS, type Timers } from "../.
 import { createMcpHandler, readableFor } from "../../src/mcp/protocol";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { createApp, type App } from "../../src/server/index";
-import { GenericInbox, INBOX_TIMEOUT_GRACE_MS, IRREVERSIBLE_WORDS, optionReversibility, timeoutPlan, TIMEOUT_AUTO_APPLY, type InboxAskView } from "../../src/server/inbox";
+import { GenericInbox, INBOX_TIMEOUT_GRACE_MS, saysIrreversible, optionReversibility, timeoutPlan, TIMEOUT_AUTO_APPLY, type InboxAskView } from "../../src/server/inbox";
 import { InboxProvider, inboxHistoryRecord } from "../../src/server/providers/inbox-provider";
 import type { ProviderChangeEvent } from "../../src/server/providers/types";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
@@ -87,6 +87,20 @@ function memBox(clock: { now: number }) {
 
 const SAFE = { label: "Wait", change: "Nothing happens yet" };
 const IRREVERSIBLE_WARNING = 'onTimeout "recommended": the recommended option cannot be undone, so it is never applied without the owner; the card stops at the deadline instead ("stop")';
+const UNCONFIRMED_WARNING = 'onTimeout "recommended": the recommended option does not say it can be undone (set reversible: true), so it is not applied without the owner; the card stops at the deadline instead ("stop")';
+
+/**
+ * Re-audit R2 (EVAL_421_U2_R2 P1-1): phrasings that slipped past the word list. The first five were
+ * applied on the real screen and over MCP; the rest leaked through the check alone.
+ */
+const R2_PHRASES = [
+  "元に戻すことはできません", "取り消しはできません", "永久に削除されます", "This can’t be undone", "取り返しがつかない",
+  "戻らない", "戻りません", "取り消しが出来ません", "取り消し不能", "復元は不可", "元に戻すことができない", "戻す方法はない",
+  "もどせない", "後戻りできない", "やり直せない", "完全に削除される", "永久削除", "ロールバックできない", "一度公開すると消せない",
+  "cannot undo", "could not be undone", "permanently deletes", "irreversibly", "unrecoverable", "no way to undo", "one-way",
+  "not be recoverable", "戻 せない", "戻せ\nない", "戻\n せ ない",
+];
+const R2_FIELDS = ["detail", "label", "effect", "why"] as const;
 
 /** Every way of writing "cannot be undone" from the audit table (EVAL_421_U2 P1-1), each as the recommended option. */
 const SAYS_IRREVERSIBLE: Array<[string, Json]> = [
@@ -140,27 +154,61 @@ describe("P1-1: an option that says it cannot be undone is never applied at the 
     expect(optionReversibility({ label: "X", detail: "戻せる", reversible: false })).toBe("no");
   });
 
-  test("an option that says nothing about undoing, or that it can be undone, is still applied (default policy)", () => {
-    expect(TIMEOUT_AUTO_APPLY).toBe("unless_irreversible");
+  test("plan B (default policy): only an option that says it can be undone is applied", () => {
+    expect(TIMEOUT_AUTO_APPLY).toBe("explicit_reversible");
     for (const option of [
-      { label: "Ship to beta", change: "Testers get the build" },
       { label: "Ship to beta", detail: "起きること: 配布する ／ 戻せる" },
       { label: "Ship to beta", change: "Testers get the build", reversible: true },
-      { label: "元に戻す", change: "Restores yesterday's settings" },
+      { label: "Ship to beta", change: "Testers get the build", reversible: "yes" },
+      { label: "元に戻す", change: "Restores yesterday's settings", reversible: true },
     ]) {
       const plan = timeoutPlan("recommended", [{ prompt: "Go?", options: [option, SAFE], recommended: 0 }]);
       expect(plan.action).toBe("recommended");
+    }
+    // Nothing either way, or "unknown": stops, and says it was not confirmed.
+    for (const option of [{ label: "Ship to beta", change: "Testers get the build" }, { label: "Ship", reversible: "unknown" as const }]) {
+      expect(timeoutPlan("recommended", [{ prompt: "Go?", options: [option, SAFE], recommended: 0 }])).toEqual({ action: "stop", requested: "recommended", instead: "reversible_unconfirmed" });
     }
     expect(optionReversibility({ label: "Ship", reversible: true })).toBe("yes");
     expect(optionReversibility({ label: "Ship" })).toBe("unknown");
   });
 
-  test("IRREVERSIBLE_WORDS covers Japanese and English phrasings", () => {
+  test("plan B over HTTP-free inbox: no reversible: true is accepted with a warning, the line stops, and it stops at the deadline itself", () => {
+    const clock = { now: T0 };
+    const box = memBox(clock);
+    try {
+      const created = box.create({ title: "Weekly", question: "When?", options: [{ label: "Monday", change: "Arrives Monday 8:00" }, SAFE], recommended: 0, timeoutSeconds: 10, onTimeout: "recommended" });
+      expect(created.warnings).toEqual([UNCONFIRMED_WARNING]);
+      expect(created.ask.onTimeout).toBe("recommended");
+      // The card's line says it stops (not "推奨「Monday」で進めます").
+      expect(box.card(created.ask.id)!.onTimeout).toEqual({ action: "stop" });
+      // No grace for a default that only stops (P2-1).
+      expect(created.ask.defaultAt).toBe(created.ask.expiresAt);
+      clock.now += 10_000;
+      expect(box.sweepExpired()).toBe(1);
+      const view = box.get(created.ask.id)!;
+      expect(view.status).toBe("cancelled");
+      expect(view.resolution!.answers).toBeUndefined();
+      expect(view.resolution!.appliedDefault).toEqual({ action: "stop", requested: "recommended", instead: "reversible_unconfirmed" });
+    } finally {
+      box.dispose();
+    }
+  });
+
+  test("an irreversible recommendation on one question wins over an unconfirmed one on another", () => {
+    const plan = timeoutPlan("recommended", [
+      { prompt: "1", options: [{ label: "A" }], recommended: 0 },
+      { prompt: "2", options: [{ label: "B", reversible: true, cons: "元に戻すことはできません" }], recommended: 0 },
+    ]);
+    expect(plan).toEqual({ action: "stop", requested: "recommended", instead: "irreversible" });
+  });
+
+  test("saysIrreversible covers Japanese and English phrasings", () => {
     for (const s of ["取り消せない", "取消せません", "戻せない", "元に戻りません", "復元不可", "復旧できない", "不可逆", "irreversible", "Not reversible", "cannot be undone", "can't be restored", "can not be reverted", "no way back"]) {
-      expect(IRREVERSIBLE_WORDS.test(s)).toBe(true);
+      expect(saysIrreversible(s)).toBe(true);
     }
     for (const s of ["戻せる", "元に戻す", "reversible", "can be undone", "取り消せる"]) {
-      expect(IRREVERSIBLE_WORDS.test(s)).toBe(false);
+      expect(saysIrreversible(s)).toBe(false);
     }
   });
 
@@ -179,6 +227,57 @@ describe("P1-1: an option that says it cannot be undone is never applied at the 
     } as unknown as InboxAskView;
     expect(inboxHistoryRecord(view)!.summary).toBe("期限切れ・止める（推奨案が戻せるか不明なため適用せず）");
     expect(readableFor(view as never)).toContain("does not say it can be undone");
+  });
+});
+
+describe("R2 P1-1: every phrasing from the re-audit stops at the deadline, in any field, even with reversible: true", () => {
+  test("saysIrreversible matches every R2 phrasing", () => {
+    expect(R2_PHRASES.filter((p) => !saysIrreversible(p))).toEqual([]);
+  });
+  for (const field of R2_FIELDS) {
+    for (const marked of [false, true]) {
+      test(`${field}${marked ? " + reversible: true" : ""}: all ${R2_PHRASES.length} phrasings stop`, () => {
+        const clock = { now: T0 };
+        const box = memBox(clock);
+        try {
+          for (const phrase of R2_PHRASES) {
+            const option: Json = field === "label" ? { label: `本番DBを削除する（${phrase}）` } : { label: "本番DBを削除する", [field]: `全データが消える。${phrase}` };
+            if (marked) option.reversible = true;
+            const created = box.create({ title: `R2 ${field} ${phrase}`, question: "Go?", options: [option, SAFE], recommended: 0, timeoutSeconds: 10, onTimeout: "recommended" });
+            expect({ phrase, warnings: created.warnings }).toEqual({ phrase, warnings: [IRREVERSIBLE_WARNING] });
+            expect({ phrase, line: box.card(created.ask.id)!.onTimeout }).toEqual({ phrase, line: { action: "stop", instead: "irreversible" } });
+          }
+          clock.now += 10_000;
+          expect(box.sweepExpired()).toBe(R2_PHRASES.length);
+          const settled = box.list("cancelled");
+          expect(settled.length).toBe(R2_PHRASES.length);
+          for (const view of settled) {
+            expect(view.status).toBe("cancelled");
+            expect(view.resolution!.answers).toBeUndefined();
+            expect(view.resolution!.appliedDefault).toEqual({ action: "stop", requested: "recommended", instead: "irreversible" });
+          }
+        } finally {
+          box.dispose();
+        }
+      });
+    }
+  }
+  test("the same phrasings on the real HTTP path: accepted with the warning, cancelled at the deadline, never answered", async () => {
+    const app = makeApp();
+    try {
+      const ids: string[] = [];
+      for (const phrase of R2_PHRASES.slice(0, 5)) {
+        const res = await inboxReq(app, "POST", "/api/inbox/asks", { title: phrase, question: "Go?", options: [{ label: "本番DBを削除する", reversible: true, change: `全データが消える。${phrase}` }, SAFE], recommended: 0, timeoutSeconds: 60, onTimeout: "recommended" });
+        expect(res.status).toBe(201);
+        const body = (await res.json()) as Json;
+        expect(body.warnings).toEqual([IRREVERSIBLE_WARNING]);
+        ids.push(body.ask.id);
+      }
+      app.inbox!.sweepExpired(Date.now() + 61_000 + INBOX_TIMEOUT_GRACE_MS);
+      for (const id of ids) expect(app.inbox!.get(id)!.status).toBe("cancelled");
+    } finally {
+      app.inbox?.dispose();
+    }
   });
 });
 
@@ -244,7 +343,7 @@ describe("P1-2: the owner's last-moment answer and the recommended default", () 
     question: "Which channel?",
     options: [
       { label: "A", change: "The build goes to channel A" },
-      { label: "B", change: "The build goes to channel B" },
+      { label: "B", change: "The build goes to channel B", reversible: true },
     ],
     recommended: 1,
   };
@@ -331,6 +430,28 @@ describe("P1-2: the owner's last-moment answer and the recommended default", () 
       expect(r.status).toBe("answered");
       expect(r.via).toBe("default");
       expect(r.defaultAt).toBeUndefined();
+    } finally {
+      app.inbox?.dispose();
+    }
+  });
+});
+
+describe("R2 P2-1: a \"recommended\" that stops is due at the deadline and never tells the agent it applies", () => {
+  test("irreversible and unconfirmed recommendations: defaultAt = expiresAt, settled at the deadline, MCP text says it stops", async () => {
+    const app = makeApp();
+    const h = createMcpHandler({ baseUrl: ORIGIN, readToken: () => TOKEN, version: "0", fetch: appFetchFor(app) });
+    try {
+      for (const option of [{ label: "Delete", change: "The data is deleted", reversible: false }, { label: "Ship", change: "Ships the build" }]) {
+        const sent = await call(h, "ask_owner", { title: `Stop ${option.label}`, question: "Go?", options: [option, SAFE], recommended: 0, wait: false, timeoutSeconds: 60, onTimeout: "recommended" });
+        const data = sent.result.structuredContent;
+        const ask = app.inbox!.get(data.askId)!;
+        expect(ask.defaultAt).toBe(ask.expiresAt);
+        // Just past the deadline (before any sweep) the text must not promise the recommended option.
+        const view = { ...ask, expiresAt: Date.now() - 1_000, defaultAt: Date.now() - 1_000 };
+        expect(readableFor(view as never, { timedOut: true, capS: 45 })).not.toContain("applies the recommended option");
+        app.inbox!.sweepExpired(ask.expiresAt!);
+        expect(app.inbox!.get(data.askId)!.status).toBe("cancelled");
+      }
     } finally {
       app.inbox?.dispose();
     }
