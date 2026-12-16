@@ -31,7 +31,18 @@ export interface ChatRow extends ChatMessage {
   priorMatches?: number;
   /** Server-only wire payload sent to Orca (may include local attachment paths). Never exposed by messageView(). */
   wireText?: string;
+  /**
+   * Server-only. Which of its turn's replies an Orca reply bubble holds: `count` replies from the
+   * `from`-th, counted the way `orca agent read` lists them (Orca gives no ID or time per reply).
+   * Later syncs place replies by this position, never by comparing texts again.
+   */
+  replySpan?: ReplySpan;
 }
+
+export interface ReplySpan { from: number; count: number }
+
+const isReplySpan = (s: ReplySpan) =>
+  !!s && typeof s === "object" && Number.isInteger(s.from) && s.from >= 0 && Number.isInteger(s.count) && s.count >= 1;
 
 const isAttachmentMeta = (a: ChatAttachment) =>
   !!a &&
@@ -60,6 +71,7 @@ const isRow = (r: ChatRow) =>
   (r.transport === undefined || r.transport === "agent" || r.transport === "orchestration") &&
   (r.priorMatches === undefined || (typeof r.priorMatches === "number" && Number.isInteger(r.priorMatches) && r.priorMatches >= 0)) &&
   (r.wireText === undefined || (typeof r.wireText === "string" && r.wireText.length <= CHAT_WIRE_TEXT_MAX)) &&
+  (r.replySpan === undefined || isReplySpan(r.replySpan)) &&
   (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta)));
 
 export function messageView({id, text, at, role, status, attachments}: ChatRow): ChatMessage {

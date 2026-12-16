@@ -159,13 +159,18 @@ describe("sync: a reply sent again in the same turn becomes a bubble", () => {
     await h.thread();
     await h.thread();
     expect(h.reads.length).toBe(reads);
-    // A further reply after more mail grows the second bubble, never the first.
+    // A further reply after more mail is a bubble of its own, dated when it was said: the earlier
+    // bubbles keep their words and their time.
+    const before = t.messages.map((m) => [m.id, m.at]);
     h.botSays([user(MAIL), bot("追記: 表の 5 行目も直しました。")], "done");
     t = await h.thread();
     expect(h.bubbles(t).slice(1)).toEqual([
       ["agent", FIRST + "\n\n" + ANSWER, "received"],
-      ["agent", AGAIN + "\n\n追記: 表の 5 行目も直しました。", "received"],
+      ["agent", AGAIN, "received"],
+      ["agent", "追記: 表の 5 行目も直しました。", "received"],
     ]);
+    expect(t.messages.slice(0, 3).map((m) => [m.id, m.at])).toEqual(before);
+    expect(t.messages[3]!.at).toBe(Math.max(h.chat.lastActivityAt, t.messages[2]!.at + 1));
   });
 
   test("a first reply over 2000 characters: the reply after mail is still its own bubble", async () => {

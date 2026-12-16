@@ -184,7 +184,8 @@ export class ChatUnreadService {
           for (const route of routes) {
             if (!channelKeys.has(route.channel.key) || !route.chatId) continue;
             try {
-              await this.orca!.sync(agent, route, this.log);
+              // Orca's preview and last activity time date the reply this sync may place.
+              await this.orca!.sync(agent, route, this.log, { said: route.recent?.said, saidAt: route.recent?.at });
             } catch {
               /* Best-effort sync: unread check never fails on transient CLI error. */
             }

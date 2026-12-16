@@ -129,7 +129,7 @@ export class AgentChat {
       const known = this.log.forChannel(choice.channel.key);
       const unseenSaid = said && !saidShownIn(known.map((r) => ({ text: r.wireText ?? r.text })), said) &&
         !saidShownIn(known, said) ? said : undefined;
-      try { ({ working } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
+      try { ({ working } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, said, saidAt: choice.recent?.at })); }
       catch { /* The ledger and the agent's latest preview are still readable. */ }
     }
     const selected = choice?.channel.key;
