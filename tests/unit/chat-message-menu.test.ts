@@ -1,6 +1,6 @@
 // #414 long-press menu: pure placement and movement rules.
 import { describe, expect, test } from "bun:test";
-import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
+import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, lineAlignedTop, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
 
 const bounds = { left: 0, top: 100, right: 390, bottom: 700 };
 const menu = { width: 212, height: 190 };
@@ -91,5 +91,25 @@ describe("feedRevealDelta (eval P2-3: the feed scrolls itself, never scrollIntoV
   test("a bubble already in view does not move the feed", () => {
     expect(feedRevealDelta(view, { top: 300, bottom: 360 })).toBe(0);
     expect(feedRevealDelta(view, { top: 50, bottom: 150 })).toBe(0);
+  });
+});
+
+describe("lineAlignedTop (a bubble redrawn under the header keeps its first line whole)", () => {
+  // 22px lines whose glyph boxes are 16px tall (3px half-leading above and below).
+  const lines = Array.from({ length: 8 }, (_, i) => ({ top: 3 + i * 22, bottom: 19 + i * 22 }));
+  test("the box's top padding ends in the gap between two lines, never across one", () => {
+    const top = lineAlignedTop(lines, 30, 10)!;
+    expect(top).toBe(44 - 10);
+    expect(top).toBeGreaterThanOrEqual(30);
+    const edge = top + 10;
+    expect(lines.every((l) => l.bottom <= edge || l.top >= edge)).toBe(true);
+  });
+  test("an edge that already sits in a gap is kept; fragments of one line count once", () => {
+    const split = [...lines, { top: 47, bottom: 63 }, { top: 48, bottom: 62 }];
+    expect(lineAlignedTop(split, 34, 10)).toBe(34);
+  });
+  test("no line low enough: the caller keeps its own top", () => {
+    expect(lineAlignedTop(lines, 400, 10)).toBeNull();
+    expect(lineAlignedTop([], 30, 10)).toBeNull();
   });
 });

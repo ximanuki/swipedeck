@@ -77,6 +77,27 @@ export function placeMenu(input: {
   return { left, top: Math.round(top), side };
 }
 
+/**
+ * Pure top edge for a bubble redrawn under the header (#414 R5): the box starts `pad` above a gap
+ * between two text lines, so its top padding never slices a line. `lines` are the client rects of
+ * the bubble's text fragments; the first gap whose middle sits at least `pad` below `minTop` wins.
+ * `null` when no line starts low enough (the caller keeps `minTop`).
+ */
+export function lineAlignedTop(lines: Array<{ top: number; bottom: number }>, minTop: number, pad: number): number | null {
+  const rows: Array<{ top: number; bottom: number }> = [];
+  for (const r of [...lines].filter((l) => l.bottom > l.top).sort((a, b) => a.top - b.top)) {
+    const last = rows[rows.length - 1];
+    // Fragments of one line (bold, links) overlap vertically by more than half their height.
+    if (last && r.top < last.bottom - (r.bottom - r.top) / 2) last.bottom = Math.max(last.bottom, r.bottom);
+    else rows.push({ top: r.top, bottom: r.bottom });
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const edge = i === 0 ? rows[0]!.top : (rows[i - 1]!.bottom + rows[i]!.top) / 2;
+    if (edge - pad >= minTop - 0.01) return edge - pad;
+  }
+  return null;
+}
+
 /** Pure long-press movement rule: any travel beyond the slop is a scroll or a drag. */
 export function classifyLongPressMove(start: { x: number; y: number }, now: { x: number; y: number }, slop = LONG_PRESS_SLOP_PX): "hold" | "cancel" {
   return Math.hypot(now.x - start.x, now.y - start.y) > slop ? "cancel" : "hold";
@@ -169,6 +190,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
   cover.setAttribute("aria-hidden", "true");
   cover.setAttribute("data-testid", "chat-msg-cover");
   cover.hidden = true;
+  // The box's exact shape cut out of the cover (its spread paints the sheet around it, clipped to
+  // the bubble's own column): the real bubble shows only inside the box, corners included.
+  const coverCut = document.createElement("div");
+  coverCut.className = "chat-msg-cover-cut";
+  cover.append(coverCut);
   dialog.append(cover, scrim, menu);
 
   let openId: string | null = null;
@@ -256,7 +282,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // padding, so it never looks sliced at the header line. One cut by the feed's bottom, or taller
     // than the cap, fades out instead.
     const cutAbove = b.top < view.top - 0.5;
-    const top = cutAbove ? view.top + TOP_INSET : Math.max(b.top, view.top);
+    const top = cutAbove
+      ? lineAlignedTop(textLines(bubble), view.top + TOP_INSET, parseFloat(getComputedStyle(bubble).paddingTop) || 0) ?? view.top + TOP_INSET
+      : Math.max(b.top, view.top);
     const seenBottom = Math.min(b.bottom, view.bottom);
     const cap = Math.round((bounds.bottom - bounds.top) * LIFT_MAX_SHARE);
     const bottom = Math.min(seenBottom, top + cap);
@@ -311,6 +339,19 @@ export function createMessageMenu(o: MessageMenuOptions) {
     makeRoom(row, rowRect, placed, size.height);
   }
 
+  /** Client rects of every line fragment of the bubble's text (one per line and inline run). */
+  function textLines(el: HTMLElement): DOMRect[] {
+    const out: DOMRect[] = [];
+    const range = document.createRange();
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!n.nodeValue?.trim()) continue;
+      range.selectNodeContents(n);
+      for (const r of Array.from(range.getClientRects())) if (r.height > 0 && r.width > 0) out.push(r);
+    }
+    return out;
+  }
+
   /** The bubble's untransformed box in client px (the lift scale keeps its outer edge and vertical centre). */
   function layoutRect(el: HTMLElement, align: "start" | "end"): MenuRect {
     const r = el.getBoundingClientRect();
@@ -345,7 +386,6 @@ export function createMessageMenu(o: MessageMenuOptions) {
     if (shape) s.setProperty("corner-shape", shape);
     else s.removeProperty("corner-shape");
     const px = (v: string) => parseFloat(v) || 0;
-    const radiusTop = Math.max(px(cs.borderTopLeftRadius), px(cs.borderTopRightRadius));
     const radiusBottom = Math.max(px(cs.borderBottomLeftRadius), px(cs.borderBottomRightRadius));
     // A redrawn top: the bubble's own fill over its top padding, fading into the words below it.
     scrim.toggleAttribute("data-redrawn-top", o.above > 0);
@@ -366,9 +406,12 @@ export function createMessageMenu(o: MessageMenuOptions) {
       c.top = top - dy + "px";
       c.width = Math.max(0, hole.right - hole.left) + "px";
       c.height = Math.max(0, height) + "px";
-      // Clear (the real bubble shows) between the box's corners; the sheet everywhere else.
-      c.setProperty("--menu-cover-from", (o.above > 0 ? o.above + radiusTop : 0) + "px");
-      c.setProperty("--menu-cover-to", (o.fades ? hole.bottom - top - radiusBottom : height) + "px");
+      const k = coverCut.style;
+      k.top = hole.top - top + "px";
+      k.height = Math.max(0, hole.bottom - hole.top) + "px";
+      for (const side of ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius"] as const) k[side] = s[side];
+      if (shape) k.setProperty("corner-shape", shape);
+      else k.removeProperty("corner-shape");
     }
     scrim.hidden = false;
     dialog.dataset.menuOpen = "true";

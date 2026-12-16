@@ -205,7 +205,9 @@ async function cardShape(page: Page, id: string) {
     const feedTop = f.top + feed.clientTop;
     // A bubble cut by the header is redrawn 10px under it with its own corners and top padding.
     const redrawnTop = c.top < feedTop - 0.5;
-    const seenTop = redrawnTop ? feedTop + 10 : Math.max(c.top, feedTop);
+    const scrim0 = document.querySelector<HTMLElement>(".chat-msg-scrim")!.getBoundingClientRect();
+    // A redrawn top sits 10px under the header or lower, at the gap between two lines.
+    const seenTop = redrawnTop ? scrim0.top : Math.max(c.top, feedTop);
     const seenBottom = Math.min(c.bottom, f.top + feed.clientTop + feed.clientHeight);
     const scrim = document.querySelector<HTMLElement>(".chat-msg-scrim")!;
     const h = scrim.getBoundingClientRect();
@@ -257,6 +259,25 @@ async function cardShape(page: Page, id: string) {
       edge: { border: ds.borderTopColor, clip: ds.backgroundClip, shadow: ds.boxShadow },
       menuShadowMax: Math.max(0, ...alphas(getComputedStyle(menu).boxShadow)),
       mode: document.documentElement.dataset.mode ?? "",
+      lineH: parseFloat(cc.lineHeight),
+      // Text lines cut by the redrawn top padding's lower edge (must be none: the first line is whole).
+      slicedLines: (() => {
+        const edge = h.top + parseFloat(cc.paddingTop);
+        const range = document.createRange();
+        const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+        let n = 0;
+        for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+          range.selectNodeContents(t);
+          for (const r of Array.from(range.getClientRects())) if (r.top < edge - 0.5 && r.bottom > edge + 0.5) n++;
+        }
+        return n;
+      })(),
+      coverCutRadii: (() => {
+        const k = document.querySelector<HTMLElement>(".chat-msg-cover-cut");
+        if (!k) return null;
+        const ks = getComputedStyle(k);
+        return [ks.borderTopLeftRadius, ks.borderTopRightRadius, ks.borderBottomRightRadius, ks.borderBottomLeftRadius];
+      })(),
     };
   }, rowSel(id));
 }
@@ -833,10 +854,13 @@ try {
         assert(shape.lift >= 3, "I1 " + label + " box lift " + JSON.stringify(shape));
         assert(shape.boxGap! >= 10, "I1 " + label + " clear gap " + JSON.stringify(shape));
         assert(!shape.cover.hidden && Math.abs(shape.cover.bottom - shape.seenBottom) < 1.5 && shape.cover.top < shape.holeBottom, "I1 " + label + " cover " + JSON.stringify(shape));
+        assert.deepEqual(shape.coverCutRadii, shape.scrimRadii, "I1 " + label + " cover cut in the box's shape " + JSON.stringify(shape));
       }
       if (label === "longcut") {
         // Its top is under the header: redrawn 10px below it with the bubble's own corners and padding.
-        assert(shape.redrawnTop && shape.redrawnAttr && Math.abs(shape.holeTop - shape.feedTop - 10) < 1, "I1 longcut top " + JSON.stringify(shape));
+        // Its top is redrawn 10px under the header or one line lower at most, so the first line is whole.
+        assert(shape.redrawnTop && shape.redrawnAttr && shape.holeTop - shape.feedTop >= 9.5 && shape.holeTop - shape.feedTop <= 10 + shape.lineH + 1, "I1 longcut top " + JSON.stringify(shape));
+        assert.equal(shape.slicedLines, 0, "I1 longcut first line whole " + JSON.stringify(shape));
       }
       await page.keyboard.press("Escape");
       const left = await page.evaluate(() => document.querySelectorAll("#agentFeed [data-menu-room]").length);

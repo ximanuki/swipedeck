@@ -25,8 +25,8 @@
   --menu-lift: 0 0 0 var(--menu-rim) rgb(255 255 255 / 12%), 0 10px 26px rgb(0 0 0 / 40%), 0 2px 6px rgb(0 0 0 / 28%);
   /* Dark sheets: the card floats on a thin light outline and a short, faint shadow, never a black halo. */
   --menu-edge: color-mix(in srgb, var(--ink-primary) 17%, transparent);
-  --menu-shadow: 0 8px 22px rgb(0 0 0 / 22%), 0 1px 3px rgb(0 0 0 / 18%);
-  --menu-shadow-strong: 0 10px 26px rgb(0 0 0 / 30%), 0 2px 5px rgb(0 0 0 / 22%);
+  --menu-shadow: 0 6px 16px rgb(0 0 0 / 20%), 0 1px 3px rgb(0 0 0 / 18%);
+  --menu-shadow-strong: 0 8px 20px rgb(0 0 0 / 28%), 0 2px 5px rgb(0 0 0 / 22%);
   /* A card that has to sit on the bubble's own body steps further out. */
   --menu-bg-strong: color-mix(in srgb, var(--menu-bg) 90%, var(--ink-primary));
 }
@@ -44,8 +44,8 @@ html[data-mode="light"] #agentDialog {
   --menu-scrim: rgb(12 14 20 / 34%);
   --menu-rim: 0px;
   --menu-lift: 0 14px 32px rgb(10 14 24 / 30%), 0 3px 8px rgb(10 14 24 / 18%);
-  --menu-shadow: 0 18px 46px rgb(10 14 24 / 24%), 0 3px 10px rgb(10 14 24 / 12%);
-  --menu-shadow-strong: 0 0 0 1px rgb(0 0 0 / 14%), 0 22px 56px rgb(10 14 24 / 36%), 0 4px 14px rgb(10 14 24 / 20%);
+  --menu-shadow: 0 10px 28px rgb(10 14 24 / 22%), 0 2px 8px rgb(10 14 24 / 12%);
+  --menu-shadow-strong: 0 0 0 1px rgb(0 0 0 / 14%), 0 14px 36px rgb(10 14 24 / 32%), 0 3px 10px rgb(10 14 24 / 20%);
   --menu-bg-strong: #fff;
 }
 /* Marine: the snippet sits on a mid-tone bubble; full ink keeps a margin above 4.5:1 (eval P2-B4). */
@@ -69,11 +69,15 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
 #agentDialog .chat-msg-cover {
   position: absolute;
   z-index: 28;
-  background: linear-gradient(to bottom,
-    var(--chat-bg) 0 var(--menu-cover-from, 0px),
-    transparent var(--menu-cover-from, 0px) var(--menu-cover-to, 100%),
-    var(--chat-bg) var(--menu-cover-to, 100%));
+  overflow: hidden;
   pointer-events: none;
+}
+/* The box's own shape (same corners as the dim's cut-out): its spread is the sheet around it. */
+#agentDialog .chat-msg-cover-cut {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  box-shadow: 0 0 0 200vmax var(--chat-bg);
 }
 #agentDialog .chat-msg-cover[hidden] { display: none }
 #agentDialog .chat-msg-scrim {
@@ -84,11 +88,12 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   --menu-cut-b: var(--menu-clear);
   background: var(--menu-band-a), var(--menu-band-b), var(--menu-cut-a), var(--menu-cut-b);
 }
-/* A bubble whose top is under the header: its corners and top padding are redrawn TOP_INSET below
-   the header (the bubble's own fill over the sheet), the words fading in under them. */
+/* A bubble whose top is under the header: its corners and top padding are redrawn at least
+   TOP_INSET below the header, ending in the gap between two lines (lineAlignedTop), so the first
+   line shown is whole. A plain band of the bubble's fill: no fade, no step against the bubble. */
 #agentDialog .chat-msg-scrim[data-redrawn-top] {
-  --menu-band-a: linear-gradient(to bottom, var(--menu-bubble-bg) 0 var(--menu-bubble-pad), transparent calc(var(--menu-bubble-pad) + 22px));
-  --menu-band-b: linear-gradient(to bottom, var(--chat-bg) 0 var(--menu-bubble-pad), transparent calc(var(--menu-bubble-pad) + 22px));
+  --menu-band-a: linear-gradient(to bottom, var(--menu-bubble-bg) 0 var(--menu-bubble-pad), transparent var(--menu-bubble-pad));
+  --menu-band-b: linear-gradient(to bottom, var(--chat-bg) 0 var(--menu-bubble-pad), transparent var(--menu-bubble-pad));
 }
 /* A bubble taller than the cap stays a whole rounded box of that height: only its words fade into the
    bubble's own fill above the bottom padding; the fill, corners and outline stay sharp. */
