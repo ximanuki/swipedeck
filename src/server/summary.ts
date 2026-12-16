@@ -47,27 +47,38 @@ export function stripMarkdownToPlainText(raw: string): string {
 export const NOTIFY_CODE_PLACEHOLDER = "（コード）";
 export const NOTIFY_IMAGE_PLACEHOLDER = "（画像）";
 
+/** A link / image destination: `<…>`, or text with one level of balanced parentheses; unterminated runs to the line end. */
+const LINK_DEST = String.raw`\((?:<[^>\n]*>[^)\n]*|(?:[^()\n]|\([^()\n]*\))*)(?:\)|(?=\n)|(?![\s\S]))`;
+/** An HTML start tag whose quoted attribute values may contain `>`; unterminated runs to the end. */
+const TAG_REST = String.raw`(?:"[^"]*"|'[^']*'|[^'">])*(?:>|(?![\s\S]))`;
+
 /**
  * Plain text for a notification excerpt (a reply's opening on a lock screen, #411). Stricter than
- * `stripMarkdownToPlainText`: a fenced code block (or `<pre>`) can hold settings or secrets, so its
+ * `stripMarkdownToPlainText`: code (fenced, indented, or `<pre>`) can hold settings or secrets, so its
  * contents become `（コード）`; an image can carry a signed URL, so it becomes `（画像）`; links keep
- * their text only; emphasis marks, HTML tags and table rules go. Inline code keeps its text.
+ * their text only and reference definitions (`[x]: URL`) go; emphasis marks, HTML tags and table rules
+ * go. Inline code keeps its text. When the shape is unclear it hides more rather than less.
  * The result still goes through `clipNotifyText` (control, bidi and zero-width characters, length).
  */
 export function notifyPlainText(raw: string): string {
   return String(raw ?? "")
     .replace(/\r\n?/g, "\n")
+    // Quote and list markers first, so a fence or indented code inside `> ` or `- ` is still code.
+    .replace(/^(?:[ \t]{0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))+/gm, "")
     // Fenced code (``` or ~~~, any length), also when the closing fence is missing.
     .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1[`~]*[ \t]*(?=\n|(?![\s\S]))|(?![\s\S]))|(?![\s\S]))/gm, ` ${NOTIFY_CODE_PLACEHOLDER} `)
-    .replace(/<pre\b[^>]*>[\s\S]*?(?:<\/pre\s*>|$)/gi, ` ${NOTIFY_CODE_PLACEHOLDER} `)
+    // Indented code: lines indented 4+ spaces (or a tab) at the start or after a blank line.
+    .replace(/(^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?:(?: {4}|\t)[^\n]*|[ \t]*(?=\n)))*/g, `$1 ${NOTIFY_CODE_PLACEHOLDER} `)
+    .replace(new RegExp(String.raw`<pre\b${TAG_REST}[\s\S]*?(?:<\/pre\s*>|(?![\s\S]))`, "gi"), ` ${NOTIFY_CODE_PLACEHOLDER} `)
     // Images: Markdown inline / reference, and HTML.
-    .replace(/!\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])?/g, ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
-    .replace(/<img\b[^>]*>/gi, ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
-    // Links keep their text; autolinks keep the address.
-    .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, "$1")
+    .replace(new RegExp(String.raw`!\[[^\]\n]*\](?:${LINK_DEST}|\[[^\]\n]*\])?`, "g"), ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
+    .replace(new RegExp(String.raw`<img\b${TAG_REST}`, "gi"), ` ${NOTIFY_IMAGE_PLACEHOLDER} `)
+    // Reference definitions (`[x]: https://…`) go; links keep their text; autolinks keep the address.
+    .replace(/^[ \t]{0,3}\[[^\]\n]+\]:[^\n]*/gm, " ")
+    .replace(new RegExp(String.raw`\[([^\]\n]+)\](?:${LINK_DEST}|\[[^\]\n]*\])`, "g"), "$1")
     .replace(/<((?:https?|mailto):[^>\s]+)>/gi, "$1")
     // HTML tags (the text between them stays).
-    .replace(/<\/?[A-Za-z][\w-]*(?:\s[^<>]*)?\/?>/g, " ")
+    .replace(/<\/?[A-Za-z][\w-]*(?:\s(?:"[^"]*"|'[^']*'|[^'"<>])*)?\/?>/g, " ")
     // Tables: separator rows go, cell rules become spaces.
     .replace(/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*$/gm, " ")
     .replace(/^[ \t]*\|/gm, "")

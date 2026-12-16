@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildDeliveries } from "../../src/server/notify/hub";
+import { notifyPlainText } from "../../src/server/summary";
 import { cardOpenPath, chatOpenPath, clipNotifyText, NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX } from "../../src/shared/notify";
 
 const template = readFileSync(join(import.meta.dir, "../../src/client/sw.template.js"), "utf8");
@@ -118,4 +119,35 @@ describe("P1-1: emoji and joiners survive the server → service worker path", (
       }
     }
   });
+});
+
+describe("P2-4: reply excerpts hide code, images and link targets in every Markdown shape", () => {
+  const cases: Array<[string, string]> = [
+    ["見て\n> ```\n> SECRET=abc\n> ```\nおわり", "見て （コード） おわり"],
+    ["> > ~~~\n> > SECRET=abc", "（コード）"],
+    ["- ```sh\n  export TOKEN=abc\n  ```\n- 次", "（コード） 次"],
+    ["1. ```\n   SECRET=abc\n   ```", "（コード）"],
+    ["手順:\n\n    curl -H 'Authorization: Bearer abc'\n    echo ok\n\nおわり", "手順: （コード） おわり"],
+    ["\tSECRET=abc", "（コード）"],
+    ["> 引用\n>\n>     SECRET=abc", "引用 （コード）"],
+    ["参照 [ドキュメント][1]\n\n[1]: https://example.com/?token=abc", "参照 ドキュメント"],
+    ["[a]: <https://example.com/?token=abc> \"title\"\n本文", "本文"],
+    ["![図](https://x.example/a_(1).png?sig=abc) です", "（画像） です"],
+    ["![図](<https://x.example/a b).png?sig=abc>) です", "（画像） です"],
+    ["![図](https://x.example/?sig=abc\n次の行", "（画像） 次の行"],
+    ['<img alt="a>b" src="https://x.example/?sig=abc"> です', "（画像） です"],
+    ["<img src='https://x.example/?sig=abc'", "（画像）"],
+    ["[リンク](https://x.example/(a)?t=abc) と <https://ok.example>", "リンク と https://ok.example"],
+    // Ordinary prose is untouched.
+    ["a <b なら c", "a <b なら c"],
+    ["1. 一つ目\n2. 二つ目\n   - 子", "一つ目 二つ目 子"],
+    ["**太字** と `inline` と [x](https://e.example)", "太字 と inline と x"],
+  ];
+  for (const [input, expected] of cases) {
+    test(JSON.stringify(input), () => {
+      const out = notifyPlainText(input);
+      expect(out).toBe(expected);
+      expect(out).not.toMatch(/abc|SECRET|TOKEN|sig=|token=/);
+    });
+  }
 });
