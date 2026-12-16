@@ -18,6 +18,10 @@ const ANGLE_DANGEROUS_AT_RE = /^<((?:javascript|data|vbscript|file):[^\s<>]+)>/i
 const ASCII_WORD_RE = /[A-Za-z0-9_]/;
 const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
 const ASCII_DIGIT_RE = /[0-9]/;
+const ASCII_LETTER_RE = /[A-Za-z]/;
+// Digits wrapped whole in `**` right after a word ("Step**1**", "Phase**2**完了"): the closing run
+// ends the word, so it is bold rather than an exponent. "x**2**y" (an ASCII word goes on) is not.
+const WORD_DIGITS_BOLD_RE = /[0-9]+\*\*(?![*A-Za-z0-9])/y;
 const SPACE_RE = /\s/;
 const PUNCT_RE = /[\p{P}\p{S}]/u;
 const NON_CONTENT_PUNCT_RE = /\p{P}/u;
@@ -207,6 +211,13 @@ interface Inline {
   above?: Inline | null;
 }
 
+/** Whether the `**` at `i` is right after an ASCII letter and wraps only digits ("Step**1**"). */
+function wordDigitsBold(text: string, i: number, n: number, ch: string): boolean {
+  if (ch !== "*" || n !== 2 || i === 0 || !ASCII_LETTER_RE.test(text[i - 1]!)) return false;
+  WORD_DIGITS_BOLD_RE.lastIndex = i + n;
+  return WORD_DIGITS_BOLD_RE.test(text);
+}
+
 /** The character before `i` and the one at `i`, whole code points ("" at either end). */
 function charBefore(s: string, i: number): string {
   if (i <= 0) return "";
@@ -240,13 +251,14 @@ interface DelimiterFlags {
  * needs no boundary outside, so "**結論：**A案" and "API**「推奨」**です" are bold.
  *
  * A `**` (or longer) run right before an ASCII digit, after an ASCII letter, digit or closing
- * bracket ("2**10", "x**2", "f(x)**2"), is an exponent and stays a character. Any other `**` may
+ * bracket ("2**10", "x**2", "f(x)**2"), is an exponent and stays a character, unless `wordDigits`
+ * says the digits after it are bold-wrapped right after a word ("Step**1**"). Any other `**` may
  * sit inside a word as in CommonMark ("**10**GB", "**API**s", "foo**bar**"). A single `*` inside a
  * word, a path or a product ("a*b", "/api/*", "2*3") is never italic.
  */
-function delimiterFlags(ch: string, len: number, prev: string, next: string): DelimiterFlags {
-  const strict = flankingFlags(ch, len, prev, next, false);
-  const cjk = flankingFlags(ch, len, prev, next, true);
+function delimiterFlags(ch: string, len: number, prev: string, next: string, wordDigits = false): DelimiterFlags {
+  const strict = flankingFlags(ch, len, prev, next, false, wordDigits);
+  const cjk = flankingFlags(ch, len, prev, next, true, wordDigits);
   return {
     canOpen: cjk.canOpen,
     canClose: cjk.canClose,
@@ -261,13 +273,14 @@ function flankingFlags(
   prev: string,
   next: string,
   cjkInside: boolean,
+  wordDigits: boolean,
 ): { canOpen: boolean; canClose: boolean } {
   const left = !isSpaceChar(next) && (!isPunctChar(next) || isBoundaryChar(prev) || (cjkInside && JA_RE.test(next)))
     && !CLOSE_PUNCT_RE.test(next);
   const right = !isSpaceChar(prev) && (!isPunctChar(prev) || isBoundaryChar(next) || (cjkInside && JA_RE.test(prev)))
     && !OPEN_PUNCT_RE.test(prev);
   if (ch === "*") {
-    if (len >= 2 && ASCII_DIGIT_RE.test(next) && (ASCII_ALNUM_RE.test(prev) || prev === ")" || prev === "]")) {
+    if (len >= 2 && !wordDigits && ASCII_DIGIT_RE.test(next) && (ASCII_ALNUM_RE.test(prev) || prev === ")" || prev === "]")) {
       return { canOpen: false, canClose: false };
     }
     if (len === 1) {
@@ -328,6 +341,15 @@ function processEmphasis(bottom: Inline | null, between: Between): void {
       }
       opener = opener.below ?? null;
     }
+    if (opener && use === -1) {
+      // A separator such as "Note**：**": both runs stay characters and leave the stack, so neither
+      // pairs later with a far-off run ("Note**：**以下を確認。**必須**" bolds only "必須").
+      const above = closer.above ?? null;
+      unlinkDelimiter(opener);
+      unlinkDelimiter(closer);
+      closer = above;
+      continue;
+    }
     if (!opener || !use) {
       floors.set(key, closer.below ?? null);
       const above = closer.above ?? null;
@@ -379,7 +401,10 @@ interface Between {
   content(from: number, to: number): boolean;
 }
 
-/** How many delimiters `opener` and `closer` can use together (0 when they cannot pair). */
+/**
+ * How many delimiters `opener` and `closer` can use together: 0 when they cannot pair, and -1 when
+ * both are a separator that must stay characters.
+ */
 function matchLength(opener: Inline, closer: Inline, between: Between): number {
   if (closer.ch === "~") return opener.count === 2 && closer.count === 2 ? 2 : 0;
   // CommonMark's rule of three keeps "*foo**bar*" from pairing the wrong runs.
@@ -388,8 +413,11 @@ function matchLength(opener: Inline, closer: Inline, between: Between): number {
   // A single-underscore emphasis never spans another underscore (_private_helper_).
   if (closer.ch === "_" && use === 1 && between.underscore(opener.pos! + opener.orig!, closer.pos!)) return 0;
   // A run that opens or closes only thanks to full-width punctuation inside ("、**3件") never wraps
-  // punctuation alone, so a stray space-padded "** 要点 **、**3件**" keeps "3件" bold.
-  if ((opener.weakOpen || closer.weakClose) && !between.content(opener.pos! + opener.orig!, closer.pos!)) return 0;
+  // punctuation alone, so a stray space-padded "** 要点 **、**3件**" keeps "3件" bold. A weak opener
+  // whose nearest partner wraps punctuation alone ("Step**：**", "OK**！**") is a separator: -1.
+  if ((opener.weakOpen || closer.weakClose) && !between.content(opener.pos! + opener.orig!, closer.pos!)) {
+    return opener.weakOpen ? -1 : 0;
+  }
   return use;
 }
 
@@ -624,7 +652,7 @@ function renderInlineInto(parent: Node, raw: string, opts: InlineOptions = {}): 
       const n = runLength(text, i, ch);
       const flags = ch === "~" && n !== 2
         ? { canOpen: false, canClose: false, weakOpen: false, weakClose: false }
-        : delimiterFlags(ch, n, charBefore(text, i), charAtPoint(text, i + n));
+        : delimiterFlags(ch, n, charBefore(text, i), charAtPoint(text, i + n), wordDigitsBold(text, i, n, ch));
       if (flags.canOpen || flags.canClose) {
         flush();
         const d: Inline = {

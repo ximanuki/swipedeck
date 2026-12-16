@@ -351,6 +351,22 @@ describe("Bold rules shared by chat, card original and preview", () => {
     ["f(x)**2は**二乗**", ["二乗"], "f(x)**2は二乗"],
     ["(a+b)**2は**展開**です", ["展開"], "(a+b)**2は展開です"],
     ["a[1]**2 と **太字**", ["太字"], "a[1]**2 と 太字"],
+    // `**` around punctuation alone right after an ASCII word is a separator: it never pairs with a
+    // far-off run, so the bold later in the paragraph stays on its own words (R5 P1-1)
+    ["Step**：** 説明します。**重要**", ["重要"], "Step**：** 説明します。重要"],
+    ["A**：**B、**太字**", ["太字"], "A**：**B、太字"],
+    ["Note**：**以下を確認。**必須**です", ["必須"], "Note**：**以下を確認。必須です"],
+    ["テスト結果はOK**！**次は、**重要**な修正です。", ["重要"], "テスト結果はOK**！**次は、重要な修正です。"],
+    ["Q**？**答えは、**はい**。", ["はい"], "Q**？**答えは、はい。"],
+    ["**結論：**A案 と Key**：**Value と **重要**", ["結論：", "重要"], "結論：A案 と Key**：**Value と 重要"],
+    // Digits wrapped whole in `**` right after a word are bold, not an exponent (R5 P2-1)
+    ["Step**1**", ["1"], "Step1"],
+    ["Phase**2**完了", ["2"], "Phase2完了"],
+    ["Step**1**と**2**、x**2 は指数", ["1", "2"], "Step1と2、x**2 は指数"],
+    ["**Step**1**", ["Step"], "Step1**"],
+    // Between Japanese text or alone, `**：**` bolds the colon, as in CJK-friendly CommonMark (R5 P2-2, kept)
+    ["項目**：**値", ["："], "項目：値"],
+    ["**：**", ["："], "："],
   ];
   for (const [raw, bold, text] of boldCases) {
     test("bold: " + raw, () => {
@@ -368,6 +384,13 @@ describe("Bold rules shared by chat, card original and preview", () => {
     "2 ** 3 と 4 ** 5", "2 ** 3 は ** 太字 **", "2**+3 と 2**+4", "v2**3**(詳細)", "v2**(重要)**(補足)",
     "v2**3つの改善**", "x**2**y", "f(x)**2**3", "**100%**OK", "まとめ ** API ** (2件)", "手順 ** foo ** 2件",
     "Result: ** foo ** and ** bar **", "前 *** 後", "前 ***太字", "**** と",
+    // Exponents alone (R3, R4)
+    "2**10", "x**2", "f(x)**2", "a[0]**2", "x**2 + y**2",
+    // `**` around punctuation alone after an ASCII word, with no bold anywhere (R5 P1-1, P2-3)
+    "A**：**B", "Key**：**Value", "**：**A案", "A**：**", "x**（）**y", "A**。**B", "A**：**B**",
+    "A**：** 内容**", "x**、** これは本文**です", "対照：A**：**B / Key**：**Value / 2**10 / x**2 / f(x)**2",
+    // An ASCII word or a bold word goes on after the digits, so these stay as written (R5 P2-1, kept)
+    "a**10**b", "**x**2",
   ];
   for (const raw of literalCases) {
     test("kept as written: " + raw, () => {
