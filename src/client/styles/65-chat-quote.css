@@ -84,9 +84,32 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   pointer-events: none;
 }
 #agentDialog .chat-msg-preview[hidden] { display: none }
-#agentDialog .chat-msg-preview-text { overflow: hidden; min-width: 0 }
+/* The copy is the bubble itself (classes and dir kept, so Markdown, quote-frame and RTL rules apply
+   as in the feed); its own box is cleared because the preview box above carries fill, padding,
+   border and corners. */
+#agentDialog .chat-msg-preview > .chat-msg-preview-copy {
+  display: block;
+  box-sizing: content-box;
+  width: auto !important;
+  max-width: none !important;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+  scale: none !important;
+  translate: none !important;
+  transform: none !important;
+  transition: none !important;
+  animation: none !important;
+  overflow: hidden;
+}
+#agentDialog .chat-msg-preview > .chat-msg-preview-copy.has-quote { display: flex }
 /* Cut between two lines: only the last line shown fades, and only part way (the words go on). */
-#agentDialog .chat-msg-preview-text[data-cut] {
+#agentDialog .chat-msg-preview > .chat-msg-preview-copy[data-cut] {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--menu-fade)), rgb(0 0 0 / 30%));
   mask-image: linear-gradient(to bottom, #000 calc(100% - var(--menu-fade)), rgb(0 0 0 / 30%));
 }

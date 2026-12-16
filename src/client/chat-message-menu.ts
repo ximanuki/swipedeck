@@ -20,6 +20,8 @@ const MENU_GAP = 6;
 /** The lift scale of a whole bubble (65-chat-quote.css `scale: 1.025`), grown from its outer edge. */
 const LIFT_SCALE = 1.025;
 const ROOM_GAP = 20;
+/** A preview shorter than this many lines is no preview: the bubble is shown where it is instead. */
+const PREVIEW_MIN_LINES = 2;
 /** A preview keeps about the bubble's own side margin (16-18px) to the header and the composer. */
 const PREVIEW_INSET_MIN = 16;
 const PREVIEW_INSET_MAX = 18;
@@ -88,17 +90,19 @@ function lineRows(lines: Array<{ top: number; bottom: number }>): Array<{ top: n
 }
 
 /**
- * Pure cut for a preview taller than its room (#414 R6): the last whole line that ends by `limit`
- * keeps its full line box, cut in the gap before the next line (never across a line), so the
- * space under it matches the space over the first line. `null` when not even one line fits.
+ * Pure cut for a preview taller than its room (#414 R6/R8): the last whole line that ends by `limit`
+ * is kept, cut `lead` px under it (the space over the first line, so top and bottom match) but never
+ * into the next line; without `lead`, in the middle of the gap. Markdown blocks (lists, code, tables)
+ * are lines too: the cut never runs through one of their lines. `null` when not even one line fits.
  */
-export function lineAlignedBottom(lines: Array<{ top: number; bottom: number }>, limit: number): number | null {
+export function lineAlignedBottom(lines: Array<{ top: number; bottom: number }>, limit: number, lead?: number): number | null {
   const rows = lineRows(lines);
   let cut: number | null = null;
   for (let i = 0; i < rows.length; i++) {
     if (rows[i]!.bottom > limit + 0.01) break;
     const next = rows[i + 1];
-    cut = Math.min(next ? (rows[i]!.bottom + next.top) / 2 : rows[i]!.bottom, limit);
+    const under = lead ?? (next ? (next.top - rows[i]!.bottom) / 2 : 0);
+    cut = Math.min(rows[i]!.bottom + Math.max(0, under), next ? next.top : Infinity, limit);
   }
   return cut;
 }
@@ -228,6 +232,10 @@ export function createMessageMenu(o: MessageMenuOptions) {
   const triggers = () => Array.from(feed.querySelectorAll<HTMLButtonElement>(".thread-actions-trigger"));
   const items = () => Array.from(menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]"));
 
+  /** A press that started on the open menu: only such a press (or the keyboard) runs an item. */
+  let menuPressed = false;
+  /** Watches the sheet and the feed while the menu is open (observed in open(), released in close()). */
+  const sizeWatch = typeof ResizeObserver === "function" ? new ResizeObserver(() => onResize()) : null;
   const swallowNextClick = (ms = 800) => { swallowUntil = now() + ms; };
   window.addEventListener("click", (event) => {
     if (now() > swallowUntil) return;
@@ -298,11 +306,13 @@ export function createMessageMenu(o: MessageMenuOptions) {
     let cutAt = 0;
     // The edge the eye sees: the lift rim (dark themes draw a 1px outline outside the bubble).
     const rim = parseFloat(getComputedStyle(dialog).getPropertyValue("--menu-rim")) || 0;
+    let inPlace = false;
     if (!whole) {
       const bcs = getComputedStyle(bubble);
       const px = (v: string) => parseFloat(v) || 0;
       const padTop = px(bcs.paddingTop) + px(bcs.borderTopWidth);
       const padBottom = px(bcs.paddingBottom) + px(bcs.borderBottomWidth);
+      const lineHeight = px(bcs.lineHeight) || px(bcs.fontSize) * 1.5;
       // The same margin above and below as the bubble keeps at its side of the feed.
       const side = align === "start" ? b.left - feedRect.left - feed.clientLeft : feedRect.right - feed.clientLeft - b.right;
       const inset = Math.max(PREVIEW_INSET_MIN, Math.min(PREVIEW_INSET_MAX, side));
@@ -321,23 +331,48 @@ export function createMessageMenu(o: MessageMenuOptions) {
       const maxBottom = below - inset;
       // The room the box may take: the feed minus both margins, the card and its gap (rims included).
       const room = Math.max(0, maxBottom - minTop - size.height - MENU_GAP - 2 * rim);
-      let boxHeight = height;
-      if (height > room + 0.5) {
-        const contentTop = b.top + padTop;
-        const limit = contentTop + Math.max(0, room - padTop - padBottom);
-        cutAt = Math.max(0, (lineAlignedBottom(textLines(bubble), limit) ?? limit) - contentTop);
-        boxHeight = cutAt + padTop + padBottom;
+      if (room < padTop + padBottom + PREVIEW_MIN_LINES * lineHeight) {
+        // No room for even two lines beside the card (a phone on its side): no preview, the bubble
+        // is shown where it is and the card goes where it fits.
+        inPlace = true;
+        hole = { left: b.left, right: b.right, top: Math.max(b.top, view.top), bottom: Math.max(Math.max(b.top, view.top), Math.min(b.bottom, view.bottom)) };
+      } else {
+        // The copy is laid out first, then cut on its own lines: Markdown blocks, quote frames and
+        // right-to-left text sit exactly as they do in the copy, so the cut never crosses a line.
+        const copy = buildPreview(bubble, bcs, b);
+        const c0 = copy.getBoundingClientRect();
+        const lines = textLines(copy).map((r) => ({ top: r.top - c0.top, bottom: r.bottom - c0.top }));
+        const natural = copy.offsetHeight;
+        let boxHeight = natural + padTop + padBottom;
+        if (boxHeight > room + 0.5) {
+          const lead = lines.length ? Math.max(0, Math.min(...lines.map((l) => l.top))) : 0;
+          const cut = lineAlignedBottom(lines, Math.max(0, room - padTop - padBottom), lead);
+          if (cut === null) {
+            inPlace = true;
+          } else {
+            cutAt = Math.max(0, cut);
+            boxHeight = cutAt + padTop + padBottom;
+          }
+        }
+        if (inPlace) {
+          hole = { left: b.left, right: b.right, top: Math.max(b.top, view.top), bottom: Math.max(Math.max(b.top, view.top), Math.min(b.bottom, view.bottom)) };
+        } else {
+          // A copy that fits stays near its own place when the card still fits beside it. A cut one
+          // (or one with no room for the card where it is) and its card form one group, centred
+          // between the two margins so neither the header nor the composer side is left empty.
+          const own = Math.max(minTop + rim, Math.min(b.top, maxBottom - rim - boxHeight));
+          const need = MENU_GAP + size.height + rim;
+          const fitsOwn = maxBottom - (own + boxHeight + rim) >= need || own - rim - minTop >= need;
+          const top = cutAt > 0 || !fitsOwn
+            ? minTop + rim + Math.max(0, (maxBottom - minTop) - (boxHeight + 2 * rim + MENU_GAP + size.height)) / 2
+            : own;
+          hole = { left: b.left, right: b.right, top, bottom: top + boxHeight };
+        }
       }
-      // A copy that fits stays near its own place when the card still fits beside it. A cut one (or
-      // one with no room for the card where it is) and its card form one group, centred between the
-      // two margins so neither the header nor the composer side is left empty.
-      const own = Math.max(minTop + rim, Math.min(b.top, maxBottom - rim - boxHeight));
-      const need = MENU_GAP + size.height + rim;
-      const fitsOwn = maxBottom - (own + boxHeight + rim) >= need || own - rim - minTop >= need;
-      const top = cutAt > 0 || !fitsOwn
-        ? minTop + rim + Math.max(0, (maxBottom - minTop) - (boxHeight + 2 * rim + MENU_GAP + size.height)) / 2
-        : own;
-      hole = { left: b.left, right: b.right, top, bottom: top + boxHeight };
+    }
+    if (whole || inPlace) {
+      preview.hidden = true;
+      preview.replaceChildren();
     }
     const fades = cutAt > 0;
     // A whole bubble with motion also grows slightly from its outer edge and vertical centre.
@@ -376,8 +411,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // a redrawn or faded one keeps its place and gets the shadow only.
     row.dataset.menuLift = whole ? "scale" : "flat";
     // The row's time line would sit between a card below and the bubble: it steps aside while open.
-    row.toggleAttribute("data-menu-below", placed.side === "below" && whole);
-    spotlight(bubble, { hole, align, whole, cutAt, fades, seen: { top: Math.max(b.top, view.top), bottom: Math.min(b.bottom, view.bottom) }, moved: Math.abs(hole.top - b.top) > 0.5 }, dx, dy);
+    row.toggleAttribute("data-menu-below", placed.side === "below" && (whole || inPlace));
+    spotlight(bubble, { hole, align, whole, previewed: !whole && !inPlace, cutAt, fades, seen: { top: Math.max(b.top, view.top), bottom: Math.min(b.bottom, view.bottom) }, moved: Math.abs(hole.top - b.top) > 0.5 }, dx, dy);
     makeRoom(row, rowRect, placed, size.height);
   }
 
@@ -406,11 +441,49 @@ export function createMessageMenu(o: MessageMenuOptions) {
   }
 
   /**
+   * Lays out the preview: the box takes the bubble's fill, padding, border and corners; inside it the
+   * bubble itself is copied (classes, `dir` and all, ids and test ids dropped) with its own box
+   * cleared, so Markdown, quote-frame and right-to-left rules apply to the copy exactly as to the
+   * bubble. Placed at the bubble's width so its lines can be measured before it is cut.
+   */
+  function buildPreview(bubble: HTMLElement, cs: CSSStyleDeclaration, b: MenuRect): HTMLElement {
+    preview.replaceChildren();
+    preview.className = "chat-msg-preview";
+    const p = preview.style;
+    for (const c of ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius",
+      "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+      "borderTopStyle", "borderRightStyle", "borderBottomStyle", "borderLeftStyle", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"] as const) p[c] = cs[c];
+    const shape = cs.getPropertyValue("corner-shape");
+    if (shape) p.setProperty("corner-shape", shape);
+    else p.removeProperty("corner-shape");
+    p.setProperty("--menu-bubble-bg", cs.backgroundColor);
+    const copy = bubble.cloneNode(true) as HTMLElement;
+    for (const el of [copy, ...Array.from(copy.querySelectorAll("[id], [data-testid]"))]) {
+      el.removeAttribute("id");
+      el.removeAttribute("data-testid");
+    }
+    // Type and colour as computed on the bubble (owner, state and theme variants included).
+    const k = copy.style;
+    for (const c of ["color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "whiteSpace", "overflowWrap", "lineBreak", "textAlign", "fontFeatureSettings"] as const) k[c] = cs[c];
+    k.setProperty("text-wrap", cs.getPropertyValue("text-wrap"));
+    copy.classList.add("chat-msg-preview-copy");
+    copy.removeAttribute("data-cut");
+    preview.append(copy);
+    // Measured hidden at the bubble's own width; spotlight() places it.
+    p.left = "0px";
+    p.top = "0px";
+    p.width = Math.max(0, b.right - b.left) + "px";
+    p.removeProperty("height");
+    preview.hidden = false;
+    return copy;
+  }
+
+  /**
    * Cuts the dim around the brought-forward box with the bubble's own corners; its outline and drop
    * are the same box's shadows. For a preview, a cover under the dim paints the real bubble's visible
    * part as empty sheet, and the copy (opaque fill, the bubble's padding and type) sits in the cut-out.
    */
-  function spotlight(bubble: HTMLElement, o: { hole: MenuRect; align: "start" | "end"; whole: boolean; cutAt: number; fades: boolean; seen: { top: number; bottom: number }; moved: boolean }, dx: number, dy: number) {
+  function spotlight(bubble: HTMLElement, o: { hole: MenuRect; align: "start" | "end"; whole: boolean; previewed: boolean; cutAt: number; fades: boolean; seen: { top: number; bottom: number }; moved: boolean }, dx: number, dy: number) {
     const { hole } = o;
     const place = (el: HTMLElement, r: { left: number; top: number; right: number; bottom: number }) => {
       el.style.left = r.left - dx + "px";
@@ -426,43 +499,28 @@ export function createMessageMenu(o: MessageMenuOptions) {
     const shape = cs.getPropertyValue("corner-shape");
     if (shape) s.setProperty("corner-shape", shape);
     else s.removeProperty("corner-shape");
-    scrim.toggleAttribute("data-redrawn-top", !o.whole && o.moved);
+    scrim.toggleAttribute("data-redrawn-top", o.previewed && o.moved);
     scrim.toggleAttribute("data-capped", o.fades);
     scrim.dataset.lift = o.whole ? "scale" : "flat";
     scrim.dataset.align = o.align;
-    cover.hidden = o.whole;
-    preview.hidden = o.whole;
-    preview.replaceChildren();
-    if (!o.whole) {
+    cover.hidden = !o.previewed;
+    preview.hidden = !o.previewed;
+    if (o.previewed) {
       place(cover, { left: hole.left, right: hole.right, top: o.seen.top, bottom: Math.max(o.seen.top, o.seen.bottom) });
       place(preview, hole);
-      // Classes keep the content's own rules (Markdown, quote frame); the box itself copies the
-      // bubble's computed look, so owner / agent / theme variants all match.
-      preview.className = "chat-msg-preview " + Array.from(bubble.classList).filter((c) => c !== "thread-copy").join(" ");
-      const p = preview.style;
-      for (const c of corners) p[c] = cs[c];
-      if (shape) p.setProperty("corner-shape", shape);
-      else p.removeProperty("corner-shape");
-      for (const k of ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
-        "borderTopStyle", "borderRightStyle", "borderBottomStyle", "borderLeftStyle", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor",
-        "color", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "whiteSpace", "overflowWrap", "lineBreak", "textAlign", "fontFeatureSettings"] as const) p[k] = cs[k];
-      p.setProperty("text-wrap", cs.getPropertyValue("text-wrap"));
-      p.setProperty("--menu-bubble-bg", cs.backgroundColor);
-      const text = document.createElement("div");
-      text.className = "chat-msg-preview-text";
-      text.style.display = cs.display === "flex" ? "flex" : "block";
-      text.style.flexDirection = cs.flexDirection;
-      const copy = bubble.cloneNode(true) as HTMLElement;
-      for (const el of [copy, ...Array.from(copy.querySelectorAll("[id]"))]) el.removeAttribute("id");
-      text.append(...Array.from(copy.childNodes));
-      if (o.fades) {
-        text.style.height = o.cutAt + "px";
-        // Only the last line shown fades, and only part way: the words go on below.
-        const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
-        text.style.setProperty("--menu-fade", Math.min(line, o.cutAt) + "px");
+      const copy = preview.firstElementChild as HTMLElement | null;
+      if (copy) {
+        copy.toggleAttribute("data-cut", o.fades);
+        if (o.fades) {
+          copy.style.height = o.cutAt + "px";
+          // Only the last line shown fades, and only part way: the words go on below.
+          const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
+          copy.style.setProperty("--menu-fade", Math.min(line, o.cutAt) + "px");
+        } else {
+          copy.style.removeProperty("height");
+          copy.style.removeProperty("--menu-fade");
+        }
       }
-      text.toggleAttribute("data-cut", o.fades);
-      preview.append(text);
     }
     scrim.hidden = false;
     dialog.dataset.menuOpen = "true";
@@ -513,6 +571,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     if (!row) return false;
     openId = id;
     openWidth = innerWidth;
+    menuPressed = false;
     anchorPointer = via === "keyboard" ? undefined : pointer;
     menu.setAttribute("aria-label", o.menuLabel());
     menu.dataset.via = via;
@@ -531,6 +590,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
       btn.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
+        // The finger that long-pressed may lift over the card that opened under it: that release is
+        // not a choice. Only a press that started on the open card, or the keyboard (detail 0), is.
+        if (event.detail !== 0 && !menuPressed) return;
         const target = openId;
         close(action !== "reply" && action !== "select");
         if (target !== null) o.onAction(action, target);
@@ -558,6 +620,10 @@ export function createMessageMenu(o: MessageMenuOptions) {
       feed.scrollTop = Math.max(0, Math.min(max, top));
     }
     position();
+    // The sheet and the feed settle after a viewport change (a keyboard showing or folding), even
+    // when reduced motion skips every animation: place again whenever their size changes.
+    sizeWatch?.observe(dialog);
+    sizeWatch?.observe(feed);
     // Moving focus off a visible keyboard trigger must never nudge the feed under the menu.
     const keepTop = feed.scrollTop;
     items()[0]?.focus({ preventScroll: true });
@@ -580,6 +646,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     cover.hidden = true;
     preview.hidden = true;
     preview.replaceChildren();
+    sizeWatch?.disconnect();
     delete dialog.dataset.menuOpen;
     menu.replaceChildren();
     row?.classList.remove("is-menu-target");
@@ -734,11 +801,19 @@ export function createMessageMenu(o: MessageMenuOptions) {
   const onResize = () => {
     if (openId === null) return;
     // A keyboard folding away (height only) keeps the menu; a width change re-flows the feed.
-    if (innerWidth !== openWidth) close(false);
-    else position();
+    if (innerWidth !== openWidth) {
+      close(false);
+      return;
+    }
+    position();
+    // The sheet may still be settling into the new height (its transition runs even when reduced
+    // motion shortens it to nothing): place once more when layout has caught up.
+    const id = openId;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (openId === id) position(); }));
   };
   window.addEventListener("resize", onResize);
   window.visualViewport?.addEventListener("resize", onResize);
+  menu.addEventListener("pointerdown", () => { menuPressed = true; });
 
   // ---- menu keyboard ----
   menu.addEventListener("keydown", (event) => {

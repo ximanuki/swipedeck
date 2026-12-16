@@ -46,6 +46,19 @@ const OWNER_OLD = "owner-old-001";
 const ATT_ONLY = "att-only-0001";
 const LAST = "last-agent-01";
 const ATT_ID = "0123456789abcdef0123456789abcdef";
+// Long Markdown (heading, paragraphs, list, code, table, quote) and a long right-to-left message.
+const MD_LONG = "md-long-agent";
+const MD_LONG_TEXT = Array.from({ length: 3 }, (_, i) => [
+  `## 手順 ${i + 1}`,
+  "設定を確認してから、変更を小さく分けて進めます。途中で止まっても戻れるように、各段階で結果を記録します。",
+  "- 最初に現在の値を控える\n- 次に新しい値を試す\n- 最後に結果を比べる",
+  "```\nconst step = " + (i + 1) + ";\nconsole.log(step);\n```",
+  "| 項目 | 値 |\n| --- | --- |\n| 速さ | 速い |\n| 安定 | 高い |",
+  "> 補足: 戻す手順も同じ順で書いておきます。",
+  "以上で一区切りです。次の段階に進む前に、記録を見直します。",
+].join("\n\n")).join("\n\n");
+const RTL = "rtl-agent-001";
+const RTL_TEXT = "مرحبا، هذا نص تجريبي طويل يُكتب من اليمين إلى اليسار لاختبار العرض. ".repeat(24);
 
 const row = (id: string, role: "owner" | "agent", text: string, at: number, extra: Record<string, unknown> = {}) => ({
   id, agent, channel: C1, title: "Home", source: "orca", role, status: "received", text, at,
@@ -53,6 +66,8 @@ const row = (id: string, role: "owner" | "agent", text: string, at: number, extr
 });
 const seed = [
   ...Array.from({ length: 24 }, (_, i) => row(`filler-${String(i).padStart(4, "0")}`, i % 2 ? "agent" : "owner", `メモ ${i + 1}: 進捗の共有です。`, yesterdayAt(7, i))),
+  row(MD_LONG, "agent", MD_LONG_TEXT, yesterdayAt(7, 30)),
+  row(RTL, "agent", RTL_TEXT, yesterdayAt(7, 35)),
   row(LINK, "agent", "参考は [ガイド](https://example.org/guide) です。", yesterdayAt(7, 40)),
   row(XSS, "agent", XSS_TEXT, yesterdayAt(7, 50)),
   row(JSLINK, "agent", "[click](javascript:alert(1))", yesterdayAt(7, 55)),
@@ -279,7 +294,7 @@ async function cardShape(page: Page, id: string) {
       // with the same space under the last line as over the first, and only the last line faded.
       preview: (() => {
         if (!previewed) return null;
-        const text = previewEl.querySelector<HTMLElement>(".chat-msg-preview-text")!;
+        const text = previewEl.querySelector<HTMLElement>(":scope > .chat-msg-preview-copy")!;
         const ps = getComputedStyle(previewEl);
         const inner = text.getBoundingClientRect();
         const range = document.createRange();
@@ -936,6 +951,229 @@ try {
     assert.equal(lines.overflow, 0, "I3 page");
     assert.deepEqual(lines.dialog, [0, 0], "I3 dialog/feed");
     pass("I4"); pass("I3", "390");
+    await cdp.detach();
+    await ctx.close();
+  }
+
+  // =========================================================================
+  // Audit items (EVAL_414_MENU): the long-press finger, Markdown / RTL copies, height changes
+  // under reduced motion, and a phone on its side.
+  // =========================================================================
+  {
+    const ctx = await newContext(browser, true);
+    await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url.origin });
+    const page = await ctx.newPage();
+    watch(page);
+    const cdp = await ctx.newCDPSession(page);
+    await openChat(page);
+    const state = () => page.evaluate(() => ({
+      open: !document.getElementById("agentMsgMenu")!.hidden,
+      reply: !document.getElementById("agentReplyBar")!.hidden,
+      selecting: !!document.querySelector('#agentFeed .thread-line[data-selecting="true"]'),
+    }));
+    const menuBox = () => page.evaluate(() => {
+      const m = document.getElementById("agentMsgMenu")!.getBoundingClientRect();
+      return { left: m.left, top: m.top, right: m.right, bottom: m.bottom };
+    });
+    // P1-1: the finger that long-pressed lifts over the card that opened under it: nothing runs.
+    let landedOnCard = 0;
+    const releaseCheck = async (id: string, label: string) => {
+      await center(page, id);
+      const spots = await page.evaluate((sel) => {
+        const feed = document.getElementById("agentFeed")!.getBoundingClientRect();
+        const b = document.querySelector(sel + " .thread-copy")!.getBoundingClientRect();
+        const top = Math.max(b.top, feed.top) + 6;
+        const bottom = Math.min(b.bottom, feed.bottom) - 6;
+        const x = b.left + Math.min(30, b.width / 2);
+        return [0.2, 0.5, 0.8, 0.95].map((k) => ({ x, y: top + (bottom - top) * k }));
+      }, rowSel(id));
+      for (const at of spots) {
+        await page.evaluate(() => navigator.clipboard.writeText("clipboard-sentinel"));
+        await touch(cdp, "touchStart", [at]);
+        await page.waitForTimeout(470);
+        const m = await menuBox();
+        if (at.x >= m.left && at.x <= m.right && at.y >= m.top && at.y <= m.bottom) landedOnCard++;
+        await touch(cdp, "touchEnd", []);
+        await page.waitForTimeout(150);
+        const st = await state();
+        const clip = await page.evaluate(() => navigator.clipboard.readText());
+        const d = label + " " + JSON.stringify({ at, m, st, clip: clip.slice(0, 20) });
+        assert(st.open && !st.reply && !st.selecting && clip === "clipboard-sentinel", "A1 release runs nothing " + d);
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(60);
+      }
+    };
+    await releaseCheck(LONG, "390 long");
+    await releaseCheck(MD_LONG, "390 markdown");
+    // A new tap on the card still runs the item.
+    await center(page, LONG);
+    await hold(page, cdp, await pointIn(page, LONG), 470);
+    await page.waitForTimeout(120);
+    await page.evaluate(() => navigator.clipboard.writeText("clipboard-sentinel"));
+    const copyAt = await page.evaluate(() => {
+      const r = document.querySelector('#agentMsgMenu [data-action="copy"]')!.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await tap(page, cdp, copyAt);
+    await page.waitForTimeout(120);
+    assert.equal((await state()).open, false, "A1 new tap closes");
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), LONG_TEXT, "A1 new tap copies");
+    pass("A1", "long-press release runs no item; a new tap does");
+
+    // P1-2: a Markdown copy keeps the Markdown look and its lines sit exactly as in the bubble.
+    {
+      await center(page, MD_LONG);
+      await openViaTrigger(page, MD_LONG);
+      await page.waitForTimeout(50);
+      const md = await page.evaluate((sel) => {
+        const bubble = document.querySelector<HTMLElement>(sel + " .thread-copy")!;
+        const pv = document.querySelector<HTMLElement>(".chat-msg-preview")!;
+        const copy = pv.querySelector<HTMLElement>(":scope > .chat-msg-preview-copy")!;
+        const b0 = bubble.getBoundingClientRect();
+        const c0 = copy.getBoundingClientRect();
+        const bs = getComputedStyle(bubble);
+        const pad = parseFloat(bs.paddingTop) + parseFloat(bs.borderTopWidth);
+        const cutAt = c0.bottom;
+        const kids = (el: Element) => Array.from(el.children) as HTMLElement[];
+        const offsets = kids(copy).map((k, i) => ({
+          i, tag: k.tagName, copy: k.getBoundingClientRect().top - c0.top, bubble: kids(bubble)[i]!.getBoundingClientRect().top - b0.top - pad,
+          top: k.getBoundingClientRect().top,
+        })).filter((o) => o.top < cutAt);
+        const lines: DOMRect[] = [];
+        const range = document.createRange();
+        const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+        for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+          range.selectNodeContents(t);
+          lines.push(...Array.from(range.getClientRects()).filter((r) => r.height > 0 && r.width > 0));
+        }
+        const sliced = lines.filter((r) => r.top < cutAt - 0.5 && r.bottom > cutAt + 0.5).length;
+        const style = (root: Element, q: string, prop: string) => {
+          const el = root.querySelector(q);
+          return el ? getComputedStyle(el).getPropertyValue(prop) : null;
+        };
+        return {
+          hidden: pv.hidden,
+          classes: Array.from(copy.classList).filter((c) => c !== "chat-msg-preview-copy").sort().join(" "),
+          bubbleClasses: Array.from(bubble.classList).sort().join(" "),
+          cut: copy.hasAttribute("data-cut"),
+          sliced,
+          shown: offsets.length,
+          worst: Math.max(...offsets.map((o) => Math.abs(o.copy - o.bubble))),
+          pre: [style(copy, "pre", "background-color"), style(bubble, "pre", "background-color")],
+          td: [style(copy, "td", "border-top-color"), style(bubble, "td", "border-top-color")],
+          quote: [style(copy, "blockquote", "border-left-width"), style(bubble, "blockquote", "border-left-width")],
+          gap: [kids(copy)[1] ? getComputedStyle(kids(copy)[1]!).marginTop : null, kids(bubble)[1] ? getComputedStyle(kids(bubble)[1]!).marginTop : null],
+          ids: pv.querySelectorAll("[id], [data-testid]").length,
+        };
+      }, rowSel(MD_LONG));
+      const d = JSON.stringify(md);
+      assert(!md.hidden && md.cut && md.sliced === 0, "A2 markdown cut between lines " + d);
+      assert.equal(md.classes, md.bubbleClasses.replace(/\s*\bis-menu-target\b/, ""), "A2 same classes " + d);
+      assert(md.shown >= 3 && md.worst <= 1, "A2 lines sit as in the bubble " + d);
+      assert.equal(md.pre[0], md.pre[1], "A2 code fill " + d);
+      assert.equal(md.td[0], md.td[1], "A2 table rule " + d);
+      assert.equal(md.quote[0], md.quote[1], "A2 quote rule " + d);
+      assert.equal(md.gap[0], md.gap[1], "A2 block gap " + d);
+      assert.equal(md.ids, 0, "A2 no ids in the copy " + d);
+      const shape = await cardShape(page, MD_LONG);
+      assert(Math.abs(shape.preview!.spaceTop - shape.preview!.spaceBottom) <= 2, "A2 even space " + JSON.stringify(shape));
+      await page.keyboard.press("Escape");
+      pass("A2", "Markdown copy keeps its look, lines within 1px, cut between lines");
+    }
+
+    // P2-1: a right-to-left message's copy reads right to left too.
+    {
+      await center(page, RTL);
+      await openViaTrigger(page, RTL);
+      await page.waitForTimeout(50);
+      const rtl = await page.evaluate((sel) => {
+        const bubble = document.querySelector<HTMLElement>(sel + " .thread-copy")!;
+        const pv = document.querySelector<HTMLElement>(".chat-msg-preview")!;
+        const copy = pv.querySelector<HTMLElement>(":scope > .chat-msg-preview-copy");
+        return {
+          hidden: pv.hidden,
+          dir: [copy?.getAttribute("dir") ?? null, bubble.getAttribute("dir")],
+          direction: [copy ? getComputedStyle(copy.firstElementChild ?? copy).direction : null, getComputedStyle(bubble.firstElementChild ?? bubble).direction],
+        };
+      }, rowSel(RTL));
+      const d = JSON.stringify(rtl);
+      assert(!rtl.hidden, "A3 previewed " + d);
+      assert.deepEqual(rtl.dir, [rtl.dir[1], rtl.dir[1]], "A3 dir kept " + d);
+      assert.deepEqual(rtl.direction, ["rtl", "rtl"], "A3 right to left " + d);
+      await page.keyboard.press("Escape");
+      pass("A3", "RTL copy keeps dir and reads right to left");
+    }
+
+    // P1-3: reduced motion, the screen height changes while open: placed again as if reopened.
+    {
+      const placed = () => page.evaluate(() => {
+        const m = document.getElementById("agentMsgMenu")!.getBoundingClientRect();
+        const s = document.querySelector<HTMLElement>(".chat-msg-scrim")!.getBoundingClientRect();
+        return { menuTop: m.top, menuBottom: m.bottom, boxTop: s.top, boxBottom: s.bottom, vh: innerHeight };
+      });
+      await center(page, LONG);
+      await openViaTrigger(page, LONG);
+      for (const height of [520, 852, 600, 852]) {
+        await page.setViewportSize({ width: 390, height });
+        await page.waitForTimeout(150);
+        const live = await placed();
+        assert.equal(await menuOpen(page), true, "A4 stays open " + height);
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(60);
+        await openViaTrigger(page, LONG);
+        await page.waitForTimeout(50);
+        const fresh = await placed();
+        const d = height + " " + JSON.stringify({ live, fresh });
+        for (const k of ["menuTop", "menuBottom", "boxTop", "boxBottom"] as const) assert(Math.abs(live[k] - fresh[k]) <= 2, "A4 " + k + " " + d);
+        assert(live.menuBottom <= live.vh && live.menuTop >= 0, "A4 card on screen " + d);
+      }
+      await page.keyboard.press("Escape");
+      pass("A4", "reduced motion: height 852→520→852→600→852 placed as on reopen (±2px)");
+    }
+
+    // P2-2: a phone on its side: a copy keeps at least two lines, or the bubble is shown in place.
+    {
+      await page.setViewportSize({ width: 852, height: 390 });
+      await page.waitForTimeout(150);
+      for (const id of [LONG, MD_LONG]) {
+        await releaseCheck(id, "852x390 " + id);
+        await center(page, id);
+        await openViaTrigger(page, id);
+        await page.waitForTimeout(50);
+        const ls = await page.evaluate((sel) => {
+          const bubble = document.querySelector<HTMLElement>(sel + " .thread-copy")!;
+          const feed = document.getElementById("agentFeed")!.getBoundingClientRect();
+          const pv = document.querySelector<HTMLElement>(".chat-msg-preview")!;
+          const cover = document.querySelector<HTMLElement>(".chat-msg-cover")!;
+          const s = document.querySelector<HTMLElement>(".chat-msg-scrim")!.getBoundingClientRect();
+          const b = bubble.getBoundingClientRect();
+          const bs = getComputedStyle(bubble);
+          const copy = pv.querySelector<HTMLElement>(":scope > .chat-msg-preview-copy");
+          return {
+            previewed: !pv.hidden, coverHidden: cover.hidden,
+            // What the eye sees of the copy: the box less its padding and border.
+            shownHeight: !pv.hidden ? (() => {
+              const ps = getComputedStyle(pv);
+              const inner = pv.getBoundingClientRect().height - ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((t, k) => t + parseFloat(ps[k as "paddingTop"]), 0);
+              return copy ? Math.min(inner, copy.getBoundingClientRect().height) : inner;
+            })() : null,
+            lineH: parseFloat(bs.lineHeight),
+            box: { top: s.top, bottom: s.bottom, left: s.left, right: s.right },
+            seen: { top: Math.max(b.top, feed.top), bottom: Math.min(b.bottom, feed.bottom), left: b.left, right: b.right },
+          };
+        }, rowSel(id));
+        const d = id + " " + JSON.stringify(ls);
+        if (ls.previewed) assert(ls.shownHeight! >= 2 * ls.lineH - 1, "A5 at least two lines " + d);
+        else {
+          assert(ls.coverHidden, "A5 in place, no cover " + d);
+          for (const k of ["top", "bottom", "left", "right"] as const) assert(Math.abs(ls.box[k] - ls.seen[k]) <= 1, "A5 in place " + k + " " + d);
+        }
+        await page.keyboard.press("Escape");
+      }
+      await page.setViewportSize({ width: 390, height: 852 });
+      pass("A5", "852x390: two lines or in place; release runs nothing");
+    }
+    assert(landedOnCard > 0, "A1 at least one release landed on the card (the case that used to run an item) " + landedOnCard);
     await cdp.detach();
     await ctx.close();
   }

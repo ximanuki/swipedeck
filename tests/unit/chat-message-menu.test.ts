@@ -117,4 +117,15 @@ describe("lineAlignedBottom (a preview taller than its room is cut between two l
     expect(lineAlignedBottom(lines, 10)).toBeNull();
     expect(lineAlignedBottom([], 30)).toBeNull();
   });
+  test("with a lead, the cut keeps the first line's space under the last one, before a block gap", () => {
+    // Two lines of one paragraph, then a Markdown block 19px further down (margin and padding).
+    const blocks = [{ top: 3, bottom: 19 }, { top: 25, bottom: 41 }, { top: 60, bottom: 76 }];
+    expect(lineAlignedBottom(blocks, 50, 3)).toBe(44);
+    // Without a lead the cut runs to the middle of the gap (here the limit comes first).
+    expect(lineAlignedBottom(blocks, 50)).toBe(50);
+    // The lead never reaches into the next line, and the limit still bounds it.
+    expect(lineAlignedBottom([{ top: 3, bottom: 19 }, { top: 20, bottom: 36 }], 30, 3)).toBe(20);
+    expect(lineAlignedBottom(blocks, 42, 3)).toBe(42);
+    expect(lineAlignedBottom(blocks, 1000, 3)).toBe(79);
+  });
 });
