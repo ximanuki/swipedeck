@@ -594,7 +594,10 @@ function compactSummaryText(c: ChoiceOption, tabled: boolean): string {
   const p = c.plain;
   const parts: string[] = [];
   if (tabled) {
+    // What the table has no cell for stays on the row: the agent's own step, your part, why it can't be undone.
+    if (p?.botDoes && !p.change && !p.effect) parts.push(p.botDoes);
     if (p?.youDo) parts.push(p.youDo);
+    if (!parts.length && p?.why) parts.push(p.why);
     return parts.join(" · ");
   }
   if (p?.change || p?.effect) parts.push((p.change ?? p.effect)!);

@@ -73,6 +73,21 @@ describe("detail grammar", () => {
     expect(parsePlainOption("CSV / JSON の両方で書き出す").effect).toBe("CSV / JSON の両方で書き出す");
   });
 
+  test("a repeated label or a synonym keeps every line", () => {
+    expect(parsePlainOption("悪い点: 高い ／ 注意点: 下書きが消える").cons).toBe("高い / 下書きが消える");
+    expect(parsePlainOption("よい点: 速い ／ よい点: 安い").pros).toBe("速い / 安い");
+  });
+
+  test("English labels split on an ASCII slash too", () => {
+    expect(parsePlainOption("Pro: fast / Con: slow")).toEqual({ reversible: "unknown", pros: "fast", cons: "slow" });
+  });
+
+  test("stays fast on a long run of spaces", () => {
+    const started = performance.now();
+    parsePlainOption(`a${" ".repeat(80_000)}b`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   test("unlabelled text stays in effect", () => {
     expect(parsePlainOption("今夜公開します")).toEqual({ reversible: "unknown", effect: "今夜公開します" });
   });
@@ -96,11 +111,14 @@ describe("detail grammar", () => {
 describe("optionFieldUse", () => {
   const cases: Array<[string, RawAskOption, { compares: boolean; states: boolean }]> = [
     ["nothing", { label: "A" }, { compares: false, states: false }],
-    ["free text", { label: "A", detail: "すぐ終わって、画面が速くなる" }, { compares: false, states: false }],
+    ["unlabelled text is the effect", { label: "A", detail: "すぐ終わって、画面が速くなる" }, { compares: false, states: true }],
     ["effect only (older clients)", { label: "A", effect: "画面が速くなる" }, { compares: false, states: true }],
     ["labelled 起きること", { label: "A", detail: "起きること: 画面が速くなる" }, { compares: false, states: true }],
     ["structured pros", { label: "A", pros: "速い" }, { compares: true, states: false }],
-    ["labelled 手間", { label: "A", detail: "画面が速くなる ／ 手間: 30 分" }, { compares: true, states: false }],
+    ["labelled 手間 alone", { label: "A", detail: "手間: 30 分" }, { compares: true, states: false }],
+    ["unlabelled text next to 手間", { label: "A", detail: "画面が速くなる ／ 手間: 30 分" }, { compares: true, states: true }],
+    ["the agent's step", { label: "A", detail: "Bot: PR を作り直す ／ 手間: 5 分" }, { compares: true, states: true }],
+    ["why it cannot be undone", { label: "A", detail: "戻せない（下書きが消える） ／ 悪い点: 戻せない" }, { compares: true, states: true }],
     ["structured change", { label: "A", change: "読む人の画面が 1 秒で出る" }, { compares: true, states: true }],
     ["labelled 変わること", { label: "A", detail: "変わること: 読む人の画面が 1 秒で出る" }, { compares: true, states: true }],
     ["blank fields", { label: "A", change: "  ", pros: "" }, { compares: false, states: false }],
@@ -134,6 +152,17 @@ describe("field-based rule B", () => {
   test("effect counts as saying what changes", () => {
     expect(rulesFor(question(vague.map((o) => ({ ...o, effect: "読む人の画面が速く出る" }))))).toEqual([]);
   });
+
+  const olderBots: Array<[string, string, string]> = [
+    ["prose plus よい点", "毎週月曜の朝にメールで届く ／ よい点: 予定に使える", "毎週金曜の夕方に届く ／ よい点: 記憶が新しい"],
+    ["Bot: plus 手間", "Bot: PR を作り直す ／ 手間: 5 分", "Bot: 今の PR を直す ／ 手間: 10 分"],
+    ["an irreversible reason plus 悪い点", "戻せない（下書きが消える） ／ 悪い点: 戻せない", "戻せる ／ よい点: 安全"],
+  ];
+  for (const [name, a, b] of olderBots) {
+    test(`what older bots already write is not held: ${name}`, () => {
+      expect(rulesFor(question([{ label: "案A", detail: a }, { label: "案B", detail: b }]))).toEqual([]);
+    });
+  }
 
   const exempt: Array<[string, RawAskQuestion[]]> = [
     ["a go-ahead", question([{ label: "公開する", effort: "5 分" }, { label: "待つ" }], "今夜公開してよいですか?")],
@@ -232,6 +261,11 @@ describe("HTTP inbox / MCP entrance", () => {
     expect(() => normalizeAskInput({ ...body, options: [{ label: "A", change: "x".repeat(501) }] })).toThrow("options[0].change exceeds 500 chars");
     expect(() => normalizeAskInput({ ...body, before: "x".repeat(501) })).toThrow("before exceeds 500 chars");
     expect(() => normalizeAskInput({ ...body, after: 7 })).toThrow("after");
+  });
+
+  test("structured before / after win over the same lines in the raw context", () => {
+    const n = normalizeAskInput({ ...body, context: "変更前: raw before\n変更後: raw after" });
+    expect(parseLayers(n.context, "")).toMatchObject({ before: body.before, after: body.after });
   });
 
   test("before / after are single lines and cannot smuggle another layer line in", () => {
