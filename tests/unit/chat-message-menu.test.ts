@@ -54,6 +54,13 @@ describe("placeMenu (vertical card)", () => {
     expect(p.top).toBe(hole.bottom + 6);
     expect(inside(p)).toBe(true);
   });
+  test("the card's edge lines up with a sub-pixel bubble edge (a 1px lift rim outside it included)", () => {
+    const rim = 1;
+    const agent = placeMenu({ bubble: { left: 19.4 - rim, top: 200, right: 300.6 + rim, bottom: 260 }, bounds, menu, align: "start" });
+    expect(agent.left).toBeCloseTo(18.4, 5);
+    const owner = placeMenu({ bubble: { left: 160.3 - rim, top: 200, right: 371.3 + rim, bottom: 250 }, bounds, menu, align: "end" });
+    expect(owner.left + menu.width).toBeCloseTo(372.3, 5);
+  });
   test("a menu wider than the bounds starts at the margin", () => {
     const p = placeMenu({ bubble: { left: 18, top: 200, right: 300, bottom: 260 }, bounds: { ...bounds, right: 200 }, menu, align: "end" });
     expect(p.left).toBe(8);

@@ -227,6 +227,14 @@ async function cardShape(page: Page, id: string) {
     const contentBottom = Math.max(c.bottom, ...Array.from(row.children)
       .filter((el) => el !== copy && !el.classList.contains("thread-meta")).map((el) => el.getBoundingClientRect().bottom));
     const icons = items.map((b) => Math.round(b.querySelector("svg")!.getBoundingClientRect().width));
+    // The lift rim drawn outside the bubble (dark themes): the card lines up with its outer edge.
+    const rim = parseFloat(getComputedStyle(dialog).getPropertyValue("--menu-rim")) || 0;
+    const sc = getComputedStyle(scrim);
+    const cc = getComputedStyle(copy);
+    const coverEl = document.querySelector<HTMLElement>(".chat-msg-cover")!;
+    const cr = coverEl.getBoundingClientRect();
+    const ds = getComputedStyle(dialog);
+    const alphas = (shadow: string) => Array.from(shadow.matchAll(/rgba\([^)]*,\s*([\d.]+)\)/g)).map((x) => Number(x[1]));
     return {
       side, stacked, iconLeft, rules, hole, coversBubble, capped, veil, lift, gaps, icons, sheet: Math.round(sheet), holeH: Math.round(h.height),
       menuOpen: dialog.dataset.menuOpen, overlap: menu.hasAttribute("data-overlap"),
@@ -237,6 +245,18 @@ async function cardShape(page: Page, id: string) {
       heights: boxes.map((r) => Math.round(r.height)), widths: boxes.map((r) => Math.round(r.width)),
       menuTop: m.top, rowBottom: row.getBoundingClientRect().bottom, bubbleTop: c.top, menuBottom: m.bottom,
       radius: getComputedStyle(menu).borderTopLeftRadius,
+      rim,
+      // A capped box keeps all four of the bubble's corners.
+      scrimRadii: [sc.borderTopLeftRadius, sc.borderTopRightRadius, sc.borderBottomRightRadius, sc.borderBottomLeftRadius],
+      bubbleRadii: [cc.borderTopLeftRadius, cc.borderTopRightRadius, cc.borderBottomRightRadius, cc.borderBottomLeftRadius],
+      cover: { hidden: coverEl.hidden, top: cr.top, bottom: cr.bottom, left: cr.left, right: cr.right },
+      holeBottom: h.bottom, seenBottom,
+      // Card to the brought-forward box's visible edge (rim included).
+      boxGap: side === "below" ? m.top - (h.bottom + rim) : side === "above" ? (h.top - rim) - m.bottom : null,
+      // The sheet's own edge goes clear while open, so one dim covers it with the rest of the screen.
+      edge: { border: ds.borderTopColor, clip: ds.backgroundClip, shadow: ds.boxShadow },
+      menuShadowMax: Math.max(0, ...alphas(getComputedStyle(menu).boxShadow)),
+      mode: document.documentElement.dataset.mode ?? "",
     };
   }, rowSel(id));
 }
@@ -311,6 +331,11 @@ try {
       assert(shape.icons[0]! >= shape.icons[1]! * 1.15, "G1 reply arrow drawn larger " + detail);
       assert.equal(shape.overlap, false, "G1 no overlap " + detail);
       assert.equal(shape.coversBubble, false, "G1 card never covers the bubble " + detail);
+      // Its left edge lines up with the bubble's visible edge (the 1px lift rim included).
+      assert(Math.abs(shape.bubbleLeft - shape.rim - shape.menuLeft) < 0.6, "G1 flush left " + detail);
+      // Dark sheets: a short faint shadow and a thin outline, not a black halo.
+      assert(shape.menuShadowMax <= 0.3, "G1 soft card shadow " + detail);
+      assert(/rgba\(0, 0, 0, 0\)|transparent/.test(shape.edge.border) && shape.edge.clip === "padding-box" && shape.edge.shadow === "none", "G1 sheet edge under the dim " + detail);
       // Below: right under the bubble at the same distance as above; the row's own time line steps aside.
       if (shape.side === "below") assert(shape.metaHidden === true && shape.cardGap! >= 4 && shape.cardGap! <= 8, "G1 just below the bubble " + detail);
       else assert(shape.side === "above" && shape.cardGap! >= 4 && shape.cardGap! <= 8, "G1 side " + detail);
@@ -802,6 +827,12 @@ try {
         // Capped lift: the card goes above or below the brought-forward part, never on the words.
         assert(side !== "over" && shape.capped && !shape.coversBubble, "I1 " + label + " " + JSON.stringify(shape));
         assert(shape.holeRadius !== "0px", "I1 " + label + " keeps its top corners " + JSON.stringify(shape));
+        // A whole box: the bubble's four corners, the lift outline and drop, a clear gap to the card,
+        // and the rest of the bubble under the dim painted as empty sheet (no sliced body).
+        assert.deepEqual(shape.scrimRadii, shape.bubbleRadii, "I1 " + label + " box corners " + JSON.stringify(shape));
+        assert(shape.lift >= 3, "I1 " + label + " box lift " + JSON.stringify(shape));
+        assert(shape.boxGap! >= 10, "I1 " + label + " clear gap " + JSON.stringify(shape));
+        assert(!shape.cover.hidden && Math.abs(shape.cover.bottom - shape.seenBottom) < 1.5 && shape.cover.top < shape.holeBottom, "I1 " + label + " cover " + JSON.stringify(shape));
       }
       if (label === "longcut") {
         // Its top is under the header: redrawn 10px below it with the bubble's own corners and padding.
@@ -886,8 +917,8 @@ try {
       const settled = await cardShape(page, id);
       assert.equal(settled.coversBubble, false, "H1 motion placement " + id + " " + JSON.stringify(settled));
       // The scaled bubble grows from its outer edge: it stays flush with the card's edge.
-      const flush = which === "agent" ? settled.bubbleLeft - settled.menuLeft : settled.menuRight - settled.bubbleRight;
-      assert(Math.abs(flush) < 1, "H1 flush edge " + which + " " + JSON.stringify(settled));
+      const flush = which === "agent" ? settled.bubbleLeft - settled.rim - settled.menuLeft : settled.menuRight - (settled.bubbleRight + settled.rim);
+      assert(Math.abs(flush) < 0.6, "H1 flush edge " + which + " " + JSON.stringify(settled));
       if (which === "newest") assert.equal(settled.side, "above", "H1 motion above " + JSON.stringify(settled));
     }
     await page.keyboard.press("Escape");
@@ -1134,6 +1165,26 @@ try {
       for (const k of ["menuText", "overlapText", "barHead", "barSnippet", "frameHead", "frameSnippet"] as const) assert(m[k] >= 4.5, k + " " + detail);
       for (const k of ["rule", "ring", "select", "highlight"] as const) assert(m[k] >= 3, k + " " + detail);
       if (id === "eight" || id === "terminal") assert.deepEqual(m.radii, ["0px", "0px", "0px", "0px"], "I8 " + detail);
+      {
+        // Every theme: the sheet's edge goes under the one dim; the card lines up with the agent
+        // bubble's left edge and the owner bubble's right edge, rim and border included.
+        // Reduced motion still runs a near-zero transition: read the settled frame.
+        await page.waitForTimeout(50);
+        const agentShape = await cardShape(page, M1);
+        const ad = label + " " + JSON.stringify(agentShape);
+        assert(/rgba\(0, 0, 0, 0\)|transparent/.test(agentShape.edge.border) && agentShape.edge.clip === "padding-box", "I10 sheet edge " + ad);
+        assert(Math.abs(agentShape.bubbleLeft - agentShape.rim - agentShape.menuLeft) < 0.6, "I10 flush left " + ad);
+        if (agentShape.mode === "dark") assert(agentShape.menuShadowMax <= 0.3, "I10 soft card shadow " + ad);
+        await page.keyboard.press("Escape");
+        await center(page, OWNER_OLD);
+        await openViaTrigger(page, OWNER_OLD);
+        await page.waitForTimeout(50);
+        const ownerShape = await cardShape(page, OWNER_OLD);
+        assert(Math.abs(ownerShape.menuRight - (ownerShape.bubbleRight + ownerShape.rim)) < 0.6, "I10 flush right " + label + " " + JSON.stringify(ownerShape));
+        if (id === "terminal") await screenshot(page, "qr07-390-terminal-owner-menu.png");
+        await page.keyboard.press("Escape");
+        await openViaTrigger(page, M1);
+      }
       const f = (v: number) => v.toFixed(2);
       table.push(`| ${label} | ${f(m.menuText)} | ${f(m.overlapText)} | ${f(m.barHead)} | ${f(m.barSnippet)} | ${f(m.frameHead)} | ${f(m.frameSnippet)} | ${f(m.rule)} | ${f(m.ring)} | ${f(m.select)} | ${f(m.highlight)} | ${m.radii.join(" ")} |`);
       // The selecting outline was only a contrast probe: keep it out of the shots.
@@ -1161,6 +1212,7 @@ try {
   }
   pass("I7", "16 variants");
   pass("I8", "eight/terminal 0px");
+  pass("I10", "sheet edge dimmed, card flush with agent/owner bubbles, soft dark shadow (16 variants)");
   writeFileSync(join(shots, "contrast-table.md"), table.join("\n") + "\n");
   console.log(table.join("\n"));
 

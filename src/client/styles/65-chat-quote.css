@@ -16,12 +16,17 @@
   --quote-snippet-ink: color-mix(in srgb, var(--ink-primary) 95%, var(--chat-bg));
   /* Dark sheets: the card is one step lighter than the sheet. */
   --menu-bg: color-mix(in srgb, var(--chat-bg) 89%, var(--ink-primary));
-  --menu-edge: color-mix(in srgb, var(--ink-primary) 12%, transparent);
   --menu-rule: color-mix(in srgb, var(--ink-primary) 14%, transparent);
   --menu-press: color-mix(in srgb, var(--ink-primary) 9%, transparent);
   --menu-scrim: rgb(0 0 0 / 62%);
-  /* The pressed bubble's lift: a faint rim and a soft drop, drawn over the dim around it. */
-  --menu-lift: 0 0 0 1px rgb(255 255 255 / 12%), 0 14px 34px rgb(0 0 0 / 55%), 0 3px 10px rgb(0 0 0 / 35%);
+  /* The pressed bubble's lift: a faint rim and a soft drop, drawn over the dim around it. The card
+     lines up with the rim's outer edge (--menu-rim is read by chat-message-menu.ts). */
+  --menu-rim: 1px;
+  --menu-lift: 0 0 0 var(--menu-rim) rgb(255 255 255 / 12%), 0 10px 26px rgb(0 0 0 / 40%), 0 2px 6px rgb(0 0 0 / 28%);
+  /* Dark sheets: the card floats on a thin light outline and a short, faint shadow, never a black halo. */
+  --menu-edge: color-mix(in srgb, var(--ink-primary) 17%, transparent);
+  --menu-shadow: 0 8px 22px rgb(0 0 0 / 22%), 0 1px 3px rgb(0 0 0 / 18%);
+  --menu-shadow-strong: 0 10px 26px rgb(0 0 0 / 30%), 0 2px 5px rgb(0 0 0 / 22%);
   /* A card that has to sit on the bubble's own body steps further out. */
   --menu-bg-strong: color-mix(in srgb, var(--menu-bg) 90%, var(--ink-primary));
 }
@@ -37,7 +42,10 @@ html[data-mode="light"] #agentDialog {
   --menu-rule: color-mix(in srgb, var(--ink-primary) 12%, transparent);
   --menu-press: color-mix(in srgb, var(--ink-primary) 7%, transparent);
   --menu-scrim: rgb(12 14 20 / 34%);
+  --menu-rim: 0px;
   --menu-lift: 0 14px 32px rgb(10 14 24 / 30%), 0 3px 8px rgb(10 14 24 / 18%);
+  --menu-shadow: 0 18px 46px rgb(10 14 24 / 24%), 0 3px 10px rgb(10 14 24 / 12%);
+  --menu-shadow-strong: 0 0 0 1px rgb(0 0 0 / 14%), 0 22px 56px rgb(10 14 24 / 36%), 0 4px 14px rgb(10 14 24 / 20%);
   --menu-bg-strong: #fff;
 }
 /* Marine: the snippet sits on a mid-tone bubble; full ink keeps a margin above 4.5:1 (eval P2-B4). */
@@ -56,7 +64,18 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   pointer-events: none;
 }
 #agentDialog .chat-msg-scrim[hidden] { display: none }
-/* A bubble taller than the cap is brought forward from its top and fades out at the cap. */
+/* Cut or capped bubbles: the part outside the box is painted as empty sheet under the dim (between
+   the box's corners the real bubble shows through), so the box keeps its corners, fill and outline. */
+#agentDialog .chat-msg-cover {
+  position: absolute;
+  z-index: 28;
+  background: linear-gradient(to bottom,
+    var(--chat-bg) 0 var(--menu-cover-from, 0px),
+    transparent var(--menu-cover-from, 0px) var(--menu-cover-to, 100%),
+    var(--chat-bg) var(--menu-cover-to, 100%));
+  pointer-events: none;
+}
+#agentDialog .chat-msg-cover[hidden] { display: none }
 #agentDialog .chat-msg-scrim {
   --menu-clear: linear-gradient(transparent, transparent);
   --menu-band-a: var(--menu-clear);
@@ -66,34 +85,16 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
   background: var(--menu-band-a), var(--menu-band-b), var(--menu-cut-a), var(--menu-cut-b);
 }
 /* A bubble whose top is under the header: its corners and top padding are redrawn TOP_INSET below
-   the header (the bubble's own fill over the sheet), and the sliced part above is covered. */
+   the header (the bubble's own fill over the sheet), the words fading in under them. */
 #agentDialog .chat-msg-scrim[data-redrawn-top] {
   --menu-band-a: linear-gradient(to bottom, var(--menu-bubble-bg) 0 var(--menu-bubble-pad), transparent calc(var(--menu-bubble-pad) + 22px));
   --menu-band-b: linear-gradient(to bottom, var(--chat-bg) 0 var(--menu-bubble-pad), transparent calc(var(--menu-bubble-pad) + 22px));
 }
-#agentDialog .chat-msg-scrim[data-redrawn-top]::before {
-  content: "";
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  width: 100%;
-  height: var(--menu-above, 0px);
-  background: linear-gradient(var(--menu-scrim), var(--menu-scrim)), var(--chat-bg);
-}
+/* A bubble taller than the cap stays a whole rounded box of that height: only its words fade into the
+   bubble's own fill above the bottom padding; the fill, corners and outline stay sharp. */
 #agentDialog .chat-msg-scrim[data-capped] {
-  --menu-cut-a: linear-gradient(to bottom, transparent calc(100% - 64px), var(--menu-scrim));
-  --menu-cut-b: linear-gradient(to bottom, transparent calc(100% - 64px), var(--chat-bg));
-  /* No rim or drop here: their straight sides would stop dead where the bubble fades out. */
-  box-shadow: 0 0 0 200vmax var(--menu-scrim);
-}
-#agentDialog .chat-msg-scrim[data-capped]::after {
-  content: "";
-  position: absolute;
-  top: 100%;
-  left: 0;
-  width: 100%;
-  height: var(--menu-rest, 0px);
-  background: linear-gradient(var(--menu-scrim), var(--menu-scrim)), var(--chat-bg);
+  --menu-cut-a: linear-gradient(to bottom, transparent calc(100% - var(--menu-bubble-solid) - 40px), var(--menu-bubble-bg) calc(100% - var(--menu-bubble-solid)));
+  --menu-cut-b: linear-gradient(to bottom, transparent calc(100% - var(--menu-bubble-solid) - 40px), var(--chat-bg) calc(100% - var(--menu-bubble-solid)));
 }
 /* Outside the sheet (app header, page) the backdrop takes the same dim, so the whole screen sinks
    together. ::backdrop does not reliably inherit custom properties, so the colours are repeated. */
@@ -101,8 +102,13 @@ html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary
 #agentDialog::backdrop { background-image: linear-gradient(var(--menu-veil), var(--menu-veil)) }
 #agentDialog[data-menu-open]::backdrop { --menu-veil: rgb(0 0 0 / 62%) }
 html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rgb(12 14 20 / 34%) }
-/* The sheet's own hairline edge sits outside the in-sheet dim: fade it with the rest. */
-#agentDialog[data-menu-open] { border-color: color-mix(in srgb, var(--ink-primary) 5%, transparent) }
+/* The sheet's own edge (its hairline border and the fill under it) sits outside the in-sheet dim:
+   while the menu is open it is clear, so the veiled backdrop shows there and one dim covers it all. */
+#agentDialog[data-menu-open] {
+  border-color: transparent;
+  background-clip: padding-box;
+  box-shadow: none;
+}
 #agentDialog .chat-msg-menu {
   position: absolute;
   z-index: 30;
@@ -118,13 +124,13 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   corner-shape: var(--corner-curve, round);
   background: var(--menu-bg);
   color: var(--ink-primary);
-  box-shadow: 0 18px 46px rgb(0 0 0 / 26%), 0 3px 10px rgb(0 0 0 / 12%);
+  box-shadow: var(--menu-shadow);
 }
 #agentDialog .chat-msg-menu[hidden] { display: none }
 #agentDialog .chat-msg-menu[data-overlap] {
   --menu-bg: var(--menu-bg-strong);
-  border-color: color-mix(in srgb, var(--ink-primary) 22%, transparent);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 18%), 0 22px 56px rgb(0 0 0 / 50%), 0 4px 14px rgb(0 0 0 / 30%);
+  border-color: color-mix(in srgb, var(--ink-primary) 24%, transparent);
+  box-shadow: var(--menu-shadow-strong);
 }
 
 /* Each row: icon on the left, words on the right, 50px tall with wide side margins. */
