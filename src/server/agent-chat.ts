@@ -387,8 +387,9 @@ export class AgentChat {
     const priorMatches = target.chatId && journalMatches !== undefined
       ? this.computePriorMatches(channel, wireText, journalMatches)
       : undefined;
-    const maxAt = this.log.forChannel(channel).reduce((m, r) => Math.max(m, r.at), 0);
-    const at = Math.max(Date.now(), maxAt + 1);
+    const at = target.chatId
+      ? Date.now()
+      : Math.max(Date.now(), this.log.forChannel(channel).reduce((m, r) => Math.max(m, r.at), 0) + 1);
     const row: ChatRow = {
       id,agent,channel,text,at,role:"owner",title:target.channel.title,
       source:target.channel.source,status:target.chatId ? "sending" : "queued",
