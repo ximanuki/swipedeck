@@ -69,6 +69,13 @@ export interface AgentThread {
     auto?: "resume";
     /** Orca cut `said` at its preview length: drawn with an ellipsis and no mark left open. */
     saidCut?: true;
+    /**
+     * The whole reply `said` previews, as the bot wrote it (lines and Markdown kept), when the chat's
+     * own journal holds it: drawn like a reply bubble instead of the flattened preview.
+     */
+    saidFull?: string;
+    /** `saidFull` was longer than `RECENT_SAID_FULL_MAX` and ends where it was cut. */
+    saidFullCut?: true;
   };
   /** True while the selected chat is actively generating a reply for our sent message. */
   working?: boolean;
@@ -77,9 +84,18 @@ export interface AgentThread {
 
 /**
  * Orca's own preview length for a chat's last prompt and reply (`bot chats` `lastAsked` /
- * `lastSaid`): it keeps this many UTF-16 units (one fewer rather than split a surrogate pair).
+ * `lastSaid`): it keeps this many UTF-16 units (one fewer rather than split a surrogate pair), with
+ * its lines flattened into spaces. Measured 200 on Orca 1.4.312 (SWIPEDECK had assumed 280).
  */
-export const ORCA_PREVIEW_CHARS = 280;
+export const ORCA_PREVIEW_CHARS = 200;
+/**
+ * The shortest cut Orca is known to make. A preview at least this long (less one, for a surrogate
+ * pair) may be a cut: the journal decides, and an unreadable journal keeps that guess, so an Orca
+ * that cuts longer previews still gets its "…".
+ */
+export const ORCA_PREVIEW_MIN_CUT = 200;
+/** The longest whole reply the recent-conversation view carries (`recent.saidFull`). */
+export const RECENT_SAID_FULL_MAX = 16_000;
 export const PREVIEW_ASKED_MAX = 800;
 export const PREVIEW_SAID_MAX = 1000;
 export const PREVIEW_ORDER_TOLERANCE_MS = 2000;

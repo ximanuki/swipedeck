@@ -17380,6 +17380,103 @@ html body :is(#origBody, #readerBody, #historyDetailBody, #agentDialog .is-md) .
 html:not([data-design]) body #agentDialog .thread-copy.is-md {
   font-family: var(--panel-type);
 }
+/* =========================================================================
+   BOT RAIL: NEWEST MESSAGE FIRST
+   Bots slide to their new place from rail.ts (Web Animations, skipped when motion is reduced).
+   A tap on a bot never flashes the platform's own highlight (Android draws a blue box otherwise).
+   ========================================================================= */
+.ledbar .led {
+  -webkit-tap-highlight-color: transparent;
+}
+/* The bot's latest reply in "Orca の直近の会話". Whole (`.is-full`, from the chat's journal) it is
+   the reply bubbles' Markdown in the recent view's quieter ink, a long one folded under "続きを読む";
+   otherwise Orca's flattened preview with its lines put back. */
+#agentDialog .thread-recent .thread-answer.is-md { margin-block-start: 3px }
+#agentDialog .thread-recent .thread-answer.is-full { white-space: normal }
+#agentDialog .thread-recent .thread-answer.is-folded {
+  max-height: calc(1.64em * 9);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 3.4em), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 3.4em), transparent);
+}
+#agentDialog .thread-recent .thread-answer-cut { color: var(--ink-muted) }
+
+/* A quiet chip, so it reads as something to press in every theme (in Standard the accent is close to
+   the body ink, and plain words alone looked like more text). */
+#agentDialog .thread-recent .thread-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 8px 0 -2px;
+  padding: 0 10px 0 12px;
+  border: 0;
+  background: color-mix(in srgb, var(--chat-accent) 10%, transparent);
+  color: var(--chat-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+#agentDialog .thread-recent .thread-more:hover,
+#agentDialog .thread-recent .thread-more:active {
+  background: color-mix(in srgb, var(--chat-accent) 18%, transparent);
+}
+/* On a dark card the same tint sank into it: a stronger one keeps the chip's edge. */
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #agentDialog .thread-recent .thread-more {
+  background: color-mix(in srgb, var(--chat-accent) 17%, transparent);
+}
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #agentDialog .thread-recent .thread-more:is(:hover, :active) {
+  background: color-mix(in srgb, var(--chat-accent) 26%, transparent);
+}
+
+/* Under a reply that could not be shown whole: where it stops and where the rest is. */
+#agentDialog .thread-recent .thread-cut-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--ink-primary) 6%, transparent);
+  border-radius: calc(9px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  overflow-wrap: anywhere;
+  /* Lines break between phrases (この会話を / 開くと), not inside a word, where supported. */
+  word-break: auto-phrase;
+}
+#agentDialog .thread-recent .thread-cut-note-mark {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 2px;
+  color: var(--ink-muted);
+}
+#agentDialog .thread-recent .thread-more { gap: 3px }
+/* The chevron points down while folded and turns up once open. */
+#agentDialog .thread-recent .thread-more-mark {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  transition: transform .18s ease;
+}
+#agentDialog .thread-recent .thread-more[aria-expanded="true"] .thread-more-mark { transform: rotate(180deg) }
+@media (prefers-reduced-motion: reduce) {
+  #agentDialog .thread-recent .thread-more-mark { transition: none }
+}
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-recent :is(.thread-more, .thread-cut-note) { border-radius: 0 }
+
+/* A tap on a phone never paints the browser's own colored highlight (Android's light blue) on the
+   recent reply or its button. */
+#agentDialog .thread-recent,
+#agentDialog .thread-recent * {
+  -webkit-tap-highlight-color: transparent;
+}
 /* Item #445: thumbnails of the answered question's media on answer history rows (#historySheet list
    and detail, #agentDialog bot history). Each thumbnail is its own 56px button (>= 44px target),
    no colored tap highlight on Android Chrome / WebView, theme tokens only (WCAG AA text). */
