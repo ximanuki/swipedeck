@@ -166,7 +166,9 @@ describe("Agent chat Markdown", () => {
     expect(body.querySelector("td")?.textContent).toContain("<script>");
     expect(body.textContent).not.toContain("hidden.txt");
     function check(node: MiniElement) {
-      expect(node.tagName).toMatch(/^(DIV|P|BR|H2|STRONG|TABLE|THEAD|TBODY|TR|TH|TD)$/);
+      // SPAN: a table cell's content box (class only).
+      expect(node.tagName).toMatch(/^(DIV|P|BR|H2|STRONG|TABLE|THEAD|TBODY|TR|TH|TD|SPAN)$/);
+      if (node.tagName === "SPAN") expect([...node.attrs.keys()]).toEqual(["class"]);
       for (const attr of node.attrs.keys()) expect(attr).not.toMatch(/^(on|href|src|style)/i);
       node.children.forEach(check);
     }

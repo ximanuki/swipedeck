@@ -1567,10 +1567,18 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
     sec(t("original.doneMeans")).appendChild(done);
   }
 
+  // The list holds only links the sheet does not already show: a link in the text above (the bot's
+  // text, an option, the done line) is not repeated. Orca's "dispatch" notes (the agents' own
+  // bookkeeping, with no address) are left out; other records without an address stay, as text.
   const extractedUrls = extractCardUrls(card);
   const seenHrefs = new Set<string>();
+  for (const a of Array.from(body.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+    const shown = sanitizeHttpUrl(a.getAttribute("href"));
+    if (shown) seenHrefs.add(shown);
+  }
   const linkItems: HTMLLIElement[] = [];
   for (const u of extractedUrls) {
+    if (seenHrefs.has(u.href)) continue;
     seenHrefs.add(u.href);
     const li = el("li");
     const a = el("a", "", u.label || u.href);
@@ -1592,7 +1600,8 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
       a.rel = "noopener noreferrer";
       li.appendChild(a);
       linkItems.push(li);
-    } else {
+    } else if (l.kind !== "dispatch") {
+      // A file, commit or other reference without an address is still the owner's to read, as text.
       linkItems.push(el("li", "", `${l.kind}: ${l.title}`));
     }
   }
