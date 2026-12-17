@@ -9829,10 +9829,13 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 #agentDialog .thread-copy {
   white-space:pre-wrap;overflow-wrap:anywhere;line-break:strict;text-wrap:pretty;font-size:13.5px;
   line-height:1.62;font-weight:460;letter-spacing:.005em;padding:10px 14px;
-  background:var(--chat-low);color:var(--ink-primary);border-radius:17px 17px 17px 5px;
+  background:var(--chat-low);color:var(--ink-primary);
+  /* Continuous corners at 1.26x the round radius where corner-shape works (round x1 elsewhere). */
+  --bubble-r:calc(17px * var(--corner-k,1));--bubble-tail:calc(5px * var(--corner-k,1));
+  border-radius:var(--bubble-r) var(--bubble-r) var(--bubble-r) var(--bubble-tail);
   corner-shape:var(--corner-curve,round);
 }
-#agentDialog .out .thread-copy{background:color-mix(in srgb,var(--chat-accent) 13%,var(--chat-low));border-radius:17px 17px 5px 17px}
+#agentDialog .out .thread-copy{background:color-mix(in srgb,var(--chat-accent) 13%,var(--chat-low));border-radius:var(--bubble-r) var(--bubble-r) var(--bubble-tail) var(--bubble-r)}
 #agentDialog .thread-meta{display:flex;gap:6px;align-items:center;color:var(--ink-muted);font-size:10.5px;margin:4px 3px 0;font-variant-numeric:tabular-nums}
 #agentDialog .out .thread-meta{justify-content:flex-end}
 #agentDialog .thread-meta svg{width:12px;height:12px}
@@ -16244,6 +16247,510 @@ html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm
   white-space: pre-line;
   text-align: center;
   line-height: 1.2;
+}
+/* =========================================================================
+   ITEM #414: CHAT QUOTE REPLY (LONG-PRESS MENU, LINE STYLE)
+   - Message menu (reply / copy text / select text) anchored to the pressed bubble
+   - "Replying to" bar above the composer, quote frame inside the owner bubble
+   - Jump highlight and select-text mode
+   - Built from the existing --chat-* / --ink-* tokens so all 15 themes follow;
+     8-Bit and Terminal stay at 0px corners.
+   ========================================================================= */
+
+#agentDialog {
+  --quote-rule: color-mix(in srgb, var(--chat-accent) 88%, var(--ink-primary));
+  --quote-tint: color-mix(in srgb, var(--chat-accent) 8%, transparent);
+  /* Left bar of the frame and the replying bar (kept apart from --quote-rule, which also draws rings). */
+  --quote-bar: var(--quote-rule);
+  --quote-head-weight: 680;
+  --quote-snippet-ink: color-mix(in srgb, var(--ink-primary) 95%, var(--chat-bg));
+  /* Dark sheets: the card is one step lighter than the sheet. */
+  --menu-bg: color-mix(in srgb, var(--chat-bg) 89%, var(--ink-primary));
+  --menu-rule: color-mix(in srgb, var(--ink-primary) 14%, transparent);
+  --menu-press: color-mix(in srgb, var(--ink-primary) 9%, transparent);
+  --menu-scrim: rgb(0 0 0 / 62%);
+  /* The pressed bubble's lift: a faint rim and a soft drop, drawn over the dim around it. The card
+     lines up with the rim's outer edge (--menu-rim is read by chat-message-menu.ts). */
+  --menu-rim: 1px;
+  --menu-lift: 0 0 0 var(--menu-rim) rgb(255 255 255 / 12%), 0 4px 12px rgb(0 0 0 / 30%), 0 1px 3px rgb(0 0 0 / 24%);
+  /* Dark sheets: the card floats on a thin light outline and a short, faint shadow, never a black halo. */
+  --menu-edge: color-mix(in srgb, var(--ink-primary) 17%, transparent);
+  --menu-shadow: 0 4px 12px rgb(0 0 0 / 18%), 0 1px 2px rgb(0 0 0 / 16%);
+  --menu-shadow-strong: 0 6px 16px rgb(0 0 0 / 26%), 0 1px 3px rgb(0 0 0 / 20%);
+  /* A card that has to sit on the bubble's own body steps further out. */
+  --menu-bg-strong: color-mix(in srgb, var(--menu-bg) 90%, var(--ink-primary));
+}
+/* Light themes: the frame must not out-shout the owner's own words (eval P2-B2). A faint neutral
+   tint, a softer bar and a lighter head keep it a quiet reference; text stays at 4.5:1 or more. */
+html[data-mode="light"] #agentDialog {
+  --quote-tint: color-mix(in srgb, var(--ink-primary) 4%, transparent);
+  --quote-bar: color-mix(in srgb, var(--chat-accent) 78%, var(--chat-bg));
+  --quote-head-weight: 600;
+  /* Light sheets: the card is the brightest surface on a dimmed sheet. */
+  --menu-bg: color-mix(in srgb, var(--chat-bg) 35%, #fff);
+  --menu-edge: color-mix(in srgb, var(--ink-primary) 8%, transparent);
+  /* The group hairline reads at about 1.6:1 on the light card (dark sheets: about 1.5:1). */
+  --menu-rule: color-mix(in srgb, var(--ink-primary) 22%, transparent);
+  --menu-press: color-mix(in srgb, var(--ink-primary) 7%, transparent);
+  --menu-scrim: rgb(12 14 20 / 34%);
+  --menu-rim: 0px;
+  --menu-lift: 0 3px 10px rgb(10 14 24 / 16%), 0 1px 2px rgb(10 14 24 / 12%);
+  --menu-shadow: 0 3px 10px rgb(10 14 24 / 13%), 0 1px 2px rgb(10 14 24 / 10%);
+  --menu-shadow-strong: 0 0 0 1px rgb(0 0 0 / 14%), 0 5px 14px rgb(10 14 24 / 22%), 0 1px 3px rgb(10 14 24 / 14%);
+  --menu-bg-strong: #fff;
+}
+/* Marine: the snippet sits on a mid-tone bubble; full ink keeps a margin above 4.5:1 (eval P2-B4). */
+html[data-design="marine"] #agentDialog { --quote-snippet-ink: var(--ink-primary) }
+
+/* A tap or a long press never paints the platform's tinted tap highlight on the bubble, the menu,
+   the replying bar or a quote frame (owner rule; html/body set it too, this keeps it if they change). */
+#agentDialog :is(.thread-copy, .thread-copy *, .chat-msg-menu, .chat-msg-menu *, .thread-reply-bar, .thread-reply-bar *, .thread-quote, .thread-quote *) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---- message menu: a vertical card under the pressed bubble, the rest of the screen dimmed ---- */
+/* Inside the sheet the dim is the spread shadow of a box cut to the pressed bubble (see spotlight()
+   in chat-message-menu.ts): the bubble keeps its own paint, everything else sinks back. The lift
+   shadow is the same box's inner shadows, painted over the dim. */
+#agentDialog .chat-msg-scrim {
+  position: absolute;
+  z-index: 29;
+  box-sizing: border-box;
+  border-radius: 0;
+  box-shadow: var(--menu-lift), 0 0 0 200vmax var(--menu-scrim);
+  pointer-events: none;
+}
+#agentDialog .chat-msg-scrim[hidden] { display: none }
+/* Only the card (a screen too small for a copy beside it): one dim, nothing cut out, no lift. */
+#agentDialog .chat-msg-scrim[data-empty] { box-shadow: 0 0 0 200vmax var(--menu-scrim) }
+/* A previewed bubble (cut by the header or the composer, or taller than the cap): the real bubble's
+   visible part is painted as empty sheet under the dim, and a copy from its first line sits in the
+   cut-out with the bubble's own fill, padding and type (copied by spotlight()). */
+#agentDialog .chat-msg-cover {
+  position: absolute;
+  z-index: 28;
+  background: var(--chat-bg);
+  pointer-events: none;
+}
+#agentDialog .chat-msg-cover[hidden] { display: none }
+#agentDialog .chat-msg-preview {
+  position: absolute;
+  z-index: 29;
+  box-sizing: border-box;
+  overflow: hidden;
+  margin: 0;
+  background: linear-gradient(var(--menu-bubble-bg), var(--menu-bubble-bg)), var(--chat-bg);
+  pointer-events: none;
+}
+#agentDialog .chat-msg-preview[hidden] { display: none }
+/* The copy is the bubble itself (classes and dir kept, so Markdown, quote-frame and RTL rules apply
+   as in the feed); its own box is cleared because the preview box above carries fill, padding,
+   border and corners. */
+#agentDialog .chat-msg-preview > .chat-msg-preview-copy {
+  display: block;
+  box-sizing: content-box;
+  width: auto !important;
+  max-width: none !important;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+  scale: none !important;
+  translate: none !important;
+  transform: none !important;
+  transition: none !important;
+  animation: none !important;
+  overflow: hidden;
+}
+#agentDialog .chat-msg-preview > .chat-msg-preview-copy.has-quote { display: flex }
+/* Cut between two lines: only the last line shown fades, and only part way (the words go on). */
+#agentDialog .chat-msg-preview > .chat-msg-preview-copy[data-cut] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--menu-fade)), rgb(0 0 0 / 30%));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--menu-fade)), rgb(0 0 0 / 30%));
+}
+/* Outside the sheet (app header, page) the backdrop takes the same dim, so the whole screen sinks
+   together. ::backdrop does not reliably inherit custom properties, so the colours are repeated. */
+@property --menu-veil { syntax: "<color>"; inherits: false; initial-value: transparent }
+#agentDialog::backdrop { background-image: linear-gradient(var(--menu-veil), var(--menu-veil)) }
+#agentDialog[data-menu-open]::backdrop { --menu-veil: rgb(0 0 0 / 62%) }
+html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rgb(12 14 20 / 34%) }
+/* The sheet's own edge (its hairline border and the fill under it) sits outside the in-sheet dim:
+   while the menu is open it is clear, so the veiled backdrop shows there and one dim covers it all. */
+#agentDialog[data-menu-open] {
+  border-color: transparent;
+  background-clip: padding-box;
+  box-shadow: none;
+}
+#agentDialog .chat-msg-menu {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  /* As wide as the longest row: the same air left of the icons as right of the longest words. */
+  width: max-content;
+  box-sizing: border-box;
+  padding: 6px 0;
+  border: 1px solid var(--menu-edge);
+  border-radius: calc(22px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--menu-bg);
+  color: var(--ink-primary);
+  box-shadow: var(--menu-shadow);
+}
+#agentDialog .chat-msg-menu[hidden] { display: none }
+#agentDialog .chat-msg-menu[data-overlap] {
+  --menu-bg: var(--menu-bg-strong);
+  border-color: color-mix(in srgb, var(--ink-primary) 24%, transparent);
+  box-shadow: var(--menu-shadow-strong);
+}
+
+/* Each row: icon on the left, words on the right, 50px tall with the same side margins. */
+#agentDialog .chat-msg-menu-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  min-width: 44px;
+  min-height: 50px;
+  margin: 0 6px;
+  padding: 0 18px;
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: transparent;
+  font: 500 16px/1.3 var(--font-ui);
+  letter-spacing: .01em;
+  text-align: start;
+  white-space: nowrap;
+  color: var(--ink-primary);
+}
+#agentDialog .chat-msg-menu-item .line-icon { width: 20px; height: 20px; flex: none; stroke-width: 1.75 }
+/* The reply arrow covers about 16x11 of its 24px grid against ~20x20 for copy / select: draw it
+   larger (without moving the words) so the three marks read the same size. */
+#agentDialog .chat-msg-menu-item[data-action="reply"] .line-icon { scale: 1.22; stroke-width: 1.6 }
+/* A hairline only between groups: Reply on its own, then Copy / Select. */
+#agentDialog .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item { margin-top: 9px }
+#agentDialog .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item::before {
+  content: "";
+  position: absolute;
+  inset-inline: 12px;
+  top: -5px;
+  height: 1px;
+  background: var(--menu-rule);
+  pointer-events: none;
+}
+#agentDialog .chat-msg-menu-item:active { background: var(--menu-press) }
+@media (hover: hover) {
+  #agentDialog .chat-msg-menu-item:hover { background: var(--menu-press) }
+}
+#agentDialog .chat-msg-menu-item:focus-visible {
+  outline: 2px solid var(--quote-rule);
+  outline-offset: -2px;
+}
+/* The centred card on a screen too short for the full one (a phone on its side with little height):
+   44px rows (the tap-target floor), tighter padding and group gap; past its max-height it scrolls. */
+#agentDialog .chat-msg-menu[data-compact] {
+  padding: 3px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#agentDialog .chat-msg-menu[data-compact] .chat-msg-menu-item { min-height: 44px; flex: none }
+#agentDialog .chat-msg-menu[data-compact] .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item { margin-top: 3px }
+#agentDialog .chat-msg-menu[data-compact] .chat-msg-menu-item[data-action="reply"] + .chat-msg-menu-item::before { top: -2px }
+
+/* ---- keyboard trigger: invisible until reached with the keyboard ---- */
+#agentDialog .thread-actions-trigger {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#agentDialog .thread-meta { position: relative }
+/* Shown beside the meta line without changing the row's height (no feed jump on focus moves). */
+#agentDialog .thread-actions-trigger:focus-visible {
+  top: 50%;
+  left: calc(100% + 6px);
+  transform: translateY(-50%);
+  width: auto;
+  height: 24px;
+  clip-path: none;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 7px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--chat-low);
+  color: var(--ink-primary);
+  outline: 2px solid var(--quote-rule);
+  outline-offset: 1px;
+}
+#agentDialog .thread-line.out .thread-actions-trigger:focus-visible { left: auto; right: calc(100% + 6px) }
+#agentDialog .thread-actions-trigger .line-icon { width: 14px; height: 14px }
+
+/* ---- quote frame inside the owner bubble ---- */
+#agentDialog .thread-copy.has-quote {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+#agentDialog .thread-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  max-width: 100%;
+  position: relative;
+  margin: 0 0 7px;
+  padding: 5px 10px 6px 14px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--quote-tint);
+  text-align: start;
+  white-space: normal;
+  font: inherit;
+  color: var(--ink-primary);
+}
+/* The bar is its own straight stroke inside the rounded corners, never a border bent by them (eval P2-B1). */
+#agentDialog :is(.thread-quote, .thread-reply-bar)::after {
+  content: "";
+  position: absolute;
+  inset-block: 5px;
+  inset-inline-start: 4px;
+  width: 3px;
+  /* A capsule: the pill curve, at the round radius. */
+  border-radius: 3px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--quote-bar);
+  pointer-events: none;
+}
+#agentDialog .thread-reply-bar::after { inset-block: 7px; inset-inline-start: 5px }
+#agentDialog .thread-copy.has-quote:not(:has(.thread-copy-text)) .thread-quote { margin-bottom: 0 }
+#agentDialog .thread-quote-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font: var(--quote-head-weight) 11.5px/1.45 var(--font-ui);
+  color: var(--chat-accent);
+  font-variant-numeric: tabular-nums;
+}
+#agentDialog .thread-quote-head .line-icon { width: 12px; height: 12px; flex: none; stroke-width: 2.2 }
+#agentDialog :is(.thread-quote-who, .thread-quote-snippet, .thread-reply-snippet, #agentReplyHead) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#agentDialog .thread-quote-snippet {
+  display: block;
+  font: 470 12.5px/1.5 var(--font-ui);
+  color: var(--quote-snippet-ink);
+}
+#agentDialog .thread-copy-text { display: block; white-space: pre-wrap }
+@media (hover: hover) {
+  #agentDialog .thread-quote:hover { background: color-mix(in srgb, var(--chat-accent) 14%, transparent) }
+}
+#agentDialog .thread-quote:focus-visible { outline: 2px solid var(--quote-rule); outline-offset: 2px }
+
+/* ---- jump highlight ---- */
+#agentDialog .thread-line.is-quote-target .thread-copy {
+  outline: 2px solid var(--quote-rule);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) #agentDialog .thread-line.is-quote-target[data-quote-motion="flash"] .thread-copy {
+    animation: chat-quote-flash .8s ease-in-out 2;
+  }
+}
+@keyframes chat-quote-flash {
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--chat-accent) 22%, transparent) }
+}
+
+/* ---- "replying to" bar ---- */
+#agentDialog .thread-reply-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 0 3px 14px;
+  border: 1px solid color-mix(in srgb, var(--chat-accent) 34%, transparent);
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--chat-accent) 7%, var(--chat-bg));
+}
+#agentDialog .thread-reply-bar[hidden] { display: none }
+#agentDialog .thread-reply-copy { flex: 1; min-width: 0; padding: 4px 0 }
+#agentDialog .thread-reply-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font: 700 12px/1.45 var(--font-ui);
+  color: var(--chat-accent);
+}
+#agentDialog .thread-reply-head .line-icon { width: 13px; height: 13px; flex: none; stroke-width: 2.2 }
+#agentDialog .thread-reply-snippet {
+  font: 470 12.5px/1.5 var(--font-ui);
+  color: var(--quote-snippet-ink);
+}
+#agentDialog .thread-reply-cancel {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--ink-secondary);
+}
+#agentDialog .thread-reply-cancel::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  /* A true circle stays round. */
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--chat-low);
+}
+#agentDialog .thread-reply-cancel .line-icon { position: relative; width: 16px; height: 16px; stroke-width: 2.2 }
+
+/* ---- select-text mode ---- */
+#agentDialog .thread-select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 0 0 4px;
+  font: 560 12px/1.45 var(--font-ui);
+  color: var(--ink-primary);
+}
+#agentDialog .thread-select-bar[hidden] { display: none }
+#agentDialog .thread-select-done {
+  min-height: 36px;
+  min-width: 64px;
+  padding: 0 16px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--chat-accent) !important;
+  color: var(--canvas) !important;
+  font: 680 12.5px/1 var(--font-ui);
+  position: relative;
+}
+#agentDialog .thread-select-done::before { content: ""; position: absolute; inset: -4px 0 }
+#agentDialog .thread-line[data-selecting="true"] .thread-copy {
+  outline: 2px dashed var(--quote-rule);
+  outline-offset: 3px;
+}
+
+/* Touch: the app's long press comes first; the platform selection returns in select mode only. */
+@media (hover: none) and (pointer: coarse) {
+  #agentDialog .thread-feed .thread-line .thread-copy {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  /* A long press on a link or an image inside the bubble opens the message menu (a tap still follows
+     the link): no platform link callout and no drag of it. Only inside the bubble. */
+  #agentDialog .thread-feed .thread-line .thread-copy :is(a, img) {
+    -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+  }
+  #agentDialog .thread-feed .thread-line[data-selecting="true"] .thread-copy {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+  }
+  #agentDialog .thread-feed .thread-line[data-selecting="true"] .thread-copy :is(a, img) {
+    -webkit-touch-callout: default;
+    -webkit-user-drag: auto;
+  }
+}
+
+/* ---- in-dialog toast (the page toast sits under the modal top layer) ---- */
+#agentDialog .chat-quote-toast {
+  position: absolute;
+  z-index: 31;
+  top: 74px;
+  left: 50%;
+  max-width: calc(100% - 40px);
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--ink-primary);
+  color: var(--canvas);
+  font: 620 12px/1.4 var(--font-ui);
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+#agentDialog .chat-quote-toast[data-show="true"] { opacity: 1; visibility: visible }
+
+#agentDialog .thread-line .thread-copy,
+#agentDialog .chat-msg-scrim { transform-origin: left center }
+#agentDialog .thread-line.out .thread-copy,
+#agentDialog .chat-msg-scrim[data-align="end"] { transform-origin: right center }
+/* A card right under the bubble: the row's own time line steps aside while it is open. */
+#agentDialog .thread-line.is-menu-target[data-menu-below] .thread-meta { visibility: hidden }
+/* The card grows out of the bubble's corner it hangs from; the dim fades in. Reduced motion: no entrance. */
+#agentDialog .chat-msg-menu[data-side="below"] { transform-origin: top left }
+#agentDialog .chat-msg-menu[data-side="below"][data-align="end"] { transform-origin: top right }
+#agentDialog .chat-msg-menu[data-side="above"] { transform-origin: bottom left }
+#agentDialog .chat-msg-menu[data-side="above"][data-align="end"] { transform-origin: bottom right }
+/* Beside the bubble (a phone on its side): it grows from the top corner next to the bubble. */
+#agentDialog .chat-msg-menu[data-side="beside"] { transform-origin: top left }
+#agentDialog .chat-msg-menu[data-side="beside"][data-align="end"] { transform-origin: top right }
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) #agentDialog .chat-msg-menu:not([hidden]) {
+    animation: chat-menu-in .2s cubic-bezier(.2, .8, .22, 1);
+  }
+  body:not([data-user-motion="off"]) #agentDialog .chat-msg-scrim:not([hidden]) {
+    animation: chat-scrim-in .18s ease-out;
+  }
+  body:not([data-user-motion="off"]) #agentDialog::backdrop { transition: --menu-veil .18s ease-out }
+  /* Lift: a whole bubble grows slightly together with its cut-out, from its outer edge (left for the
+     agent, right for the owner) so it stays flush with the card; reduced motion keeps the shadow only. */
+  body:not([data-user-motion="off"]) #agentDialog .thread-line .thread-copy { transition: scale .2s cubic-bezier(.2, .8, .22, 1) }
+  body:not([data-user-motion="off"]) #agentDialog .thread-line.is-menu-target[data-menu-lift="scale"] .thread-copy,
+  body:not([data-user-motion="off"]) #agentDialog .chat-msg-scrim[data-lift="scale"] { scale: 1.025 }
+  body:not([data-user-motion="off"]) #agentDialog .chat-quote-toast { transition: opacity .18s ease, visibility .18s }
+}
+@keyframes chat-menu-in { from { opacity: 0; transform: scale(.92) } }
+@keyframes chat-scrim-in { from { opacity: 0; scale: 1 } }
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) #agentDialog .thread-feed > * { transition: translate .16s cubic-bezier(.2, .8, .22, 1) }
+}
+
+/* 8-Bit and Terminal: sharp everywhere. */
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(
+  .chat-msg-menu,
+  .chat-msg-menu-item,
+  .thread-actions-trigger,
+  .thread-quote,
+  .thread-reply-bar,
+  .thread-select-done,
+  .chat-quote-toast
+),
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-reply-cancel::before,
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-quote::after,
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-reply-bar::after {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Sky's translucent chat fill: give the bar and the menu the sheet surface (as #406 does for Markdown). */
+html[data-design="sky"] #agentDialog { --menu-bg: var(--sheet-bg) }
+html[data-design="sky"] #agentDialog .thread-reply-bar {
+  background: color-mix(in srgb, var(--chat-accent) 6%, var(--sheet-bg));
 }
 /* iPhone polish (Item #408).
 
