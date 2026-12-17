@@ -23,6 +23,7 @@ import {
   removeRepairFiles,
   repairFiles,
   undoReplyTimeRepair,
+  undoneFileProblem,
   type ReplyTimeRepairRecord,
 } from "../server/chat-reply-repair";
 import { resolveHistoryPath } from "../server/history";
@@ -113,6 +114,8 @@ export async function runChatRepair(rest: string[], flags: Record<string, string
       if (!(await mustBeStopped())) return 1;
       const log = openLog();
       if (!log) return 1;
+      const problem = undoneFileProblem(ledger);
+      if (problem) { out(`nothing changed: ${problem}`); return 1; }
       const backup = backUpLedger(ledger);
       const undone = undoReplyTimeRepair(log, record, ledger);
       out(`put back ${undone} of ${record.fixes.length} reply time(s); backup ${backup}` +

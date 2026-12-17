@@ -409,6 +409,19 @@ describe("repairing bubbles already dated by the read", () => {
     expect(existsSync(`${ledger}.reply-times-${stamp}-1.json`)).toBe(true);
   });
 
+  test("a record left without its backup is never written over: the next free name is used (PR #14 P2-1)", () => {
+    const T = Date.now() - 7 * 60 * MIN;
+    const { rows } = nightAsLeftAt0802(T);
+    const { ledger } = tmpLedger(rows);
+    const stamp = new Date(0).toISOString().replace(/[:.]/g, "-");
+    writeFileSync(`${ledger}.reply-times-${stamp}.json`, "OLDER-RECORD"); // its backup was removed
+    const record = repairReplyTimes(new ChatLog(ledger), ledger, () => 0)!;
+    expect(readFileSync(`${ledger}.reply-times-${stamp}.json`, "utf8")).toBe("OLDER-RECORD");
+    expect(record.backup).toBe(`${ledger}.bak-${stamp}-1`);
+    expect(existsSync(`${ledger}.bak-${stamp}`)).toBe(false);
+    expect(JSON.parse(readFileSync(`${ledger}.reply-times-${stamp}-1.json`, "utf8")).fixes).toEqual(record.fixes);
+  });
+
   test("when the backup cannot be made, the ledger is left as it was", () => {
     const T = Date.now() - 7 * 60 * MIN;
     const { rows } = nightAsLeftAt0802(T);

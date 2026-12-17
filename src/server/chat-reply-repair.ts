@@ -110,16 +110,21 @@ const repaired = (row: ChatRow, fix: ReplyTimeFix): ChatRow =>
 /** `<ledger>.<kind>-<time>` next to the ledger. */
 const stampFor = (now: number) => new Date(now).toISOString().replace(/[:.]/g, "-");
 
+/** The repair record that goes with the backup named `<time>` or `<time>-<n>`. */
+const recordFile = (path: string, stamp: string) => `${path}.reply-times-${stamp}.json`;
+
 /**
  * Copies the ledger next to itself before a change, never over an existing copy. Named by the time;
- * a copy made in the same millisecond as another takes the next free `-<n>` suffix. Returns the copy
- * and the name part (`<time>` or `<time>-<n>`) its repair record shares.
+ * a copy made in the same millisecond as another takes the next free `-<n>` suffix. A name whose
+ * repair record is still there (its backup was removed) is taken too, so no record is written over.
+ * Returns the copy and the name part (`<time>` or `<time>-<n>`) its repair record shares.
  */
 function backUp(path: string, now: number): { backup: string; stamp: string } {
   const base = stampFor(now);
   for (let n = 0; ; n++) {
     const stamp = n ? `${base}-${n}` : base;
     const backup = `${path}.bak-${stamp}`;
+    if (existsSync(recordFile(path, stamp))) continue;
     try {
       copyFileSync(path, backup, constants.COPYFILE_EXCL);
     } catch (err) {
@@ -167,7 +172,7 @@ export function repairReplyTimes(log: ChatLog, path: string | null, now: () => n
     const copy = backUp(path, now());
     backup = copy.backup;
     const record: ReplyTimeRepairRecord = { v: 1, reason: REASON, backup, fixes };
-    writeFileAtomic(`${path}.reply-times-${copy.stamp}.json`, JSON.stringify(record, null, 2) + "\n");
+    writeFileAtomic(recordFile(path, copy.stamp), JSON.stringify(record, null, 2) + "\n");
   }
   log.save(...fixes.map((f) => repaired(log.find(f.id)!, f)));
   return { v: 1, reason: REASON, backup, fixes };
@@ -178,7 +183,23 @@ export function repairReplyTimes(log: ChatLog, path: string | null, now: () => n
  * ledger's `path`, those bubbles are written to `<ledger>.repair-undone.json` first, so no later start
  * repairs them again (`clean` leaves that file alone).
  */
+/**
+ * Why `undo` cannot keep its list of undone repairs next to the ledger (something other than a plain
+ * file has the name), or null when it can.
+ */
+export function undoneFileProblem(path: string): string | null {
+  const file = undoneFile(path);
+  try {
+    if (!lstatSync(file).isFile()) return `${file} is not a plain file; move it away, then run this again`;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") return `${file} cannot be read (${(err as Error).message})`;
+  }
+  return null;
+}
+
 export function undoReplyTimeRepair(log: ChatLog, record: Pick<ReplyTimeRepairRecord, "fixes">, path: string | null = null): number {
+  const problem = path ? undoneFileProblem(path) : null;
+  if (problem) throw new Error(problem);
   const rows = record.fixes.flatMap((f) => {
     const row = log.find(f.id);
     if (!row || row.at !== f.after) return [];

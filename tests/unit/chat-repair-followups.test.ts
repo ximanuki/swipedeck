@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { installMiniDom, type InstalledDom } from "./helpers/mini-dom";
 import "../../src/server";
 import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
-import { backUpLedger, removeRepairFiles, repairFiles, undoneRepairs } from "../../src/server/chat-reply-repair";
+import { backUpLedger, removeRepairFiles, repairFiles, undoneRepairs, undoReplyTimeRepair } from "../../src/server/chat-reply-repair";
 import { portInUse, runChatRepair, serverAddresses } from "../../src/cli/chat-repair";
 
 function ledgerFile(rows: ChatRow[] = []) {
@@ -52,6 +52,25 @@ describe("clean leaves anything but plain files alone (R2 nit)", () => {
 });
 
 describe("the list of undone repairs", () => {
+  test("undo stops with a clear message, and changes nothing, when a directory has the list's name (PR #14 nit-1)", async () => {
+    const owner: ChatRow = {
+      id: "0".repeat(32), role: "owner", agent: "Studio", channel: "c".repeat(32), title: "Home", source: "orca", text: "x", at: 1_000, status: "received",
+    };
+    const path = ledgerFile([owner]);
+    const original = readFileSync(path, "utf8");
+    mkdirSync(`${path}.repair-undone.json`);
+    const record = `${path}.reply-times-x.json`;
+    writeFileSync(record, JSON.stringify({ v: 1, reason: "test", backup: null, fixes: [{ id: owner.id, before: 500, after: 1_000 }] }));
+    const lines: string[] = [];
+    const code = await runChatRepair(["undo", record], { ledger: path }, { out: (l) => lines.push(l), serverRunning: async () => false });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("is not a plain file");
+    expect(readFileSync(path, "utf8")).toBe(original);
+    expect(repairFiles(path).backups).toEqual([]);
+    expect(() => undoReplyTimeRepair(new ChatLog(path), { fixes: [{ id: owner.id, before: 500, after: 1_000 }] }, path)).toThrow("is not a plain file");
+    expect(readFileSync(path, "utf8")).toBe(original);
+  });
+
   test("a missing, unreadable or malformed file holds nothing back", () => {
     const path = ledgerFile();
     expect(undoneRepairs(path).size).toBe(0);
@@ -165,9 +184,11 @@ describe("a reply dated back says when it arrived (R2 P2-4)", () => {
     const late = meta({ id: "r1", role: "agent", text: "直せます。", at, status: "received", arrivedAt });
     const note = late.querySelector(".thread-late");
     expect(note).not.toBeNull();
-    expect(note!.textContent).toContain("10:40");
+    expect(note!.textContent).toBe("10:40 に届いた");
+    // One run of text, spaced like "09:00 · 受け取り済み" (no flex gap between the time and the note).
+    expect(late.children.length).toBe(1);
+    expect(late.textContent).toMatch(/^(12\/17 )?08:02 · 10:40 に届いた$/);
     expect(note!.getAttribute("title")).toContain("あとから届いた返事");
-    expect(late.textContent!.startsWith("12/17 08:02") || late.textContent!.startsWith("08:02")).toBe(true);
     expect(meta({ id: "r2", role: "agent", text: "x", at, status: "received" }).querySelector(".thread-late")).toBeNull();
     expect(meta({ id: "o1", role: "owner", text: "x", at, status: "received", arrivedAt }).querySelector(".thread-late")).toBeNull();
   });
