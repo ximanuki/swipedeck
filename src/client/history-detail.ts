@@ -18,6 +18,7 @@ import type {
 } from "../shared/types";
 import { fetchHistoryDetail } from "./api";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
+import { renderHistoryMedia } from "./history-media";
 import { PlainTextPreviewController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { receiptView } from "./codex-receipt";
@@ -151,6 +152,12 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
   title.textContent = record.title || `#${record.itemNumber}`;
 
   meta.append(metaTop, metaSub, title);
+  // Item #445: the question's media (kept for the newest answers per bot), opened fullscreen.
+  const questionMedia = renderHistoryMedia(record, (assets, idx) => state.attachmentHandlers?.onOpenMedia(assets, idx));
+  if (questionMedia) {
+    questionMedia.classList.add("hd-media");
+    meta.appendChild(questionMedia);
+  }
   container.appendChild(meta);
 
   // 2. Your Answer highlight section

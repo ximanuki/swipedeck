@@ -42,6 +42,7 @@ import { icon } from "./icons";
 import { bindAgentHeaderPull } from "./sheet-header-pull";
 import { receiptView } from "./codex-receipt";
 import { formatAnsweredAt } from "./sheets/history";
+import { renderHistoryMedia } from "./history-media";
 import type { DeckState } from "./state";
 
 interface DialogOptions {
@@ -754,6 +755,12 @@ export function initAgentDialog(d: DialogOptions) {
         btn.append(main, chev);
         btn.addEventListener("click", () => openRecordDetail(item));
         record.append(btn);
+        // Item #445: the answered question's media, opened in the card's fullscreen viewer.
+        const media = renderHistoryMedia(item, (assets, idx) => bubbleHandlers.onOpenMedia?.(assets, idx));
+        if (media) {
+          record.classList.add("has-media");
+          record.append(media);
+        }
         content.append(record);
       }
     } else {
