@@ -168,8 +168,8 @@ html[data-design=onair] #app .card .card-bottom-row{padding-bottom:3px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head {padding:5px 0 10px;min-height:67px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-av {width:48px;height:48px;box-shadow:0 1px 0 1px var(--ink-primary);border-radius:50%}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-chip{font-family:var(--own-copy,"SD Neo Sans Bold","SD Text",sans-serif);font-size:15px}
-  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .l1{margin-block:auto 14px}
-  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .opts{margin-block:0 auto}
+  /* The question starts under the head, as in every other theme; the spare height stays below the options. */
+  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .l1{margin-block:0 14px}
 }
 @media(max-height:710px){html[data-design=onair] #app .arena {padding-bottom:5px}}
 

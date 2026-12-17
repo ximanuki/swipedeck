@@ -2,7 +2,7 @@
 // Every question text in this file is made up for the tests.
 
 import { describe, expect, test } from "bun:test";
-import { compareItemsOf, compareValue } from "../../src/client/card-view";
+import { compareItemsOf, compareValue, numberPhrasesOf } from "../../src/client/card-view";
 import { TOOLS } from "../../src/mcp/protocol";
 import { askToCardParts, composeDetail, optionFieldUse, parseLayers, parsePlainOption, plainForOption, type RawAskOption, type RawAskQuestion } from "../../src/server/ask";
 import { buildInboxCard, GenericInbox, normalizeAskInput } from "../../src/server/inbox";
@@ -348,5 +348,26 @@ describe("what the card lines up", () => {
     const card = cardFor([...question([{ label: "A", pros: "速い" }, { label: "B" }]), { prompt: "Second?", options: [{ label: "C" }, { label: "D" }] }]);
     expect(compareItemsOf(card, 0)).not.toBeNull();
     expect(compareItemsOf(card, 1)).toBeNull();
+  });
+});
+
+describe("numbers kept whole in a comparison cell (#421 U2 R6 P2-1)", () => {
+  test("a number keeps its sign, every separator, its unit and the punctuation right after it", () => {
+    expect(numberPhrasesOf("費用が 1,234,567 円から 987,654 円になる")).toEqual(["1,234,567 円", "987,654 円に"]);
+    expect(numberPhrasesOf("差額は −12.5 万円、前月は +3.25 万円")).toEqual(["−12.5 万円、", "+3.25 万円"]);
+    expect(numberPhrasesOf("気温が -15 度から -3 度まで上がる")).toEqual(["-15 度", "-3 度"]);
+    expect(numberPhrasesOf("バージョン 1.2.3 版から 10.20.30 版へ上げる")).toEqual(["1.2.3 版", "10.20.30 版へ"]);
+    expect(numberPhrasesOf("毎朝 12:30:45 時点の値")).toEqual(["毎朝 12:30:45 時点の"]);
+  });
+  test("a short kanji word before the number stays with it; a katakana word is never cut into", () => {
+    expect(numberPhrasesOf("読む人の受信箱に、金曜 17 時に届く")).toEqual(["金曜 17 時に"]);
+    expect(numberPhrasesOf("最初の設定 5 分")).toEqual(["設定 5 分"]);
+    expect(numberPhrasesOf("インターネットサービスプロバイダ 12 社に頼む")).toEqual(["12 社に"]);
+    expect(numberPhrasesOf("週の定例会議がはじまる前の月曜 8 時に届く")).toEqual(["月曜 8 時に"]);
+  });
+  test("a range, a code or a date is not split by a piece that starts in its middle", () => {
+    expect(numberPhrasesOf("1 回の処理が 10-20 分かかる")).toEqual(["1 回の"]);
+    expect(numberPhrasesOf("チケット ABC123 番をまとめる")).toEqual([]);
+    expect(numberPhrasesOf("朝は 8 時、昼は（12 時）です")).toEqual(["8 時、", "（12 時）"]);
   });
 });

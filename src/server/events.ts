@@ -4,7 +4,7 @@
 //   event: connected      once, on open            { at }
 //   event: queue_changed  something to refetch     { source, reason? }
 //   event: ask_created    an inbox ask arrived     { source, askId, cardId, agent, itemNumber, title }
-//   event: ask_resolved   an inbox ask settled     { source, askId, cardId, agent, itemNumber, title, status }
+//   event: ask_resolved   an inbox ask settled     { source, askId, cardId, agent, itemNumber, title, status, reason? ("expired": its deadline default) }
 //   event: ping           keepalive (25 s)         { at }
 //
 // The inbox pushes its changes. Orca has no push channel, so while at least one stream is open and a
