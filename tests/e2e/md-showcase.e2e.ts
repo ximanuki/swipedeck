@@ -2,7 +2,7 @@
 // an Android phone, in the card original and in a chat reply, with an in-memory runner (no real orca CLI).
 // Checks: (1) code blocks and inline code in a monospace face, indents lined up; (2) full-width
 // punctuation side by side ("）：", "。（", "：【") with one blank half taken away; (3) a scrolling table
-// keeps short cells ("Android アプリ", "iPhone ホーム画面") on one line, up to 14em; (4) the source
+// keeps short cells ("Android アプリ", "iPhone ホーム画面") on one line, up to 17em; (4) the source
 // sheet's link list repeats no link from the text and shows no "dispatch:" bookkeeping, in the text's
 // face; (5) the same in a chat bubble. Screenshots: standard dark / light, terminal, onair at 390px.
 // SWIPEDECK_MD_SHOWCASE_PHASE=before only captures screenshots (no assertions).
@@ -42,6 +42,8 @@ const item = {
     { kind: "pr", title: "PR #10", url: "https://github.com/ximanuki/swipedeck-oss/pull/10" },
     { kind: "dispatch", title: "Item #406: SWIPEDECK チャット欄の Markdown 表示対応実装＆テスト" },
     { kind: "dispatch", title: "Item #406 本番反映: チャットMarkdown を公開OSS main＋手元本番へ同期" },
+    // A record with no address that is not a dispatch note stays in the list, as text.
+    { kind: "file", ref: "docs/SPEC.md" },
   ],
 };
 const { app, server } = startServer({
@@ -112,8 +114,8 @@ async function auditMd(sel: string) {
   const indent = (xReturn.left - xExport.left) / xExport.width;
 
   // (2) Punctuation pairs: width of the two marks, in em of their text.
-  const pair = (needle: string): number | "split" => {
-    const host = all("p, li").find(el => (el.textContent ?? "").includes(needle));
+  const pair = (needle: string, where = "p, li"): number | "split" => {
+    const host = all(where).find(el => (el.textContent ?? "").includes(needle));
     if (!host) return -1;
     const i = (host.textContent ?? "").indexOf(needle);
     // A pair may break across lines in a narrow bubble: take the extent on each line and add those up
@@ -133,13 +135,58 @@ async function auditMd(sel: string) {
     return +(width / em(host)).toFixed(3);
   };
   const pairs = { "）：": pair("）："), "。（": pair("。（"), "：【": pair("：【") };
+  // A heading is set tight: the bracket after a letter loses its outer half ("ケース（原文").
+  const headingPair = pair("ス（", "h1");
 
-  // (3) The wide table: short cells on one line, every cell box at most 14em, the frame scrolls.
+  // Ink of every trimmed mark against its neighbour: no glyph runs into the next one.
+  const overlaps: string[] = [];
+  for (const span of all(".md-yaku-end, .md-yaku-start")) {
+    const end = span.classList.contains("md-yaku-end");
+    const host = span.closest("p, li, th, td, h1, h2, h3, h4, h5, h6, blockquote, summary") ?? root;
+    const text = host.textContent ?? "";
+    const before = document.createRange();
+    before.setStart(host, 0);
+    before.setEndBefore(span);
+    const i = before.toString().length;
+    const j = end ? i + 1 : i - 1;
+    if (j < 0 || j >= text.length) continue;
+    const [a, b] = end ? [i, j] : [j, i];
+    const inkOf = (k: number) => {
+      const [node, offset] = at(host, k);
+      const r = document.createRange();
+      r.setStart(node, offset);
+      r.setEnd(node, offset + 1);
+      const box = Array.from(r.getClientRects()).pop() ?? r.getBoundingClientRect();
+      ctx.font = fontOf(node.parentElement!);
+      const m = ctx.measureText(text[k]!);
+      return { l: box.left - m.actualBoundingBoxLeft, r: box.left + m.actualBoundingBoxRight, top: box.top, h: box.height };
+    };
+    const A = inkOf(a), B = inkOf(b);
+    if (Math.abs(A.top - B.top) > A.h / 2) continue;
+    const gap = (B.l - A.r) / em(host);
+    if (gap < -0.02) overlaps.push(text[a]! + text[b]! + ":" + gap.toFixed(2));
+  }
+
+  // A code frame fades its end only when code is really hidden (not just its end padding).
+  const codeFade = all(".md-scroll-frame").filter(f => !f.classList.contains("md-table-frame")).flatMap(f => {
+    const scroller = f.querySelector<HTMLElement>("pre") ?? f;
+    const code = scroller.querySelector("code");
+    if (!code) return [];
+    const shown = code.getBoundingClientRect().right <= scroller.getBoundingClientRect().right + 0.5;
+    return shown === (f.dataset.overflow === "none") ? [] : [(code.textContent ?? "").slice(0, 12) + ":" + f.dataset.overflow];
+  });
+
+  // (3) The wide table: short cells on one line, every cell box at most the cap (17em), the frame scrolls.
   const frame = all(".md-table-frame").find(f => (f.textContent ?? "").includes("Android アプリ"))!;
   // Before the fix there is no cell box; the cells themselves are measured then (the shots only).
   const boxes = Array.from(frame.querySelectorAll<HTMLElement>(frame.querySelector(".md-cell") ? ".md-cell" : "th, td"));
   const cell = (text: string) => boxes.find(b => b.textContent === text)!;
+  const rows = Array.from(frame.querySelectorAll("tr")).map(tr => tr.getBoundingClientRect().height);
   const table = {
+    cap: parseFloat(getComputedStyle(boxes[0]!).maxWidth) / em(boxes[0]!) || 0,
+    // Every row holds one line here, so every row is as tall as the others.
+    rowSpread: +(Math.max(...rows) / Math.min(...rows)).toFixed(3),
+    natural: +Math.max(...boxes.map(b => { b.style.maxWidth = "none"; const w = b.getBoundingClientRect().width / em(b); b.style.maxWidth = ""; return w; })).toFixed(2),
     oneLine: ["環境", "新着カード", "チャット新着", "タップで直行", "Android アプリ", "iPhone ホーム画面", "PC ブラウザ"].filter(t => lines(cell(t)) !== 1),
     widest: Math.max(...boxes.map(b => b.getBoundingClientRect().width / em(b))),
     overflow: frame.dataset.overflow,
@@ -147,7 +194,44 @@ async function auditMd(sel: string) {
     // Only the table that cannot fit by wrapping switches to the one-line cells.
     wide: [frame, ...all(".md-table-frame").filter(f => f !== frame)].map(f => (f.dataset.wide ?? "-") + ":" + f.dataset.overflow).join(" "),
   };
-  return { mono, indent: +indent.toFixed(3), pairs, table, text: root.textContent ?? "" };
+  // A tap on a phone never paints the browser's own colored highlight (Android's light blue).
+  const tap = [".md-yaku-start", ".md-yaku-end", ".md-cell", "a", "th", "td", "code", "pre", "summary"].flatMap(sel => {
+    const el = root.querySelector(sel);
+    const color = el ? getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color") : "rgba(0, 0, 0, 0)";
+    return color === "rgba(0, 0, 0, 0)" ? [] : [sel + "=" + color];
+  });
+  return { mono, indent: +indent.toFixed(3), pairs, headingPair, overlaps, codeFade, table, tap, text: root.textContent ?? "" };
+}
+
+/** Scrolls the wide table to its end (as a script, then by wheel) and checks the last column shows. */
+async function reachEnd(page: Page, scope: string) {
+  const scroller = page.locator(scope + " .md-table-frame[data-wide] .md-scroll").first();
+  await scroller.scrollIntoViewIfNeeded();
+  const read = () => scroller.evaluate((el: HTMLElement) => {
+    const last = el.querySelector("tr:last-child > :last-child")!.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    return { left: Math.round(el.scrollLeft), max: el.scrollWidth - el.clientWidth, lastShown: last.right <= box.right + 1, overflow: (el.parentElement as HTMLElement).dataset.overflow };
+  });
+  await scroller.evaluate(async (el: HTMLElement) => {
+    el.scrollLeft = el.scrollWidth;
+    el.dispatchEvent(new Event("scroll"));
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  });
+  const script = await read();
+  await scroller.evaluate((el: HTMLElement) => { el.scrollLeft = 0; el.dispatchEvent(new Event("scroll")); });
+  const box = (await scroller.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let k = 0; k < 16; k++) await page.mouse.wheel(150, 0);
+  await page.waitForTimeout(250);
+  await frames(page);
+  const wheel = await read();
+  return { script, wheel };
+}
+
+function checkReach(where: string, r: Awaited<ReturnType<typeof reachEnd>>) {
+  for (const [how, x] of Object.entries(r)) {
+    assert(x.max > 20 && x.left >= x.max - 1 && x.lastShown && x.overflow === "start", `${where} wide table end (${how}) ${JSON.stringify(x)}`);
+  }
 }
 
 const themes = [{ id: "standard", mode: "dark" }, { id: "standard", mode: "light" }, ...surfaces];
@@ -189,8 +273,13 @@ function check(where: string, r: Awaited<ReturnType<typeof auditMd>>) {
     assert(width === "split" || (width > 1.4 && width < 1.6), `${detail} pair ${pair} = ${width}em`);
   }
   assert(Object.values(r.pairs).filter(w => w !== "split").length >= 2, detail + " too few pairs on one line");
+  assert(typeof r.headingPair === "number" && r.headingPair > 1.4 && r.headingPair < 1.6, `${detail} heading ス（ = ${r.headingPair}em`);
+  assert.deepEqual(r.overlaps, [], detail + " glyphs run into each other");
+  assert.deepEqual(r.codeFade, [], detail + " code frame fades with nothing hidden");
+  assert.deepEqual(r.tap, [], detail + " tap highlight");
   assert.deepEqual(r.table.oneLine, [], detail + " cells broken inside a word");
-  assert(r.table.widest <= 14.05 && r.table.boxes === 32 && r.table.overflow === "end", detail + " table");
+  assert(r.table.cap >= 16.99 && r.table.widest <= r.table.cap + 0.05 && r.table.boxes === 32 && r.table.overflow === "end", detail + " table");
+  assert(r.table.rowSpread < 1.15, detail + " table rows of different heights");
   assert.equal(r.table.wide, "1:end -:none", detail + " wide tables");
   for (const piece of ["幅の広い表（横にスクロールします）：", "Android アプリ", "iPhone ホーム画面", "（注）本番は夜に反映します。"]) {
     assert(r.text.includes(piece), detail + " lost " + piece);
@@ -226,17 +315,23 @@ try {
     console.log(phase, name, "original", JSON.stringify({ mono: orig.mono[0], indent: orig.indent, pairs: orig.pairs, table: orig.table, links }));
     if (strict) {
       check(name + " original", orig);
-      assert.deepEqual(links.items, ["PR #10"], name + " links " + JSON.stringify(links));
+      assert.deepEqual(links.items, ["PR #10", "file: docs/SPEC.md"], name + " links " + JSON.stringify(links));
       assert(links.sameFace, name + " link list face");
     }
     if (shotThemes.has(name)) {
       await shot(page, file + "-1-original-top.png", "#origBody", ".orig-md h1, .orig-md h2");
       await shot(page, file + "-2-original-table.png", "#origBody", ".md-table-frame", 1);
+    }
+    // The wide table scrolls all the way to its last column (every theme).
+    if (strict) checkReach(name + " original", await reachEnd(page, "#origBody"));
+    else {
       await page.evaluate(() => {
         const wrap = document.querySelectorAll<HTMLElement>("#origBody .md-table-frame .md-scroll")[1]!;
         wrap.scrollLeft = wrap.scrollWidth;
         wrap.dispatchEvent(new Event("scroll"));
       });
+    }
+    if (shotThemes.has(name)) {
       await shot(page, file + "-3-original-table-end.png", "#origBody", ".md-table-frame", 1);
       await shot(page, file + "-4-original-code.png", "#origBody", ".orig-md blockquote");
       await shot(page, file + "-5-original-links.png", "#origBody", '[data-testid="orig-links"]');
@@ -257,6 +352,10 @@ try {
       console.log(phase, name, "chat", JSON.stringify({ mono: bubble.mono[0], indent: bubble.indent, pairs: bubble.pairs, table: bubble.table }));
       if (strict) check(name + " chat", bubble);
       await shot(page, file + "-6-chat-table.png", "#agentFeed", ".thread-line[data-role=agent] .md-table-frame", 1);
+      if (strict) {
+        checkReach(name + " chat", await reachEnd(page, "#agentFeed .thread-line[data-role=agent] .is-md"));
+        await shot(page, file + "-6b-chat-table-end.png", "#agentFeed", ".thread-line[data-role=agent] .md-table-frame", 1);
+      }
       await shot(page, file + "-7-chat-code.png", "#agentFeed", ".thread-line[data-role=agent] blockquote");
       await page.locator("#agentDialog .thread-close").click();
       await page.locator("#agentDialog").waitFor({ state: "hidden" });
@@ -294,6 +393,45 @@ try {
     await shot(alone, file + "-1-original-top.png", "#origBody", ".orig-md h2");
     await shot(alone, file + "-4-original-code.png", "#origBody", ".orig-md blockquote");
     await context.close();
+  }
+  // Very long text dense with punctuation renders in linear time. Measured in the real DOM (the unit
+  // tests' mini DOM inserts in linear time itself). 160,000 characters took 49s with a quadratic pass.
+  {
+    const entry = join(tmp, "md-entry.ts");
+    writeFileSync(entry, `import { renderMarkdownBlock } from ${JSON.stringify(resolve(import.meta.dir, "../../src/client/markdown"))};\n(globalThis as any).renderMarkdownBlock = renderMarkdownBlock;\n`);
+    const built = await Bun.build({ entrypoints: [entry], target: "browser" });
+    assert(built.success, "bundle markdown.ts: " + built.logs.join("\n"));
+    const code = await built.outputs[0]!.text();
+    const perf = await browser.newPage();
+    const blank = server.url.origin + "/md-perf";
+    await perf.route(blank, route => route.fulfill({ contentType: "text/html", body: "<!doctype html><html lang=ja><body></body></html>" }));
+    await perf.goto(blank);
+    await perf.addScriptTag({ content: code });
+    const times = await perf.evaluate(() => {
+      const render = (globalThis as any).renderMarkdownBlock as (el: HTMLElement, src: string, o: { chat: boolean }) => void;
+      const cases: Record<string, string> = {
+        "）：（「 ×40000": "）：（「".repeat(40000),
+        "（「 ×80000": "（「".repeat(80000),
+        "）。 ×20000": "）。".repeat(20000),
+        "prose ×4000": ("本文（注記）。これは「例」、そして【見出し】：説明。\n\n").repeat(4000),
+      };
+      const out: Record<string, { ms: number; marks: number; same: boolean }> = {};
+      for (const [name, src] of Object.entries(cases)) {
+        const root = document.createElement("div");
+        const t0 = performance.now();
+        render(root, src, { chat: false });
+        const ms = Math.round(performance.now() - t0);
+        out[name] = { ms, marks: root.querySelectorAll(".md-yaku-end, .md-yaku-start").length, same: (root.textContent ?? "") === src.replace(/\n/g, "") };
+      }
+      return out;
+    });
+    await perf.close();
+    console.log(phase, "long punctuation", JSON.stringify(times));
+    if (strict) {
+      for (const [name, t] of Object.entries(times)) {
+        assert(t.ms < 1500 && t.marks > 1000 && t.same, `long punctuation ${name} ${JSON.stringify(t)}`);
+      }
+    }
   }
   assert.deepEqual(errors, []);
   console.log(`Markdown showcase ${phase}: ${themes.length} variants at 390px, shots in ${shots}`);

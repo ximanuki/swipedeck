@@ -25,7 +25,8 @@ describe("full-width punctuation side by side", () => {
   test("a closing mark before a closing or middle mark loses its end half", () => {
     for (const chat of [true, false]) {
       const root = render("幅の広い表（横にスクロールします）：\n\n読みました」。", chat);
-      expect(marks(root)).toEqual([["md-yaku-end", "）"], ["md-yaku-end", "」"]]);
+      // Before a comma or full stop (drawn at its box's left edge) the trim is the softer one.
+      expect(marks(root)).toEqual([["md-yaku-end", "）"], ["md-yaku-end md-yaku-soft", "」"]]);
       expect(root.textContent).toBe("幅の広い表（横にスクロールします）：読みました」。");
     }
   });
@@ -51,7 +52,23 @@ describe("full-width punctuation side by side", () => {
 
   test("headings and table cells are trimmed too", () => {
     const root = render("## 見出し（例）：説明\n\n| 列 |\n|---|\n| 値（単位）： |");
-    expect(marks(root)).toEqual([["md-yaku-end", "）"], ["md-yaku-end", "）"]]);
+    // In the heading the opening bracket after a letter loses its outer half as well (set tight,
+    // as headings are with palt); in the cell only the pair "）：" is trimmed.
+    expect(marks(root)).toEqual([["md-yaku-start", "（"], ["md-yaku-end", "）"], ["md-yaku-end", "）"]]);
+  });
+
+  test("a heading's brackets lose their outer half next to letters, never at its ends or by a space", () => {
+    const root = render("# 装飾ショーケース（原文の表示テスト）\n\n### 1-1. 小見出し（H3）と「例」の話\n\n#### （始まり） 終わり");
+    expect(marks(root)).toEqual([
+      ["md-yaku-start", "（"],
+      ["md-yaku-start", "（"], ["md-yaku-end", "）"], ["md-yaku-start", "「"], ["md-yaku-end", "」"],
+    ]);
+    // Body text keeps the full blank halves around a single bracket.
+    expect(marks(render("装飾ショーケース（原文の表示テスト）です。"))).toEqual([]);
+  });
+
+  test("angle and curly brackets are left alone (their glyphs sit mid-box in some faces)", () => {
+    expect(marks(render("〔角〕〈山〉《二重山》｛波｝。"))).toEqual([]);
   });
 });
 

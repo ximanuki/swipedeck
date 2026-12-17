@@ -1133,19 +1133,32 @@ function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLEle
   // on the scroller) dims the header's words but never cuts its band short of the frame's edge.
   const head = content.querySelector("thead") as HTMLElement | null;
   const table = content.tagName === "TABLE";
-  const update = () => {
-    // A table that cannot fit even with its cells wrapped scrolls anyway: then (data-wide) each cell
-    // keeps its text on one line up to 14em, so a short heading never breaks inside a word. Measured
-    // in the wrapped layout, so a table that fits by wrapping keeps fitting.
-    if (table) {
-      const wide = frame.dataset.wide === "1";
-      if (wide) delete frame.dataset.wide;
-      if (scroller.scrollWidth - scroller.clientWidth > 1) frame.dataset.wide = "1";
-      else if (wide) scroller.scrollLeft = 0;
+  // A table that cannot fit even with its cells wrapped scrolls anyway: then (data-wide) each cell
+  // keeps its text on one line up to 17em, so a short heading never breaks inside a word. Measured
+  // in the wrapped layout, so a table that fits by wrapping keeps fitting. Only when a size changes
+  // (never on scroll): the wrapped layout is narrower, and reading it would clamp the scroll position,
+  // so the position is put back once the wide layout returns.
+  const fit = () => {
+    if (!table) return;
+    const left = scroller.scrollLeft;
+    const wide = frame.dataset.wide === "1";
+    if (wide) delete frame.dataset.wide;
+    if (scroller.scrollWidth - scroller.clientWidth > 1) {
+      frame.dataset.wide = "1";
+      if (wide && scroller.scrollLeft !== left) scroller.scrollLeft = left;
     }
+  };
+  // What hides under the scroller's own end padding is blank: no fade for that (a code line that
+  // ends a few pixels into the padding is fully shown).
+  let slack = 1;
+  const measurePadding = () => {
+    const pad = parseFloat(getComputedStyle(scroller).paddingInlineEnd);
+    slack = Math.max(1, Number.isFinite(pad) ? pad : 0);
+  };
+  const update = () => {
     const max = scroller.scrollWidth - scroller.clientWidth;
     const at = Math.abs(scroller.scrollLeft);
-    const state = max <= 1 ? "none" : at <= 1 ? "end" : at >= max - 1 ? "start" : "both";
+    const state = max <= slack ? "none" : at <= 1 ? "end" : at >= max - 1 ? "start" : "both";
     if (frame.dataset.overflow !== state) frame.dataset.overflow = state;
     const height = head?.getBoundingClientRect?.().height;
     if (height && height > 0) {
@@ -1164,6 +1177,8 @@ function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLEle
         observer.disconnect();
         return;
       }
+      measurePadding();
+      fit();
       update();
     });
     observer.observe(scroller);
@@ -1732,10 +1747,18 @@ function cellBox(cell: HTMLElement): HTMLElement {
   return box;
 }
 
-// Full-width punctuation, by where its blank half sits (JIS X 4051 classes).
-const YAKU_OPEN = new Set([..."（「『【〔〈《［｛〘〖〝"]);
-const YAKU_CLOSE = new Set([..."）」』】〕〉》］｝〙〗〟、。，．"]);
+// Full-width punctuation, by where its blank half sits (JIS X 4051 classes). Angle and curly
+// brackets (〈〉《》｛｝〘〙〖〗) are left out: several of the app's faces (SD round) draw them near the
+// middle of the em box, so taking half an em away makes them run into their neighbour.
+const YAKU_OPEN = new Set([..."（「『【〔［〝"]);
+const YAKU_CLOSE = new Set([..."）」』】〕］〟、。，．"]);
 const YAKU_MIDDLE = new Set([..."・：；"]);
+// A comma or full stop is drawn against the left edge of its box: before one, a closing bracket gives
+// up a little less (the CSS's soft trim), so a wide bracket ("」" in SD round or M PLUS 1 Code) never
+// touches it.
+const YAKU_LOW = new Set([..."、。，．"]);
+const HEADING_TAGS = new Set(["H1", "H2", "H3", "H4", "H5", "H6"]);
+const BLANK = /\s/;
 // Inline elements a run of text continues through; any other element starts a new run.
 const INLINE_TAGS = new Set(["A", "B", "DEL", "EM", "I", "S", "SPAN", "STRONG", "SUP", "SUB", "U", "MARK"]);
 const CODE_TAGS = new Set(["CODE", "PRE", "KBD", "SAMP"]);
@@ -1744,14 +1767,16 @@ const CODE_TAGS = new Set(["CODE", "PRE", "KBD", "SAMP"]);
  * Takes away one blank half where two full-width punctuation marks meet, as CSS Text 4's
  * `trim-adjacent` does: a closing mark followed by a closing or middle mark loses its end half
  * ("）："), and an opening mark after an opening, middle or closing mark loses its start half
- * ("。（", "：【"). The mark is wrapped in a span the CSS pulls in by half an em; no character is
- * added, dropped or moved. Runs continue through inline elements (bold, links) and stop at blocks,
- * line breaks and code.
+ * ("。（", "：【"). In a heading, set tight as headings are elsewhere (palt), a bracket also loses
+ * its outer half next to any letter ("ケース（原文", "テスト）は"). The mark is wrapped in a span the
+ * CSS pulls in by half an em; no character is added, dropped or moved. Runs continue through inline
+ * elements (bold, links) and stop at blocks, line breaks and code.
  */
 function trimAdjacentPunctuation(root: Node): void {
-  const marks: Array<{ node: Text; index: number; side: "start" | "end" }> = [];
+  type Side = "start" | "end" | "end-soft";
+  const marks: Array<{ node: Text; index: number; side: Side }> = [];
   let prev: { node: Text; index: number; ch: string } | null = null;
-  const visit = (node: Node) => {
+  const visit = (node: Node, heading: boolean) => {
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === 3) {
         const text = child as Text;
@@ -1759,9 +1784,10 @@ function trimAdjacentPunctuation(root: Node): void {
         for (let i = 0; i < value.length; i++) {
           const ch = value[i]!;
           if (prev) {
-            if (YAKU_CLOSE.has(prev.ch) && (YAKU_CLOSE.has(ch) || YAKU_MIDDLE.has(ch))) {
-              marks.push({ node: prev.node, index: prev.index, side: "end" });
-            } else if (YAKU_OPEN.has(ch) && (YAKU_OPEN.has(prev.ch) || YAKU_MIDDLE.has(prev.ch) || YAKU_CLOSE.has(prev.ch))) {
+            const close = YAKU_CLOSE.has(prev.ch), open = YAKU_OPEN.has(ch);
+            if (close && (YAKU_CLOSE.has(ch) || YAKU_MIDDLE.has(ch) || (heading && !open && !BLANK.test(ch)))) {
+              marks.push({ node: prev.node, index: prev.index, side: YAKU_LOW.has(ch) ? "end-soft" : "end" });
+            } else if (open && (YAKU_OPEN.has(prev.ch) || YAKU_MIDDLE.has(prev.ch) || close || (heading && !BLANK.test(prev.ch)))) {
               marks.push({ node: text, index: i, side: "start" });
             }
           }
@@ -1777,20 +1803,24 @@ function trimAdjacentPunctuation(root: Node): void {
       }
       const inline = INLINE_TAGS.has(tag) && !(child as Element).classList?.contains("md-cell");
       if (!inline) prev = null;
-      visit(child);
+      visit(child, heading || HEADING_TAGS.has(tag));
       if (!inline) prev = null;
     }
   };
-  visit(root);
+  visit(root, false);
   if (!marks.length) return;
   // Wrap from the last mark of each text node back, so earlier indexes stay valid.
-  const byNode = new Map<Text, Array<{ index: number; side: "start" | "end" }>>();
+  // A character takes at most one mark (an opening bracket is never also a closing one), and marks
+  // come in document order; the Set only guards that, in linear time for very long text.
+  const byNode = new Map<Text, { list: Array<{ index: number; side: Side }>; seen: Set<number> }>();
   for (const m of marks) {
-    const list = byNode.get(m.node) ?? [];
-    if (!list.some(x => x.index === m.index)) list.push({ index: m.index, side: m.side });
-    byNode.set(m.node, list);
+    let entry = byNode.get(m.node);
+    if (!entry) byNode.set(m.node, entry = { list: [], seen: new Set() });
+    if (entry.seen.has(m.index)) continue;
+    entry.seen.add(m.index);
+    entry.list.push({ index: m.index, side: m.side });
   }
-  for (const [node, list] of byNode) {
+  for (const [node, { list }] of byNode) {
     const parent = node.parentNode;
     if (!parent) continue;
     const value = node.data ?? node.textContent ?? "";
@@ -1798,7 +1828,7 @@ function trimAdjacentPunctuation(root: Node): void {
     for (const { index, side } of list.sort((a, b) => a.index - b.index)) {
       if (index > last) parent.insertBefore(document.createTextNode(value.slice(last, index)), node);
       const span = document.createElement("span");
-      span.className = side === "end" ? "md-yaku-end" : "md-yaku-start";
+      span.className = side === "start" ? "md-yaku-start" : side === "end" ? "md-yaku-end" : "md-yaku-end md-yaku-soft";
       span.textContent = value[index]!;
       parent.insertBefore(span, node);
       last = index + 1;
