@@ -249,6 +249,9 @@ export class MiniElement extends MiniNode {
   get children(): MiniElement[] {
     return this.childNodes.filter((c): c is MiniElement => c instanceof MiniElement);
   }
+  get childElementCount(): number {
+    return this.children.length;
+  }
   get firstElementChild(): MiniElement | null {
     return this.children[0] ?? null;
   }
@@ -271,7 +274,10 @@ export class MiniElement extends MiniNode {
 
   private adopt(n: MiniNode | string): MiniNode {
     const node = typeof n === "string" ? new MiniText(n) : n;
-    if (node.parentNode) node.parentNode.childNodes = node.parentNode.childNodes.filter((c) => c !== node);
+    if (node.parentNode) {
+      const idx = node.parentNode.childNodes.indexOf(node);
+      if (idx >= 0) node.parentNode.childNodes.splice(idx, 1);
+    }
     node.parentNode = this;
     return node;
   }
@@ -372,6 +378,7 @@ interface Compound {
   attrs: Array<{ name: string; value?: string }>;
   nots: Compound[];
   scope?: boolean;
+  onlyChild?: boolean;
 }
 type Complex = Array<{ comb: " " | ">"; c: Compound }>;
 
@@ -437,6 +444,9 @@ function parseCompound(src: string): Compound {
     } else if (src.startsWith(":scope", i)) {
       c.scope = true;
       i += 6;
+    } else if (src.startsWith(":only-child", i)) {
+      c.onlyChild = true;
+      i += 11;
     } else {
       throw new Error(`mini-dom: unsupported selector "${src}"`);
     }
@@ -471,6 +481,7 @@ function parseSelectorList(sel: string): Complex[] {
 
 function matchCompound(el: MiniElement, c: Compound, scope?: MiniElement): boolean {
   if (c.scope && el !== scope) return false;
+  if (c.onlyChild && (!el.parentNode || el.parentNode.children.length !== 1)) return false;
   if (c.tag && el.tagName !== c.tag) return false;
   if (c.id && el.id !== c.id) return false;
   for (const k of c.classes) if (!el.classList.contains(k)) return false;
