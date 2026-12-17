@@ -44,8 +44,11 @@ export function thumbAspect(aspect: unknown): number {
   return Math.round(Math.min(16 / 9, Math.max(1, a)) * 1000) / 1000;
 }
 
-/** The preview inside one tile: the card's own renderer for images, SVG, video and PDF. */
-function preview(m: MediaAsset, tile: HTMLElement): HTMLElement {
+/**
+ * The preview inside one tile: the card's own renderer for images, SVG, video and PDF.
+ * `onBroken` runs when a picture or video cannot load (its file is gone): the row drops that tile.
+ */
+function preview(m: MediaAsset, tile: HTMLElement, onBroken: () => void): HTMLElement {
   if (m.kind === "audio" || m.kind === "file") return iconFace(m);
   const face = document.createElement("span");
   face.className = `hm-face hm-${m.kind}`;
@@ -55,8 +58,16 @@ function preview(m: MediaAsset, tile: HTMLElement): HTMLElement {
     if (m.kind !== "pdf") tile.style.setProperty("--hm-ar", String(thumbAspect(aspect)));
   });
   face.appendChild(node);
-  // Never leave a broken image: swap to the icon tile on any load error.
-  const fail = () => face.replaceWith(iconFace(m));
+  // Never leave a broken image. A PDF thumbnail can fail only because the page renderer is missing,
+  // so it falls back to the icon tile (the document itself still opens); a picture or video that
+  // fails means the copy is gone, so its tile leaves the strip and the fullscreen list.
+  let failed = false;
+  const fail = () => {
+    if (failed) return;
+    failed = true;
+    if (m.kind === "pdf") face.replaceWith(iconFace(m));
+    else onBroken();
+  };
   face.querySelectorAll("img").forEach((img) => {
     img.loading = "lazy";
     img.addEventListener("error", fail, { once: true });
@@ -72,44 +83,70 @@ function preview(m: MediaAsset, tile: HTMLElement): HTMLElement {
   return face;
 }
 
+/** The quiet note shown when retention (or a missing copy) removed every piece of a row's media. */
+function expiredNote(recordId: string): HTMLElement {
+  const note = document.createElement("p");
+  note.className = "hm-expired";
+  note.setAttribute("data-testid", `history-media-expired-${recordId}`);
+  note.append(iconFor("image"), document.createTextNode(t("history.media.expired")));
+  note.querySelector("svg")?.setAttribute("aria-hidden", "true");
+  return note;
+}
+
 /**
  * The thumbnail strip for one history row, the expired note, or null when the question had no media.
- * `onOpen(assets, index)` opens the fullscreen viewer.
+ * `onOpen(assets, index)` opens the fullscreen viewer with the pieces still shown in the strip.
  */
 export function renderHistoryMedia(
   record: Pick<HistoryRecord, "id" | "media" | "mediaExpired">,
   onOpen: (assets: MediaAsset[], startIndex: number) => void,
 ): HTMLElement | null {
   const media = safeHistoryMedia(record);
-  if (!media.length) {
-    if (!record.mediaExpired) return null;
-    const note = document.createElement("p");
-    note.className = "hm-expired";
-    note.setAttribute("data-testid", `history-media-expired-${record.id}`);
-    note.append(iconFor("image"), document.createTextNode(t("history.media.expired")));
-    note.querySelector("svg")?.setAttribute("aria-hidden", "true");
-    return note;
-  }
+  if (!media.length) return record.mediaExpired ? expiredNote(record.id) : null;
   const strip = document.createElement("div");
   strip.className = "hm-strip";
   strip.setAttribute("role", "group");
-  strip.setAttribute("aria-label", t("history.media.aria", { n: media.length }));
   strip.setAttribute("data-testid", `history-media-${record.id}`);
+  // The pieces still shown, in order. A tile whose file is gone leaves both the strip and this list,
+  // so the fullscreen viewer never pages onto a broken image either.
+  const live: { m: MediaAsset; btn: HTMLButtonElement }[] = [];
+  const label = () => {
+    strip.setAttribute("aria-label", t("history.media.aria", { n: live.length }));
+    live.forEach(({ m, btn }, idx) => {
+      btn.dataset.mediaIdx = String(idx);
+      btn.setAttribute("aria-label", t("media.openIndex", { n: idx + 1, total: live.length, name: m.name }));
+    });
+  };
   media.forEach((m, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `hm-thumb kind-${m.kind}`;
-    btn.dataset.mediaIdx = String(idx);
     btn.setAttribute("data-testid", `history-media-open-${record.id}-${idx}`);
-    btn.setAttribute("aria-label", t("media.openIndex", { n: idx + 1, total: media.length, name: m.name }));
     btn.title = `${mediaKindLabel(m.kind)} · ${m.name}`;
     if (m.kind !== "pdf" && m.kind !== "audio" && m.kind !== "file") btn.style.setProperty("--hm-ar", String(thumbAspect(m.aspect)));
-    btn.appendChild(preview(m, btn));
+    const entry = { m, btn };
+    live.push(entry);
+    btn.appendChild(
+      preview(m, btn, () => {
+        const at = live.indexOf(entry);
+        if (at < 0) return;
+        live.splice(at, 1);
+        btn.remove();
+        if (!live.length) strip.replaceWith(expiredNote(record.id));
+        else label();
+      }),
+    );
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      onOpen(media, idx);
+      const at = live.indexOf(entry);
+      if (at < 0) return;
+      onOpen(
+        live.map((x) => x.m),
+        at,
+      );
     });
     strip.appendChild(btn);
   });
+  label();
   return strip;
 }

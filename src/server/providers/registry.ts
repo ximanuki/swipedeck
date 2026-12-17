@@ -18,7 +18,7 @@ import { answerLabelOf, attachmentOnlyCommentText, buildDecisionMessage, checkCl
 import { attachmentView, parseAttachmentIds, resolveAttachmentIds, type ChatAttachmentStore } from "../chat-attachments";
 import { clarifySummary, HistoryStore } from "../history";
 import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot } from "../history-detail";
-import type { HistoryMediaSource, HistoryMediaStore } from "../history-media";
+import { compareHistoryNewestFirst, type HistoryMediaSource, type HistoryMediaStore } from "../history-media";
 import { mergeBots } from "../inbox";
 import type { ChatAttachment } from "../../shared/agent-chat";
 import { REQUEST_ID_RE } from "../../shared/types";
@@ -245,8 +245,9 @@ export class ProviderRegistry {
     if (p.ownsHistory) {
       // The source keeps its own history rows; a receipt still lets the key be confirmed after a restart.
       if (requestId) this.history.addReceipt({ requestId, cardId, action: kind as ActionKind, state: "sent", result });
-      // Its history row id is the card id (`inbox:<id>`).
-      this.keepMedia(cardId, card);
+      // Its history row id is the card id (`inbox:<id>`); its time is the row's own answeredAt, so media
+      // retention orders answers exactly like the history list, even when answers run concurrently.
+      this.keepMedia(cardId, card, p.settledAt?.(cardId));
       return;
     }
     const rec = this.history.add({
@@ -265,7 +266,7 @@ export class ProviderRegistry {
   }
 
   /** Keeps the answered card's media for the history in the background (never delays the answer). */
-  private keepMedia(historyId: string, card: Card | null, answeredAt = Date.now()): void {
+  private keepMedia(historyId: string, card: Card | null, answeredAt: number = Date.now()): void {
     if (!this.historyMedia || !card?.media?.length) return;
     void this.historyMedia.capture({ historyId, agent: card.botName, answeredAt, media: card.media }, this.historyMediaSource);
   }
@@ -469,6 +470,6 @@ export class ProviderRegistry {
     const all = this.history.list(scan);
     for (const p of this.providers) if (p.ownsHistory && p.settledHistory) all.push(...p.settledHistory(scan));
     return all.filter(r => (!agent || r.agent === agent) && (!source || source === r.source))
-      .sort((a, b) => b.answeredAt - a.answeredAt).slice(0, limit).map((r) => this.withMedia(r));
+      .sort(compareHistoryNewestFirst).slice(0, limit).map((r) => this.withMedia(r));
   }
 }

@@ -22,8 +22,17 @@ import type { MediaAsset, MediaKind } from "../shared/types";
 import type { PdfRenderer } from "./pdf-render";
 import { checkStatePath, isInside, MAX_MEDIA_FILE_BYTES, MEDIA_TYPES, parseRange, SECURITY_HEADERS } from "./security";
 
+// ---- Retention settings (all in one place) ---------------------------------
 /** Default number of answered questions per bot whose media is kept. */
 export const HISTORY_MEDIA_KEEP_DEFAULT = 3;
+/**
+ * Total bytes the kept copies may use, across every bot (disk, or memory in memory mode). Same idea
+ * and value as the chat attachments' budget (CHAT_ATTACH_TOTAL_MAX_BYTES, 200 MiB): SWIPEDECK's own
+ * copies in the data dir get a fixed budget, and the oldest go first when it is exceeded. One media
+ * file may be up to MAX_MEDIA_FILE_BYTES (100 MiB), so the budget always fits at least two of the
+ * largest files. Overridable per server (AppOptions.historyMediaTotalMaxBytes), like the chat one.
+ */
+export const HISTORY_MEDIA_TOTAL_MAX_BYTES = 200 * 1024 * 1024;
 /**
  * Upper bound of the setting: the history list never shows more than 100 rows (HISTORY_LIMIT_MAX),
  * so media of older rows could not be reached anyway.
@@ -42,6 +51,17 @@ const KINDS: readonly MediaKind[] = ["image", "video", "svg", "animated-svg", "a
 const COPY_CHUNK = 1024 * 1024;
 /** Entries and expired markers kept: the same bound as the answer history itself (HISTORY_KEEP in history.ts). */
 const EXPIRED_MARKERS_MAX = 500;
+
+/**
+ * Newest first by answeredAt; equal times by history id (descending). The history list
+ * (ProviderRegistry.historyItems) uses the same order, so "the newest N" is the same set in both.
+ */
+export function compareHistoryNewestFirst(a: { answeredAt: number; id?: string; historyId?: string }, b: { answeredAt: number; id?: string; historyId?: string }): number {
+  if (a.answeredAt !== b.answeredAt) return b.answeredAt - a.answeredAt;
+  const x = a.id ?? a.historyId ?? "";
+  const y = b.id ?? b.historyId ?? "";
+  return x < y ? 1 : x > y ? -1 : 0;
+}
 
 /** Same mapping as card-core's mediaKind (kept local: this module has no server-graph imports). */
 function kindOf(mime: string): MediaKind {
@@ -134,6 +154,8 @@ export interface HistoryMediaStoreOptions {
   dir: string | null;
   /** Answered questions per bot that keep media (default: resolveHistoryMediaKeep()). */
   keep?: number;
+  /** Total bytes of kept copies across all bots (default HISTORY_MEDIA_TOTAL_MAX_BYTES). */
+  totalMaxBytes?: number;
   maxBytes?: number;
   log?: (msg: string) => void;
 }
@@ -187,6 +209,7 @@ function validMarker(r: unknown): r is ExpiredMarker {
 export class HistoryMediaStore {
   readonly dir: string | null;
   readonly keep: number;
+  readonly totalMaxBytes: number;
   private realDir: string | null = null;
   private readonly maxBytes: number;
   private readonly log: (msg: string) => void;
@@ -200,14 +223,16 @@ export class HistoryMediaStore {
   constructor(opts: HistoryMediaStoreOptions) {
     this.keep = opts.keep === undefined ? resolveHistoryMediaKeep() : resolveHistoryMediaKeep(opts.keep);
     this.maxBytes = Math.max(1, Math.floor(opts.maxBytes ?? MAX_MEDIA_FILE_BYTES));
+    this.totalMaxBytes = Math.max(1, Math.floor(opts.totalMaxBytes ?? HISTORY_MEDIA_TOTAL_MAX_BYTES));
     this.log = opts.log ?? (() => {});
     this.dir = opts.dir === null ? null : checkStatePath(opts.dir, "history media");
     if (this.dir) {
       this.ensureDir();
       this.load();
       this.sweepOrphans();
-      // A lower keep setting since the last run applies on start.
+      // A lower keep setting (or budget) since the last run applies on start.
       for (const agent of new Set([...this.entries.values()].map((e) => e.agent))) this.enforce(agent, false);
+      this.enforceBudget();
       this.persist();
     }
   }
@@ -247,12 +272,17 @@ export class HistoryMediaStore {
       if (data.v !== 1) throw new Error("unknown index version");
       for (const raw of Array.isArray(data.entries) ? data.entries : []) {
         if (!validEntry(raw)) continue;
-        const items = (raw.items as unknown[]).filter(validItem).filter((it) => it.ref || this.safeStoredPath(it) !== null);
-        if (!items.length) continue;
+        const valid = (raw.items as unknown[]).filter(validItem);
+        const items = valid.filter((it) => it.ref || this.safeStoredPath(it) !== null);
+        if (!items.length) {
+          // Every copy is gone (deleted from outside): the row reads "expired", never silently empty.
+          if (valid.length) this.expired.set(raw.historyId, { historyId: raw.historyId, agent: raw.agent, answeredAt: raw.answeredAt, count: valid.length });
+          continue;
+        }
         this.entries.set(raw.historyId, { historyId: raw.historyId, agent: raw.agent, answeredAt: raw.answeredAt, items: items.map((it) => ({ ...it, name: cleanMediaName(it.name) })) });
       }
-      const markers = (Array.isArray(data.expired) ? data.expired : []).filter(validMarker).sort((a, b) => b.answeredAt - a.answeredAt).slice(0, EXPIRED_MARKERS_MAX);
-      for (const m of markers) if (!this.entries.has(m.historyId)) this.expired.set(m.historyId, { historyId: m.historyId, agent: m.agent, answeredAt: m.answeredAt, count: m.count });
+      const markers = (Array.isArray(data.expired) ? data.expired : []).filter(validMarker).sort(compareHistoryNewestFirst).slice(0, EXPIRED_MARKERS_MAX);
+      for (const m of markers) if (!this.entries.has(m.historyId) && !this.expired.has(m.historyId)) this.expired.set(m.historyId, { historyId: m.historyId, agent: m.agent, answeredAt: m.answeredAt, count: m.count });
     } catch (e) {
       this.log(`[history-media] index unreadable (${(e as Error).message.slice(0, 120)}); starting empty`);
       this.entries.clear();
@@ -288,8 +318,8 @@ export class HistoryMediaStore {
     try {
       const body = {
         v: 1,
-        entries: [...this.entries.values()].sort((a, b) => b.answeredAt - a.answeredAt),
-        expired: [...this.expired.values()].sort((a, b) => b.answeredAt - a.answeredAt),
+        entries: [...this.entries.values()].sort(compareHistoryNewestFirst),
+        expired: [...this.expired.values()].sort(compareHistoryNewestFirst),
       };
       writeIndexAtomic(join(this.realDir, "index.json"), this.realDir, JSON.stringify(body) + "\n");
     } catch (e) {
@@ -316,24 +346,52 @@ export class HistoryMediaStore {
    * Across all bots, no more entries than the history itself keeps rows (500) are ever stored.
    */
   private enforce(agent: string, save = true): void {
-    const mine = [...this.entries.values()].filter((e) => e.agent === agent).sort((a, b) => b.answeredAt - a.answeredAt);
+    const mine = [...this.entries.values()].filter((e) => e.agent === agent).sort(compareHistoryNewestFirst);
     const drop = mine.slice(this.keep);
     if (this.entries.size - drop.length > EXPIRED_MARKERS_MAX) {
       const dropped = new Set(drop.map((e) => e.historyId));
-      const rest = [...this.entries.values()].filter((e) => !dropped.has(e.historyId)).sort((a, b) => b.answeredAt - a.answeredAt);
+      const rest = [...this.entries.values()].filter((e) => !dropped.has(e.historyId)).sort(compareHistoryNewestFirst);
       drop.push(...rest.slice(EXPIRED_MARKERS_MAX));
     }
     if (!drop.length) return;
+    this.expire(drop);
+    if (save) this.persist();
+  }
+
+  /** Deletes the copies of these entries and leaves an "expired" marker for each. */
+  private expire(drop: readonly StoredEntry[], count?: (e: StoredEntry) => number): void {
     for (const e of drop) {
       this.removeItemFiles(e);
       this.entries.delete(e.historyId);
-      this.expired.set(e.historyId, { historyId: e.historyId, agent: e.agent, answeredAt: e.answeredAt, count: e.items.length });
+      this.expired.set(e.historyId, { historyId: e.historyId, agent: e.agent, answeredAt: e.answeredAt, count: count ? count(e) : e.items.length });
     }
     if (this.expired.size > EXPIRED_MARKERS_MAX) {
-      const keepIds = new Set([...this.expired.values()].sort((a, b) => b.answeredAt - a.answeredAt).slice(0, EXPIRED_MARKERS_MAX).map((m) => m.historyId));
+      const keepIds = new Set([...this.expired.values()].sort(compareHistoryNewestFirst).slice(0, EXPIRED_MARKERS_MAX).map((m) => m.historyId));
       for (const id of [...this.expired.keys()]) if (!keepIds.has(id)) this.expired.delete(id);
     }
-    if (save) this.persist();
+  }
+
+  /** Bytes the stored copies use (demo refs are not copies and count 0). */
+  get totalBytes(): number {
+    let sum = 0;
+    for (const e of this.entries.values()) for (const it of e.items) if (!it.ref) sum += it.size;
+    return sum;
+  }
+
+  /** Over the total budget: the oldest answers (across all bots) expire until the copies fit. */
+  private enforceBudget(): void {
+    let total = this.totalBytes;
+    if (total <= this.totalMaxBytes) return;
+    const oldestFirst = [...this.entries.values()].sort(compareHistoryNewestFirst).reverse();
+    const drop: StoredEntry[] = [];
+    for (const e of oldestFirst) {
+      if (total <= this.totalMaxBytes) break;
+      const bytes = e.items.reduce((n, it) => n + (it.ref ? 0 : it.size), 0);
+      if (!bytes) continue;
+      drop.push(e);
+      total -= bytes;
+    }
+    this.expire(drop);
   }
 
   /** Copies one file into the store under a fresh random name. Returns the stored item, or null. */
@@ -390,6 +448,7 @@ export class HistoryMediaStore {
     if (this.keep <= 0 || !rec.media.length || !HISTORY_ID_RE.test(rec.historyId) || this.entries.has(rec.historyId)) return Promise.resolve();
     const job = (async () => {
       const items: StoredItem[] = [];
+      let entryBytes = 0;
       for (const asset of rec.media) {
         try {
           const src = sourceOf(asset);
@@ -402,8 +461,13 @@ export class HistoryMediaStore {
             items.push({ id: randomBytes(16).toString("hex"), name, mime, kind: KINDS.includes(asset.kind) ? asset.kind : "file", ext: "", size: Number.isInteger(asset.bytes) ? asset.bytes! : 0, aspect, ref: src.url });
             continue;
           }
+          // One answer never takes more than the whole budget on its own.
+          if (entryBytes + src.size > this.totalMaxBytes) continue;
           const stored = await this.copyIn(src, name, aspect);
-          if (stored) items.push(stored);
+          if (stored) {
+            items.push(stored);
+            entryBytes += stored.size;
+          }
         } catch (e) {
           this.log(`[history-media] could not keep a media file: ${(e as Error).message.slice(0, 120)}`);
         }
@@ -417,6 +481,7 @@ export class HistoryMediaStore {
       this.entries.set(rec.historyId, { historyId: rec.historyId, agent: rec.agent, answeredAt: rec.answeredAt, items });
       this.expired.delete(rec.historyId);
       this.enforce(rec.agent, false);
+      this.enforceBudget();
       this.persist();
     })();
     const tracked = job.catch((e) => this.log(`[history-media] capture failed: ${(e as Error).message.slice(0, 120)}`));
@@ -445,9 +510,27 @@ export class HistoryMediaStore {
   /** The kept media (or the expired count) of one history row. */
   view(historyId: string): HistoryMediaView {
     const e = this.entries.get(historyId);
-    if (e) return { media: e.items.map((it) => this.publicAsset(it)) };
+    if (e) {
+      // A copy deleted from outside while running is dropped here, so the row never offers a file
+      // that would 404; when none is left the row reads "expired", like after a restart.
+      const present = e.items.filter((it) => this.isPresent(it));
+      if (present.length !== e.items.length) {
+        const before = e.items.length;
+        if (present.length) e.items = present;
+        else this.expire([e], () => before);
+        this.persist();
+      }
+      const kept = this.entries.get(historyId);
+      if (kept) return { media: kept.items.map((it) => this.publicAsset(it)) };
+    }
     const m = this.expired.get(historyId);
     return m ? { mediaExpired: m.count } : {};
+  }
+
+  private isPresent(it: StoredItem): boolean {
+    if (it.ref) return true;
+    if (!this.realDir) return this.memoryBytes.has(it.id);
+    return this.safeStoredPath(it) !== null;
   }
 
   /** Adds `media` / `mediaExpired` to a history row (unchanged when there is nothing to add). */

@@ -334,6 +334,8 @@ export interface AppOptions {
   historyMediaDir?: string | null;
   /** Answered questions per bot that keep media (default: SWIPEDECK_HISTORY_MEDIA_KEEP, else 3). */
   historyMediaKeep?: number;
+  /** Total bytes of kept history media across all bots (default: 200 MiB, like chat attachments). */
+  historyMediaTotalMaxBytes?: number;
   /** Optional total quota cap in bytes for Agent Chat attachments (default: 200 MiB). */
   chatAttachmentsTotalMaxBytes?: number;
   /** Optional max LRU entries for Bot reply local-file attachment registry (default: 512). */
@@ -678,10 +680,10 @@ export function createApp(opts: AppOptions = {}): App {
         : null;
   let historyMedia: HistoryMediaStore;
   try {
-    historyMedia = new HistoryMediaStore({ dir: historyMediaDir, keep: opts.historyMediaKeep, log });
+    historyMedia = new HistoryMediaStore({ dir: historyMediaDir, keep: opts.historyMediaKeep, totalMaxBytes: opts.historyMediaTotalMaxBytes, log });
   } catch (e) {
     log(`[history-media] ${(e as Error).message.slice(0, 200)}; keeping history media in memory`);
-    historyMedia = new HistoryMediaStore({ dir: null, keep: opts.historyMediaKeep, log });
+    historyMedia = new HistoryMediaStore({ dir: null, keep: opts.historyMediaKeep, totalMaxBytes: opts.historyMediaTotalMaxBytes, log });
   }
   const historyMediaSource = (asset: MediaAsset): HistoryMediaSource | null => {
     const url = typeof asset.url === "string" ? asset.url : "";

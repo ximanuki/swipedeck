@@ -411,6 +411,58 @@ async function main(): Promise<void> {
       await closeHistory(page);
     }
 
+    // ---- Missing copies (P2-3): deleted from outside -> the same quiet "expired" note; a copy that fails
+    // to load in the browser leaves the strip and the fullscreen list; never a broken image anywhere.
+    const storeDir = join(tmp, "history-media");
+    const pixel2 = row(pixel[1]!.id).media![0]!;
+    rmSync(join(storeDir, `${pixel2.id}.png`)); // removed on disk while the server runs
+    const chartSvg = row(chart.id).media!.find((m) => m.kind === "svg")!;
+    const pixel3 = row(pixel[2]!.id).media![0]!;
+    // The browser fails to load these two (as if the copy vanished after the list was fetched).
+    await page.route((u) => u.pathname === pixel3.url || u.pathname === chartSvg.url, (r) => r.fulfill({ status: 404, body: "" }));
+    await page.goto(`${baseUrl}/?design=standard`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("body[data-ready] #card:visible");
+    await setScheme(page, "light");
+    await openHistory(page);
+    await page.waitForSelector(`#historyList [data-testid="history-media-expired-inbox:${pixel[2]!.id}"]`);
+    await page.waitForFunction((id) => document.querySelectorAll(`#historyList [data-testid="history-inbox:${id}"] .hm-thumb`).length === 1, chart.id);
+    const missing = await page.evaluate((ids) => {
+      const q = (id: string) => document.querySelector(`#historyList [data-testid="history-inbox:${id}"]`)!;
+      return {
+        row2: q(ids.p2).querySelector(".hm-expired")?.textContent ?? "",
+        row3: q(ids.p3).querySelector(".hm-expired")?.textContent ?? "",
+        row4: q(ids.p4).querySelectorAll(".hm-thumb img").length,
+        chartKinds: [...q(ids.chart).querySelectorAll(".hm-thumb")].map((b) => b.className),
+        broken: [...document.querySelectorAll<HTMLImageElement>("#historyList img")].filter((i) => i.complete && i.naturalWidth === 0).length,
+      };
+    }, { p2: pixel[1]!.id, p3: pixel[2]!.id, p4: pixel[3]!.id, chart: chart.id });
+    assert.equal(missing.row2, "メディアは保存期間切れ", "a copy deleted on disk reads as expired");
+    assert.equal(missing.row3, "メディアは保存期間切れ", "a thumbnail that cannot load reads as expired");
+    assert.equal(missing.row4, 1, "untouched rows keep their picture");
+    assert.deepEqual(missing.chartKinds, ["hm-thumb kind-audio"], "the failed SVG tile left the strip");
+    assert.equal(missing.broken, 0, "no broken image in the history list");
+    const s6 = saveCleanPng(join(SHOTS, "hm06-missing-copies-mobile-light.png"), await page.screenshot({ type: "png" }));
+    assert.deepEqual(s6, { width: 824, height: 1830 });
+    // The remaining tile opens the viewer with only what is still shown (no broken image in its strip).
+    await page.locator(`[data-testid="history-media-open-inbox:${chart.id}-1"]`).first().tap();
+    await page.waitForSelector("#fs:not([hidden])");
+    await sleep(200);
+    const fsMissing = await page.evaluate(() => ({
+      title: document.getElementById("fsTitle")?.textContent ?? "",
+      thumbs: document.querySelectorAll("#fs .fs-thumb").length,
+      broken: [...document.querySelectorAll<HTMLImageElement>("#fs img")].filter((i) => i.complete && i.naturalWidth === 0).length,
+    }));
+    assert.equal(fsMissing.title, "memo.wav");
+    assert.equal(fsMissing.thumbs, 0, "a single remaining piece needs no strip");
+    assert.equal(fsMissing.broken, 0, "no broken image in the viewer");
+    await page.locator("#fsClose").tap();
+    await page.waitForSelector("#fs[hidden]", { state: "hidden" });
+    await page.unrouteAll();
+    const apiAfter = (await (await fetch(`${baseUrl}/api/history?limit=20`, { headers: { "x-swipedeck-token": app.token } })).json()) as HistoryResponse;
+    const after = apiAfter.items.find((r) => r.id === `inbox:${pixel[1]!.id}`)!;
+    assert.equal(after.media, undefined);
+    assert.equal(after.mediaExpired, 1, "the API marks the deleted copy's row expired");
+
     assert.deepEqual(pageErrors, [], `page errors: ${pageErrors.join("; ")}`);
     await ctx.close();
 

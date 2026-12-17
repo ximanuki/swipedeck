@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import {
   cleanMediaName,
+  compareHistoryNewestFirst,
   HISTORY_MEDIA_KEEP_DEFAULT,
+  HISTORY_MEDIA_TOTAL_MAX_BYTES,
   HistoryMediaStore,
   resolveHistoryMediaKeep,
   serveHistoryMedia,
@@ -176,6 +178,85 @@ describe("HistoryMediaStore", () => {
     expect(store.view("orca:g2").media?.length).toBe(1);
   });
 
+  test("answers captured out of order keep the newest 3 by answer time; equal times break ties like the history list", async () => {
+    const tmp = makeTmp();
+    const src = writeSource(tmp, "o.png");
+    const store = new HistoryMediaStore({ dir: join(tmp, "hm"), keep: 3 });
+    // Newest answer's copy finishes first, the oldest last (slow disk / concurrent answers).
+    for (const i of [5, 4, 2, 3, 1]) {
+      await store.capture({ historyId: `inbox:${String(i).repeat(24)}`, agent: "DemoBot", answeredAt: 1000 + i, media: [asset("o.png")] }, () => fileSource(src));
+    }
+    const kept = [1, 2, 3, 4, 5].filter((i) => store.view(`inbox:${String(i).repeat(24)}`).media?.length);
+    expect(kept).toEqual([3, 4, 5]);
+    // Five answers in the same millisecond, captured concurrently in shuffled order.
+    const same = new HistoryMediaStore({ dir: join(tmp, "hm2"), keep: 3 });
+    const ids = ["a", "b", "c", "d", "e"].map((c) => `inbox:${c.repeat(24)}`);
+    await Promise.all(["c", "e", "a", "d", "b"].map((c) => same.capture({ historyId: `inbox:${c.repeat(24)}`, agent: "DemoBot", answeredAt: 7000, media: [asset("o.png")] }, () => fileSource(src))));
+    const listOrder = ids.map((id) => ({ id, answeredAt: 7000 })).sort(compareHistoryNewestFirst).map((r) => r.id);
+    expect(listOrder.slice(0, 3)).toEqual([ids[4]!, ids[3]!, ids[2]!]);
+    for (const id of listOrder.slice(0, 3)) expect(same.view(id).media?.length).toBe(1);
+    for (const id of listOrder.slice(3)) expect(same.view(id)).toEqual({ mediaExpired: 1 });
+  });
+
+  test("total budget: defaults to 200 MiB like chat attachments; the oldest answers across bots expire first", async () => {
+    expect(HISTORY_MEDIA_TOTAL_MAX_BYTES).toBe(200 * 1024 * 1024);
+    expect(new HistoryMediaStore({ dir: null, keep: 3 }).totalMaxBytes).toBe(200 * 1024 * 1024);
+    const tmp = makeTmp();
+    const dir = join(tmp, "hm");
+    const src = writeSource(tmp, "b.png");
+    const one = PNG.byteLength;
+    const store = new HistoryMediaStore({ dir, keep: 3, totalMaxBytes: one * 3 });
+    await store.capture({ historyId: "orca:b1", agent: "BotA", answeredAt: 1, media: [asset("b.png")] }, () => fileSource(src));
+    await store.capture({ historyId: "orca:b2", agent: "BotB", answeredAt: 2, media: [asset("b.png")] }, () => fileSource(src));
+    await store.capture({ historyId: "orca:b3", agent: "BotA", answeredAt: 3, media: [asset("b.png")] }, () => fileSource(src));
+    expect(store.totalBytes).toBe(one * 3);
+    // Two more pieces from another bot push the total over: the two oldest answers (BotA, BotB) expire.
+    await store.capture({ historyId: "orca:b4", agent: "BotC", answeredAt: 4, media: [asset("b.png"), asset("b2.png")] }, () => fileSource(src));
+    expect(store.view("orca:b1")).toEqual({ mediaExpired: 1 });
+    expect(store.view("orca:b2")).toEqual({ mediaExpired: 1 });
+    expect(store.view("orca:b3").media?.length).toBe(1);
+    expect(store.view("orca:b4").media?.length).toBe(2);
+    expect(store.totalBytes).toBeLessThanOrEqual(one * 3);
+    expect(readdirSync(dir).filter((n) => n.endsWith(".png")).length).toBe(3);
+    // One answer alone never goes over the budget: pieces that do not fit are skipped.
+    const small = new HistoryMediaStore({ dir: null, keep: 3, totalMaxBytes: one * 2 });
+    await small.capture({ historyId: "orca:big3", agent: "BotA", answeredAt: 1, media: [asset("1.png"), asset("2.png"), asset("3.png")] }, () => fileSource(src));
+    expect(small.view("orca:big3").media?.length).toBe(2);
+    expect(small.totalBytes).toBe(one * 2);
+    // A lower budget on restart applies at once.
+    const reopened = new HistoryMediaStore({ dir, keep: 3, totalMaxBytes: one * 2 });
+    expect(reopened.view("orca:b3")).toEqual({ mediaExpired: 1 });
+    expect(reopened.view("orca:b4").media?.length).toBe(2);
+  });
+
+  test("copies deleted from outside read as expired (after a restart and while running), never as broken media", async () => {
+    const tmp = makeTmp();
+    const dir = join(tmp, "hm");
+    const src = writeSource(tmp, "g.png");
+    const store = new HistoryMediaStore({ dir, keep: 3 });
+    await store.capture({ historyId: "orca:gone", agent: "DemoBot", answeredAt: 1, media: [asset("g1.png"), asset("g2.png")] }, () => fileSource(src));
+    await store.capture({ historyId: "orca:half", agent: "DemoBot", answeredAt: 2, media: [asset("h1.png"), asset("h2.png")] }, () => fileSource(src));
+    await store.capture({ historyId: "orca:live", agent: "DemoBot", answeredAt: 3, media: [asset("l.png")] }, () => fileSource(src));
+    const fileOf = (id: string) => join(dir, `${id}.png`);
+    for (const m of store.view("orca:gone").media!) unlinkSync(fileOf(m.id));
+    // Restart: the row whose copies are all gone shows the expired note (count = its pieces).
+    const reopened = new HistoryMediaStore({ dir, keep: 3 });
+    expect(reopened.view("orca:gone")).toEqual({ mediaExpired: 2 });
+    expect(reopened.view("orca:half").media?.length).toBe(2);
+    expect(JSON.parse(readFileSync(join(dir, "index.json"), "utf8")).expired.map((m: { historyId: string }) => m.historyId)).toContain("orca:gone");
+    // While running: one piece gone -> only the other is offered; the last one gone -> expired.
+    const half = reopened.view("orca:half").media!;
+    unlinkSync(fileOf(half[0]!.id));
+    expect(reopened.view("orca:half").media!.map((m) => m.id)).toEqual([half[1]!.id]);
+    expect(reopened.resolve(half[0]!.id)).toBeNull();
+    unlinkSync(fileOf(half[1]!.id));
+    // The count is what the row last offered (1 piece), the same number a restart would read.
+    expect(reopened.view("orca:half")).toEqual({ mediaExpired: 1 });
+    expect(reopened.decorate({ id: "orca:half" })).toEqual({ id: "orca:half", mediaExpired: 1 });
+    expect(reopened.view("orca:live").media?.length).toBe(1);
+    expect(new HistoryMediaStore({ dir, keep: 3 }).view("orca:half")).toEqual({ mediaExpired: 1 });
+  });
+
   test("serves with non-executing headers, ranges and 404 for unknown ids", async () => {
     const tmp = makeTmp();
     const store = new HistoryMediaStore({ dir: join(tmp, "hm"), keep: 3 });
@@ -291,6 +372,32 @@ describe("answer history API (Item #445)", () => {
     expect((await post(app, `/api/history-media/${"0".repeat(32)}`, {})).status).toBe(405);
   });
 
+  test("concurrent answers: the media kept are exactly the newest 3 rows of the history list", async () => {
+    for (let round = 0; round < 4; round++) {
+      const tmp = makeTmp();
+      const app = makeApp(tmp);
+      const asks = [];
+      for (let i = 1; i <= 5; i++) asks.push(await ask(app, `Parallel ${round}-${i}`, [{ path: writeSource(tmp, `par-${i}.png`), name: `par-${i}.png` }]));
+      await get(app, "/api/queue");
+      const results = await Promise.all(
+        asks.map((a) => post(app, "/api/decide", { cardId: a.cardId, botName: "PixelBot", itemNumber: a.itemNumber, direction: "right", mode: "live", confirmLive: true })),
+      );
+      for (const r of results) expect(r.status).toBe(200);
+      await app.providerRegistry.historyMedia!.whenIdle();
+      const list = (await (await get(app, "/api/history?limit=10&agent=PixelBot")).json()) as HistoryResponse;
+      expect(list.items.length).toBe(5);
+      expect(list.items.slice(0, 3).map((r) => r.media?.length ?? 0)).toEqual([1, 1, 1]);
+      for (const r of list.items.slice(3)) {
+        expect(r.media).toBeUndefined();
+        expect(r.mediaExpired).toBe(1);
+      }
+      // The store orders by the row's own answer time, not by when its copy finished.
+      const index = JSON.parse(readFileSync(join(tmp, "history-media", "index.json"), "utf8")) as { entries: Array<{ historyId: string; answeredAt: number }> };
+      const rowTime = new Map(list.items.map((r) => [r.id, r.answeredAt]));
+      for (const e of index.entries) expect(e.answeredAt).toBe(rowTime.get(e.historyId)!);
+    }
+  });
+
   test("historyMediaKeep: 0 keeps nothing and rows stay text only", async () => {
     const tmp = makeTmp();
     const app = makeApp(tmp, 0);
@@ -337,6 +444,43 @@ describe("history row thumbnails (client, Item #445)", () => {
       expect(expired.textContent).toBe("メディアは保存期間切れ");
       expect(expired.querySelector("img")).toBeNull();
       expect(renderHistoryMedia({ id: "inbox:z" }, () => {})).toBeNull();
+    } finally {
+      dom.restore();
+    }
+  });
+  test("a tile whose file is gone leaves the strip and the fullscreen list; none left -> the expired note", async () => {
+    const { installMiniDom, MiniEvent } = await import("./helpers/mini-dom");
+    const dom = installMiniDom({ language: "ja-JP" });
+    try {
+      const { setLocale, resetLocaleForTests } = await import("../../src/client/i18n");
+      const { renderHistoryMedia } = await import("../../src/client/history-media");
+      resetLocaleForTests();
+      setLocale("ja", { persist: false });
+      const ids = ["c", "d", "e"].map((c) => c.repeat(32));
+      const media: MediaAsset[] = ids.map((id, i) => ({ id, kind: "image", name: `f${i}.png`, aspect: 1, url: `/api/history-media/${id}` }));
+      const opened: Array<[string[], number]> = [];
+      const host = document.createElement("div");
+      const strip = renderHistoryMedia({ id: "inbox:w", media }, (assets, idx) => opened.push([assets.map((a) => a.name), idx]))!;
+      host.appendChild(strip);
+      const imgs = strip.querySelectorAll("img") as unknown as Array<{ dispatchEvent(e: Event): boolean }>;
+      const fire = (img: { dispatchEvent(e: Event): boolean }) => img.dispatchEvent(new MiniEvent("error") as unknown as Event);
+      fire(imgs[1]!);
+      let buttons = strip.querySelectorAll("button.hm-thumb") as unknown as HTMLButtonElement[];
+      expect(buttons.length).toBe(2);
+      expect(buttons[1]!.getAttribute("aria-label")).toContain("2/2 f2.png");
+      buttons[1]!.click();
+      expect(opened).toEqual([[["f0.png", "f2.png"], 1]]);
+      fire(imgs[0]!);
+      fire(imgs[2]!);
+      expect(host.querySelector(".hm-strip")).toBeNull();
+      expect(host.querySelector('[data-testid="history-media-expired-inbox:w"]')?.textContent).toBe("メディアは保存期間切れ");
+      expect(host.querySelector("img")).toBeNull();
+      // A PDF whose page preview fails keeps an icon tile (the document itself can still open).
+      const pdfStrip = renderHistoryMedia({ id: "inbox:p", media: [{ id: ids[0]!, kind: "pdf", name: "s.pdf", aspect: 0.7, url: `/api/history-media/${ids[0]}` }] }, () => {})!;
+      const pdfImg = pdfStrip.querySelector("img") as unknown as { dispatchEvent(e: Event): boolean } | null;
+      if (pdfImg) fire(pdfImg);
+      expect(pdfStrip.querySelectorAll("button.hm-thumb").length).toBe(1);
+      expect(pdfStrip.querySelector("img")).toBeNull();
     } finally {
       dom.restore();
     }
