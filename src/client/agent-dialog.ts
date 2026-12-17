@@ -17,6 +17,7 @@ import {
 import { copyChatQuote, makeChatQuote, restoredQuoteFor } from "../shared/chat-quote";
 import { resolveBotMotion, type RailMotionKind } from "../shared/rail-motion";
 import {
+  agentUnreadCount,
   isChannelUnread,
   latestMessageAt,
   type ChatUnreadSummary,
@@ -30,6 +31,8 @@ import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { createMessageMenu, type MenuAction } from "./chat-message-menu";
 import { createQuoteJumper, paintReplyBar, renderQuoteFrame, type QuoteLabels } from "./chat-quote-view";
+import { bindFeedBotSwipe } from "./chat-swipe";
+import { snapshotAgentOrder } from "./chat-swipe-model";
 import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
@@ -58,6 +61,8 @@ interface DialogOptions {
   onHistorySync?: () => void;
   onMarkChannelRead?: (channelKey: string, readAt?: number) => void;
   onChatActivity?: (agent: string) => void;
+  getOrderedAgents?: () => string[];
+  initialChannelForAgent?: (agent: string) => string | undefined;
   openHistoryDetail?: (record: HistoryRecord, onClosed: () => void) => void;
 }
 const text = (cls: string, value: string) => {
@@ -296,6 +301,10 @@ export function initAgentDialog(d: DialogOptions) {
   let lastWorkerListSig = "";
   /** Unread arrival divider ("ここから新着 N件") for the channel just entered with unread replies. */
   let newDivider: { channelKey: string; count: number } | null = null;
+  /** Top-rail bot order snapshotted when #agentDialog opens; fixed until the dialog closes. */
+  let agentOrderSnapshot: string[] = [];
+  /** Pending horizontal slide direction for the next feed paint after a swipe switch. */
+  let pendingFeedSlideStep: -1 | 1 | 0 = 0;
   const setRevalidating = (active: boolean) => {
     if (active) {
       dialog.dataset.revalidating = "true";
@@ -820,6 +829,11 @@ export function initAgentDialog(d: DialogOptions) {
     settleRecentFold(feed);
     if (replyViews) restoreReplyViews(feed, replyViews);
     feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
+    if (pendingFeedSlideStep !== 0) {
+      const slideStep = pendingFeedSlideStep;
+      pendingFeedSlideStep = 0;
+      if (!history) feedSwipe.animateIn(slideStep);
+    }
     menu.afterPaint();
     jumper.afterPaint();
   };
@@ -932,6 +946,7 @@ export function initAgentDialog(d: DialogOptions) {
       } else if (newDivider?.channelKey !== channelKey) {
         newDivider = null;
       }
+      if (ctx.swipeStep) pendingFeedSlideStep = ctx.swipeStep;
       syncHistoryChrome();
       void read(channelKey);
     },
@@ -1045,6 +1060,7 @@ export function initAgentDialog(d: DialogOptions) {
       if (generation !== version || !dialog.open) return;
       setStatus(t("chat.failed"), true);
       if (!background && !swrHit) {
+        pendingFeedSlideStep = 0;
         switcher.hide();
         // An older answer-only server can still show the selected agent's records.
         try {
@@ -1252,9 +1268,58 @@ export function initAgentDialog(d: DialogOptions) {
     });
   }
 
+  function switchAgent(nextAgent: string, step: -1 | 1) {
+    if (!dialog.open || !origin || origin.agent === nextAgent) return;
+    keep();
+    ++generation;
+    clearTimeout(timer);
+    fetching = false;
+    peek = false;
+    menu.close(false);
+    menu.endSelect(false);
+    switcher.hide();
+    attachments.closeTextPreview();
+    attachments.clearDragState();
+    jumper.clear();
+    paintHeld = false;
+    paintedMessages.clear();
+    data = undefined;
+    lastFeed = "";
+    recentOpenKey = "";
+    history = false;
+    unseenWhileInHistory = false;
+    workerDetailsOpen = false;
+    lastBannerIconKind = "";
+    lastFaceRingKind = "";
+    lastWorkerListSig = "";
+    workerBar.hidden = true;
+    workerList.hidden = true;
+    workerList.replaceChildren();
+    delete dialog.dataset.offlineExternal;
+    delete dialog.dataset.busy;
+    setRevalidating(false);
+    setStatus("");
+    draft.disabled = false;
+    $("agentInput").classList.remove("is-offline-readonly");
+    paintReplyBar({ bar: replyBar, head: replyHead, snippet: replySnippet }, null);
+    d.onChatActivity?.(nextAgent);
+    origin = { agent: nextAgent };
+    const nextInitialChannel = viewing === "live" ? d.initialChannelForAgent?.(nextAgent) : undefined;
+    const initUnread = nextInitialChannel ? d.getUnread?.()?.byChannel[nextInitialChannel]?.unreadCount ?? 0 : 0;
+    newDivider = nextInitialChannel && initUnread > 0 ? { channelKey: nextInitialChannel, count: initUnread } : null;
+    $("agentName").textContent = resolveAgentDisplayName(nextAgent);
+    $("agentFace").replaceChildren(avatarImg(nextAgent, "thread-face"));
+    syncHistoryChrome();
+    syncCount();
+    pendingFeedSlideStep = step;
+    void read(nextInitialChannel);
+  }
+
   function open(agent: string, card?: Card, initialChannel?: string, opts: { peek?: boolean } = {}) {
     if (dialog.open) return;
     peek = opts.peek === true;
+    agentOrderSnapshot = snapshotAgentOrder(d.getOrderedAgents?.() ?? [], agent);
+    pendingFeedSlideStep = 0;
     d.onChatActivity?.(agent);
     origin = {agent,cardId:card?.id,eventId:card?.eventId};
     history = false;
@@ -1269,6 +1334,7 @@ export function initAgentDialog(d: DialogOptions) {
     $("agentName").textContent = resolveAgentDisplayName(agent);
     $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
     headerPull.reset();
+    feedSwipe.reset();
     syncHistoryChrome();
     markBackdropOpened(dialog);
     dialog.showModal();
@@ -1368,6 +1434,26 @@ export function initAgentDialog(d: DialogOptions) {
     onDismiss: () => dialog.close(),
     isBlocked: () => suspended || menu.isOpen() || switcher.isOpen(),
   });
+  const feedSwipe = bindFeedBotSwipe({
+    dialog,
+    feed,
+    hint: $("agentSwipeHint"),
+    getAgents: () => agentOrderSnapshot,
+    getCurrentAgent: () => origin?.agent ?? null,
+    getUnreadCount: (agent) => (viewing === "live" ? agentUnreadCount(d.getUnread?.(), agent) : 0),
+    isBlocked: (event) =>
+      !dialog.open ||
+      suspended ||
+      history ||
+      menu.isOpen() ||
+      menu.isSelecting() ||
+      menu.wasDismissedBy(event) ||
+      switcher.isOpen() ||
+      !$("chatTextPreview").hidden,
+    onLock: () => menu.cancelPress(),
+    onSwitch: (nextAgent, step) => switchAgent(nextAgent, step),
+    haptic: () => d.haptic?.(),
+  });
   // The owner touching or typing in a conversation opened by a link counts as reading it.
   const endPeek = () => {
     if (!peek || !dialog.open) return;
@@ -1403,6 +1489,9 @@ export function initAgentDialog(d: DialogOptions) {
     historyBar.hidden = true;
     draft.value = "";
     newDivider = null;
+    agentOrderSnapshot = [];
+    pendingFeedSlideStep = 0;
+    feedSwipe.reset();
     switcher.hide();
     paintReplyBar({ bar: replyBar, head: replyHead, snippet: replySnippet }, null);
     jumper.clear();
