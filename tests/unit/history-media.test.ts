@@ -10,9 +10,11 @@ import {
   cleanMediaName,
   compareHistoryNewestFirst,
   HISTORY_MEDIA_KEEP_DEFAULT,
+  HISTORY_MEDIA_KEEP_GLOBAL_DEFAULT,
   HISTORY_MEDIA_TOTAL_MAX_BYTES,
   HistoryMediaStore,
   resolveHistoryMediaKeep,
+  resolveHistoryMediaKeepGlobal,
   serveHistoryMedia,
   type HistoryMediaSource,
 } from "../../src/server/history-media";
@@ -49,9 +51,10 @@ function asset(name: string, url = "/api/media/" + "a".repeat(32)): MediaAsset {
   return { id: "a".repeat(32), kind: "image", name, aspect: 16 / 9, mime: "image/png", url };
 }
 
-describe("resolveHistoryMediaKeep (the single retention setting)", () => {
-  test("defaults to 3 and accepts integers 0..100 only", () => {
+describe("resolveHistoryMediaKeep / resolveHistoryMediaKeepGlobal (retention settings)", () => {
+  test("defaults to 3 per bot / 10 global and accepts integers 0..100 only", () => {
     expect(HISTORY_MEDIA_KEEP_DEFAULT).toBe(3);
+    expect(HISTORY_MEDIA_KEEP_GLOBAL_DEFAULT).toBe(10);
     expect(resolveHistoryMediaKeep(undefined)).toBe(3);
     expect(resolveHistoryMediaKeep("")).toBe(3);
     expect(resolveHistoryMediaKeep("2")).toBe(2);
@@ -61,6 +64,44 @@ describe("resolveHistoryMediaKeep (the single retention setting)", () => {
     for (const bad of ["101", "-1", "1.5", "abc", "3; rm -rf", "1e3"]) expect(resolveHistoryMediaKeep(bad)).toBe(3);
     expect(resolveHistoryMediaKeep(4)).toBe(4);
     expect(resolveHistoryMediaKeep(2.5)).toBe(3);
+
+    expect(resolveHistoryMediaKeepGlobal(undefined)).toBe(10);
+    expect(resolveHistoryMediaKeepGlobal("")).toBe(10);
+    expect(resolveHistoryMediaKeepGlobal("7")).toBe(7);
+    expect(resolveHistoryMediaKeepGlobal(" 12 ")).toBe(12);
+    expect(resolveHistoryMediaKeepGlobal("0")).toBe(0);
+    expect(resolveHistoryMediaKeepGlobal("100")).toBe(100);
+    for (const bad of ["101", "-1", "1.5", "abc", "10; rm -rf", "1e3"]) expect(resolveHistoryMediaKeepGlobal(bad)).toBe(10);
+    expect(resolveHistoryMediaKeepGlobal(15)).toBe(15);
+    expect(resolveHistoryMediaKeepGlobal(2.5)).toBe(10);
+  });
+
+  test("backward compat: keep=0 with keepGlobal unset resolves keepGlobal=0; explicit keepGlobal overrides", () => {
+    expect(resolveHistoryMediaKeepGlobal(undefined, 0)).toBe(0);
+    expect(resolveHistoryMediaKeepGlobal("", 0)).toBe(0);
+    expect(resolveHistoryMediaKeepGlobal("5", 0)).toBe(5);
+    expect(resolveHistoryMediaKeepGlobal(5, 0)).toBe(5);
+    expect(resolveHistoryMediaKeepGlobal("0", 3)).toBe(0);
+
+    const prevKeep = process.env.SWIPEDECK_HISTORY_MEDIA_KEEP;
+    const prevGlobal = process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL;
+    try {
+      process.env.SWIPEDECK_HISTORY_MEDIA_KEEP = "0";
+      delete process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL;
+      const off = new HistoryMediaStore({ dir: null });
+      expect(off.keep).toBe(0);
+      expect(off.keepGlobal).toBe(0);
+
+      process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL = "5";
+      const override = new HistoryMediaStore({ dir: null });
+      expect(override.keep).toBe(0);
+      expect(override.keepGlobal).toBe(5);
+    } finally {
+      if (prevKeep === undefined) delete process.env.SWIPEDECK_HISTORY_MEDIA_KEEP;
+      else process.env.SWIPEDECK_HISTORY_MEDIA_KEEP = prevKeep;
+      if (prevGlobal === undefined) delete process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL;
+      else process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL = prevGlobal;
+    }
   });
 
   test("display names lose control characters and are bounded", () => {
@@ -71,57 +112,111 @@ describe("resolveHistoryMediaKeep (the single retention setting)", () => {
 });
 
 describe("HistoryMediaStore", () => {
-  test("keeps the newest 3 answers per bot, deletes older files, and marks them expired", async () => {
+  test("same bot 12 answers: keeps newest 10 globally, deletes 11th & 12th and marks them expired", async () => {
     const tmp = makeTmp();
     const dir = join(tmp, "history-media");
-    const store = new HistoryMediaStore({ dir, keep: 3 });
-    const files: string[] = [];
-    for (let i = 1; i <= 4; i++) {
+    const store = new HistoryMediaStore({ dir });
+    expect(store.keep).toBe(3);
+    expect(store.keepGlobal).toBe(10);
+    const firstTwoFiles: string[] = [];
+    for (let i = 1; i <= 12; i++) {
       const src = writeSource(tmp, `shot-${i}.png`);
       await store.capture({ historyId: `orca:${i}`, agent: "DemoBot", answeredAt: 1000 + i, media: [asset(`shot-${i}.png`)] }, () => fileSource(src));
-      files.push(...readdirSync(dir).filter((n) => n.endsWith(".png")));
+      if (i <= 2) {
+        const id = store.view(`orca:${i}`).media![0]!.id;
+        firstTwoFiles.push(`${id}.png`);
+      }
     }
-    await store.capture({ historyId: "orca:other", agent: "OtherBot", answeredAt: 500, media: [asset("other.png")] }, () => fileSource(writeSource(tmp, "other.png")));
 
     expect(store.view("orca:1")).toEqual({ mediaExpired: 1 });
-    for (const id of ["orca:2", "orca:3", "orca:4", "orca:other"]) {
-      const v = store.view(id);
+    expect(store.view("orca:2")).toEqual({ mediaExpired: 1 });
+    for (let i = 3; i <= 12; i++) {
+      const v = store.view(`orca:${i}`);
       expect(v.media?.length).toBe(1);
       expect(v.media![0]!.url).toMatch(/^\/api\/history-media\/[0-9a-f]{32}$/);
     }
-    // Only 4 copies left on disk (3 for DemoBot + 1 for OtherBot), random 32-hex names, never the bot's names.
+    // Only 10 copies left on disk, random 32-hex names, never the bot's names.
     const onDisk = readdirSync(dir).filter((n) => n !== "index.json");
-    expect(onDisk.length).toBe(4);
+    expect(onDisk.length).toBe(10);
     for (const n of onDisk) expect(n).toMatch(/^[0-9a-f]{32}\.png$/);
     expect(onDisk.some((n) => n.includes("shot"))).toBe(false);
     // Permissions: directory 0700, files 0600.
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     for (const n of onDisk) expect(statSync(join(dir, n)).mode & 0o777).toBe(0o600);
-    // The first answer's copy is gone and can no longer be resolved.
-    const firstId = files[0]!.replace(/\.png$/, "");
-    expect(store.resolve(firstId)).toBeNull();
-    expect(existsSync(join(dir, files[0]!))).toBe(false);
+    // The 11th & 12th (oldest 2) copies are gone and can no longer be resolved.
+    for (const f of firstTwoFiles) {
+      expect(store.resolve(f.replace(/\.png$/, ""))).toBeNull();
+      expect(existsSync(join(dir, f))).toBe(false);
+    }
     // The original files are never touched.
     expect(existsSync(join(tmp, "shot-1.png"))).toBe(true);
   });
 
-  test("survives a restart, removes orphan copies, and applies a lower keep setting", async () => {
+  test("union rule: with 10 newer answers on Bot A, older Bot B keeps its newest 3 and only Bot B's 4th expires", async () => {
     const tmp = makeTmp();
     const dir = join(tmp, "history-media");
-    const store = new HistoryMediaStore({ dir, keep: 3 });
-    for (let i = 1; i <= 3; i++) {
-      const src = writeSource(tmp, `p${i}.png`);
-      await store.capture({ historyId: `inbox:${String(i).repeat(24)}`, agent: "DemoBot", answeredAt: i, media: [asset("p.png")] }, () => fileSource(src));
+    const store = new HistoryMediaStore({ dir });
+    // Bot B answers 4 times first (older than all of Bot A).
+    for (let i = 1; i <= 4; i++) {
+      const src = writeSource(tmp, `b-${i}.png`);
+      await store.capture({ historyId: `orca:b${i}`, agent: "BotB", answeredAt: 100 + i, media: [asset(`b-${i}.png`)] }, () => fileSource(src));
+    }
+    // Bot A then answers 10 times (fills global newest 10).
+    for (let i = 1; i <= 10; i++) {
+      const src = writeSource(tmp, `a-${i}.png`);
+      await store.capture({ historyId: `orca:a${i}`, agent: "BotA", answeredAt: 200 + i, media: [asset(`a-${i}.png`)] }, () => fileSource(src));
+    }
+
+    // All 10 of Bot A stay (global 10), newest 3 of Bot B stay (per-bot 3), only b1 expires.
+    expect(store.size).toBe(13);
+    for (let i = 1; i <= 10; i++) expect(store.view(`orca:a${i}`).media?.length).toBe(1);
+    expect(store.view("orca:b1")).toEqual({ mediaExpired: 1 });
+    for (const id of ["orca:b2", "orca:b3", "orca:b4"]) expect(store.view(id).media?.length).toBe(1);
+    expect(readdirSync(dir).filter((n) => n.endsWith(".png")).length).toBe(13);
+
+    // One newer answer on Bot C pushes Bot A's oldest (a1) out of global 10; since a1 is also
+    // outside Bot A's newest 3 (a8..a10), a1 expires immediately.
+    const srcC = writeSource(tmp, "c-1.png");
+    await store.capture({ historyId: "orca:c1", agent: "BotC", answeredAt: 300, media: [asset("c-1.png")] }, () => fileSource(srcC));
+    expect(store.view("orca:a1")).toEqual({ mediaExpired: 1 });
+    expect(store.view("orca:a2").media?.length).toBe(1);
+    expect(store.view("orca:c1").media?.length).toBe(1);
+    for (const id of ["orca:b2", "orca:b3", "orca:b4"]) expect(store.view(id).media?.length).toBe(1);
+    expect(store.size).toBe(13);
+  });
+
+  test("survives a restart, preserves union rule on load(), removes orphan copies, and applies lower keep settings", async () => {
+    const tmp = makeTmp();
+    const dir = join(tmp, "history-media");
+    const store = new HistoryMediaStore({ dir, keep: 3, keepGlobal: 10 });
+    for (let i = 1; i <= 4; i++) {
+      const src = writeSource(tmp, `rb-${i}.png`);
+      await store.capture({ historyId: `inbox:b${String(i).repeat(23)}`, agent: "BotB", answeredAt: 100 + i, media: [asset("p.png")] }, () => fileSource(src));
+    }
+    for (let i = 1; i <= 10; i++) {
+      const src = writeSource(tmp, `ra-${i}.png`);
+      await store.capture({ historyId: `inbox:a${String(i).padStart(2, "0")}${"0".repeat(21)}`, agent: "BotA", answeredAt: 200 + i, media: [asset("p.png")] }, () => fileSource(src));
     }
     writeFileSync(join(dir, `${"f".repeat(32)}.png`), PNG); // orphan copy
     writeFileSync(join(dir, "keep-me.txt"), "not ours"); // unknown names are never deleted
-    const reopened = new HistoryMediaStore({ dir, keep: 2 });
-    expect(reopened.size).toBe(2);
-    expect(reopened.view(`inbox:${"1".repeat(24)}`)).toEqual({ mediaExpired: 1 });
-    expect(reopened.view(`inbox:${"3".repeat(24)}`).media?.length).toBe(1);
+
+    // Restart with the same defaults: union set (10 BotA + 3 BotB) stays intact, orphan removed.
+    const same = new HistoryMediaStore({ dir });
+    expect(same.size).toBe(13);
+    expect(same.view(`inbox:b${"1".repeat(23)}`)).toEqual({ mediaExpired: 1 });
+    expect(same.view(`inbox:b${"2".repeat(23)}`).media?.length).toBe(1);
+    expect(same.view(`inbox:a01${"0".repeat(21)}`).media?.length).toBe(1);
     expect(existsSync(join(dir, `${"f".repeat(32)}.png`))).toBe(false);
     expect(existsSync(join(dir, "keep-me.txt"))).toBe(true);
-    expect(readdirSync(dir).filter((n) => /^[0-9a-f]{32}\.png$/.test(n)).length).toBe(2);
+
+    // Restart with lower global & per-bot limits: load() enforces union immediately.
+    const tighter = new HistoryMediaStore({ dir, keep: 2, keepGlobal: 5 });
+    expect(tighter.size).toBe(7); // newest 5 of BotA + newest 2 of BotB
+    expect(tighter.view(`inbox:b${"2".repeat(23)}`)).toEqual({ mediaExpired: 1 });
+    expect(tighter.view(`inbox:b${"3".repeat(23)}`).media?.length).toBe(1);
+    expect(tighter.view(`inbox:a05${"0".repeat(21)}`)).toEqual({ mediaExpired: 1 });
+    expect(tighter.view(`inbox:a06${"0".repeat(21)}`).media?.length).toBe(1);
+    expect(readdirSync(dir).filter((n) => /^[0-9a-f]{32}\.png$/.test(n)).length).toBe(7);
   });
 
   test("resolve refuses bad ids and a stored copy swapped for a symlink", async () => {
@@ -139,20 +234,35 @@ describe("HistoryMediaStore", () => {
     expect(store.resolve(id)).toBeNull();
   });
 
-  test("skips sources it cannot read, files over the size limit, and keep 0", async () => {
+  test("skips sources it cannot read, files over the size limit, keep=0 (unset keepGlobal), and supports keep=0 + keepGlobal override", async () => {
     const tmp = makeTmp();
     const store = new HistoryMediaStore({ dir: join(tmp, "hm"), keep: 3, maxBytes: 10 });
     await store.capture({ historyId: "orca:big", agent: "DemoBot", answeredAt: 1, media: [asset("big.png")] }, () => fileSource(writeSource(tmp, "big.png")));
     await store.capture({ historyId: "orca:none", agent: "DemoBot", answeredAt: 2, media: [asset("n.png")] }, () => null);
     expect(store.size).toBe(0);
+
+    // keep=0 with keepGlobal unset stops saving completely (backward compat).
     const off = new HistoryMediaStore({ dir: null, keep: 0 });
+    expect(off.keepGlobal).toBe(0);
     await off.capture({ historyId: "orca:z", agent: "DemoBot", answeredAt: 1, media: [asset("z.png")] }, () => fileSource(writeSource(tmp, "z.png")));
     expect(off.size).toBe(0);
+    expect(off.view("orca:z")).toEqual({});
+
+    // keep=0 + keepGlobal=5 keeps only the newest 5 globally (no extra per-bot retention).
+    const globalOnly = new HistoryMediaStore({ dir: null, keep: 0, keepGlobal: 5 });
+    const src = writeSource(tmp, "go.png");
+    await globalOnly.capture({ historyId: "orca:oldb", agent: "BotB", answeredAt: 1, media: [asset("go.png")] }, () => fileSource(src));
+    for (let i = 1; i <= 5; i++) {
+      await globalOnly.capture({ historyId: `orca:ga${i}`, agent: "BotA", answeredAt: 10 + i, media: [asset("go.png")] }, () => fileSource(src));
+    }
+    expect(globalOnly.size).toBe(5);
+    expect(globalOnly.view("orca:oldb")).toEqual({ mediaExpired: 1 });
+    for (let i = 1; i <= 5; i++) expect(globalOnly.view(`orca:ga${i}`).media?.length).toBe(1);
   });
 
   test("memory mode keeps bytes in memory with the same retention; demo refs are kept as static urls", async () => {
     const tmp = makeTmp();
-    const store = new HistoryMediaStore({ dir: null, keep: 1 });
+    const store = new HistoryMediaStore({ dir: null, keep: 1, keepGlobal: 1 });
     await store.capture({ historyId: "sandbox:a", agent: "DemoBot", answeredAt: 1, media: [asset("a.png")] }, () => fileSource(writeSource(tmp, "a.png")));
     await store.capture({ historyId: "sandbox:b", agent: "DemoBot", answeredAt: 2, media: [asset("b", "/api/sandbox-media/demo-video")] }, (a) => ({ type: "ref", url: a.url! }));
     expect(store.view("sandbox:a")).toEqual({ mediaExpired: 1 });
@@ -178,10 +288,10 @@ describe("HistoryMediaStore", () => {
     expect(store.view("orca:g2").media?.length).toBe(1);
   });
 
-  test("answers captured out of order keep the newest 3 by answer time; equal times break ties like the history list", async () => {
+  test("answers captured out of order keep the newest N by answer time; equal times break ties like the history list", async () => {
     const tmp = makeTmp();
     const src = writeSource(tmp, "o.png");
-    const store = new HistoryMediaStore({ dir: join(tmp, "hm"), keep: 3 });
+    const store = new HistoryMediaStore({ dir: join(tmp, "hm"), keep: 3, keepGlobal: 0 });
     // Newest answer's copy finishes first, the oldest last (slow disk / concurrent answers).
     for (const i of [5, 4, 2, 3, 1]) {
       await store.capture({ historyId: `inbox:${String(i).repeat(24)}`, agent: "DemoBot", answeredAt: 1000 + i, media: [asset("o.png")] }, () => fileSource(src));
@@ -189,7 +299,7 @@ describe("HistoryMediaStore", () => {
     const kept = [1, 2, 3, 4, 5].filter((i) => store.view(`inbox:${String(i).repeat(24)}`).media?.length);
     expect(kept).toEqual([3, 4, 5]);
     // Five answers in the same millisecond, captured concurrently in shuffled order.
-    const same = new HistoryMediaStore({ dir: join(tmp, "hm2"), keep: 3 });
+    const same = new HistoryMediaStore({ dir: join(tmp, "hm2"), keep: 3, keepGlobal: 3 });
     const ids = ["a", "b", "c", "d", "e"].map((c) => `inbox:${c.repeat(24)}`);
     await Promise.all(["c", "e", "a", "d", "b"].map((c) => same.capture({ historyId: `inbox:${c.repeat(24)}`, agent: "DemoBot", answeredAt: 7000, media: [asset("o.png")] }, () => fileSource(src))));
     const listOrder = ids.map((id) => ({ id, answeredAt: 7000 })).sort(compareHistoryNewestFirst).map((r) => r.id);
@@ -283,7 +393,7 @@ describe("HistoryMediaStore", () => {
 // Through the server: inbox asks with media -> answer -> GET /api/history
 // ---------------------------------------------------------------------------
 
-function makeApp(tmp: string, keep?: number): App {
+function makeApp(tmp: string, keep?: number, keepGlobal?: number): App {
   return createApp({
     providers: "inbox",
     liveEnabled: true,
@@ -294,6 +404,7 @@ function makeApp(tmp: string, keep?: number): App {
     inboxStorePath: join(tmp, "inbox.json"),
     historyStorePath: join(tmp, "history.json"),
     ...(keep !== undefined ? { historyMediaKeep: keep } : {}),
+    ...(keepGlobal !== undefined ? { historyMediaKeepGlobal: keepGlobal } : {}),
     botAvatars: new BotAvatars({ botsDir: join(tmp, "no-bots"), assetsDir: join(tmp, "no-assets") }),
     log: () => {},
   });
@@ -324,25 +435,28 @@ async function ask(app: App, title: string, media: Array<{ path: string; name: s
 }
 
 describe("answer history API (Item #445)", () => {
-  test("4 answers by one bot: the first loses its media, 2-4 serve it from the history store", async () => {
+  test("12 answers by one bot: the oldest 2 lose their media, newest 10 serve it from the history store", async () => {
     const tmp = makeTmp();
     const app = makeApp(tmp);
     const asks = [];
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 12; i++) {
       const p = writeSource(tmp, `frame-${i}.png`);
       const a = await ask(app, `Review frame ${i}`, [{ path: p, name: `frame-${i}.png` }]);
       await get(app, "/api/queue");
       const res = await post(app, "/api/decide", { cardId: a.cardId, botName: "PixelBot", itemNumber: a.itemNumber, direction: "right", mode: "live", confirmLive: true });
       expect(res.status).toBe(200);
       await app.providerRegistry.historyMedia!.whenIdle();
+      await Bun.sleep(2);
       asks.push(a);
     }
-    const list = (await (await get(app, "/api/history?limit=10")).json()) as HistoryResponse;
+    const list = (await (await get(app, "/api/history?limit=20")).json()) as HistoryResponse;
     const byId = new Map(list.items.map((r) => [r.id, r]));
-    const first = byId.get(`inbox:${asks[0]!.id}`)!;
-    expect(first.media).toBeUndefined();
-    expect(first.mediaExpired).toBe(1);
-    for (const a of asks.slice(1)) {
+    for (const a of asks.slice(0, 2)) {
+      const row = byId.get(`inbox:${a.id}`)!;
+      expect(row.media).toBeUndefined();
+      expect(row.mediaExpired).toBe(1);
+    }
+    for (const a of asks.slice(2)) {
       const row = byId.get(`inbox:${a.id}`)!;
       expect(row.media?.length).toBe(1);
       const m = row.media![0]!;
@@ -353,41 +467,41 @@ describe("answer history API (Item #445)", () => {
       expect(new Uint8Array(await served.arrayBuffer())).toEqual(PNG);
     }
     // Detail carries the same media.
-    const det = (await (await get(app, `/api/history/${encodeURIComponent(`inbox:${asks[3]!.id}`)}`)).json()) as HistoryDetailResponse;
+    const det = (await (await get(app, `/api/history/${encodeURIComponent(`inbox:${asks[11]!.id}`)}`)).json()) as HistoryDetailResponse;
     expect(det.item.media?.length).toBe(1);
     // The bot's own file can disappear: the kept copy is still served.
-    rmSync(join(tmp, "frame-4.png"));
-    const row4 = byId.get(`inbox:${asks[3]!.id}`)!;
-    expect((await get(app, row4.media![0]!.url!)).status).toBe(200);
-    // Store layout on disk: <data dir>/history-media, 3 copies + index.
+    rmSync(join(tmp, "frame-12.png"));
+    const row12 = byId.get(`inbox:${asks[11]!.id}`)!;
+    expect((await get(app, row12.media![0]!.url!)).status).toBe(200);
+    // Store layout on disk: <data dir>/history-media, 10 copies + index.
     const files = readdirSync(join(tmp, "history-media")).sort();
-    expect(files.filter((n) => n.endsWith(".png")).length).toBe(3);
+    expect(files.filter((n) => n.endsWith(".png")).length).toBe(10);
     expect(readFileSync(join(tmp, "history-media", "index.json"), "utf8")).not.toContain("frame-1.png\"");
     // Survives a restart.
     const app2 = makeApp(tmp);
-    const list2 = (await (await get(app2, "/api/history?limit=10")).json()) as HistoryResponse;
-    expect(list2.items.filter((r) => r.media?.length).length).toBe(3);
+    const list2 = (await (await get(app2, "/api/history?limit=20")).json()) as HistoryResponse;
+    expect(list2.items.filter((r) => r.media?.length).length).toBe(10);
     // Bad ids / methods.
     expect((await get(app, "/api/history-media/..%2Findex.json")).status).toBe(404);
     expect((await post(app, `/api/history-media/${"0".repeat(32)}`, {})).status).toBe(405);
   });
 
-  test("concurrent answers: the media kept are exactly the newest 3 rows of the history list", async () => {
-    for (let round = 0; round < 4; round++) {
+  test("concurrent answers: the media kept are exactly the newest 10 rows of the history list", async () => {
+    for (let round = 0; round < 3; round++) {
       const tmp = makeTmp();
       const app = makeApp(tmp);
       const asks = [];
-      for (let i = 1; i <= 5; i++) asks.push(await ask(app, `Parallel ${round}-${i}`, [{ path: writeSource(tmp, `par-${i}.png`), name: `par-${i}.png` }]));
+      for (let i = 1; i <= 12; i++) asks.push(await ask(app, `Parallel ${round}-${i}`, [{ path: writeSource(tmp, `par-${i}.png`), name: `par-${i}.png` }]));
       await get(app, "/api/queue");
       const results = await Promise.all(
         asks.map((a) => post(app, "/api/decide", { cardId: a.cardId, botName: "PixelBot", itemNumber: a.itemNumber, direction: "right", mode: "live", confirmLive: true })),
       );
       for (const r of results) expect(r.status).toBe(200);
       await app.providerRegistry.historyMedia!.whenIdle();
-      const list = (await (await get(app, "/api/history?limit=10&agent=PixelBot")).json()) as HistoryResponse;
-      expect(list.items.length).toBe(5);
-      expect(list.items.slice(0, 3).map((r) => r.media?.length ?? 0)).toEqual([1, 1, 1]);
-      for (const r of list.items.slice(3)) {
+      const list = (await (await get(app, "/api/history?limit=20&agent=PixelBot")).json()) as HistoryResponse;
+      expect(list.items.length).toBe(12);
+      expect(list.items.slice(0, 10).map((r) => r.media?.length ?? 0)).toEqual(Array(10).fill(1));
+      for (const r of list.items.slice(10)) {
         expect(r.media).toBeUndefined();
         expect(r.mediaExpired).toBe(1);
       }
@@ -398,7 +512,7 @@ describe("answer history API (Item #445)", () => {
     }
   });
 
-  test("historyMediaKeep: 0 keeps nothing and rows stay text only", async () => {
+  test("historyMediaKeep: 0 keeps nothing (keepGlobal unset); historyMediaKeep: 0 + historyMediaKeepGlobal: 5 keeps 5", async () => {
     const tmp = makeTmp();
     const app = makeApp(tmp, 0);
     const a = await ask(app, "No keep", [{ path: writeSource(tmp, "n.png"), name: "n.png" }]);
@@ -408,6 +522,23 @@ describe("answer history API (Item #445)", () => {
     const list = (await (await get(app, "/api/history")).json()) as HistoryResponse;
     expect(list.items[0]!.media).toBeUndefined();
     expect(list.items[0]!.mediaExpired).toBeUndefined();
+
+    const tmp2 = makeTmp();
+    const app2 = makeApp(tmp2, 0, 5);
+    const asks = [];
+    for (let i = 1; i <= 6; i++) {
+      const item = await ask(app2, `Global only ${i}`, [{ path: writeSource(tmp2, `g-${i}.png`), name: `g-${i}.png` }]);
+      await get(app2, "/api/queue");
+      await post(app2, "/api/decide", { cardId: item.cardId, botName: "PixelBot", itemNumber: item.itemNumber, direction: "right", mode: "live", confirmLive: true });
+      await app2.providerRegistry.historyMedia!.whenIdle();
+      await Bun.sleep(2);
+      asks.push(item);
+    }
+    const list2 = (await (await get(app2, "/api/history?limit=10")).json()) as HistoryResponse;
+    const byId2 = new Map(list2.items.map((r) => [r.id, r]));
+    expect(byId2.get(`inbox:${asks[0]!.id}`)!.media).toBeUndefined();
+    expect(byId2.get(`inbox:${asks[0]!.id}`)!.mediaExpired).toBe(1);
+    for (const item of asks.slice(1)) expect(byId2.get(`inbox:${item.id}`)!.media?.length).toBe(1);
   });
 });
 

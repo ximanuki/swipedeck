@@ -328,12 +328,15 @@ export interface AppOptions {
   /** Optional Agent Chat attachment directory (default: `<dirname(history.path)>/chat-attachments`, or null in memory/demo mode). */
   chatAttachmentsDir?: string | null;
   /**
-   * Media kept for the newest answered questions per bot (Item #445). Default:
-   * `<dirname(history.path)>/history-media`, or memory only when the history is memory only.
+   * Media kept for the newest answered questions (union of newest global N and newest per-bot M,
+   * Item #445). Default: `<dirname(history.path)>/history-media`, or memory only when the history
+   * is memory only.
    */
   historyMediaDir?: string | null;
   /** Answered questions per bot that keep media (default: SWIPEDECK_HISTORY_MEDIA_KEEP, else 3). */
   historyMediaKeep?: number;
+  /** Newest answered questions across all bots that keep media (default: SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL, else 10; 0 when historyMediaKeep is 0 and unset). */
+  historyMediaKeepGlobal?: number;
   /** Total bytes of kept history media across all bots (default: 200 MiB, like chat attachments). */
   historyMediaTotalMaxBytes?: number;
   /** Optional total quota cap in bytes for Agent Chat attachments (default: 200 MiB). */
@@ -672,7 +675,7 @@ export function createApp(opts: AppOptions = {}): App {
         log,
       })
     : chatAttachments;
-  // Media of the newest answered questions per bot (Item #445). Demo sample media is referenced only.
+  // Media of the newest answered questions (global N union per-bot M, Item #445). Demo sample media is referenced only.
   const historyMediaDir = demoMode
     ? null
     : opts.historyMediaDir !== undefined
@@ -682,10 +685,22 @@ export function createApp(opts: AppOptions = {}): App {
         : null;
   let historyMedia: HistoryMediaStore;
   try {
-    historyMedia = new HistoryMediaStore({ dir: historyMediaDir, keep: opts.historyMediaKeep, totalMaxBytes: opts.historyMediaTotalMaxBytes, log });
+    historyMedia = new HistoryMediaStore({
+      dir: historyMediaDir,
+      keep: opts.historyMediaKeep,
+      keepGlobal: opts.historyMediaKeepGlobal,
+      totalMaxBytes: opts.historyMediaTotalMaxBytes,
+      log,
+    });
   } catch (e) {
     log(`[history-media] ${(e as Error).message.slice(0, 200)}; keeping history media in memory`);
-    historyMedia = new HistoryMediaStore({ dir: null, keep: opts.historyMediaKeep, totalMaxBytes: opts.historyMediaTotalMaxBytes, log });
+    historyMedia = new HistoryMediaStore({
+      dir: null,
+      keep: opts.historyMediaKeep,
+      keepGlobal: opts.historyMediaKeepGlobal,
+      totalMaxBytes: opts.historyMediaTotalMaxBytes,
+      log,
+    });
   }
   const historyMediaSource = (asset: MediaAsset): HistoryMediaSource | null => {
     const url = typeof asset.url === "string" ? asset.url : "";
