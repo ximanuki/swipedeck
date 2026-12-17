@@ -3,8 +3,13 @@
 // - Strict schema validation, size cap, symlink refusal, and corrupt-JSON safe fallback
 // - Lightweight background Orca sync ONLY for channels with `status === "accepted"` owner rows
 //   (deduped in-flight + short cooldown cache; zero wasted CLI calls on idle channels)
+// - A short watch after a card answer (answer / comment / 分からん / multi-select), on its own timer:
+//   the bot's report comes after Orca mail, with no owner message left waiting, so the sync above
+//   never looks for it, and it may belong to no owner message sync can match at all. What the watch
+//   last saw of each chat is kept in <dataDir>/chat-watch-looks.json (0600, hashes only) for a restart
 // - Request handlers for GET /api/agent/unread and POST /api/agent/read
 
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import {
   CHAT_READ_STATE_MAX_BYTES,
@@ -20,7 +25,17 @@ import {
   type ChatUnreadSummary,
 } from "../shared/chat-unread";
 import { clipNotifyText } from "../shared/notify";
-import type { OrcaChats } from "./agent-channels";
+import { isValidBotName } from "../shared/bot-name";
+import { saidPreviews } from "../shared/agent-chat";
+import {
+  AGENT_READ_LIMIT,
+  newReplies,
+  normChatText,
+  type Destination,
+  type JournalLook,
+  type NewReply,
+  type OrcaChats,
+} from "./agent-channels";
 import { DispatchError } from "./card-core";
 import type { ChatLog } from "./chat-log";
 import { writeFileAtomic } from "./inbox";
@@ -28,6 +43,65 @@ import { checkStatePath } from "./security";
 import { notifyPlainText } from "./summary";
 
 export const DEFAULT_UNREAD_SYNC_COOLDOWN_MS = 2_500;
+
+/**
+ * How long a bot's chats stay watched after a card answer was handed to it. The bot first has to pick
+ * the answer up, which SWIPEDECK already allows 15 minutes for (SENT_TTL_MS, the double-display
+ * guard), and then do the work it reports on; twice that covers both for the short tasks a card
+ * answer usually starts. A report after the window still shows when the chat is opened (as before).
+ */
+export const ANSWER_WATCH_WINDOW_MS = 30 * 60_000;
+/**
+ * Gaps between checks, the last one repeating until the window ends. The first matches the live
+ * stream's 10 s poll (SSE_POLL_MS), for the bot's quick "on it" reply; the gaps then double: 18 checks
+ * in 30 minutes, failed ones included. Each check is one `orca bot chats` (and `orca bot list` when its
+ * 8 s cache has run out); the journal (`orca agent read`) is read only when Orca's preview of a watched
+ * chat changed, or while that chat works. So a watch makes at most 21 checks (18, and the late retries
+ * below), each of at most 2 calls plus one journal read per watched chat. An open deck's fingerprint
+ * poll makes 180 calls in the same 30 minutes.
+ */
+export const ANSWER_WATCH_INTERVALS_MS: readonly number[] = [10_000, 20_000, 40_000, 80_000, 120_000];
+/** A check that failed (Orca unreachable) at the end of the window is tried again, gaps doubling, at most this many times. */
+export const ANSWER_WATCH_LATE_RETRIES = 3;
+/** How long a card answer waits for the look at the bot's chats taken just before it is sent. */
+export const ANSWER_BASELINE_WAIT_MS = 2_000;
+
+export interface AnswerWatchOptions {
+  windowMs?: number;
+  intervalsMs?: readonly number[];
+  /** Clock of the watch schedule (tests). */
+  now?: () => number;
+  /** Timer hooks (tests); the default timer never keeps the process alive. */
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}
+
+/** One bot's watch: checked at `nextAt` (the `step`-th gap) until `until`; `since` is its first answer. */
+interface AnswerWatch {
+  since: number;
+  until: number;
+  step: number;
+  nextAt: number;
+  lateRetries: number;
+}
+
+/** What the watch last saw of one chat: Orca's preview (hashed), and the journal page when it was read. */
+interface ChatLook extends JournalLook {
+  preview: string;
+  /** False while the preview names a reply the journal does not hold yet, or the chat works (read again next time). */
+  settled: boolean;
+}
+
+type CheckOutcome = "ok" | "failed" | "gone";
+
+const defaultSetTimer = (fn: () => void, ms: number): unknown => {
+  const t = setTimeout(fn, ms);
+  (t as { unref?: () => void }).unref?.();
+  return t;
+};
+const defaultClearTimer = (handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>);
+const previewOf = (route: Destination) =>
+  createHash("sha256").update(`${route.recent?.at ?? ""}\u0000${route.recent?.said ?? ""}`).digest("hex").slice(0, 32);
 const MAX_FUTURE_READ_AT_SKEW_MS = 86_400_000;
 
 function parseReadState(raw: string): Record<string, number> | null {
@@ -122,6 +196,110 @@ export class ChatReadStore {
   }
 }
 
+export const WATCH_LOOKS_VERSION = 1;
+/** One look: up to AGENT_READ_LIMIT 16-hex keys (19 bytes each in JSON) and a few short fields. */
+const WATCH_LOOK_MAX_BYTES = AGENT_READ_LIMIT * 19 + 256;
+/** As many chats as the read state keeps (only watched bots' chats are ever kept). */
+export const WATCH_LOOKS_MAX_BYTES = CHAT_READ_STATE_MAX_ENTRIES * WATCH_LOOK_MAX_BYTES;
+const LOOK_KEY_RE = /^[0-9a-f]{16}$/;
+const LOOK_PREVIEW_RE = /^[0-9a-f]{32}$/;
+const REPLY_TO = new Set(["prompt", "mail", "unknown"]);
+
+function parseLooks(raw: string): Map<string, ChatLook> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, unknown>;
+  if (obj.v !== WATCH_LOOKS_VERSION || !obj.looks || typeof obj.looks !== "object" || Array.isArray(obj.looks)) return null;
+  const entries = Object.entries(obj.looks as Record<string, unknown>);
+  if (entries.length > CHAT_READ_STATE_MAX_ENTRIES) return null;
+  const looks = new Map<string, ChatLook>();
+  for (const [key, val] of entries) {
+    if (!isValidChannelKey(key) || !val || typeof val !== "object" || Array.isArray(val)) return null;
+    const l = val as Record<string, unknown>;
+    if (typeof l.preview !== "string" || !LOOK_PREVIEW_RE.test(l.preview)) return null;
+    if (!Array.isArray(l.keys) || l.keys.length > AGENT_READ_LIMIT) return null;
+    if (!l.keys.every((k) => typeof k === "string" && LOOK_KEY_RE.test(k))) return null;
+    if (typeof l.tail !== "string" || !REPLY_TO.has(l.tail) || typeof l.settled !== "boolean") return null;
+    looks.set(key, { preview: l.preview, keys: l.keys as string[], tail: l.tail as ChatLook["tail"], settled: l.settled });
+  }
+  return looks;
+}
+
+/**
+ * What the answer watch last saw of each watched chat (<dataDir>/chat-watch-looks.json, 0600, written
+ * atomically), so a restart within the window goes on from there instead of guessing again: no chat
+ * text, only hashes of Orca's preview and of the journal page's entries. Same guards as the read state.
+ */
+export class WatchLookStore {
+  readonly path: string | null;
+  private looks = new Map<string, ChatLook>();
+  private writeBlocked = false;
+
+  constructor(path: string | null, private readonly log: (msg: string) => void = () => {}) {
+    this.path = path;
+    if (!path) return;
+    try {
+      checkStatePath(path, "chat watch state");
+      if (!existsSync(path)) return;
+      if (lstatSync(path).isSymbolicLink()) {
+        this.writeBlocked = true;
+        this.log("[chat-unread] refusing symlink watch state path");
+        return;
+      }
+      if (statSync(path).size > WATCH_LOOKS_MAX_BYTES) {
+        this.log("[chat-unread] watch state file exceeds size limit; starting clean");
+        return;
+      }
+      const parsed = parseLooks(readFileSync(path, "utf8"));
+      if (!parsed) {
+        this.log("[chat-unread] corrupt watch state ignored; starting clean");
+        return;
+      }
+      this.looks = parsed;
+    } catch {
+      this.writeBlocked = true;
+      this.log("[chat-unread] watch state path unavailable; keeping state in memory");
+    }
+  }
+
+  get(channelKey: string): ChatLook | undefined {
+    return this.looks.get(channelKey);
+  }
+
+  keys(): string[] {
+    return [...this.looks.keys()];
+  }
+
+  set(channelKey: string, look: ChatLook): void {
+    const prev = this.looks.get(channelKey);
+    if (prev && JSON.stringify(prev) === JSON.stringify(look)) return;
+    this.looks.delete(channelKey);
+    this.looks.set(channelKey, look);
+    while (this.looks.size > CHAT_READ_STATE_MAX_ENTRIES) this.looks.delete(this.looks.keys().next().value!);
+    this.save();
+  }
+
+  delete(channelKeys: Iterable<string>): void {
+    let changed = false;
+    for (const key of channelKeys) changed = this.looks.delete(key) || changed;
+    if (changed) this.save();
+  }
+
+  private save(): void {
+    if (!this.path || this.writeBlocked) return;
+    try {
+      writeFileAtomic(this.path, JSON.stringify({ v: WATCH_LOOKS_VERSION, looks: Object.fromEntries(this.looks) }) + "\n");
+    } catch {
+      this.log("[chat-unread] failed to persist watch state; keeping state in memory");
+    }
+  }
+}
+
 export interface ChatUnreadServiceOptions {
   log: ChatLog;
   readStore: ChatReadStore;
@@ -129,6 +307,9 @@ export interface ChatUnreadServiceOptions {
   onChanged?: (reason: "read" | "sync") => void;
   syncCooldownMs?: number;
   now?: () => number;
+  answerWatch?: AnswerWatchOptions;
+  /** Where the answer watch keeps what it last saw of each chat (default: memory only). */
+  watchLooks?: WatchLookStore;
 }
 
 export class ChatUnreadService {
@@ -140,6 +321,23 @@ export class ChatUnreadService {
   private readonly now: () => number;
   private inFlight: Promise<boolean> | null = null;
   private lastSyncAt = 0;
+  private readonly watches = new Map<string, AnswerWatch>();
+  /** Per watched chat (channel key): what the last check saw (kept across a restart). */
+  private readonly looks: WatchLookStore;
+  /**
+   * Per watched chat: the latest-reply line (Orca's preview) the owner saw when they last opened it, and
+   * Orca's activity time then (a later reply may start with the same words).
+   */
+  private readonly shownSaid = new Map<string, { said: string; at: number }>();
+  private readonly watchWindowMs: number;
+  private readonly watchIntervalsMs: readonly number[];
+  private readonly watchNow: () => number;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private readonly clearTimer: (handle: unknown) => void;
+  private watchTimer: unknown = null;
+  /** Watch checks and pre-send looks run one at a time, apart from the deck's requests. */
+  private watchQueue: Promise<unknown> = Promise.resolve();
+  private disposed = false;
 
   constructor(opts: ChatUnreadServiceOptions) {
     this.log = opts.log;
@@ -148,6 +346,278 @@ export class ChatUnreadService {
     this.onChanged = opts.onChanged;
     this.syncCooldownMs = Math.max(0, opts.syncCooldownMs ?? DEFAULT_UNREAD_SYNC_COOLDOWN_MS);
     this.now = opts.now ?? Date.now;
+    const w = opts.answerWatch ?? {};
+    this.watchWindowMs = Math.max(0, w.windowMs ?? ANSWER_WATCH_WINDOW_MS);
+    const gaps = (w.intervalsMs ?? ANSWER_WATCH_INTERVALS_MS).filter((ms) => Number.isFinite(ms) && ms > 0);
+    this.watchIntervalsMs = gaps.length ? gaps : ANSWER_WATCH_INTERVALS_MS;
+    this.watchNow = w.now ?? this.now;
+    this.setTimer = w.setTimer ?? defaultSetTimer;
+    this.clearTimer = w.clearTimer ?? defaultClearTimer;
+    this.looks = opts.watchLooks ?? new WatchLookStore(null);
+  }
+
+  /**
+   * Watches `agent`'s chats after a card answer handed to it at `at` (default now). Answers to the same
+   * bot share one watch: the window runs from the latest answer and the gaps start over. A watch whose
+   * window has already passed (an old answer, after a restart) is ignored.
+   */
+  watchAgent(agent: string, at?: number): boolean {
+    if (!this.orca || this.disposed || !isValidBotName(agent) || this.watchWindowMs <= 0) return false;
+    const now = this.watchNow();
+    const from = typeof at === "number" && Number.isFinite(at) ? Math.min(at, now) : now;
+    const until = from + this.watchWindowMs;
+    if (until <= now) return false;
+    // A watch picked up again after a restart checks at once: the report may have come meanwhile.
+    const nextAt = Math.min(Math.max(from + this.watchIntervalsMs[0]!, now), until);
+    const prev = this.watches.get(agent);
+    this.watches.set(agent, prev
+      ? { since: Math.min(prev.since, from), until: Math.max(prev.until, until), step: 0, nextAt: Math.min(prev.nextAt, nextAt), lateRetries: 0 }
+      : { since: from, until, step: 0, nextAt, lateRetries: 0 });
+    this.armWatchTimer();
+    return true;
+  }
+
+  /**
+   * Looks at `agent`'s chats just before a card answer goes out, so the watch can tell the bot's report
+   * from what the chat held before. Never fails, and gives up after ANSWER_BASELINE_WAIT_MS: the answer
+   * is not held up longer, and a look that finishes later is thrown away (it may already hold the
+   * report); the watch then goes by the chat's latest replies instead.
+   */
+  async beforeAnswer(agent: string): Promise<void> {
+    if (!this.orca || this.disposed || !isValidBotName(agent) || this.watchWindowMs <= 0) return;
+    // While the bot is already watched, this is a check like any other: a report to the earlier answer
+    // that came since the last check is placed, not taken as the starting point.
+    const watch = this.watches.get(agent);
+    const baseline = watch ? undefined : { late: false };
+    // A new watch starts from this look or none, never from one left over by an earlier watch.
+    if (baseline) this.looks.delete(this.ownerOrcaChannels(agent));
+    const look = this.enqueue(async () => {
+      // A report placed here is news like one a watch check places: tell open pages and the notifier.
+      const beforeSig = baseline ? "" : this.signature();
+      const outcome = await this.lookAt(agent, { baseline, since: watch?.since ?? 0 });
+      if (!baseline && !this.disposed && this.signature() !== beforeSig) this.onChanged?.("sync");
+      return outcome;
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cap = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ANSWER_BASELINE_WAIT_MS);
+      (timer as { unref?: () => void }).unref?.();
+    });
+    await Promise.race([look.then(() => {}, () => {}), cap]);
+    if (timer) clearTimeout(timer);
+    if (baseline) baseline.late = true;
+  }
+
+  /** Runs the checks that are due (the watch timer calls this). Resolves once they are done. */
+  runWatches(): Promise<boolean> {
+    return this.enqueue(() => this.checkDue());
+  }
+
+  /** The bots being watched after a card answer (diagnostics and tests). */
+  watching(): Array<{ agent: string; until: number; nextAt: number }> {
+    return [...this.watches].map(([agent, w]) => ({ agent, until: w.until, nextAt: w.nextAt }));
+  }
+
+  /** Forgets what was kept of chats no watch needs any more (after the watches are picked up again on start). */
+  pruneLooks(): void {
+    const keep = new Set<string>();
+    for (const agent of this.watches.keys()) for (const key of this.ownerOrcaChannels(agent)) keep.add(key);
+    this.looks.delete(this.looks.keys().filter((key) => !keep.has(key)));
+  }
+
+  /**
+   * The owner opened a chat of `agent` and saw `said`, Orca's preview of the bot's latest reply, as the
+   * chat's latest-reply line (it is in no bubble yet). When the watch places that reply later, it is
+   * not new to them, as long as the chat's activity time `at` is still the one they saw.
+   */
+  noteShownSaid(agent: string, channelKey: string, said: string | undefined, at: number | undefined): void {
+    if (!this.watches.has(agent) || !isValidChannelKey(channelKey)) return;
+    if (said && typeof at === "number" && Number.isFinite(at)) this.shownSaid.set(channelKey, { said, at });
+    else this.shownSaid.delete(channelKey);
+  }
+
+  /** Stops the watch for good; what it kept of the chats stays on disk for the next start. */
+  dispose(): void {
+    this.disposed = true;
+    this.watches.clear();
+    this.shownSaid.clear();
+    if (this.watchTimer !== null) this.clearTimer(this.watchTimer);
+    this.watchTimer = null;
+  }
+
+  private enqueue<T>(job: () => Promise<T>): Promise<T> {
+    const run = this.watchQueue.then(job, job);
+    this.watchQueue = run.catch(() => {});
+    return run;
+  }
+
+  private armWatchTimer(): void {
+    if (this.watchTimer !== null) this.clearTimer(this.watchTimer);
+    this.watchTimer = null;
+    if (this.disposed || this.watches.size === 0) return;
+    let next = Number.POSITIVE_INFINITY;
+    for (const w of this.watches.values()) next = Math.min(next, w.nextAt);
+    this.watchTimer = this.setTimer(() => {
+      this.watchTimer = null;
+      void this.runWatches().catch(() => false).finally(() => this.armWatchTimer());
+    }, Math.max(0, next - this.watchNow()));
+  }
+
+  private async checkDue(): Promise<boolean> {
+    if (!this.orca || this.disposed) return false;
+    const now = this.watchNow();
+    const due = [...this.watches].filter(([, w]) => w.nextAt <= now);
+    if (!due.length) return false;
+    const beforeSig = chatUnreadSignature(this.summary());
+    for (const [agent, w] of due) {
+      if (this.disposed) return false;
+      let outcome: CheckOutcome;
+      try {
+        outcome = await this.lookAt(agent, { since: w.since });
+      } catch {
+        outcome = "failed";
+      }
+      if (this.disposed) return false;
+      if (this.watches.get(agent) !== w) continue; // answered again meanwhile: that schedule stands
+      const at = this.watchNow();
+      if (outcome === "gone") {
+        this.endWatch(agent);
+        continue;
+      }
+      if (at >= w.until) {
+        // The window is over. A failed last check is tried again a few times (gaps doubling), so a
+        // report that came while Orca was unreachable is not lost; otherwise the watch ends.
+        if (outcome === "ok" || w.lateRetries >= ANSWER_WATCH_LATE_RETRIES) {
+          this.endWatch(agent);
+          continue;
+        }
+        w.nextAt = at + this.watchIntervalsMs[Math.min(w.lateRetries, this.watchIntervalsMs.length - 1)]!;
+        w.lateRetries += 1;
+        continue;
+      }
+      // Within the window a failed check waits the same widening gap as one that worked.
+      w.step += 1;
+      const gap = this.watchIntervalsMs[Math.min(w.step, this.watchIntervalsMs.length - 1)]!;
+      w.nextAt = Math.min(at + gap, w.until);
+    }
+    this.armWatchTimer();
+    const changed = chatUnreadSignature(this.summary()) !== beforeSig;
+    if (changed) this.onChanged?.("sync");
+    return changed;
+  }
+
+  private endWatch(agent: string): void {
+    this.watches.delete(agent);
+    const keys = this.ownerOrcaChannels(agent);
+    this.looks.delete(keys);
+    for (const key of keys) this.shownSaid.delete(key);
+  }
+
+  /** Orca channels of `agent` where the owner spoke from SWIPEDECK: only there does a reply count as new. */
+  private ownerOrcaChannels(agent: string): Set<string> {
+    const keys = new Set<string>();
+    for (const row of this.log.forAgent(agent)) {
+      if (row.source === "orca" && row.role === "owner" && row.transport === "agent") keys.add(row.channel);
+    }
+    return keys;
+  }
+
+  /**
+   * One check of a watched bot (or, with `baseline`, the look just before a card answer, which places
+   * nothing). Only the chats where the owner spoke from SWIPEDECK are looked at (with none, no CLI call
+   * at all), and a chat's journal is read only when Orca's preview of it changed or the chat works.
+   * Replies sync can place under an owner message go there (as when the chat is opened). Of the bot's
+   * other new replies, those that answer Orca mail (a card answer reaches the bot as mail) go into
+   * bubbles of their own; what a reply answers is decided in one place, `newReplies`, and a reply whose
+   * prompt cannot be told (a request typed in Orca's own screen looks the same once it left the page)
+   * is left alone.
+   */
+  private async lookAt(agent: string, opts: { baseline?: { late: boolean }; since: number }): Promise<CheckOutcome> {
+    const orca = this.orca!;
+    const stopped = () => this.disposed || opts.baseline?.late === true;
+    if (stopped()) return "ok";
+    const channels = this.ownerOrcaChannels(agent);
+    if (!channels.size) return "ok";
+    let routes: Destination[];
+    try {
+      routes = await orca.list(agent);
+    } catch {
+      return "failed";
+    }
+    if (!routes.length) return "gone";
+    let outcome: CheckOutcome = "ok";
+    for (const route of routes) {
+      if (stopped()) return outcome;
+      const key = route.channel.key;
+      if (!route.chatId || !channels.has(key)) continue;
+      const preview = previewOf(route);
+      const prev = this.looks.get(key);
+      if (prev && prev.settled && prev.preview === preview) continue;
+      const read = await orca.readChat(route.chatId, AGENT_READ_LIMIT);
+      if (stopped()) return outcome;
+      if (!read) {
+        outcome = "failed";
+        continue;
+      }
+      const owners = this.log.forChannel(key).filter((r) => r.role === "owner" && r.transport === "agent");
+      const ownerTexts = new Set(owners.map((r) => normChatText(r.wireText ?? r.text)).filter(Boolean));
+      const { look, replies } = newReplies(read, prev ?? null, { ownerTexts, lastAsked: route.recent?.asked });
+      const said = route.recent?.said ?? "";
+      const settled = read.state !== "working" && (!said || (read.entries ?? []).some((e) =>
+        e.kind === "message" && e.role === "assistant" && typeof e.text === "string" && saidPreviews(e.text, said)));
+      if (!opts.baseline) {
+        let owned = new Set<number>();
+        try {
+          ({ owned } = await orca.sync(agent, route, this.log, { journal: read, unseenSaid: said || undefined, saidAt: route.recent?.at }));
+        } catch {
+          outcome = "failed";
+          continue;
+        }
+        if (stopped()) return outcome;
+        let report = replies.filter((r) => r.replyTo === "mail" && !owned.has(r.at));
+        if (!prev) report = this.notPlacedSince(key, report, route, opts.since);
+        if (report.length) this.placeReports(agent, route, report);
+      }
+      this.looks.set(key, { ...look, preview, settled });
+    }
+    return outcome;
+  }
+
+  /**
+   * With no earlier look at the chat (the look before the answer failed or came too late, or what was
+   * kept was lost), only Orca's activity time tells the report from what came before: nothing counts
+   * unless the chat was active after the answer, and replies already placed since then (the same words
+   * once each) are not placed again.
+   */
+  private notPlacedSince(channelKey: string, replies: readonly NewReply[], route: Destination, since: number): NewReply[] {
+    const at = route.recent?.at;
+    if (typeof at !== "number" || !(at > since)) return [];
+    const placed = new Map<string, number>();
+    for (const row of this.log.forChannel(channelKey)) {
+      if (row.role !== "agent" || row.at < since) continue;
+      const text = normChatText(row.wireText ?? row.text);
+      placed.set(text, (placed.get(text) ?? 0) + 1);
+    }
+    return replies.filter((r) => {
+      const n = placed.get(r.text) ?? 0;
+      if (n > 0) placed.set(r.text, n - 1);
+      return n === 0;
+    });
+  }
+
+  /**
+   * Places the bot's reports; one the owner already saw in the chat's latest-reply line (the same words,
+   * with no activity in the chat since) is not new.
+   */
+  private placeReports(agent: string, route: Destination, replies: readonly NewReply[]): void {
+    const key = route.channel.key;
+    const wasUnread = isChannelUnread(this.summary(), key);
+    const rows = this.orca!.placeReport(agent, route, this.log, replies.map((r) => r.text));
+    const shown = this.shownSaid.get(key);
+    this.shownSaid.delete(key);
+    const only = rows.length === 1 ? rows[0]! : null;
+    const seen = !!shown && route.recent?.at === shown.at && saidPreviews(only?.wireText ?? only?.text ?? "", shown.said);
+    if (only && seen && !wasUnread) this.readStore.markRead(key, only.at);
   }
 
   summary(): ChatUnreadSummary {

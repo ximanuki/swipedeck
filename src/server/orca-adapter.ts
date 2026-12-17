@@ -567,6 +567,16 @@ export class OrcaAdapter {
   private readonly inflight = new Set<string>();
   /** card.id -> the ask it answered and until when it stays hidden. */
   private sent = new Map<string, { eventId: string | null; until: number }>();
+  /**
+   * Told after an answer (decision, multi-select, comment, 分からん) was handed to a bot, also when the
+   * hand-off may have gone through (`send_unknown`): the bot's report comes back in its chat.
+   */
+  onAnswerSent?: (card: Card) => void;
+  /**
+   * Awaited right before an answer is handed to a bot (after the live check), so the bot's chats can
+   * be looked at as they were before it. Must settle quickly and never throw (see `beforeAnswer`).
+   */
+  beforeAnswerSend?: (card: Card) => Promise<void>;
   private activeWorkCache: { items: SummaryActiveWork[]; expiresAt: number } | null = null;
   private activitySignature: string | null = null;
   private botsCache: { bots: BotStatus[]; signature: string; expiresAt: number } | null = null;
@@ -1327,10 +1337,23 @@ export class OrcaAdapter {
     }
   }
 
+  private answerSent(card: Card): void {
+    try {
+      this.onAnswerSent?.(card);
+    } catch {
+      /* A watcher never fails a send that already went out. */
+    }
+  }
+
   /** Live check + send + sent-guard for a card already claimed with `claim()`. Always releases it. */
   private async deliverClaimed(card: Card, subject: string, body: string, files: readonly string[] = []): Promise<void> {
     try {
       await this.assertLive(card);
+      try {
+        await this.beforeAnswerSend?.(card);
+      } catch {
+        /* Only the watch's starting point is lost; the answer still goes out. */
+      }
       try {
         await this.send(card.botName, card.itemNumber, subject, body, files);
       } catch (e) {
@@ -1338,11 +1361,13 @@ export class OrcaAdapter {
         if (e instanceof DispatchError && e.code === "send_unknown") {
           this.markSent(card);
           this.cards.delete(card.id);
+          this.answerSent(card);
         }
         throw e;
       }
       this.markSent(card);
       this.cards.delete(card.id);
+      this.answerSent(card);
     } finally {
       this.inflight.delete(card.id);
     }
