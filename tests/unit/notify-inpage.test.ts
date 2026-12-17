@@ -17,6 +17,7 @@ import {
   type NotifyPermission,
   type PushCoverage,
 } from "../../src/client/arrival";
+import { ASSET_VERSION } from "../../src/client/build-meta";
 import { createDeepLinkRouter, parseOpenPath, parseOpenSearch, type DeepLinkDeps } from "../../src/client/deep-link";
 import { setLocale, t } from "../../src/client/i18n";
 import { ChatLog, type ChatRow } from "../../src/server/chat-log";
@@ -56,6 +57,7 @@ function harness(overrides: {
   serverKey?: string | null;
   noWorker?: boolean;
   otherTabVisible?: boolean;
+  delivering?: boolean;
 } = {}) {
   const shown: Array<{ title: string; options: NotificationOptions }> = [];
   const state = { sounds: 0, now: 10_000, visible: overrides.visible ?? false };
@@ -75,6 +77,7 @@ function harness(overrides: {
     permission: () => overrides.permission ?? "granted",
     registration: async () => (overrides.noWorker ? undefined : registration),
     serverKey: () => (overrides.serverKey === undefined ? null : overrides.serverKey),
+    pushDelivering: () => overrides.delivering,
     t,
     displayName: (agent) => agent,
     now: () => state.now,
@@ -99,7 +102,7 @@ describe("arrival announcer", () => {
     expect(h.state.sounds).toBe(0);
     expect(h.shown).toEqual([{
       title: "Forge から新しい質問",
-      options: { body: "本番に反映してよいですか", tag: "card:inbox:ask1", icon: "/icons/icon-192.png", data: { path: "/?open=card&id=inbox%3Aask1" } },
+      options: { body: "本番に反映してよいですか", tag: "card:inbox:ask1", icon: `/icons/icon-192.png?v=${ASSET_VERSION}`, data: { path: "/?open=card&id=inbox%3Aask1", shownAt: expect.any(Number) } },
     }]);
   });
 
@@ -108,6 +111,15 @@ describe("arrival announcer", () => {
     await h.announcer.announce([card(1), chat()]);
     expect(h.state.sounds).toBe(0);
     expect(h.shown).toEqual([]);
+  });
+
+  test("P2-10: hidden with a subscription the Web Push client reports as stale or over the limit: the page notifies", async () => {
+    const off = harness({ subscribed: true, serverKey: "AAAA", delivering: false });
+    await off.announcer.announce([card(1)]);
+    expect(off.shown.length).toBe(1);
+    const on = harness({ subscribed: true, serverKey: "AAAA", delivering: true });
+    await on.announcer.announce([card(1)]);
+    expect(on.shown).toEqual([]);
   });
 
   test("hidden with a subscription the server cannot use: the page notifies", async () => {
@@ -137,7 +149,7 @@ describe("arrival announcer", () => {
     expect(away.state.sounds).toBe(0);
     expect(away.shown).toEqual([{
       title: "新しい質問 3 件",
-      options: { body: "Forge: 一つめ（ほか 2 件）", tag: "cards", icon: "/icons/icon-192.png", data: { path: "/" } },
+      options: { body: "Forge: 一つめ（ほか 2 件）", tag: "cards", icon: `/icons/icon-192.png?v=${ASSET_VERSION}`, data: { path: "/", shownAt: expect.any(Number) } },
     }]);
   });
 
@@ -228,6 +240,12 @@ describe("push coverage", () => {
     expect(await pushCoverage(reg(withKey(key)), undefined)).toBe("active");
     expect(await pushCoverage(reg({ options: { applicationServerKey: null } }), encoded)).toBe("active");
     expect(await pushCoverage({ pushManager: { getSubscription: async () => { throw new Error("blocked"); } } }, encoded)).toBe("none");
+    // P2-10: a matching subscription the client reports as not delivering (stale, device limit…)
+    // does not silence the hidden tab; unknown (still checking) keeps the old assumption.
+    expect(await pushCoverage(reg(withKey(key)), encoded, false)).toBe("inactive");
+    expect(await pushCoverage(reg(withKey(key)), encoded, true)).toBe("active");
+    expect(await pushCoverage(reg(withKey(key)), encoded, undefined)).toBe("active");
+    expect(decideArrival({ visible: false, enabled: true, permission: "granted", push: "inactive" }).osNotification).toBe(true);
   });
 });
 
@@ -581,7 +599,8 @@ describe("service worker notificationclick", () => {
   test("a push without payload still shows the fixed copy and carries no path", async () => {
     const w = worker([]);
     await w.fire("push", { data: { text: () => `{"path":"${cardPath}"}` } });
-    expect(w.shown).toEqual([{ title: "SwipeDeck", options: { body: "新しい質問が届きました。", tag: "swipedeck-inbox", icon: "/icons/icon-192.png" } }]);
+    // PR3: the shared notification options add the status-bar badge and an empty data object.
+    expect(w.shown).toEqual([{ title: "SwipeDeck", options: { body: "新しい質問が届きました。", tag: "swipedeck-inbox", icon: "/icons/icon-192.png?v=test", badge: "/icons/badge-96.png?v=test", renotify: false, data: { shownAt: expect.any(Number) } } }]);
   });
 });
 

@@ -12,7 +12,7 @@ import { hideSheet, registerSheet, showSheet } from "./base";
 import { getLocale, setLocale, t, type Locale } from "../i18n";
 import { ApiError, type HealthResponse, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
-import { isAppleMobile, PhoneNotifications } from "../iphone-push";
+import { WebPushClient } from "../web-push-client";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
@@ -36,7 +36,7 @@ export interface SettingsDeps {
 
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
-let phoneAlerts: PhoneNotifications | undefined;
+let pushAlerts: WebPushClient | undefined;
 let lastProviders: { orca: boolean; inbox: boolean; demo: boolean } | null = null;
 let connectionCheck = 0;
 let lastQrUrl: string | null = null;
@@ -392,6 +392,22 @@ function syncCustomPanel(prefs: ThemePrefs): void {
   count.dataset.active = String(overrides > 0);
 }
 
+/** The arrival-notification switch: Web Push enrollment, or open-tab notifications as a fallback. */
+function drawNotifySwitch(): void {
+  const notify = $("settingsNotify") as HTMLButtonElement;
+  pushAlerts?.sync(notify, $("settingsNotifyLabel"), $("phonePushHint"),
+    $("phonePushForget") as HTMLButtonElement, $("pushTest") as HTMLButtonElement);
+  if (!pushAlerts || pushAlerts.pageFallback) {
+    // Open-tab notifications only (no usable Web Push here): the local preference is the switch.
+    const notifyOn = getNotificationPreference();
+    notify.setAttribute("aria-checked", String(notifyOn));
+    notify.disabled = false;
+    notify.removeAttribute("aria-busy");
+    notify.dataset.pushState = pushAlerts?.current ?? "pageOnly";
+    $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
+  }
+}
+
 export function syncSettingsUi(): void {
   const fx = deps.fx;
   if (!fx) return;
@@ -444,15 +460,7 @@ export function syncSettingsUi(): void {
     el.tabIndex = on ? 0 : -1;
   });
   renderProviderStatus();
-  const notify = $("settingsNotify");
-  if (phoneAlerts) {
-    phoneAlerts.sync(notify as HTMLButtonElement, $("settingsNotifyLabel"), $("phonePushHint"),
-      $("phonePushForget") as HTMLButtonElement);
-  } else {
-    const notifyOn = getNotificationPreference();
-    notify.setAttribute("aria-checked", String(notifyOn));
-    $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
-  }
+  drawNotifySwitch();
   deps.onSettingsSync?.();
 }
 
@@ -511,7 +519,7 @@ async function refreshSettingsStatus(): Promise<void> {
     const health = await fetchHealth();
     if (generation !== connectionCheck) return;
     if (!health.ok) throw new Error("Missing health status");
-    void phoneAlerts?.refresh(health);
+    void pushAlerts?.refresh(health);
     const providers = health.providers as { orca?: boolean; inbox?: boolean } | undefined;
     lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox, demo: health.demoMode === true };
     $("settingsTestCard").hidden = !lastProviders.inbox || lastProviders.demo;
@@ -519,7 +527,7 @@ async function refreshSettingsStatus(): Promise<void> {
   } catch {
     if (generation !== connectionCheck) return;
     lastProviders = null;
-    void phoneAlerts?.refresh(null);
+    void pushAlerts?.refresh(null);
     retry.hidden = false;
   } finally {
     if (generation === connectionCheck) {
@@ -538,9 +546,24 @@ export function updateLiveConnectionStatus(status: "connected" | "connecting" | 
   el.textContent = t(key);
 }
 
-/** The live health probe also runs at startup and when connectivity returns. */
-export function recoverPhoneNotifications(health: HealthResponse): void {
-  if (phoneAlerts?.needsRecovery) void phoneAlerts.refresh(health);
+/**
+ * Whether this device's Web Push currently delivers: true only when the client is `on`, undefined
+ * while it is still checking (or not set up yet), false otherwise (stale, device limit, sync error…).
+ * A hidden tab notifies by itself unless this is true or unknown.
+ */
+export function webPushDelivering(): boolean | undefined {
+  const state = pushAlerts?.current;
+  if (state === undefined || state === "checking") return undefined;
+  return state === "on";
+}
+
+/**
+ * Every live health probe (startup, reconnect, settings) reconciles the Web Push enrollment: a
+ * subscription the server does not know (or knows without its keys) is enrolled again, an
+ * interrupted removal is retried (SPEC §5.2).
+ */
+export function reconcileWebPush(health: HealthResponse): void {
+  void pushAlerts?.refresh(health, { background: true });
 }
 
 export function closeSettings(): void {
@@ -860,20 +883,33 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   };
   $("settingsTestCard").addEventListener("click", () => void receiveCard(false));
   $("tryInbox").addEventListener("click", () => void receiveCard(true));
-  if (isAppleMobile()) {
+  pushAlerts = new WebPushClient(drawNotifySwitch);
+  if (pushAlerts.apple) {
     $("settingsNotify").setAttribute("aria-describedby", "phonePushBadge phonePushHint");
     // Home Screen Web Push is not yet verified on a physical iPhone.
     $("phonePushBadge").hidden = false;
-    phoneAlerts = new PhoneNotifications(() => phoneAlerts?.sync($("settingsNotify") as HTMLButtonElement,
-      $("settingsNotifyLabel"), $("phonePushHint"), $("phonePushForget") as HTMLButtonElement));
-    $("phonePushForget").addEventListener("click", async () => {
-      if (await phoneAlerts?.forget()) fx.lockTick();
-    });
+  } else {
+    $("settingsNotify").setAttribute("aria-describedby", "phonePushHint");
   }
+  pushAlerts.startPresence();
+  $("phonePushForget").addEventListener("click", async () => {
+    if (await pushAlerts?.forget()) fx.lockTick();
+  });
+  $("pushTest").addEventListener("click", async () => {
+    const button = $("pushTest") as HTMLButtonElement;
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const sent = await pushAlerts?.sendTest();
+      showMessage(t(sent ? "webPush.testSent" : "webPush.testFailed"), sent ? "ok" : "error", 3500);
+    } finally {
+      button.disabled = false;
+    }
+  });
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;
-    if (phoneAlerts) {
-      if (await phoneAlerts.toggle()) fx.lockTick();
+    if (pushAlerts && !pushAlerts.pageFallback) {
+      if (await pushAlerts.toggle()) fx.lockTick();
       return;
     }
     const currentlyOn = getNotificationPreference();

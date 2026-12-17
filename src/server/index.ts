@@ -41,7 +41,9 @@ import { renderQrSvg } from "../shared/qr";
 import { AVATAR_COPIES_DIRNAME, BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
 import { loadConfigEnv } from "./config-env";
 import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
-import { PushDeviceLimitError, WebPush, isAppleEndpoint, type WebPushOptions } from "./web-push";
+import { isPushEndpoint } from "./notify/web-push/endpoint-policy";
+import { PUSH_PLATFORMS, PushStoreError, parseKinds, parsePushKeys, type PushPlatform } from "./notify/web-push/store";
+import { PushDeviceLimitError, WebPushDisabledError, WebPushService, type WebPushOptions } from "./notify/web-push/service";
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
@@ -56,7 +58,7 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
-import { buildDemoSummary, buildSummary, isCardUrgent, stripMarkdownToPlainText } from "./summary";
+import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import {
   buildAllowedHosts,
@@ -256,7 +258,10 @@ const STATIC_TYPES: Record<string, string> = {
 };
 
 export interface AppOptions {
-  /** Optional owner-configured Apple Web Push. Never used for demo or read-only mode. */
+  /**
+   * Owner-configured Web Push (#411 PR3). undefined = from SWIPEDECK_WEB_PUSH_SUBJECT (off when unset,
+   * D6); null = off. Never used for demo or read-only mode.
+   */
   webPush?: WebPushOptions | null;
   publicDir?: string;
   /** Overrides the advertised client bundle hash (tests); defaults to the built ASSET_VERSION. */
@@ -410,7 +415,8 @@ export interface App {
   providerRegistry: ProviderRegistry;
   /** Live stream hub (`GET /api/events`). */
   events: EventHub;
-  webPush: WebPush | null;
+  /** Web Push sender (null unless configured; see AppOptions.webPush). */
+  webPush: WebPushService | null;
   /** Recorded answers (Orca / demo); inbox answers come from the inbox store. */
   history: HistoryStore;
   /** Persisted bot rail order & visibility preferences (~/.swipedeck/rail-prefs.json). */
@@ -520,6 +526,12 @@ export function createApp(opts: AppOptions = {}): App {
     ? normalizeAllowedHosts(opts.allowedHosts, publicOrigin)
     : buildAllowedHosts(undefined, publicOrigin ?? undefined);
   const token = opts.token ?? mintToken();
+  /** Web Push enrollment origin: an allowlisted HTTPS origin, or http on a loopback host (secure context). */
+  const isPushOrigin = (origin: string | null): boolean => {
+    if (!origin || !isAllowedOrigin(origin, allowed)) return false;
+    const url = new URL(origin);
+    return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+  };
   const policy = opts.mediaPolicy ?? buildMediaPolicy();
   const registry = new MediaRegistry(policy);
   const pdfRenderer = opts.pdfRenderer ?? new PdfRenderer();
@@ -761,50 +773,32 @@ export function createApp(opts: AppOptions = {}): App {
     },
   });
   eventsRef = events;
-  // Two notification paths share the Orca observer and the background poller: the iPhone Home Screen
-  // Web Push (payload-free, Apple only) and the #411 NotificationHub. Either one keeps monitoring on.
-  let webPush: WebPush | null = null;
-  let webPushActive = false;
-  let hubActive = false;
-  const syncMonitors = () => {
-    const watchOrca = providers.orca && (webPushActive || hubActive);
-    adapter.onPendingCards = watchOrca
-      ? (snapshot) => {
-          if (hubActive) notifyHub?.observeOrca(snapshot);
-          if (webPushActive && webPush) {
-            const ids = new Map<string, ReadonlySet<string> | null>();
-            for (const [bot, cards] of snapshot) ids.set(bot, cards ? new Set(cards.map((c) => c.key)) : null);
-            webPush.observeOrca(ids);
-          }
-        }
-      : undefined;
-    events.setBackgroundPolling(watchOrca);
-  };
+  // Web Push (#411 PR3): only with an operator contact (D6) on a LIVE, non-demo server with a card
+  // source. It is the NotificationHub's sink; tests may inject another sink instead.
+  let webPush: WebPushService | null = null;
   const contact = process.env.SWIPEDECK_WEB_PUSH_SUBJECT?.trim();
   const pushConfig = opts.webPush === undefined
     ? (contact && opts.inboxStorePath !== null ? { subject: contact } : null)
     : opts.webPush;
   if (pushConfig && !demoMode && liveEnabled && (providers.orca || inbox)) {
     try {
-      const notifier = new WebPush(pushConfig, log);
-      webPush = notifier;
-      let unsubscribe: (() => void) | undefined;
-      notifier.watch((active) => {
-        unsubscribe?.();
-        unsubscribe = active ? providerRegistry.subscribe(e => {
-          if (e.type === "ask_created") void notifier.notify();
-        }) : undefined;
-        webPushActive = active;
-        syncMonitors();
-      });
-    } catch {
+      webPush = new WebPushService(pushConfig, log);
+    } catch (e) {
       webPush = null;
-      log("[web-push] unavailable: check the VAPID contact and private state file");
+      // Store / policy messages never contain a key, an endpoint or a device secret.
+      log(
+        e instanceof WebPushDisabledError
+          ? `[web-push] disabled: ${e.message}`
+          : e instanceof PushStoreError
+            ? `[web-push] unavailable: ${e.message}`
+            : "[web-push] unavailable: check the VAPID contact and private state file",
+      );
     }
   }
+  const notifySink: NotifySink | null = opts.notifySink ?? webPush;
   // Notifications (#411): only for a LIVE, non-demo server with a sender and a card source. The hub
   // stays idle (no background polling, no extra CLI calls) until a device subscribes.
-  if (opts.notifySink && !demoMode && liveEnabled && (providers.orca || inbox)) {
+  if (notifySink && !demoMode && liveEnabled && (providers.orca || inbox)) {
     const chatSource: ChatSource = {
       summary: () => chatUnread.summary(),
       latestReply: (channelKey) => {
@@ -812,11 +806,11 @@ export function createApp(opts: AppOptions = {}): App {
         for (const r of messageLog.forChannel(channelKey)) {
           if (r.role === "agent" && (!newest || r.at >= newest.at)) newest = r;
         }
-        return newest ? { agent: newest.agent, label: newest.title, text: stripMarkdownToPlainText(newest.text) } : null;
+        return newest ? { agent: newest.agent, label: newest.title, text: notifyPlainText(newest.text) } : null;
       },
     };
     const hub = new NotificationHub({
-      sink: opts.notifySink,
+      sink: notifySink,
       chat: chatSource,
       log,
       now: opts.notifyNow,
@@ -829,11 +823,12 @@ export function createApp(opts: AppOptions = {}): App {
       onActiveChange: (active) => {
         // Orca has no push channel: keep the existing 10 s poller (and its chat sync) running while
         // a device is subscribed. Inbox asks and inbox chat replies arrive without polling.
-        hubActive = active;
-        syncMonitors();
+        adapter.onPendingCards = active && providers.orca ? (snapshot) => hub.observeOrca(snapshot) : undefined;
+        events.setBackgroundPolling(active && providers.orca);
       },
     });
     providerRegistry.subscribe((e) => hub.onProviderEvent(e));
+    if (notifySink === webPush) webPush.onTargetsChanged(() => hub.syncTargets());
     notifyHub = hub;
     hub.syncTargets();
   }
@@ -1258,25 +1253,55 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (method === "POST" && path === "/api/web-push") {
         if (!webPush) return fail(404, "push_disabled", "Web Push is not configured");
-        // Same browser guard as all UI writes. Require HTTPS on the device and
-        // the guard's allowlisted origin, not Host equality: a private reverse
-        // proxy may rewrite Host (e.g. to 127.0.0.1:port) and reach this
-        // loopback server over HTTP.
-        const origin = req.headers.get("origin");
-        if (!origin?.startsWith("https://") || !isAllowedOrigin(origin, allowed)) {
-          return fail(403, "push_origin", "Web Push needs an allowed HTTPS origin");
+        // Same browser guard as all UI writes, plus: the page must be a secure context the push
+        // service accepts — an allowlisted HTTPS origin, or plain http on loopback (a desktop browser
+        // on the server itself). Not Host equality: a private reverse proxy may rewrite Host (e.g. to
+        // 127.0.0.1:port) and reach this loopback server over HTTP.
+        if (!isPushOrigin(req.headers.get("origin"))) {
+          return fail(403, "push_origin", "Web Push needs an allowed HTTPS (or loopback) origin");
         }
         const body = await readJson<Record<string, unknown>>(req);
-        if (typeof body.enabled !== "boolean" || !isAppleEndpoint(body.endpoint))
-          return fail(400, "invalid_subscription", "Expected an Apple Web Push subscription");
-        if (body.enabled && body.key !== webPush.publicKey)
+        // v2: { enabled, key, subscription: { endpoint, keys: { p256dh, auth } }, kinds?, platform? }
+        // v1 (first iPhone release, still served from cached pages): { enabled, key, endpoint }
+        const sub = body.subscription && typeof body.subscription === "object" && !Array.isArray(body.subscription)
+          ? (body.subscription as Record<string, unknown>)
+          : null;
+        const endpoint = sub ? sub.endpoint : body.endpoint;
+        if (typeof body.enabled !== "boolean" || !isPushEndpoint(endpoint))
+          return fail(400, "invalid_subscription", "Expected a Web Push subscription");
+        if (!body.enabled) {
+          try {
+            webPush.unregister(endpoint);
+          } catch {
+            return fail(503, "push_store", "Could not update the Web Push subscription");
+          }
+          return json({ ok: true });
+        }
+        if (body.key !== webPush.publicKey)
           return fail(409, "push_key_changed", "Reload and enable notifications again");
-        try { webPush.setSubscription(body.endpoint, body.enabled); }
-        catch (e) {
+        const keys = sub ? parsePushKeys(sub.keys) : undefined;
+        if (keys === null) return fail(400, "invalid_subscription", "Expected the subscription keys (p256dh, auth)");
+        const kinds = body.kinds === undefined ? undefined : parseKinds(body.kinds);
+        if (kinds === null) return fail(400, "invalid_subscription", "Unknown notification kinds");
+        const platform = PUSH_PLATFORMS.includes(body.platform as PushPlatform) ? (body.platform as PushPlatform) : undefined;
+        try {
+          const saved = webPush.register({ endpoint, keys, kinds, platform });
+          return json({ ok: true, id: saved.id, stale: saved.stale });
+        } catch (e) {
           if (e instanceof PushDeviceLimitError)
-            return fail(409, "push_limit", "Too many devices receive notifications; turn one off first");
+            return fail(409, "too_many_devices", "Too many devices receive notifications; turn one off first");
           return fail(503, "push_store", "Could not update the Web Push subscription");
         }
+      }
+      if (path === "/api/notify/test") {
+        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+        if (!webPush) return fail(404, "push_disabled", "Web Push is not configured");
+        const body = await readJson<Record<string, unknown>>(req);
+        if (!body || typeof body !== "object" || Array.isArray(body) || !isNotifyTargetId(body.id)) {
+          return fail(400, "bad_device", "expected { id }");
+        }
+        // Only the caller's own device: the id is the one this browser received when it enrolled.
+        if (!webPush.sendTest(body.id)) return fail(404, "unknown_device", "this device is not enrolled for notifications");
         return json({ ok: true });
       }
       if (method === "GET" && path === "/api/bots") {

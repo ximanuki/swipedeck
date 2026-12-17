@@ -4,9 +4,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setToken } from "../../src/client/api";
-import { activeRegistration, PhoneNotifications, WORKER_READY_TIMEOUT_MS } from "../../src/client/iphone-push";
+import { activeRegistration, WebPushClient, WORKER_READY_TIMEOUT_MS } from "../../src/client/web-push-client";
 import type { HealthResponse } from "../../src/client/api";
-import { MAX_PUSH_DEVICES, PUSH_TTL_SECONDS } from "../../src/server/web-push";
+import { PUSH_TTL_SECONDS } from "../../src/server/notify/web-push/sender";
+import { MAX_PUSH_SUBSCRIPTIONS as MAX_PUSH_DEVICES } from "../../src/server/notify/web-push/store";
 
 const root = join(import.meta.dir, "../..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
@@ -78,7 +79,7 @@ describe("Web Push device limit (R3 P2-1)", () => {
     });
     stub("fetch", async () => answers.shift() ?? Response.json({ ok: true }));
     setToken("unit");
-    const alerts = new PhoneNotifications(() => {});
+    const alerts = new WebPushClient(() => {}, { apple: true });
     const view = () => {
       const attrs: Record<string, string> = {};
       const button = {
@@ -92,7 +93,7 @@ describe("Web Push device limit (R3 P2-1)", () => {
         { hidden: false, disabled: false } as unknown as HTMLButtonElement);
       return { state: button.dataset.pushState, checked: attrs["aria-checked"], disabled: button.disabled, label: label.textContent };
     };
-    const refuse = () => answers.push(Response.json({ ok: false, code: "push_limit" }, { status: 409 }));
+    const refuse = () => answers.push(Response.json({ ok: false, code: "too_many_devices" }, { status: 409 }));
     return { alerts, view, refuse, unsubscribed: () => unsubscribed };
   }
 
@@ -176,8 +177,9 @@ describe("Home Screen Web Push documentation (P2-3/4/7/8/11, G1)", () => {
   const security = read("SECURITY.md");
   const readme = read("README.md");
   test("TTL, device limit and Orca polling are stated with their real values", () => {
-    expect(PUSH_TTL_SECONDS).toBe(4 * 3600);
-    expect(iphone).toContain("4時間");
+    // #411 PR3: a card waits until answered, so an undelivered alert is kept for a day.
+    expect(PUSH_TTL_SECONDS).toBe(24 * 3600);
+    expect(iphone).toContain("24時間");
     expect(iphone).toContain("破棄");
     expect(iphone).toContain(String(MAX_PUSH_DEVICES) + "台");
     expect(iphone).toContain("10秒");
