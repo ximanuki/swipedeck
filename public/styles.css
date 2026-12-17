@@ -17481,3 +17481,232 @@ html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-re
 #agentDialog .thread-recent * {
   -webkit-tap-highlight-color: transparent;
 }
+/* Item #445: thumbnails of the answered question's media on answer history rows (#historySheet list
+   and detail, #agentDialog bot history). Each thumbnail is its own 56px button (>= 44px target),
+   no colored tap highlight on Android Chrome / WebView, theme tokens only (WCAG AA text). */
+
+.hm-strip {
+  --hm-size: 56px;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 2px 8px 10px;
+  margin: 0;
+}
+
+.hm-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.hm-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  position: relative;
+  flex: none;
+  /* Width follows the picture (--hm-ar: 1..16/9, set per tile); the height stays fixed. */
+  width: calc(var(--hm-size) * var(--hm-ar, 1));
+  height: var(--hm-size);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 16%, transparent);
+  border-radius: calc(var(--r-opt, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 6%, transparent);
+  color: var(--ink-primary);
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.hm-thumb:focus {
+  outline: none;
+}
+
+.hm-thumb:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+.hm-thumb:active {
+  transform: scale(0.96);
+  border-color: color-mix(in srgb, var(--ink-primary) 40%, transparent);
+}
+
+@media (hover: hover) {
+  .hm-thumb:hover {
+    border-color: color-mix(in srgb, var(--ink-primary) 36%, transparent);
+  }
+}
+
+.hm-thumb:disabled {
+  cursor: default;
+}
+
+.hm-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.hm-face img,
+.hm-face video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: transparent;
+}
+
+
+/* PDF: the first page, top-aligned like a document. */
+.hm-face.hm-pdf .pdf-thumb {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: #fff;
+}
+
+.hm-face.hm-pdf img {
+  object-position: top center;
+}
+
+.hm-face.hm-icon {
+  color: var(--ink-primary);
+}
+
+.hm-face.hm-icon svg {
+  width: 20px;
+  height: 20px;
+  margin-bottom: 10px;
+}
+
+.hm-badge,
+.hm-play {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+}
+
+.hm-badge {
+  left: 3px;
+  bottom: 3px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+}
+
+.hm-play {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.hm-play svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Media removed by retention: one quiet line, never a broken image. */
+.hm-expired {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 0 8px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--ink-primary) 82%, var(--sheet-bg, var(--canvas)));
+}
+
+.hm-expired svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  opacity: 0.85;
+}
+
+/* History list: media (left) and the ask id (right) share one footer line. */
+#historySheet .hist-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+#historySheet .hist-foot .hm-strip {
+  flex: 1 1 auto;
+}
+
+#historySheet .hist-foot .hist-meta {
+  flex: none;
+  padding: 0 8px 10px;
+}
+
+/* History screen tap targets: >= 44px without changing how the controls look. */
+#historySheet #historyClose {
+  min-height: 44px;
+}
+
+#historySheet .hist-meta .askid-copy-btn {
+  min-height: 44px;
+  padding-inline: 12px;
+}
+
+/* Controls on the way to and from the history (bot history header, the fullscreen viewer). */
+#agentDialog .thread-queue {
+  height: 44px;
+  padding-inline: 13px;
+}
+
+#fs .fs-pill {
+  height: 44px;
+  padding-inline: 14px;
+}
+
+/* The history sheet is fully opaque: rows never show the deck through it. */
+#historySheet {
+  background: var(--sheet-bg);
+}
+
+/* Bot history (agent dialog): align with the record text. */
+#agentDialog .thread-record .hm-strip,
+#agentDialog .thread-record .hm-expired {
+  padding-inline: 8px;
+}
+
+#agentDialog .thread-record .hm-expired {
+  color: color-mix(in srgb, var(--ink-primary) 82%, var(--chat-bg, var(--canvas)));
+}
+
+/* History detail: under the title. */
+#historySheet .hd-media.hm-strip {
+  --hm-size: 64px;
+  padding: 10px 0 2px;
+}
+
+#historySheet .hd-meta-card .hm-expired {
+  padding: 8px 0 0;
+}
+
+/* Square-corner themes keep 0px corners. */
+html:is([data-design="eight"], [data-design="terminal"]) body .hm-thumb {
+  border-radius: 0;
+}

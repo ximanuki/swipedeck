@@ -1568,6 +1568,10 @@ export class FullscreenController {
         img.alt = "";
         img.decoding = "async";
         img.draggable = false;
+        // A copy that cannot load (e.g. deleted from outside) shows the kind icon, never a broken image.
+        img.addEventListener("error", () => {
+          img.replaceWith(mediaIconSvg("image", 15));
+        });
         btn.appendChild(img);
       } else if (m.kind === "pdf" && m.url) {
         const img = document.createElement("img");
