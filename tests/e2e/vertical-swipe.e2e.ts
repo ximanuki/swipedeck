@@ -189,6 +189,46 @@ const longStrip = { id: inbox.create({
   ],
 } as any).ask.cardId };
 
+// 6. Long rich card for P2-1: inline-link, overflowing card-links strip, short code-pre (open), and tall/wide code-pre
+const longRich = { id: inbox.create({
+  title: "リンクとコードブロックを含む長文カード検証",
+  agent: "DesignBot",
+  session: "P2-1 スクロール委譲",
+  question: "仕様書 https://example.com/swipedeck-spec-v2 と以下のコード差分を確認して方針を選んでください。",
+  body: [
+    "リンク https://example.com/swipedeck-guide を本文内に含めつつ、複数の参照リンク帯・短いコードブロック・縦横に溢れる長いコードブロックを同一カード内に配置しています。",
+    "第2段落ではモバイル幅412pxでカード本文が確実に縦オーバーフロー状態になり、リンクや折りたたみ見出し・短いコード欄の上から縦ドラッグしても自然にカード本文がスクロールすることを検証します。",
+    "第3段落では通常タップでのリンク反応・details開閉・リンク帯の横スクロール・長いコード欄の内部縦横スクロールが一切損なわれないことを確認します。",
+  ].join("\n\n"),
+  links: [
+    { url: "https://example.com/doc-1", label: "設計メモ 01 (モバイル挙動)" },
+    { url: "https://example.com/doc-2", label: "ベンチマーク結果 02" },
+    { url: "https://example.com/doc-3", label: "アクセシビリティ確認 03" },
+    { url: "https://example.com/doc-4", label: "リリースノート草案 04" },
+  ],
+  code: [
+    {
+      label: "short-snippet.ts",
+      lang: "ts",
+      content: "const edgeEps = 2;\nexport const canScroll = (rem: number) => rem > edgeEps;\nexport const axisRatio = 1.15;",
+    },
+    {
+      label: "tall-wide-snippet.ts",
+      lang: "ts",
+      content: Array.from(
+        { length: 22 },
+        (_, i) => `export const line_${String(i + 1).padStart(2, "0")} = "very-long-horizontal-token-for-nested-code-pre-horizontal-and-vertical-scroll-verification-${i + 1}";`,
+      ).join("\n"),
+    },
+  ],
+  options: [
+    { label: "現行仕様のまま進める", recommended: true, detail: "変わること: 縦ドラッグを親スクロールへ委譲しタップは維持する / よい点: 読みやすい / 手間: なし" },
+    { label: "リンク帯を最下部へ移す", detail: "変わること: 参照リンク帯を選択肢の下へ移動する / よい点: 本文が先頭に来る / 悪い点: 参照しにくい" },
+    { label: "コード欄を既定で閉じる", detail: "変わること: すべてのコードブロックを折りたたみ初期状態にする / よい点: 省スペース / 手間: 毎回開く必要" },
+    { label: "今回は保留して再計測する", detail: "変わること: 追加の実機トレースを取ってから判断する / よい点: 確実 / 悪い点: 1日遅れる" },
+  ],
+} as any).ask.cardId };
+
 async function touchDrag(
   cdp: CDPSession,
   x0: number,
@@ -226,6 +266,36 @@ async function touchTap(cdp: CDPSession, x: number, y: number): Promise<void> {
     touchPoints: [{ x: Math.round(x), y: Math.round(y), id: 1 }],
   });
   await sleep(30);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+async function touchPath(
+  cdp: CDPSession,
+  segments: Array<{ x: number; y: number; steps?: number; stepMs?: number }>,
+): Promise<void> {
+  const first = segments[0]!;
+  let cx = first.x;
+  let cy = first.y;
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: Math.round(cx), y: Math.round(cy), id: 1 }],
+  });
+  for (const seg of segments.slice(1)) {
+    const steps = seg.steps ?? 6;
+    const stepMs = seg.stepMs ?? 14;
+    const x0 = cx;
+    const y0 = cy;
+    for (let i = 1; i <= steps; i++) {
+      await sleep(stepMs);
+      cx = x0 + ((seg.x - x0) * i) / steps;
+      cy = y0 + ((seg.y - y0) * i) / steps;
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: Math.round(cx), y: Math.round(cy), id: 1 }],
+      });
+    }
+  }
+  await sleep(16);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
 
@@ -630,6 +700,438 @@ try {
   }));
   assert.equal(stripAfter.cardId, longStrip.id, "horizontal drag on media strip does not swipe the card");
   assert(stripAfter.scrollLeft > 20, `media strip scrolled horizontally (scrollLeft=${stripAfter.scrollLeft})`);
+
+  // --- E. P1-1 Regressions: boundary swipe-y reverse-to-scroll (Cases A, B, C) ---
+  // E1. Case A: unread long 3-opt card at scrollTop=0 -> +10px downward thumb roll then -130px upward read
+  await gotoCard(page, long3.id);
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = 0;
+  });
+  await sleep(80);
+  const m3CaseA = await getScrollMetrics(page);
+  const cx3A = m3CaseA.rect.x + m3CaseA.rect.width / 2;
+  const startY3A = m3CaseA.rect.y + m3CaseA.rect.height * 0.55;
+  await touchPath(cdp, [
+    { x: cx3A, y: startY3A },
+    { x: cx3A, y: startY3A + 10, steps: 2, stepMs: 14 },
+    { x: cx3A, y: startY3A + 10 - 130, steps: 10, stepMs: 14 },
+  ]);
+  await sleep(180);
+  const afterCaseA = await getScrollMetrics(page);
+  assert.equal(afterCaseA.cardId, long3.id, "P1-1 Case A: +10px down roll then -130px up must NOT commit ↑");
+  assert(afterCaseA.scrollTop > 60, `P1-1 Case A: body scrolled cleanly (scrollTop=${afterCaseA.scrollTop})`);
+
+  // E2. Case B: long 4-opt card at scrollTop=0 -> +25px ↓ preview then pull back up to scroll body
+  await gotoCard(page, long4.id);
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = 0;
+  });
+  await sleep(80);
+  const m4CaseB = await getScrollMetrics(page);
+  const cx4B = m4CaseB.rect.x + m4CaseB.rect.width / 2;
+  const startY4B = m4CaseB.rect.y + m4CaseB.rect.height * 0.5;
+  await touchPath(cdp, [
+    { x: cx4B, y: startY4B },
+    { x: cx4B, y: startY4B + 25, steps: 3, stepMs: 14 },
+    { x: cx4B, y: startY4B - 110, steps: 10, stepMs: 14 },
+  ]);
+  await sleep(180);
+  const afterCaseB = await getScrollMetrics(page);
+  const spotHiddenB = await page.evaluate(() => (document.getElementById("spotlight") as HTMLElement).hidden);
+  assert.equal(afterCaseB.cardId, long4.id, "P1-1 Case B: ↓ preview pulled back up must NOT commit ↑");
+  assert.equal(spotHiddenB, true, "P1-1 Case B: spotlight hidden after scroll recovery");
+  assert(afterCaseB.scrollTop > 60, `P1-1 Case B: body scrolled downward (scrollTop=${afterCaseB.scrollTop})`);
+
+  // E3. Case C: long 4-opt card at bottom -> -25px ↑ preview then pull back down to scroll upward
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = sc.scrollHeight;
+  });
+  await sleep(80);
+  const m4CaseC = await getScrollMetrics(page);
+  const bottomTop = m4CaseC.scrollTop;
+  assert(bottomTop > 120, `P1-1 Case C: long4 at bottom (scrollTop=${bottomTop})`);
+  await touchPath(cdp, [
+    { x: cx4B, y: startY4B },
+    { x: cx4B, y: startY4B - 25, steps: 3, stepMs: 14 },
+    { x: cx4B, y: startY4B + 110, steps: 10, stepMs: 14 },
+  ]);
+  await sleep(180);
+  const afterCaseC = await getScrollMetrics(page);
+  const spotHiddenC = await page.evaluate(() => (document.getElementById("spotlight") as HTMLElement).hidden);
+  assert.equal(afterCaseC.cardId, long4.id, "P1-1 Case C: ↑ preview pulled back down must NOT commit ↓");
+  assert.equal(spotHiddenC, true, "P1-1 Case C: spotlight hidden after scroll recovery");
+  assert(afterCaseC.scrollTop < bottomTop - 60, `P1-1 Case C: body scrolled upward (${afterCaseC.scrollTop} < ${bottomTop - 60})`);
+
+  // --- F. P1-2 Regression: tapping during momentum coasting stops scroll without triggering [data-tap] ---
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight - 260);
+  });
+  await sleep(80);
+  const selBeforeCoast = await page.evaluate(() => document.querySelector<HTMLElement>("#card .opt.is-selected")?.dataset.dir ?? null);
+  assert.equal(selBeforeCoast, "right", "P1-2: initial selected option is right");
+  // Fast upward flick launches momentum coasting toward bottom while option rows pass under thumb
+  await touchDrag(cdp, cx4B, m4CaseB.rect.y + m4CaseB.rect.height * 0.72, cx4B, m4CaseB.rect.y + m4CaseB.rect.height * 0.48, {
+    steps: 3,
+    stepMs: 10,
+  });
+  await sleep(24);
+  const midCoastState = await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    const sr = sc.getBoundingClientRect();
+    const opt = document.querySelector<HTMLElement>('#card .opt[data-dir="left"]');
+    const r = opt?.getBoundingClientRect();
+    return {
+      scrollTop: sc.scrollTop,
+      maxScroll: Math.max(0, sc.scrollHeight - sc.clientHeight),
+      optRect: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null,
+      scRect: { top: sr.top, bottom: sr.bottom },
+    };
+  });
+  assert(midCoastState.optRect, "P1-2: unselected left option visible during coast");
+  assert(
+    midCoastState.scrollTop < midCoastState.maxScroll - 5,
+    `P1-2: scroller still has room and is coasting (${midCoastState.scrollTop} / ${midCoastState.maxScroll})`,
+  );
+  const tapOptX = midCoastState.optRect.x + midCoastState.optRect.width / 2;
+  const tapOptY = Math.min(
+    midCoastState.scRect.bottom - 10,
+    Math.max(midCoastState.scRect.top + 10, midCoastState.optRect.y + midCoastState.optRect.height / 2),
+  );
+  await touchTap(cdp, tapOptX, tapOptY);
+  const scrollRightAfterStop = (await getScrollMetrics(page)).scrollTop;
+  await sleep(160);
+  const scrollSettledAfterStop = (await getScrollMetrics(page)).scrollTop;
+  const selAfterCoastStop = await page.evaluate(() => document.querySelector<HTMLElement>("#card .opt.is-selected")?.dataset.dir ?? null);
+  assert.equal(await currentCardId(page), long4.id, "P1-2: coast-stop tap keeps card");
+  assert.equal(selAfterCoastStop, "right", `P1-2: coast-stop tap must NOT switch selection (got ${selAfterCoastStop})`);
+  assert(
+    Math.abs(scrollSettledAfterStop - scrollRightAfterStop) < 2,
+    `P1-2: coasting stopped immediately on tap (${scrollRightAfterStop} -> ${scrollSettledAfterStop})`,
+  );
+  // Follow-up normal tap after coasting stopped MUST select left option cleanly
+  const leftBoxAfterStop = await page.locator('#card .opt[data-dir="left"]').boundingBox();
+  assert(leftBoxAfterStop, "P1-2: left option visible after stop");
+  await touchTap(cdp, leftBoxAfterStop.x + leftBoxAfterStop.width / 2, leftBoxAfterStop.y + leftBoxAfterStop.height / 2);
+  await sleep(120);
+  const selAfterNormalTap = await page.evaluate(() => document.querySelector<HTMLElement>("#card .opt.is-selected")?.dataset.dir ?? null);
+  assert.equal(selAfterNormalTap, "left", "P1-2: normal tap after coast stop selects option");
+  // Restore right selection and also verify coast-stop tap on .card-media does NOT open fullscreen
+  const rightBox = await page.locator('#card .opt[data-dir="right"]').boundingBox();
+  if (rightBox) await touchTap(cdp, rightBox.x + rightBox.width / 2, rightBox.y + rightBox.height / 2);
+  await sleep(100);
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = 220;
+  });
+  await sleep(60);
+  await touchDrag(cdp, cx4B, m4CaseB.rect.y + 160, cx4B, m4CaseB.rect.y + 280, { steps: 3, stepMs: 10 });
+  await sleep(24);
+  const mediaBoxCoast = await page.locator("#card [data-testid=card-media]").boundingBox();
+  if (mediaBoxCoast && mediaBoxCoast.y + mediaBoxCoast.height > m4CaseB.rect.y + 12) {
+    const my = Math.max(m4CaseB.rect.y + 12, mediaBoxCoast.y + mediaBoxCoast.height / 2);
+    await touchTap(cdp, mediaBoxCoast.x + mediaBoxCoast.width / 2, my);
+    await sleep(140);
+    assert.equal(await page.evaluate(() => (document.getElementById("fs") as HTMLElement).hidden), true, "P1-2: coast-stop tap on .card-media must NOT open fullscreen");
+  }
+
+  // --- G. P1-3 Regressions: multi-touch guard & per-pointer downTarget isolation ---
+  // G1. Finger 1 scrolling .card-scroll while Finger 2 drags right on area outside .card-scroll
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = 0;
+  });
+  await sleep(80);
+  const gapPoint = await page.evaluate(() => {
+    const row = document.querySelector<HTMLElement>("#card .card-bottom-row");
+    const sw = document.querySelector<HTMLElement>("#card .card-in-switcher");
+    const cb = document.querySelector<HTMLElement>("#card .card-confirm-bar");
+    if (row && sw && cb) {
+      const sr = sw.getBoundingClientRect();
+      const cr = cb.getBoundingClientRect();
+      const x = (sr.right + cr.left) / 2;
+      const y = (sr.top + sr.bottom) / 2;
+      const hit = document.elementFromPoint(x, y) as HTMLElement | null;
+      if (hit && hit.closest("#card") && !hit.closest(".card-scroll")) return { x, y };
+    }
+    const head = document.querySelector<HTMLElement>("#card .card-head")!;
+    const hr = head.getBoundingClientRect();
+    return { x: hr.x + hr.width / 2, y: hr.y + hr.height / 2 };
+  });
+  const f1X = Math.round(cx4B);
+  const f1Y0 = Math.round(m4CaseB.rect.y + m4CaseB.rect.height * 0.65);
+  const f1Y1 = f1Y0 - 75;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: f1X, y: f1Y0, id: 1 }] });
+  for (let i = 1; i <= 5; i++) {
+    await sleep(14);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: f1X, y: Math.round(f1Y0 + ((f1Y1 - f1Y0) * i) / 5), id: 1 }],
+    });
+  }
+  // While Finger 1 stays down in scroll mode, Finger 2 drags right +120px on gap outside .card-scroll
+  const gX0 = Math.round(gapPoint.x);
+  const gY = Math.round(gapPoint.y);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [
+      { x: f1X, y: f1Y1, id: 1 },
+      { x: gX0, y: gY, id: 2 },
+    ],
+  });
+  for (let i = 1; i <= 6; i++) {
+    await sleep(14);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: f1X, y: f1Y1, id: 1 },
+        { x: gX0 + i * 22, y: gY, id: 2 },
+      ],
+    });
+  }
+  await sleep(14);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ x: f1X, y: f1Y1, id: 1 }] });
+  await sleep(14);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await sleep(160);
+  const afterMultiScroll = await getScrollMetrics(page);
+  assert.equal(afterMultiScroll.cardId, long4.id, "P1-3(a): 2nd finger outside .card-scroll must NOT commit card while 1st finger scrolls");
+  assert(afterMultiScroll.scrollTop > 40, `P1-3(a): 1st finger scroll preserved (scrollTop=${afterMultiScroll.scrollTop})`);
+
+  // G2. Finger 1 presses opt-up while Finger 2 taps opt-left, then Finger 1 releases -> ONLY opt-up selected
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = sc.scrollHeight;
+  });
+  await sleep(100);
+  const rightBoxG2 = await page.locator('#card .opt[data-dir="right"]').boundingBox();
+  assert(rightBoxG2, "P1-3(b): right option visible");
+  await touchTap(cdp, rightBoxG2.x + rightBoxG2.width / 2, rightBoxG2.y + rightBoxG2.height / 2);
+  await sleep(100);
+  const upBoxG2 = await page.locator('#card .opt[data-dir="up"]').boundingBox();
+  const leftBoxG2 = await page.locator('#card .opt[data-dir="left"]').boundingBox();
+  assert(upBoxG2 && leftBoxG2, "P1-3(b): opt-up and opt-left visible");
+  const uX = Math.round(upBoxG2.x + upBoxG2.width / 2);
+  const uY = Math.round(upBoxG2.y + upBoxG2.height / 2);
+  const lX = Math.round(leftBoxG2.x + leftBoxG2.width / 2);
+  const lY = Math.round(leftBoxG2.y + leftBoxG2.height / 2);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: uX, y: uY, id: 1 }] });
+  await sleep(20);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [
+      { x: uX, y: uY, id: 1 },
+      { x: lX, y: lY, id: 2 },
+    ],
+  });
+  await sleep(20);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ x: uX, y: uY, id: 1 }] });
+  await sleep(20);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await sleep(140);
+  const selAfterMultiTap = await page.evaluate(() => document.querySelector<HTMLElement>("#card .opt.is-selected")?.dataset.dir ?? null);
+  assert.equal(selAfterMultiTap, "up", `P1-3(b): only opt-up must be selected, never clobbered to opt-left (got ${selAfterMultiTap})`);
+
+  // --- H. P2-1 Regression: vertical drag on .inline-link, .card-link-pill, .code-summary, short .code-pre ---
+  await gotoCard(page, longRich.id);
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = 0;
+  });
+  await sleep(100);
+  const mRich = await getScrollMetrics(page);
+  assert.equal(mRich.overflow, "true", "P2-1: longRich enters overflow mode");
+  // Observe link clicks without navigating away during tests
+  await page.evaluate(() => {
+    const win = window as unknown as { __p21LinkClicks?: number; __p21ClickBound?: boolean };
+    win.__p21LinkClicks = 0;
+    if (!win.__p21ClickBound) {
+      win.__p21ClickBound = true;
+      document.getElementById("card")!.addEventListener("click", (e) => {
+        if ((e.target as HTMLElement).closest("a[href]")) {
+          e.preventDefault();
+          win.__p21LinkClicks = (win.__p21LinkClicks ?? 0) + 1;
+        }
+      });
+    }
+  });
+
+  // H1. Vertical drag starting on .inline-link scrolls .card-scroll without firing click
+  const inlineBox = await page.locator("#card a.inline-link").first().boundingBox();
+  assert(inlineBox, "P2-1: .inline-link visible");
+  await touchDrag(cdp, inlineBox.x + inlineBox.width / 2, inlineBox.y + inlineBox.height / 2, inlineBox.x + inlineBox.width / 2, inlineBox.y + inlineBox.height / 2 - 100, {
+    steps: 10,
+    stepMs: 16,
+  });
+  await sleep(160);
+  const h1Metrics = await getScrollMetrics(page);
+  const h1Clicks = await page.evaluate(() => (window as unknown as { __p21LinkClicks: number }).__p21LinkClicks);
+  assert.equal(h1Metrics.cardId, longRich.id, "P2-1: drag on .inline-link keeps card");
+  assert(h1Metrics.scrollTop > 50, `P2-1: vertical drag on .inline-link scrolled .card-scroll (scrollTop=${h1Metrics.scrollTop})`);
+  assert.equal(h1Clicks, 0, "P2-1: vertical drag on .inline-link fired 0 spurious clicks");
+
+  // H2. Normal tap on .inline-link fires native click
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
+  });
+  await sleep(80);
+  const inlineBoxTap = await page.locator("#card a.inline-link").first().boundingBox();
+  assert(inlineBoxTap, "P2-1: .inline-link visible for tap");
+  await touchTap(cdp, inlineBoxTap.x + inlineBoxTap.width / 2, inlineBoxTap.y + inlineBoxTap.height / 2);
+  await sleep(100);
+  const h2Clicks = await page.evaluate(() => (window as unknown as { __p21LinkClicks: number }).__p21LinkClicks);
+  assert.equal(h2Clicks, 1, `P2-1: normal tap on .inline-link fires click (got ${h2Clicks})`);
+
+  // H3. Vertical drag on .card-link-pill scrolls .card-scroll without click; horizontal drag on .card-links scrolls strip horizontally
+  const pillBox = await page.locator("#card a.card-link-pill").first().boundingBox();
+  assert(pillBox, "P2-1: .card-link-pill visible");
+  await touchDrag(cdp, pillBox.x + pillBox.width / 2, pillBox.y + pillBox.height / 2, pillBox.x + pillBox.width / 2, pillBox.y + pillBox.height / 2 - 100, {
+    steps: 10,
+    stepMs: 16,
+  });
+  await sleep(160);
+  const h3Scroll = (await getScrollMetrics(page)).scrollTop;
+  const h3Clicks = await page.evaluate(() => (window as unknown as { __p21LinkClicks: number }).__p21LinkClicks);
+  assert(h3Scroll > 50, `P2-1: vertical drag on .card-link-pill scrolled .card-scroll (scrollTop=${h3Scroll})`);
+  assert.equal(h3Clicks, 1, "P2-1: vertical drag on .card-link-pill fired 0 spurious clicks");
+
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
+  });
+  await sleep(80);
+  const linksBar = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>("#card .card-links")!;
+    const r = el.getBoundingClientRect();
+    return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, rect: { x: r.x, y: r.y, width: r.width, height: r.height } };
+  });
+  assert(linksBar.scrollWidth > linksBar.clientWidth + 20, "P2-1: .card-links overflows horizontally");
+  await touchDrag(
+    cdp,
+    linksBar.rect.x + linksBar.rect.width * 0.85,
+    linksBar.rect.y + linksBar.rect.height / 2,
+    linksBar.rect.x + linksBar.rect.width * 0.15,
+    linksBar.rect.y + linksBar.rect.height / 2,
+    { steps: 10, stepMs: 16 },
+  );
+  await sleep(140);
+  const linksScrollLeft = await page.evaluate(() => document.querySelector<HTMLElement>("#card .card-links")!.scrollLeft);
+  assert.equal(await currentCardId(page), longRich.id, "P2-1: horizontal drag on .card-links does not swipe card");
+  assert(linksScrollLeft > 20, `P2-1: .card-links scrolled horizontally (scrollLeft=${linksScrollLeft})`);
+
+  // H4. Vertical drag on .code-summary scrolls .card-scroll without toggling <details>; normal tap toggles <details>
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
+  });
+  await sleep(80);
+  const detailsOpenBefore = await page.evaluate(() => (document.querySelector<HTMLDetailsElement>("#card .card-code-block")!).open);
+  assert.equal(detailsOpenBefore, true, "P2-1: first code block starts open");
+  const summaryBox = await page.locator("#card .card-code-block .code-summary").first().boundingBox();
+  assert(summaryBox, "P2-1: .code-summary visible");
+  await touchDrag(cdp, summaryBox.x + summaryBox.width / 2, summaryBox.y + summaryBox.height / 2, summaryBox.x + summaryBox.width / 2, summaryBox.y + summaryBox.height / 2 - 100, {
+    steps: 10,
+    stepMs: 16,
+  });
+  await sleep(160);
+  const h4Scroll = (await getScrollMetrics(page)).scrollTop;
+  const detailsOpenAfterDrag = await page.evaluate(() => (document.querySelector<HTMLDetailsElement>("#card .card-code-block")!).open);
+  assert(h4Scroll > 50, `P2-1: vertical drag on .code-summary scrolled .card-scroll (scrollTop=${h4Scroll})`);
+  assert.equal(detailsOpenAfterDrag, true, "P2-1: vertical drag on .code-summary must NOT toggle <details>");
+
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
+  });
+  await sleep(80);
+  const summaryBoxTap = await page.locator("#card .card-code-block .code-summary").first().boundingBox();
+  assert(summaryBoxTap, "P2-1: .code-summary visible for tap");
+  await touchTap(cdp, summaryBoxTap.x + summaryBoxTap.width / 2, summaryBoxTap.y + summaryBoxTap.height / 2);
+  await sleep(100);
+  assert.equal(await page.evaluate(() => (document.querySelector<HTMLDetailsElement>("#card .card-code-block")!).open), false, "P2-1: normal tap on .code-summary closes <details>");
+  await touchTap(cdp, summaryBoxTap.x + summaryBoxTap.width / 2, summaryBoxTap.y + summaryBoxTap.height / 2);
+  await sleep(100);
+  assert.equal(await page.evaluate(() => (document.querySelector<HTMLDetailsElement>("#card .card-code-block")!).open), true, "P2-1: second normal tap re-opens <details>");
+
+  // H5. Vertical drag on short .code-pre (no vertical overflow) scrolls .card-scroll
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
+  });
+  await sleep(80);
+  const shortPreInfo = await page.evaluate(() => {
+    const pre = document.querySelector<HTMLElement>("#card .card-code-block .code-pre")!;
+    const r = pre.getBoundingClientRect();
+    return {
+      scrollY: pre.dataset.scrollY,
+      touchAction: getComputedStyle(pre).touchAction,
+      overflowY: pre.scrollHeight - pre.clientHeight,
+      rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+    };
+  });
+  assert.equal(shortPreInfo.scrollY, "false", `P2-1: short .code-pre marks data-scroll-y=false (overflowY=${shortPreInfo.overflowY})`);
+  assert.equal(shortPreInfo.touchAction, "pan-x", "P2-1: short .code-pre uses touch-action: pan-x");
+  await touchDrag(
+    cdp,
+    shortPreInfo.rect.x + shortPreInfo.rect.width / 2,
+    shortPreInfo.rect.y + shortPreInfo.rect.height / 2,
+    shortPreInfo.rect.x + shortPreInfo.rect.width / 2,
+    shortPreInfo.rect.y + shortPreInfo.rect.height / 2 - 100,
+    { steps: 10, stepMs: 16 },
+  );
+  await sleep(160);
+  const h5Scroll = (await getScrollMetrics(page)).scrollTop;
+  assert(h5Scroll > 50, `P2-1: vertical drag on short .code-pre scrolled .card-scroll (scrollTop=${h5Scroll})`);
+
+  // H6. Tall & wide .code-pre preserves its own internal vertical AND horizontal scroll
+  const secondSummary = page.locator("#card .card-code-block .code-summary").nth(1);
+  await secondSummary.scrollIntoViewIfNeeded();
+  await sleep(60);
+  const sum2Box = await secondSummary.boundingBox();
+  assert(sum2Box, "P2-1: second code block summary visible");
+  await touchTap(cdp, sum2Box.x + sum2Box.width / 2, sum2Box.y + sum2Box.height / 2);
+  await sleep(140);
+  const tallPre = page.locator("#card .card-code-block .code-pre").nth(1);
+  await tallPre.scrollIntoViewIfNeeded();
+  await sleep(100);
+  const tallInfo = await page.evaluate(() => {
+    const pre = document.querySelectorAll<HTMLElement>("#card .card-code-block .code-pre")[1]!;
+    const r = pre.getBoundingClientRect();
+    return {
+      scrollY: pre.dataset.scrollY,
+      scrollHeight: pre.scrollHeight,
+      clientHeight: pre.clientHeight,
+      scrollWidth: pre.scrollWidth,
+      clientWidth: pre.clientWidth,
+      rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+    };
+  });
+  assert.equal(tallInfo.scrollY, "true", "P2-1: tall .code-pre marks data-scroll-y=true");
+  assert(tallInfo.scrollHeight > tallInfo.clientHeight + 40, "P2-1: tall .code-pre overflows vertically");
+  assert(tallInfo.scrollWidth > tallInfo.clientWidth + 40, "P2-1: wide .code-pre overflows horizontally");
+  await touchDrag(
+    cdp,
+    tallInfo.rect.x + tallInfo.rect.width / 2,
+    tallInfo.rect.y + tallInfo.rect.height * 0.75,
+    tallInfo.rect.x + tallInfo.rect.width / 2,
+    tallInfo.rect.y + tallInfo.rect.height * 0.25,
+    { steps: 10, stepMs: 16 },
+  );
+  await sleep(140);
+  await touchDrag(
+    cdp,
+    tallInfo.rect.x + tallInfo.rect.width * 0.8,
+    tallInfo.rect.y + tallInfo.rect.height / 2,
+    tallInfo.rect.x + tallInfo.rect.width * 0.2,
+    tallInfo.rect.y + tallInfo.rect.height / 2,
+    { steps: 10, stepMs: 16 },
+  );
+  await sleep(140);
+  const tallAfter = await page.evaluate(() => {
+    const pre = document.querySelectorAll<HTMLElement>("#card .card-code-block .code-pre")[1]!;
+    return { scrollTop: pre.scrollTop, scrollLeft: pre.scrollLeft };
+  });
+  assert(tallAfter.scrollTop > 20, `P2-1: tall .code-pre scrolled internally vertically (scrollTop=${tallAfter.scrollTop})`);
+  assert(tallAfter.scrollLeft > 20, `P2-1: wide .code-pre scrolled internally horizontally (scrollLeft=${tallAfter.scrollLeft})`);
 
   await cdp.detach();
   await ctx.close();

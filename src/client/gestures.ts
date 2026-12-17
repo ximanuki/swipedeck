@@ -166,6 +166,10 @@ export class GestureTracker {
     return this.scale > this.cfg.zoomEpsilon;
   }
 
+  get zoomable(): boolean {
+    return this.opts.zoomable;
+  }
+
   get active(): boolean {
     return this.pts.size > 0;
   }

@@ -1434,6 +1434,9 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   white-space: pre;
   tab-size: 2;
 }
+.card[data-overflow="true"] .code-pre[data-scroll-y="false"] {
+  touch-action: pan-x;
+}
 .code-pre > code {
   display: block;
   min-width: 100%;

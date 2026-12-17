@@ -32,7 +32,7 @@ import { GestureTracker, type EdgeAvailability } from "./gestures";
 import { applyI18n, getLocale, t } from "./i18n";
 import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, stampForChoice, updateAppBadge } from "./live-runtime";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
-import { attachDragScroll, bindPointer, type PointerInfo } from "./pointer";
+import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
 import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
 import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
@@ -1548,6 +1548,12 @@ bindPointer(
     },
     skip: (target) => !!target.closest(".card-media-strip, .cmp-slider, .cmp-pair-bar, [data-compare-surface], a[href], .card-links, button:not([data-tap]), [data-hold-confirm], .card-code-block summary, .card-code-block .code-pre"),
     arbitrate: (target) => (cardEl.dataset.overflow === "true" ? target.closest<HTMLElement>(".card-scroll") : null),
+    scrollOnly: (target) => {
+      if (target.closest(".card-media-strip, .cmp-slider, .cmp-pair-bar, [data-compare-surface], button:not([data-tap]), [data-hold-confirm]")) return false;
+      if (target.closest("a[href], .card-links, .card-code-block summary")) return true;
+      const pre = target.closest<HTMLElement>(".card-code-block .code-pre");
+      return !!pre && pre.scrollHeight <= pre.clientHeight + SCROLL_EDGE_EPS;
+    },
     canSwipe: (dir) => !!edgesOf(state.current())[dir],
     onAxis: (axis) => {
       axisLock = axis;

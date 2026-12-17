@@ -23,6 +23,9 @@ function makeCardHarness(opts: {
   scrollTop?: number;
   /** Simulate high-DPR fractional clamping (e.g. 412px Android mobile @ 2.625x). */
   physicalMaxScroll?: number;
+  zoomable?: boolean;
+  skip?: (target: any, e: any) => boolean;
+  scrollOnly?: (target: any, e: any) => boolean;
 }) {
   const listeners = new Map<string, Listener[]>();
   let currentScrollTop = opts.scrollTop ?? 0;
@@ -43,14 +46,29 @@ function makeCardHarness(opts: {
     closest(sel: string) {
       return sel === ".card-scroll" ? scroller : null;
     },
-  };
-
-  const target: any = {
-    closest(sel: string) {
-      if (sel === ".card-scroll") return scroller;
-      return null;
+    contains(node: any) {
+      return node === scroller || node?.inScroller === true;
     },
   };
+
+  const makeTarget = (extra: { inScroller?: boolean; matches?: string[]; id?: string } = {}) => {
+    const inScroller = extra.inScroller ?? true;
+    const matches = extra.matches ?? [];
+    const node: any = {
+      id: extra.id ?? "default",
+      inScroller,
+      closest(sel: string) {
+        if (sel === ".card-scroll") return inScroller ? scroller : null;
+        for (const m of matches) {
+          if (sel.includes(m)) return node;
+        }
+        return null;
+      },
+    };
+    return node;
+  };
+
+  const target = makeTarget({ inScroller: true, id: "body" });
 
   const cardEl: any = {
     addEventListener(type: string, fn: Listener) {
@@ -62,8 +80,10 @@ function makeCardHarness(opts: {
   };
 
   let axisLock: "x" | null = null;
+  let downCount = 0;
   let endCount = 0;
-  const events: Array<{ ev: GestureEvent; info: PointerInfo }> = [];
+  const downTargets: any[] = [];
+  const events: Array<{ ev: GestureEvent; downTarget: HTMLElement | null; info: PointerInfo }> = [];
   const edges = () => ({
     right: opts.edges.right,
     left: opts.edges.left,
@@ -71,16 +91,22 @@ function makeCardHarness(opts: {
     down: axisLock !== "x" && opts.edges.down,
   });
 
-  const tracker = new GestureTracker({ edges, zoomable: false });
+  const tracker = new GestureTracker({ edges, zoomable: opts.zoomable ?? false });
   bindPointer(
     cardEl as HTMLElement,
     tracker,
-    (ev, _downTarget, info) => events.push({ ev, info }),
+    (ev, downTarget, info) => events.push({ ev, downTarget, info }),
     {
+      skip: opts.skip,
       arbitrate: (t) => t.closest<HTMLElement>(".card-scroll"),
+      scrollOnly: opts.scrollOnly,
       canSwipe: (dir) => edges()[dir],
       onAxis: (ax) => {
         axisLock = ax;
+      },
+      onDown: (t) => {
+        downCount += 1;
+        downTargets.push(t);
       },
       onEnd: () => {
         endCount += 1;
@@ -88,34 +114,63 @@ function makeCardHarness(opts: {
     },
   );
 
-  const emit = (type: string, x: number, y: number, t: number, pointerType = "touch", pointerId = 1) => {
+  const emit = (
+    type: string,
+    x: number,
+    y: number,
+    t: number,
+    pointerType = "touch",
+    pointerId = 1,
+    extra: { target?: any; button?: number } = {},
+  ) => {
     const ev = {
       pointerId,
       pointerType,
-      button: 0,
+      button: extra.button ?? 0,
       clientX: x,
       clientY: y,
       timeStamp: t,
-      target,
+      target: extra.target ?? target,
     };
     for (const fn of listeners.get(type) ?? []) fn(ev);
   };
 
-  const drag = (points: Array<[number, number, number]>, pointerType = "touch", pointerId = 1) => {
+  const emitClick = (clickTarget: any = target) => {
+    let prevented = false;
+    let stopped = false;
+    const ev = {
+      target: clickTarget,
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {
+        stopped = true;
+      },
+    };
+    for (const fn of listeners.get("click") ?? []) fn(ev);
+    return { prevented, stopped };
+  };
+
+  const drag = (points: Array<[number, number, number]>, pointerType = "touch", pointerId = 1, extra: { target?: any } = {}) => {
     const [x0, y0, t0] = points[0]!;
-    emit("pointerdown", x0, y0, t0, pointerType, pointerId);
-    for (const [x, y, t] of points.slice(1)) emit("pointermove", x, y, t, pointerType, pointerId);
+    emit("pointerdown", x0, y0, t0, pointerType, pointerId, extra);
+    for (const [x, y, t] of points.slice(1)) emit("pointermove", x, y, t, pointerType, pointerId, extra);
     const [xl, yl, tl] = points[points.length - 1]!;
-    emit("pointerup", xl, yl, tl + 10, pointerType, pointerId);
+    emit("pointerup", xl, yl, tl + 10, pointerType, pointerId, extra);
   };
 
   return {
     scroller,
+    target,
+    makeTarget,
     events,
     emit,
+    emitClick,
     drag,
     getScrollTop: () => currentScrollTop,
     getAxisLock: () => axisLock,
+    getDownCount: () => downCount,
+    getDownTargets: () => downTargets,
     getEndCount: () => endCount,
   };
 }
@@ -324,6 +379,249 @@ describe("bindPointer scroll + vertical swipe arbitration", () => {
     );
     expect(h.events.at(-1)?.ev).toMatchObject({ kind: "commit", dir: "up" });
     expect(h.getScrollTop()).toBe(0);
+  });
+});
+
+describe("PR #31 audit regressions (P1-1, P1-2, P1-3, P2-1, P2-2)", () => {
+  test("P1-1 Case A: unread 3-opt top +10px downward thumb roll then upward read scrolls without committing ↑", () => {
+    const h = makeCardHarness({ edges: THREE_OPT, scrollHeight: 714, clientHeight: 580, scrollTop: 0 });
+    h.drag([
+      [206, 500, 0],
+      [206, 510, 16], // +10px down roll at scrollTop=0 enters swipe-y (down wall)
+      [206, 485, 32], // reverses past origin (500) -> cancels swipe-y, switches to scroll
+      [206, 430, 56],
+      [206, 380, 80], // -120px from origin
+    ]);
+    expect(h.events.some((x) => x.ev.kind === "commit")).toBe(false);
+    expect(h.getScrollTop()).toBe(120);
+    expect(h.getEndCount()).toBe(1);
+  });
+
+  test("P1-1 Case B: 4-opt top ↓ preview (+25px) pulled back up scrolls body without committing ↑", () => {
+    const h = makeCardHarness({ edges: ALL, scrollHeight: 1162, clientHeight: 580, scrollTop: 0 });
+    h.emit("pointerdown", 206, 480, 0);
+    h.emit("pointermove", 206, 505, 20); // +25px down preview
+    expect(h.events.some((x) => x.ev.kind === "drag" && x.ev.view.dir === "down")).toBe(true);
+    h.emit("pointermove", 206, 460, 40); // reversed past origin (480) -> snap-back & scroll 20px
+    h.emit("pointermove", 206, 370, 80); // scroll to 110px
+    h.emit("pointerup", 206, 370, 96);
+    expect(h.events.some((x) => x.ev.kind === "commit")).toBe(false);
+    expect(h.events.some((x) => x.ev.kind === "snap-back" && x.info.maxTravel === Infinity)).toBe(true);
+    expect(h.getScrollTop()).toBe(110);
+  });
+
+  test("P1-1 Case C: 4-opt bottom ↑ preview (-25px) pulled back down scrolls up without committing ↓", () => {
+    const h = makeCardHarness({ edges: ALL, scrollHeight: 1162, clientHeight: 580, scrollTop: 582 });
+    h.emit("pointerdown", 206, 420, 0);
+    h.emit("pointermove", 206, 395, 20); // -25px up preview
+    expect(h.events.some((x) => x.ev.kind === "drag" && x.ev.view.dir === "up")).toBe(true);
+    h.emit("pointermove", 206, 445, 40); // reversed past origin (420) -> snap-back & scroll up 25px
+    h.emit("pointermove", 206, 530, 80); // scroll up 110px (582 -> 472)
+    h.emit("pointerup", 206, 530, 96);
+    expect(h.events.some((x) => x.ev.kind === "commit")).toBe(false);
+    expect(h.events.some((x) => x.ev.kind === "snap-back" && x.info.maxTravel === Infinity)).toBe(true);
+    expect(h.getScrollTop()).toBe(472);
+  });
+
+  test("P1-2: tapping during momentum coasting stops scroll and blocks tap + recoverableTap + click; next tap works", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCaf = globalThis.cancelAnimationFrame;
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    let cancelled = 0;
+    (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      frames.set(id, cb);
+      return id;
+    };
+    (globalThis as any).cancelAnimationFrame = (id: number) => {
+      if (frames.delete(id)) cancelled += 1;
+    };
+
+    try {
+      const h = makeCardHarness({ edges: ALL, scrollHeight: 1162, clientHeight: 580, scrollTop: 100 });
+      // Fast upward flick starts coasting
+      h.drag([
+        [206, 560, 0],
+        [206, 490, 18],
+        [206, 420, 36],
+      ]);
+      expect(frames.size).toBe(1);
+      // Advance 1 coast frame so scroller is actively coasting
+      const [id1, cb1] = [...frames.entries()][0]!;
+      frames.delete(id1);
+      cb1(performance.now() + 16);
+      const scrollDuringCoast = h.getScrollTop();
+      expect(scrollDuringCoast).toBeGreaterThan(240);
+      expect(frames.size).toBe(1);
+
+      // Tap while coasting -> stops coasting, NEVER emits tap, blocks recoverableTap & click
+      h.events.length = 0;
+      const optLeft = h.makeTarget({ inScroller: true, id: "opt-left" });
+      h.emit("pointerdown", 206, 500, 100, "touch", 2, { target: optLeft });
+      expect(cancelled).toBe(1);
+      expect(frames.size).toBe(0);
+      h.emit("pointerup", 206, 500, 125, "touch", 2, { target: optLeft });
+      expect(h.events.some((x) => x.ev.kind === "tap")).toBe(false);
+      expect(h.events.at(-1)?.ev).toEqual({ kind: "snap-back" });
+      expect(h.events.at(-1)?.info.maxTravel).toBe(Infinity);
+      const clickWhileStopping = h.emitClick(optLeft);
+      expect(clickWhileStopping.prevented).toBe(true);
+      expect(clickWhileStopping.stopped).toBe(true);
+
+      // Subsequent normal tap after coasting stopped works cleanly
+      h.events.length = 0;
+      h.emit("pointerdown", 206, 500, 260, "touch", 3, { target: optLeft });
+      h.emit("pointerup", 206, 500, 285, "touch", 3, { target: optLeft });
+      expect(h.events.at(-1)?.ev).toEqual({ kind: "tap" });
+      expect(h.events.at(-1)?.downTarget).toBe(optLeft);
+      const clickAfterStop = h.emitClick(optLeft);
+      expect(clickAfterStop.prevented).toBe(false);
+
+      // Dragging horizontally while coasting still commits →
+      h.drag([
+        [206, 560, 400],
+        [206, 490, 418],
+        [206, 420, 436],
+      ]);
+      expect(frames.size).toBe(1);
+      h.events.length = 0;
+      h.drag([
+        [180, 500, 500],
+        [230, 502, 520],
+        [300, 504, 550],
+      ]);
+      expect(h.events.at(-1)?.ev).toMatchObject({ kind: "commit", dir: "right" });
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCaf;
+    }
+  });
+
+  test("P1-3(a): 2nd finger outside .card-scroll is ignored before onDown while 1st finger scrolls", () => {
+    const h = makeCardHarness({ edges: ALL, scrollHeight: 1162, clientHeight: 580, scrollTop: 0 });
+    const bodyTarget = h.makeTarget({ inScroller: true, id: "body" });
+    const gapTarget = h.makeTarget({ inScroller: false, id: "bottom-gap" });
+
+    // Finger 1 enters scroll mode (live deleted, arb retains pointer 1)
+    h.emit("pointerdown", 206, 520, 0, "touch", 1, { target: bodyTarget });
+    h.emit("pointermove", 206, 450, 30, "touch", 1, { target: bodyTarget });
+    expect(h.getScrollTop()).toBe(70);
+    expect(h.getDownCount()).toBe(1);
+
+    // Finger 2 drags right +120px on bottom-row gap outside .card-scroll
+    h.emit("pointerdown", 134, 829, 40, "touch", 2, { target: gapTarget });
+    h.emit("pointermove", 194, 829, 60, "touch", 2, { target: gapTarget });
+    h.emit("pointermove", 254, 829, 80, "touch", 2, { target: gapTarget });
+    h.emit("pointerup", 254, 829, 90, "touch", 2, { target: gapTarget });
+
+    expect(h.getDownCount()).toBe(1);
+    expect(h.events.some((x) => x.ev.kind === "commit" || x.ev.kind === "drag")).toBe(false);
+
+    // Finger 1 finishes scrolling cleanly
+    h.emit("pointerup", 206, 450, 110, "touch", 1, { target: bodyTarget });
+    expect(h.getEndCount()).toBe(1);
+  });
+
+  test("P1-3(b): ignored 2nd finger cannot clobber 1st finger's downTarget", () => {
+    const h = makeCardHarness({ edges: ALL, scrollHeight: 1162, clientHeight: 580, scrollTop: 0 });
+    const optUp = h.makeTarget({ inScroller: true, id: "opt-up" });
+    const optLeft = h.makeTarget({ inScroller: true, id: "opt-left" });
+
+    h.emit("pointerdown", 200, 400, 0, "touch", 1, { target: optUp });
+    h.emit("pointerdown", 120, 450, 20, "touch", 2, { target: optLeft });
+    h.emit("pointerup", 120, 450, 35, "touch", 2, { target: optLeft });
+    h.emit("pointerup", 200, 400, 50, "touch", 1, { target: optUp });
+
+    const taps = h.events.filter((x) => x.ev.kind === "tap");
+    expect(taps).toHaveLength(1);
+    expect(taps[0]?.downTarget).toBe(optUp);
+    expect(h.getDownCount()).toBe(1);
+    expect(h.getEndCount()).toBe(1);
+  });
+
+  test("P1-3(zoomable): zoomable surfaces (fullscreen) still accept 2-finger pinch", () => {
+    const h = makeCardHarness({ edges: ALL, scrollHeight: 580, clientHeight: 580, zoomable: true });
+    const stage = h.makeTarget({ inScroller: false, id: "stage" });
+    h.emit("pointerdown", 150, 300, 0, "touch", 1, { target: stage });
+    h.emit("pointerdown", 250, 300, 10, "touch", 2, { target: stage });
+    h.emit("pointermove", 100, 300, 30, "touch", 1, { target: stage });
+    h.emit("pointermove", 300, 300, 30, "touch", 2, { target: stage });
+    expect(h.events.some((x) => x.ev.kind === "zoom" && x.ev.scale > 1.2)).toBe(true);
+  });
+
+  test("P2-1: scrollOnly targets scroll .card-scroll vertically, suppress post-drag click, and pass normal taps & horizontal gestures through", () => {
+    const h = makeCardHarness({
+      edges: ALL,
+      scrollHeight: 900,
+      clientHeight: 580,
+      scrollTop: 0,
+      skip: (t) => !!t.closest("a[href]"),
+      scrollOnly: (t) => !!t.closest("a[href]"),
+    });
+    const link = h.makeTarget({ inScroller: true, matches: ["a[href]"], id: "inline-link" });
+
+    // Normal tap (< tapTravel) leaves native click unsuppressed and emits no card gesture
+    h.emit("pointerdown", 150, 300, 0, "touch", 1, { target: link });
+    h.emit("pointerup", 151, 301, 40, "touch", 1, { target: link });
+    expect(h.events).toHaveLength(0);
+    expect(h.emitClick(link).prevented).toBe(false);
+    expect(h.getEndCount()).toBe(1);
+
+    // Vertical drag scrolls .card-scroll, suppresses click, and never starts a card swipe even past boundary
+    h.drag(
+      [
+        [150, 400, 100],
+        [150, 380, 120],
+        [150, 260, 160],
+      ],
+      "touch",
+      2,
+      { target: link },
+    );
+    expect(h.getScrollTop()).toBe(140);
+    expect(h.events).toHaveLength(0);
+    expect(h.emitClick(link).prevented).toBe(true);
+
+    // Horizontal drag yields cleanly to nested horizontal scroller (.card-links / wide .code-pre)
+    const beforeH = h.getScrollTop();
+    h.emit("pointerdown", 240, 300, 300, "touch", 3, { target: link });
+    h.emit("pointermove", 200, 302, 320, "touch", 3, { target: link });
+    h.emit("pointerup", 160, 302, 350, "touch", 3, { target: link });
+    expect(h.getScrollTop()).toBe(beforeH);
+    expect(h.events).toHaveLength(0);
+    expect(h.getEndCount()).toBe(3);
+  });
+
+  test("P2-2: onDown is not called for skipped elements or non-primary mouse buttons, and disconnected scroller aborts applyScrollDelta", () => {
+    const h = makeCardHarness({
+      edges: ALL,
+      scrollHeight: 620,
+      clientHeight: 580,
+      scrollTop: 0,
+      skip: (t) => !!t.closest("[data-hold-confirm]"),
+    });
+    const holdBtn = h.makeTarget({ inScroller: false, matches: ["[data-hold-confirm]"], id: "hold-btn" });
+    h.emit("pointerdown", 200, 800, 0, "touch", 1, { target: holdBtn });
+    expect(h.getDownCount()).toBe(0);
+
+    // Right-click does not call onDown
+    h.emit("pointerdown", 200, 400, 10, "mouse", 2, { button: 2 });
+    expect(h.getDownCount()).toBe(0);
+
+    // Disconnected scroller mid-scroll does not mutate scrollTop or hand off to swipe
+    h.emit("pointerdown", 200, 500, 100, "touch", 3);
+    h.emit("pointermove", 200, 480, 120, "touch", 3); // enters scroll (scrollTop = 20)
+    expect(h.getScrollTop()).toBe(20);
+    expect(h.getDownCount()).toBe(1);
+    h.scroller.isConnected = false;
+    h.scroller.scrollHeight = 0;
+    h.scroller.clientHeight = 0;
+    h.emit("pointermove", 200, 350, 140, "touch", 3);
+    h.emit("pointerup", 200, 350, 160, "touch", 3);
+    expect(h.getScrollTop()).toBe(20);
+    expect(h.events.some((x) => x.ev.kind === "drag" || x.ev.kind === "commit")).toBe(false);
+    expect(h.getEndCount()).toBe(1);
   });
 });
 

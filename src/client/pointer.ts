@@ -92,11 +92,17 @@ export interface BindPointerOptions {
   skip?: (target: HTMLElement, e: PointerEvent) => boolean;
   /** Scroll container for axis arbitration (or null when the press is not inside one). */
   arbitrate?: (target: HTMLElement, e: PointerEvent) => HTMLElement | null;
+  /**
+   * Native-click / nested-scroll-x controls inside an arbitrated scroller (e.g. inline links,
+   * link pills, `<details><summary>`, non-vertically-overflowing `<pre>`): taps pass through to
+   * native click while vertical drags scroll the container without starting a card swipe.
+   */
+  scrollOnly?: (target: HTMLElement, e: PointerEvent) => boolean;
   /** Whether a vertical direction has an active swipe choice (enables scroll-boundary handoff). */
   canSwipe?: (dir: "up" | "down") => boolean;
   /** Axis lock changes ("x" while a horizontally-arbitrated swipe runs, null otherwise). */
   onAxis?: (axis: "x" | null) => void;
-  /** Runs before skip(): e.g. cancel an in-flight hold when a nav control is pressed. */
+  /** Runs after skip / button / multi-touch guards pass: e.g. mark pointer pressed and cancel holds. */
   onDown?: (target: HTMLElement) => void;
   /** Runs after a press ends (pointerup / pointercancel / scroll end). */
   onEnd?: () => void;
@@ -107,12 +113,24 @@ interface ArbState {
   y: number;
   prevY: number;
   scroller: HTMLElement;
+  target: HTMLElement;
   mode: "pending" | "swipe-x" | "swipe-y" | "scroll" | "swipe-handoff";
+  scrollOnly: boolean;
+  suppressTap: boolean;
   scrolledPx: number;
   samples: Array<{ y: number; t: number }>;
-  handoffDir: "up" | "down" | null;
+  swipeDir: "up" | "down" | null;
   swipeOriginX: number;
   swipeOriginY: number;
+}
+
+interface LivePointer {
+  x: number;
+  y: number;
+  t: number;
+  max: number;
+  target: HTMLElement;
+  suppressTap: boolean;
 }
 
 function scrollVelocity(samples: Array<{ y: number; t: number }>, endY: number, endT: number): number {
@@ -134,27 +152,38 @@ export function bindPointer(
   handle: (ev: GestureEvent, downTarget: HTMLElement | null, info: PointerInfo) => void,
   opts: BindPointerOptions = {},
 ): void {
-  let downTarget: HTMLElement | null = null;
-  const live = new Map<number, { x: number; y: number; t: number; max: number }>();
+  const live = new Map<number, LivePointer>();
   /** Arbitrated presses: start point, scroller and active gesture mode. */
   const arb = new Map<number, ArbState>();
   let coastRaf = 0;
+  let coastScroller: HTMLElement | null = null;
+  let suppressClickUntil = 0;
+
+  const armClickSuppression = () => {
+    suppressClickUntil = performance.now() + 400;
+  };
 
   const stopCoast = () => {
     if (coastRaf && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(coastRaf);
     }
     coastRaf = 0;
+    coastScroller = null;
   };
 
   const startCoast = (scroller: HTMLElement, velocityY: number) => {
     stopCoast();
     if (typeof requestAnimationFrame !== "function" || Math.abs(velocityY) < 0.15) return;
+    if (!scroller.isConnected) return;
+    const initialMax = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (velocityY < 0 ? initialMax - scroller.scrollTop < 0.1 : scroller.scrollTop < 0.1) return;
     let v = Math.max(-3.5, Math.min(3.5, velocityY));
     let prevT = performance.now();
+    coastScroller = scroller;
     const step = (now: number) => {
       if (!scroller.isConnected) {
         coastRaf = 0;
+        coastScroller = null;
         return;
       }
       const dt = Math.min(32, Math.max(1, now - prevT));
@@ -165,12 +194,15 @@ export function bindPointer(
       v *= Math.pow(0.94, dt / 16);
       if (Math.abs(scroller.scrollTop - before) < 0.1 || Math.abs(v) < 0.04) {
         coastRaf = 0;
+        coastScroller = null;
         return;
       }
       coastRaf = requestAnimationFrame(step);
     };
     coastRaf = requestAnimationFrame(step);
   };
+
+  const targetOf = (id: number): HTMLElement | null => arb.get(id)?.target ?? live.get(id)?.target ?? null;
 
   const infoOf = (e: PointerEvent, end: boolean): PointerInfo => {
     const p = live.get(e.pointerId);
@@ -197,6 +229,7 @@ export function bindPointer(
   };
 
   const applyScrollDelta = (a: ArbState, e: PointerEvent, deltaY: number): void => {
+    if (!a.scroller.isConnected) return;
     a.prevY = e.clientY;
     a.samples.push({ y: e.clientY, t: e.timeStamp });
     if (a.samples.length > 6) a.samples.shift();
@@ -205,6 +238,7 @@ export function bindPointer(
     a.scroller.scrollTop = Math.max(0, Math.min(maxScroll, before - deltaY));
     const consumed = before - a.scroller.scrollTop;
     a.scrolledPx += Math.abs(consumed);
+    if (a.scrollOnly) return;
     const leftover = deltaY - consumed;
     const dir: "up" | "down" | null = leftover < -0.5 ? "up" : leftover > 0.5 ? "down" : null;
     if (!dir) return;
@@ -214,7 +248,7 @@ export function bindPointer(
     // Seamless handoff from scroll boundary into a vertical card swipe.
     const fromBoundary = a.scrolledPx < 4;
     a.mode = "swipe-handoff";
-    a.handoffDir = dir;
+    a.swipeDir = dir;
     a.swipeOriginX = e.clientX;
     a.swipeOriginY = e.clientY - leftover;
     a.samples.length = 0;
@@ -222,49 +256,126 @@ export function bindPointer(
     const swipeX = a.swipeOriginX + (e.clientX - a.swipeOriginX) * 0.35;
     handle(
       tracker.move(e.pointerId, swipeX, e.clientY, e.timeStamp),
-      downTarget,
+      a.target,
       { maxTravel: Infinity, durationMs: 0, x: swipeX, y: e.clientY },
     );
   };
 
   el.addEventListener("wheel", stopCoast, { passive: true });
+  el.addEventListener(
+    "keydown",
+    () => {
+      suppressClickUntil = 0;
+    },
+    true,
+  );
+  el.addEventListener(
+    "click",
+    (e) => {
+      if (suppressClickUntil && performance.now() <= suppressClickUntil) {
+        suppressClickUntil = 0;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true,
+  );
 
   el.addEventListener("pointerdown", (e) => {
-    stopCoast();
     if (isCompareDragging()) return;
-    const target = e.target as HTMLElement;
-    opts.onDown?.(target);
-    // Native details toggling, horizontal code scrolling, and image comparison sliders own these gestures; never start a card swipe.
-    if (target.closest(".card-code-block summary, .card-code-block .code-pre, [data-compare-surface], .cmp-slider, .cmp-pair-bar")) return;
-    if (opts.skip?.(target, e)) return;
-    downTarget = target;
+    // On non-zoomable surfaces (decision cards), ignore secondary fingers before touching any state.
+    if (!tracker.zoomable && (arb.size > 0 || live.size > 0)) return;
+    suppressClickUntil = 0;
+    const wasCoasting = coastRaf !== 0 && !!coastScroller?.isConnected;
+    const coastingEl = wasCoasting ? coastScroller : null;
+    stopCoast();
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    // Image comparison sliders always own their gestures.
+    if (target.closest("[data-compare-surface], .cmp-slider, .cmp-pair-bar")) return;
     // Desktop mouse uses wheel / trackpad for vertical scroll; dragging the card with a mouse swipes in all 4 directions.
     const scroller = e.pointerType === "mouse" ? null : (opts.arbitrate?.(target, e) ?? null);
-    if (scroller) {
-      if (arb.size > 0) return;
+    const scrollOnly = !!scroller && (opts.scrollOnly?.(target, e) ?? false);
+    if (!scrollOnly) {
+      // Native details toggling, code scrolling, and caller-skipped controls never start a card swipe.
+      if (target.closest(".card-code-block summary, .card-code-block .code-pre") || opts.skip?.(target, e)) {
+        if (wasCoasting && coastingEl && (coastingEl.contains?.(target) ?? scroller === coastingEl)) {
+          armClickSuppression();
+        }
+        return;
+      }
+    }
+    opts.onDown?.(target);
+    const suppressTap = wasCoasting && scroller === coastingEl;
+    if (scrollOnly && scroller) {
       arb.set(e.pointerId, {
         x: e.clientX,
         y: e.clientY,
         prevY: e.clientY,
         scroller,
+        target,
         mode: "pending",
+        scrollOnly: true,
+        suppressTap,
         scrolledPx: 0,
         samples: [{ y: e.clientY, t: e.timeStamp }],
-        handoffDir: null,
+        swipeDir: null,
+        swipeOriginX: e.clientX,
+        swipeOriginY: e.clientY,
+      });
+      return;
+    }
+    if (scroller) {
+      arb.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        prevY: e.clientY,
+        scroller,
+        target,
+        mode: "pending",
+        scrollOnly: false,
+        suppressTap,
+        scrolledPx: 0,
+        samples: [{ y: e.clientY, t: e.timeStamp }],
+        swipeDir: null,
         swipeOriginX: e.clientX,
         swipeOriginY: e.clientY,
       });
     } else {
       capture(e.pointerId);
     }
-    live.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, max: 0 });
-    handle(tracker.down(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, infoOf(e, false));
+    live.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, max: 0, target, suppressTap });
+    handle(tracker.down(e.pointerId, e.clientX, e.clientY, e.timeStamp), target, infoOf(e, false));
   });
   el.addEventListener("pointermove", (e) => {
     if (isCompareDragging()) return;
     const a = arb.get(e.pointerId);
+    if (!a && !live.has(e.pointerId)) return;
     if (a) {
+      if (a.scrollOnly) {
+        if (a.mode === "pending") {
+          const dx = e.clientX - a.x;
+          const dy = e.clientY - a.y;
+          if (Math.hypot(dx, dy) < tracker.cfg.tapTravel) {
+            a.prevY = e.clientY;
+            return;
+          }
+          if (Math.abs(dx) > Math.abs(dy)) {
+            // Horizontal gesture belongs to native horizontal scroll (.card-links / wide .code-pre).
+            endArb(e.pointerId);
+            notifyEndIfIdle();
+            return;
+          }
+          capture(e.pointerId);
+          a.mode = "scroll";
+          applyScrollDelta(a, e, dy);
+          return;
+        }
+        if (a.mode === "scroll") {
+          applyScrollDelta(a, e, e.clientY - a.prevY);
+        }
+        return;
+      }
       if (a.mode === "pending") {
         const canScrollX = a.scroller.scrollWidth > a.scroller.clientWidth + SCROLL_EDGE_EPS;
         const dx = e.clientX - a.x;
@@ -281,6 +392,9 @@ export function bindPointer(
           opts.onAxis?.("x");
         } else if (decision === "swipe-y") {
           a.mode = "swipe-y";
+          a.swipeDir = dy < 0 ? "up" : "down";
+          a.swipeOriginX = a.x;
+          a.swipeOriginY = a.y;
         } else {
           a.mode = "scroll";
           // Cancel the initial press so scrolling never becomes a tap or tap-recovered press.
@@ -289,15 +403,34 @@ export function bindPointer(
           applyScrollDelta(a, e, dy);
           return;
         }
+      } else if (a.mode === "swipe-y") {
+        const delta = e.clientY - a.swipeOriginY;
+        const reversed = (a.swipeDir === "up" && delta > 0) || (a.swipeDir === "down" && delta < 0);
+        if (reversed && verticalScrollRoom(a.scroller, delta) > 0) {
+          handle(
+            tracker.cancel(e.pointerId),
+            a.target,
+            { maxTravel: Infinity, durationMs: 0, x: e.clientX, y: e.clientY },
+          );
+          live.delete(e.pointerId);
+          a.mode = "scroll";
+          a.swipeDir = null;
+          a.scrolledPx = 0;
+          a.prevY = a.swipeOriginY;
+          a.samples.length = 0;
+          a.samples.push({ y: a.swipeOriginY, t: e.timeStamp });
+          applyScrollDelta(a, e, delta);
+          return;
+        }
       } else if (a.mode === "scroll") {
         applyScrollDelta(a, e, e.clientY - a.prevY);
         return;
       } else if (a.mode === "swipe-handoff") {
-        const reversed = (a.handoffDir === "up" && e.clientY > a.swipeOriginY) || (a.handoffDir === "down" && e.clientY < a.swipeOriginY);
+        const reversed = (a.swipeDir === "up" && e.clientY > a.swipeOriginY) || (a.swipeDir === "down" && e.clientY < a.swipeOriginY);
         if (reversed) {
-          handle(tracker.cancel(e.pointerId), downTarget, { maxTravel: Infinity, durationMs: 0, x: e.clientX, y: e.clientY });
+          handle(tracker.cancel(e.pointerId), a.target, { maxTravel: Infinity, durationMs: 0, x: e.clientX, y: e.clientY });
           a.mode = "scroll";
-          a.handoffDir = null;
+          a.swipeDir = null;
           const delta = e.clientY - a.swipeOriginY;
           a.prevY = a.swipeOriginY;
           applyScrollDelta(a, e, delta);
@@ -306,19 +439,34 @@ export function bindPointer(
         const swipeX = a.swipeOriginX + (e.clientX - a.swipeOriginX) * 0.35;
         handle(
           tracker.move(e.pointerId, swipeX, e.clientY, e.timeStamp),
-          downTarget,
+          a.target,
           { maxTravel: Infinity, durationMs: 0, x: swipeX, y: e.clientY },
         );
         return;
       }
     }
+    const target = targetOf(e.pointerId);
     const info = infoOf(e, false);
-    handle(tracker.move(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, info);
+    handle(tracker.move(e.pointerId, e.clientX, e.clientY, e.timeStamp), target, info);
   });
   el.addEventListener("pointerup", (e) => {
-    if (isCompareDragging() && !live.has(e.pointerId) && !arb.has(e.pointerId)) return;
+    if (!arb.has(e.pointerId) && !live.has(e.pointerId)) return;
+    const target = targetOf(e.pointerId);
+    const suppressTap = arb.get(e.pointerId)?.suppressTap ?? live.get(e.pointerId)?.suppressTap ?? false;
     const a = endArb(e.pointerId);
+    if (a?.scrollOnly) {
+      if (a.mode === "scroll") {
+        armClickSuppression();
+        const vy = scrollVelocity(a.samples, e.clientY, e.timeStamp);
+        startCoast(a.scroller, vy);
+      } else if (a.suppressTap) {
+        armClickSuppression();
+      }
+      notifyEndIfIdle();
+      return;
+    }
     if (a?.mode === "scroll") {
+      armClickSuppression();
       const vy = scrollVelocity(a.samples, e.clientY, e.timeStamp);
       startCoast(a.scroller, vy);
       notifyEndIfIdle();
@@ -329,24 +477,32 @@ export function bindPointer(
       const ev = tracker.up(e.pointerId, swipeX, e.clientY, e.timeStamp);
       handle(
         ev.kind === "tap" ? { kind: "snap-back" } : ev,
-        downTarget,
+        target,
         { maxTravel: Infinity, durationMs: 0, x: swipeX, y: e.clientY },
       );
       notifyEndIfIdle();
       return;
     }
     const info = infoOf(e, true);
-    handle(tracker.up(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, info);
+    const ev = tracker.up(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+    if (suppressTap && (ev.kind === "tap" || ev.kind === "snap-back" || ev.kind === "wall-bounce")) {
+      armClickSuppression();
+      handle(ev.kind === "tap" ? { kind: "snap-back" } : ev, target, { ...info, maxTravel: Infinity });
+    } else {
+      handle(ev, target, info);
+    }
     notifyEndIfIdle();
   });
   el.addEventListener("pointercancel", (e) => {
+    if (!arb.has(e.pointerId) && !live.has(e.pointerId)) return;
+    const target = targetOf(e.pointerId);
     const a = endArb(e.pointerId);
-    if (a?.mode === "scroll") {
+    if (a?.scrollOnly || a?.mode === "scroll") {
       notifyEndIfIdle();
       return;
     }
     const info = infoOf(e, true);
-    handle(tracker.cancel(e.pointerId), downTarget, { ...info, maxTravel: Infinity });
+    handle(tracker.cancel(e.pointerId), target, { ...info, maxTravel: Infinity });
     notifyEndIfIdle();
   });
 }
