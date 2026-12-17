@@ -101,6 +101,11 @@ body.undo-open .arena { padding-bottom: 66px; }
   margin: 0 0 10px;
   border-radius: calc(var(--r-card) * var(--corner-k));
 }
+/* The square designs keep the notice square in its own row too, as over a sheet (#27). */
+html:is([data-design="eight"], [data-design="terminal"]) #arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]) {
+  border-radius: 0;
+  corner-shape: round;
+}
 #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) > :is(.card-back-1, .card-back-2) {
   visibility: hidden;
 }
@@ -125,6 +130,9 @@ html[data-design="terminal"] .arena-msg .msg-open[data-after="latin"] { margin-i
 /* Rows break between phrases, and a short closing sentence (期限は 12:57 です。) moves down whole. */
 html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break: auto-phrase; text-wrap: pretty; }
 .arena-msg .msg-keep { white-space: nowrap; }
+/* The text and its bracket spans are not targets of their own: a tap (and hit testing) lands on the
+   notice itself, which closes it; only the action button is a separate target. */
+.arena-msg .msg-text, .arena-msg .msg-text * { pointer-events: none; }
 /* The action sits on its own row under the sentence, so no row of the sentence grows to the button's height. */
 .arena-msg-action {
   display: block;
