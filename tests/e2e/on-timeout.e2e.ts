@@ -763,6 +763,14 @@ try {
   await page.screenshot({ path: join(SHOTS, "snooze-back-notice-390.png"), animations: "disabled" });
   const show = page.locator('[data-testid="arena-message-action"]');
   expect((await show.textContent()) === "このカードを見る", `T11: a way to show it (got ${await show.textContent()})`);
+  // A tap never flashes the platform's tinted highlight (Android's blue) on the notice, its button, the card or the dock.
+  const highlights = await page.evaluate(() =>
+    ["#arenaMsg", '[data-testid="arena-message-action"]', "#card .opt", '#card [data-testid="card-snooze-btn"]', "#openNoteDock"].map((sel) => {
+      const el = document.querySelector(sel);
+      return [sel, el ? getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color") : "missing"];
+    }),
+  );
+  expect(highlights.every(([, c]) => c === "rgba(0, 0, 0, 0)"), `T11: no tinted tap highlight (${JSON.stringify(highlights)})`);
   await show.click();
   await page.locator('#card [data-testid="card-title"]', { hasText: "後で戻るカード" }).waitFor({ timeout: 5_000 });
   expect(await page.locator('[data-testid="arena-message"]').isHidden(), "T11: the notice closes when the card is shown");
