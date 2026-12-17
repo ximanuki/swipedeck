@@ -893,8 +893,10 @@ function closeCutPreview(s: string): { text: string; closers: string[] } {
 
 // Where a flattened preview's lines most likely began. A list item ("- ", "* ", "+ ", "1. ") or a
 // heading ("## ") right after a space: Orca turns every line break into one.
-const FLAT_LIST_RE = /^(?:([-*+])|(\d{1,3})([.)]))[ \t]+(?=\S)/;
-const FLAT_HEADING_RE = /^(#{1,6})[ \t]+(?=\S)/;
+// Sticky (`y`): matched at a given position without copying the rest of the line, so a long
+// preview with many spaces stays linear.
+const FLAT_LIST_RE = /(?:([-*+])|(\d{1,3})([.)]))[ \t]+(?=\S)/y;
+const FLAT_HEADING_RE = /(#{1,6})[ \t]+(?=\S)/y;
 // Japanese (kana, kanji, full-width forms and punctuation): written without spaces, so a space
 // between two of them was a line break.
 const FLAT_CJK_RE = /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
@@ -925,14 +927,15 @@ function splitFlatLine(s: string): FlatLine[] {
   let from = 0;
   /** Opens a list item or heading at `at` (after the character `p`): where its words start, or -1. */
   const startAt = (at: number, p: string): number => {
-    const rest = masked.slice(at);
-    const heading = FLAT_HEADING_RE.exec(rest);
+    FLAT_HEADING_RE.lastIndex = at;
+    const heading = FLAT_HEADING_RE.exec(masked);
     if (heading && (at === 0 || heading[1]!.length >= 2 || FLAT_END_RE.test(p))) {
       list = null;
       cur = { kind: "h", text: "" };
       return at + heading[0].length;
     }
-    const item = FLAT_LIST_RE.exec(rest);
+    FLAT_LIST_RE.lastIndex = at;
+    const item = FLAT_LIST_RE.exec(masked);
     if (item) {
       const kind = item[1] ? "ul" : "ol";
       const n = item[2] ? Number(item[2]) : 0;
@@ -956,20 +959,18 @@ function splitFlatLine(s: string): FlatLine[] {
     const b = a + m[0].length;
     if (a < from || b >= masked.length) continue;
     const p = masked[a - 1] ?? "";
-    const prevKind = cur.kind;
-    const prevText = s.slice(from, a);
-    const done = { ...cur, text: prevText };
+    const prev = cur;
     const opens = startAt(b, p);
     let split = opens >= 0;
     // A list item ends where its Japanese runs into the next line's (Japanese has no spaces). A
     // space after a sentence end splits nothing: writers put one there too.
-    if (!split && (prevKind === "ul" || prevKind === "ol") && FLAT_CJK_RE.test(p) && FLAT_CJK_RE.test(masked[b]!)) {
+    if (!split && (prev.kind === "ul" || prev.kind === "ol") && FLAT_CJK_RE.test(p) && FLAT_CJK_RE.test(masked[b]!)) {
       list = null;
       cur = { kind: "p", text: "" };
       split = true;
     }
     if (!split) continue;
-    lines.push(done);
+    lines.push({ ...prev, text: s.slice(from, a) });
     from = opens >= 0 ? opens : b;
   }
   lines.push({ ...cur, text: s.slice(from) });
