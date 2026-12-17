@@ -761,6 +761,18 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
+/* When the body scrolls, its last rows fade out, so it reads as "more below" (the thin scrollbar alone
+   is hidden on phones); the fade goes as the end is reached. */
+@property --sd-more-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes sd-more-fade { from, 92% { --sd-more-fade: 40px; } to { --sd-more-fade: 0px; } }
+@supports (animation-timeline: scroll()) {
+  .card[data-overflow="true"] .card-scroll {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--sd-more-fade)), transparent);
+    animation: sd-more-fade linear both;
+    animation-timeline: scroll(self);
+    animation-duration: auto;
+  }
+}
 .card[data-overflow="true"] .card-scroll::-webkit-scrollbar { width: 4px; }
 .card[data-overflow="true"] .card-scroll::-webkit-scrollbar-thumb {
   background: var(--border-strong);
@@ -1856,10 +1868,14 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   justify-content: center;
   white-space: nowrap;
 }
+/* Unavailable, still readable: the label keeps the muted ink at full opacity (4.5:1 or more on every
+   theme), and only the icon fades to say it cannot be pressed now. */
 .dock-btn:disabled {
-  opacity: 0.45;
+  opacity: 1;
+  color: var(--ink-muted);
   cursor: default;
 }
+.dock-btn:disabled :is(svg, .dock-ico) { opacity: 0.45; }
 
 .dock-comment {
   gap: 4.5px;
@@ -3379,17 +3395,20 @@ body.undo-open .arena { padding-bottom: 66px; }
 .arena-msg[data-tone="ok"] {
   --msg-gap: 10px;
   position-anchor: --sd-deck-frame;
-  inset: auto;
+  /* Where anchor() is not supported the three lines below are dropped: this is the place it keeps. */
+  inset: 8px 10px auto 10px;
   top: calc(anchor(top, 0px) + var(--msg-gap));
   left: calc(anchor(left, 0px) + var(--msg-gap));
   right: calc(anchor(right, 0px) + var(--msg-gap));
   padding: 10px 12px;
   border-radius: max(6px, calc(var(--r-card) * var(--corner-k) - var(--msg-gap)));
   corner-shape: var(--corner-curve, round);
-  background: var(--card);
+  /* No outline of its own: a tint of the ink on the card colour sets it apart, so beside the deck frame
+     there is only ever one line (the frame's). */
+  background: color-mix(in srgb, var(--ink-primary) 8%, var(--card));
   color: var(--ink-primary);
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  border: none;
+  box-shadow: none;
   pointer-events: auto;
   cursor: pointer;
   text-align: left;
@@ -3399,12 +3418,26 @@ body.undo-open .arena { padding-bottom: 66px; }
   overflow-wrap: anywhere;
   line-break: strict;
 }
-.arena-msg[data-tone="error"] {
-  border-color: var(--border-strong);
+/* With a card on screen the notice takes its own row above the card and pushes it down (the card refits
+   to the height left), so it never covers the card's head, heading or deadline line. The rear cards'
+   peeks would sit under it, so they step aside while it is there. The empty deck keeps the notice
+   inside its panel (above), where nothing sits under the top. */
+#arena:has(> #card:not([hidden])) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]) {
+  position: relative;
+  inset: auto;
+  order: -1;
+  flex: none;
+  margin: 0 0 10px;
+  border-radius: calc(var(--r-card) * var(--corner-k));
 }
-.arena-msg[data-tone="ok"] {
-  border-color: var(--border-strong);
+#arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) > :is(.card-back-1, .card-back-2) {
+  visibility: hidden;
 }
+/* Full-width brackets carry half an em outside their ink: take it back, as on the card's deadline line. */
+.arena-msg .msg-open { margin-inline: -0.5em -0.1em; }
+.arena-msg .msg-close { margin-inline: -0.1em -0.5em; }
+html[data-design="terminal"] .arena-msg .msg-open { margin-inline: -0.3em 0; }
+html[data-design="terminal"] .arena-msg .msg-close { margin-inline: 0 -0.3em; }
 /* The action sits on its own row under the sentence, so no row of the sentence grows to the button's height. */
 .arena-msg-action {
   display: block;
@@ -9113,8 +9146,8 @@ html[data-design=onair] #app .card .card-bottom-row{padding-bottom:3px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head {padding:5px 0 10px;min-height:67px}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-av {width:48px;height:48px;box-shadow:0 1px 0 1px var(--ink-primary);border-radius:50%}
   html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-head .bot-chip{font-family:var(--own-copy,"SD Neo Sans Bold","SD Text",sans-serif);font-size:15px}
-  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .l1{margin-block:auto 14px}
-  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .opts{margin-block:0 auto}
+  /* The question starts under the head, as in every other theme; the spare height stays below the options. */
+  html[data-design=onair] #app .card.focused:not(.dense,.terse) .card-scroll .l1{margin-block:0 14px}
 }
 @media(max-height:710px){html[data-design=onair] #app .arena {padding-bottom:5px}}
 
@@ -16968,3 +17001,45 @@ html[data-design="terminal"] #app .card .timeout-line:not([data-action="recommen
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* ---- r8 (EVAL Gemini R7) ---------------------------------------------------------------------- */
+
+/* Japanese: the same space before and after the colon, as the eye reads it at the colon's height. The
+   label always ends in ば, whose dakuten reaches past its body at the top right, so the colon steps a
+   little closer to it than to the default (返事がなければ : 推奨…). A monospace colon sits centred in a
+   wide cell and only needs the same nudge. */
+#app .card .timeout-line .tl-colon[data-space="even"] { margin-inline: 0.08em 0.3em; }
+html[data-design="terminal"] #app .card .timeout-line .tl-colon[data-space="even"] { margin-inline: -0.08em 0.1em; }
+/* Terminal: the time and まで have no autospace there; give them the gap the other themes have. */
+html[data-design="terminal"] #app .card .timeout-line .tl-at { margin-inline-end: 0.28em; }
+
+/* An option name with a long run that cannot break (XXXX…, DEPLOY_PRODUCTION_…) is cut to two rows in
+   the option and in the table head, so the other options always stay on the card. The full name is in
+   the text and the tooltip. */
+#app :is(#card, #cardUnder) :is(.opt-label, .cmp-label)[data-unbroken="true"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+/* A number keeps the words on either side (金曜 17 時): the cell breaks after 「、」, not inside. */
+#app .card .cmp-num { white-space: nowrap; }
+/* A monospace space is a whole cell: narrow the two around the number, so 月曜 8 時 is not 月曜  8  時. */
+html[data-design="terminal"] #app .card .cmp-num { word-spacing: -0.32em; }
+
+/* The lock and the reason sit inside the selected option's row, right under it, never under the next one. */
+#app .card .opt-item > .consequence {
+  margin: 6px 0 0;
+  padding: 0 15px;
+  text-align: start;
+  align-items: flex-start;
+}
+
+/* 理由：消したファイルは戻らない: a colon between the label and the text, so the two never run together. */
+html:lang(ja) body #app #arena :is(#card, #cardUnder) .opts .opt .opt-details .opt-line .opt-k { margin-right: 0; }
+html:lang(ja) body #app #arena :is(#card, #cardUnder) .opts .opt .opt-details .opt-line .opt-k::after { content: "："; margin-inline: -0.1em -0.15em; }

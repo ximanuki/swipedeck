@@ -14,6 +14,24 @@ export interface BannerAction {
 
 let msgTimer = 0;
 
+const OPEN_BRACKETS = "「『（【〔";
+const BRACKETS = /([「『（【〔」』）】〕])/;
+
+/**
+ * The notice text with each full-width bracket in its own span (`.msg-open` / `.msg-close`), so CSS takes
+ * back the half em the bracket carries outside its ink, the same as on the card's "if no reply" line
+ * (推奨「月曜の朝」で, not 推奨 「月曜の朝」 で). The text itself is unchanged.
+ */
+function bracketNodes(text: string): Node[] {
+  return text.split(BRACKETS).filter((part) => part !== "").map((part) => {
+    if (part.length !== 1 || !BRACKETS.test(part)) return document.createTextNode(part);
+    const mark = document.createElement("span");
+    mark.className = OPEN_BRACKETS.includes(part) ? "msg-open" : "msg-close";
+    mark.textContent = part;
+    return mark;
+  });
+}
+
 /** Shows (or clears with null) the arena banner. autoClearMs > 0 hides it later. */
 export function showMessage(text: string | null, tone: BannerTone = "info", autoClearMs = 0, action?: BannerAction): void {
   const arenaMsg = $("arenaMsg");
@@ -22,7 +40,7 @@ export function showMessage(text: string | null, tone: BannerTone = "info", auto
     msgTimer = 0;
   }
   arenaMsg.hidden = !text;
-  arenaMsg.textContent = text ?? "";
+  arenaMsg.replaceChildren(...bracketNodes(text ?? ""));
   arenaMsg.dataset.tone = tone;
   arenaMsg.setAttribute("role", tone === "error" ? "alert" : "status");
   const dismissible = !!text && (tone === "error" || tone === "ok");

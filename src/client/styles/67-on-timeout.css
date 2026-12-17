@@ -151,3 +151,45 @@ html[data-design="terminal"] #app .card .timeout-line:not([data-action="recommen
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* ---- r8 (EVAL Gemini R7) ---------------------------------------------------------------------- */
+
+/* Japanese: the same space before and after the colon, as the eye reads it at the colon's height. The
+   label always ends in ば, whose dakuten reaches past its body at the top right, so the colon steps a
+   little closer to it than to the default (返事がなければ : 推奨…). A monospace colon sits centred in a
+   wide cell and only needs the same nudge. */
+#app .card .timeout-line .tl-colon[data-space="even"] { margin-inline: 0.08em 0.3em; }
+html[data-design="terminal"] #app .card .timeout-line .tl-colon[data-space="even"] { margin-inline: -0.08em 0.1em; }
+/* Terminal: the time and まで have no autospace there; give them the gap the other themes have. */
+html[data-design="terminal"] #app .card .timeout-line .tl-at { margin-inline-end: 0.28em; }
+
+/* An option name with a long run that cannot break (XXXX…, DEPLOY_PRODUCTION_…) is cut to two rows in
+   the option and in the table head, so the other options always stay on the card. The full name is in
+   the text and the tooltip. */
+#app :is(#card, #cardUnder) :is(.opt-label, .cmp-label)[data-unbroken="true"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+/* A number keeps the words on either side (金曜 17 時): the cell breaks after 「、」, not inside. */
+#app .card .cmp-num { white-space: nowrap; }
+/* A monospace space is a whole cell: narrow the two around the number, so 月曜 8 時 is not 月曜  8  時. */
+html[data-design="terminal"] #app .card .cmp-num { word-spacing: -0.32em; }
+
+/* The lock and the reason sit inside the selected option's row, right under it, never under the next one. */
+#app .card .opt-item > .consequence {
+  margin: 6px 0 0;
+  padding: 0 15px;
+  text-align: start;
+  align-items: flex-start;
+}
+
+/* 理由：消したファイルは戻らない: a colon between the label and the text, so the two never run together. */
+html:lang(ja) body #app #arena :is(#card, #cardUnder) .opts .opt .opt-details .opt-line .opt-k { margin-right: 0; }
+html:lang(ja) body #app #arena :is(#card, #cardUnder) .opts .opt .opt-details .opt-line .opt-k::after { content: "："; margin-inline: -0.1em -0.15em; }

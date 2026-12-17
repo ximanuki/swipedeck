@@ -312,10 +312,37 @@ function clockTime(ms: number): string {
 }
 
 let returnNoticeTimer = 0;
+/** Cards back from 後で that the owner has not been told about yet (kept across calls until shown). */
+let pendingReturns: Card[] = [];
+/** The cards the "戻りました" notice on screen is about, and its text (to know it is still the one shown). */
+let shownReturns: Card[] = [];
+let shownReturnText = "";
+
+/** Still waiting in the queue as the same ask, with its deadline ahead. */
+function stillReturned(c: Card, now = Date.now()): boolean {
+  const queued = state.byId(c.id);
+  return !!queued && queued.eventId === c.eventId && typeof c.expiresAt === "number" && c.expiresAt > now;
+}
+
+/** Union by card and ask, soonest deadline first. */
+function mergeReturns(...lists: ReadonlyArray<readonly Card[]>): Card[] {
+  const seen = new Map<string, Card>();
+  for (const list of lists) for (const c of list) seen.set(`${c.id}|${c.eventId ?? ""}`, c);
+  return [...seen.values()].sort((a, b) => (a.expiresAt as number) - (b.expiresAt as number));
+}
+
+/** True while the notice on screen is the "戻りました" notice this module showed. */
+function returnNoticeOnScreen(): boolean {
+  const msg = $("arenaMsg");
+  return !msg.hidden && shownReturnText !== "" && msg.textContent === shownReturnText;
+}
+
 /**
  * A card that "後で" brought back before its deadline may land behind the card on screen. Say so, and
- * offer to show it, without replacing the card in use (EVAL_421_U2_R3 P2-2). Waits while a card is
- * flying out or an error notice is up, and drops cards that were answered or whose deadline passed.
+ * offer to show it, without replacing the card in use (EVAL_421_U2_R3 P2-2). Cards not told about yet
+ * are kept and added to every later call, so a refresh while the notice waits never drops one, and a
+ * second card coming back while the first notice is up joins it ("ほか 1 件") instead of replacing it
+ * (R4 P2-1). Waits while a card is flying out or an error notice is up.
  */
 function noticeReturnedCards(returned: readonly Card[]): void {
   if (returnNoticeTimer) {
@@ -323,17 +350,30 @@ function noticeReturnedCards(returned: readonly Card[]): void {
     returnNoticeTimer = 0;
   }
   const now = Date.now();
-  const live = returned.filter((c) => {
-    const queued = state.byId(c.id);
-    return !!queued && queued.eventId === c.eventId && typeof c.expiresAt === "number" && c.expiresAt > now;
-  });
-  if (live.length === 0) return;
+  const showing = returnNoticeOnScreen() ? shownReturns : [];
+  pendingReturns = mergeReturns(pendingReturns, returned).filter((c) => stillReturned(c, now));
+  if (pendingReturns.length === 0) return;
   const msg = $("arenaMsg");
   if (busy || (!msg.hidden && msg.dataset.tone === "error")) {
     returnNoticeTimer = window.setTimeout(() => {
       returnNoticeTimer = 0;
-      noticeReturnedCards(live);
+      noticeReturnedCards([]);
     }, 1000);
+    return;
+  }
+  const live = mergeReturns(showing, pendingReturns).filter((c) => stillReturned(c, now));
+  pendingReturns = [];
+  fx.tone("undo");
+  fx.vibrate(8);
+  showReturnNotice(live, now);
+}
+
+/** Shows (or re-shows, with fewer cards) the "戻りました" notice for these cards; clears it when none are left. */
+function showReturnNotice(live: readonly Card[], now = Date.now()): void {
+  if (live.length === 0) {
+    if (returnNoticeOnScreen()) showMessage(null);
+    shownReturns = [];
+    shownReturnText = "";
     return;
   }
   const first = live[0]!;
@@ -343,18 +383,39 @@ function noticeReturnedCards(returned: readonly Card[]): void {
   const vars = { bot: resolveAgentDisplayName(first.botName), n: first.itemNumber, title, time: clockTime(deadline), more: live.length - 1 };
   const text = live.length > 1 ? t("snooze.backMany", vars) : t("snooze.back", vars);
   const onScreen = state.current()?.id === first.id;
-  fx.tone("undo");
-  fx.vibrate(8);
+  shownReturns = [...live];
   showMessage(text, "ok", Math.max(4000, deadline - now), onScreen ? undefined : {
     label: t("snooze.backShow"),
     run: () => {
-      if (!state.focusAsk(first.id, first.eventId)) return;
+      shownReturns = [];
+      shownReturnText = "";
+      if (!state.focusAsk(first.id, first.eventId)) {
+        showMessage(t("snooze.backGone"), "ok", 2800);
+        return;
+      }
       cancelActiveHold();
       stopInlineAudio();
       fx.lockTick();
       render();
     },
   });
+  shownReturnText = $("arenaMsg").textContent ?? "";
+}
+
+/**
+ * After every render: a "戻りました" notice only names cards still waiting (R4 P2-2). A card withdrawn
+ * by its agent, answered, or past its deadline drops out of it; the notice goes when none are left.
+ */
+function syncReturnNotice(): void {
+  if (shownReturns.length === 0) return;
+  if (!returnNoticeOnScreen()) {
+    shownReturns = [];
+    shownReturnText = "";
+    return;
+  }
+  const live = shownReturns.filter((c) => stillReturned(c));
+  if (live.length === shownReturns.length) return;
+  showReturnNotice(live);
 }
 
 function snoozeCurrentCard(card: Card): void {
@@ -1151,6 +1212,7 @@ function render(keepActiveCard = false): void {
   }
   syncDockControls();
   updateAppBadge(state.unsnoozed().length);
+  syncReturnNotice();
 }
 
 // ---------------------------------------------------------------------------

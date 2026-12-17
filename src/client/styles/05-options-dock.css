@@ -407,10 +407,14 @@
   justify-content: center;
   white-space: nowrap;
 }
+/* Unavailable, still readable: the label keeps the muted ink at full opacity (4.5:1 or more on every
+   theme), and only the icon fades to say it cannot be pressed now. */
 .dock-btn:disabled {
-  opacity: 0.45;
+  opacity: 1;
+  color: var(--ink-muted);
   cursor: default;
 }
+.dock-btn:disabled :is(svg, .dock-ico) { opacity: 0.45; }
 
 .dock-comment {
   gap: 4.5px;

@@ -14,7 +14,7 @@
 //       the units' colour; in terminal's monospace the numbers stand out by colour), brackets sit
 //       tight, the date, "まで" and the middle dot take small even gaps, going ahead takes the theme's
 //       accent hue and a stop a grey bar.
-// Captures @2x shots into .jade/u2-shots-r7/ (untracked).
+// Captures @2x shots into .jade/u2-shots-r8/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -27,7 +27,7 @@ import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r7");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r8");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -132,6 +132,8 @@ interface LineProbe {
   color: string;
   /** Space from the label's last letter to the default, in ems of the line (colon included). */
   colonGapEm: number;
+  /** Space from the label's last letter to the colon's box, and from the colon's box to the default, in ems. */
+  colonSides: [number, number];
   /** The deadline group's text (must not open with a bracket). */
   whenText: string;
   icons: number;
@@ -327,6 +329,27 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       snoozeLabel: snooze?.textContent ?? "",
       color: getComputedStyle(value).color,
       colonGapEm: Math.round(((valueRects[0]!.left - lastLetter.right) / fontPx) * 100) / 100,
+      colonSides: (() => {
+        // Ink, not boxes: where each glyph's drawing starts and ends inside its box (canvas metrics in the
+        // element's own font), so a colon drawn off-centre in its em still counts as off-centre.
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        const ink = (ch: string, el: Element) => {
+          const cs = getComputedStyle(el);
+          // The font shorthand reads "" when a sub-property has no shorthand form: build it.
+          ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+          const m = ctx.measureText(ch);
+          return { left: -m.actualBoundingBoxLeft, right: m.actualBoundingBoxRight };
+        };
+        const colonEl = q(".tl-colon");
+        const c = colonEl.getBoundingClientRect();
+        const ci = ink(colonEl.textContent!, colonEl);
+        const li = ink(keyText.data[keyText.length - 1]!, q(".tl-k"));
+        const valueEl = q(".tl-v");
+        const vi = ink(valueEl.textContent!.trim()[0]!, valueEl);
+        const before = c.left + ci.left - (lastLetter.left + li.right);
+        const after = valueRects[0]!.left + vi.left - (c.left + ci.right);
+        return [Math.round((before / fontPx) * 100) / 100, Math.round((after / fontPx) * 100) / 100] as [number, number];
+      })(),
       whenText: when.textContent!,
       valueRowStarts: rowStarts(value),
       numberColor: n ? getComputedStyle(n).color : "",
@@ -357,51 +380,85 @@ function probeLine(page: Page): Promise<LineProbe | null> {
 async function probeBanner(page: Page) {
   return page.evaluate(() => {
     const msg = document.getElementById("arenaMsg")!;
-    const frame = [document.getElementById("queueZero"), document.getElementById("card")].find((x) => x && !x.hidden)!;
+    const card = document.getElementById("card")!;
+    const onCard = !card.hidden;
+    const frame = onCard ? card : document.getElementById("queueZero")!;
     const m = msg.getBoundingClientRect();
     const f = frame.getBoundingClientRect();
     const ms = getComputedStyle(msg);
     const fs = getComputedStyle(frame);
-    // The first character of each row after the first, over the banner's own text (not the button).
-    const starts: string[] = [];
-    let lastTop: number | null = null;
-    for (const node of [...msg.childNodes].filter((n) => n.nodeType === 3) as Text[]) {
-      for (let i = 0; i < node.length; i++) {
+    // Every character of the sentence (text and bracket spans, not the button), with its box.
+    const chars: Array<{ ch: string; rect: DOMRect }> = [];
+    const walk = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+    for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+      for (let i = 0; i < n.length; i++) {
         const r = document.createRange();
-        r.setStart(node, i);
-        r.setEnd(node, i + 1);
+        r.setStart(n, i);
+        r.setEnd(n, i + 1);
         const rect = r.getBoundingClientRect();
-        if (!rect.width && !rect.height) continue;
-        if (lastTop !== null && rect.top > lastTop + 4) starts.push(node.data.slice(Math.max(0, i - 1), i + 1));
-        lastTop = rect.top;
+        if (rect.width || rect.height) chars.push({ ch: n.data[i]!, rect });
       }
     }
+    const starts: string[] = [];
+    for (let i = 1; i < chars.length; i++) if (chars[i]!.rect.top > chars[i - 1]!.rect.top + 4) starts.push(chars[i - 1]!.ch + chars[i]!.ch);
+    // From the letter before an opening bracket to the letter after it, in ems (as on the card's line).
+    const fontPx = parseFloat(ms.fontSize);
+    const bracketGaps: number[] = [];
+    for (let i = 1; i + 1 < chars.length; i++) {
+      if (!"「『".includes(chars[i]!.ch) || chars[i - 1]!.rect.top !== chars[i + 1]!.rect.top) continue;
+      bracketGaps.push(Math.round(((chars[i + 1]!.rect.left - chars[i - 1]!.rect.right) / fontPx) * 100) / 100);
+    }
+    // What the banner covers: the card's head and heading must stay clear of it.
+    const head = onCard ? document.querySelector("#card .card-head")!.getBoundingClientRect() : null;
     return {
-      text: [...msg.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim(),
+      text: chars.map((c) => c.ch).join("").trim(),
+      onCard,
       gap: { top: Math.round(m.top - f.top), left: Math.round(m.left - f.left), right: Math.round(f.right - m.right) },
+      below: Math.round(f.top - m.bottom),
+      headTop: head ? Math.round(head.top) : null,
+      bannerBottom: Math.round(m.bottom),
+      border: parseFloat(ms.borderTopWidth) + parseFloat(ms.borderLeftWidth),
+      shadow: ms.boxShadow,
       radius: parseFloat(ms.borderTopLeftRadius),
       frameRadius: parseFloat(fs.borderTopLeftRadius),
       sameCurve: ms.getPropertyValue("corner-shape") === fs.getPropertyValue("corner-shape"),
+      bracketGaps,
+      backPeeks: [...document.querySelectorAll<HTMLElement>("#cardBack1, #cardBack2")].filter((b) => !b.hidden && getComputedStyle(b).visibility !== "hidden").length,
       rowStarts: starts,
     };
   });
 }
 
-/** The banner sits inside the frame, a clear gap from it, with a concentric corner and whole words. */
-function checkBanner(b: Awaited<ReturnType<typeof probeBanner>>, where: string): void {
-  const { top, left, right } = b.gap;
-  expect(top >= 8 && left >= 8 && right >= 8 && Math.abs(left - right) <= 1, `${where}: the banner sits inside the frame with an even gap (${JSON.stringify(b.gap)})`);
-  expect(Math.abs(b.radius - Math.max(6, b.frameRadius - left)) <= 1.5 && b.sameCurve, `${where}: the banner's corner is concentric with the frame (${b.radius}px in ${b.frameRadius}px, gap ${left}px, same curve ${b.sameCurve})`);
+/**
+ * The banner never draws a line of its own (one line only: the frame's). On the empty deck it sits inside
+ * the panel with an even gap and a concentric corner; over a card it takes its own row above the card,
+ * which moves down, so nothing of the card is under it. Brackets sit as tight as on the card.
+ */
+function checkBanner(b: Awaited<ReturnType<typeof probeBanner>>, where: string, terminal = false): void {
+  expect(b.border === 0 && b.shadow === "none", `${where}: the banner has no outline or shadow (border ${b.border}, shadow ${b.shadow})`);
+  if (b.onCard) {
+    expect(b.below >= 6, `${where}: the card starts below the banner (${b.below}px)`);
+    expect(b.headTop !== null && b.headTop > b.bannerBottom, `${where}: the card head is not under the banner (head ${b.headTop}, banner bottom ${b.bannerBottom})`);
+    expect(b.backPeeks === 0, `${where}: no rear-card peeks between the banner and the card (${b.backPeeks})`);
+  } else {
+    const { top, left, right } = b.gap;
+    expect(top >= 8 && left >= 8 && right >= 8 && Math.abs(left - right) <= 1, `${where}: the banner sits inside the frame with an even gap (${JSON.stringify(b.gap)})`);
+    expect(Math.abs(b.radius - Math.max(6, b.frameRadius - left)) <= 1.5 && b.sameCurve, `${where}: the banner's corner is concentric with the frame (${b.radius}px in ${b.frameRadius}px, gap ${left}px, same curve ${b.sameCurve})`);
+  }
+  expect(b.bracketGaps.length > 0 && b.bracketGaps.every((g) => (terminal ? g >= 0.6 && g <= 0.85 : g <= 0.45)), `${where}: brackets sit as tight as on the card (${JSON.stringify(b.bracketGaps)}em)`);
   expect(/。$/.test(b.text), `${where}: the notice ends with a full stop (${b.text})`);
   expect(!b.rowStarts.some((p) => p === "回答" || p === "届い" || /^.[」』）、。]$/.test(p)), `${where}: no row breaks inside a word or starts with closing punctuation (${JSON.stringify(b.rowStarts)})`);
 }
 
-/** Pixels from the bottom of the card header to the top of the question heading. */
+/** Pixels from the bottom of the card header to the first thing under it (the question, or the risk band above it). */
 function probeHeadGap(page: Page): Promise<number> {
   return page.evaluate(() => {
     const head = document.querySelector("#card .card-head")!.getBoundingClientRect();
-    const decide = document.querySelector('#card [data-testid="card-decide"]')!.getBoundingClientRect();
-    return Math.round(decide.top - head.bottom);
+    // The first thing under the head: the question, or the "cannot be undone" band above it.
+    const tops = [...document.querySelectorAll<HTMLElement>('#card [data-testid="card-decide"], #card .risk-band, #card .risk-note')]
+      .filter((e) => e.getClientRects().length > 0)
+      .map((e) => e.getBoundingClientRect().top);
+    return Math.round(Math.min(...tops) - head.bottom);
   });
 }
 
@@ -409,6 +466,10 @@ function probeHeadGap(page: Page): Promise<number> {
 function checkLine(line: LineProbe | null, where: string, action: "recommended" | "quiet"): asserts line is LineProbe {
   expect(line, `${where}: the line is on the card`);
   expect(line.key === "返事がなければ:", `${where}: the label ends with a colon (got ${line.key})`);
+  // Ink to ink, the colon sits a little closer to ば (its dakuten reaches past its body at the top right),
+  // so the two spaces look the same at the colon's height: never the old tight-before, wide-after.
+  const [cb, ca] = line.colonSides;
+  expect(ca - cb >= 0.05 && ca - cb <= 0.3 && cb >= 0.1, `${where}: the colon's two spaces read the same (${JSON.stringify(line.colonSides)}em ink to ink)`);
   expect(line.countdownInLine && line.headerCountdowns === 0, `${where}: the countdown is on the line, not beside the name`);
   expect(line.rightAfterDecide, `${where}: right under the decision`);
   expect(line.whenFlows, `${where}: the deadline follows the text or starts the next row on the left`);
@@ -514,7 +575,7 @@ try {
   await waitCard(page, "期限だけのカード");
   expect((await probeLine(page)) === null, "T2: no line without onTimeout");
   expect((await page.locator('#card .card-head [data-testid="card-countdown"]').count()) === 1, "T2: the countdown stays beside the agent name");
-  expect((await page.locator('#card [data-testid="card-snooze-btn"] .snooze-label').count()) === 0, "T2: the snooze clock stays an icon");
+  expect(((await page.locator('#card [data-testid="card-snooze-btn"] .snooze-label').textContent()) ?? "") === "後で", "T2: the snooze clock is named on every card, as on a card with a deadline line");
   console.log("  ✓ T2 a card without onTimeout is unchanged");
 
   // T3
@@ -588,6 +649,26 @@ try {
   await page.locator("#queueZero", { hasText: "期限が来て、既定どおりに進みました" }).waitFor({ timeout: 5_000 });
   expect(!((await page.locator("#queueZero").textContent()) ?? "").includes("質問が更新されました"), "T7: the empty deck does not say the question changed");
   checkBanner(await probeBanner(page), "T7");
+  const dock = await page.evaluate(() => {
+    const btn = document.getElementById("openNoteDock") as HTMLButtonElement;
+    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+    const lin = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const L = ([r, g, b]: number[]) => 0.2126 * lin(r!) + 0.7152 * lin(g!) + 0.0722 * lin(b!);
+    let bg = "rgb(0, 0, 0)";
+    for (let e: Element | null = btn; e; e = e.parentElement) {
+      const c = getComputedStyle(e).backgroundColor;
+      if (rgb(c).length === 3 || (rgb(c)[3] ?? 0) === 1) { bg = c; break; }
+    }
+    let opacity = 1;
+    for (let e: Element | null = btn.querySelector("span:not(.dock-ico)") ?? btn; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+    const fg = rgb(getComputedStyle(btn).color);
+    const b = rgb(bg);
+    const mixed = fg.slice(0, 3).map((v, i) => v * opacity + b[i]! * (1 - opacity));
+    const [hi, lo] = [L(mixed), L(b)].sort((x, y) => y - x);
+    return { disabled: btn.disabled, ratio: Math.round(((hi! + 0.05) / (lo! + 0.05)) * 100) / 100, color: getComputedStyle(btn).color, bg, opacity };
+  });
+  expect(!dock.disabled || dock.ratio >= 4.5, `T7: the unavailable コメント label stays readable (${JSON.stringify(dock)})`);
+  console.log(`    dock コメント on the empty deck: ${JSON.stringify(dock)}`);
   await page.screenshot({ path: join(SHOTS, "expired-default-notice-390.png"), animations: "disabled" });
   await tell.click();
   await page.locator("#agentDialog[open]").waitFor({ timeout: 5_000 });
@@ -627,6 +708,8 @@ try {
   console.log("  ✓ T9 a late answer to a stopped card: the empty deck says it stopped");
 
   // T10 R2 P2-4: an option name with no break opportunity wraps inside the card.
+  // The notice from T9 takes its own row above the card; close it, so the card has its usual height.
+  if (await page.locator('[data-testid="arena-message"]').isVisible()) await page.locator('[data-testid="arena-message"]').click({ position: { x: 8, y: 8 } });
   for (const name of ["DEPLOY_PRODUCTION_RELEASE_CANDIDATE_2026", "X".repeat(120)]) {
     await cancelAll(page).catch(() => {});
     const title = `切れ目のない名前 ${name.length}`;
@@ -636,6 +719,24 @@ try {
     line = await probeLine(page);
     checkLine(line, `T10 ${name.length}`, "recommended");
     expect(line.text.includes("」で進めます"), `T10: the closing bracket and the rest stay visible (got ${line.text})`);
+    // Every option stays on the card, whole and tappable, with no scrolling: the long name is cut to two rows.
+    const fit = await page.evaluate(() => {
+      const sc = document.querySelector<HTMLElement>("#card .card-scroll")!.getBoundingClientRect();
+      const rows = (el: Element) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+      return {
+        overflow: document.getElementById("card")!.dataset.overflow,
+        options: [...document.querySelectorAll<HTMLElement>("#card .opts .opt")].map((o) => {
+          const r = o.getBoundingClientRect();
+          return { label: o.querySelector(".opt-label")!.textContent!.slice(0, 12), inView: r.top >= sc.top - 1 && r.bottom <= sc.bottom + 1 };
+        }),
+        labelRows: [...document.querySelectorAll("#card :is(.opt-label, .cmp-label)[data-unbroken]")].map(rows),
+        titled: [...document.querySelectorAll<HTMLElement>("#card :is(.opt-label, .cmp-label)[data-unbroken]")].every((e) => e.title.length === e.textContent!.length),
+      };
+    });
+    if (!fit.options.every((o) => o.inView)) await page.screenshot({ path: join(SHOTS, `debug-t10-${name.length}.png`) });
+    expect(fit.options.length === 2 && fit.options.every((o) => o.inView), `T10 ${name.length}: every option is in view (${JSON.stringify(fit)})`);
+    expect(fit.labelRows.length === 2 && fit.labelRows.every((n) => n <= 2) && fit.titled, `T10 ${name.length}: the long name takes at most two rows, the full name in its tooltip (${JSON.stringify(fit)})`);
+    expect(fit.overflow === "false", `T10 ${name.length}: the card fits without scrolling (${fit.overflow})`);
     if (name.length > 40) await shot(page, "unbroken-name-390.png");
   }
   console.log("  ✓ T10 an option name with no break opportunity wraps inside the card");
@@ -667,6 +768,56 @@ try {
   expect(await page.locator('[data-testid="arena-message"]').isHidden(), "T11: the notice closes when the card is shown");
   console.log("  ✓ T11 a card back from 後で before its deadline is announced and one tap shows it");
 
+  // T12 R4 P2-1: a card that comes back while an error notice is up, with a refresh in between, is still
+  // announced once the error is closed. R4 P2-2: the notice goes when its card is withdrawn.
+  await cancelAll(page).catch(() => {});
+  const waitDeadline = Date.now() + 66_000;
+  const waiting = await postAsk({ ...weekly, title: "エラー中に戻るカード", expiresAt: waitDeadline, onTimeout: "recommended" });
+  await waitCard(page, "エラー中に戻るカード");
+  expect((await postAsk({ ...weekly, title: "手前のカード 2" })).status === 201, "T12: a second card");
+  await Bun.sleep(1_200);
+  await page.locator('#card [data-testid="card-snooze-btn"]').click();
+  await page.locator('#card [data-testid="card-title"]', { hasText: "手前のカード 2" }).waitFor({ timeout: 5_000 });
+  // An error notice is up (as after a refused send) when the card comes back. The short 後で notice
+  // clears itself first, so it does not take the error with it.
+  await page.locator('[data-testid="arena-message"]').waitFor({ state: "hidden", timeout: 5_000 });
+  await page.evaluate(() => {
+    const msg = document.getElementById("arenaMsg")!;
+    msg.hidden = false;
+    msg.dataset.tone = "error";
+    msg.textContent = "送信できませんでした。";
+  });
+  await Bun.sleep(Math.max(0, waitDeadline - 60_000 - Date.now()) + 600);
+  // A new card arrives while the notice waits behind the error (the refresh used to drop it).
+  expect((await postAsk({ ...weekly, title: "待つ間に届くカード" })).status === 201, "T12: a card arrives");
+  await Bun.sleep(3_000);
+  expect(((await page.locator('[data-testid="arena-message"]').textContent()) ?? "") === "送信できませんでした。", "T12: the error is still up, the notice waits behind it");
+  await page.locator('[data-testid="arena-message"]').click({ position: { x: 8, y: 8 } });
+  const waitedNotice = page.locator('[data-testid="arena-message"]', { hasText: "「エラー中に戻るカード」が戻りました。" });
+  await waitedNotice.waitFor({ timeout: 4_000 });
+  console.log("  ✓ T12 a card back while an error is up is announced after it, even with a refresh in between");
+  // The agent withdraws the card: the notice no longer names a card that is not waiting.
+  await fetch(`${base}/api/inbox/asks/${waiting.body.id}`, { method: "DELETE", headers });
+  await waitedNotice.waitFor({ state: "hidden", timeout: 15_000 });
+  console.log("  ✓ T13 the notice goes when its card is withdrawn");
+
+  // T14 R4 P2-1: two cards back 0.3 s apart: one notice for both ("ほか 1 件"), never one replacing the other.
+  await cancelAll(page).catch(() => {});
+  const pairDeadline = Date.now() + 67_000;
+  expect((await postAsk({ ...weekly, title: "続けて戻るカード A", expiresAt: pairDeadline, onTimeout: "recommended" })).status === 201, "T14: A");
+  await waitCard(page, "続けて戻るカード A");
+  expect((await postAsk({ ...weekly, title: "続けて戻るカード B", expiresAt: pairDeadline + 300, onTimeout: "recommended" })).status === 201, "T14: B");
+  expect((await postAsk({ ...weekly, title: "手前のカード 3" })).status === 201, "T14: a third card");
+  await Bun.sleep(1_200);
+  await page.locator('#card [data-testid="card-snooze-btn"]').click();
+  await page.locator('#card [data-testid="card-title"]', { hasText: "続けて戻るカード B" }).waitFor({ timeout: 5_000 });
+  await page.locator('#card [data-testid="card-snooze-btn"]').click();
+  await page.locator('#card [data-testid="card-title"]', { hasText: "手前のカード 3" }).waitFor({ timeout: 5_000 });
+  const pairNotice = page.locator('[data-testid="arena-message"]', { hasText: "ほか 1 件が戻りました。" });
+  await pairNotice.waitFor({ timeout: Math.max(5_000, pairDeadline - 60_000 - Date.now() + 4_000) });
+  expect(((await pairNotice.textContent()) ?? "").includes("「続けて戻るカード A」ほか 1 件"), `T14: names the first card and counts the other (${await pairNotice.textContent()})`);
+  console.log("  ✓ T14 two cards back 0.3 s apart share one notice");
+
   // T5
   const themes = [
     { name: "standard-light", design: "standard", query: "?design=standard&scheme=smoke&mode=light" },
@@ -690,7 +841,7 @@ try {
       line = await probeLine(page);
       checkLine(line, `T5 ${fixture.file} ${theme.name}`, fixture.action);
       colors.add(line.color);
-      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)} bar ${line.bar}px/${line.barContrast}/chroma ${line.barChroma} mark ${line.iconChroma} numbers ${line.numbersVsText} (${line.numberWeight}/${line.unitWeight}) vsHeading ${line.valueVsHeading} colon ${line.colonGapEm}em bracket ${line.bracketGapEm}em 残り→数字 ${line.countdownSpaceEm}em 日付→時刻 ${line.dateTimeGapEm}em 時刻→まで ${line.timeKanaGapEm}em で→残 ${line.dotSpanEm}em label ${line.keyWeight}`);
+      console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)} bar ${line.bar}px/${line.barContrast}/chroma ${line.barChroma} mark ${line.iconChroma} numbers ${line.numbersVsText} (${line.numberWeight}/${line.unitWeight}) vsHeading ${line.valueVsHeading} colon ${line.colonGapEm}em ${JSON.stringify(line.colonSides)} bracket ${line.bracketGapEm}em 残り→数字 ${line.countdownSpaceEm}em 日付→時刻 ${line.dateTimeGapEm}em 時刻→まで ${line.timeKanaGapEm}em で→残 ${line.dotSpanEm}em label ${line.keyWeight}`);
       if (theme.name === "onair") headGap.set(fixture.file, await probeHeadGap(page));
       await shot(page, `${fixture.file}-${theme.name}-390.png`);
     }
@@ -706,6 +857,7 @@ try {
   await shot(page, "plain-onair-390.png");
   console.log(`    onair header → question gap: plain ${plainGap}px, ${[...headGap].map(([k, v]) => `${k} ${v}px`).join(", ")}`);
   // The gap is on air's own layout (the same card without the line has it too); the line never adds to it.
+  expect(plainGap <= 40, `T5 onair: the question starts under the head, no empty upper half (${plainGap}px)`);
   for (const [k, v] of headGap) expect(v <= plainGap + 4, `T5 onair ${k}: the line does not widen the header gap (${v}px vs ${plainGap}px without the line)`);
   console.log("  ✓ T5 standard light / dark, terminal and on air at 390px");
   console.log(`on-timeout e2e: ok (shots in ${SHOTS})`);

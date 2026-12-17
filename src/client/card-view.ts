@@ -421,8 +421,11 @@ function timeoutLine(card: Card): HTMLElement | null {
   line.setAttribute("data-testid", "card-on-timeout");
   line.dataset.action = card.onTimeout.action;
   const key = el("span", "tl-k", t("card.onTimeout"));
-  // A narrow colon in both languages: a full-width one keeps its own trailing space in most system fonts.
-  key.appendChild(el("span", "tl-colon", ":"));
+  // A narrow colon, its dots centred in their box. Japanese gives it the same space on both sides (the
+  // full-width colon of the UI fonts is drawn off-centre in its em); English keeps a space after only.
+  const colon = el("span", "tl-colon", ":");
+  if (ja) colon.dataset.space = "even";
+  key.appendChild(colon);
   const head = el("span", "tl-head");
   // A small mark says what kind of line this is (a notice, not a control): a timer when it goes ahead by
   // itself, a pause when it only stops (not the clock: that is the snooze button in the card head).
@@ -631,20 +634,63 @@ export function compareValue(c: ChoiceOption, key: keyof CompareFields): string 
 /** Columns fit up to this many options on a phone; more are listed under each row heading instead. */
 const COMPARE_COLUMNS_MAX = 3;
 
+/**
+ * An option name with a long run that has no break opportunity (DEPLOY_PRODUCTION_…, XXXX…) is cut to a
+ * few rows by CSS (`data-unbroken`), so it can never push the other options off the card; the full
+ * name stays in the text (screen readers, 原文) and in the tooltip.
+ */
+function optionNameEl(cls: string, label: string): HTMLElement {
+  const span = el("span", cls, label);
+  if (UNBROKEN_RUN.test(label)) {
+    span.dataset.unbroken = "true";
+    span.title = label;
+  }
+  return span;
+}
+
 function compareOptionName(item: OptionItem): HTMLElement {
   const name = el("span", "cmp-opt");
   const mark = el("span", "cmp-mark");
   mark.setAttribute("aria-hidden", "true");
   if (item.dir) mark.appendChild(directionIcon(item.dir, item.arrow));
   else mark.textContent = item.num;
-  name.append(mark, el("span", "cmp-label", item.choice.label));
+  name.append(mark, optionNameEl("cmp-label", item.choice.label));
   return name;
+}
+
+/** A word, a number and the letter after it, written with spaces: 金曜 17 時, 設定 5 分, 月曜 8 時. */
+const NUMBER_PHRASE = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー]+ \d+(?:[.,:]\d+)? [\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]/gu;
+
+/**
+ * Keeps each number with the words on either side (`.cmp-num`, no break inside), so a cell breaks after
+ * 「、」 rather than between 金曜 and 17 時; CSS also narrows the spaces in it where a monospace face
+ * makes them a whole cell wide. Only the direct text of the cell; the text itself is unchanged.
+ */
+function keepNumberPhrases(cell: HTMLElement): void {
+  for (const node of Array.from(cell.childNodes)) {
+    if (node.nodeType !== 3) continue;
+    const text = node.textContent ?? "";
+    NUMBER_PHRASE.lastIndex = 0;
+    if (!NUMBER_PHRASE.test(text)) continue;
+    NUMBER_PHRASE.lastIndex = 0;
+    let at = 0;
+    for (const m of text.matchAll(NUMBER_PHRASE)) {
+      if (m.index! > at) cell.insertBefore(document.createTextNode(text.slice(at, m.index)), node);
+      cell.insertBefore(el("span", "cmp-num", m[0]), node);
+      at = m.index! + m[0].length;
+    }
+    if (at < text.length) cell.insertBefore(document.createTextNode(text.slice(at)), node);
+    cell.removeChild(node);
+  }
 }
 
 function compareCell(item: OptionItem, key: keyof CompareFields, recommended: boolean): HTMLTableCellElement {
   const td = el("td", recommended ? "is-rec" : undefined);
   const value = compareValue(item.choice, key);
-  if (value) appendRichText(td, value);
+  if (value) {
+    appendRichText(td, value);
+    keepNumberPhrases(td);
+  }
   else {
     const none = el("span", "cmp-none", "—");
     none.setAttribute("role", "img");
@@ -720,6 +766,7 @@ function beforeAfterPanel(before: string, after: string): HTMLElement {
     const side = el("div", `cmp-ba-side is-${key}`);
     const body = el("p", "cmp-ba-text");
     appendRichText(body, text);
+    keepNumberPhrases(body);
     side.append(el("span", "cmp-key", t(`card.compare.${key}`)), body);
     box.appendChild(side);
   }
@@ -795,7 +842,7 @@ function optionHead(item: OptionItem, selected: boolean): HTMLElement {
   marker.setAttribute("aria-hidden", "true");
   if (item.dir) marker.appendChild(directionIcon(item.dir, item.arrow));
   else marker.textContent = item.arrow;
-  left.append(el("span", "opt-num", item.num), marker, el("span", "opt-label", c.label));
+  left.append(el("span", "opt-num", item.num), marker, optionNameEl("opt-label", c.label));
   if (needsHold(c) && selected) {
     const dot = el("span", "opt-sel-dot");
     dot.setAttribute("aria-hidden", "true");
@@ -927,7 +974,7 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     );
     const head = el("div", "opt-head");
     const left = el("div", "opt-head-l");
-    left.append(checkBox(), el("span", "opt-num", String(idx + 1).padStart(2, "0")), el("span", "opt-label", c.label));
+    left.append(checkBox(), el("span", "opt-num", String(idx + 1).padStart(2, "0")), optionNameEl("opt-label", c.label));
     if (needsHold(c) && on) {
       const dot = el("span", "opt-sel-dot");
       dot.setAttribute("aria-hidden", "true");
@@ -1434,11 +1481,10 @@ export function renderCardContent(
   const snoozeBtn = tapButton("snooze", "pill-act pill-snooze", "", t("card.snoozeAria"), "card-snooze-btn");
   snoozeBtn.title = t("card.snooze30m");
   snoozeBtn.appendChild(clockIcon());
-  // Beside a deadline line the clock would read as a second timer: name the action instead.
-  if (card.onTimeout && typeof card.expiresAt === "number") {
-    snoozeBtn.classList.add("has-label");
-    snoozeBtn.appendChild(el("span", "snooze-label", t("card.snoozeShort")));
-  }
+  // The clock carries its name on every card, so it reads as an action (not a second timer beside a
+  // deadline line) and looks the same on every card of the deck.
+  snoozeBtn.classList.add("has-label");
+  snoozeBtn.appendChild(el("span", "snooze-label", t("card.snoozeShort")));
   const original = tapButton("original", "pill-act", t("card.original"), t("card.originalAria"), "card-original-btn");
   original.prepend(icon("sourceSheet"));
   actions.append(snoozeBtn, original);
@@ -1585,7 +1631,11 @@ export function renderCardContent(
         why.setAttribute("role", "note");
       }
       details.classList.add("consequence");
-      scroll.appendChild(details);
+      // Right under the option it belongs to (inside its list item), so the lock and the reason never
+      // read as a note on the next option.
+      const item = choices.querySelector<HTMLElement>(".opt.is-selected")?.parentElement;
+      if (item?.classList.contains("opt-item")) item.appendChild(details);
+      else scroll.appendChild(details);
     }
   } else root.classList.remove("focused");
 
