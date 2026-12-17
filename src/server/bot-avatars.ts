@@ -89,6 +89,8 @@ const COPY_TOUCH_MS = 24 * 3600_000;
 /** A leftover temp file (crash mid-write) older than this is removed. */
 const COPY_TMP_MAX_AGE_MS = 10 * 60_000;
 
+type UploadState = "ok" | "copy" | "copy-over-mismatch" | "mismatch" | "none";
+
 /** Bot names and bot.json values go into the server log: no control characters (no forged lines), bounded. */
 function logSafe(v: string): string {
   return v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?").slice(0, 80);
@@ -267,7 +269,7 @@ export class BotAvatars {
   readonly copiesDir: string | null;
   private readonly log: (msg: string) => void;
   /** Last logged state per `<name>::<avatar>`, so each change (lost, copy shown, copy gone) is logged once. */
-  private uploadState = new Map<string, "ok" | "copy" | "copy-over-mismatch" | "none">();
+  private uploadState = new Map<string, UploadState>();
   /** Kept copies whose bytes were checked, keyed by path, valued `<size>:<mtimeMs>` at the time. */
   private verifiedCopies = new Map<string, string>();
   /** Hashes whose copy could not be written; logged once per hash, retried quietly. */
@@ -436,7 +438,8 @@ export class BotAvatars {
       // From here on a skipped bot counts as "could not read": its bot.json may be mid-rewrite.
       const file = join(dir, "bot.json");
       if (!regularFile(file, MAX_BOT_JSON_BYTES)) {
-        complete = false;
+        // Orca's bot groups live next to the bots as group-<name>/ and never have a bot.json.
+        if (!(slug.startsWith("group-") && !existsSync(file))) complete = false;
         continue;
       }
       let raw: unknown;
@@ -574,8 +577,9 @@ export class BotAvatars {
         return { kind: "upload", color: cfg.avatarColor, contentType: copy.mime, body: copy.body, hash: hashOf(copy.body) };
       }
       if (unverified) {
-        // As before: a value that is not a checkable hash, or a file Orca is still replacing.
-        this.noteUpload(cfg, avatar, "ok");
+        // As before, the file is shown: bot.json's value is not a checkable hash, or the file does not
+        // match it (Orca still replacing it, or replaced by hand) and there is no copy to prefer.
+        this.noteUpload(cfg, avatar, want ? "mismatch" : "ok");
         return { kind: "upload", color: cfg.avatarColor, contentType: unverified.mime, body: unverified.body, hash: hashOf(unverified.body) };
       }
       this.noteUpload(cfg, avatar, "none");
@@ -584,7 +588,7 @@ export class BotAvatars {
   }
 
   /** Logs each change in how an uploaded picture is shown (once per change, not on every poll). */
-  private noteUpload(cfg: BotAvatarConfig, avatar: string, state: "ok" | "copy" | "copy-over-mismatch" | "none"): void {
+  private noteUpload(cfg: BotAvatarConfig, avatar: string, state: UploadState): void {
     const key = `${cfg.name}::${avatar}`;
     const prev = this.uploadState.get(key) ?? "ok";
     this.uploadState.set(key, state);
@@ -593,6 +597,7 @@ export class BotAvatars {
     const what = `(${logSafe(avatar)})`;
     if (state === "copy") this.log(`${who} the uploaded picture is missing from the Orca bot folder; showing the kept copy ${what}`);
     else if (state === "copy-over-mismatch") this.log(`${who} the picture in the Orca bot folder does not match bot.json; showing the kept copy ${what}`);
+    else if (state === "mismatch") this.log(`${who} the picture in the Orca bot folder does not match bot.json and no copy was kept; showing that picture ${what}`);
     else this.log(`${who} the uploaded picture is missing from the Orca bot folder and no copy was kept; showing the fallback ${what}`);
   }
 

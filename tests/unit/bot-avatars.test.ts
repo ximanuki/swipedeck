@@ -940,6 +940,43 @@ describe("an Orca upload deleted from the bot's folder (#439: a bot lost its pic
     expect(readdirSync(copiesDir)).toEqual([`${HASH}.png`]);
   });
 
+  test("R2 P2-1: an Orca group folder (group-<name>/, no bot.json) does not block removing old copies", () => {
+    let now = Date.now();
+    const { botsDir, botDir, copiesDir } = setup("Grouped");
+    mkdirSync(join(botsDir, "group-team"));
+    const a = new BotAvatars({ botsDir, assetsDir: "", copiesDir, now: () => now } as ConstructorParameters<typeof BotAvatars>[0]);
+    a.asset("Grouped");
+    writeFileSync(join(botDir, "bot.json"), JSON.stringify({ name: "Grouped", avatar: "mascot:T1" }));
+    now += 31 * 24 * 3600_000;
+    a.refresh(true);
+    expect(readdirSync(copiesDir)).toEqual([]);
+    // A group-<name> folder whose bot.json exists but cannot be parsed still counts as unreadable.
+    const { botsDir: b2, botDir: d2, copiesDir: c2 } = setup("Grouped2");
+    mkdirSync(join(b2, "group-odd"));
+    writeFileSync(join(b2, "group-odd", "bot.json"), "{");
+    const a2 = new BotAvatars({ botsDir: b2, assetsDir: "", copiesDir: c2, now: () => now } as ConstructorParameters<typeof BotAvatars>[0]);
+    a2.asset("Grouped2");
+    writeFileSync(join(d2, "bot.json"), JSON.stringify({ name: "Grouped2", avatar: "mascot:T1" }));
+    now += 31 * 24 * 3600_000;
+    a2.refresh(true);
+    expect(readdirSync(c2)).toEqual([`${HASH}.png`]);
+  });
+
+  test("R2 P2-3: a picture that does not match bot.json, shown because no copy exists, is logged once", () => {
+    const { botsDir, botDir, copiesDir } = setup("Odd");
+    const logs: string[] = [];
+    const a = new BotAvatars({ botsDir, assetsDir: "", copiesDir, log: (m) => logs.push(m) } as ConstructorParameters<typeof BotAvatars>[0]);
+    a.asset("Odd");
+    rmSync(join(copiesDir, `${HASH}.png`));
+    // keepCopy would recreate the copy from a matching file, so the file is replaced by another picture first.
+    writeFileSync(join(botDir, "avatar.png"), PNG);
+    for (let i = 0; i < 3; i++) {
+      a.refresh(true);
+      expect([...a.asset("Odd").body]).toEqual([...PNG]);
+    }
+    expect(logs).toEqual([`[bot-avatars] Odd: the picture in the Orca bot folder does not match bot.json and no copy was kept; showing that picture (upload:${HASH})`]);
+  });
+
   test("the live server keeps copies under its data dir and keeps serving the picture after it is deleted", async () => {
     const { botsDir, botDir } = setup("LiveKeeper");
     const prevBots = process.env.SWIPEDECK_ORCA_BOTS_DIR;
