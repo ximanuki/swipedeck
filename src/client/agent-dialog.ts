@@ -10,9 +10,11 @@ import {
   type ChatChannel,
   type ChatMessage,
   type ChatQuery,
+  type ChatQuote,
   type ChatReceipt,
   type ChatSend,
 } from "../shared/agent-chat";
+import { copyChatQuote, makeChatQuote, restoredQuoteFor } from "../shared/chat-quote";
 import { resolveBotMotion, type RailMotionKind } from "../shared/rail-motion";
 import {
   isChannelUnread,
@@ -28,6 +30,10 @@ import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./a
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
+import { createMessageMenu, type MenuAction } from "./chat-message-menu";
+import { createQuoteJumper, paintReplyBar, renderQuoteFrame, type QuoteLabels } from "./chat-quote-view";
+import { copyText } from "./clipboard";
+import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
 import { renderChatPreview, renderMarkdownBlock } from "./markdown";
@@ -43,6 +49,7 @@ interface DialogOptions {
   demo: () => boolean;
   filter: (agent: string) => void;
   sound: () => void;
+  haptic?: () => void;
   openMedia?: (agent: string, assets: MediaAsset[], startIndex: number, onClosed: () => void) => void;
   getUnread?: () => ChatUnreadSummary;
   onViewedChannel?: (channelKey: string) => void;
@@ -111,10 +118,18 @@ interface FailedBubbleHandlers {
   showRestore: (message: RenderChatMessage) => boolean;
 }
 
+export interface BubbleQuoteView {
+  labels: QuoteLabels;
+  onJump: (quote: ChatQuote) => void;
+}
+
+const CONFIRMED_STATUSES = new Set(["accepted", "queued", "received", "demo"]);
+
 export function bubble(
   message: RenderChatMessage,
   handlers: BubbleAttachmentHandlers,
   failedHandlers?: FailedBubbleHandlers,
+  quoteView?: BubbleQuoteView,
 ) {
   const mine = message.role === "owner";
   const row = document.createElement("div");
@@ -126,7 +141,8 @@ export function bubble(
   const hasAtt = Boolean(message.attachments?.length);
   if (hasAtt) row.classList.add("has-attachments");
   if (mine && hasAtt) row.append(renderBubbleAttachments(message.attachments!, handlers));
-  if (message.text || !hasAtt) {
+  const quote = mine && quoteView ? message.quote : undefined;
+  if (message.text || !hasAtt || quote) {
     const body = document.createElement("div");
     body.className = "thread-copy";
     body.dir = "auto";
@@ -136,6 +152,16 @@ export function bubble(
       // A reply with a table or code (also inside a fold) takes the full feed width, so less has to
       // scroll. A fold alone keeps the usual bubble width.
       if (body.querySelector(".md-scroll-frame")) row.classList.add("is-wide");
+    } else if (quote && quoteView) {
+      body.classList.add("has-quote");
+      body.append(renderQuoteFrame(quote, quoteView.labels, quoteView.onJump));
+      if (message.text) {
+        const words = document.createElement("span");
+        words.className = "thread-copy-text";
+        words.dir = "auto";
+        words.textContent = message.text;
+        body.append(words);
+      }
     } else {
       body.textContent = message.text;
     }
@@ -188,7 +214,8 @@ export function bubble(
     resendBtn.setAttribute("data-testid", "thread-resend-btn");
     resendBtn.textContent = t("chat.resend");
     resendBtn.addEventListener("click", () => failedHandlers.onResend(message));
-    actions.append(resendBtn);
+    // The quoted message is gone: resending the same request can only fail again.
+    if (message.errorCode !== "quote_unavailable") actions.append(resendBtn);
     if (failedHandlers.showRestore(message)) {
       const restoreBtn = document.createElement("button");
       restoreBtn.type = "button";
@@ -238,11 +265,20 @@ export function initAgentDialog(d: DialogOptions) {
   const workerToggle = $("agentWorkerToggle") as HTMLButtonElement;
   const workerList = $("agentWorkerList");
   const drafts = new Map<string,string>();
+  /** Reply target per draft key; lives as long as the draft (channel switches, dialog close/open). */
+  const quotes = new Map<string, ChatQuote>();
   const uncertain = new Map<string,ChatSend>();
   const samples = new Map<string, ChatMessage[]>();
   const threadCache = new AgentThreadCache();
   const optimistic = new OptimisticChatStore();
   const channelSendChains = new Map<string, Promise<void>>();
+  const replyBar = $("agentReplyBar");
+  const replyHead = $("agentReplyHead");
+  const replySnippet = $("agentReplySnippet");
+  const quoteToast = $("agentQuoteToast");
+  const paintedMessages = new Map<string, RenderChatMessage>();
+  let quoteToastTimer = 0;
+  let paintHeld = false;
   const syncBadge = $("agentSyncBadge");
   const syncLabel = $("agentSyncLabel");
   let origin: ChatQuery | undefined;
@@ -326,7 +362,10 @@ export function initAgentDialog(d: DialogOptions) {
     const readyIds = attachments.readyIds(key);
     const uploading = attachments.isUploading(key);
     const hasContent = Boolean(draft.value.trim()) || readyIds.length > 0;
-    const sameLost = Boolean(lost && draft.value.trim() === lost.text && sameIds(lost.attachmentIds, readyIds));
+    const sameLost = Boolean(
+      lost && draft.value.trim() === lost.text && sameIds(lost.attachmentIds, readyIds) &&
+        (lost.quote?.messageId ?? null) === ((key && quotes.get(key)?.messageId) ?? null),
+    );
     draft.disabled = offlineExt;
     draft.readOnly = offlineExt || !!lock;
     send.disabled = offlineExt || !!lock || uploading || !hasContent || sameLost || channel()?.state !== "open";
@@ -352,6 +391,38 @@ export function initAgentDialog(d: DialogOptions) {
     });
     status.replaceChildren(textSpan, btn);
   };
+  const speakerOf = (role: ChatMessage["role"]) =>
+    role === "owner" ? t("chat.quote.you") : resolveAgentDisplayName(data?.agent ?? origin?.agent ?? "");
+  const quoteLabels: QuoteLabels = {
+    speaker: (q) => speakerOf(q.role),
+    time: (q) => formatAnsweredAt(q.at),
+    // English needs its own wording for the owner ("your message", not "You's message").
+    jumpAria: (q, vars) => t(q.role === "owner" ? "chat.quote.jumpOwn" : "chat.quote.jump", vars),
+  };
+  const showQuoteToast = (message: string) => {
+    clearTimeout(quoteToastTimer);
+    quoteToast.textContent = message;
+    quoteToast.dataset.show = "true";
+    quoteToastTimer = window.setTimeout(() => {
+      delete quoteToast.dataset.show;
+      quoteToast.textContent = "";
+    }, 2400);
+  };
+  const renderReplyBar = () => {
+    const key = draftKey();
+    const q = key ? quotes.get(key) : undefined;
+    const visible = Boolean(q) && dialog.open && !history && !$("agentInput").hidden && !isOfflineExternal();
+    const wasHidden = replyBar.hidden;
+    const atEnd = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 32;
+    paintReplyBar(
+      { bar: replyBar, head: replyHead, snippet: replySnippet },
+      visible && q
+        ? { head: t(q.role === "owner" ? "chat.quote.replyingOwn" : "chat.quote.replying", { who: speakerOf(q.role), time: formatAnsweredAt(q.at) }), snippet: q.snippet }
+        : null,
+    );
+    if (wasHidden && visible && atEnd) feed.scrollTop = feed.scrollHeight;
+  };
+  const sameQuote = (a: ChatQuote | undefined, b: ChatQuote | undefined) => (a?.messageId ?? null) === (b?.messageId ?? null);
   const syncHistoryChrome = () => {
     dialog.dataset.view = history ? "history" : "messages";
     historyBtn.setAttribute("aria-pressed", String(history));
@@ -416,6 +487,7 @@ export function initAgentDialog(d: DialogOptions) {
           setStatus("");
         }
       }
+      renderReplyBar();
       return;
     }
     const target = channel();
@@ -439,6 +511,7 @@ export function initAgentDialog(d: DialogOptions) {
     else if (data?.working) setStatus(t("chat.working", { agent }));
     else setStatus(viewing === "sample" ? t("chat.sample") : "");
     enable();
+    renderReplyBar();
   };
   const syncWorkerBar = () => {
     if (!dialog.open || !origin) return;
@@ -553,11 +626,16 @@ export function initAgentDialog(d: DialogOptions) {
         ? fromStore
         : (msg.attachments ?? []).map((a) => canonicalAttachment(a, isLive));
       const resendText = msg.payload.text;
+      const resendQuote = msg.payload.quote;
       optimistic.remove(key, msg.id);
       // If composer still holds the auto-restored draft for this exact failed message, clear it cleanly.
-      if (draft.value.trim() === resendText && sameIds(attachments.readyIds(key), msg.payload.attachmentIds)) {
+      if (
+        draft.value.trim() === resendText && sameIds(attachments.readyIds(key), msg.payload.attachmentIds) &&
+        sameQuote(quotes.get(key), resendQuote)
+      ) {
         draft.value = "";
         drafts.delete(key);
+        quotes.delete(key);
         attachments.clearChannel(key);
         fitInput();
       }
@@ -569,6 +647,7 @@ export function initAgentDialog(d: DialogOptions) {
         attachments: resendAttachments,
         optimisticAttachments: resendAttachments,
         ownedObjectUrls: [],
+        quote: resendQuote,
       });
     },
     onRestoreDraft: (msg) => {
@@ -586,8 +665,14 @@ export function initAgentDialog(d: DialogOptions) {
       if (restoreAttachments.length) {
         attachments.restoreReadyAttachments(key, restoreAttachments);
       }
+      // The composer mirrors the failed row: its quote, or none (a reply target picked since then is
+      // dropped). A refused quote is restored as plain words only; the owner decides whether to send again.
+      const restoredQuote = restoredQuoteFor({ quote: msg.payload.quote, errorCode: msg.errorCode });
+      if (restoredQuote) quotes.set(key, restoredQuote);
+      else quotes.delete(key);
       fitInput();
       enable();
+      renderReplyBar();
       draft.focus();
       paintFeed(false);
     },
@@ -603,11 +688,19 @@ export function initAgentDialog(d: DialogOptions) {
       const key = draftKey();
       const sameText = draft.value.trim() === msg.payload.text;
       const sameAtts = sameIds(attachments.readyIds(key), msg.payload.attachmentIds);
-      return !(sameText && sameAtts);
+      const wantQuote = restoredQuoteFor({ quote: msg.payload.quote, errorCode: msg.errorCode });
+      const sameQ = sameQuote(key ? quotes.get(key) : undefined, wantQuote);
+      return !(sameText && sameAtts && sameQ);
     },
   };
   const paintFeed = (follow = false) => {
     if (!data) return;
+    // Selection mode owns the DOM of the selected row until it ends (polls would wipe the range).
+    if (menu.isSelecting()) {
+      paintHeld = true;
+      return;
+    }
+    paintHeld = false;
     syncHistoryChrome();
     feed.setAttribute("aria-label",t(history ? "qz.history" : "chat.messages"));
     const curKey = draftKey();
@@ -617,7 +710,11 @@ export function initAgentDialog(d: DialogOptions) {
       data.agent,
       data.selected,
       history,
-      history ? data.history : [mergedMessages, data.recent, Boolean(data.working), hasFailed ? draft.value.trim() : ""],
+      history ? data.history : [
+        mergedMessages, data.recent, Boolean(data.working),
+        hasFailed ? draft.value.trim() : "", hasFailed && curKey ? quotes.get(curKey)?.messageId ?? "" : "",
+        channel()?.state ?? "",
+      ],
     ]);
     if (key === lastFeed && !follow) return;
     lastFeed = key;
@@ -685,13 +782,22 @@ export function initAgentDialog(d: DialogOptions) {
       };
       const showFirst = !!recent && shouldShowRecentFirst(recent.at, messages);
       if (showFirst) showRecent();
-      for (const m of messages) content.append(bubble(m, bubbleHandlers, failedHandlers));
+      paintedMessages.clear();
+      for (const m of messages) paintedMessages.set(m.id, m);
+      for (const m of messages) {
+        const row = bubble(m, bubbleHandlers, failedHandlers, quoteView);
+        menu.decorate(row, m.id);
+        content.append(row);
+      }
       if (!showFirst) showRecent();
     }
     if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
+    if (history) paintedMessages.clear();
     feed.replaceChildren(content);
     if (replyViews) restoreReplyViews(feed, replyViews);
     feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
+    menu.afterPaint();
+    jumper.afterPaint();
   };
 
   // The offline demo is per tab. Its text never goes to a server, even the demo host.
@@ -922,8 +1028,10 @@ export function initAgentDialog(d: DialogOptions) {
     attachments: ChatAttachment[];
     optimisticAttachments: ChatAttachment[];
     ownedObjectUrls: string[];
+    quote?: ChatQuote;
   }) {
     const { target, key, agent, trimmed, attachments: readyAtts, optimisticAttachments, ownedObjectUrls } = params;
+    const quote = params.quote ? copyChatQuote(params.quote) : undefined;
     const readyIds = readyAtts.map((a) => a.id);
     const sendViewing = viewing;
     const payload: ChatSend = {
@@ -933,8 +1041,9 @@ export function initAgentDialog(d: DialogOptions) {
       requestId: newRequestId(),
       confirmSend: true,
       ...(readyIds.length ? { attachmentIds: readyIds } : {}),
+      ...(quote ? { quote } : {}),
     };
-    optimistic.removeMatchingFailed(key, trimmed, readyIds);
+    optimistic.removeMatchingFailed(key, trimmed, readyIds, quote?.messageId);
     optimistic.addSending({
       channelKey: key,
       payload,
@@ -961,6 +1070,7 @@ export function initAgentDialog(d: DialogOptions) {
             at: entry?.at ?? Date.now(),
             status: "demo",
             ...(readyAtts.length ? { attachments: readyAtts } : {}),
+            ...(quote ? { quote: copyChatQuote(quote) } : {}),
           };
           const messages = [...(samples.get(payload.agent) ?? []), result].slice(-100);
           samples.set(payload.agent, messages);
@@ -971,7 +1081,8 @@ export function initAgentDialog(d: DialogOptions) {
             response.channel !== payload.channel ||
             response.message?.id !== payload.requestId ||
             response.message.text !== payload.text ||
-            (response.message.attachments?.length ?? 0) !== readyIds.length
+            (response.message.attachments?.length ?? 0) !== readyIds.length ||
+            (response.message.quote?.messageId ?? null) !== (quote?.messageId ?? null)
           ) throw new AmbiguousSendError("network", "unverified receipt");
           result = response.message;
         }
@@ -1023,7 +1134,9 @@ export function initAgentDialog(d: DialogOptions) {
           }
           const currentDraft = draftKey() === key ? draft.value : (drafts.get(key) ?? "");
           const hasStagedAtts = attachments.readyIds(key).length > 0 || attachments.isUploading(key);
-          if (!currentDraft.trim() && !hasStagedAtts) {
+          // Never overwrite another draft, other attachments or another reply target.
+          if (!currentDraft.trim() && !hasStagedAtts && !quotes.has(key)) {
+            if (quote && code !== "quote_unavailable") quotes.set(key, copyChatQuote(quote));
             if (payload.text) drafts.set(key, payload.text);
             if (draftKey() === key) {
               draft.value = payload.text;
@@ -1039,10 +1152,11 @@ export function initAgentDialog(d: DialogOptions) {
           if (dialog.open && draftKey() === key) {
             paintFeed(false);
             setStatus(
-              t(e instanceof ApiError && e.code === "chat_closed" ? "chat.offline" : "chat.error"),
+              t(code === "chat_closed" ? "chat.offline" : code === "quote_unavailable" ? "chat.quote.unavailable" : "chat.error"),
               false,
             );
             enable();
+            renderReplyBar();
             syncWorkerBar();
           }
         }
@@ -1060,7 +1174,10 @@ export function initAgentDialog(d: DialogOptions) {
     const readyIds = attachments.readyIds(key);
     const trimmed = draft.value.trim();
     if (!data || !key || !target || target.state !== "open" || send.disabled || attachments.isUploading(key) || (!trimmed && !readyIds.length)) return;
+    if (menu.isSelecting()) menu.endSelect(false);
     const taken = attachments.takeReadyForOptimistic(key);
+    const quote = quotes.get(key);
+    quotes.delete(key);
     draft.value = "";
     drafts.delete(key);
     fitInput();
@@ -1072,6 +1189,7 @@ export function initAgentDialog(d: DialogOptions) {
       attachments: taken.attachments,
       optimisticAttachments: taken.optimisticAttachments,
       ownedObjectUrls: taken.ownedObjectUrls,
+      quote,
     });
   }
 
@@ -1107,11 +1225,86 @@ export function initAgentDialog(d: DialogOptions) {
   window.visualViewport?.addEventListener("resize",adjustHeight);
   window.visualViewport?.addEventListener("scroll",adjustHeight);
   bindBackdropDismiss(dialog,()=>dialog.close());
+  const selectHint = $("agentSelectHint");
+  const canReply = (m: RenderChatMessage) =>
+    CONFIRMED_STATUSES.has(m.status) && !m.optimistic && !history && Boolean(draftKey()) &&
+    channel()?.state === "open" && !$("agentInput").hidden && !isOfflineExternal();
+  // The one web link a painted bubble holds (null for none or several): "Copy link" stands in for
+  // the platform's link menu, which a long press on the link no longer shows.
+  const loneLink = (id: string) => {
+    const row = Array.from(feed.querySelectorAll<HTMLElement>(".thread-line[data-msg-id]")).find((r) => r.dataset.msgId === id);
+    const links = Array.from(row?.querySelectorAll<HTMLAnchorElement>(".thread-copy a[href]") ?? []).filter((a) => a.protocol === "https:" || a.protocol === "http:");
+    return links.length === 1 ? links[0]!.href : null;
+  };
+  // Registered before the history `cancel` handler below so Escape / Android back closes the menu first.
+  const menu = createMessageMenu({
+    dialog,
+    feed,
+    selectBar: $("agentSelectBar"),
+    selectDone: $("agentSelectDone") as HTMLButtonElement,
+    label: (action) => t("chat.quote." + action),
+    menuLabel: () => t("chat.quote.menu"),
+    actionsFor: (id) => {
+      const m = paintedMessages.get(id);
+      if (!m || history) return [];
+      const actions: MenuAction[] = [];
+      if (canReply(m)) actions.push("reply");
+      if (m.text) actions.push("copy");
+      if (loneLink(id)) actions.push("copyLink");
+      if (m.text) actions.push("select");
+      return actions;
+    },
+    triggerLabel: (id) => {
+      const m = paintedMessages.get(id);
+      return t(m?.role === "owner" ? "chat.quote.triggerOwn" : "chat.quote.trigger", { who: m ? speakerOf(m.role) : "", time: m ? formatAnsweredAt(m.at) : "" });
+    },
+    onAction: (action, id) => {
+      const m = paintedMessages.get(id);
+      if (!m) return;
+      if (action === "reply") {
+        const key = draftKey();
+        if (!key || !canReply(m)) return;
+        quotes.set(key, makeChatQuote(m));
+        renderReplyBar();
+        enable();
+        // Synchronous focus inside the tap keeps the Android soft keyboard allowed to open.
+        draft.focus();
+      } else if (action === "copy") {
+        void copyText(m.text).then((ok) => showQuoteToast(t(ok ? "chat.quote.copied" : "chat.quote.copyFailed")));
+      } else if (action === "copyLink") {
+        const href = loneLink(id);
+        if (href) void copyText(href).then((ok) => showQuoteToast(t(ok ? "chat.quote.linkCopied" : "chat.quote.copyFailed")));
+      } else {
+        selectHint.textContent = t(matchMedia("(hover: hover)").matches ? "chat.quote.selectHintPointer" : "chat.quote.selectHint");
+        menu.startSelect(id);
+      }
+    },
+    onSelectEnd: () => {
+      if (!paintHeld) return;
+      lastFeed = "";
+      paintFeed(false);
+    },
+    haptic: () => d.haptic?.(),
+  });
+  const jumper = createQuoteJumper({
+    feed,
+    reduced,
+    announce: showQuoteToast,
+    missingText: () => t("chat.quote.missing"),
+  });
+  const quoteView = { labels: quoteLabels, onJump: (q: ChatQuote) => void jumper.jump(q) };
+  $("agentReplyCancel").addEventListener("click", () => {
+    const key = draftKey();
+    if (key) quotes.delete(key);
+    renderReplyBar();
+    enable();
+    draft.focus();
+  });
   const headerPull = bindAgentHeaderPull({
     dialog,
     header: dialog.querySelector<HTMLElement>(".thread-top") ?? dialog,
     onDismiss: () => dialog.close(),
-    isBlocked: () => suspended,
+    isBlocked: () => suspended || menu.isOpen(),
   });
   dialog.addEventListener("close",()=>{
     if (dialog.open || suspended) return;
@@ -1140,6 +1333,10 @@ export function initAgentDialog(d: DialogOptions) {
     draft.value = "";
     $("agentChannelUnreadDot").hidden = true;
     $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
+    paintReplyBar({ bar: replyBar, head: replyHead, snippet: replySnippet }, null);
+    jumper.clear();
+    paintHeld = false;
+    paintedMessages.clear();
     feed.replaceChildren();
   });
   workerToggle.addEventListener("click", () => {
@@ -1155,6 +1352,8 @@ export function initAgentDialog(d: DialogOptions) {
   });
   select.addEventListener("change",()=>{
     if (!select.value) return;
+    menu.close();
+    menu.endSelect(false);
     history = false;
     unseenWhileInHistory = false;
     syncHistoryChrome();
@@ -1164,6 +1363,8 @@ export function initAgentDialog(d: DialogOptions) {
     if (!data) return;
     if (!nextHistory && !data.channels.length) return;
     if (history === nextHistory) return;
+    menu.close();
+    menu.endSelect(false);
     const wasHistory = history;
     history = nextHistory;
     syncHistoryChrome();
