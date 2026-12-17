@@ -16862,20 +16862,28 @@ html[data-design="sky"] #agentDialog .thread-reply-bar {
 
 /* 3. iPhone alert switch: a disabled switch must read as unavailable, not as
       an ordinary OFF. The hint below explains why (setup, server off, etc.). */
-#settingsSheet #settingsNotify:disabled {
+/* An unavailable switch is aria-disabled, not disabled: it still answers a tap with
+   the reason (#411 owner report: "トグルはあるが、オンにできません"). */
+#settingsSheet #settingsNotify:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
 }
+#settingsSheet #settingsNotify,
+#settingsSheet #notifyOpenApp,
+#settingsSheet #phonePushForget,
+#settingsSheet #pushTest {
+  -webkit-tap-highlight-color: transparent;
+}
 /* Only the track is faded: opacity on the wrapper would also fade the state label. */
-#settingsSheet #settingsNotify:disabled .st-switch {
+#settingsSheet #settingsNotify:is(:disabled, [aria-disabled="true"]) .st-switch {
   opacity: .42;
   filter: saturate(0);
 }
-#settingsSheet #settingsNotify:disabled:hover {
+#settingsSheet #settingsNotify:is(:disabled, [aria-disabled="true"]):hover {
   background: transparent;
 }
 /* Dim the row's icon and title too, so "unavailable" reads without the hint.
    Skip the brief busy state of a tap so the row does not flash. */
-#settingsSheet #settingsNotify:disabled:not([aria-busy="true"]) :is(> [data-icon], > .line-icon, .st-item-title) {
+#settingsSheet #settingsNotify:is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]) :is(> [data-icon], > .line-icon, .st-item-title) {
   opacity: .5;
 }
 /* Server-side off: a short state label beside the switch, muted by colour
@@ -16908,14 +16916,33 @@ html[data-design="sky"] #agentDialog .thread-reply-bar {
   font: 420 12.5px/1.55 var(--panel-type);
   color: var(--panel-sub);
 }
-#settingsSheet:has(#settingsNotify:is([data-push-state="serverOff"], [data-push-state="origin"], [data-push-state="full"])) #phonePushHint {
+#settingsSheet:has(#settingsNotify:is([data-push-state="serverOff"], [data-push-state="origin"], [data-push-state="full"], [data-push-state="android"], [data-push-state="denied"], [data-push-state="dismissed"], [data-push-state="pushFailed"], [data-push-state="install"], [data-push-state="retry"])) #phonePushHint {
   color: var(--panel-ink);
   font-weight: 560;
+}
+/* A tap on a switch that cannot turn on brings its reason forward: an accent bar
+   beside the hint, and a short glow that motion-reduced settings skip. */
+#settingsSheet #phonePushHint[data-nudge] {
+  color: var(--panel-ink);
+  font-weight: 560;
+  padding-left: 10px;
+  border-left: 3px solid var(--panel-ink);
+  border-radius: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion=off]) #settingsSheet #phonePushHint[data-nudge] {
+    animation: notify-hint-nudge 900ms ease-out 1;
+  }
+}
+@keyframes notify-hint-nudge {
+  0% { background: color-mix(in srgb, var(--panel-ink) 14%, transparent); }
+  100% { background: transparent; }
 }
 
 /* Permission revoked with a leftover enrollment: the way to remove it. */
 #settingsSheet #phonePushForget,
-#settingsSheet #pushTest {
+#settingsSheet #pushTest,
+#settingsSheet #notifyOpenApp {
   align-self: flex-start;
   min-height: 44px;
   padding: 8px 16px;
@@ -16928,7 +16955,20 @@ html[data-design="sky"] #agentDialog .thread-reply-bar {
 #settingsSheet #phonePushForget:disabled,
 #settingsSheet #pushTest:disabled { border-style: dashed; cursor: default; }
 #settingsSheet #phonePushForget[hidden],
-#settingsSheet #pushTest[hidden] { display: none; }
+#settingsSheet #pushTest[hidden],
+#settingsSheet #notifyOpenApp[hidden] { display: none; }
+/* The Android app's next step: the one action on this row, so it reads as a button to press. */
+#settingsSheet #notifyOpenApp {
+  border-color: var(--panel-ink);
+  font-weight: 600;
+}
+#settingsSheet #notifyOpenApp:active {
+  background: color-mix(in srgb, var(--panel-ink) 10%, transparent);
+}
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#phonePushHint[data-nudge], #notifyOpenApp, #phonePushForget, #pushTest) {
+  border-radius: 0;
+  corner-shape: round;
+}
 
 /* 5. "Reset order" while there is nothing to reset: an explicit disabled look
       (no fill, dashed edge) at >= 4.5:1 text contrast instead of 45% opacity. */
