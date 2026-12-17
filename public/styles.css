@@ -16788,3 +16788,85 @@ html:lang(en) #app .card .cmp-table.cols .cmp-key { padding-inline: 7px 1px; fon
   word-break: auto-phrase;
   line-break: strict;
 }
+/* Item #406 (owner's showcase on an Android phone): code, Japanese punctuation, scrolling tables and
+   the source sheet's link list, for the card original, the reader, history and chat replies alike. */
+
+/* 1. Code is always set in a monospace face. A theme's own --font-mono is not always one (most
+   designs set it to Inter, a proportional face for figures), so code has its own token: the theme's
+   true monospace face where it has one, else SD HUD (Inconsolata). SD mono (M PLUS 1 Code) follows
+   for Japanese, exactly twice the Latin width, so columns line up; then faces found on Android,
+   macOS and Windows, then the generic, which some Android builds map to a proportional face. */
+:root {
+  --md-code-font: "SD HUD", "SD mono", "Roboto Mono", "Noto Sans Mono", "Droid Sans Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+html[data-design="terminal"] { --md-code-font: "SD terminal", "SD mono", "Roboto Mono", "Noto Sans Mono", "Droid Sans Mono", Menlo, Consolas, monospace; }
+html[data-design="eight"] { --md-code-font: "SD dot", "SD mono", "Roboto Mono", "Noto Sans Mono", "Droid Sans Mono", Menlo, Consolas, monospace; }
+html[data-design="carbon"] { --md-code-font: "SD carbon", "SD mono", "Roboto Mono", "Noto Sans Mono", "Droid Sans Mono", Menlo, Consolas, monospace; }
+
+html body :is(#origBody, #readerBody, #historyDetailBody, #agentDialog .is-md) :is(.orig-md-code, .orig-md-pre, .orig-md-pre > code, pre > code, .orig-md-code-lang),
+html body #agentDialog .is-md code {
+  font-family: var(--md-code-font);
+  font-variant-ligatures: none;
+  font-feature-settings: normal;
+  letter-spacing: 0;
+}
+html body :is(#origBody, #readerBody, #historyDetailBody, #agentDialog .is-md) .orig-md-code-lang { letter-spacing: .08em; }
+
+/* 2. Full-width punctuation side by side ("）：", "。（", "：【"): the renderer marks the one whose
+   blank half meets another blank half, and that half is taken away (CSS Text 4 trim-adjacent).
+   The browser's own trimming is turned off so it never takes a second half on fonts that have the
+   halt feature; most of the app's Japanese faces do not, so the browser alone would do nothing. */
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) {
+  text-spacing-trim: space-all;
+}
+:root { --md-yaku-trim: -.5em; }
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) .md-yaku-end { margin-inline-end: var(--md-yaku-trim); }
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) .md-yaku-start { margin-inline-start: var(--md-yaku-trim); }
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) .md-yaku-end.md-yaku-soft { margin-inline-end: calc(var(--md-yaku-trim) * .8); }
+/* Proportional punctuation ("palt" on headings) already drops the blank halves. */
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) :is(h1, h2, h3, h4, h5, h6) {
+  font-feature-settings: normal;
+}
+
+/* About seventeen full-width characters: a note such as "Nothing Phone (2a) で確認予定" stays on one
+   line in every face (11.9em to 16.5em, the widest in the monospace and Inter-based themes), so its
+   row keeps the others' height; longer prose wraps at a readable measure. */
+:root { --md-cell-cap: 17em; }
+
+/* 3. A table that scrolls sideways even with its cells wrapped (data-wide, set by the renderer):
+   each cell's text stays on one line up to the cap above, and wraps only past that, between
+   phrases (never inside a word such as "アプリ" or "画面"). A table that fits by wrapping is left
+   as it was. */
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) .md-table-frame[data-wide="1"] :is(th, td) {
+  min-width: 0;
+}
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) .md-table-frame[data-wide="1"] :is(th, td) > .md-cell {
+  display: inline-block;
+  width: max-content;
+  max-width: var(--md-cell-cap);
+  vertical-align: top;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  line-break: strict;
+  text-align: inherit;
+}
+@supports (word-break: auto-phrase) {
+  :is(#origBody, #readerBody, #historyDetailBody, #agentDialog) .md-table-frame[data-wide="1"] :is(th, td) > .md-cell {
+    word-break: auto-phrase;
+    overflow-wrap: break-word;
+  }
+}
+
+/* 4. The source sheet's link list reads in the same face as the text above it. */
+:is(#origBody, #readerBody) .or-links li {
+  font-family: var(--panel-type);
+}
+
+/* 5. Standard's chat runs in the UI face (SD UI, Barlow: narrow, and only 500/600, so its 460 draws
+   at 500), which made a reply's Latin look heavier and condensed next to the same text in the card
+   original. A Markdown reply is reading text: it takes the original's face. The owner's own short
+   messages keep the UI face. Other designs already set chat and original in wide text faces. */
+html:not([data-design]) body #agentDialog .thread-copy.is-md {
+  font-family: var(--panel-type);
+}
