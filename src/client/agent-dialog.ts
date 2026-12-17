@@ -161,7 +161,21 @@ export function bubble(
     meta.append(dot, document.createTextNode(formatAnsweredAt(message.at) + " · " + t("chat.sendFailed")));
   } else {
     const statusLabel = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
-    meta.textContent = formatAnsweredAt(message.at) + statusLabel;
+    // A reply dated back to where it belongs: a quiet note of when it really arrived. It sits in the
+    // same run of text as the time ("08:02 · 10:40 に届いた"), spaced like "09:00 · 受け取り済み".
+    if (!mine && message.arrivedAt !== undefined && message.arrivedAt > message.at) {
+      const late = document.createElement("span");
+      late.className = "thread-late";
+      late.setAttribute("data-testid", "thread-late");
+      const time = formatAnsweredAt(message.arrivedAt);
+      late.textContent = t("chat.arrivedLate", { time });
+      late.title = t("chat.arrivedLateTitle", { time });
+      const line = document.createElement("span");
+      line.append(document.createTextNode(formatAnsweredAt(message.at) + " · "), late);
+      meta.append(line);
+    } else {
+      meta.textContent = formatAnsweredAt(message.at) + statusLabel;
+    }
   }
   row.append(meta);
   if (mine && message.status === "failed" && failedHandlers) {

@@ -26,6 +26,8 @@ export interface ChatMessage {
   at: number;
   status: ChatStatus;
   attachments?: ChatAttachment[];
+  /** A bot reply dated back to where it belongs in the chat: when it actually reached the chat. */
+  arrivedAt?: number;
 }
 export interface ChatChannel {
   /** Server-issued opaque key. A display name or chat title is never an address. */
