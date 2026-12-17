@@ -341,7 +341,7 @@ fun SetupScreen(
 
                     SettingToggleRow(
                         title = "通知を有効にする",
-                        subtitle = "15分ごとに新着カードを確認して通知",
+                        subtitle = "15分ごとに新しい質問と返信を確認して通知",
                         checked = notificationsEnabled,
                         enabled = !isChecking,
                         palette = palette,

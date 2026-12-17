@@ -12,12 +12,16 @@ data class NotificationAlert(
     val newCards: List<SummaryCard>,
     val pendingCount: Int,
     val urgentCount: Int,
+    /** Set only when this alert stands for exactly one card with a valid deep-link id. */
+    val target: OpenTarget.Card? = null,
 )
 
 data class DedupeOutcome(
     val alert: NotificationAlert?,
     val updatedNotifiedIds: Set<String>,
     val shouldCancelNotifications: Boolean,
+    /** The seen-on-screen ids to keep for the next check. */
+    val updatedSeenIds: Set<String> = emptySet(),
 )
 
 /**
@@ -25,7 +29,12 @@ data class DedupeOutcome(
  *
  * - Never notifies the same card ID twice while it remains pending.
  * - Automatically prunes resolved cards when `pendingCount == 0` or a card leaves `topCards`.
+ * - Cards that were loaded in the deck when the owner left it are not announced. Those ids are kept
+ *   apart from the notified ids, because most of a long queue is not in `topCards`: they are only
+ *   forgotten once `topCards` lists every pending card and no longer has them.
  * - Routes cards marked `irreversible == true` or expiring within 60 seconds to [NotificationChannelKind.URGENT].
+ * - Notification text goes up to the question title (#411 owner decision); the question body
+ *   (`ask`) is never shown on the lock screen or in the shade.
  */
 object NotificationDeduper {
 
@@ -43,6 +52,7 @@ object NotificationDeduper {
         payload: SummaryPayload,
         previouslyNotifiedIds: Set<String>,
         nowMs: Long = System.currentTimeMillis(),
+        seenIds: Set<String> = emptySet(),
     ): DedupeOutcome {
         if (payload.pendingCount <= 0) {
             return DedupeOutcome(
@@ -64,7 +74,20 @@ object NotificationDeduper {
             .filter { it in currentCardIds }
             .toCollection(LinkedHashSet())
 
-        val newCards = payload.topCards.filter { it.id.isNotBlank() && it.id !in retainedIds }
+        // With more cards waiting than `topCards` lists, a missing id may just be further back, so
+        // it stays. Only seen ids get this: card ids can be reused (`orca:<bot>:<n>` is asked again
+        // on the same item), and keeping every notified id would silence such a later question. A
+        // seen id that is answered elsewhere and asked again before the queue gets short, with the
+        // app not opened in between, is still silenced; the summary has nothing to tell them apart.
+        val retainedSeenIds = if (payload.pendingCount > payload.topCards.size) {
+            seenIds
+        } else {
+            seenIds.filterTo(LinkedHashSet()) { it in currentCardIds }
+        }
+
+        val newCards = payload.topCards.filter {
+            it.id.isNotBlank() && it.id !in retainedIds && it.id !in retainedSeenIds
+        }
 
         val mergedIds = LinkedHashSet<String>(retainedIds.size + newCards.size).apply {
             addAll(retainedIds)
@@ -81,6 +104,7 @@ object NotificationDeduper {
                 alert = null,
                 updatedNotifiedIds = boundedIds,
                 shouldCancelNotifications = false,
+                updatedSeenIds = retainedSeenIds,
             )
         }
 
@@ -106,10 +130,22 @@ object NotificationDeduper {
                 newCards = newCards,
                 pendingCount = payload.pendingCount,
                 urgentCount = payload.urgentCount,
+                target = newCards.singleOrNull()?.let { OpenTarget.card(it.id) },
             ),
             updatedNotifiedIds = boundedIds,
             shouldCancelNotifications = false,
+            updatedSeenIds = retainedSeenIds,
         )
+    }
+
+    /**
+     * True when none of the cards behind the shown notification is waiting any more. Only decided
+     * while `topCards` lists every pending card; a card that merely fell out of the top 5 stays.
+     */
+    fun postedCardsResolved(payload: SummaryPayload, postedIds: Set<String>): Boolean {
+        if (postedIds.isEmpty()) return false
+        if (payload.pendingCount > payload.topCards.size) return false
+        return payload.topCards.none { it.id in postedIds }
     }
 
     private fun formatMessage(
@@ -123,8 +159,7 @@ object NotificationDeduper {
             val botPrefix = if (card.bot.isNotBlank()) "${card.bot}: " else ""
             val titleCore = card.title.ifBlank { "確認待ちカード" }
             val title = "$botPrefix$titleCore"
-            val body = card.ask.ifBlank { titleCore }
-            return title to body
+            return title to "新しい質問が届きました"
         }
 
         val lead = urgentNewCard ?: newCards.first()
@@ -135,13 +170,7 @@ object NotificationDeduper {
             "確認待ち ${count} 件"
         }
         val botPrefix = if (lead.bot.isNotBlank()) "${lead.bot}: " else ""
-        val headline = lead.title.ifBlank { lead.ask.ifBlank { "SWIPEDECK で確認してください" } }
-        val askSuffix = if (lead.title.isNotBlank() && lead.ask.isNotBlank() && lead.ask != lead.title) {
-            " — ${lead.ask}"
-        } else {
-            ""
-        }
-        val body = "$botPrefix$headline$askSuffix"
-        return title to body
+        val headline = lead.title.ifBlank { "SWIPEDECK で確認してください" }
+        return title to "$botPrefix$headline"
     }
 }

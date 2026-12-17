@@ -58,6 +58,7 @@ import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
 import { buildDemoSummary, buildSummary, isCardUrgent, stripMarkdownToPlainText } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
+import { NOTIFY_TITLE_MAX, clipNotifyText, isNotifyTargetId } from "../shared/notify";
 import {
   buildAllowedHosts,
   buildMediaPolicy,
@@ -83,7 +84,6 @@ import {
 } from "./security";
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
-import { isNotifyTargetId } from "../shared/notify";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -733,6 +733,14 @@ export function createApp(opts: AppOptions = {}): App {
     syncCooldownMs: opts.chatUnreadSyncCooldownMs,
     onChanged: (reason) => chatUnreadChanged(reason),
   });
+  /** Newest agent reply in a channel as display text (notification hub and `/api/summary`). */
+  const latestAgentReply = (channelKey: string) => {
+    let newest: { agent: string; title: string; text: string; at: number } | null = null;
+    for (const r of messageLog.forChannel(channelKey)) {
+      if (r.role === "agent" && (!newest || r.at >= newest.at)) newest = r;
+    }
+    return newest ? { agent: newest.agent, label: newest.title, text: stripMarkdownToPlainText(newest.text) } : null;
+  };
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({
     registry: providerRegistry,
@@ -792,13 +800,7 @@ export function createApp(opts: AppOptions = {}): App {
   if (opts.notifySink && !demoMode && liveEnabled && (providers.orca || inbox)) {
     const chatSource: ChatSource = {
       summary: () => chatUnread.summary(),
-      latestReply: (channelKey) => {
-        let newest: { agent: string; title: string; text: string; at: number } | null = null;
-        for (const r of messageLog.forChannel(channelKey)) {
-          if (r.role === "agent" && (!newest || r.at >= newest.at)) newest = r;
-        }
-        return newest ? { agent: newest.agent, label: newest.title, text: stripMarkdownToPlainText(newest.text) } : null;
-      },
+      latestReply: latestAgentReply,
     };
     const hub = new NotificationHub({
       sink: opts.notifySink,
@@ -1512,6 +1514,11 @@ export function createApp(opts: AppOptions = {}): App {
         // channels with an accepted owner message are checked; a CLI failure keeps the last state.
         const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
         summary.chat = { totalUnread: unread.totalUnread, latest: unread.latest ? { ...unread.latest } : null };
+        if (summary.chat.latest) {
+          // D2: a reply notification shows the sender and the opening of the reply.
+          const text = clipNotifyText(latestAgentReply(summary.chat.latest.channelKey)?.text, NOTIFY_TITLE_MAX);
+          if (text) summary.chat.latest.text = text;
+        }
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];
           const receipt = latest && withReceipt(latest).codexReceipt;

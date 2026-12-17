@@ -9,11 +9,30 @@ import android.speech.RecognizerIntent
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The native notification settings the web settings sheet reads and changes (#411). All members are
+ * called on the main thread, after the origin check.
+ */
+interface NotificationSettingsHost {
+    fun stateJson(): String
+    fun setNotificationsEnabled(enabled: Boolean)
+    fun setLiveMonitorEnabled(enabled: Boolean)
+
+    object None : NotificationSettingsHost {
+        override fun stateJson(): String = ""
+        override fun setNotificationsEnabled(enabled: Boolean) = Unit
+        override fun setLiveMonitorEnabled(enabled: Boolean) = Unit
+    }
+}
 
 /**
  * Origin-checked `@JavascriptInterface` bridge exposed as `window.SwipedeckAndroid`.
  *
- * Every privileged action (`startVoice`, `stopVoice`, `setThemeMode`) verifies on the main thread
+ * Every privileged action (voice, theme, settings, notification settings) verifies on the main thread
  * that the WebView's active document URL strictly matches the configured SWIPEDECK server origin
  * before invoking any Android capability.
  */
@@ -26,6 +45,7 @@ class AndroidVoiceBridge(
     private val onThemeModeChanged: (isDark: Boolean) -> Unit,
     private val onOpenSettings: () -> Unit = {},
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    private val notificationSettings: NotificationSettingsHost = NotificationSettingsHost.None,
 ) {
 
     @JavascriptInterface
@@ -67,6 +87,74 @@ class AndroidVoiceBridge(
         }
     }
 
+    /**
+     * `{"enabled":…,"permission":"granted|denied|default","live":…,"chat":…}`, or `""` when the
+     * calling document is not the configured server. JavaScript calls arrive on the WebView's bridge
+     * thread while `WebView.getUrl()` is main-thread only, so the check hops to the main thread.
+     */
+    @JavascriptInterface
+    fun getNotificationState(): String {
+        val result = AtomicReference("")
+        val read = Runnable {
+            val webView = webViewProvider()
+            if (webView != null && OriginGuard.isSameOrigin(webView.url, configuredServerUrlProvider())) {
+                result.set(notificationSettings.stateJson())
+            }
+        }
+        if (Looper.myLooper() == mainHandler.looper) {
+            read.run()
+            return result.get()
+        }
+        val done = CountDownLatch(1)
+        val posted = mainHandler.post {
+            try {
+                read.run()
+            } finally {
+                done.countDown()
+            }
+        }
+        // A busy main thread must not hang the page; the state is also pushed on every change.
+        if (!posted || !done.await(STATE_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return ""
+        return result.get()
+    }
+
+    @JavascriptInterface
+    fun setNotificationsEnabled(enabled: Boolean) {
+        runIfSameOrigin {
+            notificationSettings.setNotificationsEnabled(enabled)
+        }
+    }
+
+    @JavascriptInterface
+    fun setLiveMonitorEnabled(enabled: Boolean) {
+        runIfSameOrigin {
+            notificationSettings.setLiveMonitorEnabled(enabled)
+        }
+    }
+
+    /** JSON array of the waiting card ids the page has loaded; see [DeckSnapshot]. */
+    @JavascriptInterface
+    fun reportSeenCards(json: String?) {
+        runIfSameOrigin {
+            DeckSnapshot.reportCards(json)
+        }
+    }
+
+    /** JSON object `{channelKey: newest unread reply time}` the page knows of; see [DeckSnapshot]. */
+    @JavascriptInterface
+    fun reportSeenReplies(json: String?) {
+        runIfSameOrigin {
+            DeckSnapshot.reportReplies(json)
+        }
+    }
+
+    fun deliverNotificationState() {
+        runIfSameOrigin { webView ->
+            val quoted = JSONObject.quote(notificationSettings.stateJson())
+            webView.evaluateJavascript("window.__swipedeckAndroidNotifyState?.($quoted)", null)
+        }
+    }
+
     fun deliverVoiceResult(transcript: String) {
         runIfSameOrigin { webView ->
             val quoted = JSONObject.quote(transcript)
@@ -100,6 +188,7 @@ class AndroidVoiceBridge(
 
     companion object {
         const val JS_INTERFACE_NAME = "SwipedeckAndroid"
+        private const val STATE_READ_TIMEOUT_MS = 1_000L
         private val langRegex = Regex("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 
         fun sanitizeLang(raw: String?): String {

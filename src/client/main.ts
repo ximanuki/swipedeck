@@ -16,7 +16,6 @@ import { isCompareDragging } from "./compare-slider";
 import { createArrivalAnnouncer, createChatArrivalTracker, trackVisibleTab, withoutViewedChannel, type ArrivalItem } from "./arrival";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
 import { createDeepLinkRouter } from "./deep-link";
-import { getNotificationPreference } from "./feature-utils";
 import { activeRegistration } from "./iphone-push";
 import { AssetVersionGuard } from "./asset-guard";
 import { ASSET_VERSION } from "./build-meta";
@@ -62,6 +61,7 @@ import {
   type RecentChatRecord,
 } from "../shared/dock-chat";
 import { createChatUnreadController } from "./chat-unread";
+import { createAndroidSeenReporter, pageNotificationsEnabled } from "./android-notify";
 import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
@@ -771,7 +771,8 @@ const arrivals = createArrivalAnnouncer({
   },
   visible: () => document.visibilityState === "visible",
   otherTabVisible: trackVisibleTab(document, navigator.locks),
-  enabled: getNotificationPreference,
+  // Inside the Android app the native side owns OS notifications (#411 PR4).
+  enabled: pageNotificationsEnabled,
   permission: () => (typeof Notification === "undefined" ? "unsupported" : Notification.permission),
   registration: async () => ("serviceWorker" in navigator ? activeRegistration(navigator.serviceWorker) : undefined),
   serverKey: () => webPushKey,
@@ -780,9 +781,11 @@ const arrivals = createArrivalAnnouncer({
   now: () => performance.now(),
 });
 const chatArrivals = createChatArrivalTracker();
+const androidSeen = createAndroidSeenReporter();
 const chatUnread = createChatUnreadController({
   isDemo: () => summaryMode === "demo",
   onChange: (unreadSummary) => {
+    if (summaryMode !== "demo") androidSeen.replies(unreadSummary.byChannel);
     void arrivals.announce(withoutViewedChannel(
       chatArrivals.observe(unreadSummary),
       document.visibilityState === "visible",
@@ -1745,6 +1748,8 @@ const deepLinks = createDeepLinkRouter({
   },
   notice: (key) => showMessage(t(key), key === "deeplink.busy" ? "info" : "error", 4500),
 });
+// The Android app opens a tapped notification's target through this entry point (#411 PR4).
+(window as Window & { __swipedeckOpen?: (path: unknown) => boolean }).__swipedeckOpen = (path) => deepLinks.open(path);
 deepLinks.takeFromLocation(window.location, window.history);
 
 bindLifecycle({
@@ -1859,6 +1864,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     const same = !!current && previous?.id === current.id && cardEl.dataset.cardId === current.id &&
       priorView === JSON.stringify([current, state.filteredPosition()]);
     render(same);
+    if (summaryMode !== "demo") androidSeen.cards(data.cards);
     syncOpenTargets();
     // A sync may drop the UI state of delivered cards (unsent checks / picks): a deferred reload can run now.
     queueMicrotask(() => assetGuard.check());

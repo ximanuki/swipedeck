@@ -14,6 +14,7 @@ import { ApiError, type HealthResponse, fetchConnectQr, fetchDemoShareStatus, fe
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
 import { isAppleMobile, PhoneNotifications } from "../iphone-push";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
+import { createAndroidNotifySwitch, getAndroidNotifyBridge, type AndroidNotifySwitch } from "../android-notify";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
 import { copyText } from "../clipboard";
@@ -445,7 +446,17 @@ export function syncSettingsUi(): void {
   });
   renderProviderStatus();
   const notify = $("settingsNotify");
-  if (phoneAlerts) {
+  const live = $("settingsNotifyLive") as HTMLButtonElement;
+  live.hidden = !androidNotify;
+  if (androidNotify) {
+    const notifyOn = androidNotify.state().enabled;
+    notify.setAttribute("aria-checked", String(notifyOn));
+    $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
+    const liveOn = androidNotify.state().live;
+    live.disabled = !notifyOn;
+    live.setAttribute("aria-checked", String(liveOn));
+    $("settingsNotifyLiveLabel").textContent = liveOn ? "ON" : "OFF";
+  } else if (phoneAlerts) {
     phoneAlerts.sync(notify as HTMLButtonElement, $("settingsNotifyLabel"), $("phonePushHint"),
       $("phonePushForget") as HTMLButtonElement);
   } else {
@@ -475,8 +486,12 @@ function editCustom(patch: Partial<CustomModePalette>, animate = false): void {
   window.swipedeckPrefs?.set({ scheme: "custom", custom: { [mode]: patch }, customEdited: { [mode]: true } }, { animate });
 }
 
+/** Set only inside the Android app: the notify switches then show and change the native settings. */
+let androidNotify: AndroidNotifySwitch | null = null;
+
 export function openSettings(): void {
   $("notifyFeedback").hidden = $("testFeedback").hidden = true;
+  androidNotify?.refresh();
   syncSettingsUi();
   $("openSettings").setAttribute("aria-expanded", "true");
   $("openSettings").classList.add("is-active");
@@ -860,7 +875,21 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   };
   $("settingsTestCard").addEventListener("click", () => void receiveCard(false));
   $("tryInbox").addEventListener("click", () => void receiveCard(true));
-  if (isAppleMobile()) {
+  // Inside the Android app the switches show and change the native settings (#411 PR4).
+  const androidBridge = getAndroidNotifyBridge();
+  androidNotify = androidBridge
+    ? createAndroidNotifySwitch(androidBridge, {
+        onChange: () => syncSettingsUi(),
+        onDenied: () => feedback("notifyFeedback", t("settings.notifyDeniedAndroid")),
+      })
+    : null;
+  $("settingsNotifyLive").addEventListener("click", () => {
+    if (!androidNotify) return;
+    $("notifyFeedback").hidden = true;
+    androidNotify.toggleLive();
+    fx.lockTick();
+  });
+  if (!androidNotify && isAppleMobile()) {
     $("settingsNotify").setAttribute("aria-describedby", "phonePushBadge phonePushHint");
     // Home Screen Web Push is not yet verified on a physical iPhone.
     $("phonePushBadge").hidden = false;
@@ -872,6 +901,11 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   }
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;
+    if (androidNotify) {
+      androidNotify.toggle();
+      fx.lockTick();
+      return;
+    }
     if (phoneAlerts) {
       if (await phoneAlerts.toggle()) fx.lockTick();
       return;

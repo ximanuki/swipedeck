@@ -54,7 +54,10 @@ class NotificationDeduperTest {
         assertEquals(NotificationChannelKind.PENDING, firstAlert.channel)
         assertTrue(firstAlert.title.contains("Forge"))
         assertTrue(firstAlert.title.contains("PR #12"))
-        assertEquals("main へマージしますか？", firstAlert.body)
+        // Notification text stops at the question title; the question body is not shown (#411).
+        assertFalse(firstAlert.title.contains("main へマージしますか？"))
+        assertFalse(firstAlert.body.contains("main へマージしますか？"))
+        assertEquals("新しい質問が届きました", firstAlert.body)
         assertEquals(setOf("189:a1"), first.updatedNotifiedIds)
         assertFalse(first.shouldCancelNotifications)
 
