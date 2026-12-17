@@ -157,7 +157,8 @@ function withoutChannel(summary: ChatUnreadSummary, channelKey: string): ChatUnr
 
 export interface ChatUnreadControllerOptions {
   isDemo: () => boolean;
-  onChange: (summary: ChatUnreadSummary) => void;
+  /** `asOf`: when the summary was requested (ms since epoch); now for a local change. */
+  onChange: (summary: ChatUnreadSummary, asOf: number) => void;
 }
 
 export interface ChatUnreadController {
@@ -172,9 +173,9 @@ export function createChatUnreadController(opts: ChatUnreadControllerOptions): C
   let inFlight: Promise<ChatUnreadSummary> | null = null;
   let queuedSync: boolean | null = null;
 
-  const applySummary = (next: ChatUnreadSummary): void => {
+  const applySummary = (next: ChatUnreadSummary, asOf = Date.now()): void => {
     summary = next;
-    opts.onChange(summary);
+    opts.onChange(summary, asOf);
   };
 
   const refresh = async (reqOpts: { sync?: boolean } = {}): Promise<ChatUnreadSummary> => {
@@ -188,10 +189,11 @@ export function createChatUnreadController(opts: ChatUnreadControllerOptions): C
       return inFlight;
     }
     const path = wantSync ? "/api/agent/unread" : "/api/agent/unread?sync=0";
+    const requestedAt = Date.now();
     const promise = apiGet<ChatUnreadSummary>(path, { signal: AbortSignal.timeout?.(10_000) })
       .then((res) => {
         if (res && res.ok === true && typeof res.totalUnread === "number") {
-          applySummary(res);
+          applySummary(res, requestedAt);
         }
         return summary;
       })

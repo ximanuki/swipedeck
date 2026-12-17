@@ -182,6 +182,8 @@ export function bindLifecycle(opts: {
   onOpenPath: (path: unknown) => void;
   onVisible: () => void;
   onHidden: () => void;
+  /** A Web Push arrived while this window was focused: the worker left the sound and refresh to the page. */
+  onArrival?: () => void;
 }): void {
   // A real tab close / unload delivers what is still pending. Switching apps (hidden) must NOT bypass the
   // 8 s undo window; when the page is visible again, timers throttled in the background are re-synced.
@@ -200,6 +202,8 @@ export function bindLifecycle(opts: {
       } else if (event.data?.type === "swipedeck:open" && typeof ServiceWorker !== "undefined" && event.source instanceof ServiceWorker) {
         opts.onOpenPath(event.data.path);
         opts.onVisible();
+      } else if (event.data?.type === "swipedeck:arrival" && typeof ServiceWorker !== "undefined" && event.source instanceof ServiceWorker) {
+        opts.onArrival?.();
       }
     });
   }
