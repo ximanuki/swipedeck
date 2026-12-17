@@ -26,30 +26,30 @@ const user = (text: string): RawAgentReadEntry => ({ kind: "message", role: "use
 const bot = (text: string): RawAgentReadEntry => ({ kind: "message", role: "assistant", text });
 const mail = (from: string) => user(`──── From: ${from} (orca_session_id:0000) (status) ────\nSubject: 報告`);
 
-const AGENT = "Forge";
+const AGENT = "Studio";
 const CHAT = "chat-home";
 const CHANNEL = digest("orca", "bot-1", AGENT, CHAT);
 const MIN = 60_000;
 
 // The night of the report, in the order the journal keeps it (times are minutes from T).
-const HANDOFF = "これも渡して";
-const HANDOFF_REPLY = "統合実装依頼書（12 項目）は、SWIPEDECK の作業チャットに渡しました。上限が戻る 1:40 ごろに着手します。";
-const WHAT = "この下のメッセージは何かな？";
-const WHAT_REPLY = "これは、Orca が自動で送った「再開の合図」です。";
-const TAP = "ハンバーガーメニューのセクション名タップした時にこの要素？が出るのまじでやだ。これ初歩的なミスだよね？";
-const TAP_REPLY = "はい、初歩的なミスです。このサイトの担当は XBR Bot なので、修正を頼みました。";
-const QUESTION = "こちらからは特にありません。同じミスを繰り返さないよう、共通ルールの UI チェック項目に「スマホでタップしたときに標準の色付きハイライトが出ないこと」を追加しましょうか？";
-const YES = "うん、当たり前だよなあ";
-const YES_REPLY = "全 Bot 共通のルールに1行足しました。";
-const REBUILT = "#420 の作り直しが終わって、本番ではもう動いています。";
-const DONE = "#420 を完了にしました。";
+const HANDOFF = "この資料も担当に渡しておいて";
+const HANDOFF_REPLY = "資料は担当のチャットに渡しました。担当は今止まっているので、再開したら着手します。";
+const WHAT = "いま下に出ている一行は何？";
+const WHAT_REPLY = "それは自動で送られた再開の合図です。";
+const TAP = "設定画面のボタンを押すと枠が光るのが気になる。直せる？";
+const TAP_REPLY = "直せます。この画面の担当に、修正を頼みました。";
+const QUESTION = "担当から直したと返事がありました。同じことが起きないよう、確認項目に「ボタンを押しても枠が光らないこと」を足しましょうか？";
+const YES = "うん、足しておいて";
+const YES_REPLY = "確認項目に1行足しました。";
+const REBUILT = "別の作業の作り直しが終わり、もう動いています。";
+const DONE = "別の作業を完了にしました。";
 
 function journalOfTheNight(): RawAgentReadEntry[] {
   return [
     user(HANDOFF), user(ORCA_RESUME_PROMPT), bot(HANDOFF_REPLY),
     user(WHAT), bot(WHAT_REPLY),
-    user(TAP), bot(TAP_REPLY), mail("XBR"), bot(QUESTION),
-    user(YES), bot(YES_REPLY), mail("WORKER-420"), bot(REBUILT), mail("WORKER-420"), bot(DONE),
+    user(TAP), bot(TAP_REPLY), mail("DESIGNER"), bot(QUESTION),
+    user(YES), bot(YES_REPLY), mail("WORKER"), bot(REBUILT), mail("WORKER"), bot(DONE),
   ];
 }
 
@@ -145,7 +145,7 @@ describe("a restart with replies said hours ago (the 08:02 report)", () => {
     // The last turn's new reply arrived now: dated now, at the end.
     expect(at(REBUILT + "\n\n" + DONE)).toBeGreaterThanOrEqual(startedAt);
     // The question is in the chat once, and the preview does not show the last reply again.
-    expect(t.messages.filter((m) => m.text.includes("追加しましょうか")).length).toBe(1);
+    expect(t.messages.filter((m) => m.text.includes("足しましょうか")).length).toBe(1);
     expect(t.recent?.said).toBeUndefined();
     // All three are new to an owner who last read the chat before the restart.
     const saved = ledgerRows(ledger);
@@ -178,8 +178,8 @@ describe("a restart with replies said hours ago (the 08:02 report)", () => {
     const { historyPath } = tmpLedger(ledgerBefore(T).rows);
     const entries = journalOfTheNight();
     const first = await start(historyPath, { lastSaid: DONE, lastActivityAt: T + 5 * 60 * MIN }, entries).thread();
-    const later = "#420 の公開版も、手元の本番と同じ中身になりました。";
-    entries.push(mail("WORKER-420"), bot(later));
+    const later = "別の作業の公開版も、同じ中身になりました。";
+    entries.push(mail("WORKER"), bot(later));
     const before = Date.now();
     const t = await start(historyPath, { lastSaid: later, lastActivityAt: before }, entries).thread();
     expect(t.messages.slice(0, -1)).toEqual(first.messages);
@@ -211,7 +211,7 @@ describe("two new bubbles under one message in one sync (audit case B)", () => {
     const m1 = ownerRow("一つ目の質問", T, "accepted");
     const m2 = ownerRow("二つ目の質問", T + MIN, "accepted");
     const { historyPath, ledger } = tmpLedger([m1, m2]);
-    const entries = [user(m1.text), bot("答え A"), mail("XBR"), bot("メールのあとの答え B"), user(m2.text), bot("二つ目の答え C")];
+    const entries = [user(m1.text), bot("答え A"), mail("DESIGNER"), bot("メールのあとの答え B"), user(m2.text), bot("二つ目の答え C")];
     const t = await start(historyPath, { lastSaid: "二つ目の答え C", lastActivityAt: Date.now() }, entries).thread();
     const ats = t.messages.map((m) => m.at);
     expect(new Set(ats).size).toBe(ats.length);
@@ -226,7 +226,7 @@ describe("two new bubbles under one message in one sync (audit case B)", () => {
     const m2 = ownerRow("二つ目の質問", T + MIN);
     const c = replyRow(m2, "二つ目の答え C", m2.at + 5_000);
     const { historyPath, ledger } = tmpLedger([m1, m2, c]);
-    const entries = [user(m1.text), bot("答え A"), mail("XBR"), bot("メールのあとの答え B"), user(m2.text), bot(c.text)];
+    const entries = [user(m1.text), bot("答え A"), mail("DESIGNER"), bot("メールのあとの答え B"), user(m2.text), bot(c.text)];
     const t = await start(historyPath, { lastSaid: c.text, lastActivityAt: c.at }, entries).thread();
     expect(t.messages.map((m) => m.text)).toEqual([m1.text, "答え A", "メールのあとの答え B", m2.text, c.text]);
     const at = (text: string) => t.messages.find((m) => m.text === text)!.at;
@@ -301,12 +301,12 @@ describe("repairing bubbles already dated by the read", () => {
     const { rows, handoff, what, tap, yes } = ledgerBefore(T);
     const at0802 = T + 6 * 60 * MIN;
     handoff.status = "received";
-    const ask = ownerRow("共通ルールの…って書いてあるけどやって", T + 6 * 60 * MIN + 9 * MIN);
+    const ask = ownerRow("さっきの確認項目、足しておいて", T + 6 * 60 * MIN + 9 * MIN);
     rows.push(
       replyRow(handoff, HANDOFF_REPLY, at0802),
       replyRow(tap, QUESTION, at0802 + 3, ""),
       replyRow(yes, REBUILT + "\n\n" + DONE, at0802 + 3, ""),
-      ask, replyRow(ask, "はい、もう入れてあります。", ask.at + 8_000),
+      ask, replyRow(ask, "はい、もう足してあります。", ask.at + 8_000),
     );
     // A reply that came after the owner's next message, sent while the bot was still answering:
     // dated right, and it stays.
@@ -352,8 +352,8 @@ describe("repairing bubbles already dated by the read", () => {
     const { dir, historyPath, ledger } = tmpLedger(rows);
     const original = readFileSync(ledger, "utf8");
     const journal = journalOfTheNight();
-    const chat = { lastSaid: "はい、もう入れてあります。", lastActivityAt: rows.at(-1)!.at };
-    journal.push(user("共通ルールの…って書いてあるけどやって"), bot("はい、もう入れてあります。"));
+    const chat = { lastSaid: "はい、もう足してあります。", lastActivityAt: rows.at(-1)!.at };
+    journal.push(user("さっきの確認項目、足しておいて"), bot("はい、もう足してあります。"));
     const t = await start(historyPath, chat, journal).thread();
 
     const backups = readdirSync(dir).filter((f) => f.startsWith("history.json.messages.bak-"));
@@ -464,8 +464,8 @@ describe("before a rollback to an older SWIPEDECK (P2-4)", () => {
     const { historyPath, ledger } = tmpLedger(ledgerBefore(T).rows);
     const entries = journalOfTheNight();
     await start(historyPath, { lastSaid: DONE, lastActivityAt: T + 5 * 60 * MIN }, entries).thread();
-    const later = "#420 の公開版も、手元の本番と同じ中身になりました。";
-    entries.push(mail("WORKER-420"), bot(later));
+    const later = "別の作業の公開版も、同じ中身になりました。";
+    entries.push(mail("WORKER"), bot(later));
     await start(historyPath, { lastSaid: later, lastActivityAt: Date.now() }, entries).thread();
     const yes = ledgerRows(ledger).find((r) => r.text === YES)!;
     const ids = (rows: ChatRow[]) => rows.filter((r) => r.replyTo === yes.id).map((r) => r.id);
