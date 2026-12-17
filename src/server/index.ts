@@ -38,7 +38,7 @@ import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRe
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
 import { renderQrSvg } from "../shared/qr";
-import { BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
+import { AVATAR_COPIES_DIRNAME, BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
 import { loadConfigEnv } from "./config-env";
 import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
 import { isPushEndpoint } from "./notify/web-push/endpoint-policy";
@@ -65,6 +65,7 @@ import {
   buildMediaPolicy,
   checkInboxTokenValue,
   checkMediaPath,
+  checkStatePath,
   classifyConnectReachability,
   guardInboxRequest,
   guardRequest,
@@ -276,7 +277,10 @@ export interface AppOptions {
   adapterOptions?: AdapterOptions;
   /** Lexicon path (default: SWIPEDECK_LEXICON_PATH, then an existing ~/.agents/owner-lexicon/LEXICON.md, then <data dir>/lexicon.md). null disables disk lexicon entirely. */
   lexiconPath?: string | null;
-  /** Orca bot pictures (default: ~/.orca/bots + Orca.app assets, read only). */
+  /**
+   * Orca bot pictures (default: ~/.orca/bots + Orca.app assets, read only; uploaded pictures are
+   * also kept in <data dir>/orca-avatar-copies so a picture deleted from a bot's folder still shows).
+   */
   botAvatars?: BotAvatars;
   /**
    * Offline preview (default: SWIPEDECK_DEMO=1, otherwise false): the built-in sample deck and
@@ -498,6 +502,17 @@ async function readJson<T>(req: Request, allowNull = false, maxBytes = MAX_BODY_
 }
 
 
+/** <data dir>/orca-avatar-copies, or null when this app keeps no state on disk (or the path is refused). */
+function avatarCopiesDir(memoryOnly: boolean, log: (msg: string) => void): string | null {
+  if (memoryOnly) return null;
+  try {
+    return checkStatePath(join(resolveDataDir(), AVATAR_COPIES_DIRNAME), "bot avatar copies dir");
+  } catch (e) {
+    log(`[bot-avatars] not keeping copies: ${(e as Error).message.slice(0, 120)}`);
+    return null;
+  }
+}
+
 export function createApp(opts: AppOptions = {}): App {
   const publicDir = realpathSync(opts.publicDir ?? resolve(import.meta.dir, "../../public"));
   const rawPublicUrl =
@@ -594,7 +609,7 @@ export function createApp(opts: AppOptions = {}): App {
     }
   }
   const inboxDefaultAgent = opts.inboxDefaultAgent ?? process.env.SWIPEDECK_AGENT_NAME;
-  const avatars = opts.botAvatars ?? (demoMode ? new BotAvatars({ botsDir: "", assetsDir: "" }) : new BotAvatars());
+  const avatars = opts.botAvatars ?? (demoMode ? new BotAvatars({ botsDir: "", assetsDir: "" }) : new BotAvatars({ copiesDir: avatarCopiesDir(opts.inboxStorePath === null, log), log }));
 
   // ---- card sources, history, live stream ----------------------------------
   const historyPath = opts.historyStorePath !== undefined ? opts.historyStorePath : demoMode || opts.inboxStorePath === null ? null : undefined;
