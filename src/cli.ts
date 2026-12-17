@@ -9,6 +9,7 @@
 //   swipedeck demo-share [--port 4179] [--minutes 30]         start an isolated 30-min LAN guest demo with QR
 //   swipedeck service <install|uninstall|restart|status>      manage macOS LaunchAgent background service
 //   swipedeck hook <claude|exec|snippet>                      execution-approval bridge for Claude Code / CLI
+//   swipedeck chat-repair <list|undo|clean|merge-follow-ups>  chat ledger repairs: undo, backups, before a rollback
 //
 // Secrets: no command prints the inbox token or a config.env value unless `token --print` asks for it.
 
@@ -41,6 +42,7 @@ Usage:
   swipedeck demo-share [--port <port>] [--minutes <1-60>]
   swipedeck service <install|uninstall|restart|status> [--label <label>] [--dry-run]
   swipedeck hook <claude|exec|snippet> [options]
+  swipedeck chat-repair <list|undo <record>|clean [--keep <n>] [--yes]|merge-follow-ups>
   swipedeck help
 
 Settings: environment variables or ~/.swipedeck/config.env (SWIPEDECK_* keys).`;
@@ -53,7 +55,7 @@ export interface ParsedArgs {
   rest: string[];
 }
 
-const VALUE_FLAGS = new Set(["host", "port", "url", "label", "timeout", "on-timeout", "agent-name", "minutes"]);
+const VALUE_FLAGS = new Set(["host", "port", "url", "label", "timeout", "on-timeout", "agent-name", "minutes", "keep", "ledger"]);
 
 /** `--key value`, `--key=value` and bare `--flag`. Stops parsing flags after `--`. Unknown flags are kept; commands validate their own. */
 export function parseArgs(argv: string[]): ParsedArgs {
@@ -595,6 +597,11 @@ export async function main(argv: string[], out: Out = (l) => console.log(l)): Pr
     case "hook":
       loadConfigEnv();
       return runHook(argv.slice(1), { out, root: ROOT });
+    case "chat-repair": {
+      loadConfigEnv();
+      const { runChatRepair } = await import("./cli/chat-repair");
+      return runChatRepair(rest, flags, { out });
+    }
     case "help":
     case "--help":
     case "-h":
