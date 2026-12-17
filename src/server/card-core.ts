@@ -252,6 +252,7 @@ export function clearDirective(itemNumber: number, summary: string, kind: Direct
     lead[kind],
     `1. \`orca bot item show ${n}\` で現在の Version を確認`,
     `2. \`orca bot item set ${n} --expected-version <Version> --status in-progress --comment '${prefix[kind]}: ${safe}'\` でステータスを進行中へ更新`,
+    `3. 対応したら、何をしたか・次に何が起きるかを 1〜3 行で、チャット（最終メッセージ）にも返す。NO_REPLY にしない。`,
   ].join("\n");
 }
 
