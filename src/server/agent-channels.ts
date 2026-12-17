@@ -611,17 +611,19 @@ export class OrcaChats {
    *
    * Each chat's preview is looked up once (per activity time `at`, since a new reply may start the
    * same way); a lookup that found nothing, or found a reply still being written, is read again after
-   * SAID_RETRY_MS; a read again that fails or finds nothing keeps the reply found before (it is the
-   * same reply: same preview, same activity time). `read` is the journal page this same request
-   * already read (see `sync`), null when it could not, or its read still going: used instead of
-   * reading again.
+   * SAID_RETRY_MS (at once when `read` is a page already read); a read again that fails or finds
+   * nothing keeps the reply found before (it is the same reply: same preview, same activity time).
+   * `read` is the journal page this same request already read (see `sync`), null when it could not,
+   * or its read still going: used instead of reading again.
    */
   saidReply(
     chatId: string, said: string, at: number,
     opts: { mayBeCut?: boolean; read?: RawAgentReadResult | null | Promise<RawAgentReadResult | null> } = {},
   ): Promise<SaidReply | null> {
     const seen = this.saidChecked.get(chatId);
-    if (seen && seen.said === said && seen.at === at && (seen.retryAt === undefined || this.now() < seen.retryAt)) {
+    // The wait before reading again saves reads; a page this request already read costs none.
+    const page = opts.read && !(opts.read instanceof Promise);
+    if (seen && seen.said === said && seen.at === at && (seen.retryAt === undefined || (!page && this.now() < seen.retryAt))) {
       return Promise.resolve(seen.found);
     }
     const key = JSON.stringify([chatId, said, at, opts.mayBeCut === true]);

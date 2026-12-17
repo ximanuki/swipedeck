@@ -813,7 +813,7 @@ export function localMediaToWords(text: string): string {
 export function dropCutLinkTail(text: string): string {
   let out = text;
   const open = out.lastIndexOf("](");
-  if (open >= 0 && !/[)\n]/.test(out.slice(open + 2))) {
+  if (open >= 0 && !targetCloses(out, open + 2)) {
     const start = out.lastIndexOf("[", open);
     if (start >= 0 && !out.slice(start, open).includes("\n")) {
       const from = start > 0 && out[start - 1] === "!" ? start - 1 : start;
@@ -823,6 +823,21 @@ export function dropCutLinkTail(text: string): string {
   const at = out.lastIndexOf("@\"");
   if (at >= 0 && !/["\n]/.test(out.slice(at + 2))) out = out.slice(0, at);
   return out === text ? text : out.trimEnd();
+}
+
+/**
+ * Whether a link target starting at `from` ends on its line: its `(` closed by the matching `)`, as a
+ * path may hold brackets of its own (`/Users/x (1)/a.md`). A line break ends it too (no link then).
+ */
+function targetCloses(text: string, from: number): boolean {
+  let depth = 1;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n") return true;
+    if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) return true;
+  }
+  return false;
 }
 
 /**

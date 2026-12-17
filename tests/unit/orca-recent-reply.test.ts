@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createApp } from "../../src/server";
 import { OrcaChats, type RawAgentReadEntry } from "../../src/server/agent-channels";
+import { dropCutLinkTail } from "../../src/server/bot-reply-attachments";
 import { RECENT_LOOKUP_WAIT_MS } from "../../src/server/agent-chat";
 import type { OrcaAdapter } from "../../src/server/orca-adapter";
 import { BotAvatars } from "../../src/server/bot-avatars";
@@ -182,6 +183,15 @@ describe("the server sends the whole reply behind Orca's preview", () => {
     expect(t.recent?.saidFull).not.toContain("](");
   });
 
+  test("a link a cut splits leaves no path even when the path holds brackets (re-audit R3-4)", () => {
+    expect(dropCutLinkTail("見てください [資料](/Users/x (1)/secr")).toBe("見てください 資料");
+    expect(dropCutLinkTail("見てください ![図](/Users/x (1)/a (2)/b")).toBe("見てください 図");
+    // A link closed after a bracketed folder is whole: left as it is.
+    expect(dropCutLinkTail("[資料](/Users/x (1)/a.md) です")).toBe("[資料](/Users/x (1)/a.md) です");
+    expect(dropCutLinkTail("途中 @\"/Users/x/se")).toBe("途中");
+    expect(dropCutLinkTail("ふつうの文 (括弧つき")).toBe("ふつうの文 (括弧つき");
+  });
+
   test("the preview alone keeps a local link's words too, and a reply that is only a link still shows (audit R2-4)", async () => {
     const h = harness();
     h.journal.readable = false;
@@ -318,6 +328,25 @@ describe("the journal lookup behind the preview (OrcaChats.saidReply)", () => {
     const pending = Bun.sleep(20).then(() => ({ state: "done", entries: [bot("返事")] }));
     expect((await l.chats.saidReply("c2", "返事", 1, { read: pending }))?.full).toBe("返事");
     expect(l.reads).toHaveLength(0);
+  });
+
+  test("a page the request did read is looked in at once, even inside the wait after a failed read (re-audit R3-3)", async () => {
+    let readable = false;
+    const l = lookup(() => (readable ? { state: "done", entries: [bot("読めた返事")] } : null));
+    expect(await l.chats.saidReply("c1", "読めた返事", 1)).toBeNull();
+    expect(l.reads).toHaveLength(1);
+    // Sync read the journal for the next request: no 30 s wait, and no read of its own.
+    const page = { state: "done", entries: [bot("読めた返事")] };
+    expect((await l.chats.saidReply("c1", "読めた返事", 1, { read: page }))?.full).toBe("読めた返事");
+    expect(l.reads).toHaveLength(1);
+    // Without a page the wait still holds.
+    readable = true;
+    const m = lookup(() => (readable ? { state: "done", entries: [bot("待つ返事")] } : null));
+    readable = false;
+    expect(await m.chats.saidReply("c1", "待つ返事", 1)).toBeNull();
+    readable = true;
+    expect(await m.chats.saidReply("c1", "待つ返事", 1)).toBeNull();
+    expect(m.reads).toHaveLength(1);
   });
 
   test("a huge reply of brackets is cut before the path scan, so it stays quick", async () => {

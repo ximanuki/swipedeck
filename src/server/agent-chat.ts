@@ -248,6 +248,7 @@ export class AgentChat {
       if (!safeAsked && !safeSaid && !auto) {
         recent = undefined;
       } else {
+        if (selected && safeSaid) this.saidShown.set(selected, { shown: safeSaid, orca: recent.said ?? "", at: recent.at });
         recent = {
           ...(safeAsked ? { asked: safeAsked } : {}),
           ...(safeSaid ? {
@@ -262,6 +263,22 @@ export class AgentChat {
     }
     const history = this.registry.historyItems(100,agent,source).map(this.withReceipt);
     return {ok:true,agent,channels:available.map(r => r.channel),selected,messages,history,recent,...(working ? { working: true } : {}),unavailable};
+  }
+
+  /**
+   * Per chat, the latest-reply line last shown and Orca's own preview behind it: the line shows a
+   * link's words (and a link Orca's cut split as its label), while the report placed later is known by
+   * Orca's words (see `orcaSaidShown`).
+   */
+  private readonly saidShown = new Map<string, { shown: string; orca: string; at: number }>();
+
+  /**
+   * Orca's own preview behind a latest-reply line `read` returned (`shown`, with the chat's activity
+   * time `at`), for telling the bot's report the owner already saw; `shown` itself when unknown.
+   */
+  orcaSaidShown(channel: string | undefined, shown: string | undefined, at: number | undefined): string | undefined {
+    const seen = channel ? this.saidShown.get(channel) : undefined;
+    return seen && shown !== undefined && seen.shown === shown && seen.at === at ? seen.orca : shown;
   }
 
   async send(raw: unknown): Promise<ChatReceipt> {

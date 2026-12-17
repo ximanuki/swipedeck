@@ -1471,7 +1471,11 @@ export function createApp(opts: AppOptions = {}): App {
           // A reply read while it is open is not unread, yet it still moves its bot up the rail.
           const viewing = !!thread.selected && body.markRead !== false;
           const marked = viewing && chatUnread.markChannelViewed(thread.selected!, thread.messages);
-          if (viewing) chatUnread.noteShownSaid(thread.agent, thread.selected!, thread.recent?.said, thread.recent?.at);
+          // The line shows a link's words; the report is known by Orca's own preview behind it.
+          if (viewing) {
+            chatUnread.noteShownSaid(thread.agent, thread.selected!,
+              agentChat.orcaSaidShown(thread.selected, thread.recent?.said, thread.recent?.at), thread.recent?.at);
+          }
           if (!marked && chatUnread.signature() !== beforeSig) {
             chatUnreadChanged("sync");
           }
