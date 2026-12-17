@@ -258,6 +258,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
   /** Feed offset when the menu opened: a late scroll event that did not move the feed is stale. */
   let openTop = 0;
   let lastTouchAt = -Infinity;
+  let dismissedEvent: Event | null = null;
   let swallowUntil = 0;
   /** The finger whose hold opened the menu: its release's click is swallowed however long it held. */
   let heldPointer: number | null = null;
@@ -928,15 +929,20 @@ export function createMessageMenu(o: MessageMenuOptions) {
 
   // ---- outside press, Escape, Android back ----
   dialog.addEventListener("pointerdown", (event) => {
+    dismissedEvent = null;
     const target = event.target;
     if (openId !== null && !(target instanceof Node && menu.contains(target))) {
+      dismissedEvent = event;
       close(false);
       swallowNextClick();
     }
     if (selectingId !== null) {
       const row = findRow(selectingId);
       const inside = target instanceof Node && ((row && row.contains(target)) || o.selectBar.contains(target));
-      if (!inside) endSelect();
+      if (!inside) {
+        dismissedEvent = event;
+        endSelect();
+      }
     }
   }, true);
   dialog.addEventListener("keydown", (event) => {
@@ -1033,6 +1039,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
   return {
     isOpen: () => openId !== null,
     isSelecting: () => selectingId !== null,
+    wasDismissedBy: (event?: Event) => Boolean(event && dismissedEvent === event),
+    cancelPress: () => cancelPress(),
     openFor: (id: string, via: "touch" | "mouse" | "keyboard" = "keyboard") => open(id, via),
     close: (focusTrigger = false) => close(focusTrigger),
     startSelect,

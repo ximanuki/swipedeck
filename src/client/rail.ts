@@ -460,3 +460,17 @@ export function renderLedBar(
   if (before || firstDraw) snapshot.orderSince = now();
   updateRailFade();
 }
+
+/**
+ * Returns the currently visible top-rail bot names in exact screen display order (excluding hidden
+ * bots), falling back to the computed rail order if the rail has not painted yet.
+ */
+export function getDisplayedRailAgents(state: DeckState, unread?: ChatUnreadSummary): string[] {
+  const ledbar = document.getElementById("ledbar");
+  const snapshot = ledbar ? railSnapshots.get(ledbar) : undefined;
+  if (snapshot && snapshot.order.length > 0 && ledbar && !ledbar.hidden) {
+    return snapshot.order.slice();
+  }
+  if (!state.shouldShowBotRail()) return [];
+  return orderByNewestMessage(state.botRailEntries(), (e) => e.bot.name, unread?.lastAtByAgent).map((e) => e.bot.name);
+}

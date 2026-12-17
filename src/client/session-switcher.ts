@@ -5,9 +5,25 @@ import type { ChatChannel } from "../shared/agent-chat";
 import type { ChatUnreadSummary } from "../shared/chat-unread";
 import { resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
+import {
+  classifyHorizontalSwipe,
+  dampedDragOffset,
+  DEST_CANCEL_Y_PX,
+  DEST_DRAG_MAX_PX,
+  DEST_LOCK_RATIO,
+  DEST_LOCK_X_PX,
+  DEST_RUBBER_MAX_PX,
+  FEED_EDGE_GUARD_PX,
+  isEdgeGuarded,
+  resolveOpenSessionOrder,
+  resolveSwipeNeighbor,
+  shouldCommitDestSwipe,
+  type HorizontalSwipePhase,
+} from "./chat-swipe-model";
 import { copyText } from "./clipboard";
 import { t } from "./i18n";
 import { icon } from "./icons";
+import { reduced } from "./motion";
 import {
   buildSessionSwitcherModel,
   formatSessionTime,
@@ -32,6 +48,7 @@ export interface SessionSwitcherElements {
 export interface SessionSelectContext {
   fromNextUnread: boolean;
   unreadCount: number;
+  swipeStep?: -1 | 1;
 }
 
 export interface SessionSwitcherOptions {
@@ -71,6 +88,20 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   let popCard: HTMLDivElement | null = null;
   let swallowClickUntil = 0;
   let ignoreScrollUntil = 0;
+  let suppressDestClickUntil = 0;
+  let pendingDestSlide: { key: string; step: -1 | 1 } | null = null;
+  let destSlideAnim: Animation | null = null;
+  const destTouchIds = new Set<number>();
+
+  interface ActiveDestSwipe {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastDx: number;
+    mode: HorizontalSwipePhase;
+  }
+  let destSwipe: ActiveDestSwipe | null = null;
+  let destWinBound = false;
 
   interface LongPressState {
     pointerId: number;
@@ -127,9 +158,13 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     }
   };
 
-  const selectChannel = (item: SessionViewItem, fromNextUnread: boolean) => {
+  const selectChannel = (item: SessionViewItem, fromNextUnread: boolean, swipeStep?: -1 | 1) => {
     close(false);
-    opts.onSelect(item.channel.key, { fromNextUnread, unreadCount: item.unreadCount });
+    opts.onSelect(item.channel.key, {
+      fromNextUnread,
+      unreadCount: item.unreadCount,
+      ...(swipeStep ? { swipeStep } : {}),
+    });
   };
 
   const openPopover = (item: SessionViewItem, rowBtn: HTMLButtonElement): boolean => {
@@ -485,6 +520,9 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     els.destBtn.setAttribute("aria-expanded", String(els.sheet.open));
     els.destBtn.title = fullTitle;
 
+    const clip = document.createElement("span");
+    clip.className = "cs-dcol-clip";
+
     const col = document.createElement("span");
     col.className = "cs-dcol";
 
@@ -533,8 +571,31 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     }
     nameLine.append(document.createTextNode(titleText));
     col.append(topLine, nameLine);
+    clip.appendChild(col);
 
-    els.destBtn.replaceChildren(col, icon("down"));
+    els.destBtn.replaceChildren(clip, icon("down"));
+    if (pendingDestSlide && cur?.channel.key === pendingDestSlide.key) {
+      const step = pendingDestSlide.step;
+      pendingDestSlide = null;
+      if (!reduced() && typeof col.animate === "function") {
+        destSlideAnim?.cancel();
+        const anim = (destSlideAnim = col.animate(
+          [
+            { transform: `translateX(${step * 22}px)`, opacity: 0.55 },
+            { transform: "translateX(0px)", opacity: 1 },
+          ],
+          { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        ));
+        void anim.finished.then(
+          () => {
+            if (destSlideAnim === anim) destSlideAnim = null;
+          },
+          () => {
+            if (destSlideAnim === anim) destSlideAnim = null;
+          },
+        );
+      }
+    }
 
     // Right button: "新着の会話 N →" (only when >= 1 OTHER conversation has unread replies)
     const unreadOthers = model.unreadOthers;
@@ -562,8 +623,166 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     }
   };
 
+  const clearDestSwipeStyles = () => {
+    els.destBtn.style.transform = "";
+    els.destBtn.style.transition = "";
+    const col = els.destBtn.querySelector<HTMLElement>(".cs-dcol");
+    if (col) {
+      col.style.transform = "";
+      col.style.paddingLeft = "";
+      col.style.transition = "";
+    }
+    delete els.destBar.dataset.swiping;
+    delete els.destBtn.dataset.swiping;
+    delete els.destBtn.dataset.swipeReady;
+    delete els.destBtn.dataset.swipeEdge;
+  };
+
+  const detachDestWindow = () => {
+    if (!destWinBound) return;
+    destWinBound = false;
+    window.removeEventListener("pointermove", onDestPointerMove);
+    window.removeEventListener("pointerup", onDestPointerUp);
+    window.removeEventListener("pointercancel", onDestPointerCancel);
+    window.removeEventListener("blur", onDestWindowBlur);
+  };
+
+  const attachDestWindow = () => {
+    if (destWinBound) return;
+    destWinBound = true;
+    window.addEventListener("pointermove", onDestPointerMove);
+    window.addEventListener("pointerup", onDestPointerUp);
+    window.addEventListener("pointercancel", onDestPointerCancel);
+    window.addEventListener("blur", onDestWindowBlur);
+  };
+
+  const cancelDestSwipe = () => {
+    destSwipe = null;
+    destTouchIds.clear();
+    detachDestWindow();
+    clearDestSwipeStyles();
+  };
+
+  const resolveDestNeighbor = (dx: number) => {
+    const openSessions = resolveOpenSessionOrder(model);
+    if (openSessions.length < 2 || !model?.current) return null;
+    const curIdx = openSessions.findIndex((item) => item.channel.key === model!.current!.channel.key);
+    return resolveSwipeNeighbor(openSessions, curIdx, dx);
+  };
+
+  const finishDestSwipe = (event: PointerEvent | null, allowCommit: boolean) => {
+    if (!destSwipe) return;
+    if (event && event.pointerId !== destSwipe.pointerId) return;
+    const st = destSwipe;
+    destSwipe = null;
+    detachDestWindow();
+    if (st.mode !== "horizontal") return;
+
+    suppressDestClickUntil = performance.now() + 450;
+    const dx = event ? event.clientX - st.startX : st.lastDx;
+    const neighbor = resolveDestNeighbor(dx);
+    const commit =
+      allowCommit &&
+      event !== null &&
+      !els.sheet.open &&
+      !els.destBar.hidden &&
+      neighbor !== null &&
+      shouldCommitDestSwipe({ dx, hasNeighbor: true });
+
+    clearDestSwipeStyles();
+    if (commit && neighbor) {
+      opts.haptic?.();
+      pendingDestSlide = { key: neighbor.target.channel.key, step: neighbor.step };
+      selectChannel(neighbor.target, false, neighbor.step);
+    }
+  };
+
+  const onDestPointerMove = (event: PointerEvent) => {
+    if (!destSwipe || event.pointerId !== destSwipe.pointerId) return;
+    if (els.sheet.open || els.destBar.hidden || destTouchIds.size > 1) {
+      cancelDestSwipe();
+      return;
+    }
+    const dx = event.clientX - destSwipe.startX;
+    const dy = event.clientY - destSwipe.startY;
+    destSwipe.lastDx = dx;
+
+    if (destSwipe.mode === "pending") {
+      const phase = classifyHorizontalSwipe(dx, dy, {
+        lockX: DEST_LOCK_X_PX,
+        lockRatio: DEST_LOCK_RATIO,
+        cancelY: DEST_CANCEL_Y_PX,
+      });
+      if (phase === "pending") return;
+      if (phase === "cancel") {
+        destSwipe = null;
+        detachDestWindow();
+        return;
+      }
+      destSwipe.mode = "horizontal";
+      els.destBar.dataset.swiping = "true";
+      els.destBtn.dataset.swiping = "true";
+    }
+
+    if (destSwipe.mode !== "horizontal") return;
+
+    const neighbor = resolveDestNeighbor(dx);
+    const hasNeighbor = neighbor !== null;
+    const damped = dampedDragOffset(dx, hasNeighbor, {
+      maxDrag: DEST_DRAG_MAX_PX,
+      maxRubber: DEST_RUBBER_MAX_PX,
+      followFactor: 0.45,
+    });
+    if (!reduced()) {
+      const hasRightSibling = !els.nextUnreadBtn.hidden;
+      const maxOuterShift = 10;
+      const rawOuter = damped * 0.4;
+      const pillShift =
+        hasRightSibling && rawOuter > 0
+          ? 0
+          : Math.round(Math.max(-maxOuterShift, Math.min(maxOuterShift, rawOuter)) * 10) / 10;
+      const colShift = Math.round((damped - pillShift) * 10) / 10;
+      els.destBtn.style.transform = pillShift ? `translateX(${pillShift}px)` : "";
+      const col = els.destBtn.querySelector<HTMLElement>(".cs-dcol");
+      if (col) {
+        if (colShift > 0) {
+          const clip = col.parentElement;
+          const maxPad = clip ? Math.max(0, clip.clientWidth - 36) : colShift;
+          const pad = Math.round(Math.min(colShift, maxPad) * 10) / 10;
+          col.style.transform = "";
+          col.style.paddingLeft = pad > 0 ? `${pad}px` : "";
+        } else if (colShift < 0) {
+          col.style.paddingLeft = "";
+          col.style.transform = `translateX(${colShift}px)`;
+        } else {
+          col.style.paddingLeft = "";
+          col.style.transform = "";
+        }
+      }
+    }
+
+    const ready = shouldCommitDestSwipe({ dx, hasNeighbor });
+    els.destBtn.dataset.swipeReady = String(ready);
+    if (!hasNeighbor) els.destBtn.dataset.swipeEdge = dx > 0 ? "start" : "end";
+    else delete els.destBtn.dataset.swipeEdge;
+  };
+
+  const onDestPointerUp = (event: PointerEvent) => {
+    destTouchIds.delete(event.pointerId);
+    finishDestSwipe(event, true);
+  };
+  const onDestPointerCancel = (event: PointerEvent) => {
+    destTouchIds.delete(event.pointerId);
+    finishDestSwipe(event, false);
+  };
+  const onDestWindowBlur = () => {
+    destTouchIds.clear();
+    finishDestSwipe(null, false);
+  };
+
   const open = (viaKeyboard = false) => {
     if (!model || !lastState || lastState.channels.length === 0) return;
+    cancelDestSwipe();
     opts.onBeforeOpen?.();
     closePopover(false);
     closedExpanded = Boolean(model.current?.isClosed || model.openCount === 0);
@@ -601,6 +820,9 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   };
 
   const hide = () => {
+    cancelDestSwipe();
+    destSlideAnim?.cancel();
+    destSlideAnim = null;
     lastState = null;
     model = null;
     els.destBar.hidden = true;
@@ -609,9 +831,74 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   };
 
   // Wire events once
-  els.destBtn.addEventListener("click", (event) => {
-    open(event.detail === 0);
+  els.destBtn.addEventListener(
+    "touchstart",
+    (event) => {
+      if (event.touches.length > 1) cancelDestSwipe();
+    },
+    { passive: true },
+  );
+  els.destBtn.addEventListener(
+    "touchmove",
+    (event) => {
+      if (event.touches.length > 1) {
+        cancelDestSwipe();
+        return;
+      }
+      if (destSwipe?.mode === "horizontal" && event.cancelable) {
+        event.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+  els.destBtn.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+    destTouchIds.add(event.pointerId);
+    if (destTouchIds.size > 1 || !event.isPrimary) {
+      cancelDestSwipe();
+      return;
+    }
+    suppressDestClickUntil = 0;
+    if (event.button !== 0 || els.sheet.open || els.destBar.hidden || destSwipe) return;
+    if (isEdgeGuarded(event.clientX, window.innerWidth, FEED_EDGE_GUARD_PX)) return;
+    const openSessions = resolveOpenSessionOrder(model);
+    if (openSessions.length < 2 || !model?.current) return;
+    if (!openSessions.some((item) => item.channel.key === model!.current!.channel.key)) return;
+    destSwipe = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastDx: 0,
+      mode: "pending",
+    };
+    attachDestWindow();
   });
+  window.addEventListener(
+    "pointerup",
+    (event) => {
+      if (event.pointerType === "touch" || event.pointerType === "pen") destTouchIds.delete(event.pointerId);
+    },
+    { passive: true },
+  );
+  window.addEventListener(
+    "pointercancel",
+    (event) => {
+      if (event.pointerType === "touch" || event.pointerType === "pen") destTouchIds.delete(event.pointerId);
+    },
+    { passive: true },
+  );
+  els.destBtn.addEventListener(
+    "click",
+    (event) => {
+      if (event.detail !== 0 && performance.now() < suppressDestClickUntil) {
+        suppressDestClickUntil = 0;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      open(event.detail === 0);
+    },
+  );
 
   els.nextUnreadBtn.addEventListener("click", () => {
     const next = model?.unreadOthers[0];

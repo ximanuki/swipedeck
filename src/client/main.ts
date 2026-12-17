@@ -63,7 +63,7 @@ import {
   type RecentChatRecord,
 } from "../shared/dock-chat";
 import { createChatUnreadController } from "./chat-unread";
-import { renderLedBar, updateRailFade } from "./rail";
+import { getDisplayedRailAgents, renderLedBar, updateRailFade } from "./rail";
 import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
@@ -770,6 +770,8 @@ const conversations = initAgentDialog({
   onHistorySync: () => void chatUnread.refresh({ sync: false }),
   onMarkChannelRead: (channelKey, readAt) => void chatUnread.markChannelRead(channelKey, readAt),
   onChatActivity: recordRecentChat,
+  getOrderedAgents: () => getDisplayedRailAgents(state, chatUnread.getSummary()),
+  initialChannelForAgent: (agent) => latestUnreadChannelForAgent(chatUnread.getSummary(), agent),
 });
 const applyBotFilter = (bot: string | null) => {
   state.setFilter(bot);
