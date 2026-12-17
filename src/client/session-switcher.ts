@@ -380,6 +380,10 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       const y = event.clientY;
       const timer = window.setTimeout(() => {
         if (!longPress || longPress.pointerId !== pointerId) return;
+        if (els.sheet.dataset.pulling === "1") {
+          longPress = null;
+          return;
+        }
         const current = longPress;
         longPress = null;
         const liveItem = model?.byKey.get(current.key) ?? item;

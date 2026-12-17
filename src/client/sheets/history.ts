@@ -3,6 +3,7 @@
 // newest answers per bot also show the question's media as thumbnails (Item #445).
 
 import { isValidBotName } from "../../shared/bot-name";
+import { normalizeAgentKey } from "../../shared/rail-prefs";
 import type { HistoryKind, HistoryRecord, HistorySource, MediaAsset } from "../../shared/types";
 import { receiptView } from "../codex-receipt";
 import { fetchHistory } from "../api";
@@ -26,6 +27,7 @@ const KIND_KEY: Record<HistoryKind, string> = {
 };
 let historyBackdrop: HTMLElement | null = null;
 let historyItems: HistoryRecord[] = [];
+let historyBotFilter: string | null = null;
 let agentReturnCallback: (() => void) | null = null;
 let sheetOpenMedia: HistorySheetOptions["openMedia"] | undefined;
 
@@ -149,67 +151,186 @@ export function renderHistoryList(
 
 let request = 0;
 
-export function filterHistory(items: HistoryRecord[], query: string): HistoryRecord[] {
+/** Matches a history record against an optional bot filter via normalized agent key. */
+export function matchesHistoryBot(record: Pick<HistoryRecord, "agent">, bot: string | null | undefined): boolean {
+  const target = bot ? normalizeAgentKey(bot) : "";
+  if (!target) return true;
+  return normalizeAgentKey(record.agent ?? "") === target;
+}
+
+export function filterHistory(items: HistoryRecord[], query: string, bot?: string | null): HistoryRecord[] {
+  const scoped = bot && normalizeAgentKey(bot) ? items.filter((r) => matchesHistoryBot(r, bot)) : items;
   const terms = query.normalize("NFKC").toLowerCase().trim().split(/\s+/).filter(Boolean);
-  if (!terms.length) return items;
-  return items.filter((r) => {
-    const s = [r.agent, "#" + r.itemNumber, r.title, r.summary, r.codexReceipt?.response, r.cardId, t(KIND_KEY[r.kind])].join(" ").normalize("NFKC").toLowerCase();
+  if (!terms.length) return scoped;
+  return scoped.filter((r) => {
+    const displayName = r.agent ? resolveAgentDisplayName(r.agent) : "";
+    const s = [r.agent, displayName, "#" + r.itemNumber, r.title, r.summary, r.codexReceipt?.response, r.cardId, t(KIND_KEY[r.kind])]
+      .join(" ")
+      .normalize("NFKC")
+      .toLowerCase();
     return terms.every((term) => s.includes(term));
   });
 }
 
-function historyNotice(kind: "busy" | "failed" | "empty" | "noMatch", note?: string) {
+function syncBotFilterBar(): void {
+  const bar = document.getElementById("historyBotFilter");
+  const input = document.getElementById("historySearch") as HTMLInputElement | null;
+  if (!historyBotFilter) {
+    if (bar) bar.hidden = true;
+    if (input) {
+      const placeholder = t("history.search");
+      input.placeholder = placeholder;
+      input.setAttribute("aria-label", placeholder);
+    }
+    return;
+  }
+  const displayName = resolveAgentDisplayName(historyBotFilter);
+  if (bar) {
+    bar.hidden = false;
+    const avSlot = document.getElementById("historyBotFilterAv");
+    if (avSlot) {
+      avSlot.replaceChildren();
+      if (isValidBotName(historyBotFilter)) {
+        avSlot.hidden = false;
+        avSlot.appendChild(avatarImg(historyBotFilter, "bot-av-hist"));
+      } else {
+        avSlot.hidden = true;
+      }
+    }
+    const label = document.getElementById("historyBotFilterLabel");
+    if (label) label.textContent = t("history.filteredBy", { bot: displayName });
+    const clearBtn = document.getElementById("historyBotFilterClear");
+    if (clearBtn) {
+      clearBtn.setAttribute("aria-label", t("history.showAllAria", { bot: displayName }));
+      const span = clearBtn.querySelector<HTMLElement>("[data-i18n='history.showAll']");
+      if (span) span.textContent = t("history.showAll");
+    }
+  }
+  if (input) {
+    const placeholder = t("history.searchBot", { bot: displayName });
+    input.placeholder = placeholder;
+    input.setAttribute("aria-label", placeholder);
+  }
+}
+
+function clearBotFilter(): void {
+  if (!historyBotFilter) return;
+  historyBotFilter = null;
+  showResults();
+  const input = document.getElementById("historySearch") as HTMLInputElement | null;
+  if (input && !input.disabled && !input.parentElement?.hidden && typeof input.focus === "function") {
+    input.focus({ preventScroll: true });
+  } else {
+    const closeBtn = document.getElementById("historyClose");
+    if (closeBtn && typeof closeBtn.focus === "function") closeBtn.focus({ preventScroll: true });
+  }
+}
+
+function historyNotice(kind: "busy" | "failed" | "empty" | "emptyBot" | "noMatch", note?: string) {
   const list = $("historyList");
   const message = document.createElement("li");
   message.className = "hist-empty";
   message.setAttribute("role", kind === "failed" ? "alert" : "status");
+  const displayName = historyBotFilter ? resolveAgentDisplayName(historyBotFilter) : "";
   const caption = document.createElement("span");
-  caption.textContent = kind === "failed" ? t("history.failed", { err: note ?? "" })
-    : t(kind === "empty" ? "history.empty" : kind === "busy" ? "history.loading" : "history.noMatch");
+  caption.textContent =
+    kind === "failed"
+      ? t("history.failed", { err: note ?? "" })
+      : kind === "busy"
+        ? t("history.loading")
+        : kind === "emptyBot"
+          ? t("history.emptyBot", { bot: displayName })
+          : kind === "noMatch"
+            ? historyBotFilter
+              ? t("history.noMatchBot", { bot: displayName })
+              : t("history.noMatch")
+            : t("history.empty");
   message.append(icon(kind === "failed" ? "disconnect" : kind === "noMatch" ? "search" : "history"), caption);
-  if (kind === "failed" || kind === "noMatch") {
+  if (kind === "failed") {
     const action = document.createElement("button");
     action.type = "button";
     action.className = "btn paper";
-    action.textContent = t(kind === "failed" ? "queue.retry" : "history.removeSearch");
-    action.addEventListener("click", () => {
-      if (kind === "failed") { void openHistory(); return; }
+    action.textContent = t("queue.retry");
+    action.addEventListener("click", () => void openHistory({ bot: historyBotFilter }));
+    message.append(action);
+  } else if (kind === "emptyBot" && historyBotFilter && historyItems.length > 0) {
+    const showAll = document.createElement("button");
+    showAll.type = "button";
+    showAll.className = "btn paper";
+    showAll.setAttribute("data-testid", "history-empty-show-all");
+    showAll.textContent = t("history.showAll");
+    showAll.addEventListener("click", clearBotFilter);
+    message.append(showAll);
+  } else if (kind === "noMatch") {
+    const clearSearch = document.createElement("button");
+    clearSearch.type = "button";
+    clearSearch.className = "btn paper";
+    clearSearch.textContent = t("history.removeSearch");
+    clearSearch.addEventListener("click", () => {
       const input = $("historySearch") as HTMLInputElement;
       input.value = "";
       input.focus();
       showResults();
     });
-    message.append(action);
+    if (historyBotFilter) {
+      const actions = document.createElement("div");
+      actions.className = "hist-empty-actions";
+      const showAll = document.createElement("button");
+      showAll.type = "button";
+      showAll.className = "btn paper";
+      showAll.setAttribute("data-testid", "history-nomatch-show-all");
+      showAll.textContent = t("history.showAll");
+      showAll.addEventListener("click", clearBotFilter);
+      actions.append(clearSearch, showAll);
+      message.append(actions);
+    } else {
+      message.append(clearSearch);
+    }
   }
   list.replaceChildren(message);
 }
 
 function showResults(): void {
+  syncBotFilterBar();
   const list = $("historyList");
-  const matches = filterHistory(historyItems, ($("historySearch") as HTMLInputElement).value);
+  const scoped = filterHistory(historyItems, "", historyBotFilter);
+  const matches = filterHistory(scoped, ($("historySearch") as HTMLInputElement).value);
   $("historyCount").textContent = t("history.count", { n: matches.length });
   $("historyCount").hidden = !historyItems.length;
-  $("historySearch").parentElement!.hidden = !historyItems.length;
+  $("historySearch").parentElement!.hidden = !scoped.length;
   if (matches.length) {
     renderHistoryList(list, matches, Date.now(), (rec, btn) => void openHistoryDetail(rec, btn), (rec, assets, idx) =>
       openSheetMedia(rec.agent || rec.source, assets, idx),
     );
+  } else if (!historyItems.length) {
+    historyNotice(historyBotFilter ? "emptyBot" : "empty");
+  } else if (!scoped.length && historyBotFilter) {
+    historyNotice("emptyBot");
+  } else {
+    historyNotice("noMatch");
   }
-  else historyNotice(historyItems.length ? "noMatch" : "empty");
   if (list.parentElement) list.parentElement.scrollTop = 0;
 }
 
-export async function openHistory(): Promise<void> {
+export interface OpenHistoryOptions {
+  bot?: string | null;
+}
+
+export async function openHistory(opts?: OpenHistoryOptions): Promise<void> {
   if (!historyBackdrop) return;
   agentReturnCallback = null;
+  const nextBot = opts?.bot?.trim() ? opts.bot.trim() : null;
+  historyBotFilter = nextBot;
   closeHistoryDetail({ restoreFocus: false });
   const generation = ++request;
   const input = $("historySearch") as HTMLInputElement;
   input.value = "";
   input.disabled = true;
   historyItems = [];
+  syncBotFilterBar();
   if (historyBackdrop.hidden) showSheet(historyBackdrop);
   input.parentElement!.hidden = true;
+  $("historyCount").textContent = "";
   $("historyCount").hidden = true;
   historyNotice("busy");
   try {
@@ -226,7 +347,7 @@ export async function openHistory(): Promise<void> {
 }
 
 let update = 0;
-/** Refresh just the changing rows. Keep query, keyboard focus and scroll position. */
+/** Refresh just the changing rows. Keep query, bot filter, keyboard focus and scroll position. */
 export async function updateHistoryReceipts(): Promise<void> {
   if (!historyBackdrop || historyBackdrop.hidden || !historyItems.some(r => r.codexReceipt)) return;
   const version = ++update, generation = request;
@@ -236,7 +357,7 @@ export async function updateHistoryReceipts(): Promise<void> {
     const latest = new Map(items.map(row => [row.id, row.codexReceipt]));
     const list = $("historyList");
     const search = ($("historySearch") as HTMLInputElement).value;
-    const before = filterHistory(historyItems, search);
+    const before = filterHistory(historyItems, search, historyBotFilter);
     for (const [index, row] of before.entries()) {
       const r = latest.get(row.id);
       if (!r || JSON.stringify(row.codexReceipt) === JSON.stringify(r)) continue;
@@ -247,7 +368,7 @@ export async function updateHistoryReceipts(): Promise<void> {
       const r = latest.get(row.id);
       if (r) row.codexReceipt = r;
     }
-    if (filterHistory(historyItems, search).length !== before.length) showResults();
+    if (filterHistory(historyItems, search, historyBotFilter).length !== before.length) showResults();
   } catch { /* Keep the last confirmed receipt. Reconnect will refresh it. */ }
 }
 
@@ -261,6 +382,8 @@ export async function openAgentHistoryDetail(record: HistoryRecord, onReturn: ()
     onReturn();
     return;
   }
+  historyBotFilter = null;
+  syncBotFilterBar();
   agentReturnCallback = onReturn;
   const sheet = document.getElementById("historySheet");
   const listView = document.getElementById("historyListView");
@@ -274,6 +397,7 @@ export async function openAgentHistoryDetail(record: HistoryRecord, onReturn: ()
 
 export interface HistorySheetOptions {
   openMedia?: (agent: string, assets: MediaAsset[], startIndex: number, onClosed: () => void) => void;
+  getFilterBot?: () => string | null;
 }
 
 /**
@@ -300,7 +424,8 @@ export function initHistorySheet(opts: HistorySheetOptions = {}): HTMLElement {
   historyBackdrop = registerSheet($("historyBackdrop"));
   sheetOpenMedia = opts.openMedia;
   $("historySearch").addEventListener("input", showResults);
-  $("qzHistory").addEventListener("click", () => void openHistory());
+  document.getElementById("historyBotFilterClear")?.addEventListener("click", clearBotFilter);
+  $("qzHistory").addEventListener("click", () => void openHistory({ bot: opts.getFilterBot?.() ?? null }));
   $("historyClose").addEventListener("click", () => hideSheet(historyBackdrop!));
   initHistoryDetailControls(
     () => hideSheet(historyBackdrop!),
@@ -314,6 +439,8 @@ export function initHistorySheet(opts: HistorySheetOptions = {}): HTMLElement {
   bindBackdropDismiss(historyBackdrop, () => hideSheet(historyBackdrop!));
   onSheetHidden(() => {
     if (historyBackdrop?.hidden) {
+      historyBotFilter = null;
+      syncBotFilterBar();
       closeHistoryDetail({ restoreFocus: false });
       if (agentReturnCallback) {
         const cb = agentReturnCallback;

@@ -1,0 +1,232 @@
+/* =========================================================================
+   SHEET PULL-TO-DISMISS EXPANSION & BOT-FILTERED ANSWER HISTORY
+   - #historySheet top grab pill + mobile pull handles (list & detail views)
+   - #agentSessionSheet mobile pull handles (.cs-grab / .cs-head)
+   - Plain-text preview mobile pull handles (#chatTextPreview / #historyTextPreview)
+   - Bot-scoped answer history filter bar + Queue Zero button text wrapping
+   - Continuous curvature corners, 0px sharp on 8-Bit & Terminal,
+     -webkit-tap-highlight-color: transparent, >= 44px tap targets,
+     0px horizontal overflow, WCAG AA >= 4.5:1 across all 26 themes.
+   ========================================================================= */
+
+@media (max-width: 899px) {
+  #historySheet {
+    padding-top: 10px;
+    gap: 10px;
+  }
+
+  #historySheet > .dr-grip,
+  #historySheet .hist-list-view > .dr-head,
+  #historySheet .hist-detail-view > .hd-head,
+  #agentSessionSheet > .cs-grab,
+  #agentSessionSheet > .cs-head,
+  #chatTextPreview .chat-text-grip,
+  #chatTextPreview .chat-text-head,
+  #historyTextPreview .chat-text-grip,
+  #historyTextPreview .chat-text-head {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :is(#chatTextPreview, #historyTextPreview) .chat-text-grip {
+    position: relative;
+    margin: 8px auto 0;
+  }
+
+  :is(#chatTextPreview, #historyTextPreview) .chat-text-grip::after {
+    content: "";
+    position: absolute;
+    inset: -8px -28px;
+  }
+
+  #agentSessionSheet > .cs-grab {
+    position: relative;
+  }
+
+  #agentSessionSheet > .cs-grab::after {
+    content: "";
+    position: absolute;
+    inset: -8px -28px;
+  }
+}
+
+@media (min-width: 900px) {
+  #historySheet > .dr-grip,
+  :is(#chatTextPreview, #historyTextPreview) .chat-text-grip {
+    display: none;
+  }
+}
+
+/* Prevent flex-shrink clipping on #agentSessionSheet section labels & rows when list overflows */
+#agentSessionSheet :is(.cs-label, .cs-row, .cs-closed) {
+  flex: none;
+}
+
+/* Hide underlying #historySheet grip when #historyTextPreview covers the sheet */
+#historySheet:has(#historyTextPreview:not([hidden])) > .dr-grip {
+  visibility: hidden;
+}
+
+#historySheet .chat-text-preview {
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+/* Ensure crisp AA contrast on active-work item number in Dark & Light modes */
+#queueZero .qz-work-num {
+  color: var(--ink-secondary);
+}
+
+#historySheet > .dr-grip,
+#historySheet .hist-bot-filter,
+#historySheet .hist-bot-filter *,
+#historySheet .hist-empty-actions,
+#historySheet .hist-empty-actions *,
+#queueZero #qzHistory {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+/* Bot-scoped filter bar inside #historyListView */
+#historySheet .hist-bot-filter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--panel-line, var(--border));
+  border-radius: calc(var(--r-opt, 12px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--panel-well, var(--sheet-well-bg));
+  color: var(--panel-ink, var(--ink-primary));
+}
+
+#historySheet .hist-bot-filter[hidden] {
+  display: none;
+}
+
+#historySheet .hist-bot-filter-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+#historySheet .hist-bot-filter-av {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+#historySheet .hist-bot-filter-av[hidden] {
+  display: none;
+}
+
+#historySheet .hist-bot-filter-av .bot-av-hist {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  corner-shape: round;
+  flex: none;
+  object-fit: cover;
+}
+
+#historySheet .hist-bot-filter-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 560 calc(12.5px * var(--font-scale))/1.35 var(--panel-type);
+  color: var(--panel-ink, var(--ink-primary));
+}
+
+#historySheet .hist-bot-filter-clear {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink, var(--ink-primary)) 18%, transparent);
+  border-radius: calc(var(--r-opt, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--panel-ink, var(--ink-primary));
+  font: 560 calc(12px * var(--font-scale))/1.2 var(--panel-type);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+#historySheet .hist-bot-filter-clear .line-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+#historySheet .hist-bot-filter-clear:focus-visible {
+  outline: 2px solid var(--panel-ink, var(--ink-primary));
+  outline-offset: 2px;
+}
+
+#historySheet .hist-bot-filter-clear:active {
+  background: color-mix(in srgb, var(--panel-ink, var(--ink-primary)) 12%, var(--sheet-bg));
+}
+
+@media (hover: hover) {
+  #historySheet .hist-bot-filter-clear:hover {
+    background: color-mix(in srgb, var(--panel-ink, var(--ink-primary)) 7%, var(--sheet-bg));
+  }
+}
+
+/* Empty-state action row when both Clear search and Show all are offered */
+#historySheet .hist-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+/* Prevent long bot display names on Queue Zero's history button from overflowing */
+#queueZero #qzHistory {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+/* Sharp 0px corners on 8-Bit & Terminal retro themes */
+html:is([data-design="eight"], [data-design="terminal"]) body :is(
+  #historySheet .dr-grip,
+  #historySheet .hist-bot-filter,
+  #historySheet .hist-bot-filter-clear,
+  #chatTextPreview .chat-text-grip,
+  #historyTextPreview .chat-text-grip
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Reduced motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  #historySheet .hist-bot-filter-clear {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] #historySheet .hist-bot-filter-clear {
+  transition: none;
+}

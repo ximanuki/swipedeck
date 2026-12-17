@@ -408,6 +408,7 @@
   <div class="chat-swipe-hint" id="agentSwipeHint" data-testid="agent-swipe-hint" aria-live="polite" hidden></div>
   <div id="chatTextPreview" class="chat-text-preview" data-testid="chat-text-preview" role="dialog" aria-modal="true" aria-labelledby="chatTextTitle" hidden>
     <div class="chat-text-card">
+      <div class="dr-grip chat-text-grip" aria-hidden="true"></div>
       <header class="chat-text-head">
         <div class="chat-text-meta">
           <span class="chat-text-badge" id="chatTextBadge">TXT</span>
@@ -1053,17 +1054,28 @@
 
 <div class="sheet-backdrop" id="historyBackdrop" hidden>
   <section class="cv-sheet history-sheet" id="historySheet" data-testid="history-sheet" data-view="list" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <div class="dr-grip" aria-hidden="true"></div>
     <div class="hist-list-view" id="historyListView" data-testid="history-list-view">
       <header class="dr-head">
         <h2 id="historyTitle" data-i18n="history.title">回答履歴</h2>
         <span id="historyCount" role="status" hidden></span>
         <button type="button" class="btn paper sm" id="historyClose" data-testid="history-close-btn" aria-label="閉じる" data-i18n="drawer.close" data-i18n-aria="html.historyClose">閉じる</button>
       </header>
+      <div class="hist-bot-filter" id="historyBotFilter" data-testid="history-bot-filter" role="region" aria-label="ボット絞り込み" data-i18n-aria="history.botFilterAria" hidden>
+        <span class="hist-bot-filter-info" id="historyBotFilterInfo">
+          <span class="hist-bot-filter-av" id="historyBotFilterAv" aria-hidden="true"></span>
+          <span class="hist-bot-filter-label" id="historyBotFilterLabel" data-testid="history-bot-filter-label"></span>
+        </span>
+        <button type="button" class="hist-bot-filter-clear" id="historyBotFilterClear" data-testid="history-bot-filter-clear">
+          <span data-i18n="history.showAll">すべて表示</span>
+          <span data-icon="close" aria-hidden="true"></span>
+        </button>
+      </div>
       <label class="nav-find">
         <span data-icon="search"></span>
         <input type="search" id="historySearch" aria-controls="historyList" maxlength="120" autocomplete="off" spellcheck="false" data-i18n-placeholder="history.search" data-i18n-aria="history.search" placeholder="直近100件から検索" aria-label="直近100件から検索" />
       </label>
-      <div class="cv-sheet-body">
+      <div class="cv-sheet-body" id="historyListBody">
         <ul class="hist-list" id="historyList" data-testid="history-list"></ul>
       </div>
     </div>
@@ -1081,6 +1093,7 @@
     </div>
     <div id="historyTextPreview" class="chat-text-preview" data-testid="history-text-preview" role="dialog" aria-modal="true" aria-labelledby="historyTextTitle" hidden>
       <div class="chat-text-card">
+        <div class="dr-grip chat-text-grip" aria-hidden="true"></div>
         <header class="chat-text-head">
           <div class="chat-text-meta">
             <span class="chat-text-badge" id="historyTextBadge">TXT</span>

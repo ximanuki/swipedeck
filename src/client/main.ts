@@ -731,7 +731,10 @@ const settingsBackdrop = initSettingsSheet({
   },
   onSettingsSync: () => railPrefsUi.render(),
 });
-const historyBackdrop = initHistorySheet({ openMedia: openChatMedia });
+const historyBackdrop = initHistorySheet({
+  openMedia: openChatMedia,
+  getFilterBot: () => state.filterBot,
+});
 initThemeEditor(fx);
 let recentChat: RecentChatRecord | null = (() => {
   try {
