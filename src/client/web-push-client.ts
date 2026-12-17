@@ -61,6 +61,23 @@ export function hasAndroidBridge(w: unknown): boolean {
   return (typeof bridge === "object" && bridge !== null) || typeof bridge === "function";
 }
 
+/** The app's bridge can open its own settings screen (APK 0.5.0+: `openSettings`, where notifications are switched on). */
+export function androidCanOpenSettings(w: unknown): boolean {
+  const bridge = (w as { SwipedeckAndroid?: { openSettings?: unknown } } | null | undefined)?.SwipedeckAndroid;
+  return !!bridge && typeof bridge.openSettings === "function";
+}
+
+/** Opens the Android app's settings screen. False when this is not the app or the app is too old. */
+export function openAndroidAppSettings(w: unknown = typeof window !== "undefined" ? window : undefined): boolean {
+  if (!androidCanOpenSettings(w)) return false;
+  (w as { SwipedeckAndroid: { openSettings: () => void } }).SwipedeckAndroid.openSettings();
+  return true;
+}
+
+export function isAndroid(): boolean {
+  return typeof navigator !== "undefined" && /Android/.test(navigator.userAgent);
+}
+
 export function currentCapabilityEnv(): CapabilityEnv {
   return {
     androidBridge: hasAndroidBridge(typeof window !== "undefined" ? window : undefined),
@@ -79,10 +96,17 @@ function toBytes(encoded: string): Uint8Array<ArrayBuffer> {
 }
 
 export type Note = "checking" | "install" | "demo" | "https" | "setup" | "serverOff" | "denied" | "unsupported"
-  | "pageOnly" | "android" | "renew" | "ready" | "on" | "retry" | "syncError" | "stopping" | "origin" | "full";
+  | "pageOnly" | "android" | "renew" | "ready" | "on" | "retry" | "syncError" | "stopping" | "origin" | "full"
+  // The permission prompt was closed without "Allow" (permission still "default"): the switch stays usable.
+  | "dismissed"
+  // Allowed, but the browser's push service refused to register (e.g. a browser without one): open-tab only.
+  | "pushFailed";
+
+/** States in which a tap can turn the switch on. */
+const TAPPABLE: ReadonlySet<Note> = new Set(["ready", "dismissed"]);
 
 /** States in which a desktop / Android browser falls back to notifications from an open tab only. */
-const PAGE_FALLBACK: ReadonlySet<Note> = new Set(["demo", "https", "setup", "pageOnly", "unsupported"]);
+const PAGE_FALLBACK: ReadonlySet<Note> = new Set(["demo", "https", "setup", "pageOnly", "unsupported", "pushFailed"]);
 
 /** How long to wait for a freshly installed or updated worker to activate. */
 export const WORKER_READY_TIMEOUT_MS = 8000;
@@ -154,6 +178,8 @@ export class WebPushClient {
   /** The running reconcile is a background health probe, not the settings sheet. */
   private background = false;
   private presenceTimer?: ReturnType<typeof setInterval>;
+  /** The push service refused to register in this page's life (a reload tries again). */
+  private pushBroken = false;
   readonly apple: boolean;
 
   constructor(private redraw: () => void, opts: { apple?: boolean } = {}) {
@@ -176,9 +202,26 @@ export class WebPushClient {
   /** Text for the hint under the switch (desktop wording where it differs from the iPhone one). */
   hintKey(): string {
     const revoked = typeof Notification !== "undefined" && Notification.permission === "denied";
-    const state = this.state === "stopping" && revoked ? "stoppingDenied" : this.state;
+    let state: string = this.state === "stopping" && revoked ? "stoppingDenied" : this.state;
+    // An app without `openSettings` cannot open its settings from here: say how to reach them by hand.
+    if (state === "android" && !androidCanOpenSettings(typeof window !== "undefined" ? window : undefined)) state = "androidManual";
+    if (!this.apple && isAndroid() && hasKey(`androidWeb.${state}`)) return `androidWeb.${state}`;
     const desktop = `webPush.${state}`;
     return !this.apple && hasKey(desktop) ? desktop : `phonePush.${state}`;
+  }
+
+  private on(): boolean {
+    const revoked = typeof Notification !== "undefined" && Notification.permission === "denied";
+    return !!this.subscription && !revoked
+      && this.state !== "serverOff" && this.state !== "denied" && this.state !== "origin" && this.state !== "full";
+  }
+
+  /**
+   * The switch cannot be turned on (or off) by a tap right now: app, blocked, needs install, etc.
+   * The row still answers a tap — with the reason and the next step — instead of being a dead control.
+   */
+  get unavailable(): boolean {
+    return !this.busy && this.state !== "checking" && !this.pageFallback && !this.on() && !TAPPABLE.has(this.state);
   }
 
   private rememberStop(value: boolean): void {
@@ -202,12 +245,14 @@ export class WebPushClient {
     // shown) or the server refuses this address or has no free device slot
     // (nothing is enrolled): a lingering browser subscription must not read as ON.
     const revoked = typeof Notification !== "undefined" && Notification.permission === "denied";
-    const on = !!this.subscription && !revoked
-      && this.state !== "serverOff" && this.state !== "denied" && this.state !== "origin" && this.state !== "full";
+    const on = this.on();
     button.setAttribute("aria-checked", String(on));
     label.textContent = on ? "ON" : this.state === "serverOff" ? t("phonePush.serverOffShort")
       : this.state === "retry" || this.state === "checking" ? "—" : "OFF";
-    button.disabled = this.busy || (!on && this.state !== "ready");
+    // Only a running check makes the row inert. An unavailable switch stays focusable and tappable
+    // (aria-disabled), so a tap can say why it does not turn on and what to do next.
+    button.disabled = this.busy || this.state === "checking";
+    button.setAttribute("aria-disabled", String(this.unavailable));
     // A momentary busy state must not flash the "unavailable" look.
     button.setAttribute("aria-busy", String(this.busy));
     button.dataset.pushState = this.state;
@@ -301,6 +346,8 @@ export class WebPushClient {
     if (!sub) {
       this.rememberStop(false);
       storageSet(PUSH_ID_KEY, null);
+      // Keep explaining the failed registration (and keep the open-tab switch the owner turned on).
+      if (this.pushBroken) return "pushFailed";
       // Desktop keeps the open-tab preference when the server has Web Push off (page fallback).
       if (this.apple || this.publicKey) setNotificationPreference(false);
       return this.idleState();
@@ -385,7 +432,7 @@ export class WebPushClient {
   }
 
   async toggle(): Promise<boolean> {
-    if (this.busy || !this.manager || (!this.subscription && this.state !== "ready")) return false;
+    if (this.busy || !this.manager || (!this.subscription && !TAPPABLE.has(this.state))) return false;
     this.busy = true;
     this.redraw();
     try {
@@ -395,7 +442,19 @@ export class WebPushClient {
       }
       // Calling subscribe directly in the tap handler preserves the user activation (iOS requires it;
       // Chrome asks for notification permission here as well).
-      const sub = await this.manager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(this.publicKey) });
+      let sub: PushSubscription;
+      try {
+        sub = await this.manager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(this.publicKey) });
+      } catch (e) {
+        // Notifications are allowed, yet the browser could not register with its push service
+        // ("AbortError: Registration failed - push service not available"). Nothing the owner does
+        // on this page fixes that: say so, and keep notifications while the tab is open instead.
+        if (!(e instanceof DOMException) || e.name === "NotAllowedError" || Notification.permission !== "granted") throw e;
+        this.pushBroken = true;
+        if (!this.apple) setNotificationPreference(true);
+        this.state = "pushFailed";
+        return false;
+      }
       this.subscription = sub;
       try {
         await this.save(sub, true);
@@ -411,11 +470,18 @@ export class WebPushClient {
       this.state = "on";
       return true;
     } catch (e) {
-      this.state = this.failure(e);
+      this.state = this.dismissed(e) ? "dismissed" : this.failure(e);
       return false;
     } finally {
       this.finish();
     }
+  }
+
+  /** subscribe() refused because the prompt was closed without an answer (not blocked, not a network error). */
+  private dismissed(error: unknown): boolean {
+    return !this.subscription && !this.stopping
+      && typeof Notification !== "undefined" && Notification.permission === "default"
+      && error instanceof DOMException && error.name === "NotAllowedError";
   }
 
   /** Settings "send a test notification": only to this device's own enrollment. */

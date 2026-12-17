@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setToken } from "../../src/client/api";
-import { hasAndroidBridge, notifyCapability, PUSH_ID_KEY, WebPushClient, type CapabilityEnv } from "../../src/client/web-push-client";
+import { androidCanOpenSettings, hasAndroidBridge, notifyCapability, openAndroidAppSettings, PUSH_ID_KEY, WebPushClient, type CapabilityEnv } from "../../src/client/web-push-client";
 import { buildDeliveries } from "../../src/server/notify/hub";
 import { cardOpenPath, chatOpenPath } from "../../src/shared/notify";
 
@@ -217,6 +217,23 @@ describe("capability routing (AC-C6)", () => {
     expect(notifyCapability({ ...base, pushManager: false })).toBe("page-only");
     expect(notifyCapability({ ...base, notification: false })).toBe("unsupported");
     expect(notifyCapability({ ...base, serviceWorker: false })).toBe("unsupported");
+  });
+});
+
+describe("Android app: the way to its own notification setting (#411 owner report)", () => {
+  test("only a bridge with openSettings can open the app's settings screen", () => {
+    expect(androidCanOpenSettings({ SwipedeckAndroid: { setThemeMode() {}, openSettings() {} } })).toBe(true);
+    expect(androidCanOpenSettings({ SwipedeckAndroid: { setThemeMode() {} } })).toBe(false);
+    expect(androidCanOpenSettings({ SwipedeckAndroid: { openSettings: "x" } })).toBe(false);
+    expect(androidCanOpenSettings({})).toBe(false);
+    expect(androidCanOpenSettings(undefined)).toBe(false);
+  });
+  test("openAndroidAppSettings calls the bridge once, and reports an older app", () => {
+    let calls = 0;
+    expect(openAndroidAppSettings({ SwipedeckAndroid: { openSettings: () => { calls++; } } })).toBe(true);
+    expect(calls).toBe(1);
+    expect(openAndroidAppSettings({ SwipedeckAndroid: { setThemeMode() {} } })).toBe(false);
+    expect(openAndroidAppSettings({})).toBe(false);
   });
 });
 

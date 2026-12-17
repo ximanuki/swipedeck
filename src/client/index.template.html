@@ -775,16 +775,17 @@
           <button type="button" class="st-seg-btn" role="radio" data-lang-opt="en" data-testid="lang-opt-en" aria-checked="false" data-i18n="settings.languageEn">English</button>
         </div>
           </div>
-        <button type="button" class="st-item st-item-btn" id="settingsNotify" data-testid="settings-notify-toggle" role="switch" aria-checked="false" aria-label="新着通知" data-i18n-aria="settings.notifyAria"><span data-icon="bell"></span>
-          <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span><span class="st-badge-exp" id="phonePushBadge" data-testid="phone-push-badge" data-i18n="phonePush.badge" hidden>実験的</span></span>
-          <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
-        </button>
         <button type="button" class="st-item st-item-btn" id="settingsQuestionGate" hidden data-testid="settings-question-gate" role="switch" aria-checked="true" aria-label="質問の自動チェック" data-i18n-aria="settings.questionGate"><span data-icon="inbox"></span>
           <span class="st-item-left st-gate-text"><span class="st-item-title" data-i18n="settings.questionGate">質問の自動チェック</span><span class="st-gate-hint" id="settingsQuestionGateHint"></span></span>
           <span class="st-switch-wrap"><span class="st-switch-state" id="settingsQuestionGateLabel">ON</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
         </button>
+        <button type="button" class="st-item st-item-btn" id="settingsNotify" data-testid="settings-notify-toggle" role="switch" aria-checked="false" aria-label="新着通知" data-i18n-aria="settings.notifyAria"><span data-icon="bell"></span>
+          <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span><span class="st-badge-exp" id="phonePushBadge" data-testid="phone-push-badge" data-i18n="phonePush.badge" hidden>実験的</span></span>
+          <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
+        </button>
         </div>
         <p id="phonePushHint" role="status" hidden></p>
+        <button type="button" id="notifyOpenApp" data-testid="notify-open-app" data-i18n="webPush.openApp" hidden>アプリの通知設定を開く</button>
         <button type="button" id="phonePushForget" data-testid="phone-push-forget" data-i18n="phonePush.forget" hidden>この端末の登録を解除</button>
         <button type="button" id="pushTest" data-testid="push-test" data-i18n="webPush.test" hidden>この端末に試験通知を送る</button>
       </section>

@@ -325,7 +325,7 @@ try {
     await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
     await page.waitForSelector("body[data-ready]");
     await openSettings(page);
-    await hint(page, "許可されていません");
+    await hint(page, "ブロックされています");
     assert.equal((await switchState(page)).checked, "false");
     assert.equal(app.webPush!.size, 0);
     await ctx.close();

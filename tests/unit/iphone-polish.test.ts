@@ -91,7 +91,8 @@ describe("Web Push device limit (R3 P2-1)", () => {
       alerts.sync(button as unknown as HTMLButtonElement, label as unknown as HTMLElement,
         { hidden: false, textContent: "" } as unknown as HTMLElement,
         { hidden: false, disabled: false } as unknown as HTMLButtonElement);
-      return { state: button.dataset.pushState, checked: attrs["aria-checked"], disabled: button.disabled, label: label.textContent };
+      // "disabled" = the switch cannot be turned on: inert while checking, or aria-disabled (a tap explains why).
+      return { state: button.dataset.pushState, checked: attrs["aria-checked"], disabled: button.disabled || attrs["aria-disabled"] === "true", label: label.textContent };
     };
     const refuse = () => answers.push(Response.json({ ok: false, code: "too_many_devices" }, { status: 409 }));
     return { alerts, view, refuse, unsubscribed: () => unsubscribed };
