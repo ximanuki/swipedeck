@@ -545,8 +545,15 @@ describe("direct agent messages",()=>{
     const inbox=new InboxChats(app.inbox!, new ChatLog(null),()=>now);
     inbox.handle({agent,action:"poll",channelId:"channel-988"});
     expect(inbox.addBots([])[0]?.name).toBe(agent);
+    expect(inbox.addBots([])[0]?.offline).toBe(false);
+    expect(inbox.list(agent)[0]?.channel.connected).toBe(true);
     now=91_000;
-    expect(inbox.list(agent)).toEqual([]);
+    // U4: persistent registration stays open for offline sends, while 90s live status flips offline.
+    expect(inbox.list(agent)).toHaveLength(1);
+    expect(inbox.list(agent)[0]?.channel.connected).toBe(false);
+    expect(inbox.list(agent)[0]?.channel.state).toBe("open");
+    expect(inbox.addBots([])[0]?.offline).toBe(true);
+    expect(inbox.addBots([])[0]?.chats).toBe(0);
     app.inbox?.dispose();
   });
 

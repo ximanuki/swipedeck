@@ -54,6 +54,7 @@ export interface SessionSelectContext {
 export interface SessionSwitcherOptions {
   els: SessionSwitcherElements;
   onSelect: (channelKey: string, ctx: SessionSelectContext) => void;
+  onDeleteChannel?: (channelKey: string) => Promise<boolean>;
   onToast?: (message: string) => void;
   onBeforeOpen?: () => void;
   haptic?: () => void;
@@ -227,6 +228,19 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       selectChannel(liveItem, false);
     });
 
+    if (liveItem.channel.removable && !liveItem.isClosed && opts.onDeleteChannel) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "is-danger-ghost";
+      delBtn.setAttribute("data-testid", "session-title-delete");
+      delBtn.append(icon("trash"), document.createTextNode(t("chat.switcher.deleteChannel")));
+      delBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openDeleteConfirm(liveItem, liveBtn);
+      });
+      acts.append(delBtn);
+    }
     acts.append(copyBtn, openBtn);
     pop.append(small, p, acts);
     els.sheet.append(dim, pop);
@@ -254,6 +268,84 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     return true;
   };
 
+  const openDeleteConfirm = (item: SessionViewItem, rowBtn: HTMLButtonElement): boolean => {
+    if (!els.sheet.open || !opts.onDeleteChannel) return false;
+    const liveBtn = rowBtn.isConnected ? rowBtn : findConnectedRow(item.channel.key);
+    const liveItem = model?.byKey.get(item.channel.key) ?? item;
+    closePopover(false);
+    activePopKey = liveItem.channel.key;
+    popReturnBtn = liveBtn;
+    liveBtn?.classList.add("is-pressed");
+
+    const dim = document.createElement("div");
+    dim.className = "cs-dim";
+    dim.setAttribute("data-testid", "session-delete-dim");
+    dim.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      closePopover(true);
+    });
+
+    const pop = document.createElement("div");
+    pop.className = "cs-pop cs-del-pop";
+    pop.setAttribute("role", "alertdialog");
+    pop.setAttribute("aria-modal", "true");
+    pop.setAttribute("aria-label", t("chat.switcher.deleteTitle"));
+    pop.setAttribute("data-testid", "session-delete-popover");
+
+    const titleEl = document.createElement("small");
+    titleEl.className = "cs-del-title";
+    titleEl.textContent = t("chat.switcher.deleteTitle");
+
+    const bodyEl = document.createElement("p");
+    bodyEl.className = "cs-del-body";
+    bodyEl.textContent = t("chat.switcher.deleteBody", { title: liveItem.short.title });
+
+    const acts = document.createElement("div");
+    acts.className = "cs-pop-acts";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.setAttribute("data-testid", "session-delete-cancel");
+    cancelBtn.textContent = t("chat.switcher.deleteCancel");
+    cancelBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      closePopover(true);
+    });
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "is-danger";
+    confirmBtn.setAttribute("data-testid", "session-delete-confirm");
+    confirmBtn.append(icon("trash"), document.createTextNode(t("chat.switcher.deleteConfirm")));
+    confirmBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (confirmBtn.disabled) return;
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      void opts.onDeleteChannel!(liveItem.channel.key).then((deleted) => {
+        closePopover(!deleted);
+        if (deleted && (!model || model.openCount <= 0)) close(false);
+      });
+    });
+
+    acts.append(cancelBtn, confirmBtn);
+    pop.append(titleEl, bodyEl, acts);
+    els.sheet.append(dim, pop);
+    popDim = dim;
+    popCard = pop;
+
+    const box = els.sheet.getBoundingClientRect();
+    const popH = pop.offsetHeight || 160;
+    const top = Math.max(12, Math.round((box.height - popH) / 2));
+    pop.style.top = `${top}px`;
+    opts.haptic?.();
+    if (typeof cancelBtn.focus === "function") cancelBtn.focus({ preventScroll: true });
+    return true;
+  };
+
   const buildRow = (item: SessionViewItem, now: number): HTMLButtonElement => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -275,6 +367,8 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     if (item.working) ariaParts.push(t("chat.switcher.working"));
     if (item.isClosed) ariaParts.push(t("chat.switcher.closedTag"));
     else if (item.channel.state === "paused") ariaParts.push(t("rail.status.paused"));
+    else if (item.channel.source === "inbox" && item.channel.connected === false) ariaParts.push(t("chat.disconnected"));
+    else if (item.channel.source === "inbox" && item.channel.connected === true) ariaParts.push(t("chat.connected"));
     btn.setAttribute("aria-label", ariaParts.join(" · "));
 
     // Left status indicator slot (18px fixed column)
@@ -293,6 +387,10 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       const dot = document.createElement("i");
       dot.className = "dot";
       sig.appendChild(dot);
+    } else if (item.channel.source === "inbox" && !item.isClosed) {
+      const connDot = document.createElement("i");
+      connDot.className = item.channel.connected === false ? "offline-dot" : "online-dot";
+      sig.appendChild(connDot);
     }
 
     // Right 2-line column
@@ -321,7 +419,8 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     main.appendChild(l1);
 
     const snippet = item.channel.lastSnippet ?? "";
-    const hasStateTag = item.isClosed || item.channel.state === "paused";
+    const inboxConnState = !item.isClosed && item.channel.source === "inbox" && item.channel.connected !== undefined;
+    const hasStateTag = item.isClosed || item.channel.state === "paused" || inboxConnState;
     const hasLine2 = Boolean(item.rowBadge || item.working || hasStateTag || snippet || item.unreadCount > 0);
     if (hasLine2) {
       const l2 = document.createElement("span");
@@ -347,6 +446,13 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
         pausedEl.className = "cs-state";
         pausedEl.textContent = t("rail.status.paused");
         l2.appendChild(pausedEl);
+      } else if (inboxConnState) {
+        const connEl = document.createElement("span");
+        const isOffline = item.channel.connected === false;
+        connEl.className = isOffline ? "cs-state is-offline" : "cs-state is-online";
+        connEl.setAttribute("data-testid", isOffline ? "session-row-offline" : "session-row-online");
+        connEl.textContent = t(isOffline ? "chat.disconnected" : "chat.connected");
+        l2.appendChild(connEl);
       }
       if (snippet) {
         const snipEl = document.createElement("span");
@@ -408,6 +514,28 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     return btn;
   };
 
+  const buildRowNode = (item: SessionViewItem, now: number): HTMLElement => {
+    const btn = buildRow(item, now);
+    if (!item.channel.removable || item.isClosed || !opts.onDeleteChannel) return btn;
+    const wrap = document.createElement("div");
+    wrap.className = "cs-row-wrap" + (item.isCurrent ? " is-current" : "");
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "cs-row-del";
+    delBtn.dataset.channelKey = item.channel.key;
+    delBtn.setAttribute("data-testid", "session-row-delete");
+    delBtn.setAttribute("aria-label", t("chat.switcher.deleteChannelAria", { title: item.short.title }));
+    delBtn.title = t("chat.switcher.deleteChannel");
+    delBtn.appendChild(icon("trash"));
+    delBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openDeleteConfirm(item, btn);
+    });
+    wrap.append(btn, delBtn);
+    return wrap;
+  };
+
   const paintSheet = () => {
     if (!model || !lastState) return;
     const prevScrollTop = els.sheetList.scrollTop;
@@ -431,7 +559,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     const now = Date.now();
     const frag = document.createDocumentFragment();
     if (model.home) {
-      frag.appendChild(buildRow(model.home, now));
+      frag.appendChild(buildRowNode(model.home, now));
     }
     if (model.recent.length > 0) {
       const label = document.createElement("div");
@@ -441,7 +569,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       label.appendChild(span);
       frag.appendChild(label);
       for (const item of model.recent) {
-        frag.appendChild(buildRow(item, now));
+        frag.appendChild(buildRowNode(item, now));
       }
     }
     if (model.closed.length > 0) {
@@ -556,6 +684,26 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       const st = document.createElement("span");
       st.className = "cs-state-s";
       st.textContent = t("rail.status.paused");
+      topLine.append(sep, st);
+    } else if (cur?.channel.source === "inbox" && cur.channel.connected === false) {
+      const sep = document.createElement("span");
+      sep.className = "cs-dot-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "·";
+      const st = document.createElement("span");
+      st.className = "cs-offline-s";
+      st.setAttribute("data-testid", "agent-dest-offline");
+      st.textContent = t("chat.disconnected");
+      topLine.append(sep, st);
+    } else if (cur?.channel.source === "inbox" && cur.channel.connected === true) {
+      const sep = document.createElement("span");
+      sep.className = "cs-dot-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "·";
+      const st = document.createElement("span");
+      st.className = "cs-online-s";
+      st.setAttribute("data-testid", "agent-dest-online");
+      st.textContent = t("chat.connected");
       topLine.append(sep, st);
     }
 

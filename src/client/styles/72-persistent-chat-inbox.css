@@ -1,0 +1,261 @@
+/* =========================================================================
+   PERSISTENT AGENT CHAT INBOX (Item #421 U4)
+   - 3-stage owner message status indicators for persistent inbox chats:
+     saved (queued) / picked (agent received) / replied (agent replied)
+   - Accurate disconnected/offline banner (sending remains enabled)
+   - Removable persistent conversation rows + 2-step confirmation popover
+   - Strict visual invariants: >= 44x44px tap targets, 0px horizontal overflow,
+     -webkit-tap-highlight-color: transparent, >= 4.5:1 WCAG AA contrast,
+     and 0px sharp corners on 8-Bit & Terminal themes.
+   ========================================================================= */
+
+:where(
+  #agentDialog .thread-stage,
+  #agentDialog .thread-status[data-inbox-offline="true"],
+  #agentSessionSheet .cs-row-wrap,
+  #agentSessionSheet .cs-row-del,
+  #agentSessionSheet .cs-del-pop,
+  #agentSessionSheet .cs-del-pop button
+) {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+/* -------------------------------------------------------------------------
+   1. Three-stage owner delivery indicator (inbox persistent chat)
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 560;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .thread-stage.is-replied {
+  color: var(--cs-accent);
+  font-weight: 650;
+}
+
+#agentDialog .thread-stage-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+#agentDialog .thread-stage-dot.is-saved {
+  border: 1.5px solid var(--ink-secondary);
+  background: transparent;
+}
+
+#agentDialog .thread-stage-dot.is-picked {
+  background: var(--ink-secondary);
+}
+
+#agentDialog .thread-stage-check {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.3;
+  flex: none;
+}
+
+/* -------------------------------------------------------------------------
+   2. Disconnected persistent inbox notice (above destination bar & composer)
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-status[data-inbox-offline="true"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  margin-bottom: 2px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px dashed var(--border-strong);
+  background: var(--chat-low);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+  line-height: 1.45;
+}
+
+#agentDialog .cs-offline-s {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .cs-online-s {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--cs-accent);
+}
+
+/* -------------------------------------------------------------------------
+   3. Session Switcher: connection indicators, removable rows & confirmation
+   ------------------------------------------------------------------------- */
+#agentSessionSheet .cs-sig .offline-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-secondary);
+  background: transparent;
+}
+
+#agentSessionSheet .cs-sig .online-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cs-accent);
+}
+
+#agentSessionSheet .cs-state.is-offline {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+#agentSessionSheet .cs-state.is-online {
+  color: var(--cs-accent);
+  font-weight: 650;
+}
+
+#agentSessionSheet .cs-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+
+#agentSessionSheet .cs-row-wrap.is-current {
+  background: color-mix(in srgb, var(--cs-accent) 13%, var(--sheet-bg));
+}
+
+#agentSessionSheet .cs-row-wrap.is-current .cs-row.is-current {
+  background: transparent;
+}
+
+#agentSessionSheet .cs-row-wrap .cs-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+#agentSessionSheet .cs-row-wrap + .cs-row-wrap::before,
+#agentSessionSheet .cs-row + .cs-row-wrap::before,
+#agentSessionSheet .cs-row-wrap + .cs-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 39px;
+  right: 12px;
+  height: 1px;
+  background: var(--cs-edge);
+}
+
+#agentSessionSheet .cs-row-wrap.is-current::before,
+#agentSessionSheet .cs-row-wrap.is-current + .cs-row-wrap::before,
+#agentSessionSheet .cs-row-wrap.is-current + .cs-row::before {
+  opacity: 0;
+}
+
+#agentSessionSheet .cs-row-del {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  margin-right: 4px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  color: var(--ink-secondary);
+  transition: background-color 140ms var(--cs-ease), color 140ms var(--cs-ease);
+}
+
+#agentSessionSheet .cs-row-del .line-icon {
+  width: 17px;
+  height: 17px;
+}
+
+#agentSessionSheet .cs-row-del:active {
+  background: var(--cs-low);
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-row-del:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  #agentSessionSheet .cs-row-del:hover {
+    background: var(--cs-low);
+    color: var(--ink-primary);
+  }
+}
+
+#agentSessionSheet .cs-del-pop .cs-del-title {
+  color: var(--ink-primary);
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+#agentSessionSheet .cs-del-pop .cs-del-body {
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--ink-secondary);
+}
+
+#agentSessionSheet .cs-pop-acts {
+  flex-wrap: wrap;
+}
+
+#agentSessionSheet .cs-pop-acts .is-danger {
+  background: #B81D13;
+  color: #FFFFFF;
+}
+
+#agentSessionSheet .cs-pop-acts .is-danger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+#agentSessionSheet .cs-pop-acts .is-danger-ghost {
+  color: var(--ink-primary);
+  background: var(--cs-low);
+}
+
+/* -------------------------------------------------------------------------
+   4. Retro 0px sharp corner enforcement (8-Bit & Terminal)
+   ------------------------------------------------------------------------- */
+html:is([data-design="eight"], [data-design="terminal"]) :is(
+  #agentDialog .thread-stage-dot,
+  #agentDialog .thread-status[data-inbox-offline="true"],
+  #agentSessionSheet .cs-sig .offline-dot,
+  #agentSessionSheet .cs-sig .online-dot,
+  #agentSessionSheet .cs-row-wrap,
+  #agentSessionSheet .cs-row-del,
+  #agentSessionSheet .cs-del-pop,
+  #agentSessionSheet .cs-del-pop .cs-pop-acts button
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agentSessionSheet .cs-row-del {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] #agentSessionSheet .cs-row-del {
+  transition: none;
+}
