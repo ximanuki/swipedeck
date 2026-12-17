@@ -6,7 +6,14 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GestureTracker, type EdgeAvailability, type GestureEvent } from "../../src/client/gestures";
-import { bindPointer, decideCardGesture, SCROLL_EDGE_EPS, verticalScrollRoom, type PointerInfo } from "../../src/client/pointer";
+import {
+  bindPointer,
+  COAST_TAP_SUPPRESS_VELOCITY,
+  decideCardGesture,
+  SCROLL_EDGE_EPS,
+  verticalScrollRoom,
+  type PointerInfo,
+} from "../../src/client/pointer";
 import { ROOT } from "./helpers/client-source";
 
 const ALL: EdgeAvailability = { right: true, left: true, up: true, down: true };
@@ -51,12 +58,15 @@ function makeCardHarness(opts: {
     },
   };
 
-  const makeTarget = (extra: { inScroller?: boolean; matches?: string[]; id?: string } = {}) => {
+  const makeTarget = (extra: { inScroller?: boolean; inCard?: boolean; matches?: string[]; id?: string } = {}) => {
     const inScroller = extra.inScroller ?? true;
+    const inCard = extra.inCard ?? true;
     const matches = extra.matches ?? [];
     const node: any = {
       id: extra.id ?? "default",
+      isConnected: true,
       inScroller,
+      inCard,
       closest(sel: string) {
         if (sel === ".card-scroll") return inScroller ? scroller : null;
         for (const m of matches) {
@@ -76,6 +86,15 @@ function makeCardHarness(opts: {
       list.push(fn);
       listeners.set(type, list);
     },
+    removeEventListener(type: string, fn: Listener) {
+      const list = listeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    contains(node: any) {
+      return node === cardEl || node === scroller || node?.inCard === true;
+    },
     setPointerCapture() {},
   };
 
@@ -92,7 +111,7 @@ function makeCardHarness(opts: {
   });
 
   const tracker = new GestureTracker({ edges, zoomable: opts.zoomable ?? false });
-  bindPointer(
+  const unbind = bindPointer(
     cardEl as HTMLElement,
     tracker,
     (ev, downTarget, info) => events.push({ ev, downTarget, info }),
@@ -160,6 +179,7 @@ function makeCardHarness(opts: {
   };
 
   return {
+    cardEl,
     scroller,
     target,
     makeTarget,
@@ -167,6 +187,7 @@ function makeCardHarness(opts: {
     emit,
     emitClick,
     drag,
+    unbind,
     getScrollTop: () => currentScrollTop,
     getAxisLock: () => axisLock,
     getDownCount: () => downCount,
@@ -622,6 +643,271 @@ describe("PR #31 audit regressions (P1-1, P1-2, P1-3, P2-1, P2-2)", () => {
     expect(h.getScrollTop()).toBe(20);
     expect(h.events.some((x) => x.ev.kind === "drag" || x.ev.kind === "commit")).toBe(false);
     expect(h.getEndCount()).toBe(1);
+  });
+
+  test("R2-P1-1: slow momentum decay tail (< 0.15 px/ms) stops coasting on tap WITHOUT suppressing normal tap or click", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCaf = globalThis.cancelAnimationFrame;
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    let cancelled = 0;
+    (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      frames.set(id, cb);
+      return id;
+    };
+    (globalThis as any).cancelAnimationFrame = (id: number) => {
+      if (frames.delete(id)) cancelled += 1;
+    };
+
+    try {
+      const h = makeCardHarness({
+        edges: ALL,
+        scrollHeight: 1600,
+        clientHeight: 580,
+        scrollTop: 50,
+        skip: (t) => !!t.closest("a[href]"),
+        scrollOnly: (t) => !!t.closest("a[href]"),
+      });
+      // Moderate flick: ~0.45 px/ms initial velocity -> decays below 0.15 while still >= 0.04 (tail coasting)
+      h.drag([
+        [206, 520, 0],
+        [206, 495, 40],
+        [206, 470, 80],
+      ]);
+      expect(frames.size).toBe(1);
+
+      // Step frames until velocity has decayed into the micro-tail (< COAST_TAP_SUPPRESS_VELOCITY but still >= 0.04)
+      let now = performance.now();
+      let stepped = 0;
+      let lastDelta = Infinity;
+      while (frames.size === 1 && stepped < 60) {
+        const before = h.getScrollTop();
+        const [id, cb] = [...frames.entries()][0]!;
+        frames.delete(id);
+        now += 16;
+        cb(now);
+        lastDelta = Math.abs(h.getScrollTop() - before);
+        stepped += 1;
+        // 0.15 px/ms * 16ms = 2.4 px/frame; stop once moving < 2.2 px/frame while coastRaf is still active
+        if (lastDelta < COAST_TAP_SUPPRESS_VELOCITY * 16 - 0.2 && frames.size === 1) break;
+      }
+      expect(frames.size).toBe(1);
+      expect(lastDelta).toBeLessThan(COAST_TAP_SUPPRESS_VELOCITY * 16);
+
+      // Tapping an option in the micro-tail stops coasting AND emits a normal tap (never forces double-tap)
+      h.events.length = 0;
+      const optLeft = h.makeTarget({ inScroller: true, id: "opt-left" });
+      h.emit("pointerdown", 206, 500, 500, "touch", 2, { target: optLeft });
+      expect(cancelled).toBe(1);
+      expect(frames.size).toBe(0);
+      h.emit("pointerup", 206, 500, 525, "touch", 2, { target: optLeft });
+      expect(h.events.at(-1)?.ev).toEqual({ kind: "tap" });
+      expect(h.events.at(-1)?.downTarget).toBe(optLeft);
+      expect(h.emitClick(optLeft).prevented).toBe(false);
+
+      // Same check for scrollOnly (.inline-link) during micro-tail: native click is NOT suppressed
+      h.drag([
+        [206, 520, 600],
+        [206, 495, 640],
+        [206, 470, 680],
+      ]);
+      expect(frames.size).toBe(1);
+      now = performance.now();
+      for (let i = 0; i < 30 && frames.size === 1; i++) {
+        const before = h.getScrollTop();
+        const [id, cb] = [...frames.entries()][0]!;
+        frames.delete(id);
+        now += 16;
+        cb(now);
+        if (Math.abs(h.getScrollTop() - before) < COAST_TAP_SUPPRESS_VELOCITY * 16 - 0.2 && frames.size === 1) break;
+      }
+      expect(frames.size).toBe(1);
+      const link = h.makeTarget({ inScroller: true, matches: ["a[href]"], id: "inline-link" });
+      h.emit("pointerdown", 150, 300, 900, "touch", 3, { target: link });
+      expect(frames.size).toBe(0);
+      h.emit("pointerup", 150, 300, 925, "touch", 3, { target: link });
+      expect(h.emitClick(link).prevented).toBe(false);
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCaf;
+    }
+  });
+
+  test("R2-P1-1: external scrollTop mutation immediately terminates coasting and leaves subsequent taps unsuppressed", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCaf = globalThis.cancelAnimationFrame;
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      frames.set(id, cb);
+      return id;
+    };
+    (globalThis as any).cancelAnimationFrame = (id: number) => {
+      frames.delete(id);
+    };
+
+    try {
+      const h = makeCardHarness({
+        edges: ALL,
+        scrollHeight: 1400,
+        clientHeight: 580,
+        scrollTop: 80,
+        skip: (t) => !!t.closest("a[href]"),
+        scrollOnly: (t) => !!t.closest("a[href]"),
+      });
+      // Fast flick launches high-speed coasting
+      h.drag([
+        [206, 560, 0],
+        [206, 490, 18],
+        [206, 420, 36],
+      ]);
+      expect(frames.size).toBe(1);
+      const [id1, cb1] = [...frames.entries()][0]!;
+      frames.delete(id1);
+      cb1(performance.now() + 16);
+      expect(h.getScrollTop()).toBeGreaterThan(220);
+      expect(frames.size).toBe(1);
+
+      // Case A: external scrollTop = 0 detected by next rAF step() -> terminates coasting, scrollTop stays 0
+      h.scroller.scrollTop = 0;
+      const [id2, cb2] = [...frames.entries()][0]!;
+      frames.delete(id2);
+      cb2(performance.now() + 32);
+      expect(frames.size).toBe(0);
+      expect(h.getScrollTop()).toBe(0);
+
+      // Case B: external scrollTop = 0 followed immediately by tap BEFORE next rAF runs -> tap & click succeed
+      h.drag([
+        [206, 560, 200],
+        [206, 490, 218],
+        [206, 420, 236],
+      ]);
+      expect(frames.size).toBe(1);
+      expect(h.getScrollTop()).toBeGreaterThan(100);
+      h.scroller.scrollTop = 0;
+      const link = h.makeTarget({ inScroller: true, matches: ["a[href]"], id: "inline-link" });
+      h.emit("pointerdown", 150, 300, 260, "touch", 2, { target: link });
+      expect(frames.size).toBe(0);
+      h.emit("pointerup", 150, 300, 285, "touch", 2, { target: link });
+      expect(h.emitClick(link).prevented).toBe(false);
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCaf;
+    }
+  });
+
+  test("R2-P1-2: pending press detached by cardEl.replaceChildren() releases cleanly via window capture, pointerdown failsafe, and window blur", () => {
+    const origWindow = (globalThis as any).window;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCaf = globalThis.cancelAnimationFrame;
+    const winListeners = new Map<string, Array<{ fn: Listener; capture: boolean }>>();
+    const mockWin = {
+      addEventListener(type: string, fn: Listener, capture = false) {
+        const list = winListeners.get(type) ?? [];
+        list.push({ fn, capture: Boolean(capture) });
+        winListeners.set(type, list);
+      },
+      removeEventListener(type: string, fn: Listener, capture = false) {
+        const list = winListeners.get(type);
+        if (!list) return;
+        const idx = list.findIndex((item) => item.fn === fn && item.capture === Boolean(capture));
+        if (idx >= 0) list.splice(idx, 1);
+      },
+    };
+    const emitWin = (type: string, ev: any = {}) => {
+      for (const { fn } of [...(winListeners.get(type) ?? [])]) fn(ev);
+    };
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    (globalThis as any).window = mockWin;
+    (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      frames.set(id, cb);
+      return id;
+    };
+    (globalThis as any).cancelAnimationFrame = (id: number) => {
+      frames.delete(id);
+    };
+
+    try {
+      const h = makeCardHarness({ edges: ALL, scrollHeight: 1162, clientHeight: 580, scrollTop: 0 });
+      const oldOpt = h.makeTarget({ inScroller: true, id: "old-opt" });
+      const outside = h.makeTarget({ inScroller: false, inCard: false, id: "outside-header" });
+
+      // 1. Finger 1 starts pending press on oldOpt; in-flight sync runs cardEl.replaceChildren() (detaches oldOpt & scroller)
+      h.emit("pointerdown", 200, 700, 0, "touch", 1, { target: oldOpt });
+      expect(h.getDownCount()).toBe(1);
+      oldOpt.isConnected = false;
+      h.scroller.isConnected = false;
+
+      // Finger 1 moves off-card to (15, 15) and lifts -> window capture pointerup catches it without committing or deadlocking
+      emitWin("pointerup", { pointerId: 1, pointerType: "touch", button: 0, clientX: 15, clientY: 15, timeStamp: 120, target: outside });
+      expect(h.events.some((x) => x.ev.kind === "commit" || x.ev.kind === "tap")).toBe(false);
+      expect(h.getEndCount()).toBe(1);
+
+      // Reconnect fresh scroller/opt after rebuild -> subsequent tap & right swipe both succeed cleanly
+      h.scroller.isConnected = true;
+      const newOpt = h.makeTarget({ inScroller: true, id: "new-opt" });
+      h.events.length = 0;
+      h.emit("pointerdown", 200, 700, 200, "touch", 2, { target: newOpt });
+      h.emit("pointerup", 200, 700, 230, "touch", 2, { target: newOpt });
+      expect(h.events.at(-1)?.ev).toEqual({ kind: "tap" });
+      expect(h.events.at(-1)?.downTarget).toBe(newOpt);
+      expect(h.getEndCount()).toBe(2);
+
+      h.events.length = 0;
+      h.drag(
+        [
+          [160, 460, 300],
+          [220, 462, 320],
+          [304, 464, 350],
+        ],
+        "touch",
+        3,
+        { target: newOpt },
+      );
+      expect(h.events.at(-1)?.ev).toMatchObject({ kind: "commit", dir: "right" });
+      expect(h.getEndCount()).toBe(3);
+
+      // 2. Failsafe: even if pointerup never arrived after detachment, next pointerdown prunes stale disconnected pointer
+      const staleOpt = h.makeTarget({ inScroller: true, id: "stale-opt" });
+      h.emit("pointerdown", 200, 700, 400, "touch", 4, { target: staleOpt });
+      staleOpt.isConnected = false;
+      h.events.length = 0;
+      h.emit("pointerdown", 200, 700, 460, "touch", 5, { target: newOpt });
+      h.emit("pointerup", 200, 700, 490, "touch", 5, { target: newOpt });
+      expect(h.events.at(-1)?.ev).toEqual({ kind: "tap" });
+      expect(h.events.at(-1)?.downTarget).toBe(newOpt);
+
+      // 3. window blur cancels active press AND active momentum coasting
+      h.drag(
+        [
+          [206, 560, 600],
+          [206, 490, 618],
+          [206, 420, 636],
+        ],
+        "touch",
+        6,
+        { target: newOpt },
+      );
+      expect(frames.size).toBe(1);
+      h.emit("pointerdown", 200, 700, 700, "touch", 7, { target: newOpt });
+      const endsBeforeBlur = h.getEndCount();
+      emitWin("blur", {});
+      expect(frames.size).toBe(0);
+      expect(h.getEndCount()).toBe(endsBeforeBlur + 1);
+
+      // 4. unbind() removes all window listeners cleanly
+      expect((winListeners.get("pointerup")?.length ?? 0) + (winListeners.get("pointercancel")?.length ?? 0) + (winListeners.get("blur")?.length ?? 0)).toBe(3);
+      h.unbind();
+      expect((winListeners.get("pointerup")?.length ?? 0) + (winListeners.get("pointercancel")?.length ?? 0) + (winListeners.get("blur")?.length ?? 0)).toBe(0);
+    } finally {
+      (globalThis as any).window = origWindow;
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCaf;
+    }
   });
 });
 

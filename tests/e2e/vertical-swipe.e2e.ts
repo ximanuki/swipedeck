@@ -351,6 +351,24 @@ async function getScrollMetrics(page: Page) {
   });
 }
 
+async function waitForScrollSettle(page: Page, timeoutMs = 1500): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  let prev = (await getScrollMetrics(page)).scrollTop;
+  let stable = 0;
+  while (Date.now() < deadline) {
+    await sleep(50);
+    const cur = (await getScrollMetrics(page)).scrollTop;
+    if (Math.abs(cur - prev) < 0.2) {
+      stable += 1;
+      if (stable >= 2) return cur;
+    } else {
+      stable = 0;
+      prev = cur;
+    }
+  }
+  return prev;
+}
+
 async function setMode(page: Page, mode: "light" | "dark"): Promise<void> {
   await page.evaluate((m) => {
     (window as unknown as { swipedeckPrefs?: { set: (v: { scheme: string; mode: string }) => void } }).swipedeckPrefs?.set({
@@ -973,7 +991,8 @@ try {
   assert(h1Metrics.scrollTop > 50, `P2-1: vertical drag on .inline-link scrolled .card-scroll (scrollTop=${h1Metrics.scrollTop})`);
   assert.equal(h1Clicks, 0, "P2-1: vertical drag on .inline-link fired 0 spurious clicks");
 
-  // H2. Normal tap on .inline-link fires native click
+  // H2. Normal tap on .inline-link fires native click (after settling from H1 drag)
+  await waitForScrollSettle(page);
   await page.evaluate(() => {
     document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
   });
@@ -998,6 +1017,7 @@ try {
   assert(h3Scroll > 50, `P2-1: vertical drag on .card-link-pill scrolled .card-scroll (scrollTop=${h3Scroll})`);
   assert.equal(h3Clicks, 1, "P2-1: vertical drag on .card-link-pill fired 0 spurious clicks");
 
+  await waitForScrollSettle(page);
   await page.evaluate(() => {
     document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
   });
@@ -1022,6 +1042,7 @@ try {
   assert(linksScrollLeft > 20, `P2-1: .card-links scrolled horizontally (scrollLeft=${linksScrollLeft})`);
 
   // H4. Vertical drag on .code-summary scrolls .card-scroll without toggling <details>; normal tap toggles <details>
+  await waitForScrollSettle(page);
   await page.evaluate(() => {
     document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
   });
@@ -1040,6 +1061,7 @@ try {
   assert(h4Scroll > 50, `P2-1: vertical drag on .code-summary scrolled .card-scroll (scrollTop=${h4Scroll})`);
   assert.equal(detailsOpenAfterDrag, true, "P2-1: vertical drag on .code-summary must NOT toggle <details>");
 
+  await waitForScrollSettle(page);
   await page.evaluate(() => {
     document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
   });
@@ -1054,6 +1076,7 @@ try {
   assert.equal(await page.evaluate(() => (document.querySelector<HTMLDetailsElement>("#card .card-code-block")!).open), true, "P2-1: second normal tap re-opens <details>");
 
   // H5. Vertical drag on short .code-pre (no vertical overflow) scrolls .card-scroll
+  await waitForScrollSettle(page);
   await page.evaluate(() => {
     document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
   });
@@ -1078,7 +1101,7 @@ try {
     shortPreInfo.rect.y + shortPreInfo.rect.height / 2 - 100,
     { steps: 10, stepMs: 16 },
   );
-  await sleep(160);
+  await waitForScrollSettle(page);
   const h5Scroll = (await getScrollMetrics(page)).scrollTop;
   assert(h5Scroll > 50, `P2-1: vertical drag on short .code-pre scrolled .card-scroll (scrollTop=${h5Scroll})`);
 
@@ -1132,6 +1155,181 @@ try {
   });
   assert(tallAfter.scrollTop > 20, `P2-1: tall .code-pre scrolled internally vertically (scrollTop=${tallAfter.scrollTop})`);
   assert(tallAfter.scrollLeft > 20, `P2-1: wide .code-pre scrolled internally horizontally (scrollLeft=${tallAfter.scrollLeft})`);
+
+  // --- I. R2-P1-1 Regression: external scrollTop reset terminates coast & fast coast still suppresses tap ---
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = 0;
+    (window as unknown as { __p21LinkClicks: number }).__p21LinkClicks = 0;
+  });
+  await sleep(80);
+  // I1. Fast downward-scroll flick -> immediately reset sc.scrollTop = 0 -> coast stops & tap on .inline-link fires click cleanly
+  const mRichR2 = await getScrollMetrics(page);
+  const cxRich = mRichR2.rect.x + mRichR2.rect.width / 2;
+  await touchDrag(cdp, cxRich, mRichR2.rect.y + mRichR2.rect.height * 0.72, cxRich, mRichR2.rect.y + mRichR2.rect.height * 0.32, {
+    steps: 4,
+    stepMs: 12,
+  });
+  await sleep(30);
+  assert((await getScrollMetrics(page)).scrollTop > 80, "R2-P1-1(I1): fast flick scrolled longRich");
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#card .card-scroll")!.scrollTop = 0;
+  });
+  await sleep(60);
+  const topAfterReset = (await getScrollMetrics(page)).scrollTop;
+  assert(topAfterReset < 2, `R2-P1-1(I1): external scrollTop=0 stopped coasting (scrollTop=${topAfterReset})`);
+  const inlineBoxI1 = await page.locator("#card a.inline-link").first().boundingBox();
+  assert(inlineBoxI1, "R2-P1-1(I1): .inline-link visible after reset");
+  await touchTap(cdp, inlineBoxI1.x + inlineBoxI1.width / 2, inlineBoxI1.y + inlineBoxI1.height / 2);
+  await sleep(100);
+  const clicksAfterReset = await page.evaluate(() => (window as unknown as { __p21LinkClicks: number }).__p21LinkClicks);
+  assert.equal(clicksAfterReset, 1, `R2-P1-1(I1): tap on .inline-link after external scrollTop=0 fires click (got ${clicksAfterReset})`);
+
+  // I2. High-speed coasting tap on .inline-link STILL suppresses click (R1 P1-2 preserved)
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = 260;
+    (window as unknown as { __p21LinkClicks: number }).__p21LinkClicks = 0;
+  });
+  await sleep(60);
+  // Fast downward finger drag scrolls content UP toward top so .inline-link comes under finger while coasting fast
+  await touchDrag(cdp, cxRich, mRichR2.rect.y + mRichR2.rect.height * 0.35, cxRich, mRichR2.rect.y + mRichR2.rect.height * 0.58, {
+    steps: 3,
+    stepMs: 10,
+  });
+  await sleep(20);
+  const midLinkCoast = await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    const sr = sc.getBoundingClientRect();
+    const link = document.querySelector<HTMLElement>("#card a.inline-link");
+    const r = link?.getBoundingClientRect();
+    return {
+      scrollTop: sc.scrollTop,
+      rect: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null,
+      scTop: sr.top,
+      scBottom: sr.bottom,
+    };
+  });
+  if (midLinkCoast.scrollTop > 10 && midLinkCoast.rect && midLinkCoast.rect.y >= midLinkCoast.scTop + 4 && midLinkCoast.rect.y + midLinkCoast.rect.height <= midLinkCoast.scBottom - 4) {
+    await touchTap(cdp, midLinkCoast.rect.x + midLinkCoast.rect.width / 2, midLinkCoast.rect.y + midLinkCoast.rect.height / 2);
+    await sleep(120);
+    const clicksDuringFastCoast = await page.evaluate(() => (window as unknown as { __p21LinkClicks: number }).__p21LinkClicks);
+    assert.equal(clicksDuringFastCoast, 0, `R2-P1-1(I2): fast coast stop-tap on .inline-link suppresses click (got ${clicksDuringFastCoast})`);
+  }
+
+  // --- J. R2-P1-2 Regression: pending press during in-flight /api/queue -> cardEl.replaceChildren() + release at (15, 15) ---
+  await gotoCard(page, long4.id);
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = sc.scrollHeight;
+  });
+  await sleep(100);
+  // Ensure initial selection is right
+  const rightBoxJ = await page.locator('#card .opt[data-dir="right"]').boundingBox();
+  assert(rightBoxJ, "R2-P1-2: right option visible");
+  await touchTap(cdp, rightBoxJ.x + rightBoxJ.width / 2, rightBoxJ.y + rightBoxJ.height / 2);
+  await sleep(120);
+  assert.equal(
+    await page.evaluate(() => document.querySelector<HTMLElement>("#card .opt.is-selected")?.dataset.dir ?? null),
+    "right",
+    "R2-P1-2: initial selection is right",
+  );
+
+  // Hold the next /api/queue response so we deterministically complete it during pending touch
+  let releaseQueueFetch: (() => void) | null = null;
+  let queueInterceptedResolve: (() => void) | null = null;
+  const queueIntercepted = new Promise<void>((r) => {
+    queueInterceptedResolve = r;
+  });
+  const queueGate = new Promise<void>((r) => {
+    releaseQueueFetch = r;
+  });
+  let interceptedOnce = false;
+  await page.route("**/api/queue*", async (route) => {
+    if (!interceptedOnce) {
+      interceptedOnce = true;
+      queueInterceptedResolve?.();
+      await queueGate;
+    }
+    await route.continue();
+  });
+
+  // Add a fresh card to inbox so the in-flight refresh changes filteredPosition() and triggers cardEl.replaceChildren()
+  inbox.create({
+    title: "R2-P1-2 同期到着テストカード",
+    agent: "ReleaseBot",
+    question: "インフライト同期テスト用の追加カードです。",
+    body: "キュー件数変化を発生させます。",
+    options: [{ label: "確認", recommended: true }, { label: "保留" }],
+  } as any);
+
+  await page.evaluate(() => {
+    const opt = document.querySelector<HTMLElement>('#card .opt[data-dir="left"]');
+    (window as unknown as { __r2p12OldOpt?: HTMLElement | null }).__r2p12OldOpt = opt;
+  });
+  const leftBoxJ = await page.locator('#card .opt[data-dir="left"]').boundingBox();
+  assert(leftBoxJ, "R2-P1-2: left option visible before refresh");
+
+  // Start in-flight /api/queue fetch via refresh button
+  await page.locator("#refreshQueue").click();
+  await queueIntercepted;
+
+  // Put Finger 1 down on .opt[data-dir="left"] (pending mode: no setPointerCapture yet)
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: Math.round(leftBoxJ.x + leftBoxJ.width / 2), y: Math.round(leftBoxJ.y + leftBoxJ.height / 2), id: 1 }],
+  });
+  await sleep(25);
+
+  // Let /api/queue finish while Finger 1 is still down -> cardEl.replaceChildren() detaches old .opt
+  releaseQueueFetch!();
+  await page.waitForFunction(
+    () => (window as unknown as { __r2p12OldOpt?: HTMLElement | null }).__r2p12OldOpt?.isConnected === false,
+    undefined,
+    { timeout: 5000 },
+  );
+  await sleep(30);
+
+  // Move Finger 1 outside #card to (15, 15) and lift (touchEnd)
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: 15, y: 15, id: 1 }],
+  });
+  await sleep(16);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await sleep(120);
+  await page.unroute("**/api/queue*");
+
+  // Card must remain on long4 (no accidental commit on detached off-card release)
+  assert.equal(await currentCardId(page), long4.id, "R2-P1-2: off-card release after replaceChildren must not commit card");
+
+  // 1) Subsequent option tap MUST work (no arb/live deadlock)
+  const leftBoxAfterJ = await page.locator('#card .opt[data-dir="left"]').boundingBox();
+  assert(leftBoxAfterJ, "R2-P1-2: left option visible after rebuild");
+  await touchTap(cdp, leftBoxAfterJ.x + leftBoxAfterJ.width / 2, leftBoxAfterJ.y + leftBoxAfterJ.height / 2);
+  await sleep(120);
+  const selAfterJTap = await page.evaluate(() => document.querySelector<HTMLElement>("#card .opt.is-selected")?.dataset.dir ?? null);
+  assert.equal(selAfterJTap, "left", `R2-P1-2: option tap after replaceChildren + off-card release works (got ${selAfterJTap})`);
+
+  // 2) #dockChat MUST open & close cleanly (pointerPressed must NOT be stuck true)
+  await page.locator("#dockChat").click();
+  await page.waitForFunction(() => (document.getElementById("agentDialog") as HTMLDialogElement | null)?.open === true, undefined, { timeout: 4000 });
+  await page.locator("#agentClose").click();
+  await page.waitForFunction(() => (document.getElementById("agentDialog") as HTMLDialogElement | null)?.open === false, undefined, { timeout: 4000 });
+  await sleep(100);
+
+  // 3) Subsequent +144px right swipe MUST commit card cleanly
+  const m4AfterJ = await getScrollMetrics(page);
+  await touchDrag(
+    cdp,
+    m4AfterJ.rect.x + m4AfterJ.rect.width / 2 - 60,
+    m4AfterJ.rect.y + m4AfterJ.rect.height / 2,
+    m4AfterJ.rect.x + m4AfterJ.rect.width / 2 + 84,
+    m4AfterJ.rect.y + m4AfterJ.rect.height / 2,
+    { steps: 10, stepMs: 14 },
+  );
+  await page.waitForFunction((id) => (document.getElementById("card") as HTMLElement | null)?.dataset.cardId !== id, long4.id, { timeout: 4000 });
+  await undoAndWait(page, long4.id);
 
   await cdp.detach();
   await ctx.close();

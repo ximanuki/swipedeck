@@ -146,44 +146,56 @@ function scrollVelocity(samples: Array<{ y: number; t: number }>, endY: number, 
   return dt > 0 ? (endY - anchor.y) / dt : 0;
 }
 
+/** Minimum velocity (px/ms) to launch momentum coasting and to suppress a stopping tap. */
+export const COAST_TAP_SUPPRESS_VELOCITY = 0.15;
+
 export function bindPointer(
   el: HTMLElement,
   tracker: GestureTracker,
   handle: (ev: GestureEvent, downTarget: HTMLElement | null, info: PointerInfo) => void,
   opts: BindPointerOptions = {},
-): void {
+): () => void {
   const live = new Map<number, LivePointer>();
   /** Arbitrated presses: start point, scroller and active gesture mode. */
   const arb = new Map<number, ArbState>();
   let coastRaf = 0;
   let coastScroller: HTMLElement | null = null;
+  let coastVelocity = 0;
+  let coastExpectedTop = 0;
   let suppressClickUntil = 0;
 
   const armClickSuppression = () => {
     suppressClickUntil = performance.now() + 400;
   };
 
+  const clearCoastState = () => {
+    coastRaf = 0;
+    coastScroller = null;
+    coastVelocity = 0;
+    coastExpectedTop = 0;
+  };
+
   const stopCoast = () => {
     if (coastRaf && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(coastRaf);
     }
-    coastRaf = 0;
-    coastScroller = null;
+    clearCoastState();
   };
 
   const startCoast = (scroller: HTMLElement, velocityY: number) => {
     stopCoast();
-    if (typeof requestAnimationFrame !== "function" || Math.abs(velocityY) < 0.15) return;
+    if (typeof requestAnimationFrame !== "function" || Math.abs(velocityY) < COAST_TAP_SUPPRESS_VELOCITY) return;
     if (!scroller.isConnected) return;
     const initialMax = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     if (velocityY < 0 ? initialMax - scroller.scrollTop < 0.1 : scroller.scrollTop < 0.1) return;
     let v = Math.max(-3.5, Math.min(3.5, velocityY));
     let prevT = performance.now();
     coastScroller = scroller;
+    coastVelocity = v;
+    coastExpectedTop = scroller.scrollTop;
     const step = (now: number) => {
-      if (!scroller.isConnected) {
-        coastRaf = 0;
-        coastScroller = null;
+      if (!scroller.isConnected || Math.abs(scroller.scrollTop - coastExpectedTop) > 1) {
+        clearCoastState();
         return;
       }
       const dt = Math.min(32, Math.max(1, now - prevT));
@@ -191,15 +203,32 @@ export function bindPointer(
       const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       const before = scroller.scrollTop;
       scroller.scrollTop = Math.max(0, Math.min(maxScroll, before - v * dt));
+      coastExpectedTop = scroller.scrollTop;
       v *= Math.pow(0.94, dt / 16);
+      coastVelocity = v;
       if (Math.abs(scroller.scrollTop - before) < 0.1 || Math.abs(v) < 0.04) {
-        coastRaf = 0;
-        coastScroller = null;
+        clearCoastState();
         return;
       }
       coastRaf = requestAnimationFrame(step);
     };
     coastRaf = requestAnimationFrame(step);
+  };
+
+  const isDisconnected = (node: HTMLElement | null | undefined): boolean => node?.isConnected === false;
+
+  const isPointerDisconnected = (id: number): boolean => {
+    const a = arb.get(id);
+    const p = live.get(id);
+    return (a ? isDisconnected(a.target) || isDisconnected(a.scroller) : false) || (p ? isDisconnected(p.target) : false);
+  };
+
+  const isEventTargetInsideEl = (target: EventTarget | null): boolean => {
+    if (!target) return false;
+    if (target === el) return true;
+    if (typeof el.contains !== "function") return false;
+    if (typeof Node !== "undefined" && !(target instanceof Node)) return false;
+    return el.contains(target as Node);
   };
 
   const targetOf = (id: number): HTMLElement | null => arb.get(id)?.target ?? live.get(id)?.target ?? null;
@@ -226,6 +255,45 @@ export function bindPointer(
   };
   const notifyEndIfIdle = () => {
     if (live.size === 0 && arb.size === 0) opts.onEnd?.();
+  };
+
+  const cancelPointer = (id: number, x = 0, y = 0, timeStamp = 0): void => {
+    if (!arb.has(id) && !live.has(id)) return;
+    const target = targetOf(id);
+    const a = endArb(id);
+    if (a?.scrollOnly || a?.mode === "scroll") {
+      live.delete(id);
+      tracker.cancel(id);
+      notifyEndIfIdle();
+      return;
+    }
+    const p = live.get(id);
+    live.delete(id);
+    const info: PointerInfo = {
+      maxTravel: Infinity,
+      durationMs: p && timeStamp ? Math.max(0, timeStamp - p.t) : 0,
+      x,
+      y,
+    };
+    handle(tracker.cancel(id), target, info);
+    notifyEndIfIdle();
+  };
+
+  const pruneDisconnected = (): void => {
+    const staleIds = new Set<number>();
+    for (const [id, a] of arb) {
+      if (isDisconnected(a.target) || isDisconnected(a.scroller)) staleIds.add(id);
+    }
+    for (const [id, p] of live) {
+      if (isDisconnected(p.target)) staleIds.add(id);
+    }
+    for (const id of staleIds) cancelPointer(id);
+  };
+
+  const cancelAll = (): void => {
+    stopCoast();
+    const ids = new Set<number>([...arb.keys(), ...live.keys()]);
+    for (const id of ids) cancelPointer(id);
   };
 
   const applyScrollDelta = (a: ArbState, e: PointerEvent, deltaY: number): void => {
@@ -261,32 +329,27 @@ export function bindPointer(
     );
   };
 
-  el.addEventListener("wheel", stopCoast, { passive: true });
-  el.addEventListener(
-    "keydown",
-    () => {
+  const onKeyDown = () => {
+    suppressClickUntil = 0;
+  };
+  const onClick = (e: MouseEvent) => {
+    if (suppressClickUntil && performance.now() <= suppressClickUntil) {
       suppressClickUntil = 0;
-    },
-    true,
-  );
-  el.addEventListener(
-    "click",
-    (e) => {
-      if (suppressClickUntil && performance.now() <= suppressClickUntil) {
-        suppressClickUntil = 0;
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    },
-    true,
-  );
-
-  el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  const onPointerDown = (e: PointerEvent) => {
     if (isCompareDragging()) return;
+    pruneDisconnected();
     // On non-zoomable surfaces (decision cards), ignore secondary fingers before touching any state.
     if (!tracker.zoomable && (arb.size > 0 || live.size > 0)) return;
     suppressClickUntil = 0;
-    const wasCoasting = coastRaf !== 0 && !!coastScroller?.isConnected;
+    const wasCoasting =
+      coastRaf !== 0 &&
+      !!coastScroller?.isConnected &&
+      Math.abs(coastVelocity) >= COAST_TAP_SUPPRESS_VELOCITY &&
+      Math.abs(coastScroller.scrollTop - coastExpectedTop) <= 1;
     const coastingEl = wasCoasting ? coastScroller : null;
     stopCoast();
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -346,11 +409,15 @@ export function bindPointer(
     }
     live.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, max: 0, target, suppressTap });
     handle(tracker.down(e.pointerId, e.clientX, e.clientY, e.timeStamp), target, infoOf(e, false));
-  });
-  el.addEventListener("pointermove", (e) => {
+  };
+  const onPointerMove = (e: PointerEvent) => {
     if (isCompareDragging()) return;
     const a = arb.get(e.pointerId);
     if (!a && !live.has(e.pointerId)) return;
+    if (isPointerDisconnected(e.pointerId)) {
+      cancelPointer(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+      return;
+    }
     if (a) {
       if (a.scrollOnly) {
         if (a.mode === "pending") {
@@ -448,9 +515,13 @@ export function bindPointer(
     const target = targetOf(e.pointerId);
     const info = infoOf(e, false);
     handle(tracker.move(e.pointerId, e.clientX, e.clientY, e.timeStamp), target, info);
-  });
-  el.addEventListener("pointerup", (e) => {
+  };
+  const onPointerUp = (e: PointerEvent) => {
     if (!arb.has(e.pointerId) && !live.has(e.pointerId)) return;
+    if (isPointerDisconnected(e.pointerId)) {
+      cancelPointer(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+      return;
+    }
     const target = targetOf(e.pointerId);
     const suppressTap = arb.get(e.pointerId)?.suppressTap ?? live.get(e.pointerId)?.suppressTap ?? false;
     const a = endArb(e.pointerId);
@@ -492,19 +563,55 @@ export function bindPointer(
       handle(ev, target, info);
     }
     notifyEndIfIdle();
-  });
-  el.addEventListener("pointercancel", (e) => {
+  };
+  const onPointerCancel = (e: PointerEvent) => {
     if (!arb.has(e.pointerId) && !live.has(e.pointerId)) return;
-    const target = targetOf(e.pointerId);
-    const a = endArb(e.pointerId);
-    if (a?.scrollOnly || a?.mode === "scroll") {
-      notifyEndIfIdle();
-      return;
+    cancelPointer(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+  };
+  const onWindowPointerUp = (e: PointerEvent) => {
+    if (!arb.has(e.pointerId) && !live.has(e.pointerId)) return;
+    if (isPointerDisconnected(e.pointerId) || !isEventTargetInsideEl(e.target)) {
+      cancelPointer(e.pointerId, e.clientX, e.clientY, e.timeStamp);
     }
-    const info = infoOf(e, true);
-    handle(tracker.cancel(e.pointerId), target, { ...info, maxTravel: Infinity });
-    notifyEndIfIdle();
-  });
+  };
+  const onWindowPointerCancel = (e: PointerEvent) => {
+    if (!arb.has(e.pointerId) && !live.has(e.pointerId)) return;
+    cancelPointer(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+  };
+  const onWindowBlur = () => {
+    cancelAll();
+  };
+
+  el.addEventListener("wheel", stopCoast, { passive: true });
+  el.addEventListener("keydown", onKeyDown, true);
+  el.addEventListener("click", onClick, true);
+  el.addEventListener("pointerdown", onPointerDown);
+  el.addEventListener("pointermove", onPointerMove);
+  el.addEventListener("pointerup", onPointerUp);
+  el.addEventListener("pointercancel", onPointerCancel);
+
+  const win = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : null;
+  if (win) {
+    win.addEventListener("pointerup", onWindowPointerUp, true);
+    win.addEventListener("pointercancel", onWindowPointerCancel, true);
+    win.addEventListener("blur", onWindowBlur);
+  }
+
+  return () => {
+    cancelAll();
+    el.removeEventListener("wheel", stopCoast);
+    el.removeEventListener("keydown", onKeyDown, true);
+    el.removeEventListener("click", onClick, true);
+    el.removeEventListener("pointerdown", onPointerDown);
+    el.removeEventListener("pointermove", onPointerMove);
+    el.removeEventListener("pointerup", onPointerUp);
+    el.removeEventListener("pointercancel", onPointerCancel);
+    if (win) {
+      win.removeEventListener("pointerup", onWindowPointerUp, true);
+      win.removeEventListener("pointercancel", onWindowPointerCancel, true);
+      win.removeEventListener("blur", onWindowBlur);
+    }
+  };
 }
 
 /** Enables desktop mouse drag-to-scroll on horizontal media strips while suppressing click after >6px drag. */
