@@ -1,6 +1,9 @@
 // Bot rail beneath the header: ALL + one LED button per bot (needs-you dot, Proposal B orthogonal
 // working rings: self solid arc / background worker satellite dots / additive both, idle / paused),
 // with edge fades while it overflows horizontally. DOM only (createElement / NS).
+// Bots are ordered newest message first (see shared/rail-recent). The order never moves under a
+// finger: it waits while the rail is touched, scrolled or a mouse moves over it, then slides into
+// place, and a tap that starts just after a move opens the bot that was drawn there before it.
 
 import { resolveBotMotion } from "../shared/rail-motion";
 import { agentUnreadCount, type ChatUnreadSummary } from "../shared/chat-unread";
@@ -8,6 +11,16 @@ import { avatarImg, avatarUrl, resolveAgentDisplayName } from "./avatars";
 import { createUnreadBubbleBadge } from "./chat-unread";
 import { $ } from "./dom";
 import { getLocale, t } from "./i18n";
+import {
+  keepShownOrder,
+  orderByNewestMessage,
+  RAIL_LATE_TAP_MS,
+  RAIL_MOVE_MS,
+  RAIL_SEEN_MS,
+  RAIL_SETTLE_MS,
+  sameOrder,
+} from "../shared/rail-recent";
+import { reduced } from "./motion";
 import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
 import type { DeckState } from "./state";
 
@@ -48,18 +61,204 @@ export function updateRailFade(): void {
   ledbar.classList.toggle("fade-r", ledbar.scrollLeft + ledbar.clientWidth < ledbar.scrollWidth - 2 && max > 2);
 }
 
+/** A pointer that never reports its release stops holding the rail after this long. */
+const RAIL_HOLD_MAX_MS = 8000;
+
+type ShownRect = { target: string | null; left: number; right: number; top: number; bottom: number };
+
+/** What the rail is doing with the owner's pointer (one per #ledbar). */
+interface RailGuard {
+  /** A finger or button is down on the rail: nothing is rebuilt, or the tap would be lost. */
+  heldSince: number;
+  /** The order stays as drawn until then (performance.now()). */
+  quietUntil: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  /**
+   * The layout the owner last had time to see, where it sat on screen, and when it stopped being
+   * drawn. A late tap is read against these screen places as they were: a scroll the rail made by
+   * itself afterwards (to keep a filtered bot in view) never shifts them. A scroll the owner makes
+   * drops the record, since they then aim at what they see.
+   */
+  moved: { at: number; rects: ShownRect[] } | null;
+  /** Where a late tap was aimed: a bot name, or null for ALL. */
+  intent: { target: string | null; at: number } | null;
+  /** Clears an aim whose press ended without a click (dragged off the bot). */
+  intentTimer: ReturnType<typeof setTimeout> | null;
+}
+
 // Preserve the running SVG animation and focus across ordinary card renders.
 // A new filter callback can still take ownership without rebuilding its DOM.
-type RailSnapshot = { key: string; filter: (name: string | null) => void; contact?: (agent: string) => void };
+type RailSnapshot = {
+  key: string;
+  filter: (name: string | null) => void;
+  contact?: (agent: string) => void;
+  state?: DeckState;
+  unread?: ChatUnreadSummary;
+  /** Bot names in the order last drawn, and since when (performance.now()). */
+  order: string[];
+  orderSince: number;
+  /** A render was held back and has to run once the rail is quiet. */
+  pending: boolean;
+  guard: RailGuard;
+};
 const railSnapshots = new WeakMap<HTMLElement, RailSnapshot>();
+
+const now = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+
+function guardBusy(guard: RailGuard, at = now()): boolean {
+  if (guard.heldSince > 0 && at - guard.heldSince > RAIL_HOLD_MAX_MS) guard.heldSince = 0;
+  return guard.heldSince > 0 || at < guard.quietUntil;
+}
+
+function flushLater(ledbar: HTMLElement, snapshot: RailSnapshot): void {
+  const guard = snapshot.guard;
+  if (guard.timer) clearTimeout(guard.timer);
+  guard.timer = null;
+  if (!snapshot.pending || guard.heldSince > 0) return;
+  guard.timer = setTimeout(() => {
+    guard.timer = null;
+    if (!snapshot.pending || !snapshot.state) return;
+    if (guardBusy(guard)) { flushLater(ledbar, snapshot); return; }
+    renderLedBar(snapshot.state, snapshot.filter, snapshot.contact, snapshot.unread);
+  }, Math.max(0, guard.quietUntil - now()) + 16);
+}
+
+function shownRects(ledbar: HTMLElement): ShownRect[] {
+  const out: ShownRect[] = [];
+  for (const el of Array.from(ledbar.querySelectorAll<HTMLElement>("button.led"))) {
+    const r = el.getBoundingClientRect();
+    out.push({ target: el.dataset.bot ?? null, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+  }
+  return out;
+}
+
+function installGuard(ledbar: HTMLElement, snapshot: RailSnapshot): void {
+  if (ledbar.dataset.railGuard === "on") return;
+  ledbar.dataset.railGuard = "on";
+  const guard = snapshot.guard;
+  const settle = () => {
+    guard.quietUntil = now() + RAIL_SETTLE_MS;
+    flushLater(ledbar, snapshot);
+  };
+  const release = () => {
+    if (!guard.heldSince) return;
+    guard.heldSince = 0;
+    settle();
+  };
+  const dropIntent = () => {
+    guard.intent = null;
+    if (guard.intentTimer) clearTimeout(guard.intentTimer);
+    guard.intentTimer = null;
+  };
+  ledbar.addEventListener("pointerdown", (e) => {
+    const at = now();
+    guard.heldSince = at;
+    dropIntent();
+    const moved = guard.moved;
+    if (!moved || at - moved.at > RAIL_LATE_TAP_MS) return;
+    // A bot the owner reached by keyboard or a screen reader (its focus ring shows) is pressed on
+    // purpose, wherever it now sits.
+    const pressed = e.target instanceof Element ? e.target.closest("button.led") : null;
+    if (pressed && pressed === document.activeElement && pressed.matches(":focus-visible")) return;
+    // The owner aimed at what was drawn before the move: read the tap against those screen places.
+    const hit = moved.rects.find((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
+    if (hit) guard.intent = { target: hit.target, at };
+  }, { capture: true, passive: true });
+  // Space presses a button on release: hold the rail between the two, as for a finger.
+  let spaceDown = false;
+  ledbar.addEventListener("keydown", (e) => {
+    if (e.key !== " " && e.key !== "Spacebar") return;
+    spaceDown = true;
+    guard.heldSince = guard.heldSince || now();
+  });
+  const releaseSpace = () => {
+    if (!spaceDown) return;
+    spaceDown = false;
+    release();
+  };
+  ledbar.addEventListener("keyup", (e) => {
+    if (e.key !== " " && e.key !== "Spacebar") return;
+    // The button's own click runs on this keyup; draw after it.
+    setTimeout(releaseSpace, 0);
+  });
+  // Focus leaving the rail ends only a Space press. A mouse press in Safari focuses nothing and
+  // drops the old focus, so it must not count as the press ending; its pointerup does that.
+  ledbar.addEventListener("focusout", (e) => {
+    if (!ledbar.contains(e.relatedTarget as Node | null)) releaseSpace();
+  });
+  // The owner scrolling the rail now aims at what they see.
+  ledbar.addEventListener("wheel", () => { guard.moved = null; }, { passive: true });
+  // A mouse moving over the rail is on its way to a bot. A parked one does not hold the order for
+  // ever: the waiting timer checks again before it draws.
+  ledbar.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse") guard.quietUntil = now() + RAIL_SETTLE_MS;
+  }, { passive: true });
+  ledbar.addEventListener("scroll", settle, { passive: true });
+  // The release can land outside the rail; listen where it always arrives.
+  window.addEventListener("pointerup", () => {
+    // A click follows its pointerup at once; an aim left after that belongs to no tap.
+    if (guard.intent) {
+      if (guard.intentTimer) clearTimeout(guard.intentTimer);
+      guard.intentTimer = setTimeout(dropIntent, 300);
+    }
+    release();
+  }, { capture: true, passive: true });
+  window.addEventListener("pointercancel", () => {
+    // A cancelled press is the owner panning the rail: no tap, and they now aim at what they see.
+    dropIntent();
+    guard.moved = null;
+    release();
+  }, { capture: true, passive: true });
+  window.addEventListener("blur", release);
+}
+
+/** Slides each bot from where it was drawn to its new place (skipped when motion is reduced). */
+function slideMoved(ledbar: HTMLElement, before: readonly ShownRect[]): void {
+  if (reduced()) return;
+  const was = new Map(before.map((r) => [r.target ?? "", r.left]));
+  for (const el of Array.from(ledbar.querySelectorAll<HTMLElement>("button.led"))) {
+    if (typeof el.animate !== "function") return;
+    const from = was.get(el.dataset.bot ?? "");
+    const opts: KeyframeAnimationOptions = { duration: RAIL_MOVE_MS, easing: "cubic-bezier(0.2, 0.8, 0.22, 1)" };
+    if (from === undefined) {
+      el.animate([{ opacity: 0 }, { opacity: 1 }], opts);
+      continue;
+    }
+    const dx = from - el.getBoundingClientRect().left;
+    if (Math.abs(dx) > 0.5) el.animate([{ transform: `translateX(${dx}px)` }, { transform: "translateX(0px)" }], opts);
+  }
+}
 
 export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void, contact?: (agent:string) => void, unread?: ChatUnreadSummary): void {
   const ledbar = $("ledbar");
-  const entries = state.botRailEntries();
-  const show = state.shouldShowBotRail();
-  const snapshot: RailSnapshot = railSnapshots.get(ledbar) ?? { key: "", filter: onFilter };
+  const snapshot: RailSnapshot = railSnapshots.get(ledbar) ?? {
+    key: "",
+    filter: onFilter,
+    order: [],
+    orderSince: 0,
+    pending: false,
+    guard: { heldSince: 0, quietUntil: 0, timer: null, moved: null, intent: null, intentTimer: null },
+  };
   snapshot.contact = contact;
   snapshot.filter = onFilter;
+  snapshot.state = state;
+  snapshot.unread = unread;
+  railSnapshots.set(ledbar, snapshot);
+  installGuard(ledbar, snapshot);
+  const guard = snapshot.guard;
+  const at = now();
+  if (guard.heldSince > 0 && at - guard.heldSince <= RAIL_HOLD_MAX_MS && snapshot.key) {
+    // Rebuilding under a finger would swallow its tap: draw once it lifts.
+    snapshot.pending = true;
+    return;
+  }
+  const desired = orderByNewestMessage(state.botRailEntries(), (e) => e.bot.name, unread?.lastAtByAgent);
+  const frozen = snapshot.order.length > 0 && guardBusy(guard, at);
+  const entries = frozen ? keepShownOrder(desired, (e) => e.bot.name, snapshot.order) : desired;
+  const names = entries.map((e) => e.bot.name);
+  snapshot.pending = frozen && !sameOrder(names, desired.map((e) => e.bot.name));
+  flushLater(ledbar, snapshot);
+  const show = state.shouldShowBotRail();
   const total = state.unsnoozed().length;
   const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
     const m = resolveBotMotion(bot);
@@ -67,7 +266,10 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   })]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
-  railSnapshots.set(ledbar, snapshot);
+  const moving = show && !ledbar.hidden && snapshot.order.length > 0 && !sameOrder(snapshot.order, names);
+  const before = moving ? shownRects(ledbar) : null;
+  const firstDraw = snapshot.order.length === 0;
+  snapshot.order = show ? names : [];
   const oldScroll = ledbar.scrollLeft;
   const focus = ledbar.contains(document.activeElement) ? document.activeElement?.getAttribute("data-testid") : null;
   ledbar.hidden = !show;
@@ -76,6 +278,18 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     updateRailFade();
     return;
   }
+  /** Runs a rail tap, honouring where a late tap was aimed (see RAIL_LATE_TAP_MS). */
+  const activate = (e: MouseEvent, target: string | null) => {
+    const intent = guard.intent;
+    guard.intent = null;
+    if (guard.intentTimer) clearTimeout(guard.intentTimer);
+    guard.intentTimer = null;
+    // A keyboard press (detail 0) always means the focused bot.
+    const chosen = intent && e.detail > 0 && now() - intent.at <= RAIL_LATE_TAP_MS + 1000 ? intent.target : target;
+    if (chosen === null) snapshot.filter(null);
+    else if (snapshot.contact) snapshot.contact(chosen);
+    else snapshot.filter(chosen);
+  };
 
   const all = document.createElement("button");
   all.type = "button";
@@ -98,7 +312,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   totalLabel.className = "cnt";
   totalLabel.textContent = String(total);
   all.appendChild(totalLabel);
-  all.addEventListener("click", () => snapshot.filter(null));
+  all.addEventListener("click", (e) => activate(e, null));
   ledbar.appendChild(all);
 
   let activeBtn: HTMLButtonElement | null = null;
@@ -126,6 +340,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
       b.dataset.unreadCount = String(unreadN);
     }
     b.setAttribute("data-testid", `bot-led-${bot.name}`);
+    b.dataset.bot = bot.name;
     b.setAttribute("aria-pressed", String(isSelected));
     const statuses: string[] = [];
     if (n) statuses.push(t("rail.status.needs-you") + " " + t("rail.count", { n }));
@@ -164,10 +379,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
       c.textContent = String(n);
       b.appendChild(c);
     }
-    b.addEventListener("click", () => {
-      if (snapshot.contact) snapshot.contact(bot.name);
-      else snapshot.filter(bot.name);
-    });
+    b.addEventListener("click", (e) => activate(e, bot.name));
     ledbar.appendChild(b);
     if (isSelected) activeBtn = b;
   }
@@ -176,5 +388,14 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
     activeBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+  if (before) {
+    const movedAt = now();
+    // The order just replaced had time to be seen: a late tap is read against it. One that flashed
+    // by (two moves close together) was not: keep reading against the one seen before it.
+    if (movedAt - snapshot.orderSince >= RAIL_SEEN_MS) guard.moved = { at: movedAt, rects: before };
+    else if (guard.moved) guard.moved = { at: movedAt, rects: guard.moved.rects };
+    slideMoved(ledbar, before);
+  }
+  if (before || firstDraw) snapshot.orderSince = now();
   updateRailFade();
 }

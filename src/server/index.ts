@@ -1468,15 +1468,24 @@ export function createApp(opts: AppOptions = {}): App {
         if (path === "/api/agent/thread") {
           const beforeSig = chatUnread.signature();
           const thread = await agentChat.read(body);
-          if (thread.selected && body.markRead !== false) {
-            chatUnread.markChannelViewed(thread.selected, thread.messages);
-            chatUnread.noteShownSaid(thread.agent, thread.selected, thread.recent?.said, thread.recent?.at);
-          } else if (chatUnread.signature() !== beforeSig) {
+          // A reply read while it is open is not unread, yet it still moves its bot up the rail.
+          const viewing = !!thread.selected && body.markRead !== false;
+          const marked = viewing && chatUnread.markChannelViewed(thread.selected!, thread.messages);
+          if (viewing) chatUnread.noteShownSaid(thread.agent, thread.selected!, thread.recent?.said, thread.recent?.at);
+          if (!marked && chatUnread.signature() !== beforeSig) {
             chatUnreadChanged("sync");
           }
           return json(thread);
         }
-        return json(await agentChat.send(body));
+        // The owner's own send moves its bot to the front of the rail on every open page.
+        // A send whose outcome is unknown still left the owner's row in the ledger: tell the other
+        // pages either way.
+        const beforeSig = chatUnread.signature();
+        try {
+          return json(await agentChat.send(body));
+        } finally {
+          if (chatUnread.signature() !== beforeSig) chatUnreadChanged("send");
+        }
       }
       if (path === "/api/agent/attachment") {
         if (method !== "POST") return fail(405, "method", "method not allowed");
