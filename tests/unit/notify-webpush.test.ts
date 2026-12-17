@@ -455,12 +455,18 @@ function harness(respond: (r: Request, n: number) => Response | Promise<Response
   const requests: Request[] = [];
   const logs: string[] = [];
   const sleeps: number[] = [];
+  // A clock of its own that a sleep moves on: with the real clock, a millisecond passing between
+  // setting a hold and reading it made the expected 1000 ms sleep come out as 999 (flaky on CI).
+  let clock = Date.now();
   const svc = new WebPushService(
     {
       subject,
       path: null,
-      now: extra.now,
-      sleep: async (ms) => void sleeps.push(ms),
+      now: extra.now ?? (() => clock),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
       send: async (r) => {
         requests.push(r);
         return respond(r, requests.length);
