@@ -12,6 +12,14 @@
 // under the assets directory after realpath. Anything missing or odd falls back to a
 // generated initial tile, so the phone never shows a broken image.
 //
+// Kept copies (the one place this module writes): when SWIPEDECK runs with a data dir, an uploaded
+// picture whose bytes match the `upload:<sha256 prefix>` in bot.json is copied once into
+// <data dir>/orca-avatar-copies/<hash>.<ext>. If the file in the bot's folder later goes missing
+// (an agent working in its own home once ran `cd <dir>; rm -f *.png` after the cd failed), the
+// copy with the same hash is served instead of the initial tile, and the gap is logged. Copies
+// are only ever read back when their own bytes still hash to the name, so a stale or swapped
+// copy can never stand in for a different picture. Copies no bot refers to any more are removed.
+//
 // Lookup order for a name: 1. the Orca bot's own look (mascot / upload / emoji from bot.json), 2. a
 // built-in official AI agent brand icon (26 product-native brand marks covering 27 supported tools
 // in src/server/agent-icons.ts — self-contained sanitized 128×128 SVGs with Light/Dark contrast
@@ -20,7 +28,7 @@
 //   SWIPEDECK_ORCA_ASSETS_DIR  default /Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { isValidBotName } from "../shared/bot-name";
@@ -62,11 +70,26 @@ export const AVATAR_IMG_CSP = "default-src 'none'";
 export const AVATAR_CACHE = "public, max-age=300";
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const UPLOADS: Array<{ file: string; mime: string; magic: (b: Uint8Array) => boolean }> = [
-  { file: "avatar.png", mime: "image/png", magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
-  { file: "avatar.webp", mime: "image/webp", magic: (b) => ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 12) === "WEBP" },
-  { file: "avatar.jpg", mime: "image/jpeg", magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+const UPLOADS: Array<{ file: string; ext: "png" | "webp" | "jpg"; mime: string; magic: (b: Uint8Array) => boolean }> = [
+  { file: "avatar.png", ext: "png", mime: "image/png", magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  { file: "avatar.webp", ext: "webp", mime: "image/webp", magic: (b) => ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 12) === "WEBP" },
+  { file: "avatar.jpg", ext: "jpg", mime: "image/jpeg", magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
 ];
+/** Orca writes `upload:<first hex digits of the picture's sha256>` (16 today); only such values can be checked against bytes. */
+const UPLOAD_HASH_RE = /^[0-9a-f]{8,64}$/;
+/** Folder (under the data dir) that holds the kept copies of Orca uploads. */
+export const AVATAR_COPIES_DIRNAME = "orca-avatar-copies";
+
+/** The hex hash in `upload:<hash>`, or null when the value is not a checkable hash. */
+export function uploadHashOf(avatar: string | null): string | null {
+  if (!avatar?.startsWith("upload:")) return null;
+  const h = avatar.slice("upload:".length).trim().toLowerCase();
+  return UPLOAD_HASH_RE.test(h) ? h : null;
+}
+
+function bytesMatchHash(body: Uint8Array, hash: string): boolean {
+  return createHash("sha256").update(body).digest("hex").startsWith(hash);
+}
 /** Soft pastel tiles for bots Orca does not know (or when Orca is not installed). */
 const PASTELS: Array<[string, string]> = [
   ["#FFE3D8", "#9A3B2C"],
@@ -199,6 +222,12 @@ function realDir(path: string): string | null {
 export interface BotAvatarsOptions {
   botsDir?: string;
   assetsDir?: string;
+  /**
+   * Where to keep copies of Orca uploads (see the header). null or omitted: no copies are kept
+   * (demo, tests and tools that build their own BotAvatars).
+   */
+  copiesDir?: string | null;
+  log?: (msg: string) => void;
   /** How long a scan of bot.json files is reused (ms). */
   ttlMs?: number;
   now?: () => number;
@@ -221,12 +250,18 @@ export class BotAvatars {
   private configs = new Map<string, BotAvatarConfig>();
   private mascotFiles = new Map<string, string>();
   private assets = new Map<string, AvatarAsset>();
+  readonly copiesDir: string | null;
+  private readonly log: (msg: string) => void;
+  /** `<name>::<hash>` already logged as missing, so a lost picture is reported once, not on every poll. */
+  private reportedMissing = new Set<string>();
 
   constructor(opts: BotAvatarsOptions = {}) {
     this.botsDir = opts.botsDir ?? resolveBotsDir();
     this.assetsDir = opts.assetsDir ?? resolveAssetsDir();
     this.ttlMs = opts.ttlMs ?? 30_000;
     this.now = opts.now ?? Date.now;
+    this.copiesDir = opts.copiesDir ?? null;
+    this.log = opts.log ?? (() => {});
   }
 
   /** Re-reads bot.json files and the mascot list when the cache is older than the TTL. */
@@ -237,6 +272,83 @@ export class BotAvatars {
     this.configs = this.scanBots();
     this.mascotFiles = this.scanMascots();
     this.assets.clear();
+    this.pruneCopies();
+  }
+
+  /** Real, non-symlink copies dir, or null (no copies kept, or the path is odd). */
+  private copiesRoot(create: boolean): string | null {
+    if (!this.copiesDir) return null;
+    try {
+      if (!existsSync(this.copiesDir)) {
+        if (!create) return null;
+        mkdirSync(this.copiesDir, { recursive: true, mode: 0o700 });
+      }
+      const st = lstatSync(this.copiesDir);
+      return st.isDirectory() && !st.isSymbolicLink() ? this.copiesDir : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Keeps one copy per verified hash; written once (atomic rename, 0600 in a 0700 dir). Never throws. */
+  private keepCopy(hash: string, ext: string, body: Uint8Array): void {
+    const root = this.copiesRoot(true);
+    if (!root) return;
+    const path = join(root, `${hash}.${ext}`);
+    if (regularFile(path, MAX_UPLOAD_BYTES)) return;
+    const tmp = join(root, `.${hash}.${process.pid}.tmp`);
+    try {
+      writeFileSync(tmp, body, { mode: 0o600, flag: "w" });
+      chmodSync(tmp, 0o600);
+      renameSync(tmp, path);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      this.log(`[bot-avatars] could not keep a copy of an Orca upload: ${(e as Error).message.slice(0, 120)}`);
+    }
+  }
+
+  /** The kept copy for `hash`, only if its bytes still hash to that name and look like an image. */
+  private readCopy(hash: string): { mime: string; body: Uint8Array } | null {
+    const root = this.copiesRoot(false);
+    if (!root) return null;
+    for (const u of UPLOADS) {
+      const path = join(root, `${hash}.${u.ext}`);
+      if (!regularFile(path, MAX_UPLOAD_BYTES)) continue;
+      try {
+        const body = new Uint8Array(readFileSync(path));
+        if (u.magic(body) && bytesMatchHash(body, hash)) return { mime: u.mime, body };
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  /** Removes copies that no bot.json refers to any more (a bot changed or dropped its picture). */
+  private pruneCopies(): void {
+    const root = this.copiesRoot(false);
+    if (!root) return;
+    const wanted = new Set<string>();
+    for (const cfg of this.configs.values()) {
+      const h = uploadHashOf(cfg.avatar);
+      if (h) wanted.add(h);
+    }
+    let names: string[];
+    try {
+      names = readdirSync(root);
+    } catch {
+      return;
+    }
+    for (const f of names) {
+      const m = /^\.?([0-9a-f]{8,64})(?:\.(png|webp|jpg)|\.\d+\.tmp)$/.exec(f);
+      if (!m || wanted.has(m[1]!)) continue;
+      const path = join(root, f);
+      try {
+        if (!lstatSync(path).isSymbolicLink()) rmSync(path, { force: true });
+      } catch {
+        /* best effort */
+      }
+    }
   }
 
   private scanBots(): Map<string, BotAvatarConfig> {
@@ -364,16 +476,33 @@ export class BotAvatars {
       const emoji = [...avatar.slice("emoji:".length).trim()].slice(0, 8).join("");
       if (emoji) return svgAsset("emoji", cfg.avatarColor, emojiSvg(emoji, cfg.avatarColor));
     } else if (avatar.startsWith("upload:")) {
+      const want = uploadHashOf(avatar);
+      const seen = `${cfg.name}::${want ?? avatar}`;
       for (const u of UPLOADS) {
         const path = join(cfg.dir, u.file);
         if (!regularFile(path, MAX_UPLOAD_BYTES)) continue;
         try {
           const body = new Uint8Array(readFileSync(path));
-          if (body.byteLength <= MAX_UPLOAD_BYTES && u.magic(body)) return { kind: "upload", color: cfg.avatarColor, contentType: u.mime, body, hash: hashOf(body) };
+          if (body.byteLength <= MAX_UPLOAD_BYTES && u.magic(body)) {
+            if (want && bytesMatchHash(body, want)) this.keepCopy(want, u.ext, body);
+            this.reportedMissing.delete(seen);
+            return { kind: "upload", color: cfg.avatarColor, contentType: u.mime, body, hash: hashOf(body) };
+          }
         } catch {
           continue;
         }
       }
+      // bot.json still names an uploaded picture, but the file is gone from the bot's folder.
+      const copy = want ? this.readCopy(want) : null;
+      if (!this.reportedMissing.has(seen)) {
+        this.reportedMissing.add(seen);
+        this.log(
+          copy
+            ? `[bot-avatars] ${cfg.name}: the uploaded picture is missing from the Orca bot folder; showing the kept copy (${avatar})`
+            : `[bot-avatars] ${cfg.name}: the uploaded picture is missing from the Orca bot folder and no copy was kept; showing the fallback (${avatar})`,
+        );
+      }
+      if (copy) return { kind: "upload", color: cfg.avatarColor, contentType: copy.mime, body: copy.body, hash: hashOf(copy.body) };
     }
     return this.agentAsset(cfg.name, theme) ?? this.agentAsset(name, theme) ?? svgAsset("fallback", cfg.avatarColor, fallbackSvg(cfg.name));
   }

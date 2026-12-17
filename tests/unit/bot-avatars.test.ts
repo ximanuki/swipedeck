@@ -667,3 +667,124 @@ describe("official AI agent brand icons & Light/Dark theme variants", () => {
     }
   });
 });
+
+describe("an Orca upload deleted from the bot's folder (#439: a bot lost its picture to `cd <dir>; rm -f *.png`)", () => {
+  // A PNG whose sha256 prefix is what Orca writes into bot.json as `upload:<hash>`.
+  const PICTURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7, 7, 7, 4, 3, 9]);
+  const HASH = createHash("sha256").update(PICTURE).digest("hex").slice(0, 16);
+
+  function setup(name: string): { botsDir: string; botDir: string; copiesDir: string } {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "sd-av-keep-")));
+    const botsDir = join(base, "bots");
+    const botDir = join(botsDir, name.toLowerCase());
+    mkdirSync(botDir, { recursive: true });
+    writeFileSync(join(botDir, "bot.json"), JSON.stringify({ name, avatar: `upload:${HASH}` }));
+    writeFileSync(join(botDir, "avatar.png"), PICTURE);
+    return { botsDir, botDir, copiesDir: join(base, "data", "orca-avatar-copies") };
+  }
+
+  test("the picture keeps showing from the kept copy after the file is gone, and the gap is logged once", () => {
+    const { botsDir, botDir, copiesDir } = setup("Keeper");
+    const logs: string[] = [];
+    const a = new BotAvatars({ botsDir, assetsDir: "", copiesDir, log: (m) => logs.push(m) } as ConstructorParameters<typeof BotAvatars>[0]);
+    const before = a.asset("Keeper");
+    expect(before.kind).toBe("upload");
+    expect(readdirSync(copiesDir)).toEqual([`${HASH}.png`]);
+
+    rmSync(join(botDir, "avatar.png"));
+    a.refresh(true);
+    const after = a.asset("Keeper");
+    expect(after.kind).toBe("upload");
+    expect(after.contentType).toBe("image/png");
+    expect([...after.body]).toEqual([...PICTURE]);
+    expect(after.hash).toBe(before.hash);
+    a.refresh(true);
+    a.asset("Keeper", "light");
+    expect(logs.filter((m) => m.includes("Keeper"))).toEqual([
+      `[bot-avatars] Keeper: the uploaded picture is missing from the Orca bot folder; showing the kept copy (upload:${HASH})`,
+    ]);
+  });
+
+  test("without kept copies the bot falls back to its initial tile and the server log says why", () => {
+    const { botsDir, botDir } = setup("Plain");
+    const logs: string[] = [];
+    const a = new BotAvatars({ botsDir, assetsDir: "", log: (m) => logs.push(m) } as ConstructorParameters<typeof BotAvatars>[0]);
+    expect(a.asset("Plain").kind).toBe("upload");
+    rmSync(join(botDir, "avatar.png"));
+    a.refresh(true);
+    expect(a.asset("Plain").kind).toBe("fallback");
+    expect(logs).toEqual([`[bot-avatars] Plain: the uploaded picture is missing from the Orca bot folder and no copy was kept; showing the fallback (upload:${HASH})`]);
+  });
+
+  test("a copy whose bytes no longer match its hash is never served; unchecked values (upload:avatar.png) are never copied", () => {
+    const { botsDir, botDir, copiesDir } = setup("Tamper");
+    const a = new BotAvatars({ botsDir, assetsDir: "", copiesDir } as ConstructorParameters<typeof BotAvatars>[0]);
+    a.asset("Tamper");
+    writeFileSync(join(copiesDir, `${HASH}.png`), PNG);
+    rmSync(join(botDir, "avatar.png"));
+    a.refresh(true);
+    expect(a.asset("Tamper").kind).toBe("fallback");
+
+    // A picture whose bytes do not match bot.json's hash is still shown (as before) but not kept.
+    writeFileSync(join(botDir, "avatar.png"), PNG);
+    rmSync(join(copiesDir, `${HASH}.png`));
+    a.refresh(true);
+    expect(a.asset("Tamper").kind).toBe("upload");
+    expect(readdirSync(copiesDir)).toEqual([]);
+
+    const legacy = new BotAvatars({ botsDir: bots, assetsDir: assets, copiesDir } as ConstructorParameters<typeof BotAvatars>[0]);
+    expect(legacy.asset("Uploader").kind).toBe("upload");
+    expect(readdirSync(copiesDir)).toEqual([]);
+  });
+
+  test("copies no bot refers to any more are removed; symlinked copies are not followed", () => {
+    const { botsDir, botDir, copiesDir } = setup("Changer");
+    const a = new BotAvatars({ botsDir, assetsDir: "", copiesDir } as ConstructorParameters<typeof BotAvatars>[0]);
+    a.asset("Changer");
+    expect(readdirSync(copiesDir)).toEqual([`${HASH}.png`]);
+    writeFileSync(join(copiesDir, "notes.txt"), "kept: not a copy name");
+    writeFileSync(join(botDir, "bot.json"), JSON.stringify({ name: "Changer", avatar: "mascot:T1" }));
+    a.refresh(true);
+    expect(readdirSync(copiesDir).sort()).toEqual(["notes.txt"]);
+
+    writeFileSync(join(botDir, "bot.json"), JSON.stringify({ name: "Changer", avatar: `upload:${HASH}` }));
+    rmSync(join(botDir, "avatar.png"));
+    writeFileSync(join(outside, "copy.png"), PICTURE);
+    symlinkSync(join(outside, "copy.png"), join(copiesDir, `${HASH}.png`));
+    a.refresh(true);
+    expect(a.asset("Changer").kind).toBe("fallback");
+    expect(existsSync(join(outside, "copy.png"))).toBe(true);
+  });
+
+  test("the live server keeps copies under its data dir and keeps serving the picture after it is deleted", async () => {
+    const { botsDir, botDir } = setup("LiveKeeper");
+    const prevBots = process.env.SWIPEDECK_ORCA_BOTS_DIR;
+    const prevAssets = process.env.SWIPEDECK_ORCA_ASSETS_DIR;
+    process.env.SWIPEDECK_ORCA_BOTS_DIR = botsDir;
+    process.env.SWIPEDECK_ORCA_ASSETS_DIR = join(botsDir, "no-assets");
+    try {
+      const live = createApp({
+        runner,
+        allowedHosts: buildAllowedHosts(""),
+        token: "x".repeat(43),
+        lexiconPath: join(botsDir, "LEXICON.md"),
+        liveEnabled: false,
+        demoMode: false,
+      });
+      const get = () => live.fetch(new Request(`${ORIGIN}/api/bot-avatar/LiveKeeper`, { headers: { Host: "127.0.0.1:4177" } }));
+      const first = await get();
+      expect(first.headers.get("Content-Type")).toBe("image/png");
+      expect(existsSync(join(process.env.SWIPEDECK_DATA_DIR!, "orca-avatar-copies", `${HASH}.png`))).toBe(true);
+      rmSync(join(botDir, "avatar.png"));
+      live.avatars.refresh(true);
+      const second = await get();
+      expect(second.headers.get("Content-Type")).toBe("image/png");
+      expect([...new Uint8Array(await second.arrayBuffer())]).toEqual([...PICTURE]);
+    } finally {
+      if (prevBots === undefined) delete process.env.SWIPEDECK_ORCA_BOTS_DIR;
+      else process.env.SWIPEDECK_ORCA_BOTS_DIR = prevBots;
+      if (prevAssets === undefined) delete process.env.SWIPEDECK_ORCA_ASSETS_DIR;
+      else process.env.SWIPEDECK_ORCA_ASSETS_DIR = prevAssets;
+    }
+  });
+});
