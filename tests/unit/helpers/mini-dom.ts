@@ -63,6 +63,13 @@ export class MiniNode {
     }
     return !ev.defaultPrevented;
   }
+  get nodeType(): number {
+    return this instanceof MiniText ? 3 : this instanceof MiniElement ? 1 : 9;
+  }
+  get nextSibling(): MiniNode | null {
+    const siblings = this.parentNode?.childNodes ?? [];
+    return siblings[siblings.indexOf(this) + 1] ?? null;
+  }
   get isConnected(): boolean {
     let n: MiniNode | null = this;
     while (n.parentNode) n = n.parentNode;
@@ -270,6 +277,18 @@ export class MiniElement extends MiniNode {
   }
   appendChild<T extends MiniNode>(n: T): T {
     this.childNodes.push(this.adopt(n));
+    return n;
+  }
+  insertBefore<T extends MiniNode>(n: T, ref: MiniNode | null): T {
+    const node = this.adopt(n);
+    const at = ref ? this.childNodes.indexOf(ref) : -1;
+    if (at < 0) this.childNodes.push(node);
+    else this.childNodes.splice(at, 0, node);
+    return n;
+  }
+  removeChild<T extends MiniNode>(n: T): T {
+    this.childNodes = this.childNodes.filter((c) => c !== n);
+    n.parentNode = null;
     return n;
   }
   append(...ns: Array<MiniNode | string>): void {
