@@ -284,6 +284,10 @@ export class ProviderRegistry {
   private guard(p: QueueProvider, payload: DecisionPayload | ClarifyPayload | CommentPayload): Card | null {
     const expected = readExpectedTarget(payload);
     const card = p.peekCard ? p.peekCard(String(payload.cardId)) : undefined;
+    if (card === null && expected) {
+      const gone = p.goneReason?.(String(payload.cardId));
+      if (gone) throw gone;
+    }
     verifyTarget(payload, expected, card);
     return card ?? null;
   }

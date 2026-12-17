@@ -24,6 +24,8 @@ export interface Pending {
   draft?: { text: string; chips: string[] };
   /** 分からん note as typed, kept so a 409 refusal can hand it back on the original card. */
   clarifyDraft?: string;
+  /** Decide: the chosen option(s) in plain words, for the "your answer did not arrive" notice. */
+  answerText?: string;
 }
 
 let countdownTimer = 0;

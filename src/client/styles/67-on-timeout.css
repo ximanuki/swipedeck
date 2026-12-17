@@ -1,0 +1,283 @@
+/* "If no reply" line (U2): right under the decision. A notice, not a control: no frame, no fill, no
+   corners (nothing like the option buttons below it), only a thin bar on the left and a small mark.
+   Two flex items: the label with the default, then the deadline with the countdown. The second either
+   follows on the same row or starts the next row flush left, so no row begins with a bracket or a gap.
+   Going ahead on the recommended option takes the theme's accent hue (--tl-accent) on the bar and the
+   mark; a stop takes a neutral grey one (still 3:1 against the card) and stays quiet. In both, the
+   default is the main text and the label sits below it. */
+#app .card .timeout-line {
+  --tl-accent: var(--selection, var(--cta-bg, var(--ink-primary)));
+  --tl-mark: color-mix(in srgb, var(--ink-muted) 80%, transparent);
+  --tl-icon: var(--ink-muted);
+  --tl-ink: var(--ink-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.75em;
+  row-gap: 0;
+  margin: 4px 0 10px;
+  padding: 1px 0 1px 10px;
+  border: 0;
+  border-inline-start: 3px solid var(--tl-mark);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-size: calc(13px * var(--font-scale, 1));
+  line-height: 1.6;
+  color: var(--tl-ink);
+  text-wrap: pretty;
+  text-spacing-trim: trim-start;
+  /* An eighth of an em between numbers and kana within one run of text, about the space left around
+     the dot. It stops at element edges, so the countdown ("1時間59分") stays one tight group. */
+  text-autospace: normal;
+}
+/* An option name with no break opportunity (DEPLOY_PRODUCTION_RELEASE_…) wraps inside the card. */
+#app .card .timeout-line .tl-head { min-width: 0; overflow-wrap: anywhere; }
+#app .card .timeout-line .tl-k,
+#app .card .timeout-line .tl-v,
+#app .card .timeout-line .tl-colon { display: inline; }
+#app .card .timeout-line .tl-icon {
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  margin: 0 0.35em 0 0;
+  vertical-align: -0.2em;
+  color: var(--tl-icon);
+  stroke-width: 2;
+}
+#app .card .timeout-line .tl-k {
+  font-size: 0.88em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-secondary);
+}
+/* A narrow colon and a small fixed gap (a full-width colon would add its own trailing space). */
+#app .card .timeout-line .tl-colon { letter-spacing: 0; margin-inline: 0.08em 0.4em; }
+#app .card .timeout-line .tl-v { font-weight: 500; color: var(--tl-ink); line-break: strict; }
+/* Full-width brackets keep half an em of space outside their ink and a little inside it; take back the
+   outer half and a tenth of the inner side, so 推奨「月曜の朝」で reads as one phrase. The bracket's own
+   box is never narrower than its ink. */
+#app .card .timeout-line .tl-open { margin-inline: -0.5em -0.1em; }
+#app .card .timeout-line .tl-close { margin-inline: -0.1em -0.5em; }
+/* The option name and its brackets are one piece, so no row starts with 」: a short name moves to the
+   next row whole, a long one wraps inside its brackets (anywhere, when it has no break of its own). */
+#app .card .timeout-line .tl-quote[data-fit="short"] { white-space: nowrap; }
+#app .card .timeout-line .tl-quote[data-wrap="anywhere"] { word-break: break-all; }
+#app .card .timeout-line .tl-when {
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--tl-ink);
+  font-variant-numeric: tabular-nums;
+}
+#app .card .timeout-line .tl-at { font: inherit; color: inherit; }
+/* Text autospace does not reach across the <time> edge: give "08:59" and "まで" the same eighth. */
+#app .card .timeout-line .tl-at { margin-inline-end: 0.125em; }
+/* The full-width dot keeps almost half an em of space on each side of its ink: take a little back, so
+   the dot still parts the deadline from the countdown more widely than a number from its kana. */
+#app .card .timeout-line .tl-sep-ja { margin-inline: -0.1em; }
+/* The countdown is text here, not a pill: nothing on this line looks pressable. The numbers lead by
+   weight only; they share the units' colour so neither sinks. */
+#app .card .timeout-line .card-countdown {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+#app .card .timeout-line .card-countdown::before { content: none; }
+#app .card .timeout-line .cd-n { font-weight: 700; color: inherit; font-variant-numeric: tabular-nums; }
+
+/* Goes ahead without the owner: the accent bar and mark, the default in bold, the deadline in full ink. */
+#app .card .timeout-line[data-action="recommended"] {
+  --tl-mark: var(--tl-accent);
+  --tl-icon: var(--tl-mark);
+  --tl-ink: var(--ink-primary);
+}
+#app .card .timeout-line[data-action="recommended"] .tl-v { font-weight: 700; }
+#app .card .timeout-line[data-action="recommended"] .card-countdown[data-urgent="true"] .cd-n { text-decoration: underline 2px var(--needs-you-orange); text-underline-offset: 3px; }
+
+/* Stops or withdraws: nothing happens behind the owner's back, so a neutral bar, no urgency. The default
+   still leads the label (medium against regular, secondary ink against muted). */
+#app .card .timeout-line:not([data-action="recommended"]) .tl-k { font-weight: 400; color: var(--ink-muted); }
+#app .card .timeout-line:not([data-action="recommended"]) .tl-v { font-weight: 560; }
+#app .card .timeout-line:not([data-action="recommended"]) .tl-when { font-weight: 450; }
+/* The numbers lead the units only a little, so the deadline row never outweighs the default above it. */
+#app .card .timeout-line:not([data-action="recommended"]) .cd-n { font-weight: 560; }
+
+/* The accent is the theme's selection colour (ink's violet, terminal's green, on air's blue). Standard
+   smoke has no hue of its own (its only colour is the signal red, which would read as a warning), so
+   it takes a blue like on air's. */
+html:not([data-design])[data-scheme="smoke"][data-mode="light"] #app .card .timeout-line { --tl-accent: #1F55C2; }
+html:not([data-design])[data-scheme="smoke"][data-mode="dark"] #app .card .timeout-line { --tl-accent: #8AB6F9; }
+
+/* Terminal: a monospace colon is already wide, the brackets are trimmed like everywhere else, and the
+   accent is the terminal's selection green. A stop uses the muted ink so it sits below the heading. */
+html[data-design="terminal"] #app .card .timeout-line .tl-colon { margin-inline: 0 0.12em; }
+/* Monospace digits already sit in a wide cell with space around their ink: no autospace (it would
+   loosen "29分59秒"), a slightly smaller gap before "まで", and a little more room around the dot. */
+html[data-design="terminal"] #app .card .timeout-line { text-autospace: no-autospace; }
+html[data-design="terminal"] #app .card .timeout-line .tl-at { margin-inline-end: 0.1em; }
+html[data-design="terminal"] #app .card .timeout-line .tl-sep-ja { margin-inline: -0.05em; }
+/* Monospace brackets sit in a wide cell next to wide letters: take back less, so they do not crowd. */
+html[data-design="terminal"] #app .card .timeout-line .tl-open { margin-inline: -0.3em 0; }
+html[data-design="terminal"] #app .card .timeout-line .tl-close { margin-inline: 0 -0.3em; }
+/* A monospace space is a whole cell: halve the one in the countdown and the one between date and time,
+   so "12/17 08:58" and "残り 1時間 59分" each read as one group. */
+html[data-design="terminal"] #app .card .timeout-line :is(.cd-gap, .tl-gap) { font-size: 0.5em; }
+/* The monospace face has no visible bold: the countdown numbers stand out by light instead (full ink on
+   a stop, the accent green when it goes ahead). */
+html[data-design="terminal"] #app .card .timeout-line .cd-n { color: var(--ink-primary); }
+html[data-design="terminal"] #app .card .timeout-line[data-action="recommended"] .cd-n { color: var(--tl-accent); }
+html[data-design="terminal"] #app .card .timeout-line:not([data-action="recommended"]) { --tl-ink: var(--ink-muted); }
+html[data-design="terminal"] #app .card .timeout-line:not([data-action="recommended"]) .tl-k { color: var(--ink-muted); }
+/* No visible bold in monospace: a stop's default leads its label by light (secondary over muted ink),
+   and its countdown numbers take the same secondary ink, never brighter than the default. */
+html[data-design="terminal"] #app .card .timeout-line:not([data-action="recommended"]) .tl-v,
+html[data-design="terminal"] #app .card .timeout-line:not([data-action="recommended"]) .cd-n { color: var(--ink-secondary); }
+
+/* Beside a deadline line the snooze clock carries its name, so it reads as an action, not a timer. */
+#app .card-head .head-actions .pill-snooze.has-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-width: 0;
+  padding: 0 9px 0 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---- r8 (EVAL Gemini R7) ---------------------------------------------------------------------- */
+
+/* Japanese: the same space before and after the colon, as the eye reads it at the colon's height. The
+   label always ends in ば, whose dakuten reaches past its body at the top right, so the colon steps a
+   little closer to it than to the default (返事がなければ : 推奨…). A monospace colon sits centred in a
+   wide cell and only needs the same nudge. */
+#app .card .timeout-line .tl-colon[data-space="even"] { margin-inline: 0.08em 0.3em; }
+html[data-design="terminal"] #app .card .timeout-line .tl-colon[data-space="even"] { margin-inline: -0.08em 0.1em; }
+/* Terminal: the time and まで have no autospace there; give them the gap the other themes have. */
+html[data-design="terminal"] #app .card .timeout-line .tl-at { margin-inline-end: 0.28em; }
+
+/* An option name with a long run that cannot break (XXXX…, DEPLOY_PRODUCTION_…) is cut to a few rows
+   (four in the option, three in the table head; see r9 below), so the other options always stay on the
+   card. The full name is in the text, the tooltip and 原文. */
+#app :is(#card, #cardUnder) :is(.opt-label, .cmp-label)[data-unbroken="true"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+/* A number keeps the short word on either side (金曜 17 時): the piece is one inline block, so the cell
+   breaks after 「、」 rather than inside it; a piece wider than its cell (a narrow column at 320px) is
+   held to the cell's width and breaks inside, so nothing reaches into the next column or past the edge. */
+#app .card .cmp-num { display: inline-block; max-width: 100%; white-space: normal; }
+/* A monospace space is a whole cell: narrow the two around the number, so 月曜 8 時 is not 月曜  8  時. */
+html[data-design="terminal"] #app .card .cmp-num { word-spacing: -0.32em; }
+
+/* The lock and the reason sit inside the selected option's row, right under it, never under the next one. */
+#app .card .opt-item > .consequence {
+  margin: 6px 0 0;
+  padding: 0 15px;
+  text-align: start;
+  align-items: flex-start;
+}
+
+/* ---- r9 (EVAL R5, Gemini R8) ------------------------------------------------------------------- */
+
+/* A label and its text (変わる: …, 戻せない理由: …) take the same narrow colon as 返事がなければ: on the
+   deadline line, with the same space on both sides, so the card has one colon and one gap. */
+html:lang(ja) body #app #arena :is(#card, #cardUnder) .opts .opt :is(.opt-details, .opt-why) .opt-k { margin-right: 0; }
+html:lang(ja) body #app #arena :is(#card, #cardUnder) .opts .opt :is(.opt-details, .opt-why) .opt-k::after { content: ":"; letter-spacing: 0; margin-inline: 0.08em 0.3em; }
+html:lang(ja)[data-design="terminal"] body #app #arena :is(#card, #cardUnder) .opts .opt :is(.opt-details, .opt-why) .opt-k::after { margin-inline: -0.08em 0.1em; }
+
+/* Why the selected option cannot be undone: inside that option's row, under its name, in every theme
+   (a lock, 戻せない理由: and the reason), in the option's own ink. The lock leaves the badge for it. */
+html body #app #arena :is(#card, #cardUnder) .opts .opt .opt-why {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: calc(var(--aside-size) * var(--font-scale));
+  font-weight: 500;
+  line-height: 1.48;
+  letter-spacing: 0.004em;
+  color: inherit;
+  opacity: 1;
+  text-align: start;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  line-break: strict;
+}
+#app :is(#card, #cardUnder) .direction-set .opt-why { grid-column: 2; }
+html body #app #arena :is(#card, #cardUnder) .opts .opt .opt-why .opt-why-icon {
+  flex: none;
+  align-self: center;
+  width: 1.15em;
+  height: 1.15em;
+  margin: 0 0.35em 0 0;
+  color: inherit;
+  stroke-width: 2.2;
+}
+html body #app #arena :is(#card, #cardUnder) .opts .opt .opt-why .opt-k { flex: none; font-size: 1em; font-weight: 700; color: inherit; opacity: 1; }
+html body #app #arena :is(#card, #cardUnder) .opts .opt .opt-why .opt-why-text { min-width: 0; }
+html body #app #arena :is(#card, #cardUnder) .opts .opt.is-selected:has(> .opt-why) .opt-rev { display: none; }
+
+/* What happens at the deadline reads with the same strength whether it goes ahead or stops (only the bar
+   and the mark tell them apart): bold, in full ink, in every theme. */
+#app .card .timeout-line:not([data-action="recommended"]) .tl-v,
+html[data-design="terminal"] #app .card .timeout-line:not([data-action="recommended"]) .tl-v { font-weight: 700; color: var(--ink-primary); }
+
+/* Japanese countdown: one small, even space on both sides of every number (残り 1 時間 58 分), the same as
+   between the time and まで, in every theme. The narrow spaces in the text stay for copy and screen
+   readers but take no room; each number carries the space instead. */
+html:lang(ja) #app .card .timeout-line .card-countdown .cd-gap { font-size: 0; }
+html:lang(ja) #app .card .timeout-line .card-countdown .cd-n { margin-inline: 0.16em; }
+html:lang(ja) #app .card .timeout-line .tl-at { margin-inline-end: 0.16em; }
+
+/* Four rows in the option are enough for names that differ only at the end (…_TO_TOKYO / …_TO_OSAKA) or
+   that put a URL before the words that matter, at 320px; the table head, read beside the option, keeps
+   three. Only a run with no break of its own (XXXX…) ever reaches the cut. */
+#app :is(#card, #cardUnder) .opt-label[data-unbroken="true"] { -webkit-line-clamp: 4; line-clamp: 4; }
+#app :is(#card, #cardUnder) .cmp-label[data-unbroken="true"] { -webkit-line-clamp: 3; line-clamp: 3; }
+
+/* Japanese in the comparison table and in 今 / 変えた後 breaks between phrases (読まれるまでに / 平均で),
+   not inside one; a phrase wider than its cell still breaks anywhere inside it. */
+html:lang(ja) #app .card :is(.cmp-table td, .cmp-ba-text) { word-break: auto-phrase; overflow-wrap: anywhere; }
+
+/* Standard light: every card tint (smoke #E6E6E6, sage, cobalt, sand, plum) takes the warning orange
+   #AE5000 below 4.5:1 (4.25-4.41:1, EVAL_421_U2_R7 P2-2). One step darker keeps the same hue at 5.5:1 or
+   more on all of them (戻せない選択肢あり, its lock and the badge). A scheme the owner builds keeps its own. */
+html:not([data-design])[data-scheme]:not([data-scheme="custom"])[data-mode="light"] { --status-ink: #934300; }
+
+/* The designs paint 戻せない選択肢あり in their grey body ink, and the light ones its lock too, so on air
+   and the other light designs show no warning at all (VISUAL_U2_R10 minor 5). The band takes the same
+   warning hue as in Standard, in each design's light or dark: the orange on paper, the amber the dark
+   designs already give the lock. Sky's mid-blue card takes a paler amber to keep 4.5:1. */
+html[data-design]:not([data-scheme="custom"])[data-mode="light"] { --risk-ink: #934300; }
+html[data-design]:not([data-scheme="custom"])[data-mode="dark"] { --risk-ink: #F2C581; }
+html[data-design="sky"]:not([data-scheme="custom"])[data-mode] { --risk-ink: #FFE6C7; }
+html[data-design] #app .card .risk-band,
+html[data-design] #app .card .risk-band .risk-left .line-icon { color: var(--risk-ink, var(--status-ink)); }
+
+/* The comparison table kept Standard's rounded corner in the square designs (VISUAL_U2_R10 minor 1):
+   terminal's pills take 2px and eight's none, so the table does the same. */
+html[data-design="terminal"] #app .card .cmp-box { border-radius: 2px; corner-shape: round; }
+html[data-design="eight"] #app .card .cmp-box { border-radius: 0; corner-shape: round; }
+
+/* On air keeps 14px under the question block when the card has room. The deadline line ends that block,
+   so its own 10px would stack on top and only cards with a deadline would sit lower (VISUAL_U2_R10 minor 2). */
+@media (min-height: 720px) {
+  html[data-design="onair"] #app .card.focused:not(.dense, .terse) .card-scroll .l1 > .timeout-line:last-child { margin-bottom: 0; }
+}

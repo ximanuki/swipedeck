@@ -196,10 +196,16 @@ export const fetchHistory = (limit = 20): Promise<HistoryResponse> => apiGet<His
 export const fetchHistoryDetail = (id: string, opts: { signal?: AbortSignal } = {}): Promise<HistoryDetailResponse> =>
   apiGet<HistoryDetailResponse>(`/api/history/${encodeURIComponent(id)}`, { signal: opts.signal ?? AbortSignal.timeout?.(12_000) });
 export const fetchRailPrefs = (): Promise<RailPrefsResponse> => apiGet<RailPrefsResponse>("/api/rail-prefs", { signal: AbortSignal.timeout?.(8_000) });
-export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides">): Promise<RailPrefsResponse> =>
+export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[] }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",
-    { v: 1, order: p.order, hidden: p.hidden, ...(p.overrides !== undefined ? { overrides: p.overrides } : {}) },
+    {
+      v: 1,
+      order: p.order,
+      hidden: p.hidden,
+      ...(p.pinned !== undefined ? { pinned: p.pinned } : {}),
+      ...(p.overrides !== undefined ? { overrides: p.overrides } : {}),
+    },
     { keepalive: false },
   );
 export async function uploadRailAvatar(

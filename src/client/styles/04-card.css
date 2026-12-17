@@ -43,6 +43,18 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
+/* When the body scrolls, its last rows fade out, so it reads as "more below" (the thin scrollbar alone
+   is hidden on phones); the fade goes as the end is reached. */
+@property --sd-more-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes sd-more-fade { from, 92% { --sd-more-fade: 40px; } to { --sd-more-fade: 0px; } }
+@supports (animation-timeline: scroll()) {
+  .card[data-overflow="true"] .card-scroll {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--sd-more-fade)), transparent);
+    animation: sd-more-fade linear both;
+    animation-timeline: scroll(self);
+    animation-duration: auto;
+  }
+}
 .card[data-overflow="true"] .card-scroll::-webkit-scrollbar { width: 4px; }
 .card[data-overflow="true"] .card-scroll::-webkit-scrollbar-thumb {
   background: var(--border-strong);

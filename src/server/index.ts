@@ -49,7 +49,7 @@ import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
 import { HISTORY_MEDIA_DIR_NAME, HISTORY_MEDIA_URL_PREFIX, HistoryMediaStore, serveHistoryMedia, type HistoryMediaSource } from "./history-media";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
-import { GenericInbox, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
+import { GenericInbox, INBOX_LIST_STATUSES, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
@@ -1234,8 +1234,8 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (method === "GET") {
         const status = url.searchParams.get("status") ?? "pending";
-        if (status !== "pending" && status !== "answered" && status !== "all") {
-          throw new DispatchError("bad_status", "status must be pending, answered, or all");
+        if (!(INBOX_LIST_STATUSES as readonly string[]).includes(status)) {
+          throw new DispatchError("bad_status", "status must be pending, answered, cancelled, or all");
         }
         const session = url.searchParams.get("session") ?? undefined;
         const agent = url.searchParams.get("agent") ?? undefined;
@@ -1272,7 +1272,9 @@ export function createApp(opts: AppOptions = {}): App {
       return ask ? json({ ok: true, ask }) : fail(404, "not_found", "unknown ask id");
     }
     if (method === "DELETE") {
-      const ask = box.cancel(id);
+      const reason = url.searchParams.get("reason");
+      if (reason !== null && reason !== "expired") return fail(400, "bad_reason", 'reason must be "expired" (or omitted)');
+      const ask = box.cancel(id, reason === "expired" ? { reason: "expired" } : {});
       if (!ask) return fail(404, "not_found", "unknown ask id");
       log(`[inbox] cancel #${ask.itemNumber} -> ${ask.status}`);
       return json({ ok: true, ask });

@@ -2,7 +2,7 @@ import type { DeckState } from "./state";
 import type { PendingState } from "./undo";
 
 export type QueueStage = "loading" | "offline" | "partial" | "welcome" | "later" | "filtered" |
-  "pending" | "sending" | "verifying" | "uncertain" | "changed" | "working" | "done";
+  "pending" | "sending" | "verifying" | "uncertain" | "changed" | "expired" | "stopped" | "working" | "done";
 
 export interface QueueContext {
   loaded: boolean;
@@ -27,6 +27,8 @@ export function queueStage(state: DeckState, ctx: QueueContext): QueueStage {
   if (state.filterBot) return "filtered";
   if (state.cards.length) return "later";
   if (state.history.at(-1)?.deliveryIssue === "changed") return "changed";
+  if (state.history.at(-1)?.deliveryIssue === "expired") return "expired";
+  if (state.history.at(-1)?.deliveryIssue === "stopped") return "stopped";
   if (ctx.demo && state.processed) return "done";
   if (ctx.awaitingBot || ctx.working) return "working";
   return state.processed > 0 ? "done" : "welcome";

@@ -64,13 +64,14 @@ import {
 } from "../shared/dock-chat";
 import { createChatUnreadController } from "./chat-unread";
 import { getDisplayedRailAgents, renderLedBar, updateRailFade } from "./rail";
+import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initAgentDialog } from "./agent-dialog";
-import { SnoozeStore, isSnoozedBy, snoozeKey } from "./snooze";
+import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, isSnoozedBy, snoozeDurationFor, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
-import { realTimers, UndoQueue } from "./undo";
+import { deadlineUndoWindow, realTimers, UndoQueue } from "./undo";
 import { SentGuard } from "./sent-guard";
 import { OutcomeVerifier, type VerifyEnd } from "./send-outcome";
 import { drawerElements, mergeNote, VoiceDrawer } from "./voice-drawer";
@@ -154,7 +155,7 @@ function reloadSafe(): boolean {
   // the initial document and queue are settled before consuming the marker.
   if (document.readyState !== "complete" || busy || pointerPressed || loading) return false;
   if (document.querySelector("dialog[open]") || conversations.hasUnsent()) return false;
-  if (sheetOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen()) return false;
+  if (sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen()) return false;
   // Inside the undo window, being sent, or being verified after a lost response (never reload then).
   if (undoQ.activeCount() > 0 || deferredRejections.length > 0) return false;
   for (const [id, ui] of uiByCard) {
@@ -290,24 +291,159 @@ function scheduleSnoozeExpiry(): void {
   }, waitMs);
 }
 
+/**
+ * Re-reads the snoozes into the deck. Every path goes through here, so a snooze that runs out while
+ * another card is snoozed or restored is never dropped without its notice. Returns the cards that came
+ * back before their deadline (deadlineReturns).
+ */
+function applySnoozes(): Card[] {
+  const before = state.snoozedIds;
+  const after = snoozeStore.activeIds();
+  state.setSnoozedIds(after);
+  scheduleSnoozeExpiry();
+  return loaded ? deadlineReturns(before, after, state.cards) : [];
+}
+
 function syncSnoozedState(): void {
   const expired = snoozeStore.pruneExpired();
-  state.setSnoozedIds(snoozeStore.activeIds());
-  scheduleSnoozeExpiry();
-  if (expired.length > 0 && loaded && !busy) render();
+  const returned = applySnoozes();
+  if (!loaded) return;
+  if ((expired.length > 0 || returned.length > 0) && !busy) render();
+  noticeReturnedCards(returned);
+}
+
+/** "h:mm" in local time, as the snooze notices write it. */
+function clockTime(ms: number): string {
+  const at = new Date(ms);
+  return `${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+let returnNoticeTimer = 0;
+/** Cards back from 後で that the owner has not been told about yet (kept across calls until shown). */
+let pendingReturns: Card[] = [];
+/** The cards the "戻りました" notice on screen is about, and its text (to know it is still the one shown). */
+let shownReturns: Card[] = [];
+let shownReturnText = "";
+
+/** Still waiting in the queue as the same ask, with its deadline ahead. */
+function stillReturned(c: Card, now = Date.now()): boolean {
+  const queued = state.byId(c.id);
+  return !!queued && queued.eventId === c.eventId && typeof c.expiresAt === "number" && c.expiresAt > now;
+}
+
+/** Union by card and ask, soonest deadline first. */
+function mergeReturns(...lists: ReadonlyArray<readonly Card[]>): Card[] {
+  const seen = new Map<string, Card>();
+  for (const list of lists) for (const c of list) seen.set(`${c.id}|${c.eventId ?? ""}`, c);
+  return [...seen.values()].sort((a, b) => (a.expiresAt as number) - (b.expiresAt as number));
+}
+
+/** True while the notice on screen is the "戻りました" notice this module showed. */
+function returnNoticeOnScreen(): boolean {
+  const msg = $("arenaMsg");
+  return !msg.hidden && shownReturnText !== "" && msg.textContent === shownReturnText;
+}
+
+/**
+ * A card that "後で" brought back before its deadline may land behind the card on screen. Say so, and
+ * offer to show it, without replacing the card in use (EVAL_421_U2_R3 P2-2). Cards not told about yet
+ * are kept and added to every later call, so a refresh while the notice waits never drops one, and a
+ * second card coming back while the first notice is up joins it ("ほか 1 件") instead of replacing it
+ * (R4 P2-1). Waits while a card is flying out or an error notice is up.
+ */
+function noticeReturnedCards(returned: readonly Card[]): void {
+  if (returnNoticeTimer) {
+    window.clearTimeout(returnNoticeTimer);
+    returnNoticeTimer = 0;
+  }
+  const now = Date.now();
+  const showing = returnNoticeOnScreen() ? shownReturns : [];
+  pendingReturns = mergeReturns(pendingReturns, returned).filter((c) => stillReturned(c, now));
+  if (pendingReturns.length === 0) return;
+  const msg = $("arenaMsg");
+  if (busy || (!msg.hidden && msg.dataset.tone === "error")) {
+    returnNoticeTimer = window.setTimeout(() => {
+      returnNoticeTimer = 0;
+      noticeReturnedCards([]);
+    }, 1000);
+    return;
+  }
+  const live = mergeReturns(showing, pendingReturns).filter((c) => stillReturned(c, now));
+  pendingReturns = [];
+  fx.tone("undo");
+  fx.vibrate(8);
+  showReturnNotice(live, now);
+}
+
+/** Shows (or re-shows, with fewer cards) the "戻りました" notice for these cards; clears it when none are left. */
+function showReturnNotice(live: readonly Card[], now = Date.now()): void {
+  if (live.length === 0) {
+    if (returnNoticeOnScreen()) showMessage(null);
+    shownReturns = [];
+    shownReturnText = "";
+    return;
+  }
+  const first = live[0]!;
+  const deadline = first.expiresAt as number;
+  const chars = [...first.title.trim()];
+  const title = chars.length > 24 ? `${chars.slice(0, 23).join("")}…` : chars.join("");
+  const vars = { bot: resolveAgentDisplayName(first.botName), n: first.itemNumber, title, time: clockTime(deadline), more: live.length - 1 };
+  const text = live.length > 1 ? t("snooze.backMany", vars) : t("snooze.back", vars);
+  const onScreen = state.current()?.id === first.id;
+  shownReturns = [...live];
+  showMessage(text, "ok", Math.max(4000, deadline - now), onScreen ? undefined : {
+    label: t("snooze.backShow"),
+    run: () => {
+      shownReturns = [];
+      shownReturnText = "";
+      if (!state.focusAsk(first.id, first.eventId)) {
+        showMessage(t("snooze.backGone"), "ok", 2800);
+        return;
+      }
+      cancelActiveHold();
+      stopInlineAudio();
+      fx.lockTick();
+      render();
+    },
+  });
+  shownReturnText = $("arenaMsg").textContent ?? "";
+}
+
+/**
+ * After every render: a "戻りました" notice only names cards still waiting (R4 P2-2). A card withdrawn
+ * by its agent, answered, or past its deadline drops out of it; the notice goes when none are left.
+ */
+function syncReturnNotice(): void {
+  if (shownReturns.length === 0) return;
+  if (!returnNoticeOnScreen()) {
+    shownReturns = [];
+    shownReturnText = "";
+    return;
+  }
+  const live = shownReturns.filter((c) => stillReturned(c));
+  if (live.length === shownReturns.length) return;
+  showReturnNotice(live);
 }
 
 function snoozeCurrentCard(card: Card): void {
   if (busy) return;
   cancelActiveHold();
   stopInlineAudio();
-  snoozeStore.snooze(snoozeKey(card));
-  state.setSnoozedIds(snoozeStore.activeIds());
-  scheduleSnoozeExpiry();
+  // A card with a deadline default comes back a minute before its deadline when that is sooner than 30 minutes.
+  const now = Date.now();
+  const ms = snoozeDurationFor(card, now);
+  if (ms <= 0) {
+    showMessage(t("snooze.tooClose"), "info", 2800);
+    return;
+  }
+  const until = snoozeStore.snooze(snoozeKey(card), now, ms);
+  const returned = applySnoozes();
   fx.shelve();
   fx.vibrate(8);
-  showMessage(t("snooze.hidden"), "ok", 2800);
+  const time = clockTime(until);
+  showMessage(ms < SNOOZE_DURATION_MS ? t("snooze.hiddenUntilDeadline", { time }) : t("snooze.hidden"), "ok", 2800);
   render();
+  noticeReturnedCards(returned);
 }
 
 function restoreAllSnoozed(): void {
@@ -377,7 +513,7 @@ const undoQ = new UndoQueue<Pending>({
         // The server refused because the snapshotted card left the queue (or its ask changed): nothing
         // was sent anywhere. Do not resurrect the card; give the owner their words back on that target.
         sentGuard.answered(p.entry.card);
-        handleTargetRejection(p);
+        handleTargetRejection(p, e);
         throw e;
       }
       if (e instanceof AmbiguousSendError) {
@@ -462,7 +598,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
       undoQ.settle(id, "failed", end.error.message);
       if (isTargetRejection(end.error)) {
         sentGuard.answered(p.entry.card);
-        handleTargetRejection(p);
+        handleTargetRejection(p, end.error);
         return;
       }
       state.restore(p.entry);
@@ -494,8 +630,40 @@ function isTargetRejection(e: unknown): boolean {
   return (
     e instanceof ApiError &&
     e.status === 409 &&
-    (e.code === "stale_target" || e.code === "target_mismatch" || e.code === "unknown_card" || e.code === "already_resolved" || e.code === "already_sending")
+    (e.code === "stale_target" || e.code === "target_mismatch" || e.code === "unknown_card" || e.code === "already_resolved" || e.code === "already_sending" || isDeadlineRejection(e))
   );
+}
+
+/** 409 `expired_default` / `expired_stopped`: the card's deadline default settled it before the answer arrived. */
+function isDeadlineRejection(e: unknown): e is ApiError {
+  return e instanceof ApiError && e.status === 409 && (e.code === "expired_default" || e.code === "expired_stopped");
+}
+
+/**
+ * The notice for an answer refused because the deadline default got there first: what the card did
+ * instead (from the card the owner saw), that their answer did not arrive, and a way to tell the agent.
+ */
+function deadlineRejectionNotice(p: Pending, e: ApiError): void {
+  const snap = p.target;
+  const answer =
+    p.kind === "decide"
+      ? t("send.expiredAnswer", { label: p.answerText ?? "" })
+      : p.kind === "comment"
+        ? t("send.expiredComment")
+        : t("send.expiredClarify");
+  const labels = (p.entry.card.onTimeout?.labels ?? []).join(" / ");
+  const text =
+    e.code === "expired_default" && labels
+      ? t("send.expiredDefault", { bot: snap.bot, n: snap.itemNumber, labels, answer })
+      : t("send.expiredStopped", { bot: snap.bot, n: snap.itemNumber, answer });
+  showMessage(text, "error", 0, {
+    label: t("send.tellAgent", { bot: snap.bot }),
+    run: () => {
+      if (drawer.isOpen || fs.isOpen || sheetOpen()) return;
+      cancelActiveHold();
+      conversations.open(snap.bot);
+    },
+  });
 }
 
 /** A refused comment / 分からん waiting to be handed back once no drawer or sheet is open. */
@@ -512,7 +680,7 @@ function enqueueRejection(r: DeferredRejection): void {
   deferredRejections.push(r);
 }
 
-const sheetsIdle = (): boolean => !sheetOpen() && !drawer.isOpen && !navigation.isOpen();
+const sheetsIdle = (): boolean => !sheetOpen() && !railPinMenuOpen() && !drawer.isOpen && !navigation.isOpen();
 
 /** Opens the next refused draft locked on its original target (stale state), only when nothing is open. */
 function surfaceNextRejection(): void {
@@ -539,8 +707,9 @@ const scheduleSurface = (): void =>
     assetGuard.check();
   });
 
-function handleTargetRejection(p: Pending): void {
-  p.entry.deliveryIssue = "changed";
+function handleTargetRejection(p: Pending, e?: unknown): void {
+  // A deadline default that went ahead ("expired") and one that stopped the card ("stopped") read differently.
+  p.entry.deliveryIssue = isDeadlineRejection(e) ? (e.code === "expired_stopped" ? "stopped" : "expired") : "changed";
   const snap = p.target;
   const answerWords = p.kind === "decide" ? commentAnswersDraft(p.body as DecisionPayload) : "";
   if (p.kind === "comment" && p.draft) {
@@ -563,7 +732,10 @@ function handleTargetRejection(p: Pending): void {
     enqueueRejection({ kind: "clarify", target: snap, note: p.clarifyDraft ?? body.note ?? "", reason: body.reason ?? null, words: (body.unknownTerms ?? []).slice() });
   }
   const deferred = (p.kind === "comment" && !!p.draft) || p.kind === "clarify" || !!answerWords;
-  if (deferred && !sheetsIdle()) {
+  if (isDeadlineRejection(e)) {
+    // Say what really happened: the card's deadline default went ahead without this answer.
+    deadlineRejectionNotice(p, e);
+  } else if (deferred && !sheetsIdle()) {
     // Never disturb what the owner is typing right now; the refused draft surfaces once it closes.
     showMessage(t("send.staleDeferred", { bot: snap.bot, n: snap.itemNumber }), "error");
   } else {
@@ -713,6 +885,11 @@ const railPrefsUi = initRailPrefsUi({
   onChange: () => {
     if (loaded) render();
   },
+  onSaveError: (message) => {
+    if (document.getElementById("settingsBackdrop")?.hidden !== false) {
+      showMessage(message, "error", 4500);
+    }
+  },
 });
 const settingsBackdrop = initSettingsSheet({
   fx,
@@ -839,7 +1016,7 @@ const chatUnread = createChatUnreadController({
       document.visibilityState === "visible",
       conversations.viewingChannel(),
     ));
-    renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary);
+    renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary, railPrefsUi.togglePin);
     conversations.syncUnread();
     syncDockControls();
   },
@@ -847,11 +1024,11 @@ const chatUnread = createChatUnreadController({
 const navigation = initNavigator({
   state,
   pending: undoQ,
-  blocked: () => busy || sheetOpen() || drawer.isOpen || fs.isOpen,
+  blocked: () => busy || sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen,
   history: () => void openHistory(),
   undo: undoEntry,
   pick: (card, restore) => {
-    if (busy || sheetOpen() || drawer.isOpen || fs.isOpen) return false;
+    if (busy || sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen) return false;
     const latest = state.byId(card.id);
     if (!latest || latest.eventId !== card.eventId) {
       notifyAskUpdated();
@@ -859,17 +1036,18 @@ const navigation = initNavigator({
     }
     if (restore) {
       snoozeStore.restore(card);
-      state.setSnoozedIds(snoozeStore.activeIds());
-      scheduleSnoozeExpiry();
     }
+    // The card picked here is the one the owner brought back; only others that ran out are announced.
+    const returned = applySnoozes().filter((c) => c.id !== card.id);
     if (!state.focusAsk(card.id, card.eventId)) return false;
     cancelActiveHold();
     fx.lockTick();
     render();
+    noticeReturnedCards(returned);
     return true;
   },
 });
-bindGuide(fx, () => busy || pointerPressed || sheetOpen() || navigation.isOpen() || drawer.isOpen || fs.isOpen);
+bindGuide(fx, () => busy || pointerPressed || sheetOpen() || railPinMenuOpen() || navigation.isOpen() || drawer.isOpen || fs.isOpen);
 for (const trigger of ["showDesign", "openQueue", "pendingMore", "undoLabel", "settingsGuide", "emptyGuide", "sampleTag", "keyGuide"]) {
   $(trigger).addEventListener("click", cancelActiveHold, { capture: true });
 }
@@ -913,7 +1091,7 @@ const origBackdrop = initOriginalSheet(sourceSelection);
 const evidence = initEvidence(cardAction);
 const reader = initReader({
   current: () => state.current(),
-  blocked: () => busy || pointerPressed || sheetOpen() || fs.isOpen || drawer.isOpen || navigation.isOpen(),
+  blocked: () => busy || pointerPressed || sheetOpen() || railPinMenuOpen() || fs.isOpen || drawer.isOpen || navigation.isOpen(),
   navigate: navigateCard,
   original: openOriginal,
   selection: sourceSelection,
@@ -1101,7 +1279,7 @@ function render(keepActiveCard = false): void {
   navigation.draw(lastRenderedCardId !== (state.current()?.id ?? null));
   syncProgress();
   syncSettingsUi();
-  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary());
+  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary(), railPrefsUi.togglePin);
   conversations.syncCount();
   renderSnoozePills(state.snoozedCount());
   const card = state.current();
@@ -1119,6 +1297,7 @@ function render(keepActiveCard = false): void {
   }
   syncDockControls();
   updateAppBadge(state.unsnoozed().length);
+  syncReturnNotice();
 }
 
 // ---------------------------------------------------------------------------
@@ -1239,8 +1418,9 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
     body: payload,
     entry,
     target: snap,
+    answerText: multiSet ? multiSet.map((o) => o.label).join(" / ") : (multi ?? lastChoice.label),
     label: `${s.text.replace(/!+$/, "")}${what ? ` ${what}` : ""}${payload.note ? ` ${t("main.noteTag")}` : ""} ${t("main.toArrow")} ${card.botName} #${card.itemNumber}`,
-  });
+  }, { delayMs: deadlineUndoWindow(card) });
   render();
   dragUi.flyOut(source, dir, inFs, () => {
     if (inFs) {
@@ -1295,7 +1475,7 @@ function submitComment(target: TargetSnapshot | null, text: string, chips: strin
     target,
     draft: { text, chips },
     label: t("main.commentPending", { bot: target.bot, n: target.itemNumber }),
-  });
+  }, { delayMs: deadlineUndoWindow(entry.card) });
   if (inFs) fs.close();
   render();
   return true;
@@ -1317,7 +1497,7 @@ function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: 
     target,
     clarifyDraft: body.note ?? "",
     label: t("main.clarifyPending", { reason: reasonTitle, bot: target.bot, n: target.itemNumber }),
-  });
+  }, { delayMs: deadlineUndoWindow(entry.card) });
   render();
   return true;
 }
@@ -1465,7 +1645,7 @@ function cardAction(btn: HTMLElement): void {
       render();
       const selected = cardEl.querySelector<HTMLElement>(".opts .is-selected");
       if (selected) selectMotion(selected, previous, origin);
-      reveal(cardEl.querySelector(".consequence, .is-selected .opt-details"), "select");
+      reveal(cardEl.querySelector(".consequence, .is-selected .opt-details, .is-selected .opt-why"), "select");
       break;
     }
   }
@@ -1625,8 +1805,9 @@ document.getElementById("headerSnoozePill")?.addEventListener("click", () => res
 document.getElementById("queueZeroSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
 
 bindDeckKeys({
-  sheetOpen: () => sheetOpen() || navigation.isOpen(),
+  sheetOpen: () => sheetOpen() || railPinMenuOpen() || navigation.isOpen(),
   closeTopSheet: () => {
+    if (railPinMenuOpen()) return closeRailPinMenu();
     if (navigation.isOpen()) return navigation.close();
     if (evidence.active) evidence.close();
     else if (!holdBackdrop.hidden) closeHold();
@@ -1719,7 +1900,7 @@ function toggleMultiRow(idx: number): void {
 }
 
 (window as Window & { __swipedeckAndroidCanClose?: () => boolean }).__swipedeckAndroidCanClose = () =>
-  !!document.querySelector("dialog[open]") || sheetOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen();
+  !!document.querySelector("dialog[open]") || sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen();
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
@@ -1763,7 +1944,7 @@ window.addEventListener("online", () => {
 // Opening only moves the view. It never answers or sends anything.
 // ---------------------------------------------------------------------------
 function deepLinkBlocked(): boolean {
-  if (busy || pointerPressed || holdInProgress() || drawer.isOpen || fs.isOpen || sheetOpen() || navigation.isOpen()) return true;
+  if (busy || pointerPressed || holdInProgress() || drawer.isOpen || fs.isOpen || sheetOpen() || railPinMenuOpen() || navigation.isOpen()) return true;
   if (document.querySelector("dialog[open]")) return true;
   const card = state.current();
   const ui = card ? uiByCard.get(card.id) : undefined;
@@ -1778,17 +1959,23 @@ const deepLinks = createDeepLinkRouter({
   showCard(cardId, trusted) {
     const card = state.byId(cardId);
     if (!card) return false;
+    let returned: Card[] = [];
     if (!state.focusAsk(card.id, card.eventId)) {
       // A link from anywhere only moves the view: a snoozed card stays snoozed (the owner is told).
       if (!trusted) return isSnoozedBy(snoozeStore.activeIds(), card) ? "snoozed" : false;
       // The owner asked for this card by tapping its notification: a local snooze does not hide it.
       snoozeStore.restore(card);
-      state.setSnoozedIds(snoozeStore.activeIds());
-      scheduleSnoozeExpiry();
-      if (!state.focusAsk(card.id, card.eventId)) return false;
+      // Through applySnoozes like every other path: another dated card whose 後で ran out in the same
+      // moment still gets its 「戻りました」 notice (EVAL_421_U2_R7 P2-1). The tapped card is on screen.
+      returned = applySnoozes().filter((c) => c.id !== card.id);
+      if (!state.focusAsk(card.id, card.eventId)) {
+        noticeReturnedCards(returned);
+        return false;
+      }
     }
     cancelActiveHold();
     render();
+    noticeReturnedCards(returned);
     return true;
   },
   async openChat(agent, channel, trusted) {
@@ -1822,6 +2009,7 @@ bindLifecycle({
     if (busy || pointerPressed || drawer.isOpen || fs.isOpen || document.querySelector("dialog[open]")) return;
     if (!settingsBackdrop.hidden && !document.body.classList.contains("sheet-open")) closeSettings();
     if (sheetOpen()) return;
+    if (railPinMenuOpen()) closeRailPinMenu(false);
     if (navigation.isOpen()) navigation.close();
     if (state.filterBot) applyBotFilter(null);
   },
@@ -1929,8 +2117,8 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       const confirmed = waitingCards.observe({ ids, asOf: queueAsOf });
       closeResolved({ cards: ids, asOf: queueAsOf }, confirmed && { cards: confirmed.ids, asOf: confirmed.asOf });
     }
-    state.setSnoozedIds(snoozeStore.activeIds());
-    scheduleSnoozeExpiry();
+    // A snooze that ran out while the timer could not fire (a frozen tab) still says the card is back.
+    const returned = applySnoozes();
     void loadLexicon();
     void chatUnread.refresh();
     const current = state.current();
@@ -1944,6 +2132,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     if (background && added.length) {
       void arrivals.announce(added.map((c): ArrivalItem => ({ kind: "card", cardId: c.id, agent: c.botName, title: c.title })));
     }
+    noticeReturnedCards(returned);
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";
     deepLinks.loadSucceeded(deepLinkLoad);

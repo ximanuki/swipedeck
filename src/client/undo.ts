@@ -4,6 +4,18 @@
 
 export const UNDO_WINDOW_MS = 8000;
 
+/**
+ * The undo window for an answer to a card with a deadline default (`onTimeout`): it must reach the
+ * server before the deadline, so the window is min(8 s, time left − 1 s), and 0 (send now) under 1 s.
+ * Undefined for a card without one (the normal 8 s).
+ */
+export function deadlineUndoWindow(card: { expiresAt?: number; onTimeout?: unknown } | null | undefined, now = Date.now()): number | undefined {
+  if (!card?.onTimeout || typeof card.expiresAt !== "number" || !Number.isFinite(card.expiresAt)) return undefined;
+  const left = card.expiresAt - now;
+  if (left < 1000) return 0;
+  return Math.min(UNDO_WINDOW_MS, left - 1000);
+}
+
 export interface Timers {
   set: (fn: () => void, ms: number) => unknown;
   clear: (handle: unknown) => void;
@@ -57,14 +69,19 @@ export class UndoQueue<T> {
     this.timers = opts.timers ?? realTimers;
   }
 
-  /** Schedules delivery; returns the entry id. */
-  schedule(payload: T): number {
+  /**
+   * Schedules delivery; returns the entry id. `delayMs` shortens this entry's window (never lengthens
+   * it); 0 sends on the next tick.
+   */
+  schedule(payload: T, opts: { delayMs?: number } = {}): number {
     if (this.activeCount() === 0) this.sendFailed = false;
     const id = ++this.seq;
     const now = this.timers.now();
-    const entry: PendingEntry<T> = { id, payload, createdAt: now, deadline: now + this.delayMs, state: "pending" };
+    const own = opts.delayMs;
+    const delay = typeof own === "number" && Number.isFinite(own) ? Math.max(0, Math.min(this.delayMs, Math.floor(own))) : this.delayMs;
+    const entry: PendingEntry<T> = { id, payload, createdAt: now, deadline: now + delay, state: "pending" };
     this.entries.push(entry);
-    this.handles.set(id, this.timers.set(() => void this.fire(id), this.delayMs));
+    this.handles.set(id, this.timers.set(() => void this.fire(id), delay));
     this.changed();
     return id;
   }

@@ -70,7 +70,7 @@ Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／Op
 - **中断・再起動後の復旧**：保管した `askId` ごとに `get_answer({ askId, waitSeconds: 0 })` で再確認します。ID を探すときは `list_asks({ session, status: "all" })` を使います（`limit` は `1..100` に丸め）。未回答だけを返す `pending` では、すでに届いたコメントや聞き返しが見つかりません。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
 - クライアント側のタイムアウトを明示的に延ばしている場合（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）は、`SWIPEDECK_MCP_MAX_WAIT_SECONDS` を最大 `120` まで引き上げることもできます。未回答時は `get_answer({ askId, waitSeconds: 45 })`（または設定した上限値）で継続します。
 
-期限切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true`（かつ期限到達時）で取り下げられます。
+期限切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true`（かつ期限到達時）で取り下げられます。期限が来たときの扱い（止める・推奨案で進める・取り下げる）は `onTimeout` でも指定できます（[ASKING.md §8.1](ASKING.md)）。
 
 ---
 
@@ -914,6 +914,7 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | `code` | `[{ label?, lang?, content }]`（8 個まで） | 折り畳みコード／差分ブロック（純粋テキスト表示） |
 | `expiresAt` / `timeoutSeconds` | 数値（エポック ms / 秒） | カードの残り時間カウントダウン（5 秒〜7 日に丸め） |
 | `cancelOnTimeout` | 真偽値 | `true` かつ期限ありのとき、`expiresAt` 到達後にサーバー側で自動取り下げ（`status: "cancelled"`、既定 `false`） |
+| `onTimeout` | 文字列 | 期限までに返事がないときの扱い: `"stop"`・`"recommended"`・`"cancel"`（＝`cancelOnTimeout: true`）・`"renotify"`（未対応のため `"stop"`）。付けなければ期限後も待ち続ける。結果は `resolution.reason: "expired"` と `appliedDefault`（[ASKING.md §8.1](ASKING.md)） |
 | `question`・`options`・`recommended` | 文字列・`[{ label, detail?, effect?, agentDoes?, botDoes?, youDo?, reversible?, why? }]`・番号 | 問いが 1 つのとき |
 | `questions` | `[{ prompt, options?, recommended? }]`（8 個まで） | 問いが複数のとき（連続質問） |
 | `media` | `[{ path, name? }]` | 手元のファイル（絶対パス）。許可ディレクトリ内の画像・動画・音声・PDF のみ |
