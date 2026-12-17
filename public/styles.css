@@ -10309,14 +10309,19 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
     flex: none;
     margin: 0 0 0 auto;
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
     height: 26px;
     min-height: 26px;
-    padding: 0 9px;
-    gap: 4.5px;
-    background: color-mix(in srgb, var(--ink-primary) 4.5%, transparent);
-    border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+    padding: 0 8.5px;
+    gap: 5px;
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--ink-primary) 26%, transparent);
     color: var(--ink-secondary);
-    font: 600 calc(10.5px * var(--font-scale))/1.2 var(--font-ui);
+    font: 580 calc(10.5px * var(--font-scale))/1.2 var(--font-ui);
+    letter-spacing: normal;
     box-shadow: none;
     white-space: nowrap;
     touch-action: manipulation;
@@ -10376,16 +10381,27 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
     flex: none;
     margin: 0;
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
     height: 26px;
     min-height: 26px;
-    padding: 0 8.5px 0 7px;
-    border: 1px solid color-mix(in srgb, var(--ink-primary) 26%, transparent);
+    padding: 0 8.5px;
+    gap: 5px;
     background: transparent;
+    border: 1px solid color-mix(in srgb, var(--ink-primary) 26%, transparent);
     color: var(--ink-secondary);
     font: 580 calc(10.5px * var(--font-scale))/1.2 var(--font-ui);
+    letter-spacing: normal;
+    box-shadow: none;
     white-space: nowrap;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+  }
+  #app #arena .card .decision-tools .pill-act[data-act="original"]:active,
+  #app #arena .card .decision-tools .opts-multi-pill:active {
+    opacity: 0.63;
   }
   html:not([data-design="eight"]):not([data-design="terminal"]) #app #arena .card .decision-tools .opts-multi-pill {
     border-radius: calc(9px * var(--corner-k, 1));
@@ -10599,11 +10615,14 @@ html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDial
 html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.thread-copy, .thread-input, .thread-queue) {
   corner-shape: round;
 }
-html[data-design="eight"] #app #arena .card :is(.card-link-pill, .pill-act[data-act="original"], .opts-multi-pill) {
+html[data-design="eight"] #app #arena .card .card-link-pill {
   border-radius: 0;
 }
-html[data-design="terminal"] #app #arena .card :is(.card-link-pill, .pill-act[data-act="original"], .opts-multi-pill) {
+html[data-design="terminal"] #app #arena .card .card-link-pill {
   border-radius: 2px;
+}
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #app #arena .card :is(.pill-act[data-act="original"], .opts-multi-pill) {
+  border-radius: 0;
 }
 @media (max-width: 899px) {
   html[data-design="terminal"] #app #arena :is(#card, #cardUnder).dense .direction-set .opt {

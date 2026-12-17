@@ -124,10 +124,28 @@ async function assertSwappedRow(page: Page, label: string, expectLink: boolean):
     const multiSpan = spanHit(multi, mr);
     const origAfterH = parseFloat(getComputedStyle(orig, "::after").height);
     const multiBeforeH = parseFloat(getComputedStyle(multi, "::before").height);
+    const origCs = getComputedStyle(orig);
+    const multiCs = getComputedStyle(multi);
+    const pickStyle = (cs: CSSStyleDeclaration) => ({
+      backgroundColor: cs.backgroundColor,
+      borderTopColor: cs.borderTopColor,
+      borderTopWidth: cs.borderTopWidth,
+      borderRadius: cs.borderRadius,
+      cornerShape: cs.getPropertyValue("corner-shape").trim(),
+      fontWeight: cs.fontWeight,
+      fontSize: cs.fontSize,
+      height: cs.height,
+      color: cs.color,
+      paddingLeft: cs.paddingLeft,
+      paddingRight: cs.paddingRight,
+      columnGap: cs.columnGap,
+      boxShadow: cs.boxShadow,
+    });
     const acts = [...document.querySelectorAll<HTMLElement>("#card .decision-tools button")].map((b) => b.dataset.act ?? "");
 
     return {
       overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      design: document.documentElement.getAttribute("data-design") ?? "standard",
       hasLink: !!lr,
       belowLink: !lr || (mr.top >= lr.bottom - 1 && or.top >= lr.bottom - 1),
       aboveOpts: mr.bottom <= optR.top + 1 && or.bottom <= optR.top + 1,
@@ -147,8 +165,10 @@ async function assertSwappedRow(page: Page, label: string, expectLink: boolean):
       multiHitSpan: multiSpan.span,
       midYDiff: Math.round(Math.abs((or.top + or.bottom) / 2 - (mr.top + mr.bottom) / 2) * 10) / 10,
       horizGap: Math.round((or.left - mr.right) * 10) / 10,
-      origTap: getComputedStyle(orig).getPropertyValue("-webkit-tap-highlight-color"),
-      multiTap: getComputedStyle(multi).getPropertyValue("-webkit-tap-highlight-color"),
+      origTap: origCs.getPropertyValue("-webkit-tap-highlight-color"),
+      multiTap: multiCs.getPropertyValue("-webkit-tap-highlight-color"),
+      origStyle: pickStyle(origCs),
+      multiStyle: pickStyle(multiCs),
       acts,
     };
   });
@@ -161,12 +181,35 @@ async function assertSwappedRow(page: Page, label: string, expectLink: boolean):
   assert(Math.abs(m.origRight - m.optRight) <= 1.5, `${label}: 原文 right=${m.origRight} vs opt right=${m.optRight}`);
   assert(m.horizGap >= 30, `${label}: 複数選択 must be left of 原文 with >=30px gap (got ${m.horizGap})`);
   assert(m.midYDiff <= 2, `${label}: buttons must sit on one horizontal row (diff=${m.midYDiff})`);
-  assert(m.origH >= 24 && m.origH <= 26, `${label}: 原文 visible height=${m.origH}`);
-  assert(m.multiH >= 24 && m.multiH <= 26, `${label}: 複数選択 visible height=${m.multiH}`);
+  assert.equal(m.origH, 26, `${label}: 原文 visible height=${m.origH}`);
+  assert.equal(m.multiH, 26, `${label}: 複数選択 visible height=${m.multiH}`);
   assert(m.origAfterH >= 44 && m.origHitCenter && m.origHitSpan >= 44, `${label}: 原文 hit target <44px (${JSON.stringify(m)})`);
   assert(m.multiBeforeH >= 44 && m.multiHitCenter && m.multiHitSpan >= 44, `${label}: 複数選択 hit target <44px (${JSON.stringify(m)})`);
   assert.equal(m.origTap, "rgba(0, 0, 0, 0)", `${label}: 原文 tap highlight must be transparent`);
   assert.equal(m.multiTap, "rgba(0, 0, 0, 0)", `${label}: 複数選択 tap highlight must be transparent`);
+  // Strict frame parity between 原文 and 複数選択 (OFF state)
+  assert.equal(m.origStyle.backgroundColor, "rgba(0, 0, 0, 0)", `${label}: 原文 background must be transparent`);
+  assert.equal(m.multiStyle.backgroundColor, "rgba(0, 0, 0, 0)", `${label}: 複数選択 background must be transparent`);
+  assert.equal(m.origStyle.backgroundColor, m.multiStyle.backgroundColor, `${label}: backgroundColor mismatch`);
+  assert.equal(m.origStyle.borderTopColor, m.multiStyle.borderTopColor, `${label}: borderTopColor mismatch`);
+  assert.equal(m.origStyle.borderTopWidth, m.multiStyle.borderTopWidth, `${label}: borderTopWidth mismatch`);
+  assert.equal(m.origStyle.borderTopWidth, "1px", `${label}: borderTopWidth must be 1px`);
+  assert.equal(m.origStyle.borderRadius, m.multiStyle.borderRadius, `${label}: borderRadius mismatch`);
+  if (m.design === "eight" || m.design === "terminal") {
+    assert.equal(m.origStyle.borderRadius, "0px", `${label}: ${m.design} borderRadius must be 0px`);
+  }
+  assert.equal(m.origStyle.cornerShape, m.multiStyle.cornerShape, `${label}: cornerShape mismatch`);
+  assert.equal(m.origStyle.fontWeight, m.multiStyle.fontWeight, `${label}: fontWeight mismatch`);
+  assert.equal(m.origStyle.fontWeight, "580", `${label}: fontWeight must be 580`);
+  assert.equal(m.origStyle.fontSize, m.multiStyle.fontSize, `${label}: fontSize mismatch`);
+  assert.equal(m.origStyle.height, m.multiStyle.height, `${label}: computed height mismatch`);
+  assert.equal(m.origStyle.height, "26px", `${label}: computed height must be 26px`);
+  assert.equal(m.origStyle.color, m.multiStyle.color, `${label}: text color mismatch`);
+  assert.equal(m.origStyle.paddingLeft, m.multiStyle.paddingLeft, `${label}: paddingLeft mismatch`);
+  assert.equal(m.origStyle.paddingRight, m.multiStyle.paddingRight, `${label}: paddingRight mismatch`);
+  assert.equal(m.origStyle.columnGap, m.multiStyle.columnGap, `${label}: columnGap mismatch`);
+  assert.equal(m.origStyle.boxShadow, "none", `${label}: 原文 boxShadow must be none`);
+  assert.equal(m.multiStyle.boxShadow, "none", `${label}: 複数選択 boxShadow must be none`);
   assert.deepEqual(m.acts, ["toggle-multi", "original"], `${label}: DOM/tab order must be [toggle-multi, original]`);
 }
 
@@ -188,18 +231,22 @@ try {
       const activeTestId = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
       assert.equal(activeTestId, "card-original-btn", `${tag}: Tab from 複数選択 must focus 原文`);
 
-      // Multi-select ON: 複数選択 left, badge middle, 原文 right
+      // Multi-select ON: 複数選択 left, badge middle, 原文 right, and .is-on preserves distinct selected style
       await page.locator('#card [data-testid="opts-multi-toggle"]').click();
       await page.waitForTimeout(100);
       const multiState = await page.evaluate(() => {
-        const multi = document.querySelector<HTMLElement>('#card [data-testid="opts-multi-toggle"]')!.getBoundingClientRect();
+        const multiEl = document.querySelector<HTMLElement>('#card [data-testid="opts-multi-toggle"]')!;
+        const multi = multiEl.getBoundingClientRect();
         const badge = document.querySelector<HTMLElement>('#card [data-testid="opts-multi-badge"]')!.getBoundingClientRect();
         const orig = document.querySelector<HTMLElement>('#card [data-testid="card-original-btn"]')!.getBoundingClientRect();
+        const multiCs = getComputedStyle(multiEl);
         return {
           multiRight: Math.round(multi.right * 10) / 10,
           badgeLeft: Math.round(badge.left * 10) / 10,
           badgeRight: Math.round(badge.right * 10) / 10,
           origLeft: Math.round(orig.left * 10) / 10,
+          onBg: multiCs.backgroundColor,
+          onWeight: multiCs.fontWeight,
           sameRow:
             Math.abs((multi.top + multi.bottom) / 2 - (badge.top + badge.bottom) / 2) <= 2 &&
             Math.abs((multi.top + multi.bottom) / 2 - (orig.top + orig.bottom) / 2) <= 2,
@@ -208,6 +255,8 @@ try {
       assert(multiState.sameRow, `${tag}/multi: all controls on one row (${JSON.stringify(multiState)})`);
       assert(multiState.multiRight <= multiState.badgeLeft + 1, `${tag}/multi: badge right of multi (${JSON.stringify(multiState)})`);
       assert(multiState.badgeRight <= multiState.origLeft + 1, `${tag}/multi: badge left of orig (${JSON.stringify(multiState)})`);
+      assert.notEqual(multiState.onBg, "rgba(0, 0, 0, 0)", `${tag}/multi: .opts-multi-pill.is-on must keep selected background`);
+      assert.equal(multiState.onWeight, "680", `${tag}/multi: .opts-multi-pill.is-on must keep selected fontWeight`);
       await page.locator('#card [data-testid="opts-multi-toggle"]').click();
       await page.waitForTimeout(100);
     }
