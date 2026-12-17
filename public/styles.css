@@ -16830,7 +16830,9 @@ html[data-design="sky"] #agentDialog .thread-reply-bar {
   cursor: default;
 }
 #settingsSheet #settingsNotify,
-#settingsSheet #notifyOpenApp {
+#settingsSheet #notifyOpenApp,
+#settingsSheet #phonePushForget,
+#settingsSheet #pushTest {
   -webkit-tap-highlight-color: transparent;
 }
 /* Only the track is faded: opacity on the wrapper would also fade the state label. */
@@ -16876,7 +16878,7 @@ html[data-design="sky"] #agentDialog .thread-reply-bar {
   font: 420 12.5px/1.55 var(--panel-type);
   color: var(--panel-sub);
 }
-#settingsSheet:has(#settingsNotify:is([data-push-state="serverOff"], [data-push-state="origin"], [data-push-state="full"], [data-push-state="android"], [data-push-state="denied"], [data-push-state="dismissed"], [data-push-state="install"], [data-push-state="retry"])) #phonePushHint {
+#settingsSheet:has(#settingsNotify:is([data-push-state="serverOff"], [data-push-state="origin"], [data-push-state="full"], [data-push-state="android"], [data-push-state="denied"], [data-push-state="dismissed"], [data-push-state="pushFailed"], [data-push-state="install"], [data-push-state="retry"])) #phonePushHint {
   color: var(--panel-ink);
   font-weight: 560;
 }
@@ -16921,6 +16923,13 @@ html[data-design="sky"] #agentDialog .thread-reply-bar {
 #settingsSheet #notifyOpenApp {
   border-color: var(--panel-ink);
   font-weight: 600;
+}
+#settingsSheet #notifyOpenApp:active {
+  background: color-mix(in srgb, var(--panel-ink) 10%, transparent);
+}
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#phonePushHint[data-nudge], #notifyOpenApp, #phonePushForget, #pushTest) {
+  border-radius: 0;
+  corner-shape: round;
 }
 
 /* 5. "Reset order" while there is nothing to reset: an explicit disabled look

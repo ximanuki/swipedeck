@@ -63,15 +63,23 @@ export function hasAndroidBridge(w: unknown): boolean {
 
 /** The app's bridge can open its own settings screen (APK 0.5.0+: `openSettings`, where notifications are switched on). */
 export function androidCanOpenSettings(w: unknown): boolean {
-  const bridge = (w as { SwipedeckAndroid?: { openSettings?: unknown } } | null | undefined)?.SwipedeckAndroid;
-  return !!bridge && typeof bridge.openSettings === "function";
+  try {
+    const bridge = (w as { SwipedeckAndroid?: { openSettings?: unknown } } | null | undefined)?.SwipedeckAndroid;
+    return !!bridge && typeof bridge.openSettings === "function";
+  } catch {
+    return false;
+  }
 }
 
 /** Opens the Android app's settings screen. False when this is not the app or the app is too old. */
 export function openAndroidAppSettings(w: unknown = typeof window !== "undefined" ? window : undefined): boolean {
   if (!androidCanOpenSettings(w)) return false;
-  (w as { SwipedeckAndroid: { openSettings: () => void } }).SwipedeckAndroid.openSettings();
-  return true;
+  try {
+    (w as { SwipedeckAndroid: { openSettings: () => void } }).SwipedeckAndroid.openSettings();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function isAndroid(): boolean {
@@ -450,8 +458,10 @@ export class WebPushClient {
         // ("AbortError: Registration failed - push service not available"). Nothing the owner does
         // on this page fixes that: say so, and keep notifications while the tab is open instead.
         if (!(e instanceof DOMException) || e.name === "NotAllowedError" || Notification.permission !== "granted") throw e;
-        this.pushBroken = true;
-        if (!this.apple) setNotificationPreference(true);
+        if (!this.apple) {
+          this.pushBroken = true;
+          setNotificationPreference(true);
+        }
         this.state = "pushFailed";
         return false;
       }
@@ -486,6 +496,13 @@ export class WebPushClient {
 
   /** Settings "send a test notification": only to this device's own enrollment. */
   async sendTest(): Promise<boolean> {
+    if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+      if (this.state !== "denied") {
+        this.state = "denied";
+        this.redraw();
+      }
+      return false;
+    }
     const id = storedDeviceId();
     if (!id || this.state !== "on") return false;
     try {

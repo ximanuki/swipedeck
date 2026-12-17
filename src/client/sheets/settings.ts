@@ -929,7 +929,9 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     }
   });
   $("notifyOpenApp").addEventListener("click", () => {
-    openAndroidAppSettings(window);
+    if (!openAndroidAppSettings(window)) {
+      feedback("notifyFeedback", t("webPush.androidManual"));
+    }
   });
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;

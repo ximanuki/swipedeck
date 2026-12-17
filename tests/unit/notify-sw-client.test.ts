@@ -4,7 +4,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setToken } from "../../src/client/api";
-import { androidCanOpenSettings, hasAndroidBridge, notifyCapability, openAndroidAppSettings, PUSH_ID_KEY, WebPushClient, type CapabilityEnv } from "../../src/client/web-push-client";
+import { hasKey, resetLocaleForTests, setLocale, t } from "../../src/client/i18n";
+import { androidCanOpenSettings, hasAndroidBridge, notifyCapability, openAndroidAppSettings, PUSH_ID_KEY, WebPushClient, type CapabilityEnv, type Note } from "../../src/client/web-push-client";
 import { buildDeliveries } from "../../src/server/notify/hub";
 import { cardOpenPath, chatOpenPath } from "../../src/shared/notify";
 
@@ -235,6 +236,20 @@ describe("Android app: the way to its own notification setting (#411 owner repor
     expect(openAndroidAppSettings({ SwipedeckAndroid: { setThemeMode() {} } })).toBe(false);
     expect(openAndroidAppSettings({})).toBe(false);
   });
+  test("bridge exceptions from a detached WebView are caught and return false", () => {
+    const throwingGetter = Object.defineProperty({}, "SwipedeckAndroid", {
+      get() { throw new Error("Java object is gone"); },
+    });
+    expect(androidCanOpenSettings(throwingGetter)).toBe(false);
+    expect(openAndroidAppSettings(throwingGetter)).toBe(false);
+    const throwingOpen = {
+      SwipedeckAndroid: {
+        openSettings() { throw new Error("Activity finished"); },
+      },
+    };
+    expect(androidCanOpenSettings(throwingOpen)).toBe(true);
+    expect(openAndroidAppSettings(throwingOpen)).toBe(false);
+  });
 });
 
 describe("WebPushClient storage (AC-C7) and the Android app", () => {
@@ -354,6 +369,131 @@ describe("WebPushClient storage (AC-C7) and the Android app", () => {
     // Server with Web Push but no worker here: open-tab notifications after the bounded wait.
     const { activeRegistration } = await import("../../src/client/web-push-client");
     expect(await activeRegistration({ getRegistration: async () => undefined, ready: never } as any, 5)).toBeUndefined();
+  });
+
+  test("iPhone/iPad PWA recovers from pushFailed when settings reopens, and resolves phonePush.dismissed in JA/EN", async () => {
+    const b = browser();
+    let failMode: "abort" | "dismiss" | "none" = "abort";
+    const endpoint = "https://web.push.apple.com/token";
+    const keys = { p256dh: "BPublicKeyApple", auth: "authApple" };
+    let current: any = null;
+    const pushManager = {
+      getSubscription: async () => current,
+      subscribe: async (o: any) => {
+        if (failMode === "abort") throw new DOMException("Registration failed - push service not available", "AbortError");
+        if (failMode === "dismiss") throw new DOMException("Permission dismissed", "NotAllowedError");
+        current = { endpoint, options: o, toJSON: () => ({ endpoint, keys }), unsubscribe: async () => ((current = null), true) };
+        return current;
+      },
+    };
+    stub("navigator", {
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+      serviceWorker: { getRegistration: async () => ({ active: {}, pushManager }), ready: Promise.resolve({ active: {}, pushManager }) },
+    });
+    stub("window", { matchMedia: () => ({ matches: true }) });
+    stub("Notification", { permission: "granted" });
+
+    const client = new WebPushClient(() => {}, { apple: true });
+    await client.refresh(health);
+    expect(client.current).toBe("ready");
+    expect(await client.toggle()).toBe(false);
+    expect(client.current).toBe("pushFailed");
+    expect(client.pageFallback).toBe(false);
+    expect(client.unavailable).toBe(true);
+
+    // Reopening settings calls refresh(health): apple PWA must return to "ready" so the owner can retry.
+    await client.refresh(health);
+    expect(client.current).toBe("ready");
+    expect(client.unavailable).toBe(false);
+
+    // Dismissed prompt on iPhone PWA resolves phonePush.dismissed cleanly in both JA and EN.
+    failMode = "dismiss";
+    stub("Notification", { permission: "default" });
+    expect(await client.toggle()).toBe(false);
+    expect(client.current).toBe("dismissed");
+    expect(client.unavailable).toBe(false);
+    expect(client.hintKey()).toBe("phonePush.dismissed");
+    try {
+      setLocale("ja", { persist: false });
+      expect(t(client.hintKey())).toContain("許可");
+      expect(t(client.hintKey())).not.toBe("phonePush.dismissed");
+      setLocale("en", { persist: false });
+      expect(t(client.hintKey())).toContain("Allow");
+      expect(t(client.hintKey())).not.toBe("phonePush.dismissed");
+    } finally {
+      resetLocaleForTests();
+    }
+
+    // Retry succeeds once Apple push service accepts the subscription.
+    failMode = "none";
+    stub("Notification", { permission: "granted" });
+    expect(await client.toggle()).toBe(true);
+    expect(client.current).toBe("on");
+    expect(b.posts.some((p) => p.body.platform === "ios-pwa")).toBe(true);
+  });
+
+  test("sendTest() refuses to send and syncs state to denied when permission was revoked while settings stayed open", async () => {
+    const b = browser();
+    let redraws = 0;
+    const client = new WebPushClient(() => { redraws++; }, { apple: false });
+    await client.refresh(health);
+    expect(await client.toggle()).toBe(true);
+    expect(client.current).toBe("on");
+
+    b.posts.length = 0;
+    redraws = 0;
+    stub("Notification", { permission: "denied" });
+    expect(await client.sendTest()).toBe(false);
+    expect(b.posts).toEqual([]);
+    expect(client.current).toBe("denied");
+    expect(redraws).toBeGreaterThan(0);
+  });
+
+  test("hintKey() resolves to an existing JA and EN dictionary entry for every reachable platform and Note", () => {
+    const allNotes: Note[] = [
+      "checking", "install", "demo", "https", "setup", "serverOff", "denied", "unsupported",
+      "pageOnly", "android", "renew", "ready", "on", "retry", "syncError", "stopping",
+      "origin", "full", "dismissed", "pushFailed",
+    ];
+    const platforms = [
+      { apple: true, androidUA: false, canOpenSettings: false },
+      { apple: false, androidUA: false, canOpenSettings: false },
+      { apple: false, androidUA: true, canOpenSettings: false },
+      { apple: false, androidUA: true, canOpenSettings: true },
+    ];
+    try {
+      for (const p of platforms) {
+        stub("navigator", {
+          userAgent: p.apple
+            ? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1"
+            : p.androidUA
+              ? "Mozilla/5.0 (Linux; Android 15; A142) Chrome/143.0.0.0 Mobile Safari/537.36"
+              : "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/143.0.0.0 Safari/537.36",
+        });
+        stub("window", p.canOpenSettings ? { SwipedeckAndroid: { openSettings() {} } } : {});
+        for (const revoked of [false, true]) {
+          stub("Notification", { permission: revoked ? "denied" : "granted" });
+          const client = new WebPushClient(() => {}, { apple: p.apple });
+          for (const note of allNotes) {
+            // iOS PWA never routes to Android app or desktop pageOnly.
+            if (p.apple && (note === "android" || note === "pageOnly")) continue;
+            (client as unknown as { state: Note }).state = note;
+            const key = client.hintKey();
+            expect(hasKey(key), `${JSON.stringify(p)} revoked=${revoked} note=${note} -> ${key}`).toBe(true);
+            setLocale("ja", { persist: false });
+            const jaText = t(key);
+            expect(jaText.length).toBeGreaterThan(0);
+            expect(jaText).not.toBe(key);
+            setLocale("en", { persist: false });
+            const enText = t(key);
+            expect(enText.length).toBeGreaterThan(0);
+            expect(enText).not.toBe(key);
+          }
+        }
+      }
+    } finally {
+      resetLocaleForTests();
+    }
   });
 });
 

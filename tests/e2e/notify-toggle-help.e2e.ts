@@ -275,6 +275,31 @@ try {
     console.log("PASS H6 PC browser: first-time-only prompt explained, dismissed prompt explained");
   }
 
+  // H7: square-corner themes (terminal, eight) keep 0px border-radius on notify controls and nudged hint.
+  for (const squareTheme of [{ id: "terminal", mode: "" }, { id: "eight", mode: "" }]) {
+    const { ctx, page } = await phone({ userAgent: ANDROID_WEBVIEW, bridge: true });
+    await openSettingsAt(page, squareTheme);
+    await waitState(page, "android");
+    for (let i = 0; i < 3 && !(await page.locator("#phonePushHint[data-nudge]").count()); i++) {
+      await waitState(page, "android");
+      await page.locator("#settingsNotify").tap({ force: true });
+      await page.waitForTimeout(300);
+    }
+    await page.waitForSelector("#phonePushHint[data-nudge]");
+    const radii = await page.evaluate(() => ({
+      openApp: getComputedStyle(document.getElementById("notifyOpenApp")!).borderRadius,
+      hint: getComputedStyle(document.getElementById("phonePushHint")!).borderRadius,
+      forget: getComputedStyle(document.getElementById("phonePushForget")!).borderRadius,
+      test: getComputedStyle(document.getElementById("pushTest")!).borderRadius,
+    }));
+    assert.equal(radii.openApp, "0px", `${squareTheme.id} #notifyOpenApp borderRadius: ${radii.openApp}`);
+    assert.equal(radii.hint, "0px", `${squareTheme.id} #phonePushHint[data-nudge] borderRadius: ${radii.hint}`);
+    assert.equal(radii.forget, "0px", `${squareTheme.id} #phonePushForget borderRadius: ${radii.forget}`);
+    assert.equal(radii.test, "0px", `${squareTheme.id} #pushTest borderRadius: ${radii.test}`);
+    await ctx.close();
+    console.log(`PASS H7 ${squareTheme.id}: square 0px corners on notifyOpenApp, nudged hint, forget, test`);
+  }
+
   // Screenshots: the app (after a tap) and blocked Chrome, in four looks.
   if (SHOOT) {
     for (const theme of themes) {
