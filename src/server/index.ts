@@ -1326,14 +1326,18 @@ export function createApp(opts: AppOptions = {}): App {
         if (path === "/api/agent/thread") {
           const beforeSig = chatUnread.signature();
           const thread = await agentChat.read(body);
-          if (thread.selected && body.markRead !== false) {
-            chatUnread.markChannelViewed(thread.selected, thread.messages);
-          } else if (chatUnread.signature() !== beforeSig) {
+          // A reply read while it is open is not unread, yet it still moves its bot up the rail.
+          const marked = thread.selected && body.markRead !== false && chatUnread.markChannelViewed(thread.selected, thread.messages);
+          if (!marked && chatUnread.signature() !== beforeSig) {
             events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "sync" });
           }
           return json(thread);
         }
-        return json(await agentChat.send(body));
+        // The owner's own send moves its bot to the front of the rail on every open page.
+        const beforeSig = chatUnread.signature();
+        const sent = await agentChat.send(body);
+        if (chatUnread.signature() !== beforeSig) events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "send" });
+        return json(sent);
       }
       if (path === "/api/agent/attachment") {
         if (method !== "POST") return fail(405, "method", "method not allowed");

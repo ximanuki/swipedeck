@@ -56,6 +56,12 @@ export interface ChatUnreadSummary {
   byAgent: Record<string, AgentUnreadEntry>;
   byChannel: Record<string, ChannelUnreadEntry>;
   latest: LatestUnreadTarget | null;
+  /**
+   * Newest message per agent in its SWIPEDECK chats (agent name as logged -> epoch ms): the bot's
+   * newest reply (when it reached the owner, see `arrivedAt`) or the owner's own newest send,
+   * whichever is later. Read or unread does not matter. Orders the Bot rail newest first.
+   */
+  lastAtByAgent?: Record<string, number>;
 }
 
 export interface ChatReadRequest {
@@ -93,6 +99,28 @@ export function latestMessageAt(rows: readonly Pick<ChatUnreadRow, "at" | "place
 }
 
 /**
+ * Newest message per agent, under the same rule unread follows: only threads where the owner spoke
+ * from SWIPEDECK count, so a conversation held elsewhere (for example on the PC) never moves a bot.
+ * A bot's reply counts from when it reached the owner; the owner's own send counts from when it
+ * was sent, so a conversation the owner just carried on also comes first.
+ */
+export function computeAgentLastAt(rows: readonly ChatUnreadRow[]): Record<string, number> {
+  const ownerChannels = new Set<string>();
+  for (const row of rows) {
+    if (row.role === "owner" && isValidChannelKey(row.channel) && Number.isFinite(row.at)) ownerChannels.add(row.channel);
+  }
+  const newest = new Map<string, number>();
+  for (const row of rows) {
+    if (!ownerChannels.has(row.channel) || !Number.isFinite(row.at) || typeof row.agent !== "string" || !row.agent) continue;
+    const at = row.role === "agent" ? arrivedAt(row) : row.at;
+    if (!(at > 0)) continue;
+    if (at > (newest.get(row.agent) ?? 0)) newest.set(row.agent, at);
+  }
+  // fromEntries defines own keys, so no agent name can reach the object's prototype.
+  return Object.fromEntries(newest);
+}
+
+/**
  * Computes unread reply counts strictly for SWIPEDECK-initiated threads:
  * - A channel must contain at least one `role === "owner"` row.
  * - Only `role === "agent"` rows that arrived after `readAt[channel]` (default 0) are counted: `at`,
@@ -103,6 +131,7 @@ export function computeChatUnread(
   rows: readonly ChatUnreadRow[],
   readAtMap: Readonly<Record<string, number>>,
 ): ChatUnreadSummary {
+  const lastAtByAgent = computeAgentLastAt(rows);
   const ownerChannels = new Set<string>();
   const channelMeta = new Map<string, { agent: string; label?: string; labelAt: number }>();
 
@@ -123,7 +152,7 @@ export function computeChatUnread(
   }
 
   if (ownerChannels.size === 0) {
-    return { ok: true, totalUnread: 0, byAgent: {}, byChannel: {}, latest: null };
+    return { ok: true, totalUnread: 0, byAgent: {}, byChannel: {}, latest: null, lastAtByAgent };
   }
 
   const byChannel: Record<string, ChannelUnreadEntry> = {};
@@ -149,7 +178,7 @@ export function computeChatUnread(
 
   const unreadChannelKeys = Object.keys(byChannel);
   if (unreadChannelKeys.length === 0) {
-    return { ok: true, totalUnread: 0, byAgent: {}, byChannel: {}, latest: null };
+    return { ok: true, totalUnread: 0, byAgent: {}, byChannel: {}, latest: null, lastAtByAgent };
   }
 
   // Deterministic newest-first ordering (tie-break by channel key).
@@ -197,7 +226,7 @@ export function computeChatUnread(
       }
     : null;
 
-  return { ok: true, totalUnread, byAgent, byChannel, latest };
+  return { ok: true, totalUnread, byAgent, byChannel, latest, lastAtByAgent };
 }
 
 /** Unread count for a single agent (0 when none). */
@@ -246,5 +275,8 @@ export function chatUnreadSignature(summary: ChatUnreadSummary): string {
   const channels = Object.keys(summary.byChannel)
     .sort()
     .map((k) => `${k}:${summary.byChannel[k]!.unreadCount}:${summary.byChannel[k]!.latestAt}`);
-  return `${summary.totalUnread}|${summary.latest?.channelKey ?? ""}|${channels.join(",")}`;
+  const last = Object.keys(summary.lastAtByAgent ?? {})
+    .sort()
+    .map((agent) => `${agent}:${summary.lastAtByAgent![agent]}`);
+  return `${summary.totalUnread}|${summary.latest?.channelKey ?? ""}|${channels.join(",")}|${last.join(",")}`;
 }

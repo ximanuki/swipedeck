@@ -152,7 +152,14 @@ function withoutChannel(summary: ChatUnreadSummary, channelKey: string): ChatUnr
       };
     }
   }
-  return { ok: true, totalUnread, byAgent, byChannel, latest };
+  return {
+    ok: true,
+    totalUnread,
+    byAgent,
+    byChannel,
+    latest,
+    ...(summary.lastAtByAgent ? { lastAtByAgent: summary.lastAtByAgent } : {}),
+  };
 }
 
 export interface ChatUnreadControllerOptions {
