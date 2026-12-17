@@ -16925,7 +16925,8 @@ html[data-design="sky"] #agentDialog .thread-reply-bar {
 }
 
 /* Permission revoked with a leftover enrollment: the way to remove it. */
-#settingsSheet #phonePushForget {
+#settingsSheet #phonePushForget,
+#settingsSheet #pushTest {
   align-self: flex-start;
   min-height: 44px;
   padding: 8px 16px;
@@ -16935,8 +16936,10 @@ html[data-design="sky"] #agentDialog .thread-reply-bar {
   color: var(--panel-ink);
   font: 500 13px/1.4 var(--panel-type);
 }
-#settingsSheet #phonePushForget:disabled { border-style: dashed; cursor: default; }
-#settingsSheet #phonePushForget[hidden] { display: none; }
+#settingsSheet #phonePushForget:disabled,
+#settingsSheet #pushTest:disabled { border-style: dashed; cursor: default; }
+#settingsSheet #phonePushForget[hidden],
+#settingsSheet #pushTest[hidden] { display: none; }
 
 /* 5. "Reset order" while there is nothing to reset: an explicit disabled look
       (no fill, dashed edge) at >= 4.5:1 text contrast instead of 45% opacity. */

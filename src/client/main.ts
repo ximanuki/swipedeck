@@ -13,11 +13,12 @@ import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
-import { createArrivalAnnouncer, createChatArrivalTracker, trackVisibleTab, withoutViewedChannel, type ArrivalItem } from "./arrival";
+import { NOTIFY_CONFIRM_DELAY_MS } from "../shared/notify";
+import { closeResolvedNotifications, createArrivalAnnouncer, createChatArrivalTracker, createWaitingConfirmer, resolvedNotifications, trackVisibleTab, withoutViewedChannel, type ArrivalItem, type ResolvedScope } from "./arrival";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
-import { createDeepLinkRouter } from "./deep-link";
+import { consumeTapMarker, createDeepLinkRouter } from "./deep-link";
 import { getNotificationPreference } from "./feature-utils";
-import { activeRegistration } from "./iphone-push";
+import { activeRegistration } from "./web-push-client";
 import { AssetVersionGuard } from "./asset-guard";
 import { ASSET_VERSION } from "./build-meta";
 import { $ } from "./dom";
@@ -37,7 +38,7 @@ import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovere
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
-import { closeSettings, initSettingsSheet, recoverPhoneNotifications, syncSettingsUi, updateLiveConnectionStatus } from "./sheets/settings";
+import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, updateLiveConnectionStatus, webPushDelivering } from "./sheets/settings";
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
@@ -66,7 +67,7 @@ import { renderLedBar, updateRailFade } from "./rail";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initAgentDialog } from "./agent-dialog";
-import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, snoozeDurationFor, snoozeKey } from "./snooze";
+import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, isSnoozedBy, snoozeDurationFor, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { deadlineUndoWindow, realTimers, UndoQueue } from "./undo";
@@ -935,25 +936,61 @@ const openAgentFromRail = (agent: string) => {
 };
 /** Web Push key from /api/health: null when the server has Web Push off, undefined until health answers. */
 let webPushKey: string | null | undefined;
+// Only a visible tab that has its queue (and so plays the arrival sound) holds the others back.
+const visibleTab = trackVisibleTab(document, navigator.locks, () => loaded && !queueFailure);
 const arrivals = createArrivalAnnouncer({
   playSound: () => {
     fx.tone("tick");
     document.dispatchEvent(new Event("swipedeck:arrival-sound"));
   },
   visible: () => document.visibilityState === "visible",
-  otherTabVisible: trackVisibleTab(document, navigator.locks),
+  otherTabVisible: visibleTab,
   enabled: getNotificationPreference,
   permission: () => (typeof Notification === "undefined" ? "unsupported" : Notification.permission),
   registration: async () => ("serviceWorker" in navigator ? activeRegistration(navigator.serviceWorker) : undefined),
   serverKey: () => webPushKey,
+  pushDelivering: webPushDelivering,
   t,
   displayName: resolveAgentDisplayName,
   now: () => performance.now(),
 });
+/**
+ * Closes notifications about questions answered or replies read elsewhere (SPEC §7 #10). Each kind
+ * is judged only after two complete lists in a row agree (see createWaitingConfirmer).
+ */
+const waitingCards = createWaitingConfirmer();
+const unreadChannels = createWaitingConfirmer();
+let confirmTimer: number | undefined;
+/**
+ * `latest` is the newest list alone, `confirmed` what two lists in a row agree on. Confirmed ones are
+ * closed; if the newest list alone would close more, one more read is asked for a server poll later,
+ * so a notification about something truly answered does not wait for the next unrelated event.
+ */
+function closeResolved(latest: ResolvedScope, confirmed: ResolvedScope | null): void {
+  if (summaryMode === "demo" || !("serviceWorker" in navigator)) return;
+  void navigator.serviceWorker.getRegistration("/")
+    .then(async (registration) => {
+      const closed = confirmed ? await closeResolvedNotifications(registration, confirmed) : 0;
+      if ((await resolvedNotifications(registration, latest)).length > 0 && confirmTimer === undefined) {
+        confirmTimer = window.setTimeout(() => {
+          confirmTimer = undefined;
+          liveSync.schedule(0);
+        }, NOTIFY_CONFIRM_DELAY_MS);
+      }
+      return closed;
+    })
+    .catch(() => {});
+}
 const chatArrivals = createChatArrivalTracker();
 const chatUnread = createChatUnreadController({
   isDemo: () => summaryMode === "demo",
-  onChange: (unreadSummary) => {
+  onChange: (unreadSummary, asOf) => {
+    if (summaryMode === "demo") unreadChannels.reset();
+    else {
+      const ids = new Set(Object.keys(unreadSummary.byChannel).filter((k) => unreadSummary.byChannel[k]!.unreadCount > 0));
+      const confirmed = unreadChannels.observe({ ids, asOf });
+      closeResolved({ unreadChannels: ids, asOf }, confirmed && { unreadChannels: confirmed.ids, asOf: confirmed.asOf });
+    }
     void arrivals.announce(withoutViewedChannel(
       chatArrivals.observe(unreadSummary),
       document.visibilityState === "visible",
@@ -1850,7 +1887,7 @@ const liveSync = createLiveSync({
   isLoaded: () => loaded,
   onHealth: (health) => {
     webPushKey = typeof health.webPushKey === "string" && health.webPushKey ? health.webPushKey : null;
-    recoverPhoneNotifications(health);
+    reconcileWebPush(health);
     summaryMode = health.demoMode === true ? "demo" : "live";
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
@@ -1891,10 +1928,12 @@ function deepLinkBlocked(): boolean {
 const deepLinks = createDeepLinkRouter({
   isBlocked: deepLinkBlocked,
   refresh: () => void load({ background: true }),
-  showCard(cardId) {
+  showCard(cardId, trusted) {
     const card = state.byId(cardId);
     if (!card) return false;
     if (!state.focusAsk(card.id, card.eventId)) {
+      // A link from anywhere only moves the view: a snoozed card stays snoozed (the owner is told).
+      if (!trusted) return isSnoozedBy(snoozeStore.activeIds(), card) ? "snoozed" : false;
       // The owner asked for this card by tapping its notification: a local snooze does not hide it.
       snoozeStore.restore(card);
       state.setSnoozedIds(snoozeStore.activeIds());
@@ -1905,7 +1944,7 @@ const deepLinks = createDeepLinkRouter({
     render();
     return true;
   },
-  async openChat(agent, channel) {
+  async openChat(agent, channel, trusted) {
     const listed = () => state.bots.some((bot) => bot.name === agent) ||
       dockChatCandidates().some((bot) => bot.name === agent);
     if (!listed() && !Object.hasOwn((await chatUnread.refresh()).byAgent, agent)) return false;
@@ -1914,16 +1953,22 @@ const deepLinks = createDeepLinkRouter({
       showMessage(t("deeplink.busy"), "info", 4500);
       return true;
     }
-    conversations.open(agent, undefined, channel);
+    // A link shows the conversation without marking it read until the owner interacts with it.
+    conversations.open(agent, undefined, channel, { peek: !trusted });
     return true;
   },
-  notice: (key) => showMessage(t(key), key === "deeplink.busy" ? "info" : "error", 4500),
+  notice: (key) => showMessage(t(key), key === "deeplink.busy" || key === "deeplink.snoozed" ? "info" : "error", 4500),
 });
-deepLinks.takeFromLocation(window.location, window.history);
+deepLinks.takeFromLocation(window.location, window.history, (path) => consumeTapMarker(path));
 
 bindLifecycle({
   onPageHide: () => { fx.silenceVoice(); void undoQ.flushAll(); },
   onOpenPath: (path) => void deepLinks.open(path),
+  // The page's own arrival rules (sound, blink) run on the refreshed queue and unread summary.
+  onArrival: () => {
+    liveSync.schedule(0);
+    void chatUnread.refresh({ sync: false });
+  },
   onOpenInbox: () => {
     // Leave editors, pending confirmations and drafts on their current target.
     // A notification carries no action and no trusted card or bot identity.
@@ -1981,6 +2026,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     }
   }
   try {
+    const queueAsOf = Date.now();
     const data = await fetchQueue();
     queueFailure = "";
     const previous = state.current();
@@ -2025,6 +2071,13 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (delta.activeLeft) cancelActiveHold();
     }
     loaded = true;
+    // A source that failed to answer leaves its cards out of the list: that list proves nothing.
+    if (data.errors?.length || summaryMode === "demo") waitingCards.reset();
+    else {
+      const ids = new Set(data.cards.map((c) => c.id));
+      const confirmed = waitingCards.observe({ ids, asOf: queueAsOf });
+      closeResolved({ cards: ids, asOf: queueAsOf }, confirmed && { cards: confirmed.ids, asOf: confirmed.asOf });
+    }
     // A snooze that ran out while the timer could not fire (a frozen tab) still says the card is back.
     const returned = applySnoozes();
     void loadLexicon();
@@ -2045,6 +2098,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     document.body.dataset.mode = "live";
     deepLinks.loadSucceeded(deepLinkLoad);
   } catch (e) {
+    waitingCards.reset();
     queueFailure = (e as Error).message || t("queue.offline");
     // A refresh failure never discards a selection or an unsent draft.
     if (!busy) {
@@ -2053,6 +2107,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     }
   } finally {
     loading = false;
+    visibleTab.sync();
     refreshBtn.classList.remove("is-spinning");
     refreshBtn.disabled = false;
     refreshBtn.removeAttribute("aria-busy");
