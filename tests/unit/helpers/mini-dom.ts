@@ -307,6 +307,12 @@ export class MiniElement extends MiniNode {
     this.parentNode.childNodes = this.parentNode.childNodes.filter((c) => c !== this);
     this.parentNode = null;
   }
+  replaceWith(...ns: Array<MiniNode | string>): void {
+    const parent = this.parentNode;
+    if (!parent) return;
+    for (const n of ns) parent.insertBefore(typeof n === "string" ? new MiniText(n) : n, this);
+    this.remove();
+  }
   contains(n: MiniNode | null): boolean {
     for (let c: MiniNode | null = n; c; c = c.parentNode) if (c === this) return true;
     return false;

@@ -18,10 +18,11 @@ import { answerLabelOf, attachmentOnlyCommentText, buildDecisionMessage, checkCl
 import { attachmentView, parseAttachmentIds, resolveAttachmentIds, type ChatAttachmentStore } from "../chat-attachments";
 import { clarifySummary, HistoryStore } from "../history";
 import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot } from "../history-detail";
+import { compareHistoryNewestFirst, type HistoryMediaSource, type HistoryMediaStore } from "../history-media";
 import { mergeBots } from "../inbox";
 import type { ChatAttachment } from "../../shared/agent-chat";
 import { REQUEST_ID_RE } from "../../shared/types";
-import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, HistoryRecord, OutcomeResponse } from "../../shared/types";
+import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, HistoryRecord, MediaAsset, OutcomeResponse } from "../../shared/types";
 import { OutcomeStore } from "../outcome-store";
 import { readExpectedTarget, verifyTarget } from "../target-guard";
 import type { ClarifyOutcome, FingerprintOptions, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
@@ -71,6 +72,10 @@ export interface RegistryOptions {
   outcomes?: OutcomeStore;
   /** Shared attachment store for card comments (disk in live mode, memory-only in demo mode). */
   attachments?: ChatAttachmentStore | null;
+  /** Keeps the media of the newest answered questions per bot (Item #445); null/undefined = off. */
+  historyMedia?: HistoryMediaStore | null;
+  /** Maps a card media item to a validated file (or a static demo url) for historyMedia. */
+  historyMediaSource?: (asset: MediaAsset) => HistoryMediaSource | null;
 }
 
 export class ProviderRegistry {
@@ -78,6 +83,8 @@ export class ProviderRegistry {
   readonly history: HistoryStore;
   readonly outcomes: OutcomeStore;
   private attachments: ChatAttachmentStore | null;
+  readonly historyMedia: HistoryMediaStore | null;
+  private historyMediaSource: (asset: MediaAsset) => HistoryMediaSource | null;
   private fallbackId: string | undefined;
   private log: (msg: string) => void;
   private listeners = new Set<(e: ProviderChangeEvent) => void>();
@@ -87,6 +94,8 @@ export class ProviderRegistry {
     this.history = opts.history;
     this.outcomes = opts.outcomes ?? new OutcomeStore();
     this.attachments = opts.attachments ?? null;
+    this.historyMedia = opts.historyMedia ?? null;
+    this.historyMediaSource = opts.historyMediaSource ?? (() => null);
     this.fallbackId = opts.fallbackId ?? providers[0]?.id;
     this.log = opts.log ?? (() => {});
     for (const p of providers) if (p.enabled && p.onChange) p.onChange((e) => this.emit(e));
@@ -236,9 +245,12 @@ export class ProviderRegistry {
     if (p.ownsHistory) {
       // The source keeps its own history rows; a receipt still lets the key be confirmed after a restart.
       if (requestId) this.history.addReceipt({ requestId, cardId, action: kind as ActionKind, state: "sent", result });
+      // Its history row id is the card id (`inbox:<id>`); its time is the row's own answeredAt, so media
+      // retention orders answers exactly like the history list, even when answers run concurrently.
+      this.keepMedia(cardId, card, p.settledAt?.(cardId));
       return;
     }
-    this.history.add({
+    const rec = this.history.add({
       cardId,
       source: p.historySource,
       agent: card?.botName ?? "",
@@ -250,6 +262,18 @@ export class ProviderRegistry {
       ...(snapshot ? { snapshot } : {}),
       ...(attachments?.length ? { attachments } : {}),
     });
+    this.keepMedia(rec.id, card, rec.answeredAt);
+  }
+
+  /** Keeps the answered card's media for the history in the background (never delays the answer). */
+  private keepMedia(historyId: string, card: Card | null, answeredAt: number = Date.now()): void {
+    if (!this.historyMedia || !card?.media?.length) return;
+    void this.historyMedia.capture({ historyId, agent: card.botName, answeredAt, media: card.media }, this.historyMediaSource);
+  }
+
+  /** Adds kept media (or the expired count) to a history row. */
+  withMedia(row: HistoryRecord): HistoryRecord {
+    return this.historyMedia ? this.historyMedia.decorate(row) : row;
   }
 
   /**
@@ -446,6 +470,6 @@ export class ProviderRegistry {
     const all = this.history.list(scan);
     for (const p of this.providers) if (p.ownsHistory && p.settledHistory) all.push(...p.settledHistory(scan));
     return all.filter(r => (!agent || r.agent === agent) && (!source || source === r.source))
-      .sort((a, b) => b.answeredAt - a.answeredAt).slice(0, limit);
+      .sort(compareHistoryNewestFirst).slice(0, limit).map((r) => this.withMedia(r));
   }
 }

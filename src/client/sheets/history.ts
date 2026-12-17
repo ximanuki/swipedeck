@@ -1,5 +1,6 @@
 // 回答履歴 (answer history) — Wave 2 scaffold, wired to a sheet in Wave 3.
-// GET /api/history -> newest-first list of settled cards with a source badge and kind. Text only.
+// GET /api/history -> newest-first list of settled cards with a source badge and kind. Rows of the
+// newest answers per bot also show the question's media as thumbnails (Item #445).
 
 import { isValidBotName } from "../../shared/bot-name";
 import type { HistoryKind, HistoryRecord, HistorySource, MediaAsset } from "../../shared/types";
@@ -11,6 +12,7 @@ import { bindBackdropDismiss } from "../backdrop";
 import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
 import { $ } from "../dom";
 import { icon } from "../icons";
+import { renderHistoryMedia } from "../history-media";
 import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
 export { closeHistoryTextPreview };
 import { hideSheet, onSheetHidden, registerSheet, showSheet } from "./base";
@@ -25,6 +27,7 @@ const KIND_KEY: Record<HistoryKind, string> = {
 let historyBackdrop: HTMLElement | null = null;
 let historyItems: HistoryRecord[] = [];
 let agentReturnCallback: (() => void) | null = null;
+let sheetOpenMedia: HistorySheetOptions["openMedia"] | undefined;
 
 /** "HH:MM" for today, else "M/D HH:MM" (local time). */
 export function formatAnsweredAt(ms: number, now = Date.now()): string {
@@ -40,6 +43,7 @@ export function historyRow(
   r: HistoryRecord,
   now = Date.now(),
   onSelect?: (record: HistoryRecord, trigger: HTMLButtonElement) => void,
+  onOpenMedia?: (record: HistoryRecord, assets: MediaAsset[], startIndex: number) => void,
 ): HTMLLIElement {
   const li = document.createElement("li");
   li.className = `hist-row kind-${r.kind}`;
@@ -98,14 +102,28 @@ export function historyRow(
   btn.append(main, chev);
   li.appendChild(btn);
 
+  // Thumbnails sit beside (not inside) the row button: each one is its own button.
+  const media = renderHistoryMedia(r, (assets, idx) => onOpenMedia?.(r, assets, idx));
+  if (media && !onOpenMedia) media.querySelectorAll("button").forEach((b) => (b.disabled = true));
+
+  let meta: HTMLDivElement | null = null;
   if (r.source === "inbox") {
     const askId = extractInboxAskId(r.cardId);
     if (askId) {
-      const meta = document.createElement("div");
+      meta = document.createElement("div");
       meta.className = "hist-meta";
       meta.appendChild(createAskIdCopyButton(askId, { testid: `history-askid-copy-${askId}`, style: "compact" }));
-      li.appendChild(meta);
     }
+  }
+  if (media) {
+    // Media and the ask id share one footer line (media left, id right).
+    li.classList.add("has-media");
+    const foot = document.createElement("div");
+    foot.className = "hist-foot";
+    foot.append(media, ...(meta ? [meta] : []));
+    li.appendChild(foot);
+  } else if (meta) {
+    li.appendChild(meta);
   }
   return li;
 }
@@ -116,6 +134,7 @@ export function renderHistoryList(
   items: HistoryRecord[],
   now = Date.now(),
   onSelect?: (record: HistoryRecord, trigger: HTMLButtonElement) => void,
+  onOpenMedia?: (record: HistoryRecord, assets: MediaAsset[], startIndex: number) => void,
 ): void {
   list.replaceChildren();
   if (!items.length) {
@@ -125,7 +144,7 @@ export function renderHistoryList(
     list.appendChild(li);
     return;
   }
-  for (const r of items) list.appendChild(historyRow(r, now, onSelect));
+  for (const r of items) list.appendChild(historyRow(r, now, onSelect, onOpenMedia));
 }
 
 let request = 0;
@@ -171,7 +190,11 @@ function showResults(): void {
   $("historyCount").textContent = t("history.count", { n: matches.length });
   $("historyCount").hidden = !historyItems.length;
   $("historySearch").parentElement!.hidden = !historyItems.length;
-  if (matches.length) renderHistoryList(list, matches, Date.now(), (rec, btn) => void openHistoryDetail(rec, btn));
+  if (matches.length) {
+    renderHistoryList(list, matches, Date.now(), (rec, btn) => void openHistoryDetail(rec, btn), (rec, assets, idx) =>
+      openSheetMedia(rec.agent || rec.source, assets, idx),
+    );
+  }
   else historyNotice(historyItems.length ? "noMatch" : "empty");
   if (list.parentElement) list.parentElement.scrollTop = 0;
 }
@@ -253,8 +276,29 @@ export interface HistorySheetOptions {
   openMedia?: (agent: string, assets: MediaAsset[], startIndex: number, onClosed: () => void) => void;
 }
 
+/**
+ * Opens the fullscreen viewer over the history sheet (hidden meanwhile) and restores the sheet and
+ * its scroll position (list or detail) when the viewer closes.
+ */
+function openSheetMedia(agent: string, assets: MediaAsset[], startIndex: number): void {
+  if (!sheetOpenMedia || !historyBackdrop || !assets.length) return;
+  const scrollers = [document.getElementById("historyDetailBody"), document.getElementById("historyList")?.parentElement ?? null].filter(
+    (el): el is HTMLElement => el !== null,
+  );
+  const saved = scrollers.map((el) => el.scrollTop);
+  const backdrop = historyBackdrop;
+  backdrop.hidden = true;
+  document.body.classList.remove("sheet-open");
+  sheetOpenMedia(agent, assets, startIndex, () => {
+    backdrop.hidden = false;
+    document.body.classList.add("sheet-open");
+    scrollers.forEach((el, i) => (el.scrollTop = saved[i] ?? 0));
+  });
+}
+
 export function initHistorySheet(opts: HistorySheetOptions = {}): HTMLElement {
   historyBackdrop = registerSheet($("historyBackdrop"));
+  sheetOpenMedia = opts.openMedia;
   $("historySearch").addEventListener("input", showResults);
   $("qzHistory").addEventListener("click", () => void openHistory());
   $("historyClose").addEventListener("click", () => hideSheet(historyBackdrop!));
@@ -265,19 +309,7 @@ export function initHistorySheet(opts: HistorySheetOptions = {}): HTMLElement {
       hideSheet(historyBackdrop!);
       return true;
     },
-    (agent, assets, startIndex) => {
-      if (!opts.openMedia || !historyBackdrop) return;
-      const body = document.getElementById("historyDetailBody");
-      const savedScroll = body?.scrollTop ?? 0;
-      const backdrop = historyBackdrop;
-      backdrop.hidden = true;
-      document.body.classList.remove("sheet-open");
-      opts.openMedia(agent, assets, startIndex, () => {
-        backdrop.hidden = false;
-        document.body.classList.add("sheet-open");
-        if (body) body.scrollTop = savedScroll;
-      });
-    },
+    (agent, assets, startIndex) => openSheetMedia(agent, assets, startIndex),
   );
   bindBackdropDismiss(historyBackdrop, () => hideSheet(historyBackdrop!));
   onSheetHidden(() => {
