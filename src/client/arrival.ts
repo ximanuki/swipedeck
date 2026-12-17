@@ -9,6 +9,7 @@
 
 import type { ChatUnreadSummary } from "../shared/chat-unread";
 import { NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX, cardOpenPath, chatOpenPath, clipNotifyText } from "../shared/notify";
+import { ASSET_VERSION } from "./build-meta";
 
 export type ArrivalItem =
   | { kind: "card"; cardId: string; agent: string; title: string }
@@ -20,9 +21,11 @@ export type NotifyPermission = NotificationPermission | "unsupported";
 
 /**
  * `active`: a Web Push subscription that the server can deliver to; `unconfigured`: a subscription
- * exists but the server has Web Push off or uses another key; `none`: no subscription.
+ * exists but the server has Web Push off or uses another key; `inactive`: the subscription matches,
+ * but this device's Web Push client says it is not delivering (stale, over the device limit, not
+ * saved); `none`: no subscription. Only `active` keeps a hidden tab from notifying.
  */
-export type PushCoverage = "none" | "active" | "unconfigured";
+export type PushCoverage = "none" | "active" | "unconfigured" | "inactive";
 
 export interface ArrivalEnv {
   visible: boolean;
@@ -144,8 +147,14 @@ interface PushRegistration {
 /**
  * `serverKey` is the key `/api/health` advertises: null when the server has Web Push off, undefined
  * while health has not answered yet (an existing subscription is then assumed to work).
+ * `delivering` is the Web Push client's verdict: true only in its `on` state, false in any other
+ * settled state, undefined while it is still checking (EVAL_411_PR3 P2-10).
  */
-export async function pushCoverage(registration: PushRegistration, serverKey: string | null | undefined): Promise<PushCoverage> {
+export async function pushCoverage(
+  registration: PushRegistration,
+  serverKey: string | null | undefined,
+  delivering?: boolean,
+): Promise<PushCoverage> {
   let subscription;
   try {
     subscription = await registration.pushManager?.getSubscription();
@@ -156,41 +165,181 @@ export async function pushCoverage(registration: PushRegistration, serverKey: st
   if (serverKey === undefined) return "active";
   if (serverKey === null) return "unconfigured";
   const key = subscription.options?.applicationServerKey;
-  return key && !sameKey(key, serverKey) ? "unconfigured" : "active";
+  if (key && !sameKey(key, serverKey)) return "unconfigured";
+  return delivering === false ? "inactive" : "active";
 }
 
 const VISIBLE_TAB_LOCK = "swipedeck:visible";
+/** Versioned like the worker's SHELL entry, so the cached icon is the one shown. */
+const NOTIFY_ICON = `/icons/icon-192.png?v=${ASSET_VERSION}`;
+
+export type VisibleTabProbe = (() => Promise<boolean>) & {
+  /** Re-reads visibility and readiness (call when `ready()` may have changed). */
+  sync(): void;
+};
 
 /**
- * Holds a shared Web Lock while this page is visible and returns a probe for "is any tab of this
- * app visible?". Without Web Locks the probe answers false and each tab decides for itself.
+ * Holds a shared Web Lock while this page is visible and able to announce (`ready`: the queue is
+ * loaded and not failing), and returns a probe for "is another tab of this app taking care of
+ * arrivals?". A visible tab that cannot load stays silent, so it must not hold the others back.
+ * Without Web Locks (or when `request` throws) the probe answers false and each tab decides alone.
  */
 export function trackVisibleTab(
   doc: Pick<Document, "visibilityState" | "addEventListener">,
   locks: Pick<LockManager, "request" | "query"> | undefined,
-): () => Promise<boolean> {
-  if (!locks) return async () => false;
+  ready: () => boolean = () => true,
+): VisibleTabProbe {
   let release: (() => void) | null = null;
   const sync = (): void => {
-    if (doc.visibilityState !== "visible") {
+    if (!locks) return;
+    if (doc.visibilityState !== "visible" || !ready()) {
       release?.();
       release = null;
     } else if (!release) {
+      let resolveHeld!: () => void;
       const held = new Promise<void>((resolve) => {
-        release = resolve;
+        resolveHeld = resolve;
       });
-      void locks.request(VISIBLE_TAB_LOCK, { mode: "shared" }, () => held).catch(() => {});
+      release = resolveHeld;
+      try {
+        void locks.request(VISIBLE_TAB_LOCK, { mode: "shared" }, () => held).catch(() => {
+          if (release === resolveHeld) release = null;
+        });
+      } catch {
+        // A non-standard implementation that throws instead of rejecting: behave as without locks.
+        release = null;
+      }
     }
   };
-  doc.addEventListener("visibilitychange", sync);
+  if (locks) doc.addEventListener("visibilitychange", sync);
   sync();
-  return async () => {
+  const probe = (async () => {
+    if (!locks) return false;
     try {
       return ((await locks.query()).held ?? []).some((lock) => lock.name === VISIBLE_TAB_LOCK);
     } catch {
       return false;
     }
+  }) as VisibleTabProbe;
+  probe.sync = sync;
+  return probe;
+}
+
+/**
+ * What is still waiting, for closing notifications that were dealt with elsewhere (SPEC §7 #10:
+ * answered on another device, read in another window). A list left undefined is unknown, and
+ * notifications of that kind are left alone.
+ */
+export interface ResolvedScope {
+  /** Ids of every card still waiting on the server. */
+  cards?: ReadonlySet<string>;
+  /** Channels that still have unread replies. */
+  unreadChannels?: ReadonlySet<string>;
+  /**
+   * When the lists were requested (ms since epoch). Only notifications shown before then are judged:
+   * a newer one may be about something the lists do not include yet.
+   */
+  asOf: number;
+}
+
+/** One complete list of what is waiting (card ids, or channels with unread replies). */
+export interface WaitingList {
+  ids: ReadonlySet<string>;
+  /** When it was requested (ms since epoch). */
+  asOf: number;
+}
+
+export interface WaitingConfirmer {
+  /**
+   * A list that answered completely (no failed source). Returns what may be treated as resolved:
+   * everything waiting in this list or the one before it, judged as of the earlier request — so
+   * only something missing from two lists in a row counts as done. Null for the first list.
+   */
+  observe(list: WaitingList): WaitingList | null;
+  /** A fetch failed or came back partial: it proves nothing, and the next list starts over. */
+  reset(): void;
+}
+
+/**
+ * One empty or short list is not proof that a question was answered: Orca's bot list can be briefly
+ * empty and an item can be missing for one poll, both without an error (the hub guards the same gap
+ * on the server). A notification is closed only when two complete lists in a row lack it; a failed
+ * or partial fetch breaks the run (EVAL_411_PR3_R2 N-1).
+ */
+export function createWaitingConfirmer(): WaitingConfirmer {
+  let previous: WaitingList | null = null;
+  return {
+    observe(list) {
+      const before = previous;
+      previous = { ids: new Set(list.ids), asOf: list.asOf };
+      if (!before) return null;
+      return { ids: new Set([...before.ids, ...list.ids]), asOf: Math.min(before.asOf, list.asOf) };
+    },
+    reset() {
+      previous = null;
+    },
   };
+}
+
+/** True when the notification with `tag` is about nothing that is still waiting. */
+export function isResolvedTag(tag: string, scope: ResolvedScope): boolean {
+  if (scope.cards) {
+    if (tag.startsWith("card:")) return !scope.cards.has(tag.slice("card:".length));
+    if (tag === "cards" || tag === "swipedeck-inbox") return scope.cards.size === 0;
+  }
+  if (scope.unreadChannels) {
+    if (tag.startsWith("chat:")) return !scope.unreadChannels.has(tag.slice("chat:".length));
+    if (tag === "chats") return scope.unreadChannels.size === 0;
+  }
+  return false;
+}
+
+interface ShownNotification {
+  readonly tag: string;
+  readonly timestamp?: number;
+  readonly data?: unknown;
+  close(): void;
+}
+
+/**
+ * When a notification was shown: `data.shownAt` (set by the worker and the page), else the browser's
+ * `timestamp` (Chrome). Undefined when neither is known (then it is never judged).
+ */
+function shownAt(n: ShownNotification): number | undefined {
+  const at = (n.data as { shownAt?: unknown } | null | undefined)?.shownAt;
+  if (typeof at === "number" && Number.isFinite(at)) return at;
+  return typeof n.timestamp === "number" && n.timestamp > 0 ? n.timestamp : undefined;
+}
+
+type NotificationSource = { getNotifications?(): Promise<readonly ShownNotification[]> } | undefined;
+
+/** This device's notifications that `scope` shows to be resolved (shown before `scope.asOf`). */
+export async function resolvedNotifications(registration: NotificationSource, scope: ResolvedScope): Promise<ShownNotification[]> {
+  if (!registration || typeof registration.getNotifications !== "function") return [];
+  let shown: readonly ShownNotification[];
+  try {
+    shown = await registration.getNotifications();
+  } catch {
+    return [];
+  }
+  return shown.filter((n) => {
+    const at = shownAt(n);
+    return at !== undefined && at < scope.asOf && isResolvedTag(n.tag, scope);
+  });
+}
+
+/** Closes this device's notifications whose question or reply has been dealt with. Returns how many. */
+export async function closeResolvedNotifications(registration: NotificationSource, scope: ResolvedScope): Promise<number> {
+  let closed = 0;
+  for (const n of await resolvedNotifications(registration, scope)) {
+    try {
+      n.close();
+      closed += 1;
+    } catch {
+      /* Already gone. */
+    }
+  }
+  return closed;
 }
 
 export interface ArrivalRegistration extends PushRegistration {
@@ -206,6 +355,8 @@ export interface ArrivalDeps {
   permission(): NotifyPermission;
   registration(): Promise<ArrivalRegistration | undefined>;
   serverKey(): string | null | undefined;
+  /** The Web Push client's verdict (see `pushCoverage`); omitted = unknown. */
+  pushDelivering?(): boolean | undefined;
   t: Translate;
   displayName(agent: string): string;
   now(): number;
@@ -227,7 +378,7 @@ export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: rea
       if (await deps.otherTabVisible()) return;
       const registration = await deps.registration().catch(() => undefined);
       if (!registration) return;
-      const push = await pushCoverage(registration, deps.serverKey());
+      const push = await pushCoverage(registration, deps.serverKey(), deps.pushDelivering?.());
       // Re-read after the awaits: the owner may have come back or turned the switch off meanwhile.
       const env = { visible: deps.visible(), enabled: deps.enabled(), permission: deps.permission(), push };
       if (!decideArrival(env).osNotification) return;
@@ -236,8 +387,8 @@ export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: rea
           await registration.showNotification(n.title, {
             body: n.body,
             tag: n.tag,
-            icon: "/icons/icon-192.png",
-            data: { path: n.path },
+            icon: NOTIFY_ICON,
+            data: { path: n.path, shownAt: Date.now() },
           });
         } catch {
           /* Permission can be revoked between the check and the call. */

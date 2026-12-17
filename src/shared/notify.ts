@@ -68,13 +68,61 @@ export interface NotifyDelivery {
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
 const HAS_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
-/** Single-line display text clipped to `max` characters (code points), ellipsis when cut. */
-export function clipNotifyText(raw: unknown, max = NOTIFY_TITLE_MAX): string {
-  const clean = String(raw ?? "").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
-  const chars = Array.from(clean);
-  if (chars.length <= max) return clean;
-  return max <= 1 ? chars.slice(0, max).join("") : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
+/**
+ * Invisible format characters (Unicode Cf): bidi overrides and isolates (U+202A–202E, U+2066–2069,
+ * U+200E/200F, U+061C), zero-width space, word joiner, BOM, soft hyphen… They can reorder or hide
+ * text on a lock screen, so they are dropped. Three kinds stay because emoji and scripts need them:
+ * ZWJ (U+200D: 🧑‍💻, 👨‍👩‍👧, 🏳️‍🌈, Sinhala/Indic conjuncts), ZWNJ (U+200C: Persian, Indic), and tag
+ * characters only inside a well-formed subdivision flag (🏴 + a tag-letter subdivision id + U+E007F,
+ * e.g. England) — other tags can carry hidden ASCII, so they go. Variation selectors, skin-tone modifiers and
+ * regional-indicator flags are not Cf and are never touched.
+ *
+ * The service worker (`src/client/sw.template.js`, `FLAG_TAGS` / `FORMAT`) accepts exactly what this
+ * leaves; `tests/unit/notify-eval-followup.test.ts` checks every code point against both.
+ */
+// A subdivision flag (UTS #51): 🏴, the subdivision id in tag letters — a region (two letters or three
+// digits) and one to four letters or digits, e.g. "gbeng" — then CANCEL TAG. Anything longer is not a
+// flag and could carry hidden ASCII, so its tags go (EVAL_411_PR3_R2 N-2).
+const FLAG_TAGS_OR_FORMAT =
+  /\u{1F3F4}(?:[\u{E0061}-\u{E007A}]{2}|[\u{E0030}-\u{E0039}]{3})[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,4}\u{E007F}|(?![\u200c\u200d])\p{Cf}/gu;
+
+const segmenter: { segment(s: string): Iterable<{ segment: string }> } | null =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+
+/** User-perceived characters (grapheme clusters); code points where Intl.Segmenter is missing. */
+function graphemes(text: string): string[] {
+  return segmenter ? Array.from(segmenter.segment(text), (s) => s.segment) : Array.from(text);
 }
+
+/**
+ * Single-line display text of at most `max` code points (the limit the service worker checks),
+ * ellipsis when cut. A cut never splits an emoji sequence or a flag: it falls between graphemes.
+ */
+export function clipNotifyText(raw: unknown, max = NOTIFY_TITLE_MAX): string {
+  const clean = String(raw ?? "")
+    .replace(FLAG_TAGS_OR_FORMAT, (m) => (m.startsWith("\u{1F3F4}") ? m : ""))
+    .replace(CONTROL, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (Array.from(clean).length <= max) return clean;
+  const budget = max <= 1 ? max : max - 1;
+  let out = "";
+  let used = 0;
+  for (const g of graphemes(clean)) {
+    const size = Array.from(g).length;
+    if (used + size > budget) break;
+    out += g;
+    used += size;
+  }
+  return max <= 1 ? out : `${out.trimEnd()}…`;
+}
+
+/**
+ * How long the page waits before re-reading the lists to confirm that a shown notification's
+ * question or reply is really gone (EVAL_411_PR3_R2 N-1). One server poll (`SSE_POLL_MS`), so the
+ * confirming list comes from a later look at Orca rather than the same momentary gap.
+ */
+export const NOTIFY_CONFIRM_DELAY_MS = 10_000;
 
 export function isNotifyCardId(value: unknown): value is string {
   return typeof value === "string" && NOTIFY_CARD_ID_RE.test(value);

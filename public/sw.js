@@ -1,163 +1,164 @@
-// SWIPEDECK service worker (asset version cb722ddfba).
+// SWIPEDECK service worker (asset version c931bda0e3).
 // Store one version-matched, credential-free app shell. Requests for live
 // data, private media and unrelated pages must always go to their server.
-const CACHE = "swipedeck-cb722ddfba";
+const CACHE = "swipedeck-c931bda0e3";
 const SHELL = [
-  "/favicon.svg?v=cb722ddfba",
-  "/skin-init.js?v=cb722ddfba",
-  "/styles.css?v=cb722ddfba",
-  "/dist/app.js?v=cb722ddfba",
-  "/manifest.webmanifest?v=cb722ddfba",
-  "/icons/icon-192.png?v=cb722ddfba",
-  "/icons/icon-512.png?v=cb722ddfba",
-  "/icons/icon-maskable-192.png?v=cb722ddfba",
-  "/icons/icon-maskable-512.png?v=cb722ddfba",
-  "/sfx/tick.mp3?v=cb722ddfba",
-  "/sfx/slam.mp3?v=cb722ddfba",
-  "/sfx/reject.mp3?v=cb722ddfba",
-  "/sfx/thud.mp3?v=cb722ddfba",
-  "/sfx/undo.mp3?v=cb722ddfba",
-  "/sfx/clear.mp3?v=cb722ddfba",
-  "/sfx/hold-loop.mp3?v=cb722ddfba",
-  "/sfx/sheet.mp3?v=cb722ddfba",
+  "/favicon.svg?v=c931bda0e3",
+  "/skin-init.js?v=c931bda0e3",
+  "/styles.css?v=c931bda0e3",
+  "/dist/app.js?v=c931bda0e3",
+  "/manifest.webmanifest?v=c931bda0e3",
+  "/icons/icon-192.png?v=c931bda0e3",
+  "/icons/icon-512.png?v=c931bda0e3",
+  "/icons/icon-maskable-192.png?v=c931bda0e3",
+  "/icons/icon-maskable-512.png?v=c931bda0e3",
+  "/icons/badge-96.png?v=c931bda0e3",
+  "/sfx/tick.mp3?v=c931bda0e3",
+  "/sfx/slam.mp3?v=c931bda0e3",
+  "/sfx/reject.mp3?v=c931bda0e3",
+  "/sfx/thud.mp3?v=c931bda0e3",
+  "/sfx/undo.mp3?v=c931bda0e3",
+  "/sfx/clear.mp3?v=c931bda0e3",
+  "/sfx/hold-loop.mp3?v=c931bda0e3",
+  "/sfx/sheet.mp3?v=c931bda0e3",
 ];
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/dist/app.js", "/styles.css", "/skin-init.js"]);
 const STATIC_ASSETS = new Set([...SHELL, ...[
-  "/foley/chord-clear.wav?v=cb722ddfba",
-  "/foley/chord-hold-loop.wav?v=cb722ddfba",
-  "/foley/chord-reject.wav?v=cb722ddfba",
-  "/foley/chord-sheet.wav?v=cb722ddfba",
-  "/foley/chord-slam.wav?v=cb722ddfba",
-  "/foley/chord-thud.wav?v=cb722ddfba",
-  "/foley/chord-tick.wav?v=cb722ddfba",
-  "/foley/chord-undo.wav?v=cb722ddfba",
-  "/foley/keys-clear.wav?v=cb722ddfba",
-  "/foley/keys-hold-loop.wav?v=cb722ddfba",
-  "/foley/keys-reject.wav?v=cb722ddfba",
-  "/foley/keys-sheet.wav?v=cb722ddfba",
-  "/foley/keys-slam.wav?v=cb722ddfba",
-  "/foley/keys-thud.wav?v=cb722ddfba",
-  "/foley/keys-tick.wav?v=cb722ddfba",
-  "/foley/keys-undo.wav?v=cb722ddfba",
-  "/foley/nocturne-clear.wav?v=cb722ddfba",
-  "/foley/nocturne-hold-loop.wav?v=cb722ddfba",
-  "/foley/nocturne-reject.wav?v=cb722ddfba",
-  "/foley/nocturne-sheet.wav?v=cb722ddfba",
-  "/foley/nocturne-slam.wav?v=cb722ddfba",
-  "/foley/nocturne-thud.wav?v=cb722ddfba",
-  "/foley/nocturne-tick.wav?v=cb722ddfba",
-  "/foley/nocturne-undo.wav?v=cb722ddfba",
-  "/foley/pearl-clear.wav?v=cb722ddfba",
-  "/foley/pearl-hold-loop.wav?v=cb722ddfba",
-  "/foley/pearl-reject.wav?v=cb722ddfba",
-  "/foley/pearl-sheet.wav?v=cb722ddfba",
-  "/foley/pearl-slam.wav?v=cb722ddfba",
-  "/foley/pearl-thud.wav?v=cb722ddfba",
-  "/foley/pearl-tick.wav?v=cb722ddfba",
-  "/foley/pearl-undo.wav?v=cb722ddfba",
-  "/foley/phase-clear.wav?v=cb722ddfba",
-  "/foley/phase-hold-loop.wav?v=cb722ddfba",
-  "/foley/phase-reject.wav?v=cb722ddfba",
-  "/foley/phase-sheet.wav?v=cb722ddfba",
-  "/foley/phase-slam.wav?v=cb722ddfba",
-  "/foley/phase-thud.wav?v=cb722ddfba",
-  "/foley/phase-tick.wav?v=cb722ddfba",
-  "/foley/phase-undo.wav?v=cb722ddfba",
-  "/foley/pixel-clear.wav?v=cb722ddfba",
-  "/foley/pixel-hold-loop.wav?v=cb722ddfba",
-  "/foley/pixel-reject.wav?v=cb722ddfba",
-  "/foley/pixel-sheet.wav?v=cb722ddfba",
-  "/foley/pixel-slam.wav?v=cb722ddfba",
-  "/foley/pixel-thud.wav?v=cb722ddfba",
-  "/foley/pixel-tick.wav?v=cb722ddfba",
-  "/foley/pixel-undo.wav?v=cb722ddfba",
-  "/foley/relay-clear.wav?v=cb722ddfba",
-  "/foley/relay-hold-loop.wav?v=cb722ddfba",
-  "/foley/relay-reject.wav?v=cb722ddfba",
-  "/foley/relay-sheet.wav?v=cb722ddfba",
-  "/foley/relay-slam.wav?v=cb722ddfba",
-  "/foley/relay-thud.wav?v=cb722ddfba",
-  "/foley/relay-tick.wav?v=cb722ddfba",
-  "/foley/relay-undo.wav?v=cb722ddfba",
-  "/foley/snap-clear.wav?v=cb722ddfba",
-  "/foley/snap-hold-loop.wav?v=cb722ddfba",
-  "/foley/snap-reject.wav?v=cb722ddfba",
-  "/foley/snap-sheet.wav?v=cb722ddfba",
-  "/foley/snap-slam.wav?v=cb722ddfba",
-  "/foley/snap-thud.wav?v=cb722ddfba",
-  "/foley/snap-tick.wav?v=cb722ddfba",
-  "/foley/snap-undo.wav?v=cb722ddfba",
-  "/foley/touch-clear.wav?v=cb722ddfba",
-  "/foley/touch-hold-loop.wav?v=cb722ddfba",
-  "/foley/touch-reject.wav?v=cb722ddfba",
-  "/foley/touch-sheet.wav?v=cb722ddfba",
-  "/foley/touch-slam.wav?v=cb722ddfba",
-  "/foley/touch-thud.wav?v=cb722ddfba",
-  "/foley/touch-tick.wav?v=cb722ddfba",
-  "/foley/touch-undo.wav?v=cb722ddfba",
-  "/foley/velvet-clear.wav?v=cb722ddfba",
-  "/foley/velvet-hold-loop.wav?v=cb722ddfba",
-  "/foley/velvet-reject.wav?v=cb722ddfba",
-  "/foley/velvet-sheet.wav?v=cb722ddfba",
-  "/foley/velvet-slam.wav?v=cb722ddfba",
-  "/foley/velvet-thud.wav?v=cb722ddfba",
-  "/foley/velvet-tick.wav?v=cb722ddfba",
-  "/foley/velvet-undo.wav?v=cb722ddfba",
-  "/voice/mc-approved-alt.wav?v=cb722ddfba",
-  "/voice/mc-approved-en.wav?v=cb722ddfba",
-  "/voice/mc-approved.wav?v=cb722ddfba",
-  "/voice/mc-ask.wav?v=cb722ddfba",
-  "/voice/mc-back.wav?v=cb722ddfba",
-  "/voice/mc-cancelled.wav?v=cb722ddfba",
-  "/voice/mc-card.wav?v=cb722ddfba",
-  "/voice/mc-check.wav?v=cb722ddfba",
-  "/voice/mc-checking.wav?v=cb722ddfba",
-  "/voice/mc-delivered.wav?v=cb722ddfba",
-  "/voice/mc-double.wav?v=cb722ddfba",
-  "/voice/mc-got-it.wav?v=cb722ddfba",
-  "/voice/mc-next.wav?v=cb722ddfba",
-  "/voice/mc-note.wav?v=cb722ddfba",
-  "/voice/mc-pyun.wav?v=cb722ddfba",
-  "/voice/mc-quick.wav?v=cb722ddfba",
-  "/voice/mc-received.wav?v=cb722ddfba",
-  "/voice/mc-restored.wav?v=cb722ddfba",
-  "/voice/mc-send-it.wav?v=cb722ddfba",
-  "/voice/mc-sending-alt.wav?v=cb722ddfba",
-  "/voice/mc-sending.wav?v=cb722ddfba",
-  "/voice/mc-sent-en.wav?v=cb722ddfba",
-  "/voice/mc-sent.wav?v=cb722ddfba",
-  "/voice/mc-shupa.wav?v=cb722ddfba",
-  "/voice/mc-shushu.wav?v=cb722ddfba",
-  "/voice/mc-tell.wav?v=cb722ddfba",
-  "/voice/mc-twirl.wav?v=cb722ddfba",
-  "/voice/mc-undo-en.wav?v=cb722ddfba",
-  "/voice/mc-undo.wav?v=cb722ddfba",
-  "/voice/se-brass.wav?v=cb722ddfba",
-  "/voice/se-coins.wav?v=cb722ddfba",
-  "/voice/se-doubletake.wav?v=cb722ddfba",
-  "/voice/se-drip.wav?v=cb722ddfba",
-  "/voice/se-fly.wav?v=cb722ddfba",
-  "/voice/se-launch.wav?v=cb722ddfba",
-  "/voice/se-mail.wav?v=cb722ddfba",
-  "/voice/se-pencil.wav?v=cb722ddfba",
-  "/voice/se-pips.wav?v=cb722ddfba",
-  "/voice/se-pizz.wav?v=cb722ddfba",
-  "/voice/se-receipt.wav?v=cb722ddfba",
-  "/voice/se-register.wav?v=cb722ddfba",
-  "/voice/se-rewind.wav?v=cb722ddfba",
-  "/voice/se-roll.wav?v=cb722ddfba",
-  "/voice/se-scratch.wav?v=cb722ddfba",
-  "/voice/se-sling.wav?v=cb722ddfba",
-  "/voice/se-spring.wav?v=cb722ddfba",
-  "/voice/se-stamp.wav?v=cb722ddfba",
-  "/voice/se-type.wav?v=cb722ddfba"
+  "/foley/chord-clear.wav?v=c931bda0e3",
+  "/foley/chord-hold-loop.wav?v=c931bda0e3",
+  "/foley/chord-reject.wav?v=c931bda0e3",
+  "/foley/chord-sheet.wav?v=c931bda0e3",
+  "/foley/chord-slam.wav?v=c931bda0e3",
+  "/foley/chord-thud.wav?v=c931bda0e3",
+  "/foley/chord-tick.wav?v=c931bda0e3",
+  "/foley/chord-undo.wav?v=c931bda0e3",
+  "/foley/keys-clear.wav?v=c931bda0e3",
+  "/foley/keys-hold-loop.wav?v=c931bda0e3",
+  "/foley/keys-reject.wav?v=c931bda0e3",
+  "/foley/keys-sheet.wav?v=c931bda0e3",
+  "/foley/keys-slam.wav?v=c931bda0e3",
+  "/foley/keys-thud.wav?v=c931bda0e3",
+  "/foley/keys-tick.wav?v=c931bda0e3",
+  "/foley/keys-undo.wav?v=c931bda0e3",
+  "/foley/nocturne-clear.wav?v=c931bda0e3",
+  "/foley/nocturne-hold-loop.wav?v=c931bda0e3",
+  "/foley/nocturne-reject.wav?v=c931bda0e3",
+  "/foley/nocturne-sheet.wav?v=c931bda0e3",
+  "/foley/nocturne-slam.wav?v=c931bda0e3",
+  "/foley/nocturne-thud.wav?v=c931bda0e3",
+  "/foley/nocturne-tick.wav?v=c931bda0e3",
+  "/foley/nocturne-undo.wav?v=c931bda0e3",
+  "/foley/pearl-clear.wav?v=c931bda0e3",
+  "/foley/pearl-hold-loop.wav?v=c931bda0e3",
+  "/foley/pearl-reject.wav?v=c931bda0e3",
+  "/foley/pearl-sheet.wav?v=c931bda0e3",
+  "/foley/pearl-slam.wav?v=c931bda0e3",
+  "/foley/pearl-thud.wav?v=c931bda0e3",
+  "/foley/pearl-tick.wav?v=c931bda0e3",
+  "/foley/pearl-undo.wav?v=c931bda0e3",
+  "/foley/phase-clear.wav?v=c931bda0e3",
+  "/foley/phase-hold-loop.wav?v=c931bda0e3",
+  "/foley/phase-reject.wav?v=c931bda0e3",
+  "/foley/phase-sheet.wav?v=c931bda0e3",
+  "/foley/phase-slam.wav?v=c931bda0e3",
+  "/foley/phase-thud.wav?v=c931bda0e3",
+  "/foley/phase-tick.wav?v=c931bda0e3",
+  "/foley/phase-undo.wav?v=c931bda0e3",
+  "/foley/pixel-clear.wav?v=c931bda0e3",
+  "/foley/pixel-hold-loop.wav?v=c931bda0e3",
+  "/foley/pixel-reject.wav?v=c931bda0e3",
+  "/foley/pixel-sheet.wav?v=c931bda0e3",
+  "/foley/pixel-slam.wav?v=c931bda0e3",
+  "/foley/pixel-thud.wav?v=c931bda0e3",
+  "/foley/pixel-tick.wav?v=c931bda0e3",
+  "/foley/pixel-undo.wav?v=c931bda0e3",
+  "/foley/relay-clear.wav?v=c931bda0e3",
+  "/foley/relay-hold-loop.wav?v=c931bda0e3",
+  "/foley/relay-reject.wav?v=c931bda0e3",
+  "/foley/relay-sheet.wav?v=c931bda0e3",
+  "/foley/relay-slam.wav?v=c931bda0e3",
+  "/foley/relay-thud.wav?v=c931bda0e3",
+  "/foley/relay-tick.wav?v=c931bda0e3",
+  "/foley/relay-undo.wav?v=c931bda0e3",
+  "/foley/snap-clear.wav?v=c931bda0e3",
+  "/foley/snap-hold-loop.wav?v=c931bda0e3",
+  "/foley/snap-reject.wav?v=c931bda0e3",
+  "/foley/snap-sheet.wav?v=c931bda0e3",
+  "/foley/snap-slam.wav?v=c931bda0e3",
+  "/foley/snap-thud.wav?v=c931bda0e3",
+  "/foley/snap-tick.wav?v=c931bda0e3",
+  "/foley/snap-undo.wav?v=c931bda0e3",
+  "/foley/touch-clear.wav?v=c931bda0e3",
+  "/foley/touch-hold-loop.wav?v=c931bda0e3",
+  "/foley/touch-reject.wav?v=c931bda0e3",
+  "/foley/touch-sheet.wav?v=c931bda0e3",
+  "/foley/touch-slam.wav?v=c931bda0e3",
+  "/foley/touch-thud.wav?v=c931bda0e3",
+  "/foley/touch-tick.wav?v=c931bda0e3",
+  "/foley/touch-undo.wav?v=c931bda0e3",
+  "/foley/velvet-clear.wav?v=c931bda0e3",
+  "/foley/velvet-hold-loop.wav?v=c931bda0e3",
+  "/foley/velvet-reject.wav?v=c931bda0e3",
+  "/foley/velvet-sheet.wav?v=c931bda0e3",
+  "/foley/velvet-slam.wav?v=c931bda0e3",
+  "/foley/velvet-thud.wav?v=c931bda0e3",
+  "/foley/velvet-tick.wav?v=c931bda0e3",
+  "/foley/velvet-undo.wav?v=c931bda0e3",
+  "/voice/mc-approved-alt.wav?v=c931bda0e3",
+  "/voice/mc-approved-en.wav?v=c931bda0e3",
+  "/voice/mc-approved.wav?v=c931bda0e3",
+  "/voice/mc-ask.wav?v=c931bda0e3",
+  "/voice/mc-back.wav?v=c931bda0e3",
+  "/voice/mc-cancelled.wav?v=c931bda0e3",
+  "/voice/mc-card.wav?v=c931bda0e3",
+  "/voice/mc-check.wav?v=c931bda0e3",
+  "/voice/mc-checking.wav?v=c931bda0e3",
+  "/voice/mc-delivered.wav?v=c931bda0e3",
+  "/voice/mc-double.wav?v=c931bda0e3",
+  "/voice/mc-got-it.wav?v=c931bda0e3",
+  "/voice/mc-next.wav?v=c931bda0e3",
+  "/voice/mc-note.wav?v=c931bda0e3",
+  "/voice/mc-pyun.wav?v=c931bda0e3",
+  "/voice/mc-quick.wav?v=c931bda0e3",
+  "/voice/mc-received.wav?v=c931bda0e3",
+  "/voice/mc-restored.wav?v=c931bda0e3",
+  "/voice/mc-send-it.wav?v=c931bda0e3",
+  "/voice/mc-sending-alt.wav?v=c931bda0e3",
+  "/voice/mc-sending.wav?v=c931bda0e3",
+  "/voice/mc-sent-en.wav?v=c931bda0e3",
+  "/voice/mc-sent.wav?v=c931bda0e3",
+  "/voice/mc-shupa.wav?v=c931bda0e3",
+  "/voice/mc-shushu.wav?v=c931bda0e3",
+  "/voice/mc-tell.wav?v=c931bda0e3",
+  "/voice/mc-twirl.wav?v=c931bda0e3",
+  "/voice/mc-undo-en.wav?v=c931bda0e3",
+  "/voice/mc-undo.wav?v=c931bda0e3",
+  "/voice/se-brass.wav?v=c931bda0e3",
+  "/voice/se-coins.wav?v=c931bda0e3",
+  "/voice/se-doubletake.wav?v=c931bda0e3",
+  "/voice/se-drip.wav?v=c931bda0e3",
+  "/voice/se-fly.wav?v=c931bda0e3",
+  "/voice/se-launch.wav?v=c931bda0e3",
+  "/voice/se-mail.wav?v=c931bda0e3",
+  "/voice/se-pencil.wav?v=c931bda0e3",
+  "/voice/se-pips.wav?v=c931bda0e3",
+  "/voice/se-pizz.wav?v=c931bda0e3",
+  "/voice/se-receipt.wav?v=c931bda0e3",
+  "/voice/se-register.wav?v=c931bda0e3",
+  "/voice/se-rewind.wav?v=c931bda0e3",
+  "/voice/se-roll.wav?v=c931bda0e3",
+  "/voice/se-scratch.wav?v=c931bda0e3",
+  "/voice/se-sling.wav?v=c931bda0e3",
+  "/voice/se-spring.wav?v=c931bda0e3",
+  "/voice/se-stamp.wav?v=c931bda0e3",
+  "/voice/se-type.wav?v=c931bda0e3"
 ]]);
 
 async function cacheOfflinePage(cache) {
   const res = await fetch("/", { cache: "no-store" });
   if (res.status !== 200 || !res.headers.get("content-type")?.includes("text/html")) throw Error("Missing shell");
   const html = await res.text();
-  if (!html.includes('src="/dist/app.js?v=cb722ddfba"')) throw Error("Version mismatch");
+  if (!html.includes('src="/dist/app.js?v=c931bda0e3"')) throw Error("Version mismatch");
   // Offline launch has no authority to submit. After reconnect the normal
   // CSRF challenge fetches a fresh token with a no-store GET.
   const body = html.replace(/<meta name="swipedeck-token"[^>]*>/gi, "");
@@ -235,42 +236,204 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// Visible notification for every Apple Web Push, including while the app is
-// closed. Never display supplied data, follow a payload URL or submit an answer.
-self.addEventListener("push", (event) => {
-  const ja = self.navigator.language?.startsWith("ja");
-  event.waitUntil(self.registration.showNotification("SwipeDeck", {
-    body: ja ? "新しい質問が届きました。" : "New questions in your inbox.",
-    tag: "swipedeck-inbox", icon: "/icons/icon-192.png",
-  }));
-});
+// ---- Web Push (#411) ---------------------------------------------------------------------------
+// The server encrypts a small JSON message (RFC 8291); the browser decrypts it before this worker
+// sees it. Nothing in it is trusted: the schema is checked field by field, display text is plain text
+// only, and a tap can only open one card or one chat on this origin. Anything unexpected (including
+// a payload-free push from a device enrolled by the first iPhone release) shows fixed text and opens
+// the inbox. A tap never answers or sends anything.
 
-// The only paths a tap may follow: one card or one chat on this origin. Everything else, including
-// a Web Push notification (which carries no data), opens the inbox. The page validates them again.
+/** Largest message accepted (the server keeps payloads under 1 KB). */
+const PUSH_MAX_BYTES = 1024;
+const CARD_ID = /^(inbox:[A-Za-z0-9_-]{1,64}|orca:[^:/?#]{1,64}:\d{1,9})$/;
+const CHANNEL = /^[0-9a-f]{32}$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+// Same rule as clipNotifyText (src/shared/notify.ts): invisible format characters (Cf: bidi
+// overrides, zero-width space, BOM…) are refused, except ZWJ / ZWNJ, which emoji sequences
+// and scripts need, and tag characters inside a well-formed subdivision flag (U+1F3F4 + region + 1-4
+// letters/digits as tags + U+E007F).
+const FLAG_TAGS = /\u{1F3F4}(?:[\u{E0061}-\u{E007A}]{2}|[\u{E0030}-\u{E0039}]{3})[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,4}\u{E007F}/gu;
+const FORMAT = /(?![\u200c\u200d])\p{Cf}/u;
+const PUSH_FIELDS = {
+  card: ["v", "kind", "count", "badge", "urgent", "cardId", "agent", "title"],
+  chat: ["v", "kind", "count", "badge", "agent", "channel", "label", "text"],
+  test: ["v", "kind"],
+};
+const PUSH_TEXT = {
+  ja: {
+    card: "{agent} から新しい質問",
+    cards: "新しい質問 {n} 件",
+    chat: "{agent} から返信",
+    chats: "新しい返信 {n} 件",
+    chatFallback: "返信が届きました",
+    fixed: "新しい質問が届きました。",
+    test: "通知のテストです。この端末に届いています。",
+  },
+  en: {
+    card: "New question from {agent}",
+    cards: "{n} new questions",
+    chat: "Reply from {agent}",
+    chats: "{n} new replies",
+    chatFallback: "A new reply arrived",
+    fixed: "New questions in your inbox.",
+    test: "Test notification. Alerts reach this device.",
+  },
+};
+
+function plainText(value, max) {
+  return typeof value === "string" && !CONTROL.test(value) && !FORMAT.test(value.replace(FLAG_TAGS, "\u{1F3F4}")) && Array.from(value).length <= max;
+}
+function count(value, max) {
+  return Number.isInteger(value) && value >= 0 && value <= max;
+}
+
+/** Decrypted push data -> a checked message, or null (no data, too large, not JSON, any unexpected field). */
+function parsePayload(data) {
+  if (!data || typeof data.text !== "function") return null;
+  let text;
+  try {
+    text = data.text();
+  } catch {
+    return null;
+  }
+  if (typeof text !== "string" || new TextEncoder().encode(text).byteLength > PUSH_MAX_BYTES) return null;
+  let msg;
+  try {
+    msg = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.v !== 1) return null;
+  const fields = Object.prototype.hasOwnProperty.call(PUSH_FIELDS, msg.kind) ? PUSH_FIELDS[msg.kind] : null;
+  if (!fields || Object.keys(msg).some((k) => !fields.includes(k))) return null;
+  if (msg.kind === "test") return { v: 1, kind: "test" };
+  if (!count(msg.count, 9999) || msg.count < 1 || !count(msg.badge, 99999)) return null;
+  if (msg.agent !== undefined && (!plainText(msg.agent, 64) || !msg.agent.trim())) return null;
+  if (msg.kind === "card") {
+    if (typeof msg.urgent !== "boolean") return null;
+    if (msg.title !== undefined && !plainText(msg.title, 80)) return null;
+    if (msg.cardId !== undefined && (typeof msg.cardId !== "string" || !CARD_ID.test(msg.cardId) || msg.count !== 1 || msg.agent === undefined)) return null;
+  } else {
+    if (msg.label !== undefined && !plainText(msg.label, 80)) return null;
+    if (msg.text !== undefined && !plainText(msg.text, 80)) return null;
+    if (msg.channel !== undefined && (typeof msg.channel !== "string" || !CHANNEL.test(msg.channel) || msg.count !== 1 || msg.agent === undefined)) return null;
+  }
+  return msg;
+}
+
+/** The only paths a tap may follow: one card or one chat on this origin. */
 const OPEN_PATH = /^\/\?open=(?:card&id=[\w%.~!'()*-]+|chat&agent=[\w%.~!'()*-]+&channel=[0-9a-f]{32})$/;
 
-function openPathOf(notification) {
-  const path = notification.data?.path;
+function safePath(path) {
   return typeof path === "string" && path.length <= 2048 && OPEN_PATH.test(path) ? path : null;
+}
+
+function fill(template, vars) {
+  return template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
+}
+
+/** Title + options for showNotification. Same text and tag rules as the page (src/client/arrival.ts). */
+function buildNotification(msg, language) {
+  const text = PUSH_TEXT[typeof language === "string" && language.toLowerCase().startsWith("ja") ? "ja" : "en"];
+  // Versioned like SHELL, so the cached copies are the ones the notification uses.
+  const base = { icon: "/icons/icon-192.png?v=c931bda0e3", badge: "/icons/badge-96.png?v=c931bda0e3", renotify: false };
+  if (!msg) return { title: "SwipeDeck", options: { ...base, body: text.fixed, tag: "swipedeck-inbox", data: {} } };
+  if (msg.kind === "test") return { title: "SwipeDeck", options: { ...base, body: text.test, tag: "test", data: {} } };
+  if (msg.kind === "card") {
+    const options = { ...base, requireInteraction: msg.urgent === true };
+    if (msg.cardId) {
+      const path = safePath("/?open=card&id=" + encodeURIComponent(msg.cardId));
+      return { title: fill(text.card, { agent: msg.agent }), options: { ...options, body: msg.title ?? "", tag: "card:" + msg.cardId, data: path ? { path } : {} } };
+    }
+    return { title: fill(text.cards, { n: msg.count }), options: { ...options, body: "", tag: "cards", data: {} } };
+  }
+  if (msg.channel) {
+    const path = safePath("/?open=chat&agent=" + encodeURIComponent(msg.agent) + "&channel=" + msg.channel);
+    return { title: fill(text.chat, { agent: msg.agent }), options: { ...base, body: msg.text || text.chatFallback, tag: "chat:" + msg.channel, data: path ? { path } : {} } };
+  }
+  return { title: fill(text.chats, { n: msg.count }), options: { ...base, body: "", tag: "chats", data: {} } };
+}
+
+/** Apple ends a subscription whose pushes are not shown, so an Apple push is always displayed. */
+async function isApplePush() {
+  try {
+    const sub = await self.registration.pushManager?.getSubscription();
+    return !sub || new URL(sub.endpoint).hostname === "web.push.apple.com";
+  } catch {
+    return true;
+  }
+}
+
+async function focusedAppWindows() {
+  const origin = self.location.origin;
+  const tabs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  return tabs.filter((tab) => {
+    try {
+      return new URL(tab.url).origin === origin && tab.visibilityState === "visible" && tab.focused;
+    } catch {
+      return false;
+    }
+  });
+}
+
+async function handlePush(data) {
+  const msg = parsePayload(data);
+  const note = buildNotification(msg, self.navigator.language);
+  // An app window on screen plays its own sound and blink (the server also skips devices that report
+  // themselves visible). Outside Apple a focused window takes over; the test message always shows.
+  const focused = msg && msg.kind !== "test" && !(await isApplePush()) ? await focusedAppWindows() : [];
+  if (focused.length) {
+    for (const tab of focused) tab.postMessage({ type: "swipedeck:arrival" });
+  } else {
+    // shownAt lets a page close it later only if it predates the page's view of what is resolved.
+    await self.registration.showNotification(note.title, { ...note.options, data: { ...note.options.data, shownAt: Date.now() } });
+  }
+  if (msg && msg.kind !== "test" && typeof self.navigator.setAppBadge === "function") {
+    await (msg.badge > 0 ? self.navigator.setAppBadge(msg.badge) : self.navigator.clearAppBadge?.())?.catch?.(() => {});
+  }
+}
+
+self.addEventListener("push", (event) => {
+  event.waitUntil(handlePush(event.data));
+});
+
+// pushsubscriptionchange: deliberately not handled. The worker has no CSRF token, so it cannot
+// re-register; the page re-enrolls a replaced subscription on its next health check.
+
+/**
+ * Before opening a window on a tapped link, record the tap where only this origin can write
+ * (src/client/deep-link.ts consumeTapMarker). The opened page then treats that one URL as a tap
+ * (it may wake a snoozed card or mark the chat read); any other `?open=` URL only moves the view.
+ */
+async function rememberTap(path) {
+  try {
+    const cache = await caches.open("swipedeck-tap");
+    await cache.put("/__swipedeck-tap", new Response(JSON.stringify({ path, at: Date.now() }), {
+      headers: { "Content-Type": "application/json" },
+    }));
+  } catch { /* Without the record the page still opens the link, view only. */ }
+}
+
+async function handleNotificationClick(notification) {
+  const path = safePath(notification.data?.path);
+  const origin = self.location.origin;
+  const tabs = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => {
+    const url = new URL(tab.url);
+    return url.origin === origin && (url.pathname === "/" || url.pathname === "/index.html");
+  });
+  const inbox = tabs.find((tab) => tab.visibilityState === "visible") ?? tabs[0];
+  if (inbox) {
+    try {
+      await inbox.focus();
+      inbox.postMessage(path ? { type: "swipedeck:open", path } : { type: "swipedeck:open-inbox" });
+      return;
+    } catch { /* The tab may have closed while the notification was opening. */ }
+  }
+  if (path) await rememberTap(path);
+  await self.clients.openWindow(origin + (path ?? "/"));
 }
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const path = openPathOf(event.notification);
-  event.waitUntil((async () => {
-    const origin = self.location.origin;
-    const tabs = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => {
-      const url = new URL(tab.url);
-      return url.origin === origin && (url.pathname === "/" || url.pathname === "/index.html");
-    });
-    const inbox = tabs.find((tab) => tab.visibilityState === "visible") ?? tabs[0];
-    if (inbox) {
-      try {
-        await inbox.focus();
-        inbox.postMessage(path ? { type: "swipedeck:open", path } : { type: "swipedeck:open-inbox" });
-        return;
-      } catch { /* The tab may have closed while the notification was opening. */ }
-    }
-    await self.clients.openWindow(origin + (path ?? "/"));
-  })());
+  event.waitUntil(handleNotificationClick(event.notification));
 });
