@@ -910,6 +910,7 @@ const conversations = initAgentDialog({
     render();
   },
   sound: () => fx.sheetOpen(),
+  haptic: () => fx.vibrate(8),
   openMedia: openChatMedia,
   openHistoryDetail: (record, onClosed) => void openAgentHistoryDetail(record, onClosed),
   getUnread: () => chatUnread.getSummary(),

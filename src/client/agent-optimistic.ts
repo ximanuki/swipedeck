@@ -6,7 +6,9 @@
 // - Clear `failed` state with safe draft/attachment recovery and explicit resend support
 // - Deterministic ObjectURL cleanup (zero leaks)
 
-import type { ChatAttachment, ChatMessage, ChatSend, ChatStatus } from "../shared/agent-chat";
+import type { ChatAttachment, ChatMessage, ChatQuote, ChatSend, ChatStatus } from "../shared/agent-chat";
+
+const cloneQuote = (q: ChatQuote): ChatQuote => ({ messageId: q.messageId, role: q.role, at: q.at, snippet: q.snippet });
 
 export type OptimisticStatus = "sending" | "uncertain" | "failed";
 export type RenderChatStatus = ChatStatus | "failed";
@@ -122,6 +124,7 @@ export class OptimisticChatStore {
       payload: {
         ...input.payload,
         ...(input.payload.attachmentIds ? { attachmentIds: [...input.payload.attachmentIds] } : {}),
+        ...(input.payload.quote ? { quote: cloneQuote(input.payload.quote) } : {}),
       },
     };
     list.push(entry);
@@ -174,13 +177,16 @@ export class OptimisticChatStore {
     return true;
   }
 
-  /** Removes any failed optimistic entry matching the same text + attachmentIds (e.g. after user re-sends recovered draft). */
-  removeMatchingFailed(channelKey: string, text: string, attachmentIds?: readonly string[]): void {
+  /** Removes any failed optimistic entry matching the same text + attachmentIds + quote (e.g. after user re-sends recovered draft). */
+  removeMatchingFailed(channelKey: string, text: string, attachmentIds?: readonly string[], quoteId?: string): void {
     const list = this.byChannel.get(channelKey);
     if (!list) return;
     for (let i = list.length - 1; i >= 0; i--) {
       const e = list[i]!;
-      if (e.status === "failed" && e.text === text && sameAttachmentIds(e.payload.attachmentIds, attachmentIds)) {
+      if (
+        e.status === "failed" && e.text === text && sameAttachmentIds(e.payload.attachmentIds, attachmentIds) &&
+        (e.payload.quote?.messageId ?? null) === (quoteId ?? null)
+      ) {
         list.splice(i, 1);
         this.releaseUrls(e);
       }
@@ -248,6 +254,7 @@ export class OptimisticChatStore {
         at: entry.at,
         status: entry.status === "uncertain" ? "unknown" : entry.status,
         ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),
+        ...(entry.payload.quote ? { quote: entry.payload.quote } : {}),
         optimistic: true,
         ...(entry.errorCode ? { errorCode: entry.errorCode } : {}),
         payload: entry.payload,
