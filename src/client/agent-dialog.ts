@@ -162,6 +162,16 @@ export function bubble(
   } else {
     const statusLabel = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
     meta.textContent = formatAnsweredAt(message.at) + statusLabel;
+    // A reply dated back to where it belongs: a quiet note of when it really arrived.
+    if (!mine && message.arrivedAt !== undefined && message.arrivedAt > message.at) {
+      const late = document.createElement("span");
+      late.className = "thread-late";
+      late.setAttribute("data-testid", "thread-late");
+      const time = formatAnsweredAt(message.arrivedAt);
+      late.textContent = "· " + t("chat.arrivedLate", { time });
+      late.title = t("chat.arrivedLateTitle", { time });
+      meta.append(late);
+    }
   }
   row.append(meta);
   if (mine && message.status === "failed" && failedHandlers) {

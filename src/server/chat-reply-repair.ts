@@ -5,7 +5,7 @@
 // This repair dates those bubbles back, at start-up, with a backup and a record to undo it. The
 // `swipedeck chat-repair` command undoes it, removes the backups, and prepares the ledger for an
 // older SWIPEDECK (see `mergeFollowUps`).
-import { chmodSync, constants, copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { CHAT_ATTACH_MAX_COUNT, CHAT_TEXT_MAX } from "../shared/agent-chat";
 import { CHAT_WIRE_TEXT_MAX, type ChatLog, type ChatRow } from "./chat-log";
@@ -53,9 +53,10 @@ const reachedBot = (r: ChatRow) => r.role === "owner" && r.transport === "agent"
  * bot count. Nothing else is touched: no row is removed, owner messages keep their time, and a
  * bubble that only came after a later message (one sent while the bot was still answering) keeps
  * its time. Each moved bubble keeps when it was first placed (`placedAt`), so it stays as new to
- * the owner as it was.
+ * the owner as it was. Bubbles in `keep` (a repair the owner undid), and those after them under the
+ * same message, are never moved.
  */
-export function misdatedReplies(rows: readonly ChatRow[]): ReplyTimeFix[] {
+export function misdatedReplies(rows: readonly ChatRow[], keep: ReadonlySet<string> = new Set()): ReplyTimeFix[] {
   const fixes: ReplyTimeFix[] = [];
   const channels = new Map<string, ChatRow[]>();
   for (const row of rows) {
@@ -85,7 +86,12 @@ export function misdatedReplies(rows: readonly ChatRow[]): ReplyTimeFix[] {
       if (first < 0) continue;
       const kept = chain.slice(0, first);
       const prevAt = kept.length ? kept.at(-1)!.at : parent.at;
-      const moved = chain.slice(first);
+      // A bubble whose repair the owner undid (`keep`) stays where it is, and so do the bubbles
+      // after it: only the ones before it move.
+      const tail = chain.slice(first);
+      const stop = tail.findIndex((r) => keep.has(r.id));
+      const moved = stop < 0 ? tail : tail.slice(0, stop);
+      if (!moved.length) continue;
       const dates = datesBefore(prevAt, later[0]!.at, moved.length);
       moved.forEach((r, k) => {
         const at = dates[k]!;
@@ -104,17 +110,46 @@ const repaired = (row: ChatRow, fix: ReplyTimeFix): ChatRow =>
 /** `<ledger>.<kind>-<time>` next to the ledger. */
 const stampFor = (now: number) => new Date(now).toISOString().replace(/[:.]/g, "-");
 
-/** Copies the ledger next to itself before a change (never over an existing copy). */
-function backUp(path: string, now: number): string {
-  const backup = `${path}.bak-${stampFor(now)}`;
-  copyFileSync(path, backup, constants.COPYFILE_EXCL);
-  chmodSync(backup, 0o600);
-  return backup;
+/**
+ * Copies the ledger next to itself before a change, never over an existing copy. Named by the time;
+ * a copy made in the same millisecond as another takes the next free `-<n>` suffix. Returns the copy
+ * and the name part (`<time>` or `<time>-<n>`) its repair record shares.
+ */
+function backUp(path: string, now: number): { backup: string; stamp: string } {
+  const base = stampFor(now);
+  for (let n = 0; ; n++) {
+    const stamp = n ? `${base}-${n}` : base;
+    const backup = `${path}.bak-${stamp}`;
+    try {
+      copyFileSync(path, backup, constants.COPYFILE_EXCL);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw err;
+    }
+    chmodSync(backup, 0o600);
+    return { backup, stamp };
+  }
 }
 
 /** Copies the ledger next to itself now (for a change made by hand). */
 export function backUpLedger(path: string, now: () => number = Date.now): string {
-  return backUp(path, now());
+  return backUp(path, now()).backup;
+}
+
+/** Bubbles whose repair the owner undid, kept next to the ledger so no later start repairs them again. */
+const undoneFile = (path: string) => `${path}.repair-undone.json`;
+
+/** The ids in `<ledger>.repair-undone.json` (empty when there is none or it is unreadable). */
+export function undoneRepairs(path: string | null): Set<string> {
+  // Unreadable or malformed: nothing is held back (the repair only ever moves a bubble earlier, and
+  // the owner can undo it again).
+  if (!path) return new Set();
+  try {
+    const data = JSON.parse(readFileSync(undoneFile(path), "utf8")) as { v?: number; ids?: unknown };
+    return new Set(data?.v === 1 && Array.isArray(data.ids) ? data.ids.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
 }
 
 /**
@@ -124,28 +159,36 @@ export function backUpLedger(path: string, now: () => number = Date.now): string
  * nothing changes. Running it again finds nothing more to do.
  */
 export function repairReplyTimes(log: ChatLog, path: string | null, now: () => number = Date.now): ReplyTimeRepairRecord | null {
-  const fixes = misdatedReplies(log.all());
+  const fixes = misdatedReplies(log.all(), undoneRepairs(path));
   if (!fixes.length) return null;
   let backup: string | null = null;
   if (path) {
     if (!existsSync(path)) return null;
-    const at = now();
-    backup = backUp(path, at);
+    const copy = backUp(path, now());
+    backup = copy.backup;
     const record: ReplyTimeRepairRecord = { v: 1, reason: REASON, backup, fixes };
-    writeFileAtomic(`${path}.reply-times-${stampFor(at)}.json`, JSON.stringify(record, null, 2) + "\n");
+    writeFileAtomic(`${path}.reply-times-${copy.stamp}.json`, JSON.stringify(record, null, 2) + "\n");
   }
   log.save(...fixes.map((f) => repaired(log.find(f.id)!, f)));
   return { v: 1, reason: REASON, backup, fixes };
 }
 
-/** Puts back the times a repair changed, for bubbles that still have the time it gave them. */
-export function undoReplyTimeRepair(log: ChatLog, record: Pick<ReplyTimeRepairRecord, "fixes">): number {
+/**
+ * Puts back the times a repair changed, for bubbles that still have the time it gave them. With the
+ * ledger's `path`, those bubbles are written to `<ledger>.repair-undone.json` first, so no later start
+ * repairs them again (`clean` leaves that file alone).
+ */
+export function undoReplyTimeRepair(log: ChatLog, record: Pick<ReplyTimeRepairRecord, "fixes">, path: string | null = null): number {
   const rows = record.fixes.flatMap((f) => {
     const row = log.find(f.id);
     if (!row || row.at !== f.after) return [];
     const { placedAt: _placed, ...rest } = row;
     return [{ ...rest, at: f.before, ...(f.placedBefore !== undefined ? { placedAt: f.placedBefore } : {}) }];
   });
+  if (path && rows.length) {
+    const ids = [...new Set([...undoneRepairs(path), ...rows.map((r) => r.id)])].sort();
+    writeFileAtomic(undoneFile(path), JSON.stringify({ v: 1, ids }) + "\n");
+  }
   log.save(...rows);
   return rows.length;
 }
@@ -154,7 +197,10 @@ export function undoReplyTimeRepair(log: ChatLog, record: Pick<ReplyTimeRepairRe
 export function repairFiles(path: string): { backups: string[]; records: string[] } {
   const dir = dirname(path);
   const base = basename(path);
-  const names = existsSync(dir) ? readdirSync(dir).sort() : [];
+  // Only plain files: a directory or a link with a matching name is never listed or removed.
+  const names = existsSync(dir) ? readdirSync(dir).sort().filter((n) => {
+    try { return lstatSync(join(dir, n)).isFile(); } catch { return false; }
+  }) : [];
   return {
     backups: names.filter((n) => n.startsWith(`${base}.bak-`)).map((n) => join(dir, n)),
     records: names.filter((n) => n.startsWith(`${base}.reply-times-`) && n.endsWith(".json")).map((n) => join(dir, n)),
@@ -174,8 +220,8 @@ export function removeRepairFiles(path: string, keep = 0): string[] {
  * Prepares the ledger for a SWIPEDECK older than per-reply follow-up bubbles. That version keeps a
  * message's follow-ups in its one `agent-reply-more` bubble and does not know the later ones, so it
  * would place their replies again. Each later bubble is joined into the first one (its text, wire
- * text and attachments, in order) and removed; nothing of a reply is lost. A copy of the ledger is
- * kept first. Returns how many bubbles were joined.
+ * text and attachments, in order) and removed, in one write; nothing of a reply is lost. A copy of
+ * the ledger is kept first. Returns how many bubbles were joined.
  */
 export function mergeFollowUps(
   log: ChatLog, path: string | null, moreId: (channel: string, parent: string) => string, now: () => number = Date.now,
@@ -193,7 +239,7 @@ export function mergeFollowUps(
     groups.set(firstId, group);
   }
   if (!groups.size) return { merged: 0, backup: null };
-  const backup = path && existsSync(path) ? backUp(path, now()) : null;
+  const backup = path && existsSync(path) ? backUp(path, now()).backup : null;
   const joined: ChatRow[] = [];
   const removed = new Set<string>();
   for (const { first, extra } of groups.values()) {
@@ -211,7 +257,7 @@ export function mergeFollowUps(
     });
     for (const r of extra) removed.add(r.id);
   }
-  log.save(...joined);
-  for (const id of removed) log.reject(id);
+  // One write: joined and removed together, so a failure never leaves a reply in two bubbles.
+  log.replace(joined, removed);
   return { merged: removed.size, backup };
 }

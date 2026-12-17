@@ -1,17 +1,20 @@
 // `swipedeck chat-repair`: the chat ledger's repairs, by hand (item #406).
 //
 //   swipedeck chat-repair list                       backups and repair records next to the ledger
-//   swipedeck chat-repair undo <record.json>         put back the reply times a start-up repair changed
+//   swipedeck chat-repair undo <record.json>         put back the reply times a start-up repair changed (and
+//                                                    keep them: later starts do not repair those again)
 //   swipedeck chat-repair clean [--keep <n>] --yes   remove backups and records (keeps the newest n)
 //   swipedeck chat-repair merge-follow-ups           before running an older SWIPEDECK: join the later
 //                                                    follow-up bubbles into the first, so it never places
 //                                                    their replies again
 //
 // `undo` and `merge-follow-ups` write the ledger: the server must be stopped (a running server keeps
-// the ledger in memory and would write over the change). Both keep a copy of the ledger first.
+// the ledger in memory and would write over the change). Anything taking connections on the server's
+// address (SWIPEDECK_HOST / SWIPEDECK_PORT, and 127.0.0.1) counts as running. Both keep a copy first.
 // `--ledger <path>` names another ledger (default: <data dir>/history.json.messages).
 import "../server/inbox"; // loads the server modules in their usual order
 import { existsSync, readFileSync } from "node:fs";
+import { connect } from "node:net";
 import { followUpBubbleId } from "../server/agent-channels";
 import { ChatLog } from "../server/chat-log";
 import {
@@ -31,14 +34,34 @@ export interface ChatRepairDeps {
   serverRunning?: () => Promise<boolean>;
 }
 
-async function probeServer(env: NodeJS.ProcessEnv): Promise<boolean> {
+/** Where a server started with these settings listens (the address `doctor` checks), and 127.0.0.1. */
+export function serverAddresses(env: NodeJS.ProcessEnv): Array<{ host: string; port: number }> {
   const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
-  try {
-    await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(800) });
-    return true;
-  } catch {
-    return false;
-  }
+  const raw = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const host = raw === "0.0.0.0" || raw === "::" ? "127.0.0.1" : raw.replace(/^\[|\]$/g, "");
+  return [...new Set([host, "127.0.0.1"])].map((h) => ({ host: h, port }));
+}
+
+/**
+ * Whether anything takes a connection at `host:port`. Only a refused connection says no server is
+ * there: one that is slow to answer, or does not answer in time, counts as running, so a change
+ * is never written under a live server.
+ */
+export function portInUse(host: string, port: number, timeoutMs = 1500): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host, port });
+    const done = (inUse: boolean) => { socket.destroy(); resolve(inUse); };
+    socket.setTimeout(timeoutMs, () => done(true));
+    socket.once("connect", () => done(true));
+    socket.once("error", (err: NodeJS.ErrnoException) =>
+      done(!(err.code === "ECONNREFUSED" || err.code === "EADDRNOTAVAIL" || err.code === "ENOTFOUND" ||
+        err.code === "EHOSTUNREACH" || err.code === "ENETUNREACH")));
+  });
+}
+
+async function probeServer(env: NodeJS.ProcessEnv): Promise<boolean> {
+  for (const { host, port } of serverAddresses(env)) if (await portInUse(host, port)) return true;
+  return false;
 }
 
 function readRecord(path: string): ReplyTimeRepairRecord | null {
@@ -61,7 +84,7 @@ export async function runChatRepair(rest: string[], flags: Record<string, string
   const mustBeStopped = async () => {
     if (flags.force === true) return true;
     if (await (deps.serverRunning ?? (() => probeServer(env)))()) {
-      out("The SWIPEDECK server is running. Stop it first (swipedeck service uninstall, or end `swipedeck start`), then run this again.");
+      out("The SWIPEDECK server seems to be running (its port takes connections). Stop it first (swipedeck service uninstall, or end `swipedeck start`), then run this again. --force skips this check.");
       return false;
     }
     return true;
@@ -91,9 +114,10 @@ export async function runChatRepair(rest: string[], flags: Record<string, string
       const log = openLog();
       if (!log) return 1;
       const backup = backUpLedger(ledger);
-      const undone = undoReplyTimeRepair(log, record);
+      const undone = undoReplyTimeRepair(log, record, ledger);
       out(`put back ${undone} of ${record.fixes.length} reply time(s); backup ${backup}` +
-        (undone < record.fixes.length ? " (the rest were changed again or are gone, and were left as they are)" : ""));
+        (undone < record.fixes.length ? " (the rest were changed again or are gone, and were left as they are)" : "") +
+        (undone ? `; they are kept as they are from now on (${ledger}.repair-undone.json)` : ""));
       return 0;
     }
     case "clean": {

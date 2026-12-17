@@ -6,7 +6,7 @@
 // already shown is dated back, and it still counts as new to the owner (`placedAt`).
 import { describe, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server";
@@ -395,17 +395,34 @@ describe("repairing bubbles already dated by the read", () => {
     expect(readFileSync(ledger, "utf8")).toBe(original);
   });
 
-  test("when the backup cannot be made, the ledger is left as it was", () => {
+  test("when the backup name is taken (made in the same millisecond), the next free name is used", () => {
     const T = Date.now() - 7 * 60 * MIN;
     const { rows } = nightAsLeftAt0802(T);
     const { ledger } = tmpLedger(rows);
     const original = readFileSync(ledger, "utf8");
-    const log = new ChatLog(ledger);
     const stamp = new Date(0).toISOString().replace(/[:.]/g, "-");
     writeFileSync(`${ledger}.bak-${stamp}`, "taken"); // the backup name is already in use
-    expect(() => repairReplyTimes(log, ledger, () => 0)).toThrow();
+    const record = repairReplyTimes(new ChatLog(ledger), ledger, () => 0)!;
+    expect(record.backup).toBe(`${ledger}.bak-${stamp}-1`);
+    expect(readFileSync(`${ledger}.bak-${stamp}`, "utf8")).toBe("taken");
+    expect(readFileSync(`${ledger}.bak-${stamp}-1`, "utf8")).toBe(original);
+    expect(existsSync(`${ledger}.reply-times-${stamp}-1.json`)).toBe(true);
+  });
+
+  test("when the backup cannot be made, the ledger is left as it was", () => {
+    const T = Date.now() - 7 * 60 * MIN;
+    const { rows } = nightAsLeftAt0802(T);
+    const { dir, ledger } = tmpLedger(rows);
+    const original = readFileSync(ledger, "utf8");
+    const log = new ChatLog(ledger);
+    chmodSync(dir, 0o500); // no file can be made next to the ledger
+    try {
+      expect(() => repairReplyTimes(log, ledger, () => 0)).toThrow();
+    } finally {
+      chmodSync(dir, 0o700);
+    }
     expect(readFileSync(ledger, "utf8")).toBe(original);
-    expect(existsSync(`${ledger}.reply-times-${stamp}.json`)).toBe(false);
+    expect(repairFiles(ledger)).toEqual({ backups: [], records: [] });
   });
 });
 
@@ -436,11 +453,48 @@ describe("swipedeck chat-repair (P2-2)", () => {
     const record = repairFiles(ledger).records[0]!;
     const refused = await run(["undo", record], { ledger }, true);
     expect(refused.code).toBe(1);
-    expect(refused.text).toContain("server is running");
+    expect(refused.text).toContain("server seems to be running");
     const undone = await run(["undo", record], { ledger });
     expect(undone.code).toBe(0);
     expect(undone.text).toContain("put back 1 of 1");
     expect(readFileSync(ledger, "utf8")).toBe(original);
+  });
+
+  test("an undone repair stays undone: later starts do not repair those bubbles again (R2 P2-2)", async () => {
+    const { ledger, original, record } = await repairedLedger();
+    const undone = await run(["undo", repairFiles(ledger).records[0]!], { ledger });
+    expect(undone.code).toBe(0);
+    expect(undone.text).toContain("kept as they are from now on");
+    expect(readFileSync(ledger, "utf8")).toBe(original);
+    expect(JSON.parse(readFileSync(`${ledger}.repair-undone.json`, "utf8"))).toEqual({ v: 1, ids: record.fixes.map((f) => f.id).sort() });
+    // The next start finds nothing to repair: no new backup, no new record, the ledger as it was.
+    const files = repairFiles(ledger);
+    expect(repairReplyTimes(new ChatLog(ledger), ledger)).toBeNull();
+    expect(repairFiles(ledger)).toEqual(files);
+    expect(readFileSync(ledger, "utf8")).toBe(original);
+    // `clean` removes backups and records, never the list of undone repairs.
+    expect((await run(["clean"], { ledger, yes: true })).text).toBe("removed 3 file(s)");
+    expect(existsSync(`${ledger}.repair-undone.json`)).toBe(true);
+    expect(repairReplyTimes(new ChatLog(ledger), ledger)).toBeNull();
+  });
+
+  test("an undone bubble holds back the bubbles after it under the same message, not other messages' (R2 P2-2)", () => {
+    const T = Date.now() - 7 * 60 * MIN;
+    const { rows, handoff, tap } = ledgerBefore(T);
+    handoff.status = "received";
+    const at0802 = T + 6 * 60 * MIN;
+    const a = replyRow(handoff, HANDOFF_REPLY, at0802);
+    const b = replyRow(handoff, "担当には、急ぎではないと伝えてあります。", at0802 + 1, "");
+    const c = replyRow(tap, QUESTION, at0802 + 3, "");
+    rows.push(a, b, c);
+    const ids = (fixes: { id: string }[]) => fixes.map((f) => f.id).sort();
+    expect(ids(misdatedReplies(rows))).toEqual(ids([a, b, c]));
+    // The first bubble held back: the one after it stays too; the other message's is repaired.
+    expect(ids(misdatedReplies(rows, new Set([a.id])))).toEqual([c.id]);
+    // The second held back: the first still moves, and stays before it.
+    const fixes = misdatedReplies(rows, new Set([b.id]));
+    expect(ids(fixes)).toEqual(ids([a, c]));
+    expect(fixes.find((f) => f.id === a.id)!.after).toBeLessThan(b.at);
   });
 
   test("clean shows what it would remove, removes only with --yes, and can keep the newest", async () => {
@@ -483,5 +537,59 @@ describe("before a rollback to an older SWIPEDECK (P2-4)", () => {
     expect(repairFiles(ledger).backups.length).toBe(1);
     // Nothing more to join the second time.
     expect(mergeFollowUps(new ChatLog(ledger), ledger, followUpBubbleId).merged).toBe(0);
+  });
+
+  async function ledgerWithFollowUps() {
+    const T = Date.now() - 7 * 60 * MIN;
+    const { historyPath, ledger } = tmpLedger(ledgerBefore(T).rows);
+    const entries = journalOfTheNight();
+    await start(historyPath, { lastSaid: DONE, lastActivityAt: T + 5 * 60 * MIN }, entries).thread();
+    const later = "別の作業の公開版も、同じ中身になりました。";
+    entries.push(mail("WORKER"), bot(later), mail("WORKER"), bot("三つ目の追記です。"));
+    await start(historyPath, { lastSaid: "三つ目の追記です。", lastActivityAt: Date.now() }, entries).thread();
+    return ledger;
+  }
+  /** Each write of the ledger counted; the ones in `failAt` (1 = the first write) fail as a full disk would. */
+  function failingLog(ledger: string, failAt: number[]) {
+    const log = new ChatLog(ledger);
+    let writes = 0;
+    let inner = false;
+    for (const name of ["save", "reject", "replace"] as const) {
+      const real = (log as unknown as Record<string, (...a: unknown[]) => unknown>)[name]!.bind(log);
+      (log as unknown as Record<string, unknown>)[name] = (...a: unknown[]) => {
+        // `save` writes through `replace`: count the outer call only.
+        if (inner) return real(...a);
+        writes++;
+        if (failAt.includes(writes)) throw new Error("disk full");
+        inner = true;
+        try { return real(...a); } finally { inner = false; }
+      };
+    }
+    return { log, writes: () => writes };
+  }
+
+  test("merge-follow-ups joins and removes in one write, so a failure leaves the ledger as it was (R2 P2-3)", async () => {
+    const ledger = await ledgerWithFollowUps();
+    const before = readFileSync(ledger, "utf8");
+    const followUps = (rows: ChatRow[]) => rows.filter((r) => r.role === "agent" && r.replyTo && r.id !== digest("agent-reply", CHANNEL, r.replyTo));
+    expect(followUps(ledgerRows(ledger)).length).toBe(3);
+
+    // The auditor's failure (the second write fails) cannot happen: there is only one write.
+    const broken = failingLog(ledger, [2]);
+    expect(mergeFollowUps(broken.log, ledger, followUpBubbleId).merged).toBeGreaterThan(0);
+    expect(broken.writes()).toBe(1);
+    const merged = readFileSync(ledger, "utf8");
+    const texts = ledgerRows(ledger).filter((r) => r.role === "agent").flatMap((r) => r.text.split("\n\n"));
+    expect(texts.length).toBe(new Set(texts).size);
+
+    // When the one write fails, the ledger is exactly as it was, and the merge can simply run again.
+    writeFileSync(ledger, before);
+    const failed = failingLog(ledger, [1]);
+    expect(() => mergeFollowUps(failed.log, ledger, followUpBubbleId)).toThrow("disk full");
+    expect(readFileSync(ledger, "utf8")).toBe(before);
+    expect(mergeFollowUps(new ChatLog(ledger), ledger, followUpBubbleId).merged).toBeGreaterThan(0);
+    expect(readFileSync(ledger, "utf8")).toBe(merged);
+    const parents = followUps(ledgerRows(ledger)).map((r) => r.replyTo);
+    expect(parents.length).toBe(new Set(parents).size);
   });
 });
