@@ -10,7 +10,7 @@
 // chats. These tests use a fake Orca CLI only (never the real one) and a temporary data directory.
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createApp, startServer, type App } from "../../src/server/index";
@@ -87,6 +87,23 @@ function orca() {
     failing: new Set<string>(),
     /** No bot of that name any more (it was removed in Orca). */
     gone: false,
+    /** Milliseconds the next `bot chats` call takes (an Orca that is slow to answer). */
+    slowChatsOnce: 0,
+    /** Runs when a card answer reaches Orca (`orchestration send`). */
+    onSend: null as null | (() => void),
+    /** Bots other than XBR (name -> id), each with the same home chat. */
+    others: {} as Record<string, string>,
+    /** Orca's `lastAsked`: the latest message the bot was given (a prompt or a mail notice), flattened. */
+    lastAsked() {
+      const last = [...this.journal].reverse().find((e) => e.kind === "message" && e.role === "user");
+      return (last?.text ?? "").replace(/[\x00-\x1F\x7F]/g, " ").trim();
+    },
+    /** A reply of the bot with nothing new told to it first. */
+    say(text: string) {
+      this.journal.push(bot(text));
+      this.lastSaid = text;
+      this.touch();
+    },
     touch() {
       this.lastActivityAt = Math.max(Date.now(), this.lastActivityAt + 1);
     },
@@ -146,9 +163,18 @@ function start(dir: string, fake: Orca, clock: { now: number }) {
       fake.calls.push(args);
       const cmd = args.slice(0, 2).join(" ");
       if (fake.failing.has(cmd)) return { code: 1, stdout: "", stderr: "orca: unavailable" };
-      if (cmd === "bot list") return ok({ bots: fake.gone ? [] : [{ id: BOT_ID, name: AGENT, paused: false }] });
+      if (cmd === "bot list") {
+        const others = Object.entries(fake.others).map(([name, id]) => ({ id, name, paused: false }));
+        return ok({ bots: fake.gone ? others : [{ id: BOT_ID, name: AGENT, paused: false }, ...others] });
+      }
       if (cmd === "bot chats") {
-        return ok({ bot: AGENT, chats: [{ id: CHAT, title: "Home", home: true, lastAsked: EARLIER, lastSaid: fake.lastSaid, lastActivityAt: fake.lastActivityAt }] });
+        if (fake.slowChatsOnce) {
+          const ms = fake.slowChatsOnce;
+          fake.slowChatsOnce = 0;
+          await Bun.sleep(ms);
+        }
+        const name = args[args.indexOf("--bot") + 1]!;
+        return ok({ bot: name, chats: [{ id: CHAT, title: "Home", home: true, lastAsked: fake.lastAsked(), lastSaid: fake.lastSaid, lastActivityAt: fake.lastActivityAt }] });
       }
       if (cmd === "bot item") {
         if (args[2] === "list") {
@@ -163,7 +189,10 @@ function start(dir: string, fake: Orca, clock: { now: number }) {
         const entries = fake.journal.slice(-limit);
         return ok({ orcaSessionId: args[2], kind: "chat", state: fake.state, limited: entries.length < fake.journal.length, entries });
       }
-      if (cmd === "orchestration send") return ok({});
+      if (cmd === "orchestration send") {
+        fake.onSend?.();
+        return ok({});
+      }
       throw new Error("unexpected CLI: " + args.join(" "));
     },
   });
@@ -578,4 +607,247 @@ test("stopping the server stops the watch (audit P2-7)", async () => {
   expect(app.chatUnread.watching()).toEqual([]);
   expect(timers.every((t) => t.cleared)).toBe(true);
   expect(app.chatUnread.watchAgent(AGENT)).toBe(false);
+});
+
+describe("re-audit R2: the boundary of a report that belongs to no owner message", () => {
+  const ASKED_IN_ORCA = "PC から: ビルドのログを全部見直して";
+  const ORCA_REPLY = "ビルドのログを見直しました。問題はありません。";
+
+  test("P1-1: a reply to a request typed in Orca, after more than a page of tool runs, is not a report", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.journal.push(user(ASKED_IN_ORCA));
+    fake.toolRuns(110);
+    fake.say(ORCA_REPLY);
+    await s.nextCheck();
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(0);
+    expect(s.ledger().some((r) => r.text.includes(ORCA_REPLY))).toBe(false);
+  });
+
+  test("P1-1: the request seen at one check still counts after a page of tool runs pushed it off", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.journal.push(user(ASKED_IN_ORCA));
+    fake.touch();
+    await s.nextCheck();
+    fake.toolRuns(60);
+    await s.nextCheck();
+    fake.toolRuns(60);
+    fake.say(ORCA_REPLY);
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(0);
+    expect(s.ledger().some((r) => r.text.includes(ORCA_REPLY))).toBe(false);
+  });
+
+  for (const shape of ["mail, reply 1, mail, reply 2", "mail, reply 1, reply 2"] as const) {
+    test(`P1-2: two reports placed at one check are not placed again after a restart (${shape})`, async () => {
+      const dir = dataDir();
+      const fake = orca();
+      const clock = { now: Date.now() };
+      const first = start(dir, fake, clock);
+      await first.answer("decide");
+      // The owner's message leaves the page (sync cannot place these); both mails stay on it.
+      if (shape === "mail, reply 1, mail, reply 2") {
+        fake.toolRuns(110);
+        fake.report("一つ目の報告です。");
+        fake.report("二つ目の報告です。");
+      } else {
+        fake.report("一つ目の報告です。", { tools: 110 });
+        fake.say("二つ目の報告です。");
+      }
+      await first.nextCheck();
+      expect(first.reports("一つ目の報告です。")).toHaveLength(1);
+      expect(first.reports("二つ目の報告です。")).toHaveLength(1);
+      await first.thread();
+      expect((await first.unread()).totalUnread).toBe(0);
+      first.app.chatUnread.dispose();
+
+      clock.now += 3 * MIN;
+      for (let i = 0; i < 2; i++) {
+        const again = start(dir, fake, clock);
+        await again.nextCheck();
+        expect((await again.unread()).totalUnread).toBe(0);
+        expect(again.reports("一つ目の報告です。")).toHaveLength(1);
+        expect(again.reports("二つ目の報告です。")).toHaveLength(1);
+        again.app.chatUnread.dispose();
+        clock.now += MIN;
+      }
+    });
+  }
+
+  test("a reply whose prompt left the page, with a request typed in Orca after it, is left alone (cannot be told)", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.report("どちらへの返事か分からない返事です。", { tools: 110 });
+    fake.desktop(ASKED_IN_ORCA, ORCA_REPLY);
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(0);
+    expect(s.ledger().some((r) => r.role === "agent" && r.at > Date.now() - 30 * MIN)).toBe(false);
+  });
+
+  test("what the watch keeps on disk is 0600, holds no chat text, and a broken or linked file is not used", async () => {
+    const dir = dataDir();
+    const path = join(dir, "chat-watch-looks.json");
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dir, fake, clock);
+    await s.answer("decide");
+    fake.report(REPORT, { tools: 110 });
+    await s.nextCheck();
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    const kept = readFileSync(path, "utf8");
+    for (const text of [EARLIER, EARLIER_REPLY, REPORT, "From:"]) expect(kept.includes(text)).toBe(false);
+    s.app.chatUnread.dispose();
+
+    // A broken file: the watch starts over (the report already placed is not placed again).
+    writeFileSync(path, "{not json", { mode: 0o600 });
+    const again = start(dir, fake, clock);
+    await again.nextCheck();
+    expect(again.reports()).toHaveLength(1);
+    again.app.chatUnread.dispose();
+
+    // A link in its place is never followed or written through.
+    const target = join(dir, "elsewhere.json");
+    writeFileSync(target, "keep", { mode: 0o600 });
+    rmSync(path);
+    symlinkSync(target, path);
+    const linked = start(dir, fake, clock);
+    fake.report("もう一つの報告です。", { tools: 110 });
+    await linked.nextCheck();
+    expect(readFileSync(target, "utf8")).toBe("keep");
+    expect(lstatSync(path).isSymbolicLink()).toBe(true);
+    expect(existsSync(target)).toBe(true);
+  });
+
+  test("a watch that ends forgets what it kept of the chat", async () => {
+    const dir = dataDir();
+    const path = join(dir, "chat-watch-looks.json");
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dir, fake, clock);
+    await s.answer("decide");
+    expect(Object.keys((JSON.parse(readFileSync(path, "utf8")) as { looks: object }).looks)).toEqual([CHANNEL]);
+    while (s.app.chatUnread.watching().length) await s.nextCheck();
+    expect((JSON.parse(readFileSync(path, "utf8")) as { looks: object }).looks).toEqual({});
+  });
+
+  test("P2-1: a look before the answer that finishes after it never hides a quick report", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    fake.slowChatsOnce = 3_000;
+    fake.onSend = () => {
+      fake.onSend = null;
+      setTimeout(() => fake.report(REPORT, { tools: 110 }), 10);
+    };
+    await s.answer("decide");
+    await Bun.sleep(3_200);
+    for (let i = 0; i < 4; i++) await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(1);
+    expect(s.reports()).toHaveLength(1);
+  }, 15_000);
+
+  test("P2-2: after a restart, activity with no new reply is not a report", async () => {
+    const dir = dataDir();
+    const fake = orca();
+    // An older reply to some other mail that never became a bubble (the owner's message was pushed off).
+    fake.journal.push(mail());
+    fake.toolRuns(110);
+    fake.say("別件のメールに返しました。");
+    const clock = { now: Date.now() };
+    const first = start(dir, fake, clock);
+    await first.answer("decide");
+    first.app.chatUnread.dispose();
+    clock.now += 2 * MIN;
+    // The bot started working on the answer: Orca shows activity after it, no reply yet.
+    fake.lastActivityAt = Date.now() + MIN;
+    const again = start(dir, fake, clock);
+    await again.nextCheck();
+    await again.nextCheck();
+    expect((await again.unread()).totalUnread).toBe(0);
+    expect(again.ledger().some((r) => r.text.includes("別件のメール"))).toBe(false);
+  });
+
+  test("P2-3: a report read while the chat works is placed once the work ends, even with the same words before", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.report("対応しました。", { tools: 110 });
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(1);
+    fake.state = "working";
+    fake.report("対応しました。", { tools: 5 }); // the first report is still on the page
+    await s.nextCheck();
+    fake.state = "done"; // Orca's preview (text and time) stays the same
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(2);
+  });
+
+  test("P2-4: checks that keep failing back off like the normal gaps", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.failing.add("agent read");
+    fake.report(REPORT, { tools: 110 });
+    let checks = 0;
+    while (s.app.chatUnread.watching().length) {
+      await s.nextCheck();
+      checks++;
+    }
+    expect(checks).toBeLessThanOrEqual(18 + 3);
+  });
+
+  test("P2-5: a report the owner already saw in the chat's latest-reply line is not new when placed later", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.report(REPORT, { tools: 110 });
+    // The owner opens the chat before the next check: the report shows as the latest-reply line.
+    const opened = (await s.thread()) as { recent?: { said?: string } };
+    expect(opened.recent?.said).toBe(REPORT);
+    await s.nextCheck();
+    expect(s.reports()).toHaveLength(1);
+    expect((await s.unread()).totalUnread).toBe(0);
+  });
+
+  test("P2-6: stopping in the middle of a check makes no more Orca calls", async () => {
+    const dir = dataDir();
+    // A second bot the owner also spoke to from SWIPEDECK.
+    const other = "YBR";
+    const otherChannel = digest("orca", "ybr-1", other, CHAT);
+    const path = join(dir, "history.json.messages");
+    const rows = JSON.parse(readFileSync(path, "utf8")) as { rows: ChatRow[] };
+    rows.rows.push({
+      id: randomUUID(), role: "owner", agent: other, channel: otherChannel, title: "Home", source: "orca", transport: "agent",
+      text: "そちらはどう？", at: Date.now() - 50 * MIN, status: "received", priorMatches: 0,
+    });
+    writeFileSync(path, JSON.stringify(rows) + "\n", { mode: 0o600 });
+    const fake = orca();
+    fake.others[other] = "ybr-1";
+    const clock = { now: Date.now() };
+    const s = start(dir, fake, clock);
+    s.app.chatUnread.watchAgent(AGENT);
+    s.app.chatUnread.watchAgent(other);
+    fake.report();
+    clock.now += 60_000;
+    fake.slowChatsOnce = 100;
+    const running = (s.app.chatUnread as unknown as { runWatches: () => Promise<unknown> }).runWatches();
+    await Bun.sleep(20);
+    s.app.chatUnread.dispose();
+    const calls = fake.calls.length;
+    await running;
+    await Bun.sleep(150);
+    expect(fake.calls.slice(calls).filter((c) => c[0] !== "bot" || c[1] !== "chats")).toEqual([]);
+    expect(fake.calls.length - calls).toBe(0);
+  });
 });

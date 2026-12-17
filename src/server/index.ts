@@ -97,7 +97,7 @@ import {
 } from "./chat-attachments";
 import { ChatLog } from "./chat-log";
 import { repairReplyTimes } from "./chat-reply-repair";
-import { type AnswerWatchOptions, ChatReadStore, ChatUnreadService } from "./chat-unread";
+import { type AnswerWatchOptions, ChatReadStore, ChatUnreadService, WatchLookStore } from "./chat-unread";
 import { PdfRenderer } from "./pdf-render";
 import { enrichRailBots, RAIL_AVATAR_ID_RE, RAIL_AVATAR_MAX_BYTES, RAIL_PREFS_MAX_BYTES, RailPrefsStore } from "./rail-prefs";
 
@@ -723,6 +723,8 @@ export function createApp(opts: AppOptions = {}): App {
           ? join(dirname(history.path), "chat-read-state.json")
           : null;
   const chatReadStore = new ChatReadStore(chatReadPath, log);
+  // Next to the read state: what the answer watch last saw of each watched chat (hashes only).
+  const watchLooks = new WatchLookStore(chatReadPath ? join(dirname(chatReadPath), "chat-watch-looks.json") : null, log);
   let eventsRef: EventHub | null = null;
   const chatUnread = new ChatUnreadService({
     log: messageLog,
@@ -731,6 +733,7 @@ export function createApp(opts: AppOptions = {}): App {
     syncCooldownMs: opts.chatUnreadSyncCooldownMs,
     onChanged: (reason) => eventsRef?.publish({ type: "chat_unread_changed", at: Date.now(), reason }),
     answerWatch: opts.chatAnswerWatch,
+    watchLooks,
   });
   if (orcaChats) {
     // After a card answer the bot reports in its chat with no owner message waiting there, so the
@@ -742,6 +745,7 @@ export function createApp(opts: AppOptions = {}): App {
     for (const r of history.list(Number.MAX_SAFE_INTEGER)) {
       if (r.source === "orca" && r.agent) chatUnread.watchAgent(r.agent, r.answeredAt);
     }
+    chatUnread.pruneLooks();
   }
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({
@@ -1357,6 +1361,7 @@ export function createApp(opts: AppOptions = {}): App {
           const thread = await agentChat.read(body);
           if (thread.selected && body.markRead !== false) {
             chatUnread.markChannelViewed(thread.selected, thread.messages);
+            chatUnread.noteShownSaid(thread.agent, thread.selected, thread.recent?.said);
           } else if (chatUnread.signature() !== beforeSig) {
             events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "sync" });
           }
