@@ -18869,3 +18869,353 @@ body[data-user-motion="off"] #agentDialog .chat-swipe-hint[data-side="right"],
 body[data-user-motion="off"] #agentDialog .chat-swipe-hint[data-side="right"][data-ready="true"] {
   transform: translate3d(0, -50%, 0);
 }
+/* =========================================================================
+   BOT RAIL PINNING (#447): PIN SHELF + LONG-PRESS MENU + SETTINGS PIN BUTTON
+   - Pinned bots sit in a recessed shelf right after ALL, with a leading pin icon.
+   - At 3+ visible pinned bots, the shelf switches to compact avatar-only chips
+     while keeping >= 44px tap targets, clean spacing, and zero overlap/clipping
+     for needs-you orange dot, pending count (.cnt), and unread chat bubble.
+   - No platform tap highlight, callout, or text selection on rail buttons or menu.
+   - 8-Bit and Terminal keep strict 0px sharp corners; all other themes use squircles.
+   ========================================================================= */
+
+.ledbar .led,
+.ledbar .pin-shelf,
+.rail-pin-menu,
+.rail-pin-menu *,
+.rail-pin-scrim,
+.rp-pin-btn {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Long-press on a rail bot must never trigger text selection or Android callout. */
+.ledbar .led {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ---- Pinned shelf on the top rail (right after ALL) ---- */
+.ledbar .pin-shelf {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 35px;
+  padding: 0 3px 0 7px;
+  border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
+  /* Opaque fill so patterned backdrops (e.g. On Air) stay crisp and readable. */
+  background: color-mix(in srgb, var(--ink-primary) 5%, var(--canvas));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-primary) 11%, transparent);
+}
+
+/* Light themes keep a soft recessed tray clearly distinct from the selected ALL chip. */
+html[data-mode="light"] .ledbar .pin-shelf {
+  background: color-mix(in srgb, var(--ink-primary) 5%, var(--canvas));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-primary) 8%, transparent);
+}
+
+.ledbar .pin-shelf-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.2;
+  rotate: 45deg;
+  color: color-mix(in srgb, var(--ink-primary) 55%, transparent);
+  margin-inline-end: 1px;
+}
+
+html[data-mode="light"] .ledbar .pin-shelf-icon {
+  color: color-mix(in srgb, var(--ink-primary) 48%, transparent);
+}
+
+.ledbar .pin-shelf .led {
+  height: 29px;
+}
+
+/* 3+ visible pinned bots: icon-only chips with >= 44px tap targets and clear badge separation. */
+.ledbar .pin-shelf[data-compact] {
+  gap: 3px;
+  padding: 0 4px 0 7px;
+}
+
+.ledbar .pin-shelf[data-compact] .led .name {
+  display: none;
+}
+
+.ledbar .pin-shelf[data-compact] .led {
+  min-width: 44px;
+  justify-content: center;
+  padding-inline: 8px;
+  gap: 5px;
+}
+
+/* Icon-only + unread speech bubble (no .cnt): keep bubble centered inside the 44px button. */
+.ledbar .pin-shelf[data-compact] .led[data-unread="true"]:not(:has(.cnt)) .led-face {
+  margin-inline-end: 2px;
+}
+
+/* Icon-only + pending count (.cnt): reserve room for orange dot, unread bubble, and count pill. */
+.ledbar .pin-shelf[data-compact] .led:has(.cnt) {
+  min-width: 48px;
+  padding-inline: 7px 7px;
+}
+
+.ledbar .pin-shelf[data-compact] .led[data-unread="true"]:has(.cnt) .led-face {
+  margin-inline-end: 4px;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .ledbar .pin-shelf {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* ---- Long-press / right-click context menu on the rail ---- */
+:root {
+  --pin-menu-bg: color-mix(in srgb, var(--canvas) 86%, var(--ink-primary));
+  --pin-menu-edge: color-mix(in srgb, var(--ink-primary) 17%, transparent);
+  --pin-menu-press: color-mix(in srgb, var(--ink-primary) 9%, transparent);
+  --pin-menu-scrim: rgb(0 0 0 / 58%);
+  --pin-menu-shadow: 0 6px 18px rgb(0 0 0 / 28%), 0 1px 3px rgb(0 0 0 / 20%);
+}
+
+html[data-mode="light"] {
+  --pin-menu-bg: color-mix(in srgb, var(--canvas) 30%, #fff);
+  --pin-menu-edge: color-mix(in srgb, var(--ink-primary) 9%, transparent);
+  --pin-menu-press: color-mix(in srgb, var(--ink-primary) 7%, transparent);
+  --pin-menu-scrim: rgb(12 14 20 / 34%);
+  --pin-menu-shadow: 0 4px 14px rgb(10 14 24 / 16%), 0 1px 2px rgb(10 14 24 / 12%);
+}
+
+.rail-pin-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: transparent;
+  touch-action: none;
+}
+
+/* Spotlight cut around the pressed bot with a subtle ring so dark themes stay clear. */
+.rail-pin-spot {
+  position: fixed;
+  z-index: 91;
+  box-sizing: border-box;
+  border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, round);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink-primary) 55%, transparent), 0 0 0 200vmax var(--pin-menu-scrim);
+  pointer-events: none;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .rail-pin-spot {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+.rail-pin-menu {
+  position: fixed;
+  z-index: 92;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 196px;
+  box-sizing: border-box;
+  padding: 6px 0;
+  border: 1px solid var(--pin-menu-edge);
+  border-radius: calc(20px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--pin-menu-bg);
+  color: var(--ink-primary);
+  box-shadow: var(--pin-menu-shadow);
+  animation: rail-pin-menu-in 160ms cubic-bezier(0.2, 0.8, 0.22, 1);
+}
+
+@keyframes rail-pin-menu-in {
+  from { opacity: 0; scale: 0.94; }
+  to { opacity: 1; scale: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-pin-menu { animation: none; }
+}
+
+body[data-user-motion="off"] .rail-pin-menu {
+  animation: none;
+}
+
+.rail-pin-menu .rail-pin-menu-head {
+  padding: 6px 22px 4px;
+  font: 650 12.5px/1.3 var(--font-ui);
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--ink-primary) 62%, var(--pin-menu-bg));
+  white-space: nowrap;
+}
+
+.rail-pin-menu button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  margin: 0 6px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: calc(13px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: transparent;
+  color: var(--ink-primary);
+  font: 500 15.5px/1.3 var(--font-ui);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rail-pin-menu button + button {
+  margin-top: 9px;
+  position: relative;
+}
+
+.rail-pin-menu button + button::before {
+  content: "";
+  position: absolute;
+  inset-inline: 10px;
+  top: -5px;
+  height: 1px;
+  background: color-mix(in srgb, var(--ink-primary) 16%, transparent);
+}
+
+.rail-pin-menu .rail-pin-menu-icon {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  stroke-width: 1.75;
+}
+
+.rail-pin-menu button:first-of-type .rail-pin-menu-icon {
+  rotate: 45deg;
+}
+
+.rail-pin-menu button:active {
+  background: var(--pin-menu-press);
+}
+
+@media (hover: hover) {
+  .rail-pin-menu button:hover {
+    background: var(--pin-menu-press);
+  }
+}
+
+.rail-pin-menu button:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--ink-primary));
+  outline-offset: -2px;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) :is(.rail-pin-menu, .rail-pin-menu button) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* ---- Settings row pin button & pinned tag (frameless, aligned with .rp-edit-trigger) ---- */
+.rp-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  cursor: pointer;
+  flex: none;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.rp-pin-btn .rp-pin-icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8;
+  rotate: 45deg;
+  pointer-events: none;
+  display: block;
+}
+
+.rp-pin-btn[aria-pressed="true"] {
+  color: var(--panel-active);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.rp-pin-btn[aria-pressed="true"] .rp-pin-icon {
+  fill: currentColor;
+}
+
+.rp-pin-btn:active {
+  background: var(--panel-hit);
+}
+
+.rp-pin-btn:focus-visible {
+  outline: 2px solid var(--panel-active);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .rp-pin-btn:hover {
+    background: var(--panel-hit);
+    color: var(--panel-ink);
+  }
+  .rp-pin-btn[aria-pressed="true"]:hover {
+    color: var(--panel-active);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-pin-btn {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] .rp-pin-btn {
+  transition: none;
+}
+
+.rp-pin-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-end: 6px;
+  font: 600 11px/1.4 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 78%, var(--sheet-bg));
+}
+
+.rp-pin-tag .rp-pin-tag-icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.2;
+  rotate: 45deg;
+  fill: currentColor;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .rp-pin-btn {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+#pref-rail .rp-pin-note {
+  margin-top: 6px;
+}
+
+#pref-rail .rp-pin-note .rp-pin-note-icon {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.2;
+  rotate: 45deg;
+  vertical-align: -1px;
+  margin-inline-end: 4px;
+}

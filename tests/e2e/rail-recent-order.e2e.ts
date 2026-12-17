@@ -212,20 +212,20 @@ try {
     assert.deepEqual(await railOrder(page), ["Sora", "Nami", "Hoshi", "Kumo", "Tsuki"]);
     pass("R1", "newest message first, the rest as Orca lists them");
 
-    // R2: press Kumo, let Tsuki's message arrive, then lift.
+    // R2: press Kumo (normal tap duration < 500ms long-press threshold), let Tsuki's message arrive, then lift.
     await page.evaluate(() => {
       for (const b of document.querySelectorAll<HTMLElement>("#ledbar button.led")) (b as unknown as { __kept: boolean }).__kept = true;
     });
     const kumo = await rectOf(page, "Kumo");
+    const pressedAt = Date.now();
     await touch(cdp, "touchStart", kumo.x, kumo.y);
     const refreshed = page.waitForResponse((r) => r.url().includes("/api/agent/unread"), { timeout: 8_000 });
     await arrive(page, "Tsuki", "月の満ち欠けの表を作りました。");
-    await refreshed;
-    await page.waitForFunction(async () => {
-      const r = await fetch("/api/agent/unread?sync=0").then((x) => x.json());
-      return (r.lastAtByAgent?.Tsuki ?? 0) > 0;
-    });
-    await sleep(600);
+    const unreadData = (await (await refreshed).json()) as { lastAtByAgent?: Record<string, number> };
+    assert.ok((unreadData.lastAtByAgent?.Tsuki ?? 0) > 0, "unread response includes Tsuki's new message");
+    // Stay under the 500ms rail long-press threshold so lifting completes a normal tap.
+    const holdLeft = Math.max(0, 320 - (Date.now() - pressedAt));
+    if (holdLeft > 0) await sleep(holdLeft);
     const held = await page.evaluate(() => ({
       order: [...document.querySelectorAll<HTMLElement>("#ledbar button.led[data-bot]")].map((b) => b.dataset.bot!),
       kept: [...document.querySelectorAll<HTMLElement>("#ledbar button.led")].every((b) => (b as unknown as { __kept?: boolean }).__kept === true),
