@@ -625,7 +625,7 @@ try {
     assert.deepEqual(
       await ep.locator("#settingsNotify").evaluate((b) => ({
         checked: b.getAttribute("aria-checked"),
-        disabled: (b as HTMLButtonElement).disabled,
+        disabled: (b as HTMLButtonElement).disabled || b.getAttribute("aria-disabled") === "true",
         state: b.dataset.pushState,
         label: document.getElementById("settingsNotifyLabel")!.textContent,
       })),
@@ -645,7 +645,7 @@ try {
   assert.deepEqual(
     await fp.locator("#settingsNotify").evaluate((b) => ({
       checked: b.getAttribute("aria-checked"),
-      disabled: (b as HTMLButtonElement).disabled,
+      disabled: (b as HTMLButtonElement).disabled || b.getAttribute("aria-disabled") === "true",
       state: b.dataset.pushState,
       label: document.getElementById("settingsNotifyLabel")!.textContent,
     })),
@@ -693,7 +693,7 @@ try {
   }
   const offState = await off.locator("#settingsNotify").evaluate((b) => ({
     checked: b.getAttribute("aria-checked"),
-    disabled: (b as HTMLButtonElement).disabled,
+    disabled: (b as HTMLButtonElement).disabled || b.getAttribute("aria-disabled") === "true",
     state: b.dataset.pushState,
     opacity: Number(getComputedStyle(b.querySelector(".st-switch")!).opacity),
     label: document.getElementById("settingsNotifyLabel")!.textContent,
