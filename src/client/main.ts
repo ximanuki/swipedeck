@@ -71,6 +71,7 @@ import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, isSnoozedBy, snoozeDu
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { deadlineUndoWindow, realTimers, UndoQueue } from "./undo";
+import { SentGuard } from "./sent-guard";
 import { OutcomeVerifier, type VerifyEnd } from "./send-outcome";
 import { drawerElements, mergeNote, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
@@ -488,11 +489,16 @@ async function refreshSummary(force = false): Promise<void> {
   }
 }
 
+/** Answered cards a queue list that left before the send was confirmed must not bring back (#442). */
+const sentGuard = new SentGuard();
+
 const undoQ = new UndoQueue<Pending>({
   deliver: async (p, id) => {
     try {
       fx.sending(p.body.requestId);
       const res = await postAction(p.path, p.body);
+      // The entry stops counting as pending when this returns: guard the card before that happens.
+      sentGuard.answered(p.entry.card);
       fx.settled(p.body.requestId, res.sent === true || res.sandbox === true ? "sent" : "failed");
       if (p.kind === "clarify") void loadLexicon();
       if (res && !res.sandbox && res.sent && !p.entry.card.practice) {
@@ -505,12 +511,15 @@ const undoQ = new UndoQueue<Pending>({
       if (isTargetRejection(e)) {
         // The server refused because the snapshotted card left the queue (or its ask changed): nothing
         // was sent anywhere. Do not resurrect the card; give the owner their words back on that target.
+        sentGuard.answered(p.entry.card);
         handleTargetRejection(p, e);
         throw e;
       }
       if (e instanceof AmbiguousSendError) {
         if (e.kind === "send_unknown") {
           p.entry.deliveryIssue = "unknown";
+          // Kept out until a fresh read: a list from before the send must not flash it back (#442).
+          sentGuard.answered(p.entry.card);
           // The server's send may have reached the bot: never restore (a re-answer could deliver twice).
           showMessage(t("send.unknown", { bot: p.body.botName, n: p.body.itemNumber }), "error");
           liveSync.schedule(0);
@@ -578,6 +587,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
   const who = { bot: p.body.botName, n: p.body.itemNumber };
   switch (end.kind) {
     case "sent":
+      sentGuard.answered(p.entry.card);
       undoQ.settle(id, "sent");
       if (p.kind === "clarify") void loadLexicon();
       showMessage(t("send.confirmed", who), "ok", 3500);
@@ -586,6 +596,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
     case "rejected":
       undoQ.settle(id, "failed", end.error.message);
       if (isTargetRejection(end.error)) {
+        sentGuard.answered(p.entry.card);
         handleTargetRejection(p, end.error);
         return;
       }
@@ -597,6 +608,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
     case "give_up_unreachable":
       // Possibly delivered: the card stays out; the next refresh shows it again if it is still waiting.
       p.entry.deliveryIssue = "unknown";
+      sentGuard.answered(p.entry.card);
       undoQ.settle(id, "failed", end.kind);
       showMessage(t("send.unknown", who), "error");
       liveSync.schedule(0);
@@ -2032,6 +2044,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     }
   }
   try {
+    const read = sentGuard.beginRead();
     const queueAsOf = Date.now();
     const data = await fetchQueue();
     queueFailure = "";
@@ -2056,7 +2069,9 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     } else {
       const viewing = fs.isOpen ? state.current()?.id : undefined;
       const pending = undoQ.pendingCardIds();
-      const delta = state.sync(data.cards, data.bots, "live", data.errors, pending);
+      // A list that left before an answer was confirmed may still carry that card: never resurrect it.
+      const hidden = new Set([...pending, ...sentGuard.hiddenFor(read, data.cards)]);
+      const delta = state.sync(data.cards, data.bots, "live", data.errors, hidden);
       added = delta.added;
       // Keep per-card UI (step, picks, note, draft, codeOpen) for cards still queued or inside the undo window.
       // Never drop the owner's words: a card locked in an open sheet, or one holding an unsent draft,
@@ -2077,6 +2092,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (delta.activeLeft) cancelActiveHold();
     }
     loaded = true;
+    sentGuard.applied(read);
     // A source that failed to answer leaves its cards out of the list: that list proves nothing.
     if (data.errors?.length || summaryMode === "demo") waitingCards.reset();
     else {
