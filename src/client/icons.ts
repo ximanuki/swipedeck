@@ -4,7 +4,7 @@ import {
   MessageCircle, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Disc3, PartyPopper, Spline, Images, Split, TvMinimalPlay, Coffee, CloudOff, Clock3, Timer, Radio, CircleAlert, ListFilter, Keyboard, Hand, MousePointerClick, Palette, Paintbrush, Type, AlignLeft, Activity, AudioLines, Languages, Bell, Unplug, Inbox, Volume2, BookOpen, Box, CloudUpload, Layers2, FlaskConical, Zap, Circle, Hexagon, Diamond, Square, Check, ChevronDown, ChevronRight, CircleHelp, FileText, History, Layers,
   Gamepad2, Orbit, MoonStar, CloudFog, Sunrise, Waves, CircleDot, CloudSun, Book, Flower2, DiamondPlus, PanelsTopLeft,
   List, SlidersHorizontal, LockKeyhole, Search, Undo2, X, Plus, RefreshCw, PenTool, Terminal, Cloud, NotebookPen, Layers3,
-  Reply, Copy, TextCursor, Link,
+  Reply, Copy, TextCursor, Link, Home, Archive,
 } from "lucide";
 
 const tea = [
@@ -30,7 +30,7 @@ export const icons = {
   sound: Volume2, adjust: SlidersHorizontal, refresh: RefreshCw, list: List, search: Search, close: X, plus: Plus, lock: LockKeyhole, page: FileText,
   history: History, help: CircleHelp, book: BookOpen, back: Undo2, done: Layers,
   down: ChevronDown, chevronRight: ChevronRight, check: Check, box: Box, pen: PenTool, code: Terminal, cloud: Cloud, notes: NotebookPen, layers: Layers3,
-  reply: Reply, copy: Copy, textSelect: TextCursor, link: Link,
+  reply: Reply, copy: Copy, textSelect: TextCursor, link: Link, home: Home, archive: Archive,
 } as const;
 
 export function icon(name: keyof typeof icons): SVGSVGElement {

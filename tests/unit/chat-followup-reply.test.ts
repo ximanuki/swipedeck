@@ -359,8 +359,9 @@ describe("renderChatPreview with a cut end", () => {
   test("an open bold is closed after the ellipsis: no stray **, the words stay bold", () => {
     const raw = "改めて、回答をまとめてお送りします。 ## 実装依頼書の感想 **全体とし";
     const root = preview(raw, true);
-    // The heading marker goes; the spaces around it stay (and collapse on screen).
-    expect(root.textContent).toBe("改めて、回答をまとめてお送りします。  実装依頼書の感想 全体とし…");
+    // The heading marker goes and the heading starts its own line.
+    expect(root.textContent).toBe("改めて、回答をまとめてお送りします。実装依頼書の感想 全体とし…");
+    expect(root.querySelectorAll("p")).toHaveLength(2);
     expect(root.querySelector("strong")?.textContent).toBe("全体とし…");
     expect(root.textContent).not.toContain("*");
   });

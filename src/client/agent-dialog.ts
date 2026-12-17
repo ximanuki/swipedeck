@@ -19,8 +19,6 @@ import { resolveBotMotion, type RailMotionKind } from "../shared/rail-motion";
 import {
   isChannelUnread,
   latestMessageAt,
-  otherUnreadChannelsForAgent,
-  shouldShowSessionUnreadDot,
   type ChatUnreadSummary,
 } from "../shared/chat-unread";
 import type { Card, HistoryRecord, HistoryResponse, MediaAsset } from "../shared/types";
@@ -36,12 +34,16 @@ import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
-import { renderChatPreview, renderMarkdownBlock } from "./markdown";
+import { renderMarkdownBlock } from "./markdown";
+import { recentReplyView, settleRecentFold } from "./recent-reply";
 import { chatMotionSvg } from "./rail-motion";
 import { icon } from "./icons";
+import { createSessionSwitcher } from "./session-switcher";
+import { findNewDividerIndex } from "./session-switcher-model";
 import { bindAgentHeaderPull } from "./sheet-header-pull";
 import { receiptView } from "./codex-receipt";
 import { formatAnsweredAt } from "./sheets/history";
+import { renderHistoryMedia } from "./history-media";
 import type { DeckState } from "./state";
 
 interface DialogOptions {
@@ -237,17 +239,9 @@ export function bubble(
   return row;
 }
 
-function displayChannel(channel: ChatChannel, mixed: boolean) {
-  const label = channel.title || (channel.home ? t("chat.home") : t("chat.messages"));
-  const prefix = mixed ? (channel.source === "orca" ? "Orca · " : "Inbox · ") : "";
-  const suffix = channel.state === "open" ? "" : " · " + t(channel.state === "offline" ? "chat.disconnected" : "rail.status.paused");
-  return prefix + label + suffix;
-}
-
 export function initAgentDialog(d: DialogOptions) {
   const dialog = $("agentDialog") as HTMLDialogElement;
   const feed = $("agentFeed");
-  const select = $("agentChannel") as HTMLSelectElement;
   const draft = $("agentDraft") as HTMLTextAreaElement;
   const send = $("agentSend") as HTMLButtonElement;
   const form = $("agentEditor") as HTMLFormElement;
@@ -289,6 +283,8 @@ export function initAgentDialog(d: DialogOptions) {
   let responseSeq = 0;
   let timer: number | undefined;
   let lastFeed = "";
+  // The recent reply the reader unfolded ("read more"), by chat, time and words: kept across redraws.
+  let recentOpenKey = "";
   let fetching = false;
   let suspended = false;
   /** Opened by a link (#411): show the conversation, but leave it unread until the owner acts in it. */
@@ -298,6 +294,8 @@ export function initAgentDialog(d: DialogOptions) {
   let lastBannerIconKind: RailMotionKind | "" = "";
   let lastFaceRingKind: RailMotionKind | "" = "";
   let lastWorkerListSig = "";
+  /** Unread arrival divider ("ここから新着 N件") for the channel just entered with unread replies. */
+  let newDivider: { channelKey: string; count: number } | null = null;
   const setRevalidating = (active: boolean) => {
     if (active) {
       dialog.dataset.revalidating = "true";
@@ -330,6 +328,7 @@ export function initAgentDialog(d: DialogOptions) {
       if (!data || !assets.length || !d.openMedia) return;
       const agent = data.agent;
       const savedScroll = feed.scrollTop;
+      switcher.close(false);
       suspended = true;
       dialog.close();
       d.openMedia(agent, assets, startIndex, () => {
@@ -448,6 +447,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (!d.openHistoryDetail) return;
     const savedScroll = feed.scrollTop;
     const savedId = item.id;
+    switcher.close(false);
     suspended = true;
     dialog.close();
     d.openHistoryDetail(item, () => {
@@ -708,10 +708,12 @@ export function initAgentDialog(d: DialogOptions) {
     const curKey = draftKey();
     const mergedMessages = history ? [] : optimistic.merge(curKey, data.messages);
     const hasFailed = !history && mergedMessages.some((m) => m.status === "failed");
+    const dividerCount = !history && newDivider && newDivider.channelKey === data.selected ? newDivider.count : 0;
     const key = JSON.stringify([
       data.agent,
       data.selected,
       history,
+      dividerCount,
       history ? data.history : [
         mergedMessages, data.recent, Boolean(data.working),
         hasFailed ? draft.value.trim() : "", hasFailed && curKey ? quotes.get(curKey)?.messageId ?? "" : "",
@@ -754,6 +756,12 @@ export function initAgentDialog(d: DialogOptions) {
         btn.append(main, chev);
         btn.addEventListener("click", () => openRecordDetail(item));
         record.append(btn);
+        // Item #445: the answered question's media, opened in the card's fullscreen viewer.
+        const media = renderHistoryMedia(item, (assets, idx) => bubbleHandlers.onOpenMedia?.(assets, idx));
+        if (media) {
+          record.classList.add("has-media");
+          record.append(media);
+        }
         content.append(record);
       }
     } else {
@@ -773,12 +781,13 @@ export function initAgentDialog(d: DialogOptions) {
           latest.append(auto);
         }
         if (recent.said && !saidShownIn(messages, recent.said)) {
-          // The bot's own words: the same safe inline Markdown as its reply bubbles.
-          const said = document.createElement("div");
-          said.className = "thread-answer is-md";
-          said.dir = "auto";
-          renderChatPreview(said, recent.said, { cut: recent.saidCut === true });
-          latest.append(said);
+          // The bot's own words: its whole reply from the journal, drawn like its reply bubbles (a long
+          // one folded under "read more"), or else Orca's flattened preview with its lines put back.
+          const openKey = JSON.stringify([data?.agent ?? "", data?.selected ?? "", recent.at, recent.said]);
+          latest.append(...recentReplyView(recent, {
+            open: recentOpenKey === openKey,
+            onToggle: (open) => { recentOpenKey = open ? openKey : ""; },
+          }));
         }
         if (latest.childElementCount > 1) content.append(latest);
       };
@@ -786,7 +795,19 @@ export function initAgentDialog(d: DialogOptions) {
       if (showFirst) showRecent();
       paintedMessages.clear();
       for (const m of messages) paintedMessages.set(m.id, m);
-      for (const m of messages) {
+      const dividerIdx = dividerCount > 0 ? findNewDividerIndex(messages, dividerCount) : -1;
+      for (let i = 0; i < messages.length; i++) {
+        const m = messages[i]!;
+        if (i === dividerIdx) {
+          const sep = document.createElement("div");
+          sep.className = "cs-newline";
+          sep.setAttribute("data-testid", "chat-new-divider");
+          sep.setAttribute("role", "separator");
+          const sepLabel = document.createElement("span");
+          sepLabel.textContent = t("chat.switcher.newDivider", { n: dividerCount });
+          sep.appendChild(sepLabel);
+          content.append(sep);
+        }
         const row = bubble(m, bubbleHandlers, failedHandlers, quoteView);
         menu.decorate(row, m.id);
         content.append(row);
@@ -796,6 +817,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
     if (history) paintedMessages.clear();
     feed.replaceChildren(content);
+    settleRecentFold(feed);
     if (replyViews) restoreReplyViews(feed, replyViews);
     feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
     menu.afterPaint();
@@ -864,47 +886,75 @@ export function initAgentDialog(d: DialogOptions) {
     const name = query.agent;
     const recent = await apiGet<HistoryResponse>("/api/history?limit=100&agent="+encodeURIComponent(name)).catch(()=>({items:[]}));
     const title = d.state.unsnoozed().find(c => c.botName === name)?.chatTitle ?? t("chat.local");
-    return {ok:true,agent:name,selected:name,channels:[{key:name,title,source:"demo",state:"open"}],
-      messages:ensureDemoSample(name),history:recent.items.filter(item => item.agent === name)};
-  };
-  const renderChannelOptions = (force = false) => {
-    if (!data) return;
-    const target = channel();
-    const mixed = new Set(data.channels.map(c => c.source)).size > 1;
-    const choose = !target && data.channels.length > 0;
-    const channels = data.channels;
-    const unreadSummary = d.getUnread?.();
-    const otherUnread = new Set(otherUnreadChannelsForAgent(unreadSummary, data.agent, target?.key));
-    const showUnreadDot = shouldShowSessionUnreadDot(unreadSummary, data.agent, target?.key);
-    const label = (c: ChatChannel) => {
-      const name = displayChannel(c, mixed);
-      const same = channels.filter(o => o.title === c.title && o.source === c.source);
-      if (same.length < 2) return name;
-      const order = same.map(o => o.key).sort().indexOf(c.key) + 1;
-      return name + " · " + (c.home ? t("chat.home") : order);
+    const msgs = ensureDemoSample(name);
+    const last = msgs.at(-1);
+    return {
+      ok: true,
+      agent: name,
+      selected: name,
+      channels: [{
+        key: name,
+        title,
+        source: "demo",
+        state: "open",
+        home: true,
+        ...(last ? { lastActivityAt: last.at, lastSnippet: last.text.slice(0, 140) } : {}),
+      }],
+      messages: msgs,
+      history: recent.items.filter(item => item.agent === name),
     };
-    $("agentChannelTitle").textContent = target ? label(target) : (choose ? t("chat.choose") : isOfflineExternal() ? t("chat.offlineReadOnlyTitle") : t("qz.history"));
-    const unreadDot = $("agentChannelUnreadDot");
-    unreadDot.hidden = !showUnreadDot;
-    $("agentChannelLabel").toggleAttribute("data-has-unread-sessions", showUnreadDot);
-    select.setAttribute(
-      "aria-label",
-      showUnreadDot ? `${t("chat.destination")} (${t("chat.unreadOtherSessions")})` : t("chat.destination"),
-    );
-    if (!select.matches(":focus") || force) {
-      select.replaceChildren();
-      if (choose) select.append(new Option(t("chat.choose"), ""));
-      for (const c of data.channels) {
-        const optText = showUnreadDot && otherUnread.has(c.key) ? `● ${label(c)}` : label(c);
-        select.append(new Option(optText, c.key));
+  };
+  const switcher = createSessionSwitcher({
+    els: {
+      destBar: $("agentDestBar"),
+      destBtn: $("agentDestBtn") as HTMLButtonElement,
+      nextUnreadBtn: $("agentNextUnreadBtn") as HTMLButtonElement,
+      sheet: $("agentSessionSheet") as HTMLDialogElement,
+      sheetTitle: $("agentSessionSheetTitle"),
+      sheetSub: $("agentSessionSheetSub"),
+      sheetClose: $("agentSessionSheetClose") as HTMLButtonElement,
+      sheetList: $("agentSessionList"),
+    },
+    onBeforeOpen: () => {
+      menu.close();
+      menu.endSelect(false);
+    },
+    onToast: showQuoteToast,
+    haptic: () => d.haptic?.(),
+    onSelect: (channelKey, ctx) => {
+      if (!channelKey) return;
+      menu.close();
+      menu.endSelect(false);
+      history = false;
+      unseenWhileInHistory = false;
+      if (ctx.unreadCount > 0) {
+        newDivider = { channelKey, count: ctx.unreadCount };
+      } else if (newDivider?.channelKey !== channelKey) {
+        newDivider = null;
       }
-      select.value = target?.key ?? "";
-      $("agentChannelArrow").hidden = select.hidden = !choose && data.channels.length < 2;
+      syncHistoryChrome();
+      void read(channelKey);
+    },
+  });
+  const syncSwitcher = () => {
+    if (!data) {
+      switcher.hide();
+      return;
     }
+    const curKey = draftKey();
+    switcher.render({
+      agent: data.agent,
+      channels: data.channels,
+      selectedKey: data.selected,
+      threadWorking: Boolean(data.working) || (!!curKey && optimistic.hasSending(curKey)),
+      unreadSummary: d.getUnread?.(),
+      visible: dialog.open && !history,
+      loading: false,
+    });
   };
   const syncUnread = () => {
     if ((!dialog.open && !suspended) || !data) return;
-    renderChannelOptions(false);
+    syncSwitcher();
   };
   async function read(key?: string, background = false) {
     if (!origin || (!dialog.open && !suspended)) return;
@@ -923,11 +973,12 @@ export function initAgentDialog(d: DialogOptions) {
         swrHit = true;
         data = cached;
         lastFeed = "";
-        renderChannelOptions(true);
+        syncSwitcher();
         const cachedKey = draftKey();
         draft.value = cachedKey ? drafts.get(cachedKey) ?? "" : "";
         if (!data.channels.length && data.history.length) history = true;
         syncHistoryChrome();
+        syncSwitcher();
         editor();
         fitInput();
         paintFeed(true);
@@ -940,11 +991,8 @@ export function initAgentDialog(d: DialogOptions) {
         lastFeed = "";
         $("agentInput").hidden = true;
         attachments.render(true);
-        $("agentChannelTitle").textContent = t("chat.loading");
-        $("agentChannelUnreadDot").hidden = true;
-        $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
-        $("agentChannelArrow").hidden = select.hidden = true;
-        setStatus("");
+        switcher.hide();
+        setStatus(t("chat.loading"));
         feed.replaceChildren();
         setRevalidating(false);
         dialog.dataset.busy = "true";
@@ -961,6 +1009,10 @@ export function initAgentDialog(d: DialogOptions) {
       data = result;
       if (viewing === "live" && data.selected) {
         if (!history && !document.hidden && shouldMarkRead) {
+          if (!background && !newDivider) {
+            const unreadHere = d.getUnread?.()?.byChannel[data.selected]?.unreadCount ?? 0;
+            if (unreadHere > 0) newDivider = { channelKey: data.selected, count: unreadHere };
+          }
           unseenWhileInHistory = false;
           d.onViewedChannel?.(data.selected);
         } else if (history) {
@@ -969,7 +1021,6 @@ export function initAgentDialog(d: DialogOptions) {
           d.onHistorySync?.();
         }
       }
-      renderChannelOptions(!background && !swrHit);
       const k = draftKey();
       if ((!background && !swrHit) || oldKey !== k) draft.value = k ? drafts.get(k) ?? "" : "";
       if (!background && !data.channels.length && data.history.length) history = true;
@@ -984,6 +1035,7 @@ export function initAgentDialog(d: DialogOptions) {
         }
       }
       syncHistoryChrome();
+      syncSwitcher();
       editor();
       fitInput();
       // Quietly update without clobbering user scroll on background poll or SWR revalidation.
@@ -993,7 +1045,7 @@ export function initAgentDialog(d: DialogOptions) {
       if (generation !== version || !dialog.open) return;
       setStatus(t("chat.failed"), true);
       if (!background && !swrHit) {
-        $("agentChannelTitle").textContent = t("qz.history");
+        switcher.hide();
         // An older answer-only server can still show the selected agent's records.
         try {
           const fallback = await apiGet<HistoryResponse>("/api/history?limit=100&agent="+encodeURIComponent(query.agent));
@@ -1055,6 +1107,8 @@ export function initAgentDialog(d: DialogOptions) {
       lastKnownAt: data ? latestMessageAt(data.messages) : 0,
     });
     history = false;
+    newDivider = null;
+    syncSwitcher();
     editor();
     syncWorkerBar();
     paintFeed(true);
@@ -1107,6 +1161,7 @@ export function initAgentDialog(d: DialogOptions) {
               setStatus(t(result.status === "demo" ? "chat.sample" : "chat." + result.status));
             }
             enable();
+            syncSwitcher();
             syncWorkerBar();
           }
         }
@@ -1125,6 +1180,7 @@ export function initAgentDialog(d: DialogOptions) {
             paintFeed(false);
             setStatus(t("chat.unknown"), true);
             enable();
+            syncSwitcher();
             syncWorkerBar();
             if (sendViewing === "live") void read(payload.channel, true);
           }
@@ -1159,6 +1215,7 @@ export function initAgentDialog(d: DialogOptions) {
             );
             enable();
             renderReplyBar();
+            syncSwitcher();
             syncWorkerBar();
           }
         }
@@ -1206,6 +1263,8 @@ export function initAgentDialog(d: DialogOptions) {
     lastFaceRingKind = "";
     lastWorkerListSig = "";
     unseenWhileInHistory = false;
+    const initUnread = initialChannel ? d.getUnread?.()?.byChannel[initialChannel]?.unreadCount ?? 0 : 0;
+    newDivider = initialChannel && initUnread > 0 ? { channelKey: initialChannel, count: initUnread } : null;
     viewing = d.demo() ? "sample" : "live";
     $("agentName").textContent = resolveAgentDisplayName(agent);
     $("agentFace").replaceChildren(avatarImg(agent,"thread-face"));
@@ -1307,7 +1366,7 @@ export function initAgentDialog(d: DialogOptions) {
     dialog,
     header: dialog.querySelector<HTMLElement>(".thread-top") ?? dialog,
     onDismiss: () => dialog.close(),
-    isBlocked: () => suspended || menu.isOpen(),
+    isBlocked: () => suspended || menu.isOpen() || switcher.isOpen(),
   });
   // The owner touching or typing in a conversation opened by a link counts as reading it.
   const endPeek = () => {
@@ -1343,8 +1402,8 @@ export function initAgentDialog(d: DialogOptions) {
     dialog.dataset.view = "messages";
     historyBar.hidden = true;
     draft.value = "";
-    $("agentChannelUnreadDot").hidden = true;
-    $("agentChannelLabel").removeAttribute("data-has-unread-sessions");
+    newDivider = null;
+    switcher.hide();
     paintReplyBar({ bar: replyBar, head: replyHead, snippet: replySnippet }, null);
     jumper.clear();
     paintHeld = false;
@@ -1362,15 +1421,6 @@ export function initAgentDialog(d: DialogOptions) {
     dialog.close();
     d.filter(agent);
   });
-  select.addEventListener("change",()=>{
-    if (!select.value) return;
-    menu.close();
-    menu.endSelect(false);
-    history = false;
-    unseenWhileInHistory = false;
-    syncHistoryChrome();
-    void read(select.value);
-  });
   const toggleView = (nextHistory: boolean) => {
     if (!data) return;
     if (!nextHistory && !data.channels.length) return;
@@ -1380,6 +1430,7 @@ export function initAgentDialog(d: DialogOptions) {
     const wasHistory = history;
     history = nextHistory;
     syncHistoryChrome();
+    syncSwitcher();
     editor();
     fitInput();
     paintFeed(true);
@@ -1412,6 +1463,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (!dialog.open || !data) return;
     if (dialog.dataset.revalidating === "true") syncLabel.textContent = t("chat.syncing");
     syncHistoryChrome();
+    syncSwitcher();
     editor();
     lastFeed = "";
     paintFeed(false);

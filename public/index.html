@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=97dc2639f6" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=97dc2639f6" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=97dc2639f6" />
-<script src="/skin-init.js?v=97dc2639f6"></script>
-<link rel="stylesheet" href="/styles.css?v=97dc2639f6" />
-<script type="module" src="/dist/app.js?v=97dc2639f6"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=593087b371" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=593087b371" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=593087b371" />
+<script src="/skin-init.js?v=593087b371"></script>
+<link rel="stylesheet" href="/styles.css?v=593087b371" />
+<script type="module" src="/dist/app.js?v=593087b371"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -344,14 +344,10 @@
   <div class="thread-top">
     <span id="agentFace" aria-hidden="true"></span>
     <div class="thread-title">
-      <h2 id="agentName" tabindex="-1" autofocus></h2>
-      <label class="thread-channel" id="agentChannelLabel">
-        <span class="thread-provider" id="agentChannelTitle"></span>
-        <span class="thread-unread-dot" id="agentChannelUnreadDot" data-testid="agent-channel-unread-dot" aria-hidden="true" hidden></span>
+      <div class="thread-name-row">
+        <h2 id="agentName" tabindex="-1" autofocus></h2>
         <span class="thread-sync-badge" id="agentSyncBadge" data-testid="agent-sync-badge" aria-live="off" hidden><span class="thread-sync-dot" aria-hidden="true"></span><span id="agentSyncLabel"></span></span>
-        <span id="agentChannelArrow" hidden><span data-icon="down"></span></span>
-        <select id="agentChannel" aria-label="送信先の会話" data-i18n-aria="chat.destination" hidden></select>
-      </label>
+      </div>
     </div>
     <button type="button" class="thread-queue" id="agentQueue"></button>
     <button type="button" class="thread-history-btn" id="agentHistory" data-testid="agent-history-btn" aria-pressed="false" aria-label="回答履歴を開く" data-i18n-aria="chat.historyOpen" title="回答履歴を開く"><span data-icon="history"></span></button>
@@ -395,6 +391,10 @@
       </div>
       <button type="button" class="thread-reply-cancel" id="agentReplyCancel" data-testid="agent-reply-cancel" aria-label="返信をやめる" data-i18n-aria="chat.quote.cancel"><span data-icon="close"></span></button>
     </div>
+    <div class="cs-dest" id="agentDestBar" data-testid="agent-dest-bar" hidden>
+      <button type="button" class="cs-dest-pill" id="agentDestBtn" data-testid="agent-dest-btn" aria-haspopup="dialog" aria-controls="agentSessionSheet" aria-expanded="false"></button>
+      <button type="button" class="cs-next" id="agentNextUnreadBtn" data-testid="agent-next-unread-btn" hidden></button>
+    </div>
     <div class="thread-input" id="agentInput">
       <label id="agentAttach" class="thread-attach" data-testid="agent-attach-btn">
         <span data-icon="plus"></span>
@@ -420,6 +420,17 @@
       <pre class="chat-text-body" id="chatTextBody" data-testid="chat-text-body" tabindex="0"></pre>
     </div>
   </div>
+</dialog>
+<dialog id="agentSessionSheet" class="cs-sheet" data-testid="agent-session-sheet" aria-labelledby="agentSessionSheetTitle">
+  <div class="cs-grab" aria-hidden="true"></div>
+  <header class="cs-head">
+    <div class="cs-head-copy">
+      <h3 id="agentSessionSheetTitle" data-i18n="chat.switcher.title">会話を切り替え</h3>
+      <p id="agentSessionSheetSub" data-testid="agent-session-sub"></p>
+    </div>
+    <button type="button" class="cs-x" id="agentSessionSheetClose" data-testid="agent-session-close" data-i18n-aria="drawer.close" aria-label="閉じる"><span data-icon="close"></span></button>
+  </header>
+  <div class="cs-scroll" id="agentSessionList" data-testid="agent-session-list"></div>
 </dialog>
 <dialog id="queueDialog" class="desk-dialog" aria-labelledby="queueTitle"></dialog>
 <dialog id="pendingDialog" class="desk-dialog" aria-labelledby="pendingTitle">

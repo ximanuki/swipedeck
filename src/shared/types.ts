@@ -574,6 +574,13 @@ export interface HistoryRecord {
   attachments?: ChatAttachment[];
   /** Lightweight hint on `GET /api/history` rows indicating detail/original lookup availability. */
   hasDetail?: boolean;
+  /**
+   * Media of the answered question, kept for the newest answers of each bot (Item #445). Same-origin
+   * `/api/history-media/<id>` urls (or the demo deck's static sample urls). Never a filesystem path.
+   */
+  media?: MediaAsset[];
+  /** How many media items the question had before retention removed them (shown as "expired"). */
+  mediaExpired?: number;
 }
 
 export interface HistoryResponse {

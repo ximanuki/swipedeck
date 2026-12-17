@@ -188,19 +188,23 @@ describe("Agent chat latest preview", () => {
   }
   const strongs = (el: MiniElement) => Array.from(el.querySelectorAll("strong"), s => s.textContent);
 
-  test("bold, code, safe links and inert item chips on one flattened line", () => {
+  test("bold, code, safe links and inert item chips on one flattened line; its list is a list again", () => {
     const el = preview("完了しました。 - **公開版**: `npm test` も通過。 - **手元**: [整理](item:12) と [手順](https://example.org/doc)");
     expect(strongs(el)).toEqual(["公開版", "手元"]);
     expect(el.querySelector("code")?.textContent).toBe("npm test");
     expect(el.querySelector(".orig-md-item-id")?.textContent).toBe("#12");
     expect(Array.from(el.querySelectorAll("a"), a => a.href)).toEqual(["https://example.org/doc"]);
-    expect(el.textContent).toBe("完了しました。 - 公開版: npm test も通過。 - 手元: #12整理 と 手順");
+    // Orca flattened the list into the line: its items are list items again, no "-" shows.
+    expect(Array.from(el.querySelectorAll("li"), li => li.textContent)).toEqual(["公開版: npm test も通過。", "手元: #12整理 と 手順"]);
+    expect(el.textContent).toBe("完了しました。公開版: npm test も通過。手元: #12整理 と 手順");
   });
 
   test("a cut at the end drops only a dangling link's syntax; a lone bold or code marker stays", () => {
     expect(preview("次は **[共有の手順の見直し](item:14").textContent).toBe("次は **共有の手順の見直し");
     expect(preview("最後に [参考資").textContent).toBe("最後に [参考資");
-    expect(preview("採用（2件） 1. **").textContent).toBe("採用（2件） 1. **");
+    // A list item made of a lone marker (whole, not cut) shows the marker, the "1." is a list again.
+    expect(preview("採用（2件） 1. **").textContent).toBe("採用（2件）**");
+    expect(preview("採用（2件） 1. **").querySelectorAll("ol li")).toHaveLength(1);
     expect(preview("結果：**`12 件`（約 3 分）").textContent).toBe("結果：**12 件（約 3 分）");
     expect(preview("実行: `npm te").textContent).toBe("実行: `npm te");
     expect(preview("[注意] と [補足]").textContent).toBe("[注意] と [補足]");
@@ -214,7 +218,10 @@ describe("Agent chat latest preview", () => {
   });
 
   test("mid-line heading markers go, while operators, code and plain text stay", () => {
-    expect(preview("まとめ ### 補足 本文 `a # b` C# と #12").textContent).toBe("まとめ  補足 本文 a # b C# と #12");
+    // A mid-line heading starts its own line (its marker gone); a "#" in code or a word stays.
+    const headed = preview("まとめ ### 補足 本文 `a # b` C# と #12");
+    expect(headed.textContent).toBe("まとめ補足 本文 a # b C# と #12");
+    expect(Array.from(headed.querySelectorAll("p"), p => p.textContent)).toEqual(["まとめ", "補足 本文 a # b C# と #12"]);
     expect(preview("2 ** 3 と 2**10 は演算です").textContent).toBe("2 ** 3 と 2**10 は演算です");
     expect(strongs(preview("2 ** 3 と 4 ** 5、2**10 と 3**20"))).toEqual([]);
     expect(preview("2 ** 3 と 4 ** 5、2**10 と 3**20").textContent).toBe("2 ** 3 と 4 ** 5、2**10 と 3**20");

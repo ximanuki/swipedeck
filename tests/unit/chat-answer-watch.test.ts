@@ -21,6 +21,7 @@ import { ANSWER_WATCH_INTERVALS_MS, ANSWER_WATCH_WINDOW_MS } from "../../src/ser
 import type { RunResult } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import { payloadTarget, snapshotOf } from "../../src/client/target";
+import { ORCA_PREVIEW_CHARS } from "../../src/shared/agent-chat";
 import type { ChatUnreadSummary } from "../../src/shared/chat-unread";
 import type { Card } from "../../src/shared/types";
 
@@ -823,6 +824,31 @@ describe("re-audit R2: the boundary of a report that belongs to no owner message
     await s.nextCheck();
     expect(s.reports()).toHaveLength(1);
     expect((await s.unread()).totalUnread).toBe(0);
+  });
+
+  test("a report seen with a link in its latest-reply line is not new either (PR #21 re-audit R3-1)", async () => {
+    // The latest-reply line shows a link's words, not the link: the watch still knows the report by
+    // Orca's own preview. Orca's 200-character cut inside a link, and a whole local link.
+    const cutInLink = "報告です。".repeat(38) + "詳しくは[手順](https://example.org/" + "a/".repeat(40) + "guide) を見てください。";
+    expect(cutInLink.indexOf("](") + 2).toBeLessThan(ORCA_PREVIEW_CHARS);
+    expect(cutInLink.indexOf(") を見")).toBeGreaterThan(ORCA_PREVIEW_CHARS);
+    for (const report of [cutInLink, "報告です。資料は [報告書](/Users/someone/private/report.md) にまとめました。"]) {
+      const fake = orca();
+      const clock = { now: Date.now() };
+      const s = start(dataDir(), fake, clock);
+      await s.answer("decide");
+      fake.report(report, { tools: 110 });
+      fake.lastSaid = report.slice(0, ORCA_PREVIEW_CHARS);
+      const opened = (await s.thread()) as { recent?: { said?: string } };
+      expect(opened.recent?.said).toBeTruthy();
+      expect(opened.recent?.said).not.toContain("](");
+      expect(JSON.stringify(opened)).not.toContain("/Users/");
+      const bubbles = () => s.ledger().filter((r) => r.role === "agent").length;
+      const before = bubbles();
+      await s.nextCheck();
+      expect(bubbles()).toBe(before + 1);
+      expect((await s.unread()).totalUnread).toBe(0);
+    }
   });
 
   test("P2-6: stopping in the middle of a check makes no more Orca calls", async () => {

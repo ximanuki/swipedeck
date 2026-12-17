@@ -38,7 +38,7 @@
   100% { background-position: -100% 0; opacity: 0.45; }
 }
 
-/* Quiet inline SWR revalidation pill inside .thread-channel (zero vertical shift) */
+/* Quiet inline SWR revalidation pill inside .thread-name-row (zero vertical shift) */
 #agentDialog .thread-sync-badge {
   flex: none;
   display: inline-flex;
