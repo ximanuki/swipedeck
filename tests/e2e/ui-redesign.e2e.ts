@@ -371,7 +371,7 @@ async function buildComposite(
   await ctx.close();
 }
 
-/** Verifies Option B single horizontal bar: 原文 left + 複数選択 right, >= 44px hit targets, horizontal gap >= 30px, center-hittable, descender-safe links, hidden scrollbars. */
+/** Verifies Option B single horizontal bar: 複数選択 left + 原文 right, >= 44px hit targets, horizontal gap >= 30px, center-hittable, descender-safe links, hidden scrollbars. */
 async function assertUtilityHitTargets(page: Page, label: string): Promise<void> {
   const m = await page.evaluate(() => {
     const orig = document.querySelector<HTMLElement>('[data-testid="card-original-btn"]')!;
@@ -387,8 +387,18 @@ async function assertUtilityHitTargets(page: Page, label: string): Promise<void>
     const multiHitH = parseFloat(multiBefore.height);
     const multiCenterY = (mr.top + mr.bottom) / 2;
 
-    const hitOrig = document.elementFromPoint(or.left + or.width / 2, origCenterY)?.closest("button") === orig;
-    const hitMulti = document.elementFromPoint(mr.left + mr.width / 2, multiCenterY)?.closest("button") === multi;
+    const hitAt = (el: HTMLElement, x: number, y: number) => document.elementFromPoint(x, y)?.closest("button") === el;
+    const origMidX = or.left + or.width / 2;
+    const multiMidX = mr.left + mr.width / 2;
+    const hitOrig = hitAt(orig, origMidX, origCenterY);
+    const hitOrigTop = hitAt(orig, origMidX, origCenterY - 21);
+    const hitOrigBottom = hitAt(orig, origMidX, origCenterY + 21);
+    const hitMulti = hitAt(multi, multiMidX, multiCenterY);
+    const hitMultiTop = hitAt(multi, multiMidX, multiCenterY - 21);
+    const hitMultiBottom = hitAt(multi, multiMidX, multiCenterY + 21);
+    const origTap = getComputedStyle(orig).getPropertyValue("-webkit-tap-highlight-color");
+    const multiTap = getComputedStyle(multi).getPropertyValue("-webkit-tap-highlight-color");
+    const multiBeforeOrigInDom = (multi.compareDocumentPosition(orig) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     const detached = !!orig.closest(".decision-tools")?.classList.contains("pinned-tools");
 
     const linkTexts = [...document.querySelectorAll<HTMLElement>('[data-testid="card-link-pill"] .clp-text')].map((el) => {
@@ -412,9 +422,16 @@ async function assertUtilityHitTargets(page: Page, label: string): Promise<void>
       origHitH: Math.round(origHitH * 100) / 100,
       multiHitH: Math.round(multiHitH * 100) / 100,
       midYDiff: Math.round(Math.abs(origCenterY - multiCenterY) * 100) / 100,
-      horizGap: Math.round((mr.left - or.right) * 100) / 100,
+      horizGap: Math.round((or.left - mr.right) * 100) / 100,
       hitOrig,
+      hitOrigTop,
+      hitOrigBottom,
       hitMulti,
+      hitMultiTop,
+      hitMultiBottom,
+      origTap,
+      multiTap,
+      multiBeforeOrigInDom,
       detached,
       linkTexts,
       scrollbarWidth: scrollStyle.scrollbarWidth,
@@ -427,8 +444,11 @@ async function assertUtilityHitTargets(page: Page, label: string): Promise<void>
   assert(m.multiHitH >= 44, `${label}: 複数選択::before hit height=${m.multiHitH}px < 44px (${JSON.stringify(m)})`);
   assert(m.midYDiff <= 2, `${label}: 原文 & 複数選択 not on 1 horizontal row (midYDiff=${m.midYDiff}px, ${JSON.stringify(m)})`);
   assert(m.horizGap >= 30, `${label}: horizontal separation=${m.horizGap}px < 30px (${JSON.stringify(m)})`);
-  assert(m.hitOrig, `${label}: elementFromPoint missed 原文 button (${JSON.stringify(m)})`);
-  assert(m.hitMulti, `${label}: elementFromPoint missed 複数選択 button (${JSON.stringify(m)})`);
+  assert(m.hitOrig && m.hitOrigTop && m.hitOrigBottom, `${label}: elementFromPoint missed 原文 44px hit range (${JSON.stringify(m)})`);
+  assert(m.hitMulti && m.hitMultiTop && m.hitMultiBottom, `${label}: elementFromPoint missed 複数選択 44px hit range (${JSON.stringify(m)})`);
+  assert.equal(m.origTap, "rgba(0, 0, 0, 0)", `${label}: 原文 tap highlight must be transparent (${m.origTap})`);
+  assert.equal(m.multiTap, "rgba(0, 0, 0, 0)", `${label}: 複数選択 tap highlight must be transparent (${m.multiTap})`);
+  assert(m.multiBeforeOrigInDom, `${label}: DOM/tab order must place 複数選択 before 原文 (${JSON.stringify(m)})`);
   assert(!m.detached, `${label}: decision-tools unexpectedly detached to card bottom (${JSON.stringify(m)})`);
   assert.equal(m.scrollbarWidth, "none", `${label}: card-scroll scrollbarWidth=${m.scrollbarWidth}`);
   assert.equal(m.scrollPaddingRight, "0px", `${label}: card-scroll paddingRight=${m.scrollPaddingRight}`);
@@ -736,10 +756,10 @@ async function run(): Promise<void> {
         decideLeft: Math.round(decideRect.left * 10) / 10,
         optLeft: Math.round(optRect.left * 10) / 10,
         symbolBarLeft: Math.round(barRect.left * 10) / 10,
-        origLeft: Math.round(origRect.left * 10) / 10,
+        origRight: Math.round(origRect.right * 10) / 10,
         origMidY: Math.round(((origRect.top + origRect.bottom) / 2) * 10) / 10,
         multiMidY: Math.round(((multiRect.top + multiRect.bottom) / 2) * 10) / 10,
-        multiRight: Math.round(multiRect.right * 10) / 10,
+        multiLeft: Math.round(multiRect.left * 10) / 10,
         optRight: Math.round(optRect.right * 10) / 10,
         origH: Math.round(origRect.height),
         multiH: Math.round(multiRect.height),
@@ -758,8 +778,8 @@ async function run(): Promise<void> {
     assert(Math.abs(grid.decideLeft - 24) <= 1, `headline left=${grid.decideLeft} (expected 24)`);
     assert(Math.abs(grid.optLeft - 24) <= 1, `opt left=${grid.optLeft} (expected 24)`);
     assert(Math.abs(grid.symbolBarLeft - 24) <= 1.2, `symbol bar left=${grid.symbolBarLeft} (expected ~24)`);
-    assert(Math.abs(grid.origLeft - 24) <= 1, `原文 flush with 24px left rail: ${grid.origLeft}`);
-    assert(Math.abs(grid.multiRight - grid.optRight) <= 1.5, `複数選択 flush with right rail: ${grid.multiRight} vs ${grid.optRight}`);
+    assert(Math.abs(grid.multiLeft - 24) <= 1, `複数選択 flush with 24px left rail: ${grid.multiLeft}`);
+    assert(Math.abs(grid.origRight - grid.optRight) <= 1.5, `原文 flush with right rail: ${grid.origRight} vs ${grid.optRight}`);
     assert(Math.abs(grid.origMidY - grid.multiMidY) <= 2, `原文 & 複数選択 on 1 horizontal row: ${JSON.stringify(grid)}`);
     assert(grid.origH >= 24 && grid.origH <= 26, `原文 visible pill height=${grid.origH} (expected 24-26px)`);
     assert(grid.multiH >= 24 && grid.multiH <= 26, `複数選択 visible pill height=${grid.multiH} (expected 24-26px)`);
@@ -819,7 +839,7 @@ async function run(): Promise<void> {
     }
     assert.equal(multiMetrics.badgeText, "4/4", `expected 4/4 badge: ${JSON.stringify(multiMetrics)}`);
     assert(multiMetrics.sameRow, `multi badge on same row as pill: ${JSON.stringify(multiMetrics)}`);
-    assert(multiMetrics.badgeRight <= multiMetrics.multiLeft + 1, `badge sits cleanly left of multi pill: ${JSON.stringify(multiMetrics)}`);
+    assert(multiMetrics.multiRight <= multiMetrics.badgeLeft + 1, `badge sits cleanly right of multi pill: ${JSON.stringify(multiMetrics)}`);
     assert(multiMetrics.badgeRight <= multiMetrics.scrollRight - 1, `badge inside card bounds: ${JSON.stringify(multiMetrics)}`);
     assert(multiMetrics.multiRight <= multiMetrics.scrollRight + 1, `multi pill inside card bounds: ${JSON.stringify(multiMetrics)}`);
     await saveShot(page, "p12-atlas-multi-dark.png");
