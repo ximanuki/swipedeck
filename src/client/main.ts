@@ -1931,17 +1931,23 @@ const deepLinks = createDeepLinkRouter({
   showCard(cardId, trusted) {
     const card = state.byId(cardId);
     if (!card) return false;
+    let returned: Card[] = [];
     if (!state.focusAsk(card.id, card.eventId)) {
       // A link from anywhere only moves the view: a snoozed card stays snoozed (the owner is told).
       if (!trusted) return isSnoozedBy(snoozeStore.activeIds(), card) ? "snoozed" : false;
       // The owner asked for this card by tapping its notification: a local snooze does not hide it.
       snoozeStore.restore(card);
-      state.setSnoozedIds(snoozeStore.activeIds());
-      scheduleSnoozeExpiry();
-      if (!state.focusAsk(card.id, card.eventId)) return false;
+      // Through applySnoozes like every other path: another dated card whose 後で ran out in the same
+      // moment still gets its 「戻りました」 notice (EVAL_421_U2_R7 P2-1). The tapped card is on screen.
+      returned = applySnoozes().filter((c) => c.id !== card.id);
+      if (!state.focusAsk(card.id, card.eventId)) {
+        noticeReturnedCards(returned);
+        return false;
+      }
     }
     cancelActiveHold();
     render();
+    noticeReturnedCards(returned);
     return true;
   },
   async openChat(agent, channel, trusted) {

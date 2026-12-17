@@ -104,6 +104,16 @@ body.undo-open .arena { padding-bottom: 66px; }
 #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) > :is(.card-back-1, .card-back-2) {
   visibility: hidden;
 }
+/* The deck keeps room above the card for those peeks; with them stepped aside the notice row starts where
+   it does over a single card, not 20px lower (VISUAL_U2_R10 minor 3). */
+html[data-design] #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) {
+  padding-top: 3px;
+}
+@media (max-width: 899px) {
+  html:not([data-design]) #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) {
+    padding-top: 6px;
+  }
+}
 /* Full-width brackets carry half an em outside their ink: take it back, as on the card's deadline line. */
 .arena-msg .msg-open { margin-inline: -0.5em -0.1em; }
 .arena-msg .msg-close { margin-inline: -0.1em -0.5em; }

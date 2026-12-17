@@ -3433,6 +3433,16 @@ body.undo-open .arena { padding-bottom: 66px; }
 #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) > :is(.card-back-1, .card-back-2) {
   visibility: hidden;
 }
+/* The deck keeps room above the card for those peeks; with them stepped aside the notice row starts where
+   it does over a single card, not 20px lower (VISUAL_U2_R10 minor 3). */
+html[data-design] #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) {
+  padding-top: 3px;
+}
+@media (max-width: 899px) {
+  html:not([data-design]) #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) {
+    padding-top: 6px;
+  }
+}
 /* Full-width brackets carry half an em outside their ink: take it back, as on the card's deadline line. */
 .arena-msg .msg-open { margin-inline: -0.5em -0.1em; }
 .arena-msg .msg-close { margin-inline: -0.1em -0.5em; }
@@ -17705,9 +17715,31 @@ html:lang(ja) #app .card .timeout-line .tl-at { margin-inline-end: 0.16em; }
    not inside one; a phrase wider than its cell still breaks anywhere inside it. */
 html:lang(ja) #app .card :is(.cmp-table td, .cmp-ba-text) { word-break: auto-phrase; overflow-wrap: anywhere; }
 
-/* Standard light (smoke): the card is a light grey (#E6E6E6), where the warning orange #AE5000 reaches
-   only 4.26:1. One step darker keeps the same hue at 5.5:1 (戻せない選択肢あり, its lock and the badge). */
-html:not([data-design])[data-scheme="smoke"][data-mode="light"] { --status-ink: #934300; }
+/* Standard light: every card tint (smoke #E6E6E6, sage, cobalt, sand, plum) takes the warning orange
+   #AE5000 below 4.5:1 (4.25-4.41:1, EVAL_421_U2_R7 P2-2). One step darker keeps the same hue at 5.5:1 or
+   more on all of them (戻せない選択肢あり, its lock and the badge). A scheme the owner builds keeps its own. */
+html:not([data-design])[data-scheme]:not([data-scheme="custom"])[data-mode="light"] { --status-ink: #934300; }
+
+/* The designs paint 戻せない選択肢あり in their grey body ink, and the light ones its lock too, so on air
+   and the other light designs show no warning at all (VISUAL_U2_R10 minor 5). The band takes the same
+   warning hue as in Standard, in each design's light or dark: the orange on paper, the amber the dark
+   designs already give the lock. Sky's mid-blue card takes a paler amber to keep 4.5:1. */
+html[data-design]:not([data-scheme="custom"])[data-mode="light"] { --risk-ink: #934300; }
+html[data-design]:not([data-scheme="custom"])[data-mode="dark"] { --risk-ink: #F2C581; }
+html[data-design="sky"]:not([data-scheme="custom"])[data-mode] { --risk-ink: #FFE6C7; }
+html[data-design] #app .card .risk-band,
+html[data-design] #app .card .risk-band .risk-left .line-icon { color: var(--risk-ink, var(--status-ink)); }
+
+/* The comparison table kept Standard's rounded corner in the square designs (VISUAL_U2_R10 minor 1):
+   terminal's pills take 2px and eight's none, so the table does the same. */
+html[data-design="terminal"] #app .card .cmp-box { border-radius: 2px; corner-shape: round; }
+html[data-design="eight"] #app .card .cmp-box { border-radius: 0; corner-shape: round; }
+
+/* On air keeps 14px under the question block when the card has room. The deadline line ends that block,
+   so its own 10px would stack on top and only cards with a deadline would sit lower (VISUAL_U2_R10 minor 2). */
+@media (min-height: 720px) {
+  html[data-design="onair"] #app .card.focused:not(.dense, .terse) .card-scroll .l1 > .timeout-line:last-child { margin-bottom: 0; }
+}
 /* =========================================================================
    BOT RAIL: NEWEST MESSAGE FIRST
    Bots slide to their new place from rail.ts (Web Animations, skipped when motion is reduced).

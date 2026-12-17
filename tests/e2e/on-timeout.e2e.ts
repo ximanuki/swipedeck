@@ -14,7 +14,9 @@
 //       the units' colour; in terminal's monospace the numbers stand out by colour), brackets sit
 //       tight, the date, "まで" and the middle dot take small even gaps, going ahead takes the theme's
 //       accent hue and a stop a grey bar.
-// Captures @2x shots into .jade/u2-shots-r10/ (untracked).
+//   T16 a notification tap that opens a card set aside with 後で, in the moment another dated card comes
+//       back: the tapped card opens and the other card's 「戻りました」 notice still shows.
+// Captures @2x shots into .jade/u2-shots-r11/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -27,7 +29,7 @@ import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r10");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r11");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -383,6 +385,55 @@ function probeLine(page: Page): Promise<LineProbe | null> {
         if (next?.nodeType === 3 && next.length) sides.push(em(charBox(next, 0).left - b.right, cd));
         return sides;
       }),
+    };
+  });
+}
+
+/**
+ * 戻せない選択肢あり and its lock against what is painted behind them (alpha blended up the tree), how far
+ * the label's colour is from grey (0-255), and the corners of the comparison table and of the card.
+ */
+function probeRisk(page: Page) {
+  return page.evaluate(() => {
+    const label = document.querySelector<HTMLElement>('#card [data-testid="risk-banner"] .risk-left > span:last-child');
+    const lock = document.querySelector<Element>('#card [data-testid="risk-banner"] .risk-left .line-icon');
+    if (!label || !lock) return null;
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgba = (c: string): [number, number, number, number] => {
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = "#000";
+      canvas.fillStyle = c;
+      canvas.fillRect(0, 0, 1, 1);
+      const d = canvas.getImageData(0, 0, 1, 1).data;
+      return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+    };
+    const lum = (rgb: number[]) => {
+      const f = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(rgb[0]!) + 0.7152 * f(rgb[1]!) + 0.0722 * f(rgb[2]!);
+    };
+    const ink = (el: Element) => {
+      let back = [255, 255, 255];
+      const chain: Element[] = [];
+      for (let n: Element | null = el; n; n = n.parentElement) chain.push(n);
+      for (const n of chain.reverse()) {
+        const bg = rgba(getComputedStyle(n).backgroundColor);
+        if (bg[3] > 0) back = [0, 1, 2].map((i) => bg[i]! * bg[3] + back[i]! * (1 - bg[3]));
+      }
+      const fg = rgba(getComputedStyle(el).color);
+      const fore = [0, 1, 2].map((i) => fg[i]! * fg[3] + back[i]! * (1 - fg[3]));
+      const [a, b] = [lum(fore), lum(back)].sort((x, y) => y - x);
+      return { ratio: Math.round(((a! + 0.05) / (b! + 0.05)) * 100) / 100, chroma: Math.round(Math.max(...fore) - Math.min(...fore)), color: getComputedStyle(el).color };
+    };
+    const l = ink(label);
+    const k = ink(lock);
+    const table = document.querySelector<HTMLElement>("#card .cmp-box");
+    return {
+      label: l.ratio,
+      lock: k.ratio,
+      chroma: l.chroma,
+      sameInk: l.color === k.color,
+      tableRadius: table ? parseFloat(getComputedStyle(table).borderTopLeftRadius) : null,
+      cardRadius: parseFloat(getComputedStyle(document.getElementById("card")!).borderTopLeftRadius),
     };
   });
 }
@@ -784,6 +835,10 @@ try {
   expect(backText.includes("「後で戻るカード」が戻りました。") && backText.includes(`期限は ${backTime} です。`), `T11: names the card and its deadline (got ${backText})`);
   expect(((await page.locator('#card [data-testid="card-title"]').textContent()) ?? "").includes("手前のカード"), "T11: the card on screen stays");
   checkBanner(await probeBanner(page), "T11");
+  // With a card behind (its peek stepped aside), the notice starts where it does over a single card, not
+  // under the room kept for the peeks (VISUAL_U2_R10 minor 3: 20px lower than the expired notice).
+  const noticeDrop = await page.evaluate(() => Math.round(document.getElementById("arenaMsg")!.getBoundingClientRect().top - document.getElementById("arena")!.getBoundingClientRect().top));
+  expect(noticeDrop <= 8, `T11: the notice starts right under the filter row (${noticeDrop}px into the deck)`);
   await page.screenshot({ path: join(SHOTS, "snooze-back-notice-390.png"), animations: "disabled" });
   const show = page.locator('[data-testid="arena-message-action"]');
   expect((await show.textContent()) === "このカードを見る", `T11: a way to show it (got ${await show.textContent()})`);
@@ -849,6 +904,41 @@ try {
   await pairNotice.waitFor({ timeout: Math.max(5_000, pairDeadline - 60_000 - Date.now() + 4_000) });
   expect(((await pairNotice.textContent()) ?? "").includes("「続けて戻るカード A」ほか 1 件"), `T14: names the first card and counts the other (${await pairNotice.textContent()})`);
   console.log("  ✓ T14 two cards back 0.3 s apart share one notice");
+
+  // T16 R7 P2-1: the owner taps the notification of a card set aside with 後で in the very moment another
+  // dated card's 後で runs out (the page was busy, so its timer had not run yet). The tapped card opens,
+  // and the other card is still announced as back.
+  await cancelAll(page).catch(() => {});
+  const tapDeadline = Date.now() + 66_000;
+  expect((await postAsk({ ...weekly, title: "タップの間に戻るカード", expiresAt: tapDeadline, onTimeout: "recommended" })).status === 201, "T16: A");
+  await waitCard(page, "タップの間に戻るカード");
+  const tapped = await postAsk({ ...weekly, title: "通知で開くカード" });
+  expect(tapped.status === 201, `T16: B ${JSON.stringify(tapped.body)}`);
+  expect((await postAsk({ ...weekly, title: "手前のカード 4" })).status === 201, "T16: a third card");
+  await Bun.sleep(1_200);
+  await page.locator('#card [data-testid="card-snooze-btn"]').click();
+  await page.locator('#card [data-testid="card-title"]', { hasText: "通知で開くカード" }).waitFor({ timeout: 5_000 });
+  await page.locator('#card [data-testid="card-snooze-btn"]').click();
+  await page.locator('#card [data-testid="card-title"]', { hasText: "手前のカード 4" }).waitFor({ timeout: 5_000 });
+  await page.locator('[data-testid="arena-message"]').waitFor({ state: "hidden", timeout: 5_000 });
+  const tapTiming = await page.evaluate((cardId) => new Promise<{ late: number }>((done) => {
+    const until = JSON.parse(localStorage.getItem("swipedeck.snoozed") || "{}") as Record<string, number>;
+    const first = Math.min(...Object.values(until).map(Number));
+    window.setTimeout(() => {
+      // Hold the page past A's return, then deliver the tap before A's own timer gets to run.
+      while (Date.now() < first + 20) { /* busy */ }
+      const ev = new MessageEvent("message", { data: { type: "swipedeck:open", path: `/?open=card&id=${encodeURIComponent(cardId)}` }, origin: location.origin });
+      Object.defineProperty(ev, "source", { value: Object.create(ServiceWorker.prototype) });
+      navigator.serviceWorker.dispatchEvent(ev);
+      done({ late: Date.now() - first });
+    }, Math.max(0, first - Date.now() - 40));
+  }), tapped.body.cardId as string);
+  expect(tapTiming.late >= 20 && tapTiming.late < 1_000, `T16: the tap lands right after A's return (${JSON.stringify(tapTiming)})`);
+  await page.locator('#card [data-testid="card-title"]', { hasText: "通知で開くカード" }).waitFor({ timeout: 5_000 });
+  const tapNotice = page.locator('[data-testid="arena-message"]', { hasText: "「タップの間に戻るカード」が戻りました。" });
+  await tapNotice.waitFor({ timeout: 5_000 });
+  expect(((await page.locator('#card [data-testid="card-title"]').textContent()) ?? "").includes("通知で開くカード"), "T16: the tapped card stays on screen");
+  console.log("  ✓ T16 a notification tap in the moment another card comes back from 後で keeps that card's notice");
 
   // T15 R5 P1-1: ordinary Japanese with numbers, English words, long words and emoji, in the comparison
   // table (2, 3 and 4 options) and in 今 / 変えた後: nothing reaches into the next column or past the
@@ -1017,34 +1107,7 @@ try {
         expect(why.colon === '":"', `T5 ${theme.name}: the reason takes the same narrow colon as the deadline line (${why.colon})`);
         // 戻せない選択肢あり meets 4.5:1 against what is painted behind it, in every theme (R9: standard light
         // was 4.26:1).
-        const riskContrast = await page.evaluate(() => {
-          const label = document.querySelector<HTMLElement>('#card [data-testid="risk-banner"] .risk-left > span:last-child');
-          if (!label) return null;
-          const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
-          const rgba = (c: string): [number, number, number, number] => {
-            canvas.clearRect(0, 0, 1, 1);
-            canvas.fillStyle = "#000";
-            canvas.fillStyle = c;
-            canvas.fillRect(0, 0, 1, 1);
-            const d = canvas.getImageData(0, 0, 1, 1).data;
-            return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
-          };
-          let back: [number, number, number] = [255, 255, 255];
-          const chain: Element[] = [];
-          for (let n: Element | null = label; n; n = n.parentElement) chain.push(n);
-          for (const n of chain.reverse()) {
-            const bg = rgba(getComputedStyle(n).backgroundColor);
-            if (bg[3] > 0) back = [0, 1, 2].map((i) => bg[i]! * bg[3] + back[i]! * (1 - bg[3])) as [number, number, number];
-          }
-          const fg = rgba(getComputedStyle(label).color);
-          const fore = [0, 1, 2].map((i) => fg[i]! * fg[3] + back[i]! * (1 - fg[3])) as [number, number, number];
-          const lum = (rgb: [number, number, number]) => {
-            const f = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
-            return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
-          };
-          const [a, b] = [lum(fore), lum(back)].sort((x, y) => y - x);
-          return Math.round(((a! + 0.05) / (b! + 0.05)) * 100) / 100;
-        });
+        const riskContrast = (await probeRisk(page))?.label ?? null;
         expect(riskContrast !== null && riskContrast >= 4.5, `T5 ${theme.name}: 戻せない選択肢あり contrast ${riskContrast} >= 4.5`);
         console.log(`    ${theme.name}: 戻せない選択肢あり contrast ${riskContrast}`);
       }
@@ -1066,6 +1129,52 @@ try {
   expect(plainGap <= 40, `T5 onair: the question starts under the head, no empty upper half (${plainGap}px)`);
   for (const [k, v] of headGap) expect(v <= plainGap + 4, `T5 onair ${k}: the line does not widen the header gap (${v}px vs ${plainGap}px without the line)`);
   console.log("  ✓ T5 standard light / dark, terminal and on air at 390px");
+
+  // T5 every theme (R7 P2-2): 戻せない選択肢あり reaches 4.5:1 in each Standard scheme in light and dark and
+  // in each design, and reads as a warning there (VISUAL_U2_R10 minor 5: on air showed it in body grey): a
+  // warm hue, the lock in the same ink. The comparison table never rounds more than its card (minor 1:
+  // terminal's table kept Standard's 16px corner on a 7px card).
+  const everyTheme = [
+    ...["smoke", "sage", "cobalt", "sand", "plum", "ink"].flatMap((scheme) =>
+      ["light", "dark"].map((mode) => ({ name: `standard-${scheme}-${mode}`, design: "standard", query: `?design=standard&scheme=${scheme}&mode=${mode}` })),
+    ),
+    ...["terminal", "eight", "onair", "marine", "mist", "night", "sky", "carbon", "daily", "porcelain", "stack", "dawn", "bloom", "halo"].map((design) => ({ name: design, design, query: `?design=${design}` })),
+  ];
+  await cancelAll(page);
+  expect((await postAsk({ ...riskyBody, timeoutSeconds: 1800 })).status === 201, "T5 every theme: fixture");
+  for (const theme of everyTheme) {
+    await page.evaluate((design) => localStorage.setItem("swipedeck.design", design), theme.design);
+    await page.goto(base + theme.query, { waitUntil: "load" });
+    await waitCard(page, riskyBody.title);
+    const risk = await probeRisk(page);
+    expect(risk, `T5 ${theme.name}: the risk band is there`);
+    console.log(`    ${theme.name}: 戻せない選択肢あり ${risk.label} lock ${risk.lock} hue ${risk.chroma} table ${risk.tableRadius}px card ${risk.cardRadius}px`);
+    expect(risk.label >= 4.5, `T5 ${theme.name}: 戻せない選択肢あり contrast ${risk.label} >= 4.5`);
+    expect(risk.lock >= 3, `T5 ${theme.name}: its lock ${risk.lock} >= 3 (non-text)`);
+    expect(risk.chroma >= 40 && risk.sameInk, `T5 ${theme.name}: 戻せない選択肢あり and its lock take one warning hue (${JSON.stringify(risk)})`);
+    expect(risk.tableRadius !== null && risk.tableRadius <= risk.cardRadius, `T5 ${theme.name}: the table's corner (${risk.tableRadius}px) is no rounder than the card's (${risk.cardRadius}px)`);
+  }
+  console.log(`  ✓ T5 every theme (${everyTheme.length}): 戻せない選択肢あり is a warning at 4.5:1 or more, the table's corner follows the card`);
+
+  // On air keeps 14px under the question block; the deadline line closing that block does not add its own
+  // 10px on top (VISUAL_U2_R10 minor 2), so the table sits as far below as on a card without the line.
+  const blockToTable = async () => page.evaluate(() => {
+    const block = document.querySelector<HTMLElement>('#card [data-testid="card-on-timeout"]') ?? document.querySelector<HTMLElement>('#card [data-testid="card-decide"]')!;
+    return Math.round(document.querySelector("#card .cmp")!.getBoundingClientRect().top - block.getBoundingClientRect().bottom);
+  });
+  await page.evaluate(() => localStorage.setItem("swipedeck.design", "onair"));
+  await cancelAll(page);
+  expect((await postAsk({ ...weekly, expiresAt: Date.now() + 3_600_000, onTimeout: "recommended" })).status === 201, "T5 onair gap: fixture");
+  await page.goto(base + "?design=onair", { waitUntil: "load" });
+  await waitCard(page, weekly.title);
+  const withLine = await blockToTable();
+  await cancelAll(page);
+  expect((await postAsk({ ...weekly, title: "期限なしの表" })).status === 201, "T5 onair gap: plain fixture");
+  await waitCard(page, "期限なしの表");
+  const withoutLine = await blockToTable();
+  console.log(`    onair: deadline line → table ${withLine}px, question → table without the line ${withoutLine}px`);
+  expect(Math.abs(withLine - withoutLine) <= 4, `T5 onair: the table sits as far under the deadline line (${withLine}px) as under the question without it (${withoutLine}px)`);
+  console.log("  ✓ T5 on air: the deadline line adds no gap above the table");
   console.log(`on-timeout e2e: ok (shots in ${SHOTS})`);
 } finally {
   await browser?.close();
