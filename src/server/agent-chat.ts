@@ -17,7 +17,13 @@ import {
 } from "../shared/chat-quote";
 import { REQUEST_ID_RE } from "../shared/types";
 import type { Card, HistoryRecord } from "../shared/types";
-import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats, unseenSaidOf } from "./agent-channels";
+import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats, type RawAgentReadResult, unseenSaidOf } from "./agent-channels";
+
+/**
+ * How long a thread request waits for the recent reply's whole text from the journal (usually
+ * 0.1–0.5 s) before it answers with Orca's preview; the lookup goes on and serves the next poll.
+ */
+export const RECENT_LOOKUP_WAIT_MS = 2500;
 import { stripLocalMediaPreviewNoise } from "./bot-reply-attachments";
 import { DispatchError } from "./card-core";
 import {
@@ -151,11 +157,13 @@ export class AgentChat {
       if (!current.length && available.length === 1) choice = available[0];
     }
     let working = false;
+    // The journal page read for this request (by sync), shared by its other lookups below.
+    let journal: RawAgentReadResult | null | undefined;
     if (choice?.chatId && this.orca) {
       // The bot's latest reply in no bubble yet may be a reply sync has not placed (one sent again
       // after Orca mail cut in): let sync look for it in the journal.
       const unseenSaid = unseenSaidOf(this.log, choice);
-      try { ({ working } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
+      try { ({ working, read: journal } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
       catch { /* The ledger and the agent's latest preview are still readable. */ }
     }
     const selected = choice?.channel.key;
@@ -173,7 +181,10 @@ export class AgentChat {
       if (isOrcaResumePrompt(safeAsked) && !wireMessages.some((m) => isOrcaResumePrompt(m.text))) {
         let state: Awaited<ReturnType<OrcaChats["resumeState"]>> = null;
         if (choice?.chatId && this.orca) {
-          try { state = await this.orca.resumeState(choice.chatId); }
+          try {
+            journal ??= (await this.orca.readChat(choice.chatId)) ?? undefined;
+            state = await this.orca.resumeState(choice.chatId, journal);
+          }
           catch { /* The muted line alone still replaces the resume text. */ }
         }
         if (state?.latest !== "real") auto = "resume";
@@ -199,11 +210,17 @@ export class AgentChat {
       // Orca's preview is one flattened line, cut at a fixed length with no mark. The chat's journal
       // holds the whole reply: it is drawn like a reply bubble, and it says whether Orca cut the
       // preview (an unreadable journal keeps the length's guess and the flattened preview).
+      // A slow journal never holds the whole chat up: past RECENT_LOOKUP_WAIT_MS the preview is sent
+      // as it is, and the lookup, still running, serves the next poll.
       let saidFull: string | undefined;
       let saidFullCut = false;
       if (safeSaid && choice?.chatId && this.orca) {
         try {
-          const reply = await this.orca.saidReply(choice.chatId, recent.said ?? "", recent.at);
+          const lookup = this.orca.saidReply(choice.chatId, recent.said ?? "", recent.at, { mayBeCut: saidCut, read: journal });
+          lookup.catch(() => { /* Settled by the next poll. */ });
+          let timer: Parameters<typeof clearTimeout>[0];
+          const late = new Promise<undefined>((done) => { timer = setTimeout(done, RECENT_LOOKUP_WAIT_MS); });
+          const reply = await Promise.race([lookup, late]).finally(() => clearTimeout(timer));
           if (reply) {
             saidCut = reply.cut;
             if (reply.full) ({ full: saidFull, fullCut: saidFullCut } = reply);

@@ -905,6 +905,19 @@ const FLAT_END_RE = /[。！？.!?:：]/;
 // What a list may follow on the same flattened line: a sentence end, a closing bracket or Japanese.
 const FLAT_BEFORE_LIST_RE = /[。！？.!?:：;；)\]）」』】〕]/;
 
+/**
+ * Whether another item of the same flattened list follows `from`: " - " (the same bullet) for a
+ * bullet list, " 2. " (the same delimiter) for a numbered one.
+ */
+function nextItemFollows(masked: string, from: number, kind: "ul" | "ol", mark: string, delim: string): boolean {
+  const next = kind === "ul" ? mark : "2" + delim;
+  for (let at = masked.indexOf(" " + next, from); at >= 0; at = masked.indexOf(" " + next, at + 1)) {
+    const after = masked.slice(at + 1 + next.length, at + 3 + next.length);
+    if (/^[ \t]\S/.test(after)) return true;
+  }
+  return false;
+}
+
 interface FlatLine {
   kind: "p" | "h" | "ul" | "ol";
   /** The line's words without its list or heading marker. */
@@ -942,8 +955,10 @@ function splitFlatLine(s: string): FlatLine[] {
       const delim = item[3] ?? "";
       const next = list !== null && list.kind === kind &&
         (kind === "ul" ? list.mark === item[1] : n === list.n + 1 && delim === list.delim);
-      const first = list === null && (at === 0 || FLAT_BEFORE_LIST_RE.test(p) || FLAT_CJK_RE.test(p)) &&
-        (kind === "ul" || n === 1 || at === 0);
+      // Right after Japanese with no sentence end ("東京 - 大阪"), a lone marker may be words: it
+      // starts a list only when the same list's next item follows.
+      const first = list === null && (kind === "ul" || n === 1 || at === 0) &&
+        (at === 0 || FLAT_BEFORE_LIST_RE.test(p) || (FLAT_CJK_RE.test(p) && nextItemFollows(masked, at + item[0].length, kind, item[1] ?? "", delim)));
       if (next || first) {
         list = { kind, mark: item[1] ?? "", n, delim };
         cur = { kind, text: "", mark: item[1] ?? item[2]! + delim };
@@ -962,9 +977,12 @@ function splitFlatLine(s: string): FlatLine[] {
     const prev = cur;
     const opens = startAt(b, p);
     let split = opens >= 0;
-    // A list item ends where its Japanese runs into the next line's (Japanese has no spaces). A
-    // space after a sentence end splits nothing: writers put one there too.
-    if (!split && (prev.kind === "ul" || prev.kind === "ol") && FLAT_CJK_RE.test(p) && FLAT_CJK_RE.test(masked[b]!)) {
+    // A list item ends where its Japanese runs into the next line's (Japanese has no spaces), and a
+    // space between a Japanese sentence end and more Japanese ("です。 ただ") was a line break. Any
+    // other space after a sentence end stays: writers put one there too ("完了。 **要点**").
+    const japaneseNext = FLAT_CJK_RE.test(masked[b]!);
+    const itemEnds = (prev.kind === "ul" || prev.kind === "ol") && FLAT_CJK_RE.test(p) && japaneseNext;
+    if (!split && (itemEnds || (/[。！？]/.test(p) && japaneseNext))) {
       list = null;
       cur = { kind: "p", text: "" };
       split = true;

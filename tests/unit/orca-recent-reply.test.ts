@@ -10,7 +10,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createApp } from "../../src/server";
-import type { RawAgentReadEntry } from "../../src/server/agent-channels";
+import { OrcaChats, type RawAgentReadEntry } from "../../src/server/agent-channels";
+import { RECENT_LOOKUP_WAIT_MS } from "../../src/server/agent-chat";
+import type { OrcaAdapter } from "../../src/server/orca-adapter";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import type { RunResult } from "../../src/server/orca-adapter";
 import { ORCA_PREVIEW_CHARS, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, type AgentThread } from "../../src/shared/agent-chat";
@@ -18,6 +20,7 @@ import { installMiniDom, type InstalledDom, type MiniElement } from "./helpers/m
 
 const user = (text: string): RawAgentReadEntry => ({ kind: "message", role: "user", text });
 const bot = (text: string): RawAgentReadEntry => ({ kind: "message", role: "assistant", text });
+const CUT_NOTE = "Orca から届いたのはここまでです。続きは Orca でこの会話を開くと読めます。";
 /** Orca's own preview of a reply: one line, cut at its length, no mark of the cut. */
 const orcaPreview = (text: string) => text.replace(/\s*\n\s*/g, " ").slice(0, ORCA_PREVIEW_CHARS);
 
@@ -40,7 +43,7 @@ const LONG = [
   "届いたらこのチャットでお知らせします。",
 ].join("\n");
 
-function harness() {
+function harness(readDelay: () => number = () => 0) {
   const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
   const chat = { id: "chat-home", title: "Home", home: true, lastActivityAt: Date.now(), lastAsked: "", lastSaid: "" };
   const journal = { readable: true, entries: [] as RawAgentReadEntry[] };
@@ -57,6 +60,7 @@ function harness() {
         case "bot item": return ok({ items: [], counts: {} });
         case "agent read":
           reads.push(args[2]!);
+          if (readDelay()) await Bun.sleep(readDelay());
           if (!journal.readable) return { code: 1, stdout: "", stderr: "unavailable" };
           return ok({ orcaSessionId: args[2], kind: "chat", state: "done", entries: journal.entries });
         default: throw new Error("unexpected CLI: " + args.join(" "));
@@ -144,13 +148,16 @@ describe("the server sends the whole reply behind Orca's preview", () => {
     expect((await h.thread()).recent?.saidCut).toBeUndefined();
   });
 
-  test("local file paths never reach the whole reply; a very long one stops at the view's limit", async () => {
+  test("local file paths never reach the whole reply, but their words stay; a very long one stops at the view's limit", async () => {
     const h = harness();
     h.botSays(user("画像は？"), bot("作りました。\n\n![画面](/Users/someone/private/shot.png)\n\n確認してください。"));
     let t = await h.thread();
-    expect(t.recent?.saidFull).toBeDefined();
-    expect(t.recent?.saidFull).not.toContain("/Users/");
-    expect(t.recent?.saidFull).toContain("確認してください。");
+    expect(t.recent?.saidFull).toBe("作りました。\n\n画面\n\n確認してください。");
+    // A link to a local file keeps its words, as its reply bubble shows them (audit P2-1).
+    h.botSays(user("どこ？"), bot("詳細は [agent.ts:12](/Users/x/agent.ts:12) を見てください。@\"/Users/x/notes/plan.md\" も。"));
+    t = await h.thread();
+    expect(t.recent?.saidFull).toBe("詳細は agent.ts:12 を見てください。plan.md も。");
+    expect(JSON.stringify(t)).not.toContain("/Users/");
 
     const huge = "長い段落です。".repeat(4000);
     h.botSays(user("全部"), bot(huge));
@@ -158,6 +165,116 @@ describe("the server sends the whole reply behind Orca's preview", () => {
     expect(t.recent?.saidFull?.length).toBeLessThanOrEqual(RECENT_SAID_FULL_MAX);
     expect(t.recent?.saidFullCut).toBe(true);
   });
+});
+
+describe("the journal lookup behind the preview (OrcaChats.saidReply)", () => {
+  /** OrcaChats on a fake `orca agent read`, with a clock the test moves. */
+  function lookup(page: () => { state?: string; entries: RawAgentReadEntry[] } | null, delayMs = 0) {
+    let clock = 1_000_000;
+    const reads: string[] = [];
+    const adapter = { onBotsInvalidated() {} } as unknown as OrcaAdapter;
+    const chats = new OrcaChats(adapter, async (args) => {
+      reads.push(args.join(" "));
+      if (delayMs) await Bun.sleep(delayMs);
+      const result = page();
+      return result
+        ? { code: 0, stdout: JSON.stringify({ ok: true, result: { orcaSessionId: args[2], kind: "chat", ...result } }), stderr: "" }
+        : { code: 1, stdout: "", stderr: "unavailable" };
+    }, null, { now: () => clock });
+    return { chats, reads, tick: (ms: number) => { clock += ms; } };
+  }
+
+  test("a short preview must be the whole reply: an older reply that only starts the same way is not it", async () => {
+    const entries = [user("前の話"), bot("了解しました。以前の話です。")];
+    const l = lookup(() => ({ state: "done", entries }));
+    expect(await l.chats.saidReply("c1", "了解", 1)).toBeNull();
+    entries.push(user("これで"), bot("了解"));
+    l.tick(30_000);
+    expect(await l.chats.saidReply("c1", "了解", 1)).toEqual({ cut: false, full: "了解", fullCut: false });
+    // Orca's 200-character cut still matches by its start.
+    const long = "あ".repeat(250);
+    const m = lookup(() => ({ state: "done", entries: [bot(long)] }));
+    expect((await m.chats.saidReply("c1", long.slice(0, 200), 1, { mayBeCut: true }))?.cut).toBe(true);
+  });
+
+  test("the newest of two replies that start the same way is taken", async () => {
+    const same = "い".repeat(200);
+    const l = lookup(() => ({ state: "done", entries: [bot(same + "古い続き"), user("もう一度"), bot(same + "新しい続き"), bot("NO_REPLY")] }));
+    expect((await l.chats.saidReply("c1", same, 1, { mayBeCut: true }))?.full).toBe(same + "新しい続き");
+  });
+
+  test("a journal that catches up later, or a turn still being written, is read again after 30 s", async () => {
+    const page = { state: "working", entries: [user("相談")] as RawAgentReadEntry[] };
+    const l = lookup(() => page);
+    expect(await l.chats.saidReply("c1", "返事の途中", 1)).toBeNull();
+    page.entries.push(bot("返事の途中"));
+    expect(await l.chats.saidReply("c1", "返事の途中", 1)).toBeNull();
+    expect(l.reads).toHaveLength(1);
+    l.tick(30_000);
+    // Found, but the turn is still being written: kept, and read again later.
+    expect((await l.chats.saidReply("c1", "返事の途中", 1))?.full).toBe("返事の途中");
+    expect(l.reads).toHaveLength(2);
+    page.entries[1] = bot("返事の途中ではなく、書き終えた返事です。");
+    page.state = "done";
+    l.tick(30_000);
+    expect((await l.chats.saidReply("c1", "返事の途中", 1, { mayBeCut: true }))?.full).toBe("返事の途中ではなく、書き終えた返事です。");
+    // Settled: no more reads for this reply.
+    const reads = l.reads.length;
+    l.tick(60_000);
+    await l.chats.saidReply("c1", "返事の途中", 1, { mayBeCut: true });
+    expect(l.reads).toHaveLength(reads);
+  });
+
+  test("an unreadable journal is asked again after 30 s, not before", async () => {
+    let readable = false;
+    const l = lookup(() => (readable ? { state: "done", entries: [bot("あとで読めた返事")] } : null));
+    expect(await l.chats.saidReply("c1", "あとで読めた返事", 1)).toBeNull();
+    readable = true;
+    l.tick(29_000);
+    expect(await l.chats.saidReply("c1", "あとで読めた返事", 1)).toBeNull();
+    expect(l.reads).toHaveLength(1);
+    l.tick(1_000);
+    expect((await l.chats.saidReply("c1", "あとで読めた返事", 1))?.full).toBe("あとで読めた返事");
+    expect(l.reads).toHaveLength(2);
+  });
+
+  test("requests at the same time share one read; a page the request already read is used as is", async () => {
+    const l = lookup(() => ({ state: "done", entries: [bot("同時の返事")] }), 30);
+    const all = await Promise.all([1, 2, 3].map(() => l.chats.saidReply("c1", "同時の返事", 1)));
+    expect(all.map((r) => r?.full)).toEqual(["同時の返事", "同時の返事", "同時の返事"]);
+    expect(l.reads).toHaveLength(1);
+    const m = lookup(() => ({ state: "done", entries: [] }));
+    expect((await m.chats.saidReply("c1", "渡された返事", 1, { read: { state: "done", entries: [bot("渡された返事")] } }))?.full).toBe("渡された返事");
+    expect(m.reads).toHaveLength(0);
+  });
+
+  test("a huge reply of brackets is cut before the path scan, so it stays quick", async () => {
+    const l = lookup(() => ({ state: "done", entries: [bot("[".repeat(200_000))] }));
+    const started = performance.now();
+    const found = await l.chats.saidReply("c1", "[".repeat(200), 1, { mayBeCut: true });
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(found?.full.length).toBe(RECENT_SAID_FULL_MAX);
+    expect(found?.fullCut).toBe(true);
+  });
+});
+
+describe("a slow journal never holds the chat up", () => {
+  test("past the wait the preview comes alone; the lookup goes on and the next poll has the whole reply", async () => {
+    let slow = 0;
+    const h = harness(() => slow);
+    h.botSays(user("相談"), bot(LONG));
+    slow = RECENT_LOOKUP_WAIT_MS + 1500;
+    const started = performance.now();
+    let t = await h.thread();
+    expect(performance.now() - started).toBeLessThan(RECENT_LOOKUP_WAIT_MS + 1000);
+    expect(t.recent?.said).toBe(h.chat.lastSaid);
+    expect(t.recent?.saidCut).toBe(true);
+    expect(t.recent?.saidFull).toBeUndefined();
+    await Bun.sleep(2000);
+    slow = 0;
+    t = await h.thread();
+    expect(t.recent?.saidFull).toBe(LONG);
+  }, 15_000);
 });
 
 describe("the dialog draws the recent reply", () => {
@@ -215,7 +332,9 @@ describe("the dialog draws the recent reply", () => {
     expect(root.querySelector(".thread-more")).toBeNull();
     expect(items(root)).toEqual(["一つ目"]);
     const cut = draw({ said: "x", saidFull: "長い段落です。", saidFullCut: true });
-    expect(cut.textContent).toBe("長い段落です。…");
+    expect(cut.querySelector(".thread-answer")!.textContent).toBe("長い段落です。…");
+    expect(cut.querySelector("[data-testid=chat-recent-cut-note]")?.textContent).toBe(CUT_NOTE);
+    expect(root.querySelector("[data-testid=chat-recent-cut-note]")).toBeNull();
   });
 
   test("no journal: the flattened, cut preview gets its list back, no raw marks, and the …", () => {
@@ -223,8 +342,31 @@ describe("the dialog draws the recent reply", () => {
     expect(root.querySelector(".thread-more")).toBeNull();
     expect(items(root)).toEqual(["宛名を何にするか", "単価を書くか、口頭で伝えるか", "去年の数字を並べるか", "詳しい版\u2026"]);
     expect(root.querySelector("li strong")?.textContent).toBe("詳しい版\u2026");
-    expect(root.textContent!.endsWith("…")).toBe(true);
-    noRawMarks(root);
+    const said = root.querySelector(".thread-answer")!;
+    expect(said.textContent!.endsWith("…")).toBe(true);
+    noRawMarks(said);
+    // The cut is said in words, with where the rest can be read (the eye alone could take "詳しい版…"
+    // for the bot's own words).
+    const note = root.querySelector("[data-testid=chat-recent-cut-note]")!;
+    expect(note.textContent).toBe(CUT_NOTE);
+    expect(root.children.at(-1)).toBe(note);
+    // A Japanese sentence end that Orca joined to the next line is a line break again, not a space.
+    expect(root.querySelector("p")!.textContent).toBe(
+      "見積もりのたたき台づくりを Studio に頼みました。中身は先週の打ち合わせでいただいた依頼書のとおりに作ってもらいます。\nただ、作り始める前に、依頼書の「確かめること」にある 3 点が Studio から届きます。",
+    );
+  });
+
+  test("no journal, but the preview is whole: no cut note", () => {
+    const root = draw({ said: "確かめました。 - 一つ目は直っています - 二つ目はまだです" });
+    expect(root.querySelector("[data-testid=chat-recent-cut-note]")).toBeNull();
+  });
+
+  test("a lone \" - \" between Japanese words stays words; two of them make a list", () => {
+    expect(items(draw({ said: "東京 - 大阪 間の移動です" }))).toEqual([]);
+    expect(draw({ said: "東京 - 大阪 間の移動です" }).textContent).toBe("東京 - 大阪 間の移動です");
+    expect(items(draw({ said: "次の 2 つです - 宛名 - 単価" }))).toEqual(["宛名", "単価"]);
+    // After a sentence end one item is enough, as before.
+    expect(items(draw({ said: "確かめました。 - 一つ目" }))).toEqual(["一つ目"]);
   });
 
   test("no journal and no cut known: the list still reads as a list", () => {
@@ -237,7 +379,10 @@ describe("the dialog draws the recent reply", () => {
     const evil = "<img src=x onerror=alert(1)>\n- **<svg onload=alert(1)>**\n- [x](javascript:alert(1)) [y](file:///tmp/a)";
     for (const recent of [{ said: evil.replace(/\n/g, " "), saidFull: evil }, { said: evil.replace(/\n/g, " "), saidCut: true as const }]) {
       const root = draw(recent);
-      expect(root.querySelectorAll("img, svg, script, iframe")).toHaveLength(0);
+      expect(root.querySelectorAll("img, script, iframe")).toHaveLength(0);
+      // The only drawing is the cut note's own icon, never one from the reply.
+      expect(root.querySelectorAll("svg").every((svg) => svg.getAttribute("class")?.includes("line-icon"))).toBe(true);
+      expect(root.querySelector(".thread-answer")!.querySelectorAll("svg")).toHaveLength(0);
       expect(root.querySelectorAll("a")).toHaveLength(0);
       const check = (node: MiniElement) => {
         for (const attr of node.attrs.keys()) expect(attr).not.toMatch(/^(on|href|src|style)/i);

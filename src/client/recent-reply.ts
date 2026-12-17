@@ -39,7 +39,7 @@ export function recentReplyView(
   const full = recent.saidFull ?? "";
   if (!full) {
     renderChatPreview(said, recent.said ?? "", { cut: recent.saidCut === true });
-    return [said];
+    return recent.saidCut ? [said, cutNote()] : [said];
   }
   said.classList.add("is-full");
   renderMarkdownBlock(said, full, { chat: true });
@@ -50,7 +50,7 @@ export function recentReplyView(
     more.textContent = "…";
     said.append(more);
   }
-  if (!recentFolds(full)) return [said];
+  if (!recentFolds(full)) return recent.saidFullCut ? [said, cutNote()] : [said];
   const id = "chatRecentSaid" + ++ids;
   said.id = id;
   const button = document.createElement("button");
@@ -73,7 +73,23 @@ export function recentReplyView(
     paint(open);
     opts.onToggle?.(open);
   });
-  return [said, button];
+  return recent.saidFullCut ? [said, button, cutNote()] : [said, button];
+}
+
+/**
+ * The note under a reply this view could not show whole: it says the words stop where they were
+ * cut and where the rest can be read (the same chat in Orca).
+ */
+function cutNote(): HTMLElement {
+  const note = document.createElement("p");
+  note.className = "thread-cut-note";
+  note.setAttribute("data-testid", "chat-recent-cut-note");
+  const mark = icon("page");
+  mark.classList.add("thread-cut-note-mark");
+  const words = document.createElement("span");
+  words.textContent = t("chat.recentCut");
+  note.append(mark, words);
+  return note;
 }
 
 /**

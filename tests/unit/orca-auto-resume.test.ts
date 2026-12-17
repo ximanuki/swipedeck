@@ -79,8 +79,8 @@ describe("recent preview after Orca's automatic resume (server)", () => {
     const thread = (await h.post("/api/agent/thread", { agent: "Studio" })) as AgentThread;
     expect(thread.recent).toMatchObject({ asked: "表の見た目を直して", said: "続きの作業を進めています。", auto: "resume" });
     expect(JSON.stringify(thread)).not.toContain("Continue where you left off");
-    // One read for the resume, one for the reply's whole text (looked up once per reply).
-    expect(h.reads).toEqual(["chat-home", "chat-home"]);
+    // One read serves both the resume and the reply's whole text.
+    expect(h.reads).toEqual(["chat-home"]);
   });
 
   test("an empty journal still hides the English text and keeps the marker", async () => {

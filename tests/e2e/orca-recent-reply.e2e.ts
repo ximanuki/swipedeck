@@ -9,7 +9,8 @@
 //
 // Every one of the 16 themes (Standard light/dark and the 14 designs) is checked: no raw `**`,
 // `- ` or `#`, nothing wider than the feed, no tap highlight color, squircle corners on the button
-// (square in 8-Bit and Terminal). Screenshots go to .jade/recent-shots/ for Standard dark and light,
+// and the cut note (square in 8-Bit and Terminal), the button's own ground, and the cut said in
+// words. In Standard dark a real poll redraws the feed and the opened reply stays open. Screenshots go to .jade/recent-shots/ for Standard dark and light,
 // Terminal and On Air.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -63,9 +64,11 @@ const journals: Record<BotName, RawAgentReadEntry[]> = {
   // The reply is no longer on the journal's page: only Orca's preview is left.
   Cut: [{ kind: "message", role: "user", text: "前の話" }, { kind: "message", role: "assistant", text: "前の返事です。" }],
 };
+/** What the owner last asked in each chat: the Long chat's changes once, to make the dialog redraw. */
+const asked: Record<BotName, string> = { Short: "どうなった？", Long: "進み具合は？", Cut: "進み具合は？" };
 const chatOf = (bot: BotName) => ({
   id: "chat-" + bot.toLowerCase(), title: "Home", home: true, lastActivityAt: at,
-  lastAsked: bot === "Short" ? "どうなった？" : "進み具合は？", lastSaid: flat(bot === "Short" ? SHORT : LONG),
+  lastAsked: asked[bot], lastSaid: flat(bot === "Short" ? SHORT : LONG),
 });
 
 const { server } = startServer({
@@ -122,7 +125,8 @@ async function audit(page: Page) {
     const unsafe = Array.from(block.querySelectorAll("*")).filter((el) =>
       el.matches("script,iframe,object,embed,style,form,img,svg:not(.line-icon):not(.line-icon *)") ||
       el.getAttributeNames().some((name) => /^on/i.test(name)));
-    const tap = [block, said, ...(more ? [more] : [])].map((el) => getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color"));
+    const cutNote = block.querySelector<HTMLElement>("[data-testid=chat-recent-cut-note]");
+    const tap = [block, said, ...(more ? [more] : []), ...(cutNote ? [cutNote] : [])].map((el) => getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color"));
     const wide = Array.from(block.querySelectorAll<HTMLElement>("*")).filter((el) => el.getBoundingClientRect().right > feed.getBoundingClientRect().right + 1);
     return {
       shown,
@@ -130,7 +134,15 @@ async function audit(page: Page) {
       strong: Array.from(said.querySelectorAll("strong"), (s) => s.textContent),
       folded: said.classList.contains("is-folded"),
       saidHeight: said.getBoundingClientRect().height,
+      firstLine: said.querySelector("p")?.textContent ?? "",
+      note: (() => {
+        const note = block.querySelector<HTMLElement>("[data-testid=chat-recent-cut-note]");
+        if (!note) return null;
+        const style = getComputedStyle(note);
+        return { text: note.innerText, radius: style.borderTopLeftRadius, visible: note.getBoundingClientRect().height > 0, color: style.color, background: style.backgroundColor };
+      })(),
       more: more ? {
+        background: getComputedStyle(more).backgroundColor,
         text: more.textContent, expanded: more.getAttribute("aria-expanded"), radius: getComputedStyle(more).borderTopLeftRadius,
         color: getComputedStyle(more).color, height: more.getBoundingClientRect().height,
       } : null,
@@ -214,7 +226,19 @@ try {
       assert.equal(a.unsafe, 0, `${v.id}: unsafe element`);
       for (const c of a.tap) assert.equal(c, "rgba(0, 0, 0, 0)", `${v.id}: tap highlight ${c}`);
     }
+    // A chip, not words that read like more text (Standard's accent is close to the body ink).
+    assert.notEqual(folded.more?.background, "rgba(0, 0, 0, 0)", `${v.id}: the button has a ground`);
+    assert.equal(folded.note, null, `${v.id}: a whole reply has no cut note`);
     if (v.shoot) await shot(page, `${v.id}-3-long-open.png`);
+    if (v.id === "standard-dark") {
+      // A real poll that redraws the feed (the owner's last question changed in Orca) keeps it open.
+      asked.Long = "進み具合をもう一度教えてください";
+      await page.locator("#agentFeed .thread-recent .thread-subject", { hasText: asked.Long }).waitFor({ timeout: 40_000 });
+      const redrawn = await audit(page);
+      assert(!redrawn.folded, "read more stays open across a redraw");
+      assert.equal(redrawn.more?.expanded, "true");
+      console.log("redraw kept the reply open");
+    }
 
     await openBot(page, "Cut");
     const cut = await audit(page);
@@ -223,7 +247,15 @@ try {
     assert.deepEqual(cut.items, ["宛名を何にするか", "単価を書くか、口頭で伝えるか", "去年の数字を並べるか", "詳しい版…"], v.id);
     assert.deepEqual(cut.strong, ["詳しい版…"], v.id);
     assert.equal(cut.more, null, v.id);
+    // The cut is said in words, with where to read the rest; never only a "…" that may be the bot's.
+    assert.equal(cut.note?.text, "Orca から届いたのはここまでです。続きは Orca でこの会話を開くと読めます。", v.id);
+    assert(cut.note?.visible, `${v.id}: the cut note shows`);
+    if (square) assert.equal(cut.note?.radius, "0px", `${v.id}: square note`);
+    else assert.notEqual(cut.note?.radius, "0px", `${v.id}: rounded note`);
+    // "です。 ただ" Orca joined is a line break again, not a space after the full stop.
+    assert(!/。 /.test(cut.firstLine) && cut.firstLine.includes("ます。\nただ"), `${v.id}: ${JSON.stringify(cut.firstLine)}`);
     assert.equal(cut.overflow, false, `${v.id}: wider than the feed`);
+    for (const c of cut.tap) assert.equal(c, "rgba(0, 0, 0, 0)", `${v.id}: tap highlight ${c}`);
     if (v.shoot) await shot(page, `${v.id}-4-cut.png`);
     console.log("ok", v.id);
   }

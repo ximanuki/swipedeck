@@ -778,6 +778,32 @@ export function extractBotReplyAttachments(
   return { text: cleaned, attachments, hadReplacements: true };
 }
 
+/** The words a reader keeps from one local image, link or `@"/abs/path"`: never its directories. */
+function localMediaWords(span: string, match: CandidateMatch): string {
+  const name = match.localPath.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  if (match.isInlineAt) return name;
+  const label = /^!?\[((?:\\.|[^\]\n])*)\]/.exec(span)?.[1]?.trim() ?? "";
+  return label || name;
+}
+
+/**
+ * Takes the local paths out of a whole bot reply but keeps its words, as its reply bubble shows
+ * them: a local link or image keeps its label (or the file's name when it has none) and an
+ * `@"/abs/path"` mention keeps the file's name. No directory ever stays.
+ */
+export function localMediaToWords(text: string): string {
+  if (!text) return "";
+  const candidates = scanLocalMediaCandidates(text);
+  if (!candidates.length) return text;
+  let out = "";
+  let cursor = 0;
+  for (const c of candidates) {
+    out += text.slice(cursor, c.start) + localMediaWords(text.slice(c.start, c.end), c);
+    cursor = c.end;
+  }
+  return out + text.slice(cursor);
+}
+
 /**
  * Strips any local Markdown image/link (`file://...` or `/abs/path`) or `@"/abs/path"` mentions
  * from an Orca `lastSaid` preview string so raw local filesystem paths never leak into the UI preview.
