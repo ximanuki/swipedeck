@@ -149,6 +149,7 @@ export class GestureTracker {
   private lastLocked: Direction | null = null;
   private crossed = false;
   private bumped = false;
+  private allowFlick = true;
   private lastTapAt = -Infinity;
   private samples: Array<{ x: number; y: number; t: number }> = [];
   scale = 1;
@@ -189,13 +190,14 @@ export class GestureTracker {
     return v.length >= 2 ? [v[0]!, v[1]!] : null;
   }
 
-  down(id: number, x: number, y: number, t: number): GestureEvent {
+  down(id: number, x: number, y: number, t: number, opts?: { allowFlick?: boolean }): GestureEvent {
     if (this.opts.isBlocked?.()) return { kind: "none" };
     this.pts.set(id, { x, y, sx: x, sy: y, t0: t });
     if (this.pts.size === 1) {
       this.lastLocked = null;
       this.crossed = false;
       this.bumped = false;
+      this.allowFlick = opts?.allowFlick ?? true;
       this.samples = [{ x, y, t }];
       if (this.opts.zoomable && this.isZoomed) {
         this.phase = "pan";
@@ -341,7 +343,7 @@ export class GestureTracker {
       return main >= this.cfg.wallBumpAt ? { kind: "wall-bounce", dir: view.dir } : { kind: "snap-back" };
     }
     const main = view.dir === "left" || view.dir === "right" ? Math.abs(dx) : Math.abs(dy);
-    const flick = !this.crossed && main >= this.cfg.flickMinDistance && this.velocity(view.dir, x, y, t) >= this.cfg.flickVelocity;
+    const flick = this.allowFlick && !this.crossed && main >= this.cfg.flickMinDistance && this.velocity(view.dir, x, y, t) >= this.cfg.flickVelocity;
     if (view.locked || flick) return { kind: "commit", dir: view.dir, view };
     return { kind: "snap-back" };
   }

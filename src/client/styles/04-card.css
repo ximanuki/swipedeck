@@ -37,7 +37,9 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
+  /* Touch scrolling & boundary up/down swipe handoff are arbitrated in pointer.ts;
+     touch-action: none prevents Android Chrome/PWA from firing pointercancel or overscroll stretch. */
+  touch-action: none;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }

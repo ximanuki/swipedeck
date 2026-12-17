@@ -1,12 +1,20 @@
 // Pointer plumbing between DOM pointer events and the pure GestureTracker, plus desktop
 // drag-to-scroll for horizontal media strips.
 //
-// Axis arbitration (card body in data-overflow="true" mode): a press inside the natively scrollable
-// .card-scroll is held "undecided" until it travels past the tap dead zone. Then
-//   |dx| > |dy| * AXIS_RATIO (and the body has no horizontal scroll) -> the card swipe owns it (left/right);
-//   otherwise (|dy| >= |dx|)                                          -> yielded to native vertical scroll.
-// A press that never leaves the dead zone stays a tap, so [data-tap] controls inside the scroll body
-// (single media, options, inline audio) activate exactly as in normal mode.
+// Axis & scroll arbitration (card body in data-overflow="true" mode):
+// `.card-scroll` keeps `overflow-y: auto` (for mouse wheel / trackpad / keyboard scroll) while
+// setting `touch-action: none` so Android Chrome / PWA never fires `pointercancel` or triggers
+// native overscroll stretch on vertical card swipes.
+// A touch press inside `.card-scroll` is held "pending" until travel >= tapTravel:
+//   - |dx| > |dy| * AXIS_RATIO (and no horizontal scroll) -> horizontal card swipe (left/right).
+//   - Vertical with remaining scroll room in that direction -> smooth JS vertical scroll + momentum.
+//     If the user pulls past the top/bottom scroll boundary onto an active vertical edge (up/down),
+//     the gesture seamlessly hands off into a vertical card swipe (requiring a full commitDistance
+//     pull past the edge without flick commit, to prevent accidental commits while reading).
+//   - Vertical at the scroll boundary (or <= SCROLL_EDGE_EPS subpixel overflow) -> immediate
+//     vertical card swipe (up/down), with normal commit distance and flick support.
+// A press that never leaves the dead zone stays a tap, so [data-tap] controls inside `.card-scroll`
+// (single media, options, inline audio, Original, Multi-select) activate cleanly.
 
 import { isCompareDragging } from "./compare-slider";
 import type { GestureEvent, GestureTracker } from "./gestures";
@@ -22,7 +30,18 @@ export interface PointerInfo {
 /** Horizontal wins only when clearly dominant (|dx| > |dy| * 1.15). */
 export const AXIS_RATIO = 1.15;
 
+/** Subpixel tolerance (CSS px) for high-DPR scrollHeight / clientHeight / scrollTop rounding. */
+export const SCROLL_EDGE_EPS = 2;
+
 export type AxisDecision = "pending" | "x" | "y";
+
+export type VerticalArbitration = "pending" | "swipe-x" | "swipe-y" | "scroll";
+
+export interface ScrollBounds {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
 
 /** Pure axis decision for an arbitrated press. */
 export function decideAxis(dx: number, dy: number, deadZone: number, canScrollX = false): AxisDecision {
@@ -31,17 +50,82 @@ export function decideAxis(dx: number, dy: number, deadZone: number, canScrollX 
   return "y";
 }
 
+/**
+ * Remaining vertical scroll capacity (CSS px) in the direction of a finger drag.
+ * Finger moving UP (`dy < 0`) scrolls content DOWN (`scrollTop` increases toward `maxScroll`).
+ * Finger moving DOWN (`dy > 0`) scrolls content UP (`scrollTop` decreases toward `0`).
+ * Returns `0` when at the boundary or when total overflow is within high-DPR subpixel tolerance.
+ */
+export function verticalScrollRoom(bounds: ScrollBounds, dy: number, eps = SCROLL_EDGE_EPS): number {
+  const maxScroll = Math.max(0, bounds.scrollHeight - bounds.clientHeight);
+  if (maxScroll <= eps) return 0;
+  if (dy < 0) {
+    const rem = maxScroll - bounds.scrollTop;
+    return rem > eps ? rem : 0;
+  }
+  if (dy > 0) {
+    return bounds.scrollTop > eps ? bounds.scrollTop : 0;
+  }
+  return 0;
+}
+
+/**
+ * Pure arbitration for a touch press inside an overflowing `.card-scroll`:
+ * picks horizontal swipe, vertical scroll, or immediate vertical swipe at scroll boundaries.
+ */
+export function decideCardGesture(
+  dx: number,
+  dy: number,
+  deadZone: number,
+  bounds: ScrollBounds,
+  canScrollX = false,
+  eps = SCROLL_EDGE_EPS,
+): VerticalArbitration {
+  const axis = decideAxis(dx, dy, deadZone, canScrollX);
+  if (axis === "pending") return "pending";
+  if (axis === "x") return "swipe-x";
+  return verticalScrollRoom(bounds, dy, eps) > 0 ? "scroll" : "swipe-y";
+}
+
 export interface BindPointerOptions {
   /** Return true to ignore this press entirely (native handling: strips, links, own-handled buttons). */
   skip?: (target: HTMLElement, e: PointerEvent) => boolean;
   /** Scroll container for axis arbitration (or null when the press is not inside one). */
-  arbitrate?: (target: HTMLElement) => HTMLElement | null;
+  arbitrate?: (target: HTMLElement, e: PointerEvent) => HTMLElement | null;
+  /** Whether a vertical direction has an active swipe choice (enables scroll-boundary handoff). */
+  canSwipe?: (dir: "up" | "down") => boolean;
   /** Axis lock changes ("x" while a horizontally-arbitrated swipe runs, null otherwise). */
   onAxis?: (axis: "x" | null) => void;
   /** Runs before skip(): e.g. cancel an in-flight hold when a nav control is pressed. */
   onDown?: (target: HTMLElement) => void;
-  /** Runs after a press ends (pointerup / pointercancel / native vertical scroll took over). */
+  /** Runs after a press ends (pointerup / pointercancel / scroll end). */
   onEnd?: () => void;
+}
+
+interface ArbState {
+  x: number;
+  y: number;
+  prevY: number;
+  scroller: HTMLElement;
+  mode: "pending" | "swipe-x" | "swipe-y" | "scroll" | "swipe-handoff";
+  scrolledPx: number;
+  samples: Array<{ y: number; t: number }>;
+  handoffDir: "up" | "down" | null;
+  swipeOriginX: number;
+  swipeOriginY: number;
+}
+
+function scrollVelocity(samples: Array<{ y: number; t: number }>, endY: number, endT: number): number {
+  if (samples.length < 2) return 0;
+  const last = samples[samples.length - 1]!;
+  if (endT - last.t > 80) return 0;
+  let anchor = samples[0]!;
+  for (let i = samples.length - 1; i >= 0; i--) {
+    anchor = samples[i]!;
+    if (endT - anchor.t >= 60) break;
+  }
+  const dt = endT - anchor.t;
+  return dt > 0 ? (endY - anchor.y) / dt : 0;
 }
 
 export function bindPointer(
@@ -52,8 +136,42 @@ export function bindPointer(
 ): void {
   let downTarget: HTMLElement | null = null;
   const live = new Map<number, { x: number; y: number; t: number; max: number }>();
-  /** Arbitrated presses: start point, scroller and decision so far. */
-  const arb = new Map<number, { x: number; y: number; scroller: HTMLElement; axis: AxisDecision }>();
+  /** Arbitrated presses: start point, scroller and active gesture mode. */
+  const arb = new Map<number, ArbState>();
+  let coastRaf = 0;
+
+  const stopCoast = () => {
+    if (coastRaf && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(coastRaf);
+    }
+    coastRaf = 0;
+  };
+
+  const startCoast = (scroller: HTMLElement, velocityY: number) => {
+    stopCoast();
+    if (typeof requestAnimationFrame !== "function" || Math.abs(velocityY) < 0.15) return;
+    let v = Math.max(-3.5, Math.min(3.5, velocityY));
+    let prevT = performance.now();
+    const step = (now: number) => {
+      if (!scroller.isConnected) {
+        coastRaf = 0;
+        return;
+      }
+      const dt = Math.min(32, Math.max(1, now - prevT));
+      prevT = now;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const before = scroller.scrollTop;
+      scroller.scrollTop = Math.max(0, Math.min(maxScroll, before - v * dt));
+      v *= Math.pow(0.94, dt / 16);
+      if (Math.abs(scroller.scrollTop - before) < 0.1 || Math.abs(v) < 0.04) {
+        coastRaf = 0;
+        return;
+      }
+      coastRaf = requestAnimationFrame(step);
+    };
+    coastRaf = requestAnimationFrame(step);
+  };
+
   const infoOf = (e: PointerEvent, end: boolean): PointerInfo => {
     const p = live.get(e.pointerId);
     if (p) p.max = Math.max(p.max, Math.hypot(e.clientX - p.x, e.clientY - p.y));
@@ -71,11 +189,48 @@ export function bindPointer(
   const endArb = (id: number) => {
     const a = arb.get(id);
     arb.delete(id);
-    if (a?.axis === "x") opts.onAxis?.(null);
+    if (a?.mode === "swipe-x") opts.onAxis?.(null);
     return a;
   };
+  const notifyEndIfIdle = () => {
+    if (live.size === 0 && arb.size === 0) opts.onEnd?.();
+  };
+
+  const applyScrollDelta = (a: ArbState, e: PointerEvent, deltaY: number): void => {
+    a.prevY = e.clientY;
+    a.samples.push({ y: e.clientY, t: e.timeStamp });
+    if (a.samples.length > 6) a.samples.shift();
+    const maxScroll = Math.max(0, a.scroller.scrollHeight - a.scroller.clientHeight);
+    const before = a.scroller.scrollTop;
+    a.scroller.scrollTop = Math.max(0, Math.min(maxScroll, before - deltaY));
+    const consumed = before - a.scroller.scrollTop;
+    a.scrolledPx += Math.abs(consumed);
+    const leftover = deltaY - consumed;
+    const dir: "up" | "down" | null = leftover < -0.5 ? "up" : leftover > 0.5 ? "down" : null;
+    if (!dir) return;
+    const atLimit = verticalScrollRoom(a.scroller, leftover) === 0 || (Math.abs(deltaY) >= 1 && Math.abs(consumed) < 0.1);
+    if (!atLimit) return;
+    if (!(opts.canSwipe?.(dir) ?? true)) return;
+    // Seamless handoff from scroll boundary into a vertical card swipe.
+    const fromBoundary = a.scrolledPx < 4;
+    a.mode = "swipe-handoff";
+    a.handoffDir = dir;
+    a.swipeOriginX = e.clientX;
+    a.swipeOriginY = e.clientY - leftover;
+    a.samples.length = 0;
+    tracker.down(e.pointerId, a.swipeOriginX, a.swipeOriginY, e.timeStamp, { allowFlick: fromBoundary });
+    const swipeX = a.swipeOriginX + (e.clientX - a.swipeOriginX) * 0.35;
+    handle(
+      tracker.move(e.pointerId, swipeX, e.clientY, e.timeStamp),
+      downTarget,
+      { maxTravel: Infinity, durationMs: 0, x: swipeX, y: e.clientY },
+    );
+  };
+
+  el.addEventListener("wheel", stopCoast, { passive: true });
 
   el.addEventListener("pointerdown", (e) => {
+    stopCoast();
     if (isCompareDragging()) return;
     const target = e.target as HTMLElement;
     opts.onDown?.(target);
@@ -84,9 +239,25 @@ export function bindPointer(
     if (opts.skip?.(target, e)) return;
     downTarget = target;
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    const scroller = opts.arbitrate?.(target) ?? null;
-    if (scroller) arb.set(e.pointerId, { x: e.clientX, y: e.clientY, scroller, axis: "pending" });
-    else capture(e.pointerId);
+    // Desktop mouse uses wheel / trackpad for vertical scroll; dragging the card with a mouse swipes in all 4 directions.
+    const scroller = e.pointerType === "mouse" ? null : (opts.arbitrate?.(target, e) ?? null);
+    if (scroller) {
+      if (arb.size > 0) return;
+      arb.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        prevY: e.clientY,
+        scroller,
+        mode: "pending",
+        scrolledPx: 0,
+        samples: [{ y: e.clientY, t: e.timeStamp }],
+        handoffDir: null,
+        swipeOriginX: e.clientX,
+        swipeOriginY: e.clientY,
+      });
+    } else {
+      capture(e.pointerId);
+    }
     live.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, max: 0 });
     handle(tracker.down(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, infoOf(e, false));
   });
@@ -94,49 +265,89 @@ export function bindPointer(
     if (isCompareDragging()) return;
     const a = arb.get(e.pointerId);
     if (a) {
-      if (a.axis === "y") return;
-      if (a.axis === "pending") {
-        const canScrollX = a.scroller.scrollWidth > a.scroller.clientWidth + 1;
-        const axis = decideAxis(e.clientX - a.x, e.clientY - a.y, tracker.cfg.tapTravel, canScrollX);
-        if (axis === "pending") {
+      if (a.mode === "pending") {
+        const canScrollX = a.scroller.scrollWidth > a.scroller.clientWidth + SCROLL_EDGE_EPS;
+        const dx = e.clientX - a.x;
+        const dy = e.clientY - a.y;
+        const decision = decideCardGesture(dx, dy, tracker.cfg.tapTravel, a.scroller, canScrollX);
+        if (decision === "pending") {
           infoOf(e, false);
-          return;
-        }
-        a.axis = axis;
-        if (axis === "y") {
-          // Native vertical scroll owns it: drop the press so it never becomes a tap or a swipe.
-          live.delete(e.pointerId);
-          handle(tracker.cancel(e.pointerId), downTarget, { maxTravel: Infinity, durationMs: 0, x: e.clientX, y: e.clientY });
-          opts.onEnd?.();
+          a.prevY = e.clientY;
           return;
         }
         capture(e.pointerId);
-        opts.onAxis?.("x");
+        if (decision === "swipe-x") {
+          a.mode = "swipe-x";
+          opts.onAxis?.("x");
+        } else if (decision === "swipe-y") {
+          a.mode = "swipe-y";
+        } else {
+          a.mode = "scroll";
+          // Cancel the initial press so scrolling never becomes a tap or tap-recovered press.
+          live.delete(e.pointerId);
+          tracker.cancel(e.pointerId);
+          applyScrollDelta(a, e, dy);
+          return;
+        }
+      } else if (a.mode === "scroll") {
+        applyScrollDelta(a, e, e.clientY - a.prevY);
+        return;
+      } else if (a.mode === "swipe-handoff") {
+        const reversed = (a.handoffDir === "up" && e.clientY > a.swipeOriginY) || (a.handoffDir === "down" && e.clientY < a.swipeOriginY);
+        if (reversed) {
+          handle(tracker.cancel(e.pointerId), downTarget, { maxTravel: Infinity, durationMs: 0, x: e.clientX, y: e.clientY });
+          a.mode = "scroll";
+          a.handoffDir = null;
+          const delta = e.clientY - a.swipeOriginY;
+          a.prevY = a.swipeOriginY;
+          applyScrollDelta(a, e, delta);
+          return;
+        }
+        const swipeX = a.swipeOriginX + (e.clientX - a.swipeOriginX) * 0.35;
+        handle(
+          tracker.move(e.pointerId, swipeX, e.clientY, e.timeStamp),
+          downTarget,
+          { maxTravel: Infinity, durationMs: 0, x: swipeX, y: e.clientY },
+        );
+        return;
       }
     }
     const info = infoOf(e, false);
     handle(tracker.move(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, info);
   });
   el.addEventListener("pointerup", (e) => {
-    if (isCompareDragging() && !live.has(e.pointerId)) return;
+    if (isCompareDragging() && !live.has(e.pointerId) && !arb.has(e.pointerId)) return;
     const a = endArb(e.pointerId);
-    if (a?.axis === "y") {
-      opts.onEnd?.();
+    if (a?.mode === "scroll") {
+      const vy = scrollVelocity(a.samples, e.clientY, e.timeStamp);
+      startCoast(a.scroller, vy);
+      notifyEndIfIdle();
+      return;
+    }
+    if (a?.mode === "swipe-handoff") {
+      const swipeX = a.swipeOriginX + (e.clientX - a.swipeOriginX) * 0.35;
+      const ev = tracker.up(e.pointerId, swipeX, e.clientY, e.timeStamp);
+      handle(
+        ev.kind === "tap" ? { kind: "snap-back" } : ev,
+        downTarget,
+        { maxTravel: Infinity, durationMs: 0, x: swipeX, y: e.clientY },
+      );
+      notifyEndIfIdle();
       return;
     }
     const info = infoOf(e, true);
     handle(tracker.up(e.pointerId, e.clientX, e.clientY, e.timeStamp), downTarget, info);
-    opts.onEnd?.();
+    notifyEndIfIdle();
   });
   el.addEventListener("pointercancel", (e) => {
     const a = endArb(e.pointerId);
-    if (a?.axis === "y") {
-      opts.onEnd?.();
+    if (a?.mode === "scroll") {
+      notifyEndIfIdle();
       return;
     }
     const info = infoOf(e, true);
     handle(tracker.cancel(e.pointerId), downTarget, { ...info, maxTravel: Infinity });
-    opts.onEnd?.();
+    notifyEndIfIdle();
   });
 }
 

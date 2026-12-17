@@ -331,7 +331,8 @@ html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-sc
 }
 html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-scroll {
   overflow-y: auto;
-  touch-action: pan-y;
+  overscroll-behavior-y: contain;
+  touch-action: none;
 }
 html body #app #arena :is(#card, #cardUnder).card .card-scroll::-webkit-scrollbar,
 html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-scroll::-webkit-scrollbar,

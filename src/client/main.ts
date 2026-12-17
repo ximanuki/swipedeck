@@ -1548,6 +1548,7 @@ bindPointer(
     },
     skip: (target) => !!target.closest(".card-media-strip, .cmp-slider, .cmp-pair-bar, [data-compare-surface], a[href], .card-links, button:not([data-tap]), [data-hold-confirm], .card-code-block summary, .card-code-block .code-pre"),
     arbitrate: (target) => (cardEl.dataset.overflow === "true" ? target.closest<HTMLElement>(".card-scroll") : null),
+    canSwipe: (dir) => !!edgesOf(state.current())[dir],
     onAxis: (axis) => {
       axisLock = axis;
     },
