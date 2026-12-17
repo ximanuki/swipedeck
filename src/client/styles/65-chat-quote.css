@@ -39,7 +39,8 @@ html[data-mode="light"] #agentDialog {
   /* Light sheets: the card is the brightest surface on a dimmed sheet. */
   --menu-bg: color-mix(in srgb, var(--chat-bg) 35%, #fff);
   --menu-edge: color-mix(in srgb, var(--ink-primary) 8%, transparent);
-  --menu-rule: color-mix(in srgb, var(--ink-primary) 12%, transparent);
+  /* The group hairline reads at about 1.6:1 on the light card (dark sheets: about 1.5:1). */
+  --menu-rule: color-mix(in srgb, var(--ink-primary) 22%, transparent);
   --menu-press: color-mix(in srgb, var(--ink-primary) 7%, transparent);
   --menu-scrim: rgb(12 14 20 / 34%);
   --menu-rim: 0px;
@@ -140,7 +141,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  min-width: 216px;
+  /* As wide as the longest row: the same air left of the icons as right of the longest words. */
   width: max-content;
   box-sizing: border-box;
   padding: 6px 0;
@@ -158,7 +159,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   box-shadow: var(--menu-shadow-strong);
 }
 
-/* Each row: icon on the left, words on the right, 50px tall with wide side margins. */
+/* Each row: icon on the left, words on the right, 50px tall with the same side margins. */
 #agentDialog .chat-msg-menu-item {
   position: relative;
   display: flex;
@@ -168,7 +169,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   min-width: 44px;
   min-height: 50px;
   margin: 0 6px;
-  padding: 0 28px 0 18px;
+  padding: 0 18px;
   border-radius: calc(14px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   background: transparent;

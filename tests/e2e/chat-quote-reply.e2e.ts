@@ -1433,9 +1433,16 @@ try {
         }
         assert(ls.menu.left >= ls.dialog.left && ls.menu.right <= ls.dialog.right, "A5 card inside the sheet " + d);
         assert(ls.menu.top >= ls.feedTop - 0.5 && ls.menu.bottom <= ls.below + 0.5, "A5 card between the header and the composer " + d);
-        // Top-aligned with the copy's edge, moved only as far as needed to stay one gap above the composer.
-        const cardTop = Math.max(ls.feedTop, Math.min(ls.box.top - ls.rim, ls.below - 6 - (ls.menu.bottom - ls.menu.top)));
-        assert(Math.abs(ls.menu.top - cardTop) <= 1 && ls.menu.bottom <= ls.below - 6 + 1, "A5 card top-aligned with the copy, moved only as far as the composer needs " + d);
+        // Top-aligned with the copy's edge, moved only as far as needed to keep the copy's own margin
+        // (16-18px and the rim) to the composer, or half the spare height when that is short: the air
+        // under the card matches the air over it.
+        const spare = ls.below - ls.feedTop - (ls.menu.bottom - ls.menu.top);
+        const edgeLo = Math.min(16 + ls.rim, spare / 2);
+        const edgeHi = Math.min(18 + ls.rim, spare / 2);
+        const gapBottom = ls.below - ls.menu.bottom;
+        const aligned = Math.abs(ls.menu.top - Math.max(ls.feedTop, ls.box.top - ls.rim)) <= 1;
+        assert(gapBottom >= edgeLo - 1, "A5 the card keeps the copy's margin to the composer (or splits the room evenly) " + d);
+        assert(aligned || gapBottom <= edgeHi + 1, "A5 card top-aligned with the copy, moved only as far as the composer needs " + d);
         assert(ls.box.top - ls.rim >= ls.feedTop - 0.5 && ls.box.bottom + ls.rim <= ls.below + 0.5, "A5 copy between the header and the composer " + d);
         assert.deepEqual(ls.radii, ls.bubbleRadii, "A5 copy keeps the bubble's corners " + d);
         assert.deepEqual(ls.holeRadii, ls.bubbleRadii, "A5 cut-out keeps the bubble's corners " + d);
@@ -1466,39 +1473,64 @@ try {
       // Too small even for a two-line copy: no copy, no cut-out; only the card, centred on the dim.
       await page.setViewportSize({ width: 852, height: 300 });
       await page.waitForTimeout(150);
-      // The compact card (44px rows) sits between the header's rule and the composer's frame; on a
-      // screen shorter still it scrolls inside itself, and the keyboard reaches its last row.
-      for (const [height, scrolls] of [[300, false], [250, true]] as const) {
+      // The compact card (44px rows) sits between the header's rule and the composer's frame. Taller
+      // than that room (a fourth row, or a shorter screen), it lies over the dimmed header and
+      // composer, 8px inside the sheet, every row shown. Taller than the sheet, it scrolls inside
+      // itself, cut through the middle of a row so the next one peeks out; the keyboard reaches the last.
+      for (const height of [300, 250, 200]) {
         await page.setViewportSize({ width: 852, height });
         await page.waitForTimeout(150);
-        for (const id of [LONG, M1, OWNER_OLD, SHORT_OK]) {
+        for (const id of [LONG, M1, OWNER_OLD, SHORT_OK, LINK_ONLY]) {
+          // At 852x200 the three-row card still fits in the sheet; the four rows of a lone link do not.
+          const scrolls = height === 200 && id === LINK_ONLY;
           await center(page, id);
           await openViaTrigger(page, id);
           await page.waitForTimeout(50);
+          // Before any scrolling: every row whole, or (scrolling) the last row shown cut near its middle.
+          const peek = await page.evaluate(() => {
+            const menu = document.getElementById("agentMsgMenu")!;
+            const m = menu.getBoundingClientRect();
+            const rows = Array.from(menu.querySelectorAll<HTMLElement>("[role=menuitem]")).map((el) => el.getBoundingClientRect());
+            const inner = { top: m.top + menu.clientTop, bottom: m.top + menu.clientTop + menu.clientHeight };
+            const cut = rows.filter((r) => r.top < inner.bottom - 0.5 && r.bottom > inner.bottom + 0.5);
+            return { rows: rows.length, whole: rows.filter((r) => r.top >= inner.top - 0.5 && r.bottom <= inner.bottom + 0.5).length,
+              cutShown: cut.length ? (inner.bottom - cut[0]!.top) / (cut[0]!.bottom - cut[0]!.top) : -1, inner };
+          });
           if (scrolls) {
             await page.keyboard.press("End");
             await page.waitForTimeout(50);
           }
           const ls = await sideways(rowSel(id));
-          const d = id + " 852x" + height + " " + JSON.stringify(ls);
+          const d = id + " 852x" + height + " " + JSON.stringify(ls) + " " + JSON.stringify(peek);
           assert(!ls.previewed && ls.coverHidden && ls.empty, "A5 only the card " + d);
           assert.equal(ls.side, "over", "A5 card over the dim " + d);
           assert(Math.abs((ls.menu.left + ls.menu.right) / 2 - (ls.dialog.left + ls.dialog.right) / 2) <= 1, "A5 card centred " + d);
           assert(ls.hole.right - ls.hole.left <= 0.5 && ls.hole.bottom - ls.hole.top <= 0.5, "A5 no cut-out " + d);
           assert(ls.compact && ls.itemH >= 44 - 0.5, "A5 compact card, rows still 44px " + d);
-          assert(ls.menu.top >= ls.feedTop - 0.5 && ls.menu.bottom <= ls.below + 0.5, "A5 card off the header's rule and the composer's frame " + d);
-          assert(Math.abs((ls.menu.top + ls.menu.bottom) / 2 - (ls.feedTop + ls.below) / 2) <= 1, "A5 card centred between them " + d);
+          const sheetTop = Math.max(ls.dialog.top, 0);
+          const sheetBottom = Math.min(ls.dialog.bottom, ls.vh);
+          const inBand = ls.menu.bottom - ls.menu.top <= ls.below - ls.feedTop - 4 + 0.5;
+          if (inBand) assert(ls.menu.top >= ls.feedTop - 0.5 && ls.menu.bottom <= ls.below + 0.5, "A5 card off the header's rule and the composer's frame " + d);
+          else assert(ls.menu.top >= sheetTop + 8 - 1 && ls.menu.bottom <= sheetBottom - 8 + 1, "A5 a taller card over the dimmed header and composer, inside the sheet " + d);
+          // Centred between the header's rule and the composer's frame, unless the sheet's edge stops it.
+          const clamped = !inBand && (Math.abs(ls.menu.top - (sheetTop + 8)) <= 1 || Math.abs(ls.menu.bottom - (sheetBottom - 8)) <= 1);
+          assert(clamped || Math.abs((ls.menu.top + ls.menu.bottom) / 2 - (ls.feedTop + ls.below) / 2) <= 1, "A5 card centred between them " + d);
+          if (id === LINK_ONLY) assert.equal(peek.rows, 4, "A5 four rows for a lone link " + d);
           if (scrolls) {
             assert(ls.scrollH > ls.clientH + 1, "A5 a card too tall scrolls " + d);
+            assert(peek.cutShown >= 0.3 && peek.cutShown <= 0.7, "A5 a scrolling card cuts a row near its middle (more rows follow) " + d);
             assert(ls.focusLast && ls.lastItem!.top >= ls.menu.top - 0.5 && ls.lastItem!.bottom <= ls.menu.bottom + 0.5, "A5 the last row scrolled into the card " + d);
-          } else assert(ls.scrollH <= ls.clientH + 1, "A5 the compact card fits whole " + d);
+          } else {
+            assert(ls.scrollH <= ls.clientH + 1, "A5 the compact card fits whole " + d);
+            assert.equal(peek.whole, peek.rows, "A5 every row shown " + d);
+          }
           await page.keyboard.press("Escape");
           await page.waitForTimeout(60);
           assert.equal(await page.evaluate(() => document.getElementById("agentMsgMenu")!.hasAttribute("data-compact") || !!document.getElementById("agentMsgMenu")!.style.maxHeight), false, "A5 compact cleared on close " + d);
         }
       }
       await page.setViewportSize({ width: 390, height: 852 });
-      pass("A5", "852x390: card beside the bubble (agent right, owner left), off the words, top-aligned (moved only for the composer); long copies from the first words using the height (cut between lines, last line faded, corners kept); short ones lifted in place, narrow ones ('OK', a lone link) at their own width; 852x300: compact card centred between header and composer; 852x250: it scrolls; release runs nothing");
+      pass("A5", "852x390: card beside the bubble (agent right, owner left), off the words, top-aligned (moved only for the composer); long copies from the first words using the height (cut between lines, last line faded, corners kept); short ones lifted in place, narrow ones ('OK', a lone link) at their own width; 852x300: compact card centred between header and composer, a fourth row over the dimmed header/composer with every row shown; 852x200: four rows scroll, a row cut through its middle; release runs nothing");
     }
     assert(landedOnCard > 0, "A1 at least one release landed on the card (the case that used to run an item) " + landedOnCard);
     await cdp.detach();
@@ -1740,7 +1772,7 @@ try {
   // =========================================================================
   const themes = [{ id: "standard", mode: "dark" }, { id: "standard", mode: "light" }, ...surfaces];
   assert.equal(themes.length, 16);
-  const table: string[] = ["| theme | menu text | menu text (overlap) | bar head | bar snippet | frame head | frame snippet | rule | ring | select | highlight | radius |", "|---|---|---|---|---|---|---|---|---|---|---|---|"];
+  const table: string[] = ["| theme | menu text | menu text (overlap) | sep | bar head | bar snippet | frame head | frame snippet | rule | ring | select | highlight | radius |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"];
   {
     const ctx = await newContext(browser, true);
     const page = await ctx.newPage();
@@ -1781,12 +1813,21 @@ try {
         menu.toggleAttribute("data-overlap", true);
         const overlapText = Math.min(...items.map((b) => contrast(b, getComputedStyle(b).color)));
         menu.toggleAttribute("data-overlap", false);
+        // The group hairline between Reply and Copy, and the side air of the card: the same left of
+        // the icons as right of the longest words.
+        const sepRow = menu.querySelector("[role=menuitem][data-action=reply] + [role=menuitem]")!;
+        const sep = contrast(sepRow, getComputedStyle(sepRow, "::before").backgroundColor);
+        const mr = menu.getBoundingClientRect();
+        const iconLeft = Math.max(...items.filter((b) => (b as HTMLElement).dataset.action !== "reply").map((b) => b.querySelector("svg")!.getBoundingClientRect().left - mr.left));
+        const wordsRight = Math.min(...items.map((b) => { const r = document.createRange(); r.selectNodeContents(b.querySelector("span")!); return mr.right - r.getBoundingClientRect().right; }));
         const frame = Array.from(document.querySelectorAll(".thread-line.out .thread-quote")).at(-1)!;
         const selectRow = q('#agentFeed .thread-line[data-msg-id="last-agent-01"] .thread-copy');
         const radiusOf = (sel: string) => getComputedStyle(q(sel)).borderTopLeftRadius;
         return {
           menuText,
           overlapText,
+          sep,
+          sideAir: [iconLeft, wordsRight],
           barHead: contrast(q("#agentReplyHead"), getComputedStyle(q("#agentReplyHead")).color),
           barSnippet: contrast(q("#agentReplySnippet"), getComputedStyle(q("#agentReplySnippet")).color),
           frameHead: contrast(frame.querySelector(".thread-quote-who")!, getComputedStyle(frame.querySelector(".thread-quote-who")!).color),
@@ -1805,6 +1846,9 @@ try {
       assert.equal(m.design, id, detail);
       for (const k of ["menuText", "overlapText", "barHead", "barSnippet", "frameHead", "frameSnippet"] as const) assert(m[k] >= 4.5, k + " " + detail);
       for (const k of ["rule", "ring", "select", "highlight"] as const) assert(m[k] >= 3, k + " " + detail);
+      // A visible hairline between the groups (it was about 1.28:1 on light cards).
+      assert(m.sep >= 1.4, "sep " + detail);
+      assert(Math.abs(m.sideAir[0]! - m.sideAir[1]!) <= 1.5, "side air " + detail);
       if (id === "eight" || id === "terminal") assert.deepEqual(m.radii, ["0px", "0px", "0px", "0px", "0px", "0px"], "I8 " + detail);
       {
         // Every theme: the sheet's edge goes under the one dim; the card lines up with the agent
@@ -1827,7 +1871,7 @@ try {
         await openViaTrigger(page, M1);
       }
       const f = (v: number) => v.toFixed(2);
-      table.push(`| ${label} | ${f(m.menuText)} | ${f(m.overlapText)} | ${f(m.barHead)} | ${f(m.barSnippet)} | ${f(m.frameHead)} | ${f(m.frameSnippet)} | ${f(m.rule)} | ${f(m.ring)} | ${f(m.select)} | ${f(m.highlight)} | ${m.radii.join(" ")} |`);
+      table.push(`| ${label} | ${f(m.menuText)} | ${f(m.overlapText)} | ${f(m.sep)} | ${f(m.barHead)} | ${f(m.barSnippet)} | ${f(m.frameHead)} | ${f(m.frameSnippet)} | ${f(m.rule)} | ${f(m.ring)} | ${f(m.select)} | ${f(m.highlight)} | ${m.radii.join(" ")} |`);
       // The selecting outline was only a contrast probe: keep it out of the shots.
       await page.evaluate(() => { delete (document.querySelector('#agentFeed .thread-line[data-msg-id="last-agent-01"]') as HTMLElement).dataset.selecting; });
       if (id === "terminal") await screenshot(page, "qr05-390-terminal-menu-bar.png");

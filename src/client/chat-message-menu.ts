@@ -31,6 +31,22 @@ const PREVIEW_INSET_MAX = 18;
 const CENTRED_GAP = 2;
 /** The compact card never gets shorter than one 44px row (plus its padding and border): it scrolls. */
 const CENTRED_MIN_HEIGHT = 52;
+/** A centred card taller than the room between the header and the composer may lie over them (both
+ *  dimmed), keeping this much air to the sheet's edges. */
+const SHEET_GAP = 8;
+
+/** The tallest height up to `room` that cuts the card through the middle of a row (never between two
+ *  rows), so a scrolling card always shows that more rows follow. */
+function peekHeight(menu: HTMLElement, room: number): number {
+  const rows = Array.from(menu.children).filter((el): el is HTMLElement => el instanceof HTMLElement && el.offsetHeight > 0);
+  let best = 0;
+  for (const el of rows) {
+    const mid = menu.clientTop + el.offsetTop + el.offsetHeight / 2;
+    if (mid <= room + 0.5) best = mid;
+    else break;
+  }
+  return Math.round(Math.max(Math.min(room, CENTRED_MIN_HEIGHT), best));
+}
 
 /**
  * Pure placement used by the menu and its unit tests. All rects share one coordinate space.
@@ -392,8 +408,10 @@ export function createMessageMenu(o: MessageMenuOptions) {
         const minWidth = px(bcs.paddingLeft) + px(bcs.paddingRight) + px(bcs.borderLeftWidth) + px(bcs.borderRightWidth) + PREVIEW_MIN_EM * px(bcs.fontSize);
         const narrowed = right - left < b.right - b.left - 0.5;
         menuOnly = (narrowed && right - left < minWidth) || limit < twoLines || !fitsBeside();
-        // The card's lowest top: one gap above the composer's frame.
-        cardTopMax = Math.max(view.top, below - MENU_GAP - size.height);
+        // The card's lowest top: the same air to the composer's frame as the copy keeps to the
+        // header (its side margin), or the room split evenly above and below when that is short.
+        const edge = Math.min(inset + rim, Math.max(0, (below - view.top - size.height) / 2));
+        cardTopMax = Math.max(view.top, below - edge - size.height);
       }
       if (!menuOnly) {
         // The copy is laid out first, then cut on its own lines: Markdown blocks, quote frames and
@@ -453,15 +471,21 @@ export function createMessageMenu(o: MessageMenuOptions) {
     let placed: MenuPlacement;
     if (menuOnly) {
       // Compact rows (44px, the tap-target floor) and tighter padding, centred between the header's
-      // rule and the composer's frame; still too tall, the card scrolls inside itself.
+      // rule and the composer's frame. Taller than that room, it lies over them too (both dimmed) so
+      // every row shows; taller than the sheet, it scrolls inside itself, cut through the middle of a
+      // row so the next one peeks out and the rest reads as more.
       menu.toggleAttribute("data-compact", true);
-      menu.style.maxHeight = Math.max(CENTRED_MIN_HEIGHT, below - view.top - 2 * CENTRED_GAP) + "px";
+      const sheet = bounds.bottom - bounds.top - 2 * SHEET_GAP;
+      if (menu.offsetHeight > sheet + 0.5) menu.style.maxHeight = peekHeight(menu, Math.max(CENTRED_MIN_HEIGHT, sheet)) + "px";
       size.width = menu.offsetWidth;
       size.height = menu.offsetHeight;
+      const band = below - view.top - 2 * CENTRED_GAP;
       const top = (view.top + below - size.height) / 2;
+      const lo = size.height <= band + 0.5 ? view.top + CENTRED_GAP : bounds.top + SHEET_GAP;
+      const hi = size.height <= band + 0.5 ? below - CENTRED_GAP - size.height : bounds.bottom - SHEET_GAP - size.height;
       placed = {
         left: (bounds.left + bounds.right - size.width) / 2,
-        top: Math.round(Math.max(bounds.top, Math.min(top, bounds.bottom - size.height))),
+        top: Math.round(Math.max(lo, Math.min(top, hi))),
         side: "over",
       };
       // Nothing is cut out of the dim: a point at the card's centre casts it over the whole sheet.
