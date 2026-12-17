@@ -99,6 +99,7 @@ import {
   type AttachmentResolver,
 } from "./chat-attachments";
 import { ChatLog } from "./chat-log";
+import { repairReplyTimes } from "./chat-reply-repair";
 import { ChatReadStore, ChatUnreadService } from "./chat-unread";
 import { PdfRenderer } from "./pdf-render";
 import { enrichRailBots, RAIL_AVATAR_ID_RE, RAIL_AVATAR_MAX_BYTES, RAIL_PREFS_MAX_BYTES, RailPrefsStore } from "./rail-prefs";
@@ -681,7 +682,16 @@ export function createApp(opts: AppOptions = {}): App {
     return { ...result, awaitingReceipt: true, message: "回答を保存しました" };
   }
   // A distinct, bounded log. Answer-only APIs and demo servers cannot dispatch a message.
-  const messageLog = new ChatLog(!demoMode && liveEnabled && history.path ? history.path + ".messages" : null);
+  const messageLogPath = !demoMode && liveEnabled && history.path ? history.path + ".messages" : null;
+  const messageLog = new ChatLog(messageLogPath);
+  // Replies placed hours after the bot said them were once dated by the read (#406): date them back,
+  // after keeping a copy of the ledger. A failure leaves the ledger as it was.
+  try {
+    const repaired = messageLogPath ? repairReplyTimes(messageLog, messageLogPath) : null;
+    if (repaired) console.log(`[chat] dated ${repaired.fixes.length} reply bubble(s) back; backup ${repaired.backup}`);
+  } catch (err) {
+    console.error("[chat] reply time repair skipped:", err instanceof Error ? err.message : String(err));
+  }
   const botReplyAttachments =
     !demoMode && liveEnabled
       ? new BotReplyAttachmentRegistry(policy, { maxEntries: opts.botReplyAttachmentsMaxEntries })
