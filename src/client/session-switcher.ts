@@ -1,0 +1,712 @@
+// Option 1 + Destination Bar conversation switcher for #agentDialog.
+// Strictly DOM-only (createElement / textContent / bundled Lucide icons — zero innerHTML).
+
+import type { ChatChannel } from "../shared/agent-chat";
+import type { ChatUnreadSummary } from "../shared/chat-unread";
+import { resolveAgentDisplayName } from "./avatars";
+import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
+import { copyText } from "./clipboard";
+import { t } from "./i18n";
+import { icon } from "./icons";
+import {
+  buildSessionSwitcherModel,
+  formatSessionTime,
+  type SessionSwitcherModel,
+  type SessionViewItem,
+} from "./session-switcher-model";
+
+const LONG_PRESS_MS = 420;
+const LONG_PRESS_SLOP_PX = 10;
+
+export interface SessionSwitcherElements {
+  destBar: HTMLElement;
+  destBtn: HTMLButtonElement;
+  nextUnreadBtn: HTMLButtonElement;
+  sheet: HTMLDialogElement;
+  sheetTitle: HTMLElement;
+  sheetSub: HTMLElement;
+  sheetClose: HTMLButtonElement;
+  sheetList: HTMLElement;
+}
+
+export interface SessionSelectContext {
+  fromNextUnread: boolean;
+  unreadCount: number;
+}
+
+export interface SessionSwitcherOptions {
+  els: SessionSwitcherElements;
+  onSelect: (channelKey: string, ctx: SessionSelectContext) => void;
+  onToast?: (message: string) => void;
+  onBeforeOpen?: () => void;
+  haptic?: () => void;
+}
+
+export interface SessionSwitcherRenderState {
+  agent: string;
+  channels: readonly ChatChannel[];
+  selectedKey?: string;
+  threadWorking?: boolean;
+  unreadSummary?: ChatUnreadSummary;
+  visible: boolean;
+  loading?: boolean;
+}
+
+export interface SessionSwitcherController {
+  render: (state: SessionSwitcherRenderState) => void;
+  hide: () => void;
+  open: (viaKeyboard?: boolean) => void;
+  close: (restoreFocus?: boolean) => void;
+  isOpen: () => boolean;
+}
+
+export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwitcherController {
+  const { els } = opts;
+  let lastState: SessionSwitcherRenderState | null = null;
+  let model: SessionSwitcherModel | null = null;
+  let closedExpanded = false;
+  let activePopKey: string | null = null;
+  let popReturnBtn: HTMLButtonElement | null = null;
+  let popDim: HTMLDivElement | null = null;
+  let popCard: HTMLDivElement | null = null;
+  let swallowClickUntil = 0;
+  let ignoreScrollUntil = 0;
+
+  interface LongPressState {
+    pointerId: number;
+    x: number;
+    y: number;
+    key: string;
+    btn: HTMLButtonElement;
+    timer: number;
+  }
+  let longPress: LongPressState | null = null;
+
+  const findConnectedRow = (key: string): HTMLButtonElement | null =>
+    Array.from(els.sheetList.querySelectorAll<HTMLButtonElement>(".cs-row")).find(
+      (b) => b.dataset.channelKey === key && b.isConnected,
+    ) ?? null;
+
+  const cancelLongPress = () => {
+    if (!longPress) return;
+    clearTimeout(longPress.timer);
+    longPress = null;
+  };
+
+  const closePopover = (restoreFocus = false) => {
+    cancelLongPress();
+    if (popDim) {
+      popDim.remove();
+      popDim = null;
+    }
+    if (popCard) {
+      popCard.remove();
+      popCard = null;
+    }
+    const prevKey = activePopKey;
+    activePopKey = null;
+    if (prevKey) {
+      for (const row of Array.from(els.sheetList.querySelectorAll<HTMLElement>(".cs-row.is-pressed"))) {
+        row.classList.remove("is-pressed");
+      }
+    }
+    const target = popReturnBtn;
+    popReturnBtn = null;
+    if (restoreFocus && target && target.isConnected && typeof target.focus === "function") {
+      target.focus({ preventScroll: true });
+    }
+  };
+
+  const close = (restoreFocus = false) => {
+    closePopover(false);
+    swallowClickUntil = 0;
+    if (els.sheet.open) els.sheet.close();
+    els.destBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus && !els.destBar.hidden && typeof els.destBtn.focus === "function") {
+      els.destBtn.focus({ preventScroll: true });
+    }
+  };
+
+  const selectChannel = (item: SessionViewItem, fromNextUnread: boolean) => {
+    close(false);
+    opts.onSelect(item.channel.key, { fromNextUnread, unreadCount: item.unreadCount });
+  };
+
+  const openPopover = (item: SessionViewItem, rowBtn: HTMLButtonElement): boolean => {
+    if (!els.sheet.open) return false;
+    const liveBtn = rowBtn.isConnected ? rowBtn : findConnectedRow(item.channel.key);
+    if (!liveBtn) return false;
+    const liveItem = model?.byKey.get(item.channel.key) ?? item;
+    closePopover(false);
+    activePopKey = liveItem.channel.key;
+    popReturnBtn = liveBtn;
+    liveBtn.classList.add("is-pressed");
+
+    const dim = document.createElement("div");
+    dim.className = "cs-dim";
+    dim.setAttribute("data-testid", "session-title-dim");
+    dim.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (performance.now() < swallowClickUntil) return;
+      closePopover(true);
+    });
+
+    const pop = document.createElement("div");
+    pop.className = "cs-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", t("chat.switcher.originalTitle"));
+    pop.setAttribute("data-testid", "session-title-popover");
+
+    const small = document.createElement("small");
+    small.textContent = t("chat.switcher.originalTitle");
+
+    const p = document.createElement("p");
+    p.setAttribute("data-testid", "session-title-full");
+    p.textContent = liveItem.short.fullTitle;
+
+    const acts = document.createElement("div");
+    acts.className = "cs-pop-acts";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.setAttribute("data-testid", "session-title-copy");
+    copyBtn.append(icon("copy"), document.createTextNode(t("chat.switcher.copyTitle")));
+    copyBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void copyText(liveItem.short.fullTitle).then((ok) => {
+        opts.onToast?.(t(ok ? "chat.quote.copied" : "chat.quote.copyFailed"));
+      });
+      closePopover(true);
+    });
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "is-main";
+    openBtn.setAttribute("data-testid", "session-title-open");
+    openBtn.append(icon("swipeRight"), document.createTextNode(t("chat.switcher.openConv")));
+    openBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      selectChannel(liveItem, false);
+    });
+
+    acts.append(copyBtn, openBtn);
+    pop.append(small, p, acts);
+    els.sheet.append(dim, pop);
+    popDim = dim;
+    popCard = pop;
+
+    // Position right below the pressed row, flipping above if it would clip the bottom of the sheet.
+    // Clamp both lower and upper bounds so the popover can never render off-screen.
+    const box = els.sheet.getBoundingClientRect();
+    const rb = liveBtn.getBoundingClientRect();
+    const popH = pop.offsetHeight || 136;
+    const minTop = 12;
+    const maxTop = Math.max(minTop, box.height - popH - 12);
+    const belowTop = rb.bottom - box.top + 6;
+    let top: number;
+    if (belowTop >= minTop && belowTop <= maxTop) {
+      top = belowTop;
+    } else {
+      const aboveTop = rb.top - box.top - popH - 6;
+      top = Math.max(minTop, Math.min(aboveTop, maxTop));
+    }
+    pop.style.top = `${Math.round(top)}px`;
+    opts.haptic?.();
+    if (typeof openBtn.focus === "function") openBtn.focus({ preventScroll: true });
+    return true;
+  };
+
+  const buildRow = (item: SessionViewItem, now: number): HTMLButtonElement => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = [
+      "cs-row",
+      item.isCurrent ? "is-current" : "",
+      item.unreadCount > 0 ? "is-unread" : "",
+      item.isClosed ? "is-closed" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    btn.dataset.channelKey = item.channel.key;
+    btn.setAttribute("data-testid", "session-row");
+    if (item.isCurrent) btn.setAttribute("aria-current", "true");
+    btn.title = item.short.fullTitle;
+
+    const ariaParts = [item.short.title];
+    if (item.unreadCount > 0) ariaParts.push(t("chat.switcher.rowUnreadAria", { n: item.unreadCount }));
+    if (item.working) ariaParts.push(t("chat.switcher.working"));
+    if (item.isClosed) ariaParts.push(t("chat.switcher.closedTag"));
+    else if (item.channel.state === "paused") ariaParts.push(t("rail.status.paused"));
+    btn.setAttribute("aria-label", ariaParts.join(" · "));
+
+    // Left status indicator slot (18px fixed column)
+    const sig = document.createElement("span");
+    sig.className = "cs-sig";
+    sig.setAttribute("aria-hidden", "true");
+    if (item.channel.home) {
+      const homeIco = icon("home");
+      homeIco.classList.add("home");
+      sig.appendChild(homeIco);
+    } else if (item.working) {
+      const ring = document.createElement("i");
+      ring.className = "ring";
+      sig.appendChild(ring);
+    } else if (item.unreadCount > 0) {
+      const dot = document.createElement("i");
+      dot.className = "dot";
+      sig.appendChild(dot);
+    }
+
+    // Right 2-line column
+    const main = document.createElement("span");
+    main.className = "cs-main";
+
+    const l1 = document.createElement("span");
+    l1.className = "cs-l1";
+    const titleEl = document.createElement("span");
+    titleEl.className = "cs-title";
+    titleEl.textContent = item.short.title;
+    l1.appendChild(titleEl);
+
+    const timeStr = formatSessionTime(item.activityAt, now, {
+      now: t("chat.switcher.timeNow"),
+      min: (n) => t("chat.switcher.timeMin", { n }),
+      yesterday: t("chat.switcher.timeYesterday"),
+      day: (n) => t("chat.switcher.timeDay", { n }),
+    });
+    if (timeStr) {
+      const timeEl = document.createElement("time");
+      timeEl.className = "cs-time";
+      timeEl.textContent = timeStr;
+      l1.appendChild(timeEl);
+    }
+    main.appendChild(l1);
+
+    const snippet = item.channel.lastSnippet ?? "";
+    const hasStateTag = item.isClosed || item.channel.state === "paused";
+    const hasLine2 = Boolean(item.rowBadge || item.working || hasStateTag || snippet || item.unreadCount > 0);
+    if (hasLine2) {
+      const l2 = document.createElement("span");
+      l2.className = "cs-l2";
+      if (item.rowBadge) {
+        const tagEl = document.createElement("span");
+        tagEl.className = "cs-tag";
+        tagEl.textContent = item.rowBadge;
+        l2.appendChild(tagEl);
+      }
+      if (item.working) {
+        const workEl = document.createElement("span");
+        workEl.className = "cs-work";
+        workEl.textContent = t("chat.switcher.working");
+        l2.appendChild(workEl);
+      } else if (item.isClosed) {
+        const closedEl = document.createElement("span");
+        closedEl.className = "cs-state";
+        closedEl.textContent = t("chat.switcher.closedTag");
+        l2.appendChild(closedEl);
+      } else if (item.channel.state === "paused") {
+        const pausedEl = document.createElement("span");
+        pausedEl.className = "cs-state";
+        pausedEl.textContent = t("rail.status.paused");
+        l2.appendChild(pausedEl);
+      }
+      if (snippet) {
+        const snipEl = document.createElement("span");
+        snipEl.className = "cs-snip";
+        snipEl.textContent = snippet;
+        l2.appendChild(snipEl);
+      } else {
+        const spacer = document.createElement("span");
+        spacer.className = "cs-snip";
+        l2.appendChild(spacer);
+      }
+      if (item.unreadCount > 0) {
+        const countEl = document.createElement("span");
+        countEl.className = "cs-count";
+        countEl.setAttribute("data-testid", "session-row-unread");
+        countEl.textContent = String(item.unreadCount);
+        l2.appendChild(countEl);
+      }
+      main.appendChild(l2);
+    }
+
+    btn.append(sig, main);
+
+    // Touch / pen long-press for full original title (never interferes with scrolling or quick taps)
+    btn.addEventListener("pointerdown", (event) => {
+      if (!activePopKey) swallowClickUntil = 0;
+      if (event.pointerType === "mouse" || !event.isPrimary || event.button !== 0) return;
+      cancelLongPress();
+      const pointerId = event.pointerId;
+      const x = event.clientX;
+      const y = event.clientY;
+      const timer = window.setTimeout(() => {
+        if (!longPress || longPress.pointerId !== pointerId) return;
+        const current = longPress;
+        longPress = null;
+        const liveItem = model?.byKey.get(current.key) ?? item;
+        if (openPopover(liveItem, current.btn)) {
+          swallowClickUntil = performance.now() + 700;
+        }
+      }, LONG_PRESS_MS);
+      longPress = { pointerId, x, y, key: item.channel.key, btn, timer };
+    });
+    btn.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      cancelLongPress();
+      openPopover(item, btn);
+    });
+    btn.addEventListener("click", (event) => {
+      if (event.detail !== 0 && performance.now() < swallowClickUntil) {
+        swallowClickUntil = 0;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (activePopKey) return;
+      selectChannel(item, false);
+    });
+
+    return btn;
+  };
+
+  const paintSheet = () => {
+    if (!model || !lastState) return;
+    const prevScrollTop = els.sheetList.scrollTop;
+    const focusedKey =
+      document.activeElement instanceof HTMLElement ? document.activeElement.dataset.channelKey : undefined;
+    const displayAgent = resolveAgentDisplayName(lastState.agent);
+    els.sheetTitle.textContent = t("chat.switcher.title");
+    els.sheetSub.textContent =
+      model.openUnreadConvs > 0
+        ? t("chat.switcher.subOpenUnread", {
+            agent: displayAgent,
+            open: model.openCount,
+            unread: model.openUnreadConvs,
+          })
+        : t("chat.switcher.subOpen", {
+            agent: displayAgent,
+            open: model.openCount,
+          });
+    els.sheetClose.setAttribute("aria-label", t("drawer.close"));
+
+    const now = Date.now();
+    const frag = document.createDocumentFragment();
+    if (model.home) {
+      frag.appendChild(buildRow(model.home, now));
+    }
+    if (model.recent.length > 0) {
+      const label = document.createElement("div");
+      label.className = "cs-label";
+      const span = document.createElement("span");
+      span.textContent = t("chat.switcher.sortRecent");
+      label.appendChild(span);
+      frag.appendChild(label);
+      for (const item of model.recent) {
+        frag.appendChild(buildRow(item, now));
+      }
+    }
+    if (model.closed.length > 0) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "cs-closed";
+      toggle.setAttribute("data-testid", "session-closed-toggle");
+      toggle.setAttribute("aria-expanded", String(closedExpanded));
+      toggle.setAttribute("aria-controls", "agentSessionClosedList");
+      const archIco = icon("archive");
+      const labelText = document.createTextNode(t("chat.switcher.closedToggle"));
+      const countSpan = document.createElement("span");
+      countSpan.className = "cs-n";
+      countSpan.textContent = String(model.closed.length);
+      const chev = icon("down");
+      chev.classList.add("cs-chev");
+      toggle.append(archIco, labelText, countSpan, chev);
+
+      const list = document.createElement("div");
+      list.className = "cs-closed-list";
+      list.id = "agentSessionClosedList";
+      list.setAttribute("data-testid", "session-closed-list");
+      list.hidden = !closedExpanded;
+      for (const item of model.closed) {
+        list.appendChild(buildRow(item, now));
+      }
+
+      toggle.addEventListener("click", () => {
+        closedExpanded = !closedExpanded;
+        toggle.setAttribute("aria-expanded", String(closedExpanded));
+        list.hidden = !closedExpanded;
+      });
+      frag.append(toggle, list);
+    }
+
+    if (prevScrollTop > 0) ignoreScrollUntil = performance.now() + 120;
+    els.sheetList.replaceChildren(frag);
+    if (prevScrollTop > 0 && els.sheetList.scrollTop !== prevScrollTop) {
+      els.sheetList.scrollTop = prevScrollTop;
+    }
+    if (activePopKey) {
+      const nextPopRow = model.byKey.has(activePopKey) ? findConnectedRow(activePopKey) : null;
+      if (!nextPopRow) {
+        closePopover(false);
+      } else {
+        nextPopRow.classList.add("is-pressed");
+        popReturnBtn = nextPopRow;
+      }
+    }
+    if (longPress) {
+      const nextPressRow = findConnectedRow(longPress.key);
+      if (nextPressRow) {
+        longPress.btn = nextPressRow;
+      } else {
+        cancelLongPress();
+      }
+    }
+    if (focusedKey && !activePopKey && els.sheet.open) {
+      const nextFocus = findConnectedRow(focusedKey);
+      if (nextFocus && typeof nextFocus.focus === "function") nextFocus.focus({ preventScroll: true });
+    }
+  };
+
+  const paintDestBar = () => {
+    if (!lastState || !lastState.visible || lastState.loading || !model || lastState.channels.length === 0) {
+      els.destBar.hidden = true;
+      return;
+    }
+    els.destBar.hidden = false;
+    const cur = model.current;
+    const titleText = cur ? cur.short.title : t("chat.choose");
+    const fullTitle = cur ? cur.short.fullTitle : titleText;
+
+    els.destBtn.dataset.channelKey = cur?.channel.key ?? "";
+    els.destBtn.setAttribute("aria-label", t("chat.switcher.destAria", { title: titleText }));
+    els.destBtn.setAttribute("aria-expanded", String(els.sheet.open));
+    els.destBtn.title = fullTitle;
+
+    const col = document.createElement("span");
+    col.className = "cs-dcol";
+
+    const topLine = document.createElement("span");
+    topLine.className = "cs-to";
+    topLine.append(document.createTextNode(t("chat.switcher.destLabel")));
+    if (cur?.working) {
+      const sep = document.createElement("span");
+      sep.className = "cs-dot-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "·";
+      const work = document.createElement("span");
+      work.className = "cs-work cs-work-s";
+      work.setAttribute("data-testid", "agent-dest-working");
+      work.textContent = t("chat.switcher.working");
+      topLine.append(sep, work);
+    } else if (cur?.isClosed) {
+      const sep = document.createElement("span");
+      sep.className = "cs-dot-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "·";
+      const st = document.createElement("span");
+      st.className = "cs-state-s";
+      st.textContent = t("chat.switcher.closedTag");
+      topLine.append(sep, st);
+    } else if (cur?.channel.state === "paused") {
+      const sep = document.createElement("span");
+      sep.className = "cs-dot-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "·";
+      const st = document.createElement("span");
+      st.className = "cs-state-s";
+      st.textContent = t("rail.status.paused");
+      topLine.append(sep, st);
+    }
+
+    const nameLine = document.createElement("span");
+    nameLine.className = "cs-dn";
+    nameLine.id = "agentDestTitle";
+    nameLine.setAttribute("data-testid", "agent-dest-title");
+    if (cur?.destTag) {
+      const tag = document.createElement("span");
+      tag.className = "cs-dtag";
+      tag.textContent = cur.destTag;
+      nameLine.appendChild(tag);
+    }
+    nameLine.append(document.createTextNode(titleText));
+    col.append(topLine, nameLine);
+
+    els.destBtn.replaceChildren(col, icon("down"));
+
+    // Right button: "新着の会話 N →" (only when >= 1 OTHER conversation has unread replies)
+    const unreadOthers = model.unreadOthers;
+    if (unreadOthers.length > 0) {
+      const next = unreadOthers[0]!;
+      els.nextUnreadBtn.hidden = false;
+      els.nextUnreadBtn.dataset.nextKey = next.channel.key;
+      els.nextUnreadBtn.setAttribute(
+        "aria-label",
+        t("chat.switcher.nextUnreadAria", { title: next.short.title, n: unreadOthers.length }),
+      );
+      const countEl = document.createElement("span");
+      countEl.className = "cs-count";
+      countEl.setAttribute("data-testid", "agent-next-unread-count");
+      countEl.textContent = String(unreadOthers.length);
+      els.nextUnreadBtn.replaceChildren(
+        document.createTextNode(t("chat.switcher.nextUnread")),
+        countEl,
+        icon("swipeRight"),
+      );
+    } else {
+      els.nextUnreadBtn.hidden = true;
+      delete els.nextUnreadBtn.dataset.nextKey;
+      els.nextUnreadBtn.replaceChildren();
+    }
+  };
+
+  const open = (viaKeyboard = false) => {
+    if (!model || !lastState || lastState.channels.length === 0) return;
+    opts.onBeforeOpen?.();
+    closePopover(false);
+    closedExpanded = Boolean(model.current?.isClosed || model.openCount === 0);
+    paintSheet();
+    markBackdropOpened(els.sheet);
+    if (!els.sheet.open) els.sheet.showModal();
+    els.destBtn.setAttribute("aria-expanded", "true");
+    if (viaKeyboard) {
+      const target =
+        els.sheetList.querySelector<HTMLButtonElement>(".cs-row.is-current") ??
+        els.sheetList.querySelector<HTMLButtonElement>(".cs-row") ??
+        els.sheetClose;
+      if (target && typeof target.focus === "function") target.focus({ preventScroll: true });
+    } else if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
+  const render = (state: SessionSwitcherRenderState) => {
+    lastState = state;
+    model = buildSessionSwitcherModel({
+      channels: state.channels,
+      agent: state.agent,
+      selectedKey: state.selectedKey,
+      threadWorking: state.threadWorking,
+      unreadSummary: state.unreadSummary,
+      fallbackHome: t("chat.home"),
+      fallbackDefault: t("chat.messages"),
+    });
+    paintDestBar();
+    if (els.sheet.open) {
+      if (!state.visible || state.channels.length === 0) close(false);
+      else paintSheet();
+    }
+  };
+
+  const hide = () => {
+    lastState = null;
+    model = null;
+    els.destBar.hidden = true;
+    els.nextUnreadBtn.hidden = true;
+    close(false);
+  };
+
+  // Wire events once
+  els.destBtn.addEventListener("click", (event) => {
+    open(event.detail === 0);
+  });
+
+  els.nextUnreadBtn.addEventListener("click", () => {
+    const next = model?.unreadOthers[0];
+    if (!next) return;
+    selectChannel(next, true);
+  });
+
+  els.sheetClose.addEventListener("click", () => close(true));
+  bindBackdropDismiss(els.sheet, () => close(true));
+
+  els.sheetList.addEventListener(
+    "scroll",
+    () => {
+      if (performance.now() < ignoreScrollUntil) return;
+      cancelLongPress();
+    },
+    { passive: true },
+  );
+  // Track pointer movement/release at window level so a background poll replacing `.cs-row` mid-hold
+  // can never strand a pending long-press timer.
+  window.addEventListener("pointermove", (event) => {
+    if (!longPress || longPress.pointerId !== event.pointerId) return;
+    if (Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > LONG_PRESS_SLOP_PX) {
+      cancelLongPress();
+    }
+  });
+  window.addEventListener("pointerup", (event) => {
+    if (longPress?.pointerId === event.pointerId) cancelLongPress();
+  });
+  window.addEventListener("pointercancel", (event) => {
+    if (longPress?.pointerId === event.pointerId) cancelLongPress();
+  });
+
+  els.sheet.addEventListener("cancel", (event) => {
+    if (activePopKey) {
+      event.preventDefault();
+      closePopover(true);
+      return;
+    }
+    els.destBtn.setAttribute("aria-expanded", "false");
+    // Let native cancel close the sheet, then return focus to the destination pill.
+    queueMicrotask(() => {
+      if (!els.sheet.open && !els.destBar.hidden && typeof els.destBtn.focus === "function") {
+        els.destBtn.focus({ preventScroll: true });
+      }
+    });
+  });
+
+  els.sheet.addEventListener("close", () => {
+    closePopover(false);
+    els.destBtn.setAttribute("aria-expanded", "false");
+  });
+
+  els.sheet.addEventListener("keydown", (event) => {
+    if (activePopKey) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closePopover(true);
+      }
+      return;
+    }
+    const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+    if (
+      active?.classList.contains("cs-row") &&
+      (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey) || event.key === "i")
+    ) {
+      const key = active.dataset.channelKey;
+      const item = key ? model?.byKey.get(key) : undefined;
+      if (item) {
+        event.preventDefault();
+        openPopover(item, active);
+      }
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const focusables = Array.from(
+      els.sheetList.querySelectorAll<HTMLButtonElement>(".cs-row, .cs-closed"),
+    ).filter((el) => !el.closest("[hidden]"));
+    if (!focusables.length) return;
+    event.preventDefault();
+    const curIdx = active ? focusables.indexOf(active) : -1;
+    let nextIdx = 0;
+    if (event.key === "ArrowDown") nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % focusables.length;
+    else if (event.key === "ArrowUp") nextIdx = curIdx <= 0 ? focusables.length - 1 : curIdx - 1;
+    else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = focusables.length - 1;
+    focusables[nextIdx]?.focus();
+  });
+
+  return {
+    render,
+    hide,
+    open,
+    close,
+    isOpen: () => els.sheet.open,
+  };
+}

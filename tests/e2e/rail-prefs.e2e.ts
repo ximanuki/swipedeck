@@ -708,11 +708,11 @@ try {
     draftDisabled: (document.getElementById("agentDraft") as HTMLTextAreaElement).disabled,
     sendDisabled: (document.getElementById("agentSend") as HTMLButtonElement).disabled,
     status: document.getElementById("agentStatus")?.textContent ?? "",
-    title: document.getElementById("agentChannelTitle")?.textContent ?? "",
+    queue: document.getElementById("agentQueue")?.textContent ?? "",
   }));
   expect(offlineCheck.name === "Code Reviewer" && offlineCheck.avatarKind === "custom", `Offline dialog must show custom name & avatar: ${JSON.stringify(offlineCheck)}`);
   expect(offlineCheck.draftDisabled && offlineCheck.sendDisabled, `Offline dialog composer must be disabled: ${JSON.stringify(offlineCheck)}`);
-  expect(offlineCheck.title.includes("オフライン") && offlineCheck.status.includes("オフライン"), `Unexpected offline text: ${JSON.stringify(offlineCheck)}`);
+  expect(offlineCheck.queue.includes("オフライン") && offlineCheck.status.includes("オフライン"), `Unexpected offline text: ${JSON.stringify(offlineCheck)}`);
   await assertZeroExternalLabels(page, "offline dialog JA");
   await captureShot(page, "rp05-offline-dialog-light.png");
   await page.locator("#agentClose").tap();

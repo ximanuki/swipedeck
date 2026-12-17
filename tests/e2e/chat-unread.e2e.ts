@@ -522,26 +522,23 @@ async function main(): Promise<void> {
     });
     await sleep(120);
 
-    // 2. Tap AtlasBot directly on the Bot rail -> auto-opens latest unread ("デザイン確認") + shows multi-session `●` dot for Home
+    // 2. Tap AtlasBot directly on the Bot rail -> auto-opens latest unread ("デザイン確認") + shows right-side "新着の会話 1 →" button for Home
     await page.locator('[data-testid="bot-led-AtlasBot"]').tap();
     await page.waitForSelector("#agentDialog[open]");
     await page.getByText("モバイル余白とヘッダー配置の調整を完了しました。", { exact: true }).waitFor();
-    await page.waitForSelector('[data-testid="agent-channel-unread-dot"]:not([hidden])');
+    await page.waitForSelector('[data-testid="agent-next-unread-btn"]:not([hidden])');
     await sleep(120);
 
     const multiDotCheck = await page.evaluate(() => {
-      const title = document.getElementById("agentChannelTitle")?.textContent ?? "";
-      const dot = document.getElementById("agentChannelUnreadDot")!;
-      const opts = [...document.querySelectorAll<HTMLOptionElement>("#agentChannel option")].map((o) => ({
-        value: o.value,
-        text: o.textContent ?? "",
-      }));
-      return { title, dotHidden: dot.hidden, dotRect: dot.getBoundingClientRect(), opts };
+      const title = document.getElementById("agentDestTitle")?.textContent ?? "";
+      const nextBtn = document.querySelector<HTMLElement>('[data-testid="agent-next-unread-btn"]')!;
+      const countText = document.querySelector<HTMLElement>('[data-testid="agent-next-unread-count"]')?.textContent ?? "";
+      return { title, nextHidden: nextBtn.hidden, nextRect: nextBtn.getBoundingClientRect(), countText };
     });
     assert.equal(multiDotCheck.title, "デザイン確認", "rail tap must open latest unread session");
-    assert.equal(multiDotCheck.dotHidden, false, "multi-session unread dot must be visible while Home is unread");
-    assert.ok(multiDotCheck.dotRect.width >= 6 && multiDotCheck.dotRect.height >= 6);
-    assert.ok(multiDotCheck.opts.some((o) => o.text.startsWith("● ") && o.text.includes("Home")));
+    assert.equal(multiDotCheck.nextHidden, false, "next-unread button must be visible while Home is unread");
+    assert.equal(multiDotCheck.countText, "1", "next-unread count must reflect 1 other unread conversation");
+    assert.ok(multiDotCheck.nextRect.height >= 44, "next-unread button must be >= 44px tall");
 
     const p3 = join(SHOTS, "cui03-multi-session-dot-mobile-light.png");
     assert.deepEqual(saveCleanPng(p3, await page.screenshot({ type: "png" })), { width: 786, height: 1704 });
@@ -549,13 +546,12 @@ async function main(): Promise<void> {
     assert.ok(red3 <= 0.005, `cui03 Signal-Red ${(red3 * 100).toFixed(3)}% > 0.50%`);
     redRatios["cui03"] = `${(red3 * 100).toFixed(3)}%`;
 
-    // 3. Switch to Home session -> marks Home read -> `●` dot and rail speech-bubble both disappear
-    await page.locator("#agentChannel").selectOption(homeCh.key);
+    // 3. Tap "新着の会話 1 →" -> jumps to Home, marks Home read -> next-unread button and rail speech-bubble both disappear
+    await page.locator('[data-testid="agent-next-unread-btn"]').tap();
     await page.getByText("ホーム側の監視設定は問題なく稼働中です。", { exact: true }).waitFor();
-    await page.waitForSelector('[data-testid="agent-channel-unread-dot"][hidden]', { state: "hidden" });
+    await page.waitForSelector('[data-testid="agent-next-unread-btn"][hidden]', { state: "hidden" });
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="bot-unread-badge"]').length === 0);
-    const optsAfterRead = await page.locator("#agentChannel option").allTextContents();
-    assert.ok(optsAfterRead.every((o) => !o.startsWith("● ")));
+    assert.equal(await page.locator("#agentDestTitle").textContent(), "Home");
 
     await page.locator("#agentClose").tap();
     await page.waitForSelector("#agentDialog", { state: "hidden" });
@@ -598,7 +594,7 @@ async function main(): Promise<void> {
     const unreadAfterSwitch = await page.evaluate(async () => (await (await fetch("/api/agent/unread?sync=0")).json()).totalUnread as number);
     assert.equal(unreadAfterSwitch, 0, "switching from History to Messages must immediately mark read with fresh timestamp");
     assert.ok(Date.now() - switchT0 < 2_500, "Messages tab recovery must not wait for 3s poll");
-    assert.equal(await page.locator('[data-testid="agent-channel-unread-dot"]').isHidden(), true, "single unread session must not show ● dot");
+    assert.equal(await page.locator('[data-testid="agent-next-unread-btn"]').isHidden(), true, "single unread session must not show next-unread button");
     await page.locator("#agentClose").tap();
     await page.waitForSelector("#agentDialog", { state: "hidden" });
 
