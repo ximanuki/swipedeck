@@ -301,7 +301,7 @@ try {
   // Error events that are not thrown (a ResizeObserver loop) never reach pageerror: collect them too.
   await page.addInitScript(() => {
     (window as any).__mdErrors = [] as string[];
-    addEventListener("error", e => (window as any).__mdErrors.push(String(e.message)));
+    addEventListener("error", e => (window as any).__mdErrors.push(String((e as ErrorEvent).message)));
   });
   const windowErrors = async (where: string) => {
     const seen = await page.evaluate(() => (window as any).__mdErrors.splice(0) as string[]);
