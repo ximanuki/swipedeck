@@ -75,6 +75,11 @@ async function assertInFront(page: Page, text: string, where: string): Promise<v
 async function dismissByTap(page: Page): Promise<void> {
   await page.locator("#arenaMsg").tap();
   await page.locator("#arenaMsg").waitFor({ state: "hidden" });
+  const hiddenState = await page.evaluate(() => {
+    const el = document.getElementById("arenaMsg")!;
+    return { hidden: el.hidden, display: getComputedStyle(el).display };
+  });
+  assert.deepEqual(hiddenState, { hidden: true, display: "none" }, "hidden banner must stay display:none");
 }
 
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--disable-gpu"] });
@@ -125,6 +130,24 @@ try {
   await assertInFront(page, SENT, "settings, sent");
   assert.equal(await page.locator("#pushTest").evaluate((b) => getComputedStyle(b).getPropertyValue("-webkit-tap-highlight-color")), "rgba(0, 0, 0, 0)", "no tap highlight on the button");
   assert.equal(await page.locator("#arenaMsg").evaluate((b) => getComputedStyle(b).getPropertyValue("-webkit-tap-highlight-color")), "rgba(0, 0, 0, 0)", "no tap highlight on the banner");
+  const overHeight = await page.locator("#arenaMsg").evaluate((b) => b.getBoundingClientRect().height);
+  assert(overHeight >= 44, `overlay banner height should be >= 44px (got ${overHeight})`);
+  for (const design of ["terminal", "eight"] as const) {
+    const prev = await page.evaluate((d) => {
+      const p = document.documentElement.getAttribute("data-design");
+      document.documentElement.setAttribute("data-design", d);
+      return p;
+    }, design);
+    await page.waitForFunction(() => getComputedStyle(document.getElementById("arenaMsg")!).borderRadius === "0px", undefined, { timeout: 1_500 });
+    const radius = await page.evaluate((p) => {
+      const r = getComputedStyle(document.getElementById("arenaMsg")!).borderRadius;
+      if (p === null) document.documentElement.removeAttribute("data-design");
+      else document.documentElement.setAttribute("data-design", p);
+      return r;
+    }, prev);
+    assert.equal(radius, "0px", `${design} theme overlay banner must have 0px border-radius`);
+  }
+  console.log(`PASS settings, sent: height=${overHeight}px (>= 44), terminal/eight borderRadius=0px`);
   await dismissByTap(page);
   assert(await settings.isVisible(), "dismissing the banner leaves settings open");
   console.log("PASS settings, sent: a tap dismisses the banner and settings stays open");
@@ -182,7 +205,22 @@ try {
     await settings.waitFor({ state: "hidden" });
     await assertInFront(page, FAILED, "deck, after every sheet closed");
     await page.waitForFunction(() => document.getElementById("arenaMsg")?.parentElement?.id === "arena");
-    console.log("PASS deck: the banner is back inside #arena");
+    for (const design of ["terminal", "eight"] as const) {
+      const prev = await page.evaluate((d) => {
+        const p = document.documentElement.getAttribute("data-design");
+        document.documentElement.setAttribute("data-design", d);
+        return p;
+      }, design);
+      await page.waitForFunction(() => getComputedStyle(document.getElementById("arenaMsg")!).borderRadius === "0px", undefined, { timeout: 1_500 });
+      const radius = await page.evaluate((p) => {
+        const r = getComputedStyle(document.getElementById("arenaMsg")!).borderRadius;
+        if (p === null) document.documentElement.removeAttribute("data-design");
+        else document.documentElement.setAttribute("data-design", p);
+        return r;
+      }, prev);
+      assert.equal(radius, "0px", `${design} theme deck banner must have 0px border-radius`);
+    }
+    console.log("PASS deck: the banner is back inside #arena (terminal/eight borderRadius=0px)");
   }
 
   // Permission blocked: there is no test button; the reason is the hint inside the sheet.
