@@ -6,6 +6,9 @@
 //   P5 3+ pinned bots switch to compact icon-only shelf (>=44px tap targets, zero overlap/clipping with needs-you dot, count pill, and unread bubble)
 //   P6 all 16 theme variants: 0px horizontal overflow, transparent tap highlight, 0px sharp corners on 8-Bit & Terminal
 //   P7 390px @2x screenshots in .jade/pin-impl/ across standard-dark, standard-light, terminal, onair
+//   P8 [P1-1] keyboard shortcuts (ArrowRight/Left, digits, '/', Cmd+K) do not leak to deck/navigator while pin menu is open
+//   P9 [P1-2] long-press inside mobile #queueDialog (Top Layer) renders interactive foreground menu and cleans up on dialog close
+//   P10 [P1-3] Android 400ms touch contextmenu does not bypass 500ms threshold or cause dual chat launch after 500ms long-press
 import { strict as assert } from "node:assert";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -675,6 +678,185 @@ try {
       await ctx.close();
     }
     pass("P7", `16 scenes (+ zoom crops) saved to ${shotsDir}`);
+  }
+
+  // P8 [P1-1]: Keyboard keys while pin menu is open must never commit cards or open #queueDialog.
+  {
+    await setPinsViaApi([]);
+    const errors: string[] = [];
+    const ctx = await newContext(browser);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(10_000);
+    watch(page, errors);
+    await load(page);
+
+    const initialCount = (await page.locator("#qCount").textContent())?.trim();
+    assert.equal(initialCount, "1", "one pending card is visible on the deck");
+    await page.locator('#ledbar button.led[data-bot="Kumo"]').click({ button: "right" });
+    await page.waitForSelector('[data-testid="rail-pin-menu"]');
+
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("1");
+    await page.keyboard.press("/");
+    await page.keyboard.press("Control+k");
+    await sleep(150);
+
+    assert.equal((await page.locator("#qCount").textContent())?.trim(), "1", "deck card count unchanged while pin menu open");
+    assert.equal(await page.evaluate(() => (document.getElementById("queueDialog") as HTMLDialogElement).open), false, "queueDialog did not open");
+    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 1, "pin menu stays open");
+
+    // Menu keyboard navigation (ArrowDown -> ArrowUp -> Enter) still works cleanly.
+    const save = page.waitForResponse((r) => r.url().includes("/api/rail-prefs") && r.request().method() === "PUT");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    assert.equal((await save).status(), 200);
+    await page.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+    await page.waitForFunction(() => document.querySelector('[data-testid="rail-pin-shelf"] button.led[data-bot="Kumo"]') !== null);
+    assert.equal((await page.locator("#qCount").textContent())?.trim(), "1", "menu Enter did not leak to deck");
+    assert.deepEqual(errors, [], "no page errors in P8");
+    pass("P8", "[P1-1] pin menu blocks ArrowRight/Left/digits/'/'/Ctrl+K from leaking to deck/navigator while keeping menu keyboard nav");
+    await ctx.close();
+  }
+
+  // P9 [P1-2]: Mobile #queueDialog (Top Layer) long-press renders foreground menu, aligns spotlight, and cleans up on close.
+  {
+    await setPinsViaApi([]);
+    const errors: string[] = [];
+    const ctx = await newContext(browser);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(10_000);
+    watch(page, errors);
+    const cdp = await ctx.newCDPSession(page);
+    await load(page, "?theme=standard&mode=dark");
+
+    await page.locator("#openQueue").click();
+    await page.waitForFunction(() => (document.getElementById("queueDialog") as HTMLDialogElement).open);
+    await page.waitForSelector('#queueDialog #ledbar button.led[data-bot="Kumo"]');
+    await sleep(250);
+
+    await longPress(page, cdp, "Kumo", 580);
+    await page.waitForSelector('[data-testid="rail-pin-menu"]');
+    await sleep(200);
+
+    const dialogAudit = await page.evaluate(() => {
+      const dlg = document.getElementById("queueDialog") as HTMLDialogElement;
+      const btn = dlg.querySelector<HTMLElement>('#ledbar button.led[data-bot="Kumo"]')!;
+      const menu = document.querySelector<HTMLElement>('[data-testid="rail-pin-menu"]')!;
+      const toggle = document.querySelector<HTMLElement>('[data-testid="rail-pin-toggle"]')!;
+      const spot = document.querySelector<HTMLElement>(".rail-pin-spot")!;
+      const br = btn.getBoundingClientRect();
+      const sr = spot.getBoundingClientRect();
+      const mr = menu.getBoundingClientRect();
+      const tr = toggle.getBoundingClientRect();
+      const dr = dlg.getBoundingClientRect();
+      const hit = document.elementFromPoint(tr.left + tr.width / 2, tr.top + tr.height / 2);
+      return {
+        dialogOpen: dlg.open,
+        hostDialogId: menu.closest("dialog")?.id ?? null,
+        toggleHit: !!hit && (hit === toggle || toggle.contains(hit)),
+        spotDeltaX: Math.abs(sr.left - br.left),
+        spotDeltaY: Math.abs(sr.top - br.top),
+        menuInsideDialog: mr.left >= dr.left - 1 && mr.right <= dr.right + 1 && mr.top >= dr.top - 1 && mr.bottom <= dr.bottom + 1,
+      };
+    });
+    assert.equal(dialogAudit.dialogOpen, true, "queueDialog is open");
+    assert.equal(dialogAudit.hostDialogId, "queueDialog", "pin menu mounted inside open queueDialog Top Layer");
+    assert.equal(dialogAudit.toggleHit, true, "rail-pin-toggle is interactive in foreground (elementFromPoint hit)");
+    assert.ok(dialogAudit.spotDeltaX <= 2 && dialogAudit.spotDeltaY <= 2, `spotlight aligns with button (dx=${dialogAudit.spotDeltaX}, dy=${dialogAudit.spotDeltaY})`);
+    assert.equal(dialogAudit.menuInsideDialog, true, "pin menu fits cleanly inside queueDialog without clipping");
+
+    // Always capture the queueDialog pin menu shot for visual verification when requested or in .jade/pin-impl.
+    mkdirSync(shotsDir, { recursive: true });
+    writeFileSync(join(shotsDir, "queue-dialog-menu.png"), await page.screenshot({ animations: "disabled" }));
+
+    // Tapping the foreground toggle pins Kumo while inside #queueDialog.
+    const save = page.waitForResponse((r) => r.url().includes("/api/rail-prefs") && r.request().method() === "PUT");
+    await page.locator('[data-testid="rail-pin-toggle"]').tap();
+    assert.equal((await save).status(), 200);
+    await page.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+    await page.waitForFunction(() => document.querySelector('#queueDialog [data-testid="rail-pin-shelf"] button.led[data-bot="Kumo"]') !== null);
+
+    // Open menu again inside #queueDialog, then close #queueDialog -> zero ghost menu elements remain.
+    await longPress(page, cdp, "Nami", 580);
+    await page.waitForSelector('[data-testid="rail-pin-menu"]');
+    await page.evaluate(() => (document.getElementById("queueDialog") as HTMLDialogElement).close());
+    await page.waitForFunction(() => !(document.getElementById("queueDialog") as HTMLDialogElement).open);
+    await sleep(100);
+    const ghosts = await page.evaluate(() => document.querySelectorAll(".rail-pin-menu, .rail-pin-scrim, .rail-pin-spot").length);
+    assert.equal(ghosts, 0, "no ghost pin menu elements remain after closing queueDialog");
+    assert.deepEqual(errors, [], "no page errors in P9");
+    pass("P9", "[P1-2] mobile #queueDialog long-press menu hits foreground, pins cleanly, and leaves zero ghosts after dialog close");
+    await ctx.close();
+  }
+
+  // P10 [P1-3]: Android 400ms touch contextmenu must not bypass 500ms threshold or allow dual chat launch after 500ms.
+  {
+    await setPinsViaApi([]);
+    const errors: string[] = [];
+    const ctx = await newContext(browser);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(10_000);
+    watch(page, errors);
+    await load(page);
+
+    // Case A: touch pointerdown -> 400ms OS contextmenu(touch) -> lift at 430ms + click => no menu, chat opens normally.
+    const caseA = await page.evaluate(async () => {
+      const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Nami"]')!;
+      const r = btn.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const wait = (ms: number) => new Promise((res) => setTimeout(res, ms));
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, pointerId: 11, clientX: cx, clientY: cy }));
+      await wait(400);
+      const ctxEv = new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch", button: 0, clientX: cx, clientY: cy });
+      btn.dispatchEvent(ctxEv);
+      const menuAt400ms = document.querySelector('[data-testid="rail-pin-menu"]') !== null;
+      await wait(30);
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, pointerId: 11, clientX: cx, clientY: cy }));
+      const clickEv = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: cx, clientY: cy });
+      btn.dispatchEvent(clickEv);
+      return { ctxPrevented: ctxEv.defaultPrevented, menuAt400ms, clickPrevented: clickEv.defaultPrevented };
+    });
+    assert.equal(caseA.ctxPrevented, true, "native touch contextmenu is prevented");
+    assert.equal(caseA.menuAt400ms, false, "400ms touch contextmenu does NOT bypass 500ms threshold");
+    assert.equal(caseA.clickPrevented, false, "<500ms tap click is not suppressed");
+    assert.equal(await openedAgent(page), "Nami", "<500ms tap after 400ms OS contextmenu still opens chat");
+    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, "pin menu stays closed after <500ms tap");
+    await closeChat(page);
+
+    // Case B: touch pointerdown -> 400ms OS contextmenu(touch) -> hold past 500ms -> pointerup + click => menu opens, chat does NOT open.
+    const caseB = await page.evaluate(async () => {
+      const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Sora"]')!;
+      const r = btn.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const wait = (ms: number) => new Promise((res) => setTimeout(res, ms));
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, pointerId: 12, clientX: cx, clientY: cy }));
+      await wait(400);
+      const ctxEv = new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch", button: 0, clientX: cx, clientY: cy });
+      btn.dispatchEvent(ctxEv);
+      const menuAt400ms = document.querySelector('[data-testid="rail-pin-menu"]') !== null;
+      await wait(160);
+      const menuAt560ms = document.querySelector('[data-testid="rail-pin-menu"]') !== null;
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, pointerId: 12, clientX: cx, clientY: cy }));
+      const clickEv = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: cx, clientY: cy });
+      btn.dispatchEvent(clickEv);
+      return {
+        menuAt400ms,
+        menuAt560ms,
+        clickPrevented: clickEv.defaultPrevented,
+        chatOpen: (document.getElementById("agentDialog") as HTMLDialogElement).open,
+      };
+    });
+    assert.equal(caseB.menuAt400ms, false, "menu still closed at 400ms");
+    assert.equal(caseB.menuAt560ms, true, "500ms timer opens menu even after 400ms OS contextmenu");
+    assert.equal(caseB.clickPrevented, true, "post-500ms click is suppressed by eatClick");
+    assert.equal(caseB.chatOpen, false, "chat dialog does NOT dual-open after 500ms long-press");
+    assert.deepEqual(errors, [], "no page errors in P10");
+    pass("P10", "[P1-3] Android 400ms touch contextmenu does not bypass 500ms threshold and 500ms long-press suppresses post-release click");
+    await ctx.close();
   }
 
   console.log(`\n${results.length} checks passed`);

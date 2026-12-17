@@ -24,7 +24,13 @@ export interface RailPinMenuHooks {
   displayName(bot: string): string;
 }
 
-let menuEls: { scrim: HTMLElement; spot: HTMLElement; card: HTMLElement; restore: HTMLElement | null } | null = null;
+let menuEls: {
+  scrim: HTMLElement;
+  spot: HTMLElement;
+  card: HTMLElement;
+  restore: HTMLElement | null;
+  hostDialog: HTMLDialogElement | null;
+} | null = null;
 let activeHooks: RailPinMenuHooks | null = null;
 const installedHooks = new WeakMap<HTMLElement, { hooks: RailPinMenuHooks; vibrate: () => void }>();
 
@@ -32,10 +38,25 @@ export function railPinMenuOpen(): boolean {
   return menuEls !== null;
 }
 
+function onHostDialogClose(): void {
+  closeRailPinMenu(false);
+}
+
+function onHostDialogCancel(e: Event): void {
+  if (!menuEls) return;
+  // Close only the pin menu on the first Escape press while inside an open Top Layer <dialog>.
+  e.preventDefault();
+  closeRailPinMenu();
+}
+
 export function closeRailPinMenu(returnFocus = true, pinChanged = false): void {
   const els = menuEls;
   if (!els) return;
   menuEls = null;
+  if (els.hostDialog) {
+    els.hostDialog.removeEventListener("close", onHostDialogClose);
+    els.hostDialog.removeEventListener("cancel", onHostDialogCancel);
+  }
   els.scrim.remove();
   els.spot.remove();
   els.card.remove();
@@ -53,7 +74,7 @@ function onMenuKey(e: KeyboardEvent): void {
   if (!menuEls) return;
   if (e.key === "Escape") {
     e.preventDefault();
-    e.stopPropagation();
+    e.stopImmediatePropagation();
     closeRailPinMenu();
     return;
   }
@@ -62,6 +83,7 @@ function onMenuKey(e: KeyboardEvent): void {
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
     const next = items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length];
     e.preventDefault();
+    e.stopImmediatePropagation();
     next?.focus();
     return;
   }
@@ -69,7 +91,23 @@ function onMenuKey(e: KeyboardEvent): void {
     const items = Array.from(menuEls.card.querySelectorAll<HTMLButtonElement>("button"));
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
     e.preventDefault();
+    e.stopImmediatePropagation();
     items[(at + (e.shiftKey ? items.length - 1 : 1)) % items.length]?.focus();
+    return;
+  }
+  const inMenu = e.target instanceof Node && menuEls.card.contains(e.target);
+  if (inMenu && (e.key === "Enter" || e.key === " " || e.key === "Spacebar")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat && e.target instanceof HTMLElement) e.target.click();
+    return;
+  }
+  // Keep every other key (ArrowRight/Left, digits, '/', Cmd+K, Cmd+Z, etc.) from reaching the deck.
+  e.stopImmediatePropagation();
+  if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+  } else if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "z")) {
+    e.preventDefault();
   }
 }
 
@@ -80,6 +118,8 @@ export function openRailPinMenu(btn: HTMLElement, bot: string, hooks: RailPinMen
 
   const r = btn.getBoundingClientRect();
   const pinned = hooks.isPinned(bot);
+  const hostDialog = btn.closest<HTMLDialogElement>("dialog[open]");
+  const host: HTMLElement = hostDialog ?? document.body;
 
   const scrim = document.createElement("div");
   scrim.className = "rail-pin-scrim";
@@ -88,7 +128,6 @@ export function openRailPinMenu(btn: HTMLElement, bot: string, hooks: RailPinMen
   const spot = document.createElement("div");
   spot.className = "rail-pin-spot";
   spot.setAttribute("aria-hidden", "true");
-  Object.assign(spot.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
 
   const card = document.createElement("div");
   card.className = "rail-pin-menu";
@@ -130,21 +169,47 @@ export function openRailPinMenu(btn: HTMLElement, bot: string, hooks: RailPinMen
 
   scrim.addEventListener("pointerdown", (e) => {
     e.preventDefault();
+    e.stopPropagation();
     closeRailPinMenu(false);
   });
   scrim.addEventListener("contextmenu", (e) => e.preventDefault());
   card.addEventListener("contextmenu", (e) => e.preventDefault());
-  document.body.append(scrim, spot, card);
+  host.append(scrim, spot, card);
 
-  // Align menu below the pressed bot, clamped inside the viewport.
+  // Measure the fixed scrim rect so positioning stays exact even when a Top Layer <dialog>
+  // establishes a fixed containing block (e.g. via backdrop-filter).
+  const origin = scrim.getBoundingClientRect();
+  const originWidth = origin.width || window.innerWidth;
+  const originHeight = origin.height || window.innerHeight;
+  const localLeft = r.left - origin.left;
+  const localTop = r.top - origin.top;
+  const localBottom = r.bottom - origin.top;
+
+  Object.assign(spot.style, {
+    left: `${localLeft}px`,
+    top: `${localTop}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+  });
+
+  // Align menu below the pressed bot (or above if needed), clamped inside the host bounds.
   const margin = 10;
   const cw = card.offsetWidth;
-  const left = Math.max(margin, Math.min(r.left, window.innerWidth - margin - cw));
+  const ch = card.offsetHeight;
+  const left = Math.max(margin, Math.min(localLeft, originWidth - margin - cw));
+  const belowTop = localBottom + 8;
+  const top = belowTop + ch + margin <= originHeight
+    ? belowTop
+    : Math.max(margin, localTop - ch - 8);
   card.style.left = `${Math.round(left)}px`;
-  card.style.top = `${Math.round(r.bottom + 8)}px`;
-  card.style.transformOrigin = `${Math.round(r.left + r.width / 2 - left)}px -8px`;
+  card.style.top = `${Math.round(top)}px`;
+  card.style.transformOrigin = `${Math.round(localLeft + r.width / 2 - left)}px ${top >= belowTop ? -8 : ch + 8}px`;
 
-  menuEls = { scrim, spot, card, restore: btn };
+  menuEls = { scrim, spot, card, restore: btn, hostDialog };
+  if (hostDialog) {
+    hostDialog.addEventListener("close", onHostDialogClose);
+    hostDialog.addEventListener("cancel", onHostDialogCancel);
+  }
   document.addEventListener("keydown", onMenuKey, true);
   window.addEventListener("resize", onViewportMove);
   if (viaKeyboard) card.querySelector("button")?.focus({ preventScroll: true });
@@ -173,15 +238,21 @@ export function installRailLongPress(ledbar: HTMLElement, hooks: RailPinMenuHook
     timer = null;
     start = null;
   };
-  const endPress = () => {
-    cancelTimer();
-    if (eatClick) {
-      clearEatClickTimer();
-      // Clear stale click suppression if no synthetic click follows a released long-press.
+  const armEatClick = (autoReset = false) => {
+    eatClick = true;
+    clearEatClickTimer();
+    if (autoReset) {
       eatClickTimer = setTimeout(() => {
         eatClickTimer = null;
         eatClick = false;
       }, 400);
+    }
+  };
+  const endPress = () => {
+    cancelTimer();
+    if (eatClick) {
+      // Clear stale click suppression if no synthetic click follows a released long-press.
+      armEatClick(true);
     }
   };
 
@@ -223,15 +294,20 @@ export function installRailLongPress(ledbar: HTMLElement, hooks: RailPinMenuHook
   }, true);
 
   ledbar.addEventListener("contextmenu", (e) => {
-    // Suppress native context menu (including Android long-press menu) anywhere on the rail.
+    // Suppress native context menu (including Android's 400ms long-press menu) anywhere on the rail.
     e.preventDefault();
+    const pt = (e as PointerEvent).pointerType;
+    // Touch and pen long-presses are handled solely by the 500ms timer so Android's 400ms OS
+    // contextmenu cannot bypass RAIL_LONG_PRESS_MS or skip post-press click suppression.
+    if (pt === "touch" || pt === "pen" || start !== null) return;
     const btn = e.target instanceof Element ? e.target.closest<HTMLElement>("button.led[data-bot]") : null;
     if (!btn) return;
     if (railPinMenuOpen()) return;
     const current = installedHooks.get(ledbar);
     if (!current) return;
     cancelTimer();
-    const viaKeyboard = e.button === 0 && (e as PointerEvent).pointerType === "";
+    armEatClick(true);
+    const viaKeyboard = e.button === 0 && pt === "";
     openRailPinMenu(btn, btn.dataset.bot!, current.hooks, viaKeyboard || e.button === 2);
   });
 

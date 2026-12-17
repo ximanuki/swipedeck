@@ -64,6 +64,7 @@ import {
 } from "../shared/dock-chat";
 import { createChatUnreadController } from "./chat-unread";
 import { renderLedBar, updateRailFade } from "./rail";
+import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initAgentDialog } from "./agent-dialog";
@@ -850,11 +851,11 @@ const chatUnread = createChatUnreadController({
 const navigation = initNavigator({
   state,
   pending: undoQ,
-  blocked: () => busy || sheetOpen() || drawer.isOpen || fs.isOpen,
+  blocked: () => busy || sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen,
   history: () => void openHistory(),
   undo: undoEntry,
   pick: (card, restore) => {
-    if (busy || sheetOpen() || drawer.isOpen || fs.isOpen) return false;
+    if (busy || sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen) return false;
     const latest = state.byId(card.id);
     if (!latest || latest.eventId !== card.eventId) {
       notifyAskUpdated();
@@ -872,7 +873,7 @@ const navigation = initNavigator({
     return true;
   },
 });
-bindGuide(fx, () => busy || pointerPressed || sheetOpen() || navigation.isOpen() || drawer.isOpen || fs.isOpen);
+bindGuide(fx, () => busy || pointerPressed || sheetOpen() || railPinMenuOpen() || navigation.isOpen() || drawer.isOpen || fs.isOpen);
 for (const trigger of ["showDesign", "openQueue", "pendingMore", "undoLabel", "settingsGuide", "emptyGuide", "sampleTag", "keyGuide"]) {
   $(trigger).addEventListener("click", cancelActiveHold, { capture: true });
 }
@@ -1621,8 +1622,9 @@ document.getElementById("headerSnoozePill")?.addEventListener("click", () => res
 document.getElementById("queueZeroSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
 
 bindDeckKeys({
-  sheetOpen: () => sheetOpen() || navigation.isOpen(),
+  sheetOpen: () => sheetOpen() || railPinMenuOpen() || navigation.isOpen(),
   closeTopSheet: () => {
+    if (railPinMenuOpen()) return closeRailPinMenu();
     if (navigation.isOpen()) return navigation.close();
     if (evidence.active) evidence.close();
     else if (!holdBackdrop.hidden) closeHold();
