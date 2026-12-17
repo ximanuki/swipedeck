@@ -17942,11 +17942,18 @@ html[data-design="terminal"] {
   color: var(--ink-secondary);
 }
 
+#agentDialog .cs-dcol-clip {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: clip;
+}
+
 #agentDialog .cs-dcol {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  flex: 1;
+  width: 100%;
   gap: 1px;
 }
 
@@ -18679,4 +18686,192 @@ body[data-user-motion="off"] dialog#agentSessionSheet.cs-sheet[open]::backdrop {
 body[data-user-motion="off"] #agentSessionSheet :is(.cs-row, .cs-closed .cs-chev),
 body[data-user-motion="off"] #agentDialog :is(.cs-dest-pill, .cs-next) {
   transition: none;
+}
+/* =========================================================================
+   CHAT HORIZONTAL SWIPE SWITCHING (Item #446)
+   - Feed body horizontal touch swipe -> switch between bots in top-rail order
+   - Destination bar horizontal touch/pen swipe -> switch open conversations
+   - Zero resting-state chrome; edge hint appears only during active feed drag
+   - Continuous curvature corners, 0px sharp on 8-Bit & Terminal,
+     -webkit-tap-highlight-color: transparent, 0px horizontal overflow,
+     WCAG AA >= 4.5:1 across all 26 themes, reduced-motion compliant.
+   ========================================================================= */
+
+#agentDialog {
+  overflow: clip;
+}
+
+#agentDialog .thread-feed {
+  touch-action: pan-y;
+  overscroll-behavior-x: contain;
+}
+
+/* Keep native horizontal scrolling unobstructed inside code blocks and tables */
+#agentDialog .thread-feed :is(.md-scroll, pre, table) {
+  touch-action: pan-x pan-y;
+}
+
+#agentDialog .cs-dest {
+  overflow: visible;
+}
+
+#agentDialog .cs-dest-pill {
+  position: relative;
+  z-index: 1;
+  overflow: clip;
+  touch-action: pan-y;
+}
+
+#agentDialog .cs-next {
+  position: relative;
+  z-index: 2;
+}
+
+#agentDialog .cs-dest-pill[data-swipe-ready="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--cs-accent);
+}
+
+/* Floating edge hint shown ONLY during active horizontal bot swipe */
+#agentDialog .chat-swipe-hint,
+#agentDialog .chat-swipe-hint * {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+#agentDialog .chat-swipe-hint {
+  position: absolute;
+  top: var(--swipe-hint-y, 44%);
+  z-index: 7;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: calc(22px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 22%);
+  font-family: var(--cs-face);
+  opacity: calc(0.28 + 0.72 * var(--swipe-p, 1));
+  transition:
+    border-color 140ms var(--cs-ease),
+    box-shadow 140ms var(--cs-ease);
+}
+
+#agentDialog .chat-swipe-hint[hidden] {
+  display: none;
+}
+
+#agentDialog .chat-swipe-hint[data-side="left"] {
+  left: 12px;
+  transform: translate3d(calc((1 - var(--swipe-p, 1)) * -18px), -50%, 0);
+}
+
+#agentDialog .chat-swipe-hint[data-side="right"] {
+  right: 12px;
+  transform: translate3d(calc((1 - var(--swipe-p, 1)) * 18px), -50%, 0);
+}
+
+#agentDialog .chat-swipe-hint[data-ready="true"] {
+  border-color: var(--cs-accent);
+  box-shadow:
+    0 12px 34px rgb(0 0 0 / 26%),
+    0 0 0 1px color-mix(in srgb, var(--cs-accent) 45%, transparent);
+}
+
+#agentDialog .chat-swipe-hint[data-side="left"][data-ready="true"] {
+  transform: translate3d(2px, -50%, 0) scale(1.02);
+}
+
+#agentDialog .chat-swipe-hint[data-side="right"][data-ready="true"] {
+  transform: translate3d(-2px, -50%, 0) scale(1.02);
+}
+
+#agentDialog .chat-swipe-av {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  corner-shape: round;
+  flex: none;
+  object-fit: cover;
+}
+
+#agentDialog .chat-swipe-name {
+  min-width: 0;
+  max-width: 148px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--ink-primary);
+}
+
+#agentDialog .chat-swipe-chev {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .chat-swipe-hint[data-ready="true"] .chat-swipe-chev {
+  color: var(--cs-accent);
+}
+
+#agentDialog .chat-swipe-unread {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  display: inline-grid;
+  place-items: center;
+  font: 700 10.5px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  background: var(--cs-accent);
+  color: var(--cs-accent-ink);
+}
+
+/* Sharp 0px corners on 8-Bit & Terminal retro themes */
+html:is([data-design="eight"], [data-design="terminal"]) :is(
+  #agentDialog .chat-swipe-hint,
+  #agentDialog .chat-swipe-unread
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Reduced motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  #agentDialog .chat-swipe-hint {
+    transition: none;
+  }
+  #agentDialog .chat-swipe-hint[data-side="left"],
+  #agentDialog .chat-swipe-hint[data-side="left"][data-ready="true"] {
+    transform: translate3d(0, -50%, 0);
+  }
+  #agentDialog .chat-swipe-hint[data-side="right"],
+  #agentDialog .chat-swipe-hint[data-side="right"][data-ready="true"] {
+    transform: translate3d(0, -50%, 0);
+  }
+}
+
+body[data-user-motion="off"] #agentDialog .chat-swipe-hint {
+  transition: none;
+}
+
+body[data-user-motion="off"] #agentDialog .chat-swipe-hint[data-side="left"],
+body[data-user-motion="off"] #agentDialog .chat-swipe-hint[data-side="left"][data-ready="true"] {
+  transform: translate3d(0, -50%, 0);
+}
+
+body[data-user-motion="off"] #agentDialog .chat-swipe-hint[data-side="right"],
+body[data-user-motion="off"] #agentDialog .chat-swipe-hint[data-side="right"][data-ready="true"] {
+  transform: translate3d(0, -50%, 0);
 }

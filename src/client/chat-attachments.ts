@@ -744,7 +744,9 @@ export class ChatAttachmentsController {
           entry.status = "ready";
         } catch {
           this.removeItem(key, localId);
-          this.opts.status.textContent = t("chat.attachFailed");
+          if (this.opts.getKey() === key) {
+            this.opts.status.textContent = t("chat.attachFailed");
+          }
         }
         this.render();
         this.opts.onChange();
@@ -771,6 +773,7 @@ export class ChatAttachmentsController {
         })
         .catch((err) => {
           this.removeItem(key, localId);
+          if (this.opts.getKey() !== key) return;
           if (err instanceof ApiError && err.status === 413) {
             this.opts.status.textContent = t("chat.attachTooLarge");
           } else if (err instanceof ApiError && err.status === 415) {
