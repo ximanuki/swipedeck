@@ -1001,7 +1001,22 @@ try {
         const above = shape.holeTop - shape.rim - shape.feedTop;
         assert(shape.redrawnTop && shape.previewed && !shape.capped && above >= 15.5 && above <= 18.5, "I1 shortcut " + d);
         assert(shape.preview!.head && !shape.preview!.cut && !shape.preview!.mask && shape.preview!.sliced === 0, "I1 shortcut whole " + d);
-        assert(Math.abs(shape.preview!.spaceTop - shape.preview!.spaceBottom) <= 2, "I1 shortcut even space " + d);
+        // The space over the first line and under the last is the bubble's own (the reply's face sets
+        // how even they are; Standard draws Markdown replies in the original's face since #406).
+        const own = await page.evaluate((id) => {
+          const box = document.querySelector(`#agentFeed .thread-line[data-msg-id="${id}"] .thread-copy`)!;
+          const b = box.getBoundingClientRect();
+          const range = document.createRange();
+          const rects: DOMRect[] = [];
+          const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+          for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+            if (!t.nodeValue?.trim()) continue;
+            range.selectNodeContents(t);
+            rects.push(...Array.from(range.getClientRects()).filter((r) => r.height > 0 && r.width > 0));
+          }
+          return { top: Math.min(...rects.map((r) => r.top)) - b.top, bottom: b.bottom - Math.max(...rects.map((r) => r.bottom)) };
+        }, M1);
+        assert(Math.abs(shape.preview!.spaceTop - own.top) <= 1 && Math.abs(shape.preview!.spaceBottom - own.bottom) <= 1, "I1 shortcut keeps the bubble's own space " + JSON.stringify(own) + " " + d);
       }
       await page.keyboard.press("Escape");
       const left = await page.evaluate(() => document.querySelectorAll("#agentFeed [data-menu-room]").length);
