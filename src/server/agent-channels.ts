@@ -15,6 +15,7 @@ import {
 import { CHAT_WIRE_TEXT_MAX, ChatLog, messageView, type ChatRow } from "./chat-log";
 import type { GenericInbox } from "./inbox";
 import { chatReference, parseJson, type OrcaAdapter, type RunResult, type Runner } from "./orca-adapter";
+import { datesBefore } from "./chat-reply-repair";
 import { checkRequestId } from "./providers/registry";
 
 export interface Destination {
@@ -26,6 +27,10 @@ export interface Destination {
 }
 function digest(...parts: string[]) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+}
+/** The id of the first follow-up bubble under an owner message (the one every version knows). */
+export function followUpBubbleId(channel: string, parentId: string): string {
+  return digest("agent-reply-more", channel, parentId);
 }
 
 export function messageText(value: unknown): string {
@@ -441,32 +446,41 @@ export class OrcaChats {
   /**
    * Strictly sync replies only for turns sent from SWIPEDECK via `orca agent send`.
    * Never imports unrelated desktop turns or the text of inter-agent mail, and never freezes an
-   * active turn. The bot's own replies after Orca mail (see `extractAgentTurns`) become a second
-   * bubble under the same message. With nothing pending, the journal is read only when the chat's
-   * latest bot reply (`unseenSaid`, Orca's `lastSaid`) is in no bubble yet, once per such reply.
+   * active turn. The bot's own replies after Orca mail (see `extractAgentTurns`) become more bubbles
+   * under the same message. With nothing pending, the journal is read only when the chat's latest
+   * bot reply (`unseenSaid`, Orca's `lastSaid`) is in no bubble yet, once per such reply.
+   *
+   * `orca agent read` gives no ID and no time per reply, so a reply is known by its place: the owner
+   * message its turn was matched to, and its position among that turn's replies. Each bubble records
+   * the replies it holds (`replySpan`) and a later sync, after a restart too, only places the replies
+   * after them, never the same reply twice. A new bubble is dated when it arrived, at the end of the
+   * chat, unless the journal proves it older than a reply already shown here (see below).
    */
   async sync(
     agent: string, route: Destination, log: ChatLog, opts: { unseenSaid?: string; saidAt?: number } = {},
   ): Promise<{ working: boolean }> {
     if (!route.chatId) return { working: false };
-    const owners = log.forChannel(route.channel.key)
+    const channelKey = route.channel.key;
+    const owners = log.forChannel(channelKey)
       .filter(r => r.role === "owner" && r.transport === "agent")
       .sort((a, b) => a.at - b.at);
     const pending = owners.filter(r => r.status === "accepted" || r.status === "unknown");
     const received = owners.filter(r => r.status === "received");
     const unseen = opts.unseenSaid ?? "";
     const seenKey = (opts.saidAt ?? "") + "\u0000" + unseen;
-    const lookUp = !pending.length && !!unseen && received.length > 0 && this.checkedSaid.get(route.channel.key) !== seenKey;
+    const lookUp = !pending.length && !!unseen && received.length > 0 && this.checkedSaid.get(channelKey) !== seenKey;
     if (!pending.length && !lookUp) return { working: false };
     const read = await this.readChat(route.chatId, AGENT_READ_LIMIT);
     if (!read) return { working: false };
-    if (lookUp) this.checkedSaid.set(route.channel.key, seenKey);
+    if (lookUp) this.checkedSaid.set(channelKey, seenKey);
     const ownerTexts = new Set(owners.map(r => normChatText(r.wireText ?? r.text)).filter(Boolean));
     const turns = extractAgentTurns(read.entries, { ownerTexts });
     const allTexts = (t: AgentTurn) => [...t.assistantTexts, ...t.followUpTexts];
     const claimed = new Set<number>();
-    // Owner rows whose reply is in place, with their turn: candidates for a follow-up bubble.
-    const answered: Array<{ parent: ChatRow; turn: AgentTurn }> = [];
+    // The owner message each journal turn was matched to: its send time bounds the turns before it.
+    const turnOwner = new Map<number, ChatRow>();
+    // Owner rows whose turn has a reply to place (or already placed), with that turn.
+    const answered: Array<{ parent: ChatRow; turn: AgentTurn; primaryTexts?: string[] }> = [];
 
     // Always reserve turns already consumed by received rows whose saved reply matches (the whole
     // reply or its first replies), so rapid consecutive sends or transient pre-send read failures
@@ -474,7 +488,7 @@ export class OrcaChats {
     // with the same text explicitly measured 0 matches at send time (meaning that older turn had
     // already scrolled off).
     for (const done of received) {
-      const saved = log.find(digest("agent-reply", route.channel.key, done.id));
+      const saved = log.find(digest("agent-reply", channelKey, done.id));
       if (!saved) continue;
       const doneWire = done.wireText ?? done.text;
       const doneKey = normChatText(doneWire);
@@ -489,26 +503,11 @@ export class OrcaChats {
         (read.limited === true ? matching.find(t => !claimed.has(t.userIndex) && matchesSaved(t)) : undefined);
       if (match) {
         claimed.add(match.userIndex);
+        turnOwner.set(match.userIndex, done);
         answered.push({ parent: done, turn: match });
       }
     }
 
-    const updates = new Map<string, ChatRow>();
-    // One bot bubble: attachments swapped for their cards, the raw text kept only when they were.
-    const replyRow = (parent: ChatRow, id: string, texts: string[], at: number): ChatRow | null => {
-      const rawReply = texts.join(REPLY_JOIN);
-      const extracted = extractBotReplyAttachments(rawReply, this.replyAttachments);
-      const replyAttachments = extracted.attachments.length ? extracted.attachments : undefined;
-      const existing = log.find(id);
-      const nextIds = replyAttachments?.map((a) => a.id) ?? [];
-      if (existing && existing.text === extracted.text && sameAttachmentIds(existing.attachments, nextIds)) return null;
-      return {
-        id, role: "agent", agent, channel: parent.channel, title: parent.title,
-        replyTo: parent.id, source: "orca", text: extracted.text, at: existing?.at ?? at, status: "received",
-        ...(replyAttachments ? { attachments: replyAttachments } : {}),
-        ...(extracted.hadReplacements ? { wireText: rawReply.slice(0, CHAT_WIRE_TEXT_MAX) } : {}),
-      };
-    };
     let working = false;
     for (const parent of pending) {
       const parentWire = parent.wireText ?? parent.text;
@@ -520,6 +519,7 @@ export class OrcaChats {
         continue;
       }
       claimed.add(matched.userIndex);
+      turnOwner.set(matched.userIndex, parent);
       if (matched.isLastTurn && read.state === "working") {
         working = true;
         continue;
@@ -529,36 +529,110 @@ export class OrcaChats {
         if (matched.isLastTurn && read.state !== "done") working = true;
         continue;
       }
-      const texts = matched.assistantTexts.length ? matched.assistantTexts : matched.followUpTexts;
-      const replyId = digest("agent-reply", route.channel.key, parent.id);
-      const row = replyRow(parent, replyId, texts, Math.max(Date.now(), parent.at + 1));
-      if (row) updates.set(replyId, row);
-      updates.set(parent.id, { ...parent, status: "received" });
-      answered.push({ parent, turn: matched });
+      answered.push({
+        parent, turn: matched,
+        primaryTexts: matched.assistantTexts.length ? matched.assistantTexts : matched.followUpTexts,
+      });
     }
 
-    // Replies the first bubble does not hold yet (a reply sent again after Orca mail cut in, or the
-    // rest of a turn after its first bubble was saved) go into one more bubble under the message.
-    for (const { parent, turn } of answered) {
-      const primaryId = digest("agent-reply", route.channel.key, parent.id);
-      const primary = updates.get(primaryId) ?? log.find(primaryId);
-      if (!primary) continue;
+    const now = this.now();
+    const lastTurn = turns.at(-1);
+    const lastReply = lastTurn ? allTexts(lastTurn).at(-1) : undefined;
+    const updates = new Map<string, ChatRow>();
+    const current = (id: string) => updates.get(id) ?? log.find(id);
+    // One bot bubble: attachments swapped for their cards, the raw text kept only when they were.
+    const replyRow = (parent: ChatRow, id: string, texts: string[], from: number): ChatRow => {
+      const shown = texts.slice(from);
+      const rawReply = shown.join(REPLY_JOIN);
+      const extracted = extractBotReplyAttachments(rawReply, this.replyAttachments);
+      const replyAttachments = extracted.attachments.length ? extracted.attachments : undefined;
+      return {
+        id, role: "agent", agent, channel: parent.channel, title: parent.title,
+        replyTo: parent.id, source: "orca", text: extracted.text, at: now, status: "received",
+        replySpan: { from, count: shown.length },
+        ...(replyAttachments ? { attachments: replyAttachments } : {}),
+        ...(extracted.hadReplacements ? { wireText: rawReply.slice(0, CHAT_WIRE_TEXT_MAX) } : {}),
+      };
+    };
+    /**
+     * Which replies a saved bubble holds, from the `from`-th: its recorded span, or for a bubble saved
+     * before spans were kept, the replies its saved text starts with (null when it cannot tell, and
+     * then nothing more is placed for that message rather than risk a reply twice).
+     */
+    const spanOf = (row: ChatRow, texts: readonly string[], from: number): number | null => {
+      if (row.replySpan) return row.replySpan.from === from ? row.replySpan.count : null;
+      const count = heldReplyCount(row, texts.slice(from));
+      if (!count) return null;
+      updates.set(row.id, { ...row, replySpan: { from, count } });
+      return count;
+    };
+    const placedTurns = new Set<AgentTurn>();
+    // New bubbles that reached the end of the chat are dated in the journal's order from now on.
+    let freshAt = now;
+    for (const { parent, turn, primaryTexts } of [...answered].sort((x, y) => x.turn.userIndex - y.turn.userIndex)) {
       const texts = allTexts(turn);
-      const held = heldReplyCount(primary, texts);
-      if (!held || held >= texts.length) continue;
-      const moreId = digest("agent-reply-more", route.channel.key, parent.id);
-      const row = replyRow(parent, moreId, texts.slice(held), Math.max(Date.now(), primary.at + 1));
-      if (row) updates.set(moreId, row);
+      const fresh: ChatRow[] = [];
+      let anchorAt = parent.at;
+
+      const primaryId = digest("agent-reply", channelKey, parent.id);
+      let prev = current(primaryId);
+      let from: number;
+      if (!prev) {
+        if (!primaryTexts) continue;
+        const count = primaryTexts.length;
+        prev = replyRow(parent, primaryId, texts.slice(0, count), 0);
+        fresh.push(prev);
+        from = count;
+      } else {
+        const count = spanOf(prev, texts, 0);
+        if (count === null) continue;
+        from = count;
+        anchorAt = prev.at;
+      }
+
+      // Replies the bubbles do not hold yet (a reply sent again after Orca mail cut in, or the rest of
+      // a turn after its first bubble was saved) go into one more bubble under the message. The first
+      // keeps the id it always had; each later one is keyed by the position of its first reply.
+      let id = digest("agent-reply-more", channelKey, parent.id);
+      let known = true;
+      for (let row = current(id); row; row = current(id)) {
+        const count = spanOf(row, texts, from);
+        if (count === null) { known = false; break; }
+        from += count;
+        anchorAt = row.at;
+        id = digest("agent-reply-more", channelKey, parent.id, String(from));
+      }
+      if (known && from < texts.length) fresh.push(replyRow(parent, id, texts, from));
+      if (known && from <= texts.length) placedTurns.add(turn);
+      if (parent.status !== "received") updates.set(parent.id, { ...parent, status: "received" });
+      if (!fresh.length) continue;
+
+      // A reply found only after a later message of the owner's was already answered here belongs
+      // before that message: the journal shows the bot said it first. It is dated back (still new to
+      // the owner, see `placedAt`). Any other new reply is dated when it arrived, at the end.
+      let laterOwnerAt = Number.POSITIVE_INFINITY;
+      let laterAnswered = false;
+      for (const [index, owner] of turnOwner) {
+        if (index <= turn.userIndex) continue;
+        laterOwnerAt = Math.min(laterOwnerAt, owner.at);
+        if (log.find(digest("agent-reply", channelKey, owner.id))) laterAnswered = true;
+      }
+      const dates = laterAnswered && Number.isFinite(laterOwnerAt)
+        ? datesBefore(anchorAt, laterOwnerAt, fresh.length)
+        : fresh.map((_, i) => Math.max(anchorAt + 1 + i, freshAt + i));
+      fresh.forEach((row, i) => {
+        const at = dates[i]!;
+        updates.set(row.id, { ...row, at, ...(at < now ? { placedAt: now } : {}) });
+      });
+      if (!laterAnswered) freshAt = dates.at(-1)! + 1;
     }
     log.save(...updates.values());
     // The journal's latest bot reply is the last reply of its last turn; remember it when that turn
     // is one of ours, now in a bubble, so its preview is not shown twice.
-    const lastTurn = turns.at(-1);
-    const lastReply = lastTurn ? allTexts(lastTurn).at(-1) : undefined;
-    if (lastReply && opts.saidAt !== undefined && answered.some(a => a.turn === lastTurn)) {
-      this.placedReply.set(route.channel.key, { at: opts.saidAt, text: lastReply });
+    if (lastTurn && lastReply && opts.saidAt !== undefined && placedTurns.has(lastTurn)) {
+      this.placedReply.set(channelKey, { at: opts.saidAt, text: lastReply });
     } else {
-      this.placedReply.delete(route.channel.key);
+      this.placedReply.delete(channelKey);
     }
     return { working };
   }
