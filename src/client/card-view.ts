@@ -660,11 +660,19 @@ function compareOptionName(item: OptionItem): HTMLElement {
 
 /**
  * A number with its unit, and the short kanji or katakana word right before it when there is one, written
- * with spaces: 金曜 17 時に, 設定 5 分, 30 分, 2 か所に. The piece starts where a phrase starts (after a
- * kana such as の), takes at most four letters before the number, and ends with the unit and at most one
- * particle, so the cell breaks between phrases and a long sentence never turns into one piece.
+ * with spaces: 金曜 17 時に, 設定 5 分, 30 分, 2 か所に, 1,234,567 円, −12.5 万円、. The piece starts where a
+ * phrase starts (after a kana such as の, never inside a katakana word, a range such as 10-20 or a code
+ * such as ABC123), takes at most four letters before the number, keeps the sign and every separator of the
+ * number, and ends with the unit, at most one particle and any closing punctuation right after it, so the
+ * cell breaks between phrases, never inside a number, and no row starts with 、 or ）.
  */
-const NUMBER_PHRASE = /(?:[\p{Script=Han}\p{Script=Katakana}ー]{1,4} )?\d+(?:[.,:]\d+)? (?:[\p{Script=Han}\p{Script=Katakana}ー]{1,3}|[かヶ]所)[にのでがはとへもや]?/gu;
+const NUMBER_PHRASE = /(?:(?<![\p{Script=Han}\p{Script=Katakana}ー])[\p{Script=Han}\p{Script=Katakana}ー]{1,4} |(?<![\dA-Za-z０-９.,:\/〜~+±−-]))[（「『]?[-−+±]?\d+(?:[.,:]\d+)* (?:[\p{Script=Han}\p{Script=Katakana}ー]{1,3}(?![\p{Script=Han}\p{Script=Katakana}ー])|[かヶ]所)[にのでがはとへもや]?[、。，．）」』]*/gu;
+
+
+/** The pieces of `text` that a comparison cell keeps together (`.cmp-num`), in order. */
+export function numberPhrasesOf(text: string): string[] {
+  return Array.from(text.matchAll(NUMBER_PHRASE), (m) => m[0]);
+}
 
 /**
  * Keeps each number with the words on either side (`.cmp-num`, no break inside), so a cell breaks after

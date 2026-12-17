@@ -14,7 +14,7 @@
 //       the units' colour; in terminal's monospace the numbers stand out by colour), brackets sit
 //       tight, the date, "まで" and the middle dot take small even gaps, going ahead takes the theme's
 //       accent hue and a stop a grey bar.
-// Captures @2x shots into .jade/u2-shots-r9/ (untracked).
+// Captures @2x shots into .jade/u2-shots-r10/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -27,7 +27,7 @@ import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r9");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r10");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -871,6 +871,12 @@ try {
       ["C", "写真が家とネットの 3 か所に残る", "いちばん安全", "", "初回だけ 1 時間"],
       ["D", "いままでどおりに家族それぞれのスマートフォン 4 台に残る 📱", "", "", "なし"],
     ]) },
+    // R6 P2-1: a sign and every separator stay with the number, and 、 stays with its unit.
+    money: { options: cmp([
+      ["今のまま", "費用が 1,234,567 円から 987,654 円になる", "差額は −12.5 万円、前月は +3.25 万円", "バージョン 1.2.3 版から 10.20.30 版へ上げる", "毎朝 12:30:45 時点の値を見る"],
+      ["減らす", "利用者は 12,345,678 人で、1 日に 1,500 人ずつ増える", "気温が -15 度から -3 度まで上がる", "成功率が 99.95% になり、失敗は 1,000 件あたり 5 件まで減る", "電気代は月 3,500 円、年間では 42,000 円かかる"],
+      ["やめる", "朝は 8 時、昼は 12 時、夕方は 17 時。夜は（22 時）です", "割合は 0.5 割から 12.75 割へ、誤差は ±0.05 割", "なし", "なし"],
+    ]) },
     beforeAfter: {
       before: "申し込みの確認メールが送られるまでに平均しておよそ 45 分かかっている（Gmail と Outlook の両方）",
       after: "申し込みの確認メールが送られるまでの時間がどの曜日でもおよそ 3 分になる ✉️",
@@ -894,6 +900,35 @@ try {
     }
     const box = document.querySelector<HTMLElement>("#card .cmp-box");
     if (box && box.scrollWidth > box.clientWidth + 1) out.push(`table scrolls ${box.scrollWidth - box.clientWidth}px`);
+    // A number (sign and separators included) never breaks across rows, and no row starts with 、。）.
+    const splits: string[] = [];
+    for (const cell of cells) {
+      const chars: Array<{ ch: string; top: number; width: number }> = [];
+      const cs = getComputedStyle(cell);
+      const room = cell.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
+        for (let i = 0; i < t.length; i++) {
+          const r = document.createRange();
+          r.setStart(t, i);
+          r.setEnd(t, i + 1);
+          const b = r.getBoundingClientRect();
+          if (b.width || b.height) chars.push({ ch: t.data[i]!, top: b.top, width: b.width });
+        }
+      }
+      const text = chars.map((c) => c.ch).join("");
+      // Only a number that fits on one row of its cell: one wider than the cell (a long number in a narrow
+      // monospace column) has to wrap somewhere, and does so inside its own piece.
+      for (const m of text.matchAll(/[-−+±]?\d+(?:[.,:]\d+)*/g)) {
+        const run = chars.slice(m.index!, m.index! + m[0].length);
+        const width = run.reduce((sum, c) => sum + c.width, 0);
+        if (width <= room && run.some((c) => Math.abs(c.top - run[0]!.top) > 4)) splits.push(`${m[0]} (${Math.round(width)}px in ${Math.round(room)}px)`);
+      }
+      for (let i = 1; i < chars.length; i++) {
+        if (chars[i]!.top > chars[i - 1]!.top + 4 && /[、。，．）」』]/.test(chars[i]!.ch)) splits.push(`row starts with ${chars[i]!.ch}`);
+      }
+    }
+    out.push(...splits);
     return { cells: cells.length, nums: document.querySelectorAll("#card .cmp-num").length, out };
   });
   for (const theme of [
@@ -980,6 +1015,38 @@ try {
         });
         expect(why && why.text.startsWith("戻せない理由") && why.text.endsWith("消したファイルは戻らない") && why.lock && why.inside && why.outside === 0 && why.badgeLocks === 0, `T5 ${fixture.file} ${theme.name}: the lock and 戻せない理由 sit inside the selected option (${JSON.stringify(why)})`);
         expect(why.colon === '":"', `T5 ${theme.name}: the reason takes the same narrow colon as the deadline line (${why.colon})`);
+        // 戻せない選択肢あり meets 4.5:1 against what is painted behind it, in every theme (R9: standard light
+        // was 4.26:1).
+        const riskContrast = await page.evaluate(() => {
+          const label = document.querySelector<HTMLElement>('#card [data-testid="risk-banner"] .risk-left > span:last-child');
+          if (!label) return null;
+          const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+          const rgba = (c: string): [number, number, number, number] => {
+            canvas.clearRect(0, 0, 1, 1);
+            canvas.fillStyle = "#000";
+            canvas.fillStyle = c;
+            canvas.fillRect(0, 0, 1, 1);
+            const d = canvas.getImageData(0, 0, 1, 1).data;
+            return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+          };
+          let back: [number, number, number] = [255, 255, 255];
+          const chain: Element[] = [];
+          for (let n: Element | null = label; n; n = n.parentElement) chain.push(n);
+          for (const n of chain.reverse()) {
+            const bg = rgba(getComputedStyle(n).backgroundColor);
+            if (bg[3] > 0) back = [0, 1, 2].map((i) => bg[i]! * bg[3] + back[i]! * (1 - bg[3])) as [number, number, number];
+          }
+          const fg = rgba(getComputedStyle(label).color);
+          const fore = [0, 1, 2].map((i) => fg[i]! * fg[3] + back[i]! * (1 - fg[3])) as [number, number, number];
+          const lum = (rgb: [number, number, number]) => {
+            const f = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+          };
+          const [a, b] = [lum(fore), lum(back)].sort((x, y) => y - x);
+          return Math.round(((a! + 0.05) / (b! + 0.05)) * 100) / 100;
+        });
+        expect(riskContrast !== null && riskContrast >= 4.5, `T5 ${theme.name}: 戻せない選択肢あり contrast ${riskContrast} >= 4.5`);
+        console.log(`    ${theme.name}: 戻せない選択肢あり contrast ${riskContrast}`);
       }
       if (theme.name === "onair") headGap.set(fixture.file, await probeHeadGap(page));
       await shot(page, `${fixture.file}-${theme.name}-390.png`);

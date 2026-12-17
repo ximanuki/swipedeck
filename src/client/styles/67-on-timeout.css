@@ -255,3 +255,7 @@ html:lang(ja) #app .card .timeout-line .tl-at { margin-inline-end: 0.16em; }
 /* Japanese in the comparison table and in 今 / 変えた後 breaks between phrases (読まれるまでに / 平均で),
    not inside one; a phrase wider than its cell still breaks anywhere inside it. */
 html:lang(ja) #app .card :is(.cmp-table td, .cmp-ba-text) { word-break: auto-phrase; overflow-wrap: anywhere; }
+
+/* Standard light (smoke): the card is a light grey (#E6E6E6), where the warning orange #AE5000 reaches
+   only 4.26:1. One step darker keeps the same hue at 5.5:1 (戻せない選択肢あり, its lock and the badge). */
+html:not([data-design])[data-scheme="smoke"][data-mode="light"] { --status-ink: #934300; }
