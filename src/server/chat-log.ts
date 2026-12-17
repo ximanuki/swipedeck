@@ -10,6 +10,7 @@ import {
   type ChatSource,
 } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
+import { copyChatQuote, isChatQuote } from "../shared/chat-quote";
 import { REQUEST_ID_RE } from "../shared/types";
 import { DispatchError } from "./card-core";
 import { writeFileAtomic } from "./inbox";
@@ -79,7 +80,8 @@ const isRow = (r: ChatRow) =>
   (r.wireText === undefined || (typeof r.wireText === "string" && r.wireText.length <= CHAT_WIRE_TEXT_MAX)) &&
   (r.replySpan === undefined || isReplySpan(r.replySpan)) &&
   (r.placedAt === undefined || (typeof r.placedAt === "number" && Number.isFinite(r.placedAt))) &&
-  (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta)));
+  (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta))) &&
+  (r.quote === undefined || (r.role === "owner" && isChatQuote(r.quote)));
 
 export function messageView(row: ChatRow): ChatMessage {
   const view = baseView(row);
@@ -87,7 +89,8 @@ export function messageView(row: ChatRow): ChatMessage {
   return row.role === "agent" && row.placedAt !== undefined && row.placedAt > row.at ? { ...view, arrivedAt: row.placedAt } : view;
 }
 
-function baseView({id, text, at, role, status, attachments}: ChatRow): ChatMessage {
+function baseView({id, text, at, role, status, attachments, quote}: ChatRow): ChatMessage {
+  const quoted = quote ? { quote: copyChatQuote(quote) } : {};
   return attachments?.length
     ? {
         id,
@@ -103,8 +106,9 @@ function baseView({id, text, at, role, status, attachments}: ChatRow): ChatMessa
           size: a.size,
           url: `/api/agent/attachment/${a.id}`,
         })),
+        ...quoted,
       }
-    : {id, text, at, role, status};
+    : {id, text, at, role, status, ...quoted};
 }
 
 export class ChatLog {
