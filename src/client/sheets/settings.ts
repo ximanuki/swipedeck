@@ -12,7 +12,7 @@ import { hideSheet, registerSheet, showSheet } from "./base";
 import { getLocale, setLocale, t, type Locale } from "../i18n";
 import { ApiError, type HealthResponse, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
-import { WebPushClient } from "../web-push-client";
+import { androidCanOpenSettings, openAndroidAppSettings, WebPushClient } from "../web-push-client";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
@@ -402,10 +402,32 @@ function drawNotifySwitch(): void {
     const notifyOn = getNotificationPreference();
     notify.setAttribute("aria-checked", String(notifyOn));
     notify.disabled = false;
+    notify.setAttribute("aria-disabled", "false");
     notify.removeAttribute("aria-busy");
     notify.dataset.pushState = pushAlerts?.current ?? "pageOnly";
     $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
   }
+  // Android app: notifications are switched on in the app's own settings screen, one tap away.
+  $("notifyOpenApp").hidden = !(pushAlerts?.current === "android" && androidCanOpenSettings(window));
+}
+
+/**
+ * A tap on a switch that cannot turn on: bring the reason forward (scroll, emphasis, read out again)
+ * instead of doing nothing. When the check itself failed, the tap also checks again.
+ */
+function explainUnavailableSwitch(): void {
+  const hint = $("phonePushHint");
+  hint.hidden = false;
+  hint.removeAttribute("data-nudge");
+  void hint.offsetWidth; // restart the emphasis animation on every tap
+  hint.dataset.nudge = "";
+  // role=status re-announces only when the text changes: set it again.
+  const text = hint.textContent ?? "";
+  hint.textContent = "";
+  hint.textContent = text;
+  const openApp = $("notifyOpenApp");
+  (openApp.hidden ? hint : openApp).scrollIntoView({ block: "nearest", behavior: reduced() ? "instant" : "smooth" });
+  if (pushAlerts?.current === "retry") void refreshSettingsStatus();
 }
 
 export function syncSettingsUi(): void {
@@ -906,9 +928,19 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
       button.disabled = false;
     }
   });
+  $("notifyOpenApp").addEventListener("click", () => {
+    if (!openAndroidAppSettings(window)) {
+      feedback("notifyFeedback", t("webPush.androidManual"));
+    }
+  });
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;
+    $("phonePushHint").removeAttribute("data-nudge");
     if (pushAlerts && !pushAlerts.pageFallback) {
+      if (pushAlerts.unavailable) {
+        explainUnavailableSwitch();
+        return;
+      }
       if (await pushAlerts.toggle()) fx.lockTick();
       return;
     }
