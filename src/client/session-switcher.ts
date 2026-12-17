@@ -30,6 +30,7 @@ import {
   type SessionSwitcherModel,
   type SessionViewItem,
 } from "./session-switcher-model";
+import { SHEET_PULL_END_EVENT } from "./sheets/mobile";
 
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_SLOP_PX = 10;
@@ -89,6 +90,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   let swallowClickUntil = 0;
   let ignoreScrollUntil = 0;
   let suppressDestClickUntil = 0;
+  let pendingSheetRepaint = false;
   let pendingDestSlide: { key: string; step: -1 | 1 } | null = null;
   let destSlideAnim: Animation | null = null;
   const destTouchIds = new Set<number>();
@@ -150,6 +152,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
   const close = (restoreFocus = false) => {
     closePopover(false);
+    pendingSheetRepaint = false;
     swallowClickUntil = 0;
     if (els.sheet.open) els.sheet.close();
     els.destBtn.setAttribute("aria-expanded", "false");
@@ -414,6 +417,11 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
   const paintSheet = () => {
     if (!model || !lastState) return;
+    if (els.sheet.open && els.sheet.dataset.pulling === "1") {
+      pendingSheetRepaint = true;
+      return;
+    }
+    pendingSheetRepaint = false;
     const prevScrollTop = els.sheetList.scrollTop;
     const focusedKey =
       document.activeElement instanceof HTMLElement ? document.activeElement.dataset.channelKey : undefined;
@@ -951,7 +959,22 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     });
   });
 
+  const flushPendingSheetRepaint = () => {
+    if (!pendingSheetRepaint || !els.sheet.open || els.sheet.dataset.pulling === "1") return;
+    pendingSheetRepaint = false;
+    paintSheet();
+  };
+
+  els.sheet.addEventListener(SHEET_PULL_END_EVENT, flushPendingSheetRepaint);
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(flushPendingSheetRepaint).observe(els.sheet, {
+      attributes: true,
+      attributeFilter: ["data-pulling"],
+    });
+  }
+
   els.sheet.addEventListener("close", () => {
+    pendingSheetRepaint = false;
     closePopover(false);
     els.destBtn.setAttribute("aria-expanded", "false");
   });

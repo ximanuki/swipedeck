@@ -70,6 +70,45 @@ export type VerticalPullPhase = "pending" | "pull" | "scroll";
 export const SCROLL_PULL_SLOP_PX = 8;
 export const SCROLL_PULL_MAX_X_RATIO = 0.85;
 export const SCROLL_TOP_TOLERANCE_PX = 1;
+export const SHEET_PULL_END_EVENT = "swipedeck:pullend";
+
+function isEventTarget(value: unknown): value is EventTarget {
+  return Boolean(
+    value &&
+      typeof (value as EventTarget).addEventListener === "function" &&
+      typeof (value as EventTarget).removeEventListener === "function",
+  );
+}
+
+function closestFromTarget(target: EventTarget | null, selector: string): Element | null {
+  if (!target) return null;
+  if (typeof (target as Element).closest === "function") return (target as Element).closest(selector);
+  const parent = (target as Node).parentElement;
+  return parent && typeof parent.closest === "function" ? parent.closest(selector) : null;
+}
+
+function findTouchById(list: TouchList | undefined, id: number): Touch | null {
+  if (!list) return null;
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (item && item.identifier === id) return item;
+  }
+  return null;
+}
+
+function clearTranslate(sheet: HTMLElement): void {
+  if (typeof sheet.style.removeProperty === "function") sheet.style.removeProperty("translate");
+  else sheet.style.translate = "";
+}
+
+function dispatchPullEnd(sheet: HTMLElement): void {
+  if (typeof sheet.dispatchEvent !== "function") return;
+  if (typeof CustomEvent === "function") {
+    sheet.dispatchEvent(new CustomEvent(SHEET_PULL_END_EVENT));
+  } else if (typeof Event === "function") {
+    sheet.dispatchEvent(new Event(SHEET_PULL_END_EVENT));
+  }
+}
 
 /** Classifies a vertical pull gesture started inside a scrollable sheet body. */
 export function classifyScrollTopPull(dx: number, dy: number, scrollTop: number): VerticalPullPhase {
@@ -100,34 +139,48 @@ interface ScrollTopPullOptions extends SheetPullLifecycle {
   pointerExcludeSelector?: string;
 }
 
-function createPullResetter(sheet: HTMLElement, resetTarget?: HTMLElement | null, nativeDialog?: HTMLDialogElement | null) {
+function createPullResetter(
+  sheet: HTMLElement,
+  resetTarget?: HTMLElement | null,
+  nativeDialog?: HTMLDialogElement | null,
+  onExternalClose?: () => void,
+) {
   let release: Animation | null = null;
   const reset = () => {
+    const wasPulling = sheet.dataset.pulling === "1";
     release?.cancel();
     release = null;
-    sheet.style.removeProperty("translate");
+    clearTranslate(sheet);
     sheet.style.transform = "";
     sheet.style.transition = "";
     delete sheet.dataset.pulling;
+    if (wasPulling) dispatchPullEnd(sheet);
+  };
+  const handleExternalClose = () => {
+    onExternalClose?.();
+    reset();
   };
   if (nativeDialog) {
-    nativeDialog.addEventListener("close", reset);
-  } else if (resetTarget) {
+    nativeDialog.addEventListener("close", handleExternalClose);
+  } else if (resetTarget && typeof MutationObserver === "function") {
     new MutationObserver(() => {
-      if (resetTarget.hidden) reset();
+      if (resetTarget.hidden) handleExternalClose();
     }).observe(resetTarget, { attributes: true, attributeFilter: ["hidden"] });
   }
   const finishRelease = (distance: number, close: boolean, isOpen: () => boolean, onDismiss: () => void) => {
+    const wasPulling = sheet.dataset.pulling === "1";
     delete sheet.dataset.pulling;
-    sheet.style.removeProperty("translate");
+    clearTranslate(sheet);
     sheet.style.transform = "";
     sheet.style.transition = "";
+    if (wasPulling && !close) dispatchPullEnd(sheet);
     if (!isOpen()) return;
     const sequence = (release = releaseSheet(sheet, distance, close));
     const settle = () => {
       if (sequence !== release) return;
       release = null;
       if (close && isOpen()) onDismiss();
+      if (wasPulling && close && isOpen()) dispatchPullEnd(sheet);
     };
     if (sequence) void sequence.finished.then(settle, () => {});
     else settle();
@@ -139,12 +192,73 @@ function createPullResetter(sheet: HTMLElement, resetTarget?: HTMLElement | null
 export function bindHandlePull(opts: HandlePullOptions): void {
   const phone = matchMedia("(max-width: 899px)");
   const { sheet, handles, isOpen, onDismiss, isBlocked, resetTarget, nativeDialog, stopPropagation } = opts;
-  const { reset, finishRelease } = createPullResetter(sheet, resetTarget ?? sheet.parentElement, nativeDialog);
+  const cancelCallbacks: Array<() => void> = [];
+  const { reset, finishRelease } = createPullResetter(sheet, resetTarget ?? sheet.parentElement, nativeDialog, () => {
+    for (const cancel of cancelCallbacks) cancel();
+  });
 
   for (const handle of handles) {
     let start: { y: number; time: number; id: number } | null = null;
     let distance = 0;
+    let winBound = false;
+
+    const detachWindow = () => {
+      if (!winBound) return;
+      winBound = false;
+      window.removeEventListener("pointerdown", onWindowPointerDown, true);
+      window.removeEventListener("touchstart", onWindowTouchStart, true);
+      window.removeEventListener("blur", onWindowAbort);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+
+    const cancelHandlePull = (runReset = true) => {
+      if (!start) {
+        detachWindow();
+        return;
+      }
+      const activeId = start.id;
+      start = null;
+      distance = 0;
+      detachWindow();
+      try {
+        if (typeof handle.hasPointerCapture === "function" && handle.hasPointerCapture(activeId)) {
+          handle.releasePointerCapture(activeId);
+        }
+      } catch {
+        /* ignore */
+      }
+      if (runReset) reset();
+    };
+
+    const onWindowPointerDown = (event: PointerEvent) => {
+      if (start && event.pointerId !== start.id) cancelHandlePull();
+    };
+    const onWindowTouchStart = (event: TouchEvent) => {
+      if (start && event.touches.length > 1) cancelHandlePull();
+    };
+    const onWindowAbort = () => {
+      if (start) cancelHandlePull();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden && start) cancelHandlePull();
+    };
+
+    const attachWindow = () => {
+      if (winBound || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+      winBound = true;
+      window.addEventListener("pointerdown", onWindowPointerDown, true);
+      window.addEventListener("touchstart", onWindowTouchStart, { passive: true, capture: true });
+      window.addEventListener("blur", onWindowAbort);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    };
+
+    cancelCallbacks.push(() => cancelHandlePull(false));
+
     handle.addEventListener("pointerdown", (event) => {
+      if (start && event.pointerId !== start.id) {
+        cancelHandlePull();
+        return;
+      }
       if (
         !phone.matches ||
         !isOpen() ||
@@ -152,7 +266,7 @@ export function bindHandlePull(opts: HandlePullOptions): void {
         !event.isPrimary ||
         event.button !== 0 ||
         start ||
-        (event.target as Element).closest("button,a,input,textarea,select,[role=slider]")
+        closestFromTarget(event.target, "button,a,input,textarea,select,[role=slider]")
       ) {
         return;
       }
@@ -160,6 +274,7 @@ export function bindHandlePull(opts: HandlePullOptions): void {
       reset();
       start = { id: event.pointerId, y: event.clientY, time: event.timeStamp };
       distance = 0;
+      attachWindow();
       try {
         handle.setPointerCapture(event.pointerId);
       } catch {
@@ -169,8 +284,7 @@ export function bindHandlePull(opts: HandlePullOptions): void {
     handle.addEventListener("pointermove", (event) => {
       if (!start || event.pointerId !== start.id) return;
       if (isBlocked?.() || !isOpen() || (event.pointerType === "mouse" && (event.buttons & 1) === 0)) {
-        start = null;
-        reset();
+        cancelHandlePull();
         return;
       }
       if (stopPropagation) event.stopPropagation();
@@ -187,6 +301,7 @@ export function bindHandlePull(opts: HandlePullOptions): void {
         !isBlocked?.() &&
         shouldDismiss(distance, event.timeStamp - start.time, sheet.clientHeight || sheet.offsetHeight || 400);
       start = null;
+      detachWindow();
       finishRelease(distance, close, isOpen, onDismiss);
     };
     handle.addEventListener("pointerup", end);
@@ -210,8 +325,78 @@ export function bindScrollTopPull(opts: ScrollTopPullOptions): void {
     nativeDialog,
     stopPropagation,
   } = opts;
-  const { reset, finishRelease } = createPullResetter(sheet, resetTarget ?? sheet.parentElement, nativeDialog);
   let suppressClickUntil = 0;
+
+  type PullState = { id: number; x: number; y: number; time: number; mode: VerticalPullPhase; distance: number };
+  let touchState: PullState | null = null;
+  let boundTouchTarget: EventTarget | null = null;
+  let touchWinBound = false;
+  let lastHandledTouchEvent: Event | null = null;
+  let ptrState: PullState | null = null;
+
+  const detachTouchListeners = () => {
+    if (boundTouchTarget) {
+      boundTouchTarget.removeEventListener("touchmove", onTouchMove as EventListener);
+      boundTouchTarget.removeEventListener("touchend", finishTouch as EventListener);
+      boundTouchTarget.removeEventListener("touchcancel", finishTouch as EventListener);
+      boundTouchTarget = null;
+    }
+    if (touchWinBound) {
+      touchWinBound = false;
+      window.removeEventListener("touchstart", onWindowTouchStart as EventListener, true);
+      window.removeEventListener("blur", onWindowAbort);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+  };
+
+  const cancelActiveTouch = (runReset = true) => {
+    const wasPulling = touchState?.mode === "pull";
+    touchState = null;
+    detachTouchListeners();
+    if (runReset && wasPulling) reset();
+  };
+
+  const cancelActivePointer = (runReset = true) => {
+    const wasPulling = ptrState?.mode === "pull";
+    ptrState = null;
+    if (runReset && wasPulling) reset();
+  };
+
+  const { reset, finishRelease } = createPullResetter(sheet, resetTarget ?? sheet.parentElement, nativeDialog, () => {
+    cancelActiveTouch(false);
+    cancelActivePointer(false);
+    suppressClickUntil = 0;
+  });
+
+  const onWindowTouchStart = (event: TouchEvent) => {
+    if (touchState && event.touches.length > 1) cancelActiveTouch();
+  };
+  const onWindowAbort = () => {
+    cancelActiveTouch();
+    cancelActivePointer();
+  };
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      cancelActiveTouch();
+      cancelActivePointer();
+    }
+  };
+
+  const attachTouchListeners = (startTarget: EventTarget | null) => {
+    detachTouchListeners();
+    if (startTarget && startTarget !== scroller && isEventTarget(startTarget)) {
+      boundTouchTarget = startTarget;
+      startTarget.addEventListener("touchmove", onTouchMove as EventListener, { passive: false });
+      startTarget.addEventListener("touchend", finishTouch as EventListener);
+      startTarget.addEventListener("touchcancel", finishTouch as EventListener);
+    }
+    if (!touchWinBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      touchWinBound = true;
+      window.addEventListener("touchstart", onWindowTouchStart as EventListener, { passive: true, capture: true });
+      window.addEventListener("blur", onWindowAbort);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+  };
 
   scroller.addEventListener(
     "click",
@@ -225,58 +410,82 @@ export function bindScrollTopPull(opts: ScrollTopPullOptions): void {
     true,
   );
 
-  type PullState = { x: number; y: number; time: number; mode: VerticalPullPhase; distance: number };
-  let touchState: PullState | null = null;
-
   scroller.addEventListener(
     "touchstart",
     (event) => {
+      if (event.touches.length === 1) suppressClickUntil = 0;
+      if (event.touches.length > 1) {
+        cancelActiveTouch();
+        return;
+      }
       if (!phone.matches || !isOpen() || isBlocked?.() || event.touches.length !== 1 || scroller.scrollTop > SCROLL_TOP_TOLERANCE_PX) {
         return;
       }
-      if ((event.target as Element | null)?.closest(excludeSelector)) return;
+      if (closestFromTarget(event.target, excludeSelector)) return;
+      lastHandledTouchEvent = null;
       const touch = event.touches[0]!;
-      touchState = { x: touch.clientX, y: touch.clientY, time: event.timeStamp, mode: "pending", distance: 0 };
+      touchState = {
+        id: touch.identifier,
+        x: touch.clientX,
+        y: touch.clientY,
+        time: event.timeStamp,
+        mode: "pending",
+        distance: 0,
+      };
+      attachTouchListeners(event.target);
     },
     { passive: true },
   );
 
-  scroller.addEventListener(
-    "touchmove",
-    (event) => {
-      if (!touchState) return;
-      if (event.touches.length !== 1 || !isOpen() || isBlocked?.()) {
-        if (touchState.mode === "pull") reset();
-        touchState = null;
+  const onTouchMove = (event: TouchEvent) => {
+    if (event === lastHandledTouchEvent) return;
+    lastHandledTouchEvent = event;
+    if (!touchState) return;
+    if (event.touches.length !== 1 || !isOpen() || isBlocked?.()) {
+      cancelActiveTouch();
+      return;
+    }
+    const touch = findTouchById(event.touches, touchState.id);
+    if (!touch) {
+      cancelActiveTouch();
+      return;
+    }
+    const dx = touch.clientX - touchState.x;
+    const dy = touch.clientY - touchState.y;
+    if (touchState.mode === "pending") {
+      const next = classifyScrollTopPull(dx, dy, scroller.scrollTop);
+      if (next === "pending") return;
+      if (next === "scroll") {
+        touchState.mode = "scroll";
         return;
       }
-      const touch = event.touches[0]!;
-      const dx = touch.clientX - touchState.x;
-      const dy = touch.clientY - touchState.y;
-      if (touchState.mode === "pending") {
-        const next = classifyScrollTopPull(dx, dy, scroller.scrollTop);
-        if (next === "pending") return;
-        if (next === "scroll") {
-          touchState.mode = "scroll";
-          return;
-        }
-        reset();
-        touchState.mode = "pull";
-        sheet.dataset.pulling = "1";
-      }
-      if (touchState.mode !== "pull") return;
-      if (event.cancelable) event.preventDefault();
-      if (stopPropagation) event.stopPropagation();
-      touchState.distance = Math.max(0, dy);
-      if (!reduced()) sheet.style.translate = "0 " + touchState.distance + "px";
-    },
-    { passive: false },
-  );
+      reset();
+      touchState.mode = "pull";
+      sheet.dataset.pulling = "1";
+    }
+    if (touchState.mode !== "pull") return;
+    if (event.cancelable) event.preventDefault();
+    if (stopPropagation) event.stopPropagation();
+    touchState.distance = Math.max(0, dy);
+    if (!reduced()) sheet.style.translate = "0 " + touchState.distance + "px";
+  };
+  scroller.addEventListener("touchmove", onTouchMove, { passive: false });
 
   const finishTouch = (event: TouchEvent) => {
+    if (event === lastHandledTouchEvent) return;
+    lastHandledTouchEvent = event;
     if (!touchState) return;
+    if (event.changedTouches && event.changedTouches.length > 0 && !findTouchById(event.changedTouches, touchState.id)) {
+      if (event.touches && event.touches.length > 0) cancelActiveTouch();
+      return;
+    }
+    if (event.touches && event.touches.length > 0) {
+      cancelActiveTouch();
+      return;
+    }
     const st = touchState;
     touchState = null;
+    detachTouchListeners();
     if (st.mode !== "pull") return;
     if (stopPropagation) event.stopPropagation();
     suppressClickUntil = performance.now() + 400;
@@ -290,9 +499,13 @@ export function bindScrollTopPull(opts: ScrollTopPullOptions): void {
   scroller.addEventListener("touchcancel", finishTouch);
 
   // Non-touch pointer fallback (e.g. mouse drag at mobile viewport <= 899px).
-  let ptrState: (PullState & { id: number }) | null = null;
   scroller.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "touch") return;
+    suppressClickUntil = 0;
+    if (ptrState && event.pointerId !== ptrState.id) {
+      cancelActivePointer();
+      return;
+    }
     if (
       !phone.matches ||
       !isOpen() ||
@@ -304,15 +517,14 @@ export function bindScrollTopPull(opts: ScrollTopPullOptions): void {
     ) {
       return;
     }
-    if ((event.target as Element | null)?.closest(pointerExcludeSelector)) return;
+    if (closestFromTarget(event.target, pointerExcludeSelector)) return;
     ptrState = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, mode: "pending", distance: 0 };
   });
 
   scroller.addEventListener("pointermove", (event) => {
     if (!ptrState || event.pointerId !== ptrState.id) return;
     if (!isOpen() || isBlocked?.() || (event.pointerType === "mouse" && (event.buttons & 1) === 0)) {
-      if (ptrState.mode === "pull") reset();
-      ptrState = null;
+      cancelActivePointer();
       return;
     }
     const dx = event.clientX - ptrState.x;

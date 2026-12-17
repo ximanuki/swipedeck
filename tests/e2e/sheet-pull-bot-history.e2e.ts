@@ -106,6 +106,21 @@ async function cdpTouchSwipe(
   });
 }
 
+/** Dispatches a genuine Chromium CDP touch tap (touchStart -> short hold -> touchEnd). */
+async function cdpTouchTap(cdp: CDPSession, x: number, y: number, id = 1): Promise<void> {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: rx, y: ry, id }],
+  });
+  await sleep(20);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}
+
 async function setTheme(page: Page, opts: { scheme: string; mode: "light" | "dark"; design?: string | null }): Promise<void> {
   await page.evaluate(
     ({ scheme, mode, design }) =>
@@ -292,24 +307,37 @@ function fakeOrca(): Runner {
   };
 }
 
-async function attachMockRoutes(page: Page, history: HistoryRecord[]): Promise<void> {
+interface MockRouteControls {
+  getThreadPollCount: () => number;
+  setPollSnippet: (snippet: string | null) => void;
+  setActivePoll: (active: boolean) => void;
+}
+
+async function attachMockRoutes(page: Page, history: HistoryRecord[]): Promise<MockRouteControls> {
   let selectedChannel = CH_KEYS[1]!;
+  let threadPollCount = 0;
+  let pollSnippetOverride: string | null = null;
+  let activePoll = false;
   await page.route("**/api/agent/attachment/*", async (route) => {
     await route.fulfill({ status: 200, contentType: "text/plain; charset=utf-8", body: LONG_TEXT_CONTENT });
   });
   await page.route("**/api/agent/thread", async (route) => {
+    threadPollCount++;
     const reqBody = (route.request().postDataJSON?.() ?? {}) as { agent?: string; channel?: string };
     if (reqBody.channel) selectedChannel = reqBody.channel;
     const agent = reqBody.agent || "AtlasBot";
+    const channels = pollSnippetOverride
+      ? SESSION_CHANNELS.map((c, idx) => (idx === 2 ? { ...c, lastSnippet: pollSnippetOverride! } : c))
+      : SESSION_CHANNELS;
     await route.fulfill({
       json: {
         ok: true,
         agent,
         selected: selectedChannel,
-        channels: SESSION_CHANNELS,
+        channels,
         messages: SESSION_MESSAGES[selectedChannel] ?? SESSION_MESSAGES[CH_KEYS[1]!]!,
         history: history.filter((r) => r.agent.toLowerCase() === agent.toLowerCase()),
-        working: false,
+        working: activePoll,
       },
     });
   });
@@ -323,6 +351,15 @@ async function attachMockRoutes(page: Page, history: HistoryRecord[]): Promise<v
       json: { ok: true, channelKey: selectedChannel, readAt: NOW, unread: { ok: true, totalUnread: 0, byAgent: {}, byChannel: {}, latest: null } },
     });
   });
+  return {
+    getThreadPollCount: () => threadPollCount,
+    setPollSnippet: (snippet) => {
+      pollSnippetOverride = snippet;
+    },
+    setActivePoll: (active) => {
+      activePoll = active;
+    },
+  };
 }
 
 async function auditThemeContrastAndLayout(page: Page, label: string): Promise<{ minContrast: number; worst: string }> {
@@ -493,7 +530,7 @@ async function run(): Promise<void> {
     });
     const page = await mobileCtx.newPage();
     page.setDefaultTimeout(12_000);
-    await attachMockRoutes(page, history);
+    const mockRoutes = await attachMockRoutes(page, history);
     await page.goto(baseUrl + "/", { waitUntil: "domcontentloaded" });
     await page.waitForSelector("body[data-ready] #queueZero:not([hidden])");
     await setTheme(page, { scheme: "ink", mode: "dark" });
@@ -843,14 +880,265 @@ async function run(): Promise<void> {
     await page.locator('[data-testid="session-title-dim"]').tap({ position: { x: 12, y: 12 } });
     await page.waitForSelector('[data-testid="session-title-popover"]', { state: "hidden" });
 
-    // Normal tap on row switches channel
+    // Normal tap on row switches channel (enable POLL_ACTIVE_MS=3000ms for [P1-1a] mid-pull poll check)
+    mockRoutes.setActivePoll(true);
     const targetRow = page.locator(`#agentSessionList .cs-row[data-channel-key="${CH_KEYS[2]}"]`);
     await targetRow.tap();
     await page.waitForFunction(() => !(document.getElementById("agentSessionSheet") as HTMLDialogElement).open);
     await page.waitForFunction((k) => document.getElementById("agentDestBtn")?.dataset.channelKey === k, CH_KEYS[2]);
 
+    // --- 1C-4: R1 Audit Regression Tests (Real CDP Touch on 412x915) ---
+
+    // [P1-1a] #agentSessionSheet mid-pull background polling (paintSheet()) must defer DOM replacement,
+    // clear translate & pulling cleanly on release, flush the polled update, and keep 520ms long-press working!
+    await page.locator("#agentDestBtn").tap();
+    await page.waitForSelector("#agentSessionSheet[open]");
+    const p1KeyBefore = await page.locator("#agentDestBtn").getAttribute("data-channel-key");
+    const p1RowBox = (await page.locator("#agentSessionList .cs-row").nth(1).boundingBox())!;
+    const p1X = Math.round(p1RowBox.x + p1RowBox.width / 2);
+    const p1Y = Math.round(p1RowBox.y + p1RowBox.height / 2);
+
+    const pollBefore = mockRoutes.getThreadPollCount();
+    const polledSnippet = "R1ポーリング更新済みスニペット";
+    mockRoutes.setPollSnippet(polledSnippet);
+
+    // Start pulling down slowly to dy=46px (sub-threshold snap-back) and hold while a real background poll runs
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: p1X, y: p1Y, id: 1 }],
+    });
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: p1X, y: Math.round(p1Y + (46 * i) / 6), id: 1 }],
+      });
+      await sleep(35);
+    }
+    const midPullState = await page.evaluate(() => {
+      const s = document.getElementById("agentSessionSheet")!;
+      (window as unknown as { __r1TrackedRow?: Element | null }).__r1TrackedRow =
+        document.querySelectorAll("#agentSessionList .cs-row")[1] ?? null;
+      return { pulling: s.dataset.pulling ?? null, translate: s.style.translate };
+    });
+    assert.equal(midPullState.pulling, "1", "[P1-1a] sheet must be actively pulling");
+    assert(midPullState.translate.includes("46px"), `[P1-1a] unexpected mid-pull translate: ${midPullState.translate}`);
+
+    // Wait for a genuine background /api/agent/thread poll to complete while finger is still held down
+    const pollWaitStart = Date.now();
+    while (mockRoutes.getThreadPollCount() <= pollBefore && Date.now() - pollWaitStart < 6000) {
+      await sleep(100);
+    }
+    assert(mockRoutes.getThreadPollCount() > pollBefore, "[P1-1a] real background thread poll must fire mid-pull");
+    await sleep(80);
+    const duringPoll = await page.evaluate(() => {
+      const s = document.getElementById("agentSessionSheet")!;
+      const tracked = (window as unknown as { __r1TrackedRow?: Element | null }).__r1TrackedRow;
+      return {
+        pulling: s.dataset.pulling ?? null,
+        rowStillConnected: Boolean(tracked && tracked.isConnected),
+      };
+    });
+    assert.equal(duringPoll.pulling, "1", "[P1-1a] pulling must stay active during poll");
+    assert.equal(duringPoll.rowStillConnected, true, "[P1-1a] paintSheet() must defer DOM replacement while pulling='1'");
+
+    // Release sub-threshold pull -> translate & pulling clear, deferred poll flushes into DOM
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(320);
+    const afterSnap = await page.evaluate(() => {
+      const s = document.getElementById("agentSessionSheet") as HTMLDialogElement;
+      return {
+        open: s.open,
+        pulling: s.dataset.pulling ?? null,
+        translate: s.style.translate,
+        listText: document.getElementById("agentSessionList")?.textContent ?? "",
+      };
+    });
+    assert.equal(afterSnap.open, true, "[P1-1a] sub-threshold release should snap back without closing");
+    assert.equal(afterSnap.pulling, null, "[P1-1a] pulling must be cleared after release");
+    assert.equal(afterSnap.translate, "", "[P1-1a] translate must be cleared after release");
+    assert(afterSnap.listText.includes(polledSnippet), "[P1-1a] deferred paintSheet() must flush after pull ends");
+    mockRoutes.setActivePoll(false);
+    mockRoutes.setPollSnippet(null);
+
+    // Immediately long-press (520ms) a .cs-row -> popover opens cleanly and does NOT accidentally switch channel
+    const lpRowBox = (await page.locator("#agentSessionList .cs-row").nth(1).boundingBox())!;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: Math.round(lpRowBox.x + 80), y: Math.round(lpRowBox.y + lpRowBox.height / 2), id: 3 }],
+    });
+    await sleep(520);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForSelector('[data-testid="session-title-popover"]');
+    assert.equal(
+      await page.locator("#agentDestBtn").getAttribute("data-channel-key"),
+      p1KeyBefore,
+      "[P1-1a] long-press after mid-pull poll must NOT accidentally switch channel",
+    );
+    await page.locator('[data-testid="session-title-dim"]').tap({ position: { x: 12, y: 12 } });
+    await page.waitForSelector('[data-testid="session-title-popover"]', { state: "hidden" });
+
+    // [P1-1b] Forced DOM replaceChildren() mid-pull on #agentSessionList (detaching startTarget directly)
+    const p1bBox = (await page.locator("#agentSessionList .cs-row").nth(1).boundingBox())!;
+    const p1bX = Math.round(p1bBox.x + p1bBox.width / 2);
+    const p1bY = Math.round(p1bBox.y + p1bBox.height / 2);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: p1bX, y: p1bY, id: 1 }] });
+    for (let i = 1; i <= 5; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: p1bX, y: Math.round(p1bY + (70 * i) / 5), id: 1 }],
+      });
+      await sleep(14);
+    }
+    await page.evaluate(() => {
+      const list = document.getElementById("agentSessionList")!;
+      const clones = Array.from(list.children).map((el) => el.cloneNode(true));
+      list.replaceChildren(...clones);
+    });
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: p1bX, y: Math.round(p1bY + 70 + (150 * i) / 6), id: 1 }],
+      });
+      await sleep(14);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForFunction(() => !(document.getElementById("agentSessionSheet") as HTMLDialogElement).open);
+    const afterDetachClose = await page.evaluate(() => {
+      const s = document.getElementById("agentSessionSheet")!;
+      return { pulling: s.dataset.pulling ?? null, translate: s.style.translate };
+    });
+    assert.equal(afterDetachClose.pulling, null, "[P1-1b] pulling must clear after detached-target swipe dismiss");
+    assert.equal(afterDetachClose.translate, "", "[P1-1b] translate must clear after detached-target swipe dismiss");
+
+    // [P2-1] Second-finger static tap (touchStart -> touchEnd, NO touchMove) while finger 1 holds dy=170px
+    // on #agentSessionList must NOT false-dismiss; sheet resets cleanly and remains operable!
+    await page.locator("#agentDestBtn").tap();
+    await page.waitForSelector("#agentSessionSheet[open]");
+    const p2Box = (await page.locator("#agentSessionList .cs-row").nth(1).boundingBox())!;
+    const p2X = Math.round(p2Box.x + p2Box.width / 2);
+    const p2Y = Math.round(p2Box.y + p2Box.height / 2);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: p2X, y: p2Y, id: 1 }] });
+    for (let i = 1; i <= 8; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: p2X, y: Math.round(p2Y + (170 * i) / 8), id: 1 }],
+      });
+      await sleep(14);
+    }
+    // Finger 2 static tap without any touchMove
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: p2X, y: p2Y + 170, id: 1 },
+        { x: p2X + 64, y: p2Y + 170, id: 2 },
+      ],
+    });
+    await sleep(40);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [{ x: p2X, y: p2Y + 170, id: 1 }],
+    });
+    await sleep(80);
+    const p2Mid = await page.evaluate(() => {
+      const s = document.getElementById("agentSessionSheet") as HTMLDialogElement;
+      return { open: s.open, pulling: s.dataset.pulling ?? null, translate: s.style.translate };
+    });
+    assert.equal(p2Mid.open, true, "[P2-1] 2nd-finger static tap must NOT dismiss #agentSessionSheet");
+    assert.equal(p2Mid.pulling, null, "[P2-1] 2nd-finger touch must clear pulling immediately");
+    assert.equal(p2Mid.translate, "", "[P2-1] 2nd-finger touch must clear translate immediately");
+    // Release finger 1 -> still open & clean
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(80);
+    assert.equal(
+      await page.evaluate(() => (document.getElementById("agentSessionSheet") as HTMLDialogElement).open),
+      true,
+      "[P2-1] releasing finger 1 after multitouch cancel must keep sheet open",
+    );
+
+    // [P1-2a] #agentSessionList sub-threshold partial swipe followed +80ms later by real CDP tap on .cs-row
+    const p12SessionRowBox = (await page.locator(`#agentSessionList .cs-row[data-channel-key="${CH_KEYS[1]}"]`).boundingBox())!;
+    await cdpTouchSwipe(cdp, {
+      startX: p12SessionRowBox.x + p12SessionRowBox.width / 2,
+      startY: p12SessionRowBox.y + p12SessionRowBox.height / 2,
+      dy: 34,
+      steps: 10,
+      stepDelayMs: 32,
+    });
+    await sleep(80);
+    await cdpTouchTap(cdp, p12SessionRowBox.x + p12SessionRowBox.width / 2, p12SessionRowBox.y + p12SessionRowBox.height / 2, 4);
+    await page.waitForFunction(() => !(document.getElementById("agentSessionSheet") as HTMLDialogElement).open);
+    await page.waitForFunction((k) => document.getElementById("agentDestBtn")?.dataset.channelKey === k, CH_KEYS[1]);
+
     await page.locator("#agentClose").tap();
     await page.waitForFunction(() => !(document.getElementById("agentDialog") as HTMLDialogElement).open);
+
+    // [P1-1c] #historyListBody mid-pull replaceChildren() must still complete swipe and clear translate/pulling
+    await page.locator("#qzHistory").tap();
+    await page.waitForSelector("#historyBackdrop:not([hidden]) #historyList .hist-row-btn");
+    const hRowBox = (await page.locator("#historyList .hist-row-btn").first().boundingBox())!;
+    const hX = Math.round(hRowBox.x + hRowBox.width / 2);
+    const hY = Math.round(hRowBox.y + hRowBox.height / 2);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: hX, y: hY, id: 1 }] });
+    for (let i = 1; i <= 5; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: hX, y: Math.round(hY + (70 * i) / 5), id: 1 }],
+      });
+      await sleep(14);
+    }
+    await page.evaluate(() => {
+      const list = document.getElementById("historyList")!;
+      const clones = Array.from(list.children).map((el) => el.cloneNode(true));
+      list.replaceChildren(...clones);
+    });
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: hX, y: Math.round(hY + 70 + (150 * i) / 6), id: 1 }],
+      });
+      await sleep(14);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForSelector("#historyBackdrop[hidden]", { state: "hidden" });
+    const hAfterDetach = await page.evaluate(() => {
+      const s = document.getElementById("historySheet")!;
+      return { pulling: s.dataset.pulling ?? null, translate: s.style.translate };
+    });
+    assert.equal(hAfterDetach.pulling, null, "[P1-1c] #historySheet pulling must clear after detached-target swipe");
+    assert.equal(hAfterDetach.translate, "", "[P1-1c] #historySheet translate must clear after detached-target swipe");
+
+    // [P1-2b] #historyListBody partial swipe +80ms real CDP tap on .hist-row-btn -> immediately opens detail!
+    await page.locator("#qzHistory").tap();
+    await page.waitForSelector("#historyBackdrop:not([hidden]) #historyList .hist-row-btn");
+    const hListRowBox = (await page.locator("#historyList .hist-row-btn").first().boundingBox())!;
+    await cdpTouchSwipe(cdp, {
+      startX: hListRowBox.x + hListRowBox.width / 2,
+      startY: hListRowBox.y + hListRowBox.height / 2,
+      dy: 34,
+      steps: 10,
+      stepDelayMs: 32,
+    });
+    await sleep(80);
+    await cdpTouchTap(cdp, hListRowBox.x + hListRowBox.width / 2, hListRowBox.y + hListRowBox.height / 2, 5);
+    await page.waitForSelector("#historyDetailView:not([hidden]) [data-testid='history-detail-markdown']");
+
+    // [P1-2c] #historyDetailBody partial swipe +80ms real CDP tap on [data-testid="chat-att-text"] -> immediately opens preview!
+    const hDetailMdBox = (await page.locator("#historyDetailBody [data-testid='history-detail-markdown']").boundingBox())!;
+    const hChipBox = (await page.locator('#historyDetailBody [data-testid="chat-att-text"]').boundingBox())!;
+    await cdpTouchSwipe(cdp, {
+      startX: hDetailMdBox.x + hDetailMdBox.width / 2,
+      startY: Math.min(hDetailMdBox.y + 30, hDetailMdBox.y + hDetailMdBox.height / 2),
+      dy: 34,
+      steps: 10,
+      stepDelayMs: 32,
+    });
+    await sleep(80);
+    await cdpTouchTap(cdp, hChipBox.x + hChipBox.width / 2, hChipBox.y + hChipBox.height / 2, 6);
+    await page.waitForSelector("#historyTextPreview:not([hidden])");
+    await page.locator("#historyTextClose").tap();
+    await page.waitForSelector("#historyTextPreview[hidden]", { state: "hidden" });
+    await page.locator("#historyDetailClose").tap();
+    await page.waitForSelector("#historyBackdrop[hidden]", { state: "hidden" });
 
     // --- 1D. English locale verification ---
     await page.evaluate(() => {

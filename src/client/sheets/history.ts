@@ -17,6 +17,7 @@ import { renderHistoryMedia } from "../history-media";
 import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
 export { closeHistoryTextPreview };
 import { hideSheet, onSheetHidden, registerSheet, showSheet } from "./base";
+import { SHEET_PULL_END_EVENT } from "./mobile";
 
 const SOURCE_LABEL: Record<HistorySource, string> = { orca: "Orca", inbox: "Inbox", sandbox: "" };
 const KIND_KEY: Record<HistoryKind, string> = {
@@ -30,6 +31,12 @@ let historyItems: HistoryRecord[] = [];
 let historyBotFilter: string | null = null;
 let agentReturnCallback: (() => void) | null = null;
 let sheetOpenMedia: HistorySheetOptions["openMedia"] | undefined;
+let pendingHistoryRepaint = false;
+let pendingReceiptItems: HistoryRecord[] | null = null;
+
+function isHistoryPulling(): boolean {
+  return document.getElementById("historySheet")?.dataset.pulling === "1";
+}
 
 /** "HH:MM" for today, else "M/D HH:MM" (local time). */
 export function formatAnsweredAt(ms: number, now = Date.now()): string {
@@ -291,6 +298,12 @@ function historyNotice(kind: "busy" | "failed" | "empty" | "emptyBot" | "noMatch
 }
 
 function showResults(): void {
+  if (!historyBackdrop?.hidden && isHistoryPulling()) {
+    pendingHistoryRepaint = true;
+    return;
+  }
+  pendingHistoryRepaint = false;
+  pendingReceiptItems = null;
   syncBotFilterBar();
   const list = $("historyList");
   const scoped = filterHistory(historyItems, "", historyBotFilter);
@@ -327,6 +340,8 @@ export async function openHistory(opts?: OpenHistoryOptions): Promise<void> {
   input.value = "";
   input.disabled = true;
   historyItems = [];
+  pendingHistoryRepaint = false;
+  pendingReceiptItems = null;
   syncBotFilterBar();
   if (historyBackdrop.hidden) showSheet(historyBackdrop);
   input.parentElement!.hidden = true;
@@ -347,6 +362,26 @@ export async function openHistory(opts?: OpenHistoryOptions): Promise<void> {
 }
 
 let update = 0;
+
+function applyHistoryReceipts(items: HistoryRecord[]): void {
+  if (!historyBackdrop || historyBackdrop.hidden) return;
+  const latest = new Map(items.map(row => [row.id, row.codexReceipt]));
+  const list = $("historyList");
+  const search = ($("historySearch") as HTMLInputElement).value;
+  const before = filterHistory(historyItems, search, historyBotFilter);
+  for (const [index, row] of before.entries()) {
+    const r = latest.get(row.id);
+    if (!r || JSON.stringify(row.codexReceipt) === JSON.stringify(r)) continue;
+    const current = list.children[index]?.querySelector(".codex-receipt");
+    current?.replaceWith(receiptView(r));
+  }
+  for (const row of historyItems) {
+    const r = latest.get(row.id);
+    if (r) row.codexReceipt = r;
+  }
+  if (filterHistory(historyItems, search, historyBotFilter).length !== before.length) showResults();
+}
+
 /** Refresh just the changing rows. Keep query, bot filter, keyboard focus and scroll position. */
 export async function updateHistoryReceipts(): Promise<void> {
   if (!historyBackdrop || historyBackdrop.hidden || !historyItems.some(r => r.codexReceipt)) return;
@@ -354,21 +389,11 @@ export async function updateHistoryReceipts(): Promise<void> {
   try {
     const { items } = await fetchHistory(100);
     if (generation !== request || version !== update || historyBackdrop.hidden) return;
-    const latest = new Map(items.map(row => [row.id, row.codexReceipt]));
-    const list = $("historyList");
-    const search = ($("historySearch") as HTMLInputElement).value;
-    const before = filterHistory(historyItems, search, historyBotFilter);
-    for (const [index, row] of before.entries()) {
-      const r = latest.get(row.id);
-      if (!r || JSON.stringify(row.codexReceipt) === JSON.stringify(r)) continue;
-      const current = list.children[index]?.querySelector(".codex-receipt");
-      current?.replaceWith(receiptView(r));
+    if (isHistoryPulling()) {
+      pendingReceiptItems = items;
+      return;
     }
-    for (const row of historyItems) {
-      const r = latest.get(row.id);
-      if (r) row.codexReceipt = r;
-    }
-    if (filterHistory(historyItems, search, historyBotFilter).length !== before.length) showResults();
+    applyHistoryReceipts(items);
   } catch { /* Keep the last confirmed receipt. Reconnect will refresh it. */ }
 }
 
@@ -439,6 +464,8 @@ export function initHistorySheet(opts: HistorySheetOptions = {}): HTMLElement {
   bindBackdropDismiss(historyBackdrop, () => hideSheet(historyBackdrop!));
   onSheetHidden(() => {
     if (historyBackdrop?.hidden) {
+      pendingHistoryRepaint = false;
+      pendingReceiptItems = null;
       historyBotFilter = null;
       syncBotFilterBar();
       closeHistoryDetail({ restoreFocus: false });
@@ -451,6 +478,28 @@ export function initHistorySheet(opts: HistorySheetOptions = {}): HTMLElement {
       }
     }
   });
+  const flushPendingHistory = () => {
+    if (!historyBackdrop || historyBackdrop.hidden || isHistoryPulling()) return;
+    if (pendingHistoryRepaint) {
+      pendingHistoryRepaint = false;
+      pendingReceiptItems = null;
+      showResults();
+    } else if (pendingReceiptItems) {
+      const items = pendingReceiptItems;
+      pendingReceiptItems = null;
+      applyHistoryReceipts(items);
+    }
+  };
+  const historySheet = document.getElementById("historySheet");
+  if (historySheet) {
+    historySheet.addEventListener(SHEET_PULL_END_EVENT, flushPendingHistory);
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(flushPendingHistory).observe(historySheet, {
+        attributes: true,
+        attributeFilter: ["data-pulling"],
+      });
+    }
+  }
   document.addEventListener("swipedeck:locale", () => {
     if (!historyBackdrop?.hidden && !agentReturnCallback && !($("historySearch") as HTMLInputElement).disabled) showResults();
     refreshHistoryDetailLocale();
