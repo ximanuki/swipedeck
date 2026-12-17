@@ -737,6 +737,191 @@ try {
     }
     console.log("PASS --demo mode non-regression.");
   }
+
+  // -------------------------------------------------------------------------
+  // 5. Regression guards (Audit P1-1 & P1-2):
+  //    - Background 3s poll (`working: true`) during touch long-press keeps popover in-bounds (`top >= 12`, visible)
+  //    - Synthetic click on `.cs-dim` within 700ms after long-press does NOT dismiss the popover immediately
+  //    - Background 3s poll while popover is open preserves `.is-pressed`, `scrollTop`, and `Escape` focus return
+  // -------------------------------------------------------------------------
+  {
+    const state = makeMockState(true);
+    let threadReqCount = 0;
+    let lastThreadReqAt = 0;
+    const ctx = await browser.newContext({
+      viewport: { width: 393, height: 640 },
+      isMobile: true,
+      hasTouch: true,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(12_000);
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+
+    await page.route("**/api/agent/thread", async (route) => {
+      threadReqCount += 1;
+      lastThreadReqAt = Date.now();
+      const reqBody = (route.request().postDataJSON?.() ?? {}) as { channel?: string; markRead?: boolean };
+      const next = reqBody.channel || state.getCurrent();
+      state.setCurrent(next);
+      if (reqBody.markRead !== false) state.markRead(next);
+      const list = state.channels();
+      const cur = list.find((c) => c.key === next);
+      await route.fulfill({
+        json: {
+          ok: true,
+          agent: AGENT,
+          selected: next,
+          channels: list,
+          messages: MESSAGES_BY_KEY[next] ?? [],
+          history: [],
+          working: Boolean(cur?.working),
+        },
+      });
+    });
+    await page.route("**/api/agent/unread*", async (route) => {
+      await route.fulfill({ json: state.unreadSummary() });
+    });
+    await page.route("**/api/agent/read", async (route) => {
+      await route.fulfill({ json: { ok: true, channelKey: "", readAt: NOW, unread: state.unreadSummary() } });
+    });
+
+    await page.goto(root + "/", { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("body[data-ready] #card:visible");
+    await page.locator("#card .bot-av-card").first().tap();
+    await page.waitForSelector("#agentDestBtn:visible");
+    await page.locator("#agentDestBtn").tap();
+    await page.waitForSelector("#agentSessionSheet[open]");
+
+    // Scroll the list first and let its scroll event settle before starting the touch hold
+    const origScrollTop = await page.evaluate(() => {
+      const list = document.getElementById("agentSessionList")!;
+      list.scrollTop = 48;
+      return list.scrollTop;
+    });
+    assert.ok(origScrollTop > 0, `expected scrollable sheet list, got scrollTop=${origScrollTop}`);
+    await page.waitForTimeout(80);
+
+    // Case A: Poll lands right in the middle of the 420ms touch long-press window (on a scrolled list)
+    const waitToMidPoll = Math.max(0, 2820 - (Date.now() - lastThreadReqAt));
+    await page.waitForTimeout(waitToMidPoll);
+    const pollsBeforeHold = threadReqCount;
+
+    await page.evaluate((targetKey) => {
+      const list = document.getElementById("agentSessionList")!;
+      const row = list.querySelector<HTMLButtonElement>(`.cs-row[data-channel-key="${targetKey}"]`)!;
+      (window as unknown as { __origHoldRow?: HTMLButtonElement }).__origHoldRow = row;
+      const r = row.getBoundingClientRect();
+      row.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          pointerType: "touch",
+          isPrimary: true,
+          button: 0,
+          pointerId: 11,
+          clientX: r.left + r.width / 2,
+          clientY: r.top + r.height / 2,
+        }),
+      );
+    }, KEY.unreadA);
+
+    // Wait for the 3s poll to land mid-hold AND for the 420ms long-press timer to fire
+    await page.waitForSelector('[data-testid="session-title-popover"]', { timeout: 3000 });
+    assert.ok(threadReqCount > pollsBeforeHold, "background 3s poll must have fired during long-press");
+
+    const caseA = await page.evaluate(() => {
+      const orig = (window as unknown as { __origHoldRow?: HTMLButtonElement }).__origHoldRow;
+      const sheet = document.getElementById("agentSessionSheet")!;
+      const list = document.getElementById("agentSessionList")!;
+      const pop = sheet.querySelector<HTMLElement>('[data-testid="session-title-popover"]')!;
+      const sRect = sheet.getBoundingClientRect();
+      const pRect = pop.getBoundingClientRect();
+      return {
+        origConnected: Boolean(orig?.isConnected),
+        popStyleTop: parseFloat(pop.style.top || "NaN"),
+        visibleInSheet: pRect.height > 40 && pRect.top >= sRect.top && pRect.bottom <= sRect.bottom + 1,
+        scrollTop: list.scrollTop,
+      };
+    });
+    assert.equal(caseA.origConnected, false, "P1-1: poll must have replaced original row DOM during long-press");
+    assert.ok(caseA.popStyleTop >= 12, `P1-1: popover top must be >= 12px, got ${caseA.popStyleTop}px`);
+    assert.equal(caseA.visibleInSheet, true, `P1-1: popover must be visible inside sheet (${JSON.stringify(caseA)})`);
+    assert.equal(caseA.scrollTop, origScrollTop, `P1-1: scrollTop must survive poll (${caseA.scrollTop} vs ${origScrollTop})`);
+
+    // P1-2: Synthetic click on `.cs-dim` within 700ms of long-press must NOT dismiss the popover
+    const stillOpenAfterEarlyDimClick = await page.evaluate(() => {
+      const dim = document.querySelector<HTMLElement>('[data-testid="session-title-dim"]')!;
+      dim.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      dim.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+      return Boolean(document.querySelector('[data-testid="session-title-popover"]'));
+    });
+    assert.equal(stillOpenAfterEarlyDimClick, true, "P1-2: synthetic click on .cs-dim within 700ms must not close popover");
+
+    // Release touch pointer and verify `.cs-dim` click DOES close after 700ms guard expires
+    await page.evaluate(() => {
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", isPrimary: true, pointerId: 11 }));
+    });
+    await page.waitForTimeout(760);
+    await page.locator('[data-testid="session-title-dim"]').click({ position: { x: 10, y: 10 } });
+    assert.equal(await page.locator('[data-testid="session-title-popover"]').count(), 0, "P1-2: .cs-dim click after 700ms must close popover");
+
+    // Case B: Poll fires WHILE popover is open -> `.is-pressed` & `scrollTop` stay intact, Escape returns focus to row (not BODY)
+    const scrollBeforeB = await page.evaluate((targetKey) => {
+      const list = document.getElementById("agentSessionList")!;
+      list.scrollTop = 48;
+      const row = list.querySelector<HTMLButtonElement>(`.cs-row[data-channel-key="${targetKey}"]`)!;
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      return list.scrollTop;
+    }, KEY.unreadA);
+    await page.waitForSelector('[data-testid="session-title-popover"]');
+    const pollsBeforeB = threadReqCount;
+    // Wait for the next real 3s poll to complete while the popover stays open
+    const deadlineB = Date.now() + 5000;
+    while (threadReqCount <= pollsBeforeB && Date.now() < deadlineB) {
+      await page.waitForTimeout(100);
+    }
+    assert.ok(threadReqCount > pollsBeforeB, "P1-1 Case B: background poll must fire while popover is open");
+    await page.waitForTimeout(80);
+
+    const caseBAfterPoll = await page.evaluate((targetKey) => {
+      const list = document.getElementById("agentSessionList")!;
+      const pressed = Array.from(list.querySelectorAll<HTMLElement>(".cs-row.is-pressed"));
+      return {
+        popOpen: Boolean(document.querySelector('[data-testid="session-title-popover"]')),
+        pressedCount: pressed.length,
+        pressedKey: pressed[0]?.dataset.channelKey ?? null,
+        scrollTop: list.scrollTop,
+        wantKey: targetKey,
+      };
+    }, KEY.unreadA);
+    assert.equal(caseBAfterPoll.popOpen, true, "P1-1 Case B: popover must remain open across poll");
+    assert.equal(caseBAfterPoll.pressedCount, 1, "P1-1 Case B: .is-pressed must persist across poll");
+    assert.equal(caseBAfterPoll.pressedKey, KEY.unreadA, "P1-1 Case B: .is-pressed must match active row");
+    assert.equal(caseBAfterPoll.scrollTop, scrollBeforeB, "P1-1 Case B: scrollTop must persist across poll");
+
+    await page.keyboard.press("Escape");
+    const focusAfterEsc = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      return {
+        popCount: document.querySelectorAll('[data-testid="session-title-popover"]').length,
+        sheetOpen: (document.getElementById("agentSessionSheet") as HTMLDialogElement).open,
+        tag: el?.tagName ?? "",
+        key: el?.dataset.channelKey ?? null,
+      };
+    });
+    assert.equal(focusAfterEsc.popCount, 0, "P1-1 Case B: Escape must close popover");
+    assert.equal(focusAfterEsc.sheetOpen, true, "P1-1 Case B: Escape must keep sheet open");
+    assert.equal(focusAfterEsc.tag, "BUTTON", `P1-1 Case B: focus must return to row button, got ${focusAfterEsc.tag}`);
+    assert.equal(focusAfterEsc.key, KEY.unreadA, "P1-1 Case B: focus must return to the exact pressed row");
+
+    assert.deepEqual(errors, [], `P1 regression page errors: ${errors.join("; ")}`);
+    await ctx.close();
+    console.log("PASS P1-1 & P1-2 polling/long-press/popover/.cs-dim regressions.");
+  }
 } finally {
   await browser.close();
   app.inbox?.dispose();

@@ -70,6 +70,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   let popDim: HTMLDivElement | null = null;
   let popCard: HTMLDivElement | null = null;
   let swallowClickUntil = 0;
+  let ignoreScrollUntil = 0;
 
   interface LongPressState {
     pointerId: number;
@@ -81,6 +82,11 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   }
   let longPress: LongPressState | null = null;
 
+  const findConnectedRow = (key: string): HTMLButtonElement | null =>
+    Array.from(els.sheetList.querySelectorAll<HTMLButtonElement>(".cs-row")).find(
+      (b) => b.dataset.channelKey === key && b.isConnected,
+    ) ?? null;
+
   const cancelLongPress = () => {
     if (!longPress) return;
     clearTimeout(longPress.timer);
@@ -89,7 +95,6 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
   const closePopover = (restoreFocus = false) => {
     cancelLongPress();
-    swallowClickUntil = 0;
     if (popDim) {
       popDim.remove();
       popDim = null;
@@ -114,6 +119,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
   const close = (restoreFocus = false) => {
     closePopover(false);
+    swallowClickUntil = 0;
     if (els.sheet.open) els.sheet.close();
     els.destBtn.setAttribute("aria-expanded", "false");
     if (restoreFocus && !els.destBar.hidden && typeof els.destBtn.focus === "function") {
@@ -126,12 +132,15 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     opts.onSelect(item.channel.key, { fromNextUnread, unreadCount: item.unreadCount });
   };
 
-  const openPopover = (item: SessionViewItem, rowBtn: HTMLButtonElement) => {
-    if (!els.sheet.open) return;
+  const openPopover = (item: SessionViewItem, rowBtn: HTMLButtonElement): boolean => {
+    if (!els.sheet.open) return false;
+    const liveBtn = rowBtn.isConnected ? rowBtn : findConnectedRow(item.channel.key);
+    if (!liveBtn) return false;
+    const liveItem = model?.byKey.get(item.channel.key) ?? item;
     closePopover(false);
-    activePopKey = item.channel.key;
-    popReturnBtn = rowBtn;
-    rowBtn.classList.add("is-pressed");
+    activePopKey = liveItem.channel.key;
+    popReturnBtn = liveBtn;
+    liveBtn.classList.add("is-pressed");
 
     const dim = document.createElement("div");
     dim.className = "cs-dim";
@@ -139,6 +148,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     dim.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      if (performance.now() < swallowClickUntil) return;
       closePopover(true);
     });
 
@@ -153,7 +163,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
     const p = document.createElement("p");
     p.setAttribute("data-testid", "session-title-full");
-    p.textContent = item.short.fullTitle;
+    p.textContent = liveItem.short.fullTitle;
 
     const acts = document.createElement("div");
     acts.className = "cs-pop-acts";
@@ -165,7 +175,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     copyBtn.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      void copyText(item.short.fullTitle).then((ok) => {
+      void copyText(liveItem.short.fullTitle).then((ok) => {
         opts.onToast?.(t(ok ? "chat.quote.copied" : "chat.quote.copyFailed"));
       });
       closePopover(true);
@@ -179,7 +189,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     openBtn.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      selectChannel(item, false);
+      selectChannel(liveItem, false);
     });
 
     acts.append(copyBtn, openBtn);
@@ -189,19 +199,24 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     popCard = pop;
 
     // Position right below the pressed row, flipping above if it would clip the bottom of the sheet.
+    // Clamp both lower and upper bounds so the popover can never render off-screen.
     const box = els.sheet.getBoundingClientRect();
-    const rb = rowBtn.getBoundingClientRect();
+    const rb = liveBtn.getBoundingClientRect();
     const popH = pop.offsetHeight || 136;
+    const minTop = 12;
+    const maxTop = Math.max(minTop, box.height - popH - 12);
     const belowTop = rb.bottom - box.top + 6;
-    const maxTop = Math.max(12, box.height - popH - 12);
-    if (belowTop <= maxTop) {
-      pop.style.top = `${Math.round(belowTop)}px`;
+    let top: number;
+    if (belowTop >= minTop && belowTop <= maxTop) {
+      top = belowTop;
     } else {
       const aboveTop = rb.top - box.top - popH - 6;
-      pop.style.top = `${Math.round(Math.max(12, Math.min(aboveTop, maxTop)))}px`;
+      top = Math.max(minTop, Math.min(aboveTop, maxTop));
     }
+    pop.style.top = `${Math.round(top)}px`;
     opts.haptic?.();
     if (typeof openBtn.focus === "function") openBtn.focus({ preventScroll: true });
+    return true;
   };
 
   const buildRow = (item: SessionViewItem, now: number): HTMLButtonElement => {
@@ -322,7 +337,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
     // Touch / pen long-press for full original title (never interferes with scrolling or quick taps)
     btn.addEventListener("pointerdown", (event) => {
-      swallowClickUntil = 0;
+      if (!activePopKey) swallowClickUntil = 0;
       if (event.pointerType === "mouse" || !event.isPrimary || event.button !== 0) return;
       cancelLongPress();
       const pointerId = event.pointerId;
@@ -330,23 +345,14 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       const y = event.clientY;
       const timer = window.setTimeout(() => {
         if (!longPress || longPress.pointerId !== pointerId) return;
+        const current = longPress;
         longPress = null;
-        swallowClickUntil = performance.now() + 700;
-        openPopover(item, btn);
+        const liveItem = model?.byKey.get(current.key) ?? item;
+        if (openPopover(liveItem, current.btn)) {
+          swallowClickUntil = performance.now() + 700;
+        }
       }, LONG_PRESS_MS);
       longPress = { pointerId, x, y, key: item.channel.key, btn, timer };
-    });
-    btn.addEventListener("pointermove", (event) => {
-      if (!longPress || longPress.pointerId !== event.pointerId) return;
-      if (Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > LONG_PRESS_SLOP_PX) {
-        cancelLongPress();
-      }
-    });
-    btn.addEventListener("pointerup", (event) => {
-      if (longPress?.pointerId === event.pointerId) cancelLongPress();
-    });
-    btn.addEventListener("pointercancel", (event) => {
-      if (longPress?.pointerId === event.pointerId) cancelLongPress();
     });
     btn.addEventListener("contextmenu", (event) => {
       event.preventDefault();
@@ -369,6 +375,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
   const paintSheet = () => {
     if (!model || !lastState) return;
+    const prevScrollTop = els.sheetList.scrollTop;
     const focusedKey =
       document.activeElement instanceof HTMLElement ? document.activeElement.dataset.channelKey : undefined;
     const displayAgent = resolveAgentDisplayName(lastState.agent);
@@ -435,14 +442,30 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       frag.append(toggle, list);
     }
 
+    if (prevScrollTop > 0) ignoreScrollUntil = performance.now() + 120;
     els.sheetList.replaceChildren(frag);
-    if (activePopKey && !model.byKey.has(activePopKey)) {
-      closePopover(false);
+    if (prevScrollTop > 0 && els.sheetList.scrollTop !== prevScrollTop) {
+      els.sheetList.scrollTop = prevScrollTop;
+    }
+    if (activePopKey) {
+      const nextPopRow = model.byKey.has(activePopKey) ? findConnectedRow(activePopKey) : null;
+      if (!nextPopRow) {
+        closePopover(false);
+      } else {
+        nextPopRow.classList.add("is-pressed");
+        popReturnBtn = nextPopRow;
+      }
+    }
+    if (longPress) {
+      const nextPressRow = findConnectedRow(longPress.key);
+      if (nextPressRow) {
+        longPress.btn = nextPressRow;
+      } else {
+        cancelLongPress();
+      }
     }
     if (focusedKey && !activePopKey && els.sheet.open) {
-      const nextFocus = Array.from(els.sheetList.querySelectorAll<HTMLButtonElement>(".cs-row")).find(
-        (b) => b.dataset.channelKey === focusedKey,
-      );
+      const nextFocus = findConnectedRow(focusedKey);
       if (nextFocus && typeof nextFocus.focus === "function") nextFocus.focus({ preventScroll: true });
     }
   };
@@ -599,7 +622,28 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   els.sheetClose.addEventListener("click", () => close(true));
   bindBackdropDismiss(els.sheet, () => close(true));
 
-  els.sheetList.addEventListener("scroll", () => cancelLongPress(), { passive: true });
+  els.sheetList.addEventListener(
+    "scroll",
+    () => {
+      if (performance.now() < ignoreScrollUntil) return;
+      cancelLongPress();
+    },
+    { passive: true },
+  );
+  // Track pointer movement/release at window level so a background poll replacing `.cs-row` mid-hold
+  // can never strand a pending long-press timer.
+  window.addEventListener("pointermove", (event) => {
+    if (!longPress || longPress.pointerId !== event.pointerId) return;
+    if (Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > LONG_PRESS_SLOP_PX) {
+      cancelLongPress();
+    }
+  });
+  window.addEventListener("pointerup", (event) => {
+    if (longPress?.pointerId === event.pointerId) cancelLongPress();
+  });
+  window.addEventListener("pointercancel", (event) => {
+    if (longPress?.pointerId === event.pointerId) cancelLongPress();
+  });
 
   els.sheet.addEventListener("cancel", (event) => {
     if (activePopKey) {
