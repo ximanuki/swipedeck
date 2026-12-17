@@ -1,6 +1,7 @@
 // Build (deterministic, zero runtime deps). Steps, in order:
 //   1. src/client/styles/*.css (sorted by filename)        -> public/styles.css
-//   2. PWA icons                                             -> public/icons/icon-{192,512}.png (transparent), icon-maskable-{192,512}.png (opaque)
+//   2. PWA icons                                             -> public/icons/icon-{192,512}.png (transparent), icon-maskable-{192,512}.png (opaque),
+//                                                               badge-96.png (white silhouette, notification badge)
 //   3. ASSET_VERSION = 10-hex sha256 of src/client/** (minus build-meta.ts), public/styles.css,
 //      public/sfx/*.mp3, public/favicon.svg, public/manifest.webmanifest
 //   4. src/client/build-meta.ts (ASSET_VERSION), written BEFORE bundling so fx.ts / SFX URLs agree
@@ -167,6 +168,34 @@ export function renderIcon(size: number, ss = 4): Buffer {
   return encodePng(size, size, px);
 }
 
+const BADGE_SCALE = 0.9;
+
+/**
+ * Notification badge (Android status bar): Android keeps only the alpha channel, so the mark is
+ * drawn as one white silhouette (all four shapes, full coverage) on a transparent background.
+ */
+export function renderBadge(size: number, ss = 4): Buffer {
+  const px = new Uint8Array(size * size * 4);
+  const n = ss * ss;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let hit = 0;
+      for (let sy = 0; sy < ss; sy++) {
+        for (let sx = 0; sx < ss; sx++) {
+          if (shadeMark((x + (sx + 0.5) / ss) / size, (y + (sy + 0.5) / ss) / size, BADGE_SCALE)[3] > 0) hit++;
+        }
+      }
+      const i = (y * size + x) * 4;
+      const a = Math.round((hit / n) * 255);
+      px[i] = a ? 255 : 0;
+      px[i + 1] = a ? 255 : 0;
+      px[i + 2] = a ? 255 : 0;
+      px[i + 3] = a;
+    }
+  }
+  return encodePng(size, size, px);
+}
+
 /** Opaque matte-graphite C1 Stacked Aperture PNG (purpose: "maskable" + iOS apple-touch-icon). */
 export function renderMaskableIcon(size: number, ss = 4): Buffer {
   const px = new Uint8Array(size * size * 4);
@@ -285,6 +314,9 @@ if (import.meta.main) {
     writeIfChanged(resolve(root, `public/icons/icon-maskable-${size}.png`), maskPng);
     console.log(`icon-maskable-${size}.png  ${maskPng.length} bytes`);
   }
+  const badgePng = renderBadge(96);
+  writeIfChanged(resolve(root, "public/icons/badge-96.png"), badgePng);
+  console.log(`badge-96.png  ${badgePng.length} bytes`);
   // 3 + 4. content hash -> build-meta.ts (before bundling)
   const version = computeAssetVersion();
   writeIfChanged(resolve(root, "src/client/build-meta.ts"), buildMetaSource(version));

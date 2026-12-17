@@ -40,7 +40,7 @@ import { DispatchError } from "./card-core";
 import type { ChatLog } from "./chat-log";
 import { writeFileAtomic } from "./inbox";
 import { checkStatePath } from "./security";
-import { stripMarkdownToPlainText } from "./summary";
+import { notifyPlainText } from "./summary";
 
 export const DEFAULT_UNREAD_SYNC_COOLDOWN_MS = 2_500;
 
@@ -613,15 +613,17 @@ export class ChatUnreadService {
     for (const row of rows) {
       const entry = summary.byChannel[row.channel];
       if (!entry || row.role !== "agent" || row.at !== entry.latestAt) continue;
-      const excerpt = clipNotifyText(stripMarkdownToPlainText(row.text));
+      // Lock-screen text (#411): code and images become placeholders, invisible characters go.
+      const excerpt = clipNotifyText(notifyPlainText(row.text));
       if (excerpt) entry.excerpt = excerpt;
       else delete entry.excerpt;
     }
     return summary;
   }
 
+  /** Change detector: counts and times only, so the excerpt formatting is skipped. */
   signature(): string {
-    return chatUnreadSignature(this.summary());
+    return chatUnreadSignature(computeChatUnread(this.log.all(), this.readStore.snapshot()));
   }
 
   /**

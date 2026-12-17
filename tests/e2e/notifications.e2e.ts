@@ -421,19 +421,38 @@ try {
   assert.equal(new URL(forged.url()).search, "");
   console.log("PASS cold start: card, and the toast for an answered question");
 
-  // AC-E4 as a cold start, with a real unread reply.
+  // AC-E4 as a cold start, with a real unread reply. A bare link (it could come from any site) opens
+  // the chat but leaves it unread until the owner acts in it (PR1 review P2-3).
   await forged.waitForTimeout(400);
   await page.close();
   await forged.goto(origin + "/", { waitUntil: "domcontentloaded" });
   await forged.waitForSelector("body[data-ready] #card");
   await reply("起動前に届いていた返信です。", forged);
   await forged.locator('[data-testid="bot-unread-badge"]').waitFor();
-  await forged.goto(`${origin}/?open=chat&agent=${BOT}&channel=${channel}`, { waitUntil: "domcontentloaded" });
+  const chatPath = `/?open=chat&agent=${BOT}&channel=${channel}`;
+  await forged.goto(origin + chatPath, { waitUntil: "domcontentloaded" });
   await forged.locator("#agentDialog[open]").waitFor();
   await forged.locator("#agentFeed").filter({ hasText: "起動前に届いていた返信です" }).waitFor();
-  await forged.locator('[data-testid="bot-unread-badge"]').waitFor({ state: "detached" });
+  await forged.waitForTimeout(800);
+  assert.equal(await forged.locator('[data-testid="bot-unread-badge"]').count(), 1, "a link alone does not mark the chat read");
   assert.equal(new URL(forged.url()).search, "");
+  await forged.locator("#agentFeed").dispatchEvent("pointerdown");
+  await forged.locator('[data-testid="bot-unread-badge"]').waitFor({ state: "detached" });
   await forged.locator("#agentClose").click();
+  console.log("PASS cold start by link: chat shown, read only once the owner acts in it");
+
+  // A cold start from a notification tap: the worker records the tap before opening the window, so
+  // that one URL is trusted and the chat is read at once.
+  await reply("タップから開く前の返信です。", forged);
+  await forged.locator('[data-testid="bot-unread-badge"]').waitFor();
+  const coldWorker = await serviceWorkerOf(context);
+  assert.deepEqual(await tapNotification(coldWorker, chatPath, true), [origin + chatPath]);
+  await forged.goto(origin + chatPath, { waitUntil: "domcontentloaded" });
+  await forged.locator("#agentDialog[open]").waitFor();
+  await forged.locator("#agentFeed").filter({ hasText: "タップから開く前の返信です" }).waitFor();
+  await forged.locator('[data-testid="bot-unread-badge"]').waitFor({ state: "detached" });
+  await forged.locator("#agentClose").click();
+  console.log("PASS cold start by tap: chat opened and marked read");
 
   // An agent that is not in the bot list, and malformed links.
   await forged.goto(`${origin}/?open=chat&agent=Nobody&channel=${channel}`, { waitUntil: "domcontentloaded" });
@@ -445,7 +464,7 @@ try {
     assert.equal(new URL(forged.url()).search, "", query);
     assert.equal(await forged.locator("#agentDialog[open]").count(), 0, query);
   }
-  console.log("PASS cold start: chat marked read, unknown agent and malformed links refused");
+  console.log("PASS cold start: unknown agent and malformed links refused");
 
   // AC-S5: opening from a notification never answered or sent anything.
   assert.deepEqual(answerWrites, []);

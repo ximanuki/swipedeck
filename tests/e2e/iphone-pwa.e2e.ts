@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright-core";
 import { createApp } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
+import { browserKeys, decryptAes128gcm } from "../unit/helpers/web-push";
 
 const executablePath = [
   process.env.SWIPEDECK_CHROME,
@@ -22,9 +23,11 @@ const errors: string[] = [];
 const deliveries: Request[] = [];
 let registrationOffline = false;
 // Simulated server answers for the polish checks (P2-1, P2-2, P2-5).
-let refusePush: "" | "push_origin" | "bad_origin" | "push_limit" = "";
+let refusePush: "" | "push_origin" | "bad_origin" | "too_many_devices" = "";
 let serverPushOff = false;
 const registrationWrites: boolean[] = [];
+// The subscription keys the simulated iPhone hands out (#411 PR3: payloads are encrypted to them).
+const deviceKeys = browserKeys();
 const examples = join(import.meta.dir, "../../assets");
 const app = createApp({
   publicUrl: origin,
@@ -40,6 +43,8 @@ const app = createApp({
   demoShareEnabled: false,
   mediaPolicy: { roots: [examples], denied: [] },
   botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+  // The hub's 2 s batching window is a product choice; the checks below want each arrival at once.
+  notifyCoalesceMs: 0,
   webPush: {
     path: null,
     subject: "mailto:operator@example.test",
@@ -67,7 +72,7 @@ const ask = (extra = "") =>
     ],
   });
 
-type PhoneMock = { home: boolean; enrolled?: boolean; lateWorker?: boolean; permission?: NotificationPermission };
+type PhoneMock = { home: boolean; enrolled?: boolean; lateWorker?: boolean; permission?: NotificationPermission; keys?: { p256dh: string; auth: string } };
 async function phone(installed: boolean | PhoneMock, viewport = { width: 390, height: 746 }, touch = true) {
   const mock: PhoneMock = typeof installed === "boolean" ? { home: installed } : installed;
   const p = await browser.newPage({
@@ -97,7 +102,7 @@ async function phone(installed: boolean | PhoneMock, viewport = { width: 390, he
         return route.fulfill({ status: 503, json: { ok: false, code: "push_store" } });
       }
       if (refusePush) {
-        const status = refusePush === "push_limit" ? 409 : 403;
+        const status = refusePush === "too_many_devices" ? 409 : 403;
         return route.fulfill({ status, json: { ok: false, code: refusePush, error: refusePush } });
       }
     }
@@ -115,7 +120,7 @@ async function phone(installed: boolean | PhoneMock, viewport = { width: 390, he
       body: Buffer.from(await response.arrayBuffer()),
     });
   });
-  await p.addInitScript(({ home, enrolled, lateWorker, permission }: PhoneMock) => {
+  await p.addInitScript(({ home, enrolled, lateWorker, permission, keys }: PhoneMock) => {
     if (enrolled) sessionStorage.setItem("mock-enrolled", "yes");
     Object.defineProperty(navigator, "standalone", { value: home });
     Object.defineProperty(window, "Notification", { value: { permission: permission ?? "default" } });
@@ -123,6 +128,7 @@ async function phone(installed: boolean | PhoneMock, viewport = { width: 390, he
       return {
         endpoint: "https://web.push.apple.com/mock-browser",
         options,
+        toJSON: () => ({ endpoint: "https://web.push.apple.com/mock-browser", expirationTime: null, keys }),
         unsubscribe: async () => {
           sessionStorage.removeItem("mock-enrolled");
           current = null;
@@ -164,7 +170,7 @@ async function phone(installed: boolean | PhoneMock, viewport = { width: 390, he
         ready,
       }),
     });
-  }, mock);
+  }, { ...mock, keys: { p256dh: deviceKeys.p256dh, auth: deviceKeys.auth } });
   return p;
 }
 
@@ -261,11 +267,42 @@ try {
   await p.locator("#settingsClose").tap();
   await observeWrite(() => p.locator("#openSettings").tap(), 200);
   await p.waitForSelector('#settingsNotify:enabled[aria-checked="true"]');
-  await p.locator("#phonePushHint").filter({ hasText: "新しい質問が届くと通知します" }).waitFor();
+  await p.locator("#phonePushHint").filter({ hasText: "新しい質問や返信が届くと通知します" }).waitFor();
+  const settle = async () => {
+    await Bun.sleep(20);
+    await app.webPush!.idle();
+  };
+  // Presence: while the app is on screen this device gets no push (the page shows the card itself).
+  await p.waitForFunction(() => !!localStorage.getItem("swipedeck.push.id"));
+  await Bun.sleep(100);
   ask(" 2");
+  await settle();
+  assert.equal(deliveries.length, 0, "no push to a device that is looking at the app");
+  // Backgrounded (the app was closed or another app came forward): the next question is pushed.
+  await Promise.all([
+    p.waitForResponse((r) => new URL(r.url()).pathname === "/api/notify/presence" && r.request().postDataJSON().visible === false),
+    p.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }),
+  ]);
+  ask(" 3");
+  await settle();
   assert.equal(deliveries.length, 1);
   // Assert outside of the send callback: WebPush catches transport exceptions.
-  assert.equal(deliveries[0]!.body, null);
+  const pushed = deliveries[0]!;
+  assert.equal(pushed.headers.get("content-encoding"), "aes128gcm");
+  assert.equal(pushed.headers.get("ttl"), "86400");
+  const plain = JSON.parse(decryptAes128gcm(new Uint8Array(await pushed.arrayBuffer()), deviceKeys).toString("utf8"));
+  assert.deepEqual(
+    { v: plain.v, kind: plain.kind, agent: plain.agent, title: plain.title, cardId: typeof plain.cardId },
+    { v: 1, kind: "card", agent: "Codex", title: "通信設定の確認", cardId: "string" },
+  );
+  assert.doesNotMatch(JSON.stringify(plain), /再試行の設定が競合/, "the question body never leaves the server");
+  await p.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
 
   const workerClick = async (sender: string) =>
     p.evaluate((source) => {
@@ -281,7 +318,7 @@ try {
   await workerClick(origin);
   const opened = await p.locator("#settingsBackdrop").isHidden();
   assert(opened, "Notification tap should show the inbox when settings is open");
-  assert.equal(app.inbox!.pendingCount, 2);
+  assert.equal(app.inbox!.pendingCount, 3);
 
   // A failed resync cannot turn a live subscription into a disabled OFF switch.
   registrationOffline = true;
@@ -326,7 +363,7 @@ try {
   ]);
   assert(await comment.isVisible());
   assert.equal(await comment.inputValue(), "計測結果も記録してください");
-  assert.equal(app.inbox!.pendingCount, 2);
+  assert.equal(app.inbox!.pendingCount, 3);
   await p.close();
 
   // P1-1: iOS zooms on focus below 16px. Scan every typed control at iPhone sizes.
@@ -385,7 +422,7 @@ try {
     ["push_origin", "このアドレスからは通知を登録できません"],
     // A proxy that rewrites Host to an allowed one but keeps an unlisted Origin.
     ["bad_origin", "このアドレスからは通知を登録できません"],
-    ["push_limit", "上限（20台）"],
+    ["too_many_devices", "上限（32台）"],
   ] as const) {
     refusePush = code;
     const rp = await phone(true);
@@ -600,11 +637,11 @@ try {
   }
   // R3 P2-1: a resync refused by the device limit also reads OFF, and the grant
   // is released so a later tap can enroll again once a slot is free.
-  refusePush = "push_limit";
+  refusePush = "too_many_devices";
   const fp = await phone({ home: true, enrolled: true });
   await render(fp, "standard");
   await fp.locator("#openSettings").tap();
-  await fp.locator("#phonePushHint").filter({ hasText: "上限（20台）" }).waitFor();
+  await fp.locator("#phonePushHint").filter({ hasText: "上限（32台）" }).waitFor();
   assert.deepEqual(
     await fp.locator("#settingsNotify").evaluate((b) => ({
       checked: b.getAttribute("aria-checked"),
@@ -625,6 +662,12 @@ try {
     await render(off, theme);
     await off.locator("#openSettings").tap();
     await off.locator("#phonePushHint").filter({ hasText: "サーバー側で通知が無効" }).waitFor();
+    // The startup health check already wrote the hint (#411 PR3), so wait for the sheet to finish opening.
+    await off.waitForFunction(() => {
+      let opacity = 1;
+      for (let e: Element | null = document.getElementById("settingsNotifyLabel"); e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+      return opacity === 1;
+    });
     // R2 P2-1: the state label is muted by colour, never by an ancestor's opacity.
     const painted = await off.locator("#settingsNotifyLabel").evaluate((label) => {
       const chain: Element[] = [];
@@ -684,7 +727,7 @@ try {
   assert.equal(deliveries.length, 1);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS iPhone: 4 choices, terms (44px track), scroll, 16px inputs at 390x844/375x667/844x390, late worker, refused origin/limit, server-off switch, private QR, home-screen help, opt-in, reopen, notification click, draft, recovery and opt-out (simulated push service)",
+    "PASS iPhone: 4 choices, terms (44px track), scroll, 16px inputs at 390x844/375x667/844x390, late worker, refused origin/limit, server-off switch, private QR, home-screen help, opt-in, reopen, presence, encrypted push, notification click, draft, recovery and opt-out (simulated push service)",
   );
 } finally {
   app.webPush?.dispose();
