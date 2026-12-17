@@ -34,6 +34,7 @@ export interface BotRailEntry {
   count: number;
   origin?: "orca" | "external";
   hidden?: boolean;
+  pinned?: boolean;
   temporarilyVisible?: boolean;
   visibleInRail?: boolean;
   offline?: boolean;

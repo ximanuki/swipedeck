@@ -46,6 +46,34 @@ export function orderByNewestMessage<T>(
 }
 
 /**
+ * Places pinned items first in their saved pin order (regardless of newest message time), followed
+ * by all remaining items in their incoming order (newest message first, then saved Settings order).
+ */
+export function orderPinnedFirst<T>(
+  items: readonly T[],
+  nameOf: (item: T) => string,
+  pinned: readonly string[] | null | undefined,
+): T[] {
+  if (!pinned?.length) return items.slice();
+  const rankByKey = new Map<string, number>();
+  for (const name of pinned) {
+    const key = normalizeAgentKey(name);
+    if (key && !rankByKey.has(key)) rankByKey.set(key, rankByKey.size);
+  }
+  if (rankByKey.size === 0) return items.slice();
+  const pinnedEntries: Array<{ item: T; rank: number; index: number }> = [];
+  const rest: T[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const rank = rankByKey.get(normalizeAgentKey(nameOf(item)));
+    if (rank !== undefined) pinnedEntries.push({ item, rank, index: i });
+    else rest.push(item);
+  }
+  pinnedEntries.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index));
+  return [...pinnedEntries.map((x) => x.item), ...rest];
+}
+
+/**
  * Keeps the order the owner is looking at while the rail is being touched or has just been touched:
  * names already shown stay where they were, and names that are new to the rail join at the end in
  * `desired` order. Names no longer present drop out.

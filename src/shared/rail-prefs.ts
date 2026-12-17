@@ -29,6 +29,8 @@ export interface RailPrefs {
   order: string[];
   /** Bots/agents hidden when they have 0 pending cards (safety rule: temporarily shown while pending > 0). */
   hidden: string[];
+  /** Bots/agents pinned to the left shelf of the rail (next to ALL), in pin order. */
+  pinned: string[];
   /** Optional display-only per-agent overrides keyed by `normalizeAgentKey(agent)`. */
   overrides?: Record<string, RailAgentOverride>;
   /** Epoch ms of the last server save (0 for default/unsaved). */
@@ -59,6 +61,8 @@ export interface RailDisplayEntry {
   origin: "orca" | "external";
   /** True when the user toggled this bot OFF in Settings. */
   hidden: boolean;
+  /** True when the user pinned this bot to the left shelf of the rail. */
+  pinned: boolean;
   /** True when hidden by preference, but temporarily re-shown in the rail because count > 0. */
   temporarilyVisible: boolean;
   /** True when this bot should be rendered in the top rail (#ledbar). */
@@ -115,7 +119,7 @@ export function resolveCustomAvatarUrl(
 }
 
 export function defaultRailPrefs(): RailPrefs {
-  return { v: RAIL_PREFS_VERSION, order: [], hidden: [], updatedAt: 0 };
+  return { v: RAIL_PREFS_VERSION, order: [], hidden: [], pinned: [], updatedAt: 0 };
 }
 
 export function cloneOverrides(
@@ -146,6 +150,7 @@ export function cloneRailPrefs(prefs: RailPrefs): RailPrefs {
     v: RAIL_PREFS_VERSION,
     order: prefs.order.slice(),
     hidden: prefs.hidden.slice(),
+    pinned: (prefs.pinned ?? []).slice(),
     ...(overrides ? { overrides } : {}),
     updatedAt: prefs.updatedAt,
   };
@@ -186,6 +191,8 @@ export interface ValidatedOverridePatch {
 export interface ValidatedRailPrefsInput {
   order: string[];
   hidden: string[];
+  /** Undefined means keep existing pinned list (backward-compatible with clients omitting `pinned`). */
+  pinned?: string[];
   /** Undefined means keep existing overrides; Record means replace/patch normalized keys. */
   overrides?: Record<string, ValidatedOverridePatch | null>;
 }
@@ -193,13 +200,14 @@ export interface ValidatedRailPrefsInput {
 /**
  * Strict validation for PUT /api/rail-prefs payloads.
  * - Requires a plain JSON object with array fields `order` and `hidden`.
+ * - Optional `pinned` array strips blank entries, deduplicates case-insensitively, and enforces max count.
  * - Optional `overrides` map validates per-agent `displayName` (<= 40 chars, control chars stripped)
  *   and `avatarId` (strict hex+ext allowlist or null to clear).
  * - Safely ignores/strips unknown keys (never spreads raw input).
  */
 export function validateRailPrefsInput(
   raw: unknown,
-): { ok: true; value: ValidatedRailPrefsInput; order: string[]; hidden: string[] } | { ok: false; error: string } {
+): { ok: true; value: ValidatedRailPrefsInput; order: string[]; hidden: string[]; pinned?: string[] } | { ok: false; error: string } {
   if (!isPlainObject(raw)) return { ok: false, error: "rail prefs must be a JSON object" };
   if ("v" in raw && raw.v !== undefined && raw.v !== RAIL_PREFS_VERSION) {
     return { ok: false, error: `unsupported rail prefs version (expected ${RAIL_PREFS_VERSION})` };
@@ -209,12 +217,17 @@ export function validateRailPrefsInput(
   if (raw.order.length > RAIL_PREFS_MAX_ITEMS) return { ok: false, error: `order must contain at most ${RAIL_PREFS_MAX_ITEMS} items` };
   if (raw.hidden.length > RAIL_PREFS_MAX_ITEMS) return { ok: false, error: `hidden must contain at most ${RAIL_PREFS_MAX_ITEMS} items` };
 
-  const cleanList = (arr: unknown[], field: string): { ok: true; list: string[] } | { ok: false; error: string } => {
+  const cleanList = (
+    arr: unknown[],
+    field: string,
+    skipBlank = false,
+  ): { ok: true; list: string[] } | { ok: false; error: string } => {
     const out: string[] = [];
     for (let i = 0; i < arr.length; i++) {
       const v = arr[i];
       if (typeof v !== "string") return { ok: false, error: `${field}[${i}] must be a string` };
       const trimmed = v.trim();
+      if (!trimmed && skipBlank) continue;
       if (!isValidBotName(trimmed)) return { ok: false, error: `${field}[${i}] is not a valid bot name` };
       out.push(trimmed);
     }
@@ -225,6 +238,15 @@ export function validateRailPrefsInput(
   if (!order.ok) return order;
   const hidden = cleanList(raw.hidden, "hidden");
   if (!hidden.ok) return hidden;
+
+  let pinned: string[] | undefined;
+  if ("pinned" in raw && raw.pinned !== undefined) {
+    if (!Array.isArray(raw.pinned)) return { ok: false, error: "pinned must be an array of bot names" };
+    if (raw.pinned.length > RAIL_PREFS_MAX_ITEMS) return { ok: false, error: `pinned must contain at most ${RAIL_PREFS_MAX_ITEMS} items` };
+    const cleanPinned = cleanList(raw.pinned, "pinned", true);
+    if (!cleanPinned.ok) return cleanPinned;
+    pinned = cleanPinned.list;
+  }
 
   let overrides: Record<string, ValidatedOverridePatch | null> | undefined;
   if ("overrides" in raw && raw.overrides !== undefined) {
@@ -292,14 +314,15 @@ export function validateRailPrefsInput(
   const value: ValidatedRailPrefsInput = {
     order: order.list,
     hidden: hidden.list,
+    ...(pinned !== undefined ? { pinned } : {}),
     ...(overrides !== undefined ? { overrides } : {}),
   };
-  return { ok: true, value, order: order.list, hidden: hidden.list };
+  return { ok: true, value, order: order.list, hidden: hidden.list, ...(pinned !== undefined ? { pinned } : {}) };
 }
 
 /**
  * Defensive sanitizer for reading rail-prefs.json from disk or server responses.
- * Backward-compatible with v1 files lacking `overrides`. Unknown keys are stripped.
+ * Backward-compatible with v1 files lacking `pinned` or `overrides`. Unknown keys are stripped.
  */
 export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } | { ok: false; reason: string } {
   if (!isPlainObject(raw)) return { ok: false, reason: "not a JSON object" };
@@ -312,21 +335,28 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
   if ("hidden" in raw && raw.hidden !== undefined && !Array.isArray(raw.hidden)) {
     return { ok: false, reason: "hidden is not an array" };
   }
+  if ("pinned" in raw && raw.pinned !== undefined && !Array.isArray(raw.pinned)) {
+    return { ok: false, reason: "pinned is not an array" };
+  }
   if ("overrides" in raw && raw.overrides !== undefined && !isPlainObject(raw.overrides)) {
     return { ok: false, reason: "overrides is not an object" };
   }
 
   const cleanSafe = (arr: unknown): string[] => {
     if (!Array.isArray(arr)) return [];
-    const valid: string[] = [];
+    const seen = new Set<string>();
+    const out: string[] = [];
     for (const item of arr) {
       if (typeof item !== "string") continue;
       const trimmed = item.trim();
-      if (!isValidBotName(trimmed)) continue;
-      valid.push(trimmed);
-      if (valid.length >= RAIL_PREFS_MAX_ITEMS) break;
+      if (!trimmed || !isValidBotName(trimmed)) continue;
+      const key = normalizeAgentKey(trimmed);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(trimmed);
+      if (out.length >= RAIL_PREFS_MAX_ITEMS) break;
     }
-    return dedupeNames(valid);
+    return out;
   };
 
   let overrides: Record<string, RailAgentOverride> | undefined;
@@ -365,6 +395,7 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
       v: RAIL_PREFS_VERSION,
       order: cleanSafe(raw.order),
       hidden: cleanSafe(raw.hidden),
+      pinned: cleanSafe(raw.pinned),
       ...(overrides ? { overrides } : {}),
       updatedAt,
     },
@@ -539,11 +570,12 @@ export function mergeRailOrder(bots: readonly BotStatus[], prefs: Pick<RailPrefs
 export function resolveRailEntries(
   bots: readonly BotStatus[],
   countsByBot: Readonly<Record<string, number>>,
-  prefs: Pick<RailPrefs, "order" | "hidden">,
+  prefs: Pick<RailPrefs, "order" | "hidden"> & { pinned?: readonly string[] },
   filterBot: string | null = null,
 ): { all: RailDisplayEntry[]; visible: RailDisplayEntry[] } {
   const ordered = mergeRailOrder(bots, prefs);
   const hiddenKeys = new Set(prefs.hidden.map(normalizeAgentKey));
+  const pinnedKeys = new Set((prefs.pinned ?? []).map(normalizeAgentKey));
   const filterKey = filterBot ? normalizeAgentKey(filterBot) : null;
   const normalizedCounts = new Map<string, number>();
   for (const [rawName, n] of Object.entries(countsByBot)) {
@@ -557,6 +589,7 @@ export function resolveRailEntries(
     const count = normalizedCounts.get(key) ?? 0;
     const origin: "orca" | "external" = isExternalBot(bot) ? "external" : "orca";
     const hidden = hiddenKeys.has(key);
+    const pinned = pinnedKeys.has(key);
     const temporarilyVisible = hidden && count > 0;
     const isFiltered = filterKey !== null && key === filterKey;
     const visibleInRail = !hidden || count > 0 || isFiltered;
@@ -566,6 +599,7 @@ export function resolveRailEntries(
       count,
       origin,
       hidden,
+      pinned,
       temporarilyVisible,
       visibleInRail,
       offline,
@@ -606,6 +640,17 @@ export function toggleRailAgentHidden(currentHidden: readonly string[], targetNa
   if (!trimmed) return dedupeNames(currentHidden);
   const key = normalizeAgentKey(trimmed);
   const list = dedupeNames(currentHidden);
+  const exists = list.some((n) => normalizeAgentKey(n) === key);
+  if (exists) return list.filter((n) => normalizeAgentKey(n) !== key);
+  return [...list, trimmed];
+}
+
+/** Toggles `targetName` in/out of the `pinned` list (appended in pin order when added), returning a new array. */
+export function toggleRailAgentPinned(currentPinned: readonly string[], targetName: string): string[] {
+  const trimmed = targetName.trim();
+  if (!trimmed) return dedupeNames(currentPinned);
+  const key = normalizeAgentKey(trimmed);
+  const list = dedupeNames(currentPinned);
   const exists = list.some((n) => normalizeAgentKey(n) === key);
   if (exists) return list.filter((n) => normalizeAgentKey(n) !== key);
   return [...list, trimmed];
