@@ -8,10 +8,13 @@
 //   event: ping           keepalive (25 s)         { at }
 //
 // The inbox pushes its changes. Orca has no push channel, so while at least one stream is open and a
-// polled source is active (or an opted-in background subscription needs updates), a cheap fingerprint (bot list + needs-you item numbers) is taken every 10 s
+// polled source is active, a cheap fingerprint (bot list + needs-you item numbers) is taken every 10 s
 // (never overlapping) and a change becomes `queue_changed`. The poller stops as soon as the last
-// stream closes unless background monitoring is active. Streams are capped (SSE_MAX_CLIENTS) and every timer / subscription is released on
-// client abort or stream cancel.
+// stream closes, unless background monitoring is on: while a device is subscribed to notifications
+// (#411) the same 10 s poller, and the `onPoll` hook (Orca chat sync), keep running with zero
+// streams. A background-only poll asks for the light fingerprint (no fleet-wide `worktree ps`, which
+// only feeds the on-screen activity). Streams are capped (SSE_MAX_CLIENTS) and every timer /
+// subscription is released on client abort or stream cancel.
 
 import type { ProviderChangeEvent } from "./providers/types";
 import type { ProviderRegistry } from "./providers/registry";
@@ -46,21 +49,12 @@ export interface EventHubOptions {
   log?: (msg: string) => void;
   /** Client bundle hash advertised in the `connected` event (stale PWAs reload on mismatch). */
   assetVersion?: string;
-  /** Optional lightweight hook executed alongside each non-overlapping poll cycle. */
+  /** Optional lightweight hook executed alongside each non-overlapping poll cycle (also in background). */
   onPoll?: () => Promise<void>;
 }
 
 export class EventHub {
   private clients = new Set<Client>();
-  private background = false;
-
-  /** Keep the same non-overlapping Orca poller when iOS suspends the last tab. */
-  setBackgroundPolling(enabled: boolean): void {
-    if (this.background === enabled) return;
-    this.background = enabled;
-    if (enabled) this.startShared();
-    else if (!this.clients.size) this.stopShared();
-  }
   private registry: ProviderRegistry;
   private keepaliveMs: number;
   private pollMs: number;
@@ -73,6 +67,10 @@ export class EventHub {
   /** True while a poller loop of the current generation is alive (armed or in flight). */
   private pollRunning = false;
   private lastFingerprint: string | null = null;
+  /** Whether lastFingerprint came from a light (background-only) poll; never compared across modes. */
+  private lastFingerprintLight = false;
+  /** Keep polling with zero streams (a device is subscribed to notifications). */
+  private background = false;
   /** Bumped on every stop so a poll that was in flight never re-arms a stopped poller. */
   private generation = 0;
 
@@ -93,6 +91,26 @@ export class EventHub {
   /** True while the Orca fingerprint poller is armed (tests use it to prove it stops). */
   get pollerActive(): boolean {
     return this.pollRunning;
+  }
+
+  /** True while background monitoring keeps the poller alive without streams. */
+  get backgroundPolling(): boolean {
+    return this.background;
+  }
+
+  /**
+   * Background monitoring (#411): keeps the same non-overlapping poller (and `onPoll`) running with no
+   * open stream. Switched on by the notification hub while at least one device is subscribed.
+   */
+  setBackgroundPolling(enabled: boolean): void {
+    if (this.background === enabled) return;
+    this.background = enabled;
+    if (enabled) this.startShared();
+    else if (this.clients.size === 0) this.stopShared();
+  }
+
+  private get wanted(): boolean {
+    return this.clients.size > 0 || this.background;
   }
 
   /** Sends one event to every open stream. */
@@ -128,18 +146,22 @@ export class EventHub {
   }
 
   private async pollOnce(gen: number): Promise<void> {
-    if (gen !== this.generation || (!this.clients.size && !this.background)) return;
+    if (gen !== this.generation || !this.wanted) return;
     try {
-      const fp = await this.registry.fingerprint();
+      const light = this.clients.size === 0;
+      const fp = await this.registry.fingerprint(light ? { light: true } : undefined);
       if (gen !== this.generation) return;
-      if (this.lastFingerprint !== null && fp !== this.lastFingerprint) this.publish({ type: "queue_changed", source: "orca", reason: "poll" });
+      if (this.lastFingerprint !== null && light === this.lastFingerprintLight && fp !== this.lastFingerprint) {
+        this.publish({ type: "queue_changed", source: "orca", reason: "poll" });
+      }
       this.lastFingerprint = fp;
-      if (this.clients.size && this.onPoll) await this.onPoll();
+      this.lastFingerprintLight = light;
+      if (this.onPoll) await this.onPoll();
     } catch (e) {
       this.log(`[events] poll failed: ${(e as Error).message.slice(0, 120)}`);
     }
     // Non-overlapping: the next poll is armed only after this one finished.
-    if (gen === this.generation && (this.clients.size > 0 || this.background)) this.schedulePoll(gen, this.pollMs);
+    if (gen === this.generation && this.wanted) this.schedulePoll(gen, this.pollMs);
   }
 
   /**

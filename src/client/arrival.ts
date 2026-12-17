@@ -1,0 +1,248 @@
+// In-page arrival handling (#411 PR1): new questions and new agent replies go through one rule.
+//   visible page -> the arrival sound, no OS notification
+//   hidden page  -> no sound; one OS notification through the service worker, and only when the
+//                   switch is on, permission is granted, no other tab of this app is on screen (it
+//                   plays the sound) and no working Web Push would show the arrival too
+// The unread blink and the app badge are rendered elsewhere and are not affected.
+// Notifications are shown with ServiceWorkerRegistration.showNotification: the Notification
+// constructor throws on Android Chrome.
+
+import type { ChatUnreadSummary } from "../shared/chat-unread";
+import { NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX, cardOpenPath, chatOpenPath, clipNotifyText } from "../shared/notify";
+
+export type ArrivalItem =
+  | { kind: "card"; cardId: string; agent: string; title: string }
+  | { kind: "chat"; agent: string; channel: string; excerpt: string };
+
+type ChatArrival = Extract<ArrivalItem, { kind: "chat" }>;
+
+export type NotifyPermission = NotificationPermission | "unsupported";
+
+/**
+ * `active`: a Web Push subscription that the server can deliver to; `unconfigured`: a subscription
+ * exists but the server has Web Push off or uses another key; `none`: no subscription.
+ */
+export type PushCoverage = "none" | "active" | "unconfigured";
+
+export interface ArrivalEnv {
+  visible: boolean;
+  enabled: boolean;
+  permission: NotifyPermission;
+  push: PushCoverage;
+}
+
+export function decideArrival(env: ArrivalEnv): { sound: boolean; osNotification: boolean } {
+  if (env.visible) return { sound: true, osNotification: false };
+  return { sound: false, osNotification: env.enabled && env.permission === "granted" && env.push !== "active" };
+}
+
+/**
+ * A card batch and a reply that land together are two calls (queue fetch, unread fetch). One sound
+ * covers both, so arrivals closer together than this do not tick again.
+ */
+export const ARRIVAL_SOUND_COALESCE_MS = 1000;
+
+export interface PageNotification {
+  title: string;
+  body: string;
+  /** Same tag rule as the service worker: a second copy on this device replaces the first. */
+  tag: string;
+  /** Same-origin deep link opened on tap, `/` for the inbox. */
+  path: string;
+}
+
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+/**
+ * Text that may appear on a lock screen: sender + question title, or sender + the opening of the
+ * reply (80 characters). Several arrivals of one kind become a single notification.
+ */
+export function buildArrivalNotifications(
+  items: readonly ArrivalItem[],
+  t: Translate,
+  displayName: (agent: string) => string,
+): PageNotification[] {
+  const name = (agent: string) => clipNotifyText(displayName(agent), NOTIFY_AGENT_MAX);
+  const cards = items.filter((i): i is Extract<ArrivalItem, { kind: "card" }> => i.kind === "card");
+  const chats = items.filter((i): i is ChatArrival => i.kind === "chat");
+  const out: PageNotification[] = [];
+
+  const card = cards[0];
+  if (card) {
+    const title = clipNotifyText(card.title);
+    out.push(cards.length === 1
+      ? { title: t("notify.card.title", { agent: name(card.agent) }), body: title, tag: `card:${card.cardId}`, path: cardOpenPath(card.cardId) }
+      : {
+          title: t("notify.cards.title", { n: cards.length }),
+          body: t("notify.more", { first: `${name(card.agent)}: ${title}`, n: cards.length - 1 }),
+          tag: "cards",
+          path: "/",
+        });
+  }
+
+  const chat = chats[0];
+  if (chat) {
+    const text = clipNotifyText(chat.excerpt, NOTIFY_TITLE_MAX) || t("notify.chat.fallback");
+    out.push(chats.length === 1
+      ? { title: t("notify.chat.title", { agent: name(chat.agent) }), body: text, tag: `chat:${chat.channel}`, path: chatOpenPath(chat.agent, chat.channel) }
+      : {
+          title: t("notify.chats.title", { n: chats.length }),
+          body: t("notify.more", { first: `${name(chat.agent)}: ${text}`, n: chats.length - 1 }),
+          tag: "chats",
+          path: "/",
+        });
+  }
+  return out;
+}
+
+/**
+ * Finds channels whose newest unread reply is newer than anything seen before. The first summary
+ * is the baseline: replies that were already unread when the page opened are not arrivals. The
+ * high-water marks never go down, so reading a channel and a late stale summary cannot re-announce.
+ */
+export function createChatArrivalTracker(): { observe(summary: ChatUnreadSummary): ChatArrival[] } {
+  const seen = new Map<string, number>();
+  let primed = false;
+  return {
+    observe(summary) {
+      const out: ChatArrival[] = [];
+      for (const [agent, entry] of Object.entries(summary.byAgent)) {
+        for (const channel of entry.unreadChannels) {
+          const unread = summary.byChannel[channel];
+          if (!unread || unread.latestAt <= (seen.get(channel) ?? -Infinity)) continue;
+          seen.set(channel, unread.latestAt);
+          if (primed) out.push({ kind: "chat", agent, channel, excerpt: unread.excerpt ?? "" });
+        }
+      }
+      primed = true;
+      // Newest first: a combined notification quotes the latest reply.
+      return out.sort((a, b) => summary.byChannel[b.channel]!.latestAt - summary.byChannel[a.channel]!.latestAt);
+    },
+  };
+}
+
+/** Replies to the conversation that is open on a visible page are read as they arrive. */
+export function withoutViewedChannel(items: ChatArrival[], visible: boolean, viewing: string | null): ChatArrival[] {
+  return visible && viewing ? items.filter((i) => i.channel !== viewing) : items;
+}
+
+function sameKey(key: ArrayBuffer, encoded: string): boolean {
+  let expected: string;
+  try {
+    expected = atob(encoded.replace(/-/g, "+").replace(/_/g, "/"));
+  } catch {
+    return false;
+  }
+  const bytes = new Uint8Array(key);
+  return bytes.length === expected.length && bytes.every((b, i) => b === expected.charCodeAt(i));
+}
+
+interface PushRegistration {
+  pushManager?: { getSubscription(): Promise<{ options?: { applicationServerKey?: ArrayBuffer | null } } | null> };
+}
+
+/**
+ * `serverKey` is the key `/api/health` advertises: null when the server has Web Push off, undefined
+ * while health has not answered yet (an existing subscription is then assumed to work).
+ */
+export async function pushCoverage(registration: PushRegistration, serverKey: string | null | undefined): Promise<PushCoverage> {
+  let subscription;
+  try {
+    subscription = await registration.pushManager?.getSubscription();
+  } catch {
+    return "none";
+  }
+  if (!subscription) return "none";
+  if (serverKey === undefined) return "active";
+  if (serverKey === null) return "unconfigured";
+  const key = subscription.options?.applicationServerKey;
+  return key && !sameKey(key, serverKey) ? "unconfigured" : "active";
+}
+
+const VISIBLE_TAB_LOCK = "swipedeck:visible";
+
+/**
+ * Holds a shared Web Lock while this page is visible and returns a probe for "is any tab of this
+ * app visible?". Without Web Locks the probe answers false and each tab decides for itself.
+ */
+export function trackVisibleTab(
+  doc: Pick<Document, "visibilityState" | "addEventListener">,
+  locks: Pick<LockManager, "request" | "query"> | undefined,
+): () => Promise<boolean> {
+  if (!locks) return async () => false;
+  let release: (() => void) | null = null;
+  const sync = (): void => {
+    if (doc.visibilityState !== "visible") {
+      release?.();
+      release = null;
+    } else if (!release) {
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      void locks.request(VISIBLE_TAB_LOCK, { mode: "shared" }, () => held).catch(() => {});
+    }
+  };
+  doc.addEventListener("visibilitychange", sync);
+  sync();
+  return async () => {
+    try {
+      return ((await locks.query()).held ?? []).some((lock) => lock.name === VISIBLE_TAB_LOCK);
+    } catch {
+      return false;
+    }
+  };
+}
+
+export interface ArrivalRegistration extends PushRegistration {
+  showNotification(title: string, options?: NotificationOptions): Promise<void>;
+}
+
+export interface ArrivalDeps {
+  playSound(): void;
+  visible(): boolean;
+  /** True when another tab of this app is on screen. */
+  otherTabVisible(): Promise<boolean>;
+  enabled(): boolean;
+  permission(): NotifyPermission;
+  registration(): Promise<ArrivalRegistration | undefined>;
+  serverKey(): string | null | undefined;
+  t: Translate;
+  displayName(agent: string): string;
+  now(): number;
+}
+
+export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: readonly ArrivalItem[]): Promise<void> } {
+  let lastSoundAt = -Infinity;
+  return {
+    async announce(items) {
+      if (!items.length) return;
+      if (deps.visible()) {
+        const now = deps.now();
+        if (now - lastSoundAt < ARRIVAL_SOUND_COALESCE_MS) return;
+        lastSoundAt = now;
+        deps.playSound();
+        return;
+      }
+      if (!deps.enabled() || deps.permission() !== "granted") return;
+      if (await deps.otherTabVisible()) return;
+      const registration = await deps.registration().catch(() => undefined);
+      if (!registration) return;
+      const push = await pushCoverage(registration, deps.serverKey());
+      // Re-read after the awaits: the owner may have come back or turned the switch off meanwhile.
+      const env = { visible: deps.visible(), enabled: deps.enabled(), permission: deps.permission(), push };
+      if (!decideArrival(env).osNotification) return;
+      for (const n of buildArrivalNotifications(items, deps.t, deps.displayName)) {
+        try {
+          await registration.showNotification(n.title, {
+            body: n.body,
+            tag: n.tag,
+            icon: "/icons/icon-192.png",
+            data: { path: n.path },
+          });
+        } catch {
+          /* Permission can be revoked between the check and the call. */
+        }
+      }
+    },
+  };
+}

@@ -108,6 +108,9 @@ All persistent SWIPEDECK state lives in `~/.swipedeck/` (override with `SWIPEDEC
 | `~/.swipedeck/inbox-token` | `0600` | 256-bit Bearer token minted on first start for `/api/inbox/*` and `/mcp`. |
 | `~/.swipedeck/inbox.json` | `0600` | Pending and settled inbox asks (atomic temp file + rename). |
 | `~/.swipedeck/history.json` | `0600` | Bounded (500 newest) answer history for Orca answers across restarts. |
+| `~/.swipedeck/rail-prefs.json` | `0600` | Bot rail order, hidden bots and per-bot custom name/picture. |
+| `~/.swipedeck/rail-avatars/` | dir `0700`, files `0600` | Pictures uploaded in SWIPEDECK for the bot rail (PNG/JPEG/WebP, ≤ 2 MiB each). |
+| `~/.swipedeck/orca-avatar-copies/` | dir `0700`, files `0600` | Kept copies of pictures uploaded in Orca, named by the `upload:<hash>` in `bot.json` and served only while their bytes still match it. Shown when the file in `~/.orca/bots/<bot>/` goes missing; an unused copy is removed after 30 days. |
 | `~/.swipedeck/web-push-state` | `0600` | Only with `SWIPEDECK_WEB_PUSH_SUBJECT`: the VAPID signing key and subscribed Apple endpoints (max 20). Never share or commit; a group/world-readable file stops Web Push from starting. |
 | `~/.swipedeck/lexicon.md` | `0600` | Persistent owner glossary Markdown. If a legacy `~/.agents/owner-lexicon/LEXICON.md` already exists (and `SWIPEDECK_LEXICON_PATH` is unset), SWIPEDECK reads and updates that file automatically with zero migration. |
 
