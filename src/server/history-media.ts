@@ -1,14 +1,17 @@
 // Media of recently answered questions (Item #445): the answer history keeps the pictures, videos,
-// PDFs and audio of the newest answered questions per bot, so the owner can look at them again.
+// PDFs and audio of the newest answered questions (union of newest global N and newest per-bot M),
+// so the owner can look at them again.
 //
 // - Card media is served from the bot's own file (MediaRegistry, in memory, lost on restart and
 //   evicted after 1024 entries), and nothing of it was kept for the history. Here, when an answer is
 //   recorded, each media file of the card is copied into `<data dir>/history-media/` (0700 dir,
 //   0600 files) under a fresh 128-bit random name `<32 hex><ext>` — never the bot's file name.
-// - Retention: per bot (agent name), only the newest HISTORY_MEDIA_KEEP answered questions that had
-//   media keep their files (default 3, `SWIPEDECK_HISTORY_MEDIA_KEEP`, the single setting). Older
-//   ones are deleted from disk at once and leave a small "expired" marker so the history row can
-//   say the media is gone instead of showing a broken picture. Markers are bounded like the history (500).
+// - Retention: an answered question with media keeps its files when it is in the newest
+//   HISTORY_MEDIA_KEEP_GLOBAL across all bots (default 10, `SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL`)
+//   OR in the newest HISTORY_MEDIA_KEEP for its bot (default 3, `SWIPEDECK_HISTORY_MEDIA_KEEP`).
+//   Entries outside both sets are deleted from disk at once and leave a small "expired" marker so
+//   the history row can say the media is gone instead of showing a broken picture. Total stored
+//   entries and markers are bounded like the history (500), and total bytes are capped at 200 MiB.
 // - Serving re-validates the id (32 hex), then lstat (no symlink), realpath and isInside(<store dir>)
 //   before streaming. SVG keeps the same sandbox CSP as card media; the file is only ever an <img>.
 // - Memory mode (`dir: null`: tests, memory-only servers) keeps the copied bytes in memory with the
@@ -23,8 +26,10 @@ import type { PdfRenderer } from "./pdf-render";
 import { checkStatePath, isInside, MAX_MEDIA_FILE_BYTES, MEDIA_TYPES, parseRange, SECURITY_HEADERS } from "./security";
 
 // ---- Retention settings (all in one place) ---------------------------------
-/** Default number of answered questions per bot whose media is kept. */
+/** Default number of answered questions per bot whose media is kept (`SWIPEDECK_HISTORY_MEDIA_KEEP`). */
 export const HISTORY_MEDIA_KEEP_DEFAULT = 3;
+/** Default number of newest answered questions across all bots whose media is kept (`SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL`). */
+export const HISTORY_MEDIA_KEEP_GLOBAL_DEFAULT = 10;
 /**
  * Total bytes the kept copies may use, across every bot (disk, or memory in memory mode). Same idea
  * and value as the chat attachments' budget (CHAT_ATTACH_TOTAL_MAX_BYTES, 200 MiB): SWIPEDECK's own
@@ -86,15 +91,37 @@ function writeIndexAtomic(path: string, dir: string, data: string): void {
   }
 }
 
+function parseHistoryMediaKeep(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isInteger(raw) && raw >= 0 && raw <= HISTORY_MEDIA_KEEP_MAX ? raw : null;
+  if (typeof raw !== "string" || !/^\d{1,3}$/.test(raw.trim())) return null;
+  const n = Number(raw.trim());
+  return n <= HISTORY_MEDIA_KEEP_MAX ? n : null;
+}
+
 /**
  * `SWIPEDECK_HISTORY_MEDIA_KEEP`: how many answered questions per bot keep their media (0 = none).
- * Anything that is not an integer in 0..HISTORY_MEDIA_KEEP_MAX is the default.
+ * Anything that is not an integer in 0..HISTORY_MEDIA_KEEP_MAX is the default (3).
  */
 export function resolveHistoryMediaKeep(raw: unknown = process.env.SWIPEDECK_HISTORY_MEDIA_KEEP): number {
-  if (typeof raw === "number") return Number.isInteger(raw) && raw >= 0 && raw <= HISTORY_MEDIA_KEEP_MAX ? raw : HISTORY_MEDIA_KEEP_DEFAULT;
-  if (typeof raw !== "string" || !/^\d{1,3}$/.test(raw.trim())) return HISTORY_MEDIA_KEEP_DEFAULT;
-  const n = Number(raw.trim());
-  return n <= HISTORY_MEDIA_KEEP_MAX ? n : HISTORY_MEDIA_KEEP_DEFAULT;
+  return parseHistoryMediaKeep(raw) ?? HISTORY_MEDIA_KEEP_DEFAULT;
+}
+
+/**
+ * `SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL`: how many newest answered questions across all bots keep
+ * their media (0 = per-bot rule only). Kept entries are the union of newest `keepGlobal` overall
+ * and newest `keep` per bot.
+ * Backward compatibility: when `SWIPEDECK_HISTORY_MEDIA_KEEP=0` (or `keep: 0`) is set and
+ * `SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL` is unset, global retention resolves to 0 so media capture
+ * stays completely disabled.
+ */
+export function resolveHistoryMediaKeepGlobal(
+  raw: unknown = process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL,
+  perBotKeep?: number,
+): number {
+  const parsed = parseHistoryMediaKeep(raw);
+  if (parsed !== null) return parsed;
+  const botKeep = perBotKeep === undefined ? resolveHistoryMediaKeep() : perBotKeep;
+  return botKeep === 0 ? 0 : HISTORY_MEDIA_KEEP_GLOBAL_DEFAULT;
 }
 
 /** Display-only name: one line, no control characters, bounded. Never used in a filesystem path. */
@@ -154,6 +181,8 @@ export interface HistoryMediaStoreOptions {
   dir: string | null;
   /** Answered questions per bot that keep media (default: resolveHistoryMediaKeep()). */
   keep?: number;
+  /** Newest answered questions across all bots that keep media (default: resolveHistoryMediaKeepGlobal()). */
+  keepGlobal?: number;
   /** Total bytes of kept copies across all bots (default HISTORY_MEDIA_TOTAL_MAX_BYTES). */
   totalMaxBytes?: number;
   maxBytes?: number;
@@ -209,6 +238,7 @@ function validMarker(r: unknown): r is ExpiredMarker {
 export class HistoryMediaStore {
   readonly dir: string | null;
   readonly keep: number;
+  readonly keepGlobal: number;
   readonly totalMaxBytes: number;
   private realDir: string | null = null;
   private readonly maxBytes: number;
@@ -222,6 +252,10 @@ export class HistoryMediaStore {
 
   constructor(opts: HistoryMediaStoreOptions) {
     this.keep = opts.keep === undefined ? resolveHistoryMediaKeep() : resolveHistoryMediaKeep(opts.keep);
+    this.keepGlobal =
+      opts.keepGlobal === undefined
+        ? resolveHistoryMediaKeepGlobal(process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL, this.keep)
+        : resolveHistoryMediaKeepGlobal(opts.keepGlobal, this.keep);
     this.maxBytes = Math.max(1, Math.floor(opts.maxBytes ?? MAX_MEDIA_FILE_BYTES));
     this.totalMaxBytes = Math.max(1, Math.floor(opts.totalMaxBytes ?? HISTORY_MEDIA_TOTAL_MAX_BYTES));
     this.log = opts.log ?? (() => {});
@@ -231,7 +265,7 @@ export class HistoryMediaStore {
       this.load();
       this.sweepOrphans();
       // A lower keep setting (or budget) since the last run applies on start.
-      for (const agent of new Set([...this.entries.values()].map((e) => e.agent))) this.enforce(agent, false);
+      this.enforceRetention(false);
       this.enforceBudget();
       this.persist();
     }
@@ -342,16 +376,32 @@ export class HistoryMediaStore {
   }
 
   /**
-   * Keeps the newest `keep` media entries of one bot; older ones lose their files and become markers.
-   * Across all bots, no more entries than the history itself keeps rows (500) are ever stored.
+   * Keeps the union of the newest `keepGlobal` entries overall and the newest `keep` entries per bot;
+   * entries outside both sets lose their files and become markers. Across all bots, no more entries
+   * than the history itself keeps rows (500) are ever stored.
    */
-  private enforce(agent: string, save = true): void {
-    const mine = [...this.entries.values()].filter((e) => e.agent === agent).sort(compareHistoryNewestFirst);
-    const drop = mine.slice(this.keep);
-    if (this.entries.size - drop.length > EXPIRED_MARKERS_MAX) {
-      const dropped = new Set(drop.map((e) => e.historyId));
-      const rest = [...this.entries.values()].filter((e) => !dropped.has(e.historyId)).sort(compareHistoryNewestFirst);
-      drop.push(...rest.slice(EXPIRED_MARKERS_MAX));
+  private enforceRetention(save = true): void {
+    const all = [...this.entries.values()].sort(compareHistoryNewestFirst);
+    const keepIds = new Set<string>();
+    for (let i = 0; i < Math.min(this.keepGlobal, all.length); i++) keepIds.add(all[i]!.historyId);
+    if (this.keep > 0) {
+      const perBot = new Map<string, number>();
+      for (const e of all) {
+        const seen = perBot.get(e.agent) ?? 0;
+        if (seen < this.keep) {
+          keepIds.add(e.historyId);
+          perBot.set(e.agent, seen + 1);
+        }
+      }
+    }
+    const drop: StoredEntry[] = [];
+    let keptCount = 0;
+    for (const e of all) {
+      if (keepIds.has(e.historyId) && keptCount < EXPIRED_MARKERS_MAX) {
+        keptCount++;
+      } else {
+        drop.push(e);
+      }
     }
     if (!drop.length) return;
     this.expire(drop);
@@ -445,7 +495,7 @@ export class HistoryMediaStore {
    * `sourceOf` maps a card media item to a validated file (or a static demo url); others are skipped.
    */
   capture(rec: { historyId: string; agent: string; answeredAt: number; media: readonly MediaAsset[] }, sourceOf: (asset: MediaAsset) => HistoryMediaSource | null): Promise<void> {
-    if (this.keep <= 0 || !rec.media.length || !HISTORY_ID_RE.test(rec.historyId) || this.entries.has(rec.historyId)) return Promise.resolve();
+    if ((this.keep <= 0 && this.keepGlobal <= 0) || !rec.media.length || !HISTORY_ID_RE.test(rec.historyId) || this.entries.has(rec.historyId)) return Promise.resolve();
     const job = (async () => {
       const items: StoredItem[] = [];
       let entryBytes = 0;
@@ -480,7 +530,7 @@ export class HistoryMediaStore {
       }
       this.entries.set(rec.historyId, { historyId: rec.historyId, agent: rec.agent, answeredAt: rec.answeredAt, items });
       this.expired.delete(rec.historyId);
-      this.enforce(rec.agent, false);
+      this.enforceRetention(false);
       this.enforceBudget();
       this.persist();
     })();

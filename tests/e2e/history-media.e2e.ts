@@ -1,10 +1,14 @@
-// Item #445 E2E: the answer history shows the media of the newest answered questions per bot.
+// Item #445 E2E: the answer history keeps the union of the newest 10 answered questions overall
+// and the newest 3 answered questions per bot.
 // Ephemeral 127.0.0.1:0 server, inbox provider only, synthetic data only (generated pictures,
-// fictional bot names, no real conversations). Checks:
-//   - One bot answers 4 questions with a picture each: the 1st loses its media (quiet "expired"
-//     note, no broken image, file deleted from <data dir>/history-media), the 2nd-4th show a
-//     thumbnail in the history list that opens the card's fullscreen viewer, and closing it returns
-//     to the history sheet. Another bot's media is untouched.
+// fictional bot names, no real conversations, never calls `orca`). Checks:
+//   - ChartBot answers 4 questions first (oldest 1 picture, then 2 pictures, then SVG + audio),
+//     followed by PixelBot answering 12 questions with one picture each:
+//       * Global 10 rule: PixelBot's newest 10 (3rd-12th) keep their pictures; PixelBot's oldest 2
+//         (1st-2nd) expire (quiet "expired" note, no broken image, files deleted from disk).
+//       * Per-bot 3 rule: ChartBot's newest 3 (2nd-4th) still keep their media even though all 4
+//         are older than PixelBot's 10; only ChartBot's 1st (4th newest for ChartBot) expires.
+//   - Tapping a thumbnail opens the card's fullscreen viewer and closing it returns to the sheet.
 //   - The same thumbnails appear in the bot's history (agent dialog) and in the history detail.
 //   - Nothing Phone (2a)-sized viewport (412×915, Android Chrome UA, touch): thumbnails >= 44px,
 //     no colored tap highlight, 0px horizontal overflow, WCAG AA (>= 4.5:1) for the expired note
@@ -60,16 +64,18 @@ function saveCleanPng(path: string, png: Buffer): { width: number; height: numbe
   return { width: clean.readUInt32BE(16), height: clean.readUInt32BE(20) };
 }
 
-/** Synthetic picture: abstract shapes + a label, rendered by Chrome (no real content). */
-async function makePicture(browser: Browser, path: string, label: string, hue: number): Promise<void> {
+/** Synthetic pictures: abstract shapes + a label, rendered by Chrome on one reused page (no real content). */
+async function makePictures(browser: Browser, specs: Array<{ path: string; label: string; hue: number }>): Promise<void> {
   const ctx = await browser.newContext({ viewport: { width: 480, height: 300 }, deviceScaleFactor: 1 });
   const p = await ctx.newPage();
-  await p.setContent(`<!doctype html><body style="margin:0;width:480px;height:300px;overflow:hidden;font-family:system-ui,sans-serif;
-    background:linear-gradient(135deg,hsl(${hue} 70% 55%),hsl(${(hue + 50) % 360} 70% 35%));color:#fff">
-    <div style="position:absolute;left:36px;top:40px;width:180px;height:180px;border-radius:50%;background:hsl(${(hue + 180) % 360} 80% 70% / .55)"></div>
-    <div style="position:absolute;right:40px;bottom:36px;width:220px;height:120px;border-radius:18px;background:rgba(255,255,255,.22)"></div>
-    <div style="position:absolute;left:36px;bottom:34px;font-size:40px;font-weight:800;letter-spacing:.02em">${label}</div></body>`);
-  writeFileSync(path, await p.screenshot({ type: "png" }));
+  for (const { path, label, hue } of specs) {
+    await p.setContent(`<!doctype html><body style="margin:0;width:480px;height:300px;overflow:hidden;font-family:system-ui,sans-serif;
+      background:linear-gradient(135deg,hsl(${hue} 70% 55%),hsl(${(hue + 50) % 360} 70% 35%));color:#fff">
+      <div style="position:absolute;left:36px;top:40px;width:180px;height:180px;border-radius:50%;background:hsl(${(hue + 180) % 360} 80% 70% / .55)"></div>
+      <div style="position:absolute;right:40px;bottom:36px;width:220px;height:120px;border-radius:18px;background:rgba(255,255,255,.22)"></div>
+      <div style="position:absolute;left:36px;bottom:34px;font-size:40px;font-weight:800;letter-spacing:.02em">${label}</div></body>`);
+    writeFileSync(path, await p.screenshot({ type: "png" }));
+  }
   await ctx.close();
 }
 
@@ -98,9 +104,14 @@ async function openHistory(page: Page): Promise<void> {
     const sh = document.getElementById("historySheet");
     return !!sh && sh.getAnimations().length === 0;
   });
-  // Thumbnails decoded (a broken image would have been swapped for an icon tile).
+  // Visible thumbnails decoded (a broken image would have been swapped for an icon tile).
   await page.waitForFunction(() =>
-    [...document.querySelectorAll<HTMLImageElement>("#historyList .hm-thumb img")].every((i) => i.complete && i.naturalWidth > 0),
+    [...document.querySelectorAll<HTMLImageElement>("#historyList .hm-thumb img")]
+      .filter((i) => {
+        const r = i.getBoundingClientRect();
+        return r.bottom > 0 && r.top < window.innerHeight + 100;
+      })
+      .every((i) => i.complete && i.naturalWidth > 0),
   );
   await sleep(120);
 }
@@ -223,20 +234,27 @@ async function main(): Promise<void> {
     const text = await res.text();
     assert.equal(res.status, 200, `decide failed: ${text}`);
     await app.providerRegistry.historyMedia!.whenIdle();
+    await sleep(5);
   };
 
   try {
     browser = await chromium.launch({ executablePath: chromePath(), headless: true });
 
-    // ---- Seed: PixelBot answers 4 questions with one picture each; ChartBot answers 1 (SVG + audio).
-    const pixel: Array<{ id: string; cardId: string; itemNumber: number }> = [];
-    for (let i = 1; i <= 4; i++) {
-      const p = join(tmp, `frame-${i}.png`);
-      await makePicture(browser, p, `Frame ${i}`, [210, 20, 150, 280][i - 1]!);
-      const a = await ask("PixelBot", `表紙案 ${i} のレビュー`, [{ path: p, name: `frame-${i}.png` }]);
+    // ---- Seed:
+    //   1) ChartBot answers 4 questions first (3 PNGs + 1 SVG+audio): all 4 are older than PixelBot's 10.
+    //      Under the union rule (global 10 OR per-bot 3), ChartBot's newest 3 stay and only its 1st expires.
+    //   2) PixelBot answers 12 questions (1 PNG each): its newest 10 stay via global 10, its oldest 2 expire.
+    const picSpecs: Array<{ path: string; label: string; hue: number }> = [];
+    for (let i = 1; i <= 3; i++) picSpecs.push({ path: join(tmp, `chart-${i}.png`), label: `Chart ${i}`, hue: (30 + i * 40) % 360 });
+    for (let i = 1; i <= 12; i++) picSpecs.push({ path: join(tmp, `frame-${i}.png`), label: `Frame ${i}`, hue: (i * 29) % 360 });
+    await makePictures(browser, picSpecs);
+
+    const chartAsks: Array<{ id: string; cardId: string; itemNumber: number }> = [];
+    for (let i = 1; i <= 3; i++) {
+      const a = await ask("ChartBot", `グラフ案 ${i} の確認`, [{ path: join(tmp, `chart-${i}.png`), name: `chart-${i}.png` }]);
       await fetch(`${baseUrl}/api/queue`, { headers: { "x-swipedeck-token": app.token } });
-      await decide(a, "PixelBot");
-      pixel.push(a);
+      await decide(a, "ChartBot");
+      chartAsks.push(a);
     }
     writeFileSync(join(tmp, "chart.svg"), SVG_CHART);
     writeFileSync(join(tmp, "memo.wav"), generateDemoWav(1.0));
@@ -244,19 +262,36 @@ async function main(): Promise<void> {
       { path: join(tmp, "chart.svg"), name: "chart.svg" },
       { path: join(tmp, "memo.wav"), name: "memo.wav" },
     ]);
+    await fetch(`${baseUrl}/api/queue`, { headers: { "x-swipedeck-token": app.token } });
     await decide(chart, "ChartBot");
+    chartAsks.push(chart);
+
+    const pixel: Array<{ id: string; cardId: string; itemNumber: number }> = [];
+    for (let i = 1; i <= 12; i++) {
+      const p = join(tmp, `frame-${i}.png`);
+      const a = await ask("PixelBot", `表紙案 ${i} のレビュー`, [{ path: p, name: `frame-${i}.png` }]);
+      await fetch(`${baseUrl}/api/queue`, { headers: { "x-swipedeck-token": app.token } });
+      await decide(a, "PixelBot");
+      pixel.push(a);
+    }
     // A pending PixelBot card keeps the deck (and its bot chip) on screen.
     await ask("PixelBot", "次の表紙案のレビュー", []);
 
-    // ---- API + disk: 1st answer expired, 2nd-4th kept, files gone from disk.
-    const hist = (await (await fetch(`${baseUrl}/api/history?limit=20`, { headers: { "x-swipedeck-token": app.token } })).json()) as HistoryResponse;
+    // ---- API + disk: union rule (global 10 OR per-bot 3).
+    // PixelBot: oldest 2 expired, newest 10 kept. ChartBot: oldest 1 expired, newest 3 kept.
+    const hist = (await (await fetch(`${baseUrl}/api/history?limit=30`, { headers: { "x-swipedeck-token": app.token } })).json()) as HistoryResponse;
     const row = (id: string) => hist.items.find((r) => r.id === `inbox:${id}`)!;
-    assert.equal(row(pixel[0]!.id).media, undefined, "1st answer keeps no media");
-    assert.equal(row(pixel[0]!.id).mediaExpired, 1, "1st answer is marked expired");
-    for (const a of pixel.slice(1)) assert.equal(row(a.id).media?.length, 1, "2nd-4th answers keep their picture");
-    assert.equal(row(chart.id).media?.length, 2, "another bot's media is untouched");
+    for (const a of pixel.slice(0, 2)) {
+      assert.equal(row(a.id).media, undefined, "PixelBot 1st-2nd answers keep no media");
+      assert.equal(row(a.id).mediaExpired, 1, "PixelBot 1st-2nd answers are marked expired");
+    }
+    for (const a of pixel.slice(2)) assert.equal(row(a.id).media?.length, 1, "PixelBot 3rd-12th answers keep their picture via global 10");
+    assert.equal(row(chartAsks[0]!.id).media, undefined, "ChartBot oldest (4th newest) keeps no media");
+    assert.equal(row(chartAsks[0]!.id).mediaExpired, 1, "ChartBot oldest (4th newest) is marked expired");
+    for (const a of chartAsks.slice(1, 3)) assert.equal(row(a.id).media?.length, 1, "ChartBot 2nd-3rd answers keep their picture via per-bot 3");
+    assert.equal(row(chart.id).media?.length, 2, "ChartBot newest answer keeps SVG + audio via per-bot 3");
     const stored = readdirSync(join(tmp, "history-media")).filter((n) => /^[0-9a-f]{32}\.(png|svg|wav)$/.test(n));
-    assert.equal(stored.length, 5, `expected 3 + 2 stored copies, got ${stored.length}`);
+    assert.equal(stored.length, 14, `expected 10 (PixelBot) + 2 + 2 (ChartBot) stored copies, got ${stored.length}`);
     assert.ok(!readdirSync(join(tmp, "history-media")).some((n) => n.includes("frame")), "stored names never reuse the bot's file names");
 
     // ---- Phone: Nothing Phone (2a)-sized viewport, Android Chrome.
@@ -278,21 +313,33 @@ async function main(): Promise<void> {
     await setScheme(page, "light");
     await page.evaluate(() => document.fonts.ready);
 
-    // History list (light)
+    // History list (light): scroll through so lazy-loaded lower rows (ChartBot's per-bot 3) also decode.
     await openHistory(page);
-    const listState = await page.evaluate((ids) => {
+    await page.locator(`#historyList [data-testid="history-inbox:${chartAsks[0]!.id}"]`).scrollIntoViewIfNeeded();
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll<HTMLImageElement>("#historyList .hm-thumb img")].every((i) => i.complete && i.naturalWidth > 0),
+    );
+    await page.locator(`#historyList [data-testid="history-inbox:${pixel[11]!.id}"]`).scrollIntoViewIfNeeded();
+    await sleep(100);
+    const listState = await page.evaluate(({ pixelIds, chartIds }) => {
       const q = (id: string) => document.querySelector(`#historyList [data-testid="history-inbox:${id}"]`)!;
       return {
-        firstThumbs: q(ids[0]!).querySelectorAll(".hm-thumb").length,
-        firstExpired: q(ids[0]!).querySelector(".hm-expired")?.textContent ?? "",
-        firstImgs: q(ids[0]!).querySelectorAll("img:not(.bot-av-hist)").length,
-        keptThumbs: ids.slice(1).map((id) => q(id).querySelectorAll(".hm-thumb img").length),
+        pixelExpiredThumbs: pixelIds.slice(0, 2).map((id) => q(id).querySelectorAll(".hm-thumb").length),
+        pixelExpiredNotes: pixelIds.slice(0, 2).map((id) => q(id).querySelector(".hm-expired")?.textContent ?? ""),
+        pixelExpiredImgs: pixelIds.slice(0, 2).map((id) => q(id).querySelectorAll("img:not(.bot-av-hist)").length),
+        pixelKeptThumbs: pixelIds.slice(2).map((id) => q(id).querySelectorAll(".hm-thumb img").length),
+        chartOldestThumbs: q(chartIds[0]!).querySelectorAll(".hm-thumb").length,
+        chartOldestNote: q(chartIds[0]!).querySelector(".hm-expired")?.textContent ?? "",
+        chartKeptThumbs: chartIds.slice(1).map((id) => q(id).querySelectorAll(".hm-thumb").length),
       };
-    }, pixel.map((a) => a.id));
-    assert.equal(listState.firstThumbs, 0, "expired row shows no thumbnail");
-    assert.equal(listState.firstExpired, "メディアは保存期間切れ", "expired row shows the quiet note");
-    assert.equal(listState.firstImgs, 0, "expired row has no (broken) image");
-    assert.deepEqual(listState.keptThumbs, [1, 1, 1], "rows 2-4 show their picture");
+    }, { pixelIds: pixel.map((a) => a.id), chartIds: chartAsks.map((a) => a.id) });
+    assert.deepEqual(listState.pixelExpiredThumbs, [0, 0], "expired PixelBot rows show no thumbnail");
+    assert.deepEqual(listState.pixelExpiredNotes, ["メディアは保存期間切れ", "メディアは保存期間切れ"], "expired PixelBot rows show the quiet note");
+    assert.deepEqual(listState.pixelExpiredImgs, [0, 0], "expired PixelBot rows have no (broken) image");
+    assert.deepEqual(listState.pixelKeptThumbs, Array(10).fill(1), "PixelBot newest 10 rows show their picture");
+    assert.equal(listState.chartOldestThumbs, 0, "ChartBot 4th-oldest row shows no thumbnail");
+    assert.equal(listState.chartOldestNote, "メディアは保存期間切れ", "ChartBot 4th-oldest row shows the quiet note");
+    assert.deepEqual(listState.chartKeptThumbs, [1, 1, 2], "ChartBot newest 3 rows keep thumbnails despite being outside global 10");
 
     const light = await auditRows(page, "#historyList");
     assert.equal(light.overflow, 0, "0px overflow");
@@ -303,8 +350,8 @@ async function main(): Promise<void> {
     const s1 = saveCleanPng(join(SHOTS, "hm01-history-list-mobile-light.png"), await page.screenshot({ type: "png" }));
     assert.deepEqual(s1, { width: 824, height: 1830 });
 
-    // Tap the 4th answer's thumbnail -> card fullscreen viewer -> close -> back on the history sheet.
-    await page.locator(`[data-testid="history-media-open-inbox:${pixel[3]!.id}-0"]`).first().tap();
+    // Tap the newest (12th) answer's thumbnail -> card fullscreen viewer -> close -> back on the history sheet.
+    await page.locator(`[data-testid="history-media-open-inbox:${pixel[11]!.id}-0"]`).first().tap();
     await page.waitForSelector("#fs:not([hidden]) #fsFrame img");
     await page.waitForFunction(() => {
       const img = document.querySelector<HTMLImageElement>("#fsFrame img");
@@ -316,7 +363,7 @@ async function main(): Promise<void> {
       src: document.querySelector<HTMLImageElement>("#fsFrame img")?.getAttribute("src") ?? "",
       sheetHidden: document.getElementById("historyBackdrop")?.hidden ?? false,
     }));
-    assert.equal(fsState.title, "frame-4.png");
+    assert.equal(fsState.title, "frame-12.png");
     assert.match(fsState.src, /^\/api\/history-media\/[0-9a-f]{32}$/);
     assert.equal(fsState.sheetHidden, true, "history sheet steps aside while the viewer is open");
     await sleep(200);
@@ -333,8 +380,8 @@ async function main(): Promise<void> {
     }, chart.id);
     assert.deepEqual(chartRow, ["hm-thumb kind-svg", "hm-thumb kind-audio"]);
 
-    // Detail view of the 3rd answer shows the same media.
-    await page.locator(`[data-testid="history-row-btn-inbox:${pixel[2]!.id}"]`).tap();
+    // Detail view of the 11th answer shows the same media.
+    await page.locator(`[data-testid="history-row-btn-inbox:${pixel[10]!.id}"]`).tap();
     await page.waitForSelector(`#historyDetailView:not([hidden]) .hd-media .hm-thumb img`);
     await page.locator("#historyDetailBack").tap();
     await page.waitForSelector("#historyListView:not([hidden])");
@@ -360,7 +407,12 @@ async function main(): Promise<void> {
     if ((await page.getAttribute("#agentDialog", "data-view")) !== "history") await page.locator("#agentHistory").tap();
     await page.waitForSelector('#agentDialog[data-view="history"] .thread-record .hm-thumb img');
     await page.waitForFunction(() =>
-      [...document.querySelectorAll<HTMLImageElement>("#agentDialog .hm-thumb img")].every((i) => i.complete && i.naturalWidth > 0),
+      [...document.querySelectorAll<HTMLImageElement>("#agentDialog .hm-thumb img")]
+        .filter((i) => {
+          const r = i.getBoundingClientRect();
+          return r.bottom > 0 && r.top < window.innerHeight + 100;
+        })
+        .every((i) => i.complete && i.naturalWidth > 0),
     );
     await sleep(250);
     const agentAudit = await auditRows(page, "#agentDialog");
@@ -371,7 +423,7 @@ async function main(): Promise<void> {
       thumbs: document.querySelectorAll("#agentDialog .thread-record .hm-thumb").length,
       expired: document.querySelectorAll("#agentDialog .thread-record .hm-expired").length,
     }));
-    assert.deepEqual(agentState, { thumbs: 3, expired: 1 }, "bot history: 3 kept pictures + 1 expired note");
+    assert.deepEqual(agentState, { thumbs: 10, expired: 2 }, "bot history: 10 kept pictures + 2 expired notes");
     const s3 = saveCleanPng(join(SHOTS, "hm03-bot-history-mobile-dark.png"), await page.screenshot({ type: "png" }));
     assert.deepEqual(s3, { width: 824, height: 1830 });
     // Light bot history too.
@@ -414,37 +466,43 @@ async function main(): Promise<void> {
     // ---- Missing copies (P2-3): deleted from outside -> the same quiet "expired" note; a copy that fails
     // to load in the browser leaves the strip and the fullscreen list; never a broken image anywhere.
     const storeDir = join(tmp, "history-media");
-    const pixel2 = row(pixel[1]!.id).media![0]!;
-    rmSync(join(storeDir, `${pixel2.id}.png`)); // removed on disk while the server runs
+    const pixelDeleted = row(pixel[10]!.id).media![0]!;
+    rmSync(join(storeDir, `${pixelDeleted.id}.png`)); // removed on disk while the server runs
     const chartSvg = row(chart.id).media!.find((m) => m.kind === "svg")!;
-    const pixel3 = row(pixel[2]!.id).media![0]!;
+    const pixel404 = row(pixel[9]!.id).media![0]!;
     // The browser fails to load these two (as if the copy vanished after the list was fetched).
-    await page.route((u) => u.pathname === pixel3.url || u.pathname === chartSvg.url, (r) => r.fulfill({ status: 404, body: "" }));
+    await page.route((u) => u.pathname === pixel404.url || u.pathname === chartSvg.url, (r) => r.fulfill({ status: 404, body: "" }));
     await page.goto(`${baseUrl}/?design=standard`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector("body[data-ready] #card:visible");
     await setScheme(page, "light");
     await openHistory(page);
-    await page.waitForSelector(`#historyList [data-testid="history-media-expired-inbox:${pixel[2]!.id}"]`);
+    await page.waitForSelector(`#historyList [data-testid="history-media-expired-inbox:${pixel[9]!.id}"]`);
+    // Scroll ChartBot's row into view so its lazy-loaded SVG attempts to load, hits 404, and leaves the strip.
+    await page.locator(`#historyList [data-testid="history-inbox:${chart.id}"]`).scrollIntoViewIfNeeded();
     await page.waitForFunction((id) => document.querySelectorAll(`#historyList [data-testid="history-inbox:${id}"] .hm-thumb`).length === 1, chart.id);
+    await page.locator(`#historyList [data-testid="history-inbox:${pixel[11]!.id}"]`).scrollIntoViewIfNeeded();
+    await sleep(100);
     const missing = await page.evaluate((ids) => {
       const q = (id: string) => document.querySelector(`#historyList [data-testid="history-inbox:${id}"]`)!;
       return {
-        row2: q(ids.p2).querySelector(".hm-expired")?.textContent ?? "",
-        row3: q(ids.p3).querySelector(".hm-expired")?.textContent ?? "",
-        row4: q(ids.p4).querySelectorAll(".hm-thumb img").length,
+        rowDel: q(ids.pDel).querySelector(".hm-expired")?.textContent ?? "",
+        row404: q(ids.p404).querySelector(".hm-expired")?.textContent ?? "",
+        rowTop: q(ids.pTop).querySelectorAll(".hm-thumb img").length,
         chartKinds: [...q(ids.chart).querySelectorAll(".hm-thumb")].map((b) => b.className),
         broken: [...document.querySelectorAll<HTMLImageElement>("#historyList img")].filter((i) => i.complete && i.naturalWidth === 0).length,
       };
-    }, { p2: pixel[1]!.id, p3: pixel[2]!.id, p4: pixel[3]!.id, chart: chart.id });
-    assert.equal(missing.row2, "メディアは保存期間切れ", "a copy deleted on disk reads as expired");
-    assert.equal(missing.row3, "メディアは保存期間切れ", "a thumbnail that cannot load reads as expired");
-    assert.equal(missing.row4, 1, "untouched rows keep their picture");
+    }, { pDel: pixel[10]!.id, p404: pixel[9]!.id, pTop: pixel[11]!.id, chart: chart.id });
+    assert.equal(missing.rowDel, "メディアは保存期間切れ", "a copy deleted on disk reads as expired");
+    assert.equal(missing.row404, "メディアは保存期間切れ", "a thumbnail that cannot load reads as expired");
+    assert.equal(missing.rowTop, 1, "untouched rows keep their picture");
     assert.deepEqual(missing.chartKinds, ["hm-thumb kind-audio"], "the failed SVG tile left the strip");
     assert.equal(missing.broken, 0, "no broken image in the history list");
     const s6 = saveCleanPng(join(SHOTS, "hm06-missing-copies-mobile-light.png"), await page.screenshot({ type: "png" }));
     assert.deepEqual(s6, { width: 824, height: 1830 });
     // The remaining tile opens the viewer with only what is still shown (no broken image in its strip).
-    await page.locator(`[data-testid="history-media-open-inbox:${chart.id}-1"]`).first().tap();
+    const chartAudio = page.locator(`[data-testid="history-media-open-inbox:${chart.id}-1"]`).first();
+    await chartAudio.scrollIntoViewIfNeeded();
+    await chartAudio.tap();
     await page.waitForSelector("#fs:not([hidden])");
     await sleep(200);
     const fsMissing = await page.evaluate(() => ({
@@ -458,8 +516,8 @@ async function main(): Promise<void> {
     await page.locator("#fsClose").tap();
     await page.waitForSelector("#fs[hidden]", { state: "hidden" });
     await page.unrouteAll();
-    const apiAfter = (await (await fetch(`${baseUrl}/api/history?limit=20`, { headers: { "x-swipedeck-token": app.token } })).json()) as HistoryResponse;
-    const after = apiAfter.items.find((r) => r.id === `inbox:${pixel[1]!.id}`)!;
+    const apiAfter = (await (await fetch(`${baseUrl}/api/history?limit=30`, { headers: { "x-swipedeck-token": app.token } })).json()) as HistoryResponse;
+    const after = apiAfter.items.find((r) => r.id === `inbox:${pixel[10]!.id}`)!;
     assert.equal(after.media, undefined);
     assert.equal(after.mediaExpired, 1, "the API marks the deleted copy's row expired");
 
