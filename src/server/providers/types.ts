@@ -72,6 +72,8 @@ export interface QueueProvider {
   goneReason?(cardId: string): Error | null;
   /** Answers settled outside the registry's own log (the inbox store), newest first. */
   settledHistory?(limit: number): HistoryRecord[];
+  /** When an `ownsHistory` source settled a card: the `answeredAt` of its history row. */
+  settledAt?(cardId: string): number | undefined;
   /** Hidden-after-answer count, also reported when the provider's queue failed. */
   readonly awaitingBot?: number;
 }

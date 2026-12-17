@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import type { AgentThread, ChatChannel } from "../shared/agent-chat";
-import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
+import { CHAT_TEXT_MAX, isMailHeaderPreview, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
-import { quoteBodyOffset } from "../shared/chat-quote";
+import { quoteBodyOffset, stripWireQuoteBlock } from "../shared/chat-quote";
 import type { BotStatus, Card } from "../shared/types";
 import { DispatchError } from "./card-core";
 import { dropCutLinkTail, extractBotReplyAttachments, localMediaToWords, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -10,6 +10,7 @@ import {
   attachmentView,
   parseAttachmentIds,
   sameAttachmentIds,
+  stripWireAttachmentBlock,
   type ChatAttachmentStore,
   type ResolvedChatAttachment,
 } from "./chat-attachments";
@@ -517,7 +518,7 @@ export class OrcaChats {
       if (bots.length !== 1) throw new Error("ambiguous bot");
       const bot = bots[0]!;
       if (result.code !== 0 || result.timedOut) throw new Error("unavailable");
-      const { chats } = parseJson<{ chats: Array<{id: string; title?: string; home?: boolean; closed?: boolean; self?: boolean; lastActivityAt?: number; lastAsked?: string; lastSaid?: string}> }>(result.stdout);
+      const { chats } = parseJson<{ chats: Array<{id: string; title?: string; home?: boolean; closed?: boolean; self?: boolean; state?: string; working?: boolean; lastActivityAt?: number; lastAsked?: string; lastSaid?: string}> }>(result.stdout);
       const routes: CachedOrcaRoute[] = chats.filter(c => !c.closed && !c.self && typeof c.id === "string" && c.id !== "new" &&
         c.id.length > 0 && c.id.length <= 256 && !/^-|[\s\x00-\x1F\x7F]/.test(c.id)).map(c => {
         const asked = clean(c.lastAsked, 800);
@@ -525,8 +526,26 @@ export class OrcaChats {
         // Orca keeps only the first ORCA_PREVIEW_CHARS of the reply, with no mark of the cut. A preview
         // this long may be cut; `saidReply` asks the journal before the "…" is shown.
         const saidCut = said && typeof c.lastSaid === "string" && c.lastSaid.length >= ORCA_PREVIEW_MIN_CUT - 1;
+        const snippetFromSaid = said ? normPreview(localMediaToWords(saidCut ? dropCutLinkTail(said) : said), 140) : "";
+        const snippetFromAsked = !snippetFromSaid && asked && !isOrcaResumePrompt(asked) && !isMailHeaderPreview(asked)
+          ? normPreview(stripWireAttachmentBlock(stripWireQuoteBlock(asked)), 140)
+          : "";
+        const lastSnippet = snippetFromSaid || snippetFromAsked;
+        const lastActivityAt = typeof c.lastActivityAt === "number" && Number.isFinite(c.lastActivityAt) && c.lastActivityAt > 0
+          ? c.lastActivityAt
+          : undefined;
+        const isWorking = c.working === true || c.state === "working";
         return {
-          channel: { key: digest("orca", bot.id, agent, c.id), source: "orca", title: clean(c.title), home: !!c.home, state: bot.paused ? "paused" : "open" },
+          channel: {
+            key: digest("orca", bot.id, agent, c.id),
+            source: "orca",
+            title: clean(c.title),
+            home: !!c.home,
+            state: bot.paused ? "paused" : "open",
+            ...(lastActivityAt !== undefined ? { lastActivityAt } : {}),
+            ...(lastSnippet ? { lastSnippet } : {}),
+            ...(isWorking ? { working: true } : {}),
+          },
           chatId: c.id, botId: bot.id,
           recent: (asked || said) && Number.isFinite(c.lastActivityAt)
             ? { asked, said, at: c.lastActivityAt!, ...(saidCut ? { saidCut: true as const } : {}) }

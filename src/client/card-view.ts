@@ -1463,6 +1463,16 @@ function clockIcon(): SVGSVGElement {
   return svg;
 }
 
+/** Keep tab order the same as the drawn row: on phones 複数選択 is first and 原文 last;
+ *  desktops keep 原文 in the header and the switch after its count. */
+function orderMultiToggle(tools: HTMLElement, phone: boolean): void {
+  const multi = tools.querySelector<HTMLElement>(".opts-multi-pill");
+  if (!multi) return;
+  if (phone) {
+    if (tools.firstElementChild !== multi) tools.prepend(multi);
+  } else if (tools.children[tools.children.length - 1] !== multi) tools.append(multi);
+}
+
 export const LANDSCAPE_QUERY = "(min-width: 540px) and (max-width: 899px) and (max-height: 540px) and (orientation: landscape)";
 
 /** Renders the current question on the live decision surface. */
@@ -1605,7 +1615,10 @@ export function renderCardContent(
     overview.prepend(note);
   }
   if (risk) overview.prepend(risk);
-  if (typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches) tools.prepend(original);
+  if (typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches) {
+    orderMultiToggle(tools, true);
+    tools.append(original);
+  }
   scroll.appendChild(tools);
   if (card.erabo?.options.some(item=>item.summary!==item.source)) scroll.append(explanationMode(card,ui));
   const choices = optionList(card, ui, compact);
@@ -1652,7 +1665,8 @@ export function renderCardContent(
     if (extra.childElementCount) {
       if (tools.childElementCount) {
         const multi = tools.querySelector(".opts-multi-pill");
-        if (multi) tools.insertBefore(disclosure, multi);
+        if (original.parentElement === tools) tools.insertBefore(disclosure, original);
+        else if (multi) tools.insertBefore(disclosure, multi);
         else tools.appendChild(disclosure);
         overview.appendChild(extra);
       } else overview.append(disclosure, extra);
@@ -1873,8 +1887,9 @@ export function fitCard(root: HTMLElement): number {
   const phone = typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
   if (controls && source && sc && bar) {
     const options = sc.querySelector<HTMLElement>(".opts");
-    if (phone && source.parentElement !== controls) controls.prepend(source);
+    if (phone && source.parentElement !== controls) controls.append(source);
     else if (!phone && source.parentElement === controls) root.querySelector(".head-actions")?.appendChild(source);
+    orderMultiToggle(controls, phone);
     const group = sc.querySelector<HTMLElement>(".decision-pair");
     if (group && group.firstElementChild) {
       group.replaceWith(group.firstElementChild);
@@ -1894,7 +1909,7 @@ export function fitCard(root: HTMLElement): number {
       const shareRow = phone && matchMedia("(orientation: portrait)").matches
         && options?.matches(".direction-set:not([data-select=multi])") && options.childElementCount === 4;
       if (shareRow) {
-        if (terms.parentElement !== controls) source.after(terms);
+        if (terms.parentElement !== controls) source.before(terms);
         if (definitions && controls.nextElementSibling !== definitions) controls.after(definitions);
       } else if (terms.parentElement === controls) {
         overview.appendChild(terms);

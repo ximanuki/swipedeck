@@ -472,7 +472,7 @@ async function main(): Promise<void> {
     await page.locator('[data-testid="dock-chat-btn"]').tap();
     await page.waitForSelector("#agentDialog[open]");
     await page.waitForFunction(() => document.getElementById("agentName")?.textContent?.trim() === "AtlasBot");
-    await page.waitForFunction(() => (document.getElementById("agentChannelTitle")?.textContent ?? "").includes("デザイン確認"));
+    await page.waitForFunction(() => (document.getElementById("agentDestTitle")?.textContent ?? "").includes("デザイン確認"));
     await page.locator("#agentClose").tap();
     await page.waitForSelector("#agentDialog", { state: "hidden" });
 
@@ -725,7 +725,7 @@ async function main(): Promise<void> {
     await page.locator('[data-testid="dock-chat-btn"]').tap();
     await page.waitForSelector("#agentDialog[open]");
     await page.waitForFunction(() => document.getElementById("agentName")?.textContent?.trim() === "RelayBot");
-    await page.waitForFunction(() => (document.getElementById("agentChannelTitle")?.textContent ?? "").includes("リリース調整"));
+    await page.waitForFunction(() => (document.getElementById("agentDestTitle")?.textContent ?? "").includes("リリース調整"));
     await page.getByText("本日 15:00 の枠で確保しました。", { exact: true }).waitFor();
 
     // Unread dot clears immediately on mobile AND via SSE on desktop!
