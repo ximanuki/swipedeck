@@ -18,7 +18,10 @@
 // (an agent working in its own home once ran `cd <dir>; rm -f *.png` after the cd failed), the
 // copy with the same hash is served instead of the initial tile, and the gap is logged. Copies
 // are only ever read back when their own bytes still hash to the name, so a stale or swapped
-// copy can never stand in for a different picture. Copies no bot refers to any more are removed.
+// copy can never stand in for a different picture. A copy no bot.json refers to any more is
+// removed only after COPY_GRACE_MS without a reference (copies in use get their mtime refreshed
+// daily), and never after a rescan that could not read the bots folder or one of its bot.json files:
+// "this bot changed its picture" and "this bot.json was unreadable just now" must not look alike.
 //
 // Lookup order for a name: 1. the Orca bot's own look (mascot / upload / emoji from bot.json), 2. a
 // built-in official AI agent brand icon (26 product-native brand marks covering 27 supported tools
@@ -28,7 +31,7 @@
 //   SWIPEDECK_ORCA_ASSETS_DIR  default /Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets
 
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { isValidBotName } from "../shared/bot-name";
@@ -79,6 +82,17 @@ const UPLOADS: Array<{ file: string; ext: "png" | "webp" | "jpg"; mime: string; 
 const UPLOAD_HASH_RE = /^[0-9a-f]{8,64}$/;
 /** Folder (under the data dir) that holds the kept copies of Orca uploads. */
 export const AVATAR_COPIES_DIRNAME = "orca-avatar-copies";
+/** An unreferenced copy is removed only after this long without any bot.json naming its hash. */
+export const COPY_GRACE_MS = 30 * 24 * 3600_000;
+/** A copy in use gets its mtime refreshed when it is older than this, so the grace clock survives restarts. */
+const COPY_TOUCH_MS = 24 * 3600_000;
+/** A leftover temp file (crash mid-write) older than this is removed. */
+const COPY_TMP_MAX_AGE_MS = 10 * 60_000;
+
+/** Bot names and bot.json values go into the server log: no control characters (no forged lines), bounded. */
+function logSafe(v: string): string {
+  return v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?").slice(0, 80);
+}
 
 /** The hex hash in `upload:<hash>`, or null when the value is not a checkable hash. */
 export function uploadHashOf(avatar: string | null): string | null {
@@ -252,8 +266,15 @@ export class BotAvatars {
   private assets = new Map<string, AvatarAsset>();
   readonly copiesDir: string | null;
   private readonly log: (msg: string) => void;
-  /** `<name>::<hash>` already logged as missing, so a lost picture is reported once, not on every poll. */
-  private reportedMissing = new Set<string>();
+  /** Last logged state per `<name>::<avatar>`, so each change (lost, copy shown, copy gone) is logged once. */
+  private uploadState = new Map<string, "ok" | "copy" | "copy-over-mismatch" | "none">();
+  /** Kept copies whose bytes were checked, keyed by path, valued `<size>:<mtimeMs>` at the time. */
+  private verifiedCopies = new Map<string, string>();
+  /** Hashes whose copy could not be written; logged once per hash, retried quietly. */
+  private keepFailedLogged = new Set<string>();
+  /** False when the last scan could not read the bots folder or one of its bot.json files. */
+  private scanComplete = false;
+  private copiesDirChecked = false;
 
   constructor(opts: BotAvatarsOptions = {}) {
     this.botsDir = opts.botsDir ?? resolveBotsDir();
@@ -275,7 +296,7 @@ export class BotAvatars {
     this.pruneCopies();
   }
 
-  /** Real, non-symlink copies dir, or null (no copies kept, or the path is odd). */
+  /** Real, non-symlink copies dir (tightened to 0700 once if it was looser), or null. */
   private copiesRoot(create: boolean): string | null {
     if (!this.copiesDir) return null;
     try {
@@ -284,26 +305,51 @@ export class BotAvatars {
         mkdirSync(this.copiesDir, { recursive: true, mode: 0o700 });
       }
       const st = lstatSync(this.copiesDir);
-      return st.isDirectory() && !st.isSymbolicLink() ? this.copiesDir : null;
+      if (!st.isDirectory() || st.isSymbolicLink()) return null;
+      if (!this.copiesDirChecked) {
+        this.copiesDirChecked = true;
+        if ((st.mode & 0o077) !== 0) chmodSync(this.copiesDir, 0o700);
+      }
+      return this.copiesDir;
     } catch {
       return null;
     }
   }
 
-  /** Keeps one copy per verified hash; written once (atomic rename, 0600 in a 0700 dir). Never throws. */
+  /** True when the copy at `path` is a regular file whose bytes hash to `hash` (cached by size and mtime). */
+  private copyIsGood(path: string, hash: string): boolean {
+    try {
+      const st = lstatSync(path);
+      if (!st.isFile() || st.isSymbolicLink() || st.size <= 0 || st.size > MAX_UPLOAD_BYTES) return false;
+      const key = `${st.size}:${st.mtimeMs}`;
+      if (this.verifiedCopies.get(path) === key) return true;
+      const ok = bytesMatchHash(new Uint8Array(readFileSync(path)), hash);
+      if (ok) this.verifiedCopies.set(path, key);
+      else this.verifiedCopies.delete(path);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Keeps one good copy per verified hash; a damaged copy is rewritten (atomic rename, 0600 in a 0700 dir). Never throws. */
   private keepCopy(hash: string, ext: string, body: Uint8Array): void {
     const root = this.copiesRoot(true);
     if (!root) return;
     const path = join(root, `${hash}.${ext}`);
-    if (regularFile(path, MAX_UPLOAD_BYTES)) return;
+    if (this.copyIsGood(path, hash)) return;
     const tmp = join(root, `.${hash}.${process.pid}.tmp`);
     try {
       writeFileSync(tmp, body, { mode: 0o600, flag: "w" });
       chmodSync(tmp, 0o600);
       renameSync(tmp, path);
+      this.keepFailedLogged.delete(hash);
     } catch (e) {
       rmSync(tmp, { force: true });
-      this.log(`[bot-avatars] could not keep a copy of an Orca upload: ${(e as Error).message.slice(0, 120)}`);
+      if (!this.keepFailedLogged.has(hash)) {
+        this.keepFailedLogged.add(hash);
+        this.log(`[bot-avatars] could not keep a copy of an Orca upload (${(e as NodeJS.ErrnoException).code ?? "error"})`);
+      }
     }
   }
 
@@ -324,7 +370,10 @@ export class BotAvatars {
     return null;
   }
 
-  /** Removes copies that no bot.json refers to any more (a bot changed or dropped its picture). */
+  /**
+   * Copies in use: mtime refreshed daily. Unreferenced copies: removed after COPY_GRACE_MS, and only
+   * after a complete scan. Temp files left by a crash: removed after COPY_TMP_MAX_AGE_MS.
+   */
   private pruneCopies(): void {
     const root = this.copiesRoot(false);
     if (!root) return;
@@ -339,12 +388,24 @@ export class BotAvatars {
     } catch {
       return;
     }
+    const now = this.now();
     for (const f of names) {
-      const m = /^\.?([0-9a-f]{8,64})(?:\.(png|webp|jpg)|\.\d+\.tmp)$/.exec(f);
-      if (!m || wanted.has(m[1]!)) continue;
+      const copy = /^([0-9a-f]{8,64})\.(?:png|webp|jpg)$/.exec(f);
+      const tmp = copy ? null : /^\.([0-9a-f]{8,64})\.\d+\.tmp$/.exec(f);
+      if (!copy && !tmp) continue;
       const path = join(root, f);
       try {
-        if (!lstatSync(path).isSymbolicLink()) rmSync(path, { force: true });
+        const st = lstatSync(path);
+        if (st.isSymbolicLink()) continue;
+        const age = now - st.mtimeMs;
+        if (tmp) {
+          if (age > COPY_TMP_MAX_AGE_MS) rmSync(path, { force: true });
+        } else if (wanted.has(copy![1]!)) {
+          if (age > COPY_TOUCH_MS) utimesSync(path, now / 1000, now / 1000);
+        } else if (this.scanComplete && age > COPY_GRACE_MS) {
+          rmSync(path, { force: true });
+          this.verifiedCopies.delete(path);
+        }
       } catch {
         /* best effort */
       }
@@ -353,6 +414,7 @@ export class BotAvatars {
 
   private scanBots(): Map<string, BotAvatarConfig> {
     const out = new Map<string, BotAvatarConfig>();
+    this.scanComplete = false;
     const root = realDir(this.botsDir);
     if (!root) return out;
     let names: string[];
@@ -361,6 +423,7 @@ export class BotAvatars {
     } catch {
       return out;
     }
+    let complete = true;
     for (const slug of names.sort()) {
       if (slug.startsWith(".")) continue;
       const dir = join(root, slug);
@@ -370,15 +433,23 @@ export class BotAvatars {
       } catch {
         continue;
       }
+      // From here on a skipped bot counts as "could not read": its bot.json may be mid-rewrite.
       const file = join(dir, "bot.json");
-      if (!regularFile(file, MAX_BOT_JSON_BYTES)) continue;
+      if (!regularFile(file, MAX_BOT_JSON_BYTES)) {
+        complete = false;
+        continue;
+      }
       let raw: unknown;
       try {
         raw = JSON.parse(readFileSync(file, "utf8"));
       } catch {
+        complete = false;
         continue;
       }
-      if (!raw || typeof raw !== "object") continue;
+      if (!raw || typeof raw !== "object") {
+        complete = false;
+        continue;
+      }
       const r = raw as Record<string, unknown>;
       const name = typeof r.name === "string" && r.name.trim() && r.name.length <= 64 ? r.name.trim() : slug;
       const avatar = typeof r.avatar === "string" && r.avatar.length <= 200 ? r.avatar : null;
@@ -387,6 +458,7 @@ export class BotAvatars {
       if (!out.has(key)) out.set(key, cfg);
       if (!out.has(slug.toLowerCase())) out.set(slug.toLowerCase(), cfg);
     }
+    this.scanComplete = complete;
     return out;
   }
 
@@ -477,34 +549,51 @@ export class BotAvatars {
       if (emoji) return svgAsset("emoji", cfg.avatarColor, emojiSvg(emoji, cfg.avatarColor));
     } else if (avatar.startsWith("upload:")) {
       const want = uploadHashOf(avatar);
-      const seen = `${cfg.name}::${want ?? avatar}`;
+      let unverified: { mime: string; body: Uint8Array } | null = null;
       for (const u of UPLOADS) {
         const path = join(cfg.dir, u.file);
         if (!regularFile(path, MAX_UPLOAD_BYTES)) continue;
         try {
           const body = new Uint8Array(readFileSync(path));
-          if (body.byteLength <= MAX_UPLOAD_BYTES && u.magic(body)) {
-            if (want && bytesMatchHash(body, want)) this.keepCopy(want, u.ext, body);
-            this.reportedMissing.delete(seen);
+          if (body.byteLength > MAX_UPLOAD_BYTES || !u.magic(body)) continue;
+          if (want && bytesMatchHash(body, want)) {
+            this.keepCopy(want, u.ext, body);
+            this.noteUpload(cfg, avatar, "ok");
             return { kind: "upload", color: cfg.avatarColor, contentType: u.mime, body, hash: hashOf(body) };
           }
+          unverified ??= { mime: u.mime, body };
         } catch {
           continue;
         }
       }
-      // bot.json still names an uploaded picture, but the file is gone from the bot's folder.
+      // No file in the bot's folder matches bot.json: prefer the kept copy of the named picture over
+      // a leftover file of another picture (e.g. an old avatar.jpg after avatar.png was deleted).
       const copy = want ? this.readCopy(want) : null;
-      if (!this.reportedMissing.has(seen)) {
-        this.reportedMissing.add(seen);
-        this.log(
-          copy
-            ? `[bot-avatars] ${cfg.name}: the uploaded picture is missing from the Orca bot folder; showing the kept copy (${avatar})`
-            : `[bot-avatars] ${cfg.name}: the uploaded picture is missing from the Orca bot folder and no copy was kept; showing the fallback (${avatar})`,
-        );
+      if (copy) {
+        this.noteUpload(cfg, avatar, unverified ? "copy-over-mismatch" : "copy");
+        return { kind: "upload", color: cfg.avatarColor, contentType: copy.mime, body: copy.body, hash: hashOf(copy.body) };
       }
-      if (copy) return { kind: "upload", color: cfg.avatarColor, contentType: copy.mime, body: copy.body, hash: hashOf(copy.body) };
+      if (unverified) {
+        // As before: a value that is not a checkable hash, or a file Orca is still replacing.
+        this.noteUpload(cfg, avatar, "ok");
+        return { kind: "upload", color: cfg.avatarColor, contentType: unverified.mime, body: unverified.body, hash: hashOf(unverified.body) };
+      }
+      this.noteUpload(cfg, avatar, "none");
     }
     return this.agentAsset(cfg.name, theme) ?? this.agentAsset(name, theme) ?? svgAsset("fallback", cfg.avatarColor, fallbackSvg(cfg.name));
+  }
+
+  /** Logs each change in how an uploaded picture is shown (once per change, not on every poll). */
+  private noteUpload(cfg: BotAvatarConfig, avatar: string, state: "ok" | "copy" | "copy-over-mismatch" | "none"): void {
+    const key = `${cfg.name}::${avatar}`;
+    const prev = this.uploadState.get(key) ?? "ok";
+    this.uploadState.set(key, state);
+    if (state === prev || state === "ok") return;
+    const who = `[bot-avatars] ${logSafe(cfg.name)}:`;
+    const what = `(${logSafe(avatar)})`;
+    if (state === "copy") this.log(`${who} the uploaded picture is missing from the Orca bot folder; showing the kept copy ${what}`);
+    else if (state === "copy-over-mismatch") this.log(`${who} the picture in the Orca bot folder does not match bot.json; showing the kept copy ${what}`);
+    else this.log(`${who} the uploaded picture is missing from the Orca bot folder and no copy was kept; showing the fallback ${what}`);
   }
 
   /** What the client gets: a same-origin URL (with ?v=hash), the colour and the kind. */
