@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { AgentThread, ChatChannel } from "../shared/agent-chat";
-import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_CHARS, saidPreviews } from "../shared/agent-chat";
+import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import { quoteBodyOffset } from "../shared/chat-quote";
 import type { BotStatus, Card } from "../shared/types";
 import { DispatchError } from "./card-core";
-import { extractBotReplyAttachments, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
+import { dropCutLinkTail, extractBotReplyAttachments, localMediaToWords, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
 import {
   attachmentView,
   parseAttachmentIds,
@@ -47,6 +47,60 @@ export function optionalMessageText(value: unknown): string {
   }
   return value.trim();
 }
+/**
+ * How long a lookup of the recent reply that found nothing final (an unreadable journal, no such
+ * reply yet, or a turn still being written) is left alone before the journal is read again.
+ */
+const SAID_RETRY_MS = 30_000;
+/** Extra characters scanned past RECENT_SAID_FULL_MAX, so a link across the cut still reads whole. */
+const RECENT_SCAN_SLACK = 2048;
+
+/** The journal's whole reply behind a chat's `lastSaid` preview (see `OrcaChats.saidReply`). */
+export interface SaidReply {
+  /** The preview is shorter than the reply. */
+  cut: boolean;
+  /** The reply as the bot wrote it, lines kept, local file paths taken out. */
+  full: string;
+  /** `full` stops at RECENT_SAID_FULL_MAX. */
+  fullCut: boolean;
+}
+
+/** A bot reply ready for the recent-conversation view: lines and Markdown kept, no local path shown. */
+function wholeReply(text: string): { full: string; fullCut: boolean } {
+  // Cut well past the limit before the path scan, so a huge reply never costs a long scan. Such a
+  // reply is cut whatever its length once its paths are out (many long paths may shrink it under the
+  // limit), and a link the early cut splits keeps only its label.
+  const early = text.length > RECENT_SAID_FULL_MAX + RECENT_SCAN_SLACK;
+  const head = early ? dropCutLinkTail(sliceWhole(text, RECENT_SAID_FULL_MAX + RECENT_SCAN_SLACK)) : text;
+  const lines = localMediaToWords(
+    head.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ""),
+  ).trim();
+  if (lines.length <= RECENT_SAID_FULL_MAX) return { full: lines, fullCut: early };
+  return { full: dropCutLinkTail(sliceWhole(lines, RECENT_SAID_FULL_MAX)).trimEnd(), fullCut: true };
+}
+
+/** The first `max` characters, one fewer rather than split a surrogate pair. */
+function sliceWhole(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+/** The journal's latest bot reply that `said` previews (see `OrcaChats.saidReply`), or null. */
+function findSaidReply(read: RawAgentReadResult, said: string, mayBeCut: boolean): SaidReply | null {
+  const needle = normPreview(said, Number.POSITIVE_INFINITY);
+  if (!needle) return null;
+  const entries = read.entries ?? [];
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (!entry || entry.kind !== "message" || entry.role !== "assistant" || typeof entry.text !== "string") continue;
+    const hay = normPreview(entry.text, Number.POSITIVE_INFINITY);
+    if (hay !== needle && !(mayBeCut && hay.startsWith(needle))) continue;
+    return { cut: hay !== needle, ...wholeReply(entry.text) };
+  }
+  return null;
+}
+
 const clean = (v: unknown, max = 120) => typeof v === "string" ? v.replace(/[\x00-\x1F\x7F]/g, " ").trim().slice(0, max) : "";
 
 export interface RawAgentReadEntry {
@@ -76,6 +130,9 @@ export interface AgentTurn {
    * to this chat, never the mail itself.
    */
   followUpTexts: string[];
+  /** Where each of `assistantTexts` / `followUpTexts` sits in the read's `entries`. */
+  assistantAt: number[];
+  followUpAt: number[];
   isLastTurn: boolean;
 }
 
@@ -117,7 +174,7 @@ export function matchesUserTurn(ownerText: string, turn: Pick<AgentTurn, "userTe
  */
 export function extractAgentTurns(
   entries: readonly RawAgentReadEntry[] | undefined,
-  opts: { ownerTexts?: ReadonlySet<string> } = {},
+  opts: { ownerTexts?: ReadonlySet<string>; holdOpenLast?: boolean } = {},
 ): AgentTurn[] {
   const owned = opts.ownerTexts;
   const turns: AgentTurn[] = [];
@@ -125,7 +182,9 @@ export function extractAgentTurns(
   let lastWasCandidate = false;
   let afterMail = false;
   let idx = 0;
-  for (const entry of entries ?? []) {
+  const list = entries ?? [];
+  for (let at = 0; at < list.length; at++) {
+    const entry = list[at];
     if (!entry || entry.kind !== "message" || typeof entry.text !== "string") continue;
     if (entry.role === "user") {
       const text = normChatText(entry.text);
@@ -147,6 +206,8 @@ export function extractAgentTurns(
         shortened: entry.shortened === true,
         assistantTexts: [],
         followUpTexts: [],
+        assistantAt: [],
+        followUpAt: [],
         isLastTurn: false,
       };
       turns.push(current);
@@ -155,11 +216,125 @@ export function extractAgentTurns(
     } else if (entry.role === "assistant" && current) {
       const text = normChatText(entry.text);
       if (!text || text === "NO_REPLY") continue;
+      if (opts.holdOpenLast && isOpenLast(list, at)) continue;
       (afterMail ? current.followUpTexts : current.assistantTexts).push(text);
+      (afterMail ? current.followUpAt : current.assistantAt).push(at);
     }
   }
   if (lastWasCandidate && turns.length > 0) turns[turns.length - 1]!.isLastTurn = true;
   return turns;
+}
+
+/**
+ * While the chat is working, its very last entry may be a reply still being written: nothing has come
+ * after it yet. It is left for a later read, so a bubble never keeps half a reply.
+ */
+function isOpenLast(entries: readonly RawAgentReadEntry[], at: number): boolean {
+  return at === entries.length - 1;
+}
+
+/**
+ * What a reply of the bot answers: "prompt" (a real prompt: the owner's from SWIPEDECK, or one typed in
+ * Orca), "mail" (Orca mail; a card answer reaches the bot as mail), or "unknown" (it cannot be told).
+ */
+export type ReplyTo = "prompt" | "mail" | "unknown";
+
+/** What one look at a chat's journal keeps for the next look (small enough to be saved). */
+export interface JournalLook {
+  /** A short hash per entry of the page, tool runs included (they tell apart pages that read the same). */
+  keys: string[];
+  /** What the bot had last been told at the end of the page. */
+  tail: ReplyTo;
+}
+
+export interface NewReply {
+  /** Index in the read's `entries`. */
+  at: number;
+  text: string;
+  replyTo: ReplyTo;
+}
+
+/** What Orca's `lastAsked` preview (the latest message the bot was given, flattened) says a reply answers. */
+export function replyToOfAsked(asked: string | undefined, ownerTexts: ReadonlySet<string>): ReplyTo {
+  const text = typeof asked === "string" ? asked.trim() : "";
+  if (!text || isOrcaResumePrompt(text)) return "unknown";
+  if (ownerTexts.has(normChatText(text))) return "prompt";
+  return isOrcaMailHeader(text) ? "mail" : "prompt";
+}
+
+const entryKey = (e: RawAgentReadEntry | undefined) =>
+  createHash("sha256")
+    .update(JSON.stringify([e?.kind ?? "", e?.role ?? "", e?.name ?? "", typeof e?.text === "string" ? normChatText(e.text) : ""]))
+    .digest("hex")
+    .slice(0, 16);
+
+/**
+ * The one place that decides, for a page of `orca agent read`, which of the bot's replies are new and
+ * what each one answers.
+ *
+ * - New: the page holds only the latest entries, so it slides. The longest end of the previous look's
+ *   page that this page starts with is what both saw; the rest is new. With no previous look, only the
+ *   replies after the last message the bot was told on the page are taken (older ones are not news).
+ * - What a reply answers: the last message the bot was told before it. When nothing new on the page
+ *   was told to the bot, that is Orca's `lastAsked` (the latest message it was given), which wins when it
+ *   says: tool runs look alike, so pages may seem to overlap when they do not. Otherwise (and before the
+ *   first message told on the page) the previous look's tail says when the pages overlap. Otherwise it
+ *   is "unknown".
+ * - While the chat works, its very last reply may still be being written: it is left for a later look.
+ */
+export function newReplies(
+  read: RawAgentReadResult,
+  prev: JournalLook | null,
+  opts: { ownerTexts: ReadonlySet<string>; lastAsked?: string },
+): { look: JournalLook; replies: NewReply[] } {
+  const entries = (read.entries ?? []).slice();
+  const last = entries.at(-1);
+  if (read.state === "working" && last?.kind === "message" && last.role === "assistant") entries.pop();
+  const keys = entries.map(entryKey);
+  const toldAt = (e: RawAgentReadEntry | undefined): ReplyTo | null => {
+    if (!e || e.kind !== "message" || e.role !== "user" || typeof e.text !== "string") return null;
+    const text = normChatText(e.text);
+    if (!text) return null;
+    if (opts.ownerTexts.has(text)) return "prompt";
+    if (isOrcaResumePrompt(text)) return null; // Orca's resume continues the same turn
+    return isOrcaMailHeader(text) ? "mail" : "prompt";
+  };
+  let from = prev ? newEntriesFrom(prev.keys, keys) : 0;
+  if (!prev) {
+    for (let i = entries.length - 1; i >= 0; i--) if (toldAt(entries[i])) { from = i; break; }
+  }
+  let toldInWalk = false;
+  for (let i = from; i < entries.length && !toldInWalk; i++) toldInWalk = toldAt(entries[i]) !== null;
+  const asked = replyToOfAsked(opts.lastAsked, opts.ownerTexts);
+  const carried: ReplyTo = prev && from > 0 ? prev.tail : "unknown";
+  let state: ReplyTo = !toldInWalk && asked !== "unknown" ? asked : carried !== "unknown" ? carried : toldInWalk ? "unknown" : asked;
+  const replies: NewReply[] = [];
+  for (let at = from; at < entries.length; at++) {
+    const e = entries[at]!;
+    const told = toldAt(e);
+    if (told) {
+      state = told;
+      continue;
+    }
+    if (e.kind !== "message" || e.role !== "assistant" || typeof e.text !== "string") continue;
+    const text = normChatText(e.text);
+    if (!text || text === "NO_REPLY") continue;
+    replies.push({ at, text, replyTo: state });
+  }
+  return { look: { keys, tail: state }, replies };
+}
+
+/**
+ * Where the entries new since an earlier look at the same chat start in `next`: after the longest end
+ * of `prev` that `next` starts with. With no overlap at all (more than a page happened), all of it.
+ */
+export function newEntriesFrom(prev: readonly string[], next: readonly string[]): number {
+  for (let k = Math.min(prev.length, next.length); k > 0; k--) {
+    let match = true;
+    for (let i = 0; i < k && match; i++) match = prev[prev.length - k + i] === next[i];
+    if (match) return k;
+  }
+  return 0;
 }
 
 /** Bot replies are joined into one bubble with a blank line between them. */
@@ -179,6 +354,35 @@ export function heldReplyCount(saved: Pick<ChatRow, "text" | "wireText">, texts:
     if (texts.slice(0, k).join(REPLY_JOIN).slice(0, max) === want) return k;
   }
   return 0;
+}
+
+/**
+ * The chat's latest bot reply (Orca's `lastSaid`) when no bubble of the channel shows it yet: sync
+ * may then look for it in the journal (a reply after Orca mail, which no pending message waits for).
+ */
+export function unseenSaidOf(log: ChatLog, route: Pick<Destination, "channel" | "recent">): string | undefined {
+  const said = route.recent?.said ?? "";
+  if (!said) return undefined;
+  const known = log.forChannel(route.channel.key);
+  return !saidShownIn(known.map((r) => ({ text: r.wireText ?? r.text })), said) && !saidShownIn(known, said) ? said : undefined;
+}
+
+export interface SyncOptions {
+  unseenSaid?: string;
+  saidAt?: number;
+  /** A journal page already read for this chat: used instead of reading it again (and always looked at). */
+  journal?: RawAgentReadResult;
+}
+
+export interface SyncResult {
+  working: boolean;
+  /** Entries (indices into the journal page) in turns matched to an owner message: sync's to place. */
+  owned: Set<number>;
+  /**
+   * The journal page it read (or was given), for the same request's other lookups: null when the
+   * read failed (so they do not read again), absent when it read nothing.
+   */
+  read?: RawAgentReadResult | null;
 }
 
 export const CHATS_TTL_MS = 8_000;
@@ -319,8 +523,8 @@ export class OrcaChats {
         const asked = clean(c.lastAsked, 800);
         const said = clean(c.lastSaid, 1000);
         // Orca keeps only the first ORCA_PREVIEW_CHARS of the reply, with no mark of the cut. A preview
-        // this long may be cut; `saidWasCut` asks the journal before the "…" is shown.
-        const saidCut = said && typeof c.lastSaid === "string" && c.lastSaid.length >= ORCA_PREVIEW_CHARS - 1;
+        // this long may be cut; `saidReply` asks the journal before the "…" is shown.
+        const saidCut = said && typeof c.lastSaid === "string" && c.lastSaid.length >= ORCA_PREVIEW_MIN_CUT - 1;
         return {
           channel: { key: digest("orca", bot.id, agent, c.id), source: "orca", title: clean(c.title), home: !!c.home, state: bot.paused ? "paused" : "open" },
           chatId: c.id, botId: bot.id,
@@ -368,10 +572,13 @@ export class OrcaChats {
    * Whether the chat's latest prompt is Orca's automatic resume, decided from the journal: the last
    * `user` message that is not Orca mail is the resume when its text is exactly Orca's resume prompt
    * (Orca's own rule). `asked` is the latest real prompt before it. `latest` is "none" when the page
-   * holds no such message, and the result is null when the journal is unreadable.
+   * holds no such message, and the result is null when the journal is unreadable. `given` is the
+   * page this same request already read (see `sync`), null when it could not: never read again.
    */
-  async resumeState(chatId: string): Promise<{ latest: "resume" | "real" | "none"; asked: string } | null> {
-    const read = await this.readChat(chatId, AGENT_READ_LIMIT);
+  async resumeState(
+    chatId: string, given?: RawAgentReadResult | null,
+  ): Promise<{ latest: "resume" | "real" | "none"; asked: string } | null> {
+    const read = given !== undefined ? given : await this.readChat(chatId, AGENT_READ_LIMIT);
     if (!read) return null;
     const entries = read.entries ?? [];
     let latest: "resume" | "real" | "none" = "none";
@@ -389,33 +596,57 @@ export class OrcaChats {
     return { latest, asked: "" };
   }
 
-  /** The last preview per chat whose cut was decided from the journal (see `saidWasCut`). */
-  private saidCutChecked = new Map<string, { said: string; at: number; cut: boolean | null }>();
+  /** The last preview per chat looked up in the journal (see `saidReply`). */
+  private saidChecked = new Map<string, { said: string; at: number; found: SaidReply | null; retryAt?: number }>();
+  /** Lookups still reading the journal, per chat and preview: concurrent requests share one read. */
+  private saidInFlight = new Map<string, Promise<SaidReply | null>>();
 
   /**
-   * Whether Orca's `lastSaid` preview is a cut of a longer reply. Orca leaves no mark of its cut, so
-   * the journal decides: the latest bot reply that the preview starts is longer than the preview
-   * (whitespace compared loosely, as Orca flattens it). Null when the journal is unreadable or holds
-   * no such reply. Each chat's preview is looked up once (per activity time `at`, since a new reply
-   * may start the same way).
+   * The whole reply behind Orca's `lastSaid` preview, from the chat's journal: the latest bot reply
+   * the preview starts (whitespace compared loosely, as Orca flattens it; Orca's own "NO_REPLY" and
+   * other replies the preview does not start are passed over). Only a preview that may be Orca's cut
+   * (`mayBeCut`, from its length) matches by its start; a shorter one has to be the whole reply, so
+   * an older reply that merely starts the same way is never taken for it. `cut` says whether the
+   * preview is shorter than that reply. Null when the journal is unreadable or holds no such reply.
+   *
+   * Each chat's preview is looked up once (per activity time `at`, since a new reply may start the
+   * same way); a lookup that found nothing, or found a reply still being written, is read again after
+   * SAID_RETRY_MS (at once when `read` is a page already read); a read again that fails or finds
+   * nothing keeps the reply found before (it is the same reply: same preview, same activity time).
+   * `read` is the journal page this same request already read (see `sync`), null when it could not,
+   * or its read still going: used instead of reading again.
    */
-  async saidWasCut(chatId: string, said: string, at: number): Promise<boolean | null> {
-    const seen = this.saidCutChecked.get(chatId);
-    if (seen && seen.said === said && seen.at === at) return seen.cut;
-    const read = await this.readChat(chatId, AGENT_READ_LIMIT);
-    if (!read) return null;
-    const needle = normPreview(said, Number.POSITIVE_INFINITY);
-    let cut: boolean | null = null;
-    const entries = read.entries ?? [];
-    for (let i = entries.length - 1; i >= 0 && needle; i--) {
-      const entry = entries[i];
-      if (!entry || entry.kind !== "message" || entry.role !== "assistant" || typeof entry.text !== "string") continue;
-      const hay = normPreview(entry.text, Number.POSITIVE_INFINITY);
-      if (hay === needle) { cut = false; break; }
-      if (hay.startsWith(needle)) { cut = true; break; }
+  saidReply(
+    chatId: string, said: string, at: number,
+    opts: { mayBeCut?: boolean; read?: RawAgentReadResult | null | Promise<RawAgentReadResult | null> } = {},
+  ): Promise<SaidReply | null> {
+    const seen = this.saidChecked.get(chatId);
+    // The wait before reading again saves reads; a page this request already read costs none.
+    const page = opts.read && !(opts.read instanceof Promise);
+    if (seen && seen.said === said && seen.at === at && (seen.retryAt === undefined || (!page && this.now() < seen.retryAt))) {
+      return Promise.resolve(seen.found);
     }
-    this.saidCutChecked.set(chatId, { said, at, cut });
-    return cut;
+    const key = JSON.stringify([chatId, said, at, opts.mayBeCut === true]);
+    const running = this.saidInFlight.get(key);
+    if (running) return running;
+    const lookup = (async () => {
+      let read: RawAgentReadResult | null;
+      try { read = opts.read !== undefined ? await opts.read : await this.readChat(chatId, AGENT_READ_LIMIT); }
+      catch { read = null; }
+      const found = read ? findSaidReply(read, said, opts.mayBeCut === true) : null;
+      const settled = !!found && read?.state !== "working";
+      const kept = found ?? this.saidKnown(chatId, said, at);
+      this.saidChecked.set(chatId, { said, at, found: kept, ...(settled ? {} : { retryAt: this.now() + SAID_RETRY_MS }) });
+      return kept;
+    })().finally(() => this.saidInFlight.delete(key));
+    this.saidInFlight.set(key, lookup);
+    return lookup;
+  }
+
+  /** The reply `saidReply` last found for this very preview, without reading; null when none. */
+  saidKnown(chatId: string, said: string, at: number): SaidReply | null {
+    const seen = this.saidChecked.get(chatId);
+    return seen && seen.said === said && seen.at === at ? seen.found : null;
   }
 
   /** Counts existing matching user turns right before sending, to disambiguate repeated texts. */
@@ -460,10 +691,25 @@ export class OrcaChats {
    * after them, never the same reply twice. A new bubble is dated when it arrived, at the end of the
    * chat, unless the journal proves it older than a reply already shown here (see below).
    */
-  async sync(
-    agent: string, route: Destination, log: ChatLog, opts: { unseenSaid?: string; saidAt?: number } = {},
-  ): Promise<{ working: boolean }> {
-    if (!route.chatId) return { working: false };
+  async sync(agent: string, route: Destination, log: ChatLog, opts: SyncOptions = {}): Promise<SyncResult> {
+    // One sync per chat at a time (the chat view, the unread check and the watch after a card answer
+    // may all look at once): each one reads the ledger the one before it left.
+    const key = route.channel.key;
+    const before = this.syncChain.get(key) ?? Promise.resolve();
+    const run = before.then(() => this.syncOnce(agent, route, log, opts));
+    const tail = run.then(() => {}, () => {});
+    this.syncChain.set(key, tail);
+    void tail.then(() => {
+      if (this.syncChain.get(key) === tail) this.syncChain.delete(key);
+    });
+    return run;
+  }
+
+  private syncChain = new Map<string, Promise<void>>();
+
+  private async syncOnce(agent: string, route: Destination, log: ChatLog, opts: SyncOptions): Promise<SyncResult> {
+    const owned = new Set<number>();
+    if (!route.chatId) return { working: false, owned };
     const channelKey = route.channel.key;
     const owners = log.forChannel(channelKey)
       .filter(r => r.role === "owner" && r.transport === "agent")
@@ -473,12 +719,17 @@ export class OrcaChats {
     const unseen = opts.unseenSaid ?? "";
     const seenKey = (opts.saidAt ?? "") + "\u0000" + unseen;
     const lookUp = !pending.length && !!unseen && received.length > 0 && this.checkedSaid.get(channelKey) !== seenKey;
-    if (!pending.length && !lookUp) return { working: false };
-    const read = await this.readChat(route.chatId, AGENT_READ_LIMIT);
-    if (!read) return { working: false };
-    if (lookUp) this.checkedSaid.set(channelKey, seenKey);
+    if (!pending.length && !lookUp && !opts.journal) return { working: false, owned };
+    const read = opts.journal ?? await this.readChat(route.chatId, AGENT_READ_LIMIT);
+    if (!read) return { working: false, owned, read: null };
+    // Given up on only once the journal has that reply: Orca's preview may run ahead of its journal.
+    if (lookUp && (read.entries ?? []).some((e) => e?.kind === "message" && e.role === "assistant" &&
+      typeof e.text === "string" && saidPreviews(e.text, unseen))) {
+      this.checkedSaid.set(channelKey, seenKey);
+    }
     const ownerTexts = new Set(owners.map(r => normChatText(r.wireText ?? r.text)).filter(Boolean));
-    const turns = extractAgentTurns(read.entries, { ownerTexts });
+    // A reply still being written is placed once it is whole (never half of it in a bubble).
+    const turns = extractAgentTurns(read.entries, { ownerTexts, holdOpenLast: read.state === "working" });
     const allTexts = (t: AgentTurn) => [...t.assistantTexts, ...t.followUpTexts];
     const claimed = new Set<number>();
     // The owner message each journal turn was matched to: its send time bounds the turns before it.
@@ -631,6 +882,11 @@ export class OrcaChats {
       if (!laterAnswered) freshAt = dates.at(-1)! + 1;
     }
     log.save(...updates.values());
+    // Every reply in a turn matched to an owner message is this sync's to place (now or later).
+    for (const turn of turnOwner.keys()) {
+      const t = turns.find((x) => x.userIndex === turn);
+      if (t) for (const at of [...t.assistantAt, ...t.followUpAt]) owned.add(at);
+    }
     // The journal's latest bot reply is the last reply of its last turn; remember it when that turn
     // is one of ours, now in a bubble, so its preview is not shown twice.
     if (lastTurn && lastReply && opts.saidAt !== undefined && placedTurns.has(lastTurn)) {
@@ -638,7 +894,35 @@ export class OrcaChats {
     } else {
       this.placedReply.delete(channelKey);
     }
-    return { working };
+    return { working, owned, read };
+  }
+
+  /**
+   * Bot replies that belong to no owner message sync could match (the owner's message left the journal
+   * page, or someone asked the bot from Orca's own screen since): the bot's report after a card answer.
+   * Each goes into a bubble of its own at the end of the chat, dated now, so it counts as new; one
+   * bubble per reply keeps each one findable by its own words later (see ChatUnreadService).
+   */
+  placeReport(agent: string, route: Destination, log: ChatLog, texts: readonly string[]): ChatRow[] {
+    const channelKey = route.channel.key;
+    const rows = log.forChannel(channelKey);
+    let at = Math.max(this.now(), rows.reduce((m, r) => Math.max(m, r.at), 0) + 1);
+    const placed: ChatRow[] = [];
+    for (const rawReply of texts) {
+      if (!rawReply) continue;
+      const extracted = extractBotReplyAttachments(rawReply, this.replyAttachments);
+      const row: ChatRow = {
+        id: digest("agent-report", channelKey, String(at), rawReply),
+        role: "agent", agent, channel: channelKey, title: route.channel.title || rows.at(-1)?.title || agent,
+        source: "orca", text: extracted.text.slice(0, CHAT_TEXT_MAX), at, status: "received",
+        ...(extracted.attachments.length ? { attachments: extracted.attachments } : {}),
+        ...(extracted.hadReplacements ? { wireText: rawReply.slice(0, CHAT_WIRE_TEXT_MAX) } : {}),
+      };
+      log.save(row);
+      placed.push(row);
+      at += 1;
+    }
+    return placed;
   }
 }
 

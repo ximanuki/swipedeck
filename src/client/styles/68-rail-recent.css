@@ -1,0 +1,8 @@
+/* =========================================================================
+   BOT RAIL: NEWEST MESSAGE FIRST
+   Bots slide to their new place from rail.ts (Web Animations, skipped when motion is reduced).
+   A tap on a bot never flashes the platform's own highlight (Android draws a blue box otherwise).
+   ========================================================================= */
+.ledbar .led {
+  -webkit-tap-highlight-color: transparent;
+}

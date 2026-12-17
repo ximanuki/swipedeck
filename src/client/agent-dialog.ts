@@ -36,7 +36,8 @@ import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
-import { renderChatPreview, renderMarkdownBlock } from "./markdown";
+import { renderMarkdownBlock } from "./markdown";
+import { recentReplyView, settleRecentFold } from "./recent-reply";
 import { chatMotionSvg } from "./rail-motion";
 import { icon } from "./icons";
 import { bindAgentHeaderPull } from "./sheet-header-pull";
@@ -289,6 +290,8 @@ export function initAgentDialog(d: DialogOptions) {
   let responseSeq = 0;
   let timer: number | undefined;
   let lastFeed = "";
+  // The recent reply the reader unfolded ("read more"), by chat, time and words: kept across redraws.
+  let recentOpenKey = "";
   let fetching = false;
   let suspended = false;
   /** Opened by a link (#411): show the conversation, but leave it unread until the owner acts in it. */
@@ -773,12 +776,13 @@ export function initAgentDialog(d: DialogOptions) {
           latest.append(auto);
         }
         if (recent.said && !saidShownIn(messages, recent.said)) {
-          // The bot's own words: the same safe inline Markdown as its reply bubbles.
-          const said = document.createElement("div");
-          said.className = "thread-answer is-md";
-          said.dir = "auto";
-          renderChatPreview(said, recent.said, { cut: recent.saidCut === true });
-          latest.append(said);
+          // The bot's own words: its whole reply from the journal, drawn like its reply bubbles (a long
+          // one folded under "read more"), or else Orca's flattened preview with its lines put back.
+          const openKey = JSON.stringify([data?.agent ?? "", data?.selected ?? "", recent.at, recent.said]);
+          latest.append(...recentReplyView(recent, {
+            open: recentOpenKey === openKey,
+            onToggle: (open) => { recentOpenKey = open ? openKey : ""; },
+          }));
         }
         if (latest.childElementCount > 1) content.append(latest);
       };
@@ -796,6 +800,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
     if (history) paintedMessages.clear();
     feed.replaceChildren(content);
+    settleRecentFold(feed);
     if (replyViews) restoreReplyViews(feed, replyViews);
     feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
     menu.afterPaint();
