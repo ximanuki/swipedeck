@@ -25,9 +25,11 @@ import {
   FEED_RUBBER_MAX_PX,
   hasHorizontalScrollRoom,
   isEdgeGuarded,
+  isHistoryBlockingBotSwipe,
   recentHorizontalVelocity,
   resolveOpenSessionOrder,
   resolveSwipeNeighbor,
+  resolveTargetChannelForAgentSwitch,
   shouldCommitDestSwipe,
   shouldCommitFeedSwipe,
   snapshotAgentOrder,
@@ -89,9 +91,10 @@ describe("classifyHorizontalSwipe (direction lock & vertical cancel)", () => {
 });
 
 describe("snapshotAgentOrder & resolveSwipeNeighbor", () => {
-  test("snapshots visible rail order without duplicates or empty names", () => {
-    const snap = snapshotAgentOrder(["AtlasBot", "", "BorealBot", "AtlasBot", "CedarBot"], "AtlasBot");
+  test("snapshots visible rail order without duplicates, whitespace, or empty names (P2-4)", () => {
+    const snap = snapshotAgentOrder([" AtlasBot ", "", "  ", "BorealBot", "AtlasBot", "CedarBot"]);
     expect(snap).toEqual(["AtlasBot", "BorealBot", "CedarBot"]);
+    expect(snapshotAgentOrder([])).toEqual([]);
   });
 
   test("resolves adjacent neighbors without wrap-around", () => {
@@ -236,5 +239,93 @@ describe("chat swipe CSS & hygiene invariants", () => {
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
     expect(css).toContain('body[data-user-motion="off"]');
     expect(css).toContain("touch-action: pan-x pan-y");
+  });
+
+  test("resolveTargetChannelForAgentSwitch prioritizes session-remembered channel over unread fallback (P1-1)", () => {
+    const sessionChannels = new Map<string, string>([
+      ["AtlasBot", "ch-work-thread"],
+      ["CedarBot", "ch-inbox-alpha"],
+    ]);
+    const initialChannelForAgent = (agent: string) =>
+      agent === "AtlasBot" ? "ch-other-unread" : agent === "BorealBot" ? "ch-boreal-unread" : undefined;
+
+    // Already visited in this dialog session -> keeps work thread even if another channel has unread
+    expect(
+      resolveTargetChannelForAgentSwitch({
+        agent: "AtlasBot",
+        sessionChannels,
+        initialChannelForAgent,
+        isLive: true,
+      }),
+    ).toBe("ch-work-thread");
+
+    // External inbox bot with 2 open sessions -> keeps chosen session instead of resetting to undefined
+    expect(
+      resolveTargetChannelForAgentSwitch({
+        agent: "CedarBot",
+        sessionChannels,
+        initialChannelForAgent,
+        isLive: true,
+      }),
+    ).toBe("ch-inbox-alpha");
+
+    // Unvisited bot in live mode -> falls back to initialChannelForAgent (unread-first)
+    expect(
+      resolveTargetChannelForAgentSwitch({
+        agent: "BorealBot",
+        sessionChannels,
+        initialChannelForAgent,
+        isLive: true,
+      }),
+    ).toBe("ch-boreal-unread");
+
+    // Unvisited bot with no unread -> undefined
+    expect(
+      resolveTargetChannelForAgentSwitch({
+        agent: "DeltaBot",
+        sessionChannels,
+        initialChannelForAgent,
+        isLive: true,
+      }),
+    ).toBeUndefined();
+
+    // Unvisited bot in demo mode -> ignores live unread fallback
+    expect(
+      resolveTargetChannelForAgentSwitch({
+        agent: "BorealBot",
+        sessionChannels,
+        initialChannelForAgent,
+        isLive: false,
+      }),
+    ).toBeUndefined();
+  });
+
+  test("isHistoryBlockingBotSwipe blocks explicit history only and permits swipe escape from 0-channel auto-history (P1-2)", () => {
+    expect(isHistoryBlockingBotSwipe(false, 0)).toBe(false);
+    expect(isHistoryBlockingBotSwipe(false, 3)).toBe(false);
+    expect(isHistoryBlockingBotSwipe(true, 0)).toBe(false);
+    expect(isHistoryBlockingBotSwipe(true, 1)).toBe(true);
+    expect(isHistoryBlockingBotSwipe(true, 4)).toBe(true);
+  });
+
+  test("session-switcher applies 28px edge guard (P1-3), clips dest title col (P2-1), and preserves suppressDestClickUntil in hide() (P2-2)", () => {
+    const switcherSrc = readFileSync(join(ROOT, "src/client/session-switcher.ts"), "utf8");
+    expect(switcherSrc).toContain("isEdgeGuarded(event.clientX, window.innerWidth, FEED_EDGE_GUARD_PX)");
+    expect(switcherSrc).toContain('clip.className = "cs-dcol-clip"');
+    const hideBlock = switcherSrc.slice(switcherSrc.indexOf("const hide = () => {"), switcherSrc.indexOf("};", switcherSrc.indexOf("const hide = () => {")) + 2);
+    expect(hideBlock.length).toBeGreaterThan(20);
+    expect(hideBlock).not.toContain("suppressDestClickUntil = 0");
+
+    const switcherCss = readFileSync(join(ROOT, "src/client/styles/70-session-switcher.css"), "utf8");
+    expect(switcherCss).toContain("#agentDialog .cs-dcol-clip");
+    expect(switcherCss).toContain("overflow: clip");
+  });
+
+  test("chat-attachments guards status updates on async upload failure against stale channel key (P2-3)", () => {
+    const attSrc = readFileSync(join(ROOT, "src/client/chat-attachments.ts"), "utf8");
+    const catchIdx = attSrc.indexOf(".catch((err) => {");
+    expect(catchIdx).toBeGreaterThan(0);
+    const catchBlock = attSrc.slice(catchIdx, attSrc.indexOf("});", catchIdx) + 3);
+    expect(catchBlock).toContain("this.opts.getKey() !== key");
   });
 });

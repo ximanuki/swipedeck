@@ -13,6 +13,8 @@ import {
   DEST_LOCK_RATIO,
   DEST_LOCK_X_PX,
   DEST_RUBBER_MAX_PX,
+  FEED_EDGE_GUARD_PX,
+  isEdgeGuarded,
   resolveOpenSessionOrder,
   resolveSwipeNeighbor,
   shouldCommitDestSwipe,
@@ -518,6 +520,9 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     els.destBtn.setAttribute("aria-expanded", String(els.sheet.open));
     els.destBtn.title = fullTitle;
 
+    const clip = document.createElement("span");
+    clip.className = "cs-dcol-clip";
+
     const col = document.createElement("span");
     col.className = "cs-dcol";
 
@@ -566,8 +571,9 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     }
     nameLine.append(document.createTextNode(titleText));
     col.append(topLine, nameLine);
+    clip.appendChild(col);
 
-    els.destBtn.replaceChildren(col, icon("down"));
+    els.destBtn.replaceChildren(clip, icon("down"));
     if (pendingDestSlide && cur?.channel.key === pendingDestSlide.key) {
       const step = pendingDestSlide.step;
       pendingDestSlide = null;
@@ -623,6 +629,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     const col = els.destBtn.querySelector<HTMLElement>(".cs-dcol");
     if (col) {
       col.style.transform = "";
+      col.style.paddingLeft = "";
       col.style.transition = "";
     }
     delete els.destBar.dataset.swiping;
@@ -737,7 +744,21 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       const colShift = Math.round((damped - pillShift) * 10) / 10;
       els.destBtn.style.transform = pillShift ? `translateX(${pillShift}px)` : "";
       const col = els.destBtn.querySelector<HTMLElement>(".cs-dcol");
-      if (col) col.style.transform = `translateX(${colShift}px)`;
+      if (col) {
+        if (colShift > 0) {
+          const clip = col.parentElement;
+          const maxPad = clip ? Math.max(0, clip.clientWidth - 36) : colShift;
+          const pad = Math.round(Math.min(colShift, maxPad) * 10) / 10;
+          col.style.transform = "";
+          col.style.paddingLeft = pad > 0 ? `${pad}px` : "";
+        } else if (colShift < 0) {
+          col.style.paddingLeft = "";
+          col.style.transform = `translateX(${colShift}px)`;
+        } else {
+          col.style.paddingLeft = "";
+          col.style.transform = "";
+        }
+      }
     }
 
     const ready = shouldCommitDestSwipe({ dx, hasNeighbor });
@@ -802,7 +823,6 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     cancelDestSwipe();
     destSlideAnim?.cancel();
     destSlideAnim = null;
-    suppressDestClickUntil = 0;
     lastState = null;
     model = null;
     els.destBar.hidden = true;
@@ -840,6 +860,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     }
     suppressDestClickUntil = 0;
     if (event.button !== 0 || els.sheet.open || els.destBar.hidden || destSwipe) return;
+    if (isEdgeGuarded(event.clientX, window.innerWidth, FEED_EDGE_GUARD_PX)) return;
     const openSessions = resolveOpenSessionOrder(model);
     if (openSessions.length < 2 || !model?.current) return;
     if (!openSessions.some((item) => item.channel.key === model!.current!.channel.key)) return;

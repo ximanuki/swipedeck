@@ -90,7 +90,7 @@ export function classifyHorizontalSwipe(
  * Freezes the visible top-rail bot order at the moment `#agentDialog` opens so background activity
  * reordering the rail never breaks left/right back-and-forth swiping within the same open session.
  */
-export function snapshotAgentOrder(orderedAgents: readonly string[], currentAgent: string): string[] {
+export function snapshotAgentOrder(orderedAgents: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of orderedAgents) {
@@ -99,10 +99,34 @@ export function snapshotAgentOrder(orderedAgents: readonly string[], currentAgen
     seen.add(name);
     out.push(name);
   }
-  if (!currentAgent.trim() || !seen.has(currentAgent.trim())) {
-    return out;
-  }
   return out;
+}
+
+/**
+ * Resolves the target channel key when swiping to `agent` inside an open `#agentDialog`:
+ * - If this dialog session already visited or selected a channel for `agent`, keep it.
+ * - Otherwise (first visit in this session), fall back to `initialChannelForAgent` (unread-first)
+ *   in live mode.
+ */
+export function resolveTargetChannelForAgentSwitch(input: {
+  agent: string;
+  sessionChannels: ReadonlyMap<string, string>;
+  initialChannelForAgent?: (agent: string) => string | undefined;
+  isLive: boolean;
+}): string | undefined {
+  const remembered = input.sessionChannels.get(input.agent);
+  if (remembered) return remembered;
+  return input.isLive ? input.initialChannelForAgent?.(input.agent) : undefined;
+}
+
+/**
+ * Returns true when history view should block horizontal bot swiping on `#agentFeed`.
+ * Explicit user-toggled history (when the bot has channels to return to) blocks bot swipes;
+ * automatic read-only history fallback (0 open/closed channels, e.g. offline external bots)
+ * permits swiping out to adjacent bots so the user is never trapped.
+ */
+export function isHistoryBlockingBotSwipe(history: boolean, channelCount: number): boolean {
+  return history && channelCount > 0;
 }
 
 /**

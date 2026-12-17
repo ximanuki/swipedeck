@@ -4,10 +4,12 @@
 // Strictly synthetic dummy data, zero real Orca calls, zero private paths or names.
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright-core";
+import { chromium, type CDPSession, type Page } from "playwright-core";
 import { startServer } from "../../src/server";
+import type { RawAgentReadEntry } from "../../src/server/agent-channels";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import type { ChatChannel, ChatMessage } from "../../src/shared/agent-chat";
 
@@ -235,7 +237,11 @@ function makeMultiBotState() {
   };
 }
 
-async function attachMockRoutes(page: Page, state: ReturnType<typeof makeMultiBotState>) {
+async function attachMockRoutes(
+  page: Page,
+  state: ReturnType<typeof makeMultiBotState>,
+  opts: { longTitleOverride?: () => string | null } = {},
+) {
   await page.route("**/api/agent/thread", async (route) => {
     const reqBody = (route.request().postDataJSON?.() ?? {}) as {
       agent?: string;
@@ -243,7 +249,10 @@ async function attachMockRoutes(page: Page, state: ReturnType<typeof makeMultiBo
       markRead?: boolean;
     };
     const agent = (BOTS.includes(reqBody.agent as BotName) ? reqBody.agent : "AtlasBot") as BotName;
-    const channels = CHANNELS_BY_BOT[agent];
+    const longOverride = opts.longTitleOverride?.() ?? null;
+    const channels = CHANNELS_BY_BOT[agent].map((ch) =>
+      longOverride && ch.key === CH.atlasMain ? { ...ch, title: longOverride } : ch,
+    );
     const next = reqBody.channel || state.getSelected(agent);
     state.setSelected(agent, next);
     if (reqBody.markRead !== false) state.markRead(next);
@@ -281,6 +290,46 @@ async function attachMockRoutes(page: Page, state: ReturnType<typeof makeMultiBo
     });
   });
 }
+
+/** Dispatches a genuine Chromium CDP touch swipe sequence (real touch -> pointer pipeline). */
+async function cdpTouchSwipe(
+  cdp: CDPSession,
+  opts: { startX: number; startY: number; dx: number; dy?: number; steps?: number; release?: boolean; stepDelayMs?: number },
+) {
+  const dy = opts.dy ?? 0;
+  const steps = opts.steps ?? 8;
+  const release = opts.release ?? true;
+  const delay = opts.stepDelayMs ?? 10;
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: Math.round(opts.startX), y: Math.round(opts.startY), id: 1 }],
+  });
+  for (let i = 1; i <= steps; i++) {
+    const frac = i / steps;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        {
+          x: Math.round(opts.startX + opts.dx * frac),
+          y: Math.round(opts.startY + dy * frac),
+          id: 1,
+        },
+      ],
+    });
+    if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+  }
+  if (release) {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  }
+}
+
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+  "base64",
+);
 
 /** Dispatches a synthetic pointer swipe sequence on a target element. */
 async function swipeElement(
@@ -868,7 +917,8 @@ try {
       });
       const page = await ctx.newPage();
       page.setDefaultTimeout(12_000);
-      await attachMockRoutes(page, state);
+      let longMainTitle: string | null = null;
+      await attachMockRoutes(page, state, { longTitleOverride: () => longMainTitle });
       await page.goto(root + "/", { waitUntil: "domcontentloaded" });
       await page.waitForSelector("body[data-ready] #ledbar:not([hidden])");
       await page.evaluate(
@@ -940,22 +990,40 @@ try {
       await page.waitForTimeout(260);
       await page.screenshot({ path: join(CAPTURE_DIR, `03-bot-switched-${mode}.png`) });
 
-      // Return to AtlasBot for destination-bar swipe capture
+      // Return to AtlasBot with a long conversation title for P2-1 destination-bar right-swipe capture
+      longMainTitle = "SWIPEDECK チャット実装：モバイル横スワイプと送信先バー詳細確認スレッド";
       await swipeElement(page, "#agentFeed", { startX: 100, startY: feedMidY, dx: 100, dy: 0, pointerId: 103 });
       await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "AtlasBot");
+      await page.waitForFunction(() =>
+        document.getElementById("agentDestTitle")?.textContent?.includes("モバイル横スワイプと送信先バー詳細確認スレッド"),
+      );
       await page.waitForTimeout(260);
 
-      // 04: Mid dest-bar swipe (unclipped highlight border & full rounded corners)
+      // 04: Mid dest-bar right swipe (dx=+70px, long title clipped cleanly with 0px chevron overlap)
       const destBox = (await page.locator("#agentDestBtn").boundingBox())!;
       await swipeElement(page, "#agentDestBtn", {
-        startX: destBox.x + 36,
+        startX: destBox.x + 40,
         startY: destBox.y + destBox.height / 2,
-        dx: 42,
+        dx: 70,
         dy: 0,
         release: false,
         pointerId: 104,
       });
       await page.waitForTimeout(80);
+      const shotOverlap = await page.evaluate(() => {
+        const title = document.getElementById("agentDestTitle")!.getBoundingClientRect();
+        const clip = document.querySelector<HTMLElement>("#agentDestBtn .cs-dcol-clip")!.getBoundingClientRect();
+        const chev = document.querySelector<SVGElement>("#agentDestBtn > svg.line-icon")!.getBoundingClientRect();
+        return {
+          titleRight: Math.round(title.right * 10) / 10,
+          clipRight: Math.round(clip.right * 10) / 10,
+          chevLeft: Math.round(chev.left * 10) / 10,
+        };
+      });
+      assert.ok(
+        shotOverlap.titleRight <= shotOverlap.chevLeft && shotOverlap.clipRight <= shotOverlap.chevLeft,
+        `04-dest-swipe-${mode}: long title overlapped chevron: ${JSON.stringify(shotOverlap)}`,
+      );
       await page.screenshot({ path: join(CAPTURE_DIR, `04-dest-swipe-${mode}.png`) });
 
       // 05: Release -> switched to Home cleanly
@@ -972,7 +1040,7 @@ try {
             }),
           );
         },
-        { x: destBox.x + 78, y: destBox.y + destBox.height / 2 },
+        { x: destBox.x + 110, y: destBox.y + destBox.height / 2 },
       );
       await page.waitForFunction(() => document.getElementById("agentDestTitle")?.textContent?.includes("Home"));
       await page.waitForTimeout(260);
@@ -1158,6 +1226,541 @@ try {
       demoServer.server.stop(true);
     }
     console.log("PASS --demo mode bot swipe & non-regression.");
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. Real-server (stateless AgentChat + OrcaChats + InboxChats, ZERO page.route)
+  //    + Real Chromium CDP Touch regressions for P1-1, P1-2, P1-3, P2-1
+  // -------------------------------------------------------------------------
+  {
+    const realDir = mkdtempSync(join(tmpdir(), "sd-chat-swipe-real-"));
+    const realSecret = randomUUID() + randomUUID();
+    const realNow = Date.now();
+    const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+
+    const atlasHomeId = "orca-atlas-home";
+    const atlasWorkId = "orca-atlas-work";
+    const atlasLongId = "orca-atlas-long";
+    const borealHomeId = "orca-boreal-home";
+    const borealSideId = "orca-boreal-side";
+    const LONG_TITLE =
+      "超長い会話タイトルの右スワイプ時シェブロン重なりゼロ検証用モバイル送信先スレッド設定";
+
+    const atlasCardItem = {
+      number: 401,
+      status: "needs-you",
+      title: "チャットスワイプ実装の最終確認",
+      owner: { name: "AtlasBot" },
+      chat: { id: atlasWorkId, title: "SWIPEDECK チャット実装", kind: "side" },
+      question: { eventId: "ev-401", text: "この構成で進めますか？" },
+    };
+
+    const entriesByChatId: Record<string, RawAgentReadEntry[]> = {
+      [atlasHomeId]: [
+        { kind: "message", role: "user", text: "Atlas Home のメモ" },
+        { kind: "message", role: "assistant", text: "Atlas Home の応答です。" },
+      ],
+      [atlasWorkId]: [
+        { kind: "message", role: "user", text: "作業スレの進捗を教えて" },
+        { kind: "message", role: "assistant", text: "SWIPEDECK チャット実装の作業スレです。引用テスト用のメッセージです。" },
+      ],
+      [atlasLongId]: [
+        { kind: "message", role: "user", text: "長いタイトル確認" },
+        { kind: "message", role: "assistant", text: "長い会話タイトルの送信先バースワイプ確認用メッセージです。" },
+      ],
+      [borealHomeId]: [
+        { kind: "message", role: "user", text: "Boreal 側の状況は？" },
+        { kind: "message", role: "assistant", text: "Boreal Home は正常稼働中です。" },
+      ],
+      [borealSideId]: [
+        { kind: "message", role: "user", text: "デザイン確認をお願いします" },
+        { kind: "message", role: "assistant", text: "デザイン配色レビューを完了しました。" },
+      ],
+    };
+
+    const realSrv = startServer({
+      host: "127.0.0.1",
+      port: 0,
+      providers: "all",
+      liveEnabled: true,
+      demoMode: false,
+      historyStorePath: join(realDir, "history.json"),
+      chatAttachmentsDir: join(realDir, "attachments"),
+      inboxStorePath: null,
+      inboxToken: realSecret,
+      lexiconPath: null,
+      railPrefsPath: null,
+      demoShareEnabled: false,
+      publicUrl: null,
+      allowedHosts: ["127.0.0.1"],
+      botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      runner: async (args) => {
+        switch (args.slice(0, 2).join(" ")) {
+          case "bot list":
+            return ok({
+              bots: [
+                { id: "bot-atlas", name: "AtlasBot", paused: false, chats: { count: 3 } },
+                { id: "bot-boreal", name: "BorealBot", paused: false, chats: { count: 2 } },
+              ],
+            });
+          case "bot chats": {
+            const botIdx = args.indexOf("--bot");
+            const botName = botIdx >= 0 ? args[botIdx + 1] : args[2];
+            if (botName === "AtlasBot") {
+              return ok({
+                bot: "AtlasBot",
+                chats: [
+                  {
+                    id: atlasHomeId,
+                    title: "Home",
+                    home: true,
+                    lastActivityAt: realNow - 4 * HOUR,
+                    lastAsked: "Atlas Home のメモ",
+                    lastSaid: "Atlas Home の応答です。",
+                  },
+                  {
+                    id: atlasWorkId,
+                    title: "SWIPEDECK チャット実装",
+                    home: false,
+                    lastActivityAt: realNow - 2 * MIN,
+                    lastAsked: "作業スレの進捗を教えて",
+                    lastSaid: "SWIPEDECK チャット実装の作業スレです。引用テスト用のメッセージです。",
+                  },
+                  {
+                    id: atlasLongId,
+                    title: LONG_TITLE,
+                    home: false,
+                    lastActivityAt: realNow - 5 * MIN,
+                    lastAsked: "長いタイトル確認",
+                    lastSaid: "長い会話タイトルの送信先バースワイプ確認用メッセージです。",
+                  },
+                ],
+              });
+            }
+            if (botName === "BorealBot") {
+              return ok({
+                bot: "BorealBot",
+                chats: [
+                  {
+                    id: borealHomeId,
+                    title: "Home",
+                    home: true,
+                    lastActivityAt: realNow - 3 * HOUR,
+                    lastAsked: "Boreal 側の状況は？",
+                    lastSaid: "Boreal Home は正常稼働中です。",
+                  },
+                  {
+                    id: borealSideId,
+                    title: "デザイン配色レビュー",
+                    home: false,
+                    lastActivityAt: realNow - 4 * MIN,
+                    lastAsked: "デザイン確認をお願いします",
+                    lastSaid: "デザイン配色レビューを完了しました。",
+                  },
+                ],
+              });
+            }
+            return ok({ bot: botName, chats: [] });
+          }
+          case "bot item":
+            return ok(
+              args[2] === "list"
+                ? { items: [atlasCardItem], counts: { needs_you: 1 } }
+                : { item: atlasCardItem, events: [] },
+            );
+          case "agent read": {
+            const id = args[2] ?? "";
+            return ok({
+              orcaSessionId: id,
+              kind: "chat",
+              state: "done",
+              entries: entriesByChatId[id] ?? [],
+            });
+          }
+          case "agent send": {
+            const idIdx = args.indexOf("--id");
+            const id = idIdx >= 0 ? (args[idIdx + 1] ?? "") : (args[2] ?? "");
+            const textArg = args.find((a) => a.startsWith("--text=")) ?? "";
+            const sentText = textArg.slice("--text=".length);
+            const list = (entriesByChatId[id] ??= []);
+            list.push(
+              { kind: "message", role: "user", text: sentText },
+              { kind: "message", role: "assistant", text: "SWIPEDECK チャット実装の作業スレ応答です。引用テスト用メッセージ。" },
+            );
+            return ok({ status: "accepted", receipt: { requestId: randomUUID(), delivery: "admitted_submitted" } });
+          }
+          default:
+            throw new Error("unexpected mock Orca CLI in real chat-swipe E2E: " + args.join(" "));
+        }
+      },
+      log: () => {},
+    });
+
+    try {
+      const realRoot = realSrv.server.url.origin;
+      const pollInbox = async (body: Record<string, unknown>) => {
+        const res = await fetch(realRoot + "/api/inbox/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + realSecret },
+          body: JSON.stringify({ action: "poll", ...body }),
+        });
+        assert.equal(res.status, 200, "inbox poll must succeed");
+        return res.json();
+      };
+
+      // Seed CedarBot with 2 open external Inbox sessions (no card -> stateless read returns selected=undefined)
+      const cedarAlphaId = randomUUID();
+      const cedarBetaId = randomUUID();
+      const CEDAR_ALPHA_LONG =
+        "Session-Alpha：超長い外部インボックス会話タイトル右スワイプ時シェブロン重なりゼロ確認";
+      await pollInbox({ agent: "CedarBot", session: CEDAR_ALPHA_LONG, channelId: cedarAlphaId });
+      await pollInbox({ agent: "CedarBot", session: "Session-Beta", channelId: cedarBetaId });
+
+      // Seed OfflineExtBot with 0 open channels and 1 history entry -> triggers auto-history read-only fallback
+      realSrv.app.providerRegistry.history.add({
+        agent: "OfflineExtBot",
+        source: "inbox",
+        title: "オフライン外部ボットの過去回答",
+        summary: "履歴からの脱出スワイプ検証用レコードです。",
+        kind: "decide",
+        cardId: "inbox:offline-ext-hist-1",
+        itemNumber: 446,
+      });
+
+      const ctx = await browser.newContext({
+        viewport: { width: 412, height: 915 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        locale: "ja-JP",
+        serviceWorkers: "block",
+        reducedMotion: "no-preference",
+      });
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(12_000);
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      const cdp = await ctx.newCDPSession(page);
+
+      // Zero page.route interception: every /api/agent/* call hits the real AgentChat server!
+      await page.goto(realRoot + "/", { waitUntil: "domcontentloaded" });
+      await page.waitForSelector("body[data-ready] #ledbar:not([hidden])");
+
+      const railBots = await page.evaluate(() =>
+        Array.from(document.querySelectorAll<HTMLElement>("#ledbar button.led[data-bot]")).map((b) => b.dataset.bot),
+      );
+      assert.deepEqual(
+        railBots,
+        ["AtlasBot", "BorealBot", "OfflineExtBot", "CedarBot"],
+        `unexpected real-server rail order: ${JSON.stringify(railBots)}`,
+      );
+
+      // --- Regression 1 (P1-1): Non-Home conversation with draft + quote reply + PNG attachment round-trip ---
+      await page.locator('[data-testid="bot-led-AtlasBot"]').tap();
+      await page.waitForSelector("#agentDialog[open]");
+      await page.waitForSelector("#agentDestBtn:visible");
+      await page.locator("#agentDestBtn").tap();
+      await page.waitForSelector("#agentSessionSheet[open]");
+      await page.locator('#agentSessionSheet [data-testid="session-row"]', { hasText: "SWIPEDECK チャット実装" }).tap();
+      await page.waitForSelector("#agentSessionSheet", { state: "hidden" });
+      await page.waitForFunction(() =>
+        document.getElementById("agentDestTitle")?.textContent?.includes("SWIPEDECK チャット実装"),
+      );
+      // Send one real message so OrcaChats.sync produces a genuine confirmed agent reply bubble for quote-reply
+      await page.locator("#agentDraft").fill("作業スレの確認をお願いします");
+      await page.locator("#agentSend").tap();
+      await page.waitForSelector('#agentFeed .thread-line[data-role="agent"]');
+
+      // Set draft, quote reply, and PNG attachment
+      await page.locator("#agentDraft").fill("作業スレの大切な下書き");
+      await page.evaluate(() => {
+        document
+          .querySelector<HTMLButtonElement>('#agentFeed .thread-line[data-role="agent"] .thread-actions-trigger')
+          ?.click();
+      });
+      await page.waitForSelector('[data-testid="chat-msg-menu"]:not([hidden])');
+      await page.locator('[data-testid="chat-msg-menu"] button', { hasText: "返信" }).click();
+      await page.waitForSelector("#agentReplyBar:not([hidden])");
+      await page.locator("#agentAttachInput").setInputFiles({
+        name: "audit-diagram.png",
+        mimeType: "image/png",
+        buffer: TINY_PNG,
+      });
+      await page.waitForSelector('#agentStaging:not([hidden]) [data-testid="staged-item-image"]:not([data-uploading="true"])');
+
+      const feedBox = (await page.locator("#agentFeed").boundingBox())!;
+      const feedMidY = feedBox.y + feedBox.height * 0.45;
+
+      // Real CDP touch swipe left -> BorealBot (must not leak AtlasBot's draft/quote/attachment)
+      await cdpTouchSwipe(cdp, { startX: 320, startY: feedMidY, dx: -150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "BorealBot");
+      await page.waitForSelector("#agentDestBtn:visible");
+      assert.equal(await page.locator("#agentDraft").inputValue(), "", "AtlasBot draft must not leak to BorealBot");
+      assert.equal(await page.locator("#agentReplyBar").isHidden(), true, "AtlasBot quote must not leak to BorealBot");
+      assert.equal(await page.locator("#agentStaging").isHidden(), true, "AtlasBot PNG staging must not leak to BorealBot");
+
+      // Real CDP touch swipe right -> back to AtlasBot: MUST keep non-Home conversation + draft + quote + PNG!
+      await cdpTouchSwipe(cdp, { startX: 90, startY: feedMidY, dx: 150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "AtlasBot");
+      await page.waitForFunction(() =>
+        document.getElementById("agentDestTitle")?.textContent?.includes("SWIPEDECK チャット実装"),
+      );
+      await page.waitForTimeout(220);
+      assert.ok(
+        (await page.locator("#agentDestTitle").textContent())?.includes("SWIPEDECK チャット実装"),
+        "P1-1: non-Home conversation must NOT reset to Home on bot round-trip",
+      );
+      assert.equal(
+        await page.locator("#agentDraft").inputValue(),
+        "作業スレの大切な下書き",
+        "P1-1: draft must survive real-server bot round-trip",
+      );
+      assert.equal(await page.locator("#agentReplyBar").isVisible(), true, "P1-1: quote reply bar must survive round-trip");
+      assert.equal(
+        await page.locator('#agentStaging:not([hidden]) img[alt="audit-diagram.png"]').count(),
+        1,
+        "P1-1: staged PNG attachment must survive round-trip",
+      );
+
+      // --- Regression 2 (P1-1): Card / Dock origin non-Home conversation round-trip ---
+      await page.locator("#agentClose").tap();
+      await page.waitForSelector("#agentDialog", { state: "hidden" });
+      await page.waitForSelector('[data-testid="dock-chat-btn"]:visible');
+      await page.locator('[data-testid="dock-chat-btn"]').tap();
+      await page.waitForSelector("#agentDialog[open]");
+      await page.waitForFunction(() =>
+        document.getElementById("agentDestTitle")?.textContent?.includes("SWIPEDECK チャット実装"),
+      );
+      await cdpTouchSwipe(cdp, { startX: 320, startY: feedMidY, dx: -150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "BorealBot");
+      await cdpTouchSwipe(cdp, { startX: 90, startY: feedMidY, dx: 150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "AtlasBot");
+      await page.waitForTimeout(220);
+      assert.ok(
+        (await page.locator("#agentDestTitle").textContent())?.includes("SWIPEDECK チャット実装"),
+        "P1-1: card/dock-origin non-Home conversation must NOT reset to Home on bot round-trip",
+      );
+
+      // --- Regression 4 (P1-2): External offline bot (0 open channels, history only) swipe escape ---
+      // Rail order: AtlasBot (0) -> BorealBot (1) -> OfflineExtBot (2) -> CedarBot (3)
+      await cdpTouchSwipe(cdp, { startX: 320, startY: feedMidY, dx: -150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "BorealBot");
+      await cdpTouchSwipe(cdp, { startX: 320, startY: feedMidY, dx: -150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "OfflineExtBot");
+      await page.waitForSelector('#agentDialog[data-view="history"][data-offline-external="true"]');
+      assert.equal(await page.locator("#agentHistoryBack").isHidden(), true, "auto-history read-only view hides back button");
+      assert.equal(await page.locator(".thread-record").count(), 1, "OfflineExtBot must display its history record");
+
+      // Reverse swipe right -> MUST escape OfflineExtBot back to BorealBot with clean reset!
+      await cdpTouchSwipe(cdp, { startX: 90, startY: feedMidY, dx: 150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "BorealBot");
+      await page.waitForSelector('#agentDialog[data-view="messages"]');
+      await page.waitForSelector("#agentInput:visible");
+      const escapedState = await page.evaluate(() => {
+        const dlg = document.getElementById("agentDialog")!;
+        const ta = document.getElementById("agentDraft") as HTMLTextAreaElement;
+        return {
+          view: dlg.dataset.view,
+          offlineExternal: dlg.dataset.offlineExternal ?? "",
+          historyBarHidden: document.getElementById("agentHistoryBar")!.hidden,
+          draftDisabled: ta.disabled,
+          draftReadOnly: ta.readOnly,
+        };
+      });
+      assert.deepEqual(escapedState, {
+        view: "messages",
+        offlineExternal: "",
+        historyBarHidden: true,
+        draftDisabled: false,
+        draftReadOnly: false,
+      });
+
+      // Swipe left back into OfflineExtBot and continue left -> CedarBot (proves both directions escape!)
+      await cdpTouchSwipe(cdp, { startX: 320, startY: feedMidY, dx: -150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "OfflineExtBot");
+      await page.waitForSelector('#agentDialog[data-view="history"][data-offline-external="true"]');
+      await cdpTouchSwipe(cdp, { startX: 320, startY: feedMidY, dx: -150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "CedarBot");
+      await page.waitForSelector("#agentDestBtn:visible");
+
+      // --- Regression 3 (P1-1): Multi-session external Inbox bot (CedarBot) round-trip ---
+      // Stateless real server initially returns selected=undefined ("送信先を選ぶ") for 2 open Inbox sessions
+      assert.ok(
+        (await page.locator("#agentDestTitle").textContent())?.includes("送信先を選ぶ"),
+        "CedarBot with 2 open Inbox sessions should start unselected before user chooses",
+      );
+      await page.locator("#agentDestBtn").tap();
+      await page.waitForSelector("#agentSessionSheet[open]");
+      await page.locator('#agentSessionSheet [data-testid="session-row"]', { hasText: "Session-Alpha" }).tap();
+      await page.waitForSelector("#agentSessionSheet", { state: "hidden" });
+      await page.waitForSelector("#agentInput:visible");
+      assert.ok((await page.locator("#agentDestTitle").textContent())?.includes("Session-Alpha"));
+      await page.locator("#agentDraft").fill("Cedarの下書き");
+
+      // Swipe away to OfflineExtBot and return to CedarBot -> must keep Session-Alpha & input & draft!
+      await cdpTouchSwipe(cdp, { startX: 90, startY: feedMidY, dx: 150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "OfflineExtBot");
+      await cdpTouchSwipe(cdp, { startX: 320, startY: feedMidY, dx: -150, dy: 0 });
+      await page.waitForFunction(() => document.getElementById("agentName")?.textContent === "CedarBot");
+      await page.waitForTimeout(220);
+      assert.ok(
+        (await page.locator("#agentDestTitle").textContent())?.includes("Session-Alpha"),
+        "P1-1: multi-session external Inbox bot must NOT reset to '送信先を選ぶ' on round-trip",
+      );
+      assert.equal(await page.locator("#agentInput").isVisible(), true, "P1-1: CedarBot input must remain visible");
+      assert.equal(
+        await page.locator("#agentDraft").inputValue(),
+        "Cedarの下書き",
+        "P1-1: CedarBot draft must survive round-trip",
+      );
+
+      // --- Regression 5b (P2-1 WITH nextUnreadBtn visible): Deliver real unread reply on CedarBot Session-Beta ---
+      // First switch to Session-Beta, send 1 message, then return to Session-Alpha (long title) and push a real Inbox reply!
+      await page.locator("#agentDestBtn").tap();
+      await page.waitForSelector("#agentSessionSheet[open]");
+      await page.locator('#agentSessionSheet [data-testid="session-row"]', { hasText: "Session-Beta" }).tap();
+      await page.waitForSelector("#agentSessionSheet", { state: "hidden" });
+      await page.waitForFunction(() => document.getElementById("agentDestTitle")?.textContent?.includes("Session-Beta"));
+      await page.locator("#agentDraft").fill("Beta ping");
+      await page.locator("#agentSend").tap();
+      await page.waitForSelector('.thread-line.out[data-state="queued"]');
+      const betaPoll = (await pollInbox({ agent: "CedarBot", session: "Session-Beta", channelId: cedarBetaId })) as {
+        messages?: Array<{ id: string }>;
+      };
+      assert.ok(betaPoll.messages && betaPoll.messages.length >= 1, "expected queued message on Session-Beta");
+      // Return to Session-Alpha (long title) BEFORE pushing reply to Session-Beta so Session-Beta becomes unread!
+      await page.locator("#agentDestBtn").tap();
+      await page.waitForSelector("#agentSessionSheet[open]");
+      await page.locator('#agentSessionSheet [data-testid="session-row"]', { hasText: "Session-Alpha" }).tap();
+      await page.waitForSelector("#agentSessionSheet", { state: "hidden" });
+      await page.waitForFunction(() => document.getElementById("agentDestTitle")?.textContent?.includes("Session-Alpha"));
+      await pollInbox({
+        agent: "CedarBot",
+        session: "Session-Beta",
+        channelId: cedarBetaId,
+        action: "reply",
+        replyTo: betaPoll.messages[0]!.id,
+        text: "Session-Beta からの新着返答です",
+        requestId: randomUUID(),
+      });
+      await page.waitForSelector("#agentNextUnreadBtn:visible", { timeout: 6_000 });
+
+      // (P2-1b) Long title right swipe (dx = +70px) WITH nextUnreadBtn visible (pillShift=0, full colShift!) -> 0px overlap!
+      const destBoxWithUnread = (await page.locator("#agentDestBtn").boundingBox())!;
+      await cdpTouchSwipe(cdp, {
+        startX: Math.max(40, destBoxWithUnread.x + 32),
+        startY: destBoxWithUnread.y + destBoxWithUnread.height / 2,
+        dx: 70,
+        dy: 0,
+        release: false,
+      });
+      await page.waitForTimeout(80);
+      const overlapWithUnread = await page.evaluate(() => {
+        const title = document.getElementById("agentDestTitle")!.getBoundingClientRect();
+        const clip = document.querySelector<HTMLElement>("#agentDestBtn .cs-dcol-clip")!.getBoundingClientRect();
+        const chev = document.querySelector<SVGElement>("#agentDestBtn > svg.line-icon")!.getBoundingClientRect();
+        const pill = document.getElementById("agentDestBtn")!.getBoundingClientRect();
+        const nextBtn = document.getElementById("agentNextUnreadBtn")!.getBoundingClientRect();
+        return {
+          swiping: document.getElementById("agentDestBtn")!.dataset.swiping ?? "",
+          titleRight: Math.round(title.right * 10) / 10,
+          clipRight: Math.round(clip.right * 10) / 10,
+          chevLeft: Math.round(chev.left * 10) / 10,
+          pillRight: Math.round(pill.right * 10) / 10,
+          nextLeft: Math.round(nextBtn.left * 10) / 10,
+          overlapPx: Math.max(0, Math.round((title.right - chev.left) * 10) / 10),
+        };
+      });
+      assert.equal(overlapWithUnread.swiping, "true", "P2-1b: dest swipe must be active with nextUnreadBtn visible");
+      assert.equal(
+        overlapWithUnread.overlapPx,
+        0,
+        `P2-1b: long title overlapped chevron with nextUnreadBtn visible: ${JSON.stringify(overlapWithUnread)}`,
+      );
+      assert.ok(
+        overlapWithUnread.clipRight <= overlapWithUnread.chevLeft,
+        `P2-1b: clip box must stay left of chevron: ${JSON.stringify(overlapWithUnread)}`,
+      );
+      assert.ok(
+        overlapWithUnread.pillRight <= overlapWithUnread.nextLeft,
+        `P2-1b: pill must not collide with nextUnreadBtn: ${JSON.stringify(overlapWithUnread)}`,
+      );
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+      await page.waitForTimeout(100);
+
+      // --- Regression 5a (P1-3 & P2-1a WITHOUT nextUnreadBtn): Dest-bar 28px edge guard + long title right-swipe ---
+      await page.locator("#agentClose").tap();
+      await page.waitForSelector("#agentDialog", { state: "hidden" });
+      await page.locator('[data-testid="bot-led-AtlasBot"]').tap();
+      await page.waitForSelector("#agentDialog[open]");
+      await page.waitForSelector("#agentDestBtn:visible");
+
+      // Pick the long-titled open conversation on AtlasBot
+      await page.locator("#agentDestBtn").tap();
+      await page.waitForSelector("#agentSessionSheet[open]");
+      await page.locator('#agentSessionSheet [data-testid="session-row"]', { hasText: "超長い会話タイトル" }).tap();
+      await page.waitForSelector("#agentSessionSheet", { state: "hidden" });
+      await page.waitForFunction(() =>
+        document.getElementById("agentDestTitle")?.textContent?.includes("超長い会話タイトル"),
+      );
+
+      const destBoxReal = (await page.locator("#agentDestBtn").boundingBox())!;
+      const destMidY = destBoxReal.y + destBoxReal.height / 2;
+
+      // (P1-3) Left edge within 28px (x = 20px) right touch swipe MUST be ignored!
+      await cdpTouchSwipe(cdp, { startX: 20, startY: destMidY, dx: 70, dy: 0 });
+      await page.waitForTimeout(160);
+      assert.ok(
+        (await page.locator("#agentDestTitle").textContent())?.includes("超長い会話タイトル"),
+        "P1-3: dest-bar swipe starting at x=20px (<28px edge guard) must NOT switch conversations",
+      );
+
+      // (P1-3) Right edge within 28px (x = 392px on 412px screen) left touch swipe MUST also be ignored!
+      await cdpTouchSwipe(cdp, { startX: 392, startY: destMidY, dx: -70, dy: 0 });
+      await page.waitForTimeout(160);
+      assert.ok(
+        (await page.locator("#agentDestTitle").textContent())?.includes("超長い会話タイトル"),
+        "P1-3: dest-bar swipe starting at x=392px (>innerWidth-28px edge guard) must NOT switch conversations",
+      );
+
+      // (P2-1a) Long title right swipe (dx = +70px) WITHOUT nextUnreadBtn -> 0px overlap with chevron!
+      assert.equal(await page.locator("#agentNextUnreadBtn").isHidden(), true);
+      await cdpTouchSwipe(cdp, { startX: 60, startY: destMidY, dx: 70, dy: 0, release: false });
+      await page.waitForTimeout(80);
+      const overlapNoUnread = await page.evaluate(() => {
+        const title = document.getElementById("agentDestTitle")!.getBoundingClientRect();
+        const clip = document.querySelector<HTMLElement>("#agentDestBtn .cs-dcol-clip")!.getBoundingClientRect();
+        const chev = document.querySelector<SVGElement>("#agentDestBtn > svg.line-icon")!.getBoundingClientRect();
+        return {
+          swiping: document.getElementById("agentDestBtn")!.dataset.swiping ?? "",
+          titleRight: Math.round(title.right * 10) / 10,
+          clipRight: Math.round(clip.right * 10) / 10,
+          chevLeft: Math.round(chev.left * 10) / 10,
+          overlapPx: Math.max(0, Math.round((title.right - chev.left) * 10) / 10),
+        };
+      });
+      assert.equal(overlapNoUnread.swiping, "true", "P2-1a: dest swipe must be active");
+      assert.equal(
+        overlapNoUnread.overlapPx,
+        0,
+        `P2-1a: long title overlapped chevron without nextUnreadBtn: ${JSON.stringify(overlapNoUnread)}`,
+      );
+      assert.ok(
+        overlapNoUnread.clipRight <= overlapNoUnread.chevLeft,
+        `P2-1a: clip box must stay left of chevron: ${JSON.stringify(overlapNoUnread)}`,
+      );
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+
+      assert.deepEqual(errors, [], `real-server CDP regression page errors: ${errors.join("; ")}`);
+      await ctx.close();
+      console.log(
+        "PASS real-server + real CDP touch regressions: P1-1 (non-Home draft/quote/PNG, card/dock origin, multi-session Inbox), P1-2 (offline auto-history escape), P1-3 (dest 28px edge guard), P2-1 (long title 0px overlap with/without nextUnreadBtn).",
+      );
+    } finally {
+      realSrv.app.inbox?.dispose();
+      realSrv.server.stop(true);
+      rmSync(realDir, { recursive: true, force: true });
+    }
   }
 } finally {
   await browser.close();

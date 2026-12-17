@@ -32,7 +32,11 @@ import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachme
 import { createMessageMenu, type MenuAction } from "./chat-message-menu";
 import { createQuoteJumper, paintReplyBar, renderQuoteFrame, type QuoteLabels } from "./chat-quote-view";
 import { bindFeedBotSwipe } from "./chat-swipe";
-import { snapshotAgentOrder } from "./chat-swipe-model";
+import {
+  isHistoryBlockingBotSwipe,
+  resolveTargetChannelForAgentSwitch,
+  snapshotAgentOrder,
+} from "./chat-swipe-model";
 import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
@@ -303,6 +307,10 @@ export function initAgentDialog(d: DialogOptions) {
   let newDivider: { channelKey: string; count: number } | null = null;
   /** Top-rail bot order snapshotted when #agentDialog opens; fixed until the dialog closes. */
   let agentOrderSnapshot: string[] = [];
+  /** Last viewed/selected channel per bot within the current open #agentDialog session. */
+  const sessionChannels = new Map<string, string>();
+  /** Initial card origin preserved across bot swipe round-trips until #agentDialog closes. */
+  let initialCardOrigin: ChatQuery | null = null;
   /** Pending horizontal slide direction for the next feed paint after a swipe switch. */
   let pendingFeedSlideStep: -1 | 1 | 0 = 0;
   const setRevalidating = (active: boolean) => {
@@ -937,6 +945,7 @@ export function initAgentDialog(d: DialogOptions) {
     haptic: () => d.haptic?.(),
     onSelect: (channelKey, ctx) => {
       if (!channelKey) return;
+      if (origin) sessionChannels.set(origin.agent, channelKey);
       menu.close();
       menu.endSelect(false);
       history = false;
@@ -987,6 +996,7 @@ export function initAgentDialog(d: DialogOptions) {
       if (cached) {
         swrHit = true;
         data = cached;
+        if (data.selected) sessionChannels.set(data.agent, data.selected);
         lastFeed = "";
         syncSwitcher();
         const cachedKey = draftKey();
@@ -1022,6 +1032,8 @@ export function initAgentDialog(d: DialogOptions) {
       if ((!dialog.open && !suspended) || generation !== version || !origin || origin.agent !== query.agent || viewing !== reqViewing) return;
       const oldKey = draftKey();
       data = result;
+      if (data.selected) sessionChannels.set(data.agent, data.selected);
+      else if (key && sessionChannels.get(data.agent) === key) sessionChannels.delete(data.agent);
       if (viewing === "live" && data.selected) {
         if (!history && !document.hidden && shouldMarkRead) {
           if (!background && !newDivider) {
@@ -1271,6 +1283,7 @@ export function initAgentDialog(d: DialogOptions) {
   function switchAgent(nextAgent: string, step: -1 | 1) {
     if (!dialog.open || !origin || origin.agent === nextAgent) return;
     keep();
+    if (data?.selected) sessionChannels.set(data.agent, data.selected);
     ++generation;
     clearTimeout(timer);
     fetching = false;
@@ -1300,11 +1313,17 @@ export function initAgentDialog(d: DialogOptions) {
     setRevalidating(false);
     setStatus("");
     draft.disabled = false;
+    draft.readOnly = false;
     $("agentInput").classList.remove("is-offline-readonly");
     paintReplyBar({ bar: replyBar, head: replyHead, snippet: replySnippet }, null);
     d.onChatActivity?.(nextAgent);
-    origin = { agent: nextAgent };
-    const nextInitialChannel = viewing === "live" ? d.initialChannelForAgent?.(nextAgent) : undefined;
+    origin = initialCardOrigin && initialCardOrigin.agent === nextAgent ? { ...initialCardOrigin } : { agent: nextAgent };
+    const nextInitialChannel = resolveTargetChannelForAgentSwitch({
+      agent: nextAgent,
+      sessionChannels,
+      initialChannelForAgent: d.initialChannelForAgent,
+      isLive: viewing === "live",
+    });
     const initUnread = nextInitialChannel ? d.getUnread?.()?.byChannel[nextInitialChannel]?.unreadCount ?? 0 : 0;
     newDivider = nextInitialChannel && initUnread > 0 ? { channelKey: nextInitialChannel, count: initUnread } : null;
     $("agentName").textContent = resolveAgentDisplayName(nextAgent);
@@ -1318,7 +1337,10 @@ export function initAgentDialog(d: DialogOptions) {
   function open(agent: string, card?: Card, initialChannel?: string, opts: { peek?: boolean } = {}) {
     if (dialog.open) return;
     peek = opts.peek === true;
-    agentOrderSnapshot = snapshotAgentOrder(d.getOrderedAgents?.() ?? [], agent);
+    agentOrderSnapshot = snapshotAgentOrder(d.getOrderedAgents?.() ?? []);
+    sessionChannels.clear();
+    initialCardOrigin = card ? { agent, cardId: card.id, eventId: card.eventId } : null;
+    if (initialChannel) sessionChannels.set(agent, initialChannel);
     pendingFeedSlideStep = 0;
     d.onChatActivity?.(agent);
     origin = {agent,cardId:card?.id,eventId:card?.eventId};
@@ -1444,7 +1466,7 @@ export function initAgentDialog(d: DialogOptions) {
     isBlocked: (event) =>
       !dialog.open ||
       suspended ||
-      history ||
+      isHistoryBlockingBotSwipe(history, data?.channels.length ?? 0) ||
       menu.isOpen() ||
       menu.isSelecting() ||
       menu.wasDismissedBy(event) ||
@@ -1482,6 +1504,7 @@ export function initAgentDialog(d: DialogOptions) {
     delete dialog.dataset.busy;
     setRevalidating(false);
     draft.disabled = false;
+    draft.readOnly = false;
     $("agentInput").classList.remove("is-offline-readonly");
     unseenWhileInHistory = false;
     history = false;
@@ -1490,6 +1513,8 @@ export function initAgentDialog(d: DialogOptions) {
     draft.value = "";
     newDivider = null;
     agentOrderSnapshot = [];
+    sessionChannels.clear();
+    initialCardOrigin = null;
     pendingFeedSlideStep = 0;
     feedSwipe.reset();
     switcher.hide();

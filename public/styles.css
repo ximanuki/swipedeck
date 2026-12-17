@@ -17858,11 +17858,18 @@ html[data-design="terminal"] {
   color: var(--ink-secondary);
 }
 
+#agentDialog .cs-dcol-clip {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: clip;
+}
+
 #agentDialog .cs-dcol {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  flex: 1;
+  width: 100%;
   gap: 1px;
 }
 
