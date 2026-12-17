@@ -3,8 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MediaRegistry } from "../../src/server/security";
+import { CLARIFY_REASONS, type Card } from "../../src/shared/types";
 import {
   buildChoices,
+  buildDecisionMessage,
   checkClarify,
   FIXED_CHOICES,
   OPEN_CHOICES,
@@ -526,6 +528,7 @@ describe("Step-1 clear directive", () => {
   const card = () => mapItemToCard("ReleaseBot", ITEM, [], register);
   const lastLine = (body: string) => body.trim().split("\n").at(-1)!;
   const STEP1 = "1. `orca bot item show 89` で現在の Version を確認";
+  const STEP3 = "3. 対応したら、何をしたか・次に何が起きるかを 1〜3 行で、チャット（最終メッセージ）にも返す。NO_REPLY にしない。";
 
   test("clearDirective strips quotes and line breaks and clips the summary", () => {
     const d = clearDirective(89, "it's \u2018x\u2019\n`rm`\\ done");
@@ -534,6 +537,7 @@ describe("Step-1 clear directive", () => {
       "これはオーナーからの #89 に対する正式な回答です。まず最優先で §1 の確認待ち（needs-you）を解除してください（まだ完了していない別の問い・残作業がなければ進行中または完了処理へ）。",
       STEP1,
       "2. `orca bot item set 89 --expected-version <Version> --status in-progress --comment 'SWIPEDECK から回答: its x rm done'` でステータスを進行中へ更新",
+      STEP3,
     ]);
     const long = clearDirective(89, "あ".repeat(500));
     const quoted = long.match(/--comment '([^']*)'/)![1]!;
@@ -576,7 +580,8 @@ describe("Step-1 clear directive", () => {
     for (const kind of ["answer", "comment", "clarify"] as const) {
       const d = clearDirective(7, "a`b` `rm -rf /`'x'\r\n\ty", kind);
       const lines = d.split("\n");
-      expect(lines).toHaveLength(4);
+      expect(lines).toHaveLength(5);
+      expect(lines[4]).toBe(STEP3);
       expect(lines[1]!).toContain(`#7 に対する${want[kind][0]}`);
       const set = lines[3]!;
       expect(set).toContain(`--comment '${want[kind][1]}ab rm -rf /x y'`);
@@ -585,6 +590,47 @@ describe("Step-1 clear directive", () => {
       expect(set.match(/'/g)).toHaveLength(2);
     }
   });
+});
+
+describe("chat report step (last step of the directive)", () => {
+  const STEP3 = "3. 対応したら、何をしたか・次に何が起きるかを 1〜3 行で、チャット（最終メッセージ）にも返す。NO_REPLY にしない。";
+  const card = () => mapItemToCard("ReleaseBot", ITEM, [], register);
+  const base = (c: Card) => ({ cardId: c.id, botName: "ReleaseBot", itemNumber: 89, mode: "sandbox" as const });
+  const multiCard = (): Card => {
+    const c = card();
+    c.questions[0]!.multi = "ask";
+    return c;
+  };
+  const kinds: Array<[string, (audience: "orca" | "agent") => string]> = [
+    ...(["right", "left"] as const).map((direction): [string, (a: "orca" | "agent") => string] => [
+      `answer by ${direction} swipe`,
+      (audience) => { const c = card(); return buildDecisionMessage(c, { ...base(c), direction }, "", { audience }).body; },
+    ]),
+    ["answer with a note", (audience) => { const c = card(); return buildDecisionMessage(c, { ...base(c), direction: "right" }, "ひとこと", { audience }).body; }],
+    ["answer by free comment", (audience) => { const c = card(); c.questions.push(structuredClone(c.questions[0]!)); return buildDecisionMessage(c, { ...base(c), answers: [{ q: 0, comment: "第3週で" }, { q: 1, dir: "right" }] }, "", { audience }).body; }],
+    ["multi-select answer", (audience) => { const c = multiCard(); return buildDecisionMessage(c, { ...base(c), answers: [{ q: 0, options: [0, 1] }] }, "", { audience }).body; }],
+    ...CLARIFY_REASONS.map((reason): [string, (a: "orca" | "agent") => string] => [
+      `分からん (${reason})`,
+      (audience) => { const c = card(); return formatClarifyMessage(c, checkClarify({ ...base(c), reason, unknownTerms: reason === "term" ? ["npm"] : [] }), { audience }).body; },
+    ]),
+    ["comment", (audience) => formatCommentMessage(card(), "急ぎで", [], { audience }).body],
+    ["comment with a chip", (audience) => formatCommentMessage(card(), "", ["もっと短く"], { audience }).body],
+    ["comment on question 2/3", (audience) => formatCommentMessage(card(), "ここは？", [], { audience, questionContext: { index: 1, total: 3, prompt: "公開日は？" } }).body],
+  ];
+
+  for (const [name, build] of kinds) {
+    test(`${name}: step 3 comes right after step 2, once`, () => {
+      const lines = build("orca").split("\n");
+      const i = lines.indexOf(STEP3);
+      expect(i).toBeGreaterThan(0);
+      expect(lines[i - 1]!.startsWith("2. `orca bot item set 89 ")).toBe(true);
+      expect(lines.filter((l) => l === STEP3)).toHaveLength(1);
+      expect(lines.some((l) => /^4\. /.test(l))).toBe(false);
+    });
+    test(`${name}: an agent without Orca gets no step 3`, () => {
+      expect(build("agent")).not.toContain("NO_REPLY");
+    });
+  }
 });
 
 describe("pagination errors on later pages", () => {
