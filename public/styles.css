@@ -3393,6 +3393,31 @@ body.undo-open .arena { padding-bottom: 66px; }
   border-color: var(--border-strong);
 }
 
+/* A sheet, the media viewer or a modal dialog is open: banner.ts has moved the banner out of #arena. */
+.arena-msg[data-over] {
+  position: fixed;
+  inset: calc(8px + var(--sat)) 10px auto 10px;
+  z-index: 70;
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
+  max-width: 440px;
+  margin: 0 auto;
+  overflow: visible;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--r-opt) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
+  background: var(--card);
+  color: var(--ink-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  font-size: 12.5px;
+  text-align: left;
+  line-height: 1.45;
+  word-break: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .queue-zero {
   position: relative;
   z-index: 4;
