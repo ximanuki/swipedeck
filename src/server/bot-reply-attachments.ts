@@ -778,6 +778,68 @@ export function extractBotReplyAttachments(
   return { text: cleaned, attachments, hadReplacements: true };
 }
 
+/** The words a reader keeps from one local image, link or `@"/abs/path"`: never its directories. */
+function localMediaWords(span: string, match: CandidateMatch): string {
+  const name = match.localPath.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  if (match.isInlineAt) return name;
+  const label = /^!?\[((?:\\.|[^\]\n])*)\]/.exec(span)?.[1]?.trim() ?? "";
+  return label || name;
+}
+
+/**
+ * Takes the local paths out of a whole bot reply but keeps its words, as its reply bubble shows
+ * them: a local link or image keeps its label (or the file's name when it has none) and an
+ * `@"/abs/path"` mention keeps the file's name. No directory ever stays.
+ */
+export function localMediaToWords(text: string): string {
+  if (!text) return "";
+  const candidates = scanLocalMediaCandidates(text);
+  if (!candidates.length) return text;
+  let out = "";
+  let cursor = 0;
+  for (const c of candidates) {
+    out += text.slice(cursor, c.start) + localMediaWords(text.slice(c.start, c.end), c);
+    cursor = c.end;
+  }
+  return out + text.slice(cursor);
+}
+
+/**
+ * A text cut short (Orca's preview, or a long reply cut for the view) may end inside a link or an
+ * `@"…"` mention, which then no longer reads as one and would show its half target, maybe a local
+ * path: a link keeps its label and the mention goes. Scans back from the end only (no regex that
+ * could backtrack over a huge reply).
+ */
+export function dropCutLinkTail(text: string): string {
+  let out = text;
+  const open = out.lastIndexOf("](");
+  if (open >= 0 && !targetCloses(out, open + 2)) {
+    const start = out.lastIndexOf("[", open);
+    if (start >= 0 && !out.slice(start, open).includes("\n")) {
+      const from = start > 0 && out[start - 1] === "!" ? start - 1 : start;
+      out = out.slice(0, from) + out.slice(start + 1, open).trim();
+    }
+  }
+  const at = out.lastIndexOf("@\"");
+  if (at >= 0 && !/["\n]/.test(out.slice(at + 2))) out = out.slice(0, at);
+  return out === text ? text : out.trimEnd();
+}
+
+/**
+ * Whether a link target starting at `from` ends on its line: its `(` closed by the matching `)`, as a
+ * path may hold brackets of its own (`/Users/x (1)/a.md`). A line break ends it too (no link then).
+ */
+function targetCloses(text: string, from: number): boolean {
+  let depth = 1;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n") return true;
+    if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) return true;
+  }
+  return false;
+}
+
 /**
  * Strips any local Markdown image/link (`file://...` or `/abs/path`) or `@"/abs/path"` mentions
  * from an Orca `lastSaid` preview string so raw local filesystem paths never leak into the UI preview.
