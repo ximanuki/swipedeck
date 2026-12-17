@@ -5,7 +5,7 @@ import { isValidBotName } from "../shared/bot-name";
 import { quoteBodyOffset } from "../shared/chat-quote";
 import type { BotStatus, Card } from "../shared/types";
 import { DispatchError } from "./card-core";
-import { extractBotReplyAttachments, localMediaToWords, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
+import { dropCutLinkTail, extractBotReplyAttachments, localMediaToWords, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
 import {
   attachmentView,
   parseAttachmentIds,
@@ -67,18 +67,23 @@ export interface SaidReply {
 
 /** A bot reply ready for the recent-conversation view: lines and Markdown kept, no local path shown. */
 function wholeReply(text: string): { full: string; fullCut: boolean } {
-  // Cut well past the limit before the path scan, so a huge reply never costs a long scan; a local
-  // link that the early cut splits loses only words the final cut drops anyway.
-  const head = text.length > RECENT_SAID_FULL_MAX + RECENT_SCAN_SLACK ? text.slice(0, RECENT_SAID_FULL_MAX + RECENT_SCAN_SLACK) : text;
+  // Cut well past the limit before the path scan, so a huge reply never costs a long scan. Such a
+  // reply is cut whatever its length once its paths are out (many long paths may shrink it under the
+  // limit), and a link the early cut splits keeps only its label.
+  const early = text.length > RECENT_SAID_FULL_MAX + RECENT_SCAN_SLACK;
+  const head = early ? dropCutLinkTail(sliceWhole(text, RECENT_SAID_FULL_MAX + RECENT_SCAN_SLACK)) : text;
   const lines = localMediaToWords(
     head.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ""),
   ).trim();
-  if (lines.length <= RECENT_SAID_FULL_MAX) return { full: lines, fullCut: false };
-  // One fewer rather than split a surrogate pair.
-  let end = RECENT_SAID_FULL_MAX;
-  const last = lines.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return { full: lines.slice(0, end).trimEnd(), fullCut: true };
+  if (lines.length <= RECENT_SAID_FULL_MAX) return { full: lines, fullCut: early };
+  return { full: dropCutLinkTail(sliceWhole(lines, RECENT_SAID_FULL_MAX)).trimEnd(), fullCut: true };
+}
+
+/** The first `max` characters, one fewer rather than split a surrogate pair. */
+function sliceWhole(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 }
 
 /** The journal's latest bot reply that `said` previews (see `OrcaChats.saidReply`), or null. */
@@ -567,13 +572,13 @@ export class OrcaChats {
    * Whether the chat's latest prompt is Orca's automatic resume, decided from the journal: the last
    * `user` message that is not Orca mail is the resume when its text is exactly Orca's resume prompt
    * (Orca's own rule). `asked` is the latest real prompt before it. `latest` is "none" when the page
-   * holds no such message, and the result is null when the journal is unreadable. `given` is a page
-   * this same request already read (see `sync`).
+   * holds no such message, and the result is null when the journal is unreadable. `given` is the
+   * page this same request already read (see `sync`), null when it could not: never read again.
    */
   async resumeState(
     chatId: string, given?: RawAgentReadResult | null,
   ): Promise<{ latest: "resume" | "real" | "none"; asked: string } | null> {
-    const read = given ?? await this.readChat(chatId, AGENT_READ_LIMIT);
+    const read = given !== undefined ? given : await this.readChat(chatId, AGENT_READ_LIMIT);
     if (!read) return null;
     const entries = read.entries ?? [];
     let latest: "resume" | "real" | "none" = "none";
@@ -606,12 +611,14 @@ export class OrcaChats {
    *
    * Each chat's preview is looked up once (per activity time `at`, since a new reply may start the
    * same way); a lookup that found nothing, or found a reply still being written, is read again after
-   * SAID_RETRY_MS. `read` is a journal page this same request already read (see `sync`), used
-   * instead of reading again.
+   * SAID_RETRY_MS; a read again that fails or finds nothing keeps the reply found before (it is the
+   * same reply: same preview, same activity time). `read` is the journal page this same request
+   * already read (see `sync`), null when it could not, or its read still going: used instead of
+   * reading again.
    */
   saidReply(
     chatId: string, said: string, at: number,
-    opts: { mayBeCut?: boolean; read?: RawAgentReadResult | null } = {},
+    opts: { mayBeCut?: boolean; read?: RawAgentReadResult | null | Promise<RawAgentReadResult | null> } = {},
   ): Promise<SaidReply | null> {
     const seen = this.saidChecked.get(chatId);
     if (seen && seen.said === said && seen.at === at && (seen.retryAt === undefined || this.now() < seen.retryAt)) {
@@ -621,14 +628,23 @@ export class OrcaChats {
     const running = this.saidInFlight.get(key);
     if (running) return running;
     const lookup = (async () => {
-      const read = opts.read ?? await this.readChat(chatId, AGENT_READ_LIMIT);
+      let read: RawAgentReadResult | null;
+      try { read = opts.read !== undefined ? await opts.read : await this.readChat(chatId, AGENT_READ_LIMIT); }
+      catch { read = null; }
       const found = read ? findSaidReply(read, said, opts.mayBeCut === true) : null;
       const settled = !!found && read?.state !== "working";
-      this.saidChecked.set(chatId, { said, at, found, ...(settled ? {} : { retryAt: this.now() + SAID_RETRY_MS }) });
-      return found;
+      const kept = found ?? this.saidKnown(chatId, said, at);
+      this.saidChecked.set(chatId, { said, at, found: kept, ...(settled ? {} : { retryAt: this.now() + SAID_RETRY_MS }) });
+      return kept;
     })().finally(() => this.saidInFlight.delete(key));
     this.saidInFlight.set(key, lookup);
     return lookup;
+  }
+
+  /** The reply `saidReply` last found for this very preview, without reading; null when none. */
+  saidKnown(chatId: string, said: string, at: number): SaidReply | null {
+    const seen = this.saidChecked.get(chatId);
+    return seen && seen.said === said && seen.at === at ? seen.found : null;
   }
 
   /** Counts existing matching user turns right before sending, to disambiguate repeated texts. */

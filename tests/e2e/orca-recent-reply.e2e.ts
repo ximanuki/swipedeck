@@ -248,7 +248,7 @@ try {
     assert.deepEqual(cut.strong, ["詳しい版…"], v.id);
     assert.equal(cut.more, null, v.id);
     // The cut is said in words, with where to read the rest; never only a "…" that may be the bot's.
-    assert.equal(cut.note?.text, "Orca から届いたのはここまでです。続きは Orca でこの会話を開くと読めます。", v.id);
+    assert.equal(cut.note?.text, "ここに表示できるのはここまでです。続きは Orca でこの会話を開くと読めます。", v.id);
     assert(cut.note?.visible, `${v.id}: the cut note shows`);
     if (square) assert.equal(cut.note?.radius, "0px", `${v.id}: square note`);
     else assert.notEqual(cut.note?.radius, "0px", `${v.id}: rounded note`);

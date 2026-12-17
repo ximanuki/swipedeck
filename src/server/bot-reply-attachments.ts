@@ -805,6 +805,27 @@ export function localMediaToWords(text: string): string {
 }
 
 /**
+ * A text cut short (Orca's preview, or a long reply cut for the view) may end inside a link or an
+ * `@"…"` mention, which then no longer reads as one and would show its half target, maybe a local
+ * path: a link keeps its label and the mention goes. Scans back from the end only (no regex that
+ * could backtrack over a huge reply).
+ */
+export function dropCutLinkTail(text: string): string {
+  let out = text;
+  const open = out.lastIndexOf("](");
+  if (open >= 0 && !/[)\n]/.test(out.slice(open + 2))) {
+    const start = out.lastIndexOf("[", open);
+    if (start >= 0 && !out.slice(start, open).includes("\n")) {
+      const from = start > 0 && out[start - 1] === "!" ? start - 1 : start;
+      out = out.slice(0, from) + out.slice(start + 1, open).trim();
+    }
+  }
+  const at = out.lastIndexOf("@\"");
+  if (at >= 0 && !/["\n]/.test(out.slice(at + 2))) out = out.slice(0, at);
+  return out === text ? text : out.trimEnd();
+}
+
+/**
  * Strips any local Markdown image/link (`file://...` or `/abs/path`) or `@"/abs/path"` mentions
  * from an Orca `lastSaid` preview string so raw local filesystem paths never leak into the UI preview.
  */

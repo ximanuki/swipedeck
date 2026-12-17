@@ -15,12 +15,12 @@ import { RECENT_LOOKUP_WAIT_MS } from "../../src/server/agent-chat";
 import type { OrcaAdapter } from "../../src/server/orca-adapter";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import type { RunResult } from "../../src/server/orca-adapter";
-import { ORCA_PREVIEW_CHARS, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, type AgentThread } from "../../src/shared/agent-chat";
+import { ORCA_PREVIEW_CHARS, ORCA_PREVIEW_MIN_CUT, ORCA_RESUME_PROMPT, RECENT_SAID_FULL_MAX, type AgentThread } from "../../src/shared/agent-chat";
 import { installMiniDom, type InstalledDom, type MiniElement } from "./helpers/mini-dom";
 
 const user = (text: string): RawAgentReadEntry => ({ kind: "message", role: "user", text });
 const bot = (text: string): RawAgentReadEntry => ({ kind: "message", role: "assistant", text });
-const CUT_NOTE = "Orca から届いたのはここまでです。続きは Orca でこの会話を開くと読めます。";
+const CUT_NOTE = "ここに表示できるのはここまでです。続きは Orca でこの会話を開くと読めます。";
 /** Orca's own preview of a reply: one line, cut at its length, no mark of the cut. */
 const orcaPreview = (text: string) => text.replace(/\s*\n\s*/g, " ").slice(0, ORCA_PREVIEW_CHARS);
 
@@ -46,7 +46,7 @@ const LONG = [
 function harness(readDelay: () => number = () => 0) {
   const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
   const chat = { id: "chat-home", title: "Home", home: true, lastActivityAt: Date.now(), lastAsked: "", lastSaid: "" };
-  const journal = { readable: true, entries: [] as RawAgentReadEntry[] };
+  const journal = { readable: true, state: "done", entries: [] as RawAgentReadEntry[] };
   const reads: string[] = [];
   const app = createApp({
     demoMode: false, liveEnabled: true, demoShareEnabled: false, providers: "all", publicUrl: null,
@@ -62,7 +62,7 @@ function harness(readDelay: () => number = () => 0) {
           reads.push(args[2]!);
           if (readDelay()) await Bun.sleep(readDelay());
           if (!journal.readable) return { code: 1, stdout: "", stderr: "unavailable" };
-          return ok({ orcaSessionId: args[2], kind: "chat", state: "done", entries: journal.entries });
+          return ok({ orcaSessionId: args[2], kind: "chat", state: journal.state, entries: journal.entries });
         default: throw new Error("unexpected CLI: " + args.join(" "));
       }
     },
@@ -165,6 +165,46 @@ describe("the server sends the whole reply behind Orca's preview", () => {
     expect(t.recent?.saidFull?.length).toBeLessThanOrEqual(RECENT_SAID_FULL_MAX);
     expect(t.recent?.saidFullCut).toBe(true);
   });
+
+  test("a reply cut before the path scan is always marked cut, and the link the cut splits leaves no path (audit R2-2)", async () => {
+    const h = harness();
+    // Long local links: their paths shrink the reply far under the view's limit once taken out, and
+    // the early cut lands inside one of them.
+    const link = (n: number) => `[資料${n}](/Users/someone/private/${"d/".repeat(140)}f${n}.md)`;
+    const reply = Array.from({ length: 64 }, (_, i) => link(i)).join(" ");
+    expect(reply.length).toBeGreaterThan(RECENT_SAID_FULL_MAX + 2048);
+    h.botSays(user("資料は？"), bot(reply));
+    const t = await h.thread();
+    expect(t.recent?.saidFull?.length).toBeLessThan(RECENT_SAID_FULL_MAX);
+    expect(t.recent?.saidFull?.startsWith("資料0 資料1 ")).toBe(true);
+    expect(t.recent?.saidFullCut).toBe(true);
+    expect(JSON.stringify(t)).not.toContain("/Users/");
+    expect(t.recent?.saidFull).not.toContain("](");
+  });
+
+  test("the preview alone keeps a local link's words too, and a reply that is only a link still shows (audit R2-4)", async () => {
+    const h = harness();
+    h.journal.readable = false;
+    h.botSays(user("どこ？"), bot("詳細は [agent.ts:12](/Users/x/agent.ts:12) を見てください。"));
+    let t = await h.thread();
+    expect(t.recent?.said).toBe("詳細は agent.ts:12 を見てください。");
+    h.botSays(user("報告は？"), bot("[報告書](/Users/a/report.md)"));
+    t = await h.thread();
+    expect(t.recent?.said).toBe("報告書");
+    // Orca's cut inside a local link: the label stays, the half path does not.
+    const lead = "報告の続きです。".repeat(23);
+    h.botSays(user("続きは？"), bot(lead + "[報告書](/Users/a/" + "very/".repeat(20) + "report.md) をどうぞ。"));
+    expect(h.chat.lastSaid.length).toBe(ORCA_PREVIEW_CHARS);
+    t = await h.thread();
+    expect(t.recent?.saidCut).toBe(true);
+    expect(t.recent?.said).toBe(lead + "報告書");
+    expect(JSON.stringify(t)).not.toContain("/Users/");
+    h.journal.readable = true;
+    h.botSays(user("報告は？"), bot("[報告書](/Users/a/report2.md)"));
+    t = await h.thread();
+    expect(t.recent?.said).toBe("報告書");
+    expect(t.recent?.saidFull).toBe("報告書");
+  });
 });
 
 describe("the journal lookup behind the preview (OrcaChats.saidReply)", () => {
@@ -248,6 +288,38 @@ describe("the journal lookup behind the preview (OrcaChats.saidReply)", () => {
     expect(m.reads).toHaveLength(0);
   });
 
+  test("a failed read again keeps the whole reply already found (audit R2-3)", async () => {
+    let readable = true;
+    const page = { state: "working", entries: [bot("書いている途中の返事です。")] as RawAgentReadEntry[] };
+    const l = lookup(() => (readable ? page : null));
+    expect((await l.chats.saidReply("c1", "書いている途中の返事です。", 1))?.full).toBe("書いている途中の返事です。");
+    readable = false;
+    l.tick(30_000);
+    expect((await l.chats.saidReply("c1", "書いている途中の返事です。", 1))?.full).toBe("書いている途中の返事です。");
+    expect(l.reads).toHaveLength(2);
+    // Known without a read, for a request that cannot wait for one.
+    expect(l.chats.saidKnown("c1", "書いている途中の返事です。", 1)?.full).toBe("書いている途中の返事です。");
+    expect(l.chats.saidKnown("c1", "別の返事", 1)).toBeNull();
+    expect(l.chats.saidKnown("c1", "書いている途中の返事です。", 2)).toBeNull();
+    // Read again later, and the newer text replaces it.
+    readable = true;
+    page.entries[0] = bot("書いている途中の返事です。書き終えました。");
+    page.state = "done";
+    l.tick(30_000);
+    expect((await l.chats.saidReply("c1", "書いている途中の返事です。", 1, { mayBeCut: true }))?.full).toBe("書いている途中の返事です。書き終えました。");
+  });
+
+  test("a page the request could not read is not read again (audit R2-1)", async () => {
+    const l = lookup(() => ({ state: "done", entries: [bot("返事")] }));
+    expect(await l.chats.saidReply("c1", "返事", 1, { read: null })).toBeNull();
+    expect(await l.chats.resumeState("c1", null)).toBeNull();
+    expect(l.reads).toHaveLength(0);
+    // A read still going is waited for, not started again.
+    const pending = Bun.sleep(20).then(() => ({ state: "done", entries: [bot("返事")] }));
+    expect((await l.chats.saidReply("c2", "返事", 1, { read: pending }))?.full).toBe("返事");
+    expect(l.reads).toHaveLength(0);
+  });
+
   test("a huge reply of brackets is cut before the path scan, so it stays quick", async () => {
     const l = lookup(() => ({ state: "done", entries: [bot("[".repeat(200_000))] }));
     const started = performance.now();
@@ -274,6 +346,37 @@ describe("a slow journal never holds the chat up", () => {
     slow = 0;
     t = await h.thread();
     expect(t.recent?.saidFull).toBe(LONG);
+  }, 15_000);
+
+  test("Orca's automatic resume: an unreadable journal is read once per request, not three times (audit R2-1)", async () => {
+    const h = harness();
+    h.journal.readable = false;
+    h.chat.lastAsked = ORCA_RESUME_PROMPT;
+    h.botSays(user("相談"), user(ORCA_RESUME_PROMPT), bot(LONG));
+    const t = await h.thread();
+    expect(h.reads).toEqual(["chat-home"]);
+    expect(t.recent?.auto).toBe("resume");
+    expect(t.recent?.said).toBe(h.chat.lastSaid);
+  });
+
+  test("Orca's automatic resume: a slow journal holds the request no longer than the wait, in all (audit R2-1)", async () => {
+    let slow = 0;
+    const h = harness(() => slow);
+    h.chat.lastAsked = ORCA_RESUME_PROMPT;
+    h.botSays(user("相談"), user(ORCA_RESUME_PROMPT), bot(LONG));
+    slow = 4000;
+    const started = performance.now();
+    let t = await h.thread();
+    expect(performance.now() - started).toBeLessThan(RECENT_LOOKUP_WAIT_MS + 1000);
+    expect(h.reads).toEqual(["chat-home"]);
+    expect(t.recent?.auto).toBe("resume");
+    expect(t.recent?.saidFull).toBeUndefined();
+    // The one read, still going, serves the whole reply to the next poll.
+    await Bun.sleep(2000);
+    slow = 0;
+    t = await h.thread();
+    expect(t.recent?.saidFull).toBe(LONG);
+    expect(t.recent?.asked).toBe("相談");
   }, 15_000);
 });
 
