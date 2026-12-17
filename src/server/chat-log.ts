@@ -81,7 +81,13 @@ const isRow = (r: ChatRow) =>
   (r.placedAt === undefined || (typeof r.placedAt === "number" && Number.isFinite(r.placedAt))) &&
   (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta)));
 
-export function messageView({id, text, at, role, status, attachments}: ChatRow): ChatMessage {
+export function messageView(row: ChatRow): ChatMessage {
+  const view = baseView(row);
+  // A reply dated back to where it belongs says when it really reached the chat.
+  return row.role === "agent" && row.placedAt !== undefined && row.placedAt > row.at ? { ...view, arrivedAt: row.placedAt } : view;
+}
+
+function baseView({id, text, at, role, status, attachments}: ChatRow): ChatMessage {
   return attachments?.length
     ? {
         id,
@@ -123,8 +129,14 @@ export class ChatLog {
   forChannel(key: string) { return this.rows.filter(r => r.channel === key); }
 
   save(...updates: ChatRow[]): void {
-    if (!updates.length) return;
-    const next = this.rows.slice();
+    this.replace(updates, []);
+  }
+
+  /** Saves `updates` and removes the rows in `remove`, in one write. */
+  replace(updates: readonly ChatRow[], remove: Iterable<string>): void {
+    const gone = new Set(remove);
+    if (!updates.length && !gone.size) return;
+    const next = this.rows.filter(r => !gone.has(r.id));
     for (const row of updates) {
       const i = next.findIndex(r => r.id === row.id);
       if (i >= 0) next[i] = row;
