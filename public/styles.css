@@ -19114,7 +19114,7 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(.rail-pin-menu, .ra
   corner-shape: round;
 }
 
-/* ---- Settings row pin button & pinned tag ---- */
+/* ---- Settings row pin button & pinned tag (frameless, aligned with .rp-edit-trigger) ---- */
 .rp-pin-btn {
   display: inline-flex;
   align-items: center;
@@ -19122,14 +19122,17 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(.rail-pin-menu, .ra
   width: 44px;
   height: 44px;
   min-width: 44px;
+  min-height: 44px;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: calc(10px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   background: transparent;
-  color: color-mix(in srgb, var(--panel-ink) 80%, var(--sheet-bg));
+  box-shadow: none;
+  color: color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
   cursor: pointer;
   flex: none;
+  transition: color 140ms ease, background-color 140ms ease;
 }
 
 .rp-pin-btn .rp-pin-icon {
@@ -19138,27 +19141,47 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(.rail-pin-menu, .ra
   stroke-width: 1.8;
   rotate: 45deg;
   pointer-events: none;
+  display: block;
 }
 
 .rp-pin-btn[aria-pressed="true"] {
-  color: var(--panel-ink);
-  background: var(--panel-hit);
-  border-color: var(--panel-line);
+  color: var(--panel-active);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .rp-pin-btn[aria-pressed="true"] .rp-pin-icon {
   fill: currentColor;
 }
 
+.rp-pin-btn:active {
+  background: var(--panel-hit);
+}
+
 .rp-pin-btn:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--panel-ink));
-  outline-offset: 1px;
+  outline: 2px solid var(--panel-active);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) {
   .rp-pin-btn:hover {
+    background: var(--panel-hit);
     color: var(--panel-ink);
   }
+  .rp-pin-btn[aria-pressed="true"]:hover {
+    color: var(--panel-active);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-pin-btn {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] .rp-pin-btn {
+  transition: none;
 }
 
 .rp-pin-tag {

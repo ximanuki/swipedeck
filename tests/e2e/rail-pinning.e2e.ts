@@ -630,55 +630,115 @@ try {
         assert.notEqual(audit.shelfRadius, "0px", `${label}: rounded shelf radius`);
         assert.notEqual(audit.menuRadius, "0px", `${label}: rounded menu radius`);
       }
+      // Open Settings to verify frameless .rp-pin-btn across all 16 themes
       await page.keyboard.press("Escape");
       await page.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+      await page.locator("#openSettings").click();
+      await page.waitForSelector('[data-testid="rail-pref-pin-Hoshi"]');
+      const pinBtnAudit = await page.evaluate(() => {
+        const onBtn = document.querySelector<HTMLElement>('[data-testid="rail-pref-pin-Hoshi"]')!;
+        const offBtn = document.querySelector<HTMLElement>('[data-testid="rail-pref-pin-Nami"]')!;
+        const onCs = getComputedStyle(onBtn);
+        const offCs = getComputedStyle(offBtn);
+        const onIcon = onBtn.querySelector<SVGElement>(".rp-pin-icon")!;
+        const offIcon = offBtn.querySelector<SVGElement>(".rp-pin-icon")!;
+        const onRect = onBtn.getBoundingClientRect();
+        const offRect = offBtn.getBoundingClientRect();
+        return {
+          overflow: document.documentElement.scrollWidth - innerWidth,
+          onBg: onCs.backgroundColor,
+          offBg: offCs.backgroundColor,
+          onBorder: onCs.borderTopWidth,
+          offBorder: offCs.borderTopWidth,
+          onShadow: onCs.boxShadow,
+          offShadow: offCs.boxShadow,
+          onColor: onCs.color,
+          offColor: offCs.color,
+          onFill: getComputedStyle(onIcon).fill,
+          offFill: getComputedStyle(offIcon).fill,
+          onTap: onCs.getPropertyValue("-webkit-tap-highlight-color"),
+          offTap: offCs.getPropertyValue("-webkit-tap-highlight-color"),
+          onRadius: onCs.borderTopLeftRadius,
+          onW: onRect.width,
+          onH: onRect.height,
+          offW: offRect.width,
+          offH: offRect.height,
+        };
+      });
+      assert.equal(pinBtnAudit.overflow, 0, `${label}: 0px settings horizontal overflow`);
+      assert.equal(pinBtnAudit.onBg, "rgba(0, 0, 0, 0)", `${label}: pinned btn is frameless (transparent bg)`);
+      assert.equal(pinBtnAudit.offBg, "rgba(0, 0, 0, 0)", `${label}: unpinned btn is frameless (transparent bg)`);
+      assert.equal(pinBtnAudit.onBorder, "0px", `${label}: pinned btn has no border`);
+      assert.equal(pinBtnAudit.offBorder, "0px", `${label}: unpinned btn has no border`);
+      assert.equal(pinBtnAudit.onShadow, "none", `${label}: pinned btn has no box-shadow`);
+      assert.equal(pinBtnAudit.offShadow, "none", `${label}: unpinned btn has no box-shadow`);
+      assert.notEqual(pinBtnAudit.onColor, pinBtnAudit.offColor, `${label}: pinned and unpinned icon colors differ`);
+      assert.notEqual(pinBtnAudit.onFill, "none", `${label}: pinned icon is filled`);
+      assert.equal(pinBtnAudit.offFill, "none", `${label}: unpinned icon is outline`);
+      assert.equal(pinBtnAudit.onTap, "rgba(0, 0, 0, 0)", `${label}: pinned btn transparent tap highlight`);
+      assert.equal(pinBtnAudit.offTap, "rgba(0, 0, 0, 0)", `${label}: unpinned btn transparent tap highlight`);
+      assert.ok(pinBtnAudit.onW >= 44 && pinBtnAudit.onH >= 44, `${label}: pinned btn >= 44x44 (${pinBtnAudit.onW}x${pinBtnAudit.onH})`);
+      assert.ok(pinBtnAudit.offW >= 44 && pinBtnAudit.offH >= 44, `${label}: unpinned btn >= 44x44 (${pinBtnAudit.offW}x${pinBtnAudit.offH})`);
+      if (id === "eight" || id === "terminal") {
+        assert.equal(pinBtnAudit.onRadius, "0px", `${label}: sharp 0px pin button radius`);
+      }
+      await page.locator("#settingsClose").click();
+      await page.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
     }
     assert.deepEqual(errors, [], "no page errors across all 16 theme variants");
-    pass("P6", `all ${allThemes.length} theme variants passed overflow, tap-highlight, and corner-radius checks`);
+    pass("P6", `all ${allThemes.length} theme variants passed overflow, tap-highlight, frameless pin button, and corner-radius checks`);
     await ctx.close();
   }
 
-  // P7: Visual audit screenshots (390px @2x across standard-dark, standard-light, terminal, onair)
+  // P7: Visual audit screenshots (390px @2x across standard-dark, standard-light, terminal, eight, onair)
   if (takeShots) {
-    rmSync(shotsDir, { recursive: true, force: true });
+    mkdirSync(shotsDir, { recursive: true });
+    const afterFramelessDir = join(shotsDir, "after-frameless");
+    mkdirSync(afterFramelessDir, { recursive: true });
     const shotThemes = [
-      { label: "standard-dark", query: "?theme=standard&mode=dark" },
-      { label: "standard-light", query: "?theme=standard&mode=light" },
-      { label: "terminal", query: "?theme=terminal" },
-      { label: "onair", query: "?theme=onair" },
+      { label: "standard-dark", query: "?theme=standard&mode=dark", full: true },
+      { label: "standard-light", query: "?theme=standard&mode=light", full: true },
+      { label: "terminal", query: "?theme=terminal", full: true },
+      { label: "eight", query: "?theme=eight", full: false },
+      { label: "onair", query: "?theme=onair", full: true },
     ];
-    for (const { label, query } of shotThemes) {
+    for (const { label, query, full } of shotThemes) {
       const ctx = await newContext(browser);
       const page = await ctx.newPage();
       page.setDefaultTimeout(10_000);
       const cdp = await ctx.newCDPSession(page);
 
-      // 1. Two pinned bots (with names)
-      await setPinsViaApi(["Kumo", "Tsuki"]);
-      await load(page, query);
-      await shoot(page, `1-two-pins-${label}`, true);
+      if (full) {
+        // 1. Two pinned bots (with names)
+        await setPinsViaApi(["Kumo", "Tsuki"]);
+        await load(page, query);
+        await shoot(page, `1-two-pins-${label}`, true);
 
-      // 2. Long-press menu open on Nami
-      await longPress(page, cdp, "Nami", 580);
-      await page.waitForSelector('[data-testid="rail-pin-menu"]');
-      await shoot(page, `2-menu-${label}`, true);
-      await page.keyboard.press("Escape");
-      await page.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+        // 2. Long-press menu open on Nami
+        await longPress(page, cdp, "Nami", 580);
+        await page.waitForSelector('[data-testid="rail-pin-menu"]');
+        await shoot(page, `2-menu-${label}`, true);
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+      }
 
       // 3. Three pinned bots (compact icon-only + Hoshi needs-you dot/count/unread bubble + Kumo unread bubble)
       await setPinsViaApi(["Hoshi", "Kumo", "Tsuki"]);
       await load(page, query);
-      await shoot(page, `3-three-pins-unread-${label}`, true);
+      if (full) await shoot(page, `3-three-pins-unread-${label}`, true);
 
-      // 4. Settings rail-prefs rows with pin buttons
+      // 4. Settings rail-prefs rows with frameless pin buttons
       await page.locator("#openSettings").click();
       await page.waitForSelector('[data-testid="rail-pref-pin-Hoshi"]');
       await page.evaluate(() => document.getElementById("pref-rail")!.scrollIntoView({ block: "start" }));
       await sleep(300);
-      await shoot(page, `4-settings-${label}`, false);
+      await page.evaluate(() => document.fonts.ready);
+      const png = await page.screenshot({ animations: "disabled" });
+      writeFileSync(join(shotsDir, `4-settings-${label}.png`), png);
+      writeFileSync(join(afterFramelessDir, `4-settings-${label}.png`), png);
       await ctx.close();
     }
-    pass("P7", `16 scenes (+ zoom crops) saved to ${shotsDir}`);
+    pass("P7", `screenshots updated in ${shotsDir} and ${afterFramelessDir}`);
   }
 
   // P8 [P1-1]: Keyboard keys while pin menu is open must never commit cards or open #queueDialog.
