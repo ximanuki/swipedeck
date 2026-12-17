@@ -34,6 +34,35 @@ let menuEls: {
 let activeHooks: RailPinMenuHooks | null = null;
 const installedHooks = new WeakMap<HTMLElement, { hooks: RailPinMenuHooks; vibrate: () => void }>();
 
+const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+let swallowUntil = 0;
+let clickGuardInstalled = false;
+
+/**
+ * Suppresses the single synthetic click that mobile browsers emit on touchEnd after a scrim
+ * pointerdown closes the menu (prevents tap-through to underlying buttons/rows). Automatically
+ * disarms on the next pointerdown or after `ms` so platforms that emit no click never lose a tap.
+ */
+function ensureScrimClickGuard(): void {
+  if (clickGuardInstalled) return;
+  clickGuardInstalled = true;
+  window.addEventListener("click", (e) => {
+    if (nowMs() > swallowUntil) return;
+    swallowUntil = 0;
+    if (menuEls && e.target instanceof Node && menuEls.card.contains(e.target)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  window.addEventListener("pointerdown", () => {
+    if (swallowUntil > 0) swallowUntil = 0;
+  }, true);
+}
+
+function swallowNextClick(ms = 800): void {
+  ensureScrimClickGuard();
+  swallowUntil = nowMs() + ms;
+}
+
 export function railPinMenuOpen(): boolean {
   return menuEls !== null;
 }
@@ -171,6 +200,7 @@ export function openRailPinMenu(btn: HTMLElement, bot: string, hooks: RailPinMen
     e.preventDefault();
     e.stopPropagation();
     closeRailPinMenu(false);
+    swallowNextClick();
   });
   scrim.addEventListener("contextmenu", (e) => e.preventDefault());
   card.addEventListener("contextmenu", (e) => e.preventDefault());

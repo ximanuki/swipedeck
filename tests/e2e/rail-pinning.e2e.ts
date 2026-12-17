@@ -9,6 +9,7 @@
 //   P8 [P1-1] keyboard shortcuts (ArrowRight/Left, digits, '/', Cmd+K) do not leak to deck/navigator while pin menu is open
 //   P9 [P1-2] long-press inside mobile #queueDialog (Top Layer) renders interactive foreground menu and cleans up on dialog close
 //   P10 [P1-3] Android 400ms touch contextmenu does not bypass 500ms threshold or cause dual chat launch after 500ms long-press
+//   P11 [R2 P1-1/P1-2] real touch scrim dismissal prevents ghost-click tap-through (main & #queueDialog) and __swipedeckAndroidCanClose tracks pin menu state
 import { strict as assert } from "node:assert";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -767,9 +768,10 @@ try {
     assert.ok(dialogAudit.spotDeltaX <= 2 && dialogAudit.spotDeltaY <= 2, `spotlight aligns with button (dx=${dialogAudit.spotDeltaX}, dy=${dialogAudit.spotDeltaY})`);
     assert.equal(dialogAudit.menuInsideDialog, true, "pin menu fits cleanly inside queueDialog without clipping");
 
-    // Always capture the queueDialog pin menu shot for visual verification when requested or in .jade/pin-impl.
-    mkdirSync(shotsDir, { recursive: true });
-    writeFileSync(join(shotsDir, "queue-dialog-menu.png"), await page.screenshot({ animations: "disabled" }));
+    if (takeShots) {
+      mkdirSync(shotsDir, { recursive: true });
+      writeFileSync(join(shotsDir, "queue-dialog-menu.png"), await page.screenshot({ animations: "disabled" }));
+    }
 
     // Tapping the foreground toggle pins Kumo while inside #queueDialog.
     const save = page.waitForResponse((r) => r.url().includes("/api/rail-prefs") && r.request().method() === "PUT");
@@ -856,6 +858,93 @@ try {
     assert.equal(caseB.chatOpen, false, "chat dialog does NOT dual-open after 500ms long-press");
     assert.deepEqual(errors, [], "no page errors in P10");
     pass("P10", "[P1-3] Android 400ms touch contextmenu does not bypass 500ms threshold and 500ms long-press suppresses post-release click");
+    await ctx.close();
+  }
+
+  // P11 [R2 P1-1 / P1-2]: Real touch scrim tap prevents ghost-click tap-through on main screen & #queueDialog,
+  // and window.__swipedeckAndroidCanClose() returns true while pin menu is open and false after closing.
+  {
+    await setPinsViaApi([]);
+    const errors: string[] = [];
+    const ctx = await newContext(browser);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(10_000);
+    watch(page, errors);
+    const cdp = await ctx.newCDPSession(page);
+    await load(page, "?theme=standard&mode=dark");
+
+    const touchTap = async (p: { x: number; y: number }) => {
+      await touch(cdp, "touchStart", p.x, p.y);
+      await sleep(45);
+      await touch(cdp, "touchEnd");
+      await sleep(160);
+    };
+    const androidCanClose = () =>
+      page.evaluate(() => (window as Window & { __swipedeckAndroidCanClose?: () => boolean }).__swipedeckAndroidCanClose?.() ?? null);
+
+    // 1. Main screen: open pin menu on Kumo -> verify __swipedeckAndroidCanClose() === true -> wait 450ms ->
+    //    real-touch scrim directly over #openSettings -> menu closes, Settings does NOT open, __swipedeckAndroidCanClose() === false.
+    assert.equal(await androidCanClose(), false, "__swipedeckAndroidCanClose is false at rest");
+    await longPress(page, cdp, "Kumo", 580);
+    await page.waitForSelector('[data-testid="rail-pin-menu"]');
+    assert.equal(await androidCanClose(), true, "__swipedeckAndroidCanClose is true while pin menu is open");
+    await sleep(450);
+
+    const settingsPos = await centerOf(page, "#openSettings");
+    await touchTap(settingsPos);
+    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, "scrim tap closes pin menu");
+    assert.equal(await page.evaluate(() => document.getElementById("settingsBackdrop")!.hidden), true, "scrim tap over #openSettings does not open Settings");
+    assert.equal(await androidCanClose(), false, "__swipedeckAndroidCanClose returns false after pin menu closes");
+
+    // 2. Main screen: open pin menu on Kumo -> wait 450ms -> real-touch scrim directly over another rail bot (Sora) ->
+    //    menu closes and Sora's chat dialog does NOT open.
+    await longPress(page, cdp, "Kumo", 580);
+    await page.waitForSelector('[data-testid="rail-pin-menu"]');
+    await sleep(450);
+
+    const soraPos = await centerOf(page, '#ledbar button.led[data-bot="Sora"]');
+    await touchTap(soraPos);
+    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, "scrim tap over Sora closes pin menu");
+    assert.equal(await chatOpen(page), false, "scrim tap over Sora does not open Sora chat");
+
+    // Subsequent deliberate tap still works cleanly (swallow guard disarmed after the ghost click).
+    await touchTap(settingsPos);
+    assert.equal(await page.evaluate(() => document.getElementById("settingsBackdrop")!.hidden), false, "next deliberate tap opens Settings");
+    await page.locator("#settingsClose").click();
+    await page.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
+    // 3. Inside mobile #queueDialog: open pin menu -> real-touch scrim over .nav-row and over #queueClose ->
+    //    only pin menu closes; #queueDialog stays open and active card stays unchanged.
+    const cardBefore = await page.evaluate(() => document.getElementById("cardTitle")?.textContent?.trim() ?? "");
+    await page.locator("#openQueue").click();
+    await page.waitForFunction(() => (document.getElementById("queueDialog") as HTMLDialogElement).open);
+    await page.waitForSelector('#queueDialog #ledbar button.led[data-bot="Kumo"]');
+    await page.waitForSelector("#queueDialog #queueItems button.nav-row");
+    await sleep(200);
+
+    await longPress(page, cdp, "Kumo", 580);
+    await page.waitForSelector('[data-testid="rail-pin-menu"]');
+    await sleep(450);
+    const navRowPos = await page.evaluate(() => {
+      const r = document.querySelector<HTMLElement>("#queueDialog #queueItems button.nav-row")!.getBoundingClientRect();
+      // Pick the far right end of the row so it sits outside the pin menu card over the scrim.
+      return { x: r.right - 16, y: r.top + r.height / 2 };
+    });
+    await touchTap(navRowPos);
+    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, "scrim tap over .nav-row closes pin menu");
+    assert.equal(await page.evaluate(() => (document.getElementById("queueDialog") as HTMLDialogElement).open), true, "scrim tap over .nav-row keeps #queueDialog open");
+    assert.equal(await page.evaluate(() => document.getElementById("cardTitle")?.textContent?.trim() ?? ""), cardBefore, "backing card unchanged after scrim tap over .nav-row");
+
+    await longPress(page, cdp, "Kumo", 580);
+    await page.waitForSelector('[data-testid="rail-pin-menu"]');
+    await sleep(450);
+    const closePos = await centerOf(page, "#queueClose");
+    await touchTap(closePos);
+    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, "scrim tap over #queueClose closes pin menu");
+    assert.equal(await page.evaluate(() => (document.getElementById("queueDialog") as HTMLDialogElement).open), true, "scrim tap over #queueClose keeps #queueDialog open");
+
+    assert.deepEqual(errors, [], "no page errors in P11");
+    pass("P11", "[R2 P1-1/P1-2] real-touch scrim dismissal blocks ghost-click tap-through (main & #queueDialog) and __swipedeckAndroidCanClose tracks pin menu");
     await ctx.close();
   }
 

@@ -155,7 +155,7 @@ function reloadSafe(): boolean {
   // the initial document and queue are settled before consuming the marker.
   if (document.readyState !== "complete" || busy || pointerPressed || loading) return false;
   if (document.querySelector("dialog[open]") || conversations.hasUnsent()) return false;
-  if (sheetOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen()) return false;
+  if (sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen()) return false;
   // Inside the undo window, being sent, or being verified after a lost response (never reload then).
   if (undoQ.activeCount() > 0 || deferredRejections.length > 0) return false;
   for (const [id, ui] of uiByCard) {
@@ -513,7 +513,7 @@ function enqueueRejection(r: DeferredRejection): void {
   deferredRejections.push(r);
 }
 
-const sheetsIdle = (): boolean => !sheetOpen() && !drawer.isOpen && !navigation.isOpen();
+const sheetsIdle = (): boolean => !sheetOpen() && !railPinMenuOpen() && !drawer.isOpen && !navigation.isOpen();
 
 /** Opens the next refused draft locked on its original target (stale state), only when nothing is open. */
 function surfaceNextRejection(): void {
@@ -917,7 +917,7 @@ const origBackdrop = initOriginalSheet(sourceSelection);
 const evidence = initEvidence(cardAction);
 const reader = initReader({
   current: () => state.current(),
-  blocked: () => busy || pointerPressed || sheetOpen() || fs.isOpen || drawer.isOpen || navigation.isOpen(),
+  blocked: () => busy || pointerPressed || sheetOpen() || railPinMenuOpen() || fs.isOpen || drawer.isOpen || navigation.isOpen(),
   navigate: navigateCard,
   original: openOriginal,
   selection: sourceSelection,
@@ -1717,7 +1717,7 @@ function toggleMultiRow(idx: number): void {
 }
 
 (window as Window & { __swipedeckAndroidCanClose?: () => boolean }).__swipedeckAndroidCanClose = () =>
-  !!document.querySelector("dialog[open]") || sheetOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen();
+  !!document.querySelector("dialog[open]") || sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen();
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
@@ -1761,7 +1761,7 @@ window.addEventListener("online", () => {
 // Opening only moves the view. It never answers or sends anything.
 // ---------------------------------------------------------------------------
 function deepLinkBlocked(): boolean {
-  if (busy || pointerPressed || holdInProgress() || drawer.isOpen || fs.isOpen || sheetOpen() || navigation.isOpen()) return true;
+  if (busy || pointerPressed || holdInProgress() || drawer.isOpen || fs.isOpen || sheetOpen() || railPinMenuOpen() || navigation.isOpen()) return true;
   if (document.querySelector("dialog[open]")) return true;
   const card = state.current();
   const ui = card ? uiByCard.get(card.id) : undefined;
@@ -1820,6 +1820,7 @@ bindLifecycle({
     if (busy || pointerPressed || drawer.isOpen || fs.isOpen || document.querySelector("dialog[open]")) return;
     if (!settingsBackdrop.hidden && !document.body.classList.contains("sheet-open")) closeSettings();
     if (sheetOpen()) return;
+    if (railPinMenuOpen()) closeRailPinMenu(false);
     if (navigation.isOpen()) navigation.close();
     if (state.filterBot) applyBotFilter(null);
   },
