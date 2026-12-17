@@ -851,10 +851,16 @@ try {
 
     // F10: replying state belongs to one channel.
     await replyTo(page, M1);
-    await page.selectOption("#agentChannel", C2);
+    await page.locator("#agentDestBtn").click();
+    await page.waitForSelector("#agentSessionSheet[open]");
+    await page.locator(`#agentSessionSheet [data-testid="session-row"][data-channel-key="${C2}"]`).click();
+    await page.waitForSelector("#agentSessionSheet", { state: "hidden" });
     await page.locator('#agentFeed .thread-line[data-msg-id="c2-agent-0001"]').waitFor();
     assert.equal(await page.evaluate(() => document.getElementById("agentReplyBar")!.hidden), true, "F10 C2");
-    await page.selectOption("#agentChannel", C1);
+    await page.locator("#agentDestBtn").click();
+    await page.waitForSelector("#agentSessionSheet[open]");
+    await page.locator(`#agentSessionSheet [data-testid="session-row"][data-channel-key="${C1}"]`).click();
+    await page.waitForSelector("#agentSessionSheet", { state: "hidden" });
     await page.locator(rowSel(M1)).waitFor();
     assert.equal(await page.evaluate(() => document.getElementById("agentReplyBar")!.hidden), false, "F10 C1");
     pass("F10");

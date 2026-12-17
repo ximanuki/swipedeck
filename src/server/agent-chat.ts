@@ -1,6 +1,7 @@
 import {
   isOrcaResumePrompt,
   matchesMessagePreview,
+  normPreview,
   PREVIEW_ASKED_MAX,
   saidShownIn,
   type AgentThread,
@@ -150,7 +151,7 @@ export class AgentChat {
     // Keep old sessions readable, but closed sessions cannot be used as destinations.
     for (const row of this.log.forAgent(agent)) {
       if (!routes.some(r => r.channel.key === row.channel)) {
-        routes.push({channel:{key:row.channel,source:row.source,title:row.title,state:"offline"}});
+        routes.push({channel:{key:row.channel,source:row.source,title:row.title,state:"offline",closed:true}});
       }
     }
     const available = routes.filter(r => !source || r.channel.source === source);
@@ -262,7 +263,39 @@ export class AgentChat {
       }
     }
     const history = this.registry.historyItems(100,agent,source).map(this.withReceipt);
-    return {ok:true,agent,channels:available.map(r => r.channel),selected,messages,history,recent,...(working ? { working: true } : {}),unavailable};
+    const enrichedChannels = available.map((r) => {
+      const ch = { ...r.channel };
+      const rows = this.log.forChannel(ch.key);
+      if (rows.length) {
+        let newest = rows[0]!;
+        let newestAt = Math.max(newest.at, newest.placedAt ?? 0);
+        let hasAcceptedOwner = false;
+        for (const row of rows) {
+          const rowAt = Math.max(row.at, row.placedAt ?? 0);
+          if (rowAt >= newestAt) {
+            newest = row;
+            newestAt = rowAt;
+          }
+          if (row.role === "owner" && row.status === "accepted") hasAcceptedOwner = true;
+        }
+        if (newestAt > 0 && (ch.lastActivityAt === undefined || newestAt >= ch.lastActivityAt)) {
+          ch.lastActivityAt = newestAt;
+          const textSnip = normPreview(localMediaToWords(newest.text), 140);
+          const attSnip = !textSnip && newest.attachments?.length ? normPreview(newest.attachments[0]!.name, 80) : "";
+          const snip = textSnip || attSnip;
+          if (snip) ch.lastSnippet = snip;
+        }
+        if (ch.key !== selected && ch.state === "open" && ch.source === "orca" && hasAcceptedOwner) {
+          ch.working = true;
+        }
+      }
+      if (ch.key === selected) {
+        if (working) ch.working = true;
+        else if (choice?.chatId && this.orca) delete ch.working;
+      }
+      return ch;
+    });
+    return {ok:true,agent,channels:enrichedChannels,selected,messages,history,recent,...(working ? { working: true } : {}),unavailable};
   }
 
   /**

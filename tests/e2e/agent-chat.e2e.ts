@@ -67,18 +67,27 @@ try {
     await hit("#card .bot-av-card");
     await p.locator("#agentDraft:visible").waitFor();
     assert.equal(await p.locator("#agentName").textContent(),ch.agent);
-    const selected=await p.locator("#agentChannel").inputValue();
-    const items=await p.locator("#agentChannel option").allTextContents();
+    const selected=await p.locator("#agentDestBtn").getAttribute("data-channel-key") ?? "";
+    assert.ok(selected, "expected selected channel key on destination pill");
+    await hit("#agentDestBtn");
+    await p.waitForSelector("#agentSessionSheet[open]");
+    const items=await p.locator("#agentSessionSheet [data-testid=session-row] .cs-title").allTextContents();
     assert.equal(new Set(items).size,2,"even identical session names must be distinguishable");
+    await hit("#agentSessionSheetClose");
+    await p.waitForSelector("#agentSessionSheet",{state:"hidden"});
     const input=p.locator("#agentDraft");
     const message="画面を見せて。<b>文字</b>\n先に確認します。 "+width;
     await input.fill(message);
-    const other=await p.locator("#agentChannel option").evaluateAll((els,k)=>
-      els.map(e=>(e as HTMLOptionElement).value).find(v=>v!==k)!,selected);
-    await p.locator("#agentChannel").selectOption(other);
+    await hit("#agentDestBtn");
+    await p.waitForSelector("#agentSessionSheet[open]");
+    await hit("#agentSessionSheet [data-testid=session-row]:not(.is-current)");
+    await p.waitForSelector("#agentSessionSheet",{state:"hidden"});
     await p.locator("#agentDraft:visible").waitFor();
     assert.equal(await input.inputValue(),"");
-    await p.locator("#agentChannel").selectOption(selected);
+    await hit("#agentDestBtn");
+    await p.waitForSelector("#agentSessionSheet[open]");
+    await hit(`#agentSessionSheet [data-testid=session-row][data-channel-key="${selected}"]`);
+    await p.waitForSelector("#agentSessionSheet",{state:"hidden"});
     await p.waitForFunction(()=>!!(document.querySelector("#agentDraft") as HTMLTextAreaElement)?.value);
     assert.equal(await input.inputValue(),message);
     await hit("#agentHistory");
@@ -285,12 +294,10 @@ try {
     assert.equal(await p.locator("#agentFeed .thread-recent").count(), 0, "thread-recent must stay deduplicated after reload");
 
     // Switch to Home chat -> zero cross-chat bleed.
-    const selectedKey = await p.locator("#agentChannel").inputValue();
-    const otherKey = await p.locator("#agentChannel option").evaluateAll(
-      (els, k) => els.map((e) => (e as HTMLOptionElement).value).find((v) => v !== k)!,
-      selectedKey,
-    );
-    await p.locator("#agentChannel").selectOption(otherKey);
+    await hit("#agentDestBtn");
+    await p.waitForSelector("#agentSessionSheet[open]");
+    await hit("#agentSessionSheet [data-testid=session-row]:not(.is-current)");
+    await p.waitForSelector("#agentSessionSheet", { state: "hidden" });
     await p.waitForFunction(() => !document.querySelector("#agentFeed")?.textContent?.includes("モバイル余白"));
     assert.equal(await p.locator("#agentFeed .thread-line").count(), 0, "other chat must not inherit side chat bubbles");
 

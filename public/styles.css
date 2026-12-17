@@ -17706,3 +17706,875 @@ html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-re
 html:is([data-design="eight"], [data-design="terminal"]) body .hm-thumb {
   border-radius: 0;
 }
+/* =========================================================================
+   CONVERSATION SWITCHER — OPTION 1 + DESTINATION BAR (Item #446)
+   - Destination bar directly above #agentInput: 2-line destination pill
+     ("送信先" [+ "· 作業中"] / short title + chevron) + optional right-side
+     "新着の会話 N →" 1-tap jump button (hidden when 0 other unread convs).
+   - Opaque bottom sheet (#agentSessionSheet) with Home pinned at top,
+     remaining open sessions newest-first, unread dot + count, working ring,
+     selected left accent bar, optional collapsible "閉じた会話", and
+     long-press / contextmenu full original title popover.
+   - "ここから新着 N件" divider inside #agentFeed on unread arrival.
+   - Apple continuous corners (corner-shape), 0px sharp on 8-Bit & Terminal,
+     >= 44px tap targets, -webkit-tap-highlight-color: transparent,
+     0px horizontal overflow (360/393/412/1440px), WCAG AA >= 4.5:1 across
+     all 12 color presets and every legacy data-design theme.
+   ========================================================================= */
+
+:root {
+  --cs-face: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
+  --cs-accent: var(--selected-accent-bar, var(--cta-bg));
+  --cs-accent-ink: var(--cta-ink);
+  --cs-edge: color-mix(in srgb, var(--ink-primary) 12%, transparent);
+  --cs-low: color-mix(in srgb, var(--ink-primary) 6%, transparent);
+  --cs-ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+/* Theme-specific AA accent overrides for legacy data-design themes where --cta-bg / --selected-accent-bar differ */
+html[data-design="night"] {
+  --cs-accent: #A6F3FA;
+  --cs-accent-ink: #071720;
+}
+html[data-design="marine"] {
+  --cs-accent: #A4DAFF;
+  --cs-accent-ink: #0D1B2A;
+}
+html[data-design="stack"] {
+  --cs-accent: #006694;
+  --cs-accent-ink: #FFFFFF;
+}
+html[data-design="onair"] {
+  --cs-accent: #0B46B8;
+  --cs-accent-ink: #FFFFFC;
+}
+html[data-design="sky"] {
+  --cs-accent: #FFFFFF;
+  --cs-accent-ink: #132F48;
+}
+html[data-design="sky"] #agentDialog .cs-dest-pill {
+  background: color-mix(in srgb, var(--sheet-bg) 56%, transparent);
+}
+html[data-design="sky"] #agentDialog .cs-next {
+  background: var(--sheet-bg);
+}
+html[data-design="eight"],
+html[data-design="terminal"] {
+  --cs-accent: var(--cta-bg);
+  --cs-accent-ink: var(--cta-ink);
+}
+
+/* Clean header name row (old header switcher removed; sync badge stays quiet inline) */
+#agentDialog .thread-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#agentDialog .thread-name-row h2 {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+:where(#agentSessionSheet, #agentSessionSheet *, #agentDestBar, #agentDestBar *) {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+:where(#agentSessionSheet button, #agentDestBar button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+/* -------------------------------------------------------------------------
+   1. Destination Bar directly above #agentInput
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-editor:has(> .cs-dest:not([hidden])) {
+  padding-top: 7px;
+}
+
+#agentDialog .cs-dest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+#agentDialog .cs-dest[hidden] {
+  display: none;
+}
+
+#agentDialog .cs-dest-pill {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 6px 12px 6px 16px;
+  border-radius: calc(18px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--cs-low);
+  color: var(--ink-primary);
+  font-family: var(--cs-face);
+  transition: background-color 140ms var(--cs-ease);
+}
+
+#agentDialog .cs-dest-pill:active {
+  background: color-mix(in srgb, var(--ink-primary) 11%, transparent);
+}
+
+#agentDialog .cs-dest-pill .line-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .cs-dcol {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+#agentDialog .cs-dcol .cs-to {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 1.3;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#agentDialog .cs-dot-sep {
+  margin: 0 5px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+#agentDialog .cs-work-s {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--cs-accent);
+}
+
+#agentDialog .cs-state-s {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .cs-dcol .cs-dn {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink-primary);
+}
+
+#agentDialog .cs-dtag {
+  font: 600 11px/1 var(--font-mono);
+  color: var(--ink-secondary);
+  margin-right: 6px;
+}
+
+#agentDialog .cs-next {
+  position: relative;
+  margin-left: auto;
+  flex: none;
+  min-height: 50px;
+  max-width: 52%;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 13px;
+  border-radius: calc(18px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--cs-accent) 13%, var(--chat-bg));
+  color: var(--cs-accent);
+  font-family: var(--cs-face);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color 140ms var(--cs-ease);
+}
+
+#agentDialog .cs-next[hidden] {
+  display: none;
+}
+
+#agentDialog .cs-next:active {
+  background: color-mix(in srgb, var(--cs-accent) 20%, var(--chat-bg));
+}
+
+#agentDialog .cs-next .line-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+#agentDialog .cs-count,
+#agentSessionSheet .cs-count {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  display: inline-grid;
+  place-items: center;
+  font: 700 10.5px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  background: var(--cs-accent);
+  color: var(--cs-accent-ink);
+}
+
+#agentDialog .cs-dest-pill:focus-visible,
+#agentDialog .cs-next:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  #agentDialog .cs-dest-pill:hover {
+    background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  }
+  #agentDialog .cs-next:hover {
+    background: color-mix(in srgb, var(--cs-accent) 18%, var(--chat-bg));
+  }
+}
+
+/* -------------------------------------------------------------------------
+   2. Unread arrival divider inside #agentFeed ("ここから新着 N件")
+   ------------------------------------------------------------------------- */
+#agentDialog .cs-newline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--cs-accent);
+  font: 650 11.5px/1.2 var(--font-ui);
+  align-self: stretch;
+  width: auto;
+  max-width: none;
+  padding: 2px 0;
+}
+
+#agentDialog .cs-newline::before,
+#agentDialog .cs-newline::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--cs-accent) 45%, transparent);
+}
+
+/* -------------------------------------------------------------------------
+   3. Opaque Bottom Sheet (#agentSessionSheet)
+   ------------------------------------------------------------------------- */
+dialog#agentSessionSheet.cs-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: min(100%, 520px);
+  max-width: 100%;
+  max-height: calc(100dvh - max(104px, env(safe-area-inset-top) + 48px));
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--cs-edge);
+  border-bottom: 0;
+  border-radius: calc(26px * var(--corner-k, 1)) calc(26px * var(--corner-k, 1)) 0 0;
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--ink-primary);
+  font: 500 13px/1.5 var(--cs-face);
+  box-shadow: 0 -10px 60px rgb(0 0 0 / 24%);
+}
+
+dialog#agentSessionSheet.cs-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog#agentSessionSheet.cs-sheet::backdrop {
+  background: rgb(0 5 10 / 44%);
+}
+
+html[data-mode="dark"] dialog#agentSessionSheet.cs-sheet::backdrop,
+html[data-surface="dark"] dialog#agentSessionSheet.cs-sheet::backdrop {
+  background: rgb(0 3 8 / 62%);
+}
+
+@media (min-width: 900px) {
+  dialog#agentSessionSheet.cs-sheet {
+    inset: auto 22px 24px auto;
+    margin: 0;
+    width: 415px;
+    max-height: min(620px, calc(100dvh - 80px));
+    border-bottom: 1px solid var(--cs-edge);
+    border-radius: calc(22px * var(--corner-k, 1));
+    box-shadow: 0 18px 64px rgb(0 0 0 / 28%);
+  }
+}
+
+#agentSessionSheet .cs-grab {
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--border-strong);
+  margin: 8px auto 0;
+  flex: none;
+  opacity: 0.72;
+}
+
+#agentSessionSheet .cs-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 6px 20px;
+  flex: none;
+}
+
+#agentSessionSheet .cs-head-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+#agentSessionSheet .cs-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-head p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#agentSessionSheet .cs-x {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-secondary);
+  border-radius: 50%;
+  flex: none;
+}
+
+#agentSessionSheet .cs-x .line-icon {
+  width: 20px;
+  height: 20px;
+}
+
+#agentSessionSheet .cs-x:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 1px;
+}
+
+#agentSessionSheet .cs-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 2px 10px max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#agentSessionSheet .cs-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+  padding: 10px 12px 4px;
+  display: flex;
+  justify-content: space-between;
+}
+
+/* Conversation row */
+#agentSessionSheet .cs-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 0 8px;
+  align-items: start;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px 8px 13px;
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  transition: background-color 160ms var(--cs-ease);
+}
+
+#agentSessionSheet .cs-row + .cs-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 39px;
+  right: 12px;
+  height: 1px;
+  background: var(--cs-edge);
+}
+
+#agentSessionSheet .cs-row.is-current + .cs-row::before,
+#agentSessionSheet .cs-row.is-current::before {
+  opacity: 0;
+}
+
+#agentSessionSheet .cs-row:active {
+  background: var(--cs-low);
+}
+
+#agentSessionSheet .cs-row:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: -2px;
+}
+
+#agentSessionSheet .cs-row.is-current {
+  background: color-mix(in srgb, var(--cs-accent) 13%, var(--sheet-bg));
+}
+
+#agentSessionSheet .cs-row.is-current::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 15px;
+  bottom: 15px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--cs-accent);
+}
+
+#agentSessionSheet .cs-sig {
+  width: 18px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+}
+
+#agentSessionSheet .cs-sig i {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  corner-shape: round;
+}
+
+#agentSessionSheet .cs-sig .dot {
+  background: var(--cs-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cs-accent) 22%, transparent);
+}
+
+#agentSessionSheet .cs-sig .ring {
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, var(--cs-accent) 30%, transparent);
+  border-top-color: var(--cs-accent);
+  background: none;
+  animation: cs-ring-spin 0.9s linear infinite;
+}
+
+@keyframes cs-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+#agentSessionSheet .cs-sig .home {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-secondary);
+}
+
+#agentSessionSheet .cs-row.is-unread .cs-sig .home {
+  color: var(--cs-accent);
+}
+
+#agentSessionSheet .cs-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#agentSessionSheet .cs-l1 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+#agentSessionSheet .cs-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-row.is-unread .cs-title,
+#agentSessionSheet .cs-row.is-current .cs-title {
+  font-weight: 700;
+}
+
+#agentSessionSheet .cs-time {
+  flex: none;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+#agentSessionSheet .cs-row.is-unread .cs-time {
+  color: var(--cs-accent);
+  font-weight: 650;
+}
+
+#agentSessionSheet .cs-l2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+#agentSessionSheet .cs-snip {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#agentSessionSheet .cs-tag {
+  flex: none;
+  font: 600 10.5px/1 var(--font-mono);
+  letter-spacing: 0.02em;
+  color: var(--ink-secondary);
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--cs-low);
+}
+
+#agentSessionSheet .cs-work {
+  flex: none;
+  color: var(--cs-accent);
+  font-weight: 650;
+}
+
+#agentSessionSheet .cs-state {
+  flex: none;
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+#agentSessionSheet .cs-row.is-closed .cs-title {
+  color: var(--ink-secondary);
+}
+
+/* Closed conversations collapsible section */
+#agentSessionSheet .cs-closed {
+  margin-top: 8px;
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 10px;
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--cs-low);
+}
+
+#agentSessionSheet .cs-closed:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: -2px;
+}
+
+#agentSessionSheet .cs-closed .line-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+#agentSessionSheet .cs-closed .cs-n {
+  color: var(--ink-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#agentSessionSheet .cs-closed .cs-chev {
+  margin-left: auto;
+  transition: transform 160ms var(--cs-ease);
+}
+
+#agentSessionSheet .cs-closed[aria-expanded="true"] .cs-chev {
+  transform: rotate(180deg);
+}
+
+#agentSessionSheet .cs-closed-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+
+#agentSessionSheet .cs-closed-list[hidden] {
+  display: none;
+}
+
+/* Long-press / contextmenu full original title popover */
+#agentSessionSheet .cs-dim {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: rgb(0 5 10 / 52%);
+}
+
+#agentSessionSheet .cs-row.is-pressed {
+  z-index: 5;
+  background: color-mix(in srgb, var(--sheet-bg) 88%, var(--ink-primary));
+  transform: scale(0.985);
+}
+
+#agentSessionSheet .cs-row.is-pressed::before,
+#agentSessionSheet .cs-row.is-pressed + .cs-row::before {
+  opacity: 0;
+}
+
+#agentSessionSheet .cs-pop {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  z-index: 6;
+  padding: 14px 14px 10px 16px;
+  border-radius: calc(16px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 34%);
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-pop small {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+#agentSessionSheet .cs-pop p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-pop-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+#agentSessionSheet .cs-pop-acts button {
+  min-height: 44px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--cs-low);
+}
+
+#agentSessionSheet .cs-pop-acts button:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+
+#agentSessionSheet .cs-pop-acts .line-icon {
+  width: 16px;
+  height: 16px;
+}
+
+#agentSessionSheet .cs-pop-acts .is-main {
+  color: var(--cs-accent);
+  background: color-mix(in srgb, var(--cs-accent) 14%, var(--sheet-bg));
+}
+
+@media (hover: hover) {
+  #agentSessionSheet .cs-row:not(.is-current):hover {
+    background: var(--cs-low);
+  }
+  #agentSessionSheet .cs-x:hover {
+    background: var(--cs-low);
+    color: var(--ink-primary);
+  }
+  #agentSessionSheet .cs-closed:hover {
+    background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  }
+}
+
+/* Compact 360px screens: keep 0px horizontal overflow */
+@media (max-width: 360px) {
+  #agentDialog .cs-dest-pill {
+    padding: 6px 10px 6px 12px;
+    gap: 5px;
+  }
+  #agentDialog .cs-next {
+    padding: 0 8px 0 10px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  #agentSessionSheet .cs-head {
+    padding: 8px 6px 6px 16px;
+  }
+}
+
+/* Short landscape phones (e.g. 852x390): keep generous feed height while preserving 44px tap tracks */
+@media (max-width: 899px) and (max-height: 450px) {
+  #agentDialog {
+    height: min(96dvh, calc(var(--viewport, 100dvh) - max(12px, env(safe-area-inset-top) + 4px)));
+  }
+  #agentDialog .thread-editor {
+    padding: 5px 12px max(8px, env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+  #agentDialog .cs-dest {
+    padding: 0;
+  }
+  #agentDialog .cs-dest-pill {
+    min-height: 36px;
+    padding: 2px 10px 2px 12px;
+    border-radius: calc(14px * var(--corner-k, 1));
+  }
+  #agentDialog .cs-dest-pill::after,
+  #agentDialog .cs-next::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+  #agentDialog .cs-dcol {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+  }
+  #agentDialog .cs-dcol .cs-to {
+    flex: none;
+  }
+  #agentDialog .cs-dcol .cs-dn {
+    font-size: 12.5px;
+  }
+  #agentDialog .cs-next {
+    min-height: 36px;
+    padding: 0 8px 0 10px;
+    border-radius: calc(14px * var(--corner-k, 1));
+    font-size: 12px;
+  }
+}
+
+/* Sharp 0px corners on 8-Bit & Terminal retro themes */
+html:is([data-design="eight"], [data-design="terminal"]) :is(
+  #agentDialog .cs-dest-pill,
+  #agentDialog .cs-next,
+  #agentDialog .cs-count,
+  dialog#agentSessionSheet.cs-sheet,
+  #agentSessionSheet .cs-grab,
+  #agentSessionSheet .cs-x,
+  #agentSessionSheet .cs-row,
+  #agentSessionSheet .cs-row::after,
+  #agentSessionSheet .cs-sig i,
+  #agentSessionSheet .cs-tag,
+  #agentSessionSheet .cs-count,
+  #agentSessionSheet .cs-closed,
+  #agentSessionSheet .cs-pop,
+  #agentSessionSheet .cs-pop-acts button
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Entrance & reduced motion compliance */
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) dialog#agentSessionSheet.cs-sheet[open] {
+    animation: cs-sheet-rise 260ms var(--cs-ease);
+  }
+  body:not([data-user-motion="off"]) dialog#agentSessionSheet.cs-sheet[open]::backdrop {
+    animation: agent-veiling 220ms ease-out;
+  }
+}
+
+@keyframes cs-sheet-rise {
+  from {
+    opacity: 0.5;
+    transform: translateY(20px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agentDialog,
+  dialog#agentSessionSheet.cs-sheet {
+    transition: none !important;
+  }
+  #agentSessionSheet .cs-sig .ring,
+  dialog#agentSessionSheet.cs-sheet[open],
+  dialog#agentSessionSheet.cs-sheet[open]::backdrop {
+    animation: none !important;
+  }
+  #agentSessionSheet :is(.cs-row, .cs-closed .cs-chev),
+  #agentDialog :is(.cs-dest-pill, .cs-next) {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] #agentSessionSheet .cs-sig .ring,
+body[data-user-motion="off"] dialog#agentSessionSheet.cs-sheet[open],
+body[data-user-motion="off"] dialog#agentSessionSheet.cs-sheet[open]::backdrop {
+  animation: none !important;
+}
+
+body[data-user-motion="off"] #agentSessionSheet :is(.cs-row, .cs-closed .cs-chev),
+body[data-user-motion="off"] #agentDialog :is(.cs-dest-pill, .cs-next) {
+  transition: none;
+}

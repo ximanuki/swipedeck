@@ -45,6 +45,14 @@ export interface ChatChannel {
   title: string;
   state: "open" | "paused" | "offline";
   home?: boolean;
+  /** Latest activity timestamp (epoch ms), used for newest-first ordering and relative time display. */
+  lastActivityAt?: number;
+  /** Single-line path-free summary of the latest interaction in this channel. */
+  lastSnippet?: string;
+  /** True when this channel is actively generating a reply. */
+  working?: boolean;
+  /** True when the conversation is closed/archived (read-only). */
+  closed?: boolean;
 }
 export interface ChatQuery {
   agent: string;
