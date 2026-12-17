@@ -19,11 +19,13 @@ import {
   type ChatUnreadRow,
   type ChatUnreadSummary,
 } from "../shared/chat-unread";
+import { clipNotifyText } from "../shared/notify";
 import type { OrcaChats } from "./agent-channels";
 import { DispatchError } from "./card-core";
 import type { ChatLog } from "./chat-log";
 import { writeFileAtomic } from "./inbox";
 import { checkStatePath } from "./security";
+import { stripMarkdownToPlainText } from "./summary";
 
 export const DEFAULT_UNREAD_SYNC_COOLDOWN_MS = 2_500;
 const MAX_FUTURE_READ_AT_SKEW_MS = 86_400_000;
@@ -149,7 +151,16 @@ export class ChatUnreadService {
   }
 
   summary(): ChatUnreadSummary {
-    return computeChatUnread(this.log.all(), this.readStore.snapshot());
+    const rows = this.log.all();
+    const summary = computeChatUnread(rows, this.readStore.snapshot());
+    for (const row of rows) {
+      const entry = summary.byChannel[row.channel];
+      if (!entry || row.role !== "agent" || row.at !== entry.latestAt) continue;
+      const excerpt = clipNotifyText(stripMarkdownToPlainText(row.text));
+      if (excerpt) entry.excerpt = excerpt;
+      else delete entry.excerpt;
+    }
+    return summary;
   }
 
   signature(): string {
