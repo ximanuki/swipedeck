@@ -24,7 +24,7 @@ import { REQUEST_ID_RE } from "../../shared/types";
 import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, HistoryRecord, OutcomeResponse } from "../../shared/types";
 import { OutcomeStore } from "../outcome-store";
 import { readExpectedTarget, verifyTarget } from "../target-guard";
-import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
+import type { ClarifyOutcome, FingerprintOptions, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
 
 /** Summary of a decision for the history: the chosen labels (and the note). */
 export function decisionSummary(card: Card | null, p: DecisionPayload): string {
@@ -124,13 +124,16 @@ export class ProviderRegistry {
     return this.active.some((p) => typeof p.fingerprint === "function");
   }
 
-  /** Combined fingerprint of the polled sources (a failing source contributes its error state). */
-  async fingerprint(): Promise<string> {
+  /**
+   * Combined fingerprint of the polled sources (a failing source contributes its error state).
+   * `light`: background-only poll (no stream open) that skips data only the open page shows.
+   */
+  async fingerprint(opts?: FingerprintOptions): Promise<string> {
     const parts: string[] = [];
     for (const p of this.active) {
       if (!p.fingerprint) continue;
       try {
-        parts.push(`${p.id}=${await p.fingerprint()}`);
+        parts.push(`${p.id}=${await p.fingerprint(opts)}`);
       } catch {
         parts.push(`${p.id}=error`);
       }

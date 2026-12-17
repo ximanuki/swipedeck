@@ -435,7 +435,8 @@ describe("Orca entrance", () => {
   test("a held question does not reach phone notifications; the fixed one does", async () => {
     const w = orcaWorld();
     const heard: string[][] = [];
-    w.adapter.onPendingSnapshot = (ids) => void heard.push([...(ids.get("DemoBot") ?? [])]);
+    // #411 PR2: the notification hub's observer receives pending cards; `key` is [item, ask event id].
+    w.adapter.onPendingCards = (snapshot) => void heard.push((snapshot.get("DemoBot") ?? []).map((c) => c.key));
     w.ask("保存先はどれにしますか?", bare);
     await w.adapter.fingerprint();
     await w.adapter.gateSettled();

@@ -21,6 +21,11 @@ export interface ProviderQueue {
 }
 
 /** What changed, for the live stream (`GET /api/events`). Never carries tokens or file paths. */
+/** Fingerprint poll options. `light`: background-only poll (#411), skips on-screen-only data. */
+export interface FingerprintOptions {
+  light?: boolean;
+}
+
 export type ProviderChangeEvent =
   | { type: "queue_changed"; source: ProviderId; reason?: string }
   | { type: "ask_created"; source: ProviderId; askId: string; cardId: string; agent: string; itemNumber: number; title: string }
@@ -57,7 +62,7 @@ export interface QueueProvider {
   /** Push notifications of changes (inbox). Returns the unsubscribe function. */
   onChange?(cb: (event: ProviderChangeEvent) => void): () => void;
   /** Cheap change detector polled while a live stream is open (Orca has no push channel). */
-  fingerprint?(): Promise<string>;
+  fingerprint?(opts?: FingerprintOptions): Promise<string>;
   /** The cached card behind an id, read before an answer is sent (history title / agent). */
   peekCard?(cardId: string): Card | null;
   /** Answers settled outside the registry's own log (the inbox store), newest first. */
