@@ -66,6 +66,7 @@ import { SnoozeStore, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
 import { updateToast, type Pending } from "./toast";
 import { realTimers, UndoQueue } from "./undo";
+import { SentGuard } from "./sent-guard";
 import { OutcomeVerifier, type VerifyEnd } from "./send-outcome";
 import { drawerElements, mergeNote, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
@@ -348,11 +349,16 @@ async function refreshSummary(force = false): Promise<void> {
   }
 }
 
+/** Answered cards a queue list that left before the send was confirmed must not bring back (#442). */
+const sentGuard = new SentGuard();
+
 const undoQ = new UndoQueue<Pending>({
   deliver: async (p, id) => {
     try {
       fx.sending(p.body.requestId);
       const res = await postAction(p.path, p.body);
+      // The entry stops counting as pending when this returns: guard the card before that happens.
+      sentGuard.confirmSent(p.entry.card.id);
       fx.settled(p.body.requestId, res.sent === true || res.sandbox === true ? "sent" : "failed");
       if (p.kind === "clarify") void loadLexicon();
       if (res && !res.sandbox && res.sent && !p.entry.card.practice) {
@@ -438,6 +444,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
   const who = { bot: p.body.botName, n: p.body.itemNumber };
   switch (end.kind) {
     case "sent":
+      sentGuard.confirmSent(p.entry.card.id);
       undoQ.settle(id, "sent");
       if (p.kind === "clarify") void loadLexicon();
       showMessage(t("send.confirmed", who), "ok", 3500);
@@ -1730,6 +1737,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     }
   }
   try {
+    const read = sentGuard.beginRead();
     const data = await fetchQueue();
     queueFailure = "";
     const previous = state.current();
@@ -1753,7 +1761,9 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     } else {
       const viewing = fs.isOpen ? state.current()?.id : undefined;
       const pending = undoQ.pendingCardIds();
-      const delta = state.sync(data.cards, data.bots, "live", data.errors, pending);
+      // A list that left before an answer was confirmed may still carry that card: never resurrect it.
+      const hidden = new Set([...pending, ...sentGuard.hiddenFor(read)]);
+      const delta = state.sync(data.cards, data.bots, "live", data.errors, hidden);
       added = delta.added;
       // Keep per-card UI (step, picks, note, draft, codeOpen) for cards still queued or inside the undo window.
       // Never drop the owner's words: a card locked in an open sheet, or one holding an unsent draft,
@@ -1774,6 +1784,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (delta.activeLeft) cancelActiveHold();
     }
     loaded = true;
+    sentGuard.applied(read);
     state.setSnoozedIds(snoozeStore.activeIds());
     scheduleSnoozeExpiry();
     void loadLexicon();
