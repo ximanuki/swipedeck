@@ -95,7 +95,8 @@ export async function startDesk(opts: { mode: Mode; port?: number; dir?: string;
     let desk: CodexDesk | undefined;
     const { server, app } = startServer({
       port: opts.port ?? 0, host: "127.0.0.1", allowedHosts: buildAllowedHosts(""), publicUrl: null,
-      liveEnabled: true, demoMode: false, demoShareEnabled: false, providers: "inbox",
+      // The dedicated desk (including its two previews) never shares the main inbox's devices.
+      liveEnabled: true, demoMode: false, demoShareEnabled: false, providers: "inbox", webPush: null,
       inboxToken: randomBytes(32).toString("base64url"), inboxStorePath, historyStorePath: null,
       lexiconPath: join(root, "words.md"), mediaPolicy: buildMediaPolicy({ home: homedir(), roots: [workspace] }),
       botAvatars: new BotAvatars({ botsDir: join(root, "no-bots"), assetsDir: join(root, "no-assets") }),

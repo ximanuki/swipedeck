@@ -1,7 +1,8 @@
 import {
+  isOrcaResumePrompt,
   matchesMessagePreview,
   PREVIEW_ASKED_MAX,
-  PREVIEW_SAID_MAX,
+  saidShownIn,
   type AgentThread,
   type ChatQuote,
   type ChatReceipt,
@@ -151,7 +152,13 @@ export class AgentChat {
     }
     let working = false;
     if (choice?.chatId && this.orca) {
-      try { ({ working } = await this.orca.sync(agent,choice,this.log)); }
+      // The bot's latest reply in no bubble yet may be a reply sync has not placed (one sent again
+      // after Orca mail cut in): let sync look for it in the journal.
+      const said = choice.recent?.said ?? "";
+      const known = this.log.forChannel(choice.channel.key);
+      const unseenSaid = said && !saidShownIn(known.map((r) => ({ text: r.wireText ?? r.text })), said) &&
+        !saidShownIn(known, said) ? said : undefined;
+      try { ({ working } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
       catch { /* The ledger and the agent's latest preview are still readable. */ }
     }
     const selected = choice?.channel.key;
@@ -161,6 +168,20 @@ export class AgentChat {
     if (recent) {
       const wireMessages = channelRows.map((r) => ({ text: r.wireText ?? r.text }));
       let safeAsked = recent.asked ?? "";
+      // Orca's automatic resume after a usage limit is nobody's words: show a muted line for it and
+      // the real prompt before it instead. If the owner sent that exact text here, it stays theirs.
+      let auto: "resume" | undefined;
+      // The journal decides (a `user` message with exactly Orca's prompt, after the last real one);
+      // when it is unreadable or holds no prompt, Orca's own `lastAsked` with that exact text does.
+      if (isOrcaResumePrompt(safeAsked) && !wireMessages.some((m) => isOrcaResumePrompt(m.text))) {
+        let state: Awaited<ReturnType<OrcaChats["resumeState"]>> = null;
+        if (choice?.chatId && this.orca) {
+          try { state = await this.orca.resumeState(choice.chatId); }
+          catch { /* The muted line alone still replaces the resume text. */ }
+        }
+        if (state?.latest !== "real") auto = "resume";
+        safeAsked = state?.asked ?? "";
+      }
       if (safeAsked) {
         if (matchesMessagePreview(wireMessages, safeAsked, PREVIEW_ASKED_MAX)) safeAsked = "";
         else {
@@ -170,19 +191,28 @@ export class AgentChat {
         }
       }
       let safeSaid = recent.said ?? "";
+      let saidCut = recent.saidCut === true;
       if (safeSaid) {
-        const matchedSaid =
-          matchesMessagePreview(wireMessages, safeSaid, PREVIEW_SAID_MAX) ||
-          matchesMessagePreview(messages, safeSaid, PREVIEW_SAID_MAX);
+        // Also hidden when it is the very reply sync placed last (a short last reply joined after an
+        // earlier one in the same bubble); the same words in some older bubble never hide it.
+        const matchedSaid = saidShownIn(wireMessages, safeSaid) || saidShownIn(messages, safeSaid) ||
+          (!!selected && !!this.orca?.saidPlaced(selected, safeSaid, recent.at));
         safeSaid = matchedSaid ? "" : stripLocalMediaPreviewNoise(safeSaid);
       }
-      if (!safeAsked && !safeSaid) {
+      // A preview at Orca's full length may still be a whole reply: the journal says whether Orca cut
+      // it (an unreadable journal keeps the length's guess).
+      if (safeSaid && saidCut && choice?.chatId && this.orca) {
+        try { if (await this.orca.saidWasCut(choice.chatId, recent.said ?? "", recent.at) === false) saidCut = false; }
+        catch { /* The length's guess stands. */ }
+      }
+      if (!safeAsked && !safeSaid && !auto) {
         recent = undefined;
       } else {
         recent = {
           ...(safeAsked ? { asked: safeAsked } : {}),
-          ...(safeSaid ? { said: safeSaid } : {}),
+          ...(safeSaid ? { said: safeSaid, ...(saidCut ? { saidCut: true as const } : {}) } : {}),
           at: recent.at,
+          ...(auto ? { auto } : {}),
         };
       }
     }

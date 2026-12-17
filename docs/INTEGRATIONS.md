@@ -63,6 +63,8 @@ MCP サーバー（stdio）が読む環境変数：
 
 Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／OpenCode／Cline／`@modelcontextprotocol/sdk`（60 秒）・Codex（60〜120 秒）・Antigravity（180 秒）など、あらゆる MCP クライアントで `askId` や回答を取りこぼさないよう、SWIPEDECK は **カードの有効期限（`timeoutSeconds` / `expiresAt`、既定 300 秒・最長 3600 秒）** と **1 回の RPC 待機上限（既定 45 秒、`SWIPEDECK_MCP_MAX_WAIT_SECONDS` で 5〜120 秒に変更可）** を分離しています。
 
+- **比べる欄**：`options[]` に `change`（誰の何がどう変わるか）/ `pros` / `cons` / `effort` を書くと、カードに比較表で出ます。画像のない前後の比較は `before` / `after`。すべて任意です（[ASKING.md §3.4](ASKING.md#34-比べる欄カードに比較表で出る)）。
+- **問いの自動チェック**：見た目を選ばせるのに画像も前後の比較も無い問いと、選択肢に何が変わるかが無い問いは、カードにせず一度だけ送り返します（MCP は `status: "sent_back"`、HTTP は `422 question_gate`）。条件と直し方は [ASKING.md §9](ASKING.md#9-問いの自動チェック差し戻し)、オフにするのは設定画面からです。
 - **推奨パターン（全クライアント共通）**：`ask_owner(..., wait: false, idempotencyKey: "<安定キー>")` で即座に `askId` を受け取り、`get_answer({ askId, waitSeconds: 45 })` をループ呼び出しする。
 - **`wait: true` でも安全**：既定の `timeoutSeconds: 300`（5 分）や `timeoutSeconds: 600`（10 分）を指定しても、1 回の RPC 呼び出しは最長 **45 秒** で正常応答 `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返します（stdio では 15 秒ごとに `notifications/progress` ハートビートも送信。`expiresAt` が未来に残っている間は `cancelOnTimeout: true` でもカードを消さず、実際に `expiresAt` を過ぎた時点でサーバー側が自動取り下げします）。
 - **中断・再起動後の復旧**：保管した `askId` ごとに `get_answer({ askId, waitSeconds: 0 })` で再確認します。ID を探すときは `list_asks({ session, status: "all" })` を使います（`limit` は `1..100` に丸め）。未回答だけを返す `pending` では、すでに届いたコメントや聞き返しが見つかりません。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
@@ -865,7 +867,7 @@ curl -sS -X POST "$BASE/api/inbox/asks" \
 ```bash
 curl -sS -X POST "$BASE/api/inbox/asks" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"agent":"PlannerBot","title":"次のリリースの範囲","question":"入れる機能はどれですか？","options":[{"label":"オフライン同期"},{"label":"共有リンク"},{"label":"タグの一括編集"}],"multi":true}'
+  -d '{"agent":"PlannerBot","title":"次のリリースの範囲","question":"入れる機能はどれですか？","options":[{"label":"オフライン同期","detail":"圏外でも編集できる。3日"},{"label":"共有リンク","detail":"閲覧専用で渡せる。1日"},{"label":"タグの一括編集","detail":"整理が速くなる。半日"}],"multi":true}'
 ```
 
 答えを待つ・読む・取り下げる・用語辞書を読む：

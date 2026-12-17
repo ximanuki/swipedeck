@@ -263,7 +263,11 @@ try {
     // Dynamic 3s poll automatically picks up the multiline reply without clicking Refresh!
     const expectedReply = "確認しています…\n\n1行目: モバイル余白を修正しました。\n2行目: 全テストが通っています。";
     await p.getByText("2行目: 全テストが通っています。", { exact: false }).waitFor({ timeout: 8000 });
-    assert.equal(await p.locator(".thread-line:not(.out) .thread-copy").last().textContent(), expectedReply);
+    // Since #406 replies render as Markdown paragraphs: compare the rendered
+    // text (paragraph break = blank line), and keep the in-paragraph line break.
+    const replyCopy = p.locator(".thread-line:not(.out) .thread-copy").last();
+    assert.equal(await replyCopy.innerText(), expectedReply);
+    assert.deepEqual(await replyCopy.locator("p").allTextContents(), expectedReply.split("\n\n"));
     assert.equal(await p.locator(".thread-line.out[data-state=received]").last().locator(".thread-meta").textContent()?.then((t) => t?.includes("受け取り済み")), true);
     // Multiline reply + flattened lastSaid/lastAsked must NEVER double-render `.thread-recent`.
     assert.equal(await p.locator("#agentFeed .thread-recent").count(), 0, "thread-recent must not duplicate multiline reply");

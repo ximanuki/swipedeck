@@ -49,10 +49,26 @@ export interface ChoiceOption {
 export type Reversible = "yes" | "no" | "unknown";
 
 /**
+ * Comparison fields of a choice, all optional. The card lines them up as a small table, one column
+ * per option, so the owner can see how the options differ without reading paragraphs.
+ */
+export interface CompareFields {
+  /** What changes if this is chosen, written with its subject: whose what becomes what. */
+  change?: string;
+  pros?: string;
+  cons?: string;
+  /** Time or work it takes. */
+  effort?: string;
+}
+
+export const COMPARE_KEYS = ["change", "pros", "cons", "effort"] as const;
+
+/**
  * Layer 2 of a choice. Bots write it in the option `detail` as segments separated by
  * "／" or newlines: `起きること: … ／ Bot: … ／ あなた: … ／ 戻せる` or `戻せない（理由）`.
+ * The comparison fields use the same grammar: `変わること: … ／ よい点: … ／ 悪い点: … ／ 手間: …`.
  */
-export interface PlainOption {
+export interface PlainOption extends CompareFields {
   /** What happens if this is chosen. */
   effect?: string;
   /** What the bot will do. */
@@ -122,6 +138,9 @@ export interface CardLayers {
   stopped?: string;
   /** Reassurance, e.g. "the failure was not caused by the code". */
   reassurance?: string;
+  /** How it is now / how it will be (`変更前:` and `変更後:` lines). Shown side by side when both are set. */
+  before?: string;
+  after?: string;
   terms: Term[];
   /** Layer 3: the bot's original text (context of the ask), shown on tap. */
   original: string;
@@ -220,6 +239,19 @@ export interface Card {
   chatRef?: string;
   /** Epoch ms after which the asking agent stops waiting (live countdown on the card). */
   expiresAt?: number;
+  /** Question-gate rules this question still trips: it is shown anyway, with a quiet notice. */
+  gateNotice?: Array<"visual_without_media" | "options_without_outcomes">;
+}
+
+/** `GET` / `PUT /api/question-gate`: the switch and how often it has acted. */
+export interface QuestionGateResponse {
+  ok: true;
+  enabled: boolean;
+  stats: {
+    bounced: number;
+    shownWithNotice: number;
+    byRule: Record<"visual_without_media" | "options_without_outcomes", number>;
+  };
 }
 
 export type LedState = "needs-you" | "in-progress" | "idle" | "paused";

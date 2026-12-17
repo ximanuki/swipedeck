@@ -1,11 +1,9 @@
 import {
   CHAT_TEXT_MAX,
-  isMailHeaderPreview,
-  matchesMessagePreview,
   nextPollDelayMs,
   POLL_ACTIVE_MS,
-  PREVIEW_ASKED_MAX,
-  PREVIEW_SAID_MAX,
+  recentAskedView,
+  saidShownIn,
   shouldShowRecentFirst,
   type AgentThread,
   type ChatAttachment,
@@ -38,7 +36,7 @@ import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
-import { renderMarkdownBlock } from "./markdown";
+import { renderChatPreview, renderMarkdownBlock } from "./markdown";
 import { chatMotionSvg } from "./rail-motion";
 import { icon } from "./icons";
 import { bindAgentHeaderPull } from "./sheet-header-pull";
@@ -72,6 +70,46 @@ const sameIds = (a: readonly string[] | undefined, b: readonly string[] | undefi
   const y = b ?? [];
   return x.length === y.length && x.every((v, i) => v === y[i]);
 };
+
+/** What the reader changed inside one reply bubble: each fold's open state and each scroller's offset. */
+interface ReplyViewState {
+  open: boolean[];
+  scroll: number[];
+}
+
+/**
+ * Reads, per message id, which folds the reader opened or closed and how far each table or code
+ * block was scrolled sideways, so a redraw (the next poll) can put them back.
+ */
+function keepReplyViews(feed: HTMLElement): Map<string, ReplyViewState> {
+  const kept = new Map<string, ReplyViewState>();
+  for (const row of Array.from(feed.querySelectorAll<HTMLElement>(".thread-line[data-msg-id]"))) {
+    const open = Array.from(row.querySelectorAll("details"), (d) => d.open);
+    const scroll = Array.from(row.querySelectorAll<HTMLElement>(".md-scroll"), (el) => el.scrollLeft);
+    if (open.length || scroll.some((x) => x !== 0)) kept.set(row.dataset.msgId!, { open, scroll });
+  }
+  return kept;
+}
+
+/** Puts back what `keepReplyViews` read, by message id and by each fold's and scroller's position. */
+function restoreReplyViews(feed: HTMLElement, kept: Map<string, ReplyViewState>): void {
+  if (!kept.size) return;
+  for (const row of Array.from(feed.querySelectorAll<HTMLElement>(".thread-line[data-msg-id]"))) {
+    const state = kept.get(row.dataset.msgId!);
+    if (!state) continue;
+    Array.from(row.querySelectorAll("details")).forEach((d, i) => {
+      const open = state.open[i];
+      if (open !== undefined && d.open !== open) d.open = open;
+    });
+    Array.from(row.querySelectorAll<HTMLElement>(".md-scroll")).forEach((el, i) => {
+      const left = state.scroll[i];
+      if (!left) return;
+      el.scrollLeft = left;
+      // The frame's edge fade follows the restored offset.
+      el.dispatchEvent(new Event("scroll"));
+    });
+  }
+}
 
 interface FailedBubbleHandlers {
   onResend: (message: RenderChatMessage) => void;
@@ -111,6 +149,9 @@ export function bubble(
     if (message.role === "agent") {
       body.classList.add("is-md");
       renderMarkdownBlock(body, message.text, { chat: true });
+      // A reply with a table or code (also inside a fold) takes the full feed width, so less has to
+      // scroll. A fold alone keeps the usual bubble width.
+      if (body.querySelector(".md-scroll-frame")) row.classList.add("is-wide");
     } else if (quote && quoteView) {
       body.classList.add("has-quote");
       body.append(renderQuoteFrame(quote, quoteView.labels, quoteView.onJump));
@@ -146,7 +187,21 @@ export function bubble(
     meta.append(dot, document.createTextNode(formatAnsweredAt(message.at) + " · " + t("chat.sendFailed")));
   } else {
     const statusLabel = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
-    meta.textContent = formatAnsweredAt(message.at) + statusLabel;
+    // A reply dated back to where it belongs: a quiet note of when it really arrived. It sits in the
+    // same run of text as the time ("08:02 · 10:40 に届いた"), spaced like "09:00 · 受け取り済み".
+    if (!mine && message.arrivedAt !== undefined && message.arrivedAt > message.at) {
+      const late = document.createElement("span");
+      late.className = "thread-late";
+      late.setAttribute("data-testid", "thread-late");
+      const time = formatAnsweredAt(message.arrivedAt);
+      late.textContent = t("chat.arrivedLate", { time });
+      late.title = t("chat.arrivedLateTitle", { time });
+      const line = document.createElement("span");
+      line.append(document.createTextNode(formatAnsweredAt(message.at) + " · "), late);
+      meta.append(line);
+    } else {
+      meta.textContent = formatAnsweredAt(message.at) + statusLabel;
+    }
   }
   row.append(meta);
   if (mine && message.status === "failed" && failedHandlers) {
@@ -665,6 +720,8 @@ export function initAgentDialog(d: DialogOptions) {
     lastFeed = key;
     const top = feed.scrollTop;
     const atEnd = feed.scrollHeight - feed.clientHeight - top < 32;
+    // Folds the reader opened and tables or code they scrolled stay so across the redraw.
+    const replyViews = history ? null : keepReplyViews(feed);
     const content = document.createDocumentFragment();
     if (history) {
       for (const item of data.history) {
@@ -704,11 +761,22 @@ export function initAgentDialog(d: DialogOptions) {
         if (!recent) return;
         const latest = text("thread-recent","");
         latest.append(text("thread-meta",t("chat.preview")+" · "+formatAnsweredAt(recent.at)));
-        if (recent.asked && !isMailHeaderPreview(recent.asked) && !matchesMessagePreview(messages, recent.asked, PREVIEW_ASKED_MAX)) {
-          latest.append(text("thread-subject",recent.asked));
+        // Orca's automatic resume (exact text, and not something the owner sent here) is one muted
+        // line, never the English prompt itself. The server already swaps it; this guards old data.
+        const view = recentAskedView(recent, messages);
+        if (view.asked) latest.append(text("thread-subject", view.asked));
+        if (view.autoResume) {
+          const auto = text("thread-auto", t("chat.autoResume"));
+          auto.setAttribute("data-testid", "chat-auto-resume");
+          latest.append(auto);
         }
-        if (recent.said && !matchesMessagePreview(messages, recent.said, PREVIEW_SAID_MAX)) {
-          latest.append(text("thread-answer",recent.said));
+        if (recent.said && !saidShownIn(messages, recent.said)) {
+          // The bot's own words: the same safe inline Markdown as its reply bubbles.
+          const said = document.createElement("div");
+          said.className = "thread-answer is-md";
+          said.dir = "auto";
+          renderChatPreview(said, recent.said, { cut: recent.saidCut === true });
+          latest.append(said);
         }
         if (latest.childElementCount > 1) content.append(latest);
       };
@@ -726,6 +794,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
     if (history) paintedMessages.clear();
     feed.replaceChildren(content);
+    if (replyViews) restoreReplyViews(feed, replyViews);
     feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
     menu.afterPaint();
     jumper.afterPaint();

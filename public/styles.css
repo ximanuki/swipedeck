@@ -7791,8 +7791,14 @@ html[data-design] #settingsSheet .color-tools { display:none; }
 }
 
 /* Keep context visible outside the sheet. Keep the sheet type clean. */
-html body #settingsBackdrop > #settingsSheet,html body #origBackdrop > #origSheet {
+html body #settingsBackdrop > #settingsSheet {
   background:color-mix(in srgb,var(--sheet-bg) 96%,transparent);
+}
+/* The card original covers the card it quotes: opaque on every theme, or the card's own text
+   shows through where a theme has no backdrop blur (On Air). Only the color, so a theme's paper
+   texture stays. */
+html body #origBackdrop > #origSheet {
+  background-color:var(--sheet-bg);
 }
 html[data-design=bloom] body:not([data-variant]) #settingsBackdrop > #settingsSheet,
 html[data-design=bloom] body:not([data-variant]) #origBackdrop > #origSheet { background:var(--panel); }
@@ -8374,7 +8380,9 @@ html[data-design=halo] .echo-shimmer { background:linear-gradient(114deg,transpa
 }
 @keyframes terminal-ready { 50% { opacity:.23; } }
 @media(prefers-reduced-motion:reduce) {
-  .app *, .sheet-backdrop *, dialog *, .app *::before,.app *::after { animation-duration:.01ms !important; transition-duration:0s !important; }
+  /* Include the app itself so a safe-area change cannot animate the top padding
+     for one frame after fitCard has already measured the old viewport. */
+  .app, .app *, .sheet-backdrop *, dialog *, .app *::before,.app *::after { animation-duration:.01ms !important; transition-duration:0s !important; }
 }
 
 /* Indicators translate between tabs while the new content settles below. */
@@ -9831,6 +9839,7 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 #agentDialog .thread-meta{display:flex;gap:6px;align-items:center;color:var(--ink-muted);font-size:10.5px;margin:4px 3px 0;font-variant-numeric:tabular-nums}
 #agentDialog .out .thread-meta{justify-content:flex-end}
 #agentDialog .thread-meta svg{width:12px;height:12px}
+#agentDialog .thread-late{white-space:nowrap}
 #agentDialog .thread-note{align-self:center;padding:4px 0;max-width:28em;text-align:center;text-wrap:pretty;color:var(--ink-muted);font-size:11.5px}
 #agentDialog .thread-note:only-child{margin:auto}
 #agentDialog .thread-editor{flex:none;margin:0;padding:9px 14px max(15px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px}
@@ -10031,6 +10040,17 @@ html[data-design="mist"] body:not([data-user-heading]) #app {
 html:not([data-design]) body #app {
   --native-text:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
   --font-sans:var(--native-text);--font-ui:var(--native-text);--font-display:var(--native-text);
+}
+/* On iOS the weighted system alias can resolve to a Latin-only face.
+   Select the Japanese family directly for Standard; preserve the theme editor. */
+@supports (-webkit-touch-callout: none) {
+  html:not([data-design]) body #app {
+    --native-text:"Hiragino Sans","Hiragino Kaku Gothic ProN","SD Neo Sans",system-ui,sans-serif;
+  }
+  /* The attachment counter also includes the translated media type. */
+  #app .cm-badge {
+    font-family: "Hiragino Sans", "SD Neo Sans Bold", sans-serif;
+  }
 }
 html:not([data-design]) body:not([data-user-heading]) #app #arena :is(.l1-decide,.seq-prompt),
 html:not([data-design]) body:not([data-user-copy]) #app #arena :is(.bot-chip,.opt-label,.card-link-pill,.cc-label){
@@ -11280,7 +11300,7 @@ html body #app .reader .or-text.orig-md {
 html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md :is(.orig-md-h1, .orig-md-h2, .orig-md-h3, .orig-md-h4) {
   font-family: var(--panel-type);
   text-transform: none;
-  letter-spacing: -0.012em;
+  letter-spacing: 0.01em;
   color: var(--ink-primary);
   margin: 1.05em 0 0.36em;
   overflow-wrap: anywhere;
@@ -11291,29 +11311,29 @@ html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md > :fi
 }
 
 html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig-md-h1 {
-  font-size: calc(15.5px * var(--font-scale));
-  font-weight: 680;
+  font-size: calc(16.8px * var(--font-scale));
+  font-weight: 720;
   line-height: 1.42;
   padding-bottom: 4px;
   border-bottom: 1px solid color-mix(in srgb, var(--ink-primary) 14%, var(--sheet-bg));
 }
 
 html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig-md-h2 {
-  font-size: calc(14px * var(--font-scale));
-  font-weight: 650;
-  line-height: 1.46;
+  font-size: calc(15.3px * var(--font-scale));
+  font-weight: 690;
+  line-height: 1.44;
 }
 
 html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig-md-h3 {
-  font-size: calc(13.2px * var(--font-scale));
-  font-weight: 620;
-  line-height: 1.48;
+  font-size: calc(14.1px * var(--font-scale));
+  font-weight: 660;
+  line-height: 1.46;
 }
 
 html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig-md-h4 {
-  font-size: calc(12.6px * var(--font-scale));
-  font-weight: 600;
-  line-height: 1.5;
+  font-size: calc(13.1px * var(--font-scale));
+  font-weight: 640;
+  line-height: 1.48;
 }
 
 /* Paragraphs */
@@ -11428,7 +11448,8 @@ html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig
   font-family: var(--font-mono);
   font-size: calc(10px * var(--font-scale));
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--ink-primary);
   background: color-mix(in srgb, var(--ink-primary) 10%, var(--sheet-bg));
   border-bottom: 1px solid color-mix(in srgb, var(--ink-primary) 14%, var(--sheet-bg));
@@ -11467,6 +11488,9 @@ html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig
 }
 
 :is(#origBody, #readerBody, #historyDetailBody) .orig-md-pre > code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
   font-family: inherit;
   font-size: inherit;
   color: inherit;
@@ -11495,20 +11519,27 @@ html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig
   margin-bottom: 0;
 }
 
-/* GFM Tables (horizontally scrollable inside wrapper; zero page overflow) */
-:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table-wrap {
+/* GFM Tables: the frame draws the border, the wrap inside scrolls (zero page overflow) */
+:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame {
   margin: 0.65em 0;
   max-width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, var(--sheet-bg));
   border-radius: calc(8px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   background: var(--sheet-bg);
 }
 
-:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table-wrap:last-child {
+:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame:last-child {
   margin-bottom: 0;
+}
+
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
 }
 
 :is(#origBody, #readerBody, #historyDetailBody) .orig-md-table {
@@ -11535,6 +11566,17 @@ html body :is(#origBody, #readerBody, #historyDetailBody) .or-sec .orig-md .orig
   color: var(--ink-primary);
   vertical-align: top;
   overflow-wrap: break-word;
+}
+
+/* About seven full-width characters per column (as in the chat); a wider table scrolls in its frame,
+   and a short column (a number, a status or a name) is as wide as its content, on one line. */
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table :is(th, td) {
+  min-width: 7em;
+}
+
+:is(#origBody, #readerBody, #historyDetailBody) .orig-md-table :is(th, td).md-col-short {
+  min-width: 0;
+  white-space: nowrap;
 }
 
 :is(#origBody, #readerBody, #historyDetailBody) .orig-md-table tbody tr:first-child td {
@@ -11621,7 +11663,8 @@ html:is([data-design="eight"], [data-design="terminal"]) body :is(#origBody, #re
   .orig-md-item-ref,
   .orig-md-item-ref > .orig-md-item-id,
   .orig-md-quote,
-  .orig-md-table-wrap
+  .orig-md-table-wrap,
+  .md-table-frame
 ) {
   border-radius: 0;
   corner-shape: round;
@@ -15964,23 +16007,39 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
   margin-block-start: .72em;
 }
 
+/* Heading steps stay inside a bubble: at most 1.34x the body, each level clearly apart, and a
+   little tracking so full-width Japanese never looks crammed. */
 #agentDialog .is-md :is(h1, h2, h3, h4, h5, h6) {
   color: inherit;
-  font-weight: 730;
-  line-height: 1.45;
-  letter-spacing: -.01em;
+  font-weight: 700;
+  line-height: 1.42;
+  letter-spacing: .01em;
   white-space: normal;
   overflow: visible;
+  text-wrap: pretty;
 }
 
-#agentDialog .is-md h1 { font-size: 1.32em }
-#agentDialog .is-md h2 { font-size: 1.22em }
-#agentDialog .is-md h3 { font-size: 1.14em }
-#agentDialog .is-md h4 { font-size: 1.08em }
+#agentDialog .is-md h1 {
+  font-size: 1.34em;
+  font-weight: 760;
+  padding-block-end: .2em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+}
+#agentDialog .is-md h2 { font-size: 1.2em; font-weight: 740 }
+#agentDialog .is-md h3 { font-size: 1.1em; font-weight: 720 }
+#agentDialog .is-md h4 { font-size: 1.02em }
 #agentDialog .is-md h5 { font-size: 1em }
-#agentDialog .is-md h6 { font-size: .96em }
+#agentDialog .is-md h6 { font-size: .94em }
+#agentDialog .is-md > * + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: 1.05em }
 #agentDialog .is-md :is(h1, h2, h3, h4, h5, h6) + * { margin-block-start: .35em }
+#agentDialog .is-md h1 + * { margin-block-start: .5em }
 #agentDialog .is-md strong { font-weight: 730 }
+/* The latest preview is muted; its bold also takes the primary ink so it still stands out. */
+#agentDialog .thread-answer.is-md {
+  --md-tint: color-mix(in srgb, currentColor 9%, transparent);
+  --md-radius: calc(8px * var(--corner-k));
+}
+#agentDialog .thread-answer.is-md strong { color: var(--ink-primary) }
 #agentDialog .is-md :is(ul, ol) { padding-inline-start: 1.55em }
 #agentDialog .is-md li + li,
 #agentDialog .is-md li > :not(:first-child) { margin-block-start: .24em }
@@ -16016,33 +16075,57 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
 }
 #agentDialog .is-md .orig-md-code { white-space: pre-wrap }
 
-/* Keep both scroll surfaces local to the bubble, with room for Japanese column labels. */
-#agentDialog .is-md :is(.md-table-wrap, pre) {
+/* A reply with a table, code or a fold uses the whole feed width (the feed keeps its side padding). */
+#agentDialog .thread-line.is-wide {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Keep both scroll surfaces local to the bubble, with room for Japanese column labels. The frame
+   draws the border; only the scroller inside moves, and its edge fades while more remains. */
+#agentDialog .is-md .md-scroll {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
-#agentDialog .is-md :is(.md-table-wrap, .orig-md-codeblock, pre) {
+#agentDialog .is-md .md-scroll-frame {
+  max-width: 100%;
+  overflow: hidden;
   border: 1px solid var(--md-rule);
   border-radius: var(--md-radius);
   corner-shape: var(--corner-curve);
 }
-#agentDialog .is-md :is(.orig-md-codeblock, pre) { background: var(--md-tint) }
+#agentDialog .is-md .md-table-wrap {
+  border-radius: var(--md-radius);
+  corner-shape: var(--corner-curve);
+}
+#agentDialog .is-md .orig-md-codeblock { background: var(--md-tint) }
 #agentDialog .is-md pre {
   white-space: pre;
   padding: .65em .8em;
   line-height: 1.5;
-}
-#agentDialog .is-md .orig-md-codeblock pre {
   background: none;
   border: 0;
+  border-radius: 0;
 }
+#agentDialog .is-md pre > code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+/* The language is a small label bar, not a first line of code. */
 #agentDialog .is-md .orig-md-code-lang {
-  font-size: .84em;
-  font-weight: 650;
-  padding: .55em 1em 0;
+  font: 650 .74em/1.3 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: .5em 1.08em .45em;
+  color: color-mix(in srgb, currentColor 86%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  user-select: none;
+  -webkit-user-select: none;
 }
 #agentDialog .is-md table {
   width: 100%;
@@ -16050,12 +16133,18 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
   font-size: .96em;
   line-height: 1.5;
 }
+/* About seven full-width characters per column; a wider table scrolls inside its frame. */
 #agentDialog .is-md :is(th, td) {
-  min-width: 6.5em;
+  min-width: 7em;
   padding: .52em .7em;
   vertical-align: top;
   text-align: start;
   white-space: normal;
+}
+/* A short column (every cell at most eight characters) is as wide as its content, on one line. */
+#agentDialog .is-md :is(th, td).md-col-short {
+  min-width: 0;
+  white-space: nowrap;
 }
 #agentDialog .is-md th {
   background: var(--md-tint);
@@ -16063,13 +16152,101 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
 }
 #agentDialog .is-md td { border-top: 1px solid var(--md-rule) }
 
-html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-copy.is-md {
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.thread-copy, .thread-answer).is-md {
   --md-radius: 0px;
 }
 
 html:is([data-design="eight"], [data-design="terminal"]) #agentDialog,
 html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-line .thread-copy {
   border-radius: 0;
+}
+/* Keep installation and notification help near the control it describes. */
+#settingsSheet #phonePushHint,
+#settingsSheet #qrIphone {
+  margin: 0;
+  font: 450 12.5px/1.55 "Hiragino Sans", var(--panel-type);
+  color: var(--panel-ink);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+#settingsSheet #phonePushHint { padding-inline: 5px; }
+
+/* Make room for all four directions before yielding up/down to native scroll.
+   Keep user type sizes, all effects, all risk labels and the footer intact. */
+@media (max-width: 899px) and (orientation: portrait) {
+  #app #arena .card .decision-tools:has(> .context-bar) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  #app #arena .card .decision-tools > .context-bar {
+    order: 2;
+    flex: none;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+  }
+  #app #arena .card .decision-tools .context-bar .terms-toggle {
+    min-height: 34px;
+    font-size: calc(12px * var(--font-scale));
+  }
+  #app #arena :is(#card,#cardUnder).dense:has(.direction-set > :nth-child(4)) {
+    gap: 6px;
+  }
+  #app #arena :is(#card,#cardUnder).dense .direction-set:has(> :nth-child(4)) {
+    gap: 4px;
+  }
+  #app #arena :is(#card,#cardUnder).dense .direction-set:has(> :nth-child(4)) .opt {
+    min-height: 44px;
+    padding-block: 5px;
+    row-gap: 2px;
+  }
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)),
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)) .card-scroll {
+    gap: 4px;
+  }
+  #app #arena :is(#card,#cardUnder).tight .direction-set:has(> :nth-child(4)) .opt {
+    padding-block: 3px;
+    row-gap: 1px;
+  }
+  #app #arena :is(#card,#cardUnder).tight:has(.direction-set > :nth-child(4)) .l1-row .l1-k {
+    min-width: 2.5em;
+  }
+  /* For a single image, keep the full thumbnail and its hint side by side.
+     Audio players, video controls, PDF badges and galleries have their own layouts. */
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] {
+    min-height: 54px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+  }
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] > :is(img,svg) {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    object-fit: contain;
+  }
+  #app #arena :is(#card,#cardUnder).terse:has(.direction-set > :nth-child(4)) .card-media[data-media-kind=image] > .tap-hint {
+    position: static;
+    width: auto;
+    max-width: 44%;
+    flex: none;
+    margin-inline-end: 8px;
+    border: 0;
+    border-radius: var(--r-opt);
+    padding: 4px 7px;
+    color: var(--ink-secondary);
+    background: var(--well);
+    font-size: calc(10.5px * var(--font-scale));
+    line-height: 1.25;
+  }
+}
+
+/* Keep both lines of the canceled-hold feedback inside the confirm button. */
+html body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[data-interrupted] .cc-label {
+  white-space: pre-line;
+  text-align: center;
+  line-height: 1.2;
 }
 /* =========================================================================
    ITEM #414: CHAT QUOTE REPLY (LONG-PRESS MENU, LINE STYLE)
@@ -16574,4 +16751,629 @@ html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-re
 html[data-design="sky"] #agentDialog { --menu-bg: var(--sheet-bg) }
 html[data-design="sky"] #agentDialog .thread-reply-bar {
   background: color-mix(in srgb, var(--chat-accent) 6%, var(--sheet-bg));
+}
+/* iPhone polish (Item #408).
+
+   1. iOS Safari zooms the page when a text field, text area or select with a
+      computed font size below 16px receives focus, and does not zoom back.
+      On phone widths every typed control gets at least 16px. Pinch zoom stays
+      allowed: the viewport never sets maximum-scale or user-scalable=no.
+      Non-text controls (checkbox, radio, range, color, file, buttons) never
+      trigger the zoom and keep their own sizing. `!important` is needed
+      because component rules use ID selectors and inline sizes.
+      Phone widths OR any touch-first device: a Plus/Pro Max iPhone in
+      landscape (932–956px) and iPads are wider than 899px but zoom too. */
+@media (max-width: 899px), (pointer: coarse) {
+  :is(
+    textarea,
+    select,
+    input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file],
+      [type=button], [type=submit], [type=reset], [type=image], [type=hidden])
+  ) {
+    font-size: max(16px, 1em) !important;
+  }
+  /* Keep the compact theme-editor hex fields aligned at 16px: tighter
+     tracking and a narrower monospace column than the 10–11px desktop type. */
+  #settingsSheet .cs-hexin {
+    letter-spacing: 0;
+    width: 7.2ch;
+    font-weight: 600;
+  }
+  #settingsSheet .cs-adv-ctrl .cs-hexin { width: auto; }
+  /* The palette-copy select sits beside a 13px pill: at 16px it stays a
+     regular weight so the row keeps its balance, and grows to the pill height. */
+  #settingsSheet .cs-copy {
+    height: 34px;
+    font-weight: 500;
+  }
+}
+
+/* 2. Glossary toggle: a centered 44px tap track like the 原文 pill
+      (51-integrated-polish). The visible control keeps its compact height. */
+#app #arena .card .context-bar .terms-toggle {
+  position: relative;
+}
+#app #arena .card .context-bar .terms-toggle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  min-width: 44px;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+/* 3. iPhone alert switch: a disabled switch must read as unavailable, not as
+      an ordinary OFF. The hint below explains why (setup, server off, etc.). */
+#settingsSheet #settingsNotify:disabled {
+  cursor: default;
+}
+/* Only the track is faded: opacity on the wrapper would also fade the state label. */
+#settingsSheet #settingsNotify:disabled .st-switch {
+  opacity: .42;
+  filter: saturate(0);
+}
+#settingsSheet #settingsNotify:disabled:hover {
+  background: transparent;
+}
+/* Dim the row's icon and title too, so "unavailable" reads without the hint.
+   Skip the brief busy state of a tap so the row does not flash. */
+#settingsSheet #settingsNotify:disabled:not([aria-busy="true"]) :is(> [data-icon], > .line-icon, .st-item-title) {
+  opacity: .5;
+}
+/* Server-side off: a short state label beside the switch, muted by colour
+   (not opacity) so it stays at 4.5:1 or better. */
+#settingsSheet #settingsNotify[data-push-state="serverOff"] .st-switch-state {
+  display: inline;
+  color: color-mix(in srgb, var(--panel-ink) 76%, transparent);
+  font: 500 12px/1.3 var(--panel-type);
+  margin-right: 8px;
+}
+/* "Experimental" badge: Home Screen Web Push is not yet verified on a device. */
+#settingsSheet #settingsNotify .st-item-title { flex: 0 1 auto; white-space: nowrap; }
+#settingsSheet .st-badge-exp {
+  flex: none;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 45%, transparent);
+  border-radius: 999px;
+  color: var(--panel-ink);
+  font: 600 11px/1.5 var(--panel-type);
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+#settingsSheet .st-badge-exp[hidden] { display: none; }
+
+/* 4. Help text below the alert switch: the same regular weight and tone as the
+      other settings notes; only states that need the owner's action stand out. */
+#settingsSheet #phonePushHint,
+#settingsSheet #qrIphone {
+  font: 420 12.5px/1.55 var(--panel-type);
+  color: var(--panel-sub);
+}
+#settingsSheet:has(#settingsNotify:is([data-push-state="serverOff"], [data-push-state="origin"], [data-push-state="full"])) #phonePushHint {
+  color: var(--panel-ink);
+  font-weight: 560;
+}
+
+/* Permission revoked with a leftover enrollment: the way to remove it. */
+#settingsSheet #phonePushForget {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 45%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 13px/1.4 var(--panel-type);
+}
+#settingsSheet #phonePushForget:disabled { border-style: dashed; cursor: default; }
+#settingsSheet #phonePushForget[hidden] { display: none; }
+
+/* 5. "Reset order" while there is nothing to reset: an explicit disabled look
+      (no fill, dashed edge) at >= 4.5:1 text contrast instead of 45% opacity. */
+.rp-reset-btn:disabled {
+  opacity: 1;
+  background: transparent;
+  border-style: dashed;
+  color: color-mix(in srgb, var(--panel-ink) 52%, transparent);
+}
+
+@media (max-width: 899px) {
+  /* 6. Tap tracks of at least 44px without changing what is drawn. */
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button,
+  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn),
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn),
+  :is(#historyClose, #lexClose) {
+    position: relative;
+  }
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button::after,
+  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn)::after,
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn)::after,
+  :is(#historyClose, #lexClose)::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: max(100%, 44px);
+    transform: translateY(-50%);
+  }
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button { min-width: 44px; }
+  /* Quick-reply chips: 36px chips on a 46px row pitch, so neighbouring rows
+     tap tracks never overlap. */
+  :is(#drawer, #clarifySheet) .dr-chips { row-gap: 10px; }
+  :is(#drawer, #clarifySheet) .dr-chips .chip { min-height: 36px; }
+
+  /* The five-step text size gets its own full-width row under its label,
+     so every step is at least 44px wide. */
+  #settingsSheet .st-item:has(> #fontScaleSeg) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-block: 10px 12px;
+  }
+  #settingsSheet #fontScaleSeg {
+    flex: 1 0 calc(100% - 30px);
+    margin-left: 30px;
+  }
+  #settingsSheet #fontScaleSeg .st-inline-btn {
+    flex: 1 1 0;
+    min-height: 34px;
+  }
+}
+
+/* 7. Landscape phones: a sheet taller than the screen used to start above
+      the top edge. Keep a gap under the top edge and clear the Home indicator. */
+@media (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
+  .drawer, .hold-sheet {
+    max-height: calc(100dvh - 10px - var(--sat, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: calc(21px + var(--sab, 0px));
+  }
+  .drawer > *, .hold-sheet > * { flex-shrink: 0; }
+  /* The comment sheet scrolls; its reply buttons stay pinned above the
+     Home indicator so the primary action is never below the fold. The Home
+     indicator inset is counted once (max, not 21px + inset), and everything
+     above the buttons must fit as opened: a wider sheet keeps the quick-reply
+     chips on one row (extra or longer chips scroll sideways), so the input
+     and the voice button end above the pinned row on a 375px-tall screen. */
+  #drawer {
+    max-width: 640px;
+    gap: 8px;
+    padding-bottom: 0;
+    /* The pinned row is 52px + inset. The extra 16px keeps the input box's
+       bottom edge above it, both on scroll-into-view (which aligns the
+       textarea) and while typing (which aligns the caret line). */
+    scroll-padding-bottom: calc(68px + max(21px, var(--sab, 0px)));
+  }
+  #drawer .dr-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    /* Room for the 44px tap tracks and focus rings inside the scroller. */
+    padding: 4px 3px;
+    margin: -4px -3px;
+  }
+  #drawer .dr-chips::-webkit-scrollbar { display: none; }
+  #drawer .dr-chips .chip { flex: none; }
+  #drawer .dr-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-top: 0;
+    padding: 8px 0 max(21px, var(--sab, 0px));
+    background: var(--sheet-bg);
+  }
+  /* On Air sheets are paper stock; a flat pinned row reads as a lighter band. */
+  html[data-design=onair] body #drawer .dr-actions {
+    background-image: var(--air-stock);
+    background-blend-mode: multiply;
+    background-size: 384px;
+  }
+}
+/* Landscape with the keyboard up (resizes-content): there is still room for
+   the one-line input box and the voice button above the pinned row, so
+   scroll far enough to show both. A grown input keeps the space for text. */
+@media (max-width: 899px) and (min-height: 188px) and (max-height: 260px) and (orientation: landscape) {
+  #drawer:has(#commentComposer[data-multiline="false"]) {
+    scroll-padding-bottom: calc(112px + max(21px, var(--sab, 0px)));
+  }
+}
+/* Question gate: the quiet line on a question that was let through incomplete, and its settings row. */
+.gate-note {
+  margin: 0 0 6px;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+#settingsQuestionGate[hidden] { display: none; }
+#settingsQuestionGate .st-gate-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+#settingsQuestionGate .st-gate-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 450;
+  color: var(--ink-secondary);
+  white-space: normal;
+}
+/* Item #406 polish, shared by the agent chat (#agentDialog .is-md) and the card original / reader /
+   history detail (same renderer): scroll-edge fades, GFM task boxes and the <details> fold.
+   Marks use currentColor or the accent, so they keep the text's contrast on all 16 variants. */
+
+/* Fade the side of a code block or table that still has more to scroll to (markdown.ts sets
+   data-overflow on the frame). The mask sits on the scroller, so the frame's border stays whole. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="end"] > .md-scroll {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 2.4em);
+  mask-image: linear-gradient(to left, transparent, #000 2.4em);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="start"] > .md-scroll {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em);
+  mask-image: linear-gradient(to right, transparent, #000 2.4em);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="both"] > .md-scroll {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
+}
+
+/* Tables: once the header row is measured (data-head), its tint is a band on the frame rather than
+   on the cells, so the edge fade above dims only words and the band runs to the frame's edge. */
+#agentDialog .is-md .md-table-frame[data-head] {
+  background: linear-gradient(var(--md-tint), var(--md-tint)) top / 100% var(--md-head) no-repeat;
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] {
+  --md-head-tint: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  background: linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat, var(--sheet-bg);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
+  background: none;
+}
+
+/* GFM task list: a checkbox look in the bullet's place (no bullet). It hangs in the list gutter,
+   so wrapped lines still line up with the first. Checked = filled with the check cut out. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) li.md-task {
+  list-style: none;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-task-box {
+  --md-task-ink: var(--chat-accent, var(--ink-primary));
+  display: inline-block;
+  box-sizing: border-box;
+  width: 1.05em;
+  height: 1.05em;
+  margin-inline: -1.4em .35em;
+  vertical-align: -.16em;
+  border: 1.5px solid color-mix(in srgb, currentColor 72%, transparent);
+  border-radius: calc(4px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-task-box { --md-task-ink: var(--ink-primary) }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-task-box[data-checked="true"] {
+  background: var(--md-task-ink);
+  border-color: var(--md-task-ink);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M0 0h16v16H0zM6.5 12.3 2.8 8.6l1.5-1.5 2.2 2.2 5.2-5.2 1.5 1.5z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M0 0h16v16H0zM6.5 12.3 2.8 8.6l1.5-1.5 2.2 2.2 5.2-5.2 1.5 1.5z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+}
+
+/* <details>: a framed fold with a chevron that turns down when open. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details {
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-details { margin: .65em 0 }
+:is(#origBody, #readerBody, #historyDetailBody) .md-details:last-child { margin-bottom: 0 }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-summary {
+  display: flex;
+  align-items: center;
+  gap: .6em;
+  padding: .55em .85em;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 680;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  -webkit-tap-highlight-color: transparent;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-summary::-webkit-details-marker { display: none }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details-mark {
+  flex: none;
+  box-sizing: border-box;
+  width: .52em;
+  height: .52em;
+  margin-inline: .08em .04em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform .16s ease;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details[open] > .md-summary {
+  border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details[open] > .md-summary > .md-details-mark {
+  transform: translateY(-.12em) rotate(45deg);
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-summary-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details-body {
+  padding: .65em .85em .75em;
+}
+#agentDialog .is-md .md-details-body > * + * { margin-block-start: .72em }
+:is(#origBody, #readerBody, #historyDetailBody) .md-details-body > :first-child { margin-top: 0 }
+:is(#origBody, #readerBody, #historyDetailBody) .md-details-body > :last-child { margin-bottom: 0 }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-details-mark { transition: none }
+}
+
+/* Sharp 0px geometry on the retro themes (8-Bit & Terminal), like the other Markdown surfaces. */
+html:is([data-design="eight"], [data-design="terminal"]) :is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) :is(.md-details, .md-task-box) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Image syntax: never loaded, drawn as a link with a small picture mark (currentColor). */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-image-mark {
+  display: inline-block;
+  width: 1.05em;
+  height: 1.05em;
+  margin-inline-end: .22em;
+  vertical-align: -.17em;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1 2.5h14v11H1zM2.6 4.1v7.8h10.8V4.1zM3.6 11l2.9-3.4 2.1 2.3 1.5-1.5L13 11z'/%3E%3Ccircle cx='10.7' cy='6.2' r='1.2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1 2.5h14v11H1zM2.6 4.1v7.8h10.8V4.1zM3.6 11l2.9-3.4 2.1 2.3 1.5-1.5L13 11z'/%3E%3Ccircle cx='10.7' cy='6.2' r='1.2'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* The mark and the label's first word wrap together, never apart. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-image-lead {
+  white-space: nowrap;
+}
+
+/* GFM footnotes: superscript numbers in the text, the definitions numbered at the end. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-fn-ref {
+  font-size: .72em;
+  font-weight: 700;
+  line-height: 0;
+  vertical-align: super;
+  margin-inline: .1em .05em;
+  color: var(--chat-accent, var(--ink-primary));
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-fn-ref { color: var(--ink-primary) }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-footnotes {
+  padding-top: .55em;
+  border-top: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  font-size: .9em;
+}
+:is(#origBody, #readerBody, #historyDetailBody) .md-footnotes { margin-top: .85em }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-footnote-list {
+  margin: 0;
+  padding-inline-start: 1.6em;
+  list-style: decimal;
+}
+#agentDialog .is-md .md-footnote { white-space: pre-line }
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-footnote + .md-footnote { margin-top: .2em }
+
+/* Orca's automatic resume after a usage limit: one small muted line, not the English prompt. */
+#agentDialog .thread-recent .thread-auto {
+  margin-block: 4px 2px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+/* A tap on a phone never paints the browser's own colored highlight (Android's light blue) on a chat
+   bubble or anything a reply or the card original draws: folds, image links, footnotes, tables and
+   code that scroll sideways. Set here as well as on <html>, so no later rule can bring it back. */
+#agentFeed .thread-line,
+#agentFeed .thread-line *,
+:is(#origBody, #readerBody, #historyDetailBody),
+:is(#origBody, #readerBody, #historyDetailBody) * {
+  -webkit-tap-highlight-color: transparent;
+}
+/* "What differs" under the card text: before / after, and the options' comparison fields as a small
+   table. Every color comes from the theme's ink, so all schemes and designs inherit their contrast. */
+#app .card .cmp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+#app .card .cmp-box {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 16%, transparent);
+  border-radius: calc(13px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 3%, transparent);
+  color: var(--ink-primary);
+}
+#app .card .cmp-table {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.42;
+  color: inherit;
+}
+#app .card .cmp-table :is(th, td) {
+  padding: 5px 6px;
+  vertical-align: top;
+  text-align: start;
+  font-weight: 450;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+  line-break: strict;
+}
+#app .card .cmp-table .cmp-key-col { width: calc(3.6em + 12px); }
+html:lang(en) #app .card .cmp-table .cmp-key-col { width: calc(4.5em + 10px); }
+#app .card .cmp .cmp-key {
+  color: var(--ink-secondary);
+  font-size: calc(10.5px * var(--font-scale, 1));
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+#app .card .cmp-table.cols .cmp-key { padding-inline: 8px 2px; overflow-wrap: normal; word-break: keep-all; }
+html:lang(en) #app .card .cmp-table.cols .cmp-key { padding-inline: 7px 1px; font-size: calc(9.5px * var(--font-scale, 1)); }
+#app .card .cmp-table.cols tbody tr { border-top: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
+#app .card .cmp-table.cols :is(thead th, tbody td) { border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
+#app .card .cmp-table .is-rec { background: color-mix(in srgb, var(--ink-primary) 6%, transparent); }
+#app .card .cmp-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 620;
+}
+#app .card .cmp-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 13px;
+  height: 1.42em;
+  color: var(--ink-secondary);
+  font-size: 0.85em;
+  font-weight: 600;
+}
+#app .card .cmp-mark .line-icon { width: 13px; height: 13px; stroke-width: 2.2; }
+#app .card .cmp-label { min-width: 0; overflow-wrap: anywhere; }
+#app .card .cmp-none { color: var(--ink-secondary); }
+/* Four or more options: one block per row heading, the options listed under it. */
+#app .card .cmp-table.rows tbody + tbody { border-top: 1px solid color-mix(in srgb, var(--ink-primary) 14%, transparent); }
+#app .card .cmp-table.rows .cmp-key { padding: 6px 9px 1px; }
+#app .card .cmp-table.rows tr > th[scope="row"] { width: 38%; padding: 3px 5px 3px 8px; }
+#app .card .cmp-table.rows tr > th[scope="row"] .cmp-opt { font-weight: 560; }
+#app .card .cmp-table.rows td { padding: 3px 8px 3px 4px; }
+#app .card .cmp-table.rows tbody tr:last-child > * { padding-bottom: 6px; }
+#app .card .cmp-ba {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+#app .card .cmp-ba-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 9px 7px;
+}
+#app .card .cmp-ba-side + .cmp-ba-side {
+  border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  background: color-mix(in srgb, var(--ink-primary) 6%, transparent);
+}
+#app .card .cmp-ba-text {
+  margin: 0;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.45;
+  font-weight: 450;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+  line-break: strict;
+}
+/* Item #406 (owner's showcase on an Android phone): code, Japanese punctuation, scrolling tables and
+   the source sheet's link list, for the card original, the reader, history and chat replies alike. */
+
+/* 1. Code is always set in a monospace face. A theme's own --font-mono is not always one (most
+   designs set it to Inter, a proportional face for figures), so code has its own token: the theme's
+   true monospace face where it has one, else SD HUD (Inconsolata). SD mono (M PLUS 1 Code) follows
+   for Japanese, exactly twice the Latin width, so columns line up; then faces found on Android,
+   macOS and Windows, then the generic, which some Android builds map to a proportional face. */
+:root {
+  --md-code-font: "SD HUD", "SD mono", "Roboto Mono", "Noto Sans Mono", "Droid Sans Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+html[data-design="terminal"] { --md-code-font: "SD terminal", "SD mono", "Roboto Mono", "Noto Sans Mono", "Droid Sans Mono", Menlo, Consolas, monospace; }
+html[data-design="eight"] { --md-code-font: "SD dot", "SD mono", "Roboto Mono", "Noto Sans Mono", "Droid Sans Mono", Menlo, Consolas, monospace; }
+html[data-design="carbon"] { --md-code-font: "SD carbon", "SD mono", "Roboto Mono", "Noto Sans Mono", "Droid Sans Mono", Menlo, Consolas, monospace; }
+
+html body :is(#origBody, #readerBody, #historyDetailBody, #agentDialog .is-md) :is(.orig-md-code, .orig-md-pre, .orig-md-pre > code, pre > code, .orig-md-code-lang),
+html body #agentDialog .is-md code {
+  font-family: var(--md-code-font);
+  font-variant-ligatures: none;
+  font-feature-settings: normal;
+  letter-spacing: 0;
+}
+html body :is(#origBody, #readerBody, #historyDetailBody, #agentDialog .is-md) .orig-md-code-lang { letter-spacing: .08em; }
+
+/* 2. Full-width punctuation side by side ("）：", "。（", "：【"): the renderer marks the one whose
+   blank half meets another blank half, and that half is taken away (CSS Text 4 trim-adjacent).
+   The browser's own trimming is turned off so it never takes a second half on fonts that have the
+   halt feature; most of the app's Japanese faces do not, so the browser alone would do nothing. */
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) {
+  text-spacing-trim: space-all;
+}
+:root { --md-yaku-trim: -.5em; }
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) .md-yaku-end { margin-inline-end: var(--md-yaku-trim); }
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) .md-yaku-start { margin-inline-start: var(--md-yaku-trim); }
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) .md-yaku-end.md-yaku-soft { margin-inline-end: calc(var(--md-yaku-trim) * .8); }
+/* Proportional punctuation ("palt" on headings) already drops the blank halves. */
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) :is(.orig-md, .is-md) :is(h1, h2, h3, h4, h5, h6) {
+  font-feature-settings: normal;
+}
+
+/* About seventeen full-width characters: a note such as "Nothing Phone (2a) で確認予定" stays on one
+   line in every face (11.9em to 16.5em, the widest in the monospace and Inter-based themes), so its
+   row keeps the others' height; longer prose wraps at a readable measure. */
+:root { --md-cell-cap: 17em; }
+
+/* 3. A table that scrolls sideways even with its cells wrapped (data-wide, set by the renderer):
+   each cell's text stays on one line up to the cap above, and wraps only past that, between
+   phrases (never inside a word such as "アプリ" or "画面"). A table that fits by wrapping is left
+   as it was. */
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) .md-table-frame[data-wide="1"] :is(th, td) {
+  min-width: 0;
+}
+:is(#origBody, #readerBody, #historyDetailBody, #agentDialog) .md-table-frame[data-wide="1"] :is(th, td) > .md-cell {
+  display: inline-block;
+  width: max-content;
+  max-width: var(--md-cell-cap);
+  vertical-align: top;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  line-break: strict;
+  text-align: inherit;
+}
+@supports (word-break: auto-phrase) {
+  :is(#origBody, #readerBody, #historyDetailBody, #agentDialog) .md-table-frame[data-wide="1"] :is(th, td) > .md-cell {
+    word-break: auto-phrase;
+    overflow-wrap: break-word;
+  }
+}
+
+/* 4. The source sheet's link list reads in the same face as the text above it. */
+:is(#origBody, #readerBody) .or-links li {
+  font-family: var(--panel-type);
+}
+
+/* 5. Standard's chat runs in the UI face (SD UI, Barlow: narrow, and only 500/600, so its 460 draws
+   at 500), which made a reply's Latin look heavier and condensed next to the same text in the card
+   original. A Markdown reply is reading text: it takes the original's face. The owner's own short
+   messages keep the UI face. Other designs already set chat and original in wide text faces. */
+html:not([data-design]) body #agentDialog .thread-copy.is-md {
+  font-family: var(--panel-type);
 }

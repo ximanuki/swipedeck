@@ -16,6 +16,17 @@ html:not([data-design]) body #app {
   --native-text:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
   --font-sans:var(--native-text);--font-ui:var(--native-text);--font-display:var(--native-text);
 }
+/* On iOS the weighted system alias can resolve to a Latin-only face.
+   Select the Japanese family directly for Standard; preserve the theme editor. */
+@supports (-webkit-touch-callout: none) {
+  html:not([data-design]) body #app {
+    --native-text:"Hiragino Sans","Hiragino Kaku Gothic ProN","SD Neo Sans",system-ui,sans-serif;
+  }
+  /* The attachment counter also includes the translated media type. */
+  #app .cm-badge {
+    font-family: "Hiragino Sans", "SD Neo Sans Bold", sans-serif;
+  }
+}
 html:not([data-design]) body:not([data-user-heading]) #app #arena :is(.l1-decide,.seq-prompt),
 html:not([data-design]) body:not([data-user-copy]) #app #arena :is(.bot-chip,.opt-label,.card-link-pill,.cc-label){
   font-family:var(--native-text)

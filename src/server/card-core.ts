@@ -255,7 +255,31 @@ export function clearDirective(itemNumber: number, summary: string, kind: Direct
   ].join("\n");
 }
 
-export function machineLine(line: SwipeDeckLine): string {
+/**
+ * Steps for a question-gate bounce. Unlike an answer, the item must stay in needs-you: the bot replaces
+ * the question in place, and if it never does, SWIPEDECK can still find the question and show it.
+ */
+export function reaskDirective(itemNumber: number): string {
+  const n = Number.isInteger(itemNumber) && itemNumber > 0 ? itemNumber : 0;
+  return [
+    "【受信 Bot への最優先手順】",
+    `これは SWIPEDECK の自動チェックからの #${n} の差し戻しです（オーナーの回答ではありません）。確認待ち（needs-you）は解除せず、上の直し方どおりに直した問いを同じ Item に出し直してください。新しい問いを出すと、前の問いは置き換わります。`,
+    `1. \`orca bot item show ${n}\` で現在の Version を確認`,
+    `2. \`orca bot item set ${n} --expected-version <Version> --status needs-you --comment '<状況>' --ask '<直した問い>' --option '<選択肢> | 変わること: <誰の何がどう変わるか> ／ よい点: … ／ 悪い点: … ／ 手間: …' --file <画像や動画のパス>\` で出し直す（付けるものが無ければ --file は省く）`,
+    "出し直せないときは、何も変えなくて大丈夫です。30 分後に、元の問いが注記付きでオーナーに出ます。",
+  ].join("\n");
+}
+
+/** Machine line of a question-gate bounce: no answers, only which rules held the ask back. */
+export interface SwipeDeckGateLine {
+  v: 1;
+  item: number;
+  ask: string | null;
+  kind: "gate";
+  rules: string[];
+}
+
+export function machineLine(line: SwipeDeckLine | SwipeDeckGateLine): string {
   return `swipedeck: ${JSON.stringify(line)}`;
 }
 

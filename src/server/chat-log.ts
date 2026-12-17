@@ -32,7 +32,24 @@ export interface ChatRow extends ChatMessage {
   priorMatches?: number;
   /** Server-only wire payload sent to Orca (may include local attachment paths). Never exposed by messageView(). */
   wireText?: string;
+  /**
+   * Server-only. Which of its turn's replies an Orca reply bubble holds: `count` replies from the
+   * `from`-th, counted the way `orca agent read` lists them (Orca gives no ID or time per reply).
+   * Later syncs place replies by this position, never by comparing texts again.
+   */
+  replySpan?: ReplySpan;
+  /**
+   * Server-only. When a reply bubble reached the ledger, set only when that is later than `at` (a
+   * reply found after the owner had moved on, dated back to where it belongs). Unread counts use
+   * the later of the two, so a reply dated back is still new to the owner.
+   */
+  placedAt?: number;
 }
+
+export interface ReplySpan { from: number; count: number }
+
+const isReplySpan = (s: ReplySpan) =>
+  !!s && typeof s === "object" && Number.isInteger(s.from) && s.from >= 0 && Number.isInteger(s.count) && s.count >= 1;
 
 const isAttachmentMeta = (a: ChatAttachment) =>
   !!a &&
@@ -61,10 +78,18 @@ const isRow = (r: ChatRow) =>
   (r.transport === undefined || r.transport === "agent" || r.transport === "orchestration") &&
   (r.priorMatches === undefined || (typeof r.priorMatches === "number" && Number.isInteger(r.priorMatches) && r.priorMatches >= 0)) &&
   (r.wireText === undefined || (typeof r.wireText === "string" && r.wireText.length <= CHAT_WIRE_TEXT_MAX)) &&
+  (r.replySpan === undefined || isReplySpan(r.replySpan)) &&
+  (r.placedAt === undefined || (typeof r.placedAt === "number" && Number.isFinite(r.placedAt))) &&
   (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta))) &&
   (r.quote === undefined || (r.role === "owner" && isChatQuote(r.quote)));
 
-export function messageView({id, text, at, role, status, attachments, quote}: ChatRow): ChatMessage {
+export function messageView(row: ChatRow): ChatMessage {
+  const view = baseView(row);
+  // A reply dated back to where it belongs says when it really reached the chat.
+  return row.role === "agent" && row.placedAt !== undefined && row.placedAt > row.at ? { ...view, arrivedAt: row.placedAt } : view;
+}
+
+function baseView({id, text, at, role, status, attachments, quote}: ChatRow): ChatMessage {
   const quoted = quote ? { quote: copyChatQuote(quote) } : {};
   return attachments?.length
     ? {
@@ -108,8 +133,14 @@ export class ChatLog {
   forChannel(key: string) { return this.rows.filter(r => r.channel === key); }
 
   save(...updates: ChatRow[]): void {
-    if (!updates.length) return;
-    const next = this.rows.slice();
+    this.replace(updates, []);
+  }
+
+  /** Saves `updates` and removes the rows in `remove`, in one write. */
+  replace(updates: readonly ChatRow[], remove: Iterable<string>): void {
+    const gone = new Set(remove);
+    if (!updates.length && !gone.size) return;
+    const next = this.rows.filter(r => !gone.has(r.id));
     for (const row of updates) {
       const i = next.findIndex(r => r.id === row.id);
       if (i >= 0) next[i] = row;

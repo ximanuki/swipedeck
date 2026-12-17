@@ -3,7 +3,7 @@
 // Interactive controls use <button data-tap data-act=…>; main.ts routes taps through the
 // gesture tracker so a swipe starting on a card control still swipes cleanly.
 
-import type { AnswerPick, Card, ChoiceMap, ChoiceOption, Direction, PlainOption } from "../shared/types";
+import { COMPARE_KEYS, type AnswerPick, type Card, type ChoiceMap, type ChoiceOption, type CompareFields, type Direction, type PlainOption } from "../shared/types";
 import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsHold, replyOptionsOf } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
 import { icon, sourceIcon, directionIcon } from "./icons";
@@ -463,11 +463,144 @@ export function reversibleText(p: PlainOption | undefined): string | null {
   return null;
 }
 
-/** Compact 1-line summary for unselected options so all 4 rows stay clean and scannable. */
-function compactSummaryText(c: ChoiceOption): string {
+/** The options of `step` to line up in a comparison table, or null when the asker gave nothing to compare. */
+export function compareItemsOf(card: Card, step: number): OptionItem[] | null {
+  if (card.erabo) return null;
+  const items = listStepOptions(card, step).filter((it) => it.choice.kind === "reply");
+  if (items.length < 2) return null;
+  return items.some((it) => COMPARE_KEYS.some((key) => it.choice.plain?.[key])) ? items : null;
+}
+
+/** One row of the table. An option that only says `effect` still fills the "changes" row with it. */
+export function compareValue(c: ChoiceOption, key: keyof CompareFields): string | undefined {
+  return key === "change" ? (c.plain?.change ?? c.plain?.effect) : c.plain?.[key];
+}
+
+/** Columns fit up to this many options on a phone; more are listed under each row heading instead. */
+const COMPARE_COLUMNS_MAX = 3;
+
+function compareOptionName(item: OptionItem): HTMLElement {
+  const name = el("span", "cmp-opt");
+  const mark = el("span", "cmp-mark");
+  mark.setAttribute("aria-hidden", "true");
+  if (item.dir) mark.appendChild(directionIcon(item.dir, item.arrow));
+  else mark.textContent = item.num;
+  name.append(mark, el("span", "cmp-label", item.choice.label));
+  return name;
+}
+
+function compareCell(item: OptionItem, key: keyof CompareFields, recommended: boolean): HTMLTableCellElement {
+  const td = el("td", recommended ? "is-rec" : undefined);
+  const value = compareValue(item.choice, key);
+  if (value) appendRichText(td, value);
+  else {
+    const none = el("span", "cmp-none", "—");
+    none.setAttribute("role", "img");
+    none.setAttribute("aria-label", t("card.compare.empty"));
+    td.appendChild(none);
+  }
+  return td;
+}
+
+function compareTable(card: Card, step: number, items: OptionItem[]): HTMLElement {
+  const columns = items.length <= COMPARE_COLUMNS_MAX;
+  const rows = COMPARE_KEYS.filter((key) => items.some((it) => compareValue(it.choice, key)));
+  const isRec = (it: OptionItem) => !!it.choice.recommended && !card.questions[step]?.implicitRecommended;
+  const box = el("div", "cmp-box");
+  const table = el("table", `cmp-table ${columns ? "cols" : "rows"}`);
+  table.setAttribute("data-testid", "option-compare");
+  table.dataset.options = String(items.length);
+  table.setAttribute("aria-label", t("card.compare.aria"));
+  if (columns) {
+    const group = el("colgroup");
+    group.appendChild(el("col", "cmp-key-col"));
+    for (const _ of items) group.appendChild(el("col"));
+    const head = el("thead");
+    const tr = el("tr");
+    tr.appendChild(el("td"));
+    for (const it of items) {
+      const th = el("th", isRec(it) ? "is-rec" : undefined);
+      th.scope = "col";
+      th.appendChild(compareOptionName(it));
+      tr.appendChild(th);
+    }
+    head.appendChild(tr);
+    const body = el("tbody");
+    for (const key of rows) {
+      const line = el("tr");
+      line.dataset.row = key;
+      const th = el("th", "cmp-key", t(`card.compare.${key}`));
+      th.scope = "row";
+      line.appendChild(th);
+      for (const it of items) line.appendChild(compareCell(it, key, isRec(it)));
+      body.appendChild(line);
+    }
+    table.append(group, head, body);
+  } else {
+    for (const key of rows) {
+      const body = el("tbody");
+      body.dataset.row = key;
+      const title = el("tr");
+      const th = el("th", "cmp-key", t(`card.compare.${key}`));
+      th.scope = "rowgroup";
+      th.colSpan = 2;
+      title.appendChild(th);
+      body.appendChild(title);
+      for (const it of items) {
+        const line = el("tr", isRec(it) ? "is-rec" : undefined);
+        const name = el("th");
+        name.scope = "row";
+        name.appendChild(compareOptionName(it));
+        line.append(name, compareCell(it, key, false));
+        body.appendChild(line);
+      }
+      table.appendChild(body);
+    }
+  }
+  box.appendChild(table);
+  return box;
+}
+
+function beforeAfterPanel(before: string, after: string): HTMLElement {
+  const box = el("div", "cmp-box cmp-ba");
+  box.setAttribute("data-testid", "before-after");
+  for (const [key, text] of [["before", before], ["after", after]] as const) {
+    const side = el("div", `cmp-ba-side is-${key}`);
+    const body = el("p", "cmp-ba-text");
+    appendRichText(body, text);
+    side.append(el("span", "cmp-key", t(`card.compare.${key}`)), body);
+    box.appendChild(side);
+  }
+  return box;
+}
+
+/** "What differs" under the card text: now / after, then the options side by side. Null when neither applies. */
+export function comparisonBlock(card: Card, step: number): HTMLElement | null {
+  const items = compareItemsOf(card, step);
+  const { before, after } = card.layers;
+  if (!items && !(before && after)) return null;
+  const sec = el("section", "cmp");
+  sec.setAttribute("data-testid", "card-compare");
+  if (before && after) sec.appendChild(beforeAfterPanel(before, after));
+  if (items) sec.appendChild(compareTable(card, step, items));
+  return sec;
+}
+
+/**
+ * Compact 1-line summary for unselected options so all 4 rows stay clean and scannable.
+ * `tabled`: the comparison table already shows what changes, so the row doesn't repeat it.
+ */
+function compactSummaryText(c: ChoiceOption, tabled: boolean): string {
   const p = c.plain;
   const parts: string[] = [];
-  if (p?.effect) parts.push(p.effect);
+  if (tabled) {
+    // What the table has no cell for stays on the row: the agent's own step, your part, why it can't be undone.
+    if (p?.botDoes && !p.change && !p.effect) parts.push(p.botDoes);
+    if (p?.youDo) parts.push(p.youDo);
+    if (!parts.length && p?.why) parts.push(p.why);
+    return parts.join(" · ");
+  }
+  if (p?.change || p?.effect) parts.push((p.change ?? p.effect)!);
   else if (p?.botDoes) parts.push(p.botDoes);
   else if (!p && c.detail) parts.push(c.detail);
   if (p?.youDo) parts.push(p.youDo);
@@ -476,7 +609,7 @@ function compactSummaryText(c: ChoiceOption): string {
 }
 
 /** Full structured lines for the selected option (strictly neutral monochrome ink — zero red body text). */
-function plainLines(c: ChoiceOption): HTMLElement[] {
+function plainLines(c: ChoiceOption, tabled: boolean): HTMLElement[] {
   const out: HTMLElement[] = [];
   const p = c.plain;
   const line = (k: string, v: string, cls = "") => {
@@ -485,8 +618,17 @@ function plainLines(c: ChoiceOption): HTMLElement[] {
     row.append(el("strong", "opt-k", k), document.createTextNode(v));
     out.push(row);
   };
-  if (p?.effect) line(t("card.effect"), p.effect, "effect-line");
-  else if (!p && c.detail) line(t("card.effect"), c.detail, "effect-line");
+  if (tabled) {
+    // The table shows `effect` itself when there is no `change`; with both, `effect` is extra.
+    if (p?.change && p.effect) line(t("card.effect"), p.effect);
+  } else {
+    if (p) for (const key of COMPARE_KEYS) {
+      const value = p[key];
+      if (value) line(t(`card.compare.${key}`), value);
+    }
+    if (p?.effect) line(t("card.effect"), p.effect, "effect-line");
+    else if (!p && c.detail) line(t("card.effect"), c.detail, "effect-line");
+  }
   if (p?.botDoes) line("Bot", p.botDoes);
   if (p?.youDo) line(t("card.you"), p.youDo, /何もしない|nothing/i.test(p.youDo) ? "none" : "you");
   if (p?.reversible === "no" && p.why) line(t("card.reason"), p.why, "why");
@@ -590,8 +732,9 @@ export function optionsHead(card: Card, ui: CardUi): HTMLElement | null {
 
 /** Keep the outcome of every option legible in both modes. Extra cost and
  * reversibility fields still use the full selected-option rendering. */
-function appendImpact(btn: HTMLElement, c: ChoiceOption): void {
-  const impact = c.plain?.effect || (!c.plain && c.detail) || "";
+function appendImpact(btn: HTMLElement, c: ChoiceOption, tabled: boolean): void {
+  if (tabled) return;
+  const impact = c.plain?.change || c.plain?.effect || (!c.plain && c.detail) || "";
   if (!impact || impact === c.label) return;
   btn.append(el("span", "choice-impact", impact));
   btn.setAttribute("aria-label", btn.getAttribute("aria-label") + " " + impact);
@@ -605,6 +748,7 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
   const ol = el("ol", `opts${compact ? " compact" : ""}`);
   ol.dataset.select = "multi";
   const compare = !isSequence(card) && rows.length <= 4;
+  const tabled = !!compareItemsOf(card, ui.step);
   if (compare) {
     ol.classList.add("direction-set");
   }
@@ -657,17 +801,17 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     if (compare) {
       const box = btn.querySelector(".opt-check");
       if (box) btn.prepend(box);
-      appendImpact(btn, c);
+      appendImpact(btn, c, tabled);
     }
     if (focused) {
-      const lines = plainLines(c);
+      const lines = plainLines(c, tabled);
       if (lines.length) {
         const details = el("div", "opt-details");
         details.append(...lines);
         btn.appendChild(details);
       }
     } else {
-      const summary = compactSummaryText(c);
+      const summary = compactSummaryText(c, tabled);
       if (summary) btn.appendChild(el("p", "opt-compact", summary));
     }
     li.appendChild(btn);
@@ -689,6 +833,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
 
   const compare = !card.erabo && !isSequence(card) && (!compact || items.length <= 4);
   if (compare) ol.classList.add("direction-set");
+  const tabled = !!compareItemsOf(card, ui.step);
 
   for (const item of items) {
     const selected = !!active && samePick(active.pick, item.pick);
@@ -709,7 +854,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
     if (compare) {
       const key = btn.querySelector(".opt-ar, .opt-more");
       if (key) btn.prepend(key);
-      appendImpact(btn, item.choice);
+      appendImpact(btn, item.choice, tabled);
     }
 
     const copy = item.choice.replyIndex==null ? undefined : card.erabo?.options[item.choice.replyIndex];
@@ -720,14 +865,14 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
       btn.setAttribute("aria-label",btn.getAttribute("aria-label")+"　"+subtitle.textContent);
     }
     if (selected) {
-      const lines = plainLines(item.choice);
+      const lines = plainLines(item.choice, tabled);
       if (lines.length) {
         const details = el("div", "opt-details");
         details.append(...lines);
         btn.appendChild(details);
       }
     } else {
-      const summary = compactSummaryText(item.choice);
+      const summary = compactSummaryText(item.choice, tabled);
       if (summary) btn.appendChild(el("p", "opt-compact", summary));
     }
 
@@ -1200,6 +1345,8 @@ export function renderCardContent(
     scroll.appendChild(renderCodeBlock(block, idx, isOpen));
   });
   if (isSequence(card)) scroll.appendChild(sequenceBar(card, ui));
+  const comparison = comparisonBlock(card, ui.step);
+  if (comparison) scroll.appendChild(comparison);
   // One vertical scroller and one set of live controls in both orientations.
   // Keeping the question before the attachments prevents a strip of media
   // from taking the entire first screen in a short, landscape viewport.
@@ -1210,6 +1357,14 @@ export function renderCardContent(
   // The phone uses the row before the choices. Desktops keep the header trigger.
   const tools = optsHead ?? el("div", "opts-head");
   tools.classList.add("decision-tools");
+  if (card.gateNotice?.length) {
+    // Let through by the question gate: one quiet line, below any irreversible warning.
+    const what = card.gateNotice.map((rule) => t(`card.gateNotice.${rule}`)).join(getLocale() === "ja" ? "／" : " / ");
+    const note = el("p", "gate-note", t("card.gateNotice", { what }));
+    note.setAttribute("data-testid", "gate-note");
+    note.setAttribute("role", "note");
+    overview.prepend(note);
+  }
   if (risk) overview.prepend(risk);
   if (typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches) tools.prepend(original);
   scroll.appendChild(tools);
@@ -1412,10 +1567,18 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
     sec(t("original.doneMeans")).appendChild(done);
   }
 
+  // The list holds only links the sheet does not already show: a link in the text above (the bot's
+  // text, an option, the done line) is not repeated. Orca's "dispatch" notes (the agents' own
+  // bookkeeping, with no address) are left out; other records without an address stay, as text.
   const extractedUrls = extractCardUrls(card);
   const seenHrefs = new Set<string>();
+  for (const a of Array.from(body.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+    const shown = sanitizeHttpUrl(a.getAttribute("href"));
+    if (shown) seenHrefs.add(shown);
+  }
   const linkItems: HTMLLIElement[] = [];
   for (const u of extractedUrls) {
+    if (seenHrefs.has(u.href)) continue;
     seenHrefs.add(u.href);
     const li = el("li");
     const a = el("a", "", u.label || u.href);
@@ -1437,7 +1600,8 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
       a.rel = "noopener noreferrer";
       li.appendChild(a);
       linkItems.push(li);
-    } else {
+    } else if (l.kind !== "dispatch") {
+      // A file, commit or other reference without an address is still the owner's to read, as text.
       linkItems.push(el("li", "", `${l.kind}: ${l.title}`));
     }
   }
@@ -1481,6 +1645,24 @@ export function fitCard(root: HTMLElement): number {
       options.parentElement?.insertBefore(controls, options);
     }
     controls.classList.remove("pinned-tools");
+
+    // Reuse the glossary control alongside Original and Multi on a four-way
+    // phone card. Keep definitions below the toggle so opening a long list
+    // doesn't push the close button past the bottom of the viewport.
+    const overview = sc.querySelector<HTMLElement>(":scope > .l1");
+    const terms = sc.querySelector<HTMLElement>(".context-bar > .terms-toggle:only-child")?.parentElement;
+    if (overview && terms) {
+      const definitions = sc.querySelector<HTMLElement>(".l1-terms");
+      const shareRow = phone && matchMedia("(orientation: portrait)").matches
+        && options?.matches(".direction-set:not([data-select=multi])") && options.childElementCount === 4;
+      if (shareRow) {
+        if (terms.parentElement !== controls) source.after(terms);
+        if (definitions && controls.nextElementSibling !== definitions) controls.after(definitions);
+      } else if (terms.parentElement === controls) {
+        overview.appendChild(terms);
+        if (definitions) overview.appendChild(definitions);
+      }
+    }
   }
   for (const lex of root.querySelectorAll<HTMLElement>(".l1-terms .term.lex")) lex.hidden = false;
   const over = () => root.scrollHeight > root.clientHeight + 1 || (!!sc && sc.scrollHeight > sc.clientHeight + 1);
