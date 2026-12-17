@@ -328,7 +328,7 @@ function mulberry32(seed: number): () => number {
 // Content characters are Japanese only and every markup token is ASCII, so the Japanese characters
 // of the input must come out exactly, in order. Parentheses only appear inside whole link targets
 // (a chat link drops a rejected target by design) and tables only whole (GFM drops excess cells).
-const CONTENT = ["あ", "い", "う", "漢", "字", "、", "。", "「", "」", "（", "）", "：", "！"];
+const CONTENT = ["あ", "い", "う", "漢", "字", "、", "。", "「", "」", "（", "）", "：", "！", "【", "】"];
 const MARKUP = [
   "\n", "\n", "\n\n", "\n\n", " ", " ", "  ", "- ", "* ", "1. ", "3. ", "# ", "## ", "#### ", "> ", "> > ",
   "- [x] ", "- [ ] ", "- [X] ", "[x] ", "[ ]", "```", "```ts", "~~~", "---", "***",
@@ -338,7 +338,7 @@ const MARKUP = [
   "(https://e.example/a)", "(javascript:alert(1))", "(item:7)", "(file:///tmp/x)", "https://e.example/b",
   "\n| あ | い |\n|---|---|\n| う | 漢 |\n", "\n| 左 | 右 |\n|:--|--:|\n| あ | い |\n",
 ];
-const CONTENT_RE = /[あいう漢字、。「」（）：！]/g;
+const CONTENT_RE = /[あいう漢字、。「」（）：！【】]/g;
 const TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "SPAN", "STRONG", "EM", "DEL", "CODE",
   "PRE", "DIV", "BLOCKQUOTE", "HR", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "A", "BR", "DETAILS", "SUMMARY", "SUP"]);
 const ATTRS = /^(class|data-[a-z-]+|role|aria-(checked|disabled|label|hidden)|start|href|target|rel|title|style)$/;
@@ -395,7 +395,7 @@ function audit(root: MiniElement, src: string): string | null {
 describe("seeded fuzz: no character lost, nothing unsafe", () => {
   test("block Markdown with tasks, folds, images and tables on both render paths", () => {
     const perSeed = Number(process.env.SWIPEDECK_MD_FUZZ_N || 1500);
-    let runs = 0, folds = 0, boxes = 0, slowest = 0;
+    let runs = 0, folds = 0, boxes = 0, trims = 0, slowest = 0;
     for (const seed of [406, 2026, 12_17]) {
       const rand = mulberry32(seed);
       for (let k = 0; k < perSeed; k++) {
@@ -408,6 +408,7 @@ describe("seeded fuzz: no character lost, nothing unsafe", () => {
           if (problem) throw new Error(`${problem} (chat=${chat}) for ${JSON.stringify(src)}`);
           folds += root.querySelectorAll("details").length;
           boxes += root.querySelectorAll(".md-task-box").length;
+          trims += root.querySelectorAll(".md-yaku-end, .md-yaku-start").length;
           runs++;
         }
         // A preview Orca cut anywhere: it ends with the ellipsis and its marks never trail it.
@@ -422,6 +423,7 @@ describe("seeded fuzz: no character lost, nothing unsafe", () => {
     // The fuzz must actually reach the new syntax, not only plain text.
     expect(folds).toBeGreaterThan(0);
     expect(boxes).toBeGreaterThan(0);
-    console.log(`md fuzz: ${runs} renders, ${folds} folds, ${boxes} task boxes, slowest ${slowest.toFixed(1)}ms, 0 problems`);
+    expect(trims).toBeGreaterThan(0);
+    console.log(`md fuzz: ${runs} renders, ${folds} folds, ${boxes} task boxes, ${trims} trimmed marks, slowest ${slowest.toFixed(1)}ms, 0 problems`);
   });
 });
