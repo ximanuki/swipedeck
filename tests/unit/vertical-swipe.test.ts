@@ -81,6 +81,7 @@ function makeCardHarness(opts: {
   const target = makeTarget({ inScroller: true, id: "body" });
 
   const cardEl: any = {
+    isConnected: true,
     addEventListener(type: string, fn: Listener) {
       const list = listeners.get(type) ?? [];
       list.push(fn);
@@ -907,6 +908,104 @@ describe("PR #31 audit regressions (P1-1, P1-2, P1-3, P2-1, P2-2)", () => {
       (globalThis as any).window = origWindow;
       globalThis.requestAnimationFrame = origRaf;
       globalThis.cancelAnimationFrame = origCaf;
+    }
+  });
+
+  test("R3-P1-1: detached child target while host el stays connected still delivers in-card pointermove/pointerup to tracker (M1), while off-card window pointerup cancels cleanly (R2-P1-2)", () => {
+    const origWindow = (globalThis as any).window;
+    const winListeners = new Map<string, Array<{ fn: Listener; capture: boolean }>>();
+    const mockWin = {
+      addEventListener(type: string, fn: Listener, capture = false) {
+        const list = winListeners.get(type) ?? [];
+        list.push({ fn, capture: Boolean(capture) });
+        winListeners.set(type, list);
+      },
+      removeEventListener(type: string, fn: Listener, capture = false) {
+        const list = winListeners.get(type);
+        if (!list) return;
+        const idx = list.findIndex((item) => item.fn === fn && item.capture === Boolean(capture));
+        if (idx >= 0) list.splice(idx, 1);
+      },
+    };
+    const emitWin = (type: string, ev: any = {}) => {
+      for (const { fn } of [...(winListeners.get(type) ?? [])]) fn(ev);
+    };
+    (globalThis as any).window = mockWin;
+
+    try {
+      const h = makeCardHarness({ edges: ALL, scrollHeight: 1162, clientHeight: 580, scrollTop: 0 });
+      const oldTitle = h.makeTarget({ inScroller: true, id: "old-title" });
+      const oldOpt = h.makeTarget({ inScroller: true, id: "old-opt" });
+      const newChild = h.makeTarget({ inScroller: true, id: "new-child" });
+      const outside = h.makeTarget({ inScroller: false, inCard: false, id: "outside" });
+
+      // 1. Mouse M1 swipe: press on oldTitle -> child detaches -> move & up reach tracker (commit -> main.ts M1 guard)
+      h.emit("pointerdown", 180, 300, 0, "mouse", 1, { target: oldTitle });
+      oldTitle.isConnected = false;
+      h.emit("pointermove", 240, 300, 20, "mouse", 1, { target: h.cardEl });
+      h.emit("pointermove", 340, 300, 40, "mouse", 1, { target: h.cardEl });
+      emitWin("pointerup", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 340, clientY: 300, timeStamp: 50, target: h.cardEl });
+      h.emit("pointerup", 340, 300, 50, "mouse", 1, { target: h.cardEl });
+      expect(h.events.some((x) => x.ev.kind === "drag")).toBe(true);
+      expect(h.events.at(-1)?.ev).toMatchObject({ kind: "commit", dir: "right" });
+      expect(h.getEndCount()).toBe(1);
+
+      // 2. Touch M1 tap inside overflowing .card-scroll: oldOpt & scroller detach -> in-card release delivers single tap
+      h.events.length = 0;
+      h.emit("pointerdown", 200, 700, 100, "touch", 2, { target: oldOpt });
+      oldOpt.isConnected = false;
+      h.scroller.isConnected = false;
+      emitWin("pointerup", { pointerId: 2, pointerType: "touch", button: 0, clientX: 200, clientY: 700, timeStamp: 130, target: newChild });
+      h.emit("pointerup", 200, 700, 130, "touch", 2, { target: newChild });
+      const taps = h.events.filter((x) => x.ev.kind === "tap");
+      expect(taps).toHaveLength(1);
+      expect(taps[0]?.downTarget).toBe(oldOpt);
+      expect(h.getEndCount()).toBe(2);
+
+      // 3. Touch M1 horizontal swipe inside overflowing .card-scroll after scroller detached -> flows into tracker
+      h.scroller.isConnected = true;
+      const oldBody = h.makeTarget({ inScroller: true, id: "old-body" });
+      h.events.length = 0;
+      h.emit("pointerdown", 160, 460, 200, "touch", 3, { target: oldBody });
+      oldBody.isConnected = false;
+      h.scroller.isConnected = false;
+      h.emit("pointermove", 220, 462, 220, "touch", 3, { target: newChild });
+      h.emit("pointermove", 320, 464, 240, "touch", 3, { target: h.cardEl });
+      emitWin("pointerup", { pointerId: 3, pointerType: "touch", button: 0, clientX: 320, clientY: 464, timeStamp: 255, target: h.cardEl });
+      h.emit("pointerup", 320, 464, 255, "touch", 3, { target: h.cardEl });
+      expect(h.events.at(-1)?.ev).toMatchObject({ kind: "commit", dir: "right" });
+      expect(h.getEndCount()).toBe(3);
+
+      // 4. Off-card window pointerup after child detach STILL cancels cleanly without deadlock (R2-P1-2 preserved)
+      h.scroller.isConnected = true;
+      const detachedOpt = h.makeTarget({ inScroller: true, id: "detached-opt" });
+      h.events.length = 0;
+      h.emit("pointerdown", 200, 700, 300, "touch", 4, { target: detachedOpt });
+      detachedOpt.isConnected = false;
+      h.scroller.isConnected = false;
+      emitWin("pointerup", { pointerId: 4, pointerType: "touch", button: 0, clientX: 15, clientY: 15, timeStamp: 340, target: outside });
+      expect(h.events.some((x) => x.ev.kind === "commit" || x.ev.kind === "tap")).toBe(false);
+      expect(h.getEndCount()).toBe(4);
+
+      // Subsequent tap after off-card release works cleanly (no deadlock)
+      h.scroller.isConnected = true;
+      h.events.length = 0;
+      h.emit("pointerdown", 200, 700, 400, "touch", 5, { target: newChild });
+      h.emit("pointerup", 200, 700, 425, "touch", 5, { target: newChild });
+      expect(h.events.at(-1)?.ev).toEqual({ kind: "tap" });
+      expect(h.getEndCount()).toBe(5);
+
+      // 5. Host el itself disconnected cancels pointer cleanly on move
+      h.events.length = 0;
+      h.emit("pointerdown", 200, 700, 500, "touch", 6, { target: newChild });
+      h.cardEl.isConnected = false;
+      h.emit("pointermove", 260, 700, 520, "touch", 6, { target: newChild });
+      expect(h.events.some((x) => x.ev.kind === "drag" || x.ev.kind === "commit")).toBe(false);
+      expect(h.getEndCount()).toBe(6);
+
+      h.unbind();
+    } finally {
+      (globalThis as any).window = origWindow;
     }
   });
 });

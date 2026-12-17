@@ -217,10 +217,15 @@ export function bindPointer(
 
   const isDisconnected = (node: HTMLElement | null | undefined): boolean => node?.isConnected === false;
 
-  const isPointerDisconnected = (id: number): boolean => {
-    const a = arb.get(id);
-    const p = live.get(id);
-    return (a ? isDisconnected(a.target) || isDisconnected(a.scroller) : false) || (p ? isDisconnected(p.target) : false);
+  const resolvePendingScroller = (a: ArbState): HTMLElement | null => {
+    if (!isDisconnected(a.scroller)) return a.scroller;
+    if (isDisconnected(el) || typeof el.querySelector !== "function") return null;
+    const next = el.querySelector<HTMLElement>(".card-scroll");
+    if (next && !isDisconnected(next)) {
+      a.scroller = next;
+      return next;
+    }
+    return null;
   };
 
   const isEventTargetInsideEl = (target: EventTarget | null): boolean => {
@@ -414,7 +419,7 @@ export function bindPointer(
     if (isCompareDragging()) return;
     const a = arb.get(e.pointerId);
     if (!a && !live.has(e.pointerId)) return;
-    if (isPointerDisconnected(e.pointerId)) {
+    if (isDisconnected(el)) {
       cancelPointer(e.pointerId, e.clientX, e.clientY, e.timeStamp);
       return;
     }
@@ -433,6 +438,11 @@ export function bindPointer(
             notifyEndIfIdle();
             return;
           }
+          if (!resolvePendingScroller(a)) {
+            endArb(e.pointerId);
+            notifyEndIfIdle();
+            return;
+          }
           capture(e.pointerId);
           a.mode = "scroll";
           applyScrollDelta(a, e, dy);
@@ -444,10 +454,12 @@ export function bindPointer(
         return;
       }
       if (a.mode === "pending") {
-        const canScrollX = a.scroller.scrollWidth > a.scroller.clientWidth + SCROLL_EDGE_EPS;
+        const scroller = resolvePendingScroller(a);
+        const canScrollX = !!scroller && scroller.scrollWidth > scroller.clientWidth + SCROLL_EDGE_EPS;
         const dx = e.clientX - a.x;
         const dy = e.clientY - a.y;
-        const decision = decideCardGesture(dx, dy, tracker.cfg.tapTravel, a.scroller, canScrollX);
+        const bounds: ScrollBounds = scroller ?? { scrollTop: 0, scrollHeight: 0, clientHeight: 0 };
+        const decision = decideCardGesture(dx, dy, tracker.cfg.tapTravel, bounds, canScrollX);
         if (decision === "pending") {
           infoOf(e, false);
           a.prevY = e.clientY;
@@ -473,7 +485,7 @@ export function bindPointer(
       } else if (a.mode === "swipe-y") {
         const delta = e.clientY - a.swipeOriginY;
         const reversed = (a.swipeDir === "up" && delta > 0) || (a.swipeDir === "down" && delta < 0);
-        if (reversed && verticalScrollRoom(a.scroller, delta) > 0) {
+        if (reversed && !isDisconnected(a.scroller) && verticalScrollRoom(a.scroller, delta) > 0) {
           handle(
             tracker.cancel(e.pointerId),
             a.target,
@@ -494,7 +506,7 @@ export function bindPointer(
         return;
       } else if (a.mode === "swipe-handoff") {
         const reversed = (a.swipeDir === "up" && e.clientY > a.swipeOriginY) || (a.swipeDir === "down" && e.clientY < a.swipeOriginY);
-        if (reversed) {
+        if (reversed && !isDisconnected(a.scroller)) {
           handle(tracker.cancel(e.pointerId), a.target, { maxTravel: Infinity, durationMs: 0, x: e.clientX, y: e.clientY });
           a.mode = "scroll";
           a.swipeDir = null;
@@ -518,7 +530,7 @@ export function bindPointer(
   };
   const onPointerUp = (e: PointerEvent) => {
     if (!arb.has(e.pointerId) && !live.has(e.pointerId)) return;
-    if (isPointerDisconnected(e.pointerId)) {
+    if (isDisconnected(el)) {
       cancelPointer(e.pointerId, e.clientX, e.clientY, e.timeStamp);
       return;
     }
@@ -570,7 +582,7 @@ export function bindPointer(
   };
   const onWindowPointerUp = (e: PointerEvent) => {
     if (!arb.has(e.pointerId) && !live.has(e.pointerId)) return;
-    if (isPointerDisconnected(e.pointerId) || !isEventTargetInsideEl(e.target)) {
+    if (isDisconnected(el) || !isEventTargetInsideEl(e.target)) {
       cancelPointer(e.pointerId, e.clientX, e.clientY, e.timeStamp);
     }
   };

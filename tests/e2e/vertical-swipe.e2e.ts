@@ -1235,22 +1235,22 @@ try {
     "R2-P1-2: initial selection is right",
   );
 
-  // Hold the next /api/queue response so we deterministically complete it during pending touch
+  // Hold ALL /api/queue responses until finger is down so SSE + refreshQueue cannot race ahead of touchStart
   let releaseQueueFetch: (() => void) | null = null;
   let queueInterceptedResolve: (() => void) | null = null;
+  let queueGateOpen = false;
   const queueIntercepted = new Promise<void>((r) => {
     queueInterceptedResolve = r;
   });
   const queueGate = new Promise<void>((r) => {
-    releaseQueueFetch = r;
+    releaseQueueFetch = () => {
+      queueGateOpen = true;
+      r();
+    };
   });
-  let interceptedOnce = false;
   await page.route("**/api/queue*", async (route) => {
-    if (!interceptedOnce) {
-      interceptedOnce = true;
-      queueInterceptedResolve?.();
-      await queueGate;
-    }
+    queueInterceptedResolve?.();
+    if (!queueGateOpen) await queueGate;
     await route.continue();
   });
 
@@ -1263,16 +1263,17 @@ try {
     options: [{ label: "確認", recommended: true }, { label: "保留" }],
   } as any);
 
+  // Start in-flight /api/queue fetch via refresh button, let railPrefs sync settle, THEN capture live .opt before touchStart
+  await page.locator("#refreshQueue").click();
+  await queueIntercepted;
+  await sleep(60);
+
   await page.evaluate(() => {
     const opt = document.querySelector<HTMLElement>('#card .opt[data-dir="left"]');
     (window as unknown as { __r2p12OldOpt?: HTMLElement | null }).__r2p12OldOpt = opt;
   });
   const leftBoxJ = await page.locator('#card .opt[data-dir="left"]').boundingBox();
-  assert(leftBoxJ, "R2-P1-2: left option visible before refresh");
-
-  // Start in-flight /api/queue fetch via refresh button
-  await page.locator("#refreshQueue").click();
-  await queueIntercepted;
+  assert(leftBoxJ, "R2-P1-2: left option visible before touchStart");
 
   // Put Finger 1 down on .opt[data-dir="left"] (pending mode: no setPointerCapture yet)
   await cdp.send("Input.dispatchTouchEvent", {
@@ -1280,6 +1281,11 @@ try {
     touchPoints: [{ x: Math.round(leftBoxJ.x + leftBoxJ.width / 2), y: Math.round(leftBoxJ.y + leftBoxJ.height / 2), id: 1 }],
   });
   await sleep(25);
+  assert.equal(
+    await page.evaluate(() => (window as unknown as { __r2p12OldOpt?: HTMLElement | null }).__r2p12OldOpt?.isConnected === true),
+    true,
+    "R2-P1-2: old .opt is still connected when Finger 1 lands",
+  );
 
   // Let /api/queue finish while Finger 1 is still down -> cardEl.replaceChildren() detaches old .opt
   releaseQueueFetch!();
@@ -1330,6 +1336,166 @@ try {
   );
   await page.waitForFunction((id) => (document.getElementById("card") as HTMLElement | null)?.dataset.cardId !== id, long4.id, { timeout: 4000 });
   await undoAndWait(page, long4.id);
+
+  // --- K. R3-P1-1 Regression: mobile touch M1 tap (.opt) & M1 swipe (.card-scroll) on same-card eventId update ---
+  // Helper: intercept /api/queue, hold the first response until the finger is down, then mutate long4's eventId.
+  const runMidPressEventIdSwap = async (
+    nextEventId: string,
+    startTouch: () => Promise<void>,
+    finishTouch: () => Promise<void>,
+  ) => {
+    let releaseSwap: (() => void) | null = null;
+    let swapInterceptedResolve: (() => void) | null = null;
+    let swapGateOpen = false;
+    const swapIntercepted = new Promise<void>((r) => {
+      swapInterceptedResolve = r;
+    });
+    const swapGate = new Promise<void>((r) => {
+      releaseSwap = () => {
+        swapGateOpen = true;
+        r();
+      };
+    });
+    await page.route("**/api/queue*", async (route) => {
+      swapInterceptedResolve?.();
+      if (!swapGateOpen) await swapGate;
+      const res = await route.fetch();
+      const body = (await res.json()) as { cards?: Array<{ id?: string; eventId?: string }> };
+      for (const c of body.cards ?? []) {
+        if (c.id === long4.id) c.eventId = nextEventId;
+      }
+      await route.fulfill({ response: res, body: JSON.stringify(body) });
+    });
+    try {
+      await page.evaluate(() => {
+        const msgEl = document.getElementById("arenaMsg") as HTMLElement | null;
+        if (msgEl) msgEl.textContent = "";
+      });
+      await page.locator("#refreshQueue").click();
+      await swapIntercepted;
+      await sleep(60);
+      await startTouch();
+      await sleep(25);
+      releaseSwap!();
+      await page.waitForFunction(
+        (ev) => (document.getElementById("card")?.getAttribute("data-render-key") ?? "").includes(`|${ev}|`),
+        nextEventId,
+        { timeout: 5000 },
+      );
+      await sleep(30);
+      await finishTouch();
+      await sleep(200);
+    } finally {
+      await page.unroute("**/api/queue*");
+    }
+  };
+
+  // K1. Mobile touch M1 tap on .opt: pressing .opt[data-dir="left"] when eventId updates shows "問いが更新されました" without selecting
+  await gotoCard(page, long4.id);
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = sc.scrollHeight;
+  });
+  await sleep(100);
+  const rightBoxK = await page.locator('#card .opt[data-dir="right"]').boundingBox();
+  assert(rightBoxK, "R3-P1-1(K1): right option visible");
+  await touchTap(cdp, rightBoxK.x + rightBoxK.width / 2, rightBoxK.y + rightBoxK.height / 2);
+  await sleep(100);
+  await runMidPressEventIdSwap(
+    "evt-r3-m1-tap",
+    async () => {
+      const box = await page.locator('#card .opt[data-dir="left"]').boundingBox();
+      assert(box, "R3-P1-1(K1): left option visible before touchStart");
+      await page.evaluate(() => {
+        (window as unknown as { __r3OldOpt?: HTMLElement | null }).__r3OldOpt = document.querySelector<HTMLElement>('#card .opt[data-dir="left"]');
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), id: 1 }],
+      });
+      assert.equal(
+        await page.evaluate(() => (window as unknown as { __r3OldOpt?: HTMLElement | null }).__r3OldOpt?.isConnected === true),
+        true,
+        "R3-P1-1(K1): old .opt connected when Finger 1 lands",
+      );
+    },
+    async () => {
+      assert.equal(
+        await page.evaluate(() => (window as unknown as { __r3OldOpt?: HTMLElement | null }).__r3OldOpt?.isConnected === false),
+        true,
+        "R3-P1-1(K1): old .opt detached by eventId swap",
+      );
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
+  );
+  const k1State = await page.evaluate(() => ({
+    cardId: (document.getElementById("card") as HTMLElement).dataset.cardId,
+    toastHidden: (document.getElementById("undoToast") as HTMLElement).hidden,
+    leftSelected: document.querySelector<HTMLElement>('#card .opt[data-dir="left"]')?.getAttribute("aria-selected"),
+    msg: document.getElementById("arenaMsg")?.textContent ?? "",
+  }));
+  assert.equal(k1State.cardId, long4.id, "R3-P1-1(K1): M1 tap keeps card in view");
+  assert.equal(k1State.toastHidden, true, "R3-P1-1(K1): M1 tap schedules no decision");
+  assert.equal(k1State.leftSelected, "false", "R3-P1-1(K1): M1 tap does not select option on updated ask");
+  assert(k1State.msg.includes("問いが更新されました"), `R3-P1-1(K1): M1 tap shows ask-updated notice (got: ${k1State.msg})`);
+
+  // K2. Mobile touch M1 swipe on .card-scroll: pressing .card-scroll when eventId updates then swiping +160px right shows "問いが更新されました" without committing
+  await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = 0;
+  });
+  await sleep(80);
+  const m4K2 = await getScrollMetrics(page);
+  const k2StartX = Math.round(m4K2.rect.x + m4K2.rect.width / 2 - 70);
+  const k2Y = Math.round(m4K2.rect.y + m4K2.rect.height * 0.45);
+  await runMidPressEventIdSwap(
+    "evt-r3-m1-swipe",
+    async () => {
+      await page.evaluate(() => {
+        (window as unknown as { __r3OldScroller?: HTMLElement | null }).__r3OldScroller = document.querySelector<HTMLElement>("#card .card-scroll");
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: k2StartX, y: k2Y, id: 1 }],
+      });
+      assert.equal(
+        await page.evaluate(() => (window as unknown as { __r3OldScroller?: HTMLElement | null }).__r3OldScroller?.isConnected === true),
+        true,
+        "R3-P1-1(K2): old .card-scroll connected when Finger 1 lands",
+      );
+    },
+    async () => {
+      assert.equal(
+        await page.evaluate(() => (window as unknown as { __r3OldScroller?: HTMLElement | null }).__r3OldScroller?.isConnected === false),
+        true,
+        "R3-P1-1(K2): old .card-scroll detached by eventId swap",
+      );
+      for (let i = 1; i <= 10; i++) {
+        await sleep(14);
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: Math.round(k2StartX + (160 * i) / 10), y: k2Y, id: 1 }],
+        });
+      }
+      await sleep(14);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
+  );
+  const k2State = await page.evaluate(() => ({
+    cardId: (document.getElementById("card") as HTMLElement).dataset.cardId,
+    toastHidden: (document.getElementById("undoToast") as HTMLElement).hidden,
+    msg: document.getElementById("arenaMsg")?.textContent ?? "",
+  }));
+  assert.equal(k2State.cardId, long4.id, "R3-P1-1(K2): M1 swipe keeps card in view");
+  assert.equal(k2State.toastHidden, true, "R3-P1-1(K2): M1 swipe does not commit updated ask");
+  assert(k2State.msg.includes("問いが更新されました"), `R3-P1-1(K2): M1 swipe shows ask-updated notice (got: ${k2State.msg})`);
+
+  // Verify no deadlock after M1 tap & M1 swipe: #dockChat opens & closes cleanly
+  await page.locator("#dockChat").click();
+  await page.waitForFunction(() => (document.getElementById("agentDialog") as HTMLDialogElement | null)?.open === true, undefined, { timeout: 4000 });
+  await page.locator("#agentClose").click();
+  await page.waitForFunction(() => (document.getElementById("agentDialog") as HTMLDialogElement | null)?.open === false, undefined, { timeout: 4000 });
+  await sleep(80);
 
   await cdp.detach();
   await ctx.close();
