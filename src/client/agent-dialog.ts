@@ -974,6 +974,11 @@ export function initAgentDialog(d: DialogOptions) {
       sheetSub: $("agentSessionSheetSub"),
       sheetClose: $("agentSessionSheetClose") as HTMLButtonElement,
       sheetList: $("agentSessionList"),
+      deleteDialog: $("agentSessionDeleteDialog") as HTMLDialogElement,
+      deleteTitle: $("agentSessionDeleteTitle"),
+      deleteBody: $("agentSessionDeleteBody"),
+      deleteCancel: $("agentSessionDeleteCancel") as HTMLButtonElement,
+      deleteConfirm: $("agentSessionDeleteConfirm") as HTMLButtonElement,
     },
     onBeforeOpen: () => {
       menu.close();
@@ -1642,6 +1647,10 @@ export function initAgentDialog(d: DialogOptions) {
   historyBack.addEventListener("click", () => toggleView(false));
   dialog.addEventListener("cancel", (event) => {
     if (event.defaultPrevented) return;
+    if (switcher.dismissTopLayer()) {
+      event.preventDefault();
+      return;
+    }
     if (history && data?.channels.length) {
       event.preventDefault();
       toggleView(false);

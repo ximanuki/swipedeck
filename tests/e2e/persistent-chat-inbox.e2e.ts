@@ -31,7 +31,11 @@ const executablePath = [
 if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to a local browser");
 
 const SHOTS_DIR = process.env.SWIPEDECK_U4_SHOTS_DIR?.trim() || "";
-if (SHOTS_DIR) mkdirSync(SHOTS_DIR, { recursive: true });
+const SHOTS_R2_DIR = SHOTS_DIR ? join(SHOTS_DIR, "after-r2") : "";
+if (SHOTS_DIR) {
+  mkdirSync(SHOTS_DIR, { recursive: true });
+  mkdirSync(SHOTS_R2_DIR, { recursive: true });
+}
 
 const ALL_THEMES: ReadonlyArray<{ id: string; query: string; sharp?: boolean; shotKey?: string }> = [
   { id: "standard-dark", query: "theme=standard&mode=dark", shotKey: "1-after-chat-standard-dark" },
@@ -141,10 +145,13 @@ async function auditTheme(page: Page, theme: { id: string; sharp?: boolean }) {
     const dlgOverflow = dlg.scrollWidth - dlg.clientWidth;
     const sheet = document.getElementById("agentSessionSheet") as HTMLDialogElement;
     const sheetOverflow = sheet.open ? sheet.scrollWidth - sheet.clientWidth : 0;
+    const delDialog = document.getElementById("agentSessionDeleteDialog") as HTMLDialogElement;
+    const delOverflow = delDialog.open ? delDialog.scrollWidth - delDialog.clientWidth : 0;
 
     const failures: string[] = [];
     if (dlgOverflow > 0) failures.push(`agentDialog overflow ${dlgOverflow}px`);
     if (sheetOverflow > 0) failures.push(`agentSessionSheet overflow ${sheetOverflow}px`);
+    if (delOverflow > 0) failures.push(`agentSessionDeleteDialog overflow ${delOverflow}px`);
 
     const checkContrast = (label: string, sel: string) => {
       const el = document.querySelector<HTMLElement>(sel);
@@ -160,8 +167,63 @@ async function auditTheme(page: Page, theme: { id: string; sharp?: boolean }) {
     checkContrast("stageReplied", '[data-testid="thread-inbox-stage"][data-stage="replied"]');
     if (sheet.open) {
       checkContrast("rowOffline", '#agentSessionSheet [data-testid="session-row-offline"]');
-      checkContrast("delConfirm", '#agentSessionSheet [data-testid="session-delete-confirm"]');
-      checkContrast("delCancel", '#agentSessionSheet [data-testid="session-delete-cancel"]');
+      const wraps = Array.from(sheet.querySelectorAll<HTMLElement>(".cs-row-wrap"));
+      for (const wrap of wraps) {
+        const gap = parseFloat(getComputedStyle(wrap).columnGap || getComputedStyle(wrap).gap || "0");
+        if (gap < 6) failures.push(`cs-row-wrap gap ${gap}px < 6px`);
+      }
+      const offlineRows = Array.from(sheet.querySelectorAll<HTMLElement>('[data-testid="session-row-offline"]'));
+      for (const off of offlineRows) {
+        const l2 = off.closest(".cs-l2");
+        const snip = l2?.querySelector<HTMLElement>(".cs-snip");
+        if (snip && (snip.textContent ?? "").trim().length > 0) {
+          const sep = l2?.querySelector<HTMLElement>(".cs-dot-sep");
+          if (!sep || sep.textContent !== "·") {
+            failures.push("missing middot separator between offline state and snippet");
+          }
+        }
+      }
+    }
+    if (delDialog.open) {
+      checkContrast("delTitle", "#agentSessionDeleteTitle");
+      checkContrast("delBody", "#agentSessionDeleteBody");
+      checkContrast("delCancel", "#agentSessionDeleteCancel");
+      checkContrast("delConfirm", "#agentSessionDeleteConfirm");
+
+      // Zero .cs-row.is-pressed exposed while delete confirmation dialog is open (Code R1 P2-1).
+      const pressedCount = sheet.querySelectorAll(".cs-row.is-pressed").length;
+      if (pressedCount > 0) failures.push(`cs-row.is-pressed exposed (${pressedCount}) during delete confirm`);
+
+      // Viewport containment & zero button clipping (Visual R1 P1-1).
+      const dRect = delDialog.getBoundingClientRect();
+      if (dRect.left < -0.5 || dRect.top < -0.5 || dRect.right > window.innerWidth + 0.5 || dRect.bottom > window.innerHeight + 0.5) {
+        failures.push(
+          `deleteDialog outside viewport: (${dRect.left.toFixed(1)},${dRect.top.toFixed(1)},${dRect.right.toFixed(1)},${dRect.bottom.toFixed(1)}) vs ${window.innerWidth}x${window.innerHeight}`,
+        );
+      }
+      for (const [label, sel] of [
+        ["delCancel", "#agentSessionDeleteCancel"],
+        ["delConfirm", "#agentSessionDeleteConfirm"],
+      ] as const) {
+        const btn = document.querySelector<HTMLElement>(sel);
+        if (!btn) {
+          failures.push(`${label} missing`);
+          continue;
+        }
+        const bRect = btn.getBoundingClientRect();
+        const visTop = Math.max(bRect.top, dRect.top, 0);
+        const visBot = Math.min(bRect.bottom, dRect.bottom, window.innerHeight);
+        const visLeft = Math.max(bRect.left, dRect.left, 0);
+        const visRight = Math.min(bRect.right, dRect.right, window.innerWidth);
+        const visH = Math.max(0, visBot - visTop);
+        const visW = Math.max(0, visRight - visLeft);
+        if (visH < 44 || visW < 44) {
+          failures.push(`${label} visible size ${visW.toFixed(1)}x${visH.toFixed(1)} < 44x44 (rect ${bRect.width.toFixed(1)}x${bRect.height.toFixed(1)})`);
+        }
+        if (bRect.bottom > dRect.bottom + 0.5 || bRect.top < dRect.top - 0.5) {
+          failures.push(`${label} clipped inside deleteDialog`);
+        }
+      }
     }
 
     const checkTap = (label: string, sel: string) => {
@@ -180,8 +242,10 @@ async function auditTheme(page: Page, theme: { id: string; sharp?: boolean }) {
     checkTap("destBtn", "#agentDestBtn");
     if (sheet.open) {
       checkTap("rowDelete", '#agentSessionSheet [data-testid="session-row-delete"]');
-      checkTap("delCancel", '#agentSessionSheet [data-testid="session-delete-cancel"]');
-      checkTap("delConfirm", '#agentSessionSheet [data-testid="session-delete-confirm"]');
+    }
+    if (delDialog.open) {
+      checkTap("delCancel", "#agentSessionDeleteCancel");
+      checkTap("delConfirm", "#agentSessionDeleteConfirm");
     }
 
     if (sharp) {
@@ -193,8 +257,14 @@ async function auditTheme(page: Page, theme: { id: string; sharp?: boolean }) {
               "#agentSessionSheet .cs-row-wrap",
               '#agentSessionSheet [data-testid="session-row-delete"]',
               "#agentSessionSheet .cs-sig .offline-dot",
-              '#agentSessionSheet [data-testid="session-delete-popover"]',
-              '#agentSessionSheet [data-testid="session-delete-confirm"]',
+            ]
+          : []),
+        ...(delDialog.open
+          ? [
+              "#agentSessionDeleteDialog",
+              "#agentSessionDeleteDialog .cs-del-card",
+              "#agentSessionDeleteCancel",
+              "#agentSessionDeleteConfirm",
             ]
           : []),
       ];
@@ -357,21 +427,22 @@ try {
       await auditPage.screenshot({ path: join(SHOTS_DIR, `${theme.shotKey}.png`) });
     }
 
-    // Open session switcher + delete confirmation popover for visual & geometric audit on key themes (and sharp themes).
+    // Open session switcher + delete confirmation dialog for visual & geometric audit on key themes (and sharp themes).
     if (theme.shotKey || theme.sharp) {
       await auditPage.locator("#agentDestBtn").tap();
       await auditPage.waitForSelector("#agentSessionSheet[open]");
       if (SHOTS_DIR && theme.id === "standard-dark") {
         await auditPage.screenshot({ path: join(SHOTS_DIR, "6-after-switcher-standard-dark.png") });
+        await auditPage.screenshot({ path: join(SHOTS_R2_DIR, "6-after-switcher-standard-dark.png") });
       }
       await auditPage.locator('#agentSessionSheet [data-testid="session-row-delete"]').first().tap();
-      await auditPage.waitForSelector('[data-testid="session-delete-popover"]');
+      await auditPage.waitForSelector("#agentSessionDeleteDialog[open]");
       await auditTheme(auditPage, theme);
       if (SHOTS_DIR && theme.id === "standard-dark") {
         await auditPage.screenshot({ path: join(SHOTS_DIR, "7-after-delete-confirm-standard-dark.png") });
       }
       await auditPage.locator('[data-testid="session-delete-cancel"]').tap();
-      await auditPage.waitForSelector('[data-testid="session-delete-popover"]', { state: "hidden" });
+      await auditPage.waitForSelector("#agentSessionDeleteDialog", { state: "hidden" });
       await auditPage.locator("#agentSessionSheetClose").tap();
       await auditPage.waitForSelector("#agentSessionSheet", { state: "hidden" });
     }
@@ -389,22 +460,235 @@ try {
   // Tap delete on the 2nd row ("不要になった会話"), cancel first -> still 2 rows.
   const extraWrap = auditPage.locator("#agentSessionSheet .cs-row-wrap", { hasText: "不要になった会話" });
   await extraWrap.locator('[data-testid="session-row-delete"]').tap();
-  await auditPage.waitForSelector('[data-testid="session-delete-popover"]');
+  await auditPage.waitForSelector("#agentSessionDeleteDialog[open]");
   await auditPage.locator('[data-testid="session-delete-cancel"]').tap();
-  await auditPage.waitForSelector('[data-testid="session-delete-popover"]', { state: "hidden" });
+  await auditPage.waitForSelector("#agentSessionDeleteDialog", { state: "hidden" });
   assert.equal(await auditPage.locator('#agentSessionSheet [data-testid="session-row"]').count(), 2);
 
   // Tap delete again and confirm -> toast shown, only 1 row remains!
   await extraWrap.locator('[data-testid="session-row-delete"]').tap();
-  await auditPage.waitForSelector('[data-testid="session-delete-popover"]');
+  await auditPage.waitForSelector("#agentSessionDeleteDialog[open]");
   await auditPage.locator('[data-testid="session-delete-confirm"]').tap();
-  await auditPage.waitForSelector('[data-testid="session-delete-popover"]', { state: "hidden" });
+  await auditPage.waitForSelector("#agentSessionDeleteDialog", { state: "hidden" });
   await auditPage.waitForFunction(() => document.querySelectorAll('#agentSessionSheet [data-testid="session-row"]').length === 1);
   assert.equal(await auditPage.locator("#agentQuoteToast").textContent(), "登録会話を削除しました");
 
+  // Phase 4: R2 audit regressions
+  // 4A. Single registered channel ONLY + 60+ char title across all 16 themes (390px) & compact 360px:
+  //     zero clipping, viewport containment, buttons >= 44px, 0px retro corners, >= 4.5:1 AA, zero .is-pressed.
+  const longTitle =
+    "非常に長い永続会話タイトルのクリッピング検証テストケース・60文字以上のテキストでも削除確認ダイアログが切れないことの確認用タイトル";
+  assert(Array.from(longTitle).length >= 60, "test title must be >= 60 chars");
+  await rpc(root2, { agent: "LongBot", session: longTitle, channelId: "u4-e2e-long-01", action: "poll" });
+  fakeNow += INBOX_CHANNEL_LIVE_MS + 5_000;
+
+  const r2ShotMap: Record<string, string> = {
+    "standard-dark": "7-after-delete-confirm-1item-long-standard-dark.png",
+    terminal: "8-after-delete-confirm-1item-long-terminal.png",
+    "standard-light": "9-after-delete-confirm-1item-long-standard-light.png",
+    eight: "10-after-delete-confirm-1item-long-eight.png",
+  };
+
+  for (const theme of ALL_THEMES) {
+    await auditPage.goto(`${root2}/?${theme.query}`, { waitUntil: "domcontentloaded" });
+    await auditPage.waitForSelector("body[data-ready]");
+    await auditPage.evaluate(() => document.fonts.ready);
+    await auditPage.waitForTimeout(150);
+
+    await auditPage.locator('[data-testid="bot-led-LongBot"]').first().tap();
+    await auditPage.locator("#agentDialog[open]").waitFor();
+    await auditPage.locator("#agentDestBtn").tap();
+    await auditPage.waitForSelector("#agentSessionSheet[open]");
+    assert.equal(await auditPage.locator('#agentSessionSheet [data-testid="session-row"]').count(), 1);
+
+    await auditPage.locator('#agentSessionSheet [data-testid="session-row-delete"]').first().tap();
+    await auditPage.waitForSelector("#agentSessionDeleteDialog[open]");
+    await auditTheme(auditPage, theme);
+
+    if (SHOTS_R2_DIR && r2ShotMap[theme.id]) {
+      await auditPage.screenshot({ path: join(SHOTS_R2_DIR, r2ShotMap[theme.id]!) });
+    }
+
+    await auditPage.locator("#agentSessionDeleteCancel").tap();
+    await auditPage.waitForSelector("#agentSessionDeleteDialog", { state: "hidden" });
+    await auditPage.locator("#agentSessionSheetClose").tap();
+    await auditPage.waitForSelector("#agentSessionSheet", { state: "hidden" });
+  }
+
+  // Also test compact 360x640 viewport with 1-item long-title delete confirmation on key themes.
+  const compactPage = await browser.newPage({
+    viewport: { width: 360, height: 640 },
+    locale: "ja-JP",
+    isMobile: true,
+    hasTouch: true,
+    serviceWorkers: "block",
+    reducedMotion: "reduce",
+  });
+  compactPage.on("pageerror", (err) => errors.push(err.message));
+  compactPage.setDefaultTimeout(8_000);
+  for (const theme of ALL_THEMES.filter((th) => ["standard-dark", "standard-light", "terminal", "eight"].includes(th.id))) {
+    await compactPage.goto(`${root2}/?${theme.query}`, { waitUntil: "domcontentloaded" });
+    await compactPage.waitForSelector("body[data-ready]");
+    await compactPage.evaluate(() => document.fonts.ready);
+    await compactPage.locator('[data-testid="bot-led-LongBot"]').first().tap();
+    await compactPage.locator("#agentDialog[open]").waitFor();
+    await compactPage.locator("#agentDestBtn").tap();
+    await compactPage.waitForSelector("#agentSessionSheet[open]");
+    await compactPage.locator('#agentSessionSheet [data-testid="session-row-delete"]').first().tap();
+    await compactPage.waitForSelector("#agentSessionDeleteDialog[open]");
+    await auditTheme(compactPage, theme);
+    await compactPage.locator("#agentSessionDeleteCancel").tap();
+    await compactPage.waitForSelector("#agentSessionDeleteDialog", { state: "hidden" });
+  }
+  await compactPage.close();
+
+  // 4B. Keyboard Tab / Shift+Tab focus trap + Enter non-penetration (Code R1 P1-1)
+  //     for BOTH delete confirmation dialog AND long-press title popover.
+  await auditPage.goto(`${root2}/?theme=standard&mode=dark`, { waitUntil: "domcontentloaded" });
+  await auditPage.waitForSelector("body[data-ready]");
+  await auditPage.locator('[data-testid="bot-led-LongBot"]').first().tap();
+  await auditPage.locator("#agentDialog[open]").waitFor();
+  await auditPage.locator("#agentDestBtn").tap();
+  await auditPage.waitForSelector("#agentSessionSheet[open]");
+
+  // Delete dialog focus trap: Tab x4, Shift+Tab x4 -> focus never leaves #agentSessionDeleteDialog.
+  await auditPage.locator('#agentSessionSheet [data-testid="session-row-delete"]').first().tap();
+  await auditPage.waitForSelector("#agentSessionDeleteDialog[open]");
+  assert.equal(await auditPage.evaluate(() => document.activeElement?.id), "agentSessionDeleteCancel");
+  for (let i = 0; i < 4; i++) {
+    await auditPage.keyboard.press("Tab");
+    const active = await auditPage.evaluate(() => ({
+      id: document.activeElement?.id ?? "",
+      inside: Boolean(document.activeElement?.closest("#agentSessionDeleteDialog")),
+    }));
+    assert.equal(active.inside, true, `Tab #${i + 1} escaped delete dialog to ${active.id}`);
+  }
+  for (let i = 0; i < 4; i++) {
+    await auditPage.keyboard.press("Shift+Tab");
+    const active = await auditPage.evaluate(() => ({
+      id: document.activeElement?.id ?? "",
+      inside: Boolean(document.activeElement?.closest("#agentSessionDeleteDialog")),
+    }));
+    assert.equal(active.inside, true, `Shift+Tab #${i + 1} escaped delete dialog to ${active.id}`);
+  }
+  // Active element is back on Cancel; pressing Enter closes delete dialog ONLY (sheet stays open, channel kept).
+  assert.equal(await auditPage.evaluate(() => document.activeElement?.id), "agentSessionDeleteCancel");
+  await auditPage.keyboard.press("Enter");
+  await auditPage.waitForSelector("#agentSessionDeleteDialog", { state: "hidden" });
+  assert.equal(await auditPage.evaluate(() => (document.getElementById("agentSessionSheet") as HTMLDialogElement).open), true);
+  assert.equal(await auditPage.locator('#agentSessionSheet [data-testid="session-row"]').count(), 1);
+
+  // Title popover focus trap + inert background (Code R1 P1-1).
+  await auditPage.locator('#agentSessionSheet [data-testid="session-row"]').first().dispatchEvent("contextmenu");
+  await auditPage.waitForSelector('[data-testid="session-title-popover"]');
+  const inertWhileOpen = await auditPage.evaluate(() => ({
+    head: Boolean(document.querySelector<HTMLElement>("#agentSessionSheet .cs-head")?.inert),
+    list: Boolean(document.getElementById("agentSessionList")?.inert),
+  }));
+  assert.deepEqual(inertWhileOpen, { head: true, list: true }, "Background must be inert while title popover is open");
+  for (let i = 0; i < 5; i++) {
+    await auditPage.keyboard.press("Tab");
+    const insidePop = await auditPage.evaluate(() =>
+      Boolean(document.activeElement?.closest('[data-testid="session-title-popover"]')),
+    );
+    assert.equal(insidePop, true, `Tab #${i + 1} escaped title popover`);
+  }
+  for (let i = 0; i < 5; i++) {
+    await auditPage.keyboard.press("Shift+Tab");
+    const insidePop = await auditPage.evaluate(() =>
+      Boolean(document.activeElement?.closest('[data-testid="session-title-popover"]')),
+    );
+    assert.equal(insidePop, true, `Shift+Tab #${i + 1} escaped title popover`);
+  }
+  await auditPage.keyboard.press("Escape");
+  await auditPage.waitForSelector('[data-testid="session-title-popover"]', { state: "hidden" });
+  const inertAfterClose = await auditPage.evaluate(() => ({
+    head: Boolean(document.querySelector<HTMLElement>("#agentSessionSheet .cs-head")?.inert),
+    list: Boolean(document.getElementById("agentSessionList")?.inert),
+    sheetOpen: (document.getElementById("agentSessionSheet") as HTMLDialogElement).open,
+  }));
+  assert.deepEqual(inertAfterClose, { head: false, list: false, sheetOpen: true });
+
+  // 4C. Real-touch backdrop dismissal without ghost click penetrating to #agentSessionSheetClose (Code R1 P1-2).
+  await auditPage.locator('#agentSessionSheet [data-testid="session-row-delete"]').first().tap();
+  await auditPage.waitForSelector("#agentSessionDeleteDialog[open]");
+  await auditPage.waitForTimeout(280);
+  const tapPoint = await auditPage.evaluate(() => {
+    const closeRect = document.getElementById("agentSessionSheetClose")!.getBoundingClientRect();
+    const delRect = document.getElementById("agentSessionDeleteDialog")!.getBoundingClientRect();
+    const cx = closeRect.left + closeRect.width / 2;
+    const cy = closeRect.top + closeRect.height / 2;
+    const overlapsDel = cx >= delRect.left && cx <= delRect.right && cy >= delRect.top && cy <= delRect.bottom;
+    return overlapsDel ? { x: 20, y: 20 } : { x: Math.round(cx), y: Math.round(cy) };
+  });
+  await auditPage.touchscreen.tap(tapPoint.x, tapPoint.y);
+  await auditPage.waitForSelector("#agentSessionDeleteDialog", { state: "hidden" });
+  await auditPage.waitForTimeout(120);
+  const afterBackdropTap = await auditPage.evaluate(() => ({
+    del: (document.getElementById("agentSessionDeleteDialog") as HTMLDialogElement).open,
+    sheet: (document.getElementById("agentSessionSheet") as HTMLDialogElement).open,
+    dialog: (document.getElementById("agentDialog") as HTMLDialogElement).open,
+  }));
+  assert.deepEqual(afterBackdropTap, { del: false, sheet: true, dialog: true }, "Backdrop tap must not ghost-click sheet underneath");
+
+  // 4D. 3-layer Android back navigation (Code R1 P1-2):
+  //     Both old APK (querySelector("dialog[open]").requestClose()) AND new APK (querySelectorAll.at(-1).requestClose())
+  //     must dismiss exactly 1 layer at a time: deleteDialog -> sheet -> agentDialog.
+  const readDialogLayers = () =>
+    auditPage.evaluate(() => ({
+      del: (document.getElementById("agentSessionDeleteDialog") as HTMLDialogElement).open,
+      pop: Boolean(document.querySelector('[data-testid="session-title-popover"]')),
+      sheet: (document.getElementById("agentSessionSheet") as HTMLDialogElement).open,
+      dialog: (document.getElementById("agentDialog") as HTMLDialogElement).open,
+    }));
+
+  // Old APK v0.5.0 script:
+  await auditPage.locator('#agentSessionSheet [data-testid="session-row-delete"]').first().tap();
+  await auditPage.waitForSelector("#agentSessionDeleteDialog[open]");
+  assert.deepEqual(await readDialogLayers(), { del: true, pop: false, sheet: true, dialog: true });
+
+  await auditPage.evaluate(() => (document.querySelector("dialog[open]") as HTMLDialogElement | null)?.requestClose());
+  assert.deepEqual(await readDialogLayers(), { del: false, pop: false, sheet: true, dialog: true }, "Old APK Back 1 must close delete dialog only");
+
+  await auditPage.evaluate(() => (document.querySelector("dialog[open]") as HTMLDialogElement | null)?.requestClose());
+  assert.deepEqual(await readDialogLayers(), { del: false, pop: false, sheet: false, dialog: true }, "Old APK Back 2 must close sheet only");
+
+  await auditPage.evaluate(() => (document.querySelector("dialog[open]") as HTMLDialogElement | null)?.requestClose());
+  assert.deepEqual(await readDialogLayers(), { del: false, pop: false, sheet: false, dialog: false }, "Old APK Back 3 must close agentDialog");
+
+  // New APK script (Array.from(querySelectorAll("dialog[open]")).at(-1).requestClose()):
+  await auditPage.locator('[data-testid="bot-led-LongBot"]').first().tap();
+  await auditPage.locator("#agentDialog[open]").waitFor();
+  await auditPage.locator("#agentDestBtn").tap();
+  await auditPage.waitForSelector("#agentSessionSheet[open]");
+  await auditPage.locator('#agentSessionSheet [data-testid="session-row-delete"]').first().tap();
+  await auditPage.waitForSelector("#agentSessionDeleteDialog[open]");
+  assert.deepEqual(await readDialogLayers(), { del: true, pop: false, sheet: true, dialog: true });
+
+  const runNewApkBack = () =>
+    auditPage.evaluate(() => {
+      const dlg = Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open]")).at(-1);
+      if (dlg) dlg.requestClose();
+    });
+
+  await runNewApkBack();
+  assert.deepEqual(await readDialogLayers(), { del: false, pop: false, sheet: true, dialog: true }, "New APK Back 1 must close delete dialog only");
+
+  // Also test title popover -> sheet -> agentDialog under Old APK script while sheet is open.
+  await auditPage.locator('#agentSessionSheet [data-testid="session-row"]').first().dispatchEvent("contextmenu");
+  await auditPage.waitForSelector('[data-testid="session-title-popover"]');
+  await auditPage.evaluate(() => (document.querySelector("dialog[open]") as HTMLDialogElement | null)?.requestClose());
+  assert.deepEqual(await readDialogLayers(), { del: false, pop: false, sheet: true, dialog: true }, "Old APK Back on title popover must close popover only");
+
+  await runNewApkBack();
+  assert.deepEqual(await readDialogLayers(), { del: false, pop: false, sheet: false, dialog: true }, "New APK Back 2 must close sheet only");
+
+  await runNewApkBack();
+  assert.deepEqual(await readDialogLayers(), { del: false, pop: false, sheet: false, dialog: false }, "New APK Back 3 must close agentDialog");
+
   assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join("; ")}`);
   await auditPage.close();
-  console.log(`Passed U4 Persistent Chat Inbox E2E across all ${ALL_THEMES.length} themes (offline send, restart persistence, 3-stage indicators, 2-step delete, AA contrast, 44px targets, 0px sharp retro, 0px overflow).`);
+  console.log(`Passed U4 Persistent Chat Inbox E2E across all ${ALL_THEMES.length} themes (offline send, restart persistence, 3-stage indicators, 2-step Top-Layer delete, 1-item long-title 360/390px, keyboard traps, touch backdrop, 3-layer Android back, AA contrast, 44px targets, 0px sharp retro, 0px overflow).`);
 } finally {
   await browser.close();
   if (s1) {

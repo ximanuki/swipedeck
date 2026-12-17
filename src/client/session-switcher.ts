@@ -33,6 +33,29 @@ import {
 
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_SLOP_PX = 10;
+const DELETE_TITLE_MAX_CHARS = 60;
+
+function clipDeleteTitle(raw: string): string {
+  const chars = Array.from(raw.trim());
+  return chars.length > DELETE_TITLE_MAX_CHARS
+    ? `${chars.slice(0, DELETE_TITLE_MAX_CHARS - 1).join("")}…`
+    : chars.join("");
+}
+
+function cycleButtonFocus(container: HTMLElement, shiftKey: boolean): void {
+  const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+  if (!buttons.length) return;
+  const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+  const idx = active ? buttons.indexOf(active) : -1;
+  const nextIdx = shiftKey
+    ? idx <= 0
+      ? buttons.length - 1
+      : idx - 1
+    : idx < 0 || idx >= buttons.length - 1
+      ? 0
+      : idx + 1;
+  buttons[nextIdx]?.focus({ preventScroll: true });
+}
 
 export interface SessionSwitcherElements {
   destBar: HTMLElement;
@@ -43,6 +66,11 @@ export interface SessionSwitcherElements {
   sheetSub: HTMLElement;
   sheetClose: HTMLButtonElement;
   sheetList: HTMLElement;
+  deleteDialog: HTMLDialogElement;
+  deleteTitle: HTMLElement;
+  deleteBody: HTMLElement;
+  deleteCancel: HTMLButtonElement;
+  deleteConfirm: HTMLButtonElement;
 }
 
 export interface SessionSelectContext {
@@ -75,6 +103,7 @@ export interface SessionSwitcherController {
   hide: () => void;
   open: (viaKeyboard?: boolean) => void;
   close: (restoreFocus?: boolean) => void;
+  dismissTopLayer: () => boolean;
   isOpen: () => boolean;
 }
 
@@ -87,6 +116,10 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   let popReturnBtn: HTMLButtonElement | null = null;
   let popDim: HTMLDivElement | null = null;
   let popCard: HTMLDivElement | null = null;
+  let deleteTargetKey: string | null = null;
+  let deleteReturnBtn: HTMLButtonElement | null = null;
+  let deleteReturnWasDel = false;
+  let deleteBusy = false;
   let swallowClickUntil = 0;
   let ignoreScrollUntil = 0;
   let suppressDestClickUntil = 0;
@@ -119,6 +152,17 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       (b) => b.dataset.channelKey === key && b.isConnected,
     ) ?? null;
 
+  const findConnectedDeleteBtn = (key: string): HTMLButtonElement | null =>
+    Array.from(els.sheetList.querySelectorAll<HTMLButtonElement>(".cs-row-del")).find(
+      (b) => b.dataset.channelKey === key && b.isConnected,
+    ) ?? null;
+
+  const setSheetBackgroundInert = (inert: boolean) => {
+    const head = els.sheet.querySelector<HTMLElement>(".cs-head");
+    if (head) head.inert = inert;
+    els.sheetList.inert = inert;
+  };
+
   const cancelLongPress = () => {
     if (!longPress) return;
     clearTimeout(longPress.timer);
@@ -127,6 +171,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
   const closePopover = (restoreFocus = false) => {
     cancelLongPress();
+    setSheetBackgroundInert(false);
     if (popDim) {
       popDim.remove();
       popDim = null;
@@ -149,7 +194,35 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     }
   };
 
+  const closeDeleteConfirm = (restoreFocus = false, viaBackdrop = false) => {
+    const prevKey = deleteTargetKey;
+    const prevBtn = deleteReturnBtn;
+    const wasDel = deleteReturnWasDel;
+    deleteTargetKey = null;
+    deleteReturnBtn = null;
+    deleteReturnWasDel = false;
+    deleteBusy = false;
+    els.deleteCancel.disabled = false;
+    els.deleteConfirm.disabled = false;
+    if (viaBackdrop && els.sheet.open) {
+      // Guard #agentSessionSheet against any trailing synthetic touch click from the backdrop tap
+      // without blocking a genuine subsequent tap (which starts with a fresh pointerdown).
+      markBackdropOpened(els.sheet);
+    }
+    if (els.deleteDialog.open) els.deleteDialog.close();
+    if (restoreFocus && els.sheet.open) {
+      const target =
+        (prevBtn && prevBtn.isConnected ? prevBtn : null) ??
+        (prevKey ? (wasDel ? findConnectedDeleteBtn(prevKey) : null) ?? findConnectedRow(prevKey) : null) ??
+        els.sheetClose;
+      if (target && target.isConnected && typeof target.focus === "function") {
+        target.focus({ preventScroll: true });
+      }
+    }
+  };
+
   const close = (restoreFocus = false) => {
+    closeDeleteConfirm(false);
     closePopover(false);
     swallowClickUntil = 0;
     if (els.sheet.open) els.sheet.close();
@@ -157,6 +230,22 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     if (restoreFocus && !els.destBar.hidden && typeof els.destBtn.focus === "function") {
       els.destBtn.focus({ preventScroll: true });
     }
+  };
+
+  const dismissTopLayer = (): boolean => {
+    if (els.deleteDialog.open) {
+      if (!deleteBusy) closeDeleteConfirm(true);
+      return true;
+    }
+    if (activePopKey) {
+      closePopover(true);
+      return true;
+    }
+    if (els.sheet.open) {
+      close(true);
+      return true;
+    }
+    return false;
   };
 
   const selectChannel = (item: SessionViewItem, fromNextUnread: boolean, swipeStep?: -1 | 1) => {
@@ -246,6 +335,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     els.sheet.append(dim, pop);
     popDim = dim;
     popCard = pop;
+    setSheetBackgroundInert(true);
 
     // Position right below the pressed row, flipping above if it would clip the bottom of the sheet.
     // Clamp both lower and upper bounds so the popover can never render off-screen.
@@ -268,81 +358,41 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     return true;
   };
 
-  const openDeleteConfirm = (item: SessionViewItem, rowBtn: HTMLButtonElement): boolean => {
+  const openDeleteConfirm = (
+    item: SessionViewItem,
+    returnBtn: HTMLButtonElement,
+    fromDeleteBtn = false,
+  ): boolean => {
     if (!els.sheet.open || !opts.onDeleteChannel) return false;
-    const liveBtn = rowBtn.isConnected ? rowBtn : findConnectedRow(item.channel.key);
     const liveItem = model?.byKey.get(item.channel.key) ?? item;
     closePopover(false);
-    activePopKey = liveItem.channel.key;
-    popReturnBtn = liveBtn;
-    liveBtn?.classList.add("is-pressed");
+    cancelLongPress();
+    deleteTargetKey = liveItem.channel.key;
+    deleteReturnWasDel = fromDeleteBtn;
+    deleteReturnBtn = returnBtn.isConnected
+      ? returnBtn
+      : (fromDeleteBtn ? findConnectedDeleteBtn(liveItem.channel.key) : null) ??
+        findConnectedRow(liveItem.channel.key);
+    deleteBusy = false;
 
-    const dim = document.createElement("div");
-    dim.className = "cs-dim";
-    dim.setAttribute("data-testid", "session-delete-dim");
-    dim.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      closePopover(true);
+    els.deleteTitle.textContent = t("chat.switcher.deleteTitle");
+    els.deleteBody.textContent = t("chat.switcher.deleteBody", {
+      title: clipDeleteTitle(liveItem.short.title),
     });
+    els.deleteCancel.textContent = t("chat.switcher.deleteCancel");
+    els.deleteConfirm.replaceChildren(
+      icon("trash"),
+      document.createTextNode(t("chat.switcher.deleteConfirm")),
+    );
+    els.deleteCancel.disabled = false;
+    els.deleteConfirm.disabled = false;
 
-    const pop = document.createElement("div");
-    pop.className = "cs-pop cs-del-pop";
-    pop.setAttribute("role", "alertdialog");
-    pop.setAttribute("aria-modal", "true");
-    pop.setAttribute("aria-label", t("chat.switcher.deleteTitle"));
-    pop.setAttribute("data-testid", "session-delete-popover");
-
-    const titleEl = document.createElement("small");
-    titleEl.className = "cs-del-title";
-    titleEl.textContent = t("chat.switcher.deleteTitle");
-
-    const bodyEl = document.createElement("p");
-    bodyEl.className = "cs-del-body";
-    bodyEl.textContent = t("chat.switcher.deleteBody", { title: liveItem.short.title });
-
-    const acts = document.createElement("div");
-    acts.className = "cs-pop-acts";
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.setAttribute("data-testid", "session-delete-cancel");
-    cancelBtn.textContent = t("chat.switcher.deleteCancel");
-    cancelBtn.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      closePopover(true);
-    });
-
-    const confirmBtn = document.createElement("button");
-    confirmBtn.type = "button";
-    confirmBtn.className = "is-danger";
-    confirmBtn.setAttribute("data-testid", "session-delete-confirm");
-    confirmBtn.append(icon("trash"), document.createTextNode(t("chat.switcher.deleteConfirm")));
-    confirmBtn.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      if (confirmBtn.disabled) return;
-      confirmBtn.disabled = true;
-      cancelBtn.disabled = true;
-      void opts.onDeleteChannel!(liveItem.channel.key).then((deleted) => {
-        closePopover(!deleted);
-        if (deleted && (!model || model.openCount <= 0)) close(false);
-      });
-    });
-
-    acts.append(cancelBtn, confirmBtn);
-    pop.append(titleEl, bodyEl, acts);
-    els.sheet.append(dim, pop);
-    popDim = dim;
-    popCard = pop;
-
-    const box = els.sheet.getBoundingClientRect();
-    const popH = pop.offsetHeight || 160;
-    const top = Math.max(12, Math.round((box.height - popH) / 2));
-    pop.style.top = `${top}px`;
+    markBackdropOpened(els.deleteDialog);
+    if (!els.deleteDialog.open) els.deleteDialog.showModal();
     opts.haptic?.();
-    if (typeof cancelBtn.focus === "function") cancelBtn.focus({ preventScroll: true });
+    if (typeof els.deleteCancel.focus === "function") {
+      els.deleteCancel.focus({ preventScroll: true });
+    }
     return true;
   };
 
@@ -453,6 +503,13 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
         connEl.setAttribute("data-testid", isOffline ? "session-row-offline" : "session-row-online");
         connEl.textContent = t(isOffline ? "chat.disconnected" : "chat.connected");
         l2.appendChild(connEl);
+        if (snippet) {
+          const sep = document.createElement("span");
+          sep.className = "cs-dot-sep";
+          sep.setAttribute("aria-hidden", "true");
+          sep.textContent = "·";
+          l2.appendChild(sep);
+        }
       }
       if (snippet) {
         const snipEl = document.createElement("span");
@@ -478,6 +535,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
     // Touch / pen long-press for full original title (never interferes with scrolling or quick taps)
     btn.addEventListener("pointerdown", (event) => {
+      if (activePopKey || els.deleteDialog.open) return;
       if (!activePopKey) swallowClickUntil = 0;
       if (event.pointerType === "mouse" || !event.isPrimary || event.button !== 0) return;
       cancelLongPress();
@@ -530,7 +588,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     delBtn.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      openDeleteConfirm(item, btn);
+      openDeleteConfirm(item, delBtn, true);
     });
     wrap.append(btn, delBtn);
     return wrap;
@@ -619,6 +677,11 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
         popReturnBtn = nextPopRow;
       }
     }
+    if (els.deleteDialog.open && deleteTargetKey && !deleteBusy) {
+      if (!model.byKey.has(deleteTargetKey)) {
+        closeDeleteConfirm(false);
+      }
+    }
     if (longPress) {
       const nextPressRow = findConnectedRow(longPress.key);
       if (nextPressRow) {
@@ -627,7 +690,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
         cancelLongPress();
       }
     }
-    if (focusedKey && !activePopKey && els.sheet.open) {
+    if (focusedKey && !activePopKey && !els.deleteDialog.open && els.sheet.open) {
       const nextFocus = findConnectedRow(focusedKey);
       if (nextFocus && typeof nextFocus.focus === "function") nextFocus.focus({ preventScroll: true });
     }
@@ -932,6 +995,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     if (!model || !lastState || lastState.channels.length === 0) return;
     cancelDestSwipe();
     opts.onBeforeOpen?.();
+    closeDeleteConfirm(false);
     closePopover(false);
     closedExpanded = Boolean(model.current?.isClosed || model.openCount === 0);
     paintSheet();
@@ -1056,6 +1120,52 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
   els.sheetClose.addEventListener("click", () => close(true));
   bindBackdropDismiss(els.sheet, () => close(true));
+  bindBackdropDismiss(els.deleteDialog, () => {
+    if (!deleteBusy) closeDeleteConfirm(true, true);
+  });
+
+  els.deleteCancel.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!deleteBusy) closeDeleteConfirm(true);
+  });
+  els.deleteConfirm.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (deleteBusy || !deleteTargetKey || !opts.onDeleteChannel) return;
+    const key = deleteTargetKey;
+    deleteBusy = true;
+    els.deleteConfirm.disabled = true;
+    els.deleteCancel.disabled = true;
+    void opts.onDeleteChannel(key).then((deleted) => {
+      closeDeleteConfirm(!deleted);
+      if (deleted && (!model || model.openCount <= 0)) close(false);
+    });
+  });
+  els.deleteDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    if (!deleteBusy) closeDeleteConfirm(true);
+  });
+  els.deleteDialog.addEventListener("close", () => {
+    deleteTargetKey = null;
+    deleteReturnBtn = null;
+    deleteReturnWasDel = false;
+    deleteBusy = false;
+    els.deleteCancel.disabled = false;
+    els.deleteConfirm.disabled = false;
+  });
+  els.deleteDialog.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") {
+      event.preventDefault();
+      cycleButtonFocus(els.deleteDialog, event.shiftKey);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!deleteBusy) closeDeleteConfirm(true);
+    }
+  });
 
   els.sheetList.addEventListener(
     "scroll",
@@ -1081,6 +1191,11 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   });
 
   els.sheet.addEventListener("cancel", (event) => {
+    if (els.deleteDialog.open) {
+      event.preventDefault();
+      if (!deleteBusy) closeDeleteConfirm(true);
+      return;
+    }
     if (activePopKey) {
       event.preventDefault();
       closePopover(true);
@@ -1096,16 +1211,24 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   });
 
   els.sheet.addEventListener("close", () => {
+    closeDeleteConfirm(false);
     closePopover(false);
     els.destBtn.setAttribute("aria-expanded", "false");
   });
 
   els.sheet.addEventListener("keydown", (event) => {
+    if (els.deleteDialog.open) return;
     if (activePopKey) {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         closePopover(true);
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        if (popCard) cycleButtonFocus(popCard, event.shiftKey);
+        return;
       }
       return;
     }
@@ -1142,6 +1265,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     hide,
     open,
     close,
-    isOpen: () => els.sheet.open,
+    dismissTopLayer,
+    isOpen: () => els.sheet.open || els.deleteDialog.open,
   };
 }

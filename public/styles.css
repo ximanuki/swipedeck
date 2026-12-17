@@ -19603,11 +19603,22 @@ html:is([data-design="eight"], [data-design="terminal"]) .rp-pin-btn {
   #agentDialog .thread-status[data-inbox-offline="true"],
   #agentSessionSheet .cs-row-wrap,
   #agentSessionSheet .cs-row-del,
-  #agentSessionSheet .cs-del-pop,
-  #agentSessionSheet .cs-del-pop button
+  #agentSessionDeleteDialog,
+  #agentSessionDeleteDialog *
 ) {
   -webkit-tap-highlight-color: transparent;
   box-sizing: border-box;
+}
+
+:where(#agentSessionDeleteDialog button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: center;
 }
 
 /* -------------------------------------------------------------------------
@@ -19710,11 +19721,18 @@ html:is([data-design="eight"], [data-design="terminal"]) .rp-pin-btn {
   font-weight: 650;
 }
 
+#agentSessionSheet .cs-l2 .cs-dot-sep {
+  flex: none;
+  margin: 0 -2px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
 #agentSessionSheet .cs-row-wrap {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
   border-radius: calc(14px * var(--corner-k, 1));
@@ -19790,36 +19808,120 @@ html:is([data-design="eight"], [data-design="terminal"]) .rp-pin-btn {
   }
 }
 
-#agentSessionSheet .cs-del-pop .cs-del-title {
-  color: var(--ink-primary);
-  font-size: 13.5px;
-  font-weight: 700;
-  margin-bottom: 6px;
-}
-
-#agentSessionSheet .cs-del-pop .cs-del-body {
-  font-size: 12.5px;
-  line-height: 1.58;
-  color: var(--ink-secondary);
-}
-
 #agentSessionSheet .cs-pop-acts {
   flex-wrap: wrap;
-}
-
-#agentSessionSheet .cs-pop-acts .is-danger {
-  background: #B81D13;
-  color: #FFFFFF;
-}
-
-#agentSessionSheet .cs-pop-acts .is-danger:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 #agentSessionSheet .cs-pop-acts .is-danger-ghost {
   color: var(--ink-primary);
   background: var(--cs-low);
+}
+
+/* -------------------------------------------------------------------------
+   3b. Dedicated Top-Layer Delete Confirmation Dialog (#agentSessionDeleteDialog)
+       Independent of #agentSessionSheet's overflow: hidden & height so even
+       a 1-item sheet with a long title on a 360px viewport never clips.
+   ------------------------------------------------------------------------- */
+dialog#agentSessionDeleteDialog.cs-del-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(calc(100vw - 32px), 360px);
+  max-width: calc(100vw - 32px);
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(18px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--ink-primary);
+  font: 500 13px/1.5 var(--cs-face);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 38%);
+}
+
+dialog#agentSessionDeleteDialog.cs-del-dialog::backdrop {
+  background: rgb(0 5 10 / 52%);
+}
+
+html[data-mode="dark"] dialog#agentSessionDeleteDialog.cs-del-dialog::backdrop,
+html[data-surface="dark"] dialog#agentSessionDeleteDialog.cs-del-dialog::backdrop {
+  background: rgb(0 3 8 / 68%);
+}
+
+#agentSessionDeleteDialog .cs-del-card {
+  padding: 18px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+#agentSessionDeleteDialog .cs-del-title {
+  margin: 0;
+  color: var(--ink-primary);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+#agentSessionDeleteDialog .cs-del-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--cs-low);
+  transition: background-color 140ms var(--cs-ease);
+}
+
+#agentSessionDeleteDialog .cs-pop-acts button:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts .line-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts .is-danger {
+  background: #B81D13;
+  color: #FFFFFF;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts .is-danger:disabled,
+#agentSessionDeleteDialog .cs-pop-acts button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 /* -------------------------------------------------------------------------
@@ -19832,19 +19934,24 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(
   #agentSessionSheet .cs-sig .online-dot,
   #agentSessionSheet .cs-row-wrap,
   #agentSessionSheet .cs-row-del,
-  #agentSessionSheet .cs-del-pop,
-  #agentSessionSheet .cs-del-pop .cs-pop-acts button
+  dialog#agentSessionDeleteDialog.cs-del-dialog,
+  #agentSessionDeleteDialog .cs-del-card,
+  #agentSessionDeleteDialog .cs-pop-acts button
 ) {
   border-radius: 0;
   corner-shape: round;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #agentSessionSheet .cs-row-del {
+  #agentSessionSheet .cs-row-del,
+  #agentSessionDeleteDialog .cs-pop-acts button {
     transition: none;
   }
 }
 
-body[data-user-motion="off"] #agentSessionSheet .cs-row-del {
+body[data-user-motion="off"] :is(
+  #agentSessionSheet .cs-row-del,
+  #agentSessionDeleteDialog .cs-pop-acts button
+) {
   transition: none;
 }
