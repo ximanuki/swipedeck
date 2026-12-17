@@ -16861,3 +16861,11 @@ html body :is(#origBody, #readerBody, #historyDetailBody, #agentDialog .is-md) .
 :is(#origBody, #readerBody) .or-links li {
   font-family: var(--panel-type);
 }
+
+/* 5. Standard's chat runs in the UI face (SD UI, Barlow: narrow, and only 500/600, so its 460 draws
+   at 500), which made a reply's Latin look heavier and condensed next to the same text in the card
+   original. A Markdown reply is reading text: it takes the original's face. The owner's own short
+   messages keep the UI face. Other designs already set chat and original in wide text faces. */
+html:not([data-design]) body #agentDialog .thread-copy.is-md {
+  font-family: var(--panel-type);
+}

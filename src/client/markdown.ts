@@ -1171,6 +1171,16 @@ function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLEle
     // Once the frame has been on the page and is taken off (the chat feed is redrawn), the observer
     // lets go of it, so redraws never pile observers up.
     let shown = false;
+    // fit() changes the table's size; done inside this callback, the shallower scroller's own change
+    // would be held to the next frame ("ResizeObserver loop completed with undelivered
+    // notifications"). So it runs on the next animation frame, at most once per frame.
+    let queued = false;
+    const refit = () => {
+      queued = false;
+      if (!frame.isConnected) return;
+      fit();
+      update();
+    };
     const observer = new ResizeObserver(() => {
       if (frame.isConnected) shown = true;
       else if (shown) {
@@ -1178,8 +1188,11 @@ function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLEle
         return;
       }
       measurePadding();
-      fit();
       update();
+      if (table && !queued) {
+        queued = true;
+        requestAnimationFrame(refit);
+      }
     });
     observer.observe(scroller);
     observer.observe(content);

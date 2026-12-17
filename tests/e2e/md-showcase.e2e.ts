@@ -298,6 +298,15 @@ try {
     isMobile: true, hasTouch: true, serviceWorkers: "block", reducedMotion: "reduce",
   });
   page.on("pageerror", error => errors.push(error.message));
+  // Error events that are not thrown (a ResizeObserver loop) never reach pageerror: collect them too.
+  await page.addInitScript(() => {
+    (window as any).__mdErrors = [] as string[];
+    addEventListener("error", e => (window as any).__mdErrors.push(String(e.message)));
+  });
+  const windowErrors = async (where: string) => {
+    const seen = await page.evaluate(() => (window as any).__mdErrors.splice(0) as string[]);
+    for (const m of seen) errors.push(where + ": " + m);
+  };
   page.on("dialog", dialog => { errors.push("dialog: " + dialog.message()); void dialog.dismiss(); });
 
   for (const theme of themes) {
@@ -336,6 +345,7 @@ try {
       await shot(page, file + "-4-original-code.png", "#origBody", ".orig-md blockquote");
       await shot(page, file + "-5-original-links.png", "#origBody", '[data-testid="orig-links"]');
     }
+    await windowErrors(name + " original");
     await closeOriginal(page);
 
     // The same reply in a chat bubble (the first variant sends it; the others reopen the chat).
@@ -357,6 +367,7 @@ try {
         await shot(page, file + "-6b-chat-table-end.png", "#agentFeed", ".thread-line[data-role=agent] .md-table-frame", 1);
       }
       await shot(page, file + "-7-chat-code.png", "#agentFeed", ".thread-line[data-role=agent] blockquote");
+      await windowErrors(name + " chat");
       await page.locator("#agentDialog .thread-close").click();
       await page.locator("#agentDialog").waitFor({ state: "hidden" });
     }
