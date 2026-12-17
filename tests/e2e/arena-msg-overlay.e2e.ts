@@ -228,7 +228,7 @@ try {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector("body[data-ready]");
   await page.locator("#openSettings").click();
-  const hint = page.locator("#phonePushHint").filter({ hasText: "許可されていません" });
+  const hint = page.locator("#phonePushHint").filter({ hasText: "ブロックされています" });
   await hint.waitFor();
   assert(await page.locator("#pushTest").isHidden(), "no test button without permission");
   await hint.scrollIntoViewIfNeeded();
