@@ -658,8 +658,13 @@ function compareOptionName(item: OptionItem): HTMLElement {
   return name;
 }
 
-/** A word, a number and the letter after it, written with spaces: 金曜 17 時, 設定 5 分, 月曜 8 時. */
-const NUMBER_PHRASE = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー]+ \d+(?:[.,:]\d+)? [\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]/gu;
+/**
+ * A number with its unit, and the short kanji or katakana word right before it when there is one, written
+ * with spaces: 金曜 17 時に, 設定 5 分, 30 分, 2 か所に. The piece starts where a phrase starts (after a
+ * kana such as の), takes at most four letters before the number, and ends with the unit and at most one
+ * particle, so the cell breaks between phrases and a long sentence never turns into one piece.
+ */
+const NUMBER_PHRASE = /(?:[\p{Script=Han}\p{Script=Katakana}ー]{1,4} )?\d+(?:[.,:]\d+)? (?:[\p{Script=Han}\p{Script=Katakana}ー]{1,3}|[かヶ]所)[にのでがはとへもや]?/gu;
 
 /**
  * Keeps each number with the words on either side (`.cmp-num`, no break inside), so a cell breaks after
@@ -830,8 +835,24 @@ function plainLines(c: ChoiceOption, tabled: boolean): HTMLElement[] {
   }
   if (p?.botDoes) line("Bot", p.botDoes);
   if (p?.youDo) line(t("card.you"), p.youDo, /何もしない|nothing/i.test(p.youDo) ? "none" : "you");
-  if (p?.reversible === "no" && p.why) line(t("card.reason"), p.why, "why");
   return out;
+}
+
+/**
+ * Why the selected option cannot be undone, inside that option's own row in every theme: a lock, then
+ * 「戻せない理由:」 and the reason, so it never reads as the reason for 推奨 or as a note on the next option.
+ */
+function whyNote(c: ChoiceOption): HTMLElement | null {
+  const p = c.plain;
+  if (p?.reversible !== "no" || !p.why) return null;
+  const row = el("p", "opt-line why opt-why");
+  row.setAttribute("role", "note");
+  row.setAttribute("data-testid", "opt-why");
+  const lock = icon("lock");
+  lock.classList.add("opt-why-icon");
+  lock.setAttribute("aria-hidden", "true");
+  row.append(lock, el("strong", "opt-k", t("card.reason")), el("span", "opt-why-text", p.why));
+  return row;
 }
 
 function optionHead(item: OptionItem, selected: boolean): HTMLElement {
@@ -1009,6 +1030,8 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
         details.append(...lines);
         btn.appendChild(details);
       }
+      const why = whyNote(c);
+      if (why) btn.appendChild(why);
     } else {
       const summary = compactSummaryText(c, tabled);
       if (summary) btn.appendChild(el("p", "opt-compact", summary));
@@ -1070,6 +1093,8 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
         details.append(...lines);
         btn.appendChild(details);
       }
+      const why = whyNote(item.choice);
+      if (why) btn.appendChild(why);
     } else {
       const summary = compactSummaryText(item.choice, tabled);
       if (summary) btn.appendChild(el("p", "opt-compact", summary));
@@ -1625,14 +1650,9 @@ export function renderCardContent(
       } else overview.append(disclosure, extra);
     }
     if (details) {
-      const why = details.querySelector<HTMLElement>(".why");
-      if (why) {
-        why.prepend(icon("lock"));
-        why.setAttribute("role", "note");
-      }
+      // The other lines of the selected option (the lock and its reason stay inside the option itself).
       details.classList.add("consequence");
-      // Right under the option it belongs to (inside its list item), so the lock and the reason never
-      // read as a note on the next option.
+      // Right under the option it belongs to (inside its list item), never as a note on the next option.
       const item = choices.querySelector<HTMLElement>(".opt.is-selected")?.parentElement;
       if (item?.classList.contains("opt-item")) item.appendChild(details);
       else scroll.appendChild(details);

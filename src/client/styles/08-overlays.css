@@ -91,9 +91,9 @@ body.undo-open .arena { padding-bottom: 66px; }
 }
 /* With a card on screen the notice takes its own row above the card and pushes it down (the card refits
    to the height left), so it never covers the card's head, heading or deadline line. The rear cards'
-   peeks would sit under it, so they step aside while it is there. The empty deck keeps the notice
-   inside its panel (above), where nothing sits under the top. */
-#arena:has(> #card:not([hidden])) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]) {
+   peeks would sit under it, so they step aside while it is there. The empty deck does the same (its own
+   row above the panel, not a box nested just inside the panel's frame), so a notice sits in one place. */
+#arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]) {
   position: relative;
   inset: auto;
   order: -1;
@@ -109,6 +109,12 @@ body.undo-open .arena { padding-bottom: 66px; }
 .arena-msg .msg-close { margin-inline: -0.1em -0.5em; }
 html[data-design="terminal"] .arena-msg .msg-open { margin-inline: -0.3em 0; }
 html[data-design="terminal"] .arena-msg .msg-close { margin-inline: 0 -0.3em; }
+/* After a Latin letter or a digit (#11「…) the bracket keeps a little of its outer space, so they do not touch. */
+.arena-msg .msg-open[data-after="latin"] { margin-inline-start: -0.3em; }
+html[data-design="terminal"] .arena-msg .msg-open[data-after="latin"] { margin-inline-start: -0.15em; }
+/* Rows break between phrases, and a short closing sentence (期限は 12:57 です。) moves down whole. */
+html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break: auto-phrase; text-wrap: pretty; }
+.arena-msg .msg-keep { white-space: nowrap; }
 /* The action sits on its own row under the sentence, so no row of the sentence grows to the button's height. */
 .arena-msg-action {
   display: block;

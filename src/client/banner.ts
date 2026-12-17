@@ -17,19 +17,36 @@ let msgTimer = 0;
 const OPEN_BRACKETS = "「『（【〔";
 const BRACKETS = /([「『（【〔」』）】〕])/;
 
+/** A closing sentence this short ("期限は 12:57 です。") moves to the next row whole, never leaving "です。" alone. */
+const LAST_SENTENCE_KEEP = 18;
+
 /**
  * The notice text with each full-width bracket in its own span (`.msg-open` / `.msg-close`), so CSS takes
  * back the half em the bracket carries outside its ink, the same as on the card's "if no reply" line
- * (推奨「月曜の朝」で, not 推奨 「月曜の朝」 で). The text itself is unchanged.
+ * (推奨「月曜の朝」で, not 推奨 「月曜の朝」 で). A bracket right after a Latin letter or a digit (#11「…)
+ * keeps a little more of it (`data-after="latin"`), so the two do not touch. A short last sentence is one
+ * piece (`.msg-keep`) that never breaks. The text itself is unchanged.
  */
 function bracketNodes(text: string): Node[] {
-  return text.split(BRACKETS).filter((part) => part !== "").map((part) => {
+  const sentences = text.match(/[^。]*。|[^。]+$/g) ?? [];
+  const last = sentences.length > 1 ? sentences[sentences.length - 1]! : "";
+  const keep = last && Array.from(last.trim()).length <= LAST_SENTENCE_KEEP && !BRACKETS.test(last) ? last : "";
+  const head = keep ? text.slice(0, text.length - keep.length) : text;
+  const nodes = head.split(BRACKETS).filter((part) => part !== "").map((part, i, parts) => {
     if (part.length !== 1 || !BRACKETS.test(part)) return document.createTextNode(part);
     const mark = document.createElement("span");
     mark.className = OPEN_BRACKETS.includes(part) ? "msg-open" : "msg-close";
     mark.textContent = part;
+    if (OPEN_BRACKETS.includes(part) && /[A-Za-z0-9]$/.test(parts[i - 1] ?? "")) mark.dataset.after = "latin";
     return mark;
   });
+  if (keep) {
+    const tail = document.createElement("span");
+    tail.className = "msg-keep";
+    tail.textContent = keep;
+    nodes.push(tail);
+  }
+  return nodes;
 }
 
 /** Shows (or clears with null) the arena banner. autoClearMs > 0 hides it later. */

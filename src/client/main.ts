@@ -1561,7 +1561,7 @@ function cardAction(btn: HTMLElement): void {
       render();
       const selected = cardEl.querySelector<HTMLElement>(".opts .is-selected");
       if (selected) selectMotion(selected, previous, origin);
-      reveal(cardEl.querySelector(".consequence, .is-selected .opt-details"), "select");
+      reveal(cardEl.querySelector(".consequence, .is-selected .opt-details, .is-selected .opt-why"), "select");
       break;
     }
   }

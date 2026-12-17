@@ -148,13 +148,14 @@ describe("Round 8: unified option rendering & effect-line class across 1-media P
     const root = document.createElement("article");
     root.id = "card";
     cardView.renderCardContent(root, card, cardView.newCardUi(), { index: 1, total: 1 });
-    const lines = [...root.querySelectorAll(".opt.is-selected .opt-details p")];
+    // The reason it cannot be undone sits in the option itself, after the other lines (#421 U2 r9).
+    const lines = [...root.querySelectorAll(".opt.is-selected .opt-details p, .opt.is-selected > .opt-why")];
     expect(lines.length).toBe(4);
     expect(lines.map((p) => p.className)).toEqual([
       "opt-line effect-line",
       "opt-line",
       "opt-line none",
-      "opt-line why",
+      "opt-line why opt-why",
     ]);
     for (const p of lines) {
       expect(p.classList.contains("opt-line")).toBe(true);

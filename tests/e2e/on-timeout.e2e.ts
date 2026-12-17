@@ -14,7 +14,7 @@
 //       the units' colour; in terminal's monospace the numbers stand out by colour), brackets sit
 //       tight, the date, "まで" and the middle dot take small even gaps, going ahead takes the theme's
 //       accent hue and a stop a grey bar.
-// Captures @2x shots into .jade/u2-shots-r8/ (untracked).
+// Captures @2x shots into .jade/u2-shots-r9/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -27,7 +27,7 @@ import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r8");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "u2-shots-r9");
 const TOKEN = "u2-e2e-inbox-token-".padEnd(48, "u");
 const PHONE = { width: 390, height: 844 };
 
@@ -172,6 +172,8 @@ interface LineProbe {
   valueRowStarts: string[];
   /** Colour of the countdown numbers and of the default. */
   numberColor: string;
+  /** Space on each side of every countdown number (残り|1|時間|58|分), box to box, in ems. */
+  numberSidesEm: number[];
 }
 function probeLine(page: Page): Promise<LineProbe | null> {
   return page.evaluate(() => {
@@ -372,6 +374,15 @@ function probeLine(page: Page): Promise<LineProbe | null> {
       dateTimeGapEm,
       timeKanaGapEm,
       dotSpanEm,
+      numberSidesEm: [...cd.querySelectorAll<HTMLElement>(".cd-n")].flatMap((num) => {
+        const b = num.getBoundingClientRect();
+        const prev = num.previousSibling?.nodeType === 3 ? (num.previousSibling as Text) : (num.previousSibling?.previousSibling as Text | null);
+        const next = num.nextSibling as Text | null;
+        const sides: number[] = [];
+        if (prev?.nodeType === 3 && prev.length) sides.push(em(b.left - charBox(prev, prev.length - 1).right, cd));
+        if (next?.nodeType === 3 && next.length) sides.push(em(charBox(next, 0).left - b.right, cd));
+        return sides;
+      }),
     };
   });
 }
@@ -403,10 +414,16 @@ async function probeBanner(page: Page) {
     for (let i = 1; i < chars.length; i++) if (chars[i]!.rect.top > chars[i - 1]!.rect.top + 4) starts.push(chars[i - 1]!.ch + chars[i]!.ch);
     // From the letter before an opening bracket to the letter after it, in ems (as on the card's line).
     const fontPx = parseFloat(ms.fontSize);
-    const bracketGaps: number[] = [];
+    const bracketGaps: Array<{ gap: number; latin: boolean }> = [];
     for (let i = 1; i + 1 < chars.length; i++) {
       if (!"「『".includes(chars[i]!.ch) || chars[i - 1]!.rect.top !== chars[i + 1]!.rect.top) continue;
-      bracketGaps.push(Math.round(((chars[i + 1]!.rect.left - chars[i - 1]!.rect.right) / fontPx) * 100) / 100);
+      bracketGaps.push({ gap: Math.round(((chars[i + 1]!.rect.left - chars[i - 1]!.rect.right) / fontPx) * 100) / 100, latin: /[A-Za-z0-9]/.test(chars[i - 1]!.ch) });
+    }
+    // The sentence row by row (the last row must not be "です。" alone).
+    const rows: string[] = [];
+    for (let i = 0; i < chars.length; i++) {
+      if (!i || chars[i]!.rect.top > chars[i - 1]!.rect.top + 4) rows.push("");
+      rows[rows.length - 1] += chars[i]!.ch;
     }
     // What the banner covers: the card's head and heading must stay clear of it.
     const head = onCard ? document.querySelector("#card .card-head")!.getBoundingClientRect() : null;
@@ -425,27 +442,29 @@ async function probeBanner(page: Page) {
       bracketGaps,
       backPeeks: [...document.querySelectorAll<HTMLElement>("#cardBack1, #cardBack2")].filter((b) => !b.hidden && getComputedStyle(b).visibility !== "hidden").length,
       rowStarts: starts,
+      rows: rows.map((r) => r.trim()),
+      /** The banner's left and right edges against the frame's (the same column). */
+      sides: [Math.round(m.left - f.left), Math.round(f.right - m.right)],
     };
   });
 }
 
 /**
- * The banner never draws a line of its own (one line only: the frame's). On the empty deck it sits inside
- * the panel with an even gap and a concentric corner; over a card it takes its own row above the card,
- * which moves down, so nothing of the card is under it. Brackets sit as tight as on the card.
+ * The banner never draws a line of its own (one line only: the frame's). Over a card and on the empty deck
+ * alike it takes its own row above the frame, which moves down, so nothing is under it and it is never a
+ * box nested just inside the frame. Brackets sit as tight as on the card, a little looser after #11.
  */
 function checkBanner(b: Awaited<ReturnType<typeof probeBanner>>, where: string, terminal = false): void {
   expect(b.border === 0 && b.shadow === "none", `${where}: the banner has no outline or shadow (border ${b.border}, shadow ${b.shadow})`);
+  expect(b.below >= 6, `${where}: the ${b.onCard ? "card" : "empty-deck panel"} starts below the banner (${b.below}px)`);
+  expect(Math.abs(b.sides[0]! - b.sides[1]!) <= 1 && Math.abs(b.sides[0]!) <= 1, `${where}: the banner lines up with the frame under it (${JSON.stringify(b.sides)})`);
   if (b.onCard) {
-    expect(b.below >= 6, `${where}: the card starts below the banner (${b.below}px)`);
     expect(b.headTop !== null && b.headTop > b.bannerBottom, `${where}: the card head is not under the banner (head ${b.headTop}, banner bottom ${b.bannerBottom})`);
     expect(b.backPeeks === 0, `${where}: no rear-card peeks between the banner and the card (${b.backPeeks})`);
-  } else {
-    const { top, left, right } = b.gap;
-    expect(top >= 8 && left >= 8 && right >= 8 && Math.abs(left - right) <= 1, `${where}: the banner sits inside the frame with an even gap (${JSON.stringify(b.gap)})`);
-    expect(Math.abs(b.radius - Math.max(6, b.frameRadius - left)) <= 1.5 && b.sameCurve, `${where}: the banner's corner is concentric with the frame (${b.radius}px in ${b.frameRadius}px, gap ${left}px, same curve ${b.sameCurve})`);
   }
-  expect(b.bracketGaps.length > 0 && b.bracketGaps.every((g) => (terminal ? g >= 0.6 && g <= 0.85 : g <= 0.45)), `${where}: brackets sit as tight as on the card (${JSON.stringify(b.bracketGaps)}em)`);
+  expect(b.bracketGaps.length > 0 && b.bracketGaps.every(({ gap, latin }) => (latin ? gap >= 0.3 && gap <= 0.7 : terminal ? gap >= 0.6 && gap <= 0.85 : gap <= 0.45)), `${where}: brackets sit as tight as on the card, a little looser after a digit (${JSON.stringify(b.bracketGaps)}em)`);
+  const lastRow = b.rows[b.rows.length - 1] ?? "";
+  expect(b.rows.length === 1 || Array.from(lastRow).length > 4, `${where}: the last row is never a few letters alone like "です。" (${JSON.stringify(b.rows)})`);
   expect(/。$/.test(b.text), `${where}: the notice ends with a full stop (${b.text})`);
   expect(!b.rowStarts.some((p) => p === "回答" || p === "届い" || /^.[」』）、。]$/.test(p)), `${where}: no row breaks inside a word or starts with closing punctuation (${JSON.stringify(b.rowStarts)})`);
 }
@@ -509,14 +528,19 @@ function checkLine(line: LineProbe | null, where: string, action: "recommended" 
     expect(line.valueWeight >= 650, `${where}: going ahead is bold (weight ${line.valueWeight})`);
     expect(line.barChroma >= 40 && line.iconChroma >= 40, `${where}: the bar and the mark take the theme's accent hue (bar ${line.barChroma}, mark ${line.iconChroma})`);
   } else {
-    expect(line.valueWeight < 600, `${where}: a stop stays quiet (weight ${line.valueWeight})`);
+    // What happens at the deadline reads as strongly as going ahead does (Gemini R8): bold, full ink.
+    expect(line.valueWeight >= 650, `${where}: a stop's sentence is as bold as going ahead (weight ${line.valueWeight})`);
+    expect(line.valueVsHeading < 1.1, `${where}: a stop's sentence is in full ink, like going ahead (${line.valueVsHeading} against the heading)`);
     // The theme's own grey: terminal's greys lean green (about 20), a hue is well above 40.
     expect(line.barChroma <= 30, `${where}: a stop's bar stays grey (${line.barChroma})`);
-    expect(line.valueVsHeading >= 1.3, `${where}: a stop is dimmer than the heading (${line.valueVsHeading})`);
     // The deadline row never outweighs the default above it.
     expect(line.numberWeight <= line.valueWeight, `${where}: a stop's countdown numbers are no bolder than its default (${line.numberWeight} vs ${line.valueWeight})`);
-    if (terminal) expect(line.numberColor === line.color, `${where}: a stop's countdown numbers are no brighter than its default (${line.numberColor} vs ${line.color})`);
   }
+  // Every number in the countdown has the same small space on both sides (残り 1 時間 58 分), in every theme.
+  const sides = line.numberSidesEm;
+  expect(sides.length >= 2 && Math.max(...sides) - Math.min(...sides) <= 0.06 && Math.min(...sides) >= 0.08 && Math.max(...sides) <= 0.3, `${where}: even space on both sides of each countdown number (${JSON.stringify(sides)}em)`);
+  // The time and まで take the same space as a number and its unit.
+  expect(Math.abs(line.timeKanaGapEm - sides[0]!) <= 0.1, `${where}: "08:59 まで" is spaced like the countdown (${line.timeKanaGapEm}em vs ${sides[0]}em)`);
 }
 
 const weekly = {
@@ -719,7 +743,7 @@ try {
     line = await probeLine(page);
     checkLine(line, `T10 ${name.length}`, "recommended");
     expect(line.text.includes("」で進めます"), `T10: the closing bracket and the rest stay visible (got ${line.text})`);
-    // Every option stays on the card, whole and tappable, with no scrolling: the long name is cut to two rows.
+    // Every option stays on the card, whole and tappable, with no scrolling: the long name is cut to a few rows.
     const fit = await page.evaluate(() => {
       const sc = document.querySelector<HTMLElement>("#card .card-scroll")!.getBoundingClientRect();
       const rows = (el: Element) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
@@ -729,13 +753,13 @@ try {
           const r = o.getBoundingClientRect();
           return { label: o.querySelector(".opt-label")!.textContent!.slice(0, 12), inView: r.top >= sc.top - 1 && r.bottom <= sc.bottom + 1 };
         }),
-        labelRows: [...document.querySelectorAll("#card :is(.opt-label, .cmp-label)[data-unbroken]")].map(rows),
+        labelRows: [...document.querySelectorAll("#card :is(.opt-label, .cmp-label)[data-unbroken]")].map((e) => [e.classList.contains("opt-label") ? 4 : 3, rows(e)] as const),
         titled: [...document.querySelectorAll<HTMLElement>("#card :is(.opt-label, .cmp-label)[data-unbroken]")].every((e) => e.title.length === e.textContent!.length),
       };
     });
     if (!fit.options.every((o) => o.inView)) await page.screenshot({ path: join(SHOTS, `debug-t10-${name.length}.png`) });
     expect(fit.options.length === 2 && fit.options.every((o) => o.inView), `T10 ${name.length}: every option is in view (${JSON.stringify(fit)})`);
-    expect(fit.labelRows.length === 2 && fit.labelRows.every((n) => n <= 2) && fit.titled, `T10 ${name.length}: the long name takes at most two rows, the full name in its tooltip (${JSON.stringify(fit)})`);
+    expect(fit.labelRows.length === 2 && fit.labelRows.every(([max, n]) => n <= max) && fit.titled, `T10 ${name.length}: the long name takes at most four rows in the option and three in the table head, the full name in its tooltip (${JSON.stringify(fit)})`);
     expect(fit.overflow === "false", `T10 ${name.length}: the card fits without scrolling (${fit.overflow})`);
     if (name.length > 40) await shot(page, "unbroken-name-390.png");
   }
@@ -826,6 +850,93 @@ try {
   expect(((await pairNotice.textContent()) ?? "").includes("「続けて戻るカード A」ほか 1 件"), `T14: names the first card and counts the other (${await pairNotice.textContent()})`);
   console.log("  ✓ T14 two cards back 0.3 s apart share one notice");
 
+  // T15 R5 P1-1: ordinary Japanese with numbers, English words, long words and emoji, in the comparison
+  // table (2, 3 and 4 options) and in 今 / 変えた後: nothing reaches into the next column or past the
+  // table's edge, in every theme, at 320px and 390px. R5 P2-1: names that differ only at the end, or put a
+  // URL first, are read in full in the option rows.
+  const cmp = (v: string[][]) => v.map(([label, change, pros, cons, effort]) => ({ label, change, pros, cons, effort, reversible: true }));
+  const numberCases: Record<string, Record<string, unknown>> = {
+    two: { options: cmp([
+      ["月曜の朝", "週の定例会議がはじまる前の月曜 8 時に届く", "準備の時間が今より 30 分ほど長くとれる 📅", "読まれるまでに平均で 2 時間かかる", "最初の設定におよそ 15 分"],
+      ["金曜の夕方", "一週間の作業が終わったあとの金曜 17 時に届く", "その週のできごとを思い出しやすい", "週末をはさむので返事が 2 日ほど遅れる", "最初の設定におよそ 15 分"],
+    ]) },
+    three: { options: cmp([
+      ["外付け", "写真が家の中のディスク 1 台に残る 💾", "毎月の支払いが 0 円", "同時にこわれると 10 年分を失う", "毎月の作業に 10 分"],
+      ["クラウド", "写真が Amazon S3 Glacier Deep Archive の 2 か所に残る", "何もしなくても 1 日ごとに残る", "毎月の支払いが 400 円", "初回だけ 30 分"],
+      ["両方", "写真が家とインターネットの 3 か所に残る", "いちばん安全", "支払いと置き場所が両方いる", "初回だけ 1 時間"],
+    ]) },
+    four: { options: cmp([
+      ["A", "写真が家の中のディスク 1 台に残る", "毎月の支払いが 0 円", "", "毎月の作業に 10 分"],
+      ["B", "写真がインターネット上の 2 か所に残る", "何もしなくても 1 日ごとに残る", "", "初回だけ 30 分"],
+      ["C", "写真が家とネットの 3 か所に残る", "いちばん安全", "", "初回だけ 1 時間"],
+      ["D", "いままでどおりに家族それぞれのスマートフォン 4 台に残る 📱", "", "", "なし"],
+    ]) },
+    beforeAfter: {
+      before: "申し込みの確認メールが送られるまでに平均しておよそ 45 分かかっている（Gmail と Outlook の両方）",
+      after: "申し込みの確認メールが送られるまでの時間がどの曜日でもおよそ 3 分になる ✉️",
+      options: [{ label: "変える", detail: "起きること: 送り方が変わる ／ 戻せる" }, { label: "変えない", detail: "起きること: 何も変わらない ／ 戻せる" }],
+    },
+  };
+  const spills = (p: Page) => p.evaluate(() => {
+    const out: string[] = [];
+    const cells = [...document.querySelectorAll<HTMLElement>("#card .cmp-table td, #card .cmp-table th, #card .cmp-ba-text")];
+    for (const cell of cells) {
+      const c = cell.getBoundingClientRect();
+      const r = document.createRange();
+      r.selectNodeContents(cell);
+      for (const box of r.getClientRects()) {
+        if (box.width && (box.right > c.right + 1 || box.left < c.left - 1)) out.push(`${(cell.textContent ?? "").slice(0, 16)} ${Math.round(box.left - c.left)}..${Math.round(box.right - c.right)}`);
+      }
+      for (const n of cell.querySelectorAll<HTMLElement>(".cmp-num")) {
+        const b = n.getBoundingClientRect();
+        if (b.right > c.right + 1) out.push(`${n.textContent} past its cell by ${Math.round(b.right - c.right)}px`);
+      }
+    }
+    const box = document.querySelector<HTMLElement>("#card .cmp-box");
+    if (box && box.scrollWidth > box.clientWidth + 1) out.push(`table scrolls ${box.scrollWidth - box.clientWidth}px`);
+    return { cells: cells.length, nums: document.querySelectorAll("#card .cmp-num").length, out };
+  });
+  for (const theme of [
+    { name: "standard-light", design: "standard", query: "?design=standard&scheme=smoke&mode=light" },
+    { name: "standard-dark", design: "standard", query: "?design=standard&scheme=smoke&mode=dark" },
+    { name: "terminal", design: "terminal", query: "?design=terminal" },
+    { name: "onair", design: "onair", query: "?design=onair" },
+  ]) {
+    for (const width of [320, 390]) {
+      const ctx = await browser.newContext({ viewport: { width, height: width === 320 ? 640 : 844 }, deviceScaleFactor: 2, locale: "ja-JP", hasTouch: true, isMobile: true, serviceWorkers: "block", reducedMotion: "reduce" });
+      const p = await ctx.newPage();
+      await p.addInitScript((design) => localStorage.setItem("swipedeck.design", design), theme.design);
+      await p.goto(base + theme.query, { waitUntil: "load" });
+      for (const [key, body] of Object.entries(numberCases)) {
+        await cancelAll(page).catch(() => {});
+        const title = `数字の表 ${key}`;
+        const made = await postAsk({ agent: "DemoAgent", session: "numbers", title, decide: "写真や週報の扱いをどれにするか", question: "どれにしますか?", recommended: 0, ...body });
+        expect(made.status === 201, `T15 ${key}: accepted ${JSON.stringify(made.body)}`);
+        await waitCard(p, title);
+        const found = await spills(p);
+        expect(found.cells > 0 && found.out.length === 0, `T15 ${theme.name} ${width}px ${key}: nothing overlaps or is cut (${JSON.stringify(found)})`);
+        if (key === "two" && width === 390 && theme.name === "standard-dark") await shot(p, "numbers-table-390.png");
+      }
+      const names: Record<string, string[]> = {
+        suffix: ["DEPLOY_PRODUCTION_RELEASE_2026_12_17_REGION_ASIA_NORTHEAST_TO_TOKYO", "DEPLOY_PRODUCTION_RELEASE_2026_12_17_REGION_ASIA_NORTHEAST_TO_OSAKA"],
+        url: ["https://example.com/docs/guide の手順どおりに進めて、終わったらお客様へメールを送る", "https://example.com/docs/guide の手順どおりに進めて、お客様へのメールは送らない"],
+        branch: ["feat-421-u2-timeout-branch を本番の環境に反映する（元に戻せません）", "feat-421-u2-timeout-branch は反映せず、来週の会議まで待つ"],
+      };
+      for (const [key, labels] of Object.entries(names)) {
+        await cancelAll(page).catch(() => {});
+        const title = `長い名前 ${key}`;
+        const made = await postAsk({ agent: "DemoAgent", session: "names", title, question: "どれにしますか?", recommended: 0, options: labels.map((label) => ({ label, detail: "起きること: 進む ／ 戻せる" })) });
+        expect(made.status === 201, `T15 ${key}: accepted ${JSON.stringify(made.body)}`);
+        await waitCard(p, title);
+        const cut = await p.evaluate(() => [...document.querySelectorAll<HTMLElement>("#card .opt-label")].filter((e) => e.scrollHeight > e.clientHeight + 2).map((e) => e.textContent!.slice(-12)));
+        expect(cut.length === 0, `T15 ${theme.name} ${width}px ${key}: every option name is read in full (${JSON.stringify(cut)})`);
+      }
+      await ctx.close();
+    }
+  }
+  await cancelAll(page).catch(() => {});
+  console.log("  ✓ T15 numbers, English, long words and emoji in the table and 今 / 変えた後 stay in their cells; long names read in full");
+
   // T5
   const themes = [
     { name: "standard-light", design: "standard", query: "?design=standard&scheme=smoke&mode=light" },
@@ -850,6 +961,26 @@ try {
       checkLine(line, `T5 ${fixture.file} ${theme.name}`, fixture.action);
       colors.add(line.color);
       console.log(`    ${fixture.file} ${theme.name}: contrast ${JSON.stringify(line.contrast)} bar ${line.bar}px/${line.barContrast}/chroma ${line.barChroma} mark ${line.iconChroma} numbers ${line.numbersVsText} (${line.numberWeight}/${line.unitWeight}) vsHeading ${line.valueVsHeading} colon ${line.colonGapEm}em ${JSON.stringify(line.colonSides)} bracket ${line.bracketGapEm}em 残り→数字 ${line.countdownSpaceEm}em 日付→時刻 ${line.dateTimeGapEm}em 時刻→まで ${line.timeKanaGapEm}em で→残 ${line.dotSpanEm}em label ${line.keyWeight}`);
+      if (fixture.file === "irreversible-stop") {
+        // The lock and its reason sit inside the selected option, the same in every theme, and say what
+        // they are the reason for (not the reason for 推奨).
+        const why = await page.evaluate(() => {
+          const note = document.querySelector<HTMLElement>('#card .opt.is-selected [data-testid="opt-why"]');
+          if (!note) return null;
+          const opt = note.closest(".opt")!.getBoundingClientRect();
+          const r = note.getBoundingClientRect();
+          return {
+            text: note.textContent!.trim(),
+            lock: !!note.querySelector("svg"),
+            inside: r.left >= opt.left && r.right <= opt.right + 0.5 && r.top >= opt.top && r.bottom <= opt.bottom + 0.5,
+            outside: document.querySelectorAll("#card .consequence .why, #card .opt:not(.is-selected) .opt-why").length,
+            badgeLocks: [...document.querySelectorAll<HTMLElement>("#card .opt.is-selected .opt-rev")].filter((b) => getComputedStyle(b).display !== "none").length,
+            colon: getComputedStyle(note.querySelector(".opt-k")!, "::after").content,
+          };
+        });
+        expect(why && why.text.startsWith("戻せない理由") && why.text.endsWith("消したファイルは戻らない") && why.lock && why.inside && why.outside === 0 && why.badgeLocks === 0, `T5 ${fixture.file} ${theme.name}: the lock and 戻せない理由 sit inside the selected option (${JSON.stringify(why)})`);
+        expect(why.colon === '":"', `T5 ${theme.name}: the reason takes the same narrow colon as the deadline line (${why.colon})`);
+      }
       if (theme.name === "onair") headGap.set(fixture.file, await probeHeadGap(page));
       await shot(page, `${fixture.file}-${theme.name}-390.png`);
     }
