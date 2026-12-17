@@ -73,10 +73,17 @@ interface RailGuard {
   /** The order stays as drawn until then (performance.now()). */
   quietUntil: number;
   timer: ReturnType<typeof setTimeout> | null;
-  /** The layout drawn just before the last move, to read a late tap against. */
-  moved: { at: number; scrollLeft: number; rects: ShownRect[] } | null;
+  /**
+   * The layout the owner last had time to see, where it sat on screen, and when it stopped being
+   * drawn. A late tap is read against these screen places as they were: a scroll the rail made by
+   * itself afterwards (to keep a filtered bot in view) never shifts them. A scroll the owner makes
+   * drops the record, since they then aim at what they see.
+   */
+  moved: { at: number; rects: ShownRect[] } | null;
   /** Where a late tap was aimed: a bot name, or null for ALL. */
   intent: { target: string | null; at: number } | null;
+  /** Clears an aim whose press ended without a click (dragged off the bot). */
+  intentTimer: ReturnType<typeof setTimeout> | null;
 }
 
 // Preserve the running SVG animation and focus across ordinary card renders.
@@ -138,17 +145,39 @@ function installGuard(ledbar: HTMLElement, snapshot: RailSnapshot): void {
     guard.heldSince = 0;
     settle();
   };
+  const dropIntent = () => {
+    guard.intent = null;
+    if (guard.intentTimer) clearTimeout(guard.intentTimer);
+    guard.intentTimer = null;
+  };
   ledbar.addEventListener("pointerdown", (e) => {
     const at = now();
     guard.heldSince = at;
-    guard.intent = null;
+    dropIntent();
     const moved = guard.moved;
     if (!moved || at - moved.at > RAIL_LATE_TAP_MS) return;
-    // The owner aimed at what was drawn before the move: read the tap against that layout.
-    const x = e.clientX + (ledbar.scrollLeft - moved.scrollLeft);
-    const hit = moved.rects.find((r) => x >= r.left && x <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
+    // A bot the owner reached by keyboard or a screen reader (its focus ring shows) is pressed on
+    // purpose, wherever it now sits.
+    const pressed = e.target instanceof Element ? e.target.closest("button.led") : null;
+    if (pressed && pressed === document.activeElement && pressed.matches(":focus-visible")) return;
+    // The owner aimed at what was drawn before the move: read the tap against those screen places.
+    const hit = moved.rects.find((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
     if (hit) guard.intent = { target: hit.target, at };
   }, { capture: true, passive: true });
+  // Space presses a button on release: hold the rail between the two, as for a finger.
+  ledbar.addEventListener("keydown", (e) => {
+    if (e.key === " " || e.key === "Spacebar") guard.heldSince = guard.heldSince || now();
+  });
+  ledbar.addEventListener("keyup", (e) => {
+    if (e.key !== " " && e.key !== "Spacebar") return;
+    // The button's own click runs on this keyup; draw after it.
+    setTimeout(release, 0);
+  });
+  ledbar.addEventListener("focusout", (e) => {
+    if (!ledbar.contains(e.relatedTarget as Node | null)) release();
+  });
+  // The owner scrolling the rail now aims at what they see.
+  ledbar.addEventListener("wheel", () => { guard.moved = null; }, { passive: true });
   // A mouse moving over the rail is on its way to a bot. A parked one does not hold the order for
   // ever: the waiting timer checks again before it draws.
   ledbar.addEventListener("pointermove", (e) => {
@@ -156,10 +185,18 @@ function installGuard(ledbar: HTMLElement, snapshot: RailSnapshot): void {
   }, { passive: true });
   ledbar.addEventListener("scroll", settle, { passive: true });
   // The release can land outside the rail; listen where it always arrives.
-  window.addEventListener("pointerup", release, { capture: true, passive: true });
+  window.addEventListener("pointerup", () => {
+    // A click follows its pointerup at once; an aim left after that belongs to no tap.
+    if (guard.intent) {
+      if (guard.intentTimer) clearTimeout(guard.intentTimer);
+      guard.intentTimer = setTimeout(dropIntent, 300);
+    }
+    release();
+  }, { capture: true, passive: true });
   window.addEventListener("pointercancel", () => {
-    // A cancelled press (the rail scrolled instead) never becomes a tap.
-    guard.intent = null;
+    // A cancelled press is the owner panning the rail: no tap, and they now aim at what they see.
+    dropIntent();
+    guard.moved = null;
     release();
   }, { capture: true, passive: true });
   window.addEventListener("blur", release);
@@ -190,7 +227,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     order: [],
     orderSince: 0,
     pending: false,
-    guard: { heldSince: 0, quietUntil: 0, timer: null, moved: null, intent: null },
+    guard: { heldSince: 0, quietUntil: 0, timer: null, moved: null, intent: null, intentTimer: null },
   };
   snapshot.contact = contact;
   snapshot.filter = onFilter;
@@ -232,10 +269,13 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     return;
   }
   /** Runs a rail tap, honouring where a late tap was aimed (see RAIL_LATE_TAP_MS). */
-  const activate = (target: string | null) => {
+  const activate = (e: MouseEvent, target: string | null) => {
     const intent = guard.intent;
     guard.intent = null;
-    const chosen = intent && now() - intent.at <= RAIL_LATE_TAP_MS + 1000 ? intent.target : target;
+    if (guard.intentTimer) clearTimeout(guard.intentTimer);
+    guard.intentTimer = null;
+    // A keyboard press (detail 0) always means the focused bot.
+    const chosen = intent && e.detail > 0 && now() - intent.at <= RAIL_LATE_TAP_MS + 1000 ? intent.target : target;
     if (chosen === null) snapshot.filter(null);
     else if (snapshot.contact) snapshot.contact(chosen);
     else snapshot.filter(chosen);
@@ -262,7 +302,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   totalLabel.className = "cnt";
   totalLabel.textContent = String(total);
   all.appendChild(totalLabel);
-  all.addEventListener("click", () => activate(null));
+  all.addEventListener("click", (e) => activate(e, null));
   ledbar.appendChild(all);
 
   let activeBtn: HTMLButtonElement | null = null;
@@ -329,7 +369,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
       c.textContent = String(n);
       b.appendChild(c);
     }
-    b.addEventListener("click", () => activate(bot.name));
+    b.addEventListener("click", (e) => activate(e, bot.name));
     ledbar.appendChild(b);
     if (isSelected) activeBtn = b;
   }
@@ -340,8 +380,10 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   }
   if (before) {
     const movedAt = now();
-    // `before` was measured at `oldScroll`; a late tap is shifted by any scroll since.
-    guard.moved = movedAt - snapshot.orderSince >= RAIL_SEEN_MS ? { at: movedAt, scrollLeft: oldScroll, rects: before } : null;
+    // The order just replaced had time to be seen: a late tap is read against it. One that flashed
+    // by (two moves close together) was not: keep reading against the one seen before it.
+    if (movedAt - snapshot.orderSince >= RAIL_SEEN_MS) guard.moved = { at: movedAt, rects: before };
+    else if (guard.moved) guard.moved = { at: movedAt, rects: guard.moved.rects };
     slideMoved(ledbar, before);
   }
   if (before || firstDraw) snapshot.orderSince = now();

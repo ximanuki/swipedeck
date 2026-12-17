@@ -1,8 +1,15 @@
 // Bot rail newest-message order: which time counts, how bots without a message keep their place,
 // and how the order the owner is looking at is held while the rail is touched.
 import { describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createApp } from "../../src/server";
+import { BotAvatars } from "../../src/server/bot-avatars";
+import type { RunResult } from "../../src/server/orca-adapter";
+import type { AgentThread } from "../../src/shared/agent-chat";
+import { resolveRailEntries } from "../../src/shared/rail-prefs";
+import type { BotStatus } from "../../src/shared/types";
 import {
   chatUnreadSignature,
   computeAgentLastAt,
@@ -86,6 +93,20 @@ describe("orderByNewestMessage", () => {
   });
 });
 
+describe("newest message with the saved Settings order and hidden bots", () => {
+  const bot = (name: string): BotStatus => ({ id: name.toLowerCase(), name, paused: false, chats: 0, needsYou: 0, inProgress: 0, led: "idle", origin: "orca" });
+  const bots = ["Atlas", "Bramble", "Cedar", "Dune", "Ember"].map(bot);
+
+  test("the saved order places bots without a message; hidden bots stay out unless they have asks", () => {
+    const prefs = { order: ["Ember", "Cedar", "Atlas", "Dune", "Bramble"], hidden: ["Dune", "Bramble"] };
+    const visible = resolveRailEntries(bots, { Bramble: 1 }, prefs).visible;
+    // Dune is hidden and has no ask: a message never brings it back. Bramble shows while it has an ask.
+    expect(visible.map((e) => e.bot.name)).toEqual(["Ember", "Cedar", "Atlas", "Bramble"]);
+    const ordered = orderByNewestMessage(visible, (e) => e.bot.name, { Atlas: 500, Dune: 900, Bramble: 300 });
+    expect(ordered.map((e) => e.bot.name)).toEqual(["Atlas", "Bramble", "Ember", "Cedar"]);
+  });
+});
+
 describe("keepShownOrder", () => {
   test("keeps what is drawn, adds new bots at the end, drops gone ones", () => {
     const desired = ["Ember", "Atlas", "Fern", "Cedar"];
@@ -110,5 +131,60 @@ describe("rail source guards", () => {
   test("moves skip animation when motion is reduced, and taps never flash a platform highlight", () => {
     expect(rail).toMatch(/function slideMoved[\s\S]*?if \(reduced\(\)\) return;/);
     expect(css).toMatch(/\.ledbar \.led \{[^}]*-webkit-tap-highlight-color: transparent;/);
+  });
+});
+
+describe("owner sends tell every open page", () => {
+  test("a send that ends unconfirmed (504 send_unknown) still announces the changed order", async () => {
+    let sendMode: "ok" | "timeout" = "ok";
+    const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+    const app = createApp({
+      liveEnabled: true, demoMode: false, demoShareEnabled: false, providers: "orca", publicUrl: null,
+      allowedHosts: ["127.0.0.1"], lexiconPath: null, historyStorePath: null, inboxStorePath: null,
+      botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }), mediaPolicy: { roots: [], denied: [] },
+      runner: async (args) => {
+        const cmd = args.slice(0, 2).join(" ");
+        if (cmd === "bot list") return ok({ bots: [{ id: "k1", name: "Kiwi", paused: false }] });
+        if (cmd === "bot chats") return ok({ bot: "Kiwi", chats: [{ id: "k-home", title: "Home", home: true }] });
+        if (cmd === "bot item") return ok(args[2] === "list" ? { items: [], counts: {} } : { item: null, events: [] });
+        if (cmd === "agent read") return ok({ orcaSessionId: args[2], kind: "chat", state: "done", entries: [] });
+        if (cmd === "agent send") {
+          if (sendMode === "timeout") return { code: 1, timedOut: true, stdout: "", stderr: "" };
+          return ok({ status: "accepted", receipt: { requestId: randomUUID() } });
+        }
+        throw new Error("unexpected: " + args.join(" "));
+      },
+    });
+    const published: string[] = [];
+    const publish = app.events.publish.bind(app.events);
+    app.events.publish = (e) => {
+      if (e.type === "chat_unread_changed") published.push(String(e.reason));
+      publish(e);
+    };
+    const post = async (path: string, body: unknown) => {
+      const res = await app.fetch(new Request("http://127.0.0.1" + path, {
+        method: "POST",
+        headers: { host: "127.0.0.1", origin: "http://127.0.0.1", "content-type": "application/json", "x-swipedeck-token": app.token },
+        body: JSON.stringify(body),
+      }));
+      return { status: res.status, data: (await res.json()) as any };
+    };
+    const thread = (await post("/api/agent/thread", { agent: "Kiwi" })).data as AgentThread;
+    const channel = thread.selected!;
+
+    const sent = await post("/api/agent/message", { agent: "Kiwi", channel, text: "棚の札は？", requestId: randomUUID(), confirmSend: true });
+    expect(sent.status).toBe(200);
+    expect(published).toEqual(["send"]);
+    const firstAt = app.chatUnread.summary().lastAtByAgent?.Kiwi ?? 0;
+    expect(firstAt).toBeGreaterThan(0);
+
+    await Bun.sleep(5);
+    sendMode = "timeout";
+    const unknown = await post("/api/agent/message", { agent: "Kiwi", channel, text: "写真は？", requestId: randomUUID(), confirmSend: true });
+    expect(unknown.status).toBe(504);
+    expect(unknown.data.code).toBe("send_unknown");
+    expect(app.chatUnread.summary().lastAtByAgent?.Kiwi ?? 0).toBeGreaterThan(firstAt);
+    expect(published).toEqual(["send", "send"]);
+    app.events.closeAll();
   });
 });

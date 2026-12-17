@@ -1349,10 +1349,14 @@ export function createApp(opts: AppOptions = {}): App {
           return json(thread);
         }
         // The owner's own send moves its bot to the front of the rail on every open page.
+        // A send whose outcome is unknown still left the owner's row in the ledger: tell the other
+        // pages either way.
         const beforeSig = chatUnread.signature();
-        const sent = await agentChat.send(body);
-        if (chatUnread.signature() !== beforeSig) events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "send" });
-        return json(sent);
+        try {
+          return json(await agentChat.send(body));
+        } finally {
+          if (chatUnread.signature() !== beforeSig) events.publish({ type: "chat_unread_changed", at: Date.now(), reason: "send" });
+        }
       }
       if (path === "/api/agent/attachment") {
         if (method !== "POST") return fail(405, "method", "method not allowed");

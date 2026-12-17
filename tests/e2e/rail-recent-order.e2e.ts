@@ -8,6 +8,13 @@
 //   R6 bots slide with motion, and do not move at all under reduced motion
 //   R7 all 16 theme variants: rail fits, no platform tap highlight, reorder draws cleanly
 //   R8 390px shots before and after a reorder (standard dark/light, terminal, onair)
+//   R9 filtered to a bot: the move scrolls the rail to that bot, and a late tap still opens the
+//      bot drawn under the finger before the move (the scroll the rail did itself is not counted)
+//   R10 two moves 400ms apart or less: a late tap is read against the order seen before both
+//   R11 a late tap with motion on
+//   R12 a press dragged off the rail is no tap: Enter on another bot right after opens that bot
+//   R13 Space held on a bot while a message arrives: nothing moves, the bot opens on release
+//   R14 a mouse moving and scrolling over the rail holds the order until it has been still
 import { strict as assert } from "node:assert";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -157,6 +164,15 @@ async function arrive(page: Page, bot: Bot, text: string): Promise<void> {
   await app.chatUnread.syncPendingOrca({ force: true });
 }
 
+/** Waits until `bot` leads the rail; returns ms since that move (page clock). */
+async function waitLead(page: Page, bot: string): Promise<void> {
+  await page.waitForFunction((b) => document.querySelector<HTMLElement>("#ledbar button.led[data-bot]")?.dataset.bot === b, bot, { polling: "raf" });
+}
+const sinceMove = (page: Page) =>
+  page.evaluate(() => performance.now() - (window as unknown as { __railMoves: Array<{ at: number }> }).__railMoves.at(-1)!.at);
+const botAt = (page: Page, p: { x: number; y: number }) =>
+  page.evaluate(({ x, y }) => (document.elementFromPoint(x, y)?.closest("button.led") as HTMLElement | null)?.dataset.bot ?? "", p);
+
 const touch = (cdp: CDPSession, type: "touchStart" | "touchEnd", x = 0, y = 0) =>
   cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
 
@@ -272,6 +288,158 @@ try {
     assert.equal(await openedAgent(page), nowUnder, "a later tap opens what is drawn now");
     await closeChat(page);
     pass("R5", `a tap well after the move opened ${nowUnder}`);
+    assert.deepEqual(errors, [], "no page errors");
+    await ctx.close();
+  }
+
+
+  // R9-R14 each on a fresh page, so no earlier press is still settling.
+  const freshPage = async (motion: "reduce" | "no-preference") => {
+    const ctx = await newContext(browser!, motion);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(10_000);
+    const errors: string[] = [];
+    watch(page, errors);
+    const cdp = await ctx.newCDPSession(page);
+    await load(page, "?theme=standard&mode=dark");
+    return { ctx, page, cdp, errors };
+  };
+  const tapAt = async (cdp: CDPSession, p: { x: number; y: number }) => {
+    await touch(cdp, "touchStart", p.x, p.y);
+    await touch(cdp, "touchEnd");
+  };
+
+  // R9: filtered to the bot in the 4th place; a message for the 5th pushes it off the right edge.
+  // With motion on the rail scrolls there smoothly while the bots slide.
+  for (const motion of ["reduce", "no-preference"] as const) {
+    const { ctx, page, cdp, errors } = await freshPage(motion);
+    let order = await railOrder(page);
+    const filtered = order[3]!;
+    await tapAt(cdp, await rectOf(page, filtered));
+    assert.equal(await openedAgent(page), filtered);
+    await page.locator("#agentQueue").click();
+    await page.waitForFunction((b) => document.querySelector(`#ledbar button.led[data-bot="${b}"]`)?.getAttribute("aria-pressed") === "true", filtered);
+    await sleep(RAIL_SETTLE_MS + 300);
+    order = await railOrder(page);
+    const aim = order[1]!;
+    const aimAt = await rectOf(page, aim);
+    const scroll0 = await page.evaluate(() => document.getElementById("ledbar")!.scrollLeft);
+    const last = order.at(-1)! as Bot;
+    assert.notEqual(last, filtered);
+    await arrive(page, last, "棚の写真を撮り直しました。");
+    await waitLead(page, last);
+    await sleep(Math.max(0, 250 - (await sinceMove(page))));
+    const scroll1 = await page.evaluate(() => document.getElementById("ledbar")!.scrollLeft);
+    assert.ok(scroll1 > scroll0 + 4, `the rail scrolled itself to the filtered bot (${scroll0} -> ${scroll1})`);
+    const under = await botAt(page, aimAt);
+    await tapAt(cdp, aimAt);
+    assert.equal(await openedAgent(page), aim, `aimed at ${aim}; ${under} is there now`);
+    pass("R9", `${motion}: filtered to ${filtered}; the rail scrolled ${scroll0}->${scroll1}px; a late tap opened ${aim}`);
+    assert.deepEqual(errors, [], "no page errors");
+    await ctx.close();
+  }
+
+  // R10: two moves close together; the order before both had been on screen for long.
+  {
+    const { ctx, page, cdp, errors } = await freshPage("reduce");
+    const order = await railOrder(page);
+    const aim = order[1]!;
+    const aimAt = await rectOf(page, aim);
+    const first = order.at(-1)! as Bot;
+    const second = order.at(-2)! as Bot;
+    await arrive(page, first, "一つ目の報告です。");
+    await waitLead(page, first);
+    await arrive(page, second, "二つ目の報告です。");
+    await waitLead(page, second);
+    const gap = await page.evaluate(() => {
+      const m = (window as unknown as { __railMoves: Array<{ at: number }> }).__railMoves;
+      return m.at(-1)!.at - m.at(-2)!.at;
+    });
+    assert.ok(gap < 400, `the second move came ${gap.toFixed(0)}ms after the first`);
+    await sleep(Math.max(0, 200 - (await sinceMove(page))));
+    const under = await botAt(page, aimAt);
+    await tapAt(cdp, aimAt);
+    assert.equal(await openedAgent(page), aim, `aimed at ${aim}; ${under} is there now`);
+    pass("R10", `moves ${gap.toFixed(0)}ms apart; a late tap opened ${aim}, not ${under}`);
+    assert.deepEqual(errors, [], "no page errors");
+    await ctx.close();
+  }
+
+  // R11: the same late tap with motion on (the bots are still sliding or just stopped).
+  {
+    const { ctx, page, cdp, errors } = await freshPage("no-preference");
+    const order = await railOrder(page);
+    const aim = order[1]!;
+    const aimAt = await rectOf(page, aim);
+    const last = order.at(-1)! as Bot;
+    await arrive(page, last, "動きのある確認です。");
+    await waitLead(page, last);
+    await sleep(Math.max(0, 150 - (await sinceMove(page))));
+    await tapAt(cdp, aimAt);
+    assert.equal(await openedAgent(page), aim);
+    pass("R11", `motion on: a tap 150ms after the move opened ${aim}`);
+    assert.deepEqual(errors, [], "no page errors");
+    await ctx.close();
+  }
+
+  // R12: a mouse press just after a move, dragged off the rail, is no tap; Enter opens the focused bot.
+  {
+    const { ctx, page, errors } = await freshPage("reduce");
+    const order = await railOrder(page);
+    const aimAt = await rectOf(page, order[1]!);
+    const last = order.at(-1)! as Bot;
+    await arrive(page, last, "押して離さない確認です。");
+    await waitLead(page, last);
+    await page.mouse.move(aimAt.x, aimAt.y);
+    await page.mouse.down();
+    await page.mouse.move(aimAt.x, 400, { steps: 4 });
+    await page.mouse.up();
+    const now = await railOrder(page);
+    const target = now.find((b) => b !== order[1])!;
+    await page.evaluate((b) => document.querySelector<HTMLElement>(`#ledbar button.led[data-bot="${b}"]`)!.focus(), target);
+    await page.keyboard.press("Enter");
+    assert.equal(await openedAgent(page), target);
+    pass("R12", `a press dragged off the rail, then Enter on ${target}, opened ${target}`);
+    assert.deepEqual(errors, [], "no page errors");
+    await ctx.close();
+  }
+
+  // R13: Space held on a bot while a message arrives for another.
+  {
+    const { ctx, page, errors } = await freshPage("reduce");
+    const order = await railOrder(page);
+    const target = order[2]!;
+    const last = order.at(-1)! as Bot;
+    await page.evaluate((b) => document.querySelector<HTMLElement>(`#ledbar button.led[data-bot="${b}"]`)!.focus(), target);
+    await page.keyboard.down(" ");
+    const refreshed = page.waitForResponse((r) => r.url().includes("/api/agent/unread"), { timeout: 8_000 });
+    await arrive(page, last, "スペースを押している間の報告です。");
+    await refreshed;
+    await sleep(600);
+    assert.deepEqual(await railOrder(page), order, "the order holds while Space is down");
+    await page.keyboard.up(" ");
+    assert.equal(await openedAgent(page), target);
+    pass("R13", `Space held on ${target} across a message for ${last}: ${target} opened`);
+    assert.deepEqual(errors, [], "no page errors");
+    await ctx.close();
+  }
+
+  // R14: a mouse scrolling the rail holds the order until it has been still for RAIL_SETTLE_MS.
+  {
+    const { ctx, page, errors } = await freshPage("reduce");
+    const order = await railOrder(page);
+    const last = order.at(-1)! as Bot;
+    const bar = await rectOf(page, order[0]!);
+    await page.mouse.move(bar.x, bar.y);
+    await page.mouse.wheel(40, 0);
+    const stillFrom = Date.now();
+    await arrive(page, last, "スクロール中の報告です。");
+    await sleep(500);
+    assert.deepEqual(await railOrder(page), order, "the order holds right after the mouse scrolled the rail");
+    await waitLead(page, last);
+    const waited = Date.now() - stillFrom;
+    assert.ok(waited >= RAIL_SETTLE_MS - 100, `moved ${waited}ms after the mouse went still`);
+    pass("R14", `moved ${waited}ms after the mouse scrolled the rail and went still`);
     assert.deepEqual(errors, [], "no page errors");
     await ctx.close();
   }
