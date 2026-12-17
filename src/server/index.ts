@@ -97,7 +97,7 @@ import {
 } from "./chat-attachments";
 import { ChatLog } from "./chat-log";
 import { repairReplyTimes } from "./chat-reply-repair";
-import { ChatReadStore, ChatUnreadService } from "./chat-unread";
+import { type AnswerWatchOptions, ChatReadStore, ChatUnreadService } from "./chat-unread";
 import { PdfRenderer } from "./pdf-render";
 import { enrichRailBots, RAIL_AVATAR_ID_RE, RAIL_AVATAR_MAX_BYTES, RAIL_PREFS_MAX_BYTES, RailPrefsStore } from "./rail-prefs";
 
@@ -329,6 +329,8 @@ export interface AppOptions {
   chatUnreadSyncCooldownMs?: number;
   /** Short TTL cache window for Orca bot chats list in ms (default 8000; 0 disables). */
   chatCacheTtlMs?: number;
+  /** The watch of a bot's chats after a card answer (window, gaps, clock and timer hooks for tests). */
+  chatAnswerWatch?: AnswerWatchOptions;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -728,7 +730,19 @@ export function createApp(opts: AppOptions = {}): App {
     orca: orcaChats,
     syncCooldownMs: opts.chatUnreadSyncCooldownMs,
     onChanged: (reason) => eventsRef?.publish({ type: "chat_unread_changed", at: Date.now(), reason }),
+    answerWatch: opts.chatAnswerWatch,
   });
+  if (orcaChats) {
+    // After a card answer the bot reports in its chat with no owner message waiting there, so the
+    // pending sync never looks: watch that bot's chats for a while (see ANSWER_WATCH_WINDOW_MS).
+    adapter.beforeAnswerSend = (card) => chatUnread.beforeAnswer(card.botName);
+    adapter.onAnswerSent = (card) => void chatUnread.watchAgent(card.botName);
+    // The watch lives in memory; answers kept in the history pick it up again after a restart.
+    // (The history keeps a bounded number of answers; one older than the window is ignored.)
+    for (const r of history.list(Number.MAX_SAFE_INTEGER)) {
+      if (r.source === "orca" && r.agent) chatUnread.watchAgent(r.agent, r.answeredAt);
+    }
+  }
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({
     registry: providerRegistry,
@@ -1664,6 +1678,23 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     );
   }
   const server = Bun.serve(serveOptions(app, hostname, opts.port ?? Number(process.env.SWIPEDECK_PORT ?? 4177)));
+  {
+    // A stopped server stops watching bots' chats too (no Orca calls after stop()).
+    const stopServer = server.stop.bind(server);
+    const disposeServer = server[Symbol.dispose].bind(server);
+    server.stop = async (force) => {
+      app.chatUnread.dispose();
+      await stopServer(force);
+    };
+    Object.defineProperty(server, Symbol.dispose, {
+      configurable: true,
+      writable: true,
+      value() {
+        app.chatUnread.dispose();
+        disposeServer();
+      },
+    });
+  }
   if (app.webPush || app.lexiconSync.getStatus().enabled) {
     // Bun exposes stop() and Symbol.dispose, with no close event.
     const stop = server.stop.bind(server);

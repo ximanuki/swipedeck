@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AgentThread, ChatChannel } from "../shared/agent-chat";
-import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_CHARS, saidPreviews } from "../shared/agent-chat";
+import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_CHARS, saidPreviews, saidShownIn } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import { quoteBodyOffset } from "../shared/chat-quote";
 import type { BotStatus, Card } from "../shared/types";
@@ -76,6 +76,9 @@ export interface AgentTurn {
    * to this chat, never the mail itself.
    */
   followUpTexts: string[];
+  /** Where each of `assistantTexts` / `followUpTexts` sits in the read's `entries`. */
+  assistantAt: number[];
+  followUpAt: number[];
   isLastTurn: boolean;
 }
 
@@ -117,7 +120,7 @@ export function matchesUserTurn(ownerText: string, turn: Pick<AgentTurn, "userTe
  */
 export function extractAgentTurns(
   entries: readonly RawAgentReadEntry[] | undefined,
-  opts: { ownerTexts?: ReadonlySet<string> } = {},
+  opts: { ownerTexts?: ReadonlySet<string>; holdOpenLast?: boolean } = {},
 ): AgentTurn[] {
   const owned = opts.ownerTexts;
   const turns: AgentTurn[] = [];
@@ -125,7 +128,9 @@ export function extractAgentTurns(
   let lastWasCandidate = false;
   let afterMail = false;
   let idx = 0;
-  for (const entry of entries ?? []) {
+  const list = entries ?? [];
+  for (let at = 0; at < list.length; at++) {
+    const entry = list[at];
     if (!entry || entry.kind !== "message" || typeof entry.text !== "string") continue;
     if (entry.role === "user") {
       const text = normChatText(entry.text);
@@ -147,6 +152,8 @@ export function extractAgentTurns(
         shortened: entry.shortened === true,
         assistantTexts: [],
         followUpTexts: [],
+        assistantAt: [],
+        followUpAt: [],
         isLastTurn: false,
       };
       turns.push(current);
@@ -155,11 +162,88 @@ export function extractAgentTurns(
     } else if (entry.role === "assistant" && current) {
       const text = normChatText(entry.text);
       if (!text || text === "NO_REPLY") continue;
+      if (opts.holdOpenLast && isOpenLast(list, at)) continue;
       (afterMail ? current.followUpTexts : current.assistantTexts).push(text);
+      (afterMail ? current.followUpAt : current.assistantAt).push(at);
     }
   }
   if (lastWasCandidate && turns.length > 0) turns[turns.length - 1]!.isLastTurn = true;
   return turns;
+}
+
+/**
+ * While the chat is working, its very last entry may be a reply still being written: nothing has come
+ * after it yet. It is left for a later read, so a bubble never keeps half a reply.
+ */
+function isOpenLast(entries: readonly RawAgentReadEntry[], at: number): boolean {
+  return at === entries.length - 1;
+}
+
+/** One message of a journal page, in order: what the bot said and what it was told. */
+export interface JournalMessage {
+  /** Index in the read's `entries`. */
+  at: number;
+  role: "user" | "assistant";
+  text: string;
+  /**
+   * What the bot's reply answers: "prompt" after a real prompt (the owner's from SWIPEDECK, or one
+   * typed in Orca), "mail" after Orca mail (a card answer reaches the bot as mail), "none" when the
+   * page holds no prompt before it (a long run of tool use pushed it off the page).
+   */
+  after: "prompt" | "mail" | "none";
+}
+
+/**
+ * The messages of an `orca agent read` page, tool runs left out. A reply still being written while the
+ * chat works is left for a later read (see `isOpenLast`).
+ */
+export function journalMessages(read: RawAgentReadResult, ownerTexts: ReadonlySet<string> = new Set()): JournalMessage[] {
+  const entries = read.entries ?? [];
+  const out: JournalMessage[] = [];
+  let after: JournalMessage["after"] = "none";
+  for (let at = 0; at < entries.length; at++) {
+    const entry = entries[at];
+    if (!entry || entry.kind !== "message" || typeof entry.text !== "string") continue;
+    const text = normChatText(entry.text);
+    if (entry.role === "user") {
+      if (!text) continue;
+      const ownerSent = ownerTexts.has(text);
+      if (!ownerSent && isOrcaResumePrompt(text)) continue;
+      after = !ownerSent && isOrcaMailHeader(text) ? "mail" : "prompt";
+      out.push({ at, role: "user", text, after });
+    } else if (entry.role === "assistant") {
+      if (!text || text === "NO_REPLY") continue;
+      if (read.state === "working" && isOpenLast(entries, at)) continue;
+      out.push({ at, role: "assistant", text, after });
+    }
+  }
+  return out;
+}
+
+/**
+ * Each entry of an `orca agent read` page as a comparable key (tool runs too: they tell apart pages whose
+ * messages read the same). A reply still being written while the chat works is left out.
+ */
+export function journalKeys(read: RawAgentReadResult): string[] {
+  const entries = read.entries ?? [];
+  const keys = entries.map((e) => JSON.stringify([e?.kind ?? "", e?.role ?? "", e?.name ?? "", typeof e?.text === "string" ? normChatText(e.text) : ""]));
+  const last = entries.at(-1);
+  if (read.state === "working" && last?.kind === "message" && last.role === "assistant") keys.pop();
+  return keys;
+}
+
+/**
+ * Where the entries new since an earlier read of the same chat start in `next`. Each read holds only the
+ * latest entries, so the page slides: the longest end of `prev` that `next` starts with is what both
+ * saw. With no overlap at all (more than a page happened in between), all of `next` is new.
+ */
+export function newEntriesFrom(prev: readonly string[], next: readonly string[]): number {
+  for (let k = Math.min(prev.length, next.length); k > 0; k--) {
+    let match = true;
+    for (let i = 0; i < k && match; i++) match = prev[prev.length - k + i] === next[i];
+    if (match) return k;
+  }
+  return 0;
 }
 
 /** Bot replies are joined into one bubble with a blank line between them. */
@@ -179,6 +263,30 @@ export function heldReplyCount(saved: Pick<ChatRow, "text" | "wireText">, texts:
     if (texts.slice(0, k).join(REPLY_JOIN).slice(0, max) === want) return k;
   }
   return 0;
+}
+
+/**
+ * The chat's latest bot reply (Orca's `lastSaid`) when no bubble of the channel shows it yet: sync
+ * may then look for it in the journal (a reply after Orca mail, which no pending message waits for).
+ */
+export function unseenSaidOf(log: ChatLog, route: Pick<Destination, "channel" | "recent">): string | undefined {
+  const said = route.recent?.said ?? "";
+  if (!said) return undefined;
+  const known = log.forChannel(route.channel.key);
+  return !saidShownIn(known.map((r) => ({ text: r.wireText ?? r.text })), said) && !saidShownIn(known, said) ? said : undefined;
+}
+
+export interface SyncOptions {
+  unseenSaid?: string;
+  saidAt?: number;
+  /** A journal page already read for this chat: used instead of reading it again (and always looked at). */
+  journal?: RawAgentReadResult;
+}
+
+export interface SyncResult {
+  working: boolean;
+  /** Entries (indices into the journal page) in turns matched to an owner message: sync's to place. */
+  owned: Set<number>;
 }
 
 export const CHATS_TTL_MS = 8_000;
@@ -460,10 +568,25 @@ export class OrcaChats {
    * after them, never the same reply twice. A new bubble is dated when it arrived, at the end of the
    * chat, unless the journal proves it older than a reply already shown here (see below).
    */
-  async sync(
-    agent: string, route: Destination, log: ChatLog, opts: { unseenSaid?: string; saidAt?: number } = {},
-  ): Promise<{ working: boolean }> {
-    if (!route.chatId) return { working: false };
+  async sync(agent: string, route: Destination, log: ChatLog, opts: SyncOptions = {}): Promise<SyncResult> {
+    // One sync per chat at a time (the chat view, the unread check and the watch after a card answer
+    // may all look at once): each one reads the ledger the one before it left.
+    const key = route.channel.key;
+    const before = this.syncChain.get(key) ?? Promise.resolve();
+    const run = before.then(() => this.syncOnce(agent, route, log, opts));
+    const tail = run.then(() => {}, () => {});
+    this.syncChain.set(key, tail);
+    void tail.then(() => {
+      if (this.syncChain.get(key) === tail) this.syncChain.delete(key);
+    });
+    return run;
+  }
+
+  private syncChain = new Map<string, Promise<void>>();
+
+  private async syncOnce(agent: string, route: Destination, log: ChatLog, opts: SyncOptions): Promise<SyncResult> {
+    const owned = new Set<number>();
+    if (!route.chatId) return { working: false, owned };
     const channelKey = route.channel.key;
     const owners = log.forChannel(channelKey)
       .filter(r => r.role === "owner" && r.transport === "agent")
@@ -473,12 +596,17 @@ export class OrcaChats {
     const unseen = opts.unseenSaid ?? "";
     const seenKey = (opts.saidAt ?? "") + "\u0000" + unseen;
     const lookUp = !pending.length && !!unseen && received.length > 0 && this.checkedSaid.get(channelKey) !== seenKey;
-    if (!pending.length && !lookUp) return { working: false };
-    const read = await this.readChat(route.chatId, AGENT_READ_LIMIT);
-    if (!read) return { working: false };
-    if (lookUp) this.checkedSaid.set(channelKey, seenKey);
+    if (!pending.length && !lookUp && !opts.journal) return { working: false, owned };
+    const read = opts.journal ?? await this.readChat(route.chatId, AGENT_READ_LIMIT);
+    if (!read) return { working: false, owned };
+    // Given up on only once the journal has that reply: Orca's preview may run ahead of its journal.
+    if (lookUp && (read.entries ?? []).some((e) => e?.kind === "message" && e.role === "assistant" &&
+      typeof e.text === "string" && saidPreviews(e.text, unseen))) {
+      this.checkedSaid.set(channelKey, seenKey);
+    }
     const ownerTexts = new Set(owners.map(r => normChatText(r.wireText ?? r.text)).filter(Boolean));
-    const turns = extractAgentTurns(read.entries, { ownerTexts });
+    // A reply still being written is placed once it is whole (never half of it in a bubble).
+    const turns = extractAgentTurns(read.entries, { ownerTexts, holdOpenLast: read.state === "working" });
     const allTexts = (t: AgentTurn) => [...t.assistantTexts, ...t.followUpTexts];
     const claimed = new Set<number>();
     // The owner message each journal turn was matched to: its send time bounds the turns before it.
@@ -631,6 +759,11 @@ export class OrcaChats {
       if (!laterAnswered) freshAt = dates.at(-1)! + 1;
     }
     log.save(...updates.values());
+    // Every reply in a turn matched to an owner message is this sync's to place (now or later).
+    for (const turn of turnOwner.keys()) {
+      const t = turns.find((x) => x.userIndex === turn);
+      if (t) for (const at of [...t.assistantAt, ...t.followUpAt]) owned.add(at);
+    }
     // The journal's latest bot reply is the last reply of its last turn; remember it when that turn
     // is one of ours, now in a bubble, so its preview is not shown twice.
     if (lastTurn && lastReply && opts.saidAt !== undefined && placedTurns.has(lastTurn)) {
@@ -638,7 +771,31 @@ export class OrcaChats {
     } else {
       this.placedReply.delete(channelKey);
     }
-    return { working };
+    return { working, owned };
+  }
+
+  /**
+   * Bot replies that belong to no owner message sync could match (the owner's message left the journal
+   * page, or someone asked the bot from Orca's own screen since): the bot's report after a card answer.
+   * They go into one bubble of their own at the end of the chat, dated now, so they count as new.
+   */
+  placeReport(agent: string, route: Destination, log: ChatLog, texts: readonly string[]): ChatRow | null {
+    if (!texts.length) return null;
+    const channelKey = route.channel.key;
+    const rows = log.forChannel(channelKey);
+    const latest = rows.reduce((m, r) => Math.max(m, r.at), 0);
+    const at = Math.max(this.now(), latest + 1);
+    const rawReply = texts.join(REPLY_JOIN);
+    const extracted = extractBotReplyAttachments(rawReply, this.replyAttachments);
+    const row: ChatRow = {
+      id: digest("agent-report", channelKey, String(at), rawReply),
+      role: "agent", agent, channel: channelKey, title: route.channel.title || rows.at(-1)?.title || agent,
+      source: "orca", text: extracted.text.slice(0, CHAT_TEXT_MAX), at, status: "received",
+      ...(extracted.attachments.length ? { attachments: extracted.attachments } : {}),
+      ...(extracted.hadReplacements ? { wireText: rawReply.slice(0, CHAT_WIRE_TEXT_MAX) } : {}),
+    };
+    log.save(row);
+    return row;
   }
 }
 
