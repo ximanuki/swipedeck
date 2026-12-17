@@ -1470,7 +1470,7 @@ export function createApp(opts: AppOptions = {}): App {
           const thread = await agentChat.read(body);
           if (thread.selected && body.markRead !== false) {
             chatUnread.markChannelViewed(thread.selected, thread.messages);
-            chatUnread.noteShownSaid(thread.agent, thread.selected, thread.recent?.said);
+            chatUnread.noteShownSaid(thread.agent, thread.selected, thread.recent?.said, thread.recent?.at);
           } else if (chatUnread.signature() !== beforeSig) {
             chatUnreadChanged("sync");
           }

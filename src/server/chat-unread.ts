@@ -324,8 +324,11 @@ export class ChatUnreadService {
   private readonly watches = new Map<string, AnswerWatch>();
   /** Per watched chat (channel key): what the last check saw (kept across a restart). */
   private readonly looks: WatchLookStore;
-  /** Per watched chat: the latest-reply line (Orca's preview) the owner saw when they last opened it. */
-  private readonly shownSaid = new Map<string, string>();
+  /**
+   * Per watched chat: the latest-reply line (Orca's preview) the owner saw when they last opened it, and
+   * Orca's activity time then (a later reply may start with the same words).
+   */
+  private readonly shownSaid = new Map<string, { said: string; at: number }>();
   private readonly watchWindowMs: number;
   private readonly watchIntervalsMs: readonly number[];
   private readonly watchNow: () => number;
@@ -388,7 +391,13 @@ export class ChatUnreadService {
     const baseline = watch ? undefined : { late: false };
     // A new watch starts from this look or none, never from one left over by an earlier watch.
     if (baseline) this.looks.delete(this.ownerOrcaChannels(agent));
-    const look = this.enqueue(() => this.lookAt(agent, { baseline, since: watch?.since ?? 0 }));
+    const look = this.enqueue(async () => {
+      // A report placed here is news like one a watch check places: tell open pages and the notifier.
+      const beforeSig = baseline ? "" : this.signature();
+      const outcome = await this.lookAt(agent, { baseline, since: watch?.since ?? 0 });
+      if (!baseline && !this.disposed && this.signature() !== beforeSig) this.onChanged?.("sync");
+      return outcome;
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cap = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, ANSWER_BASELINE_WAIT_MS);
@@ -419,11 +428,11 @@ export class ChatUnreadService {
   /**
    * The owner opened a chat of `agent` and saw `said`, Orca's preview of the bot's latest reply, as the
    * chat's latest-reply line (it is in no bubble yet). When the watch places that reply later, it is
-   * not new to them.
+   * not new to them, as long as the chat's activity time `at` is still the one they saw.
    */
-  noteShownSaid(agent: string, channelKey: string, said: string | undefined): void {
+  noteShownSaid(agent: string, channelKey: string, said: string | undefined, at: number | undefined): void {
     if (!this.watches.has(agent) || !isValidChannelKey(channelKey)) return;
-    if (said) this.shownSaid.set(channelKey, said);
+    if (said && typeof at === "number" && Number.isFinite(at)) this.shownSaid.set(channelKey, { said, at });
     else this.shownSaid.delete(channelKey);
   }
 
@@ -596,7 +605,10 @@ export class ChatUnreadService {
     });
   }
 
-  /** Places the bot's reports; one the owner already saw in the chat's latest-reply line is not new. */
+  /**
+   * Places the bot's reports; one the owner already saw in the chat's latest-reply line (the same words,
+   * with no activity in the chat since) is not new.
+   */
   private placeReports(agent: string, route: Destination, replies: readonly NewReply[]): void {
     const key = route.channel.key;
     const wasUnread = isChannelUnread(this.summary(), key);
@@ -604,7 +616,8 @@ export class ChatUnreadService {
     const shown = this.shownSaid.get(key);
     this.shownSaid.delete(key);
     const only = rows.length === 1 ? rows[0]! : null;
-    if (only && shown && !wasUnread && saidPreviews(only.wireText ?? only.text, shown)) this.readStore.markRead(key, only.at);
+    const seen = !!shown && route.recent?.at === shown.at && saidPreviews(only?.wireText ?? only?.text ?? "", shown.said);
+    if (only && seen && !wasUnread) this.readStore.markRead(key, only.at);
   }
 
   summary(): ChatUnreadSummary {

@@ -115,9 +115,14 @@ function orca() {
       this.lastSaid = text;
       this.touch();
     },
-    /** Tool runs count toward `agent read --limit` like any other entry. */
-    toolRuns(n: number) {
-      for (let i = 0; i < n; i++) this.journal.push({ kind: "tool", name: "Bash", text: `step ${this.journal.length}` } as RawAgentReadEntry);
+    /**
+     * Tool runs count toward `agent read --limit` like any other entry. `bare`: like the real `agent read`,
+     * only the tool's name, so runs of the same tool look alike.
+     */
+    toolRuns(n: number, opts: { bare?: boolean } = {}) {
+      for (let i = 0; i < n; i++) {
+        this.journal.push((opts.bare ? { kind: "tool", name: "Bash" } : { kind: "tool", name: "Bash", text: `step ${this.journal.length}` }) as RawAgentReadEntry);
+      }
     },
     /** Someone asks the bot something from Orca's own screen (not from SWIPEDECK). */
     desktop(prompt: string, reply: string) {
@@ -849,5 +854,79 @@ describe("re-audit R2: the boundary of a report that belongs to no owner message
     await Bun.sleep(150);
     expect(fake.calls.slice(calls).filter((c) => c[0] !== "bot" || c[1] !== "chats")).toEqual([]);
     expect(fake.calls.length - calls).toBe(0);
+  });
+});
+
+describe("re-audit R3: the remaining P2", () => {
+  const ASKED_IN_ORCA = "PC から: ビルドのログを全部見直して";
+  const ORCA_REPLY = "ビルドのログを見直しました。問題はありません。";
+
+  test("P2-1: a request typed in Orca after a look that ended in tool runs is not taken for the answer's mail", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    // The answer's mail, then tool runs: the check ends on runs of one tool.
+    fake.journal.push(mail());
+    fake.toolRuns(5, { bare: true });
+    fake.touch();
+    await s.nextCheck();
+    // Before the next check: a request from Orca's screen, more than a page of the same tool, a reply.
+    fake.journal.push(user(ASKED_IN_ORCA));
+    fake.toolRuns(110, { bare: true });
+    fake.say(ORCA_REPLY);
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(0);
+    expect(s.ledger().some((r) => r.text.includes(ORCA_REPLY))).toBe(false);
+  });
+
+  test("P2-1: the answer's mail after a look that ended in tool runs is not taken for a request typed in Orca", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.journal.push(user(ASKED_IN_ORCA));
+    fake.toolRuns(5, { bare: true });
+    fake.touch();
+    await s.nextCheck();
+    fake.journal.push(mail());
+    fake.toolRuns(110, { bare: true });
+    fake.say(REPORT);
+    await s.nextCheck();
+    expect(s.reports()).toHaveLength(1);
+    expect((await s.unread()).totalUnread).toBe(1);
+  });
+
+  test("P2-2: a report that starts with the short reply the owner saw earlier is still new", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.desktop(ASKED_IN_ORCA, "了解しました。");
+    const opened = (await s.thread()) as { recent?: { said?: string } };
+    expect(opened.recent?.said).toBe("了解しました。");
+    const report = "了解しました。A 案で設定を更新し、テストも通りました。";
+    fake.report(report);
+    await s.nextCheck();
+    expect(s.reports(report)).toHaveLength(1);
+    expect((await s.unread()).totalUnread).toBe(1);
+  });
+
+  test("P2-3: a report found by the look before the next answer tells open pages and the notifier", async () => {
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    const changes: string[] = [];
+    const publish = s.app.events.publish.bind(s.app.events);
+    s.app.events.publish = (e) => {
+      if (e.type === "chat_unread_changed") changes.push(e.reason ?? "");
+      publish(e);
+    };
+    await s.answer("decide");
+    fake.report();
+    // The owner answers XBR's next card before the watch looks again.
+    await s.answer("multi");
+    expect((await s.unread()).totalUnread).toBe(1);
+    expect(changes).toContain("sync");
   });
 });

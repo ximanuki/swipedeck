@@ -221,9 +221,11 @@ const entryKey = (e: RawAgentReadEntry | undefined) =>
  * - New: the page holds only the latest entries, so it slides. The longest end of the previous look's
  *   page that this page starts with is what both saw; the rest is new. With no previous look, only the
  *   replies after the last message the bot was told on the page are taken (older ones are not news).
- * - What a reply answers: the last message the bot was told before it. Where that left the page, the
- *   previous look's tail says (when the pages overlap); with nothing on the page to go by, Orca's
- *   `lastAsked` does. Otherwise it is "unknown".
+ * - What a reply answers: the last message the bot was told before it. When nothing new on the page
+ *   was told to the bot, that is Orca's `lastAsked` (the latest message it was given), which wins when it
+ *   says: tool runs look alike, so pages may seem to overlap when they do not. Otherwise (and before the
+ *   first message told on the page) the previous look's tail says when the pages overlap. Otherwise it
+ *   is "unknown".
  * - While the chat works, its very last reply may still be being written: it is left for a later look.
  */
 export function newReplies(
@@ -250,7 +252,8 @@ export function newReplies(
   let toldInWalk = false;
   for (let i = from; i < entries.length && !toldInWalk; i++) toldInWalk = toldAt(entries[i]) !== null;
   const asked = replyToOfAsked(opts.lastAsked, opts.ownerTexts);
-  let state: ReplyTo = prev && from > 0 && prev.tail !== "unknown" ? prev.tail : toldInWalk ? "unknown" : asked;
+  const carried: ReplyTo = prev && from > 0 ? prev.tail : "unknown";
+  let state: ReplyTo = !toldInWalk && asked !== "unknown" ? asked : carried !== "unknown" ? carried : toldInWalk ? "unknown" : asked;
   const replies: NewReply[] = [];
   for (let at = from; at < entries.length; at++) {
     const e = entries[at]!;
