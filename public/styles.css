@@ -9834,12 +9834,7 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 }
 #agentDialog .thread-face {width:36px;height:36px;border-radius:50%;flex:none}
 #agentDialog .thread-title {flex:1;min-width:0}
-#agentDialog h2 {margin:0;font-size:16px;letter-spacing:-.015em;font-weight:650;color:inherit;line-height:1.4}
-#agentDialog :is(h2,.thread-channel,.thread-provider){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#agentDialog .thread-channel {display:flex;max-width:100%;align-items:center;gap:4px;font-size:11.5px;line-height:1.6;color:var(--ink-secondary);position:relative}
-#agentDialog .thread-channel .line-icon {height:13px;width:13px}
-#agentDialog .thread-channel select {position:absolute;inset:0;width:100%;opacity:0;font-size:16px;cursor:pointer}
-#agentDialog .thread-channel:focus-within {outline:1px solid currentColor}
+#agentDialog h2 {margin:0;font-size:16px;letter-spacing:-.015em;font-weight:650;color:inherit;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #agentDialog .thread-queue {border-radius:32px;padding:0 11px;height:32px;font:570 11.5px var(--font-ui);background:var(--chat-low);color:var(--ink-primary);position:relative}
 #agentDialog .thread-queue::before{content:"";position:absolute;inset:-6px 0}
 #agentDialog .thread-close{display:grid;place-items:center;width:38px;height:42px;color:var(--ink-secondary)}
@@ -10139,8 +10134,8 @@ html[data-design=mist] body:not([data-user-copy]) #app #arena .direction-set :is
      1. Standard scheme brand aperture dot tints (all 6 schemes)
      2. Full-width Tier 1 question headline & crisp editorial typography
      3. Unmistakable Tier 2 selected option vs receding unselected 推奨 pill
-     4. Tier 3 reference links + 原文 above □ 複数選択 (24–26px visible, >= 44px
-        non-overlapping touch tracks on both link-rich and linkless cards)
+     4. Tier 3 reference links + □ 複数選択 (left) & 原文 (right) (24–26px visible,
+        >= 44px non-overlapping touch tracks on both link-rich and linkless cards)
      5. Gentle dimming scrims for Settings & 原文 (no heavy backdrop blur)
      6. Round 2 audit fixes:
         - 原文 unselected radio border >= 3.2:1 (Light & Dark)
@@ -10228,7 +10223,7 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
 }
 
 /* 5. Tier 3 (Option B Variant): Full-width horizontal link row + single horizontal utility bar
-      (原文 flush left, 複数選択 flush right, optional badge/evidence cleanly inline) + hidden card scrollbars */
+      (複数選択 flush left, 原文 flush right, optional badge/evidence cleanly inline) + hidden card scrollbars */
 #app #arena .card .card-links .card-link-pill {
   line-height: 1.4;
 }
@@ -10330,20 +10325,27 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
     flex: none;
   }
   #app #arena .card .decision-tools .pill-act[data-act="original"] {
-    order: 1;
+    order: 4;
     flex: none;
-    margin: 0 auto 0 0;
+    margin: 0 0 0 auto;
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
     height: 26px;
     min-height: 26px;
-    padding: 0 9px;
-    gap: 4.5px;
-    background: color-mix(in srgb, var(--ink-primary) 4.5%, transparent);
-    border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+    padding: 0 8.5px;
+    gap: 5px;
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--ink-primary) 26%, transparent);
     color: var(--ink-secondary);
-    font: 600 calc(10.5px * var(--font-scale))/1.2 var(--font-ui);
+    font: 580 calc(10.5px * var(--font-scale))/1.2 var(--font-ui);
+    letter-spacing: normal;
     box-shadow: none;
     white-space: nowrap;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
   html:not([data-design="eight"]):not([data-design="terminal"]) #app #arena .card .decision-tools .pill-act[data-act="original"] {
     border-radius: calc(9px * var(--corner-k, 1));
@@ -10357,8 +10359,8 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
     content: "";
     position: absolute;
     top: 50%;
-    left: 0;
-    right: -8px;
+    left: -8px;
+    right: 0;
     height: 44px;
     transform: translateY(-50%);
   }
@@ -10371,7 +10373,7 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
     opacity: 0.88;
   }
   #app #arena .card .decision-tools .evidence-toggle {
-    order: 2;
+    order: 3;
     flex: 0 1 auto;
     min-width: 0;
     margin: 0;
@@ -10383,7 +10385,7 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
     text-overflow: ellipsis;
   }
   #app #arena .card .decision-tools .opts-multi-badge {
-    order: 3;
+    order: 2;
     flex: 0 1 auto;
     min-width: 0;
     margin: 0;
@@ -10395,18 +10397,31 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
     color: var(--ink-secondary);
   }
   #app #arena .card .decision-tools .opts-multi-pill {
-    order: 4;
+    order: 1;
     flex: none;
     margin: 0;
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
     height: 26px;
     min-height: 26px;
-    padding: 0 8.5px 0 7px;
-    border: 1px solid color-mix(in srgb, var(--ink-primary) 26%, transparent);
+    padding: 0 8.5px;
+    gap: 5px;
     background: transparent;
+    border: 1px solid color-mix(in srgb, var(--ink-primary) 26%, transparent);
     color: var(--ink-secondary);
     font: 580 calc(10.5px * var(--font-scale))/1.2 var(--font-ui);
+    letter-spacing: normal;
+    box-shadow: none;
     white-space: nowrap;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #app #arena .card .decision-tools .pill-act[data-act="original"]:active,
+  #app #arena .card .decision-tools .opts-multi-pill:active {
+    opacity: 0.63;
   }
   html:not([data-design="eight"]):not([data-design="terminal"]) #app #arena .card .decision-tools .opts-multi-pill {
     border-radius: calc(9px * var(--corner-k, 1));
@@ -10415,8 +10430,8 @@ html[data-design]:not([data-design="eight"]):not([data-design="terminal"]):not([
   #app #arena .card .decision-tools .opts-multi-pill::before {
     content: "";
     position: absolute;
-    right: 0;
-    left: auto;
+    right: auto;
+    left: 0;
     top: 50%;
     width: max(100%, 44px);
     height: 44px;
@@ -10620,11 +10635,14 @@ html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDial
 html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.thread-copy, .thread-input, .thread-queue) {
   corner-shape: round;
 }
-html[data-design="eight"] #app #arena .card :is(.card-link-pill, .pill-act[data-act="original"], .opts-multi-pill) {
+html[data-design="eight"] #app #arena .card .card-link-pill {
   border-radius: 0;
 }
-html[data-design="terminal"] #app #arena .card :is(.card-link-pill, .pill-act[data-act="original"], .opts-multi-pill) {
+html[data-design="terminal"] #app #arena .card .card-link-pill {
   border-radius: 2px;
+}
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) #app #arena .card :is(.pill-act[data-act="original"], .opts-multi-pill) {
+  border-radius: 0;
 }
 @media (max-width: 899px) {
   html[data-design="terminal"] #app #arena :is(#card, #cardUnder).dense .direction-set .opt {
@@ -15100,7 +15118,7 @@ body[data-user-motion="off"] #agentDialog .thread-line[data-role="agent"] .chat-
   100% { background-position: -100% 0; opacity: 0.45; }
 }
 
-/* Quiet inline SWR revalidation pill inside .thread-channel (zero vertical shift) */
+/* Quiet inline SWR revalidation pill inside .thread-name-row (zero vertical shift) */
 #agentDialog .thread-sync-badge {
   flex: none;
   display: inline-flex;
@@ -17412,4 +17430,1194 @@ html:not([data-design]) body #agentDialog .thread-copy.is-md {
    ========================================================================= */
 .ledbar .led {
   -webkit-tap-highlight-color: transparent;
+}
+/* The bot's latest reply in "Orca の直近の会話". Whole (`.is-full`, from the chat's journal) it is
+   the reply bubbles' Markdown in the recent view's quieter ink, a long one folded under "続きを読む";
+   otherwise Orca's flattened preview with its lines put back. */
+#agentDialog .thread-recent .thread-answer.is-md { margin-block-start: 3px }
+#agentDialog .thread-recent .thread-answer.is-full { white-space: normal }
+#agentDialog .thread-recent .thread-answer.is-folded {
+  max-height: calc(1.64em * 9);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 3.4em), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 3.4em), transparent);
+}
+#agentDialog .thread-recent .thread-answer-cut { color: var(--ink-muted) }
+
+/* A quiet chip, so it reads as something to press in every theme (in Standard the accent is close to
+   the body ink, and plain words alone looked like more text). */
+#agentDialog .thread-recent .thread-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 8px 0 -2px;
+  padding: 0 10px 0 12px;
+  border: 0;
+  background: color-mix(in srgb, var(--chat-accent) 10%, transparent);
+  color: var(--chat-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+#agentDialog .thread-recent .thread-more:hover,
+#agentDialog .thread-recent .thread-more:active {
+  background: color-mix(in srgb, var(--chat-accent) 18%, transparent);
+}
+/* On a dark card the same tint sank into it: a stronger one keeps the chip's edge. */
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #agentDialog .thread-recent .thread-more {
+  background: color-mix(in srgb, var(--chat-accent) 17%, transparent);
+}
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #agentDialog .thread-recent .thread-more:is(:hover, :active) {
+  background: color-mix(in srgb, var(--chat-accent) 26%, transparent);
+}
+
+/* Under a reply that could not be shown whole: where it stops and where the rest is. */
+#agentDialog .thread-recent .thread-cut-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--ink-primary) 6%, transparent);
+  border-radius: calc(9px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  overflow-wrap: anywhere;
+  /* Lines break between phrases (この会話を / 開くと), not inside a word, where supported. */
+  word-break: auto-phrase;
+}
+#agentDialog .thread-recent .thread-cut-note-mark {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 2px;
+  color: var(--ink-muted);
+}
+#agentDialog .thread-recent .thread-more { gap: 3px }
+/* The chevron points down while folded and turns up once open. */
+#agentDialog .thread-recent .thread-more-mark {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  transition: transform .18s ease;
+}
+#agentDialog .thread-recent .thread-more[aria-expanded="true"] .thread-more-mark { transform: rotate(180deg) }
+@media (prefers-reduced-motion: reduce) {
+  #agentDialog .thread-recent .thread-more-mark { transition: none }
+}
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-recent :is(.thread-more, .thread-cut-note) { border-radius: 0 }
+
+/* A tap on a phone never paints the browser's own colored highlight (Android's light blue) on the
+   recent reply or its button. */
+#agentDialog .thread-recent,
+#agentDialog .thread-recent * {
+  -webkit-tap-highlight-color: transparent;
+}
+/* Item #445: thumbnails of the answered question's media on answer history rows (#historySheet list
+   and detail, #agentDialog bot history). Each thumbnail is its own 56px button (>= 44px target),
+   no colored tap highlight on Android Chrome / WebView, theme tokens only (WCAG AA text). */
+
+.hm-strip {
+  --hm-size: 56px;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 2px 8px 10px;
+  margin: 0;
+}
+
+.hm-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.hm-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  position: relative;
+  flex: none;
+  /* Width follows the picture (--hm-ar: 1..16/9, set per tile); the height stays fixed. */
+  width: calc(var(--hm-size) * var(--hm-ar, 1));
+  height: var(--hm-size);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 16%, transparent);
+  border-radius: calc(var(--r-opt, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--ink-primary) 6%, transparent);
+  color: var(--ink-primary);
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.hm-thumb:focus {
+  outline: none;
+}
+
+.hm-thumb:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+.hm-thumb:active {
+  transform: scale(0.96);
+  border-color: color-mix(in srgb, var(--ink-primary) 40%, transparent);
+}
+
+@media (hover: hover) {
+  .hm-thumb:hover {
+    border-color: color-mix(in srgb, var(--ink-primary) 36%, transparent);
+  }
+}
+
+.hm-thumb:disabled {
+  cursor: default;
+}
+
+.hm-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.hm-face img,
+.hm-face video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: transparent;
+}
+
+
+/* PDF: the first page, top-aligned like a document. */
+.hm-face.hm-pdf .pdf-thumb {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: #fff;
+}
+
+.hm-face.hm-pdf img {
+  object-position: top center;
+}
+
+.hm-face.hm-icon {
+  color: var(--ink-primary);
+}
+
+.hm-face.hm-icon svg {
+  width: 20px;
+  height: 20px;
+  margin-bottom: 10px;
+}
+
+.hm-badge,
+.hm-play {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+}
+
+.hm-badge {
+  left: 3px;
+  bottom: 3px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+}
+
+.hm-play {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.hm-play svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Media removed by retention: one quiet line, never a broken image. */
+.hm-expired {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 0 8px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--ink-primary) 82%, var(--sheet-bg, var(--canvas)));
+}
+
+.hm-expired svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  opacity: 0.85;
+}
+
+/* History list: media (left) and the ask id (right) share one footer line. */
+#historySheet .hist-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+#historySheet .hist-foot .hm-strip {
+  flex: 1 1 auto;
+}
+
+#historySheet .hist-foot .hist-meta {
+  flex: none;
+  padding: 0 8px 10px;
+}
+
+/* History screen tap targets: >= 44px without changing how the controls look. */
+#historySheet #historyClose {
+  min-height: 44px;
+}
+
+#historySheet .hist-meta .askid-copy-btn {
+  min-height: 44px;
+  padding-inline: 12px;
+}
+
+/* Controls on the way to and from the history (bot history header, the fullscreen viewer). */
+#agentDialog .thread-queue {
+  height: 44px;
+  padding-inline: 13px;
+}
+
+#fs .fs-pill {
+  height: 44px;
+  padding-inline: 14px;
+}
+
+/* The history sheet is fully opaque: rows never show the deck through it. */
+#historySheet {
+  background: var(--sheet-bg);
+}
+
+/* Bot history (agent dialog): align with the record text. */
+#agentDialog .thread-record .hm-strip,
+#agentDialog .thread-record .hm-expired {
+  padding-inline: 8px;
+}
+
+#agentDialog .thread-record .hm-expired {
+  color: color-mix(in srgb, var(--ink-primary) 82%, var(--chat-bg, var(--canvas)));
+}
+
+/* History detail: under the title. */
+#historySheet .hd-media.hm-strip {
+  --hm-size: 64px;
+  padding: 10px 0 2px;
+}
+
+#historySheet .hd-meta-card .hm-expired {
+  padding: 8px 0 0;
+}
+
+/* Square-corner themes keep 0px corners. */
+html:is([data-design="eight"], [data-design="terminal"]) body .hm-thumb {
+  border-radius: 0;
+}
+/* =========================================================================
+   CONVERSATION SWITCHER — OPTION 1 + DESTINATION BAR (Item #446)
+   - Destination bar directly above #agentInput: 2-line destination pill
+     ("送信先" [+ "· 作業中"] / short title + chevron) + optional right-side
+     "新着の会話 N →" 1-tap jump button (hidden when 0 other unread convs).
+   - Opaque bottom sheet (#agentSessionSheet) with Home pinned at top,
+     remaining open sessions newest-first, unread dot + count, working ring,
+     selected left accent bar, optional collapsible "閉じた会話", and
+     long-press / contextmenu full original title popover.
+   - "ここから新着 N件" divider inside #agentFeed on unread arrival.
+   - Apple continuous corners (corner-shape), 0px sharp on 8-Bit & Terminal,
+     >= 44px tap targets, -webkit-tap-highlight-color: transparent,
+     0px horizontal overflow (360/393/412/1440px), WCAG AA >= 4.5:1 across
+     all 12 color presets and every legacy data-design theme.
+   ========================================================================= */
+
+:root {
+  --cs-face: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
+  --cs-accent: var(--selected-accent-bar, var(--cta-bg));
+  --cs-accent-ink: var(--cta-ink);
+  --cs-edge: color-mix(in srgb, var(--ink-primary) 12%, transparent);
+  --cs-low: color-mix(in srgb, var(--ink-primary) 6%, transparent);
+  --cs-ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+/* Theme-specific AA accent overrides for legacy data-design themes where --cta-bg / --selected-accent-bar differ */
+html[data-design="night"] {
+  --cs-accent: #A6F3FA;
+  --cs-accent-ink: #071720;
+}
+html[data-design="marine"] {
+  --cs-accent: #A4DAFF;
+  --cs-accent-ink: #0D1B2A;
+}
+html[data-design="stack"] {
+  --cs-accent: #006694;
+  --cs-accent-ink: #FFFFFF;
+}
+html[data-design="onair"] {
+  --cs-accent: #0B46B8;
+  --cs-accent-ink: #FFFFFC;
+}
+html[data-design="sky"] {
+  --cs-accent: #FFFFFF;
+  --cs-accent-ink: #132F48;
+}
+html[data-design="sky"] #agentDialog .cs-dest-pill {
+  background: color-mix(in srgb, var(--sheet-bg) 56%, transparent);
+}
+html[data-design="sky"] #agentDialog .cs-next {
+  background: var(--sheet-bg);
+}
+html[data-design="eight"],
+html[data-design="terminal"] {
+  --cs-accent: var(--cta-bg);
+  --cs-accent-ink: var(--cta-ink);
+}
+
+/* Clean header name row (old header switcher removed; sync badge stays quiet inline) */
+#agentDialog .thread-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#agentDialog .thread-name-row h2 {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+:where(#agentSessionSheet, #agentSessionSheet *, #agentDestBar, #agentDestBar *) {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+:where(#agentSessionSheet button, #agentDestBar button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+/* -------------------------------------------------------------------------
+   1. Destination Bar directly above #agentInput
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-editor:has(> .cs-dest:not([hidden])) {
+  padding-top: 7px;
+}
+
+#agentDialog .cs-dest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+#agentDialog .cs-dest[hidden] {
+  display: none;
+}
+
+#agentDialog .cs-dest-pill {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 6px 12px 6px 16px;
+  border-radius: calc(18px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--cs-low);
+  color: var(--ink-primary);
+  font-family: var(--cs-face);
+  transition: background-color 140ms var(--cs-ease);
+}
+
+#agentDialog .cs-dest-pill:active {
+  background: color-mix(in srgb, var(--ink-primary) 11%, transparent);
+}
+
+#agentDialog .cs-dest-pill .line-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .cs-dcol {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+#agentDialog .cs-dcol .cs-to {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 1.3;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#agentDialog .cs-dot-sep {
+  margin: 0 5px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+#agentDialog .cs-work-s {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--cs-accent);
+}
+
+#agentDialog .cs-state-s {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .cs-dcol .cs-dn {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink-primary);
+}
+
+#agentDialog .cs-dtag {
+  font: 600 11px/1 var(--font-mono);
+  color: var(--ink-secondary);
+  margin-right: 6px;
+}
+
+#agentDialog .cs-next {
+  position: relative;
+  margin-left: auto;
+  flex: none;
+  min-height: 50px;
+  max-width: 52%;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 13px;
+  border-radius: calc(18px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: color-mix(in srgb, var(--cs-accent) 13%, var(--chat-bg));
+  color: var(--cs-accent);
+  font-family: var(--cs-face);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color 140ms var(--cs-ease);
+}
+
+#agentDialog .cs-next[hidden] {
+  display: none;
+}
+
+#agentDialog .cs-next:active {
+  background: color-mix(in srgb, var(--cs-accent) 20%, var(--chat-bg));
+}
+
+#agentDialog .cs-next .line-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+#agentDialog .cs-count,
+#agentSessionSheet .cs-count {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  display: inline-grid;
+  place-items: center;
+  font: 700 10.5px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  background: var(--cs-accent);
+  color: var(--cs-accent-ink);
+}
+
+#agentDialog .cs-dest-pill:focus-visible,
+#agentDialog .cs-next:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  #agentDialog .cs-dest-pill:hover {
+    background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  }
+  #agentDialog .cs-next:hover {
+    background: color-mix(in srgb, var(--cs-accent) 18%, var(--chat-bg));
+  }
+}
+
+/* -------------------------------------------------------------------------
+   2. Unread arrival divider inside #agentFeed ("ここから新着 N件")
+   ------------------------------------------------------------------------- */
+#agentDialog .cs-newline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--cs-accent);
+  font: 650 11.5px/1.2 var(--font-ui);
+  align-self: stretch;
+  width: auto;
+  max-width: none;
+  padding: 2px 0;
+}
+
+#agentDialog .cs-newline::before,
+#agentDialog .cs-newline::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--cs-accent) 45%, transparent);
+}
+
+/* -------------------------------------------------------------------------
+   3. Opaque Bottom Sheet (#agentSessionSheet)
+   ------------------------------------------------------------------------- */
+dialog#agentSessionSheet.cs-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: min(100%, 520px);
+  max-width: 100%;
+  max-height: calc(100dvh - max(104px, env(safe-area-inset-top) + 48px));
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--cs-edge);
+  border-bottom: 0;
+  border-radius: calc(26px * var(--corner-k, 1)) calc(26px * var(--corner-k, 1)) 0 0;
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--ink-primary);
+  font: 500 13px/1.5 var(--cs-face);
+  box-shadow: 0 -10px 60px rgb(0 0 0 / 24%);
+}
+
+dialog#agentSessionSheet.cs-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog#agentSessionSheet.cs-sheet::backdrop {
+  background: rgb(0 5 10 / 44%);
+}
+
+html[data-mode="dark"] dialog#agentSessionSheet.cs-sheet::backdrop,
+html[data-surface="dark"] dialog#agentSessionSheet.cs-sheet::backdrop {
+  background: rgb(0 3 8 / 62%);
+}
+
+@media (min-width: 900px) {
+  dialog#agentSessionSheet.cs-sheet {
+    inset: auto 22px 24px auto;
+    margin: 0;
+    width: 415px;
+    max-height: min(620px, calc(100dvh - 80px));
+    border-bottom: 1px solid var(--cs-edge);
+    border-radius: calc(22px * var(--corner-k, 1));
+    box-shadow: 0 18px 64px rgb(0 0 0 / 28%);
+  }
+}
+
+#agentSessionSheet .cs-grab {
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--border-strong);
+  margin: 8px auto 0;
+  flex: none;
+  opacity: 0.72;
+}
+
+#agentSessionSheet .cs-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 6px 20px;
+  flex: none;
+}
+
+#agentSessionSheet .cs-head-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+#agentSessionSheet .cs-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-head p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#agentSessionSheet .cs-x {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-secondary);
+  border-radius: 50%;
+  flex: none;
+}
+
+#agentSessionSheet .cs-x .line-icon {
+  width: 20px;
+  height: 20px;
+}
+
+#agentSessionSheet .cs-x:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 1px;
+}
+
+#agentSessionSheet .cs-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 2px 10px max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#agentSessionSheet .cs-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+  padding: 10px 12px 4px;
+  display: flex;
+  justify-content: space-between;
+}
+
+/* Conversation row */
+#agentSessionSheet .cs-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 0 8px;
+  align-items: start;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px 8px 13px;
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  transition: background-color 160ms var(--cs-ease);
+}
+
+#agentSessionSheet .cs-row + .cs-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 39px;
+  right: 12px;
+  height: 1px;
+  background: var(--cs-edge);
+}
+
+#agentSessionSheet .cs-row.is-current + .cs-row::before,
+#agentSessionSheet .cs-row.is-current::before {
+  opacity: 0;
+}
+
+#agentSessionSheet .cs-row:active {
+  background: var(--cs-low);
+}
+
+#agentSessionSheet .cs-row:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: -2px;
+}
+
+#agentSessionSheet .cs-row.is-current {
+  background: color-mix(in srgb, var(--cs-accent) 13%, var(--sheet-bg));
+}
+
+#agentSessionSheet .cs-row.is-current::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 15px;
+  bottom: 15px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--cs-accent);
+}
+
+#agentSessionSheet .cs-sig {
+  width: 18px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+}
+
+#agentSessionSheet .cs-sig i {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  corner-shape: round;
+}
+
+#agentSessionSheet .cs-sig .dot {
+  background: var(--cs-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cs-accent) 22%, transparent);
+}
+
+#agentSessionSheet .cs-sig .ring {
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, var(--cs-accent) 30%, transparent);
+  border-top-color: var(--cs-accent);
+  background: none;
+  animation: cs-ring-spin 0.9s linear infinite;
+}
+
+@keyframes cs-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+#agentSessionSheet .cs-sig .home {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-secondary);
+}
+
+#agentSessionSheet .cs-row.is-unread .cs-sig .home {
+  color: var(--cs-accent);
+}
+
+#agentSessionSheet .cs-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#agentSessionSheet .cs-l1 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+#agentSessionSheet .cs-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-row.is-unread .cs-title,
+#agentSessionSheet .cs-row.is-current .cs-title {
+  font-weight: 700;
+}
+
+#agentSessionSheet .cs-time {
+  flex: none;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+#agentSessionSheet .cs-row.is-unread .cs-time {
+  color: var(--cs-accent);
+  font-weight: 650;
+}
+
+#agentSessionSheet .cs-l2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+#agentSessionSheet .cs-snip {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#agentSessionSheet .cs-tag {
+  flex: none;
+  font: 600 10.5px/1 var(--font-mono);
+  letter-spacing: 0.02em;
+  color: var(--ink-secondary);
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--cs-low);
+}
+
+#agentSessionSheet .cs-work {
+  flex: none;
+  color: var(--cs-accent);
+  font-weight: 650;
+}
+
+#agentSessionSheet .cs-state {
+  flex: none;
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+#agentSessionSheet .cs-row.is-closed .cs-title {
+  color: var(--ink-secondary);
+}
+
+/* Closed conversations collapsible section */
+#agentSessionSheet .cs-closed {
+  margin-top: 8px;
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 10px;
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--cs-low);
+}
+
+#agentSessionSheet .cs-closed:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: -2px;
+}
+
+#agentSessionSheet .cs-closed .line-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+#agentSessionSheet .cs-closed .cs-n {
+  color: var(--ink-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#agentSessionSheet .cs-closed .cs-chev {
+  margin-left: auto;
+  transition: transform 160ms var(--cs-ease);
+}
+
+#agentSessionSheet .cs-closed[aria-expanded="true"] .cs-chev {
+  transform: rotate(180deg);
+}
+
+#agentSessionSheet .cs-closed-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+
+#agentSessionSheet .cs-closed-list[hidden] {
+  display: none;
+}
+
+/* Long-press / contextmenu full original title popover */
+#agentSessionSheet .cs-dim {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: rgb(0 5 10 / 52%);
+}
+
+#agentSessionSheet .cs-row.is-pressed {
+  z-index: 5;
+  background: color-mix(in srgb, var(--sheet-bg) 88%, var(--ink-primary));
+  transform: scale(0.985);
+}
+
+#agentSessionSheet .cs-row.is-pressed::before,
+#agentSessionSheet .cs-row.is-pressed + .cs-row::before {
+  opacity: 0;
+}
+
+#agentSessionSheet .cs-pop {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  z-index: 6;
+  padding: 14px 14px 10px 16px;
+  border-radius: calc(16px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 34%);
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-pop small {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+#agentSessionSheet .cs-pop p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-pop-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+#agentSessionSheet .cs-pop-acts button {
+  min-height: 44px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--cs-low);
+}
+
+#agentSessionSheet .cs-pop-acts button:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+
+#agentSessionSheet .cs-pop-acts .line-icon {
+  width: 16px;
+  height: 16px;
+}
+
+#agentSessionSheet .cs-pop-acts .is-main {
+  color: var(--cs-accent);
+  background: color-mix(in srgb, var(--cs-accent) 14%, var(--sheet-bg));
+}
+
+@media (hover: hover) {
+  #agentSessionSheet .cs-row:not(.is-current):hover {
+    background: var(--cs-low);
+  }
+  #agentSessionSheet .cs-x:hover {
+    background: var(--cs-low);
+    color: var(--ink-primary);
+  }
+  #agentSessionSheet .cs-closed:hover {
+    background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  }
+}
+
+/* Compact 360px screens: keep 0px horizontal overflow */
+@media (max-width: 360px) {
+  #agentDialog .cs-dest-pill {
+    padding: 6px 10px 6px 12px;
+    gap: 5px;
+  }
+  #agentDialog .cs-next {
+    padding: 0 8px 0 10px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  #agentSessionSheet .cs-head {
+    padding: 8px 6px 6px 16px;
+  }
+}
+
+/* Short landscape phones (e.g. 852x390): keep generous feed height while preserving 44px tap tracks */
+@media (max-width: 899px) and (max-height: 450px) {
+  #agentDialog {
+    height: min(96dvh, calc(var(--viewport, 100dvh) - max(12px, env(safe-area-inset-top) + 4px)));
+  }
+  #agentDialog .thread-editor {
+    padding: 5px 12px max(8px, env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+  #agentDialog .cs-dest {
+    padding: 0;
+  }
+  #agentDialog .cs-dest-pill {
+    min-height: 36px;
+    padding: 2px 10px 2px 12px;
+    border-radius: calc(14px * var(--corner-k, 1));
+  }
+  #agentDialog .cs-dest-pill::after,
+  #agentDialog .cs-next::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+  #agentDialog .cs-dcol {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+  }
+  #agentDialog .cs-dcol .cs-to {
+    flex: none;
+  }
+  #agentDialog .cs-dcol .cs-dn {
+    font-size: 12.5px;
+  }
+  #agentDialog .cs-next {
+    min-height: 36px;
+    padding: 0 8px 0 10px;
+    border-radius: calc(14px * var(--corner-k, 1));
+    font-size: 12px;
+  }
+}
+
+/* Sharp 0px corners on 8-Bit & Terminal retro themes */
+html:is([data-design="eight"], [data-design="terminal"]) :is(
+  #agentDialog .cs-dest-pill,
+  #agentDialog .cs-next,
+  #agentDialog .cs-count,
+  dialog#agentSessionSheet.cs-sheet,
+  #agentSessionSheet .cs-grab,
+  #agentSessionSheet .cs-x,
+  #agentSessionSheet .cs-row,
+  #agentSessionSheet .cs-row::after,
+  #agentSessionSheet .cs-sig i,
+  #agentSessionSheet .cs-tag,
+  #agentSessionSheet .cs-count,
+  #agentSessionSheet .cs-closed,
+  #agentSessionSheet .cs-pop,
+  #agentSessionSheet .cs-pop-acts button
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Entrance & reduced motion compliance */
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) dialog#agentSessionSheet.cs-sheet[open] {
+    animation: cs-sheet-rise 260ms var(--cs-ease);
+  }
+  body:not([data-user-motion="off"]) dialog#agentSessionSheet.cs-sheet[open]::backdrop {
+    animation: agent-veiling 220ms ease-out;
+  }
+}
+
+@keyframes cs-sheet-rise {
+  from {
+    opacity: 0.5;
+    transform: translateY(20px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agentDialog,
+  dialog#agentSessionSheet.cs-sheet {
+    transition: none !important;
+  }
+  #agentSessionSheet .cs-sig .ring,
+  dialog#agentSessionSheet.cs-sheet[open],
+  dialog#agentSessionSheet.cs-sheet[open]::backdrop {
+    animation: none !important;
+  }
+  #agentSessionSheet :is(.cs-row, .cs-closed .cs-chev),
+  #agentDialog :is(.cs-dest-pill, .cs-next) {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] #agentSessionSheet .cs-sig .ring,
+body[data-user-motion="off"] dialog#agentSessionSheet.cs-sheet[open],
+body[data-user-motion="off"] dialog#agentSessionSheet.cs-sheet[open]::backdrop {
+  animation: none !important;
+}
+
+body[data-user-motion="off"] #agentSessionSheet :is(.cs-row, .cs-closed .cs-chev),
+body[data-user-motion="off"] #agentDialog :is(.cs-dest-pill, .cs-next) {
+  transition: none;
 }

@@ -79,6 +79,7 @@ describe("recent preview after Orca's automatic resume (server)", () => {
     const thread = (await h.post("/api/agent/thread", { agent: "Studio" })) as AgentThread;
     expect(thread.recent).toMatchObject({ asked: "表の見た目を直して", said: "続きの作業を進めています。", auto: "resume" });
     expect(JSON.stringify(thread)).not.toContain("Continue where you left off");
+    // One read serves both the resume and the reply's whole text.
     expect(h.reads).toEqual(["chat-home"]);
   });
 
@@ -90,12 +91,15 @@ describe("recent preview after Orca's automatic resume (server)", () => {
     expect(JSON.stringify(thread)).not.toContain("Continue where you left off");
   });
 
-  test("a similar prompt is shown as written, with no journal read and no marker", async () => {
+  test("a similar prompt is shown as written, with no resume lookup and no marker", async () => {
     const h = harness({ lastAsked: "Continue where you left off, please.", lastSaid: "はい" }, []);
     const thread = (await h.post("/api/agent/thread", { agent: "Studio" })) as AgentThread;
     expect(thread.recent).toMatchObject({ asked: "Continue where you left off, please.", said: "はい" });
     expect(thread.recent?.auto).toBeUndefined();
-    expect(h.reads).toEqual([]);
+    // The one read looks up the reply's whole text ("はい" is in no journal here), never the resume.
+    expect(h.reads).toEqual(["chat-home"]);
+    await h.post("/api/agent/thread", { agent: "Studio" });
+    expect(h.reads).toEqual(["chat-home"]);
   });
 
   test("the owner sending the exact sentence from SWIPEDECK keeps it as their own message", async () => {

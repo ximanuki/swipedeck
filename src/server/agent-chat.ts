@@ -1,6 +1,7 @@
 import {
   isOrcaResumePrompt,
   matchesMessagePreview,
+  normPreview,
   PREVIEW_ASKED_MAX,
   saidShownIn,
   type AgentThread,
@@ -17,8 +18,8 @@ import {
 } from "../shared/chat-quote";
 import { REQUEST_ID_RE } from "../shared/types";
 import type { Card, HistoryRecord } from "../shared/types";
-import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats, unseenSaidOf } from "./agent-channels";
-import { stripLocalMediaPreviewNoise } from "./bot-reply-attachments";
+import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats, type RawAgentReadResult, unseenSaidOf } from "./agent-channels";
+import { dropCutLinkTail, localMediaToWords } from "./bot-reply-attachments";
 import { DispatchError } from "./card-core";
 import {
   attachmentView,
@@ -31,6 +32,21 @@ import {
 } from "./chat-attachments";
 import { ChatLog, messageView, type ChatRow } from "./chat-log";
 import { checkRequestId, type ProviderRegistry } from "./providers/registry";
+
+/**
+ * How long a thread request waits, in all, for the journal behind the recent conversation (Orca's
+ * automatic resume and the recent reply's whole text; usually 0.1–0.5 s) before it answers with
+ * Orca's preview; the read goes on and serves the next poll.
+ */
+export const RECENT_LOOKUP_WAIT_MS = 2500;
+
+/** `work`'s result, or undefined once `ms` has passed first (`work` goes on; its failure is dropped). */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  work.catch(() => { /* Settled by whoever reads it later. */ });
+  let timer: Parameters<typeof clearTimeout>[0];
+  const late = new Promise<undefined>((done) => { timer = setTimeout(done, Math.max(0, ms)); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 
 function object(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new DispatchError("bad_body","expected a JSON object");
@@ -135,7 +151,7 @@ export class AgentChat {
     // Keep old sessions readable, but closed sessions cannot be used as destinations.
     for (const row of this.log.forAgent(agent)) {
       if (!routes.some(r => r.channel.key === row.channel)) {
-        routes.push({channel:{key:row.channel,source:row.source,title:row.title,state:"offline"}});
+        routes.push({channel:{key:row.channel,source:row.source,title:row.title,state:"offline",closed:true}});
       }
     }
     const available = routes.filter(r => !source || r.channel.source === source);
@@ -151,11 +167,14 @@ export class AgentChat {
       if (!current.length && available.length === 1) choice = available[0];
     }
     let working = false;
+    // The journal page read for this request (by sync), shared by its other lookups below: null when
+    // the read failed, so they never read it again.
+    let journal: RawAgentReadResult | null | undefined;
     if (choice?.chatId && this.orca) {
       // The bot's latest reply in no bubble yet may be a reply sync has not placed (one sent again
       // after Orca mail cut in): let sync look for it in the journal.
       const unseenSaid = unseenSaidOf(this.log, choice);
-      try { ({ working } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
+      try { ({ working, read: journal } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
       catch { /* The ledger and the agent's latest preview are still readable. */ }
     }
     const selected = choice?.channel.key;
@@ -168,12 +187,23 @@ export class AgentChat {
       // Orca's automatic resume after a usage limit is nobody's words: show a muted line for it and
       // the real prompt before it instead. If the owner sent that exact text here, it stays theirs.
       let auto: "resume" | undefined;
+      // One wait for the journal, however many lookups below need it.
+      const deadline = Date.now() + RECENT_LOOKUP_WAIT_MS;
+      let journalRead: Promise<RawAgentReadResult | null> | undefined;
       // The journal decides (a `user` message with exactly Orca's prompt, after the last real one);
       // when it is unreadable or holds no prompt, Orca's own `lastAsked` with that exact text does.
       if (isOrcaResumePrompt(safeAsked) && !wireMessages.some((m) => isOrcaResumePrompt(m.text))) {
         let state: Awaited<ReturnType<OrcaChats["resumeState"]>> = null;
         if (choice?.chatId && this.orca) {
-          try { state = await this.orca.resumeState(choice.chatId); }
+          try {
+            if (journal === undefined) {
+              journalRead = this.orca.readChat(choice.chatId);
+              const page = await within(journalRead, deadline - Date.now());
+              if (page !== undefined) journal = page;
+            }
+            // Still unread past the wait: the read goes on for the reply lookup below.
+            if (journal !== undefined) state = await this.orca.resumeState(choice.chatId, journal);
+          }
           catch { /* The muted line alone still replaces the resume text. */ }
         }
         if (state?.latest !== "real") auto = "resume";
@@ -194,27 +224,94 @@ export class AgentChat {
         // earlier one in the same bubble); the same words in some older bubble never hide it.
         const matchedSaid = saidShownIn(wireMessages, safeSaid) || saidShownIn(messages, safeSaid) ||
           (!!selected && !!this.orca?.saidPlaced(selected, safeSaid, recent.at));
-        safeSaid = matchedSaid ? "" : stripLocalMediaPreviewNoise(safeSaid);
+        // A local link keeps its words, as in the whole reply; a link Orca's cut splits keeps its label.
+        safeSaid = matchedSaid ? "" : localMediaToWords(saidCut ? dropCutLinkTail(safeSaid) : safeSaid).trim();
       }
-      // A preview at Orca's full length may still be a whole reply: the journal says whether Orca cut
-      // it (an unreadable journal keeps the length's guess).
-      if (safeSaid && saidCut && choice?.chatId && this.orca) {
-        try { if (await this.orca.saidWasCut(choice.chatId, recent.said ?? "", recent.at) === false) saidCut = false; }
-        catch { /* The length's guess stands. */ }
+      // Orca's preview is one flattened line, cut at a fixed length with no mark. The chat's journal
+      // holds the whole reply: it is drawn like a reply bubble, and it says whether Orca cut the
+      // preview (an unreadable journal keeps the length's guess and the flattened preview).
+      // A slow journal never holds the whole chat up: past RECENT_LOOKUP_WAIT_MS the preview is sent
+      // as it is, and the lookup, still running, serves the next poll.
+      let saidFull: string | undefined;
+      let saidFullCut = false;
+      if (safeSaid && choice?.chatId && this.orca) {
+        try {
+          const said = recent.said ?? "";
+          const lookup = this.orca.saidReply(choice.chatId, said, recent.at, { mayBeCut: saidCut, read: journal !== undefined ? journal : journalRead });
+          // Past the wait, the reply already found for this preview (if any) stands.
+          const reply = await within(lookup, deadline - Date.now()) ?? this.orca.saidKnown(choice.chatId, said, recent.at);
+          if (reply) {
+            saidCut = reply.cut;
+            if (reply.full) ({ full: saidFull, fullCut: saidFullCut } = reply);
+          }
+        } catch { /* The length's guess stands. */ }
       }
       if (!safeAsked && !safeSaid && !auto) {
         recent = undefined;
       } else {
+        if (selected && safeSaid) this.saidShown.set(selected, { shown: safeSaid, orca: recent.said ?? "", at: recent.at });
         recent = {
           ...(safeAsked ? { asked: safeAsked } : {}),
-          ...(safeSaid ? { said: safeSaid, ...(saidCut ? { saidCut: true as const } : {}) } : {}),
+          ...(safeSaid ? {
+            said: safeSaid,
+            ...(saidCut ? { saidCut: true as const } : {}),
+            ...(saidFull ? { saidFull, ...(saidFullCut ? { saidFullCut: true as const } : {}) } : {}),
+          } : {}),
           at: recent.at,
           ...(auto ? { auto } : {}),
         };
       }
     }
     const history = this.registry.historyItems(100,agent,source).map(this.withReceipt);
-    return {ok:true,agent,channels:available.map(r => r.channel),selected,messages,history,recent,...(working ? { working: true } : {}),unavailable};
+    const enrichedChannels = available.map((r) => {
+      const ch = { ...r.channel };
+      const rows = this.log.forChannel(ch.key);
+      if (rows.length) {
+        let newest = rows[0]!;
+        let newestAt = Math.max(newest.at, newest.placedAt ?? 0);
+        let hasAcceptedOwner = false;
+        for (const row of rows) {
+          const rowAt = Math.max(row.at, row.placedAt ?? 0);
+          if (rowAt >= newestAt) {
+            newest = row;
+            newestAt = rowAt;
+          }
+          if (row.role === "owner" && row.status === "accepted") hasAcceptedOwner = true;
+        }
+        if (newestAt > 0 && (ch.lastActivityAt === undefined || newestAt >= ch.lastActivityAt)) {
+          ch.lastActivityAt = newestAt;
+          const textSnip = normPreview(localMediaToWords(newest.text), 140);
+          const attSnip = !textSnip && newest.attachments?.length ? normPreview(newest.attachments[0]!.name, 80) : "";
+          const snip = textSnip || attSnip;
+          if (snip) ch.lastSnippet = snip;
+        }
+        if (ch.key !== selected && ch.state === "open" && ch.source === "orca" && hasAcceptedOwner) {
+          ch.working = true;
+        }
+      }
+      if (ch.key === selected) {
+        if (working) ch.working = true;
+        else if (choice?.chatId && this.orca) delete ch.working;
+      }
+      return ch;
+    });
+    return {ok:true,agent,channels:enrichedChannels,selected,messages,history,recent,...(working ? { working: true } : {}),unavailable};
+  }
+
+  /**
+   * Per chat, the latest-reply line last shown and Orca's own preview behind it: the line shows a
+   * link's words (and a link Orca's cut split as its label), while the report placed later is known by
+   * Orca's words (see `orcaSaidShown`).
+   */
+  private readonly saidShown = new Map<string, { shown: string; orca: string; at: number }>();
+
+  /**
+   * Orca's own preview behind a latest-reply line `read` returned (`shown`, with the chat's activity
+   * time `at`), for telling the bot's report the owner already saw; `shown` itself when unknown.
+   */
+  orcaSaidShown(channel: string | undefined, shown: string | undefined, at: number | undefined): string | undefined {
+    const seen = channel ? this.saidShown.get(channel) : undefined;
+    return seen && shown !== undefined && seen.shown === shown && seen.at === at ? seen.orca : shown;
   }
 
   async send(raw: unknown): Promise<ChatReceipt> {

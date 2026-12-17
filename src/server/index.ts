@@ -32,7 +32,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
-import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
+import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_REASONS } from "../shared/types";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
@@ -47,6 +47,7 @@ import { PushDeviceLimitError, WebPushDisabledError, WebPushService, type WebPus
 import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
+import { HISTORY_MEDIA_DIR_NAME, HISTORY_MEDIA_URL_PREFIX, HistoryMediaStore, serveHistoryMedia, type HistoryMediaSource } from "./history-media";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
 import { GenericInbox, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
@@ -326,6 +327,18 @@ export interface AppOptions {
   pdfRenderer?: PdfRenderer;
   /** Optional Agent Chat attachment directory (default: `<dirname(history.path)>/chat-attachments`, or null in memory/demo mode). */
   chatAttachmentsDir?: string | null;
+  /**
+   * Media kept for the newest answered questions (union of newest global N and newest per-bot M,
+   * Item #445). Default: `<dirname(history.path)>/history-media`, or memory only when the history
+   * is memory only.
+   */
+  historyMediaDir?: string | null;
+  /** Answered questions per bot that keep media (default: SWIPEDECK_HISTORY_MEDIA_KEEP, else 3). */
+  historyMediaKeep?: number;
+  /** Newest answered questions across all bots that keep media (default: SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL, else 10; 0 when historyMediaKeep is 0 and unset). */
+  historyMediaKeepGlobal?: number;
+  /** Total bytes of kept history media across all bots (default: 200 MiB, like chat attachments). */
+  historyMediaTotalMaxBytes?: number;
   /** Optional total quota cap in bytes for Agent Chat attachments (default: 200 MiB). */
   chatAttachmentsTotalMaxBytes?: number;
   /** Optional max LRU entries for Bot reply local-file attachment registry (default: 512). */
@@ -662,9 +675,48 @@ export function createApp(opts: AppOptions = {}): App {
         log,
       })
     : chatAttachments;
+  // Media of the newest answered questions (global N union per-bot M, Item #445). Demo sample media is referenced only.
+  const historyMediaDir = demoMode
+    ? null
+    : opts.historyMediaDir !== undefined
+      ? opts.historyMediaDir
+      : history.path
+        ? join(dirname(history.path), HISTORY_MEDIA_DIR_NAME)
+        : null;
+  let historyMedia: HistoryMediaStore;
+  try {
+    historyMedia = new HistoryMediaStore({
+      dir: historyMediaDir,
+      keep: opts.historyMediaKeep,
+      keepGlobal: opts.historyMediaKeepGlobal,
+      totalMaxBytes: opts.historyMediaTotalMaxBytes,
+      log,
+    });
+  } catch (e) {
+    log(`[history-media] ${(e as Error).message.slice(0, 200)}; keeping history media in memory`);
+    historyMedia = new HistoryMediaStore({
+      dir: null,
+      keep: opts.historyMediaKeep,
+      keepGlobal: opts.historyMediaKeepGlobal,
+      totalMaxBytes: opts.historyMediaTotalMaxBytes,
+      log,
+    });
+  }
+  const historyMediaSource = (asset: MediaAsset): HistoryMediaSource | null => {
+    const url = typeof asset.url === "string" ? asset.url : "";
+    const live = /^\/api\/media\/([0-9a-f]{32})$/.exec(url);
+    if (live) {
+      // Re-validated against the media policy right before the copy.
+      const entry = registry.resolve(live[1]!);
+      return entry ? { type: "file", realPath: entry.realPath, mime: entry.mime, size: entry.size } : null;
+    }
+    if (demoMode && /^\/api\/sandbox-media\/[a-z0-9-]+$/.test(url)) return { type: "ref", url };
+    return null;
+  };
+  const registryOpts = { history, log, attachments: commentAttachments, historyMedia, historyMediaSource };
   const providerRegistry = demoMode
-    ? new ProviderRegistry([new SandboxProvider(adapter, sandboxLog)], { history, log, attachments: commentAttachments })
-    : new ProviderRegistry([new OrcaProvider(adapter, providers.orca), new InboxProvider(inbox, inboxDisabledReason)], { history, log, fallbackId: "orca", attachments: commentAttachments });
+    ? new ProviderRegistry([new SandboxProvider(adapter, sandboxLog)], registryOpts)
+    : new ProviderRegistry([new OrcaProvider(adapter, providers.orca), new InboxProvider(inbox, inboxDisabledReason)], { ...registryOpts, fallbackId: "orca" });
   function withReceipt(row: HistoryRecord): HistoryRecord {
     if (!opts.codexReceipt || row.source !== "inbox" || row.agent !== "Codex" || row.kind === "cancelled") return row;
     const r = opts.codexReceipt(row);
@@ -1471,7 +1523,11 @@ export function createApp(opts: AppOptions = {}): App {
           // A reply read while it is open is not unread, yet it still moves its bot up the rail.
           const viewing = !!thread.selected && body.markRead !== false;
           const marked = viewing && chatUnread.markChannelViewed(thread.selected!, thread.messages);
-          if (viewing) chatUnread.noteShownSaid(thread.agent, thread.selected!, thread.recent?.said, thread.recent?.at);
+          // The line shows a link's words; the report is known by Orca's own preview behind it.
+          if (viewing) {
+            chatUnread.noteShownSaid(thread.agent, thread.selected!,
+              agentChat.orcaSaidShown(thread.selected, thread.recent?.said, thread.recent?.at), thread.recent?.at);
+          }
           if (!marked && chatUnread.signature() !== beforeSig) {
             chatUnreadChanged("sync");
           }
@@ -1541,7 +1597,7 @@ export function createApp(opts: AppOptions = {}): App {
         if (!isValidHistoryId(historyId)) return fail(400, "bad_history_id", "invalid history id");
         const detail = await historyDetail.resolve(historyId);
         if (!detail) return fail(404, "not_found", "history record not found");
-        return json(detail);
+        return json({ ...detail, item: providerRegistry.withMedia(detail.item) });
       }
       if (method === "POST" && path === "/api/test-card") {
         if (!liveEnabled && !demoMode) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
@@ -1652,6 +1708,11 @@ export function createApp(opts: AppOptions = {}): App {
         const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
         if (pdfPageMatch) return await servePdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req);
         return serveMedia(rest, req);
+      }
+      if (path.startsWith(HISTORY_MEDIA_URL_PREFIX)) {
+        if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed", { Allow: "GET, HEAD" });
+        if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+        return await serveHistoryMedia(path.slice(HISTORY_MEDIA_URL_PREFIX.length), req, url, historyMedia, pdfRenderer);
       }
       if ((method === "GET" || method === "HEAD") && path.startsWith("/api/sandbox-media/")) {
         return serveSandboxMedia(path.slice("/api/sandbox-media/".length), req, publicDir);

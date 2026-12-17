@@ -6,6 +6,7 @@ import { attachmentOnlyCommentText } from "../card-core";
 import { sanitizeAttachmentList, type ResolvedChatAttachment } from "../chat-attachments";
 import { isInboxCardId, type GenericInbox, type InboxAskView } from "../inbox";
 import { clipSummary } from "../history";
+import { compareHistoryNewestFirst } from "../history-media";
 import type { Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryKind, HistoryRecord } from "../../shared/types";
 import type { ClarifyOutcome, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
 
@@ -111,13 +112,19 @@ export class InboxProvider implements QueueProvider {
     });
   }
 
+  settledAt(cardId: string): number | undefined {
+    if (!this.inbox || !isInboxCardId(cardId)) return undefined;
+    const at = this.inbox.get(cardId.slice("inbox:".length))?.resolution?.answeredAt;
+    return typeof at === "number" && Number.isFinite(at) ? at : undefined;
+  }
+
   settledHistory(limit: number): HistoryRecord[] {
     if (!this.inbox) return [];
     return this.inbox
       .list("all")
       .map(inboxHistoryRecord)
       .filter((r): r is HistoryRecord => r !== null)
-      .sort((a, b) => b.answeredAt - a.answeredAt)
+      .sort(compareHistoryNewestFirst)
       .slice(0, limit);
   }
 }
