@@ -165,16 +165,26 @@ function installGuard(ledbar: HTMLElement, snapshot: RailSnapshot): void {
     if (hit) guard.intent = { target: hit.target, at };
   }, { capture: true, passive: true });
   // Space presses a button on release: hold the rail between the two, as for a finger.
+  let spaceDown = false;
   ledbar.addEventListener("keydown", (e) => {
-    if (e.key === " " || e.key === "Spacebar") guard.heldSince = guard.heldSince || now();
+    if (e.key !== " " && e.key !== "Spacebar") return;
+    spaceDown = true;
+    guard.heldSince = guard.heldSince || now();
   });
+  const releaseSpace = () => {
+    if (!spaceDown) return;
+    spaceDown = false;
+    release();
+  };
   ledbar.addEventListener("keyup", (e) => {
     if (e.key !== " " && e.key !== "Spacebar") return;
     // The button's own click runs on this keyup; draw after it.
-    setTimeout(release, 0);
+    setTimeout(releaseSpace, 0);
   });
+  // Focus leaving the rail ends only a Space press. A mouse press in Safari focuses nothing and
+  // drops the old focus, so it must not count as the press ending; its pointerup does that.
   ledbar.addEventListener("focusout", (e) => {
-    if (!ledbar.contains(e.relatedTarget as Node | null)) release();
+    if (!ledbar.contains(e.relatedTarget as Node | null)) releaseSpace();
   });
   // The owner scrolling the rail now aims at what they see.
   ledbar.addEventListener("wheel", () => { guard.moved = null; }, { passive: true });

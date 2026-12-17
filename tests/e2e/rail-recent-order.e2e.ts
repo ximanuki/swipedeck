@@ -15,6 +15,8 @@
 //   R12 a press dragged off the rail is no tap: Enter on another bot right after opens that bot
 //   R13 Space held on a bot while a message arrives: nothing moves, the bot opens on release
 //   R14 a mouse moving and scrolling over the rail holds the order until it has been still
+//   R15 Safari's way of pressing (the press moves no focus; the focused bot just loses it): a
+//      message arriving while the mouse is down moves nothing, and the pressed bot opens
 import { strict as assert } from "node:assert";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -440,6 +442,45 @@ try {
     const waited = Date.now() - stillFrom;
     assert.ok(waited >= RAIL_SETTLE_MS - 100, `moved ${waited}ms after the mouse went still`);
     pass("R14", `moved ${waited}ms after the mouse scrolled the rail and went still`);
+    assert.deepEqual(errors, [], "no page errors");
+    await ctx.close();
+  }
+
+  // R15: as in Safari, a mouse press focuses nothing and the bot that had focus loses it.
+  {
+    const { ctx, page, errors } = await freshPage("reduce");
+    const order = await railOrder(page);
+    const focused = order[0]!;
+    const target = order[2]!;
+    const last = order.at(-1)! as Bot;
+    await page.evaluate((b) => {
+      document.querySelector<HTMLElement>(`#ledbar button.led[data-bot="${b}"]`)!.focus();
+      // Chrome would move focus to the pressed button; Safari only drops the old focus.
+      document.addEventListener("mousedown", (e) => {
+        if (!(e.target as Element).closest?.("#ledbar")) return;
+        e.preventDefault();
+        (document.activeElement as HTMLElement | null)?.blur();
+      }, { capture: true });
+      for (const el of document.querySelectorAll<HTMLElement>("#ledbar button.led")) (el as unknown as { __kept: boolean }).__kept = true;
+    }, focused);
+    const at = await rectOf(page, target);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    const lost = await page.evaluate(() => !document.getElementById("ledbar")!.contains(document.activeElement));
+    assert.equal(lost, true, "the press left no focus in the rail");
+    const refreshed = page.waitForResponse((r) => r.url().includes("/api/agent/unread"), { timeout: 8_000 });
+    await arrive(page, last, "マウスを押している間の報告です。");
+    await refreshed;
+    await sleep(600);
+    const held = await page.evaluate(() => ({
+      order: [...document.querySelectorAll<HTMLElement>("#ledbar button.led[data-bot]")].map((b) => b.dataset.bot!),
+      kept: [...document.querySelectorAll<HTMLElement>("#ledbar button.led")].every((b) => (b as unknown as { __kept?: boolean }).__kept === true),
+    }));
+    assert.deepEqual(held.order, order, "the order holds while the mouse is down");
+    assert.equal(held.kept, true, "the rail is not rebuilt while the mouse is down");
+    await page.mouse.up();
+    assert.equal(await openedAgent(page), target);
+    pass("R15", `focus dropped by the press; ${target} opened after a message for ${last} arrived under it`);
     assert.deepEqual(errors, [], "no page errors");
     await ctx.close();
   }
