@@ -332,7 +332,8 @@ try {
   const sideChannelId = randomUUID();
   await chatRpc({ channelId: sideChannelId, session: "Design Notes" });
 
-  // Seed rich history records for Forge (newest-first, so add #379 first and #364 last so #364 appears at top) + 1 for ArchiveBot
+  // Seed rich history records for Forge (distinct answeredAt so #364 deterministically appears at top) + 1 for ArchiveBot
+  const seedNow = Date.now();
   app.providerRegistry.history.add({
     agent: "Forge",
     title: "添付メディア（画像・PDF・テキスト）送信対応",
@@ -341,6 +342,7 @@ try {
     source: "inbox",
     cardId: "inbox:ask-379",
     itemNumber: 379,
+    answeredAt: seedNow - 60_000,
     snapshot: {
       question: "Agent Chat へのファイル添付 UX はどれにしますか？",
       options: [
@@ -358,6 +360,7 @@ try {
     source: "inbox",
     cardId: "inbox:ask-364",
     itemNumber: 364,
+    answeredAt: seedNow,
     snapshot: {
       question: "メッセージ横の「回答履歴」タブの扱いを選んでください",
       options: [
@@ -381,6 +384,7 @@ try {
     source: "inbox",
     cardId: "inbox:ask-120",
     itemNumber: 120,
+    answeredAt: seedNow - 120_000,
     snapshot: {
       question: "アーカイブ保管期間を選んでください",
       options: [{ label: "90 日保管", selected: true }, { label: "30 日保管", selected: false }],
