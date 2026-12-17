@@ -17380,3 +17380,11 @@ html body :is(#origBody, #readerBody, #historyDetailBody, #agentDialog .is-md) .
 html:not([data-design]) body #agentDialog .thread-copy.is-md {
   font-family: var(--panel-type);
 }
+/* =========================================================================
+   BOT RAIL: NEWEST MESSAGE FIRST
+   Bots slide to their new place from rail.ts (Web Animations, skipped when motion is reduced).
+   A tap on a bot never flashes the platform's own highlight (Android draws a blue box otherwise).
+   ========================================================================= */
+.ledbar .led {
+  -webkit-tap-highlight-color: transparent;
+}

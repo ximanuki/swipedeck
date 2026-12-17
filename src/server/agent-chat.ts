@@ -17,7 +17,7 @@ import {
 } from "../shared/chat-quote";
 import { REQUEST_ID_RE } from "../shared/types";
 import type { Card, HistoryRecord } from "../shared/types";
-import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats } from "./agent-channels";
+import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats, unseenSaidOf } from "./agent-channels";
 import { stripLocalMediaPreviewNoise } from "./bot-reply-attachments";
 import { DispatchError } from "./card-core";
 import {
@@ -154,10 +154,7 @@ export class AgentChat {
     if (choice?.chatId && this.orca) {
       // The bot's latest reply in no bubble yet may be a reply sync has not placed (one sent again
       // after Orca mail cut in): let sync look for it in the journal.
-      const said = choice.recent?.said ?? "";
-      const known = this.log.forChannel(choice.channel.key);
-      const unseenSaid = said && !saidShownIn(known.map((r) => ({ text: r.wireText ?? r.text })), said) &&
-        !saidShownIn(known, said) ? said : undefined;
+      const unseenSaid = unseenSaidOf(this.log, choice);
       try { ({ working } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
       catch { /* The ledger and the agent's latest preview are still readable. */ }
     }
