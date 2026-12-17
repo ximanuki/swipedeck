@@ -713,6 +713,11 @@ const railPrefsUi = initRailPrefsUi({
   onChange: () => {
     if (loaded) render();
   },
+  onSaveError: (message) => {
+    if (document.getElementById("settingsBackdrop")?.hidden !== false) {
+      showMessage(message, "error", 4500);
+    }
+  },
 });
 const settingsBackdrop = initSettingsSheet({
   fx,
@@ -837,7 +842,7 @@ const chatUnread = createChatUnreadController({
       document.visibilityState === "visible",
       conversations.viewingChannel(),
     ));
-    renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary);
+    renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary, railPrefsUi.togglePin);
     conversations.syncUnread();
     syncDockControls();
   },
@@ -1099,7 +1104,7 @@ function render(keepActiveCard = false): void {
   navigation.draw(lastRenderedCardId !== (state.current()?.id ?? null));
   syncProgress();
   syncSettingsUi();
-  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary());
+  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary(), railPrefsUi.togglePin);
   conversations.syncCount();
   renderSnoozePills(state.snoozedCount());
   const card = state.current();

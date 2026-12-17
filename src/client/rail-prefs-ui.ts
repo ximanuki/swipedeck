@@ -15,6 +15,7 @@ import {
   sanitizeDisplayName,
   sanitizeRailPrefs,
   toggleRailAgentHidden,
+  toggleRailAgentPinned,
   type RailAgentOverride,
   type RailPrefs,
 } from "../shared/rail-prefs";
@@ -28,6 +29,7 @@ import {
 } from "./avatars";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
+import { pinGlyph } from "./rail-pins";
 import type { DeckState } from "./state";
 
 export interface RailPrefsUiDeps {
@@ -36,12 +38,15 @@ export interface RailPrefsUiDeps {
   /** True in isolated demo preview: edits remain in memory and never write to server files. */
   isDemo?: () => boolean;
   onChange: () => void;
+  /** Invoked on save failure so callers can surface errors even while Settings is closed. */
+  onSaveError?: (message: string) => void;
 }
 
 export interface RailPrefsUiController {
   render(): void;
   syncFromServer(): Promise<void>;
   applyQueuePrefs(raw: unknown): void;
+  togglePin(agentName: string): void;
 }
 
 interface DragRowMetric {
@@ -211,7 +216,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
 
   let lastConfirmed: RailPrefs = defaultRailPrefs();
   let saveInFlight = false;
-  let queuedPayload: { order: string[]; hidden: string[]; overrides?: Record<string, RailAgentOverride> } | null = null;
+  let queuedPayload: { order: string[]; hidden: string[]; pinned: string[]; overrides?: Record<string, RailAgentOverride> } | null = null;
   let editGeneration = 0;
   let statusTimer: number | null = null;
   let lastRenderKey = "";
@@ -223,6 +228,19 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   let avatarBusy = false;
 
   const isDemoMode = () => deps.isDemo?.() === true;
+
+  function syncPinNote(): void {
+    if (!listEl) return;
+    let note = document.getElementById("railPinNote");
+    if (!note) {
+      note = document.createElement("p");
+      note.id = "railPinNote";
+      note.className = "rp-intro rp-pin-note";
+      document.querySelector("#pref-rail .rp-intro")?.after(note);
+    }
+    note.replaceChildren(pinGlyph("rp-pin-note-icon"), document.createTextNode(t("railPrefs.pinNote")));
+  }
+  syncPinNote();
 
   function setStatus(message: string, isError = false, autoClearMs = 2400): void {
     if (!statusEl) return;
@@ -272,6 +290,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
             const unchanged =
               JSON.stringify(cur.order) === JSON.stringify(clean.prefs.order) &&
               JSON.stringify(cur.hidden) === JSON.stringify(clean.prefs.hidden) &&
+              JSON.stringify(cur.pinned) === JSON.stringify(clean.prefs.pinned) &&
               JSON.stringify(cur.overrides ?? null) === JSON.stringify(clean.prefs.overrides ?? null);
             deps.state.setRailPrefs(clean.prefs);
             if (!unchanged) {
@@ -289,7 +308,9 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       deps.onChange();
       lastRenderKey = "";
       render();
-      setStatus(t("railPrefs.saveError"), true, 4000);
+      const errMsg = t("railPrefs.saveError");
+      setStatus(errMsg, true, 4000);
+      deps.onSaveError?.(errMsg);
     } finally {
       saveInFlight = false;
     }
@@ -298,6 +319,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   function commitLocal(
     order: string[],
     hidden: string[],
+    pinned: string[],
     opts: { overrides?: Record<string, RailAgentOverride>; includeOverrides?: boolean; statusMsg?: string } = {},
   ): void {
     editGeneration++;
@@ -306,6 +328,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       v: 1,
       order: order.slice(),
       hidden: hidden.slice(),
+      pinned: pinned.slice(),
       ...(nextOverrides ? { overrides: nextOverrides } : {}),
       updatedAt: Date.now(),
     };
@@ -319,6 +342,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     queuedPayload = {
       order: optimistic.order,
       hidden: optimistic.hidden,
+      pinned: optimistic.pinned,
       ...(opts.includeOverrides ? { overrides: nextOverrides ?? {} } : {}),
     };
     void flushSave();
@@ -333,20 +357,25 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     const currentNames = deps.state.allRailEntries().map((e) => e.bot.name);
     const nextOrder = moveRailAgent(currentNames, agentName, delta);
     if (JSON.stringify(nextOrder) === JSON.stringify(currentNames)) return;
-    commitLocal(nextOrder, deps.state.railPrefs.hidden);
+    commitLocal(nextOrder, deps.state.railPrefs.hidden, deps.state.railPrefs.pinned);
     focusHandle(agentName);
   }
 
   function toggleAgent(agentName: string): void {
     const nextHidden = toggleRailAgentHidden(deps.state.railPrefs.hidden, agentName);
-    commitLocal(deps.state.railPrefs.order, nextHidden);
+    commitLocal(deps.state.railPrefs.order, nextHidden, deps.state.railPrefs.pinned);
     const btn = listEl?.querySelector<HTMLButtonElement>(`[data-testid="rail-pref-toggle-${CSS.escape(agentName)}"]`);
     btn?.focus({ preventScroll: true });
   }
 
-  /** Resets order & visibility only; preserves per-agent displayName and custom avatar overrides. */
+  function togglePin(agentName: string): void {
+    const nextPinned = toggleRailAgentPinned(deps.state.railPrefs.pinned, agentName);
+    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, nextPinned);
+  }
+
+  /** Resets order, visibility & pins; preserves per-agent displayName and custom avatar overrides. */
   function resetOrderAndVisibility(): void {
-    commitLocal([], [], { statusMsg: t("railPrefs.resetDone") });
+    commitLocal([], [], [], { statusMsg: t("railPrefs.resetDone") });
   }
 
   // -------------------------------------------------------------------------
@@ -385,7 +414,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     editError = "";
     expandedAgent = null;
     draftName = null;
-    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, {
+    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, deps.state.railPrefs.pinned, {
       overrides: nextOverrides,
       includeOverrides: true,
       statusMsg: t("railPrefs.overrideSaved"),
@@ -470,7 +499,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     editError = "";
     expandedAgent = null;
     draftName = null;
-    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, {
+    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, deps.state.railPrefs.pinned, {
       overrides: nextOverrides,
       includeOverrides: true,
       statusMsg: t("railPrefs.overrideReset"),
@@ -560,7 +589,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       const nextOrder = reorderRailAgent(drag.startNames, drag.startIndex, drag.currentIndex);
       if (JSON.stringify(nextOrder) !== JSON.stringify(drag.startNames)) {
         deferredRender = false;
-        commitLocal(nextOrder, deps.state.railPrefs.hidden);
+        commitLocal(nextOrder, deps.state.railPrefs.hidden, deps.state.railPrefs.pinned);
         focusHandle(drag.agent);
         return;
       }
@@ -692,15 +721,19 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       return;
     }
 
+    syncPinNote();
     const entries = deps.state.allRailEntries();
-    const hasOrderOrHidden = deps.state.railPrefs.order.length > 0 || deps.state.railPrefs.hidden.length > 0;
+    const hasResettable =
+      deps.state.railPrefs.order.length > 0 ||
+      deps.state.railPrefs.hidden.length > 0 ||
+      deps.state.railPrefs.pinned.length > 0;
     if (resetBtn) {
-      resetBtn.disabled = !hasOrderOrHidden;
+      resetBtn.disabled = !hasResettable;
     }
 
     const renderKey = JSON.stringify([
       document.documentElement.lang,
-      hasOrderOrHidden,
+      hasResettable,
       expandedAgent,
       editError,
       avatarBusy,
@@ -711,6 +744,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
         hasCustomAgentAvatar(e.bot.name),
         e.count,
         e.hidden,
+        e.pinned,
         e.temporarilyVisible,
         e.offline,
       ]),
@@ -736,7 +770,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     const frag = document.createDocumentFragment();
     const canReorder = entries.length > 1;
     entries.forEach((entry) => {
-      const { bot, count, hidden, temporarilyVisible, offline } = entry;
+      const { bot, count, hidden, pinned, temporarilyVisible, offline } = entry;
       const displayName = resolveAgentDisplayName(bot.name);
       const key = normalizeAgentKey(bot.name);
       const ov = deps.state.railPrefs.overrides?.[key];
@@ -750,6 +784,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       row.setAttribute("data-testid", `rail-pref-row-${bot.name}`);
       row.dataset.agent = bot.name;
       row.dataset.hidden = String(hidden);
+      row.dataset.pinned = String(pinned);
       row.dataset.tempVisible = String(temporarilyVisible);
 
       const mainLine = document.createElement("div");
@@ -830,7 +865,27 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       track.appendChild(knob);
       toggleBtn.appendChild(track);
 
-      mainLine.append(handle, info, editBtn, toggleBtn);
+      if (pinned && !temporarilyVisible) {
+        const pinTag = document.createElement("span");
+        pinTag.className = "rp-pin-tag";
+        pinTag.append(pinGlyph("rp-pin-tag-icon"), document.createTextNode(t("railPrefs.pinnedTag")));
+        meta.prepend(pinTag);
+        if (meta.parentNode !== textWrap) textWrap.appendChild(meta);
+      }
+
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = "rp-pin-btn";
+      pinBtn.dataset.rpAct = "pin";
+      pinBtn.dataset.agent = bot.name;
+      pinBtn.setAttribute("data-testid", `rail-pref-pin-${bot.name}`);
+      pinBtn.setAttribute("aria-pressed", String(pinned));
+      const pinLabel = t(pinned ? "railPrefs.unpinAgent" : "railPrefs.pinAgent", { agent: displayName });
+      pinBtn.setAttribute("aria-label", pinLabel);
+      pinBtn.title = pinLabel;
+      pinBtn.appendChild(pinGlyph("rp-pin-icon"));
+
+      mainLine.append(handle, info, pinBtn, editBtn, toggleBtn);
       row.appendChild(mainLine);
 
       if (isExpanded) {
@@ -981,12 +1036,16 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   });
 
   listEl?.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rp-act="toggle"], [data-rp-act="edit"]');
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rp-act="toggle"], [data-rp-act="edit"], [data-rp-act="pin"]');
     if (!btn || btn.disabled) return;
     const agent = btn.dataset.agent;
     if (!agent) return;
     if (btn.dataset.rpAct === "toggle") toggleAgent(agent);
     else if (btn.dataset.rpAct === "edit") toggleEditor(agent);
+    else if (btn.dataset.rpAct === "pin") {
+      togglePin(agent);
+      listEl?.querySelector<HTMLButtonElement>(`[data-testid="rail-pref-pin-${CSS.escape(agent)}"]`)?.focus({ preventScroll: true });
+    }
   });
 
   listEl?.addEventListener("keydown", (e) => {
@@ -1032,6 +1091,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       clean.prefs.updatedAt === lastConfirmed.updatedAt &&
       JSON.stringify(clean.prefs.order) === JSON.stringify(lastConfirmed.order) &&
       JSON.stringify(clean.prefs.hidden) === JSON.stringify(lastConfirmed.hidden) &&
+      JSON.stringify(clean.prefs.pinned) === JSON.stringify(lastConfirmed.pinned) &&
       JSON.stringify(clean.prefs.overrides ?? null) === JSON.stringify(lastConfirmed.overrides ?? null);
     lastConfirmed = cloneRailPrefs(clean.prefs);
     deps.state.setRailPrefs(clean.prefs);
@@ -1041,5 +1101,5 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     }
   }
 
-  return { render, syncFromServer, applyQueuePrefs };
+  return { render, syncFromServer, applyQueuePrefs, togglePin };
 }

@@ -21,6 +21,7 @@ import {
   sanitizeDisplayName,
   sanitizeRailPrefs,
   toggleRailAgentHidden,
+  toggleRailAgentPinned,
   validateRailPrefsInput,
 } from "../../src/shared/rail-prefs";
 import type { BotStatus } from "../../src/shared/types";
@@ -207,7 +208,7 @@ describe("hidden bot safety temporary reappearance rule", () => {
       sightings: [{ agent: "Claude Code", at: 1000 }],
     });
     state.load([], bots, "live");
-    state.setRailPrefs({ v: 1, order: ["Claude Code", "BotA", "BotB"], hidden: ["BotB"], updatedAt: 100 });
+    state.setRailPrefs({ v: 1, order: ["Claude Code", "BotA", "BotB"], hidden: ["BotB"], pinned: [], updatedAt: 100 });
     expect(state.botRailEntries().map((e) => e.bot.name)).toEqual(["Claude Code", "BotA"]);
     expect(state.allRailEntries().map((e) => e.bot.name)).toEqual(["Claude Code", "BotA", "BotB"]);
   });
@@ -229,6 +230,7 @@ describe("rail-prefs.json atomic persistence, 0o600 permissions, validation & re
       v: 1,
       order: ["Cursor", "BotA"],
       hidden: ["BotB"],
+      pinned: [],
       updatedAt: 1_700_000_000_000,
     });
     expect(existsSync(file)).toBe(true);
@@ -277,7 +279,7 @@ describe("rail-prefs.json atomic persistence, 0o600 permissions, validation & re
     writeFileSync(extraFile, JSON.stringify({ v: 1, order: ["BotA", 99, "../evil"], hidden: ["BotB"], rogue: true }), "utf8");
     chmodSync(extraFile, 0o600);
     const s5 = new RailPrefsStore({ path: extraFile });
-    expect(s5.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], updatedAt: 0 });
+    expect(s5.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], pinned: [], updatedAt: 0 });
   });
 
   test("strict PUT payload validator rejects bad shapes, bad names, bad version, and > max items", () => {
@@ -313,7 +315,7 @@ describe("rail-prefs.json atomic persistence, 0o600 permissions, validation & re
     writeFileSync(file, JSON.stringify({ v: 1, order: ["BotA"], hidden: ["BotB"], updatedAt: 100 }), "utf8");
     chmodSync(file, 0o600);
     const store = new RailPrefsStore({ path: file, now: () => 200 });
-    expect(store.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], updatedAt: 100 });
+    expect(store.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], pinned: [], updatedAt: 100 });
 
     // 2. Sanitize display names (control chars stripped, 40-char cap, XSS stays inert string)
     expect(sanitizeDisplayName("  My\u0007\nBot\tName  ")).toBe("My Bot Name");
@@ -624,6 +626,152 @@ describe("GET / PUT /api/rail-prefs guardRequest protection & 2-client sync", ()
     expect(qJson.railPrefs.order).toEqual(["Claude Code", "Cursor"]);
     expect(qJson.railPrefs.hidden).toEqual(["Cursor"]);
 
+    app.inbox?.dispose();
+  });
+
+  test("pinned: backward-compatible load, blank/duplicate normalization, max count validation, atomic persistence, and API sync", async () => {
+    const dir = tempDir();
+    const prefsPath = join(dir, "rail-prefs.json");
+
+    // 1. Legacy v1 file without `pinned` loads cleanly with `pinned: []`.
+    writeFileSync(prefsPath, JSON.stringify({ v: 1, order: ["BotA", "BotB"], hidden: ["BotC"], updatedAt: 100 }), "utf8");
+    chmodSync(prefsPath, 0o600);
+    const store = new RailPrefsStore({ path: prefsPath, now: () => 500 });
+    expect(store.get()).toEqual({ v: 1, order: ["BotA", "BotB"], hidden: ["BotC"], pinned: [], updatedAt: 100 });
+
+    // 2. Strict PUT validation: strips blank entries, deduplicates case-insensitively keeping pin order,
+    //    and rejects non-arrays, non-strings, invalid names, and > RAIL_PREFS_MAX_ITEMS.
+    const valid = validateRailPrefsInput({
+      v: 1,
+      order: ["BotA"],
+      hidden: [],
+      pinned: ["  BotB  ", "", "   ", "BotA", "botb", "Claude Code"],
+    });
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.pinned).toEqual(["BotB", "BotA", "Claude Code"]);
+    }
+    expect(validateRailPrefsInput({ order: [], hidden: [], pinned: "BotA" }).ok).toBe(false);
+    expect(validateRailPrefsInput({ order: [], hidden: [], pinned: [42] }).ok).toBe(false);
+    expect(validateRailPrefsInput({ order: [], hidden: [], pinned: ["../evil"] }).ok).toBe(false);
+    expect(
+      validateRailPrefsInput({
+        order: [],
+        hidden: [],
+        pinned: Array.from({ length: RAIL_PREFS_MAX_ITEMS + 1 }, (_, i) => `Bot${i}`),
+      }).ok,
+    ).toBe(false);
+
+    // 3. Defensive disk sanitizer skips blank/invalid items, deduplicates, and caps at RAIL_PREFS_MAX_ITEMS.
+    const sanitized = sanitizeRailPrefs({
+      v: 1,
+      order: [],
+      hidden: [],
+      pinned: ["", "  ", 99, "../evil", "Kumo", "kumo", ...Array.from({ length: RAIL_PREFS_MAX_ITEMS + 10 }, (_, i) => `Agent${i}`)],
+    });
+    expect(sanitized.ok).toBe(true);
+    if (sanitized.ok) {
+      expect(sanitized.prefs.pinned.length).toBe(RAIL_PREFS_MAX_ITEMS);
+      expect(sanitized.prefs.pinned[0]).toBe("Kumo");
+      expect(sanitized.prefs.pinned[1]).toBe("Agent0");
+    }
+    expect(sanitizeRailPrefs({ v: 1, order: [], hidden: [], pinned: "bad" }).ok).toBe(false);
+
+    // 4. Atomic persistence (0o600), reload, omission preserves pinned, reset clears pinned while keeping overrides.
+    const saved = store.set({
+      v: 1,
+      order: ["BotA", "BotB"],
+      hidden: [],
+      pinned: ["BotB", "  ", "BotA", "botb"],
+      overrides: { BotA: { displayName: "Alpha" } },
+    });
+    expect(saved.pinned).toEqual(["BotB", "BotA"]);
+    expect(statSync(prefsPath).mode & 0o777).toBe(0o600);
+
+    // PUT omitting `pinned` keeps existing pinned list (legacy client compatibility).
+    const kept = store.set({ v: 1, order: ["BotB", "BotA"], hidden: ["BotC"] });
+    expect(kept.pinned).toEqual(["BotB", "BotA"]);
+
+    // Reload from disk verifies persistence.
+    const reloaded = new RailPrefsStore({ path: prefsPath });
+    expect(reloaded.get().pinned).toEqual(["BotB", "BotA"]);
+
+    // Avatar set/delete preserves pinned list.
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const afterAv = reloaded.setAvatar("BotA", pngBytes);
+    expect(afterAv.prefs.pinned).toEqual(["BotB", "BotA"]);
+    const afterDelAv = reloaded.deleteAvatar("BotA");
+    expect(afterDelAv.pinned).toEqual(["BotB", "BotA"]);
+
+    // reset() clears order, hidden, and pinned while preserving overrides.
+    const afterReset = reloaded.reset();
+    expect(afterReset.pinned).toEqual([]);
+    expect(resolveDisplayName("BotA", afterReset.overrides)).toBe("Alpha");
+
+    // 5. toggleRailAgentPinned helper & resolveRailEntries consistency with hidden + pending cards.
+    expect(toggleRailAgentPinned([], "Kumo")).toEqual(["Kumo"]);
+    expect(toggleRailAgentPinned(["Kumo", "Tsuki"], "  ")).toEqual(["Kumo", "Tsuki"]);
+    expect(toggleRailAgentPinned(["Kumo", "Tsuki"], "Nami")).toEqual(["Kumo", "Tsuki", "Nami"]);
+    expect(toggleRailAgentPinned(["Kumo", "Tsuki"], "kumo")).toEqual(["Tsuki"]);
+
+    const resolved = resolveRailEntries(
+      [mkOrcaBot("Hoshi"), mkOrcaBot("Kumo"), mkOrcaBot("Nami")],
+      { Kumo: 2 },
+      { order: [], hidden: ["Kumo", "Nami"], pinned: ["Kumo", "Nami"] },
+    );
+    // Kumo is hidden + pinned + pending(2) -> temporarily visible and marked pinned.
+    // Nami is hidden + pinned + pending(0) -> stays hidden from visible rail, still marked pinned in Settings.
+    expect(resolved.visible.map((e) => [e.bot.name, e.pinned, e.temporarilyVisible])).toEqual([
+      ["Hoshi", false, false],
+      ["Kumo", true, true],
+    ]);
+    expect(resolved.all.find((e) => e.bot.name === "Nami")).toMatchObject({ hidden: true, pinned: true, visibleInRail: false });
+
+    // 6. Full HTTP API round-trip: PUT /api/rail-prefs with pinned -> GET /api/rail-prefs & /api/queue.
+    const apiPrefsPath = join(dir, "api-rail-prefs.json");
+    const app = createApp({
+      liveEnabled: true,
+      demoMode: false,
+      demoShareEnabled: false,
+      providers: "inbox",
+      allowedHosts: ["127.0.0.1"],
+      publicUrl: null,
+      inboxStorePath: join(dir, "inbox.json"),
+      historyStorePath: join(dir, "history.json"),
+      lexiconPath: null,
+      railPrefsPath: apiPrefsPath,
+      botAvatars: new BotAvatars({ botsDir: join(dir, "no-bots"), assetsDir: join(dir, "no-assets") }),
+      mediaPolicy: { roots: [dir], denied: [] },
+    });
+    const baseHeaders = { host: "127.0.0.1:4177" };
+    const authHeaders = {
+      ...baseHeaders,
+      origin: "http://127.0.0.1:4177",
+      "content-type": "application/json",
+      "x-swipedeck-token": app.token,
+    };
+    const put = await app.fetch(
+      new Request("http://127.0.0.1:4177/api/rail-prefs", {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({ v: 1, order: ["Cursor", "Claude Code"], hidden: [], pinned: ["Claude Code", "", "claude code"] }),
+      }),
+    );
+    expect(put.status).toBe(200);
+    const putJson = (await put.json()) as { ok: boolean; prefs: { pinned: string[] } };
+    expect(putJson.prefs.pinned).toEqual(["Claude Code"]);
+
+    const badPin = await app.fetch(
+      new Request("http://127.0.0.1:4177/api/rail-prefs", {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({ v: 1, order: [], hidden: [], pinned: ["../bad"] }),
+      }),
+    );
+    expect(badPin.status).toBe(400);
+
+    const get = await app.fetch(new Request("http://127.0.0.1:4177/api/rail-prefs", { headers: baseHeaders }));
+    expect(((await get.json()) as { prefs: { pinned: string[] } }).prefs.pinned).toEqual(["Claude Code"]);
     app.inbox?.dispose();
   });
 });

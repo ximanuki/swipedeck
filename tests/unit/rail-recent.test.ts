@@ -16,7 +16,7 @@ import {
   computeChatUnread,
   type ChatUnreadRow,
 } from "../../src/shared/chat-unread";
-import { keepShownOrder, lastAtByKey, orderByNewestMessage, sameOrder } from "../../src/shared/rail-recent";
+import { keepShownOrder, lastAtByKey, orderByNewestMessage, orderPinnedFirst, sameOrder } from "../../src/shared/rail-recent";
 
 const KEY_A = "a".repeat(32);
 const KEY_B = "b".repeat(32);
@@ -105,6 +105,22 @@ describe("newest message with the saved Settings order and hidden bots", () => {
     const ordered = orderByNewestMessage(visible, (e) => e.bot.name, { Atlas: 500, Dune: 900, Bramble: 300 });
     expect(ordered.map((e) => e.bot.name)).toEqual(["Atlas", "Bramble", "Ember", "Cedar"]);
   });
+
+  test("orderPinnedFirst keeps pinned bots at the front in pin order regardless of newest messages", () => {
+    const prefs = {
+      order: ["Atlas", "Bramble", "Cedar", "Dune", "Ember"],
+      hidden: ["Dune"],
+      pinned: ["Ember", "  bramble ", "Dune", "UnknownBot", "EMBER"],
+    };
+    const visible = resolveRailEntries(bots, { Cedar: 1 }, prefs).visible;
+    // Dune is hidden with 0 asks so it is absent from visible rail even though pinned.
+    const recent = orderByNewestMessage(visible, (e) => e.bot.name, { Atlas: 900, Bramble: 800, Cedar: 700, Ember: 100 });
+    const ordered = orderPinnedFirst(recent, (e) => e.bot.name, prefs.pinned);
+    // Pinned bots stay in exact pin order (Ember, Bramble) even though Bramble & Atlas have newer messages.
+    expect(ordered.map((e) => e.bot.name)).toEqual(["Ember", "Bramble", "Atlas", "Cedar"]);
+    expect(ordered.slice(0, 2).every((e) => e.pinned)).toBe(true);
+    expect(ordered.slice(2).every((e) => !e.pinned)).toBe(true);
+  });
 });
 
 describe("keepShownOrder", () => {
@@ -122,10 +138,20 @@ describe("keepShownOrder", () => {
 
 describe("rail source guards", () => {
   const rail = readFileSync(resolve(import.meta.dir, "../../src/client/rail.ts"), "utf8");
+  const railPins = readFileSync(resolve(import.meta.dir, "../../src/client/rail-pins.ts"), "utf8");
   const css = readFileSync(resolve(import.meta.dir, "../../src/client/styles/68-rail-recent.css"), "utf8");
+  const pinCss = readFileSync(resolve(import.meta.dir, "../../src/client/styles/71-rail-pins.css"), "utf8");
 
-  test("the rail is built without HTML strings", () => {
+  test("the rail and pin menu are built without HTML strings", () => {
     expect(rail).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    expect(railPins).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  });
+
+  test("long-press uses 500ms / 10px thresholds and suppresses tap highlight & callout", () => {
+    expect(railPins).toMatch(/RAIL_LONG_PRESS_MS\s*=\s*500/);
+    expect(railPins).toMatch(/RAIL_LONG_PRESS_SLOP_PX\s*=\s*10/);
+    expect(pinCss).toContain("-webkit-tap-highlight-color: transparent;");
+    expect(pinCss).toContain("-webkit-touch-callout: none;");
   });
 
   test("moves skip animation when motion is reduced, and taps never flash a platform highlight", () => {

@@ -6,6 +6,7 @@
 // place, and a tap that starts just after a move opens the bot that was drawn there before it.
 
 import { resolveBotMotion } from "../shared/rail-motion";
+import { normalizeAgentKey } from "../shared/rail-prefs";
 import { agentUnreadCount, type ChatUnreadSummary } from "../shared/chat-unread";
 import { avatarImg, avatarUrl, resolveAgentDisplayName } from "./avatars";
 import { createUnreadBubbleBadge } from "./chat-unread";
@@ -14,6 +15,7 @@ import { getLocale, t } from "./i18n";
 import {
   keepShownOrder,
   orderByNewestMessage,
+  orderPinnedFirst,
   RAIL_LATE_TAP_MS,
   RAIL_MOVE_MS,
   RAIL_SEEN_MS,
@@ -21,6 +23,7 @@ import {
   sameOrder,
 } from "../shared/rail-recent";
 import { reduced } from "./motion";
+import { installRailLongPress, pinGlyph, railPinMenuOpen } from "./rail-pins";
 import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
 import type { DeckState } from "./state";
 
@@ -92,10 +95,13 @@ type RailSnapshot = {
   key: string;
   filter: (name: string | null) => void;
   contact?: (agent: string) => void;
+  togglePin?: (agent: string) => void;
   state?: DeckState;
   unread?: ChatUnreadSummary;
   /** Bot names in the order last drawn, and since when (performance.now()). */
   order: string[];
+  /** Normalized keys of bots rendered inside the pin shelf on the last draw. */
+  pinnedKeys: Set<string>;
   orderSince: number;
   /** A render was held back and has to run once the rail is quiet. */
   pending: boolean;
@@ -107,19 +113,19 @@ const now = () => (typeof performance !== "undefined" && typeof performance.now 
 
 function guardBusy(guard: RailGuard, at = now()): boolean {
   if (guard.heldSince > 0 && at - guard.heldSince > RAIL_HOLD_MAX_MS) guard.heldSince = 0;
-  return guard.heldSince > 0 || at < guard.quietUntil;
+  return railPinMenuOpen() || guard.heldSince > 0 || at < guard.quietUntil;
 }
 
 function flushLater(ledbar: HTMLElement, snapshot: RailSnapshot): void {
   const guard = snapshot.guard;
   if (guard.timer) clearTimeout(guard.timer);
   guard.timer = null;
-  if (!snapshot.pending || guard.heldSince > 0) return;
+  if (!snapshot.pending || guard.heldSince > 0 || railPinMenuOpen()) return;
   guard.timer = setTimeout(() => {
     guard.timer = null;
     if (!snapshot.pending || !snapshot.state) return;
     if (guardBusy(guard)) { flushLater(ledbar, snapshot); return; }
-    renderLedBar(snapshot.state, snapshot.filter, snapshot.contact, snapshot.unread);
+    renderLedBar(snapshot.state, snapshot.filter, snapshot.contact, snapshot.unread, snapshot.togglePin);
   }, Math.max(0, guard.quietUntil - now()) + 16);
 }
 
@@ -229,40 +235,78 @@ function slideMoved(ledbar: HTMLElement, before: readonly ShownRect[]): void {
   }
 }
 
-export function renderLedBar(state: DeckState, onFilter: (bot: string | null) => void, contact?: (agent:string) => void, unread?: ChatUnreadSummary): void {
+export function renderLedBar(
+  state: DeckState,
+  onFilter: (bot: string | null) => void,
+  contact?: (agent: string) => void,
+  unread?: ChatUnreadSummary,
+  onTogglePin?: (bot: string) => void,
+): void {
   const ledbar = $("ledbar");
   const snapshot: RailSnapshot = railSnapshots.get(ledbar) ?? {
     key: "",
     filter: onFilter,
     order: [],
+    pinnedKeys: new Set<string>(),
     orderSince: 0,
     pending: false,
     guard: { heldSince: 0, quietUntil: 0, timer: null, moved: null, intent: null, intentTimer: null },
   };
   snapshot.contact = contact;
   snapshot.filter = onFilter;
+  snapshot.togglePin = onTogglePin;
   snapshot.state = state;
   snapshot.unread = unread;
   railSnapshots.set(ledbar, snapshot);
   installGuard(ledbar, snapshot);
   const guard = snapshot.guard;
+  if (onTogglePin) {
+    installRailLongPress(ledbar, {
+      setOpen: (open, pinChanged) => {
+        if (open) return;
+        // Closing the menu waits like lifting a finger; an explicit pin toggle settles promptly
+        // while keeping the #441 late-tap protection active for taps immediately after the move.
+        guard.quietUntil = now() + (pinChanged ? 120 : RAIL_SETTLE_MS);
+        flushLater(ledbar, snapshot);
+      },
+      isPinned: (bot) => {
+        const k = normalizeAgentKey(bot);
+        return (snapshot.state?.railPrefs.pinned ?? []).some((p) => normalizeAgentKey(p) === k);
+      },
+      togglePin: (bot) => snapshot.togglePin?.(bot),
+      openChat: (bot) => (snapshot.contact ? snapshot.contact(bot) : snapshot.filter(bot)),
+      displayName: resolveAgentDisplayName,
+    }, () => { try { navigator.vibrate?.(8); } catch { /* unsupported */ } });
+  }
   const at = now();
-  if (guard.heldSince > 0 && at - guard.heldSince <= RAIL_HOLD_MAX_MS && snapshot.key) {
-    // Rebuilding under a finger would swallow its tap: draw once it lifts.
+  if (((guard.heldSince > 0 && at - guard.heldSince <= RAIL_HOLD_MAX_MS) || railPinMenuOpen()) && snapshot.key) {
+    // Rebuilding under a finger or open context menu would disrupt the interaction: defer until settled.
     snapshot.pending = true;
     return;
   }
-  const desired = orderByNewestMessage(state.botRailEntries(), (e) => e.bot.name, unread?.lastAtByAgent);
+  const desired = orderPinnedFirst(
+    orderByNewestMessage(state.botRailEntries(), (e) => e.bot.name, unread?.lastAtByAgent),
+    (e) => e.bot.name,
+    state.railPrefs.pinned,
+  );
+  const desiredPinnedKeys = new Set(desired.filter((e) => e.pinned).map((e) => normalizeAgentKey(e.bot.name)));
   const frozen = snapshot.order.length > 0 && guardBusy(guard, at);
   const entries = frozen ? keepShownOrder(desired, (e) => e.bot.name, snapshot.order) : desired;
+  const activePinnedKeys = frozen ? snapshot.pinnedKeys : desiredPinnedKeys;
   const names = entries.map((e) => e.bot.name);
-  snapshot.pending = frozen && !sameOrder(names, desired.map((e) => e.bot.name));
+  const pinsChangedWhileFrozen =
+    frozen &&
+    (desiredPinnedKeys.size !== activePinnedKeys.size ||
+      [...desiredPinnedKeys].some((k) => !activePinnedKeys.has(k)));
+  snapshot.pending = frozen && (!sameOrder(names, desired.map((e) => e.bot.name)) || pinsChangedWhileFrozen);
   flushLater(ledbar, snapshot);
   const show = state.shouldShowBotRail();
   const total = state.unsnoozed().length;
-  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
+  const isEntryPinned = (name: string) => activePinnedKeys.has(normalizeAgentKey(name));
+  const pinCount = entries.filter((e) => isEntryPinned(e.bot.name)).length;
+  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, pinCount, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
     const m = resolveBotMotion(bot);
-    return [bot.name, resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible, agentUnreadCount(unread, bot.name)];
+    return [bot.name, isEntryPinned(bot.name), resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible, agentUnreadCount(unread, bot.name)];
   })]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
@@ -270,6 +314,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   const before = moving ? shownRects(ledbar) : null;
   const firstDraw = snapshot.order.length === 0;
   snapshot.order = show ? names : [];
+  snapshot.pinnedKeys = show ? new Set(entries.filter((e) => isEntryPinned(e.bot.name)).map((e) => normalizeAgentKey(e.bot.name))) : new Set<string>();
   const oldScroll = ledbar.scrollLeft;
   const focus = ledbar.contains(document.activeElement) ? document.activeElement?.getAttribute("data-testid") : null;
   ledbar.hidden = !show;
@@ -316,8 +361,21 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
   ledbar.appendChild(all);
 
   let activeBtn: HTMLButtonElement | null = null;
+  let shelf: HTMLElement | null = null;
+  if (pinCount > 0) {
+    shelf = document.createElement("span");
+    shelf.className = "pin-shelf";
+    shelf.setAttribute("role", "group");
+    shelf.setAttribute("aria-label", t("rail.pin.shelf"));
+    shelf.setAttribute("data-testid", "rail-pin-shelf");
+    // Three or more visible pins switch to icon-only chips so recent bots keep horizontal room.
+    if (pinCount >= 3) shelf.dataset.compact = "true";
+    shelf.appendChild(pinGlyph("pin-shelf-icon"));
+    ledbar.appendChild(shelf);
+  }
   for (const entry of entries) {
     const { bot, count: n, origin, offline, temporarilyVisible } = entry;
+    const pinned = isEntryPinned(bot.name);
     const isSelected = state.filterBot === bot.name;
     const motion = resolveBotMotion(bot);
     const working = motion.working;
@@ -327,7 +385,8 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.className = "led";
     // A bot can have a pending question in one session and work in another.
     const unreadN = agentUnreadCount(unread, bot.name);
-    b.classList.toggle("quiet", n === 0 && !working && unreadN === 0);
+    // Pinned bots stay full contrast so the shelf stays scannable at a glance.
+    b.classList.toggle("quiet", n === 0 && !working && unreadN === 0 && !pinned);
     b.dataset.led = led;
     b.dataset.working = String(working);
     b.dataset.motion = motion.kind;
@@ -335,6 +394,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     b.dataset.origin = origin;
     if (offline) b.dataset.offline = "true";
     if (temporarilyVisible) b.dataset.tempVisible = "true";
+    if (pinned) b.dataset.pinned = "true";
     if (unreadN > 0) {
       b.dataset.unread = "true";
       b.dataset.unreadCount = String(unreadN);
@@ -351,6 +411,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
     if (bot.paused) statuses.push(t("rail.status.paused"));
     if (offline && n === 0) statuses.push(t("rail.status.offline"));
     if (temporarilyVisible) statuses.push(t("rail.status.tempVisible"));
+    if (pinned) statuses.push(t("rail.status.pinned"));
     const displayName = resolveAgentDisplayName(bot.name);
     const title = displayName + " · " + (statuses.join(" · ") || t("rail.status.idle"));
     b.title = title;
@@ -380,7 +441,7 @@ export function renderLedBar(state: DeckState, onFilter: (bot: string | null) =>
       b.appendChild(c);
     }
     b.addEventListener("click", (e) => activate(e, bot.name));
-    ledbar.appendChild(b);
+    (pinned && shelf ? shelf : ledbar).appendChild(b);
     if (isSelected) activeBtn = b;
   }
   ledbar.scrollLeft = oldScroll;
