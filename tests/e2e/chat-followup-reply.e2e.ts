@@ -4,8 +4,8 @@
 //    under the feed does not repeat the second one as raw text.
 // B. Orca's automatic resume lands inside the owner's turn: the reply after it is the owner's
 //    answer, and the resume shows only as the muted line.
-// C. A desktop reply longer than Orca's 280-character preview: the preview ends with an ellipsis and
-//    never leaves "**" open.
+// C. A desktop reply longer than Orca's 200-character preview: the journal holds it whole, so the
+//    recent view draws it whole in Markdown and never leaves "**" open.
 // Also: a table's short columns ("1", "5", a count) take only their content's width.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -59,8 +59,8 @@ const AGAIN = [
 const FIX = "表を直して";
 const FIXED = "表の 5 行目まで直しました。**見出しの太字**も揃えています。";
 const DESKTOP = "デスクトップから別件";
-// The 280th character falls inside a bold span, as in the owner's screenshot.
-const LONG = "別件の調査結果です。".repeat(25) + "\n\n## まとめ\n**全体として、急ぎの対応は要りませんが、来週までに関係者へ共有しておきます。** 来週の定例で扱います。";
+// Orca's 200th character falls inside a bold span, as in the owner's screenshot.
+const LONG = "別件の調査結果です。".repeat(17) + "\n\n## まとめ\n**全体として、急ぎの対応は要りませんが、来週までに関係者へ共有しておきます。** 来週の定例で扱います。";
 assert(LONG.indexOf("**全体として") < ORCA_PREVIEW_CHARS && LONG.indexOf("。**") > ORCA_PREVIEW_CHARS);
 
 const agent = "Assistant";
@@ -73,7 +73,7 @@ const item = {
 };
 const user = (text: string): RawAgentReadEntry => ({ kind: "message", role: "user", text });
 const bot = (text: string): RawAgentReadEntry => ({ kind: "message", role: "assistant", text });
-/** The bot adds entries; Orca's preview keeps the first 280 characters of its last reply. */
+/** The bot adds entries; Orca's preview keeps the first 200 characters of its last reply. */
 function botSays(entries: RawAgentReadEntry[], state: string | undefined, asked?: string) {
   journal.entries.push(...entries);
   journal.state = state;
@@ -210,7 +210,8 @@ try {
     feedEl.scrollTop += line.getBoundingClientRect().top - feedEl.getBoundingClientRect().top - 12;
   });
   writeFileSync(join(shots, "mdf-after-standard-dark-2-auto-resume.png"), await page.screenshot({ animations: "disabled" }));
-  // C. A desktop turn's long reply: only the preview, cut by Orca at 280 characters.
+  // C. A desktop turn's long reply: Orca's preview is cut at 200 characters, but the journal holds
+  // the whole reply, so it is drawn whole, in Markdown.
   botSays([user(DESKTOP), bot(LONG)], "done", DESKTOP);
 
   for (const { id, mode } of themes) {
@@ -234,10 +235,10 @@ try {
     for (const text of ["Subject: 進捗の連絡", "──── From", "Continue where you left off", "NO_REPLY"]) assert(!v.feedText.includes(text), text + " " + detail);
     // No stray Markdown in any bubble or in the preview.
     assert(!/\*\*|^#+ /m.test(v.bubbles.map(b => b[1]).join("\n")), detail);
-    // The preview: the desktop reply, cut with an ellipsis, its open bold closed (no "**").
-    assert(v.recent?.answer?.startsWith("別件の調査結果です。") && v.recent.answer.endsWith("…"), detail);
+    // The preview: the desktop reply whole (from the journal), its heading and bold drawn (no "**").
+    assert(v.recent?.answer?.startsWith("別件の調査結果です。") && v.recent.answer.endsWith("来週の定例で扱います。"), detail);
     assert(!v.recent!.answer!.includes("*") && !v.recent!.answer!.includes("##"), detail);
-    assert(v.recent!.strong.length === 1 && v.recent!.strong[0]!.endsWith("…"), detail);
+    assert.deepEqual(v.recent!.strong, ["全体として、急ぎの対応は要りませんが、来週までに関係者へ共有しておきます。"], detail);
     // Short columns ("1"/"5" and the count) fit their content on one line; the long ones keep 7em.
     const [num, point, todo, count] = v.columns;
     assert(num && point && todo && count, detail);

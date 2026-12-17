@@ -196,18 +196,30 @@ export class AgentChat {
           (!!selected && !!this.orca?.saidPlaced(selected, safeSaid, recent.at));
         safeSaid = matchedSaid ? "" : stripLocalMediaPreviewNoise(safeSaid);
       }
-      // A preview at Orca's full length may still be a whole reply: the journal says whether Orca cut
-      // it (an unreadable journal keeps the length's guess).
-      if (safeSaid && saidCut && choice?.chatId && this.orca) {
-        try { if (await this.orca.saidWasCut(choice.chatId, recent.said ?? "", recent.at) === false) saidCut = false; }
-        catch { /* The length's guess stands. */ }
+      // Orca's preview is one flattened line, cut at a fixed length with no mark. The chat's journal
+      // holds the whole reply: it is drawn like a reply bubble, and it says whether Orca cut the
+      // preview (an unreadable journal keeps the length's guess and the flattened preview).
+      let saidFull: string | undefined;
+      let saidFullCut = false;
+      if (safeSaid && choice?.chatId && this.orca) {
+        try {
+          const reply = await this.orca.saidReply(choice.chatId, recent.said ?? "", recent.at);
+          if (reply) {
+            saidCut = reply.cut;
+            if (reply.full) ({ full: saidFull, fullCut: saidFullCut } = reply);
+          }
+        } catch { /* The length's guess stands. */ }
       }
       if (!safeAsked && !safeSaid && !auto) {
         recent = undefined;
       } else {
         recent = {
           ...(safeAsked ? { asked: safeAsked } : {}),
-          ...(safeSaid ? { said: safeSaid, ...(saidCut ? { saidCut: true as const } : {}) } : {}),
+          ...(safeSaid ? {
+            said: safeSaid,
+            ...(saidCut ? { saidCut: true as const } : {}),
+            ...(saidFull ? { saidFull, ...(saidFullCut ? { saidFullCut: true as const } : {}) } : {}),
+          } : {}),
           at: recent.at,
           ...(auto ? { auto } : {}),
         };

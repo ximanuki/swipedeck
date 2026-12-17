@@ -891,28 +891,170 @@ function closeCutPreview(s: string): { text: string; closers: string[] } {
   return { text: text + "\u2026", closers: [...(ticks ? ["`".repeat(ticks)] : []), ...open.reverse()] };
 }
 
+// Where a flattened preview's lines most likely began. A list item ("- ", "* ", "+ ", "1. ") or a
+// heading ("## ") right after a space: Orca turns every line break into one.
+const FLAT_LIST_RE = /^(?:([-*+])|(\d{1,3})([.)]))[ \t]+(?=\S)/;
+const FLAT_HEADING_RE = /^(#{1,6})[ \t]+(?=\S)/;
+// Japanese (kana, kanji, full-width forms and punctuation): written without spaces, so a space
+// between two of them was a line break.
+const FLAT_CJK_RE = /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+// A sentence or a lead-in ends here: what follows a space may start a new line.
+const FLAT_END_RE = /[。！？.!?:：]/;
+// What a list may follow on the same flattened line: a sentence end, a closing bracket or Japanese.
+const FLAT_BEFORE_LIST_RE = /[。！？.!?:：;；)\]）」』】〕]/;
+
+interface FlatLine {
+  kind: "p" | "h" | "ul" | "ol";
+  /** The line's words without its list or heading marker. */
+  text: string;
+  /** The list marker as written ("-", "1."), for list items. */
+  mark?: string;
+}
+
 /**
- * Renders a bot's one-line chat preview: Orca's `lastSaid`, already flattened to a single line and
- * often cut mid-token at either end. Inline Markdown only (bold, code, links, item chips) with exactly
- * the reply bubbles' rules. Heading markers and the syntax of a cut link are dropped; when `cut` says
- * Orca cut the end, the preview ends with an ellipsis and closes what the cut left open.
+ * Splits one line Orca flattened back into the lines it most likely had: a list item starts at a
+ * list marker after a sentence end or Japanese (or at the next marker of the same list), a heading
+ * at "## " (or "# " after a sentence end), and inside a list a space between two Japanese
+ * characters ends the item. Code spans are never split. A text with nothing to split stays one line.
+ */
+function splitFlatLine(s: string): FlatLine[] {
+  const masked = maskInlineCode(s);
+  const lines: FlatLine[] = [];
+  let list: { kind: "ul" | "ol"; mark: string; n: number; delim: string } | null = null;
+  let cur: FlatLine = { kind: "p", text: "" };
+  let from = 0;
+  /** Opens a list item or heading at `at` (after the character `p`): where its words start, or -1. */
+  const startAt = (at: number, p: string): number => {
+    const rest = masked.slice(at);
+    const heading = FLAT_HEADING_RE.exec(rest);
+    if (heading && (at === 0 || heading[1]!.length >= 2 || FLAT_END_RE.test(p))) {
+      list = null;
+      cur = { kind: "h", text: "" };
+      return at + heading[0].length;
+    }
+    const item = FLAT_LIST_RE.exec(rest);
+    if (item) {
+      const kind = item[1] ? "ul" : "ol";
+      const n = item[2] ? Number(item[2]) : 0;
+      const delim = item[3] ?? "";
+      const next = list !== null && list.kind === kind &&
+        (kind === "ul" ? list.mark === item[1] : n === list.n + 1 && delim === list.delim);
+      const first = list === null && (at === 0 || FLAT_BEFORE_LIST_RE.test(p) || FLAT_CJK_RE.test(p)) &&
+        (kind === "ul" || n === 1 || at === 0);
+      if (next || first) {
+        list = { kind, mark: item[1] ?? "", n, delim };
+        cur = { kind, text: "", mark: item[1] ?? item[2]! + delim };
+        return at + item[0].length;
+      }
+    }
+    return -1;
+  };
+  const opened = startAt(0, "");
+  if (opened >= 0) from = opened;
+  for (const m of masked.matchAll(/[ \t]+/g)) {
+    const a = m.index!;
+    const b = a + m[0].length;
+    if (a < from || b >= masked.length) continue;
+    const p = masked[a - 1] ?? "";
+    const prevKind = cur.kind;
+    const prevText = s.slice(from, a);
+    const done = { ...cur, text: prevText };
+    const opens = startAt(b, p);
+    let split = opens >= 0;
+    // A list item ends where its Japanese runs into the next line's (Japanese has no spaces). A
+    // space after a sentence end splits nothing: writers put one there too.
+    if (!split && (prevKind === "ul" || prevKind === "ol") && FLAT_CJK_RE.test(p) && FLAT_CJK_RE.test(masked[b]!)) {
+      list = null;
+      cur = { kind: "p", text: "" };
+      split = true;
+    }
+    if (!split) continue;
+    lines.push(done);
+    from = opens >= 0 ? opens : b;
+  }
+  lines.push({ ...cur, text: s.slice(from) });
+  return lines.filter((l, i) => l.text.trim() !== "" || l.kind !== "p" || i === lines.length - 1);
+}
+
+/** Writes flattened lines back as Markdown: lists and headings set apart from the lines around them. */
+function flatLinesMarkdown(lines: readonly FlatLine[]): string {
+  let out = "";
+  let prev: FlatLine | null = null;
+  for (const line of lines) {
+    const text = dropHeadingMarkers(line.text).trim();
+    const body = line.kind === "ul" || line.kind === "ol" ? line.mark + " " + text : text;
+    if (prev) {
+      const sameList = (line.kind === "ul" || line.kind === "ol") && prev.kind === line.kind;
+      out += sameList || (line.kind === "p" && prev.kind === "p") ? "\n" : "\n\n";
+    }
+    out += body;
+    prev = line;
+  }
+  return out;
+}
+
+/** The element holding the very last words under `root`, where a closing ellipsis belongs. */
+function lastLeaf(root: HTMLElement): HTMLElement {
+  let el = root;
+  for (;;) {
+    const nodes = el.childNodes;
+    const last = nodes[nodes.length - 1];
+    if (!last || !(last as Element).tagName) return el;
+    el = last as HTMLElement;
+  }
+}
+
+/**
+ * Renders a bot's chat preview: Orca's `lastSaid`, flattened to a single line and often cut
+ * mid-token at either end. Its lines are put back where they most likely were (`splitFlatLine`), so
+ * a list reads as a list and no "-", "#" or "**" of a line start shows; a text with nothing to split
+ * is one line of inline Markdown only (bold, code, links, item chips) with exactly the reply
+ * bubbles' rules. Heading markers and the syntax of a cut link are dropped; when `cut` says Orca cut
+ * the end, the preview ends with an ellipsis and closes what the cut left open.
  */
 export function renderChatPreview(parent: HTMLElement, raw: string, opts: { cut?: boolean } = {}): void {
-  const text = dropCutLinks(dropHeadingMarkers(String(raw ?? "").replace(/\r\n?/g, "\n")));
+  const flat = dropCutLinks(String(raw ?? "").replace(/\r\n?/g, "\n"));
+  const lines = flat.split("\n").flatMap(splitFlatLine);
+  if (lines.length <= 1 && (lines[0]?.kind ?? "p") === "p") {
+    renderInlinePreview(parent, dropHeadingMarkers(flat), opts.cut === true);
+    return;
+  }
   if (!opts.cut) {
+    renderMarkdownBlock(parent, flatLinesMarkdown(lines), { chat: true });
+    return;
+  }
+  // The cut is in the last line: its open marks close after the ellipsis, as in a one-line preview.
+  const last = lines.at(-1)!;
+  const { text: cut, closers } = closeCutPreview(dropHeadingMarkers(last.text));
+  const head = lines.slice(0, -1);
+  const withClosers = (n: number) =>
+    flatLinesMarkdown([...head, { ...last, text: cut + closers.slice(0, n).join("") }]);
+  let n = closers.length;
+  for (; n > 0; n--) {
+    const probe = document.createElement("div");
+    renderMarkdownBlock(probe, withClosers(n), { chat: true });
+    if ((probe.textContent ?? "").endsWith("\u2026")) break;
+  }
+  renderMarkdownBlock(parent, withClosers(n), { chat: true });
+  if (!(parent.textContent ?? "").endsWith("\u2026")) lastLeaf(parent).append("\u2026");
+}
+
+/** One line of inline Markdown (see `renderChatPreview`), cut or whole. */
+function renderInlinePreview(parent: HTMLElement, text: string, cut: boolean): void {
+  if (!cut) {
     renderInlineInto(parent, text, { chat: true });
     return;
   }
   // Closers run together can fail to close an outer span (CommonMark's rule of three): drop the
   // outermost one until the ellipsis ends the preview. A span left open just shows its mark as written.
-  const { text: cut, closers } = closeCutPreview(text);
+  const { text: shown, closers } = closeCutPreview(text);
   let n = closers.length;
   for (; n > 0; n--) {
     const probe = document.createElement("span");
-    renderInlineInto(probe, cut + closers.slice(0, n).join(""), { chat: true });
+    renderInlineInto(probe, shown + closers.slice(0, n).join(""), { chat: true });
     if ((probe.textContent ?? "").endsWith("\u2026")) break;
   }
-  renderInlineInto(parent, cut + closers.slice(0, n).join(""), { chat: true });
+  renderInlineInto(parent, shown + closers.slice(0, n).join(""), { chat: true });
 }
 
 // ---------------------------------------------------------------------------

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { AgentThread, ChatChannel } from "../shared/agent-chat";
-import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_CHARS, saidPreviews, saidShownIn } from "../shared/agent-chat";
+import { CHAT_TEXT_MAX, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import { quoteBodyOffset } from "../shared/chat-quote";
 import type { BotStatus, Card } from "../shared/types";
 import { DispatchError } from "./card-core";
-import { extractBotReplyAttachments, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
+import { extractBotReplyAttachments, stripLocalMediaPreviewNoise, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
 import {
   attachmentView,
   parseAttachmentIds,
@@ -47,6 +47,32 @@ export function optionalMessageText(value: unknown): string {
   }
   return value.trim();
 }
+/** How long an unreadable journal is left alone before the recent reply is looked up again. */
+const SAID_RETRY_MS = 30_000;
+
+/** The journal's whole reply behind a chat's `lastSaid` preview (see `OrcaChats.saidReply`). */
+export interface SaidReply {
+  /** The preview is shorter than the reply. */
+  cut: boolean;
+  /** The reply as the bot wrote it, lines kept, local file paths taken out. */
+  full: string;
+  /** `full` stops at RECENT_SAID_FULL_MAX. */
+  fullCut: boolean;
+}
+
+/** A bot reply ready for the recent-conversation view: lines and Markdown kept, nothing local shown. */
+function wholeReply(text: string): { full: string; fullCut: boolean } {
+  const lines = stripLocalMediaPreviewNoise(
+    text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ""),
+  ).trim();
+  if (lines.length <= RECENT_SAID_FULL_MAX) return { full: lines, fullCut: false };
+  // One fewer rather than split a surrogate pair.
+  let end = RECENT_SAID_FULL_MAX;
+  const last = lines.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return { full: lines.slice(0, end).trimEnd(), fullCut: true };
+}
+
 const clean = (v: unknown, max = 120) => typeof v === "string" ? v.replace(/[\x00-\x1F\x7F]/g, " ").trim().slice(0, max) : "";
 
 export interface RawAgentReadEntry {
@@ -464,8 +490,8 @@ export class OrcaChats {
         const asked = clean(c.lastAsked, 800);
         const said = clean(c.lastSaid, 1000);
         // Orca keeps only the first ORCA_PREVIEW_CHARS of the reply, with no mark of the cut. A preview
-        // this long may be cut; `saidWasCut` asks the journal before the "…" is shown.
-        const saidCut = said && typeof c.lastSaid === "string" && c.lastSaid.length >= ORCA_PREVIEW_CHARS - 1;
+        // this long may be cut; `saidReply` asks the journal before the "…" is shown.
+        const saidCut = said && typeof c.lastSaid === "string" && c.lastSaid.length >= ORCA_PREVIEW_MIN_CUT - 1;
         return {
           channel: { key: digest("orca", bot.id, agent, c.id), source: "orca", title: clean(c.title), home: !!c.home, state: bot.paused ? "paused" : "open" },
           chatId: c.id, botId: bot.id,
@@ -534,33 +560,40 @@ export class OrcaChats {
     return { latest, asked: "" };
   }
 
-  /** The last preview per chat whose cut was decided from the journal (see `saidWasCut`). */
-  private saidCutChecked = new Map<string, { said: string; at: number; cut: boolean | null }>();
+  /** The last preview per chat looked up in the journal (see `saidReply`). */
+  private saidChecked = new Map<string, { said: string; at: number; found: SaidReply | null; retryAt?: number }>();
 
   /**
-   * Whether Orca's `lastSaid` preview is a cut of a longer reply. Orca leaves no mark of its cut, so
-   * the journal decides: the latest bot reply that the preview starts is longer than the preview
-   * (whitespace compared loosely, as Orca flattens it). Null when the journal is unreadable or holds
-   * no such reply. Each chat's preview is looked up once (per activity time `at`, since a new reply
-   * may start the same way).
+   * The whole reply behind Orca's `lastSaid` preview, from the chat's journal: the latest bot reply
+   * the preview starts (whitespace compared loosely, as Orca flattens it; Orca's own "NO_REPLY" and
+   * other replies the preview does not start are passed over). `cut` says whether the preview is
+   * shorter than that reply. Null when the journal is unreadable or holds no such reply. Each chat's
+   * preview is looked up once (per activity time `at`, since a new reply may start the same way).
    */
-  async saidWasCut(chatId: string, said: string, at: number): Promise<boolean | null> {
-    const seen = this.saidCutChecked.get(chatId);
-    if (seen && seen.said === said && seen.at === at) return seen.cut;
+  async saidReply(chatId: string, said: string, at: number): Promise<SaidReply | null> {
+    const seen = this.saidChecked.get(chatId);
+    if (seen && seen.said === said && seen.at === at && (seen.retryAt === undefined || this.now() < seen.retryAt)) {
+      return seen.found;
+    }
     const read = await this.readChat(chatId, AGENT_READ_LIMIT);
-    if (!read) return null;
+    if (!read) {
+      // An unreadable journal is asked again a little later, not on every poll.
+      this.saidChecked.set(chatId, { said, at, found: null, retryAt: this.now() + SAID_RETRY_MS });
+      return null;
+    }
     const needle = normPreview(said, Number.POSITIVE_INFINITY);
-    let cut: boolean | null = null;
+    let found: SaidReply | null = null;
     const entries = read.entries ?? [];
     for (let i = entries.length - 1; i >= 0 && needle; i--) {
       const entry = entries[i];
       if (!entry || entry.kind !== "message" || entry.role !== "assistant" || typeof entry.text !== "string") continue;
       const hay = normPreview(entry.text, Number.POSITIVE_INFINITY);
-      if (hay === needle) { cut = false; break; }
-      if (hay.startsWith(needle)) { cut = true; break; }
+      if (hay !== needle && !hay.startsWith(needle)) continue;
+      found = { cut: hay !== needle, ...wholeReply(entry.text) };
+      break;
     }
-    this.saidCutChecked.set(chatId, { said, at, cut });
-    return cut;
+    this.saidChecked.set(chatId, { said, at, found });
+    return found;
   }
 
   /** Counts existing matching user turns right before sending, to disambiguate repeated texts. */
