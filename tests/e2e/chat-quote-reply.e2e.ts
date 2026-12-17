@@ -1401,7 +1401,7 @@ try {
           prevBottom: prev ? prev.getBoundingClientRect().bottom : -1,
           // The width floor of a copy narrowed for the card: padding, border and 10em of words.
           floor: ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((t, k) => t + parseFloat(bs[k as "paddingLeft"]), 0) + 10 * parseFloat(bs.fontSize),
-          compact: menu.hasAttribute("data-compact"), itemH: Math.min(...items.map((el) => el.getBoundingClientRect().height)),
+          compact: menu.hasAttribute("data-compact"), overlap: menu.hasAttribute("data-overlap"), itemH: Math.min(...items.map((el) => el.getBoundingClientRect().height)),
           scrollH: menu.scrollHeight, clientH: menu.clientHeight,
           lastItem: items.length ? rect(items.at(-1)!.getBoundingClientRect()) : null, focusLast: document.activeElement === items.at(-1),
           radii: [ps.borderTopLeftRadius, ps.borderTopRightRadius, ps.borderBottomRightRadius, ps.borderBottomLeftRadius],
@@ -1470,14 +1470,44 @@ try {
         }
         await page.keyboard.press("Escape");
       }
-      // Too small even for a two-line copy: no copy, no cut-out; only the card, centred on the dim.
+      // 852x300: still a copy lifted beside the card, never under it. The card takes the compact rows;
+      // when even those are taller than the room between the header and the composer (a fourth row)
+      // it is centred on that room and lies over both (dimmed), 8px inside the sheet, every row shown.
       await page.setViewportSize({ width: 852, height: 300 });
       await page.waitForTimeout(150);
+      for (const id of [LONG, M1, OWNER_OLD, SHORT_OK, LINK_ONLY]) {
+        await center(page, id);
+        await openViaTrigger(page, id);
+        await page.waitForTimeout(50);
+        const ls = await sideways(rowSel(id));
+        const d = id + " 852x300 " + JSON.stringify(ls);
+        assert(ls.previewed && !ls.coverHidden && !ls.empty, "A5 852x300 a copy lifted " + d);
+        assert.equal(ls.side, "beside", "A5 852x300 card beside the bubble " + d);
+        for (const k of ["left", "right", "top", "bottom"] as const) assert(Math.abs(ls.hole[k] - ls.box[k]) <= 0.5, "A5 852x300 cut-out is the copy " + k + " " + d);
+        if (ls.align === "start") assert(ls.menu.left >= ls.box.right + ls.rim - 0.5, "A5 852x300 card right of the agent's copy, off it " + d);
+        else assert(ls.menu.right <= ls.box.left - ls.rim + 0.5, "A5 852x300 card left of the owner's copy, off it " + d);
+        assert(ls.box.top - ls.rim >= ls.feedTop - 0.5 && ls.box.bottom + ls.rim <= ls.below + 0.5, "A5 852x300 copy between the header and the composer " + d);
+        assert(!ls.overlap, "A5 852x300 the usual card surface " + d);
+        assert(ls.compact && ls.itemH >= 44 - 0.5, "A5 852x300 compact rows, still 44px " + d);
+        assert(ls.scrollH <= ls.clientH + 1, "A5 852x300 every row shown " + d);
+        const h = ls.menu.bottom - ls.menu.top;
+        if (h + 4 <= ls.below - ls.feedTop + 0.5) {
+          assert(ls.menu.top >= ls.feedTop + 2 - 1 && ls.menu.bottom <= ls.below - 2 + 1, "A5 852x300 card between the header and the composer " + d);
+        } else {
+          assert(Math.abs((ls.menu.top + ls.menu.bottom) / 2 - (ls.feedTop + ls.below) / 2) <= 1, "A5 852x300 a taller card centred on that room " + d);
+          assert(ls.menu.top >= Math.max(ls.dialog.top, 0) + 8 - 1 && ls.menu.bottom <= Math.min(ls.dialog.bottom, ls.vh) - 8 + 1, "A5 852x300 inside the sheet " + d);
+        }
+        if (id === LINK_ONLY) assert.equal(await page.locator("#agentMsgMenu [role=menuitem]").count(), 4, "A5 852x300 four rows for a lone link " + d);
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(60);
+        assert.equal(await page.evaluate(() => document.getElementById("agentMsgMenu")!.hasAttribute("data-compact") || !!document.getElementById("agentMsgMenu")!.style.maxHeight), false, "A5 852x300 compact cleared on close " + d);
+      }
+      // Too small even for a two-line copy: no copy, no cut-out; only the card, centred on the dim.
       // The compact card (44px rows) sits between the header's rule and the composer's frame. Taller
-      // than that room (a fourth row, or a shorter screen), it lies over the dimmed header and
-      // composer, 8px inside the sheet, every row shown. Taller than the sheet, it scrolls inside
-      // itself, cut through the middle of a row so the next one peeks out; the keyboard reaches the last.
-      for (const height of [300, 250, 200]) {
+      // than that room, it lies over the dimmed header and composer, 8px inside the sheet, every row
+      // shown. Taller than the sheet, it scrolls inside itself, cut through the middle of a row so the
+      // next one peeks out; the keyboard reaches the last.
+      for (const height of [250, 200]) {
         await page.setViewportSize({ width: 852, height });
         await page.waitForTimeout(150);
         for (const id of [LONG, M1, OWNER_OLD, SHORT_OK, LINK_ONLY]) {
@@ -1507,6 +1537,7 @@ try {
           assert(Math.abs((ls.menu.left + ls.menu.right) / 2 - (ls.dialog.left + ls.dialog.right) / 2) <= 1, "A5 card centred " + d);
           assert(ls.hole.right - ls.hole.left <= 0.5 && ls.hole.bottom - ls.hole.top <= 0.5, "A5 no cut-out " + d);
           assert(ls.compact && ls.itemH >= 44 - 0.5, "A5 compact card, rows still 44px " + d);
+          assert(!ls.overlap, "A5 the centred card keeps the usual surface " + d);
           const sheetTop = Math.max(ls.dialog.top, 0);
           const sheetBottom = Math.min(ls.dialog.bottom, ls.vh);
           const inBand = ls.menu.bottom - ls.menu.top <= ls.below - ls.feedTop - 4 + 0.5;
@@ -1530,7 +1561,7 @@ try {
         }
       }
       await page.setViewportSize({ width: 390, height: 852 });
-      pass("A5", "852x390: card beside the bubble (agent right, owner left), off the words, top-aligned (moved only for the composer); long copies from the first words using the height (cut between lines, last line faded, corners kept); short ones lifted in place, narrow ones ('OK', a lone link) at their own width; 852x300: compact card centred between header and composer, a fourth row over the dimmed header/composer with every row shown; 852x200: four rows scroll, a row cut through its middle; release runs nothing");
+      pass("A5", "852x390: card beside the bubble (agent right, owner left), off the words, top-aligned (moved only for the composer); long copies from the first words using the height (cut between lines, last line faded, corners kept); short ones lifted in place, narrow ones ('OK', a lone link) at their own width; 852x300: the copy still lifted with the compact card beside it, a fourth row centred over the dimmed header/composer, every row shown; 852x250: only the card, centred; 852x200: four rows scroll, a row cut through its middle; release runs nothing");
     }
     assert(landedOnCard > 0, "A1 at least one release landed on the card (the case that used to run an item) " + landedOnCard);
     await cdp.detach();

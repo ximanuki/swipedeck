@@ -383,17 +383,29 @@ export function createMessageMenu(o: MessageMenuOptions) {
     let cutAt = 0;
     // A screen too small even for that: no copy, only the card, centred over the dim.
     let menuOnly = false;
+    let cardTopMin = 0;
     let cardTopMax = 0;
+    // The card beside the bubble is taller than the room between the header and the composer.
+    let overSheet = false;
     if (!whole) {
       let left = b.left;
       let right = b.right;
       let limit = room;
       if (sideways) {
         // Beside the bubble the card keeps a gap to the header and to the composer. A card too tall for
-        // that (a fourth row) takes the compact rows here too, before anything is placed beside it.
-        const fitsBeside = () => size.height + 2 * MENU_GAP <= below - view.top;
-        if (!fitsBeside()) {
+        // that (a fourth row, a short screen) takes the compact rows; still too tall, it is centred on
+        // that room and lies over the header and the composer too (both dimmed), inside the sheet, and
+        // past the sheet it scrolls, cut through the middle of a row so the next one peeks out. The
+        // bubble stays lifted beside it either way.
+        const band = below - view.top;
+        if (size.height + 2 * MENU_GAP > band) {
           menu.toggleAttribute("data-compact", true);
+          size.height = menu.offsetHeight;
+          if (size.height + 2 * CENTRED_GAP > band) {
+            overSheet = true;
+            const sheet = bounds.bottom - bounds.top - 2 * SHEET_GAP;
+            if (size.height > sheet + 0.5) menu.style.maxHeight = peekHeight(menu, Math.max(CENTRED_MIN_HEIGHT, sheet)) + "px";
+          }
           size.width = menu.offsetWidth;
           size.height = menu.offsetHeight;
         }
@@ -407,11 +419,19 @@ export function createMessageMenu(o: MessageMenuOptions) {
         // than that (an "OK", a lone link) is copied at its own width.
         const minWidth = px(bcs.paddingLeft) + px(bcs.paddingRight) + px(bcs.borderLeftWidth) + px(bcs.borderRightWidth) + PREVIEW_MIN_EM * px(bcs.fontSize);
         const narrowed = right - left < b.right - b.left - 0.5;
-        menuOnly = (narrowed && right - left < minWidth) || limit < twoLines || !fitsBeside();
-        // The card's lowest top: the same air to the composer's frame as the copy keeps to the
-        // header (its side margin), or the room split evenly above and below when that is short.
-        const edge = Math.min(inset + rim, Math.max(0, (below - view.top - size.height) / 2));
-        cardTopMax = Math.max(view.top, below - edge - size.height);
+        menuOnly = (narrowed && right - left < minWidth) || limit < twoLines;
+        if (overSheet) {
+          // Centred on the room between the header and the composer, so it lies over both by the
+          // same amount; kept 8px inside the sheet.
+          const centred = (view.top + below - size.height) / 2;
+          cardTopMin = cardTopMax = Math.max(bounds.top + SHEET_GAP, Math.min(centred, bounds.bottom - SHEET_GAP - size.height));
+        } else {
+          // The card's lowest top: the same air to the composer's frame as the copy keeps to the
+          // header (its side margin), or the room split evenly above and below when that is short.
+          const edge = Math.min(inset + rim, Math.max(0, (below - view.top - size.height) / 2));
+          cardTopMin = view.top;
+          cardTopMax = Math.max(view.top, below - edge - size.height);
+        }
       }
       if (!menuOnly) {
         // The copy is laid out first, then cut on its own lines: Markdown blocks, quote frames and
@@ -475,6 +495,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       // every row shows; taller than the sheet, it scrolls inside itself, cut through the middle of a
       // row so the next one peeks out and the rest reads as more.
       menu.toggleAttribute("data-compact", true);
+      menu.style.removeProperty("max-height");
       const sheet = bounds.bottom - bounds.top - 2 * SHEET_GAP;
       if (menu.offsetHeight > sheet + 0.5) menu.style.maxHeight = peekHeight(menu, Math.max(CENTRED_MIN_HEIGHT, sheet)) + "px";
       size.width = menu.offsetWidth;
@@ -495,8 +516,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
     } else if (sideways) {
       placed = {
         left: align === "start" ? seen.right + MENU_GAP : seen.left - MENU_GAP - size.width,
-        // Top-aligned with the copy's edge; moved only as far as the composer needs.
-        top: Math.round(Math.max(view.top, Math.min(seen.top, cardTopMax))),
+        // Top-aligned with the copy's edge; moved only as far as the composer (or the sheet's edge) needs.
+        top: Math.round(Math.max(cardTopMin, Math.min(seen.top, cardTopMax))),
         side: "beside",
       };
     } else {
@@ -517,7 +538,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
     menu.dataset.side = placed.side;
     menu.dataset.align = align;
     // A card that still lies on the brought-forward bubble gets more contrast and a deeper shadow.
-    const overlaps = placed.top < hole.bottom && placed.top + size.height > hole.top &&
+    // The centred card has no bubble shown under it (its cut-out is a point): the usual card.
+    const overlaps = !menuOnly && placed.top < hole.bottom && placed.top + size.height > hole.top &&
       placed.left < hole.right && placed.left + size.width > hole.left;
     menu.toggleAttribute("data-overlap", overlaps);
     // Only a bubble shown whole is scaled up (from its outer edge, so it stays flush with the card);
