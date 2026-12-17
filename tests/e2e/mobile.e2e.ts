@@ -1513,7 +1513,11 @@ async function main(): Promise<number> {
             const cy = r.top + r.height / 2;
             const hit = document.elementFromPoint(cx, cy);
             const cs = getComputedStyle(el);
-            const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 4).map(Number);
+            // rgb()/rgba() in 0–255, or color(srgb r g b / a) in 0–1 (what a color-mix() computes to).
+            const rgb = (c: string) => {
+              const n = (c.match(/[\d.]+/g) ?? []).map(Number);
+              return c.startsWith("color(srgb") ? [...n.slice(0, 3).map((v) => v * 255), ...n.slice(3, 4)] : n.slice(0, 4);
+            };
             const lum = (c: number[]) => {
               const f = (v: number) => {
                 const x = v / 255;

@@ -155,7 +155,7 @@ const OPTION_SCHEMA = {
     effect: { type: "string", description: "What happens if this is chosen." },
     agentDoes: { type: "string", description: "What you (the agent) will do." },
     youDo: { type: "string", description: "What the owner has to do by hand (empty = nothing)." },
-    reversible: { type: "boolean", description: "Whether the choice can be undone (true = reversible, false = irreversible)." },
+    reversible: { type: "boolean", description: "Whether the choice can be undone (true = reversible, false = irreversible). onTimeout: \"recommended\" applies the recommended option at the deadline only when it has reversible: true (or 戻せる / Reversible in detail) and no words saying it cannot be undone." },
     why: { type: "string", description: "Why it cannot be undone (required for a red, hold-to-confirm card)." },
   },
   required: ["label"],
@@ -203,7 +203,9 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       "When options differ, fill change / pros / cons / effort on each option (change = whose what becomes what): the card shows them as a comparison table, which is faster to decide from than prose. " +
       "SWIPEDECK checks a question before the owner sees it: attach an image or video (or pass before and after) when the owner has to judge how something looks, and say what changes for each option (change, or detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
       "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }. " +
-      "With multi: true (top level or per question) the owner may check several options; that answer has option: null, label \"A, B\", multi: true, options and labels (multiBy says who made it multi: ask / hint / owner).",
+      "With multi: true (top level or per question) the owner may check several options; that answer has option: null, label \"A, B\", multi: true, options and labels (multiBy says who made it multi: ask / hint / owner). " +
+      "Set onTimeout to say what happens if the owner does not reply before the card's deadline (the card shows it under the decision): \"stop\" (withdraw the card; you stop this work), \"recommended\" (answer with the recommended option of every question; needs an explicit recommended on each, and goes ahead only when each recommended option has reversible: true (or 戻せる / Reversible) and no words such as 取り消せない / cannot be undone — otherwise the ask is accepted with a warning and stops at the deadline instead; applied 10 s after the deadline so a last-moment owner answer still wins, see defaultAt), \"cancel\" (same as cancelOnTimeout: true) or \"renotify\" (not available yet: runs as \"stop\" with a warning). " +
+      "Then the result has reason: \"expired\" and appliedDefault { action, requested, instead?, answers? }; a recommended default comes back as status answered with via: \"default\", stop and cancel as status cancelled. Without onTimeout the card keeps waiting after its deadline, as before.",
     inputSchema: {
       type: "object",
       properties: {
@@ -266,7 +268,15 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
         cancelOnTimeout: {
           type: "boolean",
           default: false,
-          description: `Withdraw the card if the full card timeout (expiresAt) elapses unanswered (default false; needs timeoutSeconds > 0). Never cancels early when a ${capS} s RPC wait slice ends while expiresAt is still in the future.`,
+          description: `Withdraw the card if the full card timeout (expiresAt) elapses unanswered (default false; needs timeoutSeconds > 0). Never cancels early when a ${capS} s RPC wait slice ends while expiresAt is still in the future. Same as onTimeout: "cancel".`,
+        },
+        onTimeout: {
+          type: "string",
+          enum: ["stop", "recommended", "renotify", "cancel"],
+          description:
+            "What SWIPEDECK does by itself when the card's deadline (timeoutSeconds / expiresAt) passes unanswered. Omit to keep the card waiting. " +
+            "\"stop\": withdraw the card (status cancelled, reason expired) and you stop. \"recommended\": answer with each question's recommended option (status answered, via default); refused unless every question has an explicit recommended, and applied only when each recommended option has reversible: true (or 戻せる / Reversible) with no words saying it cannot be undone; otherwise it stops instead, with a warning. \"cancel\": withdraw (= cancelOnTimeout: true). \"renotify\": not available yet, runs as \"stop\". " +
+            "timeoutSeconds is capped at 3600 here; for a longer deadline send expiresAt (epoch ms, up to 7 days ahead).",
         },
       },
       required: ["title"],
@@ -299,15 +309,15 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
     description:
       "Lists recent SWIPEDECK asks newest-first so you can recover askId or inspect answers after any timeout, disconnect, or server restart without re-sending duplicate cards. " +
       `Follow up with get_answer({ askId, waitSeconds: ${capS} }) to wait for (at most ${capS} s per call) or read any ask in full. ` +
-      "Supports filtering by status (\"pending\" | \"answered\" | \"all\", default \"all\"), session (case-insensitive substring match), agent (case-insensitive substring match), and limit (1..100, default 20).",
+      "Supports filtering by status (\"pending\" | \"answered\" | \"cancelled\" | \"all\", default \"all\"), session (case-insensitive substring match), agent (case-insensitive substring match), and limit (1..100, default 20).",
     inputSchema: {
       type: "object",
       properties: {
         status: {
           type: "string",
-          enum: ["pending", "answered", "all"],
+          enum: ["pending", "answered", "cancelled", "all"],
           default: "all",
-          description: 'Filter by status (default "all"). "answered" returns all owner-resolved asks (answered, clarify, comment).',
+          description: 'Filter by status (default "all"). "answered" returns all resolved asks (answered, clarify, comment; also a recommended default applied at the deadline). "cancelled" returns withdrawn asks (by you, or at the deadline: reason "expired").',
         },
         session: { type: "string", description: "Optional case-insensitive substring filter matched against the ask's session." },
         agent: { type: "string", description: "Optional case-insensitive substring filter matched against the ask's agent name." },
@@ -469,6 +479,8 @@ interface AskView {
   session?: string;
   expiresAt?: number;
   cancelOnExpiry?: boolean;
+  onTimeout?: string;
+  defaultAt?: number;
   idempotencyKey?: string;
   resolution: null | {
     status: string;
@@ -479,8 +491,19 @@ interface AskView {
     note?: string | null;
     held?: boolean;
     via?: string;
+    reason?: string;
+    appliedDefault?: { action: string; requested: string; instead?: string; answers?: unknown[] };
     answeredAt: number;
   };
+}
+
+/** Plain-English reason a deadline default differs from the requested one. */
+function insteadText(instead: string | undefined): string {
+  if (instead === "irreversible") return " (the recommended option cannot be undone, so it was not applied without the owner)";
+  if (instead === "renotify") return " (renotify is not available yet)";
+  if (instead === "no_recommendation") return " (no recommended option)";
+  if (instead === "reversible_unconfirmed") return " (the recommended option does not say it can be undone, so it was not applied without the owner)";
+  return "";
 }
 
 /** Concise one-line summary for list_asks (null while pending). */
@@ -493,6 +516,7 @@ export function answerSummaryFor(ask: AskView): string | null {
       const labels = (r.answers ?? []).map((a) => a.label).filter(Boolean).join(" / ");
       const base = labels || r.summary;
       text = r.note ? `${base} — ${r.note}` : base;
+      if (r.reason === "expired") text = `Expired: recommended applied — ${text}`;
       break;
     }
     case "clarify": {
@@ -509,7 +533,7 @@ export function answerSummaryFor(ask: AskView): string | null {
       break;
     }
     case "cancelled":
-      text = "Cancelled (no answer)";
+      text = r.reason === "expired" ? `Expired (no answer): ${r.appliedDefault?.action === "cancel" ? "withdrawn" : "stop"}${insteadText(r.appliedDefault?.instead)}` : "Cancelled (no answer)";
       break;
     default:
       text = r.summary;
@@ -536,6 +560,10 @@ export function structuredFor(ask: AskView, extra: Record<string, unknown> = {})
     ...(r && r.note !== undefined ? { note: r.note } : {}),
     ...(r?.held !== undefined ? { held: r.held } : {}),
     ...(r?.via ? { via: r.via } : {}),
+    ...(r?.reason ? { reason: r.reason } : {}),
+    ...(r?.appliedDefault ? { appliedDefault: r.appliedDefault } : {}),
+    ...(ask.onTimeout ? { onTimeout: ask.onTimeout } : {}),
+    ...(ask.status === "pending" && typeof ask.defaultAt === "number" ? { defaultAt: ask.defaultAt } : {}),
     ...(r ? { answeredAt: r.answeredAt, summary: r.summary } : {}),
   };
 }
@@ -546,7 +574,11 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
   const r = ask.resolution;
   switch (ask.status) {
     case "answered": {
-      const lines = [`${head}: the owner answered.`];
+      const lines = [
+        r?.reason === "expired"
+          ? `${head}: the owner did NOT answer before the deadline; the card's default (onTimeout: "recommended") applied the recommended option. Proceed with it.`
+          : `${head}: the owner answered.`,
+      ];
       for (const a of r?.answers ?? []) {
         // A per-question free comment: the owner's own words, not one of your options.
         if (a.via === "comment" || a.kind === "comment") lines.push(`- ${a.prompt} → [free comment] ${a.comment ?? a.label}`);
@@ -580,8 +612,19 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
       return `${head}: the owner replied with a comment instead of choosing.\n${about}${r?.comment?.chips.length ? `Quick instructions: ${r.comment.chips.join(" / ")}\n` : ""}${r?.comment?.text ?? ""}`.trim();
     }
     case "cancelled":
+      if (r?.reason === "expired") {
+        return r.appliedDefault?.action === "cancel"
+          ? `${head}: expired — the deadline passed without an answer and the card was withdrawn (onTimeout: "cancel").`
+          : `${head}: expired — the deadline passed without an answer; the card's default is "stop"${insteadText(r.appliedDefault?.instead)}. Stop this work; ask again later if it is still needed.`;
+      }
       return `${head}: withdrawn (the card was removed without an answer).`;
     default:
+      // Only a default that will really apply the recommended option waits after the deadline (defaultAt is
+      // later than expiresAt); one that stops instead is due at the deadline and never says "applies".
+      if (ask.onTimeout === "recommended" && typeof ask.expiresAt === "number" && typeof ask.defaultAt === "number" && ask.defaultAt > ask.expiresAt && ask.expiresAt <= Date.now()) {
+        const left = Math.max(1, Math.ceil((ask.defaultAt - Date.now()) / 1000));
+        return `${head}: the deadline has passed. An answer the owner gave just before it may still arrive; if none does, the server applies the recommended option at defaultAt (in about ${left} s). Call get_answer({ askId: "${ask.id}", waitSeconds: ${Math.min(capS, left + 5)} }) to read which one it was.`;
+      }
       if (opts.waitSliceEnded) {
         return `${head}: still pending after the ${capS}s RPC wait slice. The card remains open on SWIPEDECK; call get_answer({ askId: "${ask.id}", waitSeconds: ${capS} }) to keep waiting without re-sending.`;
       }
@@ -659,7 +702,7 @@ function askIdArg(args: Record<string, unknown>): string {
 }
 
 /** Fields of ask_owner that are forwarded to POST /api/inbox/asks as is (the server validates them). */
-const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "before", "after", "context", "terms", "question", "options", "recommended", "multi", "questions", "media", "links", "session", "doneMeans", "code", "expiresAt", "idempotencyKey"] as const;
+const ASK_FIELDS = ["title", "decide", "stopped", "reassurance", "before", "after", "context", "terms", "question", "options", "recommended", "multi", "questions", "media", "links", "session", "doneMeans", "code", "expiresAt", "idempotencyKey", "onTimeout"] as const;
 
 interface LexiconView {
   persistent: boolean;
@@ -851,7 +894,12 @@ export function createMcpHandler(cfg: McpConfig) {
         const agent = typeof args.agent === "string" && args.agent.trim() ? args.agent : cfg.agentName;
         if (agent) body.agent = agent;
         // Card lifetime uses the full requested timeoutSeconds (default 300 s), even when a single RPC wait is capped lower.
-        if ((wait || args.timeoutSeconds !== undefined) && (timeoutS >= AUTO_EXPIRY_MIN_S || (cancelOnTimeout && timeoutS > rpcWaitCapS)) && body.expiresAt === undefined) {
+        const onTimeout = args.onTimeout === undefined || args.onTimeout === null ? undefined : args.onTimeout;
+        if (onTimeout !== undefined && timeoutS === 0 && args.expiresAt === undefined) {
+          throw new RpcError(INVALID_PARAMS, "timeoutSeconds: 0 means no card expiry and cannot be combined with onTimeout (use timeoutSeconds > 0 or expiresAt)");
+        }
+        // onTimeout needs a deadline: it sets one from timeoutSeconds (default 300 s) even with wait: false.
+        if ((wait || args.timeoutSeconds !== undefined || onTimeout !== undefined) && (timeoutS >= AUTO_EXPIRY_MIN_S || (cancelOnTimeout && timeoutS > rpcWaitCapS) || (onTimeout !== undefined && timeoutS > 0)) && body.expiresAt === undefined) {
           body.expiresAt = Date.now() + Math.round(timeoutS * 1000);
         }
         if (cancelOnTimeout) body.cancelOnTimeout = true;
@@ -888,7 +936,15 @@ export function createMcpHandler(cfg: McpConfig) {
             return toolResult(data, readable(ask, { waitSliceEnded: true }));
           }
           if (cancelOnTimeout && (!deduplicated || ask.cancelOnExpiry === true)) {
-            ask = (await http("DELETE", `/api/inbox/asks/${ask.id}`, undefined, signal)).ask as AskView;
+            // Same record as the server's "cancel" default (reason expired), also for a card under 5 s that
+            // has no server deadline.
+            ask = (await http("DELETE", `/api/inbox/asks/${ask.id}?reason=expired`, undefined, signal)).ask as AskView;
+          } else if (ask.onTimeout && typeof ask.expiresAt === "number" && !signal.aborted) {
+            // The default is due within a second ("recommended" waits INBOX_TIMEOUT_GRACE_MS after the deadline
+            // for a last-moment answer, and the result then says how long to keep waiting).
+            const due = (typeof ask.defaultAt === "number" ? ask.defaultAt : ask.expiresAt) - Date.now();
+            if (due > 0) await new Promise((r) => setTimeout(r, Math.min(due + 50, 1_500)));
+            if (!signal.aborted) ask = (await http("GET", `/api/inbox/asks/${ask.id}`, undefined, signal)).ask as AskView;
           }
           const data = structuredFor(ask, {
             timedOut: true,
@@ -918,8 +974,8 @@ export function createMcpHandler(cfg: McpConfig) {
       }
       case "list_asks": {
         const status = args.status ?? "all";
-        if (status !== "pending" && status !== "answered" && status !== "all") {
-          throw new RpcError(INVALID_PARAMS, 'status must be "pending", "answered", or "all"');
+        if (status !== "pending" && status !== "answered" && status !== "cancelled" && status !== "all") {
+          throw new RpcError(INVALID_PARAMS, 'status must be "pending", "answered", "cancelled", or "all"');
         }
         if (args.session !== undefined && args.session !== null && typeof args.session !== "string") {
           throw new RpcError(INVALID_PARAMS, "session must be a string");

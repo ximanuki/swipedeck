@@ -151,7 +151,7 @@ export function renderActiveWorkList(container: HTMLElement, items: readonly Sum
 const marks: Record<QueueStage, keyof typeof icons> = {
   loading: "layers", offline: "disconnect", partial: "warn", welcome: "inbox", later: "clock",
   filtered: "filter", pending: "timer", sending: "release", verifying: "signal", uncertain: "warn",
-  changed: "refresh", working: "motion", done: "check",
+  changed: "refresh", expired: "clock", stopped: "pause", working: "motion", done: "check",
 };
 
 function statusCopy(stage: QueueStage, state: DeckState, ctx: QueueContext): [string, string] {
@@ -174,6 +174,8 @@ function statusCopy(stage: QueueStage, state: DeckState, ctx: QueueContext): [st
     case "verifying": return [t("queue.verifying"), t("queue.verifyingBody")];
     case "uncertain": return [t("queue.unknown"), t("queue.unknownBody")];
     case "changed": return [t("queue.changed"), t("queue.changedBody")];
+    case "expired": return [t("queue.expired"), t("queue.expiredBody")];
+    case "stopped": return [t("queue.stopped"), t("queue.expiredBody")];
     case "working": return [t("queue.working"), ctx.awaitingBot
       ? t("qz.awaiting", { n: ctx.awaitingBot }).trim() : t("queue.workingBody")];
     case "done": return ctx.demo ? [t("queue.demoDone"), t("queue.demoHint")] : [t("queue.done"), t("queue.doneBody")];

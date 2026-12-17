@@ -33,7 +33,7 @@ async function run() {
   const first = await cardId(page);
   assert.equal(first, "sandbox:release-93-v2");
   assert.equal(await page.locator(".card .opt-ar").first().isVisible(), true);
-  assert.equal(await page.locator(".card .consequence .why").isVisible(), true);
+  assert.equal(await page.locator(".card .opt.is-selected .opt-why").isVisible(), true);
   // Regression: releasing left must continue from the finger at full
   // opacity, even as the undo toast reserves room for the next card.
   await page.waitForFunction(() => !document.getElementById("card")!.getAnimations().length);

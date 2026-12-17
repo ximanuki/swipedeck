@@ -12,7 +12,7 @@ import { setHeading, typesetCard } from "./typography";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
-import { classifyDiffLine, formatCountdown } from "./feature-utils";
+import { classifyDiffLine, formatCountdown, remainingParts } from "./feature-utils";
 import { renderMarkdownBlock, renderMarkdownInline } from "./markdown";
 
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
@@ -378,9 +378,164 @@ export function renderCodeBlock(block: NonNullable<Card["layers"]["codeBlocks"]>
   return details;
 }
 
+/** "12/18 10:00": the card's deadline in local time (same shape in both languages). */
+export function formatDeadline(expiresAt: number): string {
+  const d = new Date(expiresAt);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** What the card does by itself at the deadline, in the owner's words. */
+/** Longest option name the "if no reply" line spells out; the option itself shows the full name. */
+export const TIMEOUT_LABEL_MAX = 40;
+
+/** An option name cut to TIMEOUT_LABEL_MAX characters (code points), ending in "…" when cut. */
+export function clipTimeoutLabel(label: string): string {
+  const chars = Array.from(label.trim());
+  return chars.length > TIMEOUT_LABEL_MAX ? `${chars.slice(0, TIMEOUT_LABEL_MAX - 1).join("").trimEnd()}…` : chars.join("");
+}
+
+export function timeoutText(timeout: NonNullable<Card["onTimeout"]>, clip = true): string {
+  if (timeout.action === "recommended") {
+    const labels = (timeout.labels ?? []).map((l) => (clip ? clipTimeoutLabel(l) : l.trim()));
+    if (labels.length === 1) return t("card.onTimeout.recommendedOne", { label: labels[0]! });
+    return t("card.onTimeout.recommendedMany", { labels: labels.join(getLocale() === "ja" ? "／" : " / ") });
+  }
+  if (timeout.action === "cancel") return t("card.onTimeout.cancel");
+  // An irreversible recommendation stops like any other stop: the risk band and the option already say why.
+  if (timeout.instead === "renotify") return t("card.onTimeout.stopRenotify");
+  return t("card.onTimeout.stop");
+}
+
+/**
+ * One line right under the decision: "If no reply: <default>" then "12/18 10:00 まで・残り 1時間 59分".
+ * The two parts are flex items, so the deadline either follows on the same row or starts the next row
+ * flush left (no opening bracket, no gap at the start of a row). It carries the card's countdown, so a
+ * card with `onTimeout` shows its deadline here instead of beside the agent name. Going ahead on the
+ * recommended option is marked; a stop stays quiet.
+ */
+function timeoutLine(card: Card): HTMLElement | null {
+  if (!card.onTimeout || typeof card.expiresAt !== "number" || !Number.isFinite(card.expiresAt)) return null;
+  const ja = getLocale() === "ja";
+  const line = el("p", "timeout-line");
+  line.setAttribute("data-testid", "card-on-timeout");
+  line.dataset.action = card.onTimeout.action;
+  const key = el("span", "tl-k", t("card.onTimeout"));
+  // A narrow colon, its dots centred in their box. Japanese gives it the same space on both sides (the
+  // full-width colon of the UI fonts is drawn off-centre in its em); English keeps a space after only.
+  const colon = el("span", "tl-colon", ":");
+  if (ja) colon.dataset.space = "even";
+  key.appendChild(colon);
+  const head = el("span", "tl-head");
+  // A small mark says what kind of line this is (a notice, not a control): a timer when it goes ahead by
+  // itself, a pause when it only stops (not the clock: that is the snooze button in the card head).
+  const mark = icon(card.onTimeout.action === "recommended" ? "timer" : "pause");
+  mark.classList.add("tl-icon");
+  const value = el("span", "tl-v");
+  value.append(...tightBrackets(timeoutText(card.onTimeout)));
+  // A clipped option name keeps its full text on hover (the option row shows it in full too).
+  if ((card.onTimeout.labels ?? []).some((l) => clipTimeoutLabel(l) !== l.trim())) {
+    value.title = timeoutText(card.onTimeout, false);
+  }
+  head.append(mark, key, value);
+  // The space between date and time is its own element so a monospace theme can narrow it (`.tl-gap`).
+  const at = el("time", "tl-at");
+  const [date, ...clock] = formatDeadline(card.expiresAt).split(" ");
+  at.append(date!, ...(clock.length ? [el("span", "tl-gap", " "), clock.join(" ")] : []));
+  at.setAttribute("datetime", new Date(card.expiresAt).toISOString());
+  const countdown = el("span", "card-countdown tl-left");
+  countdown.setAttribute("data-testid", "card-countdown");
+  countdown.setAttribute("role", "timer");
+  countdown.dataset.format = "units";
+  updateCountdownBadge(countdown, card.expiresAt);
+  const when = el("span", "tl-when");
+  // A full-width middle dot, trimmed in CSS to the same space as between a number and a kana (`.tl-sep-ja`).
+  if (ja) when.append(at, "まで", el("span", "tl-sep tl-sep-ja", "・"), countdown);
+  else when.append("until ", at, el("span", "tl-sep", " · "), countdown);
+  line.append(head, when);
+  return line;
+}
+
+/** Full-width brackets that carry half an em of their own space on the outer side. */
+const OPEN_BRACKETS = "「『（【〔";
+const CLOSE_BRACKETS = "」』）】〕";
+
+/** An option name this short never wraps: it moves to the next row whole, brackets included. */
+const QUOTE_NOWRAP_MAX = 16;
+/** A run this long with no space or CJK letter (DEPLOY_PRODUCTION_RELEASE_…) wraps anywhere inside the brackets. */
+const UNBROKEN_RUN = /[^\s\u3000-\u9fff\uff00-\uffef]{16,}/;
+
+/**
+ * Text with each full-width bracket in its own span, so CSS can take back the space the bracket carries
+ * outside its ink (`.tl-open` / `.tl-close`), and each outermost 「…」 (the option name) in one
+ * `.tl-quote`, so a row never starts with the closing bracket: a short name stays whole
+ * (`data-fit="short"`), a long one wraps inside its brackets (`data-wrap="anywhere"` when it has no
+ * break opportunity of its own). The text itself is unchanged.
+ */
+export function tightBrackets(text: string): Node[] {
+  const out: Node[] = [];
+  let quote: HTMLElement | null = null;
+  let inner = "";
+  let depth = 0;
+  let run = "";
+  const flush = () => {
+    if (!run) return;
+    (quote ?? { append: (n: Node) => out.push(n) }).append(document.createTextNode(run));
+    run = "";
+  };
+  for (const ch of text) {
+    const open = OPEN_BRACKETS.includes(ch);
+    const close = CLOSE_BRACKETS.includes(ch);
+    if (!open && !close) {
+      run += ch;
+      if (quote) inner += ch;
+      continue;
+    }
+    flush();
+    if (open && depth === 0) {
+      quote = el("span", "tl-quote");
+      inner = "";
+    } else if (quote && depth > 0) inner += ch;
+    const mark = el("span", open ? "tl-open" : "tl-close", ch);
+    if (quote) quote.append(mark);
+    else out.push(mark);
+    depth = Math.max(0, depth + (open ? 1 : -1));
+    if (close && depth === 0 && quote) {
+      if (Array.from(inner).length <= QUOTE_NOWRAP_MAX) quote.dataset.fit = "short";
+      else if (UNBROKEN_RUN.test(inner)) quote.dataset.wrap = "anywhere";
+      out.push(quote);
+      quote = null;
+    }
+  }
+  flush();
+  // An unclosed bracket keeps its text as it is.
+  if (quote) out.push(quote);
+  return out;
+}
+
+/** Narrow no-break space: keeps "残り 1時間 59分" one tight group that never breaks apart. */
+const NNBSP = "\u202F";
+
 export function updateCountdownBadge(badge: HTMLElement, expiresAt: number, now = Date.now()): void {
   const remaining = expiresAt - now;
-  badge.textContent = formatCountdown(expiresAt, getLocale(), now);
+  if (badge.dataset.format === "units") {
+    // Numbers first: each number in its own element, units beside it ("残り 1時間 59分", "29分 05秒"),
+    // the same colour as the units; only the weight sets the numbers apart.
+    const parts = remainingParts(expiresAt, getLocale(), now);
+    if (!parts) badge.textContent = formatCountdown(expiresAt, getLocale(), now);
+    else {
+      // Narrow spaces between the parts, so the countdown reads as one group (also in monospace).
+      // Each gap is its own element so a monospace theme can narrow it further (`.cd-gap`).
+      const prefix = parts.prefix.trimEnd();
+      const gap = () => el("span", "cd-gap", NNBSP);
+      badge.replaceChildren(
+        ...(prefix ? [prefix, gap()] : []),
+        ...parts.units.flatMap(([n, unit], i) => [...(i ? [gap()] : []), el("b", "cd-n", n), unit]),
+        ...(parts.suffix ? [parts.suffix] : []),
+      );
+    }
+    badge.setAttribute("aria-label", badge.textContent ?? "");
+  } else badge.textContent = formatCountdown(expiresAt, getLocale(), now);
   badge.dataset.urgent = String(remaining > 0 && remaining <= 60_000);
   badge.dataset.expired = String(remaining <= 0);
 }
@@ -479,20 +634,76 @@ export function compareValue(c: ChoiceOption, key: keyof CompareFields): string 
 /** Columns fit up to this many options on a phone; more are listed under each row heading instead. */
 const COMPARE_COLUMNS_MAX = 3;
 
+/**
+ * An option name with a long run that has no break opportunity (DEPLOY_PRODUCTION_…, XXXX…) is cut to a
+ * few rows by CSS (`data-unbroken`), so it can never push the other options off the card; the full
+ * name stays in the text (screen readers, 原文) and in the tooltip.
+ */
+function optionNameEl(cls: string, label: string): HTMLElement {
+  const span = el("span", cls, label);
+  if (UNBROKEN_RUN.test(label)) {
+    span.dataset.unbroken = "true";
+    span.title = label;
+  }
+  return span;
+}
+
 function compareOptionName(item: OptionItem): HTMLElement {
   const name = el("span", "cmp-opt");
   const mark = el("span", "cmp-mark");
   mark.setAttribute("aria-hidden", "true");
   if (item.dir) mark.appendChild(directionIcon(item.dir, item.arrow));
   else mark.textContent = item.num;
-  name.append(mark, el("span", "cmp-label", item.choice.label));
+  name.append(mark, optionNameEl("cmp-label", item.choice.label));
   return name;
+}
+
+/**
+ * A number with its unit, and the short kanji or katakana word right before it when there is one, written
+ * with spaces: 金曜 17 時に, 設定 5 分, 30 分, 2 か所に, 1,234,567 円, −12.5 万円、. The piece starts where a
+ * phrase starts (after a kana such as の, never inside a katakana word, a range such as 10-20 or a code
+ * such as ABC123), takes at most four letters before the number, keeps the sign and every separator of the
+ * number, and ends with the unit, at most one particle and any closing punctuation right after it, so the
+ * cell breaks between phrases, never inside a number, and no row starts with 、 or ）.
+ */
+const NUMBER_PHRASE = /(?:(?<![\p{Script=Han}\p{Script=Katakana}ー])[\p{Script=Han}\p{Script=Katakana}ー]{1,4} |(?<![\dA-Za-z０-９.,:\/〜~+±−-]))[（「『]?[-−+±]?\d+(?:[.,:]\d+)* (?:[\p{Script=Han}\p{Script=Katakana}ー]{1,3}(?![\p{Script=Han}\p{Script=Katakana}ー])|[かヶ]所)[にのでがはとへもや]?[、。，．）」』]*/gu;
+
+
+/** The pieces of `text` that a comparison cell keeps together (`.cmp-num`), in order. */
+export function numberPhrasesOf(text: string): string[] {
+  return Array.from(text.matchAll(NUMBER_PHRASE), (m) => m[0]);
+}
+
+/**
+ * Keeps each number with the words on either side (`.cmp-num`, no break inside), so a cell breaks after
+ * 「、」 rather than between 金曜 and 17 時; CSS also narrows the spaces in it where a monospace face
+ * makes them a whole cell wide. Only the direct text of the cell; the text itself is unchanged.
+ */
+function keepNumberPhrases(cell: HTMLElement): void {
+  for (const node of Array.from(cell.childNodes)) {
+    if (node.nodeType !== 3) continue;
+    const text = node.textContent ?? "";
+    NUMBER_PHRASE.lastIndex = 0;
+    if (!NUMBER_PHRASE.test(text)) continue;
+    NUMBER_PHRASE.lastIndex = 0;
+    let at = 0;
+    for (const m of text.matchAll(NUMBER_PHRASE)) {
+      if (m.index! > at) cell.insertBefore(document.createTextNode(text.slice(at, m.index)), node);
+      cell.insertBefore(el("span", "cmp-num", m[0]), node);
+      at = m.index! + m[0].length;
+    }
+    if (at < text.length) cell.insertBefore(document.createTextNode(text.slice(at)), node);
+    cell.removeChild(node);
+  }
 }
 
 function compareCell(item: OptionItem, key: keyof CompareFields, recommended: boolean): HTMLTableCellElement {
   const td = el("td", recommended ? "is-rec" : undefined);
   const value = compareValue(item.choice, key);
-  if (value) appendRichText(td, value);
+  if (value) {
+    appendRichText(td, value);
+    keepNumberPhrases(td);
+  }
   else {
     const none = el("span", "cmp-none", "—");
     none.setAttribute("role", "img");
@@ -568,6 +779,7 @@ function beforeAfterPanel(before: string, after: string): HTMLElement {
     const side = el("div", `cmp-ba-side is-${key}`);
     const body = el("p", "cmp-ba-text");
     appendRichText(body, text);
+    keepNumberPhrases(body);
     side.append(el("span", "cmp-key", t(`card.compare.${key}`)), body);
     box.appendChild(side);
   }
@@ -631,8 +843,24 @@ function plainLines(c: ChoiceOption, tabled: boolean): HTMLElement[] {
   }
   if (p?.botDoes) line("Bot", p.botDoes);
   if (p?.youDo) line(t("card.you"), p.youDo, /何もしない|nothing/i.test(p.youDo) ? "none" : "you");
-  if (p?.reversible === "no" && p.why) line(t("card.reason"), p.why, "why");
   return out;
+}
+
+/**
+ * Why the selected option cannot be undone, inside that option's own row in every theme: a lock, then
+ * 「戻せない理由:」 and the reason, so it never reads as the reason for 推奨 or as a note on the next option.
+ */
+function whyNote(c: ChoiceOption): HTMLElement | null {
+  const p = c.plain;
+  if (p?.reversible !== "no" || !p.why) return null;
+  const row = el("p", "opt-line why opt-why");
+  row.setAttribute("role", "note");
+  row.setAttribute("data-testid", "opt-why");
+  const lock = icon("lock");
+  lock.classList.add("opt-why-icon");
+  lock.setAttribute("aria-hidden", "true");
+  row.append(lock, el("strong", "opt-k", t("card.reason")), el("span", "opt-why-text", p.why));
+  return row;
 }
 
 function optionHead(item: OptionItem, selected: boolean): HTMLElement {
@@ -643,7 +871,7 @@ function optionHead(item: OptionItem, selected: boolean): HTMLElement {
   marker.setAttribute("aria-hidden", "true");
   if (item.dir) marker.appendChild(directionIcon(item.dir, item.arrow));
   else marker.textContent = item.arrow;
-  left.append(el("span", "opt-num", item.num), marker, el("span", "opt-label", c.label));
+  left.append(el("span", "opt-num", item.num), marker, optionNameEl("opt-label", c.label));
   if (needsHold(c) && selected) {
     const dot = el("span", "opt-sel-dot");
     dot.setAttribute("aria-hidden", "true");
@@ -775,7 +1003,7 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     );
     const head = el("div", "opt-head");
     const left = el("div", "opt-head-l");
-    left.append(checkBox(), el("span", "opt-num", String(idx + 1).padStart(2, "0")), el("span", "opt-label", c.label));
+    left.append(checkBox(), el("span", "opt-num", String(idx + 1).padStart(2, "0")), optionNameEl("opt-label", c.label));
     if (needsHold(c) && on) {
       const dot = el("span", "opt-sel-dot");
       dot.setAttribute("aria-hidden", "true");
@@ -810,6 +1038,8 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
         details.append(...lines);
         btn.appendChild(details);
       }
+      const why = whyNote(c);
+      if (why) btn.appendChild(why);
     } else {
       const summary = compactSummaryText(c, tabled);
       if (summary) btn.appendChild(el("p", "opt-compact", summary));
@@ -871,6 +1101,8 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
         details.append(...lines);
         btn.appendChild(details);
       }
+      const why = whyNote(item.choice);
+      if (why) btn.appendChild(why);
     } else {
       const summary = compactSummaryText(item.choice, tabled);
       if (summary) btn.appendChild(el("p", "opt-compact", summary));
@@ -981,6 +1213,8 @@ function layerOne(card: Card, compact: boolean, ui: CardUi): HTMLElement {
     appendRichText(h, L.decide || card.question || card.title);
     sec.appendChild(h);
   }
+  const timeout = timeoutLine(card);
+  if (timeout) sec.appendChild(timeout);
   if (compact) return sec;
   const row = (cls: string, k: string, v: string | undefined, id: string) => {
     if (!v) return;
@@ -1290,13 +1524,18 @@ export function renderCardContent(
   const snoozeBtn = tapButton("snooze", "pill-act pill-snooze", "", t("card.snoozeAria"), "card-snooze-btn");
   snoozeBtn.title = t("card.snooze30m");
   snoozeBtn.appendChild(clockIcon());
+  // The clock carries its name on every card, so it reads as an action (not a second timer beside a
+  // deadline line) and looks the same on every card of the deck.
+  snoozeBtn.classList.add("has-label");
+  snoozeBtn.appendChild(el("span", "snooze-label", t("card.snoozeShort")));
   const original = tapButton("original", "pill-act", t("card.original"), t("card.originalAria"), "card-original-btn");
   original.prepend(icon("sourceSheet"));
   actions.append(snoozeBtn, original);
 
   const metaWrap = el("div", "card-meta-wrap");
   metaWrap.appendChild(who);
-  if (typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt)) {
+  // A card with onTimeout keeps its countdown on the "if no reply" line under the decision instead.
+  if (typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt) && !card.onTimeout) {
     const countdown = el("span", "card-countdown");
     countdown.setAttribute("data-testid", "card-countdown");
     countdown.setAttribute("role", "timer");
@@ -1433,13 +1672,12 @@ export function renderCardContent(
       } else overview.append(disclosure, extra);
     }
     if (details) {
-      const why = details.querySelector<HTMLElement>(".why");
-      if (why) {
-        why.prepend(icon("lock"));
-        why.setAttribute("role", "note");
-      }
+      // The other lines of the selected option (the lock and its reason stay inside the option itself).
       details.classList.add("consequence");
-      scroll.appendChild(details);
+      // Right under the option it belongs to (inside its list item), never as a note on the next option.
+      const item = choices.querySelector<HTMLElement>(".opt.is-selected")?.parentElement;
+      if (item?.classList.contains("opt-item")) item.appendChild(details);
+      else scroll.appendChild(details);
     }
   } else root.classList.remove("focused");
 
