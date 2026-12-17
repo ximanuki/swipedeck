@@ -5,7 +5,10 @@
 // answered card came back for a moment, until the next refresh removed it again.
 // Here Playwright holds that queue response and releases it only after POST /api/decide has answered.
 // Also checked: a list read that started after the send was confirmed is trusted again (a new ask on the
-// same item comes back), and a definitive send failure still puts the card back.
+// same item comes back), and a definitive send failure still puts the card back. Then the edges of the
+// guard: a new ask on the same item that the slow list already carries is shown at once (only the answered
+// ask is held back), a lost response confirmed as sent through GET /api/outcome is guarded the same way,
+// and a send whose outcome is unknown (504 send_unknown) keeps the card out until a fresh read.
 // Synthetic data only (bot "Tidewell", items 71-73). Runs standalone (`bun tests/e2e/answered-card-resurface.e2e.ts`)
 // and from `bun run test:e2e`. SWIPEDECK_CAPTURE_DIR=<dir> also saves a video and a frame sequence there.
 
@@ -67,6 +70,7 @@ export async function runAnsweredCardResurfaceE2E(): Promise<void> {
   const waiting = new Set([71]);
   const asks = new Map<number, string>([[71, "evt-71-a"], [72, "evt-72-a"], [73, "evt-73-a"]]);
   const failSend = new Set<number>();
+  const unknownSend = new Set<number>();
   const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
   const item = (n: number) => ({
     number: n,
@@ -81,6 +85,7 @@ export async function runAnsweredCardResurfaceE2E(): Promise<void> {
       const n = Number(args[args.indexOf("--item") + 1]);
       sends.push(n);
       if (failSend.has(n)) return { code: 1, stdout: "", stderr: "orca: refused" };
+      if (unknownSend.has(n)) return { code: 143, stdout: "", stderr: "", timedOut: true }; // killed at the timeout
       waiting.delete(n); // the bot picks the answer up and moves the item out of needs-you
       return ok({});
     }
@@ -138,6 +143,18 @@ export async function runAnsweredCardResurfaceE2E(): Promise<void> {
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
+      // The DOM side too: a card rendered and replaced before the next frame is never painted, so the
+      // frame log can miss it; every deck mutation is checked here (a microtask after the render).
+      document.addEventListener("DOMContentLoaded", () => {
+        new MutationObserver(() => {
+          const el = document.querySelector("[data-testid=deck-card]") as HTMLElement | null;
+          const id = el && !el.hidden && el.offsetParent !== null ? el.getAttribute("data-card-id") : null;
+          if (id !== last) {
+            last = id;
+            w.__shown.push({ id, t: Math.round(performance.now()) });
+          }
+        }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-card-id", "hidden", "class", "style"] });
+      });
     });
     const page = await context.newPage();
     recorded = page;
@@ -163,8 +180,39 @@ export async function runAnsweredCardResurfaceE2E(): Promise<void> {
     let releaseStale: (() => void) | null = null;
     let holdNextQueue = false;
     let staleReadsHeld = 0;
+    /** Until then every other queue read is slowed down too, so only the held list can change the deck. */
+    let slowOthersUntil = 0;
+    /** The next queue read is answered by the server at once but handed to the page only on releaseStale(). */
+    const armStaleRead = () => {
+      staleBody = null;
+      releaseStale = null;
+      holdNextQueue = true;
+    };
+    const startRefresh = () => page.evaluate(() => (document.getElementById("refreshQueue") as HTMLButtonElement).click());
+    const waitStaleCaptured = async () => {
+      const t0 = Date.now();
+      while (staleBody === null && Date.now() - t0 < 10_000) await sleep(10);
+      expect(staleBody !== null, "a queue read was held back");
+    };
+    /** Answers the card in view and skips the undo window with 今すぐ送る. */
+    const answerNow = async () => {
+      await page.keyboard.press("ArrowRight");
+      await page.waitForSelector("#undoToast:not([hidden])", { timeout: 5000 });
+      await sleep(420); // toast touch guard
+      await page.locator("[data-testid=send-now-btn]").click();
+    };
+    /** #71 never shows again after it first left the deck. */
+    const expectNeverBack = async (label: string) => {
+      const log = await shownLog(page);
+      const leftAt = log.findIndex((e) => e.id !== card(71));
+      expect(leftAt >= 0, `${label}: #71 left the deck (${JSON.stringify(log)})`);
+      const back = log.slice(leftAt).filter((e) => e.id === card(71));
+      expect(back.length === 0, `${label}: answered #71 never comes back on screen (shown again at ${JSON.stringify(back)}; log ${JSON.stringify(log)})`);
+    };
     await page.route("**/api/queue*", async (route: Route) => {
       if (!holdNextQueue) {
+        const wait = slowOthersUntil - Date.now();
+        if (wait > 0) await sleep(wait);
         await route.continue();
         return;
       }
@@ -181,10 +229,9 @@ export async function runAnsweredCardResurfaceE2E(): Promise<void> {
     });
     await page.route("**/api/decide", async (route: Route) => {
       // A refresh starts while the answer is on its way (SSE nudge, focus return, pull-to-refresh).
-      holdNextQueue = true;
-      await page.evaluate(() => (document.getElementById("refreshQueue") as HTMLButtonElement).click());
-      const t0 = Date.now();
-      while (staleBody === null && Date.now() - t0 < 10_000) await sleep(10);
+      armStaleRead();
+      await startRefresh();
+      await waitStaleCaptured();
       const res = await route.fetch(); // now the server records the answer (sent=true)
       await route.fulfill({ response: res });
       await sleep(150);
@@ -205,16 +252,11 @@ export async function runAnsweredCardResurfaceE2E(): Promise<void> {
     expect(staleReadsHeld === 1, `race: exactly one queue read was held back (${staleReadsHeld})`);
     expect(staleBody !== null && (staleBody as string).includes(card(71)), "race: the held list really still carried #71");
     expect(sends.filter((n) => n === 71).length === 1, `race: exactly 1 Orca send for #71 (${sends})`);
-    const log = await shownLog(page);
-    const leftAt = log.findIndex((e) => e.id !== card(71));
-    expect(leftAt >= 0, `race: #71 left the deck (${JSON.stringify(log)})`);
-    const back = log.slice(leftAt).filter((e) => e.id === card(71));
-    expect(back.length === 0, `race: answered #71 never comes back on screen (painted again at ${JSON.stringify(back)}; log ${JSON.stringify(log)})`);
+    await expectNeverBack("race");
     console.log("  ✓ race: a list built before the answer and delivered after it never brings #71 back");
 
     // ---- 2. A read that starts after the send was confirmed is trusted again -----------------------
     await page.unroute("**/api/decide");
-    await page.unroute("**/api/queue*");
     asks.set(71, "evt-71-b"); // the bot asks a follow-up on the same item
     waiting.add(71);
     await clearShown(page);
@@ -232,9 +274,101 @@ export async function runAnsweredCardResurfaceE2E(): Promise<void> {
     await page.locator("[data-testid=send-now-btn]").click();
     await waitViewed(page, card(71));
     console.log("  ✓ failure: a definitive send failure restores #71 as before");
+    failSend.delete(71);
+
+    // ---- 4. A new ask on the same item arrives while the answer's response is slow -----------------
+    // The server records the answer, the bot asks again at once, and a refresh carries that new ask; the
+    // answer's response then reaches the page first. Only the answered ask may be held back.
+    await page.route("**/api/decide", async (route: Route) => {
+      const res = await route.fetch(); // recorded (sent=true)...
+      asks.set(71, "evt-71-c"); // ...and the bot already asks a follow-up on #71
+      waiting.add(71);
+      armStaleRead();
+      await startRefresh();
+      await waitStaleCaptured();
+      await route.fulfill({ response: res }); // the slow answer response lands first
+      await sleep(150);
+      slowOthersUntil = Date.now() + 3000; // nothing but the held list may bring the new ask
+      releaseStale?.();
+    });
+    await sleep(700);
+    await clearShown(page);
+    staleBody = null;
+    await answerNow();
+    await waitStaleCaptured(); // the decide route has held its list back
+    expect(staleBody !== null && (staleBody as string).includes("evt-71-c"), `follow-up race: the held list carried the new ask (${String(staleBody).match(/"eventId":"[^"]*"/g)})`);
+    // Every later read is slowed for 3 s: the new ask must show from that very list.
+    await waitViewed(page, card(71), 1500).catch(async () => {
+      throw new Error(`follow-up race: #71's new ask shows without waiting for another refresh (log ${JSON.stringify(await shownLog(page))})`);
+    });
+    await page.unroute("**/api/decide");
+    await sleep(Math.max(0, slowOthersUntil - Date.now()) + 600); // let the slowed reads finish
+    console.log("  ✓ follow-up race: a new ask on the answered item is shown from the slow list at once");
+
+    // ---- 5. Response lost, then confirmed as sent through GET /api/outcome -------------------------
+    await page.route("**/api/decide", async (route: Route) => {
+      armStaleRead();
+      await startRefresh();
+      await waitStaleCaptured();
+      const res = await route.fetch(); // the server sends it (sent=true)...
+      await res.body();
+      await route.abort("failed"); // ...but the page never gets the response
+    });
+    let outcomeChecks = 0;
+    await page.route("**/api/outcome*", async (route: Route) => {
+      outcomeChecks++;
+      const res = await route.fetch();
+      await route.fulfill({ response: res }); // "sent": the client settles the entry now
+      await sleep(150);
+      releaseStale?.(); // the list that left before the send lands after the confirmation
+    });
+    await sleep(700);
+    await clearShown(page);
+    staleBody = null;
+    const sentBefore = sends.length;
+    await answerNow();
+    await waitStaleCaptured();
+    await page.waitForFunction(() => document.getElementById("arenaMsg")?.textContent?.includes("送信を確認しました"), null, { timeout: 15_000 });
+    await sleep(1500);
+    expect(outcomeChecks >= 1, "lost response: the client asked GET /api/outcome");
+    expect(staleBody !== null && (staleBody as string).includes(card(71)), "lost response: the held list still carried #71");
+    expect(sends.length === sentBefore + 1, `lost response: exactly 1 Orca send (${sends})`);
+    await expectNeverBack("lost response");
+    await page.unroute("**/api/decide");
+    await page.unroute("**/api/outcome*");
+    console.log("  ✓ lost response: confirmed as sent later, the slow list never brings #71 back");
+
+    // ---- 6. Send outcome unknown (504 send_unknown): the card stays out, even from a slow list ----
+    asks.set(71, "evt-71-d");
+    waiting.add(71);
+    await startRefresh();
+    await waitViewed(page, card(71));
+    unknownSend.add(71);
+    await page.route("**/api/decide", async (route: Route) => {
+      armStaleRead();
+      await startRefresh();
+      await waitStaleCaptured();
+      const res = await route.fetch(); // 504 send_unknown: the server guards #71 as possibly delivered
+      await route.fulfill({ response: res });
+      await sleep(150);
+      releaseStale?.();
+    });
+    await sleep(700);
+    await clearShown(page);
+    staleBody = null;
+    await answerNow();
+    await waitStaleCaptured();
+    await page.waitForFunction(() => document.getElementById("arenaMsg")?.textContent?.includes("確認できませんでした"), null, { timeout: 15_000 });
+    await sleep(1500);
+    expect(staleBody !== null && (staleBody as string).includes(card(71)), "send_unknown: the held list still carried #71");
+    await expectNeverBack("send_unknown");
+    await page.unroute("**/api/decide");
+    console.log("  ✓ send_unknown: a list from before the send never flashes #71 back");
 
     expect(pageErrors.length === 0, `no page errors (${pageErrors.join(" / ")})`);
   } finally {
+    // Held routes must not outlive a failed check (their late errors would hide the real one).
+    await recorded?.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
     if (captureDir && context) {
       // Saved even when an assertion failed: the recording of the bug is the point.
       const video = recorded?.video();
