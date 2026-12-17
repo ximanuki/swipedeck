@@ -299,7 +299,11 @@ describe("Apple Web Push — private signals", () => {
     expect(app.events.pollerActive).toBe(false);
     push.setSubscription(endpoint, true);
     expect(app.events.pollerActive).toBe(true);
-    const poll = app.adapter.onPendingSnapshot!;
+    // The adapter reports pending cards; the iPhone notifier compares their keys (#411 PR2 merge).
+    const observe = app.adapter.onPendingCards!;
+    const cards = (bot: string, keys: string[]) => keys.map((key) => ({ key, cardId: `orca:${bot}:1`, agent: bot, title: "t" }));
+    const poll = (m: Map<string, Set<string> | null>) =>
+      observe(new Map([...m].map(([bot, ids]) => [bot, ids ? cards(bot, [...ids]) : null])));
     const first = new Map([
       ["one", new Set(["1"])],
       ["two", new Set(["4"])],
@@ -339,7 +343,7 @@ describe("Apple Web Push — private signals", () => {
     expect(log.join(" ")).not.toContain(endpoint);
     push.setSubscription(endpoint, false);
     expect(app.events.pollerActive).toBe(false);
-    expect(app.adapter.onPendingSnapshot).toBeUndefined();
+    expect(app.adapter.onPendingCards).toBeUndefined();
     push.dispose();
     app.events.closeAll();
   });
