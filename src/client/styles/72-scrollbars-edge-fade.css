@@ -1,0 +1,149 @@
+/* Unified scrollbar suppression (desktop + mobile) and dynamic horizontal edge-fade cues
+   for wide tables and code blocks across chat, cards, original/reader sheets, and history detail.
+   - Outer borders, continuous corners, language bars, and table header/row rules remain unbroken.
+   - Non-zero mask endpoints prevent hollow dark cavities while keeping edge glyphs softly legible.
+   - Respects 8-Bit / Terminal 0px sharp corners and -webkit-tap-highlight-color: transparent. */
+
+*,
+*::before,
+*::after {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Calibrated visibility curves (light defaults, dark surface/mode overrides). */
+:root {
+  --md-table-fade-w: 42px;
+  --md-table-fade-end: 0.30;
+  --md-table-fade-mid: 0.70;
+  --md-code-fade-w: 36px;
+  --md-code-fade-end: 0.36;
+  --md-code-fade-mid: 0.74;
+  --md-chat-rule-comp-end: 86%;
+  --md-chat-rule-comp-mid: 53%;
+}
+
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
+  --md-table-fade-end: 0.40;
+  --md-table-fade-mid: 0.76;
+  --md-code-fade-end: 0.46;
+  --md-code-fade-mid: 0.80;
+  --md-chat-rule-comp-end: 80%;
+  --md-chat-rule-comp-mid: 45%;
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame {
+  --edge-fade-w: var(--md-table-fade-w);
+  --edge-fade-end: var(--md-table-fade-end);
+  --edge-fade-mid: var(--md-table-fade-mid);
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .orig-md-codeblock,
+.card-code-block {
+  --edge-fade-w: var(--md-code-fade-w);
+  --edge-fade-end: var(--md-code-fade-end);
+  --edge-fade-mid: var(--md-code-fade-mid);
+}
+
+/* Dynamic scroll-state masks applied strictly to the inner scroller so outer frame borders,
+   rounded corners, and language headers are never faded or clipped. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="end"] > .md-scroll,
+.card-code-block[data-overflow="end"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+  mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="start"] > .md-scroll,
+.card-code-block[data-overflow="start"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="both"] > .md-scroll,
+.card-code-block[data-overflow="both"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w),
+    #000 calc(100% - var(--edge-fade-w)),
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(100% - var(--edge-fade-w) * 0.44),
+    rgb(0 0 0 / var(--edge-fade-end)) 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w),
+    #000 calc(100% - var(--edge-fade-w)),
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(100% - var(--edge-fade-w) * 0.44),
+    rgb(0 0 0 / var(--edge-fade-end)) 100%
+  );
+}
+
+/* Tables: paint the header tint band and edge-compensated horizontal row dividers on the frame
+   itself (behind the masked scroller) so neither the header band nor horizontal rules fade out. */
+#agentDialog .is-md .md-table-frame[data-head] {
+  --md-rule-head-bg: var(--md-rule);
+  --md-rule-body-bg: var(--md-rule);
+  --md-rule-comp-end: var(--md-chat-rule-comp-end);
+  --md-rule-comp-mid: var(--md-chat-rule-comp-mid);
+  --md-rule-comp-inner: 0%;
+  background:
+    var(--md-row-rules, linear-gradient(transparent, transparent)),
+    linear-gradient(var(--md-tint), var(--md-tint)) top / 100% var(--md-head) no-repeat;
+}
+
+:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] {
+  --md-head-tint: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  --md-rule-head-bg: color-mix(in srgb, var(--ink-primary) 20%, var(--sheet-bg));
+  --md-rule-body-bg: color-mix(in srgb, var(--ink-primary) 12%, var(--sheet-bg));
+  --md-rule-comp-end: 100%;
+  --md-rule-comp-mid: 100%;
+  --md-rule-comp-inner: 100%;
+  background:
+    var(--md-row-rules, linear-gradient(transparent, transparent)),
+    linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat,
+    var(--sheet-bg);
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
+  background: none;
+}
+
+.card-code-block,
+.card-code-block * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .card-code-block,
+html:is([data-design="eight"], [data-design="terminal"]) .card-code-block .code-lang {
+  border-radius: 0;
+  corner-shape: round;
+}

@@ -14,6 +14,7 @@ import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
 import { classifyDiffLine, formatCountdown, remainingParts } from "./feature-utils";
 import { renderMarkdownBlock, renderMarkdownInline } from "./markdown";
+import { watchHorizontalEdgeFade } from "./scroll-edge-fade";
 
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
 export interface CardUi {
@@ -375,6 +376,7 @@ export function renderCodeBlock(block: NonNullable<Card["layers"]["codeBlocks"]>
   }
   pre.appendChild(code);
   details.append(summary, pre);
+  watchHorizontalEdgeFade(details, pre, code);
   return details;
 }
 

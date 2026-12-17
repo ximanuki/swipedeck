@@ -93,7 +93,7 @@
 .navigator .nav-scopes { border-bottom: 1px solid var(--border); margin: 12px 0; padding: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .navigator .nav-scopes button { font-family: var(--font-sans); min-height: 42px; border-radius: 0; }
 .nav-heading h2 { font-size: 24px; }
-.nav-items { flex: 1; margin-inline: -12px; padding-inline: 3px; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; overscroll-behavior: contain; }
+.nav-items { flex: 1; margin-inline: -12px; padding-inline: 3px; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
 .nav-wake { flex: none; font-size: 12px; }
 .nav-empty { display: block; font-size: 14px; line-height: 1.65; color: var(--ink-muted); padding: 28px 10px; text-align: center; }
 .pending-more:disabled { pointer-events: none; }

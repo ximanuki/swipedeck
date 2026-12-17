@@ -62,7 +62,7 @@ html[data-design] .sp-state { font-weight: 500; }
   .app .card-head .pill-act[aria-expanded="true"] { background: var(--active-surface); }
   .app .card-head .pill-act { cursor: pointer; }
   .spotlight { left: calc(50% + (var(--rail) - var(--reader-width, 0px)) / 2); }
-  .queue-rail .nav-items, .reader .orig-body { scrollbar-width: thin; }
+  .queue-rail .nav-items, .reader .orig-body { scrollbar-width: none; }
 }
 @media (min-width:1200px) {
   body:has(.has-reader) {

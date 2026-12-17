@@ -97,7 +97,7 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
 }
 #historySheet .nav-find { border-radius: var(--panel-radius); corner-shape: var(--corner-curve); border-color: var(--panel-line); background: var(--panel-well); }
 #historySheet .nav-find input { font-family: var(--panel-type); }
-#historySheet .cv-sheet-body { min-height: 0; flex: 1; scrollbar-width: thin; }
+#historySheet .cv-sheet-body { min-height: 0; flex: 1; scrollbar-width: none; }
 #historySheet .hist-list { flex: 1; gap: 0; }
 #historySheet .hist-row {
   display: flex; align-items: stretch; border: 0; border-radius: 0;
@@ -140,7 +140,7 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
   #historySheet, #pendingDialog .navigator { padding: 22px 26px; }
   #historySearch { font-size: 14px; }
 }
-#settingsSheet .st-sections { overflow-y: auto; min-height: 0; scrollbar-width: thin; overscroll-behavior: contain; }
+#settingsSheet .st-sections { overflow-y: auto; min-height: 0; scrollbar-width: none; overscroll-behavior: contain; }
 #settingsSheet .st-sections > button { flex-shrink: 0; }
 #settingsSheet .st-status-value, #settingsSheet .conn-status { font: 500 12px/1.5 var(--panel-type); color:var(--panel-ink); }
 #settingsSheet .prefs-feedback, #statusRetry {
