@@ -22,6 +22,13 @@ export interface ChatUnreadRow {
   role: "owner" | "agent";
   at: number;
   status: ChatStatus;
+  /** When a reply dated back reached the ledger (server-only); unread uses the later time. */
+  placedAt?: number;
+}
+
+/** When a row became new to the owner: its time, or when it was placed if that is later. */
+export function arrivedAt(row: Pick<ChatUnreadRow, "at" | "placedAt">): number {
+  return typeof row.placedAt === "number" && Number.isFinite(row.placedAt) && row.placedAt > row.at ? row.placedAt : row.at;
 }
 
 export interface AgentUnreadEntry {
@@ -78,10 +85,11 @@ export function isValidChannelKey(value: unknown): value is string {
 }
 
 /** Latest valid timestamp in a list of chat rows (0 when empty). */
-export function latestMessageAt(rows: readonly Pick<ChatUnreadRow, "at">[]): number {
+export function latestMessageAt(rows: readonly Pick<ChatUnreadRow, "at" | "placedAt">[]): number {
   let max = 0;
   for (const r of rows) {
-    if (Number.isFinite(r.at) && r.at > max) max = r.at;
+    const at = arrivedAt(r);
+    if (Number.isFinite(at) && at > max) max = at;
   }
   return max;
 }
@@ -89,7 +97,8 @@ export function latestMessageAt(rows: readonly Pick<ChatUnreadRow, "at">[]): num
 /**
  * Computes unread reply counts strictly for SWIPEDECK-initiated threads:
  * - A channel must contain at least one `role === "owner"` row.
- * - Only `role === "agent"` rows with `at > readAt[channel]` (default 0) are counted.
+ * - Only `role === "agent"` rows that arrived after `readAt[channel]` (default 0) are counted: `at`,
+ *   or `placedAt` for a reply dated back (see `arrivedAt`).
  * - `totalUnread` and `byAgent[agent].unreadCount` are message counts (consistent with chip copy).
  */
 export function computeChatUnread(
@@ -127,14 +136,15 @@ export function computeChatUnread(
     if (!ownerChannels.has(row.channel) || !Number.isFinite(row.at)) continue;
     const rawRead = readAtMap[row.channel];
     const lastRead = typeof rawRead === "number" && Number.isFinite(rawRead) && rawRead > 0 ? rawRead : 0;
-    if (row.at <= lastRead) continue;
+    const at = arrivedAt(row);
+    if (at <= lastRead) continue;
 
     const existing = byChannel[row.channel];
     if (existing) {
       existing.unreadCount += 1;
-      if (row.at > existing.latestAt) existing.latestAt = row.at;
+      if (at > existing.latestAt) existing.latestAt = at;
     } else {
-      byChannel[row.channel] = { unreadCount: 1, latestAt: row.at };
+      byChannel[row.channel] = { unreadCount: 1, latestAt: at };
     }
     channelAgent.set(row.channel, row.agent);
   }
