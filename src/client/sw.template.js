@@ -116,22 +116,32 @@ self.addEventListener("push", (event) => {
   }));
 });
 
+// The only paths a tap may follow: one card or one chat on this origin. Everything else, including
+// a Web Push notification (which carries no data), opens the inbox. The page validates them again.
+const OPEN_PATH = /^\/\?open=(?:card&id=[\w%.~!'()*-]+|chat&agent=[\w%.~!'()*-]+&channel=[0-9a-f]{32})$/;
+
+function openPathOf(notification) {
+  const path = notification.data?.path;
+  return typeof path === "string" && path.length <= 2048 && OPEN_PATH.test(path) ? path : null;
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const path = openPathOf(event.notification);
   event.waitUntil((async () => {
     const origin = self.location.origin;
-    const tabs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const inbox = tabs.find((tab) => {
+    const tabs = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => {
       const url = new URL(tab.url);
       return url.origin === origin && (url.pathname === "/" || url.pathname === "/index.html");
     });
+    const inbox = tabs.find((tab) => tab.visibilityState === "visible") ?? tabs[0];
     if (inbox) {
       try {
         await inbox.focus();
-        inbox.postMessage({ type: "swipedeck:open-inbox" });
+        inbox.postMessage(path ? { type: "swipedeck:open", path } : { type: "swipedeck:open-inbox" });
         return;
       } catch { /* The tab may have closed while the notification was opening. */ }
     }
-    await self.clients.openWindow(origin + "/");
+    await self.clients.openWindow(origin + (path ?? "/"));
   })());
 });
