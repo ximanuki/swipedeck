@@ -361,10 +361,32 @@ export interface MediaPolicy {
   roots: string[];
   /** Canonical directories that are always refused, even under an allowed root. */
   denied: string[];
+  /** Home directory associated with this policy (used for scoped ~/.orca checks). */
+  home?: string;
 }
 
 /** Credential / config directories that must never be served (relative to $HOME). */
 export const DENIED_HOME_DIRS = [".ssh", ".aws", ".claude", ".codex", ".gemini", ".config", ".gnupg", ".kube", ".docker"];
+
+/** Extra home-relative paths denied for media delivery (separate from DENIED_HOME_DIRS so checkStatePath still permits ~/.swipedeck). */
+const MEDIA_EXTRA_DENIED_HOME_ENTRIES = [
+  ".swipedeck",
+  ".netrc",
+  ".npmrc",
+  ".git-credentials",
+  "Library/Keychains",
+];
+
+/** Subdirectories under `~/.orca/bots/<bot>/` allowed for deliverables & memory docs (never `.json` or dotfiles). */
+export const ORCA_ALLOWED_BOT_SUBDIRS: ReadonlySet<string> = new Set([
+  "memory",
+  "work",
+  "scratch",
+  "tmp",
+  "artifacts",
+  "outputs",
+  "deliverables",
+]);
 
 function canonicalOrNull(p: string): string | null {
   try {
@@ -372,6 +394,60 @@ function canonicalOrNull(p: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Least-privilege scope gate for files residing inside `~/.orca`:
+ * - Paths outside `~/.orca` pass through unchanged (normal policy roots & denylists apply).
+ * - Inside `~/.orca`, ONLY `~/.orca/bots/<bot>/` is reachable (never `~/.orca/config.json`,
+ *   `~/.orca/bot-tool-credentials/`, `~/.orca/linear-tokens/`, `~/.orca/google/`, `~/.orca/sessions/`, etc.).
+ * - Inside `~/.orca/bots/<bot>/`:
+ *   - No dot-prefixed segments (blocks `.claude`, `.agents`, `.git`, `.env*`, `.ssh`, hidden files).
+ *   - Never `.json` (blocks `bot.json` and any config/state JSON).
+ *   - Only `memory/**`, `{work,scratch,tmp,artifacts,outputs,deliverables}/**`, or top-level `*.md`.
+ */
+export function checkDotOrcaScope(
+  realPath: string,
+  home: string,
+  ext: string,
+): { ok: true } | { ok: false; reason: "denied_orca_scope" | "denied_dot_segment" } {
+  const literalOrca = join(home, ".orca");
+  const canonicalOrca = canonicalOrNull(literalOrca);
+  let matchedRoot: string | null = null;
+  if (canonicalOrca && isInside(realPath, canonicalOrca)) {
+    matchedRoot = canonicalOrca;
+  } else if (isInside(realPath, literalOrca)) {
+    matchedRoot = literalOrca;
+  }
+  if (!matchedRoot) return { ok: true };
+
+  const trimmedRoot = matchedRoot.replace(/[\\/]+$/, "");
+  const relRaw = realPath.slice(trimmedRoot.length).replace(/^[\\/]+/, "");
+  const segments = relRaw.split(/[\\/]/).filter(Boolean);
+  // Require at least: bots / <bot> / <file-or-subdir>
+  if (segments.length < 3) return { ok: false, reason: "denied_orca_scope" };
+  if (segments[0]!.toLowerCase() !== "bots") return { ok: false, reason: "denied_orca_scope" };
+
+  const botName = segments[1]!;
+  if (!botName || botName.startsWith(".")) return { ok: false, reason: "denied_dot_segment" };
+
+  const rest = segments.slice(2);
+  if (rest.some((s) => s.startsWith("."))) return { ok: false, reason: "denied_dot_segment" };
+
+  const lowerExt = ext.toLowerCase();
+  if (lowerExt === ".json") return { ok: false, reason: "denied_orca_scope" };
+
+  // Safe top-level bot Markdown documents (e.g. MEMORY.md, SOUL.md, AGENTS.md)
+  if (rest.length === 1) {
+    return lowerExt === ".md" ? { ok: true } : { ok: false, reason: "denied_orca_scope" };
+  }
+
+  // Safe bot subdirectories (memory/**, work/**, scratch/**, tmp/**, ...)
+  if (ORCA_ALLOWED_BOT_SUBDIRS.has(rest[0]!.toLowerCase())) {
+    return { ok: true };
+  }
+
+  return { ok: false, reason: "denied_orca_scope" };
 }
 
 /**
@@ -390,16 +466,16 @@ export function buildMediaPolicy(opts: { home?: string; roots?: string[] } = {})
     (envRoots.length
       ? envRoots
       : [
-          `${home}/.orca`,
+          `${home}/.orca/bots`,
           `${home}/orca`,
           `${home}/Library/Application Support/orca`,
           tmpdir(),
         ]);
   const roots = [...new Set(rawRoots.map(canonicalOrNull).filter((r): r is string => r !== null))];
-  const denied = DENIED_HOME_DIRS.map((d) => `${home}/${d}`);
+  const denied = [...DENIED_HOME_DIRS, ...MEDIA_EXTRA_DENIED_HOME_ENTRIES].map((d) => `${home}/${d}`);
   // Deny both the literal and canonical spellings.
   const deniedCanonical = denied.map((d) => canonicalOrNull(d)).filter((d): d is string => d !== null);
-  return { roots, denied: [...new Set([...denied, ...deniedCanonical])] };
+  return { roots, denied: [...new Set([...denied, ...deniedCanonical])], home };
 }
 
 const CASE_INSENSITIVE_FS = process.platform === "win32" || process.platform === "darwin";
@@ -447,9 +523,9 @@ export const MAX_MEDIA_FILE_BYTES = 100 * 1024 * 1024;
  */
 export function checkMediaPath(rawPath: string, policy: MediaPolicy, maxBytes = MAX_MEDIA_FILE_BYTES): PathCheck {
   if (typeof rawPath !== "string" || !rawPath) return { ok: false, reason: "empty" };
-  if (rawPath.includes("\0")) return { ok: false, reason: "nul" };
+  if (rawPath.includes("\0") || /%00/i.test(rawPath)) return { ok: false, reason: "nul" };
   if (!isAbsolute(rawPath)) return { ok: false, reason: "not_absolute" };
-  if (rawPath.split(/[\\/]/).includes("..")) return { ok: false, reason: "traversal" };
+  if (rawPath.split(/[\\/]/).some((s) => /^(?:\.|%2e|%252e){2}$/i.test(s))) return { ok: false, reason: "traversal" };
   let real: string;
   try {
     real = realpathSync(normalize(rawPath));
@@ -466,9 +542,12 @@ export function checkMediaPath(rawPath: string, policy: MediaPolicy, maxBytes = 
   if (st.size > maxBytes) return { ok: false, reason: "too_large" };
   if (!policy.roots.some((r) => isInside(real, r))) return { ok: false, reason: "outside_root" };
   if (policy.denied.some((d) => isInside(real, d))) return { ok: false, reason: "denied_dir" };
+  const ext = extname(real).toLowerCase();
+  const orcaCheck = checkDotOrcaScope(real, policy.home ?? homedir(), ext);
+  if (!orcaCheck.ok) return orcaCheck;
   const segments = real.split(sep);
   if (segments.some((s) => /^\.env(\..*)?$/i.test(s))) return { ok: false, reason: "dotenv" };
-  if (!MEDIA_TYPES[extname(real).toLowerCase()]) return { ok: false, reason: "type" };
+  if (!MEDIA_TYPES[ext]) return { ok: false, reason: "type" };
   return { ok: true, realPath: real, size: st.size };
 }
 

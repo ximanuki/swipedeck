@@ -326,6 +326,7 @@
   background: var(--card);
   color: var(--ink-primary);
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -489,6 +490,7 @@
   font: 650 11.5px/1 var(--font-ui);
   text-decoration: none;
   white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #agentDialog .chat-text-close {
@@ -501,6 +503,7 @@
   display: grid;
   place-items: center;
   color: var(--ink-primary);
+  -webkit-tap-highlight-color: transparent;
 }
 
 #agentDialog .chat-text-close .line-icon {
@@ -514,6 +517,7 @@
   margin: 0;
   padding: 14px;
   overflow: auto;
+  scrollbar-width: none;
   font: 430 12.5px/1.64 var(--font-mono);
   color: var(--ink-primary);
   white-space: pre-wrap;

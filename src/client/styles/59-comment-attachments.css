@@ -560,6 +560,7 @@
   font: 650 11.5px/1 var(--font-ui);
   text-decoration: none;
   white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #historySheet .chat-text-close {
@@ -575,6 +576,7 @@
   background: transparent;
   border: 0;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #historySheet .chat-text-close .line-icon {
@@ -588,6 +590,7 @@
   margin: 0;
   padding: 14px;
   overflow: auto;
+  scrollbar-width: none;
   font: 430 12.5px/1.64 var(--font-mono);
   color: var(--ink-primary);
   white-space: pre-wrap;

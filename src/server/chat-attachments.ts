@@ -148,8 +148,15 @@ export interface ResolvedChatAttachment extends StoredChatAttachment {
   memoryBytes?: Uint8Array;
 }
 
+export type AttachmentResolveFailure = "not_found" | "missing" | "forbidden" | "too_large" | "invalid_content";
+
+export type AttachmentResolveResult =
+  | { ok: true; attachment: ResolvedChatAttachment }
+  | { ok: false; reason: AttachmentResolveFailure };
+
 export interface AttachmentResolver {
   resolve(id: string): ResolvedChatAttachment | null;
+  resolveDetailed?(id: string): AttachmentResolveResult;
 }
 
 export interface ChatAttachmentStoreOptions {
@@ -610,32 +617,41 @@ export class ChatAttachmentStore {
   }
 
   /** Re-validates ID + on-disk canonical path inside chat-attachments/ before returning metadata. */
-  resolve(id: string): ResolvedChatAttachment | null {
-    if (!CHAT_ATTACH_ID_RE.test(id)) return null;
+  resolveDetailed(id: string): AttachmentResolveResult {
+    if (!CHAT_ATTACH_ID_RE.test(id)) return { ok: false, reason: "not_found" };
     const entry = this.items.get(id);
-    if (!entry) return null;
+    if (!entry) return { ok: false, reason: "not_found" };
 
     if (!this.dir) {
       const bytes = this.memoryBytes.get(id);
-      if (!bytes) return null;
+      if (!bytes) return { ok: false, reason: "missing" };
       entry.lastAccessedAt = this.now();
-      return { ...entry, realPath: null, memoryBytes: bytes };
+      return { ok: true, attachment: { ...entry, realPath: null, memoryBytes: bytes } };
     }
 
     const realDir = this.realDir ?? this.ensureDir();
     const candidate = join(realDir, `${entry.id}${entry.ext}`);
     try {
       const lst = lstatSync(candidate);
-      if (lst.isSymbolicLink() || !lst.isFile()) return null;
+      if (lst.isSymbolicLink() || !lst.isFile()) return { ok: false, reason: "not_found" };
       const real = realpathSync(candidate);
-      if (!isInside(real, realDir)) return null;
+      if (!isInside(real, realDir)) return { ok: false, reason: "not_found" };
       const st = statSync(real);
-      if (!st.isFile()) return null;
+      if (!st.isFile()) return { ok: false, reason: "not_found" };
       entry.lastAccessedAt = this.now();
-      return { ...entry, size: st.size, realPath: real };
-    } catch {
-      return null;
+      return { ok: true, attachment: { ...entry, size: st.size, realPath: real } };
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") return { ok: false, reason: "missing" };
+      if (code === "EACCES" || code === "EPERM") return { ok: false, reason: "forbidden" };
+      return { ok: false, reason: "missing" };
     }
+  }
+
+  /** Re-validates ID + on-disk canonical path inside chat-attachments/ before returning metadata. */
+  resolve(id: string): ResolvedChatAttachment | null {
+    const res = this.resolveDetailed(id);
+    return res.ok ? res.attachment : null;
   }
 }
 
@@ -691,10 +707,34 @@ export async function handleAttachmentUpload(
   return jsonResp({ ok: true, attachment }, 201);
 }
 
+function attachmentFailureResponse(reason: AttachmentResolveFailure): Response {
+  switch (reason) {
+    case "missing":
+      return failResp(404, "file_missing", "attachment file not found");
+    case "forbidden":
+      return failResp(403, "access_denied", "attachment access is restricted");
+    case "too_large":
+      return failResp(413, "too_large", "attachment exceeds maximum allowed size");
+    case "invalid_content":
+      return failResp(415, "invalid_content", "attachment cannot be served in this format");
+    case "not_found":
+    default:
+      return failResp(404, "not_found", "unknown attachment id");
+  }
+}
+
 /** Serves `GET/HEAD /api/agent/attachment/:id` with strict non-executing headers. */
 export function serveChatAttachment(id: string, req: Request, store: AttachmentResolver): Response {
-  const resolved = store.resolve(id);
-  if (!resolved) return failResp(404, "not_found", "unknown attachment id");
+  let resolved: ResolvedChatAttachment;
+  if (store.resolveDetailed) {
+    const result = store.resolveDetailed(id);
+    if (!result.ok) return attachmentFailureResponse(result.reason);
+    resolved = result.attachment;
+  } else {
+    const item = store.resolve(id);
+    if (!item) return failResp(404, "not_found", "unknown attachment id");
+    resolved = item;
+  }
 
   const isPdf = resolved.kind === "pdf";
   const isText = resolved.kind === "text";

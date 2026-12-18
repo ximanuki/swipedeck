@@ -193,6 +193,17 @@ export interface PlainTextPreviewEls {
   getDemoText?: (id: string) => string | undefined;
 }
 
+export function previewErrorKey(status: number | null, code?: string | null): string {
+  if (status === null) return "chat.attachPreviewNetwork";
+  if (code === "access_denied" || code === "live_disabled" || status === 403) return "chat.attachPreviewForbidden";
+  if (code === "file_missing" || code === "not_found" || status === 404) return "chat.attachPreviewNotFound";
+  if (code === "too_large" || status === 413) return "chat.attachPreviewTooLarge";
+  if (code === "invalid_content" || code === "unsupported_media" || status === 415 || status === 422) {
+    return "chat.attachPreviewInvalid";
+  }
+  return "chat.attachPreviewError";
+}
+
 /** Shared XSS-safe plain-text modal controller (strictly textContent, never innerHTML). */
 export class PlainTextPreviewController {
   private seq = 0;
@@ -228,6 +239,7 @@ export class PlainTextPreviewController {
     const seq = ++this.seq;
     this.resetCardStyle();
     this.els.bodyEl.scrollTop = 0;
+    this.els.bodyEl.dataset.previewState = "loading";
     if (this.activeObjectUrl) {
       URL.revokeObjectURL(this.activeObjectUrl);
       this.activeObjectUrl = null;
@@ -243,6 +255,7 @@ export class PlainTextPreviewController {
       const blob = new Blob([demoText], { type: "text/plain;charset=utf-8" });
       this.activeObjectUrl = URL.createObjectURL(blob);
       this.els.downloadEl.href = this.activeObjectUrl;
+      this.els.bodyEl.dataset.previewState = "ready";
       this.els.bodyEl.textContent = demoText;
       this.els.previewEl.hidden = false;
       this.els.closeEl.focus?.({ preventScroll: true });
@@ -257,18 +270,27 @@ export class PlainTextPreviewController {
 
     void fetch(url, { cache: "no-store", credentials: "same-origin" })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => null)) as { code?: unknown } | null;
+          const code = typeof payload?.code === "string" ? payload.code : null;
+          throw { status: res.status, code };
+        }
         return res.text();
       })
       .then((content) => {
         if (seq !== this.seq || this.els.previewEl.hidden) return;
         // Strictly plain text via textContent — zero HTML parsing, zero XSS.
+        this.els.bodyEl.dataset.previewState = "ready";
         this.els.bodyEl.textContent = content;
         this.els.bodyEl.scrollTop = 0;
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (seq !== this.seq || this.els.previewEl.hidden) return;
-        this.els.bodyEl.textContent = t("chat.attachPreviewError");
+        const isHttp = typeof err === "object" && err !== null && "status" in err && typeof (err as { status: unknown }).status === "number";
+        const status = isHttp ? (err as { status: number }).status : null;
+        const code = isHttp && "code" in err && typeof (err as { code: unknown }).code === "string" ? (err as { code: string }).code : null;
+        this.els.bodyEl.dataset.previewState = "error";
+        this.els.bodyEl.textContent = t(previewErrorKey(status, code));
       });
   }
 
@@ -277,6 +299,7 @@ export class PlainTextPreviewController {
     ++this.seq;
     this.resetCardStyle();
     this.els.previewEl.hidden = true;
+    delete this.els.bodyEl.dataset.previewState;
     this.els.bodyEl.textContent = "";
     this.els.bodyEl.scrollTop = 0;
     if (this.activeObjectUrl) {

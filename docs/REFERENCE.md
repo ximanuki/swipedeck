@@ -317,7 +317,7 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_AGENT_NAME` | `Agent` | Default display name for inbox / MCP asks that omit `agent`. |
 | `SWIPEDECK_MCP_MAX_WAIT_SECONDS` | `45` | Optional single-RPC wait cap override for stdio MCP and `/mcp` (clamped `5..120` s; default `45` s stays safely under 60 s / 120 s / 180 s MCP client timeouts). |
 | `SWIPEDECK_LEXICON_PATH` | `~/.swipedeck/lexicon.md` (fallback: existing `~/.agents/owner-lexicon/LEXICON.md`) | Override path for the persistent owner glossary Markdown file (absolute, `.md`, non-symlink, outside credential dirs). |
-| `SWIPEDECK_MEDIA_ROOTS` | `~/.orca`, `~/orca`, `~/Library/Application Support/orca`, OS `tmpdir()` | Allowed canonical directories for LIVE media delivery (platform path delimiter). |
+| `SWIPEDECK_MEDIA_ROOTS` | `~/.orca/bots`, `~/orca`, `~/Library/Application Support/orca`, OS `tmpdir()` | Allowed canonical directories for LIVE media and Bot reply attachment delivery (platform path delimiter). Under `~/.orca`, only `~/.orca/bots/<bot>/{memory,work,scratch,tmp,artifacts,outputs,deliverables}/**` and top-level `~/.orca/bots/<bot>/*.md` are permitted (never dot-segments, `.json`, `bot.json`, `~/.orca/config.json`, tokens, credentials, sessions, or DBs). |
 | `SWIPEDECK_ORCA_BIN` | `orca` on `PATH` | Explicit path to the Orca CLI executable. |
 | `SWIPEDECK_ORCA_FROM` | `swipedeck` | Sender handle passed via `--from` to `orca orchestration send`. Must match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`. |
 | `SWIPEDECK_ORCA_BOTS_DIR` | `~/.orca/bots` | Read-only directory scanned for per-bot `bot.json` avatar metadata. |
