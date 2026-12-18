@@ -23,6 +23,7 @@ import {
   sameOrder,
 } from "../shared/rail-recent";
 import { reduced } from "./motion";
+import { formatAgentLiveness } from "./liveness";
 import { installRailLongPress, pinGlyph, railPinMenuOpen } from "./rail-pins";
 import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
 import type { DeckState } from "./state";
@@ -306,7 +307,8 @@ export function renderLedBar(
   const pinCount = entries.filter((e) => isEntryPinned(e.bot.name)).length;
   const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, pinCount, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
     const m = resolveBotMotion(bot);
-    return [bot.name, isEntryPinned(bot.name), resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible, agentUnreadCount(unread, bot.name)];
+    const live = formatAgentLiveness(bot, state.fetchedAt);
+    return [bot.name, isEntryPinned(bot.name), resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible, agentUnreadCount(unread, bot.name), live?.liveness ?? "", live?.text ?? ""];
   })]);
   if (snapshot.key === key) { updateRailFade(); return; }
   snapshot.key = key;
@@ -395,6 +397,8 @@ export function renderLedBar(
     if (offline) b.dataset.offline = "true";
     if (temporarilyVisible) b.dataset.tempVisible = "true";
     if (pinned) b.dataset.pinned = "true";
+    const live = formatAgentLiveness(bot, state.fetchedAt);
+    if (live) b.dataset.liveness = live.liveness;
     if (unreadN > 0) {
       b.dataset.unread = "true";
       b.dataset.unreadCount = String(unreadN);
@@ -410,6 +414,7 @@ export function renderLedBar(
     if (unreadN > 0) statuses.push(t("chat.unreadRail", { n: unreadN }));
     if (bot.paused) statuses.push(t("rail.status.paused"));
     if (offline && n === 0) statuses.push(t("rail.status.offline"));
+    if (live) statuses.push(live.text);
     if (temporarilyVisible) statuses.push(t("rail.status.tempVisible"));
     if (pinned) statuses.push(t("rail.status.pinned"));
     const displayName = resolveAgentDisplayName(bot.name);
@@ -430,6 +435,14 @@ export function renderLedBar(
     else if (motion.kind === "worker") face.appendChild(workerOrbitSvg());
     else if (motion.kind === "both") face.appendChild(bothOrbitSvg());
     if (unreadN > 0) face.appendChild(createUnreadBubbleBadge());
+    if (live) {
+      const pip = document.createElement("span");
+      pip.className = "led-liveness";
+      pip.dataset.liveness = live.liveness;
+      pip.setAttribute("data-testid", `bot-liveness-${bot.name}`);
+      pip.setAttribute("aria-hidden", "true");
+      face.appendChild(pip);
+    }
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = displayName;

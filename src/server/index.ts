@@ -87,7 +87,11 @@ import {
 } from "./security";
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
+import { isValidBotName } from "../shared/bot-name";
+import type { InboxHealthResponse } from "../shared/agent-liveness";
+import { normalizeAgentKey } from "../shared/rail-prefs";
 import { isNotifyTargetId } from "../shared/notify";
+import { AgentActivityTracker } from "./agent-activity";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -349,6 +353,14 @@ export interface AppOptions {
   inboxChannelsPath?: string | null;
   /** Clock for inbox chat channel liveness (tests). */
   inboxChatNow?: () => number;
+  /** Persistent agent activity store path (default <dataDir>/agent-activity.json; null = memory only). */
+  agentActivityPath?: string | null;
+  /** Clock for agent activity liveness & throttled persistence (tests). */
+  agentActivityNow?: () => number;
+  /** Throttle interval for agent-activity.json writes in ms (default 60,000 ms; tests). */
+  agentActivityFlushIntervalMs?: number;
+  /** Active liveness threshold in ms (default AGENT_ACTIVE_WINDOW_MS = 15 min; tests). */
+  agentActivityWindowMs?: number;
   /** Cooldown between background Orca unread sync passes in ms (default 2500). */
   chatUnreadSyncCooldownMs?: number;
   /** Short TTL cache window for Orca bot chats list in ms (default 8000; 0 disables). */
@@ -448,6 +460,8 @@ export interface App {
   chatUnread: ChatUnreadService;
   /** Persistent inbox chat channel registry (null when inbox provider is off). */
   inboxChats: InboxChats | null;
+  /** Per-agent last-activity tracker for liveness and GET /api/inbox/health. */
+  agentActivity: AgentActivityTracker;
   /** Background notification hub (null in demo / LIVE off / no sender). */
   notifyHub: NotificationHub | null;
   /** Immediately invalidates server-side bot list & chat destination caches. */
@@ -797,6 +811,26 @@ export function createApp(opts: AppOptions = {}): App {
           : opts.inboxStorePath
             ? join(dirname(opts.inboxStorePath), "inbox-channels.json")
             : null;
+  const agentActivityNow = opts.agentActivityNow ?? Date.now;
+  const agentActivityPath =
+    demoMode || !liveEnabled
+      ? null
+      : opts.agentActivityPath !== undefined
+        ? opts.agentActivityPath
+        : opts.inboxStorePath === null
+          ? null
+          : history.path
+            ? join(dirname(history.path), "agent-activity.json")
+            : opts.inboxStorePath
+              ? join(dirname(opts.inboxStorePath), "agent-activity.json")
+              : undefined;
+  const agentActivity = new AgentActivityTracker({
+    path: agentActivityPath,
+    now: agentActivityNow,
+    flushIntervalMs: opts.agentActivityFlushIntervalMs,
+    activeWindowMs: opts.agentActivityWindowMs,
+    log,
+  });
   let eventsRef: EventHub | null = null;
   const inboxChats = inbox
     ? new InboxChats(inbox, messageLog, opts.inboxChatNow ?? Date.now, chatAttachments, {
@@ -805,16 +839,47 @@ export function createApp(opts: AppOptions = {}): App {
         onChannelChange: (reason) => {
           eventsRef?.publish({ type: "queue_changed", source: "inbox-chat", reason });
         },
+        onAgentActivity: (agent) => {
+          agentActivity.touch(agent);
+        },
       })
     : null;
   const agentChat = new AgentChat(messageLog, providerRegistry, orcaChats, inboxChats, withReceipt, chatAttachments);
+  const activityFallbacks = (): Array<{ agent: string; lastActiveAt: number }> => {
+    const out: Array<{ agent: string; lastActiveAt: number }> = [];
+    if (inbox) {
+      for (const a of inbox.list("all")) {
+        if (a.agent === "SWIPEDECK") continue;
+        out.push({ agent: a.agent, lastActiveAt: a.createdAt });
+      }
+    }
+    if (inboxChats) {
+      for (const row of inboxChats.latestPollByAgent()) {
+        out.push({ agent: row.agent, lastActiveAt: row.lastPollAt });
+      }
+    }
+    return out;
+  };
+  const activityFallbackMap = (): Map<string, number> => {
+    const map = new Map<string, number>();
+    for (const fb of activityFallbacks()) {
+      const k = normalizeAgentKey(fb.agent);
+      const prev = map.get(k);
+      if (prev === undefined || fb.lastActiveAt > prev) map.set(k, fb.lastActiveAt);
+    }
+    return map;
+  };
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
   const withExternalAgents = (bots: BotStatus[]) =>
-    enrichRailBots({
-      baseBots: withChats(withDeskStatus(bots)),
-      historyItems: providerRegistry.historyItems(Number.MAX_SAFE_INTEGER, undefined, "inbox"),
-      inboxAsks: inbox?.list("all"),
-    });
+    agentActivity.enrichBots(
+      enrichRailBots({
+        baseBots: withChats(withDeskStatus(bots)),
+        historyItems: providerRegistry.historyItems(Number.MAX_SAFE_INTEGER, undefined, "inbox"),
+        inboxAsks: inbox?.list("all"),
+      }),
+      activityFallbackMap(),
+      agentActivityNow(),
+    );
   const chatReadPath =
     demoMode || !liveEnabled
       ? null
@@ -1087,10 +1152,11 @@ export function createApp(opts: AppOptions = {}): App {
     const cards = q.cards.map((c) => annotateTerms(structuredClone(c), entries));
     const bots = avatars.decorate(backend === "sandbox" ? withChats(withDeskStatus(q.bots)) : withExternalAgents(q.bots));
     const botAvatars = avatars.infoMap([...bots.map((b) => b.name), ...cards.map((c) => c.botName)]);
+    const fetchedAt = opts.agentActivityNow ? Math.floor(agentActivityNow()) : Date.now();
     const body: QueueResponse =
       backend === "sandbox"
-        ? { mode, demoMode: true, cards, bots, botAvatars, railPrefs: railPrefs.get(), fetchedAt: Date.now(), errors: [] }
-        : { mode, cards, bots, botAvatars, railPrefs: railPrefs.get(), fetchedAt: Date.now(), errors: q.errors, awaitingBot: q.awaitingBot };
+        ? { mode, demoMode: true, cards, bots, botAvatars, railPrefs: railPrefs.get(), fetchedAt, errors: [] }
+        : { mode, cards, bots, botAvatars, railPrefs: railPrefs.get(), fetchedAt, errors: q.errors, awaitingBot: q.awaitingBot };
     return json(body);
   }
 
@@ -1141,6 +1207,20 @@ export function createApp(opts: AppOptions = {}): App {
     }
 
     const box = requireInbox();
+    if (path === "/api/inbox/health") {
+      if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+      const nowMs = Math.floor(agentActivityNow());
+      const healthBody: InboxHealthResponse = {
+        ok: true,
+        version: VERSION,
+        inboxPending: box.pendingCount,
+        serverTime: nowMs,
+        activeThresholdMs: agentActivity.activeWindowMs,
+        webhooks: { configured: 0, failing: 0 },
+        agents: agentActivity.snapshot(nowMs, activityFallbacks()),
+      };
+      return json(healthBody);
+    }
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
       const raw = await readJson<Record<string, unknown>>(req);
@@ -1148,6 +1228,7 @@ export function createApp(opts: AppOptions = {}): App {
         signal: req.signal,
         onWait: (ms) => server?.timeout?.(req, Math.ceil(ms / 1000) + 5),
       });
+      if (raw.action === "poll" && typeof raw.agent === "string") agentActivity.touch(raw.agent);
       if (raw.action === "reply") chatUnreadChanged("inbox_reply");
       return json(result);
     }
@@ -1249,6 +1330,7 @@ export function createApp(opts: AppOptions = {}): App {
           return json({ ok: false, code: e.code, error: e.message, gate: e.gate }, e.status);
         }
         const { ask, warnings, deduplicated } = created;
+        agentActivity.touch(ask.agent);
         if (deduplicated) {
           log(`[inbox] deduplicated ask #${ask.itemNumber} (${ask.status}) from ${sanitizeLogValue(ask.agent)}`);
           return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings, deduplicated: true }, 200);
@@ -1271,7 +1353,15 @@ export function createApp(opts: AppOptions = {}): App {
           throw new DispatchError("bad_order", "order must be newest or oldest");
         }
         const order = orderParam ?? "newest";
-        return json({ ok: true, asks: box.query({ status: status as InboxListStatus, session, agent, limit, order }) });
+        const asks = box.query({ status: status as InboxListStatus, session, agent, limit, order });
+        if (agent) {
+          const trimmedAgent = agent.trim();
+          const norm = normalizeAgentKey(trimmedAgent);
+          const exactAsk = asks.find((a) => normalizeAgentKey(a.agent) === norm);
+          if (exactAsk) agentActivity.touch(exactAsk.agent);
+          else if (isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
+        }
+        return json({ ok: true, asks });
       }
       return fail(405, "method", "method not allowed");
     }
@@ -1289,19 +1379,25 @@ export function createApp(opts: AppOptions = {}): App {
       const timeoutMs = parseWaitTimeout(url.searchParams.get("timeoutMs"));
       // Bun closes idle connections after 10 s by default; give this long-poll its own bounded window.
       server?.timeout?.(req, Math.ceil(timeoutMs / 1000) + 5);
+      const existing = box.get(id);
+      if (existing) agentActivity.touch(existing.agent);
       const r = await box.waitForResolution(id, timeoutMs, req.signal);
       if (!r) return fail(404, "not_found", "unknown ask id");
+      agentActivity.touch(r.ask.agent);
       return json(r);
     }
     if (method === "GET") {
       const ask = box.get(id);
-      return ask ? json({ ok: true, ask }) : fail(404, "not_found", "unknown ask id");
+      if (!ask) return fail(404, "not_found", "unknown ask id");
+      agentActivity.touch(ask.agent);
+      return json({ ok: true, ask });
     }
     if (method === "DELETE") {
       const reason = url.searchParams.get("reason");
       if (reason !== null && reason !== "expired") return fail(400, "bad_reason", 'reason must be "expired" (or omitted)');
       const ask = box.cancel(id, reason === "expired" ? { reason: "expired" } : {});
       if (!ask) return fail(404, "not_found", "unknown ask id");
+      agentActivity.touch(ask.agent);
       log(`[inbox] cancel #${ask.itemNumber} -> ${ask.status}`);
       return json({ ok: true, ask });
     }
@@ -1887,7 +1983,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, notifyHub, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, notifyHub, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -1909,6 +2005,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     server.stop = async (force) => {
       app.chatUnread.dispose();
       app.inboxChats?.dispose();
+      app.agentActivity.dispose();
       await stopServer(force);
     };
     Object.defineProperty(server, Symbol.dispose, {
@@ -1917,6 +2014,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
       value() {
         app.chatUnread.dispose();
         app.inboxChats?.dispose();
+        app.agentActivity.dispose();
         disposeServer();
       },
     });

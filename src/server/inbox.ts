@@ -1799,6 +1799,14 @@ export function mergeBots(orca: BotStatus[], inbox: BotStatus[]): BotStatus[] {
         same.workerCount = count;
         same.workers = mergedWorkers;
       }
+      if (typeof ib.lastActiveAt === "number" && Number.isFinite(ib.lastActiveAt) && ib.lastActiveAt > 0) {
+        same.lastActiveAt =
+          typeof same.lastActiveAt === "number" && Number.isFinite(same.lastActiveAt)
+            ? Math.max(same.lastActiveAt, ib.lastActiveAt)
+            : ib.lastActiveAt;
+      }
+      if (ib.liveness === "active") same.liveness = "active";
+      else if (same.liveness === undefined && ib.liveness !== undefined) same.liveness = ib.liveness;
       if (same.needsYou > 0) same.led = "needs-you";
       else if (!same.paused && (same.inProgress > 0 || same.selfWorking === true || (same.workerCount ?? 0) > 0)) same.led = "in-progress";
     } else {

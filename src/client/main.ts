@@ -2081,13 +2081,13 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(warm, { timeout: 1500 });
       else window.setTimeout(warm, 350);
       uiByCard.clear();
-      state.load(data.cards, data.bots, "live", data.errors);
+      state.load(data.cards, data.bots, "live", data.errors, data.fetchedAt);
     } else {
       const viewing = fs.isOpen ? state.current()?.id : undefined;
       const pending = undoQ.pendingCardIds();
       // A list that left before an answer was confirmed may still carry that card: never resurrect it.
       const hidden = new Set([...pending, ...sentGuard.hiddenFor(read, data.cards)]);
-      const delta = state.sync(data.cards, data.bots, "live", data.errors, hidden);
+      const delta = state.sync(data.cards, data.bots, "live", data.errors, hidden, data.fetchedAt);
       added = delta.added;
       // Keep per-card UI (step, picks, note, draft, codeOpen) for cards still queued or inside the undo window.
       // Never drop the owner's words: a card locked in an open sheet, or one holding an unsent draft,

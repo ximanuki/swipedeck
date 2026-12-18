@@ -29,6 +29,7 @@ import {
 } from "./avatars";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
+import { formatAgentLiveness } from "./liveness";
 import { pinGlyph } from "./rail-pins";
 import type { DeckState } from "./state";
 
@@ -747,6 +748,8 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
         e.pinned,
         e.temporarilyVisible,
         e.offline,
+        formatAgentLiveness(e.bot, deps.state.fetchedAt)?.liveness ?? "",
+        formatAgentLiveness(e.bot, deps.state.fetchedAt)?.text ?? "",
       ]),
     ]);
     if (renderKey === lastRenderKey) return;
@@ -832,6 +835,20 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
         offEl.className = "rp-sub";
         offEl.textContent = t("rail.status.offline");
         meta.appendChild(offEl);
+      }
+      const live = formatAgentLiveness(bot, deps.state.fetchedAt);
+      if (live) {
+        const liveEl = document.createElement("span");
+        liveEl.className = "rp-liveness";
+        liveEl.dataset.liveness = live.liveness;
+        liveEl.setAttribute("data-testid", `rail-pref-liveness-${bot.name}`);
+        const liveDot = document.createElement("span");
+        liveDot.className = "rp-liveness-dot";
+        liveDot.setAttribute("aria-hidden", "true");
+        const liveText = document.createElement("span");
+        liveText.textContent = live.text;
+        liveEl.append(liveDot, liveText);
+        meta.appendChild(liveEl);
       }
       if (meta.childElementCount > 0) textWrap.appendChild(meta);
 

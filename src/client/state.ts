@@ -53,12 +53,15 @@ export class DeckState {
   maxCombo = 0;
   processed = 0;
   errors: string[] = [];
+  /** Server-reported epoch ms from the latest queue load/sync (0 when unset). */
+  fetchedAt = 0;
 
-  load(cards: Card[], bots: BotStatus[], mode: RunMode, errors: string[] = []): void {
+  load(cards: Card[], bots: BotStatus[], mode: RunMode, errors: string[] = [], fetchedAt?: number): void {
     this.cards = cards.slice();
     this.bots = bots.slice();
     this.mode = mode;
     this.errors = errors;
+    if (typeof fetchedAt === "number" && Number.isFinite(fetchedAt) && fetchedAt > 0) this.fetchedAt = fetchedAt;
     this.activeCardId = null;
     this.history = [];
     this.combo = 0;
@@ -79,6 +82,7 @@ export class DeckState {
     mode: RunMode,
     errors: string[] = [],
     pendingCardIds?: ReadonlySet<string>,
+    fetchedAt?: number,
   ): { added: Card[]; removedIds: string[]; activeLeft: string | null } {
     const incoming = pendingCardIds?.size ? cards.filter((c) => !pendingCardIds.has(c.id)) : cards.slice();
     const before = new Set(this.cards.map((c) => c.id));
@@ -91,6 +95,7 @@ export class DeckState {
     this.bots = bots.slice();
     this.mode = mode;
     this.errors = errors;
+    if (typeof fetchedAt === "number" && Number.isFinite(fetchedAt) && fetchedAt > 0) this.fetchedAt = fetchedAt;
     if (this.filterBot && !bots.some((b) => b.name === this.filterBot) && !incoming.some((c) => c.botName === this.filterBot)) this.filterBot = null;
     const vis = this.visible();
     const keep = activeBefore ?? this.activeCardId;

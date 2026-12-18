@@ -953,6 +953,36 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
   - **旧クライアント互換**：`since`・`waitMs` を省略した呼び出し（既存 stdio ブリッジ等）は従来どおり未確認の `queued` メッセージを即時最大 50 件返します。
 - **重複防止と分離**：メッセージは `id` で重複排除され、返信は `requestId` による冪等制御（異なる内容での再利用は `409 request_id_conflict`）で 1 通のみ記録されます。カードの回答や他会話とは完全に分離されます。
 
+### 4.4 エージェント向けヘルス確認と生存表示（`GET /api/inbox/health` — Bearer 認証）
+
+エージェントが `ask_owner` を送る前に SWIPEDECK の稼働状態と待機中カード件数、および各エージェントの活動状況を確認するための専用エンドポイントです。既存のオーナー・運用向け `GET /api/health` は変更していません。
+
+```bash
+curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
+# -> 200 {
+#   "ok": true,
+#   "version": "0.1.0",
+#   "inboxPending": 1,
+#   "serverTime": 1766000000000,
+#   "activeThresholdMs": 900000,
+#   "webhooks": { "configured": 0, "failing": 0 },
+#   "agents": [
+#     { "agent": "BuildBot", "lastActiveAt": 1765999940000, "liveness": "active", "idleForMs": 60000 }
+#   ]
+# }
+```
+
+- **認証と防御**：`/api/inbox/*` と同じ Host 許可リスト＋定数時間 `Authorization: Bearer <INBOX_TOKEN>` ガードの内側で提供します（未認証・トークン不一致は `401 unauthorized`、許可外 Host は `403 bad_host`、Inbox 無効時は `403 inbox_disabled`、GET 以外は `405 method`）。待ち受けは引き続き `127.0.0.1` のままです。
+- **応答の機密分離**：応答 JSON にはトークン・ローカルファイルパス・ホスト名・IP アドレス・秘密情報・カード／メッセージ本文を一切含めません。
+- **活動時刻の記録と判定しきい値**：
+  - 対象イベント：カード作成（`POST /api/inbox/asks` / MCP `ask_owner`）、回答取得・待機・一覧・取り下げ（`GET /api/inbox/asks/:id`・`/wait`・`?agent=`・`DELETE` / MCP `get_answer`・`list_asks`・`cancel_ask`）、チャット（`POST /api/inbox/chat` の `poll`・`reply`）。
+  - 判定しきい値（`AGENT_ACTIVE_WINDOW_MS`）：最終活動時刻から **15 分以内（900,000 ms 以下）** を `"active"`（最近活動）、**15 分超** を `"idle"`（しばらく動きなし）として分類します。同じ判定はオーナー画面の Bot レール・チャットヘッダー・設定一覧および `GET /api/bots` の任意フィールド（`lastActiveAt` / `liveness`）にも反映されます。
+  - 保存方式：活動時刻はメモリ上で更新し、**60 秒に 1 回（スロットル）およびサーバー終了時（`dispose()`）** にのみ `<dataDir>/agent-activity.json`（`0600`・一時ファイル経由の原子的置換・シンボリックリンク拒否）へ保存します。破損 JSON を検出した場合は退避して空状態から安全に起動します。
+- **共通トークン期間中の注意**：エージェントごとの個別トークン（U7）が導入されるまでの間は全エージェント共通の Bearer トークンを使用しているため、`agent` 名は呼び出し側の自己申告に基づきます。
+- **元に戻す手順（ロールバック）**：
+  - 旧クライアントは `GET /api/inbox/health` や `/api/bots` の任意フィールド（`lastActiveAt` / `liveness`）を呼ばなくても従来どおり動作します。
+  - 記録済みの活動履歴をリセットしたい場合は、サーバー停止後に `<dataDir>/agent-activity.json` を削除して再起動してください（既存のカード・履歴・チャット登録には影響しません）。機能自体を戻す場合は本変更のコミットを `git revert` して `bun run build` を再実行すれば完全に元へ戻せます。
+
 ---
 
 ## 5. QR 接続・macOS 自動常駐・実行許可フックブリッジ

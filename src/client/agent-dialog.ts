@@ -42,6 +42,7 @@ import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
+import { formatAgentLiveness } from "./liveness";
 import { renderMarkdownBlock } from "./markdown";
 import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 import { recentReplyView, settleRecentFold } from "./recent-reply";
@@ -307,6 +308,8 @@ export function initAgentDialog(d: DialogOptions) {
   let paintHeld = false;
   const syncBadge = $("agentSyncBadge");
   const syncLabel = $("agentSyncLabel");
+  const livenessEl = document.getElementById("agentLiveness");
+  const livenessText = document.getElementById("agentLivenessText");
   let origin: ChatQuery | undefined;
   let data: AgentThread | undefined;
   let history = false;
@@ -669,6 +672,19 @@ export function initAgentDialog(d: DialogOptions) {
         : disconnectedInbox
           ? t("chat.disconnected")
           : t("chat.activity");
+    if (livenessEl && livenessText) {
+      const bot = d.state.bots.find((b) => b.name === origin!.agent);
+      const live = formatAgentLiveness(bot, d.state.fetchedAt);
+      if (live) {
+        livenessEl.hidden = false;
+        livenessEl.dataset.liveness = live.liveness;
+        livenessText.textContent = live.text;
+      } else {
+        livenessEl.hidden = true;
+        delete livenessEl.dataset.liveness;
+        livenessText.textContent = "";
+      }
+    }
     syncWorkerBar();
   };
   const failedHandlers: FailedBubbleHandlers = {
