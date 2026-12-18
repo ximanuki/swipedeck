@@ -20390,12 +20390,12 @@ html[data-mode="light"] #settingsSheet .ns-preview-btn:not([aria-checked="true"]
 
 #settingsSheet .ns-seg {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.38fr) repeat(3, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   min-width: 0;
-  border-radius: calc(11px * var(--corner-k, 1));
-  corner-shape: var(--corner-curve, round);
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
   border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
   background: color-mix(in srgb, var(--panel-ink) 5%, transparent);
 }
@@ -20410,16 +20410,21 @@ html[data-mode="light"] #settingsSheet .ns-preview-btn:not([aria-checked="true"]
   justify-content: center;
   min-height: 44px;
   min-width: 44px;
-  padding: 8px 6px;
+  padding: 8px 10px;
   border: 0;
-  border-radius: calc(8px * var(--corner-k, 1));
-  corner-shape: var(--corner-curve, round);
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
   background: transparent;
   color: var(--panel-ink);
   font: 500 13px/1.25 var(--panel-type);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+#settingsSheet .ns-seg-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 #settingsSheet .ns-seg-btn[aria-checked="true"] {
@@ -20531,7 +20536,7 @@ html[data-mode="light"] #settingsSheet .ns-preview-btn:not([aria-checked="true"]
   }
   #settingsSheet .ns-seg-btn {
     font-size: 12px;
-    padding-inline: 4px;
+    padding-inline: 6px;
   }
 }
 
@@ -20545,6 +20550,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
   .st-switch-knob,
   .ns-seg,
   .ns-seg-btn,
+  .ns-seg-btn:focus-visible,
   .ns-chip,
   .ns-status
 ) {

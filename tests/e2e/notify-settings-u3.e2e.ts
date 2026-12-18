@@ -153,9 +153,12 @@ interface AuditResult {
   smallTargets: Array<{ label: string; w: number; h: number }>;
   badTapHighlights: string[];
   nonZeroRadii: Array<{ sel: string; radius: string }>;
+  badPillRadii: Array<{ sel: string; radius: string; minHalfH: number }>;
+  segTextClipped: Array<{ sel: string; scrollW: number; clientW: number }>;
   lowTextContrasts: Array<{ text: string; ratio: number }>;
   lowUiContrasts: Array<{ sel: string; ratio: number }>;
   previewFocusClipped: string | null;
+  segFocusClipped: string | null;
 }
 
 async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
@@ -236,6 +239,8 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
     }
 
     const nonZeroRadii: Array<{ sel: string; radius: string }> = [];
+    const badPillRadii: Array<{ sel: string; radius: string; minHalfH: number }> = [];
+    const segTextClipped: Array<{ sel: string; scrollW: number; clientW: number }> = [];
     if (square) {
       const checkEls = [
         panel,
@@ -244,6 +249,27 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
       for (const el of checkEls) {
         const rad = getComputedStyle(el).borderRadius;
         if (rad !== "0px") nonZeroRadii.push({ sel: el.id || el.className, radius: rad });
+      }
+    } else {
+      const pillEls = [...panel.querySelectorAll<HTMLElement>(".ns-seg, .ns-seg-btn")].filter(
+        (el) => el.offsetParent !== null && el.getBoundingClientRect().height > 0,
+      );
+      for (const el of pillEls) {
+        const cs = getComputedStyle(el);
+        const h = el.getBoundingClientRect().height;
+        const minHalfH = Math.floor(h / 2);
+        const radii = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map(
+          (v) => parseFloat(v) || 0,
+        );
+        if (radii.some((r) => r < minHalfH)) {
+          badPillRadii.push({ sel: el.id || el.textContent?.trim() || el.className, radius: cs.borderRadius, minHalfH });
+        }
+      }
+    }
+    for (const segBtn of panel.querySelectorAll<HTMLButtonElement>(".ns-seg-btn")) {
+      if (segBtn.offsetParent === null) continue;
+      if (segBtn.scrollWidth > segBtn.clientWidth + 1) {
+        segTextClipped.push({ sel: segBtn.textContent?.trim() || segBtn.className, scrollW: segBtn.scrollWidth, clientW: segBtn.clientWidth });
       }
     }
 
@@ -341,6 +367,36 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
       previewBtn.blur();
     }
 
+    // Verify active .ns-seg-btn:focus-visible stays unclipped inside .st-list and preserves 0px on square themes
+    let segFocusClipped: string | null = null;
+    const activeSegBtn = panel.querySelector<HTMLButtonElement>('#notifyBatchSeg .ns-seg-btn[aria-checked="true"]');
+    if (activeSegBtn && activeSegBtn.offsetParent !== null) {
+      activeSegBtn.focus();
+      const cs = getComputedStyle(activeSegBtn);
+      const list = activeSegBtn.closest<HTMLElement>(".st-list");
+      const outlineWidth = parseFloat(cs.outlineWidth) || 0;
+      const outlineOffset = parseFloat(cs.outlineOffset) || 0;
+      if (!activeSegBtn.matches(":focus-visible") || outlineWidth < 1.5 || cs.outlineStyle === "none") {
+        segFocusClipped = `no-focus-visible(match=${activeSegBtn.matches(":focus-visible")},w=${cs.outlineWidth},style=${cs.outlineStyle})`;
+      } else if (list && getComputedStyle(list).overflow === "hidden") {
+        const btnR = activeSegBtn.getBoundingClientRect();
+        const listR = list.getBoundingClientRect();
+        const outerExpand = outlineWidth + outlineOffset;
+        if (
+          btnR.top - outerExpand < listR.top - 0.5 ||
+          btnR.bottom + outerExpand > listR.bottom + 0.5 ||
+          btnR.left - outerExpand < listR.left - 0.5 ||
+          btnR.right + outerExpand > listR.right + 0.5
+        ) {
+          segFocusClipped = `clipped(w=${outlineWidth},off=${outlineOffset})`;
+        }
+      }
+      if (square && cs.borderRadius !== "0px") {
+        nonZeroRadii.push({ sel: "ns-seg-btn:focus", radius: cs.borderRadius });
+      }
+      activeSegBtn.blur();
+    }
+
     return {
       pageOverflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
       bodyOverflowX: Math.max(0, body.scrollWidth - body.clientWidth),
@@ -348,9 +404,12 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
       smallTargets,
       badTapHighlights,
       nonZeroRadii,
+      badPillRadii,
+      segTextClipped,
       lowTextContrasts,
       lowUiContrasts,
       previewFocusClipped,
+      segFocusClipped,
     };
   }, isSquare);
 }
@@ -527,9 +586,12 @@ try {
     assert.deepEqual(defAudit.smallTargets, [], `${theme.tag} default smallTargets=${JSON.stringify(defAudit.smallTargets)}`);
     assert.deepEqual(defAudit.badTapHighlights, [], `${theme.tag} default badTapHighlights=${JSON.stringify(defAudit.badTapHighlights)}`);
     assert.deepEqual(defAudit.nonZeroRadii, [], `${theme.tag} default nonZeroRadii=${JSON.stringify(defAudit.nonZeroRadii)}`);
+    assert.deepEqual(defAudit.badPillRadii, [], `${theme.tag} default badPillRadii=${JSON.stringify(defAudit.badPillRadii)}`);
+    assert.deepEqual(defAudit.segTextClipped, [], `${theme.tag} default segTextClipped=${JSON.stringify(defAudit.segTextClipped)}`);
     assert.deepEqual(defAudit.lowTextContrasts, [], `${theme.tag} default lowTextContrasts=${JSON.stringify(defAudit.lowTextContrasts)}`);
     assert.deepEqual(defAudit.lowUiContrasts, [], `${theme.tag} default lowUiContrasts=${JSON.stringify(defAudit.lowUiContrasts)}`);
     assert.equal(defAudit.previewFocusClipped, null, `${theme.tag} default previewFocusClipped=${defAudit.previewFocusClipped}`);
+    assert.equal(defAudit.segFocusClipped, null, `${theme.tag} default segFocusClipped=${defAudit.segFocusClipped}`);
 
     if (SHOOT && SHOT_THEMES.has(theme.tag)) {
       await page.screenshot({ path: join(SHOTS_DIR, `${theme.tag}-1-default.png`), animations: "disabled" });
@@ -539,6 +601,12 @@ try {
       await page.locator("#notifyPreviewToggle").focus();
       await page.waitForTimeout(80);
       await page.screenshot({ path: join(SHOTS_DIR, `${theme.tag}-3-preview-focus.png`), animations: "disabled" });
+    }
+    if (SHOOT && (theme.tag === "standard-dark" || theme.tag === "terminal")) {
+      await page.keyboard.press("Tab");
+      await page.locator('#notifyBatchSeg .ns-seg-btn[aria-checked="true"]').focus();
+      await page.waitForTimeout(80);
+      await page.screenshot({ path: join(SHOTS_DIR, `${theme.tag}-4-seg-focus.png`), animations: "disabled" });
     }
     await ctx.close();
   }
@@ -558,9 +626,12 @@ try {
     assert.deepEqual(actAudit.smallTargets, [], `${theme.tag} active smallTargets=${JSON.stringify(actAudit.smallTargets)}`);
     assert.deepEqual(actAudit.badTapHighlights, [], `${theme.tag} active badTapHighlights=${JSON.stringify(actAudit.badTapHighlights)}`);
     assert.deepEqual(actAudit.nonZeroRadii, [], `${theme.tag} active nonZeroRadii=${JSON.stringify(actAudit.nonZeroRadii)}`);
+    assert.deepEqual(actAudit.badPillRadii, [], `${theme.tag} active badPillRadii=${JSON.stringify(actAudit.badPillRadii)}`);
+    assert.deepEqual(actAudit.segTextClipped, [], `${theme.tag} active segTextClipped=${JSON.stringify(actAudit.segTextClipped)}`);
     assert.deepEqual(actAudit.lowTextContrasts, [], `${theme.tag} active lowTextContrasts=${JSON.stringify(actAudit.lowTextContrasts)}`);
     assert.deepEqual(actAudit.lowUiContrasts, [], `${theme.tag} active lowUiContrasts=${JSON.stringify(actAudit.lowUiContrasts)}`);
     assert.equal(actAudit.previewFocusClipped, null, `${theme.tag} active previewFocusClipped=${actAudit.previewFocusClipped}`);
+    assert.equal(actAudit.segFocusClipped, null, `${theme.tag} active segFocusClipped=${actAudit.segFocusClipped}`);
 
     if (SHOOT && SHOT_THEMES.has(theme.tag)) {
       await page.screenshot({ path: join(SHOTS_DIR, `${theme.tag}-2-active.png`), animations: "disabled" });
@@ -585,6 +656,8 @@ try {
     await frameNotifyPanel(pageNL);
     const nlAudit = await auditTheme(pageNL, false);
     assert.equal(nlAudit.pageOverflowX, 0, "360 light overflow");
+    assert.deepEqual(nlAudit.badPillRadii, [], `360 light badPillRadii=${JSON.stringify(nlAudit.badPillRadii)}`);
+    assert.deepEqual(nlAudit.segTextClipped, [], `360 light segTextClipped=${JSON.stringify(nlAudit.segTextClipped)}`);
     assert.deepEqual(nlAudit.lowUiContrasts, [], `360 light lowUiContrasts=${JSON.stringify(nlAudit.lowUiContrasts)}`);
     await pageNL.screenshot({ path: join(SHOTS_DIR, "narrow-360-standard-light-default.png"), animations: "disabled" });
     await ctxNarrowLight.close();
@@ -605,6 +678,8 @@ try {
     await frameNotifyPanel(pageND, true);
     const ndAudit = await auditTheme(pageND, false);
     assert.equal(ndAudit.pageOverflowX, 0, "360 dark overflow");
+    assert.deepEqual(ndAudit.badPillRadii, [], `360 dark badPillRadii=${JSON.stringify(ndAudit.badPillRadii)}`);
+    assert.deepEqual(ndAudit.segTextClipped, [], `360 dark segTextClipped=${JSON.stringify(ndAudit.segTextClipped)}`);
     await pageND.screenshot({ path: join(SHOTS_DIR, "narrow-360-standard-dark-active.png"), animations: "disabled" });
     await ctxNarrowDark.close();
 
