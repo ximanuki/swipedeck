@@ -1,34 +1,7 @@
 /* Item #406 polish, shared by the agent chat (#agentDialog .is-md) and the card original / reader /
-   history detail (same renderer): scroll-edge fades, GFM task boxes and the <details> fold.
-   Marks use currentColor or the accent, so they keep the text's contrast on all 16 variants. */
-
-/* Fade the side of a code block or table that still has more to scroll to (markdown.ts sets
-   data-overflow on the frame). The mask sits on the scroller, so the frame's border stays whole. */
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="end"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 2.4em);
-  mask-image: linear-gradient(to left, transparent, #000 2.4em);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="start"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em);
-  mask-image: linear-gradient(to right, transparent, #000 2.4em);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="both"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
-}
-
-/* Tables: once the header row is measured (data-head), its tint is a band on the frame rather than
-   on the cells, so the edge fade above dims only words and the band runs to the frame's edge. */
-#agentDialog .is-md .md-table-frame[data-head] {
-  background: linear-gradient(var(--md-tint), var(--md-tint)) top / 100% var(--md-head) no-repeat;
-}
-:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] {
-  --md-head-tint: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
-  background: linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat, var(--sheet-bg);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
-  background: none;
-}
+   history detail (same renderer): GFM task boxes, <details> folds, image marks, and footnotes.
+   Scroll-edge fades and table header/row rule bands live in 72-scrollbars-edge-fade.css.
+   Marks use currentColor or the accent, so they keep the text's contrast on all 26 themes. */
 
 /* GFM task list: a checkbox look in the bullet's place (no bullet). It hangs in the list gutter,
    so wrapped lines still line up with the first. Checked = filled with the check cut out. */

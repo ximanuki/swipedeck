@@ -43,7 +43,7 @@ body:has(#designMenu[open]) #settingsBackdrop { visibility:hidden; }
   color:var(--panel-ink); border:1px solid var(--panel-line); box-shadow:var(--panel-float);
   font-family:var(--panel-type); letter-spacing:0;
   border-radius:var(--panel-cap); corner-shape:var(--corner-curve);
-  scrollbar-width:thin; outline:none;
+  scrollbar-width:none; outline:none;
 }
 #settingsSheet {
   width:min(100%,540px); max-height:min(86dvh,850px); gap:0; padding:0; overflow:hidden;
@@ -72,7 +72,7 @@ body:has(#designMenu[open]) #settingsBackdrop { visibility:hidden; }
 .st-sections { display:none; }
 #settingsSheet .st-body {
   flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; align-items:stretch;
-  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin;
+  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;
   padding:0 18px calc(22px + var(--sab)); gap:25px; scroll-padding-block:12px;
 }
 .prefs-section { display:flex; flex-direction:column; gap:8px; min-width:0; flex:none; }
@@ -150,7 +150,7 @@ html[data-design] #settingsSheet .color-tools { display:none; }
   .st-sections {
     width:208px; background:color-mix(in srgb, var(--panel-ink) 3%,transparent); flex:none;
     padding:78px 13px 18px; border-right:1px solid var(--panel-line); display:flex; flex-direction:column; gap:5px;
-    overflow-y:auto; min-height:0; scrollbar-width:thin;
+    overflow-y:auto; min-height:0; scrollbar-width:none;
   }
   .st-sections button {
     display:flex; gap:12px; align-items:center; text-align:left; color:var(--panel-sub);

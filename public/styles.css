@@ -758,8 +758,7 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
 }
 /* When the body scrolls, its last rows fade out, so it reads as "more below" (the thin scrollbar alone
    is hidden on phones); the fade goes as the end is reached. */
@@ -773,11 +772,7 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
     animation-duration: auto;
   }
 }
-.card[data-overflow="true"] .card-scroll::-webkit-scrollbar { width: 4px; }
-.card[data-overflow="true"] .card-scroll::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 999px;
-}
+.card[data-overflow="true"] .card-scroll::-webkit-scrollbar { display: none; }
 
 /* Card Meta Header */
 .card-head {
@@ -2824,8 +2819,7 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   line-height: 1.45;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -3535,14 +3529,9 @@ html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-over] {
   overscroll-behavior-y: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
 }
-.queue-zero::-webkit-scrollbar { width: 4px; }
-.queue-zero::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 999px;
-}
+.queue-zero::-webkit-scrollbar { display: none; }
 .qz-inner {
   display: flex;
   flex-direction: column;
@@ -4128,15 +4117,13 @@ body.fs-open .app { visibility: hidden; }
   100% { opacity: 0; transform: translate(var(--tx), var(--ty)) rotate(var(--rot)) scale(0.4); }
 }
 /* =========================================================================
-   DESKTOP POINTER MEDIA STRIP SCROLLBAR & GRAB CURSOR
+   DESKTOP POINTER MEDIA STRIP GRAB CURSOR (scrollbars hidden everywhere)
    ========================================================================= */
 @media (hover: hover) and (pointer: fine) {
   .card-media-strip,
   .fs-strip {
     cursor: grab;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
-    padding-bottom: 5px;
+    scrollbar-width: none;
   }
   .card-media-strip.is-dragging,
   .fs-strip.is-dragging {
@@ -4144,20 +4131,7 @@ body.fs-open .app { visibility: hidden; }
   }
   .card-media-strip::-webkit-scrollbar,
   .fs-strip::-webkit-scrollbar {
-    display: block;
-    height: 4px;
-  }
-  .card-media-strip::-webkit-scrollbar-track,
-  .fs-strip::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .card-media-strip::-webkit-scrollbar-thumb,
-  .fs-strip::-webkit-scrollbar-thumb {
-    background: var(--border-strong);
-    border-radius: 999px;
-  }
-  .fs-strip::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.3);
+    display: none;
   }
 }
 
@@ -5611,7 +5585,7 @@ html[data-scheme="ink"] .ledbar[data-demo] .led[data-led="needs-you"] .led-face:
 .navigator .nav-scopes { border-bottom: 1px solid var(--border); margin: 12px 0; padding: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .navigator .nav-scopes button { font-family: var(--font-sans); min-height: 42px; border-radius: 0; }
 .nav-heading h2 { font-size: 24px; }
-.nav-items { flex: 1; margin-inline: -12px; padding-inline: 3px; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; overscroll-behavior: contain; }
+.nav-items { flex: 1; margin-inline: -12px; padding-inline: 3px; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
 .nav-wake { flex: none; font-size: 12px; }
 .nav-empty { display: block; font-size: 14px; line-height: 1.65; color: var(--ink-muted); padding: 28px 10px; text-align: center; }
 .pending-more:disabled { pointer-events: none; }
@@ -6697,7 +6671,7 @@ html[data-design] .sp-state { font-weight: 500; }
   .app .card-head .pill-act[aria-expanded="true"] { background: var(--active-surface); }
   .app .card-head .pill-act { cursor: pointer; }
   .spotlight { left: calc(50% + (var(--rail) - var(--reader-width, 0px)) / 2); }
-  .queue-rail .nav-items, .reader .orig-body { scrollbar-width: thin; }
+  .queue-rail .nav-items, .reader .orig-body { scrollbar-width: none; }
 }
 @media (min-width:1200px) {
   body:has(.has-reader) {
@@ -7350,7 +7324,7 @@ body[data-user-motion="quiet"] { --motion-time: 150ms; --motion-depth: 1; --moti
 }
 /* Editor: keep Save reachable as settings expand. */
 .theme-editor .te-inner { display: flex; flex-direction: column; max-height: min(80dvh,672px); }
-.te-controls { overflow-y: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: thin; padding-inline: 3px; }
+.te-controls { overflow-y: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: none; padding-inline: 3px; }
 .te-inner .te-actions, .te-inner header { flex: none; }
 .te-group { border-bottom: 1px solid var(--border); padding: 3px 0; }
 .te-group:last-of-type { border-bottom: 0; }
@@ -7760,7 +7734,7 @@ body:has(#designMenu[open]) #settingsBackdrop { visibility:hidden; }
   color:var(--panel-ink); border:1px solid var(--panel-line); box-shadow:var(--panel-float);
   font-family:var(--panel-type); letter-spacing:0;
   border-radius:var(--panel-cap); corner-shape:var(--corner-curve);
-  scrollbar-width:thin; outline:none;
+  scrollbar-width:none; outline:none;
 }
 #settingsSheet {
   width:min(100%,540px); max-height:min(86dvh,850px); gap:0; padding:0; overflow:hidden;
@@ -7789,7 +7763,7 @@ body:has(#designMenu[open]) #settingsBackdrop { visibility:hidden; }
 .st-sections { display:none; }
 #settingsSheet .st-body {
   flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; align-items:stretch;
-  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin;
+  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;
   padding:0 18px calc(22px + var(--sab)); gap:25px; scroll-padding-block:12px;
 }
 .prefs-section { display:flex; flex-direction:column; gap:8px; min-width:0; flex:none; }
@@ -7867,7 +7841,7 @@ html[data-design] #settingsSheet .color-tools { display:none; }
   .st-sections {
     width:208px; background:color-mix(in srgb, var(--panel-ink) 3%,transparent); flex:none;
     padding:78px 13px 18px; border-right:1px solid var(--panel-line); display:flex; flex-direction:column; gap:5px;
-    overflow-y:auto; min-height:0; scrollbar-width:thin;
+    overflow-y:auto; min-height:0; scrollbar-width:none;
   }
   .st-sections button {
     display:flex; gap:12px; align-items:center; text-align:left; color:var(--panel-sub);
@@ -7940,7 +7914,7 @@ html[data-design=bloom] body:not([data-variant]) #origBackdrop > #origSheet { ba
 #designMenu header { padding:20px 22px 12px 28px; }
 #designMenu #designChoices {
   overflow:auto; overscroll-behavior:contain; min-height:0;
-  padding:12px 20px 26px; grid-template-columns:repeat(7,minmax(0,1fr)); gap:10px 5px; scrollbar-width:thin;
+  padding:12px 20px 26px; grid-template-columns:repeat(7,minmax(0,1fr)); gap:10px 5px; scrollbar-width:none;
 }
 #designMenu #designChoices button {
   min-height:96px; display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
@@ -7992,7 +7966,7 @@ html[data-design=bloom] body:not([data-variant]) #origBackdrop > #origSheet { ba
   color:var(--panel-sub); border-bottom:2px solid transparent;
 }
 #themeEditor .studio-bar button[aria-selected=true] { color:var(--panel-ink); border-color:var(--panel-active); font-weight:580; }
-#themeEditor .te-controls { padding:11px 20px; min-height:0; scrollbar-width:thin; }
+#themeEditor .te-controls { padding:11px 20px; min-height:0; scrollbar-width:none; }
 #themeEditor .te-mini {
   border:0; padding:18px 0; margin:0 0 14px; border-radius:var(--panel-radius); gap:10px;
   box-shadow: inset 0 0 0 .8px var(--panel-line);
@@ -8095,9 +8069,8 @@ html body #app :is(#card,#cardUnder) .cc-hint { font-size:calc(12px * var(--font
 html body #app :is(#card,#cardUnder) .bot-chip { font-size:calc(13px * var(--font-scale)); }
 html body #app :is(#card,#cardUnder) .evidence-toggle { font-size:var(--fs-small); }
 html body #app :is(#card,#cardUnder) .card-head .item-no { font-size:12px; }
-html body #app :is(#card,#cardUnder) .card-scroll .card-media-strip { scrollbar-width:thin; }
-html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar { height:3px; }
-html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar-thumb { background:var(--border-strong); border-radius:4px; }
+html body #app :is(#card,#cardUnder) .card-scroll .card-media-strip { scrollbar-width:none; }
+html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar { display:none; }
 html body #app .nav-heading h2, html body #navigator .nav-heading h2 { font-size:16px; }
 html body #app #navCount { font-size:16px; }
 html body #app .nav-agent { font-size:13px; }
@@ -8754,7 +8727,7 @@ body[data-user-motion="off"] #queueZero * { transition: none !important; }
 }
 #guideClose::before { content: ""; position: absolute; inset: -5px; }
 #guideClose svg { width: 16px; height: 16px; }
-.guide-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 23px 20px; }
+.guide-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 6px 23px 20px; }
 #guideDialog h3 { font: 560 calc(13.5px * var(--font-scale))/1.5 var(--panel-title); color: var(--panel-ink); margin: 0; }
 #guideDialog p {
   font: 420 calc(12.5px * var(--font-scale))/1.75 var(--panel-type); margin: 4px 0 0;
@@ -8923,7 +8896,7 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
 }
 #historySheet .nav-find { border-radius: var(--panel-radius); corner-shape: var(--corner-curve); border-color: var(--panel-line); background: var(--panel-well); }
 #historySheet .nav-find input { font-family: var(--panel-type); }
-#historySheet .cv-sheet-body { min-height: 0; flex: 1; scrollbar-width: thin; }
+#historySheet .cv-sheet-body { min-height: 0; flex: 1; scrollbar-width: none; }
 #historySheet .hist-list { flex: 1; gap: 0; }
 #historySheet .hist-row {
   display: flex; align-items: stretch; border: 0; border-radius: 0;
@@ -8966,7 +8939,7 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
   #historySheet, #pendingDialog .navigator { padding: 22px 26px; }
   #historySearch { font-size: 14px; }
 }
-#settingsSheet .st-sections { overflow-y: auto; min-height: 0; scrollbar-width: thin; overscroll-behavior: contain; }
+#settingsSheet .st-sections { overflow-y: auto; min-height: 0; scrollbar-width: none; overscroll-behavior: contain; }
 #settingsSheet .st-sections > button { flex-shrink: 0; }
 #settingsSheet .st-status-value, #settingsSheet .conn-status { font: 500 12px/1.5 var(--panel-type); color:var(--panel-ink); }
 #settingsSheet .prefs-feedback, #statusRetry {
@@ -9010,7 +8983,7 @@ html body #app .card:has(.review-head) .l1 > .card-links .card-link-pill {
   html body #app :is(#card,#cardUnder) .card-scroll:has(> .split-question) {
     display: grid; grid-template-columns: minmax(0,.96fr) minmax(0,1.04fr);
     grid-template-rows: max-content; gap: 16px; align-items: start; align-content: start;
-    padding: 2px 3px; scrollbar-width: thin;
+    padding: 2px 3px; scrollbar-width: none;
   }
   .split-question, .split-response { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 7px; }
   .split-question > *, .split-response > * { min-width: 0; }
@@ -9938,7 +9911,7 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 #agentDialog .thread-close{display:grid;place-items:center;width:38px;height:42px;color:var(--ink-secondary)}
 #agentDialog .thread-close .line-icon{width:19px;height:19px}
 #agentDialog .thread-feed{
-  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;
   display:flex;flex-direction:column;gap:14px;padding:18px 18px 14px;user-select:text;-webkit-user-select:text;
 }
 #agentDialog .thread-feed>*{flex:none}
@@ -12622,7 +12595,7 @@ html[data-design="terminal"] body #ledbar .led .cnt {
   overflow-x: hidden;
   padding-inline-end: 2px;
   padding-bottom: 6px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   overscroll-behavior: contain;
 }
 
@@ -16229,7 +16202,7 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 #agentDialog .is-md .md-scroll-frame {
   max-width: 100%;
@@ -17191,36 +17164,9 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
   white-space: normal;
 }
 /* Item #406 polish, shared by the agent chat (#agentDialog .is-md) and the card original / reader /
-   history detail (same renderer): scroll-edge fades, GFM task boxes and the <details> fold.
-   Marks use currentColor or the accent, so they keep the text's contrast on all 16 variants. */
-
-/* Fade the side of a code block or table that still has more to scroll to (markdown.ts sets
-   data-overflow on the frame). The mask sits on the scroller, so the frame's border stays whole. */
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="end"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 2.4em);
-  mask-image: linear-gradient(to left, transparent, #000 2.4em);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="start"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em);
-  mask-image: linear-gradient(to right, transparent, #000 2.4em);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="both"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
-}
-
-/* Tables: once the header row is measured (data-head), its tint is a band on the frame rather than
-   on the cells, so the edge fade above dims only words and the band runs to the frame's edge. */
-#agentDialog .is-md .md-table-frame[data-head] {
-  background: linear-gradient(var(--md-tint), var(--md-tint)) top / 100% var(--md-head) no-repeat;
-}
-:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] {
-  --md-head-tint: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
-  background: linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat, var(--sheet-bg);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
-  background: none;
-}
+   history detail (same renderer): GFM task boxes, <details> folds, image marks, and footnotes.
+   Scroll-edge fades and table header/row rule bands live in 72-scrollbars-edge-fade.css.
+   Marks use currentColor or the accent, so they keep the text's contrast on all 26 themes. */
 
 /* GFM task list: a checkbox look in the bullet's place (no bullet). It hangs in the list gutter,
    so wrapped lines still line up with the first. Checked = filled with the check cut out. */
@@ -18571,7 +18517,7 @@ html[data-surface="dark"] dialog#agentSessionSheet.cs-sheet::backdrop {
 #agentSessionSheet .cs-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   padding: 2px 10px max(16px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
@@ -19586,6 +19532,155 @@ html:is([data-design="eight"], [data-design="terminal"]) .rp-pin-btn {
   rotate: 45deg;
   vertical-align: -1px;
   margin-inline-end: 4px;
+}
+/* Unified scrollbar suppression (desktop + mobile) and dynamic horizontal edge-fade cues
+   for wide tables and code blocks across chat, cards, original/reader sheets, and history detail.
+   - Outer borders, continuous corners, language bars, and table header/row rules remain unbroken.
+   - Non-zero mask endpoints prevent hollow dark cavities while keeping edge glyphs softly legible.
+   - Respects 8-Bit / Terminal 0px sharp corners and -webkit-tap-highlight-color: transparent. */
+
+*,
+*::before,
+*::after {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Calibrated visibility curves (light defaults, dark surface/mode overrides). */
+:root {
+  --md-table-fade-w: 42px;
+  --md-table-fade-end: 0.30;
+  --md-table-fade-mid: 0.70;
+  --md-code-fade-w: 36px;
+  --md-code-fade-end: 0.36;
+  --md-code-fade-mid: 0.74;
+  --md-chat-rule-comp-end: 86%;
+  --md-chat-rule-comp-mid: 53%;
+}
+
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
+  --md-table-fade-end: 0.40;
+  --md-table-fade-mid: 0.76;
+  --md-code-fade-end: 0.46;
+  --md-code-fade-mid: 0.80;
+  --md-chat-rule-comp-end: 80%;
+  --md-chat-rule-comp-mid: 45%;
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame {
+  --edge-fade-w: var(--md-table-fade-w);
+  --edge-fade-end: var(--md-table-fade-end);
+  --edge-fade-mid: var(--md-table-fade-mid);
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .orig-md-codeblock,
+.card-code-block {
+  --edge-fade-w: var(--md-code-fade-w);
+  --edge-fade-end: var(--md-code-fade-end);
+  --edge-fade-mid: var(--md-code-fade-mid);
+}
+
+/* Dynamic scroll-state masks applied strictly to the inner scroller so outer frame borders,
+   rounded corners, and language headers are never faded or clipped. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="end"] > .md-scroll,
+.card-code-block[data-overflow="end"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+  mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="start"] > .md-scroll,
+.card-code-block[data-overflow="start"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="both"] > .md-scroll,
+.card-code-block[data-overflow="both"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w),
+    #000 calc(100% - var(--edge-fade-w)),
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(100% - var(--edge-fade-w) * 0.44),
+    rgb(0 0 0 / var(--edge-fade-end)) 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w),
+    #000 calc(100% - var(--edge-fade-w)),
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(100% - var(--edge-fade-w) * 0.44),
+    rgb(0 0 0 / var(--edge-fade-end)) 100%
+  );
+}
+
+/* Tables: paint the header tint band and edge-compensated horizontal row dividers on the frame
+   itself (behind the masked scroller) so neither the header band nor horizontal rules fade out. */
+#agentDialog .is-md .md-table-frame[data-head] {
+  --md-rule-head-bg: var(--md-rule);
+  --md-rule-body-bg: var(--md-rule);
+  --md-rule-comp-end: var(--md-chat-rule-comp-end);
+  --md-rule-comp-mid: var(--md-chat-rule-comp-mid);
+  --md-rule-comp-inner: 0%;
+  background:
+    var(--md-row-rules, linear-gradient(transparent, transparent)),
+    linear-gradient(var(--md-tint), var(--md-tint)) top / 100% var(--md-head) no-repeat;
+}
+
+:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] {
+  --md-head-tint: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  --md-rule-head-bg: color-mix(in srgb, var(--ink-primary) 20%, var(--sheet-bg));
+  --md-rule-body-bg: color-mix(in srgb, var(--ink-primary) 12%, var(--sheet-bg));
+  --md-rule-comp-end: 100%;
+  --md-rule-comp-mid: 100%;
+  --md-rule-comp-inner: 100%;
+  background:
+    var(--md-row-rules, linear-gradient(transparent, transparent)),
+    linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat,
+    var(--sheet-bg);
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
+  background: none;
+}
+
+.card-code-block,
+.card-code-block * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .card-code-block,
+html:is([data-design="eight"], [data-design="terminal"]) .card-code-block .code-lang {
+  border-radius: 0;
+  corner-shape: round;
 }
 /* =========================================================================
    SHEET PULL-TO-DISMISS EXPANSION & BOT-FILTERED ANSWER HISTORY

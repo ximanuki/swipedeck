@@ -107,7 +107,7 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 #agentDialog .is-md .md-scroll-frame {
   max-width: 100%;
