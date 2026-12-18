@@ -29,7 +29,9 @@ const executablePath = [
 ].find((f): f is string => !!f && existsSync(f));
 if (!executablePath) throw new Error("Set SWIPEDECK_CHROME");
 
-const SHOTS_DIR = resolve(import.meta.dir, "../../.jade/u3-shots");
+const SHOTS_DIR = process.env.SWIPEDECK_SHOTS_DIR
+  ? resolve(process.env.SWIPEDECK_SHOTS_DIR)
+  : resolve(import.meta.dir, "../../.jade/u3-shots");
 const SHOOT = process.env.SWIPEDECK_SHOTS !== "0";
 if (SHOOT) mkdirSync(SHOTS_DIR, { recursive: true });
 
@@ -153,9 +155,12 @@ interface AuditResult {
   nonZeroRadii: Array<{ sel: string; radius: string }>;
   lowTextContrasts: Array<{ text: string; ratio: number }>;
   lowUiContrasts: Array<{ sel: string; ratio: number }>;
+  previewFocusClipped: string | null;
 }
 
 async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
+  // Trigger keyboard focus modality so #notifyPreviewToggle.focus() activates :focus-visible genuinely.
+  await page.keyboard.press("Tab");
   return page.evaluate((square) => {
     type RGBA = [number, number, number, number];
     // Canvas-based color parser handles oklch(), color-mix(), lab(), rgb(), etc. accurately in Chromium!
@@ -273,6 +278,69 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
       if (ratio < 4.5) lowUiContrasts.push({ sel: `chip-icon(${chip.dataset.muteAgent})`, ratio: Math.round(ratio * 100) / 100 });
     }
 
+    // Visual P1-1: verify preview switch knob vs track (>= 3.0) and OFF track vs card well (>= 3.0)
+    const previewBtn = panel.querySelector<HTMLButtonElement>("#notifyPreviewToggle");
+    const swTrack = previewBtn?.querySelector<HTMLElement>(".st-switch");
+    const swKnob = previewBtn?.querySelector<HTMLElement>(".st-switch-knob");
+    if (previewBtn && swTrack && swKnob && swTrack.offsetParent !== null) {
+      const wellBg = effectiveBg(previewBtn);
+      const trackBg = over(parseColor(getComputedStyle(swTrack).backgroundColor), wellBg);
+      const knobBg = over(parseColor(getComputedStyle(swKnob).backgroundColor), trackBg);
+      const knobRatio = contrast(knobBg, trackBg);
+      if (knobRatio < 3.0) {
+        lowUiContrasts.push({ sel: "preview-switch-knob-vs-track", ratio: Math.round(knobRatio * 100) / 100 });
+      }
+      if (previewBtn.getAttribute("aria-checked") !== "true") {
+        const isLight = document.documentElement.dataset.mode === "light";
+        const trackRatio = contrast(trackBg, wellBg);
+        if (isLight && trackRatio < 3.0) {
+          lowUiContrasts.push({ sel: "preview-switch-track-vs-well", ratio: Math.round(trackRatio * 100) / 100 });
+        }
+      }
+    }
+
+    // Visual P2-1: verify .ns-status border contrast >= 3.0 against panel background
+    const statusEl = panel.querySelector<HTMLElement>("#notifyPrefsStatus");
+    if (statusEl) {
+      const wasHidden = statusEl.hidden;
+      if (wasHidden) statusEl.hidden = false;
+      const statusBg = effectiveBg(statusEl.parentElement!);
+      const statusBorder = over(parseColor(getComputedStyle(statusEl).borderTopColor), statusBg);
+      const statusRatio = contrast(statusBorder, statusBg);
+      if (wasHidden) statusEl.hidden = true;
+      if (statusRatio < 3.0) {
+        lowUiContrasts.push({ sel: "ns-status-border", ratio: Math.round(statusRatio * 100) / 100 });
+      }
+    }
+
+    // Visual P1-2: verify #notifyPreviewToggle:focus-visible outline is inset (not clipped by .st-list overflow:hidden)
+    let previewFocusClipped: string | null = null;
+    if (previewBtn) {
+      previewBtn.focus();
+      const cs = getComputedStyle(previewBtn);
+      const list = previewBtn.closest<HTMLElement>(".st-list");
+      const outlineWidth = parseFloat(cs.outlineWidth) || 0;
+      const outlineOffset = parseFloat(cs.outlineOffset) || 0;
+      if (!previewBtn.matches(":focus-visible") || outlineWidth < 1.5 || cs.outlineStyle === "none") {
+        previewFocusClipped = `no-focus-visible(match=${previewBtn.matches(":focus-visible")},w=${cs.outlineWidth},style=${cs.outlineStyle})`;
+      } else if (list && getComputedStyle(list).overflow === "hidden") {
+        const btnR = previewBtn.getBoundingClientRect();
+        const listR = list.getBoundingClientRect();
+        const outerExpand = outlineWidth + outlineOffset;
+        if (
+          btnR.top - outerExpand < listR.top - 0.5 ||
+          btnR.left - outerExpand < listR.left - 0.5 ||
+          btnR.right + outerExpand > listR.right + 0.5
+        ) {
+          previewFocusClipped = `clipped(w=${outlineWidth},off=${outlineOffset},btn=${Math.round(btnR.top)},${Math.round(btnR.left)},${Math.round(btnR.right)},list=${Math.round(listR.top)},${Math.round(listR.left)},${Math.round(listR.right)})`;
+        }
+      }
+      if (square && cs.borderRadius !== "0px") {
+        nonZeroRadii.push({ sel: "notifyPreviewToggle:focus", radius: cs.borderRadius });
+      }
+      previewBtn.blur();
+    }
+
     return {
       pageOverflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
       bodyOverflowX: Math.max(0, body.scrollWidth - body.clientWidth),
@@ -282,6 +350,7 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
       nonZeroRadii,
       lowTextContrasts,
       lowUiContrasts,
+      previewFocusClipped,
     };
   }, isSquare);
 }
@@ -346,6 +415,91 @@ try {
     console.log("PASS U3-1..U3-3: UI interaction, 0600 persistence, reload restore, JA/EN i18n");
   }
 
+  // U3-3b: Non-preset API values keep first radio focusable (P2-4) + hidden-tab ask_renotify SSE delivery (P1-4)
+  {
+    app.notifySettings.update({ showPreview: false, batchThreshold: 4, batchMaxWaitMin: 20, mutedAgents: [] });
+    const { ctx, page } = await newPhoneContext();
+    await openSettingsAt(page, ALL_THEMES[0]!);
+    const tabIndexes = await page.evaluate(() => ({
+      batchFirst: document.querySelector<HTMLButtonElement>('#notifyBatchSeg [data-batch-threshold="1"]')?.tabIndex,
+      waitFirst: document.querySelector<HTMLButtonElement>('#notifyWaitSeg [data-batch-wait="10"]')?.tabIndex,
+    }));
+    assert.equal(tabIndexes.batchFirst, 0, "non-preset batchThreshold keeps first radio tabIndex=0");
+    assert.equal(tabIndexes.waitFirst, 0, "non-preset batchMaxWaitMin keeps first radio tabIndex=0");
+    await ctx.close();
+
+    // Hidden-tab SSE ask_renotify fires reminder notification with renotify:true even without Web Push
+    const ctxRem = await browser.newContext({
+      locale: "ja-JP",
+      reducedMotion: "reduce",
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+    });
+    await ctxRem.addInitScript(() => {
+      localStorage.setItem("swipedeck.notify", "1");
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      const shown: Array<{ title: string; options: unknown }> = [];
+      (window as unknown as { __shownNotifs: typeof shown }).__shownNotifs = shown;
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        value: { permission: "granted", requestPermission: async () => "granted" },
+      });
+      const fakeReg = {
+        active: {},
+        pushManager: { getSubscription: async () => null },
+        getNotifications: async () => [],
+        showNotification: async (title: string, options: unknown) => {
+          shown.push({ title, options });
+        },
+      };
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: {
+          ready: Promise.resolve(fakeReg),
+          register: async () => fakeReg,
+          getRegistration: async () => fakeReg,
+          addEventListener: () => {},
+        },
+      });
+    });
+    const pageRem = await ctxRem.newPage();
+    pageRem.on("pageerror", (e) => errors.push(e.message));
+    await pageRem.goto(origin + "/", { waitUntil: "domcontentloaded" });
+    await pageRem.waitForSelector("body[data-ready]");
+    await pageRem.waitForTimeout(300);
+
+    app.notifySettings.update({ showPreview: false, batchThreshold: 1, batchMaxWaitMin: 30, mutedAgents: [] });
+    const created = app.inbox!.create({
+      agent: "Forge",
+      title: "SECRET_REMINDER_TITLE",
+      question: "期限再通知の確認",
+      options: [{ label: "承認", reversible: true }],
+      timeoutSeconds: 5,
+      onTimeout: "renotify",
+    });
+    app.inbox!.sweepExpired(Date.now() + 10_000);
+    await pageRem.waitForFunction(
+      () =>
+        ((window as unknown as { __shownNotifs?: Array<{ title: string; options?: { renotify?: boolean } }> }).__shownNotifs ?? []).some(
+          (n) => n.options?.renotify === true,
+        ),
+      undefined,
+      { timeout: 6_000 },
+    );
+    const remShown = await pageRem.evaluate(
+      () => (window as unknown as { __shownNotifs: Array<{ title: string; options: { body?: string; renotify?: boolean; requireInteraction?: boolean } }> }).__shownNotifs,
+    );
+    const rem = remShown.find((n) => n.options?.renotify === true)!;
+    assert.ok(rem, "hidden tab received ask_renotify reminder notification");
+    assert.match(rem.title, /Forge.*期限/);
+    assert.equal(rem.options.requireInteraction, true);
+    assert.doesNotMatch(rem.options.body ?? "", /SECRET_REMINDER_TITLE/);
+    app.inbox!.cancel(created.ask.id);
+    await ctxRem.close();
+    console.log("PASS U3-3b: non-preset radio tabIndex=0 and hidden-tab ask_renotify SSE delivery");
+  }
+
   // U3-4: Android APK WebView (no PushManager, bridge present)
   {
     const { ctx, page } = await newPhoneContext({ androidWebView: true });
@@ -375,9 +529,16 @@ try {
     assert.deepEqual(defAudit.nonZeroRadii, [], `${theme.tag} default nonZeroRadii=${JSON.stringify(defAudit.nonZeroRadii)}`);
     assert.deepEqual(defAudit.lowTextContrasts, [], `${theme.tag} default lowTextContrasts=${JSON.stringify(defAudit.lowTextContrasts)}`);
     assert.deepEqual(defAudit.lowUiContrasts, [], `${theme.tag} default lowUiContrasts=${JSON.stringify(defAudit.lowUiContrasts)}`);
+    assert.equal(defAudit.previewFocusClipped, null, `${theme.tag} default previewFocusClipped=${defAudit.previewFocusClipped}`);
 
     if (SHOOT && SHOT_THEMES.has(theme.tag)) {
       await page.screenshot({ path: join(SHOTS_DIR, `${theme.tag}-1-default.png`), animations: "disabled" });
+    }
+    if (SHOOT && (theme.tag === "standard-light" || theme.tag === "standard-dark" || theme.tag === "eight" || theme.tag === "terminal")) {
+      await page.keyboard.press("Tab");
+      await page.locator("#notifyPreviewToggle").focus();
+      await page.waitForTimeout(80);
+      await page.screenshot({ path: join(SHOTS_DIR, `${theme.tag}-3-preview-focus.png`), animations: "disabled" });
     }
     await ctx.close();
   }
@@ -399,11 +560,70 @@ try {
     assert.deepEqual(actAudit.nonZeroRadii, [], `${theme.tag} active nonZeroRadii=${JSON.stringify(actAudit.nonZeroRadii)}`);
     assert.deepEqual(actAudit.lowTextContrasts, [], `${theme.tag} active lowTextContrasts=${JSON.stringify(actAudit.lowTextContrasts)}`);
     assert.deepEqual(actAudit.lowUiContrasts, [], `${theme.tag} active lowUiContrasts=${JSON.stringify(actAudit.lowUiContrasts)}`);
+    assert.equal(actAudit.previewFocusClipped, null, `${theme.tag} active previewFocusClipped=${actAudit.previewFocusClipped}`);
 
     if (SHOOT && SHOT_THEMES.has(theme.tag)) {
       await page.screenshot({ path: join(SHOTS_DIR, `${theme.tag}-2-active.png`), animations: "disabled" });
     }
     await ctx.close();
+  }
+
+  // U3-7: Narrow 360x640 + Android APK WebView verification & optional screenshots
+  if (SHOOT) {
+    app.notifySettings.update({ showPreview: false, batchThreshold: 1, batchMaxWaitMin: 30, mutedAgents: [] });
+    const ctxNarrowLight = await browser.newContext({
+      locale: "ja-JP",
+      reducedMotion: "reduce",
+      viewport: { width: 360, height: 640 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+    });
+    const pageNL = await ctxNarrowLight.newPage();
+    pageNL.on("pageerror", (e) => errors.push(e.message));
+    await openSettingsAt(pageNL, { id: "standard", mode: "light" });
+    await frameNotifyPanel(pageNL);
+    const nlAudit = await auditTheme(pageNL, false);
+    assert.equal(nlAudit.pageOverflowX, 0, "360 light overflow");
+    assert.deepEqual(nlAudit.lowUiContrasts, [], `360 light lowUiContrasts=${JSON.stringify(nlAudit.lowUiContrasts)}`);
+    await pageNL.screenshot({ path: join(SHOTS_DIR, "narrow-360-standard-light-default.png"), animations: "disabled" });
+    await ctxNarrowLight.close();
+
+    app.notifySettings.update({ showPreview: true, batchThreshold: 3, batchMaxWaitMin: 15, mutedAgents: ["Atlas"] });
+    const ctxNarrowDark = await browser.newContext({
+      locale: "ja-JP",
+      reducedMotion: "reduce",
+      viewport: { width: 360, height: 640 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+    });
+    const pageND = await ctxNarrowDark.newPage();
+    pageND.on("pageerror", (e) => errors.push(e.message));
+    await openSettingsAt(pageND, { id: "standard", mode: "dark" });
+    await pageND.locator("#notifyBatchWaitRow").waitFor({ state: "visible" });
+    await frameNotifyPanel(pageND, true);
+    const ndAudit = await auditTheme(pageND, false);
+    assert.equal(ndAudit.pageOverflowX, 0, "360 dark overflow");
+    await pageND.screenshot({ path: join(SHOTS_DIR, "narrow-360-standard-dark-active.png"), animations: "disabled" });
+    await ctxNarrowDark.close();
+
+    app.notifySettings.update({ showPreview: false, batchThreshold: 1, batchMaxWaitMin: 30, mutedAgents: [] });
+    const { ctx: ctxWvLight, page: pageWvLight } = await newPhoneContext({ androidWebView: true });
+    await pageWvLight.setViewportSize({ width: 360, height: 640 });
+    await openSettingsAt(pageWvLight, { id: "standard", mode: "light" });
+    await frameNotifyPanel(pageWvLight);
+    const wvAudit = await auditTheme(pageWvLight, false);
+    assert.equal(wvAudit.pageOverflowX, 0, "Android WebView 360 light overflow");
+    assert.deepEqual(wvAudit.lowUiContrasts, [], `Android WebView 360 light lowUiContrasts=${JSON.stringify(wvAudit.lowUiContrasts)}`);
+    await pageWvLight.screenshot({ path: join(SHOTS_DIR, "android-webview-360-light-default.png"), animations: "disabled" });
+    await ctxWvLight.close();
+
+    const { ctx: ctxWvDark, page: pageWvDark } = await newPhoneContext({ androidWebView: true });
+    await openSettingsAt(pageWvDark, { id: "standard", mode: "dark" });
+    await frameNotifyPanel(pageWvDark);
+    await pageWvDark.screenshot({ path: join(SHOTS_DIR, "android-webview-390-dark-default.png"), animations: "disabled" });
+    await ctxWvDark.close();
   }
 
   assert.deepEqual(errors, [], "page errors: " + errors.join("\n"));

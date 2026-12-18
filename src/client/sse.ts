@@ -31,7 +31,15 @@ export interface LiveEventClientOptions {
   maxDelayMs?: number;
 }
 
-export const LIVE_EVENT_TYPES: readonly LiveEventType[] = ["connected", "queue_changed", "ask_created", "ask_resolved", "chat_unread_changed", "ping"];
+export const LIVE_EVENT_TYPES: readonly LiveEventType[] = [
+  "connected",
+  "queue_changed",
+  "ask_created",
+  "ask_resolved",
+  "ask_renotify",
+  "chat_unread_changed",
+  "ping",
+];
 
 /** Backoff delay for the n-th consecutive failure (0-based): 1 s, 2 s, 4 s, ... capped. */
 export function backoffDelay(attempt: number, base = 1000, max = 30_000): number {

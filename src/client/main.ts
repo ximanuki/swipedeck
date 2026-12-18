@@ -13,7 +13,13 @@ import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
 import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
-import { NOTIFY_CONFIRM_DELAY_MS } from "../shared/notify";
+import {
+  NOTIFY_CONFIRM_DELAY_MS,
+  NOTIFY_URGENT_WINDOW_MS,
+  computeClientOldestWaitingSec,
+  isAgentMuted,
+  isNotifyCardId,
+} from "../shared/notify";
 import { closeResolvedNotifications, createArrivalAnnouncer, createChatArrivalTracker, createWaitingConfirmer, resolvedNotifications, trackVisibleTab, withoutViewedChannel, type ArrivalItem, type ResolvedScope } from "./arrival";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
 import { consumeTapMarker, createDeepLinkRouter } from "./deep-link";
@@ -69,7 +75,6 @@ import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initNotifyPrefsUi } from "./notify-prefs-ui";
-import { isAgentMuted } from "../shared/notify";
 import { initAgentDialog } from "./agent-dialog";
 import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, isSnoozedBy, snoozeDurationFor, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
@@ -885,8 +890,8 @@ const notifyPrefsUi = initNotifyPrefsUi({
   state,
   fx,
   displayName: resolveAgentDisplayName,
+  onChange: () => arrivals.onSettingsChanged(),
 });
-void notifyPrefsUi.syncFromServer();
 const railPrefsUi = initRailPrefsUi({
   state,
   fx,
@@ -976,6 +981,13 @@ const openAgentFromRail = (agent: string) => {
 let webPushKey: string | null | undefined;
 // Only a visible tab that has its queue (and so plays the arrival sound) holds the others back.
 const visibleTab = trackVisibleTab(document, navigator.locks, () => loaded && !queueFailure);
+const cardFirstSeenAt = new Map<string, number>();
+const renotifiedCards = new Set<string>();
+const isClientCardUrgent = (c: Card, now: number): boolean =>
+  c.priority === "high" ||
+  c.risk?.irreversible === true ||
+  (typeof c.expiresAt === "number" && Number.isFinite(c.expiresAt) && c.expiresAt - now <= NOTIFY_URGENT_WINDOW_MS);
+
 const arrivals = createArrivalAnnouncer({
   playSound: () => {
     fx.tone("tick");
@@ -989,23 +1001,16 @@ const arrivals = createArrivalAnnouncer({
   serverKey: () => webPushKey,
   pushDelivering: webPushDelivering,
   showPreview: () => notifyPrefsUi.current().showPreview,
+  settings: () => notifyPrefsUi.current(),
+  isCardPending: (id) => state.byId(id) !== undefined,
   locale: getLocale,
   totalPending: () => state.cards.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, notifyPrefsUi.current().mutedAgents)).length,
-  oldestWaitingSec: () => {
-    const muted = notifyPrefsUi.current().mutedAgents;
-    let oldest: number | undefined;
-    for (const c of state.cards) {
-      if (c.priority === "low" || isAgentMuted(c.botName, muted)) continue;
-      if (typeof c.createdAt === "number" && Number.isFinite(c.createdAt)) {
-        if (oldest === undefined || c.createdAt < oldest) oldest = c.createdAt;
-      }
-    }
-    return oldest !== undefined ? Math.max(0, Math.floor((Date.now() - oldest) / 1000)) : 0;
-  },
+  oldestWaitingSec: () => computeClientOldestWaitingSec(state.cards, notifyPrefsUi.current().mutedAgents, cardFirstSeenAt, Date.now()),
   t,
   displayName: resolveAgentDisplayName,
   now: () => performance.now(),
 });
+void notifyPrefsUi.syncFromServer();
 /**
  * Closes notifications about questions answered or replies read elsewhere (SPEC §7 #10). Each kind
  * is judged only after two complete lists in a row agree (see createWaitingConfirmer).
@@ -1956,6 +1961,32 @@ const liveSync = createLiveSync({
   onChatUnreadEvent: () => {
     void chatUnread.refresh({ sync: false });
   },
+  onRenotifyEvent: (raw) => {
+    if (summaryMode === "demo" || !raw || typeof raw !== "object") return;
+    const ev = raw as { cardId?: unknown; agent?: unknown; title?: unknown; priority?: unknown };
+    if (typeof ev.cardId !== "string" || !isNotifyCardId(ev.cardId)) return;
+    if (renotifiedCards.has(ev.cardId)) return;
+    const existing = state.byId(ev.cardId);
+    const agent = existing?.botName ?? (typeof ev.agent === "string" ? ev.agent : "");
+    const title = existing?.title ?? (typeof ev.title === "string" ? ev.title : "");
+    const priority =
+      existing?.priority ?? (ev.priority === "high" || ev.priority === "normal" || ev.priority === "low" ? ev.priority : undefined);
+    if (!agent || priority === "low") return;
+    if (isAgentMuted(agent, notifyPrefsUi.current().mutedAgents)) return;
+    renotifiedCards.add(ev.cardId);
+    void arrivals.announce([
+      {
+        kind: "card",
+        cardId: ev.cardId,
+        agent,
+        title,
+        urgent: true,
+        reminder: true,
+        ...(existing?.expiresAt !== undefined ? { expiresAt: existing.expiresAt } : {}),
+        ...(priority ? { priority } : {}),
+      },
+    ]);
+  },
   onAssetVersion: (v) => assetGuard.observe(v),
 });
 
@@ -2041,6 +2072,7 @@ bindLifecycle({
     if (state.filterBot) applyBotFilter(null);
   },
   onVisible: () => {
+    arrivals.clearBatch();
     pokeVerifiers();
     // Refresh the queue FIRST so an action whose undo window ran out while hidden is reconciled
     // against what is waiting now (the server re-checks the item live before any send as well).
@@ -2136,6 +2168,20 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (delta.activeLeft) cancelActiveHold();
     }
     loaded = true;
+    // Track first-observed timestamps for Orca cards (which lack createdAt) and prune resolved entries.
+    const liveCardIds = new Set(state.cards.map((c) => c.id));
+    for (const c of state.cards) {
+      if (!cardFirstSeenAt.has(c.id)) {
+        cardFirstSeenAt.set(c.id, typeof c.createdAt === "number" && Number.isFinite(c.createdAt) ? c.createdAt : queueAsOf);
+      }
+    }
+    for (const id of [...cardFirstSeenAt.keys()]) {
+      if (!liveCardIds.has(id)) cardFirstSeenAt.delete(id);
+    }
+    for (const id of [...renotifiedCards]) {
+      if (!liveCardIds.has(id)) renotifiedCards.delete(id);
+    }
+    arrivals.syncPendingCards(liveCardIds);
     sentGuard.applied(read);
     // A source that failed to answer leaves its cards out of the list: that list proves nothing.
     if (data.errors?.length || summaryMode === "demo") waitingCards.reset();
@@ -2160,7 +2206,20 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       const muted = notifyPrefsUi.current().mutedAgents;
       const audible = added.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, muted));
       if (audible.length) {
-        void arrivals.announce(audible.map((c): ArrivalItem => ({ kind: "card", cardId: c.id, agent: c.botName, title: c.title })));
+        const now = Date.now();
+        void arrivals.announce(
+          audible.map(
+            (c): ArrivalItem => ({
+              kind: "card",
+              cardId: c.id,
+              agent: c.botName,
+              title: c.title,
+              urgent: isClientCardUrgent(c, now),
+              ...(c.expiresAt !== undefined ? { expiresAt: c.expiresAt } : {}),
+              ...(c.priority ? { priority: c.priority } : {}),
+            }),
+          ),
+        );
       }
     }
     noticeReturnedCards(returned);

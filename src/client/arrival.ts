@@ -8,13 +8,36 @@
 // constructor throws on Android Chrome.
 
 import type { ChatUnreadSummary } from "../shared/chat-unread";
-import { NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX, cardOpenPath, chatOpenPath, clipNotifyText, formatCardWaitingSummary } from "../shared/notify";
+import {
+  NOTIFY_AGENT_MAX,
+  NOTIFY_TITLE_MAX,
+  batchFlushDeadline,
+  cardOpenPath,
+  chatOpenPath,
+  clipNotifyText,
+  defaultNotifySettings,
+  earliestBatchAt,
+  formatCardWaitingSummary,
+  isAgentMuted,
+  shouldFlushCardBatch,
+  type NotifySettings,
+} from "../shared/notify";
 import { ASSET_VERSION } from "./build-meta";
 
 export type ArrivalItem =
-  | { kind: "card"; cardId: string; agent: string; title: string }
+  | {
+      kind: "card";
+      cardId: string;
+      agent: string;
+      title: string;
+      urgent?: boolean;
+      reminder?: true;
+      expiresAt?: number;
+      priority?: "high" | "normal" | "low";
+    }
   | { kind: "chat"; agent: string; channel: string; excerpt: string };
 
+type CardArrival = Extract<ArrivalItem, { kind: "card" }>;
 type ChatArrival = Extract<ArrivalItem, { kind: "chat" }>;
 
 export type NotifyPermission = NotificationPermission | "unsupported";
@@ -52,6 +75,10 @@ export interface PageNotification {
   tag: string;
   /** Same-origin deep link opened on tap, `/` for the inbox. */
   path: string;
+  /** True for onTimeout:"renotify" reminders so the OS alerts again on the same card tag. */
+  renotify?: boolean;
+  /** True for urgent / reminder notifications so the OS keeps them visible. */
+  requireInteraction?: boolean;
 }
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
@@ -87,23 +114,32 @@ export function buildArrivalNotifications(
 
   const card = cards[0];
   if (card) {
+    const reminder = cards.some((c) => c.reminder === true);
+    const urgent = cards.some((c) => c.urgent === true || c.reminder === true);
     const waitingSummary = formatCardWaitingSummary(
       { count: cards.length, badge: opts.totalPending, oldestWaitingSec: opts.oldestWaitingSec },
       locale,
     );
+    const singleTitleKey = reminder ? "notify.card.reminder" : "notify.card.title";
+    const multiTitleKey = reminder ? "notify.cards.reminder" : "notify.cards.title";
+    const flags = {
+      ...(reminder ? { renotify: true } : {}),
+      ...(urgent ? { requireInteraction: true } : {}),
+    };
     if (!showPreview) {
       out.push(cards.length === 1
-        ? { title: t("notify.card.title", { agent: name(card.agent) }), body: waitingSummary, tag: `card:${card.cardId}`, path: cardOpenPath(card.cardId) }
-        : { title: t("notify.cards.title", { n: cards.length }), body: waitingSummary, tag: "cards", path: "/" });
+        ? { title: t(singleTitleKey, { agent: name(card.agent) }), body: waitingSummary, tag: `card:${card.cardId}`, path: cardOpenPath(card.cardId), ...flags }
+        : { title: t(multiTitleKey, { n: cards.length }), body: waitingSummary, tag: "cards", path: "/", ...flags });
     } else {
       const title = clipNotifyText(card.title);
       out.push(cards.length === 1
-        ? { title: t("notify.card.title", { agent: name(card.agent) }), body: title, tag: `card:${card.cardId}`, path: cardOpenPath(card.cardId) }
+        ? { title: t(singleTitleKey, { agent: name(card.agent) }), body: title, tag: `card:${card.cardId}`, path: cardOpenPath(card.cardId), ...flags }
         : {
-            title: t("notify.cards.title", { n: cards.length }),
+            title: t(multiTitleKey, { n: cards.length }),
             body: t("notify.more", { first: `${name(card.agent)}: ${title}`, n: cards.length - 1 }),
             tag: "cards",
             path: "/",
+            ...flags,
           });
     }
   }
@@ -390,6 +426,17 @@ export interface ArrivalDeps {
   pushDelivering?(): boolean | undefined;
   /** Q6: whether to include question titles / reply excerpts (default false). */
   showPreview?(): boolean;
+  /** U3 Q6–Q9 settings provider for hidden-tab batching and mute checks. */
+  settings?(): Pick<NotifySettings, "showPreview" | "batchThreshold" | "batchMaxWaitMin" | "mutedAgents">;
+  /** Optional pending-card predicate used to prune resolved cards before delivering a held batch. */
+  isCardPending?(cardId: string): boolean;
+  /** Optional override for batch max wait in ms (tests only). */
+  batchMaxWaitMs?: number;
+  /** Wall clock in epoch ms for batching deadlines (defaults to Date.now). */
+  clock?(): number;
+  /** Timer hooks (tests). */
+  setTimer?(fn: () => void, ms: number): unknown;
+  clearTimer?(handle: unknown): void;
   /** Oldest waiting card age in seconds for waiting-summary copy. */
   oldestWaitingSec?(): number | undefined;
   /** Total pending card count for waiting-summary copy. */
@@ -401,12 +448,172 @@ export interface ArrivalDeps {
   now(): number;
 }
 
-export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: readonly ArrivalItem[]): Promise<void> } {
+export interface ArrivalAnnouncer {
+  announce(items: readonly ArrivalItem[]): Promise<void>;
+  /** Prunes resolved cards from any held hidden-tab batch buffer and cancels the timer if empty. */
+  syncPendingCards(pendingCardIds: ReadonlySet<string>): void;
+  /** Re-evaluates any held hidden-tab batch after notification settings change. */
+  onSettingsChanged(): void;
+  /** Clears any held hidden-tab batch buffer and cancels its timer (e.g. when the tab becomes visible). */
+  clearBatch(): void;
+  /** Cancels timers on teardown. */
+  dispose(): void;
+  readonly batchedCount: number;
+  readonly hasBatchTimer: boolean;
+}
+
+interface BufferedCard extends CardArrival {
+  at: number;
+  urgent: boolean;
+}
+
+export function createArrivalAnnouncer(deps: ArrivalDeps): ArrivalAnnouncer {
   let lastSoundAt = -Infinity;
+  const batchCards = new Map<string, BufferedCard>();
+  let batchTimer: unknown = null;
+  let batchStartedAt: number | null = null;
+  const clock = deps.clock ?? Date.now;
+  const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+
+  const currentSettings = (): Pick<NotifySettings, "showPreview" | "batchThreshold" | "batchMaxWaitMin" | "mutedAgents"> => {
+    if (deps.settings) return deps.settings();
+    const base = defaultNotifySettings();
+    return { ...base, showPreview: deps.showPreview?.() === true };
+  };
+
+  const resolveMaxWaitMs = (s: Pick<NotifySettings, "batchMaxWaitMin">): number =>
+    deps.batchMaxWaitMs !== undefined ? Math.max(1, deps.batchMaxWaitMs) : Math.max(1, s.batchMaxWaitMin) * 60_000;
+
+  const clearBatch = (): void => {
+    if (batchTimer !== null) clearTimer(batchTimer);
+    batchTimer = null;
+    batchStartedAt = null;
+    batchCards.clear();
+  };
+
+  const pruneBatch = (s: Pick<NotifySettings, "mutedAgents">): void => {
+    for (const [cardId, card] of [...batchCards]) {
+      if (card.priority === "low" || isAgentMuted(card.agent, s.mutedAgents) || (deps.isCardPending && !deps.isCardPending(cardId))) {
+        batchCards.delete(cardId);
+      }
+    }
+    batchStartedAt = batchCards.size > 0 ? earliestBatchAt(batchCards.values()) : null;
+  };
+
+  const showItems = async (items: readonly ArrivalItem[], s: Pick<NotifySettings, "showPreview">): Promise<void> => {
+    if (!items.length) return;
+    if (deps.visible() || !deps.enabled() || deps.permission() !== "granted") return;
+    if (await deps.otherTabVisible()) return;
+    const registration = await deps.registration().catch(() => undefined);
+    if (!registration) return;
+    const push = await pushCoverage(registration, deps.serverKey(), deps.pushDelivering?.());
+    // Re-read after the awaits: the owner may have come back or turned the switch off meanwhile.
+    const env = { visible: deps.visible(), enabled: deps.enabled(), permission: deps.permission(), push };
+    if (!decideArrival(env).osNotification) return;
+    const showPreview = deps.showPreview ? deps.showPreview() === true : s.showPreview === true;
+    for (const n of buildArrivalNotifications(items, deps.t, deps.displayName, {
+      showPreview,
+      oldestWaitingSec: deps.oldestWaitingSec?.(),
+      totalPending: deps.totalPending?.(),
+      locale: deps.locale?.(),
+    })) {
+      try {
+        await registration.showNotification(n.title, {
+          body: n.body,
+          tag: n.tag,
+          icon: NOTIFY_ICON,
+          ...(n.renotify ? { renotify: true } : {}),
+          ...(n.requireInteraction ? { requireInteraction: true } : {}),
+          data: { path: n.path, shownAt: Date.now() },
+        } as NotificationOptions);
+      } catch {
+        /* Permission can be revoked between the check and the call. */
+      }
+    }
+  };
+
+  const armBatchTimer = (delayMs: number): void => {
+    if (batchTimer !== null) clearTimer(batchTimer);
+    const clamped = Math.min(2_147_483_647, Math.max(1, Math.floor(delayMs)));
+    batchTimer = setTimer(() => {
+      batchTimer = null;
+      const s = currentSettings();
+      pruneBatch(s);
+      if (batchCards.size === 0) {
+        clearBatch();
+        return;
+      }
+      const cards = [...batchCards.values()];
+      clearBatch();
+      void showItems(cards, s);
+    }, clamped);
+  };
+
+  const rescheduleBatchTimer = (s: Pick<NotifySettings, "batchMaxWaitMin">, at: number): void => {
+    if (batchCards.size === 0 || batchStartedAt === null) {
+      clearBatch();
+      return;
+    }
+    const deadline = batchFlushDeadline(batchCards.values(), batchStartedAt, resolveMaxWaitMs(s));
+    armBatchTimer(Math.max(1, deadline - at));
+  };
+
   return {
+    get batchedCount() {
+      return batchCards.size;
+    },
+    get hasBatchTimer() {
+      return batchTimer !== null;
+    },
+    clearBatch,
+    dispose: clearBatch,
+    syncPendingCards(pendingCardIds) {
+      if (batchCards.size === 0) return;
+      let changed = false;
+      for (const cardId of [...batchCards.keys()]) {
+        if (!pendingCardIds.has(cardId)) {
+          batchCards.delete(cardId);
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      if (batchCards.size === 0) {
+        clearBatch();
+        return;
+      }
+      batchStartedAt = earliestBatchAt(batchCards.values());
+      const s = currentSettings();
+      const at = clock();
+      if (shouldFlushCardBatch([...batchCards.values()], batchStartedAt, Math.max(1, s.batchThreshold), resolveMaxWaitMs(s), at)) {
+        const cards = [...batchCards.values()];
+        clearBatch();
+        void showItems(cards, s);
+      } else {
+        rescheduleBatchTimer(s, at);
+      }
+    },
+    onSettingsChanged() {
+      if (batchCards.size === 0) return;
+      const s = currentSettings();
+      pruneBatch(s);
+      if (batchCards.size === 0) {
+        clearBatch();
+        return;
+      }
+      const at = clock();
+      const cards = [...batchCards.values()];
+      if (shouldFlushCardBatch(cards, batchStartedAt, Math.max(1, s.batchThreshold), resolveMaxWaitMs(s), at)) {
+        clearBatch();
+        void showItems(cards, s);
+      } else {
+        rescheduleBatchTimer(s, at);
+      }
+    },
     async announce(items) {
       if (!items.length) return;
       if (deps.visible()) {
+        clearBatch();
         const now = deps.now();
         if (now - lastSoundAt < ARRIVAL_SOUND_COALESCE_MS) return;
         lastSoundAt = now;
@@ -420,9 +627,66 @@ export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: rea
       const push = await pushCoverage(registration, deps.serverKey(), deps.pushDelivering?.());
       // Re-read after the awaits: the owner may have come back or turned the switch off meanwhile.
       const env = { visible: deps.visible(), enabled: deps.enabled(), permission: deps.permission(), push };
-      if (!decideArrival(env).osNotification) return;
-      for (const n of buildArrivalNotifications(items, deps.t, deps.displayName, {
-        showPreview: deps.showPreview?.() === true,
+      if (!decideArrival(env).osNotification) {
+        if (env.push === "active" || env.visible) clearBatch();
+        return;
+      }
+
+      const s = currentSettings();
+      const at = clock();
+      const ready: ArrivalItem[] = [];
+      const incomingCards: CardArrival[] = [];
+      for (const item of items) {
+        if (item.kind === "chat") {
+          if (!isAgentMuted(item.agent, s.mutedAgents)) ready.push(item);
+        } else {
+          if (item.priority === "low" || isAgentMuted(item.agent, s.mutedAgents)) continue;
+          incomingCards.push(item);
+        }
+      }
+
+      if (incomingCards.length > 0 || batchCards.size > 0) {
+        pruneBatch(s);
+        for (const c of incomingCards) {
+          const prev = batchCards.get(c.cardId);
+          const urgent = c.urgent === true || c.priority === "high" || c.reminder === true;
+          const mergedExpires =
+            prev?.expiresAt !== undefined && c.expiresAt !== undefined
+              ? Math.min(prev.expiresAt, c.expiresAt)
+              : (c.expiresAt ?? prev?.expiresAt);
+          batchCards.set(
+            c.cardId,
+            prev
+              ? {
+                  ...c,
+                  urgent: prev.urgent || urgent,
+                  ...(prev.reminder || c.reminder ? { reminder: true as const } : {}),
+                  ...(mergedExpires !== undefined ? { expiresAt: mergedExpires } : {}),
+                  at: Math.min(prev.at, at),
+                }
+              : { ...c, urgent, at },
+          );
+        }
+        if (batchCards.size === 0) {
+          clearBatch();
+        } else {
+          batchStartedAt = earliestBatchAt(batchCards.values());
+          const threshold = Math.max(1, s.batchThreshold);
+          const maxWaitMs = resolveMaxWaitMs(s);
+          const cards = [...batchCards.values()];
+          if (shouldFlushCardBatch(cards, batchStartedAt, threshold, maxWaitMs, at)) {
+            ready.push(...cards);
+            clearBatch();
+          } else {
+            rescheduleBatchTimer(s, at);
+          }
+        }
+      }
+
+      if (!ready.length) return;
+      const showPreview = deps.showPreview ? deps.showPreview() === true : s.showPreview === true;
+      for (const n of buildArrivalNotifications(ready, deps.t, deps.displayName, {
+        showPreview,
         oldestWaitingSec: deps.oldestWaitingSec?.(),
         totalPending: deps.totalPending?.(),
         locale: deps.locale?.(),
@@ -432,8 +696,10 @@ export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: rea
             body: n.body,
             tag: n.tag,
             icon: NOTIFY_ICON,
+            ...(n.renotify ? { renotify: true } : {}),
+            ...(n.requireInteraction ? { requireInteraction: true } : {}),
             data: { path: n.path, shownAt: Date.now() },
-          });
+          } as NotificationOptions);
         } catch {
           /* Permission can be revoked between the check and the call. */
         }

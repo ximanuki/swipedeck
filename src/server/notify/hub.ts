@@ -29,15 +29,18 @@ import {
   NOTIFY_AGENT_MAX,
   NOTIFY_OLDEST_WAITING_MAX_SEC,
   NOTIFY_TITLE_MAX,
+  batchFlushDeadline,
   cardOpenPath,
   chatOpenPath,
   clipNotifyText,
   defaultNotifySettings,
+  earliestBatchAt,
   fitNotifyPayload,
   isAgentMuted,
   isNotifyCardId,
   isNotifyChannel,
   isNotifyTargetId,
+  shouldFlushCardBatch,
   type NotifyCardPayload,
   type NotifyChatPayload,
   type NotifyDelivery,
@@ -57,7 +60,7 @@ export const NOTIFY_SEEN_MAX = 2_048;
 export const NOTIFY_CHAT_SEEN_MAX = 500;
 
 export type NotifyEvent =
-  | { kind: "card"; cardId: string; agent: string; title: string; urgent: boolean; priority?: CardPriority; reminder?: true; at: number }
+  | { kind: "card"; cardId: string; agent: string; title: string; urgent: boolean; priority?: CardPriority; reminder?: true; expiresAt?: number; at: number }
   | { kind: "chat"; agent: string; channelKey: string; channelLabel?: string; text?: string; at: number };
 
 /** One device that wants notifications (PR3: one stored Web Push subscription). */
@@ -109,10 +112,12 @@ export interface NotificationHubOptions {
   chat?: ChatSource | null;
   /** Owner notification settings provider (defaults to defaultNotifySettings()). */
   settings?: () => NotifySettings;
-  /** Inbox asks waiting (badge, D7 = waiting questions only). Orca's count comes from the snapshot. */
-  inboxPending?: () => number;
+  /** Inbox asks waiting (badge, D7 = waiting questions only; excludes low/muted). Orca's count comes from the snapshot. */
+  inboxPending?: (isMuted: (agent: string) => boolean) => number;
   /** Whether a card is urgent (irreversible, soon expiring, or priority === "high"). Unknown cards are not urgent. */
   cardUrgent?: (cardId: string) => boolean;
+  /** Optional deadline (epoch ms) of a card so held batch timers flush before expiry. */
+  cardExpiresAt?: (cardId: string) => number | undefined;
   /** Priority of a card ("high" | "normal" | "low"). Unknown cards default to "normal". */
   cardPriority?: (cardId: string) => CardPriority;
   /** Whether a card is still pending (used to prune resolved cards held in the batch buffer). */
@@ -226,8 +231,9 @@ export class NotificationHub {
   private readonly sink: NotifySink;
   private readonly chat: ChatSource | null;
   private readonly readSettings: () => NotifySettings;
-  private readonly inboxPending: () => number;
+  private readonly inboxPending: (isMuted: (agent: string) => boolean) => number;
   private readonly cardUrgent: (cardId: string) => boolean;
+  private readonly cardExpiresAt?: (cardId: string) => number | undefined;
   private readonly cardPriority: (cardId: string) => CardPriority;
   private readonly isCardPending?: (cardId: string) => boolean;
   private readonly oldestPendingAt?: (isMuted: (agent: string) => boolean) => number | undefined;
@@ -266,6 +272,7 @@ export class NotificationHub {
     this.readSettings = opts.settings ?? defaultNotifySettings;
     this.inboxPending = opts.inboxPending ?? (() => 0);
     this.cardUrgent = opts.cardUrgent ?? (() => false);
+    this.cardExpiresAt = opts.cardExpiresAt;
     this.cardPriority = opts.cardPriority ?? (() => "normal");
     this.isCardPending = opts.isCardPending;
     this.oldestPendingAt = opts.oldestPendingAt;
@@ -343,11 +350,11 @@ export class NotificationHub {
     const at = this.now();
     const maxWaitMs = this.batchMaxWaitMs(settings);
     const threshold = Math.max(1, settings.batchThreshold);
-    const elapsed = this.batchStartedAt !== null ? at - this.batchStartedAt : 0;
-    if (this.batchCards.size >= threshold || elapsed >= maxWaitMs) {
+    const cards = [...this.batchCards.values()];
+    if (shouldFlushCardBatch(cards, this.batchStartedAt, threshold, maxWaitMs, at)) {
       this.deliverBatch(settings, at);
     } else {
-      this.armBatchTimer(Math.max(1, maxWaitMs - elapsed));
+      this.rescheduleBatchTimer(settings, at);
     }
   }
 
@@ -666,7 +673,12 @@ export class NotificationHub {
 
   private removeBatchedCard(cardId: string): void {
     if (!this.batchCards.delete(cardId)) return;
-    if (this.batchCards.size === 0) this.clearBatch();
+    if (this.batchCards.size === 0) {
+      this.clearBatch();
+      return;
+    }
+    this.batchStartedAt = earliestBatchAt(this.batchCards.values());
+    this.rescheduleBatchTimer(this.currentSettings(), this.now());
   }
 
   private armBatchTimer(delayMs: number): void {
@@ -679,12 +691,23 @@ export class NotificationHub {
     (this.batchTimer as { unref?: () => void }).unref?.();
   }
 
+  private rescheduleBatchTimer(settings: NotifySettings, at: number): void {
+    if (this.batchCards.size === 0 || this.batchStartedAt === null) {
+      this.clearBatch();
+      return;
+    }
+    const maxWaitMs = this.batchMaxWaitMs(settings);
+    const deadline = batchFlushDeadline(this.batchCards.values(), this.batchStartedAt, maxWaitMs);
+    this.armBatchTimer(Math.max(1, deadline - at));
+  }
+
   private pruneBatch(settings: NotifySettings): void {
     for (const [cardId, card] of [...this.batchCards]) {
       if (isAgentMuted(card.agent, settings.mutedAgents) || card.priority === "low" || this.safeCardPriority(cardId) === "low" || !this.isPendingCard(cardId)) {
         this.batchCards.delete(cardId);
       }
     }
+    this.batchStartedAt = this.batchCards.size > 0 ? earliestBatchAt(this.batchCards.values()) : null;
   }
 
   private onBatchTimer(): void {
@@ -708,10 +731,23 @@ export class NotificationHub {
     this.deliverEvents(cards, settings, at);
   }
 
-  private computeBadge(): number {
-    let badge = this.orcaPendingCount;
+  private orcaEligiblePendingCount(settings: NotifySettings): number {
+    let n = 0;
+    for (const m of this.orcaKnown?.values() ?? []) {
+      if (!m) continue;
+      for (const c of m.values()) {
+        if (isAgentMuted(c.agent, settings.mutedAgents)) continue;
+        n++;
+      }
+    }
+    return n;
+  }
+
+  private computeBadge(settings: NotifySettings): number {
+    const muted = (agent: string) => isAgentMuted(agent, settings.mutedAgents);
+    let badge = this.orcaEligiblePendingCount(settings);
     try {
-      badge += Math.max(0, this.inboxPending());
+      badge += Math.max(0, this.inboxPending(muted));
     } catch {
       /* badge stays Orca-only */
     }
@@ -776,6 +812,14 @@ export class NotificationHub {
           }
         }
       }
+      if (e.expiresAt === undefined && this.cardExpiresAt) {
+        try {
+          const exp = this.cardExpiresAt(e.cardId);
+          if (typeof exp === "number" && Number.isFinite(exp)) e.expiresAt = exp;
+        } catch {
+          /* ignore */
+        }
+      }
       incomingCards.push(e);
     }
 
@@ -785,26 +829,35 @@ export class NotificationHub {
       this.pruneBatch(settings);
       for (const c of incomingCards) {
         const prev = this.batchCards.get(c.cardId);
-        this.batchCards.set(c.cardId, prev ? { ...c, urgent: prev.urgent || c.urgent, ...(prev.reminder || c.reminder ? { reminder: true as const } : {}), at: Math.min(prev.at, c.at) } : c);
+        const mergedExpires =
+          prev?.expiresAt !== undefined && c.expiresAt !== undefined
+            ? Math.min(prev.expiresAt, c.expiresAt)
+            : (c.expiresAt ?? prev?.expiresAt);
+        this.batchCards.set(
+          c.cardId,
+          prev
+            ? {
+                ...c,
+                urgent: prev.urgent || c.urgent,
+                ...(prev.reminder || c.reminder ? { reminder: true as const } : {}),
+                ...(mergedExpires !== undefined ? { expiresAt: mergedExpires } : {}),
+                at: Math.min(prev.at, c.at),
+              }
+            : c,
+        );
       }
       if (this.batchCards.size === 0) {
         this.clearBatch();
       } else {
+        this.batchStartedAt = earliestBatchAt(this.batchCards.values());
         const threshold = Math.max(1, settings.batchThreshold);
         const maxWaitMs = this.batchMaxWaitMs(settings);
-        const hasUrgent = [...this.batchCards.values()].some((c) => c.urgent || c.reminder === true);
-        const waitExpired = this.batchStartedAt !== null && at - this.batchStartedAt >= maxWaitMs;
-        if (threshold <= 1 || hasUrgent || this.batchCards.size >= threshold || waitExpired) {
-          readyToDeliver.push(...this.batchCards.values());
+        const cards = [...this.batchCards.values()];
+        if (shouldFlushCardBatch(cards, this.batchStartedAt, threshold, maxWaitMs, at)) {
+          readyToDeliver.push(...cards);
           this.clearBatch();
         } else {
-          if (this.batchStartedAt === null) {
-            let earliest = at;
-            for (const c of this.batchCards.values()) if (c.at < earliest) earliest = c.at;
-            this.batchStartedAt = earliest;
-          }
-          const remaining = Math.max(1, maxWaitMs - (at - this.batchStartedAt));
-          this.armBatchTimer(remaining);
+          this.rescheduleBatchTimer(settings, at);
         }
       }
     }
@@ -817,7 +870,7 @@ export class NotificationHub {
   private deliverEvents(events: readonly NotifyEvent[], settings: NotifySettings, at: number): void {
     const cards = events.filter((e): e is Extract<NotifyEvent, { kind: "card" }> => e.kind === "card");
     const oldestWaitingSec = cards.length > 0 ? this.computeOldestWaitingSec(cards, settings, at) : undefined;
-    const deliveries = buildDeliveries(events, this.computeBadge(), {
+    const deliveries = buildDeliveries(events, this.computeBadge(settings), {
       showPreview: settings.showPreview,
       oldestWaitingSec,
     });

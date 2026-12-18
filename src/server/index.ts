@@ -69,6 +69,7 @@ import {
   checkMediaPath,
   checkStatePath,
   classifyConnectReachability,
+  CSRF_HEADER,
   guardInboxRequest,
   guardRequest,
   hostnameFromHostHeader,
@@ -84,11 +85,12 @@ import {
   resolveInboxToken,
   resolveDataDir,
   SECURITY_HEADERS,
+  tokensEqual,
   type MediaPolicy,
 } from "./security";
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
-import { isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
+import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -923,7 +925,7 @@ export function createApp(opts: AppOptions = {}): App {
       now: opts.notifyNow,
       coalesceMs: opts.notifyCoalesceMs,
       batchMaxWaitMs: opts.notifyBatchMaxWaitMs,
-      inboxPending: () => inbox?.pendingCount ?? 0,
+      inboxPending: (isMuted) => inbox?.eligiblePendingCount({ excludeLowPriority: true, isMuted }) ?? 0,
       isCardPending: (cardId) => {
         if (cardId.startsWith("inbox:")) return inbox?.get(cardId.slice("inbox:".length))?.status === "pending";
         return adapter.peekCard(cardId) !== null;
@@ -933,6 +935,10 @@ export function createApp(opts: AppOptions = {}): App {
       cardUrgent: (cardId) => {
         const card = cardId.startsWith("inbox:") ? (inbox?.card(cardId.slice("inbox:".length)) ?? null) : adapter.peekCard(cardId);
         return card ? isCardUrgent(card, Date.now()) : false;
+      },
+      cardExpiresAt: (cardId) => {
+        const card = cardId.startsWith("inbox:") ? (inbox?.card(cardId.slice("inbox:".length)) ?? null) : adapter.peekCard(cardId);
+        return typeof card?.expiresAt === "number" && Number.isFinite(card.expiresAt) ? card.expiresAt : undefined;
       },
       onActiveChange: (active) => {
         // Orca has no push channel: keep the existing 10 s poller (and its chat sync) running while
@@ -1413,7 +1419,18 @@ export function createApp(opts: AppOptions = {}): App {
         }
       }
       if (path === "/api/notify/settings") {
-        // Inside browser CSRF + Origin guard (never reachable with an agent Bearer token).
+        // Strictly browser-only (GET and PUT): refuse agent Authorization headers and enforce
+        // same-origin Origin / Sec-Fetch-Site plus the browser CSRF session token.
+        if (req.headers.has("authorization")) {
+          return fail(403, "forbidden_auth", "Authorization header is not allowed on notification settings");
+        }
+        const origin = req.headers.get("origin");
+        if (origin === null && req.headers.get("sec-fetch-site") !== "same-origin") {
+          return fail(403, "bad_origin", "Notification settings require a same-origin Origin or Sec-Fetch-Site");
+        }
+        if (!tokensEqual(token, req.headers.get(CSRF_HEADER))) {
+          return fail(403, "csrf", "Missing or invalid X-SwipeDeck-Token");
+        }
         if (method === "GET") return json({ ok: true, settings: notifySettings.get() });
         if (method === "PUT") {
           if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -1700,11 +1717,55 @@ export function createApp(opts: AppOptions = {}): App {
           for (const ask of inbox.list("pending")) updatedAtByCardId.set(ask.cardId, ask.updatedAt);
         }
         const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
-        const summary: SummaryResponse = buildSummary({ cards, activeWork, updatedAtByCardId, serverTime: Date.now() });
-        // Chat replies for the Android app (#411). Same sync rule as GET /api/agent/unread: only
-        // channels with an accepted owner message are checked; a CLI failure keeps the last state.
+        const settings = notifySettings.get();
+        // U3 Q6/Q8/Q9: Android notifications & widget consume /api/summary, so exclude priority:"low"
+        // and mutedAgents from pendingCount/urgentCount/topCards, and mask title/ask when showPreview=false.
+        const audibleCards = cards.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, settings.mutedAgents));
+        const summary: SummaryResponse = buildSummary({
+          cards: audibleCards,
+          activeWork,
+          updatedAtByCardId,
+          serverTime: Date.now(),
+          showPreview: settings.showPreview,
+        });
+        // Chat replies for the Android app (#411 / #421 U3). Exclude mutedAgents and omit channelLabel
+        // when showPreview is off so lock-screen notifications / widgets stay private.
         const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
-        summary.chat = { totalUnread: unread.totalUnread, latest: unread.latest ? { ...unread.latest } : null };
+        let totalUnread = 0;
+        let latestChat: NonNullable<SummaryResponse["chat"]>["latest"] = null;
+        for (const [agent, entry] of Object.entries(unread.byAgent)) {
+          if (isAgentMuted(agent, settings.mutedAgents)) continue;
+          totalUnread += entry.unreadCount;
+          if (
+            !latestChat ||
+            entry.latestAt > latestChat.at ||
+            (entry.latestAt === latestChat.at && entry.latestChannelKey.localeCompare(latestChat.channelKey, "en") < 0)
+          ) {
+            let channelLabel: string | undefined;
+            if (settings.showPreview) {
+              if (unread.latest && unread.latest.channelKey === entry.latestChannelKey) {
+                channelLabel = unread.latest.channelLabel;
+              } else {
+                const rows = messageLog.forChannel(entry.latestChannelKey);
+                for (let i = rows.length - 1; i >= 0; i--) {
+                  const title = rows[i]?.title?.trim();
+                  if (title) {
+                    channelLabel = title;
+                    break;
+                  }
+                }
+              }
+            }
+            latestChat = {
+              agent,
+              channelKey: entry.latestChannelKey,
+              ...(channelLabel ? { channelLabel } : {}),
+              at: entry.latestAt,
+            };
+          }
+        }
+        summary.chat = { totalUnread, latest: latestChat };
+        // Web UI Queue Zero receipt (never rendered by Android notifications/widgets).
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];
           const receipt = latest && withReceipt(latest).codexReceipt;
@@ -1941,6 +2002,8 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     const disposeServer = server[Symbol.dispose].bind(server);
     server.stop = async (force) => {
       app.notifyHub?.dispose();
+      app.inbox?.dispose();
+      app.events.closeAll();
       app.chatUnread.dispose();
       app.inboxChats?.dispose();
       await stopServer(force);
@@ -1950,13 +2013,15 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
       writable: true,
       value() {
         app.notifyHub?.dispose();
+        app.inbox?.dispose();
+        app.events.closeAll();
         app.chatUnread.dispose();
         app.inboxChats?.dispose();
         disposeServer();
       },
     });
   }
-  if (app.webPush || app.lexiconSync.getStatus().enabled) {
+  if (app.webPush || app.notifyHub || app.lexiconSync.getStatus().enabled) {
     // Bun exposes stop() and Symbol.dispose, with no close event.
     const stop = server.stop.bind(server);
     const dispose = server[Symbol.dispose].bind(server);

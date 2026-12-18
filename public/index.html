@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=0a4c42a19f" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=0a4c42a19f" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=0a4c42a19f" />
-<script src="/skin-init.js?v=0a4c42a19f"></script>
-<link rel="stylesheet" href="/styles.css?v=0a4c42a19f" />
-<script type="module" src="/dist/app.js?v=0a4c42a19f"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=603ce34c04" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=603ce34c04" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=603ce34c04" />
+<script src="/skin-init.js?v=603ce34c04"></script>
+<link rel="stylesheet" href="/styles.css?v=603ce34c04" />
+<script type="module" src="/dist/app.js?v=603ce34c04"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -806,7 +806,7 @@
               <span data-icon="eye"></span>
               <span class="st-item-left ns-text-col">
                 <span class="st-item-title" data-i18n="notifyPrefs.previewTitle">通知に題名や書き出しを表示</span>
-                <span class="ns-hint" data-i18n="notifyPrefs.previewHint">オフのときは送り主と待ち件数・経過時間だけ表示します</span>
+                <span class="ns-hint" data-i18n="notifyPrefs.previewHint">オフ時は送り主・待ち件数・経過時間のみ表示</span>
               </span>
               <span class="st-switch-wrap">
                 <span class="st-switch-state" id="notifyPreviewLabel">OFF</span>
@@ -825,7 +825,7 @@
                 <button type="button" class="ns-seg-btn" role="radio" data-batch-threshold="5" data-testid="notify-batch-5" aria-checked="false" data-i18n="notifyPrefs.batch5">5件</button>
               </div>
               <div class="ns-wait-sub" id="notifyBatchWaitRow" data-testid="notify-batch-wait-row" hidden>
-                <p class="ns-hint ns-wait-note" id="notifyBatchWaitNote" data-i18n="notifyPrefs.batchWaitHint">急ぎの質問は件数を待たず即通知します。上限時間を過ぎるとまとめて1通送ります。</p>
+                <p class="ns-hint ns-wait-note" id="notifyBatchWaitNote" data-i18n="notifyPrefs.batchWaitHint">急ぎの質問は即通知。上限を超えるとまとめて1通送ります。</p>
                 <div class="ns-wait-head">
                   <span class="ns-sub-label" data-i18n="notifyPrefs.batchWaitLabel">まとめ待ちの上限</span>
                 </div>
@@ -843,7 +843,7 @@
                 <span class="st-item-title" data-i18n="notifyPrefs.muteTitle">通知しないエージェント</span>
                 <span class="ns-count" id="notifyMuteCount" data-testid="notify-mute-count"></span>
               </div>
-              <p class="ns-hint ns-mute-note" data-i18n="notifyPrefs.muteHint">選んだ相手からの質問や返信は通知しません。何も選ばなければ全員通知します。</p>
+              <p class="ns-hint ns-mute-note" data-i18n="notifyPrefs.muteHint">選んだ相手は通知オフ。未選択なら全員から通知します。</p>
               <div class="ns-chips" id="notifyMuteList" data-testid="notify-mute-list" role="group" aria-label="通知しないエージェント" data-i18n-aria="notifyPrefs.muteAria"></div>
             </div>
           </div>

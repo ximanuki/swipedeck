@@ -32,6 +32,12 @@
   align-items: center;
 }
 
+#settingsSheet .ns-preview-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--panel-radius) var(--panel-radius) 0 0;
+}
+
 #settingsSheet .ns-text-col {
   display: flex;
   flex-direction: column;
@@ -44,6 +50,11 @@
 #settingsSheet .ns-preview-btn .st-switch {
   background: color-mix(in srgb, var(--panel-ink) 32%, var(--sheet-bg));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+}
+
+html[data-mode="light"] #settingsSheet .ns-preview-btn:not([aria-checked="true"]) .st-switch {
+  background: color-mix(in srgb, var(--panel-ink) 56%, var(--sheet-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-ink) 68%, var(--sheet-bg));
 }
 
 #settingsSheet .ns-preview-btn[aria-checked="true"] .st-switch {
@@ -77,7 +88,8 @@
   font: 430 12.5px/1.5 var(--panel-type);
   color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
   min-width: 0;
-  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+  overflow-wrap: break-word;
 }
 
 #settingsSheet .ns-count {
@@ -213,7 +225,7 @@
   padding: 8px 12px;
   border-radius: calc(10px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
-  border: 1px solid color-mix(in srgb, var(--panel-ink) 45%, var(--sheet-bg));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 74%, var(--sheet-bg));
   font: 500 12.5px/1.45 var(--panel-type);
   color: var(--panel-ink);
 }
@@ -244,6 +256,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
 html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyPrefsPanel :is(
   .ns-list,
   .ns-preview-btn,
+  .ns-preview-btn:focus-visible,
   .st-switch,
   .st-switch-knob,
   .ns-seg,

@@ -1431,6 +1431,19 @@ export class GenericInbox {
     return n;
   }
 
+  /** Count of pending asks matching optional priority/mute filters (for notification badge and waiting summary). */
+  eligiblePendingCount(filter?: { excludeLowPriority?: boolean; isMuted?: (agent: string) => boolean }): number {
+    this.sweepExpired();
+    let n = 0;
+    for (const a of this.asks.values()) {
+      if (a.status !== "pending") continue;
+      if (filter?.excludeLowPriority && a.priority === "low") continue;
+      if (filter?.isMuted && filter.isMuted(a.agent)) continue;
+      n++;
+    }
+    return n;
+  }
+
   /** Priority of an ask ("normal" when unset or unknown). */
   priorityOf(id: string): InboxPriority {
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;

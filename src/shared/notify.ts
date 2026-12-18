@@ -24,6 +24,91 @@ export const NOTIFY_MUTED_AGENTS_MAX = 200;
 export const NOTIFY_SETTINGS_MAX_BYTES = 32 * 1024;
 /** Max oldestWaitingSec accepted in payloads (365 days). */
 export const NOTIFY_OLDEST_WAITING_MAX_SEC = 365 * 24 * 3600;
+/** Cards within 60 s of expiring are urgent (matches SUMMARY_URGENT_WINDOW_MS). */
+export const NOTIFY_URGENT_WINDOW_MS = 60_000;
+
+/** Pure batching state shared by server NotificationHub and client hidden-tab arrival announcer. */
+export interface BatchableCard {
+  cardId: string;
+  agent: string;
+  at: number;
+  urgent: boolean;
+  reminder?: true;
+  expiresAt?: number;
+}
+
+/** Earliest arrival timestamp among buffered cards, or null when empty. */
+export function earliestBatchAt(cards: Iterable<Pick<BatchableCard, "at">>): number | null {
+  let earliest: number | null = null;
+  for (const c of cards) {
+    if (typeof c.at === "number" && Number.isFinite(c.at) && (earliest === null || c.at < earliest)) {
+      earliest = c.at;
+    }
+  }
+  return earliest;
+}
+
+/**
+ * Computes when a held card batch must flush: `batchStartedAt + maxWaitMs`, clamped earlier if any
+ * held card has an `expiresAt` whose urgent window (`expiresAt - urgentWindowMs`) arrives first so
+ * short-deadline cards are notified before expiry.
+ */
+export function batchFlushDeadline(
+  cards: Iterable<Pick<BatchableCard, "expiresAt">>,
+  batchStartedAt: number,
+  maxWaitMs: number,
+  urgentWindowMs = NOTIFY_URGENT_WINDOW_MS,
+): number {
+  let deadline = batchStartedAt + maxWaitMs;
+  for (const c of cards) {
+    if (typeof c.expiresAt === "number" && Number.isFinite(c.expiresAt)) {
+      const cardDeadline = c.expiresAt - urgentWindowMs;
+      if (cardDeadline < deadline) deadline = cardDeadline;
+    }
+  }
+  return deadline;
+}
+
+/** Returns true when a held card batch should flush now (threshold, urgency/reminder, or deadline). */
+export function shouldFlushCardBatch(
+  cards: ReadonlyArray<Pick<BatchableCard, "urgent" | "reminder" | "expiresAt">>,
+  batchStartedAt: number | null,
+  threshold: number,
+  maxWaitMs: number,
+  now: number,
+  urgentWindowMs = NOTIFY_URGENT_WINDOW_MS,
+): boolean {
+  if (cards.length === 0) return false;
+  if (threshold <= 1 || cards.length >= threshold) return true;
+  if (cards.some((c) => c.urgent || c.reminder === true)) return true;
+  if (batchStartedAt !== null && now >= batchFlushDeadline(cards, batchStartedAt, maxWaitMs, urgentWindowMs)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Computes oldest waiting age in seconds for client-side in-page notifications, excluding
+ * `priority === "low"` and muted agents. Uses `card.createdAt` (inbox) or `firstSeenAt` (Orca),
+ * returning `undefined` when no eligible card has a known timestamp (never a misleading `0`).
+ */
+export function computeClientOldestWaitingSec(
+  cards: ReadonlyArray<{ id: string; botName: string; priority?: "high" | "normal" | "low"; createdAt?: number }>,
+  mutedAgents: readonly string[],
+  firstSeenAt: ReadonlyMap<string, number>,
+  now: number,
+): number | undefined {
+  let oldest: number | undefined;
+  for (const c of cards) {
+    if (c.priority === "low" || isAgentMuted(c.botName, mutedAgents)) continue;
+    const at = typeof c.createdAt === "number" && Number.isFinite(c.createdAt) ? c.createdAt : firstSeenAt.get(c.id);
+    if (typeof at === "number" && Number.isFinite(at) && (oldest === undefined || at < oldest)) {
+      oldest = at;
+    }
+  }
+  if (oldest === undefined) return undefined;
+  return Math.min(NOTIFY_OLDEST_WAITING_MAX_SEC, Math.max(0, Math.floor((now - oldest) / 1000)));
+}
 
 export interface NotifySettings {
   v: 1;

@@ -7,7 +7,7 @@
 //     batchMaxWaitMin: 30, mutedAgents: []); unreadable regular files are moved aside.
 //   - No secrets live in this file; defaults are always safe (no lock-screen preview).
 
-import { existsSync, lstatSync, renameSync, readFileSync } from "node:fs";
+import { lstatSync, renameSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   cloneNotifySettings,
@@ -56,15 +56,29 @@ export class NotifySettingsStore {
   }
 
   private load(): void {
-    if (!this.path || !existsSync(this.path)) return;
-    let isSymlink = false;
+    if (!this.path) return;
+    let st: ReturnType<typeof lstatSync>;
     try {
-      const st = lstatSync(this.path);
-      if (st.isSymbolicLink()) {
-        isSymlink = true;
-        throw new Error("notify settings store must not be a symlink");
-      }
-      if (!st.isFile()) throw new Error("notify settings store must be a regular file");
+      st = lstatSync(this.path);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return;
+      this.settings = defaultNotifySettings();
+      this.readOnly = true;
+      this.log(`[notify-settings] could not inspect store (${(e as Error).message.slice(0, 120)}); staying read-only`);
+      return;
+    }
+    if (st.isSymbolicLink() || !st.isFile()) {
+      // Never follow, move, or overwrite symlinks (including dangling symlinks) or non-regular files.
+      this.settings = defaultNotifySettings();
+      this.readOnly = true;
+      this.log(
+        st.isSymbolicLink()
+          ? "[notify-settings] store is a symlink; refusing to follow or overwrite (using defaults)"
+          : "[notify-settings] store is not a regular file; refusing to move or overwrite (using defaults)",
+      );
+      return;
+    }
+    try {
       if (st.size > NOTIFY_SETTINGS_MAX_BYTES) {
         throw new Error(`notify settings file exceeds ${NOTIFY_SETTINGS_MAX_BYTES} bytes`);
       }
@@ -74,12 +88,6 @@ export class NotifySettingsStore {
       this.settings = clean.settings;
     } catch (e) {
       this.settings = defaultNotifySettings();
-      if (isSymlink) {
-        // Never move or overwrite a symlink target; fall back safely in memory and refuse writes.
-        this.readOnly = true;
-        this.log("[notify-settings] store is a symlink; refusing to follow or overwrite (using defaults)");
-        return;
-      }
       try {
         renameSync(this.path, `${this.path}.unreadable-${this.now()}`);
         this.log(`[notify-settings] store unreadable (${(e as Error).message.slice(0, 120)}); moved aside`);
@@ -127,11 +135,21 @@ export class NotifySettingsStore {
     if (this.readOnly) {
       throw new DispatchError("notify_settings_readonly", "notify settings store is read-only", 503);
     }
-    if (existsSync(this.path)) {
+    try {
       const st = lstatSync(this.path);
       if (st.isSymbolicLink() || !st.isFile()) {
         this.readOnly = true;
-        throw new DispatchError("notify_settings_symlink", "notify settings store must not be a symlink", 503);
+        throw new DispatchError(
+          "notify_settings_symlink",
+          st.isSymbolicLink() ? "notify settings store must not be a symlink" : "notify settings store must be a regular file",
+          503,
+        );
+      }
+    } catch (e) {
+      if (e instanceof DispatchError) throw e;
+      if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        this.readOnly = true;
+        throw new DispatchError("notify_settings_write_failed", "could not inspect notify settings store", 503);
       }
     }
     try {

@@ -798,7 +798,7 @@ describe("createApp wiring", () => {
 
 describe("GET /api/summary chat block", () => {
   test("live: chat block reports unread replies; existing fields unchanged", async () => {
-    const { call } = harness({}, { providers: "inbox" });
+    const { app, call } = harness({}, { providers: "inbox" });
     const empty = await call("/api/summary");
     expect(empty.status).toBe(200);
     expect(empty.data.chat).toEqual({ totalUnread: 0, latest: null });
@@ -813,10 +813,17 @@ describe("GET /api/summary chat block", () => {
       auth: "agent",
       body: { agent: "RelayBot", session: "相談B", action: "reply", channelId: chId, replyTo: "req-sum-01", text: "完了です", requestId: "rep-sum-01" },
     });
+    // Default showPreview=false omits channelLabel on /api/summary (U3 Q6)
     const s = await call("/api/summary");
     expect(s.data.chat.totalUnread).toBe(1);
-    expect(s.data.chat.latest).toMatchObject({ agent: "RelayBot", channelKey, channelLabel: "相談B" });
+    expect(s.data.chat.latest).toMatchObject({ agent: "RelayBot", channelKey });
+    expect(s.data.chat.latest.channelLabel).toBeUndefined();
     expect(typeof s.data.chat.latest.at).toBe("number");
+
+    // Enabling showPreview=true restores channelLabel
+    app.notifySettings.update({ showPreview: true });
+    const sPreview = await call("/api/summary");
+    expect(sPreview.data.chat.latest).toMatchObject({ agent: "RelayBot", channelKey, channelLabel: "相談B" });
   });
 
   test("demo: chat.totalUnread === 0", async () => {

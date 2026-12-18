@@ -6,15 +6,19 @@
 
 import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fetchNotifySettings, setToken } from "../../src/client/api";
+import { buildArrivalNotifications, createArrivalAnnouncer, type ArrivalRegistration } from "../../src/client/arrival";
+import { LIVE_EVENT_TYPES } from "../../src/client/sse";
 import { createMcpHandler } from "../../src/mcp/protocol";
-import { createApp, type AppOptions } from "../../src/server/index";
+import { createApp, startServer, type AppOptions } from "../../src/server/index";
 import { GenericInbox } from "../../src/server/inbox";
 import { NotificationHub, buildDeliveries, type ChatSource, type NotifySink, type NotifyTarget } from "../../src/server/notify/hub";
 import { NotifySettingsStore } from "../../src/server/notify/settings";
 import {
+  computeClientOldestWaitingSec,
   defaultNotifySettings,
   formatCardWaitingSummary,
   formatNotifyWaitingAge,
@@ -651,6 +655,33 @@ describe("NotifySettingsStore persistence security", () => {
     }
   });
 
+  test("refuses dangling symlink and non-regular file on load and write without renaming or overwriting", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sd-u3-dangling-"));
+    try {
+      // Dangling symlink (target does not exist -> existsSync would return false, lstatSync catches it)
+      const missingTarget = join(dir, "does-not-exist.json");
+      const link = join(dir, "notify-settings.json");
+      symlinkSync(missingTarget, link);
+
+      const store = new NotifySettingsStore({ path: link });
+      expect(store.readOnly).toBe(true);
+      expect(store.get()).toEqual(defaultNotifySettings());
+      expect(() => store.update({ showPreview: true })).toThrow(/read-only|symlink/);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(existsSync(missingTarget)).toBe(false);
+
+      // Directory (non-regular file) at store path must not be moved aside or overwritten
+      const dirPath = join(dir, "dir-as-settings");
+      mkdirSync(dirPath);
+      const dirStore = new NotifySettingsStore({ path: dirPath });
+      expect(dirStore.readOnly).toBe(true);
+      expect(() => dirStore.update({ showPreview: true })).toThrow(/read-only|regular file/);
+      expect(lstatSync(dirPath).isDirectory()).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("falls back safely to defaults on corrupt JSON and moves unreadable file aside", () => {
     const dir = mkdtempSync(join(tmpdir(), "sd-u3-corrupt-"));
     try {
@@ -705,6 +736,51 @@ describe("/api/notify/settings browser guard", () => {
     );
     expect(badOrigin.status).toBe(403);
 
+    // Agent Bearer token cannot READ settings either (P1-1), even if CSRF/Origin are present
+    const bearerGet = await app.fetch(
+      new Request(`${ORIGIN}/api/notify/settings`, {
+        method: "GET",
+        headers: { host: HOST, origin: ORIGIN, "x-swipedeck-token": CSRF_TOKEN, authorization: `Bearer ${INBOX_TOKEN}` },
+      }),
+    );
+    expect(bearerGet.status).toBe(403);
+    expect(((await bearerGet.json()) as any).code).toBe("forbidden_auth");
+
+    // Agent Bearer token cannot update settings even with CSRF/Origin
+    const bearerPutWithCsrf = await app.fetch(
+      new Request(`${ORIGIN}/api/notify/settings`, {
+        method: "PUT",
+        headers: {
+          host: HOST,
+          origin: ORIGIN,
+          "x-swipedeck-token": CSRF_TOKEN,
+          authorization: `Bearer ${INBOX_TOKEN}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ showPreview: true }),
+      }),
+    );
+    expect(bearerPutWithCsrf.status).toBe(403);
+    expect(((await bearerPutWithCsrf.json()) as any).code).toBe("forbidden_auth");
+
+    // GET missing X-SwipeDeck-Token -> 403 csrf
+    const getNoCsrf = await app.fetch(
+      new Request(`${ORIGIN}/api/notify/settings`, {
+        headers: { host: HOST, origin: ORIGIN },
+      }),
+    );
+    expect(getNoCsrf.status).toBe(403);
+    expect(((await getNoCsrf.json()) as any).code).toBe("csrf");
+
+    // GET missing both Origin and Sec-Fetch-Site: same-origin -> 403 bad_origin
+    const getNoOrigin = await app.fetch(
+      new Request(`${ORIGIN}/api/notify/settings`, {
+        headers: { host: HOST, "x-swipedeck-token": CSRF_TOKEN },
+      }),
+    );
+    expect(getNoOrigin.status).toBe(403);
+    expect(((await getNoOrigin.json()) as any).code).toBe("bad_origin");
+
     // Invalid body -> 400
     const badBody = await app.fetch(
       new Request(`${ORIGIN}/api/notify/settings`, {
@@ -715,10 +791,33 @@ describe("/api/notify/settings browser guard", () => {
     );
     expect(badBody.status).toBe(400);
 
-    // Valid browser GET & PUT
-    const get1 = await app.fetch(new Request(`${ORIGIN}/api/notify/settings`, { headers: { host: HOST } }));
+    // Valid browser GET (with Sec-Fetch-Site: same-origin + X-SwipeDeck-Token) & PUT
+    const get1 = await app.fetch(
+      new Request(`${ORIGIN}/api/notify/settings`, {
+        headers: { host: HOST, "sec-fetch-site": "same-origin", "x-swipedeck-token": CSRF_TOKEN },
+      }),
+    );
     expect(get1.status).toBe(200);
     expect(((await get1.json()) as any).settings).toEqual(defaultNotifySettings());
+
+    // Client fetchNotifySettings sends X-SwipeDeck-Token and retries once on 403 csrf
+    setToken("stale-token-value");
+    let calls = 0;
+    const fetched = await fetchNotifySettings({
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls++;
+        const url = String(input);
+        if (url === "/") {
+          return new Response(`<meta name="swipedeck-token" content="${CSRF_TOKEN}">`, { status: 200 });
+        }
+        const h = new Headers(init?.headers);
+        h.set("host", HOST);
+        h.set("sec-fetch-site", "same-origin");
+        return app.fetch(new Request(`${ORIGIN}${url}`, { ...init, headers: h }));
+      }) as typeof fetch,
+    });
+    expect(fetched.ok).toBe(true);
+    expect(calls).toBe(3); // 1st GET (403 csrf) + GET "/" refresh + 2nd GET (200)
 
     const putOk = await app.fetch(
       new Request(`${ORIGIN}/api/notify/settings`, {
@@ -730,6 +829,302 @@ describe("/api/notify/settings browser guard", () => {
     expect(putOk.status).toBe(200);
     const saved = ((await putOk.json()) as any).settings as NotifySettings;
     expect(saved).toMatchObject({ showPreview: true, batchThreshold: 3, batchMaxWaitMin: 15, mutedAgents: ["Muse"] });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7b. R1 audit fixes: /api/summary masking & filtering, computeBadge filtering,
+//     short-expiry batch clamp + batchStartedAt recalc, in-page batching +
+//     ask_renotify SSE, Orca oldestWaitingSec, and server.stop disposal
+// ---------------------------------------------------------------------------
+
+describe("R1 audit fixes (P1-2, P1-3, P1-4, P2-2, P2-3, P2-4)", () => {
+  test("P1-2: GET /api/summary masks title/ask/channelLabel when showPreview=false and excludes low/muted cards & muted chats", async () => {
+    const app = makeApp();
+    app.notifySettings.update({ showPreview: false, mutedAgents: ["MutedBot"] });
+    const agentHeaders = { host: HOST, authorization: `Bearer ${INBOX_TOKEN}`, "content-type": "application/json" };
+    const browserHeaders = { host: HOST, origin: ORIGIN, "x-swipedeck-token": CSRF_TOKEN, "content-type": "application/json" };
+
+    // Create 3 asks: MutedBot (normal), RoutineBot (low), Forge (normal)
+    app.inbox!.create({ agent: "MutedBot", title: "SECRET_MUTED_TITLE", decide: "SECRET_MUTED_DECIDE", options: [{ label: "OK" }] });
+    app.inbox!.create({ agent: "RoutineBot", title: "SECRET_LOW_TITLE", decide: "SECRET_LOW_DECIDE", priority: "low", options: [{ label: "OK" }] });
+    app.inbox!.create({ agent: "Forge", title: "SECRET_NORMAL_TITLE", decide: "SECRET_NORMAL_DECIDE", options: [{ label: "OK" }] });
+
+    // Create unread chats for Forge (older) and MutedBot (newer)
+    for (const [agent, chId, session, reqId, repId] of [
+      ["Forge", "ch-forge-sum", "FORGE_SECRET_CHANNEL", "req-forge-01", "rep-forge-01"],
+      ["MutedBot", "ch-muted-sum", "MUTED_SECRET_CHANNEL", "req-muted-01", "rep-muted-01"],
+    ] as const) {
+      const pRes = await app.fetch(
+        new Request(`${ORIGIN}/api/inbox/chat`, {
+          method: "POST",
+          headers: agentHeaders,
+          body: JSON.stringify({ agent, session, action: "poll", channelId: chId }),
+        }),
+      );
+      expect(pRes.status).toBe(200);
+      const thread = (await (
+        await app.fetch(new Request(`${ORIGIN}/api/agent/thread`, { method: "POST", headers: browserHeaders, body: JSON.stringify({ agent }) }))
+      ).json()) as any;
+      const mRes = await app.fetch(
+        new Request(`${ORIGIN}/api/agent/message`, {
+          method: "POST",
+          headers: browserHeaders,
+          body: JSON.stringify({ agent, channel: thread.selected, text: "hi", requestId: reqId, confirmSend: true }),
+        }),
+      );
+      expect(mRes.status).toBe(200);
+      const rRes = await app.fetch(
+        new Request(`${ORIGIN}/api/inbox/chat`, {
+          method: "POST",
+          headers: agentHeaders,
+          body: JSON.stringify({ agent, session, action: "reply", channelId: chId, replyTo: reqId, text: "done", requestId: repId }),
+        }),
+      );
+      expect(rRes.status).toBe(200);
+    }
+
+    const resOff = await app.fetch(new Request(`${ORIGIN}/api/summary`, { headers: { host: HOST } }));
+    expect(resOff.status).toBe(200);
+    const bodyOff = (await resOff.json()) as any;
+    expect(bodyOff.pendingCount).toBe(1);
+    expect(bodyOff.topCards).toHaveLength(1);
+    expect(bodyOff.topCards[0].bot).toBe("Forge");
+    expect(bodyOff.topCards[0].title).toBe("");
+    expect(bodyOff.topCards[0].ask).toBe("");
+    expect(bodyOff.chat.totalUnread).toBe(1);
+    expect(bodyOff.chat.latest.agent).toBe("Forge");
+    expect(bodyOff.chat.latest.channelLabel).toBeUndefined();
+    const rawOff = JSON.stringify(bodyOff);
+    expect(rawOff).not.toContain("SECRET_");
+    expect(rawOff).not.toContain("MutedBot");
+    expect(rawOff).not.toContain("RoutineBot");
+
+    // Enabling showPreview=true reveals Forge's title/ask and channelLabel while still excluding low/muted
+    app.notifySettings.update({ showPreview: true });
+    const resOn = await app.fetch(new Request(`${ORIGIN}/api/summary`, { headers: { host: HOST } }));
+    const bodyOn = (await resOn.json()) as any;
+    expect(bodyOn.pendingCount).toBe(1);
+    expect(bodyOn.topCards[0].title).toBe("SECRET_NORMAL_TITLE");
+    expect(bodyOn.topCards[0].ask).toBe("SECRET_NORMAL_DECIDE");
+    expect(bodyOn.chat.totalUnread).toBe(1);
+    expect(bodyOn.chat.latest.agent).toBe("Forge");
+    expect(bodyOn.chat.latest.channelLabel).toBe("FORGE_SECRET_CHANNEL");
+  });
+
+  test("P1-3: NotificationHub.computeBadge excludes priority:low and mutedAgents across Inbox and Orca", async () => {
+    let clock = 1_700_000_000_000;
+    const sink = new FakeSink();
+    const inbox = new GenericInbox({ storePath: null, now: () => clock, register: () => null });
+    const settings: NotifySettings = { ...defaultNotifySettings(), mutedAgents: ["MutedBot", "MutedOrca"] };
+
+    // Pending asks: 1 muted inbox, 1 low-priority inbox, 1 eligible inbox
+    inbox.create({ agent: "MutedBot", title: "Muted", question: "q", options: [{ label: "ok" }] });
+    inbox.create({ agent: "RoutineBot", title: "Low", question: "q", priority: "low", options: [{ label: "ok" }] });
+    const eligible = inbox.create({ agent: "Forge", title: "Normal", question: "q", options: [{ label: "ok" }] });
+    expect(inbox.pendingCount).toBe(3);
+    expect(inbox.eligiblePendingCount({ excludeLowPriority: true, isMuted: (a) => isAgentMuted(a, settings.mutedAgents) })).toBe(1);
+
+    const hub = new NotificationHub({
+      sink,
+      settings: () => settings,
+      coalesceMs: 1,
+      now: () => clock,
+      inboxPending: (isMuted) => inbox.eligiblePendingCount({ excludeLowPriority: true, isMuted }),
+      cardPriority: (cardId) => inbox.priorityOf(cardId.slice("inbox:".length)),
+      oldestPendingAt: (isMuted) => inbox.oldestPendingAt({ excludeLowPriority: true, isMuted }),
+      isCardPending: (cardId) => inbox.get(cardId.slice("inbox:".length))?.status === "pending",
+    });
+    hub.syncTargets();
+    // Baseline Orca snapshot with 1 muted Orca card + 1 active Orca card
+    hub.observeOrca(
+      new Map([
+        ["MutedOrca", [{ key: "k1", cardId: "orca:MutedOrca:1", agent: "MutedOrca", title: "m" }]],
+        ["ActiveOrca", [{ key: "k2", cardId: "orca:ActiveOrca:2", agent: "ActiveOrca", title: "a" }]],
+      ]),
+    );
+    hub.onProviderEvent({
+      type: "ask_created",
+      source: "inbox",
+      askId: eligible.ask.id,
+      cardId: eligible.ask.cardId,
+      agent: "Forge",
+      itemNumber: eligible.ask.itemNumber,
+      title: "Normal",
+      priority: "normal",
+    });
+    await until(() => sink.sent.length === 1);
+    const payload = sink.sent[0]!.d.payload as NotifyCardPayload;
+    // 1 eligible inbox + 1 active Orca = 2 (MutedBot, RoutineBot low, and MutedOrca all excluded)
+    expect(payload.badge).toBe(2);
+    hub.dispose();
+    inbox.dispose();
+  });
+
+  test("P2-2: NotificationHub clamps batch timer before short-expiry card deadline and recalculates batchStartedAt on partial resolution", async () => {
+    let clock = 1_700_000_000_000;
+    const sink = new FakeSink();
+    const pending = new Set(["inbox:short1", "inbox:c1", "inbox:c2"]);
+    const expires = new Map<string, number>([["inbox:short1", clock + 60_040]]); // urgent window (60s) hits in 40ms
+    const settings: NotifySettings = { ...defaultNotifySettings(), batchThreshold: 3, batchMaxWaitMin: 30 };
+    const hub = new NotificationHub({
+      sink,
+      settings: () => settings,
+      coalesceMs: 1,
+      now: () => clock,
+      isCardPending: (id) => pending.has(id),
+      cardExpiresAt: (id) => expires.get(id),
+    });
+    hub.syncTargets();
+
+    // Short-expiry card arrives: 30 min maxWait must be clamped to ~40ms (expiresAt - 60_000) so it notifies before expiry!
+    hub.onProviderEvent({ type: "ask_created", source: "inbox", askId: "short1", cardId: "inbox:short1", agent: "Forge", itemNumber: 1, title: "Short" });
+    await until(() => sink.sent.length === 1, 500);
+    expect((sink.sent[0]!.d.payload as NotifyCardPayload).cardId).toBe("inbox:short1");
+
+    // Partial batch resolution: c1 arrives at t=0, c2 arrives at t=500; c1 resolves -> batchStartedAt shifts to c2's time
+    const hub2 = new NotificationHub({
+      sink: new FakeSink(),
+      settings: () => ({ ...defaultNotifySettings(), batchThreshold: 3, batchMaxWaitMin: 1 }),
+      coalesceMs: 1,
+      batchMaxWaitMs: 80,
+      now: () => clock,
+      isCardPending: (id) => pending.has(id),
+    });
+    hub2.syncTargets();
+    hub2.onProviderEvent({ type: "ask_created", source: "inbox", askId: "c1", cardId: "inbox:c1", agent: "Forge", itemNumber: 2, title: "First" });
+    await until(() => hub2.batchedCount === 1);
+    clock += 40;
+    hub2.onProviderEvent({ type: "ask_created", source: "inbox", askId: "c2", cardId: "inbox:c2", agent: "Atlas", itemNumber: 3, title: "Second" });
+    await until(() => hub2.batchedCount === 2);
+    // Resolve c1 -> c2 remains and timer stays armed (recalculated from c2's arrival)
+    pending.delete("inbox:c1");
+    hub2.onProviderEvent({ type: "ask_resolved", source: "inbox", askId: "c1", cardId: "inbox:c1", agent: "Forge", itemNumber: 2, title: "First", status: "answered" });
+    expect(hub2.batchedCount).toBe(1);
+    expect(hub2.hasBatchTimer).toBe(true);
+    hub.dispose();
+    hub2.dispose();
+  });
+
+  test("P1-4 & P2-3: LIVE_EVENT_TYPES includes ask_renotify, in-page announcer batches & reminds, and Orca oldestWaitingSec never hardcodes 0", async () => {
+    expect(LIVE_EVENT_TYPES).toContain("ask_renotify");
+
+    // Reminder notification formatting (JA & EN)
+    const tJa = (k: string, v?: Record<string, string | number>) => {
+      const map: Record<string, string> = {
+        "notify.card.title": "{agent} から新しい質問",
+        "notify.card.reminder": "{agent} の質問が期限です",
+        "notify.cards.title": "新しい質問 {n} 件",
+        "notify.cards.reminder": "確認待ちの質問 {n} 件（期限）",
+        "notify.chat.fallback": "新しい返信が届きました",
+      };
+      return (map[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => String(v?.[n] ?? ""));
+    };
+    const remNotifs = buildArrivalNotifications(
+      [{ kind: "card", cardId: "inbox:rem1", agent: "Forge", title: "秘密の題名", urgent: true, reminder: true }],
+      tJa,
+      (a) => a,
+      { showPreview: false, locale: "ja", totalPending: 1, oldestWaitingSec: 300 },
+    );
+    expect(remNotifs).toHaveLength(1);
+    expect(remNotifs[0]!.title).toBe("Forge の質問が期限です");
+    expect(remNotifs[0]!.body).toBe("判断待ち 1 件・5分経過");
+    expect(remNotifs[0]!.body).not.toContain("秘密");
+    expect(remNotifs[0]!.renotify).toBe(true);
+    expect(remNotifs[0]!.requireInteraction).toBe(true);
+
+    // Hidden-tab batching (pushCoverage !== "active"): holds until threshold, urgent/reminder bypasses, syncPending cancels
+    const shown: Array<{ title: string; options: any }> = [];
+    const reg: ArrivalRegistration = {
+      showNotification: async (title, options) => {
+        shown.push({ title, options });
+      },
+    };
+    let settings: NotifySettings = { ...defaultNotifySettings(), batchThreshold: 3, batchMaxWaitMin: 30 };
+    const pending = new Set<string>(["inbox:p1", "inbox:p2", "inbox:p3", "inbox:rem"]);
+    let clock = 1_700_000_000_000;
+    const announcer = createArrivalAnnouncer({
+      playSound: () => {},
+      visible: () => false,
+      otherTabVisible: async () => false,
+      enabled: () => true,
+      permission: () => "granted",
+      registration: async () => reg,
+      serverKey: () => null,
+      settings: () => settings,
+      isCardPending: (id) => pending.has(id),
+      batchMaxWaitMs: 60,
+      clock: () => clock,
+      locale: () => "ja",
+      totalPending: () => pending.size,
+      oldestWaitingSec: () => 120,
+      t: tJa,
+      displayName: (a) => a,
+      now: () => clock,
+    });
+
+    await announcer.announce([{ kind: "card", cardId: "inbox:p1", agent: "Forge", title: "T1" }]);
+    expect(shown).toHaveLength(0);
+    expect(announcer.batchedCount).toBe(1);
+    expect(announcer.hasBatchTimer).toBe(true);
+
+    // Resolving p1 cancels timer -> zero notifications after wait elapses
+    pending.delete("inbox:p1");
+    announcer.syncPendingCards(pending);
+    expect(announcer.batchedCount).toBe(0);
+    expect(announcer.hasBatchTimer).toBe(false);
+    await Bun.sleep(90);
+    expect(shown).toHaveLength(0);
+
+    // Hold p2, then reminder bypasses immediately with renotify:true
+    await announcer.announce([{ kind: "card", cardId: "inbox:p2", agent: "Forge", title: "T2" }]);
+    expect(announcer.batchedCount).toBe(1);
+    await announcer.announce([{ kind: "card", cardId: "inbox:rem", agent: "Atlas", title: "T3", urgent: true, reminder: true }]);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.options.renotify).toBe(true);
+    expect(shown[0]!.options.requireInteraction).toBe(true);
+    expect(announcer.batchedCount).toBe(0);
+    announcer.dispose();
+
+    // P2-3: Orca cards without createdAt use firstSeenAt (or undefined when unknown, never hardcoded 0)
+    const now = 1_700_000_600_000;
+    const orcaCards = [{ id: "orca:Forge:1", botName: "Forge" }];
+    expect(computeClientOldestWaitingSec(orcaCards, [], new Map(), now)).toBeUndefined();
+    expect(computeClientOldestWaitingSec(orcaCards, [], new Map([["orca:Forge:1", now - 300_000]]), now)).toBe(300);
+    expect(computeClientOldestWaitingSec(orcaCards, ["Forge"], new Map([["orca:Forge:1", now - 300_000]]), now)).toBeUndefined();
+  });
+
+  test("P2-4: startServer stop() disposes inbox expiry timer and notifyHub cleanly", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sd-u3-stop-"));
+    try {
+      const { app, server } = startServer({
+        host: "127.0.0.1",
+        port: 0,
+        providers: "inbox",
+        liveEnabled: true,
+        demoMode: false,
+        inboxToken: INBOX_TOKEN,
+        inboxStorePath: null,
+        historyStorePath: null,
+        chatReadStatePath: null,
+        lexiconPath: null,
+        railPrefsPath: null,
+        questionGatePath: null,
+        notifySettingsPath: null,
+        notifySink: new FakeSink(),
+        log: () => {},
+      });
+      let inboxDisposed = false;
+      const origDispose = app.inbox!.dispose.bind(app.inbox!);
+      app.inbox!.dispose = () => {
+        inboxDisposed = true;
+        origDispose();
+      };
+      await server.stop(true);
+      expect(inboxDisposed).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

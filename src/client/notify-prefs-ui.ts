@@ -23,6 +23,8 @@ export interface NotifyPrefsUiDeps {
   state: DeckState;
   fx: Fx;
   displayName: (agent: string) => string;
+  /** Called whenever settings change locally or sync from the server (for in-page batch re-evaluation). */
+  onChange?: () => void;
 }
 
 export interface NotifyPrefsUiController {
@@ -77,22 +79,27 @@ export function initNotifyPrefsUi(deps: NotifyPrefsUiDeps): NotifyPrefsUiControl
       previewLabel.textContent = settings.showPreview ? "ON" : "OFF";
     }
     if (batchSeg) {
-      batchSeg.querySelectorAll<HTMLButtonElement>("[data-batch-threshold]").forEach((btn) => {
+      const btns = [...batchSeg.querySelectorAll<HTMLButtonElement>("[data-batch-threshold]")];
+      const hasMatch = btns.some((btn) => Number(btn.dataset.batchThreshold) === settings.batchThreshold);
+      btns.forEach((btn, idx) => {
         const val = Number(btn.dataset.batchThreshold);
         const active = val === settings.batchThreshold;
         btn.setAttribute("aria-checked", String(active));
-        btn.tabIndex = active ? 0 : -1;
+        // Keep the first radio focusable when an API-saved value falls outside the UI presets.
+        btn.tabIndex = active || (!hasMatch && idx === 0) ? 0 : -1;
       });
     }
     if (batchWaitRow) {
       batchWaitRow.hidden = settings.batchThreshold < 2;
     }
     if (waitSeg) {
-      waitSeg.querySelectorAll<HTMLButtonElement>("[data-batch-wait]").forEach((btn) => {
+      const btns = [...waitSeg.querySelectorAll<HTMLButtonElement>("[data-batch-wait]")];
+      const hasMatch = btns.some((btn) => Number(btn.dataset.batchWait) === settings.batchMaxWaitMin);
+      btns.forEach((btn, idx) => {
         const val = Number(btn.dataset.batchWait);
         const active = val === settings.batchMaxWaitMin;
         btn.setAttribute("aria-checked", String(active));
-        btn.tabIndex = active ? 0 : -1;
+        btn.tabIndex = active || (!hasMatch && idx === 0) ? 0 : -1;
       });
     }
     if (muteCount) {
@@ -147,6 +154,7 @@ export function initNotifyPrefsUi(deps: NotifyPrefsUiDeps): NotifyPrefsUiControl
       ...(patch.mutedAgents !== undefined ? { mutedAgents: patch.mutedAgents.slice() } : {}),
     };
     render();
+    deps.onChange?.();
     deps.fx.lockTick();
     try {
       const res = await putNotifySettings(patch);
@@ -159,6 +167,7 @@ export function initNotifyPrefsUi(deps: NotifyPrefsUiDeps): NotifyPrefsUiControl
       errorText = t("notifyPrefs.saveFailed");
     }
     render();
+    deps.onChange?.();
   };
 
   const syncFromServer = async (): Promise<void> => {
@@ -169,6 +178,7 @@ export function initNotifyPrefsUi(deps: NotifyPrefsUiDeps): NotifyPrefsUiControl
       settings = cloneNotifySettings(res.settings);
       errorText = null;
       render();
+      deps.onChange?.();
     } catch {
       // Keep current in-memory defaults without throwing in restricted WebViews.
       if (mine === generation) render();
