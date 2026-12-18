@@ -3,7 +3,10 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { compareItemsOf, compareValue, comparisonBlock, newCardUi, numberPhrasesOf, renderCardContent, renderOriginal, toggleChecked, toggleMultiMode, type SourceSelection } from "../../src/client/card-view";
-import { installMiniDom, type InstalledDom } from "./helpers/mini-dom";
+import { disconnectHorizontalEdgeFades, sweepDetachedEdgeFades } from "../../src/client/scroll-edge-fade";
+import { hideSheet } from "../../src/client/sheets/base";
+import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "../../src/client/sheets/original";
+import { installMiniDom, MiniEvent, type InstalledDom } from "./helpers/mini-dom";
 import { TOOLS } from "../../src/mcp/protocol";
 import { askToCardParts, composeDetail, optionFieldUse, parseLayers, parsePlainOption, plainForOption, type RawAskOption, type RawAskQuestion } from "../../src/server/ask";
 import { buildInboxCard, GenericInbox, normalizeAskInput } from "../../src/server/inbox";
@@ -510,7 +513,118 @@ describe("compare table moved from card surface to 原文 sheet", () => {
       cb0.click();
       expect(cb0.getAttribute("aria-checked")).toBe("true");
     } finally {
+      disconnectHorizontalEdgeFades(body);
       body.remove();
+    }
+  });
+
+  test("closing #origSheet immediately disconnects #origBody edge-fade observers across all close paths and supports clean re-open", () => {
+    sweepDetachedEdgeFades();
+    const origRO = (globalThis as Record<string, unknown>).ResizeObserver;
+    const origMO = (globalThis as Record<string, unknown>).MutationObserver;
+    let roCreated = 0;
+    let roDisconnected = 0;
+    let moCreated = 0;
+    let moDisconnected = 0;
+    class TrackingRO {
+      private done = false;
+      constructor(_cb: () => void) { roCreated++; }
+      observe() {}
+      unobserve() {}
+      disconnect() { if (!this.done) { this.done = true; roDisconnected++; } }
+    }
+    class TrackingMO {
+      private done = false;
+      constructor(_cb: () => void) { moCreated++; }
+      observe() {}
+      disconnect() { if (!this.done) { this.done = true; moDisconnected++; } }
+    }
+    (globalThis as Record<string, unknown>).ResizeObserver = TrackingRO;
+    (globalThis as Record<string, unknown>).MutationObserver = TrackingMO;
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "origBackdrop";
+    backdrop.hidden = true;
+    const sheet = document.createElement("section");
+    sheet.id = "origSheet";
+    (sheet.style as unknown as { removeProperty?: (k: string) => string }).removeProperty = () => "";
+    const head = document.createElement("div");
+    head.className = "dr-head";
+    const title = document.createElement("h2");
+    title.id = "origTitle";
+    const closeBtn = document.createElement("button");
+    closeBtn.id = "origClose";
+    head.append(title, closeBtn);
+    const body = document.createElement("div");
+    body.id = "origBody";
+    sheet.append(head, body);
+    backdrop.appendChild(sheet);
+    document.body.appendChild(backdrop);
+
+    const card = cardFor(question([
+      { label: "外付けディスク", change: "写真が家の中だけに残る", pros: "月額なし", cons: "家が被災すると失う", effort: "毎月 10 分" },
+      { label: "クラウド", change: "写真がインターネット上に自動で残る", pros: "触らなくてよい", cons: "月 400 円", effort: "初回 30 分" },
+      { label: "両方", change: "写真が家とネットの 2 か所に残る", pros: "いちばん安全", cons: "月 400 円と置き場所", effort: "初回 1 時間" },
+    ]));
+    card.layers.decide = "Compare options";
+
+    try {
+      initOriginalSheet();
+
+      // Path 1: #origClose click
+      openOriginal(card);
+      expect(backdrop.hidden).toBe(false);
+      expect(originalTarget()).not.toBeNull();
+      expect(body.querySelectorAll('[data-testid="option-compare"]')).toHaveLength(1);
+      expect(roCreated).toBe(1);
+      expect(roDisconnected).toBe(0);
+      expect(moCreated).toBe(1);
+      expect(moDisconnected).toBe(0);
+
+      closeBtn.dispatchEvent(new MiniEvent("pointerdown", { bubbles: true }) as unknown as Event);
+      closeBtn.click();
+      expect(backdrop.hidden).toBe(true);
+      expect(originalTarget()).toBeNull();
+      expect(body.childNodes).toHaveLength(0);
+      expect(roDisconnected).toBe(1);
+      expect(moDisconnected).toBe(1);
+
+      // Path 2: closeOriginal() (Escape / live refresh / single-select)
+      openOriginal(card);
+      expect(body.querySelectorAll('[data-testid="option-compare"]')).toHaveLength(1);
+      expect(roCreated).toBe(2);
+      expect(moCreated).toBe(2);
+      closeOriginal();
+      expect(backdrop.hidden).toBe(true);
+      expect(body.childNodes).toHaveLength(0);
+      expect(roDisconnected).toBe(2);
+      expect(moDisconnected).toBe(2);
+
+      // Path 3: direct hideSheet(origBackdrop) fallback (e.g. any external dismiss)
+      openOriginal(card);
+      expect(roCreated).toBe(3);
+      expect(moCreated).toBe(3);
+      hideSheet(backdrop);
+      expect(backdrop.hidden).toBe(true);
+      expect(body.childNodes).toHaveLength(0);
+      expect(roDisconnected).toBe(3);
+      expect(moDisconnected).toBe(3);
+
+      // Path 4: clean re-open after multiple closes
+      openOriginal(card);
+      expect(backdrop.hidden).toBe(false);
+      expect(body.querySelectorAll('[data-testid="option-compare"]')).toHaveLength(1);
+      expect(roCreated).toBe(4);
+      closeBtn.dispatchEvent(new MiniEvent("pointerdown", { bubbles: true }) as unknown as Event);
+      closeBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }) as unknown as Event);
+      expect(roDisconnected).toBe(4);
+      expect(moDisconnected).toBe(4);
+    } finally {
+      backdrop.remove();
+      if (origRO === undefined) delete (globalThis as Record<string, unknown>).ResizeObserver;
+      else (globalThis as Record<string, unknown>).ResizeObserver = origRO;
+      if (origMO === undefined) delete (globalThis as Record<string, unknown>).MutationObserver;
+      else (globalThis as Record<string, unknown>).MutationObserver = origMO;
     }
   });
 });

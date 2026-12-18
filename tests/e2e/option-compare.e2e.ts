@@ -19,6 +19,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { inflateSync } from "node:zlib";
 import { surfaces } from "../../src/client/surfaces";
 import { createMcpHandler } from "../../src/mcp/protocol";
 import { BotAvatars } from "../../src/server/bot-avatars";
@@ -126,8 +127,14 @@ interface TableProbe {
   aboveOpts: boolean;
   /** Right edge of the widest cell minus the right edge of the container (negative = inside). */
   spill: number;
+  /** Right edge of .cmp-box minus the right edge of the container (must stay <= 0.5px). */
+  boxSpill: number;
   /** How much wider the table's scroll area is than its visible frame. */
   tableOverflowX: number;
+  overflow: string;
+  rowRules: string;
+  headerLines: string[][];
+  firstRowLines: string[][];
   bodyOverflowX: number;
   pageOverflowX: number;
 }
@@ -140,6 +147,28 @@ function probeTable(page: Page, containerId: "origBody" | "readerBody" = "origBo
     const opts = container.querySelector<HTMLElement>("ul.or-opts")!;
     const right = Math.max(...[...table.querySelectorAll("th, td")].map((c) => c.getBoundingClientRect().right));
     const aboveOpts = !!(box.compareDocumentPosition(opts) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const linesOf = (el: HTMLElement): string[] => {
+      const out: string[] = [];
+      let curTop: number | null = null;
+      let cur = "";
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
+        for (let i = 0; i < t.length; i++) {
+          const r = document.createRange();
+          r.setStart(t, i);
+          r.setEnd(t, i + 1);
+          const b = r.getBoundingClientRect();
+          if (!b.width && !b.height) continue;
+          if (curTop === null || Math.abs(b.top - curTop) > 4) {
+            if (cur) out.push(cur);
+            cur = t.data[i]!;
+            curTop = b.top;
+          } else cur += t.data[i]!;
+        }
+      }
+      if (cur) out.push(cur);
+      return out;
+    };
     return {
       layout: table.classList.contains("cols") ? "cols" : "rows",
       rows: [...table.querySelectorAll(".cmp-key")].map((n) => n.textContent!),
@@ -147,11 +176,190 @@ function probeTable(page: Page, containerId: "origBody" | "readerBody" = "origBo
       text: table.textContent!,
       aboveOpts,
       spill: right - container.getBoundingClientRect().right,
+      boxSpill: box.getBoundingClientRect().right - container.getBoundingClientRect().right,
       tableOverflowX: scroller.scrollWidth - scroller.clientWidth,
+      overflow: box.dataset.overflow ?? "",
+      rowRules: box.style.getPropertyValue("--md-row-rules"),
+      headerLines: [...table.querySelectorAll<HTMLElement>("thead th")].map(linesOf),
+      firstRowLines: [...table.querySelectorAll<HTMLElement>("tbody tr:first-child td")].map(linesOf),
       bodyOverflowX: container.scrollWidth - container.clientWidth,
       pageOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
   }, containerId);
+}
+
+interface DecodedPng {
+  width: number;
+  height: number;
+  bpp: number;
+  pixels: Uint8Array;
+}
+function decodePng(buf: Buffer): DecodedPng {
+  let off = 8;
+  let width = 0;
+  let height = 0;
+  let colorType = 6;
+  const idats: Buffer[] = [];
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString("ascii", off + 4, off + 8);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      colorType = data[9]!;
+    } else if (type === "IDAT") {
+      idats.push(data);
+    } else if (type === "IEND") {
+      break;
+    }
+    off += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idats));
+  const bpp = colorType === 2 ? 3 : 4;
+  const stride = width * bpp;
+  const pixels = new Uint8Array(width * height * bpp);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]!;
+    const rowStart = y * (stride + 1) + 1;
+    const outStart = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const val = raw[rowStart + x]!;
+      const a = x >= bpp ? pixels[outStart + x - bpp]! : 0;
+      const b = y > 0 ? pixels[outStart - stride + x]! : 0;
+      const c = y > 0 && x >= bpp ? pixels[outStart - stride + x - bpp]! : 0;
+      let recon = val;
+      if (filter === 1) recon = (val + a) & 0xff;
+      else if (filter === 2) recon = (val + b) & 0xff;
+      else if (filter === 3) recon = (val + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        recon = (val + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff;
+      }
+      pixels[outStart + x] = recon;
+    }
+  }
+  return { width, height, bpp, pixels };
+}
+function sampleRuleDeviceRows(img: DecodedPng, xStart: number, xEnd: number, centerPy: number, halfWin: number): number[] {
+  const y0 = Math.max(0, centerPy - halfWin);
+  const y1 = Math.min(img.height - 1, centerPy + halfWin);
+  const medians: Array<{ py: number; val: number }> = [];
+  for (let py = y0; py <= y1; py++) {
+    const vals: number[] = [];
+    for (let px = xStart; px <= xEnd; px++) {
+      const idx = (py * img.width + px) * img.bpp;
+      vals.push(0.2126 * img.pixels[idx]! + 0.7152 * img.pixels[idx + 1]! + 0.0722 * img.pixels[idx + 2]!);
+    }
+    vals.sort((a, b) => a - b);
+    medians.push({ py, val: vals[Math.floor(vals.length / 2)]! });
+  }
+  const topBg = (medians[0]!.val + medians[1]!.val) / 2;
+  const botBg = (medians[medians.length - 2]!.val + medians[medians.length - 1]!.val) / 2;
+  const deltas = medians.map((m) => ({
+    py: m.py,
+    delta: Math.min(Math.abs(m.val - topBg), Math.abs(m.val - botBg)),
+  }));
+  const maxDelta = Math.max(...deltas.map((d) => d.delta));
+  const thresh = Math.max(2.0, maxDelta * 0.25);
+  return deltas.filter((d) => d.delta >= thresh).map((d) => d.py);
+}
+async function assertCmpRulePixelAlignment(
+  page: Page,
+  containerId: "origBody" | "readerBody",
+  side: "end" | "both" | "start",
+  label: string,
+): Promise<void> {
+  await page.evaluate(
+    ({ cid, s }) => {
+      const root = document.getElementById(cid)!;
+      const scroller = root.querySelector<HTMLElement>(".cmp-scroll")!;
+      if (s === "end") scroller.scrollLeft = 0;
+      else if (s === "start") scroller.scrollLeft = scroller.scrollWidth;
+      else scroller.scrollLeft = Math.round((scroller.scrollWidth - scroller.clientWidth) / 2);
+      scroller.dispatchEvent(new Event("scroll"));
+    },
+    { cid: containerId, s: side },
+  );
+  await Bun.sleep(100);
+  const geom = await page.evaluate((cid) => {
+    const root = document.getElementById(cid)!;
+    const frame = root.querySelector<HTMLElement>(".cmp-box")!;
+    const fr = frame.getBoundingClientRect();
+    const rows = [...frame.querySelectorAll<HTMLElement>("tbody > tr")].map((tr) => tr.getBoundingClientRect().top);
+    return {
+      overflow: frame.dataset.overflow ?? "",
+      left: fr.left + frame.clientLeft,
+      right: fr.right - frame.clientLeft,
+      rows,
+      vpH: window.innerHeight,
+    };
+  }, containerId);
+  expect(geom.overflow === side, `${label}: expected data-overflow="${side}", got "${geom.overflow}"`);
+  const dpr = 2;
+  const img = decodePng(await page.screenshot({ animations: "disabled" }));
+  const midX0 = Math.round((geom.left + 64) * dpr);
+  const midX1 = Math.round((geom.left + 96) * dpr);
+  const rightX0 = Math.round((geom.right - 22) * dpr);
+  const rightX1 = Math.round((geom.right - 6) * dpr);
+  const leftX0 = Math.round((geom.left + 6) * dpr);
+  const leftX1 = Math.round((geom.left + 22) * dpr);
+  let verified = 0;
+  for (let i = 0; i < geom.rows.length; i++) {
+    const cssY = Math.round(geom.rows[i]! - 0.5);
+    if (cssY < 10 || cssY > geom.vpH - 10) continue;
+    const centerPy = Math.round(cssY * dpr);
+    const midPys = sampleRuleDeviceRows(img, midX0, midX1, centerPy, 6);
+    if (midPys.length === 0) continue;
+    expect(midPys.length === dpr, `${label} row[${i}]: expected thickness ${dpr}, got ${midPys.length}`);
+    if (side === "end" || side === "both") {
+      const rightPys = sampleRuleDeviceRows(img, rightX0, rightX1, centerPy, 6);
+      expect(
+        JSON.stringify(rightPys) === JSON.stringify(midPys),
+        `${label} row[${i}]: right edge rule drifted/doubled (mid=${JSON.stringify(midPys)} vs right=${JSON.stringify(rightPys)})`,
+      );
+    }
+    if (side === "start" || side === "both") {
+      const leftPys = sampleRuleDeviceRows(img, leftX0, leftX1, centerPy, 6);
+      expect(
+        JSON.stringify(leftPys) === JSON.stringify(midPys),
+        `${label} row[${i}]: left edge rule drifted/doubled (mid=${JSON.stringify(midPys)} vs left=${JSON.stringify(leftPys)})`,
+      );
+    }
+    verified++;
+  }
+  expect(verified >= 2, `${label}: expected >= 2 verified rules, got ${verified}`);
+}
+async function verifyEdgeFadeTransitions(page: Page, containerId: "origBody" | "readerBody", label: string): Promise<void> {
+  const states = await page.evaluate(async (cid) => {
+    const root = document.getElementById(cid)!;
+    const box = root.querySelector<HTMLElement>(".cmp-box")!;
+    const scroller = root.querySelector<HTMLElement>(".cmp-scroll")!;
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    scroller.scrollLeft = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+    await new Promise((r) => requestAnimationFrame(r));
+    const start = box.dataset.overflow ?? "";
+    scroller.scrollLeft = Math.round(max / 2);
+    scroller.dispatchEvent(new Event("scroll"));
+    await new Promise((r) => requestAnimationFrame(r));
+    const mid = box.dataset.overflow ?? "";
+    scroller.scrollLeft = max;
+    scroller.dispatchEvent(new Event("scroll"));
+    await new Promise((r) => requestAnimationFrame(r));
+    const end = box.dataset.overflow ?? "";
+    scroller.scrollLeft = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+    await new Promise((r) => requestAnimationFrame(r));
+    return { max, start, mid, end, reset: box.dataset.overflow ?? "" };
+  }, containerId);
+  expect(
+    states.max > 0 && states.start === "end" && states.mid === "both" && states.end === "start" && states.reset === "end",
+    `${label}: edge-fade transition mismatch ${JSON.stringify(states)}`,
+  );
 }
 
 async function scrollOrigToCompare(page: Page, containerId: "origBody" | "readerBody" = "origBody"): Promise<void> {
@@ -209,6 +417,44 @@ try {
   browser = await chromium.launch({ executablePath: chromePath(), headless: true });
   const context = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2, locale: "ja-JP", hasTouch: true, isMobile: true, serviceWorkers: "block", reducedMotion: "reduce" });
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    const OrigRO = window.ResizeObserver;
+    const OrigMO = window.MutationObserver;
+    const stats = { roCreated: 0, roDisconnected: 0, moCreated: 0, moDisconnected: 0 };
+    (window as unknown as { __obsStats: typeof stats }).__obsStats = stats;
+    window.ResizeObserver = class extends OrigRO {
+      private _done = false;
+      constructor(cb: ResizeObserverCallback) {
+        super(cb);
+        stats.roCreated++;
+      }
+      override disconnect() {
+        if (!this._done) {
+          this._done = true;
+          stats.roDisconnected++;
+        }
+        return super.disconnect();
+      }
+    };
+    window.MutationObserver = class extends OrigMO {
+      private _done = false;
+      private _isDocSubtree = false;
+      override observe(target: Node, options?: MutationObserverInit) {
+        if (target === document.documentElement && options?.childList && options?.subtree && !this._isDocSubtree) {
+          this._isDocSubtree = true;
+          stats.moCreated++;
+        }
+        return super.observe(target, options);
+      }
+      override disconnect() {
+        if (this._isDocSubtree && !this._done) {
+          this._done = true;
+          stats.moDisconnected++;
+        }
+        return super.disconnect();
+      }
+    };
+  });
   await page.goto(base + "?design=standard&scheme=smoke&mode=dark", { waitUntil: "load" });
 
   // C1: 2 options — clean card without table, table inside 原文 (#origSheet), single + multi selection
@@ -273,21 +519,101 @@ try {
   await page.goto(base + "?design=standard&scheme=smoke&mode=dark", { waitUntil: "load" });
   await waitCard(page, "写真のバックアップ先");
   expect((await page.locator('#card [data-testid="option-compare"]').count()) === 0, "C2: no compare table on #card");
+  const activeBeforeOrig = await page.evaluate(() => {
+    const s = (window as unknown as { __obsStats: { roCreated: number; roDisconnected: number; moCreated: number; moDisconnected: number } }).__obsStats;
+    return { ro: s.roCreated - s.roDisconnected, mo: s.moCreated - s.moDisconnected };
+  });
   await openOrig(page);
   t = await probeTable(page);
   expect(t.layout === "cols" && t.columns.length === 3, "C2: three columns in #origBody");
-  expect(t.aboveOpts && t.spill <= 0.5 && t.tableOverflowX <= 1 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C2: fits 412px ${JSON.stringify(t)}`);
+  expect(
+    t.aboveOpts && t.tableOverflowX > 0 && t.overflow === "end" && t.rowRules.length > 0 && t.boxSpill <= 0.5 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1,
+    `C2: 3-col scrolls with edge-fade & 0px page overflow at 412px ${JSON.stringify(t)}`,
+  );
+  // Natural Japanese wrapping: no 1-char orphan break on 外付けディスク, no katakana split on インターネット
+  expect(t.headerLines.some((ls) => ls.length === 1 && ls[0] === "外付けディスク"), `C2: 外付けディスク stays on 1 line (${JSON.stringify(t.headerLines)})`);
+  expect(t.firstRowLines.some((ls) => ls.some((line) => line.includes("インターネット"))), `C2: インターネット not split mid-word (${JSON.stringify(t.firstRowLines)})`);
+  await verifyEdgeFadeTransitions(page, "origBody", "C2 412px #origBody");
   await scrollOrigToCompare(page);
+  await assertCmpRulePixelAlignment(page, "origBody", "end", "C2 412px #origBody end");
+  await assertCmpRulePixelAlignment(page, "origBody", "both", "C2 412px #origBody both");
+  await assertCmpRulePixelAlignment(page, "origBody", "start", "C2 412px #origBody start");
+  // Reset scrollLeft to 0 before taking the resting screenshot
+  await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>("#origBody .cmp-scroll")!;
+    scroller.scrollLeft = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await Bun.sleep(100);
   await shot(page, "mobile-dark-orig-three-412.png");
 
+  // Real CDP horizontal touch drag on .cmp-scroll scrolls table without dismissing #origSheet
+  const cdp = await context.newCDPSession(page);
+  const scrollerBox = (await page.locator("#origBody .cmp-scroll").boundingBox())!;
+  const dragX = scrollerBox.x + scrollerBox.width - 36;
+  const dragY = scrollerBox.y + scrollerBox.height / 2;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: dragX, y: dragY, id: 1 }] });
+  for (let i = 1; i <= 10; i++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: dragX - i * 18, y: dragY + i * 1.2, id: 1 }] });
+    await Bun.sleep(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await Bun.sleep(200);
+  const afterHDrag = await page.evaluate(() => ({
+    open: !document.getElementById("origBackdrop")!.hidden,
+    scrollLeft: document.querySelector<HTMLElement>("#origBody .cmp-scroll")?.scrollLeft ?? 0,
+    overflow: document.querySelector<HTMLElement>("#origBody .cmp-box")?.dataset.overflow ?? "",
+  }));
+  expect(afterHDrag.open && afterHDrag.scrollLeft > 0, `C2: CDP horizontal touch drag scrolled without closing #origSheet (${JSON.stringify(afterHDrag)})`);
+
+  // Real CDP downward swipe from #origBody top (scrollTop === 0) dismisses #origSheet and releases observers
+  await page.evaluate(() => { document.getElementById("origBody")!.scrollTop = 0; });
+  const bodyBox = (await page.locator("#origBody").boundingBox())!;
+  const pullX = bodyBox.x + bodyBox.width / 2;
+  const pullY = bodyBox.y + 30;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: pullX, y: pullY, id: 2 }] });
+  for (let i = 1; i <= 10; i++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: pullX, y: pullY + i * 26, id: 2 }] });
+    await Bun.sleep(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
+  const afterPullClose = await page.evaluate(() => {
+    const s = (window as unknown as { __obsStats: { roCreated: number; roDisconnected: number; moCreated: number; moDisconnected: number } }).__obsStats;
+    return {
+      ro: s.roCreated - s.roDisconnected,
+      mo: s.moCreated - s.moDisconnected,
+      origChildren: document.getElementById("origBody")!.childNodes.length,
+    };
+  });
+  expect(
+    afterPullClose.origChildren === 0 && afterPullClose.ro === activeBeforeOrig.ro && afterPullClose.mo === activeBeforeOrig.mo,
+    `C2: closing #origSheet via pull releases observers (${JSON.stringify({ activeBeforeOrig, afterPullClose })})`,
+  );
+
+  // Re-open cleanly and test 393px & 360px + Escape close observer cleanup
+  await openOrig(page);
   for (const vp of [MID_PHONE, NARROW]) {
     await page.setViewportSize(vp);
     await Bun.sleep(350);
     t = await probeTable(page);
-    expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C2: fits ${vp.width}px ${JSON.stringify(t)}`);
+    expect(
+      t.tableOverflowX > 0 && t.overflow === "end" && t.boxSpill <= 0.5 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1,
+      `C2: 3-col scrolls with edge-fade & 0px overflow at ${vp.width}px ${JSON.stringify(t)}`,
+    );
+    await verifyEdgeFadeTransitions(page, "origBody", `C2 ${vp.width}px #origBody`);
   }
   await page.setViewportSize(PHONE);
-  await closeOrigIfOpen(page);
+  await page.keyboard.press("Escape");
+  await page.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
+  const afterEscClose = await page.evaluate(() => {
+    const s = (window as unknown as { __obsStats: { roCreated: number; roDisconnected: number; moCreated: number; moDisconnected: number } }).__obsStats;
+    return { ro: s.roCreated - s.roDisconnected, mo: s.moCreated - s.moDisconnected, origChildren: document.getElementById("origBody")!.childNodes.length };
+  });
+  expect(
+    afterEscClose.origChildren === 0 && afterEscClose.ro === activeBeforeOrig.ro && afterEscClose.mo === activeBeforeOrig.mo,
+    `C2: closing #origSheet via Escape releases observers (${JSON.stringify({ activeBeforeOrig, afterEscClose })})`,
+  );
 
   await page.goto(base + "?design=standard&scheme=smoke&mode=light", { waitUntil: "load" });
   await waitCard(page, "写真のバックアップ先");
@@ -308,7 +634,13 @@ try {
     await Bun.sleep(250);
     const dt = await probeTable(dPage, "readerBody");
     expect(dt.layout === "cols" && dt.columns.length === 3 && dt.aboveOpts, `C2 desktop ${mode}: reader compare table (${JSON.stringify(dt)})`);
-    expect(dt.bodyOverflowX <= 1 && dt.pageOverflowX <= 1, `C2 desktop ${mode}: zero overflow (${JSON.stringify(dt)})`);
+    expect(
+      dt.tableOverflowX > 0 && dt.overflow === "end" && dt.boxSpill <= 0.5 && dt.bodyOverflowX <= 1 && dt.pageOverflowX <= 1,
+      `C2 desktop ${mode}: reader 3-col scrolls with edge-fade & 0px overflow (${JSON.stringify(dt)})`,
+    );
+    expect(dt.headerLines.some((ls) => ls.length === 1 && ls[0] === "外付けディスク"), `C2 desktop ${mode}: 外付けディスク stays on 1 line`);
+    expect(dt.firstRowLines.some((ls) => ls.some((line) => line.includes("インターネット"))), `C2 desktop ${mode}: インターネット not split mid-word`);
+    await verifyEdgeFadeTransitions(dPage, "readerBody", `C2 desktop ${mode} #readerBody`);
     await scrollOrigToCompare(dPage, "readerBody");
     await shot(dPage, `desktop-${mode}-reader-three-1440.png`);
   }
@@ -318,9 +650,9 @@ try {
   await waitCard(dPage, "写真のバックアップ先");
   await openOrig(dPage);
   const mt = await probeTable(dPage, "origBody");
-  expect(mt.layout === "cols" && mt.columns.length === 3 && mt.bodyOverflowX <= 1 && mt.pageOverflowX <= 1, `C2 desktop modal 1024px: ${JSON.stringify(mt)}`);
+  expect(mt.layout === "cols" && mt.columns.length === 3 && mt.boxSpill <= 0.5 && mt.bodyOverflowX <= 1 && mt.pageOverflowX <= 1, `C2 desktop modal 1024px: ${JSON.stringify(mt)}`);
   await desktopCtx.close();
-  console.log("  ✓ C2 three options fit 360 / 393 / 412px (#origSheet) and 1024 / 1440px (desktop modal & #readerBody)");
+  console.log("  ✓ C2 three options scroll cleanly with edge fade across 360 / 393 / 412px (#origSheet) and 1024 / 1440px (desktop modal & #readerBody)");
 
   // C3: 4 options stacked layout inside #origSheet
   await cancelAll(page);
@@ -429,7 +761,7 @@ try {
     await openOrig(page);
     t = await probeTable(page);
     expect(t.columns.length === 3 && t.aboveOpts, `C7 ${theme.name}: three columns above ul.or-opts`);
-    expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C7 ${theme.name}: fits #origBody ${JSON.stringify(t)}`);
+    expect(t.tableOverflowX > 0 && t.overflow === "end" && t.boxSpill <= 0.5 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C7 ${theme.name}: 3-col scrolls with edge fade & 0px overflow ${JSON.stringify(t)}`);
     const look = await page.evaluate(() => {
       const box = document.querySelector<HTMLElement>("#origBody .cmp-box")!;
       const td = box.querySelector<HTMLElement>("tbody td:not(.is-rec)")!;

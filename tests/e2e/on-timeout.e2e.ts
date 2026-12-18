@@ -1002,8 +1002,22 @@ try {
         if (b.right > c.right + 1) out.push(`${n.textContent} past its cell by ${Math.round(b.right - c.right)}px`);
       }
     }
-    const scroller = document.querySelector<HTMLElement>(`${rootSel} .cmp-scroll`) ?? document.querySelector<HTMLElement>(`${rootSel} .cmp-box`);
-    if (scroller && scroller.scrollWidth > scroller.clientWidth + 1) out.push(`table scrolls ${scroller.scrollWidth - scroller.clientWidth}px`);
+    const rootEl = document.querySelector<HTMLElement>(rootSel);
+    if (rootEl && rootEl.scrollWidth > rootEl.clientWidth + 1) out.push(`${rootSel} overflows ${rootEl.scrollWidth - rootEl.clientWidth}px`);
+    if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) {
+      out.push(`page overflows ${document.documentElement.scrollWidth - document.documentElement.clientWidth}px`);
+    }
+    const box = document.querySelector<HTMLElement>(`${rootSel} .cmp-box`);
+    if (box && rootEl && box.getBoundingClientRect().right > rootEl.getBoundingClientRect().right + 1) {
+      out.push(`cmp-box spills past ${rootSel}`);
+    }
+    const table = document.querySelector<HTMLElement>(`${rootSel} .cmp-table`);
+    const scroller = document.querySelector<HTMLElement>(`${rootSel} .cmp-scroll`) ?? box;
+    // Column-layout tables (.cols) intentionally scroll inside .cmp-scroll on narrow screens;
+    // stacked tables (.rows) and card-surface before/after panels must never scroll horizontally.
+    if (scroller && (!table || !table.classList.contains("cols")) && scroller.scrollWidth > scroller.clientWidth + 1) {
+      out.push(`table scrolls ${scroller.scrollWidth - scroller.clientWidth}px`);
+    }
     // A number (sign and separators included) never breaks across rows, and no row starts with 、。）.
     const splits: string[] = [];
     for (const cell of cells) {

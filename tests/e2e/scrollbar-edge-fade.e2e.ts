@@ -1159,15 +1159,45 @@ try {
   await regPage.locator("#agentDialog .thread-close").click();
   await regPage.locator("#agentDialog").waitFor({ state: "hidden" });
 
-  // Verify hidden 0x0 detach (display: none #origBody) disconnects every ResizeObserver deterministically
+  // Verify closing #origSheet immediately disconnects #origBody observers, and re-open + hidden 0x0 detach also disconnects deterministically
   await regPage.locator('[data-testid="card-original-btn"]').click();
   await regPage.locator("#origBackdrop:not([hidden]) #origBody .md-table-frame").first().waitFor();
   await waitFrames(regPage, 3);
-  await regPage.locator("#origClose").click();
-  await regPage.locator("#origBackdrop").waitFor({ state: "hidden" });
-  const hiddenDetach = await regPage.evaluate(async () => {
+  const openOrig = await regPage.evaluate(() => {
     const stats = (window as unknown as { __roStats: { created: number; disconnected: number } }).__roStats;
     const origBody = document.getElementById("origBody")!;
+    return {
+      frames: origBody.querySelectorAll(".md-scroll-frame").length,
+      beforeDisconnected: stats.disconnected,
+    };
+  });
+  await regPage.locator("#origClose").click();
+  await regPage.locator("#origBackdrop").waitFor({ state: "hidden" });
+  const closedOrig = await regPage.evaluate(async () => {
+    const stats = (window as unknown as { __roStats: { created: number; disconnected: number } }).__roStats;
+    await new Promise((r) => setTimeout(r, 30));
+    const origBody = document.getElementById("origBody")!;
+    return {
+      remainingFrames: origBody.querySelectorAll(".md-scroll-frame").length,
+      deltaDisconnected: stats.disconnected - 0,
+    };
+  });
+  assert(openOrig.frames >= 2, `expected >= 2 frames in #origBody, got ${openOrig.frames}`);
+  assert.equal(closedOrig.remainingFrames, 0, `closing #origSheet must release #origBody DOM: ${JSON.stringify(closedOrig)}`);
+  assert(
+    closedOrig.deltaDisconnected - openOrig.beforeDisconnected >= openOrig.frames,
+    `closing #origSheet must immediately disconnect all observers: ${JSON.stringify({ openOrig, closedOrig })}`,
+  );
+
+  // Re-open #origSheet and verify raw hidden 0x0 detach (without hideSheet) still disconnects via MutationObserver
+  await regPage.locator('[data-testid="card-original-btn"]').click();
+  await regPage.locator("#origBackdrop:not([hidden]) #origBody .md-table-frame").first().waitFor();
+  await waitFrames(regPage, 3);
+  const hiddenDetach = await regPage.evaluate(async () => {
+    const stats = (window as unknown as { __roStats: { created: number; disconnected: number } }).__roStats;
+    const backdrop = document.getElementById("origBackdrop")!;
+    const origBody = document.getElementById("origBody")!;
+    backdrop.hidden = true;
     const frames = origBody.querySelectorAll(".md-scroll-frame").length;
     const before = stats.disconnected;
     origBody.replaceChildren();

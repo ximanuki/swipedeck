@@ -135,14 +135,20 @@ html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
 }
 
 :is(#origBody, #readerBody) .cmp-box.md-scroll-frame[data-overflow]:not([data-overflow="none"]) {
-  --md-rule-head-bg: color-mix(in srgb, var(--ink-primary) 10%, var(--sheet-bg));
-  --md-rule-body-bg: color-mix(in srgb, var(--ink-primary) 10%, var(--sheet-bg));
-  --md-rule-comp-end: 100%;
-  --md-rule-comp-mid: 100%;
-  --md-rule-comp-inner: 100%;
+  --md-rule-head-bg: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  --md-rule-body-bg: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  --md-rule-comp-end: 72%;
+  --md-rule-comp-mid: 32%;
+  --md-rule-comp-inner: 0%;
   background:
     var(--md-row-rules, linear-gradient(transparent, transparent)),
     color-mix(in srgb, var(--ink-primary) 3%, var(--sheet-bg));
+}
+
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) :is(#origBody, #readerBody) .cmp-box.md-scroll-frame[data-overflow]:not([data-overflow="none"]) {
+  --md-rule-comp-end: 63%;
+  --md-rule-comp-mid: 26%;
+  --md-rule-comp-inner: 0%;
 }
 
 :is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {

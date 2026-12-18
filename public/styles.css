@@ -17351,6 +17351,7 @@ html body :is(#origBody, #readerBody) .cmp-box {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
   border-radius: calc(12px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
 }
@@ -17363,6 +17364,21 @@ html body :is(#origBody, #readerBody) .cmp-box {
   font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.44;
   color: inherit;
+}
+/* Column-layout tables (.cols) enforce readable minimum column widths so 3-option tables
+   scroll horizontally with edge fade instead of crushing columns and splitting words, while
+   4+-option stacked tables (.rows, multi-tbody) stay strictly width: 100%. */
+:is(#origBody, #readerBody) .cmp-table.cols {
+  min-width: calc(3.2em + 12px + 2 * 10.9em);
+}
+:is(#origBody, #readerBody) .cmp-table.cols[data-options="3"] {
+  min-width: calc(3.2em + 12px + 3 * 13em);
+}
+html:lang(en) :is(#origBody, #readerBody) .cmp-table.cols {
+  min-width: calc(4.5em + 10px + 2 * 10.2em);
+}
+html:lang(en) :is(#origBody, #readerBody) .cmp-table.cols[data-options="3"] {
+  min-width: calc(4.5em + 10px + 3 * 12.8em);
 }
 :is(#app .card, #origBody, #readerBody) .cmp-table :is(th, td) {
   padding: 6px 7px;
@@ -17398,9 +17414,6 @@ html:lang(en) :is(#app .card, #origBody, #readerBody) .cmp-table.cols .cmp-key {
   gap: 3px;
   min-width: 0;
   font-weight: 620;
-}
-:is(#origBody, #readerBody) .cmp-table.cols[data-options="3"] :is(th, td) {
-  padding: 6px 5.5px;
 }
 :is(#app .card, #origBody, #readerBody) .cmp-mark {
   display: inline-grid;
@@ -20074,14 +20087,20 @@ html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
 }
 
 :is(#origBody, #readerBody) .cmp-box.md-scroll-frame[data-overflow]:not([data-overflow="none"]) {
-  --md-rule-head-bg: color-mix(in srgb, var(--ink-primary) 10%, var(--sheet-bg));
-  --md-rule-body-bg: color-mix(in srgb, var(--ink-primary) 10%, var(--sheet-bg));
-  --md-rule-comp-end: 100%;
-  --md-rule-comp-mid: 100%;
-  --md-rule-comp-inner: 100%;
+  --md-rule-head-bg: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  --md-rule-body-bg: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  --md-rule-comp-end: 72%;
+  --md-rule-comp-mid: 32%;
+  --md-rule-comp-inner: 0%;
   background:
     var(--md-row-rules, linear-gradient(transparent, transparent)),
     color-mix(in srgb, var(--ink-primary) 3%, var(--sheet-bg));
+}
+
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) :is(#origBody, #readerBody) .cmp-box.md-scroll-frame[data-overflow]:not([data-overflow="none"]) {
+  --md-rule-comp-end: 63%;
+  --md-rule-comp-mid: 26%;
+  --md-rule-comp-inner: 0%;
 }
 
 :is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
