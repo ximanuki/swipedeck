@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -12,12 +13,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodePng } from "../../scripts/build";
+import { previewErrorKey } from "../../src/client/chat-attachments";
+import { resetLocaleForTests, setLocale, t } from "../../src/client/i18n";
 import { createApp } from "../../src/server";
 import type { RawAgentReadResult } from "../../src/server/agent-channels";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import {
   BotReplyAttachmentRegistry,
   checkBotReplyAttachmentPath,
+  classifyPathCheckFailure,
   extractBotReplyAttachments,
   parseLocalFileTarget,
   stripLocalMediaPreviewNoise,
@@ -757,5 +761,385 @@ describe("bot reply attachments: end-to-end server sync, HTTP headers, guardRequ
     expect(notes.headers.get("x-content-type-options")).toBe("nosniff");
     expect(notes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
     expect(await notes.text()).toContain("Release Review Checklist");
+  });
+});
+
+describe("Item #472: scoped ~/.orca/bots/<bot>/memory Markdown preview, restart persistence, strict boundaries, and error classification", () => {
+  test("allows ~/.orca/bots/<bot>/memory/*.md, nested memory/**/*.md, and bot-root *.md while strictly blocking sensitive .orca files & dot-segments", () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "sd-dotorca-scope-")));
+    try {
+      const fakeHome = join(base, "home");
+      const orcaDir = join(fakeHome, ".orca");
+      const botDir = join(orcaDir, "bots", "planner");
+      const memoryDir = join(botDir, "memory");
+      const nestedMemoryDir = join(memoryDir, "plans", "2026");
+      const workDir = join(botDir, "work");
+      const orcaWorkspace = join(fakeHome, "orca", "workspace");
+
+      for (const dir of [
+        nestedMemoryDir,
+        workDir,
+        orcaWorkspace,
+        join(orcaDir, "bot-tool-credentials"),
+        join(orcaDir, "linear-tokens"),
+        join(orcaDir, "google"),
+        join(orcaDir, "sessions"),
+        join(botDir, ".claude"),
+        join(botDir, ".agents"),
+        join(botDir, ".git"),
+        join(botDir, "sessions"),
+        join(fakeHome, ".ssh"),
+        join(fakeHome, ".aws"),
+        join(fakeHome, ".gnupg"),
+        join(fakeHome, ".kube"),
+        join(fakeHome, ".docker"),
+        join(fakeHome, ".swipedeck"),
+      ]) {
+        mkdirSync(dir, { recursive: true });
+      }
+
+      const memMd = join(memoryDir, "migration-plan.md");
+      const nestedMd = join(nestedMemoryDir, "phase-2.md");
+      const rootMd = join(botDir, "MEMORY.md");
+      const workMd = join(workDir, "draft.md");
+      const existingWorkspaceMd = join(orcaWorkspace, "readme.md");
+      writeFileSync(memMd, "# Migration Plan\n\nSafe UTF-8 Markdown content.\n", "utf8");
+      writeFileSync(nestedMd, "# Phase 2\n\nNested memory document.\n", "utf8");
+      writeFileSync(rootMd, "# Bot Memory Index\n", "utf8");
+      writeFileSync(workMd, "# Work Draft\n", "utf8");
+      writeFileSync(existingWorkspaceMd, "# Existing Workspace\n", "utf8");
+
+      // Sensitive & out-of-scope files that MUST ALWAYS be rejected
+      const deniedFiles = [
+        join(orcaDir, "config.json"),
+        join(orcaDir, "keybindings.json"),
+        join(orcaDir, "linear-workspaces.json"),
+        join(orcaDir, "bot-tool-credentials", "oauth.txt"),
+        join(orcaDir, "linear-tokens", "workspace.txt"),
+        join(orcaDir, "google", "account.txt"),
+        join(orcaDir, "sessions", "session.md"),
+        join(orcaDir, "top-level.md"),
+        join(botDir, "bot.json"),
+        join(botDir, "settings.json"),
+        join(botDir, "session.db"),
+        join(botDir, "notes.txt"),
+        join(botDir, ".claude", "CLAUDE.md"),
+        join(botDir, ".agents", "policy.md"),
+        join(botDir, ".git", "HEAD.txt"),
+        join(botDir, ".env"),
+        join(botDir, ".env.local"),
+        join(botDir, "sessions", "chat.md"),
+        join(memoryDir, "state.json"),
+        join(memoryDir, ".hidden.md"),
+        join(memoryDir, "cache.sqlite3"),
+        join(memoryDir, "store.db"),
+        join(memoryDir, "tls.pem"),
+        join(memoryDir, "tls.key"),
+        join(memoryDir, "bundle.p12"),
+        join(memoryDir, "id_rsa"),
+        join(memoryDir, "id_custom"),
+        join(fakeHome, ".ssh", "id_rsa"),
+        join(fakeHome, ".env"),
+        join(fakeHome, ".aws", "credentials"),
+        join(fakeHome, ".gnupg", "secring.txt"),
+        join(fakeHome, ".npmrc"),
+        join(fakeHome, ".netrc"),
+        join(fakeHome, ".kube", "config"),
+        join(fakeHome, ".docker", "config.json"),
+        join(fakeHome, ".swipedeck", "history.json"),
+      ];
+      for (const p of deniedFiles) {
+        writeFileSync(p, "SECRET_DATA=1\n", "utf8");
+      }
+
+      // Symlink escape attempts placed inside ~/.orca/bots/<bot>/memory/
+      const outsideFile = join(base, "outside.md");
+      writeFileSync(outsideFile, "# Outside Boundary\n", "utf8");
+      const symEscapes = [
+        { link: join(memoryDir, "link-ssh.md"), target: join(fakeHome, ".ssh", "id_rsa") },
+        { link: join(memoryDir, "link-env.md"), target: join(fakeHome, ".env") },
+        { link: join(memoryDir, "link-outside.md"), target: outsideFile },
+        { link: join(memoryDir, "link-botjson.md"), target: join(botDir, "bot.json") },
+        { link: join(memoryDir, "link-orcacfg.md"), target: join(orcaDir, "config.json") },
+      ];
+      for (const s of symEscapes) symlinkSync(s.target, s.link);
+
+      // Default policy for fakeHome (does NOT put ~/.orca itself in roots, only ~/.orca/bots, ~/orca, ...)
+      const prevEnv = process.env.SWIPEDECK_MEDIA_ROOTS;
+      delete process.env.SWIPEDECK_MEDIA_ROOTS;
+      let defaultPolicy;
+      try {
+        defaultPolicy = buildMediaPolicy({ home: fakeHome });
+      } finally {
+        if (prevEnv !== undefined) process.env.SWIPEDECK_MEDIA_ROOTS = prevEnv;
+      }
+
+      expect(defaultPolicy.roots).toContain(join(orcaDir, "bots"));
+      expect(defaultPolicy.roots).not.toContain(orcaDir);
+
+      // Allowed paths succeed under default policy
+      expect(checkBotReplyAttachmentPath(memMd, defaultPolicy, { home: fakeHome }).ok).toBe(true);
+      expect(checkBotReplyAttachmentPath(nestedMd, defaultPolicy, { home: fakeHome }).ok).toBe(true);
+      expect(checkBotReplyAttachmentPath(rootMd, defaultPolicy, { home: fakeHome }).ok).toBe(true);
+      expect(checkBotReplyAttachmentPath(workMd, defaultPolicy, { home: fakeHome }).ok).toBe(true);
+      expect(checkBotReplyAttachmentPath(existingWorkspaceMd, defaultPolicy, { home: fakeHome }).ok).toBe(true);
+
+      // Even if a misconfigured policy explicitly adds ~/.orca or fakeHome as a root, every sensitive path & symlink MUST still be blocked!
+      const overbroadPolicy = buildMediaPolicy({ home: fakeHome, roots: [fakeHome, orcaDir] });
+      for (const policy of [defaultPolicy, overbroadPolicy]) {
+        for (const p of deniedFiles) {
+          expect(checkBotReplyAttachmentPath(p, policy, { home: fakeHome }).ok, `must reject ${p}`).toBe(false);
+        }
+        for (const s of symEscapes) {
+          expect(checkBotReplyAttachmentPath(s.link, policy, { home: fakeHome }).ok, `must reject symlink ${s.link}`).toBe(false);
+        }
+      }
+
+      // Reject raw & percent-encoded traversal and NUL bytes in both URL parser and path validator
+      const traversalUrls = [
+        `file://${memoryDir}/../bot.json`,
+        `file://${memoryDir}/%2e%2e/bot.json`,
+        `file://${memoryDir}/%2E%2E/bot.json`,
+        `file://${memoryDir}/.%2e/bot.json`,
+        `file://${memoryDir}/%2e./bot.json`,
+        `file://${memoryDir}/%252e%252e/bot.json`,
+        `file://${memoryDir}/migration-plan.md%00.png`,
+        `file://${memoryDir}\\..\\bot.json`,
+        `file://${memoryDir}/%5c..%5cbot.json`,
+      ];
+      for (const u of traversalUrls) {
+        expect(parseLocalFileTarget(u), `parseLocalFileTarget must reject ${u}`).toBeNull();
+      }
+      expect(checkBotReplyAttachmentPath(`${memoryDir}/%2e%2e/bot.json`, defaultPolicy, { home: fakeHome })).toMatchObject({
+        ok: false,
+        reason: "traversal",
+      });
+      expect(checkBotReplyAttachmentPath(`${memMd}%00`, defaultPolicy, { home: fakeHome })).toMatchObject({
+        ok: false,
+        reason: "control_char",
+      });
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("bot reply ~/.orca/bots/<bot>/memory/*.md survives server restarts (persisted index AND legacy ChatLog rehydration) with consistent preview & download", async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "sd-dotorca-restart-")));
+    try {
+      const fakeHome = join(base, "home");
+      const dataDir = join(base, "data");
+      const memoryDir = join(fakeHome, ".orca", "bots", "forge", "memory");
+      const nestedDir = join(memoryDir, "sub");
+      mkdirSync(nestedDir, { recursive: true });
+      mkdirSync(dataDir, { recursive: true });
+
+      const planPath = join(memoryDir, "migration-plan.md");
+      const nestedPath = join(nestedDir, "details.md");
+      const planBody = "# Migration Plan\n\n## Overview\nThis Markdown document lives in ~/.orca/bots/forge/memory/.\n";
+      const nestedBody = "# Nested Details\n\n- Step 1\n- Step 2\n";
+      writeFileSync(planPath, planBody, "utf8");
+      writeFileSync(nestedPath, nestedBody, "utf8");
+
+      const historyPath = join(dataDir, "history.json");
+      const storePath = join(dataDir, "bot-reply-attachments.json");
+      const ownerText = "計画書を見せて";
+      const botReply = `まとめました。\n- [migration-plan.md](file://${planPath})\n- [details.md](file://${nestedPath})`;
+      let replyReady = false;
+
+      const makeServer = () => {
+        const secret = randomUUID() + randomUUID();
+        const origin = "http://127.0.0.1";
+        const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+        const app = createApp({
+          demoMode: false,
+          liveEnabled: true,
+          demoShareEnabled: false,
+          providers: "orca",
+          publicUrl: null,
+          allowedHosts: ["127.0.0.1"],
+          lexiconPath: null,
+          historyStorePath: historyPath,
+          inboxStorePath: null,
+          inboxToken: secret,
+          botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+          mediaPolicy: buildMediaPolicy({ home: fakeHome, roots: [join(fakeHome, ".orca", "bots")] }),
+          botReplyAttachmentsStorePath: storePath,
+          runner: async (args) => {
+            switch (args.slice(0, 2).join(" ")) {
+              case "bot list":
+                return ok({ bots: [{ id: "forge-1", name: "Forge", paused: false }] });
+              case "bot chats":
+                return ok({
+                  bot: "Forge",
+                  chats: [{
+                    id: "forge-home",
+                    title: "Home",
+                    home: true,
+                    lastActivityAt: Date.now(),
+                    lastAsked: replyReady ? ownerText : "",
+                    lastSaid: replyReady ? botReply : "",
+                  }],
+                });
+              case "bot item":
+                return ok({ items: [], counts: {} });
+              case "agent read":
+                return ok({
+                  orcaSessionId: "forge-home",
+                  kind: "chat",
+                  state: "done",
+                  entries: replyReady
+                    ? [
+                        { kind: "message", role: "user", text: ownerText },
+                        { kind: "message", role: "assistant", text: botReply },
+                      ]
+                    : [],
+                });
+              case "agent send":
+                return ok({ status: "accepted", receipt: { requestId: randomUUID(), delivery: "admitted_submitted" } });
+              default:
+                throw new Error("unexpected CLI: " + args.join(" "));
+            }
+          },
+        });
+        const postJson = async (path: string, body: unknown) => {
+          const res = await app.fetch(new Request(origin + path, {
+            method: "POST",
+            headers: { host: "127.0.0.1", origin, "content-type": "application/json", "x-swipedeck-token": app.token },
+            body: JSON.stringify(body),
+          }));
+          return { status: res.status, data: (await res.json()) as any };
+        };
+        const getRaw = (path: string) =>
+          app.fetch(new Request(origin + path, { method: "GET", headers: { host: "127.0.0.1", origin } }));
+        return { app, postJson, getRaw };
+      };
+
+      // Boot 1: sync message and mint attachment IDs
+      const boot1 = makeServer();
+      const init1 = await boot1.postJson("/api/agent/thread", { agent: "Forge" });
+      const channel = (init1.data as AgentThread).selected!;
+      await boot1.postJson("/api/agent/message", {
+        agent: "Forge",
+        channel,
+        text: ownerText,
+        requestId: "req-dotorca-1",
+        confirmSend: true,
+      });
+      replyReady = true;
+      const synced1 = await boot1.postJson("/api/agent/thread", { agent: "Forge", channel });
+      const agentMsg1 = (synced1.data as AgentThread).messages.find((m) => m.role === "agent")!;
+      expect(agentMsg1.attachments).toHaveLength(2);
+      const [planAtt, nestedAtt] = agentMsg1.attachments! as [ChatAttachment, ChatAttachment];
+      expect(planAtt.name).toBe("migration-plan.md");
+      expect(nestedAtt.name).toBe("details.md");
+      expect(existsSync(storePath)).toBe(true);
+      boot1.app.inbox?.dispose();
+
+      // Boot 2 (simulated server restart with persisted index): same attachment URLs still return 200 with exact bytes
+      const boot2 = makeServer();
+      const resPlan2 = await boot2.getRaw(planAtt.url!);
+      expect(resPlan2.status).toBe(200);
+      expect(resPlan2.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(resPlan2.headers.get("content-disposition")).toContain("attachment;");
+      expect(await resPlan2.text()).toBe(planBody);
+
+      const resNested2 = await boot2.getRaw(nestedAtt.url!);
+      expect(resNested2.status).toBe(200);
+      expect(await resNested2.text()).toBe(nestedBody);
+      boot2.app.inbox?.dispose();
+
+      // Boot 3 (legacy upgrade scenario — storePath missing, only history.json.messages exists): rehydrateFromChatLog recovers IDs!
+      unlinkSync(storePath);
+      const boot3 = makeServer();
+      const resPlan3 = await boot3.getRaw(planAtt.url!);
+      expect(resPlan3.status).toBe(200);
+      expect(await resPlan3.text()).toBe(planBody);
+      const resNested3 = await boot3.getRaw(nestedAtt.url!);
+      expect(resNested3.status).toBe(200);
+      expect(await resNested3.text()).toBe(nestedBody);
+
+      // Error classification tests via HTTP (same endpoint used by preview and download, zero path leakage):
+      // 1. Deleted file -> 404 file_missing
+      unlinkSync(nestedPath);
+      const missingRes = await boot3.getRaw(nestedAtt.url!);
+      expect(missingRes.status).toBe(404);
+      const missingJson = (await missingRes.json()) as { code: string; error: string };
+      expect(missingJson.code).toBe("file_missing");
+      expect(JSON.stringify(missingJson)).not.toContain(base);
+
+      // 2. Symlink escape after registration -> 403 access_denied
+      const outsideSecret = join(base, "secret.md");
+      writeFileSync(outsideSecret, "TOP_SECRET\n", "utf8");
+      unlinkSync(planPath);
+      symlinkSync(outsideSecret, planPath);
+      const forbiddenRes = await boot3.getRaw(planAtt.url!);
+      expect(forbiddenRes.status).toBe(403);
+      const forbiddenJson = (await forbiddenRes.json()) as { code: string; error: string };
+      expect(forbiddenJson.code).toBe("access_denied");
+      expect(JSON.stringify(forbiddenJson)).not.toContain(base);
+
+      // 3. Oversized file -> 413 too_large
+      unlinkSync(planPath);
+      writeFileSync(planPath, "x".repeat(CHAT_ATTACH_TEXT_MAX_BYTES + 128), "utf8");
+      const tooLargeRes = await boot3.getRaw(planAtt.url!);
+      expect(tooLargeRes.status).toBe(413);
+      const tooLargeJson = (await tooLargeRes.json()) as { code: string };
+      expect(tooLargeJson.code).toBe("too_large");
+
+      // 4. Binary / invalid UTF-8 content -> 415 invalid_content
+      writeFileSync(planPath, new Uint8Array([0x41, 0x00, 0x42, 0xff]));
+      const invalidRes = await boot3.getRaw(planAtt.url!);
+      expect(invalidRes.status).toBe(415);
+      const invalidJson = (await invalidRes.json()) as { code: string };
+      expect(invalidJson.code).toBe("invalid_content");
+
+      // 5. Unknown attachment ID -> 404 not_found
+      const unknownRes = await boot3.getRaw(`/api/agent/attachment/${"a".repeat(32)}`);
+      expect(unknownRes.status).toBe(404);
+      const unknownJson = (await unknownRes.json()) as { code: string };
+      expect(unknownJson.code).toBe("not_found");
+
+      boot3.app.inbox?.dispose();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("error classification maps server failures and client preview error messages in both JA and EN", () => {
+    expect(classifyPathCheckFailure("missing")).toBe("missing");
+    expect(classifyPathCheckFailure("outside_root")).toBe("forbidden");
+    expect(classifyPathCheckFailure("denied_orca_scope")).toBe("forbidden");
+    expect(classifyPathCheckFailure("denied_dot_segment")).toBe("forbidden");
+    expect(classifyPathCheckFailure("traversal")).toBe("forbidden");
+    expect(classifyPathCheckFailure("too_large")).toBe("too_large");
+    expect(classifyPathCheckFailure("invalid_content")).toBe("invalid_content");
+    expect(classifyPathCheckFailure("empty")).toBe("invalid_content");
+
+    expect(previewErrorKey(404, "file_missing")).toBe("chat.attachPreviewNotFound");
+    expect(previewErrorKey(404, "not_found")).toBe("chat.attachPreviewNotFound");
+    expect(previewErrorKey(403, "access_denied")).toBe("chat.attachPreviewForbidden");
+    expect(previewErrorKey(413, "too_large")).toBe("chat.attachPreviewTooLarge");
+    expect(previewErrorKey(415, "invalid_content")).toBe("chat.attachPreviewInvalid");
+    expect(previewErrorKey(null, null)).toBe("chat.attachPreviewNetwork");
+    expect(previewErrorKey(500, "internal")).toBe("chat.attachPreviewError");
+
+    const keys = [
+      "chat.attachPreviewNotFound",
+      "chat.attachPreviewForbidden",
+      "chat.attachPreviewTooLarge",
+      "chat.attachPreviewInvalid",
+      "chat.attachPreviewNetwork",
+      "chat.attachPreviewError",
+    ];
+    for (const lang of ["ja", "en"] as const) {
+      setLocale(lang, { persist: false });
+      const values = keys.map((k) => t(k));
+      for (let i = 0; i < keys.length; i++) {
+        expect(values[i], `${lang} ${keys[i]}`).not.toBe(keys[i]);
+        expect(values[i]!.length).toBeGreaterThan(8);
+      }
+      expect(new Set(values).size).toBe(keys.length);
+    }
+    resetLocaleForTests();
   });
 });

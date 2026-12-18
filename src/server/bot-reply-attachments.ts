@@ -14,9 +14,9 @@
 // - Bounded per-message attachment count and bounded LRU registry eviction.
 
 import { randomBytes } from "node:crypto";
-import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, extname, isAbsolute, normalize, parse, sep } from "node:path";
+import { basename, extname, isAbsolute, join, normalize, parse, sep } from "node:path";
 import {
   CHAT_ATTACH_ID_RE,
   CHAT_ATTACH_IMAGE_MAX_BYTES,
@@ -30,13 +30,19 @@ import {
 import {
   attachmentView,
   sanitizeAttachmentName,
+  type AttachmentResolveFailure,
+  type AttachmentResolveResult,
   type AttachmentResolver,
   type ResolvedChatAttachment,
 } from "./chat-attachments";
-import { isInside, type MediaPolicy } from "./security";
+import type { ChatRow } from "./chat-log";
+import { writeFileAtomic } from "./inbox";
+import { checkDotOrcaScope, checkStatePath, isInside, type MediaPolicy } from "./security";
 
 export const BOT_REPLY_REGISTRY_MAX_ENTRIES = 512;
 export const BOT_REPLY_MAX_PER_MESSAGE = CHAT_ATTACH_MAX_COUNT;
+export const BOT_REPLY_STORE_VERSION = 1;
+const BOT_REPLY_STORE_MAX_BYTES = 512 * 1024;
 
 interface ReplyFormatSpec {
   ext: string;
@@ -87,8 +93,11 @@ const DENIED_HOME_ENTRIES = [
   ".claude",
   ".codex",
   ".gemini",
+  ".swipedeck",
   ".netrc",
   ".npmrc",
+  ".yarnrc",
+  ".pypirc",
   ".git-credentials",
   "Library/Keychains",
 ];
@@ -105,10 +114,16 @@ const DENIED_EXACT_SEGMENTS = new Set([
   ".claude",
   ".codex",
   ".gemini",
+  ".swipedeck",
   ".netrc",
   ".npmrc",
+  ".yarnrc",
+  ".pypirc",
   ".git-credentials",
   "keychains",
+  "sessions",
+  "bot-tool-credentials",
+  "linear-tokens",
   "auth.json",
   "settings.json",
   "mcp.json",
@@ -123,15 +138,32 @@ const DENIED_EXACT_SEGMENTS = new Set([
   "inbox.json",
   "history.json",
   "rail-prefs.json",
+  "bot-reply-attachments.json",
+  "chat-read-state.json",
+  "chat-watch-looks.json",
+  "inbox-channels.json",
+  "inbox-token",
+  "vapid.json",
+  "push-subscriptions.json",
+  "linear-workspaces.json",
+  "keybindings.json",
 ]);
 
 /** Regex patterns denied for any path segment (filename or parent directory). */
 const DENIED_SEGMENT_PATTERNS: readonly RegExp[] = [
   /^\.env(?:\.|$)/i,
-  /\.(?:pem|key|p12|pfx)(?:\.|$)/i,
-  /^id_(?:rsa|ed25519|ecdsa|dsa)(?:[._-]|$)/i,
+  /\.(?:pem|key|p12|pfx|p8|jks|keystore|kdbx|ovpn|enc|sqlite|sqlite3|db|db-wal|db-shm)(?:\.|$)/i,
+  /^id_(?:rsa|ed25519|ecdsa|dsa|sk|xmss)(?:[._-]|$)/i,
+  /^id_[a-z0-9_-]+$/i,
   /^(?:credentials|secrets?|token)/i,
 ];
+
+/** Additional patterns denied when appearing on parent directory segments. */
+const DENIED_DIR_SEGMENT_PATTERNS: readonly RegExp[] = [
+  /(?:^|[-_.])(?:credentials?|secrets?|tokens?|sessions?|keychains?)(?:$|[-_.])/i,
+];
+
+const ENCODED_TRAVERSAL_SEG_RE = /^(?:\.|%2e|%252e){2}$/i;
 
 function canonicalOrNull(p: string): string | null {
   try {
@@ -147,11 +179,76 @@ function isFilesystemRoot(p: string): boolean {
   return norm === parsed.root || norm === "" || norm === "/";
 }
 
-function isDeniedSegment(seg: string): boolean {
+function isDeniedSegment(seg: string, isDir = false): boolean {
   if (!seg) return false;
   const lower = seg.toLowerCase();
   if (DENIED_EXACT_SEGMENTS.has(lower)) return true;
-  return DENIED_SEGMENT_PATTERNS.some((re) => re.test(seg));
+  if (DENIED_SEGMENT_PATTERNS.some((re) => re.test(seg))) return true;
+  if (isDir && DENIED_DIR_SEGMENT_PATTERNS.some((re) => re.test(seg))) return true;
+  return false;
+}
+
+function hasDeniedSegments(segments: readonly string[]): boolean {
+  for (let i = 0; i < segments.length; i++) {
+    const isDir = i < segments.length - 1;
+    if (isDeniedSegment(segments[i]!, isDir)) return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether `realPath` introduces any dot-prefixed path segment below `root`
+ * (allowing ONLY the `.orca` segment itself when `realPath` is inside `<home>/.orca` and
+ * has already passed `checkDotOrcaScope`).
+ */
+function hasDisallowedDotSegmentUnderRoot(realPath: string, root: string, home: string): boolean {
+  const trimmedRoot = root.replace(/[\\/]+$/, "");
+  const relRaw = realPath.slice(trimmedRoot.length).replace(/^[\\/]+/, "");
+  const segments = relRaw.split(/[\\/]/).filter(Boolean);
+  const dotIdx = segments.findIndex((s) => s.startsWith("."));
+  if (dotIdx < 0) return false;
+
+  // If the only dot-segment is the exact `<home>/.orca` dir already validated by checkDotOrcaScope, permit it.
+  const literalOrca = join(home, ".orca");
+  const canonicalOrca = canonicalOrNull(literalOrca);
+  if (
+    segments[dotIdx]!.toLowerCase() === ".orca" &&
+    ((canonicalOrca && isInside(realPath, canonicalOrca)) || isInside(realPath, literalOrca))
+  ) {
+    // Reject any other dot-segment anywhere before or after `.orca`.
+    return segments.some((s, idx) => idx !== dotIdx && s.startsWith("."));
+  }
+  return true;
+}
+
+export function classifyPathCheckFailure(reason: string): AttachmentResolveFailure {
+  switch (reason) {
+    case "missing":
+      return "missing";
+    case "too_large":
+      return "too_large";
+    case "invalid_content":
+    case "empty":
+    case "type":
+    case "not_file":
+      return "invalid_content";
+    case "outside_root":
+    case "denied_dir":
+    case "denied_home":
+    case "denied_system":
+    case "denied_segment":
+    case "denied_orca_scope":
+    case "denied_dot_segment":
+    case "traversal":
+    case "control_char":
+    case "symlink":
+    case "symlink_escape":
+    case "unreadable":
+    case "not_absolute":
+      return "forbidden";
+    default:
+      return "not_found";
+  }
 }
 
 function validateFileContent(realPath: string, spec: ReplyFormatSpec): { ok: true; size: number } | { ok: false; reason: string } {
@@ -245,30 +342,36 @@ export function checkBotReplyAttachmentPath(
   opts: BotReplyPathCheckOptions = {},
 ): BotReplyPathCheck {
   if (typeof rawPath !== "string" || !rawPath) return { ok: false, reason: "empty" };
-  if (/[\x00-\x1F\x7F]/.test(rawPath)) return { ok: false, reason: "control_char" };
+  if (/[\x00-\x1F\x7F]/.test(rawPath) || /%00/i.test(rawPath)) return { ok: false, reason: "control_char" };
   if (!isAbsolute(rawPath)) return { ok: false, reason: "not_absolute" };
-  const rawSegments = rawPath.split(/[\\/]/);
-  if (rawSegments.includes("..")) return { ok: false, reason: "traversal" };
-  if (rawSegments.some(isDeniedSegment)) return { ok: false, reason: "denied_segment" };
+  const rawSegments = rawPath.split(/[\\/]/).filter(Boolean);
+  if (rawSegments.some((s) => ENCODED_TRAVERSAL_SEG_RE.test(s))) return { ok: false, reason: "traversal" };
+  if (hasDeniedSegments(rawSegments)) return { ok: false, reason: "denied_segment" };
 
   let real: string;
   try {
     real = realpathSync(normalize(rawPath));
-  } catch {
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code === "EACCES" || code === "EPERM") return { ok: false, reason: "unreadable" };
+    if (code === "ELOOP") return { ok: false, reason: "symlink" };
     return { ok: false, reason: "missing" };
   }
 
   let st;
   try {
     st = statSync(real);
-  } catch {
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code === "EACCES" || code === "EPERM") return { ok: false, reason: "unreadable" };
     return { ok: false, reason: "missing" };
   }
   if (!st.isFile()) return { ok: false, reason: "not_file" };
 
   // Never allow filesystem root ("/") to act as a wildcard allowlist.
   const safeRoots = policy.roots.filter((r) => typeof r === "string" && r.length > 0 && !isFilesystemRoot(r));
-  if (!safeRoots.some((r) => isInside(real, r))) return { ok: false, reason: "outside_root" };
+  const matchedRoots = safeRoots.filter((r) => isInside(real, r));
+  if (matchedRoots.length === 0) return { ok: false, reason: "outside_root" };
 
   // Check policy-level denied directories.
   if (policy.denied.some((d) => isInside(real, d))) return { ok: false, reason: "denied_dir" };
@@ -292,7 +395,7 @@ export function checkBotReplyAttachmentPath(
   }
 
   // Check home credential entries (both literal and canonical).
-  const home = opts.home ?? homedir();
+  const home = opts.home ?? policy.home ?? homedir();
   for (const rel of DENIED_HOME_ENTRIES) {
     const literal = `${home}/${rel}`;
     if (isInside(real, literal)) return { ok: false, reason: "denied_home" };
@@ -300,12 +403,46 @@ export function checkBotReplyAttachmentPath(
     if (canon && isInside(real, canon)) return { ok: false, reason: "denied_home" };
   }
 
+  // Enforce strict least-privilege scope for anything inside ~/.orca.
+  const ext = extname(real).toLowerCase();
+  const orcaCheck = checkDotOrcaScope(real, home, ext);
+  if (!orcaCheck.ok) return orcaCheck;
+
+  // If the requested path sits under ~/.orca, never allow a symlink inside ~/.orca to escape out of its bot directory.
+  const normRaw = normalize(rawPath);
+  const literalOrca = join(home, ".orca");
+  const canonicalOrca = canonicalOrNull(literalOrca);
+  const rawOrcaBase =
+    canonicalOrca && isInside(normRaw, canonicalOrca)
+      ? canonicalOrca
+      : isInside(normRaw, literalOrca)
+        ? literalOrca
+        : null;
+  if (rawOrcaBase) {
+    const rawRel = normRaw.slice(rawOrcaBase.replace(/[\\/]+$/, "").length).replace(/^[\\/]+/, "");
+    const rawOrcaSegs = rawRel.split(/[\\/]/).filter(Boolean);
+    if (rawOrcaSegs.length < 3 || rawOrcaSegs[0]!.toLowerCase() !== "bots") {
+      return { ok: false, reason: "denied_orca_scope" };
+    }
+    const botRootLiteral = join(rawOrcaBase, "bots", rawOrcaSegs[1]!);
+    const botRootCanon = canonicalOrNull(botRootLiteral);
+    const staysInBot =
+      (botRootCanon !== null && isInside(real, botRootCanon)) || isInside(real, botRootLiteral);
+    if (!staysInBot) {
+      return { ok: false, reason: "symlink_escape" };
+    }
+  }
+
+  // Reject hidden dot-directories/dotfiles under allowed roots (except the scoped ~/.orca root itself).
+  if (!matchedRoots.some((r) => !hasDisallowedDotSegmentUnderRoot(real, r, home))) {
+    return { ok: false, reason: "denied_dot_segment" };
+  }
+
   // Check every resolved path segment against sensitive directory & filename denylists.
   const realSegments = real.split(/[\\/]/).filter(Boolean);
-  if (realSegments.some(isDeniedSegment)) return { ok: false, reason: "denied_segment" };
+  if (hasDeniedSegments(realSegments)) return { ok: false, reason: "denied_segment" };
 
   // Extension allowlist on the canonical resolved file.
-  const ext = extname(real).toLowerCase();
   const spec = ALLOWED_REPLY_FORMATS[ext];
   if (!spec) return { ok: false, reason: "type" };
 
@@ -336,11 +473,46 @@ export interface BotReplyAttachmentRegistryOptions {
   now?: () => number;
   home?: string;
   tempDir?: string;
+  /** Optional persistent JSON store path (default null = memory only; 0o600 atomic writes). */
+  storePath?: string | null;
+  log?: (msg: string) => void;
+}
+
+function isStoredReplyEntry(v: unknown): v is StoredReplyEntry {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  return (
+    typeof r.id === "string" &&
+    CHAT_ATTACH_ID_RE.test(r.id) &&
+    typeof r.realPath === "string" &&
+    r.realPath.length > 0 &&
+    r.realPath.length <= 2048 &&
+    isAbsolute(r.realPath) &&
+    !/[\x00-\x1F\x7F]/.test(r.realPath) &&
+    typeof r.name === "string" &&
+    r.name.length > 0 &&
+    r.name.length <= 160 &&
+    typeof r.mime === "string" &&
+    r.mime.length > 0 &&
+    r.mime.length <= 80 &&
+    (r.kind === "image" || r.kind === "pdf" || r.kind === "text") &&
+    typeof r.ext === "string" &&
+    Object.prototype.hasOwnProperty.call(ALLOWED_REPLY_FORMATS, r.ext) &&
+    typeof r.size === "number" &&
+    Number.isInteger(r.size) &&
+    r.size > 0 &&
+    typeof r.createdAt === "number" &&
+    Number.isFinite(r.createdAt) &&
+    typeof r.lastAccessedAt === "number" &&
+    Number.isFinite(r.lastAccessedAt)
+  );
 }
 
 /**
- * Bounded in-memory LRU registry mapping opaque 32-hex IDs -> canonical local file paths
- * extracted from Bot replies. Re-validates full security boundaries & content at serve time (TOCTOU).
+ * Bounded LRU registry mapping opaque 32-hex IDs -> canonical local file paths
+ * extracted from Bot replies. Optionally persists its server-only ID map to disk (`0o600`)
+ * and rehydrates legacy IDs from persisted `ChatLog` rows so attachments survive server restarts.
+ * Re-validates full security boundaries & content at EVERY serve time (TOCTOU).
  */
 export class BotReplyAttachmentRegistry implements AttachmentResolver {
   private readonly byId = new Map<string, StoredReplyEntry>();
@@ -348,15 +520,73 @@ export class BotReplyAttachmentRegistry implements AttachmentResolver {
   private readonly maxEntries: number;
   private readonly now: () => number;
   private readonly pathOpts: BotReplyPathCheckOptions;
+  private readonly storePath: string | null;
+  private readonly log: (msg: string) => void;
+  private persistBlocked = false;
 
   constructor(private readonly policy: MediaPolicy, opts: BotReplyAttachmentRegistryOptions = {}) {
     this.maxEntries = Math.max(1, Math.floor(opts.maxEntries ?? BOT_REPLY_REGISTRY_MAX_ENTRIES));
     this.now = opts.now ?? Date.now;
     this.pathOpts = { home: opts.home, tempDir: opts.tempDir };
+    this.log = opts.log ?? (() => {});
+    this.storePath = opts.storePath ? checkStatePath(opts.storePath, "bot reply attachments", opts.home ?? policy.home) : null;
+    this.loadStore();
   }
 
   get size(): number {
     return this.byId.size;
+  }
+
+  private loadStore(): void {
+    if (!this.storePath) return;
+    try {
+      if (!existsSync(this.storePath)) return;
+      const lst = lstatSync(this.storePath);
+      if (lst.isSymbolicLink() || !lst.isFile()) {
+        this.persistBlocked = true;
+        this.log("[bot-reply-attachments] refusing symlink or non-regular store file");
+        return;
+      }
+      if (statSync(this.storePath).size > BOT_REPLY_STORE_MAX_BYTES) {
+        this.log("[bot-reply-attachments] store exceeds max bytes; starting empty");
+        return;
+      }
+      const parsed: unknown = JSON.parse(readFileSync(this.storePath, "utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      const obj = parsed as Record<string, unknown>;
+      if (obj.v !== BOT_REPLY_STORE_VERSION || !Array.isArray(obj.entries)) return;
+      for (const item of obj.entries.slice(-this.maxEntries)) {
+        if (!isStoredReplyEntry(item)) continue;
+        const copy: StoredReplyEntry = { ...item };
+        this.byId.set(copy.id, copy);
+        this.byPath.set(copy.realPath, copy.id);
+      }
+      this.enforceCapacity();
+    } catch {
+      this.log("[bot-reply-attachments] failed to read store; starting empty");
+    }
+  }
+
+  private persistStore(): void {
+    if (!this.storePath || this.persistBlocked) return;
+    try {
+      if (existsSync(this.storePath) && lstatSync(this.storePath).isSymbolicLink()) {
+        this.persistBlocked = true;
+        return;
+      }
+      const payload = JSON.stringify({ v: BOT_REPLY_STORE_VERSION, entries: [...this.byId.values()] }) + "\n";
+      writeFileAtomic(this.storePath, payload);
+    } catch {
+      this.log("[bot-reply-attachments] failed to persist store");
+    }
+  }
+
+  private enforceCapacity(): void {
+    while (this.byId.size > this.maxEntries) {
+      const oldest = this.byId.keys().next().value;
+      if (oldest === undefined) break;
+      this.evict(oldest);
+    }
   }
 
   private touch(id: string, entry: StoredReplyEntry): void {
@@ -372,6 +602,112 @@ export class BotReplyAttachmentRegistry implements AttachmentResolver {
     if (this.byPath.get(entry.realPath) === id) {
       this.byPath.delete(entry.realPath);
     }
+  }
+
+  /**
+   * Rehydrates missing bot-reply attachment IDs from persisted `ChatLog` rows (`wireText` + `attachments`),
+   * recovering messages saved before persistence or after restart. Every resolved path is still strictly
+   * validated at serve time (TOCTOU).
+   */
+  rehydrateFromChatLog(rows: readonly Pick<ChatRow, "role" | "attachments" | "wireText">[]): number {
+    let added = 0;
+    const ts = this.now();
+    for (const row of rows) {
+      if (row.role !== "agent" || !row.attachments?.length || !row.wireText) continue;
+      if (row.attachments.every((a) => this.byId.has(a.id))) continue;
+
+      const candidates = scanLocalMediaCandidates(row.wireText);
+      if (!candidates.length) continue;
+
+      // Deduplicate candidate paths in appearance order (matching extractBotReplyAttachments behavior).
+      const uniqueCands: Array<{ localPath: string; canonical: string | null; used: boolean }> = [];
+      const seenKeys = new Set<string>();
+      for (const c of candidates) {
+        const canon = canonicalOrNull(normalize(c.localPath));
+        const key = canon ?? normalize(c.localPath);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        uniqueCands.push({ localPath: c.localPath, canonical: canon, used: false });
+      }
+
+      for (const att of row.attachments) {
+        if (!CHAT_ATTACH_ID_RE.test(att.id) || this.byId.has(att.id)) continue;
+
+        let matched: { cand: (typeof uniqueCands)[number]; check: BotReplyPathCheck } | null = null;
+        // Pass 1: exact match against currently valid path check
+        for (const cand of uniqueCands) {
+          if (cand.used) continue;
+          const check = checkBotReplyAttachmentPath(cand.localPath, this.policy, this.pathOpts);
+          if (check.ok && check.safeName === att.name && check.spec.kind === att.kind && check.spec.mime === att.mime) {
+            matched = { cand, check };
+            break;
+          }
+        }
+        // Pass 2: fallback match by sanitized basename + kind (for deleted / forbidden / oversized files so serve-time returns exact error reason)
+        if (!matched) {
+          for (const cand of uniqueCands) {
+            if (cand.used) continue;
+            const ext = extname(cand.localPath).toLowerCase();
+            const spec = ALLOWED_REPLY_FORMATS[ext];
+            const safeName = sanitizeAttachmentName(basename(cand.localPath), spec?.ext ?? ext);
+            if (safeName === att.name && (!spec || spec.kind === att.kind)) {
+              const check = checkBotReplyAttachmentPath(cand.localPath, this.policy, this.pathOpts);
+              matched = { cand, check };
+              break;
+            }
+          }
+        }
+        if (!matched) continue;
+        matched.cand.used = true;
+
+        while (this.byId.size >= this.maxEntries) {
+          const oldest = this.byId.keys().next().value;
+          if (oldest === undefined) break;
+          this.evict(oldest);
+        }
+
+        if (matched.check.ok) {
+          const entry: StoredReplyEntry = {
+            id: att.id,
+            realPath: matched.check.realPath,
+            name: matched.check.safeName,
+            mime: matched.check.spec.mime,
+            kind: matched.check.spec.kind,
+            ext: matched.check.spec.ext,
+            size: matched.check.size,
+            createdAt: ts,
+            lastAccessedAt: ts,
+          };
+          this.byId.set(att.id, entry);
+          this.byPath.set(entry.realPath, att.id);
+          added++;
+        } else {
+          const fallbackExt = extname(matched.cand.localPath).toLowerCase();
+          const ext = Object.prototype.hasOwnProperty.call(ALLOWED_REPLY_FORMATS, fallbackExt)
+            ? ALLOWED_REPLY_FORMATS[fallbackExt]!.ext
+            : att.kind === "pdf"
+              ? ".pdf"
+              : att.kind === "image"
+                ? ".png"
+                : ".md";
+          const entry: StoredReplyEntry = {
+            id: att.id,
+            realPath: normalize(matched.cand.localPath),
+            name: att.name,
+            mime: att.mime,
+            kind: att.kind,
+            ext,
+            size: att.size,
+            createdAt: ts,
+            lastAccessedAt: ts,
+          };
+          this.byId.set(att.id, entry);
+          added++;
+        }
+      }
+    }
+    if (added > 0) this.persistStore();
+    return added;
   }
 
   /** Looks up an already-registered canonical path without inserting a new entry. */
@@ -399,6 +735,7 @@ export class BotReplyAttachmentRegistry implements AttachmentResolver {
         existing.kind = check.spec.kind;
         existing.ext = check.spec.ext;
         this.touch(existingId, existing);
+        this.persistStore();
         return { ...existing, referenced: true };
       }
       this.byPath.delete(check.realPath);
@@ -425,41 +762,63 @@ export class BotReplyAttachmentRegistry implements AttachmentResolver {
     };
     this.byId.set(id, entry);
     this.byPath.set(check.realPath, id);
+    this.persistStore();
     return { ...entry, referenced: true };
   }
 
-  /** TOCTOU-safe serve-time resolution: rejects symlink swaps, path drift, or content spoofing. */
-  resolve(id: string): ResolvedChatAttachment | null {
-    if (!CHAT_ATTACH_ID_RE.test(id)) return null;
+  /** TOCTOU-safe serve-time resolution with safe classified failure reasons (never leaks paths). */
+  resolveDetailed(id: string): AttachmentResolveResult {
+    if (!CHAT_ATTACH_ID_RE.test(id)) return { ok: false, reason: "not_found" };
     const entry = this.byId.get(id);
-    if (!entry) return null;
+    if (!entry) return { ok: false, reason: "not_found" };
 
     try {
       const lst = lstatSync(entry.realPath);
-      if (lst.isSymbolicLink() || !lst.isFile()) {
-        this.evict(id);
-        return null;
-      }
-    } catch {
-      this.evict(id);
-      return null;
+      if (lst.isSymbolicLink()) return { ok: false, reason: "forbidden" };
+      if (!lst.isFile()) return { ok: false, reason: "invalid_content" };
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException)?.code;
+      if (code === "EACCES" || code === "EPERM") return { ok: false, reason: "forbidden" };
+      return { ok: false, reason: "missing" };
     }
 
     const check = checkBotReplyAttachmentPath(entry.realPath, this.policy, this.pathOpts);
-    if (!check.ok || check.realPath !== entry.realPath || check.spec.mime !== entry.mime || check.spec.kind !== entry.kind) {
-      this.evict(id);
-      return null;
+    if (!check.ok) {
+      return { ok: false, reason: classifyPathCheckFailure(check.reason) };
+    }
+    if (check.realPath !== entry.realPath) {
+      return { ok: false, reason: "forbidden" };
+    }
+    if (check.spec.mime !== entry.mime || check.spec.kind !== entry.kind) {
+      return { ok: false, reason: "invalid_content" };
     }
 
     entry.size = check.size;
     this.touch(id, entry);
-    return { ...entry, referenced: true };
+    return { ok: true, attachment: { ...entry, referenced: true } };
+  }
+
+  /** TOCTOU-safe serve-time resolution: rejects symlink swaps, path drift, or content spoofing. */
+  resolve(id: string): ResolvedChatAttachment | null {
+    const res = this.resolveDetailed(id);
+    return res.ok ? res.attachment : null;
   }
 }
 
 // ---------------------------------------------------------------------------
 // Linear-time Markdown & Orca inline local-media extractor + clean text builder
 // ---------------------------------------------------------------------------
+
+/** Returns true when a raw URL or path string contains NUL/control bytes, backslashes, or raw/percent-encoded `..` segments. */
+function hasUnsafeRawTarget(raw: string): boolean {
+  if (/[\x00-\x1F\x7F]/.test(raw) || /%00/i.test(raw)) return true;
+  if (raw.includes("\\") || /%5c/i.test(raw)) return true;
+  const hashIdx = raw.indexOf("#");
+  const withoutFrag = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const qIdx = withoutFrag.indexOf("?");
+  const pathPart = qIdx >= 0 ? withoutFrag.slice(0, qIdx) : withoutFrag;
+  return pathPart.split("/").some((seg) => ENCODED_TRAVERSAL_SEG_RE.test(seg));
+}
 
 /** Parses a Markdown link/image destination into a decoded absolute local filesystem path, or null for external/non-local URLs. */
 export function parseLocalFileTarget(rawDest: string): string | null {
@@ -483,6 +842,8 @@ export function parseLocalFileTarget(rawDest: string): string | null {
   if (s.startsWith("//")) return null;
 
   if (/^file:/i.test(s)) {
+    // Inspect BEFORE `new URL()` can silently normalize `..` or `%2e%2e` segments away.
+    if (hasUnsafeRawTarget(s)) return null;
     let parsed: URL;
     try {
       parsed = new URL(s);
@@ -498,11 +859,13 @@ export function parseLocalFileTarget(rawDest: string): string | null {
     } catch {
       return null;
     }
+    if (hasUnsafeRawTarget(decoded)) return null;
     return isAbsolute(decoded) ? decoded : null;
   }
 
   // Raw absolute POSIX path (optional `#L10-L20` line fragment stripped).
   if (s.startsWith("/")) {
+    if (hasUnsafeRawTarget(s)) return null;
     const hashIdx = s.indexOf("#");
     const withoutFrag = hashIdx >= 0 ? s.slice(0, hashIdx) : s;
     let decoded: string;
@@ -511,6 +874,7 @@ export function parseLocalFileTarget(rawDest: string): string | null {
     } catch {
       return null;
     }
+    if (hasUnsafeRawTarget(decoded)) return null;
     return isAbsolute(decoded) ? decoded : null;
   }
 

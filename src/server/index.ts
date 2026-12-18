@@ -350,6 +350,8 @@ export interface AppOptions {
   chatAttachmentsTotalMaxBytes?: number;
   /** Optional max LRU entries for Bot reply local-file attachment registry (default: 512). */
   botReplyAttachmentsMaxEntries?: number;
+  /** Optional persistent index path for Bot reply local-file attachments (default <history dir>/bot-reply-attachments.json; null = memory only). */
+  botReplyAttachmentsStorePath?: string | null;
   /** Chat read-state JSON path (default <history dir>/chat-read-state.json; null = memory only). */
   chatReadStatePath?: string | null;
   /** Persistent inbox chat channel store path (default <history dir>/inbox-channels.json; null = memory only). */
@@ -789,14 +791,46 @@ export function createApp(opts: AppOptions = {}): App {
   } catch (err) {
     console.error("[chat] reply time repair skipped:", err instanceof Error ? err.message : String(err));
   }
-  const botReplyAttachments =
-    !demoMode && liveEnabled
-      ? new BotReplyAttachmentRegistry(policy, { maxEntries: opts.botReplyAttachmentsMaxEntries })
-      : null;
+  const botReplyStorePath =
+    demoMode || !liveEnabled
+      ? null
+      : opts.botReplyAttachmentsStorePath !== undefined
+        ? opts.botReplyAttachmentsStorePath
+        : history.path
+          ? join(dirname(history.path), "bot-reply-attachments.json")
+          : null;
+  let botReplyAttachments: BotReplyAttachmentRegistry | null = null;
+  if (!demoMode && liveEnabled) {
+    try {
+      botReplyAttachments = new BotReplyAttachmentRegistry(policy, {
+        maxEntries: opts.botReplyAttachmentsMaxEntries,
+        storePath: botReplyStorePath,
+        log,
+      });
+    } catch (e) {
+      log(`[bot-reply-attachments] ${(e as Error).message.slice(0, 200)}; keeping index in memory`);
+      botReplyAttachments = new BotReplyAttachmentRegistry(policy, {
+        maxEntries: opts.botReplyAttachmentsMaxEntries,
+        storePath: null,
+        log,
+      });
+    }
+    botReplyAttachments.rehydrateFromChatLog(messageLog.all());
+  }
   const attachmentResolver: AttachmentResolver | null =
     chatAttachments || botReplyAttachments
       ? {
           resolve: (id: string) => chatAttachments?.resolve(id) ?? botReplyAttachments?.resolve(id) ?? null,
+          resolveDetailed: (id: string) => {
+            if (chatAttachments) {
+              const first = chatAttachments.resolveDetailed(id);
+              if (first.ok || first.reason !== "not_found") return first;
+            }
+            if (botReplyAttachments) {
+              return botReplyAttachments.resolveDetailed(id);
+            }
+            return { ok: false, reason: "not_found" };
+          },
         }
       : null;
   const orcaChats = providers.orca
