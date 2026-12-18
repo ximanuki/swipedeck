@@ -1,13 +1,18 @@
 // Comparison fields end to end: real browser + real server + the real MCP handler. Synthetic questions only.
-//   C1  ask_owner with change / pros / cons / effort on two options: the card shows them side by side.
-//   C2  three options over HTTP stay three columns and fit a 412px and a 360px phone.
-//   C3  four options switch to one block per row heading.
+//   C1  ask_owner with change / pros / cons / effort on two options:
+//       - #card renders NO option-compare table and keeps option rows compact (no leaked fields).
+//       - Opening 原文 (#origSheet) renders the 4-row table (変わる / よい点 / 悪い点 / 手間) above ul.or-opts,
+//         and single + multi orig-choice-* clicks work cleanly without submitting.
+//   C2  three options over HTTP stay three columns in #origSheet (360 / 393 / 412px) and #readerBody (1440px),
+//       with zero horizontal overflow on #origBody / #readerBody / page.
+//   C3  four options switch to one block per row heading inside #origSheet.
 //   C4  options that use the fields but never say what changes are sent back, with an example.
-//   C5  a look question with before / after and no picture is let through and shows both halves.
-//   C6  a client that sends none of the fields gets the card it always got: no table.
-//   C7  every design and every Standard scheme in light and dark: the table is there, inherits the
-//       theme's ink, keeps continuous corners and doesn't widen the card.
-// Captures @2x shots into .jade/option-compare-shots/ (untracked).
+//   C5  a look question with before / after and no picture is let through and keeps before / after on #card.
+//   C6  a client that sends none of the fields gets the card it always got: no table on #card or #origBody.
+//   C7  all 26 themes (12 Standard schemes Light/Dark + 14 Designs): table in #origBody inherits the theme's ink,
+//       meets WCAG AA >= 4.5:1 contrast, keeps 0px corners on 8-Bit & Terminal and continuous corners elsewhere,
+//       and has 0px horizontal overflow.
+// Captures @2x shots into .jade/compare-to-orig-shots/ (untracked).
 // Runs standalone (`bun tests/e2e/option-compare.e2e.ts`) and inside `bun run test:e2e`.
 
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -21,11 +26,13 @@ import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import { PRESET_SCHEME_IDS, THEME_MODES } from "../../src/shared/themes";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "option-compare-shots");
+const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "compare-to-orig-shots");
 const TOKEN = "compare-e2e-inbox-token-".padEnd(48, "c");
 /** Nothing Phone (2a): 1084 x 2412 at about 2.625x. */
 const PHONE = { width: 412, height: 917 };
+const MID_PHONE = { width: 393, height: 852 };
 const NARROW = { width: 360, height: 800 };
+const DESKTOP = { width: 1440, height: 900 };
 
 function chromePath(): string {
   const candidates = [
@@ -88,7 +95,20 @@ async function postAsk(body: Record<string, unknown>) {
   const res = await fetch(`${base}/api/inbox/asks`, { method: "POST", headers, body: JSON.stringify(body) });
   return { status: res.status, body: (await res.json()) as Record<string, any> };
 }
+async function closeOrigIfOpen(page: Page): Promise<void> {
+  const open = await page.locator("#origBackdrop:not([hidden])").count();
+  if (open > 0) {
+    await page.locator("#origClose").click();
+    await page.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
+  }
+}
+async function openOrig(page: Page): Promise<void> {
+  await page.locator('#card [data-testid="card-original-btn"]').click();
+  await page.locator("#origBackdrop:not([hidden])").waitFor({ timeout: 5_000 });
+  await Bun.sleep(250);
+}
 async function cancelAll(page: Page): Promise<void> {
+  await closeOrigIfOpen(page);
   const list = (await (await fetch(`${base}/api/inbox/asks?status=pending`, { headers })).json()) as { asks: Array<{ id: string }> };
   for (const ask of list.asks) await fetch(`${base}/api/inbox/asks/${ask.id}`, { method: "DELETE", headers });
   await page.locator('#card [data-testid="card-title"]:visible').waitFor({ state: "detached", timeout: 10_000 });
@@ -103,28 +123,45 @@ interface TableProbe {
   rows: string[];
   columns: string[];
   text: string;
-  /** Right edge of the widest cell minus the right edge of the card (negative = inside). */
+  aboveOpts: boolean;
+  /** Right edge of the widest cell minus the right edge of the container (negative = inside). */
   spill: number;
-  /** How much wider the table's content is than its box. */
+  /** How much wider the table's scroll area is than its visible frame. */
   tableOverflowX: number;
+  bodyOverflowX: number;
   pageOverflowX: number;
 }
-function probeTable(page: Page): Promise<TableProbe> {
-  return page.evaluate(() => {
-    const table = document.querySelector<HTMLElement>('#card [data-testid="option-compare"]')!;
-    const card = document.getElementById("card")!;
-    const box = table.parentElement!;
+function probeTable(page: Page, containerId: "origBody" | "readerBody" = "origBody"): Promise<TableProbe> {
+  return page.evaluate((cid) => {
+    const container = document.getElementById(cid)!;
+    const table = container.querySelector<HTMLElement>('[data-testid="option-compare"]')!;
+    const scroller = table.parentElement!;
+    const box = scroller.parentElement!;
+    const opts = container.querySelector<HTMLElement>("ul.or-opts")!;
     const right = Math.max(...[...table.querySelectorAll("th, td")].map((c) => c.getBoundingClientRect().right));
+    const aboveOpts = !!(box.compareDocumentPosition(opts) & Node.DOCUMENT_POSITION_FOLLOWING);
     return {
       layout: table.classList.contains("cols") ? "cols" : "rows",
       rows: [...table.querySelectorAll(".cmp-key")].map((n) => n.textContent!),
       columns: [...table.querySelectorAll("thead .cmp-label")].map((n) => n.textContent!),
       text: table.textContent!,
-      spill: right - card.getBoundingClientRect().right,
-      tableOverflowX: box.scrollWidth - box.clientWidth,
+      aboveOpts,
+      spill: right - container.getBoundingClientRect().right,
+      tableOverflowX: scroller.scrollWidth - scroller.clientWidth,
+      bodyOverflowX: container.scrollWidth - container.clientWidth,
       pageOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
-  });
+  }, containerId);
+}
+
+async function scrollOrigToCompare(page: Page, containerId: "origBody" | "readerBody" = "origBody"): Promise<void> {
+  await page.evaluate((cid) => {
+    const body = document.getElementById(cid)!;
+    const box = body.querySelector<HTMLElement>(".cmp-box");
+    if (!box) return;
+    body.scrollTop = Math.max(0, box.offsetTop - 28);
+  }, containerId);
+  await Bun.sleep(120);
 }
 
 const two = {
@@ -172,60 +209,133 @@ try {
   browser = await chromium.launch({ executablePath: chromePath(), headless: true });
   const context = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2, locale: "ja-JP", hasTouch: true, isMobile: true, serviceWorkers: "block", reducedMotion: "reduce" });
   const page = await context.newPage();
-  await page.goto(base, { waitUntil: "load" });
+  await page.goto(base + "?design=standard&scheme=smoke&mode=dark", { waitUntil: "load" });
 
-  // C1
+  // C1: 2 options — clean card without table, table inside 原文 (#origSheet), single + multi selection
   const first = await askOwner(two);
   expect(first.isError === false, "C1: the question with fields is accepted");
   await waitCard(page, "週報の送り方");
+  expect((await page.locator('#card [data-testid="option-compare"]').count()) === 0, "C1: #card renders zero option-compare tables");
+  expect((await page.locator('#card [data-testid="card-compare"]').count()) === 0, "C1: #card renders no empty .cmp section without before/after");
+  expect((await page.locator("#card .opt .choice-impact").count()) === 0, "C1: option rows on #card stay compact (no choice-impact)");
+  const cardOptsText = (await page.locator('#card [data-testid="layer2"]').textContent()) ?? "";
+  for (const o of two.options) {
+    for (const v of [o.change, o.pros, o.cons, o.effort]) {
+      expect(!cardOptsText.includes(v), `C1: compare value "${v}" must not leak onto #card options`);
+    }
+  }
+  await shot(page, "mobile-dark-card-two-412.png");
+
+  await openOrig(page);
   let t = await probeTable(page);
-  expect(t.layout === "cols", "C1: two options are columns");
+  expect(t.layout === "cols", "C1: two options are columns in #origBody");
+  expect(t.aboveOpts, "C1: compare table sits directly above ul.or-opts");
   expect(JSON.stringify(t.columns) === JSON.stringify(["月曜の朝", "金曜の夕方"]), `C1: one column per option (got ${JSON.stringify(t.columns)})`);
   expect(JSON.stringify(t.rows) === JSON.stringify(["変わる", "よい点", "悪い点", "手間"]), `C1: the four rows (got ${JSON.stringify(t.rows)})`);
   for (const o of two.options) for (const v of [o.change, o.pros, o.cons, o.effort]) expect(t.text.includes(v), `C1: cell ${v}`);
-  expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.pageOverflowX <= 1, `C1: fits the phone ${JSON.stringify(t)}`);
-  expect(
-    await page.evaluate(() => {
-      const table = document.querySelector('#card [data-testid="option-compare"]')!;
-      const l1 = document.querySelector('#card [data-testid="layer1"]')!;
-      const opts = document.querySelector('#card [data-testid="layer2"]')!;
-      const after = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-      return after(l1, table) && after(table, opts);
-    }),
-    "C1: the table sits between the card text and the options",
-  );
-  expect((await page.locator("#card .opt .choice-impact").count()) === 0, "C1: the option rows don't repeat what the table says");
-  await shot(page, "two-options-412.png");
-  console.log("  ✓ C1 two options with fields are compared side by side");
+  expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C1: fits #origBody cleanly ${JSON.stringify(t)}`);
+  const origOptsText = (await page.locator("#origBody ul.or-opts").textContent()) ?? "";
+  expect(!origOptsText.includes("変わること:"), "C1: ul.or-opts avoids duplicating the 4 compare fields verbatim");
+  await scrollOrigToCompare(page);
+  await shot(page, "mobile-dark-orig-two-412.png");
 
-  // C2
+  // Verify single-select orig-choice-* click works cleanly (syncs card, closes sheet, never submits)
+  await page.locator('#origBody [data-testid="orig-choice-1"]').click();
+  await page.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
+  expect((await page.locator("#card .opt.d-left.is-selected").count()) === 1, "C1: single-select orig-choice-1 synced #card");
+  expect((await page.locator("#undoToast").isHidden()) === true, "C1: orig-choice never submits");
+
+  // Verify multi-select orig-choice-* clicks work cleanly with the compare table present
+  await page.locator('#card [data-testid="opts-multi-toggle"]').click();
+  await Bun.sleep(150);
+  await openOrig(page);
+  expect((await page.locator('#origBody [data-testid="option-compare"]').count()) === 1, "C1: compare table stays visible in multi-select mode");
+  await page.locator('#origBody [data-testid="orig-choice-0"]').click();
+  await page.locator('#origBody [data-testid="orig-choice-1"]').click();
+  expect((await page.locator('#origBody [data-testid="orig-choice-0"]').getAttribute("aria-checked")) === "true", "C1: multi orig-choice-0 checked");
+  expect((await page.locator('#origBody [data-testid="orig-choice-1"]').getAttribute("aria-checked")) === "true", "C1: multi orig-choice-1 checked");
+  await closeOrigIfOpen(page);
+  expect((await page.locator('#card .opt.multi.is-checked').count()) === 2, "C1: multi checks synced to #card");
+
+  // Light mode 412px @2x shots (clean card + 2-option table in #origSheet)
+  await page.goto(base + "?design=standard&scheme=smoke&mode=light", { waitUntil: "load" });
+  await waitCard(page, "週報の送り方");
+  await shot(page, "mobile-light-card-two-412.png");
+  await openOrig(page);
+  await scrollOrigToCompare(page);
+  await shot(page, "mobile-light-orig-two-412.png");
+  await closeOrigIfOpen(page);
+  console.log("  ✓ C1 clean card surface + 2-option compare table in #origSheet + single/multi orig-choice");
+
+  // C2: 3 options across 412px, 393px, 360px (mobile #origSheet) and 1440px (desktop #readerBody & #origSheet)
   await cancelAll(page);
   expect((await postAsk(three)).status === 201, "C2: HTTP accepts the fields");
+  await page.goto(base + "?design=standard&scheme=smoke&mode=dark", { waitUntil: "load" });
   await waitCard(page, "写真のバックアップ先");
+  expect((await page.locator('#card [data-testid="option-compare"]').count()) === 0, "C2: no compare table on #card");
+  await openOrig(page);
   t = await probeTable(page);
-  expect(t.layout === "cols" && t.columns.length === 3, "C2: three columns");
-  expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.pageOverflowX <= 1, `C2: fits 412px ${JSON.stringify(t)}`);
-  await shot(page, "three-options-412.png");
-  await page.setViewportSize(NARROW);
-  await Bun.sleep(600);
-  t = await probeTable(page);
-  expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.pageOverflowX <= 1, `C2: fits 360px ${JSON.stringify(t)}`);
-  await shot(page, "three-options-360.png");
-  await page.setViewportSize(PHONE);
-  console.log("  ✓ C2 three options fit a 412px and a 360px phone");
+  expect(t.layout === "cols" && t.columns.length === 3, "C2: three columns in #origBody");
+  expect(t.aboveOpts && t.spill <= 0.5 && t.tableOverflowX <= 1 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C2: fits 412px ${JSON.stringify(t)}`);
+  await scrollOrigToCompare(page);
+  await shot(page, "mobile-dark-orig-three-412.png");
 
-  // C3
+  for (const vp of [MID_PHONE, NARROW]) {
+    await page.setViewportSize(vp);
+    await Bun.sleep(350);
+    t = await probeTable(page);
+    expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C2: fits ${vp.width}px ${JSON.stringify(t)}`);
+  }
+  await page.setViewportSize(PHONE);
+  await closeOrigIfOpen(page);
+
+  await page.goto(base + "?design=standard&scheme=smoke&mode=light", { waitUntil: "load" });
+  await waitCard(page, "写真のバックアップ先");
+  await openOrig(page);
+  await scrollOrigToCompare(page);
+  await shot(page, "mobile-light-orig-three-412.png");
+  await closeOrigIfOpen(page);
+
+  // Desktop 1440px @2x Dark & Light (wide reader side-by-side + modal sheet check at 1024px)
+  const desktopCtx = await browser.newContext({ viewport: DESKTOP, deviceScaleFactor: 2, locale: "ja-JP", serviceWorkers: "block", reducedMotion: "reduce" });
+  const dPage = await desktopCtx.newPage();
+  for (const mode of ["dark", "light"] as const) {
+    await dPage.goto(base + `?design=standard&scheme=smoke&mode=${mode}`, { waitUntil: "load" });
+    await waitCard(dPage, "写真のバックアップ先");
+    expect((await dPage.locator('#card [data-testid="option-compare"]').count()) === 0, `C2 desktop ${mode}: no table on #card`);
+    await dPage.locator('#card [data-testid="card-original-btn"]').click();
+    await dPage.locator('#reader:not([hidden]) #readerBody [data-testid="option-compare"]').waitFor({ timeout: 5_000 });
+    await Bun.sleep(250);
+    const dt = await probeTable(dPage, "readerBody");
+    expect(dt.layout === "cols" && dt.columns.length === 3 && dt.aboveOpts, `C2 desktop ${mode}: reader compare table (${JSON.stringify(dt)})`);
+    expect(dt.bodyOverflowX <= 1 && dt.pageOverflowX <= 1, `C2 desktop ${mode}: zero overflow (${JSON.stringify(dt)})`);
+    await scrollOrigToCompare(dPage, "readerBody");
+    await shot(dPage, `desktop-${mode}-reader-three-1440.png`);
+  }
+  // Desktop modal (#origSheet) at 1024px (< 1200px breakpoint)
+  await dPage.setViewportSize({ width: 1024, height: 800 });
+  await dPage.goto(base + "?design=standard&scheme=smoke&mode=dark", { waitUntil: "load" });
+  await waitCard(dPage, "写真のバックアップ先");
+  await openOrig(dPage);
+  const mt = await probeTable(dPage, "origBody");
+  expect(mt.layout === "cols" && mt.columns.length === 3 && mt.bodyOverflowX <= 1 && mt.pageOverflowX <= 1, `C2 desktop modal 1024px: ${JSON.stringify(mt)}`);
+  await desktopCtx.close();
+  console.log("  ✓ C2 three options fit 360 / 393 / 412px (#origSheet) and 1024 / 1440px (desktop modal & #readerBody)");
+
+  // C3: 4 options stacked layout inside #origSheet
   await cancelAll(page);
   expect((await postAsk(four)).status === 201, "C3: accepted");
   await waitCard(page, "リマインドの出し方");
+  expect((await page.locator('#card [data-testid="option-compare"]').count()) === 0, "C3: no table on #card");
+  await openOrig(page);
   t = await probeTable(page);
-  expect(t.layout === "rows", "C3: four options are listed under each heading");
+  expect(t.layout === "rows", "C3: four options are listed under each heading in #origBody");
   expect(JSON.stringify(t.rows) === JSON.stringify(["変わる", "よい点", "悪い点"]), `C3: a row nobody filled is left out (got ${JSON.stringify(t.rows)})`);
-  expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.pageOverflowX <= 1, `C3: fits the phone ${JSON.stringify(t)}`);
-  await shot(page, "four-options-412.png");
-  console.log("  ✓ C3 four options switch to the stacked layout");
+  expect(t.aboveOpts && t.spill <= 0.5 && t.tableOverflowX <= 1 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C3: fits #origBody ${JSON.stringify(t)}`);
+  await closeOrigIfOpen(page);
+  console.log("  ✓ C3 four options switch to stacked layout inside #origSheet");
 
-  // C4
+  // C4: gate bounce unchanged
   await cancelAll(page);
   const vague = {
     agent: "DemoAgent",
@@ -255,7 +365,7 @@ try {
   await waitCard(page, "読み込みの直し方");
   console.log("  ✓ C4 fields without what changes are sent back once, then accepted");
 
-  // C5
+  // C5: before / after STAYS on #card
   await cancelAll(page);
   const look = {
     agent: "DemoAgent",
@@ -274,13 +384,13 @@ try {
   await waitCard(page, "一覧の見た目");
   const panel = page.locator('#card [data-testid="before-after"]');
   await panel.waitFor({ timeout: 10_000 });
+  expect((await page.locator('#card [data-testid="option-compare"]').count()) === 0, "C5: no option-compare table on #card");
   const panelText = (await panel.textContent())!;
   expect(panelText.includes("今一覧の 1 行目に、日付だけが出る") && panelText.includes("変えた後一覧の 1 行目に、日付と担当者が出る"), `C5: both halves are shown (got ${panelText})`);
   expect((await page.locator('#card [data-testid="gate-note"]').count()) === 0, "C5: no notice");
-  await shot(page, "before-after-412.png");
-  console.log("  ✓ C5 a look question with before / after goes through and shows both");
+  console.log("  ✓ C5 before / after stays on #card without option-compare");
 
-  // C6
+  // C6: legacy card without compare fields gets neither table on #card nor in #origBody
   await cancelAll(page);
   const old = await postAsk({
     agent: "DemoAgent",
@@ -295,11 +405,14 @@ try {
   expect(old.status === 201, "C6: an old payload is accepted as before");
   expect(JSON.stringify(old.body.ask.questions[0].options) === JSON.stringify([{ label: "7 日", detail: "容量は小さいまま" }, { label: "30 日", detail: "先月の不具合も追える" }]), "C6: the API view is unchanged");
   await waitCard(page, "ログの残し方");
-  expect((await page.locator('#card [data-testid="card-compare"]').count()) === 0, "C6: no table");
+  expect((await page.locator('#card [data-testid="card-compare"]').count()) === 0, "C6: no compare block on #card");
   expect((await page.locator("#card .opt .choice-impact").count()) === 2, "C6: the option rows still show their effect");
+  await openOrig(page);
+  expect((await page.locator('#origBody [data-testid="option-compare"]').count()) === 0, "C6: no compare table in #origBody");
+  await closeOrigIfOpen(page);
   console.log("  ✓ C6 a client without the fields gets the card it always got");
 
-  // C7
+  // C7: all 26 themes — WCAG AA >= 4.5:1 contrast, 0px corners on 8-Bit & Terminal, continuous corners elsewhere, 0px overflow
   await cancelAll(page);
   expect((await postAsk(three)).status === 201, "C7: fixture");
   await waitCard(page, "写真のバックアップ先");
@@ -312,21 +425,64 @@ try {
     await page.evaluate((design) => localStorage.setItem("swipedeck.design", design), id);
     await page.goto(base + theme.query, { waitUntil: "load" });
     await waitCard(page, "写真のバックアップ先");
+    expect((await page.locator('#card [data-testid="option-compare"]').count()) === 0, `C7 ${theme.name}: zero compare table on #card`);
+    await openOrig(page);
     t = await probeTable(page);
-    expect(t.columns.length === 3, `C7 ${theme.name}: three columns`);
-    expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.pageOverflowX <= 1, `C7 ${theme.name}: fits the phone ${JSON.stringify(t)}`);
+    expect(t.columns.length === 3 && t.aboveOpts, `C7 ${theme.name}: three columns above ul.or-opts`);
+    expect(t.spill <= 0.5 && t.tableOverflowX <= 1 && t.bodyOverflowX <= 1 && t.pageOverflowX <= 1, `C7 ${theme.name}: fits #origBody ${JSON.stringify(t)}`);
     const look = await page.evaluate(() => {
-      const box = document.querySelector<HTMLElement>("#card .cmp-box")!;
+      const box = document.querySelector<HTMLElement>("#origBody .cmp-box")!;
       const td = box.querySelector<HTMLElement>("tbody td:not(.is-rec)")!;
+      const recTd = box.querySelector<HTMLElement>("tbody td.is-rec")!;
+      const key = box.querySelector<HTMLElement>("tbody th.cmp-key")!;
       const probe = document.createElement("span");
       probe.style.color = "var(--ink-primary)";
       box.appendChild(probe);
       const ink = getComputedStyle(probe).color;
       probe.remove();
+
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+      const parseRgba = (s: string): [number, number, number, number] => {
+        if (!s || s === "transparent" || s === "rgba(0, 0, 0, 0)") return [0, 0, 0, 0];
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = s;
+        ctx.fillRect(0, 0, 1, 1);
+        const d = ctx.getImageData(0, 0, 1, 1).data;
+        return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+      };
+      const lum = ([r, g, b]: number[]) => {
+        const ch = [r, g, b].map((v) => {
+          const n = v! / 255;
+          return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * ch[0]! + 0.7152 * ch[1]! + 0.0722 * ch[2]!;
+      };
+      const contrastOf = (el: HTMLElement): number => {
+        const mode = document.documentElement.dataset.mode;
+        let back = mode === "dark" ? [14, 14, 16] : [255, 255, 255];
+        const chain: Element[] = [];
+        for (let n: Element | null = el; n; n = n.parentElement) chain.push(n);
+        for (const n of chain.reverse()) {
+          const bg = parseRgba(getComputedStyle(n).backgroundColor);
+          if (bg[3] > 0) back = [0, 1, 2].map((i) => bg[i]! * bg[3] + back[i]! * (1 - bg[3]));
+        }
+        const fg = parseRgba(getComputedStyle(el).color);
+        const fore = [0, 1, 2].map((i) => fg[i]! * fg[3] + back[i]! * (1 - fg[3]));
+        const [a, b] = [lum(fore), lum(back)].sort((x, y) => y - x);
+        return Math.round(((a! + 0.05) / (b! + 0.05)) * 100) / 100;
+      };
       return {
         root: `${document.documentElement.dataset.design ?? "standard"}-${document.documentElement.dataset.mode}`,
+        design: document.documentElement.dataset.design ?? "standard",
         ink,
         color: getComputedStyle(td).color,
+        tdContrast: contrastOf(td),
+        recContrast: contrastOf(recTd),
+        keyContrast: contrastOf(key),
+        radius: parseFloat(getComputedStyle(box).borderTopLeftRadius),
         corner: getComputedStyle(box).getPropertyValue("corner-shape"),
         supported: CSS.supports("corner-shape", "superellipse(2)"),
       };
@@ -334,10 +490,17 @@ try {
     const expected = theme.name.startsWith("standard-") ? `standard-${theme.name.split("-").pop()}` : theme.name;
     expect(look.root === expected, `C7 ${theme.name}: the theme is applied (got ${look.root})`);
     expect(look.color === look.ink, `C7 ${theme.name}: cell text uses the theme's ink (${look.color} vs ${look.ink})`);
-    if (look.supported) expect(look.corner.includes("superellipse"), `C7 ${theme.name}: continuous corners (got ${look.corner})`);
-    await shot(page, `theme-${theme.name}.png`);
+    expect(look.tdContrast >= 4.5, `C7 ${theme.name}: td contrast ${look.tdContrast} >= 4.5`);
+    expect(look.recContrast >= 4.5, `C7 ${theme.name}: recommended td contrast ${look.recContrast} >= 4.5`);
+    expect(look.keyContrast >= 4.5, `C7 ${theme.name}: row key contrast ${look.keyContrast} >= 4.5`);
+    if (look.design === "eight" || look.design === "terminal") {
+      expect(look.radius === 0, `C7 ${theme.name}: retro 0px corner radius (got ${look.radius})`);
+    } else if (look.supported) {
+      expect(look.corner.includes("superellipse"), `C7 ${theme.name}: continuous corners (got ${look.corner})`);
+    }
+    await closeOrigIfOpen(page);
   }
-  console.log(`  ✓ C7 ${themes.length} theme variants show the table in their own ink`);
+  console.log(`  ✓ C7 all ${themes.length} theme variants pass WCAG AA >= 4.5:1, geometry, and 0px overflow`);
   console.log("option-compare e2e: all passed");
 } finally {
   await browser?.close();

@@ -715,11 +715,12 @@ function compareCell(item: OptionItem, key: keyof CompareFields, recommended: bo
   return td;
 }
 
-function compareTable(card: Card, step: number, items: OptionItem[]): HTMLElement {
+export function compareTable(card: Card, step: number, items: OptionItem[]): HTMLElement {
   const columns = items.length <= COMPARE_COLUMNS_MAX;
   const rows = COMPARE_KEYS.filter((key) => items.some((it) => compareValue(it.choice, key)));
   const isRec = (it: OptionItem) => !!it.choice.recommended && !card.questions[step]?.implicitRecommended;
-  const box = el("div", "cmp-box");
+  const box = el("div", "cmp-box md-scroll-frame");
+  const scroller = el("div", "cmp-scroll md-scroll");
   const table = el("table", `cmp-table ${columns ? "cols" : "rows"}`);
   table.setAttribute("data-testid", "option-compare");
   table.dataset.options = String(items.length);
@@ -770,7 +771,9 @@ function compareTable(card: Card, step: number, items: OptionItem[]): HTMLElemen
       table.appendChild(body);
     }
   }
-  box.appendChild(table);
+  scroller.appendChild(table);
+  box.appendChild(scroller);
+  watchHorizontalEdgeFade(box, scroller, table);
   return box;
 }
 
@@ -788,21 +791,19 @@ function beforeAfterPanel(before: string, after: string): HTMLElement {
   return box;
 }
 
-/** "What differs" under the card text: now / after, then the options side by side. Null when neither applies. */
-export function comparisonBlock(card: Card, step: number): HTMLElement | null {
-  const items = compareItemsOf(card, step);
+/** "What differs" on the card surface: now / after only (the option comparison table lives in the 原文 sheet). */
+export function comparisonBlock(card: Card, _step?: number): HTMLElement | null {
   const { before, after } = card.layers;
-  if (!items && !(before && after)) return null;
+  if (!(before && after)) return null;
   const sec = el("section", "cmp");
   sec.setAttribute("data-testid", "card-compare");
-  if (before && after) sec.appendChild(beforeAfterPanel(before, after));
-  if (items) sec.appendChild(compareTable(card, step, items));
+  sec.appendChild(beforeAfterPanel(before, after));
   return sec;
 }
 
 /**
  * Compact 1-line summary for unselected options so all 4 rows stay clean and scannable.
- * `tabled`: the comparison table already shows what changes, so the row doesn't repeat it.
+ * `tabled`: the comparison table in the 原文 sheet holds the compare fields, so the card row stays compact.
  */
 function compactSummaryText(c: ChoiceOption, tabled: boolean): string {
   const p = c.plain;
@@ -1716,6 +1717,31 @@ export function sourceState(card: Card, ui: CardUi): string {
   return JSON.stringify([ui.step, multiActive(card, ui, ui.step), ui.selected[ui.step], ui.checked?.[ui.step]]);
 }
 
+/**
+ * Secondary detail shown inside `ul.or-opts` in the 原文 sheet.
+ * When the step already renders a comparison table directly above `ul.or-opts`, keep only
+ * the fields that do not appear in the table (independent effect, Bot step, owner step, reversibility)
+ * so the selectable rows stay scannable without repeating the four table cells verbatim.
+ */
+function originalOptionDetail(c: ChoiceOption, tabled: boolean): string | null {
+  if (!tabled) return c.detail || null;
+  const p = c.plain;
+  if (!p) return c.detail || null;
+  const parts: string[] = [];
+  if (p.change && p.effect) parts.push(`${t("card.effect")}: ${p.effect}`);
+  if (p.botDoes) parts.push(`Bot: ${p.botDoes}`);
+  if (p.youDo) parts.push(`${t("card.you")}: ${p.youDo}`);
+  const rev = reversibleText(p);
+  if (rev) {
+    if (p.reversible === "no" && p.why) {
+      parts.push(getLocale() === "ja" ? `${rev}（${p.why}）` : `${rev} (${p.why})`);
+    } else {
+      parts.push(rev);
+    }
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /** Source views are wired only to choice edits. They never arm or submit an answer. */
 export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceSelection): void {
   disconnectHorizontalEdgeFades(body);
@@ -1754,7 +1780,9 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
       renderMarkdownInline(qp, q.prompt);
       s2.appendChild(qp);
     }
-    const ul = el("ul", "or-opts");
+    const compareItems = compareItemsOf(card, qi);
+    if (compareItems) s2.appendChild(compareTable(card, qi, compareItems));
+    const ul = el("ul", compareItems ? "or-opts has-compare" : "or-opts");
     const ui = controls?.ui(card);
     const active = !!ui && qi === ui.step;
     const many = !!ui && multiActive(card, ui, qi);
@@ -1772,9 +1800,10 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
       const recommended = many ? multiShowsRecommended(card, qi, c) : c.recommended;
       renderMarkdownInline(b, c.label + (recommended ? " (" + t("card.recommended") + ")" : ""));
       text.append(b);
-      if (c.detail) {
+      const detail = originalOptionDetail(c, !!compareItems);
+      if (detail) {
         const d = el("span");
-        renderMarkdownInline(d, c.detail);
+        renderMarkdownInline(d, detail);
         text.appendChild(d);
       }
       li.appendChild(text);

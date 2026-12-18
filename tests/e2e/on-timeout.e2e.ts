@@ -426,7 +426,7 @@ function probeRisk(page: Page) {
     };
     const l = ink(label);
     const k = ink(lock);
-    const table = document.querySelector<HTMLElement>("#card .cmp-box");
+    const table = document.querySelector<HTMLElement>("#origBody .cmp-box") ?? document.querySelector<HTMLElement>("#card .cmp-box");
     return {
       label: l.ratio,
       lock: k.ratio,
@@ -804,14 +804,28 @@ try {
           const r = o.getBoundingClientRect();
           return { label: o.querySelector(".opt-label")!.textContent!.slice(0, 12), inView: r.top >= sc.top - 1 && r.bottom <= sc.bottom + 1 };
         }),
-        labelRows: [...document.querySelectorAll("#card :is(.opt-label, .cmp-label)[data-unbroken]")].map((e) => [e.classList.contains("opt-label") ? 4 : 3, rows(e)] as const),
-        titled: [...document.querySelectorAll<HTMLElement>("#card :is(.opt-label, .cmp-label)[data-unbroken]")].every((e) => e.title.length === e.textContent!.length),
+        labelRows: [...document.querySelectorAll("#card .opt-label[data-unbroken]")].map((e) => [4, rows(e)] as const),
+        titled: [...document.querySelectorAll<HTMLElement>("#card .opt-label[data-unbroken]")].every((e) => e.title.length === e.textContent!.length),
       };
     });
     if (!fit.options.every((o) => o.inView)) await page.screenshot({ path: join(SHOTS, `debug-t10-${name.length}.png`) });
     expect(fit.options.length === 2 && fit.options.every((o) => o.inView), `T10 ${name.length}: every option is in view (${JSON.stringify(fit)})`);
-    expect(fit.labelRows.length === 2 && fit.labelRows.every(([max, n]) => n <= max) && fit.titled, `T10 ${name.length}: the long name takes at most four rows in the option and three in the table head, the full name in its tooltip (${JSON.stringify(fit)})`);
+    expect(fit.labelRows.length === 1 && fit.labelRows.every(([max, n]) => n <= max) && fit.titled, `T10 ${name.length}: the long name takes at most four rows in the option, the full name in its tooltip (${JSON.stringify(fit)})`);
     expect(fit.overflow === "false", `T10 ${name.length}: the card fits without scrolling (${fit.overflow})`);
+    // Also verify the compare table header in 原文 clamps unbroken names to 3 rows with full tooltip.
+    await page.locator('#card [data-testid="card-original-btn"]').click();
+    await page.locator("#origBackdrop:not([hidden])").waitFor({ timeout: 5_000 });
+    const origClamp = await page.evaluate(() => {
+      const rows = (el: Element) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+      const labels = [...document.querySelectorAll<HTMLElement>("#origBody .cmp-label[data-unbroken]")];
+      return {
+        rows: labels.map((e) => rows(e)),
+        titled: labels.every((e) => e.title.length === e.textContent!.length),
+      };
+    });
+    expect(origClamp.rows.length === 1 && origClamp.rows[0]! <= 3 && origClamp.titled, `T10 ${name.length}: table head in 原文 clamps to <= 3 rows (${JSON.stringify(origClamp)})`);
+    await page.locator("#origClose").click();
+    await page.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
     if (name.length > 40) await shot(page, "unbroken-name-390.png");
   }
   console.log("  ✓ T10 an option name with no break opportunity wraps inside the card");
@@ -973,9 +987,9 @@ try {
       options: [{ label: "変える", detail: "起きること: 送り方が変わる ／ 戻せる" }, { label: "変えない", detail: "起きること: 何も変わらない ／ 戻せる" }],
     },
   };
-  const spills = (p: Page) => p.evaluate(() => {
+  const spills = (p: Page, scope: "#card" | "#origBody") => p.evaluate((rootSel) => {
     const out: string[] = [];
-    const cells = [...document.querySelectorAll<HTMLElement>("#card .cmp-table td, #card .cmp-table th, #card .cmp-ba-text")];
+    const cells = [...document.querySelectorAll<HTMLElement>(`${rootSel} .cmp-table td, ${rootSel} .cmp-table th, ${rootSel} .cmp-ba-text`)];
     for (const cell of cells) {
       const c = cell.getBoundingClientRect();
       const r = document.createRange();
@@ -988,8 +1002,8 @@ try {
         if (b.right > c.right + 1) out.push(`${n.textContent} past its cell by ${Math.round(b.right - c.right)}px`);
       }
     }
-    const box = document.querySelector<HTMLElement>("#card .cmp-box");
-    if (box && box.scrollWidth > box.clientWidth + 1) out.push(`table scrolls ${box.scrollWidth - box.clientWidth}px`);
+    const scroller = document.querySelector<HTMLElement>(`${rootSel} .cmp-scroll`) ?? document.querySelector<HTMLElement>(`${rootSel} .cmp-box`);
+    if (scroller && scroller.scrollWidth > scroller.clientWidth + 1) out.push(`table scrolls ${scroller.scrollWidth - scroller.clientWidth}px`);
     // A number (sign and separators included) never breaks across rows, and no row starts with 、。）.
     const splits: string[] = [];
     for (const cell of cells) {
@@ -1019,8 +1033,8 @@ try {
       }
     }
     out.push(...splits);
-    return { cells: cells.length, nums: document.querySelectorAll("#card .cmp-num").length, out };
-  });
+    return { cells: cells.length, nums: document.querySelectorAll(`${rootSel} .cmp-num`).length, out };
+  }, scope);
   for (const theme of [
     { name: "standard-light", design: "standard", query: "?design=standard&scheme=smoke&mode=light" },
     { name: "standard-dark", design: "standard", query: "?design=standard&scheme=smoke&mode=dark" },
@@ -1038,9 +1052,19 @@ try {
         const made = await postAsk({ agent: "DemoAgent", session: "numbers", title, decide: "写真や週報の扱いをどれにするか", question: "どれにしますか?", recommended: 0, ...body });
         expect(made.status === 201, `T15 ${key}: accepted ${JSON.stringify(made.body)}`);
         await waitCard(p, title);
-        const found = await spills(p);
+        const inOrig = key !== "beforeAfter";
+        if (inOrig) {
+          await p.locator('#card [data-testid="card-original-btn"]').click();
+          await p.locator("#origBackdrop:not([hidden])").waitFor({ timeout: 5_000 });
+          await Bun.sleep(150);
+        }
+        const found = await spills(p, inOrig ? "#origBody" : "#card");
         expect(found.cells > 0 && found.out.length === 0, `T15 ${theme.name} ${width}px ${key}: nothing overlaps or is cut (${JSON.stringify(found)})`);
         if (key === "two" && width === 390 && theme.name === "standard-dark") await shot(p, "numbers-table-390.png");
+        if (inOrig) {
+          await p.locator("#origClose").click();
+          await p.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
+        }
       }
       const names: Record<string, string[]> = {
         suffix: ["DEPLOY_PRODUCTION_RELEASE_2026_12_17_REGION_ASIA_NORTHEAST_TO_TOKYO", "DEPLOY_PRODUCTION_RELEASE_2026_12_17_REGION_ASIA_NORTHEAST_TO_OSAKA"],
@@ -1146,7 +1170,11 @@ try {
     await page.evaluate((design) => localStorage.setItem("swipedeck.design", design), theme.design);
     await page.goto(base + theme.query, { waitUntil: "load" });
     await waitCard(page, riskyBody.title);
+    await page.locator('#card [data-testid="card-original-btn"]').click();
+    await page.locator("#origBackdrop:not([hidden])").waitFor({ timeout: 5_000 });
     const risk = await probeRisk(page);
+    await page.locator("#origClose").click();
+    await page.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
     expect(risk, `T5 ${theme.name}: the risk band is there`);
     console.log(`    ${theme.name}: 戻せない選択肢あり ${risk.label} lock ${risk.lock} hue ${risk.chroma} table ${risk.tableRadius}px card ${risk.cardRadius}px`);
     expect(risk.label >= 4.5, `T5 ${theme.name}: 戻せない選択肢あり contrast ${risk.label} >= 4.5`);
@@ -1157,24 +1185,25 @@ try {
   console.log(`  ✓ T5 every theme (${everyTheme.length}): 戻せない選択肢あり is a warning at 4.5:1 or more, the table's corner follows the card`);
 
   // On air keeps 14px under the question block; the deadline line closing that block does not add its own
-  // 10px on top (VISUAL_U2_R10 minor 2), so the table sits as far below as on a card without the line.
-  const blockToTable = async () => page.evaluate(() => {
+  // 10px on top (VISUAL_U2_R10 minor 2), so the next block sits as far below as on a card without the line.
+  const blockToNext = async () => page.evaluate(() => {
     const block = document.querySelector<HTMLElement>('#card [data-testid="card-on-timeout"]') ?? document.querySelector<HTMLElement>('#card [data-testid="card-decide"]')!;
-    return Math.round(document.querySelector("#card .cmp")!.getBoundingClientRect().top - block.getBoundingClientRect().bottom);
+    const next = document.querySelector<HTMLElement>("#card .cmp") ?? document.querySelector<HTMLElement>("#card .decision-tools") ?? document.querySelector<HTMLElement>('#card [data-testid="layer2"]')!;
+    return Math.round(next.getBoundingClientRect().top - block.getBoundingClientRect().bottom);
   });
   await page.evaluate(() => localStorage.setItem("swipedeck.design", "onair"));
   await cancelAll(page);
   expect((await postAsk({ ...weekly, expiresAt: Date.now() + 3_600_000, onTimeout: "recommended" })).status === 201, "T5 onair gap: fixture");
   await page.goto(base + "?design=onair", { waitUntil: "load" });
   await waitCard(page, weekly.title);
-  const withLine = await blockToTable();
+  const withLine = await blockToNext();
   await cancelAll(page);
   expect((await postAsk({ ...weekly, title: "期限なしの表" })).status === 201, "T5 onair gap: plain fixture");
   await waitCard(page, "期限なしの表");
-  const withoutLine = await blockToTable();
-  console.log(`    onair: deadline line → table ${withLine}px, question → table without the line ${withoutLine}px`);
-  expect(Math.abs(withLine - withoutLine) <= 4, `T5 onair: the table sits as far under the deadline line (${withLine}px) as under the question without it (${withoutLine}px)`);
-  console.log("  ✓ T5 on air: the deadline line adds no gap above the table");
+  const withoutLine = await blockToNext();
+  console.log(`    onair: deadline line → next ${withLine}px, question → next without the line ${withoutLine}px`);
+  expect(Math.abs(withLine - withoutLine) <= 4, `T5 onair: the next block sits as far under the deadline line (${withLine}px) as under the question without it (${withoutLine}px)`);
+  console.log("  ✓ T5 on air: the deadline line adds no gap above the next block");
   console.log(`on-timeout e2e: ok (shots in ${SHOTS})`);
 } finally {
   await browser?.close();

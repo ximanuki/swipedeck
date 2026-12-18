@@ -1,8 +1,9 @@
 // Comparison fields: parsing, the three entrances, the field-based gate rule and what the card lines up.
 // Every question text in this file is made up for the tests.
 
-import { describe, expect, test } from "bun:test";
-import { compareItemsOf, compareValue, numberPhrasesOf } from "../../src/client/card-view";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { compareItemsOf, compareValue, comparisonBlock, newCardUi, numberPhrasesOf, renderCardContent, renderOriginal, toggleChecked, toggleMultiMode, type SourceSelection } from "../../src/client/card-view";
+import { installMiniDom, type InstalledDom } from "./helpers/mini-dom";
 import { TOOLS } from "../../src/mcp/protocol";
 import { askToCardParts, composeDetail, optionFieldUse, parseLayers, parsePlainOption, plainForOption, type RawAskOption, type RawAskQuestion } from "../../src/server/ask";
 import { buildInboxCard, GenericInbox, normalizeAskInput } from "../../src/server/inbox";
@@ -369,5 +370,147 @@ describe("numbers kept whole in a comparison cell (#421 U2 R6 P2-1)", () => {
     expect(numberPhrasesOf("1 回の処理が 10-20 分かかる")).toEqual(["1 回の"]);
     expect(numberPhrasesOf("チケット ABC123 番をまとめる")).toEqual([]);
     expect(numberPhrasesOf("朝は 8 時、昼は（12 時）です")).toEqual(["8 時、", "（12 時）"]);
+  });
+});
+
+describe("compare table moved from card surface to 原文 sheet", () => {
+  let dom: InstalledDom;
+  beforeAll(() => {
+    dom = installMiniDom({ language: "ja-JP" });
+  });
+  afterAll(() => {
+    dom.restore();
+  });
+
+  test("card surface omits option-compare table, keeps before/after, and keeps option rows compact without leaking compare fields", () => {
+    const compareOnly = cardFor(question([
+      { label: "月曜の朝", change: "読む人に月曜 8 時に届く", pros: "週の予定に使える", cons: "先週の話に見える", effort: "設定 5 分" },
+      { label: "金曜の夕方", change: "読む人に金曜 17 時に届く", pros: "記憶が新しい", cons: "週末に埋もれやすい", effort: "設定 5 分", youDo: "送信時刻を確認", reversible: false, why: "配信後は取り消せない" },
+    ]));
+    expect(comparisonBlock(compareOnly, 0)).toBeNull();
+
+    const root = document.createElement("article");
+    const ui = newCardUi();
+    renderCardContent(root, compareOnly, ui, { index: 1, total: 1 });
+    expect(root.querySelector('[data-testid="option-compare"]')).toBeNull();
+    expect(root.querySelector('[data-testid="card-compare"]')).toBeNull();
+    expect(root.querySelectorAll(".choice-impact")).toHaveLength(0);
+
+    const optsText = root.querySelector('[data-testid="layer2"]')!.textContent ?? "";
+    for (const leaked of ["読む人に月曜 8 時に届く", "週の予定に使える", "先週の話に見える", "設定 5 分", "読む人に金曜 17 時に届く", "記憶が新しい"]) {
+      expect(optsText).not.toContain(leaked);
+    }
+    // Non-tabled fields (youDo on unselected row, whyNote on selected irreversible row) stay compact & intact.
+    expect(optsText).toContain("送信時刻を確認");
+
+    // Select the irreversible second option: whyNote + youDo appear, compare fields still do not leak.
+    ui.selected[0] = { q: 0, dir: "left" };
+    root.replaceChildren();
+    renderCardContent(root, compareOnly, ui, { index: 1, total: 1 });
+    expect(root.querySelector('[data-testid="opt-why"]')?.textContent).toContain("配信後は取り消せない");
+    const selectedText = root.querySelector(".opt.is-selected")!.textContent ?? "";
+    expect(selectedText).not.toContain("読む人に金曜 17 時に届く");
+    expect(selectedText).not.toContain("記憶が新しい");
+    expect(selectedText).not.toContain("週末に埋もれやすい");
+    expect(selectedText).toContain("送信時刻を確認");
+
+    // Card with BOTH before/after AND compare fields: card shows before-after only, zero option-compare.
+    const withBoth = cardFor(
+      question([
+        { label: "案A", change: "一覧に担当者が出る", pros: "見やすい", cons: "行が増える", effort: "10 分" },
+        { label: "案B", change: "一覧は日付のまま", pros: "簡潔", cons: "開く手間", effort: "0 分" },
+      ]),
+      "変更前: 日付だけが出る\n変更後: 日付と担当者が出る",
+    );
+    const cmpSec = comparisonBlock(withBoth, 0);
+    expect(cmpSec).not.toBeNull();
+    expect(cmpSec!.querySelector('[data-testid="before-after"]')).not.toBeNull();
+    expect(cmpSec!.querySelector('[data-testid="option-compare"]')).toBeNull();
+  });
+
+  test("renderOriginal places compare table directly above ul.or-opts, wraps in horizontal scroller, avoids duplicate detail spam, and preserves single/multi selection", () => {
+    const seqCard = cardFor([
+      {
+        prompt: "第1問: いつ送りますか?",
+        options: [
+          { label: "月曜の朝", change: "月曜 8 時に届く", pros: "予定に使える", cons: "先週の話に見える", effort: "設定 5 分" },
+          { label: "金曜の夕方", change: "金曜 17 時に届く", pros: "記憶が新しい", cons: "埋もれやすい", effort: "設定 5 分", youDo: "送信前確認", reversible: false, why: "送信後は戻せない" },
+        ],
+      },
+      {
+        prompt: "第2問: 通知方法",
+        options: [
+          { label: "メール", detail: "件名付きで届く" },
+          { label: "チャット", detail: "チャンネルへ流れる" },
+        ],
+      },
+    ]);
+
+    seqCard.layers.decide = "Compare options";
+    const ui = newCardUi();
+    let chosenCount = 0;
+    const controls: SourceSelection = {
+      ui: () => ui,
+      choose: (c, step, row, many) => {
+        chosenCount++;
+        if (many) {
+          const opt = c.questions[step]!.choices[row === 0 ? "right" : "left"]!;
+          toggleChecked(c, ui, step, opt.replyIndex!);
+          return true;
+        }
+        ui.selected[step] = { q: step, dir: row === 0 ? "right" : "left" };
+        return true;
+      },
+    };
+
+    const body = document.createElement("div");
+    document.body.appendChild(body);
+    try {
+      renderOriginal(body, seqCard, controls);
+
+      // Step 0 has a compare table wrapped in .cmp-box.md-scroll-frame > .cmp-scroll.md-scroll right before ul.or-opts.has-compare.
+      const tables = body.querySelectorAll('[data-testid="option-compare"]');
+      expect(tables).toHaveLength(1);
+      const box = tables[0]!.closest(".cmp-box")!;
+      expect(box.classList.contains("md-scroll-frame")).toBe(true);
+      expect(tables[0]!.parentElement!.classList.contains("cmp-scroll")).toBe(true);
+      expect(tables[0]!.parentElement!.classList.contains("md-scroll")).toBe(true);
+
+      const lists = body.querySelectorAll("ul.or-opts");
+      expect(lists).toHaveLength(2);
+      const siblings = [...box.parentElement!.children];
+      expect(siblings[siblings.indexOf(box) + 1]).toBe(lists[0]!);
+      expect(lists[0]!.classList.contains("has-compare")).toBe(true);
+      expect(lists[1]!.classList.contains("has-compare")).toBe(false);
+
+      // Table has all 4 compare rows; ul.or-opts for step 0 omits repeated compare fields while keeping non-tabled metadata.
+      const rowKeys = [...tables[0]!.querySelectorAll(".cmp-key")].map((n) => n.textContent);
+      expect(rowKeys).toEqual(["変わる", "よい点", "悪い点", "手間"]);
+      const step0Items = lists[0]!.querySelectorAll("li");
+      expect(step0Items[0]!.querySelector(".or-copy > span")).toBeNull();
+      expect(step0Items[1]!.querySelector(".or-copy > span")?.textContent).toContain("送信前確認");
+      expect(step0Items[1]!.querySelector(".or-copy > span")?.textContent).toContain("送信後は戻せない");
+      expect(lists[0]!.textContent).not.toContain("変わること:");
+      // Step 1 (no compare fields) keeps its verbatim detail.
+      expect(lists[1]!.textContent).toContain("件名付きで届く");
+
+      // Single-select click via orig-choice-1 works.
+      const btn1 = body.querySelector<HTMLButtonElement>('[data-testid="orig-choice-1"]')!;
+      expect(btn1.getAttribute("aria-pressed")).toBe("false");
+      btn1.click();
+      expect(chosenCount).toBe(1);
+      expect(ui.selected[0]).toEqual({ q: 0, dir: "left" });
+
+      // Multi-select mode click via orig-choice-0 works.
+      toggleMultiMode(seqCard, ui, 0);
+      renderOriginal(body, seqCard, controls);
+      const cb0 = body.querySelector<HTMLButtonElement>('[data-testid="orig-choice-0"]')!;
+      expect(cb0.getAttribute("role")).toBe("checkbox");
+      expect(cb0.getAttribute("aria-checked")).toBe("false");
+      cb0.click();
+      expect(cb0.getAttribute("aria-checked")).toBe("true");
+    } finally {
+      body.remove();
+    }
   });
 });
