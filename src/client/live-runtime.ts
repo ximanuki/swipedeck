@@ -61,6 +61,8 @@ export function createLiveSync(opts: {
   onHealth?: (health: HealthResponse) => void;
   onSummaryEvent?: () => void;
   onChatUnreadEvent?: () => void;
+  /** Fired on SSE `ask_renotify` (U2 onTimeout:"renotify" reminder for in-page notifications). */
+  onRenotifyEvent?: (data: unknown) => void;
   /** Server-advertised client bundle hash (health + SSE `connected`): a stale PWA reloads itself. */
   onAssetVersion?: (version: unknown) => void;
 }): LiveSyncController {
@@ -111,6 +113,11 @@ export function createLiveSync(opts: {
       }
       if (ev.type === "chat_unread_changed") {
         opts.onChatUnreadEvent?.();
+      }
+      if (ev.type === "ask_renotify") {
+        opts.onRenotifyEvent?.(ev.data);
+        if (automaticRefreshAllowed) schedule();
+        opts.onSummaryEvent?.();
       }
       if (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved") {
         if (automaticRefreshAllowed) schedule();

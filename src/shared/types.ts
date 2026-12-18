@@ -199,8 +199,12 @@ export interface EraboBrief {
   options: {id: string; summary: string; source: string}[];
 }
 
-/** What an inbox ask does by itself once its deadline passes. "renotify" is accepted on input but runs as "stop" until push re-notification exists. */
-export type TimeoutAction = "stop" | "recommended" | "cancel";
+/** Optional notification urgency on a card (Q8: omitted = "normal"). */
+export type CardPriority = "high" | "normal" | "low";
+export const CARD_PRIORITIES: readonly CardPriority[] = ["high", "normal", "low"];
+
+/** What an inbox ask does by itself once its deadline passes. */
+export type TimeoutAction = "stop" | "recommended" | "renotify" | "cancel";
 
 /** The card's "if there is no reply" line. */
 export interface CardTimeout {
@@ -251,6 +255,10 @@ export interface Card {
   chatRef?: string;
   /** Epoch ms after which the asking agent stops waiting (live countdown on the card). */
   expiresAt?: number;
+  /** Optional epoch ms when this card was created (used for waiting-time display). */
+  createdAt?: number;
+  /** Optional notification priority ("high" = immediate, "normal" = default, "low" = silent). */
+  priority?: CardPriority;
   /** What happens when `expiresAt` passes unanswered (inbox asks that set `onTimeout`; absent = the card keeps waiting). */
   onTimeout?: CardTimeout;
   /** Question-gate rules this question still trips: it is shown anyway, with a quiet notice. */
@@ -610,7 +618,7 @@ export interface HistoryDetailResponse {
 }
 
 /** Server-Sent Event names on `GET /api/events`. */
-export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "chat_unread_changed" | "ping";
+export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "ask_renotify" | "chat_unread_changed" | "ping";
 
 export type LexiconOp = "add" | "known" | "unknown" | "note" | "remove";
 

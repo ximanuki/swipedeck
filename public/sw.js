@@ -1,164 +1,164 @@
-// SWIPEDECK service worker (asset version 11cac0a89d).
+// SWIPEDECK service worker (asset version 0d4a6ff0b9).
 // Store one version-matched, credential-free app shell. Requests for live
 // data, private media and unrelated pages must always go to their server.
-const CACHE = "swipedeck-11cac0a89d";
+const CACHE = "swipedeck-0d4a6ff0b9";
 const SHELL = [
-  "/favicon.svg?v=11cac0a89d",
-  "/skin-init.js?v=11cac0a89d",
-  "/styles.css?v=11cac0a89d",
-  "/dist/app.js?v=11cac0a89d",
-  "/manifest.webmanifest?v=11cac0a89d",
-  "/icons/icon-192.png?v=11cac0a89d",
-  "/icons/icon-512.png?v=11cac0a89d",
-  "/icons/icon-maskable-192.png?v=11cac0a89d",
-  "/icons/icon-maskable-512.png?v=11cac0a89d",
-  "/icons/badge-96.png?v=11cac0a89d",
-  "/sfx/tick.mp3?v=11cac0a89d",
-  "/sfx/slam.mp3?v=11cac0a89d",
-  "/sfx/reject.mp3?v=11cac0a89d",
-  "/sfx/thud.mp3?v=11cac0a89d",
-  "/sfx/undo.mp3?v=11cac0a89d",
-  "/sfx/clear.mp3?v=11cac0a89d",
-  "/sfx/hold-loop.mp3?v=11cac0a89d",
-  "/sfx/sheet.mp3?v=11cac0a89d",
+  "/favicon.svg?v=0d4a6ff0b9",
+  "/skin-init.js?v=0d4a6ff0b9",
+  "/styles.css?v=0d4a6ff0b9",
+  "/dist/app.js?v=0d4a6ff0b9",
+  "/manifest.webmanifest?v=0d4a6ff0b9",
+  "/icons/icon-192.png?v=0d4a6ff0b9",
+  "/icons/icon-512.png?v=0d4a6ff0b9",
+  "/icons/icon-maskable-192.png?v=0d4a6ff0b9",
+  "/icons/icon-maskable-512.png?v=0d4a6ff0b9",
+  "/icons/badge-96.png?v=0d4a6ff0b9",
+  "/sfx/tick.mp3?v=0d4a6ff0b9",
+  "/sfx/slam.mp3?v=0d4a6ff0b9",
+  "/sfx/reject.mp3?v=0d4a6ff0b9",
+  "/sfx/thud.mp3?v=0d4a6ff0b9",
+  "/sfx/undo.mp3?v=0d4a6ff0b9",
+  "/sfx/clear.mp3?v=0d4a6ff0b9",
+  "/sfx/hold-loop.mp3?v=0d4a6ff0b9",
+  "/sfx/sheet.mp3?v=0d4a6ff0b9",
 ];
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/dist/app.js", "/styles.css", "/skin-init.js"]);
 const STATIC_ASSETS = new Set([...SHELL, ...[
-  "/foley/chord-clear.wav?v=11cac0a89d",
-  "/foley/chord-hold-loop.wav?v=11cac0a89d",
-  "/foley/chord-reject.wav?v=11cac0a89d",
-  "/foley/chord-sheet.wav?v=11cac0a89d",
-  "/foley/chord-slam.wav?v=11cac0a89d",
-  "/foley/chord-thud.wav?v=11cac0a89d",
-  "/foley/chord-tick.wav?v=11cac0a89d",
-  "/foley/chord-undo.wav?v=11cac0a89d",
-  "/foley/keys-clear.wav?v=11cac0a89d",
-  "/foley/keys-hold-loop.wav?v=11cac0a89d",
-  "/foley/keys-reject.wav?v=11cac0a89d",
-  "/foley/keys-sheet.wav?v=11cac0a89d",
-  "/foley/keys-slam.wav?v=11cac0a89d",
-  "/foley/keys-thud.wav?v=11cac0a89d",
-  "/foley/keys-tick.wav?v=11cac0a89d",
-  "/foley/keys-undo.wav?v=11cac0a89d",
-  "/foley/nocturne-clear.wav?v=11cac0a89d",
-  "/foley/nocturne-hold-loop.wav?v=11cac0a89d",
-  "/foley/nocturne-reject.wav?v=11cac0a89d",
-  "/foley/nocturne-sheet.wav?v=11cac0a89d",
-  "/foley/nocturne-slam.wav?v=11cac0a89d",
-  "/foley/nocturne-thud.wav?v=11cac0a89d",
-  "/foley/nocturne-tick.wav?v=11cac0a89d",
-  "/foley/nocturne-undo.wav?v=11cac0a89d",
-  "/foley/pearl-clear.wav?v=11cac0a89d",
-  "/foley/pearl-hold-loop.wav?v=11cac0a89d",
-  "/foley/pearl-reject.wav?v=11cac0a89d",
-  "/foley/pearl-sheet.wav?v=11cac0a89d",
-  "/foley/pearl-slam.wav?v=11cac0a89d",
-  "/foley/pearl-thud.wav?v=11cac0a89d",
-  "/foley/pearl-tick.wav?v=11cac0a89d",
-  "/foley/pearl-undo.wav?v=11cac0a89d",
-  "/foley/phase-clear.wav?v=11cac0a89d",
-  "/foley/phase-hold-loop.wav?v=11cac0a89d",
-  "/foley/phase-reject.wav?v=11cac0a89d",
-  "/foley/phase-sheet.wav?v=11cac0a89d",
-  "/foley/phase-slam.wav?v=11cac0a89d",
-  "/foley/phase-thud.wav?v=11cac0a89d",
-  "/foley/phase-tick.wav?v=11cac0a89d",
-  "/foley/phase-undo.wav?v=11cac0a89d",
-  "/foley/pixel-clear.wav?v=11cac0a89d",
-  "/foley/pixel-hold-loop.wav?v=11cac0a89d",
-  "/foley/pixel-reject.wav?v=11cac0a89d",
-  "/foley/pixel-sheet.wav?v=11cac0a89d",
-  "/foley/pixel-slam.wav?v=11cac0a89d",
-  "/foley/pixel-thud.wav?v=11cac0a89d",
-  "/foley/pixel-tick.wav?v=11cac0a89d",
-  "/foley/pixel-undo.wav?v=11cac0a89d",
-  "/foley/relay-clear.wav?v=11cac0a89d",
-  "/foley/relay-hold-loop.wav?v=11cac0a89d",
-  "/foley/relay-reject.wav?v=11cac0a89d",
-  "/foley/relay-sheet.wav?v=11cac0a89d",
-  "/foley/relay-slam.wav?v=11cac0a89d",
-  "/foley/relay-thud.wav?v=11cac0a89d",
-  "/foley/relay-tick.wav?v=11cac0a89d",
-  "/foley/relay-undo.wav?v=11cac0a89d",
-  "/foley/snap-clear.wav?v=11cac0a89d",
-  "/foley/snap-hold-loop.wav?v=11cac0a89d",
-  "/foley/snap-reject.wav?v=11cac0a89d",
-  "/foley/snap-sheet.wav?v=11cac0a89d",
-  "/foley/snap-slam.wav?v=11cac0a89d",
-  "/foley/snap-thud.wav?v=11cac0a89d",
-  "/foley/snap-tick.wav?v=11cac0a89d",
-  "/foley/snap-undo.wav?v=11cac0a89d",
-  "/foley/touch-clear.wav?v=11cac0a89d",
-  "/foley/touch-hold-loop.wav?v=11cac0a89d",
-  "/foley/touch-reject.wav?v=11cac0a89d",
-  "/foley/touch-sheet.wav?v=11cac0a89d",
-  "/foley/touch-slam.wav?v=11cac0a89d",
-  "/foley/touch-thud.wav?v=11cac0a89d",
-  "/foley/touch-tick.wav?v=11cac0a89d",
-  "/foley/touch-undo.wav?v=11cac0a89d",
-  "/foley/velvet-clear.wav?v=11cac0a89d",
-  "/foley/velvet-hold-loop.wav?v=11cac0a89d",
-  "/foley/velvet-reject.wav?v=11cac0a89d",
-  "/foley/velvet-sheet.wav?v=11cac0a89d",
-  "/foley/velvet-slam.wav?v=11cac0a89d",
-  "/foley/velvet-thud.wav?v=11cac0a89d",
-  "/foley/velvet-tick.wav?v=11cac0a89d",
-  "/foley/velvet-undo.wav?v=11cac0a89d",
-  "/voice/mc-approved-alt.wav?v=11cac0a89d",
-  "/voice/mc-approved-en.wav?v=11cac0a89d",
-  "/voice/mc-approved.wav?v=11cac0a89d",
-  "/voice/mc-ask.wav?v=11cac0a89d",
-  "/voice/mc-back.wav?v=11cac0a89d",
-  "/voice/mc-cancelled.wav?v=11cac0a89d",
-  "/voice/mc-card.wav?v=11cac0a89d",
-  "/voice/mc-check.wav?v=11cac0a89d",
-  "/voice/mc-checking.wav?v=11cac0a89d",
-  "/voice/mc-delivered.wav?v=11cac0a89d",
-  "/voice/mc-double.wav?v=11cac0a89d",
-  "/voice/mc-got-it.wav?v=11cac0a89d",
-  "/voice/mc-next.wav?v=11cac0a89d",
-  "/voice/mc-note.wav?v=11cac0a89d",
-  "/voice/mc-pyun.wav?v=11cac0a89d",
-  "/voice/mc-quick.wav?v=11cac0a89d",
-  "/voice/mc-received.wav?v=11cac0a89d",
-  "/voice/mc-restored.wav?v=11cac0a89d",
-  "/voice/mc-send-it.wav?v=11cac0a89d",
-  "/voice/mc-sending-alt.wav?v=11cac0a89d",
-  "/voice/mc-sending.wav?v=11cac0a89d",
-  "/voice/mc-sent-en.wav?v=11cac0a89d",
-  "/voice/mc-sent.wav?v=11cac0a89d",
-  "/voice/mc-shupa.wav?v=11cac0a89d",
-  "/voice/mc-shushu.wav?v=11cac0a89d",
-  "/voice/mc-tell.wav?v=11cac0a89d",
-  "/voice/mc-twirl.wav?v=11cac0a89d",
-  "/voice/mc-undo-en.wav?v=11cac0a89d",
-  "/voice/mc-undo.wav?v=11cac0a89d",
-  "/voice/se-brass.wav?v=11cac0a89d",
-  "/voice/se-coins.wav?v=11cac0a89d",
-  "/voice/se-doubletake.wav?v=11cac0a89d",
-  "/voice/se-drip.wav?v=11cac0a89d",
-  "/voice/se-fly.wav?v=11cac0a89d",
-  "/voice/se-launch.wav?v=11cac0a89d",
-  "/voice/se-mail.wav?v=11cac0a89d",
-  "/voice/se-pencil.wav?v=11cac0a89d",
-  "/voice/se-pips.wav?v=11cac0a89d",
-  "/voice/se-pizz.wav?v=11cac0a89d",
-  "/voice/se-receipt.wav?v=11cac0a89d",
-  "/voice/se-register.wav?v=11cac0a89d",
-  "/voice/se-rewind.wav?v=11cac0a89d",
-  "/voice/se-roll.wav?v=11cac0a89d",
-  "/voice/se-scratch.wav?v=11cac0a89d",
-  "/voice/se-sling.wav?v=11cac0a89d",
-  "/voice/se-spring.wav?v=11cac0a89d",
-  "/voice/se-stamp.wav?v=11cac0a89d",
-  "/voice/se-type.wav?v=11cac0a89d"
+  "/foley/chord-clear.wav?v=0d4a6ff0b9",
+  "/foley/chord-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/chord-reject.wav?v=0d4a6ff0b9",
+  "/foley/chord-sheet.wav?v=0d4a6ff0b9",
+  "/foley/chord-slam.wav?v=0d4a6ff0b9",
+  "/foley/chord-thud.wav?v=0d4a6ff0b9",
+  "/foley/chord-tick.wav?v=0d4a6ff0b9",
+  "/foley/chord-undo.wav?v=0d4a6ff0b9",
+  "/foley/keys-clear.wav?v=0d4a6ff0b9",
+  "/foley/keys-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/keys-reject.wav?v=0d4a6ff0b9",
+  "/foley/keys-sheet.wav?v=0d4a6ff0b9",
+  "/foley/keys-slam.wav?v=0d4a6ff0b9",
+  "/foley/keys-thud.wav?v=0d4a6ff0b9",
+  "/foley/keys-tick.wav?v=0d4a6ff0b9",
+  "/foley/keys-undo.wav?v=0d4a6ff0b9",
+  "/foley/nocturne-clear.wav?v=0d4a6ff0b9",
+  "/foley/nocturne-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/nocturne-reject.wav?v=0d4a6ff0b9",
+  "/foley/nocturne-sheet.wav?v=0d4a6ff0b9",
+  "/foley/nocturne-slam.wav?v=0d4a6ff0b9",
+  "/foley/nocturne-thud.wav?v=0d4a6ff0b9",
+  "/foley/nocturne-tick.wav?v=0d4a6ff0b9",
+  "/foley/nocturne-undo.wav?v=0d4a6ff0b9",
+  "/foley/pearl-clear.wav?v=0d4a6ff0b9",
+  "/foley/pearl-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/pearl-reject.wav?v=0d4a6ff0b9",
+  "/foley/pearl-sheet.wav?v=0d4a6ff0b9",
+  "/foley/pearl-slam.wav?v=0d4a6ff0b9",
+  "/foley/pearl-thud.wav?v=0d4a6ff0b9",
+  "/foley/pearl-tick.wav?v=0d4a6ff0b9",
+  "/foley/pearl-undo.wav?v=0d4a6ff0b9",
+  "/foley/phase-clear.wav?v=0d4a6ff0b9",
+  "/foley/phase-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/phase-reject.wav?v=0d4a6ff0b9",
+  "/foley/phase-sheet.wav?v=0d4a6ff0b9",
+  "/foley/phase-slam.wav?v=0d4a6ff0b9",
+  "/foley/phase-thud.wav?v=0d4a6ff0b9",
+  "/foley/phase-tick.wav?v=0d4a6ff0b9",
+  "/foley/phase-undo.wav?v=0d4a6ff0b9",
+  "/foley/pixel-clear.wav?v=0d4a6ff0b9",
+  "/foley/pixel-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/pixel-reject.wav?v=0d4a6ff0b9",
+  "/foley/pixel-sheet.wav?v=0d4a6ff0b9",
+  "/foley/pixel-slam.wav?v=0d4a6ff0b9",
+  "/foley/pixel-thud.wav?v=0d4a6ff0b9",
+  "/foley/pixel-tick.wav?v=0d4a6ff0b9",
+  "/foley/pixel-undo.wav?v=0d4a6ff0b9",
+  "/foley/relay-clear.wav?v=0d4a6ff0b9",
+  "/foley/relay-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/relay-reject.wav?v=0d4a6ff0b9",
+  "/foley/relay-sheet.wav?v=0d4a6ff0b9",
+  "/foley/relay-slam.wav?v=0d4a6ff0b9",
+  "/foley/relay-thud.wav?v=0d4a6ff0b9",
+  "/foley/relay-tick.wav?v=0d4a6ff0b9",
+  "/foley/relay-undo.wav?v=0d4a6ff0b9",
+  "/foley/snap-clear.wav?v=0d4a6ff0b9",
+  "/foley/snap-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/snap-reject.wav?v=0d4a6ff0b9",
+  "/foley/snap-sheet.wav?v=0d4a6ff0b9",
+  "/foley/snap-slam.wav?v=0d4a6ff0b9",
+  "/foley/snap-thud.wav?v=0d4a6ff0b9",
+  "/foley/snap-tick.wav?v=0d4a6ff0b9",
+  "/foley/snap-undo.wav?v=0d4a6ff0b9",
+  "/foley/touch-clear.wav?v=0d4a6ff0b9",
+  "/foley/touch-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/touch-reject.wav?v=0d4a6ff0b9",
+  "/foley/touch-sheet.wav?v=0d4a6ff0b9",
+  "/foley/touch-slam.wav?v=0d4a6ff0b9",
+  "/foley/touch-thud.wav?v=0d4a6ff0b9",
+  "/foley/touch-tick.wav?v=0d4a6ff0b9",
+  "/foley/touch-undo.wav?v=0d4a6ff0b9",
+  "/foley/velvet-clear.wav?v=0d4a6ff0b9",
+  "/foley/velvet-hold-loop.wav?v=0d4a6ff0b9",
+  "/foley/velvet-reject.wav?v=0d4a6ff0b9",
+  "/foley/velvet-sheet.wav?v=0d4a6ff0b9",
+  "/foley/velvet-slam.wav?v=0d4a6ff0b9",
+  "/foley/velvet-thud.wav?v=0d4a6ff0b9",
+  "/foley/velvet-tick.wav?v=0d4a6ff0b9",
+  "/foley/velvet-undo.wav?v=0d4a6ff0b9",
+  "/voice/mc-approved-alt.wav?v=0d4a6ff0b9",
+  "/voice/mc-approved-en.wav?v=0d4a6ff0b9",
+  "/voice/mc-approved.wav?v=0d4a6ff0b9",
+  "/voice/mc-ask.wav?v=0d4a6ff0b9",
+  "/voice/mc-back.wav?v=0d4a6ff0b9",
+  "/voice/mc-cancelled.wav?v=0d4a6ff0b9",
+  "/voice/mc-card.wav?v=0d4a6ff0b9",
+  "/voice/mc-check.wav?v=0d4a6ff0b9",
+  "/voice/mc-checking.wav?v=0d4a6ff0b9",
+  "/voice/mc-delivered.wav?v=0d4a6ff0b9",
+  "/voice/mc-double.wav?v=0d4a6ff0b9",
+  "/voice/mc-got-it.wav?v=0d4a6ff0b9",
+  "/voice/mc-next.wav?v=0d4a6ff0b9",
+  "/voice/mc-note.wav?v=0d4a6ff0b9",
+  "/voice/mc-pyun.wav?v=0d4a6ff0b9",
+  "/voice/mc-quick.wav?v=0d4a6ff0b9",
+  "/voice/mc-received.wav?v=0d4a6ff0b9",
+  "/voice/mc-restored.wav?v=0d4a6ff0b9",
+  "/voice/mc-send-it.wav?v=0d4a6ff0b9",
+  "/voice/mc-sending-alt.wav?v=0d4a6ff0b9",
+  "/voice/mc-sending.wav?v=0d4a6ff0b9",
+  "/voice/mc-sent-en.wav?v=0d4a6ff0b9",
+  "/voice/mc-sent.wav?v=0d4a6ff0b9",
+  "/voice/mc-shupa.wav?v=0d4a6ff0b9",
+  "/voice/mc-shushu.wav?v=0d4a6ff0b9",
+  "/voice/mc-tell.wav?v=0d4a6ff0b9",
+  "/voice/mc-twirl.wav?v=0d4a6ff0b9",
+  "/voice/mc-undo-en.wav?v=0d4a6ff0b9",
+  "/voice/mc-undo.wav?v=0d4a6ff0b9",
+  "/voice/se-brass.wav?v=0d4a6ff0b9",
+  "/voice/se-coins.wav?v=0d4a6ff0b9",
+  "/voice/se-doubletake.wav?v=0d4a6ff0b9",
+  "/voice/se-drip.wav?v=0d4a6ff0b9",
+  "/voice/se-fly.wav?v=0d4a6ff0b9",
+  "/voice/se-launch.wav?v=0d4a6ff0b9",
+  "/voice/se-mail.wav?v=0d4a6ff0b9",
+  "/voice/se-pencil.wav?v=0d4a6ff0b9",
+  "/voice/se-pips.wav?v=0d4a6ff0b9",
+  "/voice/se-pizz.wav?v=0d4a6ff0b9",
+  "/voice/se-receipt.wav?v=0d4a6ff0b9",
+  "/voice/se-register.wav?v=0d4a6ff0b9",
+  "/voice/se-rewind.wav?v=0d4a6ff0b9",
+  "/voice/se-roll.wav?v=0d4a6ff0b9",
+  "/voice/se-scratch.wav?v=0d4a6ff0b9",
+  "/voice/se-sling.wav?v=0d4a6ff0b9",
+  "/voice/se-spring.wav?v=0d4a6ff0b9",
+  "/voice/se-stamp.wav?v=0d4a6ff0b9",
+  "/voice/se-type.wav?v=0d4a6ff0b9"
 ]]);
 
 async function cacheOfflinePage(cache) {
   const res = await fetch("/", { cache: "no-store" });
   if (res.status !== 200 || !res.headers.get("content-type")?.includes("text/html")) throw Error("Missing shell");
   const html = await res.text();
-  if (!html.includes('src="/dist/app.js?v=11cac0a89d"')) throw Error("Version mismatch");
+  if (!html.includes('src="/dist/app.js?v=0d4a6ff0b9"')) throw Error("Version mismatch");
   // Offline launch has no authority to submit. After reconnect the normal
   // CSRF challenge fetches a fresh token with a no-store GET.
   const body = html.replace(/<meta name="swipedeck-token"[^>]*>/gi, "");
@@ -255,23 +255,28 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const FLAG_TAGS = /\u{1F3F4}(?:[\u{E0061}-\u{E007A}]{2}|[\u{E0030}-\u{E0039}]{3})[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,4}\u{E007F}/gu;
 const FORMAT = /(?![\u200c\u200d])\p{Cf}/u;
 const PUSH_FIELDS = {
-  card: ["v", "kind", "count", "badge", "urgent", "cardId", "agent", "title"],
+  card: ["v", "kind", "count", "badge", "urgent", "oldestWaitingSec", "reminder", "cardId", "agent", "title"],
   chat: ["v", "kind", "count", "badge", "agent", "channel", "label", "text"],
   test: ["v", "kind"],
 };
+const PUSH_OLDEST_MAX_SEC = 365 * 24 * 3600;
 const PUSH_TEXT = {
   ja: {
     card: "{agent} から新しい質問",
+    cardReminder: "{agent} の質問が期限です",
     cards: "新しい質問 {n} 件",
+    cardsReminder: "確認待ちの質問 {n} 件（期限）",
     chat: "{agent} から返信",
     chats: "新しい返信 {n} 件",
-    chatFallback: "返信が届きました",
+    chatFallback: "新しい返信が届きました",
     fixed: "新しい質問が届きました。",
     test: "通知のテストです。この端末に届いています。",
   },
   en: {
     card: "New question from {agent}",
+    cardReminder: "Reminder: question from {agent}",
     cards: "{n} new questions",
+    cardsReminder: "Reminder: {n} pending questions",
     chat: "Reply from {agent}",
     chats: "{n} new replies",
     chatFallback: "A new reply arrived",
@@ -279,6 +284,38 @@ const PUSH_TEXT = {
     test: "Test notification. Alerts reach this device.",
   },
 };
+
+function formatWaitingAge(sec, isJa) {
+  if (!Number.isInteger(sec) || sec < 0) return null;
+  if (sec < 60) return isJa ? "たった今" : "just now";
+  const totalMin = Math.floor(sec / 60);
+  if (totalMin < 60) return isJa ? totalMin + "分経過" : totalMin + "m";
+  const totalHours = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (totalHours < 24) {
+    if (isJa) return remMin > 0 ? totalHours + "時間" + remMin + "分経過" : totalHours + "時間経過";
+    return remMin > 0 ? totalHours + "h " + remMin + "m" : totalHours + "h";
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  if (isJa) return remHours > 0 ? days + "日" + remHours + "時間経過" : days + "日経過";
+  return remHours > 0 ? days + "d " + remHours + "h" : days + "d";
+}
+
+function formatWaitingSummary(msg, isJa) {
+  const pending = Math.max(1, msg.count, msg.badge || 0);
+  const hasAge = Number.isInteger(msg.oldestWaitingSec) && msg.oldestWaitingSec >= 0;
+  const age = hasAge ? formatWaitingAge(msg.oldestWaitingSec, isJa) : null;
+  const isShort = hasAge && msg.oldestWaitingSec < 60;
+  if (isJa) {
+    if (!age) return "判断待ち " + pending + " 件";
+    if (pending === 1) return "判断待ち 1 件・" + age;
+    return isShort ? "判断待ち " + pending + " 件・" + age : "判断待ち " + pending + " 件・最古 " + age;
+  }
+  if (!age) return pending + " pending";
+  if (pending === 1) return isShort ? "1 pending · " + age : "1 pending · waiting " + age;
+  return isShort ? pending + " pending · " + age : pending + " pending · oldest " + age;
+}
 
 function plainText(value, max) {
   return typeof value === "string" && !CONTROL.test(value) && !FORMAT.test(value.replace(FLAG_TAGS, "\u{1F3F4}")) && Array.from(value).length <= max;
@@ -311,6 +348,8 @@ function parsePayload(data) {
   if (msg.agent !== undefined && (!plainText(msg.agent, 64) || !msg.agent.trim())) return null;
   if (msg.kind === "card") {
     if (typeof msg.urgent !== "boolean") return null;
+    if (msg.oldestWaitingSec !== undefined && !count(msg.oldestWaitingSec, PUSH_OLDEST_MAX_SEC)) return null;
+    if (msg.reminder !== undefined && msg.reminder !== true) return null;
     if (msg.title !== undefined && !plainText(msg.title, 80)) return null;
     if (msg.cardId !== undefined && (typeof msg.cardId !== "string" || !CARD_ID.test(msg.cardId) || msg.count !== 1 || msg.agent === undefined)) return null;
   } else {
@@ -334,18 +373,26 @@ function fill(template, vars) {
 
 /** Title + options for showNotification. Same text and tag rules as the page (src/client/arrival.ts). */
 function buildNotification(msg, language) {
-  const text = PUSH_TEXT[typeof language === "string" && language.toLowerCase().startsWith("ja") ? "ja" : "en"];
+  const isJa = typeof language === "string" && language.toLowerCase().startsWith("ja");
+  const text = PUSH_TEXT[isJa ? "ja" : "en"];
   // Versioned like SHELL, so the cached copies are the ones the notification uses.
-  const base = { icon: "/icons/icon-192.png?v=11cac0a89d", badge: "/icons/badge-96.png?v=11cac0a89d", renotify: false };
+  const base = { icon: "/icons/icon-192.png?v=0d4a6ff0b9", badge: "/icons/badge-96.png?v=0d4a6ff0b9", renotify: false };
   if (!msg) return { title: "SwipeDeck", options: { ...base, body: text.fixed, tag: "swipedeck-inbox", data: {} } };
   if (msg.kind === "test") return { title: "SwipeDeck", options: { ...base, body: text.test, tag: "test", data: {} } };
   if (msg.kind === "card") {
-    const options = { ...base, requireInteraction: msg.urgent === true };
+    const isReminder = msg.reminder === true;
+    const options = { ...base, renotify: isReminder, requireInteraction: msg.urgent === true || isReminder };
+    const summary = formatWaitingSummary(msg, isJa);
     if (msg.cardId) {
       const path = safePath("/?open=card&id=" + encodeURIComponent(msg.cardId));
-      return { title: fill(text.card, { agent: msg.agent }), options: { ...options, body: msg.title ?? "", tag: "card:" + msg.cardId, data: path ? { path } : {} } };
+      const heading = fill(isReminder ? text.cardReminder : text.card, { agent: msg.agent });
+      const pending = Math.max(1, msg.count, msg.badge || 0);
+      const showSummaryWithTitle = pending > 1 || (Number.isInteger(msg.oldestWaitingSec) && msg.oldestWaitingSec >= 60);
+      const body = msg.title ? (showSummaryWithTitle ? msg.title + " · " + summary : msg.title) : summary;
+      return { title: heading, options: { ...options, body, tag: "card:" + msg.cardId, data: path ? { path } : {} } };
     }
-    return { title: fill(text.cards, { n: msg.count }), options: { ...options, body: "", tag: "cards", data: {} } };
+    const heading = fill(isReminder ? text.cardsReminder : text.cards, { n: msg.count });
+    return { title: heading, options: { ...options, body: summary, tag: "cards", data: {} } };
   }
   if (msg.channel) {
     const path = safePath("/?open=chat&agent=" + encodeURIComponent(msg.agent) + "&channel=" + msg.channel);

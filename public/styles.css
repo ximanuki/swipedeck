@@ -17326,8 +17326,9 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#agentDialog .is-md
 :is(#origBody, #readerBody, #historyDetailBody) * {
   -webkit-tap-highlight-color: transparent;
 }
-/* "What differs" under the card text: before / after, and the options' comparison fields as a small
-   table. Every color comes from the theme's ink, so all schemes and designs inherit their contrast. */
+/* "What differs": before / after on the card surface, and the options' comparison table inside the
+   原文 sheet (#origBody) / wide reader (#readerBody). Every color comes from the theme's ink, so
+   all schemes and designs inherit their contrast cleanly. */
 #app .card .cmp {
   display: flex;
   flex-direction: column;
@@ -17337,27 +17338,57 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#agentDialog .is-md
   min-width: 0;
   text-align: start;
 }
-#app .card .cmp-box {
+#app .card .cmp-box,
+:is(#origBody, #readerBody) .cmp-box {
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--ink-primary) 16%, transparent);
   border-radius: calc(13px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   background: color-mix(in srgb, var(--ink-primary) 3%, transparent);
   color: var(--ink-primary);
+  -webkit-tap-highlight-color: transparent;
 }
-#app .card .cmp-table {
+html body :is(#origBody, #readerBody) .cmp-box {
+  margin: 4px 0 8px;
+  background: color-mix(in srgb, var(--ink-primary) 3%, var(--sheet-bg));
+}
+:is(#origBody, #readerBody) .cmp-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+:is(#app .card, #origBody, #readerBody) .cmp-table {
   width: 100%;
   margin: 0;
   border: 0;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: calc(12px * var(--font-scale, 1));
-  line-height: 1.42;
+  line-height: 1.44;
   color: inherit;
 }
-#app .card .cmp-table :is(th, td) {
-  padding: 5px 6px;
+/* Column-layout tables (.cols) enforce readable minimum column widths so 3-option tables
+   scroll horizontally with edge fade instead of crushing columns and splitting words, while
+   4+-option stacked tables (.rows, multi-tbody) stay strictly width: 100%. */
+:is(#origBody, #readerBody) .cmp-table.cols {
+  min-width: calc(3.2em + 12px + 2 * 10.9em);
+}
+:is(#origBody, #readerBody) .cmp-table.cols[data-options="3"] {
+  min-width: calc(3.2em + 12px + 3 * 13em);
+}
+html:lang(en) :is(#origBody, #readerBody) .cmp-table.cols {
+  min-width: calc(4.5em + 10px + 2 * 10.2em);
+}
+html:lang(en) :is(#origBody, #readerBody) .cmp-table.cols[data-options="3"] {
+  min-width: calc(4.5em + 10px + 3 * 12.8em);
+}
+:is(#app .card, #origBody, #readerBody) .cmp-table :is(th, td) {
+  padding: 6px 7px;
   vertical-align: top;
   text-align: start;
   font-weight: 450;
@@ -17366,47 +17397,64 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#agentDialog .is-md
   word-break: auto-phrase;
   line-break: strict;
 }
-#app .card .cmp-table .cmp-key-col { width: calc(3.6em + 12px); }
-html:lang(en) #app .card .cmp-table .cmp-key-col { width: calc(4.5em + 10px); }
-#app .card .cmp .cmp-key {
+:is(#app .card, #origBody, #readerBody) .cmp-table .cmp-key-col { width: calc(3.2em + 12px); }
+html:lang(en) :is(#app .card, #origBody, #readerBody) .cmp-table .cmp-key-col { width: calc(4.5em + 10px); }
+#app .card .cmp .cmp-key,
+:is(#origBody, #readerBody) .cmp-key {
   color: var(--ink-secondary);
   font-size: calc(10.5px * var(--font-scale, 1));
   font-weight: 600;
   letter-spacing: 0;
   line-height: 1.5;
 }
-#app .card .cmp-table.cols .cmp-key { padding-inline: 8px 2px; overflow-wrap: normal; word-break: keep-all; }
-html:lang(en) #app .card .cmp-table.cols .cmp-key { padding-inline: 7px 1px; font-size: calc(9.5px * var(--font-scale, 1)); }
-#app .card .cmp-table.cols tbody tr { border-top: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
-#app .card .cmp-table.cols :is(thead th, tbody td) { border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
-#app .card .cmp-table .is-rec { background: color-mix(in srgb, var(--ink-primary) 6%, transparent); }
-#app .card .cmp-opt {
+html body :is(#origBody, #readerBody) .cmp-key {
+  color: color-mix(in srgb, var(--ink-primary) 80%, var(--ink-secondary));
+}
+:is(#app .card, #origBody, #readerBody) .cmp-table.cols .cmp-key { padding-inline: 8px 3px; overflow-wrap: normal; word-break: keep-all; }
+html:lang(en) :is(#app .card, #origBody, #readerBody) .cmp-table.cols .cmp-key { padding-inline: 7px 2px; font-size: calc(9.5px * var(--font-scale, 1)); }
+:is(#app .card, #origBody, #readerBody) .cmp-table.cols tbody tr { border-top: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
+:is(#app .card, #origBody, #readerBody) .cmp-table.cols :is(thead th, tbody td) { border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
+:is(#app .card, #origBody, #readerBody) .cmp-table .is-rec { background: color-mix(in srgb, var(--ink-primary) 6%, transparent); }
+:is(#app .card, #origBody, #readerBody) .cmp-opt {
   display: flex;
   align-items: flex-start;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   font-weight: 620;
 }
-#app .card .cmp-mark {
+:is(#app .card, #origBody, #readerBody) .cmp-mark {
   display: inline-grid;
   place-items: center;
   flex: none;
   min-width: 13px;
-  height: 1.42em;
+  height: 1.44em;
   color: var(--ink-secondary);
   font-size: 0.85em;
   font-weight: 600;
 }
-#app .card .cmp-mark .line-icon { width: 13px; height: 13px; stroke-width: 2.2; }
-#app .card .cmp-label { min-width: 0; overflow-wrap: anywhere; }
-#app .card .cmp-none { color: var(--ink-secondary); }
+:is(#app .card, #origBody, #readerBody) .cmp-mark .line-icon { width: 13px; height: 13px; stroke-width: 2.2; }
+:is(#app .card, #origBody, #readerBody) .cmp-label { min-width: 0; overflow-wrap: anywhere; }
+:is(#app .card, #origBody, #readerBody) .cmp-none { color: var(--ink-secondary); }
 /* Four or more options: one block per row heading, the options listed under it. */
-#app .card .cmp-table.rows tbody + tbody { border-top: 1px solid color-mix(in srgb, var(--ink-primary) 14%, transparent); }
-#app .card .cmp-table.rows .cmp-key { padding: 6px 9px 1px; }
-#app .card .cmp-table.rows tr > th[scope="row"] { width: 38%; padding: 3px 5px 3px 8px; }
-#app .card .cmp-table.rows tr > th[scope="row"] .cmp-opt { font-weight: 560; }
-#app .card .cmp-table.rows td { padding: 3px 8px 3px 4px; }
-#app .card .cmp-table.rows tbody tr:last-child > * { padding-bottom: 6px; }
+:is(#app .card, #origBody, #readerBody) .cmp-table.rows tbody + tbody { border-top: 1px solid color-mix(in srgb, var(--ink-primary) 14%, transparent); }
+:is(#app .card, #origBody, #readerBody) .cmp-table.rows .cmp-key { padding: 6px 9px 2px; }
+:is(#app .card, #origBody, #readerBody) .cmp-table.rows tr > th[scope="row"] { width: 38%; padding: 4px 6px 4px 9px; }
+:is(#app .card, #origBody, #readerBody) .cmp-table.rows tr > th[scope="row"] .cmp-opt { font-weight: 560; }
+:is(#app .card, #origBody, #readerBody) .cmp-table.rows td { padding: 4px 9px 4px 5px; }
+:is(#app .card, #origBody, #readerBody) .cmp-table.rows tbody tr:last-child > * { padding-bottom: 7px; }
+/* Compact selectable option pills directly beneath a comparison table in 原文 / wide reader. */
+:is(#origBody, #readerBody) .or-opts.has-compare {
+  margin-top: 6px;
+}
+:is(#origBody, #readerBody) .or-opts.has-compare[data-mode] li {
+  min-height: 44px;
+  padding: 8px 11px;
+}
+/* Retro themes (8-Bit & Terminal): strictly sharp 0px corners inside 原文 / wide reader. */
+html:is([data-design="eight"], [data-design="terminal"]) body :is(#origBody, #readerBody) :is(.cmp-box, .cmp-scroll) {
+  border-radius: 0;
+  corner-shape: round;
+}
 #app .card .cmp-ba {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -17682,7 +17730,8 @@ html[data-design="terminal"] #app .card .timeout-line .tl-at { margin-inline-end
 /* An option name with a long run that cannot break (XXXX…, DEPLOY_PRODUCTION_…) is cut to a few rows
    (four in the option, three in the table head; see r9 below), so the other options always stay on the
    card. The full name is in the text, the tooltip and 原文. */
-#app :is(#card, #cardUnder) :is(.opt-label, .cmp-label)[data-unbroken="true"] {
+#app :is(#card, #cardUnder) :is(.opt-label, .cmp-label)[data-unbroken="true"],
+:is(#origBody, #readerBody) .cmp-label[data-unbroken="true"] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -17696,9 +17745,9 @@ html[data-design="terminal"] #app .card .timeout-line .tl-at { margin-inline-end
 /* A number keeps the short word on either side (金曜 17 時): the piece is one inline block, so the cell
    breaks after 「、」 rather than inside it; a piece wider than its cell (a narrow column at 320px) is
    held to the cell's width and breaks inside, so nothing reaches into the next column or past the edge. */
-#app .card .cmp-num { display: inline-block; max-width: 100%; white-space: normal; }
+:is(#app .card, #origBody, #readerBody) .cmp-num { display: inline-block; max-width: 100%; white-space: normal; }
 /* A monospace space is a whole cell: narrow the two around the number, so 月曜 8 時 is not 月曜  8  時. */
-html[data-design="terminal"] #app .card .cmp-num { word-spacing: -0.32em; }
+html[data-design="terminal"] :is(#app .card, #origBody, #readerBody) .cmp-num { word-spacing: -0.32em; }
 
 /* The lock and the reason sit inside the selected option's row, right under it, never under the next one. */
 #app .card .opt-item > .consequence {
@@ -17766,11 +17815,11 @@ html:lang(ja) #app .card .timeout-line .tl-at { margin-inline-end: 0.16em; }
    that put a URL before the words that matter, at 320px; the table head, read beside the option, keeps
    three. Only a run with no break of its own (XXXX…) ever reaches the cut. */
 #app :is(#card, #cardUnder) .opt-label[data-unbroken="true"] { -webkit-line-clamp: 4; line-clamp: 4; }
-#app :is(#card, #cardUnder) .cmp-label[data-unbroken="true"] { -webkit-line-clamp: 3; line-clamp: 3; }
+:is(#app :is(#card, #cardUnder), #origBody, #readerBody) .cmp-label[data-unbroken="true"] { -webkit-line-clamp: 3; line-clamp: 3; }
 
 /* Japanese in the comparison table and in 今 / 変えた後 breaks between phrases (読まれるまでに / 平均で),
    not inside one; a phrase wider than its cell still breaks anywhere inside it. */
-html:lang(ja) #app .card :is(.cmp-table td, .cmp-ba-text) { word-break: auto-phrase; overflow-wrap: anywhere; }
+html:lang(ja) :is(#app .card, #origBody, #readerBody) :is(.cmp-table td, .cmp-ba-text) { word-break: auto-phrase; overflow-wrap: anywhere; }
 
 /* Standard light: every card tint (smoke #E6E6E6, sage, cobalt, sand, plum) takes the warning orange
    #AE5000 below 4.5:1 (4.25-4.41:1, EVAL_421_U2_R7 P2-2). One step darker keeps the same hue at 5.5:1 or
@@ -19948,7 +19997,8 @@ html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
   --md-chat-rule-comp-mid: 45%;
 }
 
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame {
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame,
+:is(#origBody, #readerBody) .cmp-box.md-scroll-frame {
   --edge-fade-w: var(--md-table-fade-w);
   --edge-fade-end: var(--md-table-fade-end);
   --edge-fade-mid: var(--md-table-fade-mid);
@@ -20041,6 +20091,23 @@ html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
     var(--md-row-rules, linear-gradient(transparent, transparent)),
     linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat,
     var(--sheet-bg);
+}
+
+:is(#origBody, #readerBody) .cmp-box.md-scroll-frame[data-overflow]:not([data-overflow="none"]) {
+  --md-rule-head-bg: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  --md-rule-body-bg: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  --md-rule-comp-end: 72%;
+  --md-rule-comp-mid: 32%;
+  --md-rule-comp-inner: 0%;
+  background:
+    var(--md-row-rules, linear-gradient(transparent, transparent)),
+    color-mix(in srgb, var(--ink-primary) 3%, var(--sheet-bg));
+}
+
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) :is(#origBody, #readerBody) .cmp-box.md-scroll-frame[data-overflow]:not([data-overflow="none"]) {
+  --md-rule-comp-end: 63%;
+  --md-rule-comp-mid: 26%;
+  --md-rule-comp-inner: 0%;
 }
 
 :is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
@@ -20288,4 +20355,279 @@ html:is([data-design="eight"], [data-design="terminal"]) body :is(
 
 body[data-user-motion="off"] #historySheet .hist-bot-filter-clear {
   transition: none;
+}
+/* =========================================================================
+   ITEM #421 U3: OWNER NOTIFICATION PREFERENCES IN SETTINGS SHEET
+   Modern Minimal controls beneath #settingsNotify; 16-theme AA contrast,
+   >= 44x44px tap targets, zero horizontal overflow at 390px, and strict
+   0px square corners on `eight` and `terminal`.
+   ========================================================================= */
+
+#settingsSheet #notifyPrefsPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 4px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsSheet #notifyPrefsPanel :is(button, .ns-chip, .ns-seg-btn, .ns-preview-btn) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsSheet .ns-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#settingsSheet .ns-preview-btn {
+  width: 100%;
+  text-align: left;
+  min-height: 58px;
+  padding-block: 11px;
+  align-items: center;
+}
+
+#settingsSheet .ns-preview-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--panel-radius) var(--panel-radius) 0 0;
+}
+
+#settingsSheet .ns-text-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#settingsSheet .ns-preview-btn .st-switch {
+  background: color-mix(in srgb, var(--panel-ink) 32%, var(--sheet-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+}
+
+html[data-mode="light"] #settingsSheet .ns-preview-btn:not([aria-checked="true"]) .st-switch {
+  background: color-mix(in srgb, var(--panel-ink) 56%, var(--sheet-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-ink) 68%, var(--sheet-bg));
+}
+
+#settingsSheet .ns-preview-btn[aria-checked="true"] .st-switch {
+  background: var(--panel-active);
+  box-shadow: inset 0 0 0 1px var(--panel-active);
+}
+
+#settingsSheet .ns-block-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 13px 15px;
+  min-width: 0;
+}
+
+#settingsSheet .ns-row-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+#settingsSheet .ns-row-head .st-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#settingsSheet .ns-hint {
+  margin: 0;
+  font: 430 12.5px/1.5 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+  min-width: 0;
+  word-break: auto-phrase;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet .ns-count {
+  flex: none;
+  font: 520 12px/1.35 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+  white-space: nowrap;
+}
+
+#settingsSheet .ns-count[data-active="true"] {
+  color: var(--panel-ink);
+  font-weight: 600;
+}
+
+#settingsSheet .ns-seg {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  min-width: 0;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 5%, transparent);
+}
+
+#settingsSheet .ns-wait-seg {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+#settingsSheet .ns-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 13px/1.25 var(--panel-type);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+#settingsSheet .ns-seg-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#settingsSheet .ns-seg-btn[aria-checked="true"] {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  font-weight: 600;
+}
+
+#settingsSheet .ns-wait-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  min-width: 0;
+}
+
+#settingsSheet .ns-wait-sub[hidden] {
+  display: none;
+}
+
+#settingsSheet .ns-wait-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#settingsSheet .ns-sub-label {
+  font: 520 12.5px/1.4 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .ns-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+#settingsSheet .ns-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 13px/1.3 var(--panel-type);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+#settingsSheet .ns-chip[aria-pressed="true"] {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  border-color: var(--panel-active);
+  font-weight: 600;
+}
+
+#settingsSheet .st-item .ns-chip .line-icon.ns-chip-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: currentColor;
+}
+
+#settingsSheet .ns-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+#settingsSheet .ns-empty {
+  font: 430 12.5px/1.5 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+  padding-block: 4px;
+}
+
+#settingsSheet .ns-status {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 74%, var(--sheet-bg));
+  font: 500 12.5px/1.45 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .ns-status[hidden] {
+  display: none;
+}
+
+@media (hover: hover) {
+  #settingsSheet .ns-seg-btn:not([aria-checked="true"]):hover,
+  #settingsSheet .ns-chip:not([aria-pressed="true"]):hover {
+    background: var(--panel-hit);
+  }
+}
+
+@media (max-width: 374px) {
+  #settingsSheet .ns-block-item {
+    padding-inline: 11px;
+  }
+  #settingsSheet .ns-seg-btn {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+}
+
+/* Strict 0px square corners on 8-Bit and Terminal themes across all new elements */
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyPrefsPanel,
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyPrefsPanel :is(
+  .ns-list,
+  .ns-preview-btn,
+  .ns-preview-btn:focus-visible,
+  .st-switch,
+  .st-switch-knob,
+  .ns-seg,
+  .ns-seg-btn,
+  .ns-seg-btn:focus-visible,
+  .ns-chip,
+  .ns-status
+) {
+  border-radius: 0;
+  corner-shape: round;
 }

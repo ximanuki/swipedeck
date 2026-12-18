@@ -111,15 +111,17 @@ describe("service worker push (AC-C5)", () => {
     }
   });
 
-  test("D2 wording: sender + question title / sender + reply opening; fixed text otherwise", () => {
+  test("D2 wording: sender + question title / sender + reply opening; waiting summary; fixed text otherwise", () => {
     const w = worker();
     const card = w.buildNotification(w.parsePayload(data(cardMsg)), "ja-JP");
     expect(card.title).toBe("Forge から新しい質問");
-    expect(card.options.body).toBe("本番に反映してよいですか");
+    expect(card.options.body).toBe("本番に反映してよいですか · 判断待ち 3 件");
     expect(card.options.tag).toBe("card:orca:Forge:12");
     expect(card.options.data.path).toBe(cardOpenPath("orca:Forge:12"));
     expect(card.options.renotify).toBe(false);
     expect(card.options.requireInteraction).toBe(false);
+    const single = w.buildNotification(w.parsePayload(data({ ...cardMsg, badge: 1 })), "ja-JP");
+    expect(single.options.body).toBe("本番に反映してよいですか");
     const urgent = w.buildNotification(w.parsePayload(data({ ...cardMsg, urgent: true })), "ja");
     expect(urgent.options.requireInteraction).toBe(true);
     const reply = w.buildNotification(w.parsePayload(data(chatMsg)), "en-US");

@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=11cac0a89d" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=11cac0a89d" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=11cac0a89d" />
-<script src="/skin-init.js?v=11cac0a89d"></script>
-<link rel="stylesheet" href="/styles.css?v=11cac0a89d" />
-<script type="module" src="/dist/app.js?v=11cac0a89d"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=0d4a6ff0b9" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=0d4a6ff0b9" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=0d4a6ff0b9" />
+<script src="/skin-init.js?v=0d4a6ff0b9"></script>
+<link rel="stylesheet" href="/styles.css?v=0d4a6ff0b9" />
+<script type="module" src="/dist/app.js?v=0d4a6ff0b9"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -800,6 +800,55 @@
         <button type="button" id="notifyOpenApp" data-testid="notify-open-app" data-i18n="webPush.openApp" hidden>アプリの通知設定を開く</button>
         <button type="button" id="phonePushForget" data-testid="phone-push-forget" data-i18n="phonePush.forget" hidden>この端末の登録を解除</button>
         <button type="button" id="pushTest" data-testid="push-test" data-i18n="webPush.test" hidden>この端末に試験通知を送る</button>
+        <div class="ns-panel" id="notifyPrefsPanel" data-testid="notify-prefs-panel">
+          <div class="st-list ns-list">
+            <button type="button" class="st-item st-item-btn ns-preview-btn" id="notifyPreviewToggle" data-testid="notify-preview-toggle" role="switch" aria-checked="false" aria-label="通知に題名や書き出しを表示" data-i18n-aria="notifyPrefs.previewAria">
+              <span data-icon="eye"></span>
+              <span class="st-item-left ns-text-col">
+                <span class="st-item-title" data-i18n="notifyPrefs.previewTitle">通知に題名や書き出しを表示</span>
+                <span class="ns-hint" data-i18n="notifyPrefs.previewHint">オフ時は送り主・待ち件数・経過時間のみ表示</span>
+              </span>
+              <span class="st-switch-wrap">
+                <span class="st-switch-state" id="notifyPreviewLabel">OFF</span>
+                <span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span>
+              </span>
+            </button>
+            <div class="st-item ns-block-item" id="notifyBatchRow" data-testid="notify-batch-row">
+              <div class="ns-row-head">
+                <span data-icon="layers"></span>
+                <span class="st-item-title" data-i18n="notifyPrefs.batchTitle">判断待ちのまとめ通知</span>
+              </div>
+              <div class="ns-seg" id="notifyBatchSeg" data-testid="notify-batch-seg" role="radiogroup" aria-label="判断待ちのまとめ通知の件数" data-i18n-aria="notifyPrefs.batchAria">
+                <button type="button" class="ns-seg-btn" role="radio" data-batch-threshold="1" data-testid="notify-batch-1" aria-checked="true" data-i18n="notifyPrefs.batch1">1件から</button>
+                <button type="button" class="ns-seg-btn" role="radio" data-batch-threshold="2" data-testid="notify-batch-2" aria-checked="false" data-i18n="notifyPrefs.batch2">2件</button>
+                <button type="button" class="ns-seg-btn" role="radio" data-batch-threshold="3" data-testid="notify-batch-3" aria-checked="false" data-i18n="notifyPrefs.batch3">3件</button>
+                <button type="button" class="ns-seg-btn" role="radio" data-batch-threshold="5" data-testid="notify-batch-5" aria-checked="false" data-i18n="notifyPrefs.batch5">5件</button>
+              </div>
+              <div class="ns-wait-sub" id="notifyBatchWaitRow" data-testid="notify-batch-wait-row" hidden>
+                <p class="ns-hint ns-wait-note" id="notifyBatchWaitNote" data-i18n="notifyPrefs.batchWaitHint">急ぎの質問は即通知。上限を超えるとまとめて1通送ります。</p>
+                <div class="ns-wait-head">
+                  <span class="ns-sub-label" data-i18n="notifyPrefs.batchWaitLabel">まとめ待ちの上限</span>
+                </div>
+                <div class="ns-seg ns-wait-seg" id="notifyWaitSeg" data-testid="notify-wait-seg" role="radiogroup" aria-label="まとめ待ちの上限時間" data-i18n-aria="notifyPrefs.batchWaitAria">
+                  <button type="button" class="ns-seg-btn" role="radio" data-batch-wait="10" data-testid="notify-wait-10" aria-checked="false" data-i18n="notifyPrefs.wait10">10分</button>
+                  <button type="button" class="ns-seg-btn" role="radio" data-batch-wait="15" data-testid="notify-wait-15" aria-checked="false" data-i18n="notifyPrefs.wait15">15分</button>
+                  <button type="button" class="ns-seg-btn" role="radio" data-batch-wait="30" data-testid="notify-wait-30" aria-checked="true" data-i18n="notifyPrefs.wait30">30分</button>
+                  <button type="button" class="ns-seg-btn" role="radio" data-batch-wait="60" data-testid="notify-wait-60" aria-checked="false" data-i18n="notifyPrefs.wait60">60分</button>
+                </div>
+              </div>
+            </div>
+            <div class="st-item ns-block-item" id="notifyMuteRow" data-testid="notify-mute-row">
+              <div class="ns-row-head">
+                <span data-icon="bellOff"></span>
+                <span class="st-item-title" data-i18n="notifyPrefs.muteTitle">通知しないエージェント</span>
+                <span class="ns-count" id="notifyMuteCount" data-testid="notify-mute-count"></span>
+              </div>
+              <p class="ns-hint ns-mute-note" data-i18n="notifyPrefs.muteHint">選んだ相手は通知オフ。未選択なら全員から通知します。</p>
+              <div class="ns-chips" id="notifyMuteList" data-testid="notify-mute-list" role="group" aria-label="通知しないエージェント" data-i18n-aria="notifyPrefs.muteAria"></div>
+            </div>
+          </div>
+          <p class="ns-status" id="notifyPrefsStatus" role="status" aria-live="polite" hidden></p>
+        </div>
       </section>
       <p class="prefs-feedback" id="notifyFeedback" role="alert" hidden></p>
       <section class="prefs-section" id="pref-rail" data-testid="settings-rail-prefs">

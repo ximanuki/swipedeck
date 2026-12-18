@@ -1,8 +1,12 @@
 // Comparison fields: parsing, the three entrances, the field-based gate rule and what the card lines up.
 // Every question text in this file is made up for the tests.
 
-import { describe, expect, test } from "bun:test";
-import { compareItemsOf, compareValue, numberPhrasesOf } from "../../src/client/card-view";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { compareItemsOf, compareValue, comparisonBlock, newCardUi, numberPhrasesOf, renderCardContent, renderOriginal, toggleChecked, toggleMultiMode, type SourceSelection } from "../../src/client/card-view";
+import { disconnectHorizontalEdgeFades, sweepDetachedEdgeFades } from "../../src/client/scroll-edge-fade";
+import { hideSheet } from "../../src/client/sheets/base";
+import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "../../src/client/sheets/original";
+import { installMiniDom, MiniEvent, type InstalledDom } from "./helpers/mini-dom";
 import { TOOLS } from "../../src/mcp/protocol";
 import { askToCardParts, composeDetail, optionFieldUse, parseLayers, parsePlainOption, plainForOption, type RawAskOption, type RawAskQuestion } from "../../src/server/ask";
 import { buildInboxCard, GenericInbox, normalizeAskInput } from "../../src/server/inbox";
@@ -369,5 +373,258 @@ describe("numbers kept whole in a comparison cell (#421 U2 R6 P2-1)", () => {
     expect(numberPhrasesOf("1 回の処理が 10-20 分かかる")).toEqual(["1 回の"]);
     expect(numberPhrasesOf("チケット ABC123 番をまとめる")).toEqual([]);
     expect(numberPhrasesOf("朝は 8 時、昼は（12 時）です")).toEqual(["8 時、", "（12 時）"]);
+  });
+});
+
+describe("compare table moved from card surface to 原文 sheet", () => {
+  let dom: InstalledDom;
+  beforeAll(() => {
+    dom = installMiniDom({ language: "ja-JP" });
+  });
+  afterAll(() => {
+    dom.restore();
+  });
+
+  test("card surface omits option-compare table, keeps before/after, and keeps option rows compact without leaking compare fields", () => {
+    const compareOnly = cardFor(question([
+      { label: "月曜の朝", change: "読む人に月曜 8 時に届く", pros: "週の予定に使える", cons: "先週の話に見える", effort: "設定 5 分" },
+      { label: "金曜の夕方", change: "読む人に金曜 17 時に届く", pros: "記憶が新しい", cons: "週末に埋もれやすい", effort: "設定 5 分", youDo: "送信時刻を確認", reversible: false, why: "配信後は取り消せない" },
+    ]));
+    expect(comparisonBlock(compareOnly, 0)).toBeNull();
+
+    const root = document.createElement("article");
+    const ui = newCardUi();
+    renderCardContent(root, compareOnly, ui, { index: 1, total: 1 });
+    expect(root.querySelector('[data-testid="option-compare"]')).toBeNull();
+    expect(root.querySelector('[data-testid="card-compare"]')).toBeNull();
+    expect(root.querySelectorAll(".choice-impact")).toHaveLength(0);
+
+    const optsText = root.querySelector('[data-testid="layer2"]')!.textContent ?? "";
+    for (const leaked of ["読む人に月曜 8 時に届く", "週の予定に使える", "先週の話に見える", "設定 5 分", "読む人に金曜 17 時に届く", "記憶が新しい"]) {
+      expect(optsText).not.toContain(leaked);
+    }
+    // Non-tabled fields (youDo on unselected row, whyNote on selected irreversible row) stay compact & intact.
+    expect(optsText).toContain("送信時刻を確認");
+
+    // Select the irreversible second option: whyNote + youDo appear, compare fields still do not leak.
+    ui.selected[0] = { q: 0, dir: "left" };
+    root.replaceChildren();
+    renderCardContent(root, compareOnly, ui, { index: 1, total: 1 });
+    expect(root.querySelector('[data-testid="opt-why"]')?.textContent).toContain("配信後は取り消せない");
+    const selectedText = root.querySelector(".opt.is-selected")!.textContent ?? "";
+    expect(selectedText).not.toContain("読む人に金曜 17 時に届く");
+    expect(selectedText).not.toContain("記憶が新しい");
+    expect(selectedText).not.toContain("週末に埋もれやすい");
+    expect(selectedText).toContain("送信時刻を確認");
+
+    // Card with BOTH before/after AND compare fields: card shows before-after only, zero option-compare.
+    const withBoth = cardFor(
+      question([
+        { label: "案A", change: "一覧に担当者が出る", pros: "見やすい", cons: "行が増える", effort: "10 分" },
+        { label: "案B", change: "一覧は日付のまま", pros: "簡潔", cons: "開く手間", effort: "0 分" },
+      ]),
+      "変更前: 日付だけが出る\n変更後: 日付と担当者が出る",
+    );
+    const cmpSec = comparisonBlock(withBoth, 0);
+    expect(cmpSec).not.toBeNull();
+    expect(cmpSec!.querySelector('[data-testid="before-after"]')).not.toBeNull();
+    expect(cmpSec!.querySelector('[data-testid="option-compare"]')).toBeNull();
+  });
+
+  test("renderOriginal places compare table directly above ul.or-opts, wraps in horizontal scroller, avoids duplicate detail spam, and preserves single/multi selection", () => {
+    const seqCard = cardFor([
+      {
+        prompt: "第1問: いつ送りますか?",
+        options: [
+          { label: "月曜の朝", change: "月曜 8 時に届く", pros: "予定に使える", cons: "先週の話に見える", effort: "設定 5 分" },
+          { label: "金曜の夕方", change: "金曜 17 時に届く", pros: "記憶が新しい", cons: "埋もれやすい", effort: "設定 5 分", youDo: "送信前確認", reversible: false, why: "送信後は戻せない" },
+        ],
+      },
+      {
+        prompt: "第2問: 通知方法",
+        options: [
+          { label: "メール", detail: "件名付きで届く" },
+          { label: "チャット", detail: "チャンネルへ流れる" },
+        ],
+      },
+    ]);
+
+    seqCard.layers.decide = "Compare options";
+    const ui = newCardUi();
+    let chosenCount = 0;
+    const controls: SourceSelection = {
+      ui: () => ui,
+      choose: (c, step, row, many) => {
+        chosenCount++;
+        if (many) {
+          const opt = c.questions[step]!.choices[row === 0 ? "right" : "left"]!;
+          toggleChecked(c, ui, step, opt.replyIndex!);
+          return true;
+        }
+        ui.selected[step] = { q: step, dir: row === 0 ? "right" : "left" };
+        return true;
+      },
+    };
+
+    const body = document.createElement("div");
+    document.body.appendChild(body);
+    try {
+      renderOriginal(body, seqCard, controls);
+
+      // Step 0 has a compare table wrapped in .cmp-box.md-scroll-frame > .cmp-scroll.md-scroll right before ul.or-opts.has-compare.
+      const tables = body.querySelectorAll('[data-testid="option-compare"]');
+      expect(tables).toHaveLength(1);
+      const box = tables[0]!.closest(".cmp-box")!;
+      expect(box.classList.contains("md-scroll-frame")).toBe(true);
+      expect(tables[0]!.parentElement!.classList.contains("cmp-scroll")).toBe(true);
+      expect(tables[0]!.parentElement!.classList.contains("md-scroll")).toBe(true);
+
+      const lists = body.querySelectorAll("ul.or-opts");
+      expect(lists).toHaveLength(2);
+      const siblings = [...box.parentElement!.children];
+      expect(siblings[siblings.indexOf(box) + 1]).toBe(lists[0]!);
+      expect(lists[0]!.classList.contains("has-compare")).toBe(true);
+      expect(lists[1]!.classList.contains("has-compare")).toBe(false);
+
+      // Table has all 4 compare rows; ul.or-opts for step 0 omits repeated compare fields while keeping non-tabled metadata.
+      const rowKeys = [...tables[0]!.querySelectorAll(".cmp-key")].map((n) => n.textContent);
+      expect(rowKeys).toEqual(["変わる", "よい点", "悪い点", "手間"]);
+      const step0Items = lists[0]!.querySelectorAll("li");
+      expect(step0Items[0]!.querySelector(".or-copy > span")).toBeNull();
+      expect(step0Items[1]!.querySelector(".or-copy > span")?.textContent).toContain("送信前確認");
+      expect(step0Items[1]!.querySelector(".or-copy > span")?.textContent).toContain("送信後は戻せない");
+      expect(lists[0]!.textContent).not.toContain("変わること:");
+      // Step 1 (no compare fields) keeps its verbatim detail.
+      expect(lists[1]!.textContent).toContain("件名付きで届く");
+
+      // Single-select click via orig-choice-1 works.
+      const btn1 = body.querySelector<HTMLButtonElement>('[data-testid="orig-choice-1"]')!;
+      expect(btn1.getAttribute("aria-pressed")).toBe("false");
+      btn1.click();
+      expect(chosenCount).toBe(1);
+      expect(ui.selected[0]).toEqual({ q: 0, dir: "left" });
+
+      // Multi-select mode click via orig-choice-0 works.
+      toggleMultiMode(seqCard, ui, 0);
+      renderOriginal(body, seqCard, controls);
+      const cb0 = body.querySelector<HTMLButtonElement>('[data-testid="orig-choice-0"]')!;
+      expect(cb0.getAttribute("role")).toBe("checkbox");
+      expect(cb0.getAttribute("aria-checked")).toBe("false");
+      cb0.click();
+      expect(cb0.getAttribute("aria-checked")).toBe("true");
+    } finally {
+      disconnectHorizontalEdgeFades(body);
+      body.remove();
+    }
+  });
+
+  test("closing #origSheet immediately disconnects #origBody edge-fade observers across all close paths and supports clean re-open", () => {
+    sweepDetachedEdgeFades();
+    const origRO = (globalThis as Record<string, unknown>).ResizeObserver;
+    const origMO = (globalThis as Record<string, unknown>).MutationObserver;
+    let roCreated = 0;
+    let roDisconnected = 0;
+    let moCreated = 0;
+    let moDisconnected = 0;
+    class TrackingRO {
+      private done = false;
+      constructor(_cb: () => void) { roCreated++; }
+      observe() {}
+      unobserve() {}
+      disconnect() { if (!this.done) { this.done = true; roDisconnected++; } }
+    }
+    class TrackingMO {
+      private done = false;
+      constructor(_cb: () => void) { moCreated++; }
+      observe() {}
+      disconnect() { if (!this.done) { this.done = true; moDisconnected++; } }
+    }
+    (globalThis as Record<string, unknown>).ResizeObserver = TrackingRO;
+    (globalThis as Record<string, unknown>).MutationObserver = TrackingMO;
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "origBackdrop";
+    backdrop.hidden = true;
+    const sheet = document.createElement("section");
+    sheet.id = "origSheet";
+    (sheet.style as unknown as { removeProperty?: (k: string) => string }).removeProperty = () => "";
+    const head = document.createElement("div");
+    head.className = "dr-head";
+    const title = document.createElement("h2");
+    title.id = "origTitle";
+    const closeBtn = document.createElement("button");
+    closeBtn.id = "origClose";
+    head.append(title, closeBtn);
+    const body = document.createElement("div");
+    body.id = "origBody";
+    sheet.append(head, body);
+    backdrop.appendChild(sheet);
+    document.body.appendChild(backdrop);
+
+    const card = cardFor(question([
+      { label: "外付けディスク", change: "写真が家の中だけに残る", pros: "月額なし", cons: "家が被災すると失う", effort: "毎月 10 分" },
+      { label: "クラウド", change: "写真がインターネット上に自動で残る", pros: "触らなくてよい", cons: "月 400 円", effort: "初回 30 分" },
+      { label: "両方", change: "写真が家とネットの 2 か所に残る", pros: "いちばん安全", cons: "月 400 円と置き場所", effort: "初回 1 時間" },
+    ]));
+    card.layers.decide = "Compare options";
+
+    try {
+      initOriginalSheet();
+
+      // Path 1: #origClose click
+      openOriginal(card);
+      expect(backdrop.hidden).toBe(false);
+      expect(originalTarget()).not.toBeNull();
+      expect(body.querySelectorAll('[data-testid="option-compare"]')).toHaveLength(1);
+      expect(roCreated).toBe(1);
+      expect(roDisconnected).toBe(0);
+      expect(moCreated).toBe(1);
+      expect(moDisconnected).toBe(0);
+
+      closeBtn.dispatchEvent(new MiniEvent("pointerdown", { bubbles: true }) as unknown as Event);
+      closeBtn.click();
+      expect(backdrop.hidden).toBe(true);
+      expect(originalTarget()).toBeNull();
+      expect(body.childNodes).toHaveLength(0);
+      expect(roDisconnected).toBe(1);
+      expect(moDisconnected).toBe(1);
+
+      // Path 2: closeOriginal() (Escape / live refresh / single-select)
+      openOriginal(card);
+      expect(body.querySelectorAll('[data-testid="option-compare"]')).toHaveLength(1);
+      expect(roCreated).toBe(2);
+      expect(moCreated).toBe(2);
+      closeOriginal();
+      expect(backdrop.hidden).toBe(true);
+      expect(body.childNodes).toHaveLength(0);
+      expect(roDisconnected).toBe(2);
+      expect(moDisconnected).toBe(2);
+
+      // Path 3: direct hideSheet(origBackdrop) fallback (e.g. any external dismiss)
+      openOriginal(card);
+      expect(roCreated).toBe(3);
+      expect(moCreated).toBe(3);
+      hideSheet(backdrop);
+      expect(backdrop.hidden).toBe(true);
+      expect(body.childNodes).toHaveLength(0);
+      expect(roDisconnected).toBe(3);
+      expect(moDisconnected).toBe(3);
+
+      // Path 4: clean re-open after multiple closes
+      openOriginal(card);
+      expect(backdrop.hidden).toBe(false);
+      expect(body.querySelectorAll('[data-testid="option-compare"]')).toHaveLength(1);
+      expect(roCreated).toBe(4);
+      closeBtn.dispatchEvent(new MiniEvent("pointerdown", { bubbles: true }) as unknown as Event);
+      closeBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }) as unknown as Event);
+      expect(roDisconnected).toBe(4);
+      expect(moDisconnected).toBe(4);
+    } finally {
+      backdrop.remove();
+      if (origRO === undefined) delete (globalThis as Record<string, unknown>).ResizeObserver;
+      else (globalThis as Record<string, unknown>).ResizeObserver = origRO;
+      if (origMO === undefined) delete (globalThis as Record<string, unknown>).MutationObserver;
+      else (globalThis as Record<string, unknown>).MutationObserver = origMO;
+    }
   });
 });
