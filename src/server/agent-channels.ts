@@ -1063,6 +1063,8 @@ export interface InboxChatsOptions {
   onOwnerMessage?: (event: InboxOwnerMessageEvent) => void;
   /** Optional listener invoked when a channel transitions into connected state or is deleted. */
   onChannelChange?: (reason: "channel_connected" | "channel_deleted") => void;
+  /** Optional listener invoked whenever an agent successfully polls or replies on a channel. */
+  onAgentActivity?: (agent: string) => void;
 }
 
 interface PollWaiter {
@@ -1079,6 +1081,7 @@ export class InboxChats {
   private readonly waitMaxMs: number;
   private readonly logFn: (msg: string) => void;
   private readonly onChannelChange?: (reason: "channel_connected" | "channel_deleted") => void;
+  private readonly onAgentActivity?: (agent: string) => void;
 
   constructor(
     private inbox: GenericInbox,
@@ -1091,6 +1094,7 @@ export class InboxChats {
     this.logFn = opts.log ?? (() => {});
     this.waitMaxMs = Math.max(0, Math.min(INBOX_WAIT_MAX_MS, opts.waitMaxMs ?? INBOX_WAIT_MAX_MS));
     this.onChannelChange = opts.onChannelChange;
+    this.onAgentActivity = opts.onAgentActivity;
     if (opts.onOwnerMessage) this.ownerListeners.add(opts.onOwnerMessage);
     this.loadStore();
   }
@@ -1271,6 +1275,19 @@ export class InboxChats {
     });
   }
 
+  /** Returns the latest recorded poll timestamp per agent (fallback seed for activity liveness). */
+  latestPollByAgent(): Array<{ agent: string; lastPollAt: number }> {
+    const byAgent = new Map<string, { agent: string; lastPollAt: number }>();
+    for (const c of this.channels.values()) {
+      if (c.lastPollAt <= 0) continue;
+      const prev = byAgent.get(c.agent);
+      if (!prev || c.lastPollAt > prev.lastPollAt) {
+        byAgent.set(c.agent, { agent: c.agent, lastPollAt: c.lastPollAt });
+      }
+    }
+    return [...byAgent.values()];
+  }
+
   /** Releases all active long-poll waiters and timers (called on server stop / dispose). */
   dispose(): void {
     this.disposed = true;
@@ -1439,6 +1456,7 @@ export class InboxChats {
       throw e;
     }
     if (!wasConnected) this.onChannelChange?.("channel_connected");
+    this.onAgentActivity?.(agent);
     const { messages, nextCursor } = this.collectPollMessages(channelKey, since);
     return { channelKey, since, waitMs, result: { ok: true, messages, nextCursor } };
   }
@@ -1516,6 +1534,7 @@ export class InboxChats {
       });
       if (attachmentIds.length > 0) this.attachments?.markReferenced(attachmentIds);
     }
+    this.onAgentActivity?.(agent);
     return { ok: true };
   }
 

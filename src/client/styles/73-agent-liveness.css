@@ -1,0 +1,243 @@
+/* =========================================================================
+   AGENT LIVENESS INDICATORS (Item #421 U5)
+   - Quiet bottom-left liveness pip on Bot Rail `.led-face` (active solid vs
+     idle hollow ring), geometrically clear of `.dot` (bottom-right/top-right),
+     `.led-unread-bubble` (bottom-right), `.cnt` pill, and 3+ compact pin shelf.
+   - Quiet secondary status row inside `#agentDialog .thread-title` showing
+     localized last activity time or "no recent activity".
+   - Settings rail row liveness metadata (`.rp-liveness`).
+   - Strict visual invariants across all 16 theme variants:
+     - 0px sharp corners on `eight` & `terminal`
+     - -webkit-tap-highlight-color: transparent
+     - Text contrast >= 4.5:1, non-text pip contrast >= 3.0:1
+     - Zero flashy blinking animations; Modern Minimal restraint.
+   ========================================================================= */
+
+:root {
+  --liveness-active: #34D399;
+  --liveness-idle: var(--ink-secondary);
+  --liveness-halo: var(--well);
+}
+
+html[data-mode="light"] {
+  --liveness-active: #15803D;
+}
+
+/* Theme-calibrated active liveness dot (WCAG SC 1.4.11 >= 3.0:1 across all 16 variants) */
+html[data-design="terminal"] {
+  --liveness-active: #92F6B9;
+}
+
+html[data-design="eight"] {
+  --liveness-active: #52F07C;
+}
+
+html[data-design="night"] {
+  --liveness-active: #6BF5B5;
+}
+
+html[data-design="marine"] {
+  --liveness-active: #6CEFB2;
+}
+
+html[data-design="mist"] {
+  --liveness-active: #6FEFB4;
+}
+
+html[data-design="sky"] {
+  --liveness-active: #7EF6B5;
+}
+
+html[data-design="onair"] {
+  --liveness-active: #116A39;
+}
+
+html[data-design="halo"] {
+  --liveness-active: #5CE8A8;
+}
+
+html[data-design="dawn"],
+html[data-design="daily"],
+html[data-design="bloom"],
+html[data-design="porcelain"],
+html[data-design="stack"] {
+  --liveness-active: #15803D;
+}
+
+.led[aria-pressed="true"] {
+  --liveness-halo: var(--option-selected-bg);
+}
+
+/* Stack Light mobile pressed rail pill uses a dark #19191C fill */
+@media (max-width: 899px) {
+  html[data-design="stack"][data-scheme="ink"][data-mode="light"] body:not([data-variant]) #app > .ledbar .led[aria-pressed="true"] {
+    --liveness-active: #34D399;
+    --liveness-idle: #D6D9E0;
+    --liveness-halo: #19191C;
+  }
+}
+
+:where(
+  .led-liveness,
+  #agentDialog .thread-liveness,
+  #agentDialog .thread-liveness-dot,
+  #agentDialog .thread-liveness-text,
+  #settingsSheet .rp-liveness-row,
+  #settingsSheet .rp-liveness,
+  #settingsSheet .rp-liveness-dot,
+  #settingsSheet .rp-liveness-text
+) {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+/* -------------------------------------------------------------------------
+   1. Top Bot Rail bottom-left liveness pip (clear of .dot, .led-unread-bubble, .cnt)
+   ------------------------------------------------------------------------- */
+.led-face .led-liveness {
+  position: absolute;
+  z-index: 3;
+  left: -2px;
+  bottom: -1.5px;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  corner-shape: round;
+  pointer-events: none;
+  display: block;
+}
+
+.led-face .led-liveness[data-liveness="active"] {
+  background: var(--liveness-active);
+  box-shadow: 0 0 0 1.5px var(--liveness-halo);
+}
+
+.led-face .led-liveness[data-liveness="idle"] {
+  background: var(--liveness-halo);
+  box-shadow:
+    inset 0 0 0 1.6px var(--liveness-idle),
+    0 0 0 1.5px var(--liveness-halo);
+}
+
+/* Subtle quiet visual distinction for idle agents without compromising >= 4.5:1 text contrast */
+body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-working="true"]):not([data-unread="true"]):not([data-pinned="true"]) {
+  opacity: 0.88;
+}
+
+/* -------------------------------------------------------------------------
+   2. Agent Chat header secondary liveness line (#agentDialog .thread-liveness)
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-liveness {
+  display: flex;
+  align-items: center;
+  gap: 4.5px;
+  margin-top: 1px;
+  min-width: 0;
+  color: var(--ink-secondary);
+  font: 560 10.5px/1.3 var(--font-ui);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#agentDialog .thread-liveness[hidden] {
+  display: none;
+}
+
+#agentDialog .thread-liveness-dot {
+  flex: none;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  corner-shape: round;
+  display: inline-block;
+}
+
+#agentDialog .thread-liveness[data-liveness="active"] .thread-liveness-dot {
+  background: var(--liveness-active);
+}
+
+#agentDialog .thread-liveness[data-liveness="idle"] .thread-liveness-dot {
+  background: transparent;
+  border: 1.5px solid var(--liveness-idle);
+}
+
+#agentDialog .thread-liveness-text {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Narrow viewports (<= 380px, e.g. 360x640): reclaim ~20px in header so full idle timestamps
+   ("しばらく動きなし・12時間前") render without ellipsis while keeping >= 44px tap targets. */
+@media (max-width: 380px) {
+  #agentDialog .thread-top {
+    padding: 10px 6px 8px 10px;
+    gap: 5px;
+  }
+  #agentDialog .thread-queue {
+    padding: 0 7px;
+  }
+  #agentDialog .thread-liveness {
+    gap: 3.5px;
+    font-size: 10px;
+  }
+}
+
+/* -------------------------------------------------------------------------
+   3. Settings Rail Management row liveness subtitle (.rp-liveness-row)
+      Full-width sub-row aligned under `.rp-text` (left offset: 88px = 4 + 44 + 6 + 24 + 10)
+      so activity labels sit cleanly on one line at both 390px and 360px with zero mid-word break.
+   ------------------------------------------------------------------------- */
+#settingsSheet .rp-liveness-row {
+  padding: 0 12px 9px 88px;
+  margin-top: -2px;
+  min-width: 0;
+}
+
+#settingsSheet .rp-liveness {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  font: 540 11.5px/15px var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
+  font-variant-numeric: tabular-nums;
+}
+
+#settingsSheet .rp-liveness-text {
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+#settingsSheet .rp-liveness-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 4.5px;
+  border-radius: 50%;
+  corner-shape: round;
+  display: inline-block;
+}
+
+#settingsSheet .rp-liveness[data-liveness="active"] .rp-liveness-dot {
+  background: var(--liveness-active);
+}
+
+#settingsSheet .rp-liveness[data-liveness="idle"] .rp-liveness-dot {
+  background: transparent;
+  border: 1.5px solid var(--liveness-idle);
+}
+
+/* -------------------------------------------------------------------------
+   4. Retro 0px sharp corner enforcement (8-Bit & Terminal)
+   ------------------------------------------------------------------------- */
+html:is([data-design="eight"], [data-design="terminal"]) :is(
+  .led-face .led-liveness,
+  #agentDialog .thread-liveness-dot,
+  #settingsSheet .rp-liveness-dot
+) {
+  border-radius: 0;
+  corner-shape: round;
+}

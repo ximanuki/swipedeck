@@ -2,6 +2,7 @@
 // Keep this file free of runtime imports so both sides can use it.
 
 import type { ChatAttachment } from "./agent-chat";
+import type { AgentLiveness } from "./agent-liveness";
 import type { RailPrefs } from "./rail-prefs";
 
 /** How a card's 4 edges are assigned. */
@@ -319,6 +320,10 @@ export interface BotStatus {
   firstSeenAt?: number;
   /** True when a known external agent is currently offline (read-only history view). */
   offline?: boolean;
+  /** Epoch ms of the agent's last recorded activity (ask/read/wait/cancel/chat poll/reply). */
+  lastActiveAt?: number;
+  /** Derived liveness classification based on AGENT_ACTIVE_WINDOW_MS (15 minutes). */
+  liveness?: AgentLiveness;
 }
 
 export interface QueueResponse {
