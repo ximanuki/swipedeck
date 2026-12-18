@@ -37,6 +37,8 @@ export interface ChatMessage {
   quote?: ChatQuote;
   /** A bot reply dated back to where it belongs in the chat: when it actually reached the chat. */
   arrivedAt?: number;
+  /** Persistent inbox owner message: true once at least one agent reply references this message. */
+  replied?: true;
 }
 export interface ChatChannel {
   /** Server-issued opaque key. A display name or chat title is never an address. */
@@ -53,6 +55,15 @@ export interface ChatChannel {
   working?: boolean;
   /** True when the conversation is closed/archived (read-only). */
   closed?: boolean;
+  /**
+   * Persistent inbox channels: true while the agent polled within the live window (90 s) or is
+   * actively long-polling; false when currently disconnected (messages are still queued durably).
+   */
+  connected?: boolean;
+  /** Persistent inbox channels: epoch ms of the agent's most recent poll. */
+  lastPollAt?: number;
+  /** True when the owner may unregister this persistent inbox channel from the UI. */
+  removable?: boolean;
 }
 export interface ChatQuery {
   agent: string;
@@ -211,4 +222,12 @@ export interface ChatReceipt {
   agent: string;
   channel: string;
   message: ChatMessage;
+}
+export interface ChatChannelDeleteRequest {
+  agent: string;
+  channel: string;
+}
+export interface ChatChannelDeleteResponse {
+  ok: true;
+  deleted: boolean;
 }

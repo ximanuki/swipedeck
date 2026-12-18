@@ -945,6 +945,7 @@ const conversations = initAgentDialog({
   onHistorySync: () => void chatUnread.refresh({ sync: false }),
   onMarkChannelRead: (channelKey, readAt) => void chatUnread.markChannelRead(channelKey, readAt),
   onChatActivity: recordRecentChat,
+  onChannelsChanged: () => { void load({ background: true }); },
   getOrderedAgents: () => getDisplayedRailAgents(state, chatUnread.getSummary()),
   initialChannelForAgent: (agent) => latestUnreadChannelForAgent(chatUnread.getSummary(), agent),
 });

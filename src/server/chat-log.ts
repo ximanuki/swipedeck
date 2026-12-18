@@ -69,6 +69,12 @@ const isAttachmentMeta = (a: ChatAttachment) =>
   (a.url === undefined || (typeof a.url === "string" && a.url === `/api/agent/attachment/${a.id}`));
 
 const LIMIT = 500;
+/**
+ * Maximum unacknowledged `queued` messages kept per channel (matches the single-poll batch cap of
+ * 50). Prevents one offline/stalled conversation from filling the 500-row ledger and blocking other
+ * conversations with `chat_full`.
+ */
+export const CHAT_CHANNEL_QUEUED_MAX = 50;
 const isRow = (r: ChatRow) =>
   r && isValidBotName(r.agent) && typeof r.channel === "string" && /^[0-9a-f]{32}$/.test(r.channel) &&
   typeof r.title === "string" && typeof r.id === "string" && REQUEST_ID_RE.test(r.id) &&
@@ -146,12 +152,37 @@ export class ChatLog {
       if (i >= 0) next[i] = row;
       else next.push(row);
     }
+    const touchedQueuedChannels = new Set<string>();
+    for (const row of updates) {
+      if (row.status === "queued") touchedQueuedChannels.add(row.channel);
+    }
+    for (const ch of touchedQueuedChannels) {
+      let queuedCount = 0;
+      for (const r of next) {
+        if (r.channel === ch && r.status === "queued") queuedCount++;
+      }
+      if (queuedCount > CHAT_CHANNEL_QUEUED_MAX) {
+        throw new DispatchError(
+          "channel_queue_full",
+          `too many pending messages for this conversation (max ${CHAT_CHANNEL_QUEUED_MAX})`,
+          409,
+        );
+      }
+    }
     while (next.length > LIMIT) {
       const i = next.findIndex(r => r.status !== "sending" && r.status !== "queued");
       if (i < 0 || updates.some(r => r.id === next[i]!.id)) throw new DispatchError("chat_full", "message queue full", 409);
       next.splice(i, 1);
     }
     this.commit(next);
+  }
+
+  /** Drops undelivered `queued` rows for a single channel (e.g. when its registration is removed). */
+  removeQueuedForChannel(channelKey: string): number {
+    const ids = this.rows.filter(r => r.channel === channelKey && r.status === "queued").map(r => r.id);
+    if (!ids.length) return 0;
+    this.replace([], ids);
+    return ids.length;
   }
 
   reject(id: string) {

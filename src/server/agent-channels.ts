@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import type { AgentThread, ChatChannel } from "../shared/agent-chat";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import type { AgentThread, ChatChannel, ChatMessage } from "../shared/agent-chat";
 import { CHAT_TEXT_MAX, isMailHeaderPreview, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import { quoteBodyOffset, stripWireQuoteBlock } from "../shared/chat-quote";
-import type { BotStatus, Card } from "../shared/types";
+import { REQUEST_ID_RE, type BotStatus, type Card } from "../shared/types";
 import { DispatchError } from "./card-core";
 import { dropCutLinkTail, extractBotReplyAttachments, localMediaToWords, type BotReplyAttachmentRegistry } from "./bot-reply-attachments";
 import {
@@ -15,10 +16,11 @@ import {
   type ResolvedChatAttachment,
 } from "./chat-attachments";
 import { CHAT_WIRE_TEXT_MAX, ChatLog, messageView, type ChatRow } from "./chat-log";
-import type { GenericInbox } from "./inbox";
+import { INBOX_WAIT_MAX_MS, writeFileAtomic, type GenericInbox } from "./inbox";
 import { chatReference, parseJson, type OrcaAdapter, type RunResult, type Runner } from "./orca-adapter";
 import { datesBefore } from "./chat-reply-repair";
 import { checkRequestId } from "./providers/registry";
+import { checkStatePath } from "./security";
 
 export interface Destination {
   channel: ChatChannel;
@@ -947,70 +949,553 @@ export class OrcaChats {
 
 // Inbox agents opt in by polling a named channel. Merely submitting an ask never
 // gives another process permission to receive free-form messages addressed to it.
-type ActiveChannel = { agent: string; title: string; expires: number; asks: Set<string> };
+// Registrations persist to `<dataDir>/inbox-channels.json` (0600, atomic rename) so the owner can
+// message registered channels even while the agent is offline or after a server restart.
+export const INBOX_CHANNELS_MAX = 128;
+export const INBOX_CHANNEL_LIVE_MS = 90_000;
+export const INBOX_CHANNEL_ASKS_MAX = 100;
+export const INBOX_POLL_BATCH_MAX = 50;
+export const INBOX_CHANNELS_STORE_VERSION = 1;
+export const INBOX_CHANNELS_MAX_BYTES = 256 * 1024;
+const CURSOR_MAX_LEN = 256;
+const CHANNEL_KEY_RE = /^[0-9a-f]{32}$/;
+
+export interface InboxPollCursor {
+  at: number;
+  id: string;
+}
+
+export function encodeInboxCursor(channelKey: string, at: number, id: string): string {
+  const payload = JSON.stringify({ v: 1, c: channelKey.slice(0, 12), at, id });
+  return "v1." + Buffer.from(payload, "utf8").toString("base64url");
+}
+
+export function decodeInboxCursor(raw: unknown, channelKey: string): InboxPollCursor {
+  if (typeof raw !== "string" || !raw.startsWith("v1.") || raw.length > CURSOR_MAX_LEN) {
+    throw new DispatchError("bad_cursor", "invalid since cursor", 400);
+  }
+  let parsed: unknown;
+  try {
+    const text = Buffer.from(raw.slice(3), "base64url").toString("utf8");
+    parsed = JSON.parse(text);
+  } catch {
+    throw new DispatchError("bad_cursor", "invalid since cursor", 400);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new DispatchError("bad_cursor", "invalid since cursor", 400);
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.v !== 1 || obj.c !== channelKey.slice(0, 12)) {
+    throw new DispatchError("bad_cursor", "invalid since cursor", 400);
+  }
+  const { at, id } = obj;
+  if (typeof at !== "number" || !Number.isFinite(at) || at < 0 || !Number.isInteger(at)) {
+    throw new DispatchError("bad_cursor", "invalid since cursor", 400);
+  }
+  if (typeof id !== "string" || (id !== "" && !REQUEST_ID_RE.test(id))) {
+    throw new DispatchError("bad_cursor", "invalid since cursor", 400);
+  }
+  return { at, id };
+}
+
+export function parseInboxPollWaitMs(raw: unknown, maxMs = INBOX_WAIT_MAX_MS): number {
+  if (raw === undefined) return 0;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+    throw new DispatchError("bad_wait_ms", "waitMs must be a non-negative finite number", 400);
+  }
+  return Math.min(Math.floor(raw), maxMs);
+}
+
+function compareInboxRows(a: Pick<ChatRow, "at" | "id">, b: Pick<ChatRow, "at" | "id">): number {
+  if (a.at !== b.at) return a.at - b.at;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function isAfterInboxCursor(row: Pick<ChatRow, "at" | "id">, cursor: InboxPollCursor): boolean {
+  if (row.at !== cursor.at) return row.at > cursor.at;
+  return row.id > cursor.id;
+}
+
+interface PersistentChannel {
+  channelKey: string;
+  agent: string;
+  channelId: string;
+  title: string;
+  asks: Set<string>;
+  lastPollAt: number;
+  registeredAt: number;
+  /** In-memory liveness watermark (0 after restart until the agent polls again). */
+  liveUntil: number;
+}
+
+/** Server-only view of a persisted channel registration (never exposed directly to browsers). */
+export interface InboxChannelInfo {
+  channelKey: string;
+  agent: string;
+  channelId: string;
+  title: string;
+  lastPollAt: number;
+  registeredAt: number;
+  connected: boolean;
+}
+
+/** Minimal pointer event emitted after an owner message is durably saved as `queued` (extension point for U1 webhooks). */
+export interface InboxOwnerMessageEvent {
+  messageId: string;
+  agent: string;
+  channelKey: string;
+  channelId: string;
+  at: number;
+}
+
+export interface InboxPollResult {
+  ok: true;
+  messages: ChatMessage[];
+  nextCursor: string;
+}
+
+export interface InboxChatsOptions {
+  /** Persistent JSON store path (default null = memory only). */
+  storePath?: string | null;
+  log?: (msg: string) => void;
+  waitMaxMs?: number;
+  /** Optional listener invoked after an owner message is durably queued for an inbox channel. */
+  onOwnerMessage?: (event: InboxOwnerMessageEvent) => void;
+  /** Optional listener invoked when a channel transitions into connected state or is deleted. */
+  onChannelChange?: (reason: "channel_connected" | "channel_deleted") => void;
+}
+
+interface PollWaiter {
+  wake: () => void;
+}
+
 export class InboxChats {
-  private active = new Map<string,ActiveChannel>();
+  readonly storePath: string | null;
+  private channels = new Map<string, PersistentChannel>();
+  private waiters = new Map<string, Set<PollWaiter>>();
+  private ownerListeners = new Set<(event: InboxOwnerMessageEvent) => void>();
+  private blocked = false;
+  private disposed = false;
+  private readonly waitMaxMs: number;
+  private readonly logFn: (msg: string) => void;
+  private readonly onChannelChange?: (reason: "channel_connected" | "channel_deleted") => void;
+
   constructor(
     private inbox: GenericInbox,
     private log: ChatLog,
     private now = Date.now,
     private attachments: ChatAttachmentStore | null = null,
-  ) {}
-  private prune() {
-    for (const [k,c] of this.active) if (c.expires <= this.now()) this.active.delete(k);
+    opts: InboxChatsOptions = {},
+  ) {
+    this.storePath = opts.storePath ?? null;
+    this.logFn = opts.log ?? (() => {});
+    this.waitMaxMs = Math.max(0, Math.min(INBOX_WAIT_MAX_MS, opts.waitMaxMs ?? INBOX_WAIT_MAX_MS));
+    this.onChannelChange = opts.onChannelChange;
+    if (opts.onOwnerMessage) this.ownerListeners.add(opts.onOwnerMessage);
+    this.loadStore();
   }
-  addBots(bots: BotStatus[]) {
-    this.prune();
-    const result = bots.slice();
-    for (const {agent} of this.active.values()) if (!result.some(b => b.name === agent)) {
-      result.push({id:"inbox:"+agent,name:agent,chats:1,paused:false,needsYou:0,inProgress:0,led:"idle",selfWorking:false,workerCount:0,workers:[]});
+
+  private loadStore(): void {
+    if (!this.storePath) return;
+    try {
+      checkStatePath(this.storePath, "inbox channels");
+      if (!existsSync(this.storePath)) return;
+      const st = lstatSync(this.storePath);
+      if (st.isSymbolicLink() || !st.isFile()) throw new Error("not a regular file");
+      if (statSync(this.storePath).size > INBOX_CHANNELS_MAX_BYTES) throw new Error("file too large");
+      const parsed: unknown = JSON.parse(readFileSync(this.storePath, "utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid root");
+      const obj = parsed as Record<string, unknown>;
+      if (obj.v !== INBOX_CHANNELS_STORE_VERSION || !Array.isArray(obj.channels)) throw new Error("invalid schema");
+      if (obj.channels.length > INBOX_CHANNELS_MAX) throw new Error("too many channels");
+      for (const item of obj.channels) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("invalid channel row");
+        const rec = item as Record<string, unknown>;
+        const agent = rec.agent;
+        const channelId = rec.channelId;
+        const channelKey = rec.channelKey;
+        if (!isValidBotName(agent) || typeof channelId !== "string" || !REQUEST_ID_RE.test(channelId)) {
+          throw new Error("invalid agent/channelId");
+        }
+        const expectedKey = digest("inbox", agent, channelId);
+        if (channelKey !== expectedKey) throw new Error("channelKey mismatch");
+        if (typeof rec.title !== "string") throw new Error("invalid title");
+        const title = clean(rec.title) || agent;
+        if (!Array.isArray(rec.asks) || rec.asks.length > INBOX_CHANNEL_ASKS_MAX || !rec.asks.every((a) => typeof a === "string" && a.length > 0 && a.length <= 128)) {
+          throw new Error("invalid asks");
+        }
+        if (typeof rec.lastPollAt !== "number" || !Number.isFinite(rec.lastPollAt) || rec.lastPollAt < 0) {
+          throw new Error("invalid lastPollAt");
+        }
+        const registeredAt =
+          typeof rec.registeredAt === "number" && Number.isFinite(rec.registeredAt) && rec.registeredAt >= 0
+            ? rec.registeredAt
+            : rec.lastPollAt;
+        // Restored channels start offline (`liveUntil = 0`) until the agent polls the new process.
+        this.channels.set(expectedKey, {
+          channelKey: expectedKey,
+          agent,
+          channelId,
+          title,
+          asks: new Set(rec.asks as string[]),
+          lastPollAt: Math.floor(rec.lastPollAt),
+          registeredAt: Math.floor(registeredAt),
+          liveUntil: 0,
+        });
+      }
+    } catch {
+      this.channels.clear();
+      this.blocked = true;
+      this.logFn("[inbox-channels] channel store unreadable; keeping registrations blocked");
+    }
+  }
+
+  private persist(): void {
+    if (!this.storePath) return;
+    if (this.blocked) throw new DispatchError("channel_storage", "channel storage unavailable", 503);
+    try {
+      if (existsSync(this.storePath) && lstatSync(this.storePath).isSymbolicLink()) {
+        this.blocked = true;
+        throw new Error("symlink");
+      }
+      const data = {
+        v: INBOX_CHANNELS_STORE_VERSION,
+        channels: Array.from(this.channels.values(), (c) => ({
+          channelKey: c.channelKey,
+          agent: c.agent,
+          channelId: c.channelId,
+          title: c.title,
+          asks: Array.from(c.asks),
+          lastPollAt: c.lastPollAt,
+          registeredAt: c.registeredAt,
+        })),
+      };
+      writeFileAtomic(this.storePath, JSON.stringify(data, null, 2) + "\n");
+    } catch (e) {
+      if (e instanceof DispatchError) throw e;
+      throw new DispatchError("channel_storage", "channel storage unavailable", 503);
+    }
+  }
+
+  private isChannelConnected(c: PersistentChannel): boolean {
+    return c.liveUntil > this.now() || (this.waiters.get(c.channelKey)?.size ?? 0) > 0;
+  }
+
+  /** Number of active long-poll waiters currently registered (exposed for tests and lifecycle checks). */
+  get activeWaiterCount(): number {
+    let total = 0;
+    for (const set of this.waiters.values()) total += set.size;
+    return total;
+  }
+
+  /** Subscribes to owner messages durably saved as `queued` on inbox channels (returns an unsubscribe function). */
+  onOwnerMessage(listener: (event: InboxOwnerMessageEvent) => void): () => void {
+    this.ownerListeners.add(listener);
+    return () => this.ownerListeners.delete(listener);
+  }
+
+  /** Server-internal lookup of persisted `(channelKey -> agent, channelId)` metadata. */
+  lookup(channelKey: string): InboxChannelInfo | null {
+    const c = this.channels.get(channelKey);
+    if (!c) return null;
+    return {
+      channelKey: c.channelKey,
+      agent: c.agent,
+      channelId: c.channelId,
+      title: c.title,
+      lastPollAt: c.lastPollAt,
+      registeredAt: c.registeredAt,
+      connected: this.isChannelConnected(c),
+    };
+  }
+
+  /** Called after `ChatLog.save(row)` succeeds for an inbox owner message (`status: "queued"`). */
+  notifyOwnerMessage(row: ChatRow): void {
+    this.wakeChannel(row.channel);
+    const info = this.channels.get(row.channel);
+    if (!info || !this.ownerListeners.size) return;
+    const event: InboxOwnerMessageEvent = {
+      messageId: row.id,
+      agent: row.agent,
+      channelKey: row.channel,
+      channelId: info.channelId,
+      at: row.at,
+    };
+    for (const listener of this.ownerListeners) {
+      try {
+        listener(event);
+      } catch {
+        /* A subscriber failure never breaks message persistence. */
+      }
+    }
+  }
+
+  private wakeChannel(channelKey: string): void {
+    const set = this.waiters.get(channelKey);
+    if (!set || !set.size) return;
+    for (const waiter of Array.from(set)) waiter.wake();
+  }
+
+  private waitForChannel(channelKey: string, waitMs: number, signal?: AbortSignal): Promise<void> {
+    if (waitMs <= 0 || this.disposed || signal?.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let done = false;
+      let set = this.waiters.get(channelKey);
+      if (!set) {
+        set = new Set<PollWaiter>();
+        this.waiters.set(channelKey, set);
+      }
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener("abort", finish);
+        const cur = this.waiters.get(channelKey);
+        if (cur) {
+          cur.delete(waiter);
+          if (cur.size === 0) this.waiters.delete(channelKey);
+        }
+        resolve();
+      };
+      const waiter: PollWaiter = { wake: finish };
+      set.add(waiter);
+      const timer = setTimeout(finish, waitMs);
+      (timer as { unref?: () => void }).unref?.();
+      if (signal) {
+        if (signal.aborted) {
+          finish();
+          return;
+        }
+        signal.addEventListener("abort", finish, { once: true });
+      }
+    });
+  }
+
+  /** Releases all active long-poll waiters and timers (called on server stop / dispose). */
+  dispose(): void {
+    this.disposed = true;
+    for (const set of Array.from(this.waiters.values())) {
+      for (const waiter of Array.from(set)) waiter.wake();
+    }
+    this.waiters.clear();
+  }
+
+  /** Unregisters a persistent inbox channel on owner request, freeing its slot and dropping undelivered queued rows. */
+  deleteChannel(agent: string, channelKey: string): boolean {
+    if (!isValidBotName(agent) || !CHANNEL_KEY_RE.test(channelKey)) return false;
+    const existing = this.channels.get(channelKey);
+    if (!existing || existing.agent !== agent) return false;
+    this.channels.delete(channelKey);
+    try {
+      this.persist();
+    } catch (e) {
+      this.channels.set(channelKey, existing);
+      throw e;
+    }
+    try {
+      this.log.removeQueuedForChannel(channelKey);
+    } catch {
+      /* Registration removal already succeeded; queued rows will remain inert if chat log is read-only. */
+    }
+    this.wakeChannel(channelKey);
+    this.onChannelChange?.("channel_deleted");
+    return true;
+  }
+
+  addBots(bots: BotStatus[]): BotStatus[] {
+    const result = bots.map((b) => ({ ...b }));
+    const countsByAgent = new Map<string, { live: number }>();
+    for (const c of this.channels.values()) {
+      const entry = countsByAgent.get(c.agent) ?? { live: 0 };
+      if (this.isChannelConnected(c)) entry.live += 1;
+      countsByAgent.set(c.agent, entry);
+    }
+    for (const [agent, { live }] of countsByAgent) {
+      const existing = result.find((b) => b.name === agent);
+      if (existing) {
+        if (live > 0 && existing.chats < live) existing.chats = live;
+      } else {
+        result.push({
+          id: "inbox:" + agent,
+          name: agent,
+          chats: live,
+          paused: false,
+          needsYou: 0,
+          inProgress: 0,
+          led: "idle",
+          selfWorking: false,
+          workerCount: 0,
+          workers: [],
+          origin: "external",
+          offline: live === 0,
+        });
+      }
     }
     return result;
   }
+
   list(agent: string, card?: Card): Destination[] {
-    this.prune();
     const out: Destination[] = [];
-    for (const [key,c] of this.active) if (c.agent === agent) {
-      out.push({channel:{key,source:"inbox",title:c.title,state:"open"},matches: !!card && c.asks.has(card.id)});
+    for (const c of this.channels.values()) {
+      if (c.agent !== agent) continue;
+      const connected = this.isChannelConnected(c);
+      out.push({
+        channel: {
+          key: c.channelKey,
+          source: "inbox",
+          title: c.title,
+          state: "open",
+          connected,
+          ...(c.lastPollAt > 0 ? { lastPollAt: c.lastPollAt } : {}),
+          removable: true,
+        },
+        matches: !!card && c.asks.has(card.id),
+      });
     }
     return out;
   }
-  handle(input: unknown) {
-    if (!input || typeof input !== "object") throw new DispatchError("bad_body","object required");
-    const raw = input as Record<string,unknown>;
+
+  private collectPollMessages(channelKey: string, since: InboxPollCursor | null): { messages: ChatMessage[]; nextCursor: string } {
+    const ownerRows = this.log
+      .forChannel(channelKey)
+      .filter((m) => m.role === "owner")
+      .sort(compareInboxRows);
+    const queued = ownerRows.filter((m) => m.status === "queued");
+    const filtered = since ? queued.filter((m) => isAfterInboxCursor(m, since)) : queued;
+    const batch = filtered.slice(0, INBOX_POLL_BATCH_MAX);
+    let cursorAt: number;
+    let cursorId: string;
+    if (batch.length > 0) {
+      const last = batch[batch.length - 1]!;
+      cursorAt = last.at;
+      cursorId = last.id;
+    } else if (since) {
+      cursorAt = since.at;
+      cursorId = since.id;
+    } else if (ownerRows.length > 0) {
+      const latest = ownerRows[ownerRows.length - 1]!;
+      cursorAt = latest.at;
+      cursorId = latest.id;
+    } else {
+      cursorAt = 0;
+      cursorId = "";
+    }
+    return {
+      messages: batch.map(messageView),
+      nextCursor: encodeInboxCursor(channelKey, cursorAt, cursorId),
+    };
+  }
+
+  private executePoll(raw: Record<string, unknown>): {
+    channelKey: string;
+    since: InboxPollCursor | null;
+    waitMs: number;
+    result: InboxPollResult;
+  } {
     const agent = raw.agent;
-    if (!isValidBotName(agent)) throw new DispatchError("bad_agent","invalid agent");
+    if (!isValidBotName(agent)) throw new DispatchError("bad_agent", "invalid agent");
+    const id = checkRequestId(raw.channelId);
+    const channelKey = digest("inbox", agent, id);
+    const since = raw.since === undefined ? null : decodeInboxCursor(raw.since, channelKey);
+    const waitMs = parseInboxPollWaitMs(raw.waitMs, this.waitMaxMs);
+
+    const old = this.channels.get(channelKey);
+    if (!old && this.channels.size >= INBOX_CHANNELS_MAX) {
+      throw new DispatchError("channel_limit", "too many channels", 429);
+    }
+    const wasConnected = old ? this.isChannelConnected(old) : false;
+    const title = clean(raw.session) || old?.title || agent;
+    const asks = new Set(old?.asks);
+    if (raw.askId !== undefined) {
+      const ask = typeof raw.askId === "string" ? this.inbox.get(raw.askId) : null;
+      if (!ask || ask.agent !== agent) throw new DispatchError("wrong_agent", "ask does not belong to agent", 409);
+      asks.add(ask.cardId);
+      if (asks.size > INBOX_CHANNEL_ASKS_MAX) asks.delete(asks.values().next().value!);
+    }
+    if (raw.ack !== undefined) {
+      if (!Array.isArray(raw.ack) || raw.ack.length > INBOX_POLL_BATCH_MAX) {
+        throw new DispatchError("bad_ack", "invalid ack list");
+      }
+      const ack = raw.ack.map((v) => this.parent(channelKey, v));
+      this.log.save(...ack.map((row) => ({ ...row, status: "received" as const })));
+    }
+    const now = this.now();
+    const prevSnapshot = old ? { ...old, asks: new Set(old.asks) } : undefined;
+    this.channels.set(channelKey, {
+      channelKey,
+      agent,
+      channelId: id,
+      title,
+      asks,
+      lastPollAt: now,
+      registeredAt: old?.registeredAt ?? now,
+      liveUntil: now + INBOX_CHANNEL_LIVE_MS,
+    });
+    try {
+      this.persist();
+    } catch (e) {
+      if (prevSnapshot) this.channels.set(channelKey, prevSnapshot);
+      else this.channels.delete(channelKey);
+      throw e;
+    }
+    if (!wasConnected) this.onChannelChange?.("channel_connected");
+    const { messages, nextCursor } = this.collectPollMessages(channelKey, since);
+    return { channelKey, since, waitMs, result: { ok: true, messages, nextCursor } };
+  }
+
+  /** Synchronous handler for immediate poll & reply (kept compatible with synchronous callers). */
+  handle(input: unknown): InboxPollResult | { ok: true } {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new DispatchError("bad_body", "object required");
+    }
+    const raw = input as Record<string, unknown>;
+    if (raw.action === "poll") {
+      return this.executePoll(raw).result;
+    }
+    return this.executeReply(raw);
+  }
+
+  /** Async handler supporting bounded long-polling (`waitMs`) with abort/shutdown cleanup. */
+  async handleAsync(
+    input: unknown,
+    opts: { signal?: AbortSignal; onWait?: (waitMs: number) => void } = {},
+  ): Promise<InboxPollResult | { ok: true }> {
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new DispatchError("bad_body", "object required");
+    }
+    const raw = input as Record<string, unknown>;
+    if (raw.action !== "poll") {
+      return this.executeReply(raw);
+    }
+    const { channelKey, since, waitMs, result } = this.executePoll(raw);
+    if (result.messages.length > 0 || waitMs <= 0 || this.disposed || opts.signal?.aborted) {
+      return result;
+    }
+    opts.onWait?.(waitMs);
+    await this.waitForChannel(channelKey, waitMs, opts.signal);
+    const ch = this.channels.get(channelKey);
+    if (ch && !this.disposed && !opts.signal?.aborted) {
+      const doneAt = this.now();
+      ch.lastPollAt = Math.max(ch.lastPollAt, doneAt);
+      ch.liveUntil = Math.max(ch.liveUntil, doneAt + INBOX_CHANNEL_LIVE_MS);
+    }
+    const after = this.collectPollMessages(channelKey, since);
+    return { ok: true, messages: after.messages, nextCursor: after.nextCursor };
+  }
+
+  private executeReply(raw: Record<string, unknown>): { ok: true } {
+    const agent = raw.agent;
+    if (!isValidBotName(agent)) throw new DispatchError("bad_agent", "invalid agent");
     const id = checkRequestId(raw.channelId);
     const channel = digest("inbox", agent, id);
-    if (raw.action === "poll") {
-      this.prune();
-      const old = this.active.get(channel);
-      if (!old && this.active.size >= 128) throw new DispatchError("channel_limit", "too many channels",429);
-      const title = clean(raw.session) || old?.title || agent;
-      const asks = new Set(old?.asks);
-      if (raw.askId !== undefined) {
-        const ask = typeof raw.askId === "string" ? this.inbox.get(raw.askId) : null;
-        if (!ask || ask.agent !== agent) throw new DispatchError("wrong_agent","ask does not belong to agent",409);
-        asks.add(ask.cardId);
-        if (asks.size > 100) asks.delete(asks.values().next().value!);
-      }
-      if (raw.ack !== undefined) {
-        if (!Array.isArray(raw.ack) || raw.ack.length > 50) throw new DispatchError("bad_ack","invalid ack list");
-        const ack = raw.ack.map(v => this.parent(channel, v));
-        this.log.save(...ack.map(row => ({...row,status:"received" as const})));
-      }
-      this.active.set(channel,{agent,title,asks,expires:this.now()+90_000});
-      const messages = this.log.forChannel(channel).filter(m => m.status === "queued").slice(0,50).map(messageView);
-      return {ok:true, messages};
-    }
-    if (raw.action !== "reply") throw new DispatchError("bad_action","use poll or reply");
+    if (raw.action !== "reply") throw new DispatchError("bad_action", "use poll or reply");
     const parent = this.parent(channel, raw.replyTo);
     const attachmentIds = parseAttachmentIds(raw.attachmentIds);
     const text = attachmentIds.length > 0 ? optionalMessageText(raw.text) : messageText(raw.text);
-    const replyId = digest("reply",channel,checkRequestId(raw.requestId));
+    const replyId = digest("reply", channel, checkRequestId(raw.requestId));
     const existing = this.log.find(replyId);
     if (existing && (existing.replyTo !== parent.id || existing.text !== text || !sameAttachmentIds(existing.attachments, attachmentIds))) {
-      throw new DispatchError("request_id_conflict","reply already used",409);
+      throw new DispatchError("request_id_conflict", "reply already used", 409);
     }
     if (!existing) {
       const resolvedAttachments: ResolvedChatAttachment[] = [];
@@ -1023,17 +1508,20 @@ export class InboxChats {
         }
       }
       const publicAttachments = resolvedAttachments.length ? resolvedAttachments.map((a) => attachmentView(a)) : undefined;
-      this.log.save({...parent,status:"received"},{
-        id:replyId,replyTo:parent.id,text,agent,channel,role:"agent",source:"inbox",at:this.now(),title:parent.title,status:"received",
+      const maxAt = this.log.forChannel(channel).reduce((m, r) => Math.max(m, r.at), 0);
+      const replyAt = Math.max(this.now(), maxAt + 1);
+      this.log.save({ ...parent, status: "received" }, {
+        id: replyId, replyTo: parent.id, text, agent, channel, role: "agent", source: "inbox", at: replyAt, title: parent.title, status: "received",
         ...(publicAttachments ? { attachments: publicAttachments } : {}),
       });
       if (attachmentIds.length > 0) this.attachments?.markReferenced(attachmentIds);
     }
-    return {ok:true};
+    return { ok: true };
   }
+
   private parent(channel: string, id: unknown): ChatRow {
     const row = this.log.find(checkRequestId(id));
-    if (!row || row.channel !== channel || row.role !== "owner") throw new DispatchError("unknown_message","no such message in channel",404);
+    if (!row || row.channel !== channel || row.role !== "owner") throw new DispatchError("unknown_message", "no such message in channel", 404);
     return row;
   }
 }

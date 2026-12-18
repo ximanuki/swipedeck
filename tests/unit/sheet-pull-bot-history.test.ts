@@ -496,8 +496,32 @@ describe("R1 audit regression guards: detached target, deferred paint, click res
       const sheetSub = document.createElement("p") as unknown as MiniElement;
       const sheetClose = document.createElement("button") as unknown as MiniElement;
       const sheetList = document.createElement("div") as unknown as MiniElement;
+      const deleteDialog = document.createElement("dialog") as unknown as MiniElement & {
+        open: boolean;
+        showModal: () => void;
+        close: () => void;
+      };
+      deleteDialog.open = false;
+      deleteDialog.showModal = () => {
+        deleteDialog.open = true;
+      };
+      deleteDialog.close = () => {
+        deleteDialog.open = false;
+        deleteDialog.dispatchEvent(new MiniEvent("close"));
+      };
+      const deleteTitle = document.createElement("h4") as unknown as MiniElement;
+      const deleteBody = document.createElement("p") as unknown as MiniElement;
+      const deleteCancel = document.createElement("button") as unknown as MiniElement;
+      const deleteConfirm = document.createElement("button") as unknown as MiniElement;
+      deleteDialog.append(deleteTitle, deleteBody, deleteCancel, deleteConfirm);
       sheet.append(sheetTitle, sheetSub, sheetClose, sheetList);
-      document.body.append(destBar as unknown as Node, destBtn as unknown as Node, nextUnreadBtn as unknown as Node, sheet as unknown as Node);
+      document.body.append(
+        destBar as unknown as Node,
+        destBtn as unknown as Node,
+        nextUnreadBtn as unknown as Node,
+        sheet as unknown as Node,
+        deleteDialog as unknown as Node,
+      );
 
       const switcher = switcherMod.createSessionSwitcher({
         els: {
@@ -509,6 +533,11 @@ describe("R1 audit regression guards: detached target, deferred paint, click res
           sheetSub: sheetSub as unknown as HTMLElement,
           sheetClose: sheetClose as unknown as HTMLButtonElement,
           sheetList: sheetList as unknown as HTMLElement,
+          deleteDialog: deleteDialog as unknown as HTMLDialogElement,
+          deleteTitle: deleteTitle as unknown as HTMLElement,
+          deleteBody: deleteBody as unknown as HTMLElement,
+          deleteCancel: deleteCancel as unknown as HTMLButtonElement,
+          deleteConfirm: deleteConfirm as unknown as HTMLButtonElement,
         },
         onSelect: () => {},
       });
