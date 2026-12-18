@@ -57,7 +57,7 @@ describe("P1-1: emoji and joiners survive the server → service worker path", (
   test("report repro: a question titled 🧑‍💻 … shows its sender, title, tag and deep link", async () => {
     const w = worker();
     const title = "🧑‍💻 デプロイしてよいですか";
-    const [d] = buildDeliveries([{ kind: "card", cardId: "inbox:abc", agent: "Forge", title, urgent: false, at: 1 }], 1);
+    const [d] = buildDeliveries([{ kind: "card", cardId: "inbox:abc", agent: "Forge", title, urgent: false, at: 1 }], 1, { showPreview: true });
     expect(d!.payload).toMatchObject({ kind: "card", title });
     await w.push(d!.payload);
     expect(w.shown.length).toBe(1);
@@ -69,7 +69,7 @@ describe("P1-1: emoji and joiners survive the server → service worker path", (
     const w = worker();
     const channel = "0123456789abcdef0123456789abcdef";
     const text = "了解 🙆‍♀️ 次は 🏳️‍🌈 の件";
-    const [d] = buildDeliveries([{ kind: "chat", agent: "Forge", channelKey: channel, channelLabel: "side", text, at: 1 }], 1);
+    const [d] = buildDeliveries([{ kind: "chat", agent: "Forge", channelKey: channel, channelLabel: "side", text, at: 1 }], 1, { showPreview: true });
     await w.push(d!.payload);
     const { title, options } = w.shown[0]!;
     expect([title, options.body, options.tag, options.data.path]).toEqual(["Forge から返信", text, "chat:" + channel, chatOpenPath("Forge", channel)]);

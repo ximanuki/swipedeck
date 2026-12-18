@@ -7,7 +7,7 @@
 
 import type { ClarifyRequest } from "../card-core";
 import type { ResolvedChatAttachment } from "../chat-attachments";
-import type { BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryRecord, HistorySource } from "../../shared/types";
+import type { BotStatus, Card, CardPriority, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryRecord, HistorySource } from "../../shared/types";
 
 export type ProviderId = "orca" | "inbox" | "sandbox" | (string & {});
 
@@ -28,7 +28,8 @@ export interface FingerprintOptions {
 
 export type ProviderChangeEvent =
   | { type: "queue_changed"; source: ProviderId; reason?: string }
-  | { type: "ask_created"; source: ProviderId; askId: string; cardId: string; agent: string; itemNumber: number; title: string }
+  | { type: "ask_created"; source: ProviderId; askId: string; cardId: string; agent: string; itemNumber: number; title: string; priority?: CardPriority }
+  | { type: "ask_renotify"; source: ProviderId; askId: string; cardId: string; agent: string; itemNumber: number; title: string; priority?: CardPriority }
   | { type: "ask_resolved"; source: ProviderId; askId: string; cardId: string; agent: string; itemNumber: number; title: string; status: string; reason?: "expired" };
 
 export interface ClarifyOutcome {

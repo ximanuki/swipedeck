@@ -224,11 +224,15 @@ try {
   console.log("PASS visible: sound only");
 
   // AC-E1: hidden on Android Chrome -> one notification through the service worker, no sound.
+  // Q6 default: showPreview is false so title stays off the lock screen.
   await setHidden(page, true);
   const awayId = ask("本番に反映してよいですか");
-  assert.deepEqual(await waitForNotifications(page, 1), [
-    { title: "Forge から新しい質問", body: "本番に反映してよいですか", tag: `card:${awayId}`, path: cardPath(awayId) },
-  ]);
+  const single = await waitForNotifications(page, 1);
+  assert.equal(single[0]!.title, "Forge から新しい質問");
+  assert.match(single[0]!.body, /^判断待ち \d+ 件・/);
+  assert.doesNotMatch(single[0]!.body, /本番に反映してよいですか/);
+  assert.equal(single[0]!.tag, `card:${awayId}`);
+  assert.equal(single[0]!.path, cardPath(awayId));
   assert.equal(await sounds(page), 1);
   assert.equal(await page.evaluate(() => (window as unknown as { __constructed: number }).__constructed), 0);
   assert.deepEqual(errors, []);
@@ -243,7 +247,8 @@ try {
   await waitForQueued(page, 6);
   const grouped = await waitForNotifications(page, 1);
   assert.equal(grouped[0]!.title, "新しい質問 3 件");
-  assert.match(grouped[0]!.body, /^Forge: まとめて.+（ほか 2 件）$/);
+  assert.match(grouped[0]!.body, /^判断待ち \d+ 件・/);
+  assert.doesNotMatch(grouped[0]!.body, /まとめて/);
   assert.equal(grouped[0]!.tag, "cards");
   assert.equal(grouped[0]!.path, "/");
   console.log("PASS three at once: one notification");
@@ -290,7 +295,7 @@ try {
   await reply("**本番**への反映が終わりました。`v2` です。");
   assert.deepEqual(await waitForNotifications(page, 1), [{
     title: `${BOT} から返信`,
-    body: "本番への反映が終わりました。v2 です。",
+    body: "新しい返信が届きました",
     tag: `chat:${channel}`,
     path: `/?open=chat&agent=${BOT}&channel=${channel}`,
   }]);
@@ -351,7 +356,9 @@ try {
   assert.deepEqual(await notifications(page), []);
   await other.close();
   ask("どのタブも見ていない間の質問");
-  assert.equal((await waitForNotifications(page, 1))[0]!.body, "どのタブも見ていない間の質問");
+  const noTabNote = (await waitForNotifications(page, 1))[0]!;
+  assert.match(noTabNote.body, /^判断待ち \d+ 件・/);
+  assert.doesNotMatch(noTabNote.body, /どのタブも見ていない間の質問/);
   await clearNotifications(page);
   await setHidden(page, false);
   console.log("PASS two tabs: sound in the visible one, no duplicate notification");
