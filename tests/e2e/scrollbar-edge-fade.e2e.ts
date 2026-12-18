@@ -1213,6 +1213,77 @@ try {
   await regPage.close();
   console.log("verified P1-1 pixel-row alignment (history/orig/chat multiline @2x fs=1.0/1.15) & P2-1 hidden 0x0 disconnect");
 
+  // -------------------------------------------------------------------------
+  // 6. R2 P1-1: reducedMotion: "no-preference" arrival animation resync @2x
+  //    (#origSheet 412x915 Dark & Light + #readerBody 1440x900 Light, end/both/start)
+  // -------------------------------------------------------------------------
+  const waitAnimsSettled = async (page: Page, rootSel: string) => {
+    await page.evaluate(async (sel) => {
+      const target = document.querySelector(sel);
+      const anims = target ? target.getAnimations({ subtree: true }) : [];
+      await Promise.allSettled(anims.map((a) => a.finished));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }, rootSel);
+    await waitFrames(page, 4);
+  };
+  for (const mode of ["dark", "light"] as const) {
+    const motionMob = await browser.newPage({
+      viewport: { width: 412, height: 915 },
+      deviceScaleFactor: 2,
+      locale: "ja-JP",
+      isMobile: true,
+      hasTouch: true,
+      serviceWorkers: "block",
+      reducedMotion: "no-preference",
+    });
+    motionMob.on("pageerror", (e) => errors.push(`motion-mob-${mode}: ` + e.message));
+    await motionMob.goto(`${server.url.origin}/?theme=standard&mode=${mode}&scheme=ink`);
+    await motionMob.locator("body[data-ready] #card").waitFor();
+    await motionMob.evaluate(() => document.fonts.ready);
+    await motionMob.locator('[data-testid="card-original-btn"]').click();
+    await motionMob.locator("#origBackdrop:not([hidden]) #origBody .md-table-frame").first().waitFor();
+    await Bun.sleep(650);
+    await waitAnimsSettled(motionMob, "#origBackdrop");
+    for (const side of ["end", "both", "start"] as const) {
+      await assertTableRulePixelAlignment(
+        motionMob,
+        "#origBody .md-table-frame",
+        0,
+        2,
+        side,
+        `motion-no-pref-origBody@2x(${mode},${side})`,
+      );
+    }
+    await motionMob.close();
+  }
+  const motionDesk = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+    locale: "ja-JP",
+    serviceWorkers: "block",
+    reducedMotion: "no-preference",
+  });
+  motionDesk.on("pageerror", (e) => errors.push("motion-desk-light: " + e.message));
+  await motionDesk.goto(`${server.url.origin}/?theme=standard&mode=light&scheme=ink`);
+  await motionDesk.locator("body[data-ready] #card").waitFor();
+  await motionDesk.evaluate(() => document.fonts.ready);
+  await motionDesk.locator('[data-testid="card-original-btn"]').click();
+  await motionDesk.locator("#reader:not([hidden]) #readerBody .md-table-frame").first().waitFor();
+  await Bun.sleep(450);
+  await waitAnimsSettled(motionDesk, "#reader");
+  for (const side of ["end", "both", "start"] as const) {
+    await assertTableRulePixelAlignment(
+      motionDesk,
+      "#readerBody .md-table-frame",
+      0,
+      2,
+      side,
+      `motion-no-pref-readerBody@2x(light,${side})`,
+    );
+  }
+  await motionDesk.close();
+  console.log("verified R2 P1-1 no-preference motion @2x pixel alignment (#origSheet dark/light & #readerBody light, end/both/start)");
+
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
   console.log("PASS scrollbar-edge-fade.e2e.ts");
 } finally {

@@ -289,16 +289,26 @@ async function assertCmpRulePixelAlignment(
     const root = document.getElementById(cid)!;
     const frame = root.querySelector<HTMLElement>(".cmp-box")!;
     const fr = frame.getBoundingClientRect();
+    const padTop = fr.top + frame.clientTop;
     const rows = [...frame.querySelectorAll<HTMLElement>("tbody > tr")].map((tr) => tr.getBoundingClientRect().top);
+    const expectedRuleYs = rows.map((rt) => Math.max(0, Math.round(rt - 0.5) - Math.round(padTop)));
+    const rawRules = frame.style.getPropertyValue("--md-row-rules");
+    const paintedTopYs = [...new Set([...rawRules.matchAll(/top (\d+)px/g)].map((m) => Number(m[1])))];
     return {
       overflow: frame.dataset.overflow ?? "",
       left: fr.left + frame.clientLeft,
       right: fr.right - frame.clientLeft,
       rows,
+      expectedRuleYs,
+      paintedTopYs,
       vpH: window.innerHeight,
     };
   }, containerId);
   expect(geom.overflow === side, `${label}: expected data-overflow="${side}", got "${geom.overflow}"`);
+  expect(
+    JSON.stringify(geom.paintedTopYs) === JSON.stringify(geom.expectedRuleYs),
+    `${label}: --md-row-rules Y mismatch (expected=${JSON.stringify(geom.expectedRuleYs)} vs painted=${JSON.stringify(geom.paintedTopYs)})`,
+  );
   const dpr = 2;
   const img = decodePng(await page.screenshot({ animations: "disabled" }));
   const midX0 = Math.round((geom.left + 64) * dpr);
@@ -652,7 +662,62 @@ try {
   const mt = await probeTable(dPage, "origBody");
   expect(mt.layout === "cols" && mt.columns.length === 3 && mt.boxSpill <= 0.5 && mt.bodyOverflowX <= 1 && mt.pageOverflowX <= 1, `C2 desktop modal 1024px: ${JSON.stringify(mt)}`);
   await desktopCtx.close();
-  console.log("  ✓ C2 three options scroll cleanly with edge fade across 360 / 393 / 412px (#origSheet) and 1024 / 1440px (desktop modal & #readerBody)");
+
+  // C2-motion (R2 P1-1 regression): reducedMotion "no-preference" arrival animation resync @2x
+  const waitAnimsSettled = async (p: Page, rootSel: string) => {
+    await p.evaluate(async (sel) => {
+      const target = document.querySelector(sel);
+      const anims = target ? target.getAnimations({ subtree: true }) : [];
+      await Promise.allSettled(anims.map((a) => a.finished));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }, rootSel);
+    await Bun.sleep(150);
+  };
+  for (const mode of ["dark", "light"] as const) {
+    const mobMotionCtx = await browser.newContext({
+      viewport: { width: 412, height: 915 },
+      deviceScaleFactor: 2,
+      locale: "ja-JP",
+      hasTouch: true,
+      isMobile: true,
+      serviceWorkers: "block",
+      reducedMotion: "no-preference",
+    });
+    const mp = await mobMotionCtx.newPage();
+    await mp.goto(base + `?design=standard&scheme=smoke&mode=${mode}`, { waitUntil: "load" });
+    await waitCard(mp, "写真のバックアップ先");
+    await mp.locator('#card [data-testid="card-original-btn"]').click();
+    await mp.locator("#origBackdrop:not([hidden])").waitFor({ timeout: 5_000 });
+    await Bun.sleep(650);
+    await waitAnimsSettled(mp, "#origBackdrop");
+    await scrollOrigToCompare(mp, "origBody");
+    for (const side of ["end", "both", "start"] as const) {
+      await assertCmpRulePixelAlignment(mp, "origBody", side, `C2-motion 412x915@2x ${mode} #origSheet ${side}`);
+    }
+    await mobMotionCtx.close();
+  }
+  for (const mode of ["light", "dark"] as const) {
+    const deskMotionCtx = await browser.newContext({
+      viewport: DESKTOP,
+      deviceScaleFactor: 2,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "no-preference",
+    });
+    const dp = await deskMotionCtx.newPage();
+    await dp.goto(base + `?design=standard&scheme=smoke&mode=${mode}`, { waitUntil: "load" });
+    await waitCard(dp, "写真のバックアップ先");
+    await dp.locator('#card [data-testid="card-original-btn"]').click();
+    await dp.locator('#reader:not([hidden]) #readerBody [data-testid="option-compare"]').waitFor({ timeout: 5_000 });
+    await Bun.sleep(450);
+    await waitAnimsSettled(dp, "#reader");
+    await scrollOrigToCompare(dp, "readerBody");
+    for (const side of ["end", "both", "start"] as const) {
+      await assertCmpRulePixelAlignment(dp, "readerBody", side, `C2-motion 1440x900@2x ${mode} #readerBody ${side}`);
+    }
+    await deskMotionCtx.close();
+  }
+  console.log("  ✓ C2 three options scroll cleanly with edge fade across 360 / 393 / 412px (#origSheet) and 1024 / 1440px (desktop modal & #readerBody), incl. no-preference motion @2x pixel alignment");
 
   // C3: 4 options stacked layout inside #origSheet
   await cancelAll(page);
