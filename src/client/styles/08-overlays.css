@@ -206,14 +206,9 @@ html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-over] {
   overscroll-behavior-y: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
 }
-.queue-zero::-webkit-scrollbar { width: 4px; }
-.queue-zero::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 999px;
-}
+.queue-zero::-webkit-scrollbar { display: none; }
 .qz-inner {
   display: flex;
   flex-direction: column;

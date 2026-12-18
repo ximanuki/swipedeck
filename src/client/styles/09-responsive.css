@@ -1,13 +1,11 @@
 /* =========================================================================
-   DESKTOP POINTER MEDIA STRIP SCROLLBAR & GRAB CURSOR
+   DESKTOP POINTER MEDIA STRIP GRAB CURSOR (scrollbars hidden everywhere)
    ========================================================================= */
 @media (hover: hover) and (pointer: fine) {
   .card-media-strip,
   .fs-strip {
     cursor: grab;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
-    padding-bottom: 5px;
+    scrollbar-width: none;
   }
   .card-media-strip.is-dragging,
   .fs-strip.is-dragging {
@@ -15,20 +13,7 @@
   }
   .card-media-strip::-webkit-scrollbar,
   .fs-strip::-webkit-scrollbar {
-    display: block;
-    height: 4px;
-  }
-  .card-media-strip::-webkit-scrollbar-track,
-  .fs-strip::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .card-media-strip::-webkit-scrollbar-thumb,
-  .fs-strip::-webkit-scrollbar-thumb {
-    background: var(--border-strong);
-    border-radius: 999px;
-  }
-  .fs-strip::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.3);
+    display: none;
   }
 }
 

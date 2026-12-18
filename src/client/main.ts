@@ -42,6 +42,7 @@ import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, upd
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
+import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 import { typesetCard } from "./typography";
 import { mountIcons } from "./icons";
 import { initThemeEditor } from "./theme-editor";
@@ -1216,6 +1217,7 @@ function renderCard(card: Card | undefined): void {
   const focused = sameView && cardEl.contains(document.activeElement)
     ? (document.activeElement as HTMLElement).dataset.testid : undefined;
   const scrollTop = sameView ? cardEl.querySelector(".card-scroll")?.scrollTop : 0;
+  disconnectHorizontalEdgeFades(cardEl);
   cardEl.replaceChildren();
   const position = state.filteredPosition();
   if (!handoff.take(cardEl, card, uiOf(card), position)) {
