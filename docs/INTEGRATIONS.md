@@ -981,7 +981,7 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
 - **共通トークン期間中の注意**：エージェントごとの個別トークン（U7）が導入されるまでの間は全エージェント共通の Bearer トークンを使用しているため、`agent` 名は呼び出し側の自己申告に基づきます。
 - **元に戻す手順（ロールバック）**：
   - 旧クライアントは `GET /api/inbox/health` や `/api/bots` の任意フィールド（`lastActiveAt` / `liveness`）を呼ばなくても従来どおり動作します。
-  - 記録済みの活動履歴をリセットしたい場合は、サーバー停止後に `<dataDir>/agent-activity.json` を削除して再起動してください（既存のカード・履歴・チャット登録には影響しません）。機能自体を戻す場合は本変更のコミットを `git revert` して `bun run build` を再実行すれば完全に元へ戻せます。
+  - 記録済みの活動履歴をリセットしたい場合は、サーバー停止後に `<dataDir>/agent-activity.json` を削除して再起動してください（既存のカード・履歴・チャット登録には影響しません）。なお、既存の未削除カード（`inbox.json`）や永続チャット登録（`inbox-channels.json`）があるエージェントは、再起動時にそれらの作成・最終 poll 時刻から初期値が補完されます。機能自体を戻す場合は本変更のコミットを `git revert` して `bun run build` を再実行すれば完全に元へ戻せます。
 
 ---
 

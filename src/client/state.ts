@@ -55,13 +55,23 @@ export class DeckState {
   errors: string[] = [];
   /** Server-reported epoch ms from the latest queue load/sync (0 when unset). */
   fetchedAt = 0;
+  /** Signed server-minus-client clock offset (ms) when skew >= 60s; 0 on synchronized clocks. */
+  clockOffsetMs = 0;
 
-  load(cards: Card[], bots: BotStatus[], mode: RunMode, errors: string[] = [], fetchedAt?: number): void {
+  private updateClock(fetchedAt?: number, localNow: number = Date.now()): void {
+    if (typeof fetchedAt === "number" && Number.isFinite(fetchedAt) && fetchedAt > 0) {
+      this.fetchedAt = fetchedAt;
+      const delta = fetchedAt - localNow;
+      this.clockOffsetMs = Math.abs(delta) >= 60_000 ? delta : 0;
+    }
+  }
+
+  load(cards: Card[], bots: BotStatus[], mode: RunMode, errors: string[] = [], fetchedAt?: number, localNow?: number): void {
     this.cards = cards.slice();
     this.bots = bots.slice();
     this.mode = mode;
     this.errors = errors;
-    if (typeof fetchedAt === "number" && Number.isFinite(fetchedAt) && fetchedAt > 0) this.fetchedAt = fetchedAt;
+    this.updateClock(fetchedAt, localNow);
     this.activeCardId = null;
     this.history = [];
     this.combo = 0;
@@ -83,6 +93,7 @@ export class DeckState {
     errors: string[] = [],
     pendingCardIds?: ReadonlySet<string>,
     fetchedAt?: number,
+    localNow?: number,
   ): { added: Card[]; removedIds: string[]; activeLeft: string | null } {
     const incoming = pendingCardIds?.size ? cards.filter((c) => !pendingCardIds.has(c.id)) : cards.slice();
     const before = new Set(this.cards.map((c) => c.id));
@@ -95,7 +106,7 @@ export class DeckState {
     this.bots = bots.slice();
     this.mode = mode;
     this.errors = errors;
-    if (typeof fetchedAt === "number" && Number.isFinite(fetchedAt) && fetchedAt > 0) this.fetchedAt = fetchedAt;
+    this.updateClock(fetchedAt, localNow);
     if (this.filterBot && !bots.some((b) => b.name === this.filterBot) && !incoming.some((c) => c.botName === this.filterBot)) this.filterBot = null;
     const vis = this.visible();
     const keep = activeBefore ?? this.activeCardId;

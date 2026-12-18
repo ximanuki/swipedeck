@@ -70,6 +70,9 @@ export function describeRelativeActivity(
   lastActiveAt: number,
   now: number = Date.now(),
 ): { unit: RelativeActivityUnit; count: number } {
+  if (typeof lastActiveAt !== "number" || !Number.isFinite(lastActiveAt) || lastActiveAt <= 0) {
+    return { unit: "just_now", count: 0 };
+  }
   const diffMs = Math.max(0, (Number.isFinite(now) ? now : Date.now()) - lastActiveAt);
   if (diffMs < 60_000) return { unit: "just_now", count: 0 };
   if (diffMs < 3_600_000) return { unit: "minutes", count: Math.floor(diffMs / 60_000) };

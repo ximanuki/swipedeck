@@ -674,7 +674,7 @@ export function initAgentDialog(d: DialogOptions) {
           : t("chat.activity");
     if (livenessEl && livenessText) {
       const bot = d.state.bots.find((b) => b.name === origin!.agent);
-      const live = formatAgentLiveness(bot, d.state.fetchedAt);
+      const live = formatAgentLiveness(bot, d.state.clockOffsetMs);
       if (live) {
         livenessEl.hidden = false;
         livenessEl.dataset.liveness = live.liveness;

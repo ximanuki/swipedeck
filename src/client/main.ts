@@ -1994,8 +1994,29 @@ const deepLinks = createDeepLinkRouter({
 });
 deepLinks.takeFromLocation(window.location, window.history, (path) => consumeTapMarker(path));
 
+let livenessTicker: number | null = null;
+function tickLivenessUi(): void {
+  if (document.visibilityState !== "visible") {
+    stopLivenessTicker();
+    return;
+  }
+  if (!loaded || !state.bots.some((b) => typeof b.lastActiveAt === "number" && b.lastActiveAt > 0)) return;
+  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary(), railPrefsUi.togglePin);
+  conversations.syncCount();
+  if (!settingsBackdrop.hidden) railPrefsUi.render();
+}
+function startLivenessTicker(): void {
+  if (livenessTicker !== null || document.visibilityState !== "visible") return;
+  livenessTicker = window.setInterval(tickLivenessUi, 60_000);
+}
+function stopLivenessTicker(): void {
+  if (livenessTicker === null) return;
+  window.clearInterval(livenessTicker);
+  livenessTicker = null;
+}
+
 bindLifecycle({
-  onPageHide: () => { fx.silenceVoice(); void undoQ.flushAll(); },
+  onPageHide: () => { stopLivenessTicker(); fx.silenceVoice(); void undoQ.flushAll(); },
   onOpenPath: (path) => void deepLinks.open(path),
   // The page's own arrival rules (sound, blink) run on the refreshed queue and unread summary.
   onArrival: () => {
@@ -2024,14 +2045,17 @@ bindLifecycle({
     countdown.start(state.current());
     if (!state.current() && loaded) void refreshSummary(true);
     void chatUnread.refresh();
+    startLivenessTicker();
   },
   onHidden: () => {
+    stopLivenessTicker();
     fx.silenceVoice();
     cancelActiveHold();
     if (!holdBackdrop.hidden) closeHold();
     countdown.stop();
   },
 });
+if (document.visibilityState === "visible") startLivenessTicker();
 
 // ---------------------------------------------------------------------------
 // Load: first fetch initializes the deck; later refreshes diff-merge (DeckState.sync)

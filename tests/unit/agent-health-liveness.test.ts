@@ -1,19 +1,12 @@
 // Unit tests for #421 U5: GET /api/inbox/health + AgentActivityTracker + liveness classification.
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { formatAgentLiveness, livenessReferenceNow } from "../../src/client/liveness";
+import { setLocale } from "../../src/client/i18n";
+import { DeckState } from "../../src/client/state";
 import {
   AGENT_ACTIVE_WINDOW_MS,
   classifyAgentLiveness,
@@ -81,6 +74,64 @@ describe("shared/agent-liveness classification & relative formatting", () => {
     expect(describeRelativeActivity(now - 25 * 60_000, now)).toEqual({ unit: "minutes", count: 25 });
     expect(describeRelativeActivity(now - 3_600_000, now)).toEqual({ unit: "hours", count: 1 });
     expect(describeRelativeActivity(now - 2 * 86_400_000, now)).toEqual({ unit: "days", count: 2 });
+    // Non-finite or non-positive inputs safely fall back to just_now (P2-2).
+    expect(describeRelativeActivity(Number.NaN, now)).toEqual({ unit: "just_now", count: 0 });
+    expect(describeRelativeActivity(Number.POSITIVE_INFINITY, now)).toEqual({ unit: "just_now", count: 0 });
+    expect(describeRelativeActivity(0, now)).toEqual({ unit: "just_now", count: 0 });
+    expect(describeRelativeActivity(-1000, now)).toEqual({ unit: "just_now", count: 0 });
+  });
+});
+
+describe("client liveness clockOffsetMs and 15-minute transition boundaries (P1-2)", () => {
+  test("never rewinds/freezes at 61s or 3h and transitions active -> idle past 15m", () => {
+    setLocale("ja");
+    const t0 = 1_766_000_000_000;
+    const state = new DeckState();
+    const bot: BotStatus = {
+      id: "inbox:Muse",
+      name: "Muse",
+      paused: false,
+      chats: 1,
+      needsYou: 0,
+      inProgress: 0,
+      led: "idle",
+      origin: "external",
+      lastActiveAt: t0,
+      liveness: "active", // Stale snapshot from /api/queue at t0
+    };
+    // Synchronized clock (skew = 0): clockOffsetMs must be 0.
+    state.load([], [bot], "live", [], t0, t0);
+    expect(state.clockOffsetMs).toBe(0);
+
+    expect(formatAgentLiveness(bot, state.clockOffsetMs, t0 + 55_000)).toEqual({
+      liveness: "active",
+      text: "最終活動: たった今",
+    });
+    // 61s after fetch: must advance to 1分前 (not rewind to たった今).
+    expect(formatAgentLiveness(bot, state.clockOffsetMs, t0 + 61_000)).toEqual({
+      liveness: "active",
+      text: "最終活動: 1分前",
+    });
+    // 15m20s after lastActiveAt: must re-classify as idle even though bot.liveness was "active".
+    expect(formatAgentLiveness(bot, state.clockOffsetMs, t0 + 15 * 60_000 + 20_000)).toEqual({
+      liveness: "idle",
+      text: "しばらく動きなし・15分前",
+    });
+    // 3h after lastActiveAt: monotonically advances to 3時間前.
+    expect(formatAgentLiveness(bot, state.clockOffsetMs, t0 + 3 * 3_600_000)).toEqual({
+      liveness: "idle",
+      text: "しばらく動きなし・3時間前",
+    });
+
+    // Shifted server clock (+25m ahead of local): offset preserves server timeline monotonically.
+    const serverT0 = t0 + 25 * 60_000;
+    state.sync([], [bot], "live", [], undefined, serverT0, t0);
+    expect(state.clockOffsetMs).toBe(25 * 60_000);
+    expect(livenessReferenceNow(state.clockOffsetMs, t0 + 2 * 60_000)).toBe(serverT0 + 2 * 60_000);
+    expect(formatAgentLiveness(bot, state.clockOffsetMs, t0 + 2 * 60_000)).toEqual({
+      liveness: "idle",
+      text: "しばらく動きなし・27分前",
+    });
   });
 });
 
@@ -243,6 +294,99 @@ describe("AgentActivityTracker persistence, throttling, security & resilience", 
     expect(merged[0]?.lastActiveAt).toBe(5000);
     expect(merged[0]?.liveness).toBe("active");
   });
+
+  test("handles 161-256 max-length 64-char Japanese agent names without exceeding cap or breaking 60s throttle (P1-3)", () => {
+    const dir = makeTmp();
+    const storePath = join(dir, "agent-activity.json");
+    let fakeNow = 1_766_000_000_000;
+    const logs: string[] = [];
+    const tracker = new AgentActivityTracker({
+      path: storePath,
+      now: () => fakeNow,
+      flushIntervalMs: AGENT_ACTIVITY_FLUSH_INTERVAL_MS,
+      log: (m) => logs.push(m),
+    });
+
+    // 256 valid 64-char Japanese names (UTF-8 ~192 bytes each -> ~110 KiB JSON, well within 256 KiB cap)
+    const prefix = "あ".repeat(60);
+    for (let i = 0; i < 256; i++) {
+      const name = `${prefix}${String(i).padStart(4, "0")}`;
+      expect(tracker.touch(name)).toBe(true);
+    }
+    expect(existsSync(storePath)).toBe(false);
+
+    // Advance 60s -> flushes atomically with 0600 permissions, zero cap errors.
+    fakeNow += 60_000;
+    expect(tracker.touch("Muse")).toBe(true);
+    expect(existsSync(storePath)).toBe(true);
+    expect(statSync(storePath).mode & 0o777).toBe(0o600);
+    expect(tracker.hasPendingFlush).toBe(false);
+    expect(logs).toEqual([]);
+
+    // 5 touches at 1s intervals stay throttled (zero extra writes/logs).
+    for (let i = 0; i < 5; i++) {
+      fakeNow += 1_000;
+      expect(tracker.touch("Muse")).toBe(true);
+    }
+    expect(tracker.hasPendingFlush).toBe(true);
+    expect(logs).toEqual([]);
+    tracker.dispose();
+    expect(tracker.hasPendingFlush).toBe(false);
+
+    // Reload recovers all entries cleanly.
+    const reloaded = new AgentActivityTracker({ path: storePath, now: () => fakeNow });
+    expect(reloaded.snapshot().length).toBe(256);
+    expect(reloaded.lastActiveAt("Muse")).toBe(fakeNow);
+    reloaded.dispose();
+  });
+
+  test("preserves 60s throttle on disk write errors and ignores touch() after dispose()", () => {
+    const dir = makeTmp();
+    // Point storePath inside a file (non-directory) so writeFileAtomic throws reliably.
+    const blocker = join(dir, "not-a-dir");
+    writeFileSync(blocker, "x", { mode: 0o600 });
+    const badPath = join(blocker, "agent-activity.json");
+    let fakeNow = 1_766_000_000_000;
+    const logs: string[] = [];
+    const tracker = new AgentActivityTracker({
+      path: badPath,
+      now: () => fakeNow,
+      flushIntervalMs: 60_000,
+      log: (m) => logs.push(m),
+    });
+
+    tracker.touch("Muse");
+    fakeNow += 60_000;
+    tracker.touch("Muse"); // Triggers 1 failed flush attempt
+    expect(logs.length).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      fakeNow += 1_000;
+      tracker.touch("Muse"); // Must stay throttled (no log storm)
+    }
+    expect(logs.length).toBe(1);
+
+    tracker.dispose();
+    expect(tracker.touch("AfterDispose")).toBe(false);
+  });
+
+  test("clamps future timestamps (> now + 60s) on both load() and touch() (P2-2)", () => {
+    const dir = makeTmp();
+    const storePath = join(dir, "agent-activity.json");
+    const now = 1_766_000_000_000;
+    const farFuture = now + 60 * 60_000; // +1 hour in the future
+    writeFileSync(
+      storePath,
+      JSON.stringify({ v: 1, agents: { clockbot: { name: "ClockBot", lastActiveAt: farFuture } } }),
+      { mode: 0o600 },
+    );
+
+    const tracker = new AgentActivityTracker({ path: storePath, now: () => now });
+    expect(tracker.lastActiveAt("ClockBot")).toBe(now);
+    // Touching with a far-future explicit timestamp also clamps back to now.
+    tracker.touch("SkewBot", farFuture);
+    expect(tracker.lastActiveAt("SkewBot")).toBe(now);
+    tracker.dispose();
+  });
 });
 
 describe("GET /api/inbox/health, activity recording, /api/bots, and GET /api/health non-regression", () => {
@@ -366,6 +510,14 @@ describe("GET /api/inbox/health, activity recording, /api/bots, and GET /api/hea
     );
     expect(listRes.status).toBe(200);
 
+    // Substring filter matching an existing ask ("Bot" -> "Grok Bot") must NOT record phantom "Bot" (P2-1).
+    const subMatchRes = await app.fetch(
+      new Request(`${ORIGIN}/api/inbox/asks?status=all&agent=Mus`, {
+        headers: { host: HOST, authorization: `Bearer ${secret}` },
+      }),
+    );
+    expect(subMatchRes.status).toBe(200);
+
     // 4. Query GET /api/inbox/health
     const healthRes = await app.fetch(
       new Request(`${ORIGIN}/api/inbox/health`, {
@@ -383,6 +535,7 @@ describe("GET /api/inbox/health, activity recording, /api/bots, and GET /api/hea
     expect(health.serverTime).toBe(fakeNow);
     expect(health.activeThresholdMs).toBe(AGENT_ACTIVE_WINDOW_MS);
     expect(health.webhooks).toEqual({ configured: 0, failing: 0 });
+    expect(health.agents.some((a) => a.agent === "Mus")).toBe(false);
     expect(health.agents.map((a) => [a.agent, a.liveness])).toEqual([
       ["TenTen", "active"],
       ["Grok Bot", "idle"],
@@ -466,5 +619,75 @@ describe("GET /api/inbox/health, activity recording, /api/bots, and GET /api/hea
     expect(afterRestart.agents.find((a) => a.agent === "Muse")?.liveness).toBe("active");
     expect(afterRestart.agents.find((a) => a.agent === "Grok Bot")?.liveness).toBe("idle");
     restarted.agentActivity.dispose();
+  });
+
+  test("flushes agent-activity.json on SIGTERM in default server config without webPush or lexiconSync (P1-1)", async () => {
+    const dir = makeTmp("sd-u5-sigterm-");
+    const secret = "tok_" + randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
+    const serverEntry = resolve(import.meta.dir, "../../src/server/index.ts");
+    const proc = Bun.spawn([process.execPath, serverEntry], {
+      env: {
+        ...process.env,
+        SWIPEDECK_DATA_DIR: dir,
+        SWIPEDECK_HOST: "127.0.0.1",
+        SWIPEDECK_PORT: "0",
+        SWIPEDECK_PROVIDERS: "inbox",
+        SWIPEDECK_INBOX_TOKEN: secret,
+        SWIPEDECK_WEB_PUSH_SUBJECT: "",
+        SWIPEDECK_LEXICON_SYNC: "0",
+        SWIPEDECK_DEMO: "0",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    // Read stdout until listening port appears.
+    const reader = proc.stdout.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let baseUrl = "";
+    const deadline = Date.now() + 10_000;
+    try {
+      while (Date.now() < deadline && !baseUrl) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const m = /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(buf);
+        if (m) baseUrl = m[1]!;
+      }
+      expect(baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+
+      const authHeaders = { authorization: `Bearer ${secret}` };
+      const r1 = await fetch(`${baseUrl}/api/inbox/asks?status=all&agent=SigtermBot`, { headers: authHeaders });
+      expect(r1.status).toBe(200);
+      const r2 = await fetch(`${baseUrl}/api/inbox/health`, { headers: authHeaders });
+      expect(r2.status).toBe(200);
+      const h = (await r2.json()) as InboxHealthResponse;
+      expect(h.agents.some((a) => a.agent === "SigtermBot")).toBe(true);
+
+      // File should not exist yet (60s throttle); SIGTERM must flush it atomically.
+      const activityFile = join(dir, "agent-activity.json");
+      expect(existsSync(activityFile)).toBe(false);
+
+      proc.kill("SIGTERM");
+      await proc.exited;
+
+      expect(existsSync(activityFile)).toBe(true);
+      expect(statSync(activityFile).mode & 0o777).toBe(0o600);
+      const saved = JSON.parse(readFileSync(activityFile, "utf8")) as {
+        v: number;
+        agents: Record<string, { name: string; lastActiveAt: number }>;
+      };
+      expect(saved.v).toBe(1);
+      expect(saved.agents["sigtermbot"]?.name).toBe("SigtermBot");
+      expect(saved.agents["sigtermbot"]?.lastActiveAt).toBeGreaterThan(0);
+    } finally {
+      reader.releaseLock();
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        /* already exited */
+      }
+    }
   });
 });

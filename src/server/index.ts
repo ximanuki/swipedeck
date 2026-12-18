@@ -1228,7 +1228,7 @@ export function createApp(opts: AppOptions = {}): App {
         signal: req.signal,
         onWait: (ms) => server?.timeout?.(req, Math.ceil(ms / 1000) + 5),
       });
-      if (raw.action === "poll" && typeof raw.agent === "string") agentActivity.touch(raw.agent);
+      if (!req.signal.aborted && raw.action === "poll" && typeof raw.agent === "string") agentActivity.touch(raw.agent);
       if (raw.action === "reply") chatUnreadChanged("inbox_reply");
       return json(result);
     }
@@ -1359,7 +1359,7 @@ export function createApp(opts: AppOptions = {}): App {
           const norm = normalizeAgentKey(trimmedAgent);
           const exactAsk = asks.find((a) => normalizeAgentKey(a.agent) === norm);
           if (exactAsk) agentActivity.touch(exactAsk.agent);
-          else if (isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
+          else if (asks.length === 0 && isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
         }
         return json({ ok: true, asks });
       }
@@ -1383,7 +1383,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (existing) agentActivity.touch(existing.agent);
       const r = await box.waitForResolution(id, timeoutMs, req.signal);
       if (!r) return fail(404, "not_found", "unknown ask id");
-      agentActivity.touch(r.ask.agent);
+      if (!req.signal.aborted) agentActivity.touch(r.ask.agent);
       return json(r);
     }
     if (method === "GET") {
@@ -2019,7 +2019,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
       },
     });
   }
-  if (app.webPush || app.lexiconSync.getStatus().enabled) {
+  if (app.webPush || app.lexiconSync.getStatus().enabled || app.agentActivity.path !== null) {
     // Bun exposes stop() and Symbol.dispose, with no close event.
     const stop = server.stop.bind(server);
     const dispose = server[Symbol.dispose].bind(server);

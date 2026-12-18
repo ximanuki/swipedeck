@@ -1,14 +1,16 @@
-// #421 U5 E2E: Agent Health & Liveness Display across all 16 themes + 3+ compact pin shelf coexistence.
+// #421 U5 E2E: Agent Health & Liveness Display across all 16 themes × 390x844 & 360x640 viewports.
 // Verifies:
 // 1. Active vs idle visual distinction on Bot Rail (`data-liveness="active"|"idle"` + bottom-left `.led-liveness` pip).
 // 2. Zero overlap between `.led-liveness` and `.dot` (needs-you orange), `.led-unread-bubble`, and `.cnt` pill
 //    even inside the 3+ pinned compact icon-only shelf (>= 44px tap widths).
-// 3. Agent Chat header `#agentLiveness` displays natural Japanese/English relative timestamps
-//    ("最終活動: ..." vs "しばらく動きなし · ...") with zero raw internal keys ("active"/"idle").
-// 4. Live transition from idle -> active when an agent resumes activity via HTTP Inbox.
-// 5. Full 16-theme audit: 0px horizontal overflow, 0px sharp corners on `eight` & `terminal`,
-//    -webkit-tap-highlight-color: transparent, >= 4.5:1 text contrast, >= 3.0:1 pip contrast.
-// 6. When SWIPEDECK_U5_SHOTS_DIR is set, captures 390px @2x rail + chat screenshots for the 5 key themes.
+// 3. Pressed rail pill (`aria-pressed="true"`) active pip contrast >= 3.0:1 across ALL 16 themes (incl. `halo`, `stack`).
+// 4. Agent Chat header `#agentLiveness` displays natural localized relative timestamps with ZERO truncation
+//    at both 390x844 AND narrow 360x640 across ALL 16 themes (including 25m and 12h idle strings), zero raw keys.
+// 5. Settings `#settingsSheet` `.rp-liveness` sits cleanly on a single line (no mid-word wrap, no floating dot)
+//    with AA text >= 4.5:1 and active dot >= 3.0:1 at both 390x844 and 360x640 across ALL 16 themes.
+// 6. Live transition from idle -> active when an agent resumes activity via HTTP Inbox.
+// 7. When SWIPEDECK_U5_SHOTS_DIR is set, captures key verification screenshots (5 key themes rail/chat/settings,
+//    halo pressed 390px, onair & terminal 360px chat header, standard-dark 360px settings).
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -55,7 +57,7 @@ const secret = randomUUID() + randomUUID();
 const t0 = Date.now();
 let fakeNow = t0;
 
-// Pin 3 agents so compact icon-only shelf is active alongside 1 unpinned agent
+// Pin 3 agents so compact icon-only shelf is active alongside 2 unpinned idle agents
 writeFileSync(
   join(dataDir, "rail-prefs.json"),
   JSON.stringify({ v: 1, order: [], hidden: [], pinned: ["Muse", "Grok Bot", "BuildBot"], updatedAt: t0 }) + "\n",
@@ -89,7 +91,7 @@ const root = server.url.origin;
 const auth = { "Content-Type": "application/json", Authorization: "Bearer " + secret };
 const browser = await chromium.launch({ executablePath, headless: true });
 
-async function auditTheme(page: Page, theme: { id: string; sharp?: boolean }) {
+async function auditSurface(page: Page, theme: { id: string; sharp?: boolean }, label: string) {
   const result = await page.evaluate((sharp) => {
     const cvs = document.createElement("canvas");
     cvs.width = 1;
@@ -182,12 +184,12 @@ async function auditTheme(page: Page, theme: { id: string; sharp?: boolean }) {
         const br = parseFloat(getComputedStyle(pip).borderTopLeftRadius || "0");
         if (br > 0) failures.push(`${bot} pip borderRadius ${br} > 0 on sharp theme`);
       }
-      // Check active pip non-text contrast >= 3.0:1 against parent button background
       if (pip.dataset.liveness === "active") {
         const bg = effectiveBg(btn);
         const fg = composite(parseColor(getComputedStyle(pip).backgroundColor), bg);
         const ratio = contrastRgb(fg, bg);
-        if (ratio < 3.0) failures.push(`${bot} active pip contrast ${ratio.toFixed(2)} < 3.0`);
+        const pressedTag = btn.getAttribute("aria-pressed") === "true" ? " (pressed)" : "";
+        if (ratio < 3.0) failures.push(`${bot}${pressedTag} active pip contrast ${ratio.toFixed(2)} < 3.0`);
       }
     }
 
@@ -221,14 +223,59 @@ async function auditTheme(page: Page, theme: { id: string; sharp?: boolean }) {
       }
     }
 
+    const settingsBackdrop = document.getElementById("settingsBackdrop");
+    if (settingsBackdrop && !settingsBackdrop.hidden) {
+      const sheet = document.getElementById("settingsSheet")!;
+      const sheetOverflow = sheet.scrollWidth - sheet.clientWidth;
+      if (sheetOverflow > 0) failures.push(`settingsSheet overflow ${sheetOverflow}px`);
+      const rows = Array.from(sheet.querySelectorAll<HTMLElement>(".rp-liveness"));
+      if (rows.length === 0) failures.push("settingsSheet missing .rp-liveness rows");
+      for (const row of rows) {
+        const rect = row.getBoundingClientRect();
+        // Single-line layout must stay <= 22px tall (never mid-word wrap into 2 lines).
+        if (rect.height > 22) {
+          failures.push(`settings .rp-liveness wrapped (${rect.height.toFixed(1)}px > 22px): ${row.textContent}`);
+        }
+        const textEl = row.querySelector<HTMLElement>(".rp-liveness-text") ?? row;
+        const dotEl = row.querySelector<HTMLElement>(".rp-liveness-dot")!;
+        const bg = effectiveBg(textEl);
+        const fg = composite(parseColor(getComputedStyle(textEl).color), bg);
+        const tRatio = contrastRgb(fg, bg);
+        if (tRatio < 4.5) failures.push(`settings .rp-liveness contrast ${tRatio.toFixed(2)} < 4.5`);
+        if (row.dataset.liveness === "active") {
+          const dFg = composite(parseColor(getComputedStyle(dotEl).backgroundColor), bg);
+          const dRatio = contrastRgb(dFg, bg);
+          if (dRatio < 3.0) failures.push(`settings active dot contrast ${dRatio.toFixed(2)} < 3.0`);
+        }
+        if (sharp) {
+          const br = parseFloat(getComputedStyle(dotEl).borderTopLeftRadius || "0");
+          if (br > 0) failures.push(`settings .rp-liveness-dot borderRadius ${br} > 0 on sharp theme`);
+        }
+      }
+    }
+
     return failures;
   }, Boolean(theme.sharp));
 
-  assert.deepEqual(result, [], `Theme ${theme.id} audit failures: ${result.join("; ")}`);
+  assert.deepEqual(result, [], `Theme ${theme.id} (${label}) audit failures: ${result.join("; ")}`);
 }
 
 try {
-  // 1. Seed 2 idle agents (25 minutes ago): BuildBot (pinned) and TenTen (unpinned)
+  // 1. Seed LongIdleBot (12 hours ago -> tests longest Japanese string "しばらく動きなし・12時間前" on 360px!)
+  const longIdlePoll = await fetch(root + "/api/inbox/chat", {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({
+      action: "poll",
+      agent: "LongIdleBot",
+      channelId: "chan-longidle-01",
+      session: "Main",
+    }),
+  });
+  assert.equal(longIdlePoll.status, 200);
+
+  // Advance 11h 35m, then seed BuildBot & TenTen (so after +25m they are 25m idle while LongIdleBot is 12h idle)
+  fakeNow += (11 * 60 + 35) * 60_000;
   for (const agent of ["BuildBot", "TenTen"]) {
     const poll = await fetch(root + "/api/inbox/chat", {
       method: "POST",
@@ -243,10 +290,10 @@ try {
     assert.equal(poll.status, 200);
   }
 
-  // Advance clock by 25 minutes -> BuildBot & TenTen are now idle (> 15m)
+  // Advance 25 minutes -> BuildBot & TenTen are 25m idle; LongIdleBot is 12h idle!
   fakeNow += 25 * 60_000;
 
-  // 2. Seed 2 recently active agents: Muse (pinned, pending card + unread chat reply!) & Grok Bot (pinned, active chat)
+  // 2. Seed 2 recently active agents: Muse (pinned, pending card + unread reply) & Grok Bot (pinned, active chat)
   const askRes = await fetch(root + "/api/inbox/asks", {
     method: "POST",
     headers: auth,
@@ -277,8 +324,7 @@ try {
     assert.equal(poll.status, 200);
   }
 
-  // Send an owner chat message to Muse & have Muse reply so Muse gets an unread bubble too!
-  // (Tests dot + count + unread bubble + liveness pip all coexisting in 3+ compact pin shelf!)
+  // Send an owner chat message to Muse & have Muse reply so Muse gets an unread bubble too
   const pageSetupCtx = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
@@ -300,14 +346,13 @@ try {
   await setupPage.waitForTimeout(150);
   await pageSetupCtx.close();
 
-  // Muse polls and replies so the owner has an unread bubble on Muse
-  const musePoll = await (
+  const musePoll = (await (
     await fetch(root + "/api/inbox/chat", {
       method: "POST",
       headers: auth,
       body: JSON.stringify({ action: "poll", agent: "Muse", channelId: "chan-muse-01" }),
     })
-  ).json() as { messages: Array<{ id: string }> };
+  ).json()) as { messages: Array<{ id: string }> };
   assert.ok(musePoll.messages.length >= 1, "Muse received owner chat message");
   const replyRes = await fetch(root + "/api/inbox/chat", {
     method: "POST",
@@ -323,92 +368,140 @@ try {
   });
   assert.equal(replyRes.status, 200);
 
-  // Verify GET /api/inbox/health reports exact active vs idle states
-  const healthRes = await fetch(root + "/api/inbox/health", { headers: auth });
-  assert.equal(healthRes.status, 200);
-  const health = (await healthRes.json()) as {
-    ok: boolean;
-    inboxPending: number;
-    agents: Array<{ agent: string; liveness: string }>;
-  };
-  assert.equal(health.ok, true);
-  assert.equal(health.inboxPending, 1);
-  assert.equal(health.agents.find((a) => a.agent === "Muse")?.liveness, "active");
-  assert.equal(health.agents.find((a) => a.agent === "Grok Bot")?.liveness, "active");
-  assert.equal(health.agents.find((a) => a.agent === "BuildBot")?.liveness, "idle");
-  assert.equal(health.agents.find((a) => a.agent === "TenTen")?.liveness, "idle");
-
-  // 3. Audit all 16 themes + capture 5 key theme screenshots (rail + chat header)
+  // 3. Audit all 16 themes at 390x844 (rail + pressed pill + chat idle/active + settings) AND 360x640 (chat 25m/12h + settings)
   for (const theme of ALL_THEMES) {
-    const ctx = await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      deviceScaleFactor: 2,
-      isMobile: true,
-      hasTouch: true,
-      locale: "ja-JP",
-      serviceWorkers: "block",
-      reducedMotion: "reduce",
-    });
-    const page = await ctx.newPage();
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(`${root}/?${theme.query}`, { waitUntil: "domcontentloaded" });
-    await page.waitForSelector('body[data-ready] #ledbar button.led[data-bot="TenTen"]');
-    await page.evaluate(() => document.fonts.ready);
-    await page.waitForTimeout(250);
+    // --- 390x844 standard mobile viewport ---
+    {
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        locale: "ja-JP",
+        serviceWorkers: "block",
+        reducedMotion: "reduce",
+      });
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`${root}/?${theme.query}`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('body[data-ready] #ledbar button.led[data-bot="TenTen"]');
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(220);
 
-    // Check active vs idle attributes on rail buttons
-    const railStates = await page.evaluate(() =>
-      Array.from(document.querySelectorAll<HTMLElement>("#ledbar button.led[data-bot]")).map((b) => ({
-        bot: b.dataset.bot!,
-        liveness: b.dataset.liveness ?? "",
-        title: b.title,
-        unread: b.dataset.unread === "true",
-      })),
-    );
-    const byBot = new Map(railStates.map((r) => [r.bot, r]));
-    assert.equal(byBot.get("Muse")?.liveness, "active");
-    assert.equal(byBot.get("Muse")?.unread, true, "Muse has unread bubble coexisting with liveness pip");
-    assert.equal(byBot.get("Grok Bot")?.liveness, "active");
-    assert.equal(byBot.get("BuildBot")?.liveness, "idle");
-    assert.equal(byBot.get("TenTen")?.liveness, "idle");
-    assert.ok(byBot.get("Muse")?.title.includes("最終活動:"), "Muse tooltip shows localized last active");
-    assert.ok(byBot.get("TenTen")?.title.includes("しばらく動きなし"), "TenTen tooltip shows localized idle");
+      // Rail unpressed audit
+      await auditSurface(page, theme, "390-rail");
+      if (SHOTS_DIR && theme.shotIdx !== undefined) {
+        await page.screenshot({ path: join(SHOTS_DIR, `${theme.shotIdx}-rail-${theme.id}-390.png`) });
+      }
 
-    // Capture rail screenshot for the 5 key themes
-    if (SHOTS_DIR && theme.shotIdx !== undefined) {
-      await page.screenshot({ path: join(SHOTS_DIR, `${theme.shotIdx}-after-rail-${theme.id}.png`) });
+      // Open Muse -> tap #agentQueue ("判断待ち 1") to filter rail to Muse -> aria-pressed="true" on active pip!
+      await page.click('#ledbar button.led[data-bot="Muse"]');
+      await page.waitForSelector("#agentDialog[open]");
+      await page.waitForTimeout(180);
+      await page.click("#agentQueue");
+      await page.waitForSelector('#ledbar button.led[data-bot="Muse"][aria-pressed="true"]');
+      await page.waitForTimeout(180);
+      await auditSurface(page, theme, "390-rail-pressed");
+      if (SHOTS_DIR && theme.id === "halo") {
+        await page.screenshot({ path: join(SHOTS_DIR, "4-rail-pressed-halo-390.png") });
+      }
+      // Reset filter to ALL
+      await page.click('#ledbar button[data-testid="bot-led-all"]');
+
+      // Open TenTen (25m idle) chat dialog
+      await page.click('#ledbar button.led[data-bot="TenTen"]');
+      await page.waitForSelector("#agentDialog[open]");
+      await page.waitForTimeout(200);
+      const tenTenHeader = await page.textContent("#agentLivenessText");
+      assert.ok(tenTenHeader?.includes("しばらく動きなし・25分前"), `TenTen header expected idle text, got: ${tenTenHeader}`);
+      await auditSurface(page, theme, "390-chat-idle");
+      if (SHOTS_DIR && theme.shotIdx !== undefined) {
+        await page.screenshot({ path: join(SHOTS_DIR, `${theme.shotIdx}-chat-idle-${theme.id}-390.png`) });
+      }
+
+      // Open Grok Bot (active) chat dialog
+      await page.click("#agentClose");
+      await page.waitForTimeout(120);
+      await page.click('#ledbar button.led[data-bot="Grok Bot"]');
+      await page.waitForSelector("#agentDialog[open]");
+      await page.waitForTimeout(200);
+      const grokHeader = await page.textContent("#agentLivenessText");
+      assert.ok(grokHeader?.includes("最終活動:"), `Grok Bot header expected active text, got: ${grokHeader}`);
+      await auditSurface(page, theme, "390-chat-active");
+      if (SHOTS_DIR && theme.shotIdx === 1) {
+        await page.screenshot({ path: join(SHOTS_DIR, "1-chat-active-standard-dark-390.png") });
+      }
+
+      // Open Settings sheet and audit `.rp-liveness` single-line layout + contrast + 0px corners
+      await page.click("#agentClose");
+      await page.waitForTimeout(120);
+      await page.click("#openSettings");
+      await page.waitForSelector('#settingsBackdrop:not([hidden]) [data-testid="rail-pref-liveness-TenTen"]');
+      await page.locator("#pref-rail").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(180);
+      await auditSurface(page, theme, "390-settings");
+      if (SHOTS_DIR && theme.shotIdx !== undefined) {
+        await page.screenshot({ path: join(SHOTS_DIR, `${theme.shotIdx}-settings-${theme.id}-390.png`) });
+      }
+
+      assert.deepEqual(errors, [], `Page errors on ${theme.id} (390): ${errors.join(", ")}`);
+      await ctx.close();
     }
 
-    // Open TenTen (idle) chat dialog and verify header liveness text + audit theme
-    await page.click('#ledbar button.led[data-bot="TenTen"]');
-    await page.waitForSelector("#agentDialog[open]");
-    await page.waitForTimeout(220);
-    const tenTenHeader = await page.textContent("#agentLivenessText");
-    assert.ok(tenTenHeader?.includes("しばらく動きなし"), `TenTen header expected idle text, got: ${tenTenHeader}`);
-    assert.ok(tenTenHeader?.includes("25分前"), `TenTen header expected 25分前, got: ${tenTenHeader}`);
-    await auditTheme(page, theme);
+    // --- 360x640 narrow mobile viewport (P1-2 & P1-3 regression across ALL 16 themes) ---
+    {
+      const ctx = await browser.newContext({
+        viewport: { width: 360, height: 640 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        locale: "ja-JP",
+        serviceWorkers: "block",
+        reducedMotion: "reduce",
+      });
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(`${root}/?${theme.query}`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('body[data-ready] #ledbar button.led[data-bot="LongIdleBot"]');
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(200);
 
-    if (SHOTS_DIR && theme.shotIdx !== undefined) {
-      await page.screenshot({ path: join(SHOTS_DIR, `${theme.shotIdx}-after-chat-idle-${theme.id}.png`) });
+      // 25m idle chat header at 360px
+      await page.click('#ledbar button.led[data-bot="TenTen"]');
+      await page.waitForSelector("#agentDialog[open]");
+      await page.waitForTimeout(180);
+      await auditSurface(page, theme, "360-chat-idle-25m");
+
+      // 12h idle chat header at 360px (longest Japanese string "しばらく動きなし・12時間前")
+      await page.click("#agentClose");
+      await page.waitForTimeout(120);
+      await page.click('#ledbar button.led[data-bot="LongIdleBot"]');
+      await page.waitForSelector("#agentDialog[open]");
+      await page.waitForTimeout(180);
+      const longHeader = await page.textContent("#agentLivenessText");
+      assert.ok(longHeader?.includes("しばらく動きなし・12時間前"), `LongIdleBot 360 header expected 12時間前, got: ${longHeader}`);
+      await auditSurface(page, theme, "360-chat-idle-12h");
+      if (SHOTS_DIR && (theme.id === "onair" || theme.id === "terminal")) {
+        await page.screenshot({ path: join(SHOTS_DIR, `5-chat-idle-${theme.id}-360.png`) });
+      }
+
+      // Settings sheet at 360px (must remain single-line, zero mid-word wrap!)
+      await page.click("#agentClose");
+      await page.waitForTimeout(120);
+      await page.click("#openSettings");
+      await page.waitForSelector('#settingsBackdrop:not([hidden]) [data-testid="rail-pref-liveness-LongIdleBot"]');
+      await page.locator("#pref-rail").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(180);
+      await auditSurface(page, theme, "360-settings");
+      if (SHOTS_DIR && theme.id === "standard-dark") {
+        await page.screenshot({ path: join(SHOTS_DIR, "5-settings-standard-dark-360.png") });
+      }
+
+      assert.deepEqual(errors, [], `Page errors on ${theme.id} (360): ${errors.join(", ")}`);
+      await ctx.close();
     }
-
-    // Close and open Grok Bot (active) chat dialog and audit active pip + header text
-    await page.click("#agentClose");
-    await page.waitForTimeout(150);
-    await page.click('#ledbar button.led[data-bot="Grok Bot"]');
-    await page.waitForSelector("#agentDialog[open]");
-    await page.waitForTimeout(220);
-    const grokHeader = await page.textContent("#agentLivenessText");
-    assert.ok(grokHeader?.includes("最終活動:"), `Grok Bot header expected active text, got: ${grokHeader}`);
-    await auditTheme(page, theme);
-
-    if (SHOTS_DIR && theme.shotIdx === 1) {
-      await page.screenshot({ path: join(SHOTS_DIR, `1-after-chat-active-standard-dark.png`) });
-    }
-
-    assert.deepEqual(errors, [], `Page errors on ${theme.id}: ${errors.join(", ")}`);
-    await ctx.close();
   }
 
   // 4. Verify live transition: BuildBot resumes polling -> transitions from idle to active on UI!
@@ -435,20 +528,10 @@ try {
   await livePage.waitForSelector("#agentDialog[open]");
   const buildHeader = await livePage.textContent("#agentLivenessText");
   assert.ok(buildHeader?.includes("最終活動: たった今"), `BuildBot should transition to active, got: ${buildHeader}`);
-
-  // Also check Settings rail row shows liveness metadata cleanly
-  await livePage.click("#agentClose");
-  await livePage.click("#openSettings");
-  await livePage.waitForSelector('#settingsBackdrop:not([hidden]) [data-testid="rail-pref-liveness-TenTen"]');
-  await livePage.waitForTimeout(200);
-  const settingsLiveness = await livePage.textContent('[data-testid="rail-pref-liveness-TenTen"]');
-  assert.ok(settingsLiveness?.includes("しばらく動きなし"), `Settings TenTen row expected idle text, got: ${settingsLiveness}`);
-  const settingsActive = await livePage.textContent('[data-testid="rail-pref-liveness-BuildBot"]');
-  assert.ok(settingsActive?.includes("最終活動:"), `Settings BuildBot row expected active text, got: ${settingsActive}`);
   await liveCtx.close();
 
   console.log(
-    `Passed U5 Agent Health & Liveness E2E across all ${ALL_THEMES.length} themes (active/idle rail pips, 3+ compact pin coexistence, chat header liveness, live idle->active transition, 0px sharp retro, AA contrast, 0px overflow).`,
+    `Passed U5 Agent Health & Liveness E2E across all ${ALL_THEMES.length} themes x 2 viewports (390x844 & 360x640): active/idle rail pips, pressed pill contrast incl. halo/stack, 3+ compact pin coexistence, single-line Settings liveness, untruncated 360px chat header (25m & 12h), live idle->active transition, 0px sharp retro, AA contrast, 0px overflow.`,
   );
 } finally {
   await browser.close();

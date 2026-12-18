@@ -10,16 +10,14 @@ import type { BotStatus } from "../shared/types";
 import { t } from "./i18n";
 
 /**
- * Picks a consistent "now" reference for relative activity labels: uses wall-clock time during
- * normal browsing, or the server's `fetchedAt` when the server clock differs by >= 60 s (e.g.
- * deterministic fake-clock tests or skewed client devices).
+ * Returns the monotonically advancing reference clock (in epoch ms) adjusted by `clockOffsetMs`
+ * (server-minus-client skew computed when `/api/queue` arrived; 0 on synchronized clocks).
+ * Because this adds a fixed offset to `localNow`, elapsed time never rewinds or freezes.
  */
-export function livenessReferenceNow(fetchedAt?: number): number {
-  const localNow = Date.now();
-  if (typeof fetchedAt === "number" && Number.isFinite(fetchedAt) && fetchedAt > 0) {
-    if (Math.abs(localNow - fetchedAt) >= 60_000) return fetchedAt;
-  }
-  return localNow;
+export function livenessReferenceNow(clockOffsetMs = 0, localNow: number = Date.now()): number {
+  const base = typeof localNow === "number" && Number.isFinite(localNow) ? localNow : Date.now();
+  const offset = typeof clockOffsetMs === "number" && Number.isFinite(clockOffsetMs) ? clockOffsetMs : 0;
+  return base + offset;
 }
 
 export function formatRelativeActivityTime(lastActiveAt: number, now: number): string {
@@ -43,13 +41,16 @@ export interface FormattedAgentLiveness {
 
 export function formatAgentLiveness(
   bot: Pick<BotStatus, "lastActiveAt" | "liveness"> | null | undefined,
-  fetchedAt?: number,
+  clockOffsetMs = 0,
+  localNow: number = Date.now(),
 ): FormattedAgentLiveness | null {
   if (!bot) return null;
-  const now = livenessReferenceNow(fetchedAt);
-  const liveness = bot.liveness ?? classifyAgentLiveness(bot.lastActiveAt, now);
-  if (!liveness) return null;
+  const now = livenessReferenceNow(clockOffsetMs, localNow);
   const hasTs = typeof bot.lastActiveAt === "number" && Number.isFinite(bot.lastActiveAt) && bot.lastActiveAt > 0;
+  // Always re-evaluate against current reference time when `lastActiveAt` is present so an open
+  // view transitions naturally from "active" to "idle" across the 15-minute threshold.
+  const liveness = hasTs ? classifyAgentLiveness(bot.lastActiveAt, now) : bot.liveness;
+  if (!liveness) return null;
   if (hasTs) {
     const time = formatRelativeActivityTime(bot.lastActiveAt!, now);
     return {

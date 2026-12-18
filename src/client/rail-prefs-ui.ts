@@ -748,8 +748,8 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
         e.pinned,
         e.temporarilyVisible,
         e.offline,
-        formatAgentLiveness(e.bot, deps.state.fetchedAt)?.liveness ?? "",
-        formatAgentLiveness(e.bot, deps.state.fetchedAt)?.text ?? "",
+        formatAgentLiveness(e.bot, deps.state.clockOffsetMs)?.liveness ?? "",
+        formatAgentLiveness(e.bot, deps.state.clockOffsetMs)?.text ?? "",
       ]),
     ]);
     if (renderKey === lastRenderKey) return;
@@ -836,20 +836,6 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
         offEl.textContent = t("rail.status.offline");
         meta.appendChild(offEl);
       }
-      const live = formatAgentLiveness(bot, deps.state.fetchedAt);
-      if (live) {
-        const liveEl = document.createElement("span");
-        liveEl.className = "rp-liveness";
-        liveEl.dataset.liveness = live.liveness;
-        liveEl.setAttribute("data-testid", `rail-pref-liveness-${bot.name}`);
-        const liveDot = document.createElement("span");
-        liveDot.className = "rp-liveness-dot";
-        liveDot.setAttribute("aria-hidden", "true");
-        const liveText = document.createElement("span");
-        liveText.textContent = live.text;
-        liveEl.append(liveDot, liveText);
-        meta.appendChild(liveEl);
-      }
       if (meta.childElementCount > 0) textWrap.appendChild(meta);
 
       info.appendChild(textWrap);
@@ -904,6 +890,25 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
 
       mainLine.append(handle, info, pinBtn, editBtn, toggleBtn);
       row.appendChild(mainLine);
+
+      const live = formatAgentLiveness(bot, deps.state.clockOffsetMs);
+      if (live) {
+        const liveRow = document.createElement("div");
+        liveRow.className = "rp-liveness-row";
+        const liveEl = document.createElement("span");
+        liveEl.className = "rp-liveness";
+        liveEl.dataset.liveness = live.liveness;
+        liveEl.setAttribute("data-testid", `rail-pref-liveness-${bot.name}`);
+        const liveDot = document.createElement("span");
+        liveDot.className = "rp-liveness-dot";
+        liveDot.setAttribute("aria-hidden", "true");
+        const liveText = document.createElement("span");
+        liveText.className = "rp-liveness-text";
+        liveText.textContent = live.text;
+        liveEl.append(liveDot, liveText);
+        liveRow.appendChild(liveEl);
+        row.appendChild(liveRow);
+      }
 
       if (isExpanded) {
         const editor = document.createElement("div");

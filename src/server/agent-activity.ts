@@ -23,8 +23,10 @@ export const AGENT_ACTIVITY_STORE_VERSION = 1 as const;
 export const AGENT_ACTIVITY_FLUSH_INTERVAL_MS = 60_000;
 /** Hard cap on tracked agents stored in memory and on disk. */
 export const AGENT_ACTIVITY_MAX_ENTRIES = 256;
-/** Hard cap on readable agent-activity.json size (64 KiB). */
-export const AGENT_ACTIVITY_MAX_BYTES = 64 * 1024;
+/** Hard cap on readable/writable agent-activity.json size (256 KiB; fits 256 max-length UTF-8 names). */
+export const AGENT_ACTIVITY_MAX_BYTES = 256 * 1024;
+/** Maximum allowed forward clock skew before clamping future timestamps back to `now` (60 seconds). */
+export const AGENT_ACTIVITY_FUTURE_SKEW_MS = 60_000;
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -118,6 +120,7 @@ export class AgentActivityTracker {
       if (parsed.v !== AGENT_ACTIVITY_STORE_VERSION) throw new Error("unsupported schema version");
       if (!isPlainObject(parsed.agents)) throw new Error("agents must be an object");
 
+      const nowMs = Math.floor(this.now());
       const loaded: Array<[string, AgentActivityRecord]> = [];
       for (const [rawKey, rawVal] of Object.entries(parsed.agents)) {
         if (!isPlainObject(rawVal)) continue;
@@ -127,7 +130,8 @@ export class AgentActivityTracker {
         if (!key || FORBIDDEN_KEYS.has(key)) continue;
         const ts = rawVal.lastActiveAt;
         if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) continue;
-        loaded.push([key, { name: rawName, lastActiveAt: Math.floor(ts) }]);
+        const clamped = this.clampTimestamp(ts, nowMs);
+        loaded.push([key, { name: rawName, lastActiveAt: clamped }]);
       }
       // Keep the newest entries if a hand-edited file had more than the cap.
       loaded.sort((a, b) => b[1].lastActiveAt - a[1].lastActiveAt);
@@ -156,21 +160,29 @@ export class AgentActivityTracker {
     }
   }
 
+  private clampTimestamp(ts: number, nowMs: number): number {
+    const floored = Math.floor(ts);
+    return floored > nowMs + AGENT_ACTIVITY_FUTURE_SKEW_MS ? Math.floor(nowMs) : floored;
+  }
+
   /**
    * Records activity for `agent` in memory. Disk writes are throttled to at most once per
    * `flushIntervalMs` (default 60s) and flushed on `dispose()`.
    */
   touch(agent: unknown, at?: number): boolean {
+    if (this.disposed) return false;
     if (typeof agent !== "string") return false;
     const trimmed = agent.trim();
     if (!trimmed || !isValidBotName(trimmed)) return false;
     const key = normalizeAgentKey(trimmed);
     if (!key || FORBIDDEN_KEYS.has(key)) return false;
 
-    const rawTs = typeof at === "number" && Number.isFinite(at) && at > 0 ? at : this.now();
-    const ts = Math.floor(rawTs);
+    const nowMs = Math.floor(this.now());
+    const rawTs = typeof at === "number" && Number.isFinite(at) && at > 0 ? at : nowMs;
+    const ts = this.clampTimestamp(rawTs, nowMs);
     const prev = this.records.get(key);
-    const nextAt = prev ? Math.max(prev.lastActiveAt, ts) : ts;
+    const prevClamped = prev ? this.clampTimestamp(prev.lastActiveAt, nowMs) : 0;
+    const nextAt = prev ? Math.max(prevClamped, ts) : ts;
     this.records.set(key, { name: trimmed, lastActiveAt: nextAt });
     this.evictIfNeeded();
 
@@ -188,18 +200,23 @@ export class AgentActivityTracker {
     return true;
   }
 
+  private evictOldest(): boolean {
+    let oldestKey: string | null = null;
+    let oldestAt = Number.POSITIVE_INFINITY;
+    for (const [k, rec] of this.records) {
+      if (rec.lastActiveAt < oldestAt) {
+        oldestAt = rec.lastActiveAt;
+        oldestKey = k;
+      }
+    }
+    if (oldestKey === null) return false;
+    this.records.delete(oldestKey);
+    return true;
+  }
+
   private evictIfNeeded(): void {
     while (this.records.size > AGENT_ACTIVITY_MAX_ENTRIES) {
-      let oldestKey: string | null = null;
-      let oldestAt = Number.POSITIVE_INFINITY;
-      for (const [k, rec] of this.records) {
-        if (rec.lastActiveAt < oldestAt) {
-          oldestAt = rec.lastActiveAt;
-          oldestKey = k;
-        }
-      }
-      if (oldestKey === null) break;
-      this.records.delete(oldestKey);
+      if (!this.evictOldest()) break;
     }
   }
 
@@ -238,15 +255,24 @@ export class AgentActivityTracker {
         /* ignore stat race; writeFileAtomic handles errors */
       }
     }
-    const agentsObj: Record<string, AgentActivityRecord> = {};
-    const sortedKeys = [...this.records.keys()].sort();
-    for (const k of sortedKeys) {
-      const rec = this.records.get(k);
-      if (rec) agentsObj[k] = { name: rec.name, lastActiveAt: rec.lastActiveAt };
+    const serializeRecords = (): string => {
+      const agentsObj: Record<string, AgentActivityRecord> = {};
+      const sortedKeys = [...this.records.keys()].sort();
+      for (const k of sortedKeys) {
+        const rec = this.records.get(k);
+        if (rec) agentsObj[k] = { name: rec.name, lastActiveAt: rec.lastActiveAt };
+      }
+      return JSON.stringify({ v: AGENT_ACTIVITY_STORE_VERSION, agents: agentsObj }, null, 2) + "\n";
+    };
+    let serialized = serializeRecords();
+    while (Buffer.byteLength(serialized, "utf8") > AGENT_ACTIVITY_MAX_BYTES && this.records.size > 0) {
+      if (!this.evictOldest()) break;
+      serialized = serializeRecords();
     }
-    const serialized = JSON.stringify({ v: AGENT_ACTIVITY_STORE_VERSION, agents: agentsObj }, null, 2) + "\n";
     if (Buffer.byteLength(serialized, "utf8") > AGENT_ACTIVITY_MAX_BYTES) {
+      this.lastFlushAt = Math.floor(at);
       this.log("[agent-activity] payload exceeds cap; skipping disk write");
+      if (!this.disposed) this.scheduleFlush();
       return false;
     }
     try {
@@ -256,7 +282,10 @@ export class AgentActivityTracker {
       this.lastFlushAt = Math.floor(at);
       return true;
     } catch {
+      // Preserve 60s throttle on disk errors so repeated touches never spin synchronously.
+      this.lastFlushAt = Math.floor(at);
       this.log("[agent-activity] write failed; keeping state in memory");
+      if (!this.disposed) this.scheduleFlush();
       return false;
     }
   }

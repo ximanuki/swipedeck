@@ -52,12 +52,15 @@ html[data-design="onair"] {
   --liveness-active: #116A39;
 }
 
+html[data-design="halo"] {
+  --liveness-active: #5CE8A8;
+}
+
 html[data-design="dawn"],
 html[data-design="daily"],
 html[data-design="bloom"],
 html[data-design="porcelain"],
-html[data-design="stack"],
-html[data-design="halo"] {
+html[data-design="stack"] {
   --liveness-active: #15803D;
 }
 
@@ -79,8 +82,10 @@ html[data-design="halo"] {
   #agentDialog .thread-liveness,
   #agentDialog .thread-liveness-dot,
   #agentDialog .thread-liveness-text,
+  #settingsSheet .rp-liveness-row,
   #settingsSheet .rp-liveness,
-  #settingsSheet .rp-liveness-dot
+  #settingsSheet .rp-liveness-dot,
+  #settingsSheet .rp-liveness-text
 ) {
   -webkit-tap-highlight-color: transparent;
   box-sizing: border-box;
@@ -163,29 +168,54 @@ body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-wor
   text-overflow: ellipsis;
 }
 
+/* Narrow viewports (<= 380px, e.g. 360x640): reclaim ~20px in header so full idle timestamps
+   ("しばらく動きなし・12時間前") render without ellipsis while keeping >= 44px tap targets. */
+@media (max-width: 380px) {
+  #agentDialog .thread-top {
+    padding: 10px 6px 8px 10px;
+    gap: 5px;
+  }
+  #agentDialog .thread-queue {
+    padding: 0 7px;
+  }
+  #agentDialog .thread-liveness {
+    gap: 3.5px;
+    font-size: 10px;
+  }
+}
+
 /* -------------------------------------------------------------------------
-   3. Settings Rail Management row liveness subtitle (.rp-liveness)
+   3. Settings Rail Management row liveness subtitle (.rp-liveness-row)
+      Full-width sub-row aligned under `.rp-text` (left offset: 88px = 4 + 44 + 6 + 24 + 10)
+      so activity labels sit cleanly on one line at both 390px and 360px with zero mid-word break.
    ------------------------------------------------------------------------- */
-#settingsSheet .rp-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
+#settingsSheet .rp-liveness-row {
+  padding: 0 12px 9px 88px;
+  margin-top: -2px;
+  min-width: 0;
 }
 
 #settingsSheet .rp-liveness {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font: 540 11.5px/1.35 var(--panel-type);
+  align-items: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  font: 540 11.5px/15px var(--panel-type);
   color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
   font-variant-numeric: tabular-nums;
+}
+
+#settingsSheet .rp-liveness-text {
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 #settingsSheet .rp-liveness-dot {
   flex: none;
   width: 6px;
   height: 6px;
+  margin-top: 4.5px;
   border-radius: 50%;
   corner-shape: round;
   display: inline-block;

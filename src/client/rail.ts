@@ -307,7 +307,7 @@ export function renderLedBar(
   const pinCount = entries.filter((e) => isEntryPinned(e.bot.name)).length;
   const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, pinCount, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
     const m = resolveBotMotion(bot);
-    const live = formatAgentLiveness(bot, state.fetchedAt);
+    const live = formatAgentLiveness(bot, state.clockOffsetMs);
     return [bot.name, isEntryPinned(bot.name), resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible, agentUnreadCount(unread, bot.name), live?.liveness ?? "", live?.text ?? ""];
   })]);
   if (snapshot.key === key) { updateRailFade(); return; }
@@ -397,7 +397,7 @@ export function renderLedBar(
     if (offline) b.dataset.offline = "true";
     if (temporarilyVisible) b.dataset.tempVisible = "true";
     if (pinned) b.dataset.pinned = "true";
-    const live = formatAgentLiveness(bot, state.fetchedAt);
+    const live = formatAgentLiveness(bot, state.clockOffsetMs);
     if (live) b.dataset.liveness = live.liveness;
     if (unreadN > 0) {
       b.dataset.unread = "true";
