@@ -6,7 +6,7 @@
 // setting `touch-action: none` so Android Chrome / PWA never fires `pointercancel` or triggers
 // native overscroll stretch on vertical card swipes.
 // A touch press inside `.card-scroll` is held "pending" until travel >= tapTravel:
-//   - |dx| > |dy| * AXIS_RATIO (and no horizontal scroll) -> horizontal card swipe (left/right).
+//   - |dx| > |dy| * AXIS_RATIO -> horizontal card swipe (left/right).
 //   - Vertical with remaining scroll room in that direction -> smooth JS vertical scroll + momentum.
 //     If the user pulls past the top/bottom scroll boundary onto an active vertical edge (up/down),
 //     the gesture seamlessly hands off into a vertical card swipe (requiring a full commitDistance
@@ -72,16 +72,17 @@ export function verticalScrollRoom(bounds: ScrollBounds, dy: number, eps = SCROL
 /**
  * Pure arbitration for a touch press inside an overflowing `.card-scroll`:
  * picks horizontal swipe, vertical scroll, or immediate vertical swipe at scroll boundaries.
+ * Nested horizontal scrollers (`.card-media-strip`, `.card-links`, `.code-pre`, compare sliders)
+ * are protected upstream by `skip` / `scrollOnly`.
  */
 export function decideCardGesture(
   dx: number,
   dy: number,
   deadZone: number,
   bounds: ScrollBounds,
-  canScrollX = false,
   eps = SCROLL_EDGE_EPS,
 ): VerticalArbitration {
-  const axis = decideAxis(dx, dy, deadZone, canScrollX);
+  const axis = decideAxis(dx, dy, deadZone);
   if (axis === "pending") return "pending";
   if (axis === "x") return "swipe-x";
   return verticalScrollRoom(bounds, dy, eps) > 0 ? "scroll" : "swipe-y";
@@ -455,11 +456,10 @@ export function bindPointer(
       }
       if (a.mode === "pending") {
         const scroller = resolvePendingScroller(a);
-        const canScrollX = !!scroller && scroller.scrollWidth > scroller.clientWidth + SCROLL_EDGE_EPS;
         const dx = e.clientX - a.x;
         const dy = e.clientY - a.y;
         const bounds: ScrollBounds = scroller ?? { scrollTop: 0, scrollHeight: 0, clientHeight: 0 };
-        const decision = decideCardGesture(dx, dy, tracker.cfg.tapTravel, bounds, canScrollX);
+        const decision = decideCardGesture(dx, dy, tracker.cfg.tapTravel, bounds);
         if (decision === "pending") {
           infoOf(e, false);
           a.prevY = e.clientY;

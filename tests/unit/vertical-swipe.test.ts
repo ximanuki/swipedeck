@@ -1008,6 +1008,21 @@ describe("PR #31 audit regressions (P1-1, P1-2, P1-3, P2-1, P2-2)", () => {
       (globalThis as any).window = origWindow;
     }
   });
+
+  test("horizontal card swipe still commits even when .card-scroll has clipped scrollWidth > clientWidth", () => {
+    const h = makeCardHarness({ edges: ALL, scrollHeight: 820, clientHeight: 580, scrollTop: 120 });
+    // Simulate a clipped wide child inside vertical-only overflow-x:hidden .card-scroll
+    h.scroller.scrollWidth = 440;
+    h.scroller.clientWidth = 380;
+    h.drag([
+      [100, 420, 0],
+      [140, 422, 16],
+      [215, 424, 48],
+    ]);
+    expect(h.events.at(-1)?.ev).toMatchObject({ kind: "commit", dir: "right" });
+    expect(h.scroller.scrollTop).toBe(120);
+    h.unbind();
+  });
 });
 
 describe("CSS touch-action & overscroll invariants for .card-scroll", () => {

@@ -839,22 +839,64 @@ try {
   assert.equal(selAfterNormalTap, "left", "P1-2: normal tap after coast stop selects option");
   // Restore right selection and also verify coast-stop tap on .card-media does NOT open fullscreen
   const rightBox = await page.locator('#card .opt[data-dir="right"]').boundingBox();
-  if (rightBox) await touchTap(cdp, rightBox.x + rightBox.width / 2, rightBox.y + rightBox.height / 2);
+  assert(rightBox, "P1-2: right option visible to restore selection");
+  await touchTap(cdp, rightBox.x + rightBox.width / 2, rightBox.y + rightBox.height / 2);
   await sleep(100);
-  await page.evaluate(() => {
+  const selRestoredRight = await page.evaluate(() => document.querySelector<HTMLElement>("#card .opt.is-selected")?.dataset.dir ?? null);
+  assert.equal(selRestoredRight, "right", "P1-2: right option selection restored before media coast test");
+  const mediaStart = await page.evaluate(() => {
     const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
-    sc.scrollTop = 220;
+    sc.scrollTop = 0;
+    const sr = sc.getBoundingClientRect();
+    const mr = document.querySelector<HTMLElement>("#card [data-testid=card-media]")?.getBoundingClientRect();
+    return {
+      scTop: sr.top,
+      scBottom: sr.bottom,
+      mediaTopInContent: mr ? mr.top - sr.top : -1,
+      mediaHeight: mr ? mr.height : 0,
+    };
   });
+  assert(mediaStart.mediaHeight >= 40, `P1-2: .card-media rendered with non-trivial height (${mediaStart.mediaHeight})`);
+  // Position .card-media cleanly in view, then launch a short fast upward flick so coasting is active while .card-media remains tappable.
+  await page.evaluate((topOffset) => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    sc.scrollTop = Math.max(0, topOffset);
+  }, mediaStart.mediaTopInContent);
   await sleep(60);
-  await touchDrag(cdp, cx4B, m4CaseB.rect.y + 160, cx4B, m4CaseB.rect.y + 280, { steps: 3, stepMs: 10 });
-  await sleep(24);
-  const mediaBoxCoast = await page.locator("#card [data-testid=card-media]").boundingBox();
-  if (mediaBoxCoast && mediaBoxCoast.y + mediaBoxCoast.height > m4CaseB.rect.y + 12) {
-    const my = Math.max(m4CaseB.rect.y + 12, mediaBoxCoast.y + mediaBoxCoast.height / 2);
-    await touchTap(cdp, mediaBoxCoast.x + mediaBoxCoast.width / 2, my);
-    await sleep(140);
-    assert.equal(await page.evaluate(() => (document.getElementById("fs") as HTMLElement).hidden), true, "P1-2: coast-stop tap on .card-media must NOT open fullscreen");
-  }
+  await touchDrag(cdp, cx4B, m4CaseB.rect.y + 260, cx4B, m4CaseB.rect.y + 236, { steps: 3, stepMs: 7 });
+  await sleep(14);
+  const mediaCoastState = await page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+    const sr = sc.getBoundingClientRect();
+    const mr = document.querySelector<HTMLElement>("#card [data-testid=card-media]")?.getBoundingClientRect();
+    return {
+      scrollTop: sc.scrollTop,
+      maxScroll: Math.max(0, sc.scrollHeight - sc.clientHeight),
+      scTop: sr.top,
+      scBottom: sr.bottom,
+      media: mr ? { x: mr.x, y: mr.y, width: mr.width, height: mr.height } : null,
+    };
+  });
+  assert(mediaCoastState.media, "P1-2: .card-media bounding box present during coast");
+  assert(
+    mediaCoastState.scrollTop > 0 && mediaCoastState.scrollTop < mediaCoastState.maxScroll - 10,
+    `P1-2: scroller is actively coasting before media tap (${mediaCoastState.scrollTop} / ${mediaCoastState.maxScroll})`,
+  );
+  const mediaVisTop = Math.max(mediaCoastState.scTop + 2, mediaCoastState.media.y);
+  const mediaVisBot = Math.min(mediaCoastState.scBottom - 2, mediaCoastState.media.y + mediaCoastState.media.height);
+  assert(
+    mediaVisBot - mediaVisTop >= 12,
+    `P1-2: .card-media must remain visibly tappable during coast (visTop=${mediaVisTop}, visBot=${mediaVisBot})`,
+  );
+  await touchTap(cdp, mediaCoastState.media.x + mediaCoastState.media.width / 2, (mediaVisTop + mediaVisBot) / 2);
+  const mediaScrollRightAfter = (await getScrollMetrics(page)).scrollTop;
+  await sleep(160);
+  const mediaScrollSettled = (await getScrollMetrics(page)).scrollTop;
+  assert(
+    Math.abs(mediaScrollSettled - mediaScrollRightAfter) < 2,
+    `P1-2: coast-stop tap on .card-media halted coasting (${mediaScrollRightAfter} -> ${mediaScrollSettled})`,
+  );
+  assert.equal(await page.evaluate(() => (document.getElementById("fs") as HTMLElement).hidden), true, "P1-2: coast-stop tap on .card-media must NOT open fullscreen");
 
   // --- G. P1-3 Regressions: multi-touch guard & per-pointer downTarget isolation ---
   // G1. Finger 1 scrolling .card-scroll while Finger 2 drags right on area outside .card-scroll
