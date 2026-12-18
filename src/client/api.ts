@@ -17,6 +17,7 @@ import type {
   SummaryResponse,
 } from "../shared/types";
 import type { RailAvatarUploadResponse, RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
+import type { NotifySettingsPatch, NotifySettingsResponse } from "../shared/notify";
 
 export class ApiError extends Error {
   constructor(
@@ -196,6 +197,10 @@ export const fetchHistory = (limit = 20): Promise<HistoryResponse> => apiGet<His
 export const fetchHistoryDetail = (id: string, opts: { signal?: AbortSignal } = {}): Promise<HistoryDetailResponse> =>
   apiGet<HistoryDetailResponse>(`/api/history/${encodeURIComponent(id)}`, { signal: opts.signal ?? AbortSignal.timeout?.(12_000) });
 export const fetchRailPrefs = (): Promise<RailPrefsResponse> => apiGet<RailPrefsResponse>("/api/rail-prefs", { signal: AbortSignal.timeout?.(8_000) });
+export const fetchNotifySettings = (): Promise<NotifySettingsResponse> =>
+  apiGet<NotifySettingsResponse>("/api/notify/settings", { signal: AbortSignal.timeout?.(8_000) });
+export const putNotifySettings = (patch: NotifySettingsPatch): Promise<NotifySettingsResponse> =>
+  apiPut<NotifySettingsResponse>("/api/notify/settings", { v: 1, ...patch }, { keepalive: false });
 export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[] }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",

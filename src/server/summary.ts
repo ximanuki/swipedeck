@@ -181,6 +181,7 @@ export function cardSummarySource(card: Card, demo = false): SummaryCardSource {
 }
 
 export function isCardUrgent(card: Card, serverTime: number): boolean {
+  if (card.priority === "high") return true;
   if (card.risk?.irreversible === true) return true;
   if (typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt)) {
     return card.expiresAt - serverTime <= SUMMARY_URGENT_WINDOW_MS;

@@ -8,7 +8,7 @@
 // constructor throws on Android Chrome.
 
 import type { ChatUnreadSummary } from "../shared/chat-unread";
-import { NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX, cardOpenPath, chatOpenPath, clipNotifyText } from "../shared/notify";
+import { NOTIFY_AGENT_MAX, NOTIFY_TITLE_MAX, cardOpenPath, chatOpenPath, clipNotifyText, formatCardWaitingSummary } from "../shared/notify";
 import { ASSET_VERSION } from "./build-meta";
 
 export type ArrivalItem =
@@ -56,15 +56,30 @@ export interface PageNotification {
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
+export interface BuildArrivalOptions {
+  /** Q6: when false (default), omit question titles and reply excerpts. */
+  showPreview?: boolean;
+  /** Locale used for waiting-time summary ("ja" or "en"). */
+  locale?: "ja" | "en";
+  /** Oldest waiting card age in seconds. */
+  oldestWaitingSec?: number;
+  /** Total pending card count (defaults to card arrival count). */
+  totalPending?: number;
+}
+
 /**
- * Text that may appear on a lock screen: sender + question title, or sender + the opening of the
- * reply (80 characters). Several arrivals of one kind become a single notification.
+ * Text that may appear on a lock screen: by default (showPreview: false, Q6) sender + waiting count
+ * and age only; when showPreview: true, sender + question title or sender + reply opening (80 chars).
+ * Several arrivals of one kind become a single notification.
  */
 export function buildArrivalNotifications(
   items: readonly ArrivalItem[],
   t: Translate,
   displayName: (agent: string) => string,
+  opts: BuildArrivalOptions = {},
 ): PageNotification[] {
+  const showPreview = opts.showPreview === true;
+  const locale: "ja" | "en" = opts.locale ?? (t("notify.chat.fallback").includes("返信") ? "ja" : "en");
   const name = (agent: string) => clipNotifyText(displayName(agent), NOTIFY_AGENT_MAX);
   const cards = items.filter((i): i is Extract<ArrivalItem, { kind: "card" }> => i.kind === "card");
   const chats = items.filter((i): i is ChatArrival => i.kind === "chat");
@@ -72,28 +87,44 @@ export function buildArrivalNotifications(
 
   const card = cards[0];
   if (card) {
-    const title = clipNotifyText(card.title);
-    out.push(cards.length === 1
-      ? { title: t("notify.card.title", { agent: name(card.agent) }), body: title, tag: `card:${card.cardId}`, path: cardOpenPath(card.cardId) }
-      : {
-          title: t("notify.cards.title", { n: cards.length }),
-          body: t("notify.more", { first: `${name(card.agent)}: ${title}`, n: cards.length - 1 }),
-          tag: "cards",
-          path: "/",
-        });
+    const waitingSummary = formatCardWaitingSummary(
+      { count: cards.length, badge: opts.totalPending, oldestWaitingSec: opts.oldestWaitingSec },
+      locale,
+    );
+    if (!showPreview) {
+      out.push(cards.length === 1
+        ? { title: t("notify.card.title", { agent: name(card.agent) }), body: waitingSummary, tag: `card:${card.cardId}`, path: cardOpenPath(card.cardId) }
+        : { title: t("notify.cards.title", { n: cards.length }), body: waitingSummary, tag: "cards", path: "/" });
+    } else {
+      const title = clipNotifyText(card.title);
+      out.push(cards.length === 1
+        ? { title: t("notify.card.title", { agent: name(card.agent) }), body: title, tag: `card:${card.cardId}`, path: cardOpenPath(card.cardId) }
+        : {
+            title: t("notify.cards.title", { n: cards.length }),
+            body: t("notify.more", { first: `${name(card.agent)}: ${title}`, n: cards.length - 1 }),
+            tag: "cards",
+            path: "/",
+          });
+    }
   }
 
   const chat = chats[0];
   if (chat) {
-    const text = clipNotifyText(chat.excerpt, NOTIFY_TITLE_MAX) || t("notify.chat.fallback");
-    out.push(chats.length === 1
-      ? { title: t("notify.chat.title", { agent: name(chat.agent) }), body: text, tag: `chat:${chat.channel}`, path: chatOpenPath(chat.agent, chat.channel) }
-      : {
-          title: t("notify.chats.title", { n: chats.length }),
-          body: t("notify.more", { first: `${name(chat.agent)}: ${text}`, n: chats.length - 1 }),
-          tag: "chats",
-          path: "/",
-        });
+    if (!showPreview) {
+      out.push(chats.length === 1
+        ? { title: t("notify.chat.title", { agent: name(chat.agent) }), body: t("notify.chat.fallback"), tag: `chat:${chat.channel}`, path: chatOpenPath(chat.agent, chat.channel) }
+        : { title: t("notify.chats.title", { n: chats.length }), body: t("notify.chat.fallback"), tag: "chats", path: "/" });
+    } else {
+      const text = clipNotifyText(chat.excerpt, NOTIFY_TITLE_MAX) || t("notify.chat.fallback");
+      out.push(chats.length === 1
+        ? { title: t("notify.chat.title", { agent: name(chat.agent) }), body: text, tag: `chat:${chat.channel}`, path: chatOpenPath(chat.agent, chat.channel) }
+        : {
+            title: t("notify.chats.title", { n: chats.length }),
+            body: t("notify.more", { first: `${name(chat.agent)}: ${text}`, n: chats.length - 1 }),
+            tag: "chats",
+            path: "/",
+          });
+    }
   }
   return out;
 }
@@ -357,6 +388,14 @@ export interface ArrivalDeps {
   serverKey(): string | null | undefined;
   /** The Web Push client's verdict (see `pushCoverage`); omitted = unknown. */
   pushDelivering?(): boolean | undefined;
+  /** Q6: whether to include question titles / reply excerpts (default false). */
+  showPreview?(): boolean;
+  /** Oldest waiting card age in seconds for waiting-summary copy. */
+  oldestWaitingSec?(): number | undefined;
+  /** Total pending card count for waiting-summary copy. */
+  totalPending?(): number | undefined;
+  /** Locale for waiting-summary copy ("ja" or "en"). */
+  locale?(): "ja" | "en";
   t: Translate;
   displayName(agent: string): string;
   now(): number;
@@ -382,7 +421,12 @@ export function createArrivalAnnouncer(deps: ArrivalDeps): { announce(items: rea
       // Re-read after the awaits: the owner may have come back or turned the switch off meanwhile.
       const env = { visible: deps.visible(), enabled: deps.enabled(), permission: deps.permission(), push };
       if (!decideArrival(env).osNotification) return;
-      for (const n of buildArrivalNotifications(items, deps.t, deps.displayName)) {
+      for (const n of buildArrivalNotifications(items, deps.t, deps.displayName, {
+        showPreview: deps.showPreview?.() === true,
+        oldestWaitingSec: deps.oldestWaitingSec?.(),
+        totalPending: deps.totalPending?.(),
+        locale: deps.locale?.(),
+      })) {
         try {
           await registration.showNotification(n.title, {
             body: n.body,

@@ -442,17 +442,28 @@ try {
   const cardPlain = await subtleDecrypt(page, cardBody, privateJwk, deviceKeys.auth);
   assert.equal(cardPlain, decryptAes128gcm(cardBody, deviceKeys).toString("utf8"));
   const card = JSON.parse(cardPlain);
-  assert.deepEqual(card, { v: 1, kind: "card", count: 1, badge: 2, urgent: false, cardId: away, agent: "Forge", title: "本番に反映してよいですか" });
+  assert.equal(card.v, 1);
+  assert.equal(card.kind, "card");
+  assert.equal(card.count, 1);
+  assert.equal(card.badge, 2);
+  assert.equal(card.urgent, false);
+  assert.equal(card.cardId, away);
+  assert.equal(card.agent, "Forge");
+  assert.equal(card.title, undefined, "Q6 default showPreview=false omits title from push payload");
+  assert.equal(typeof card.oldestWaitingSec, "number");
+  assert.doesNotMatch(cardPlain, /本番に反映してよいですか/, "question title stays off lock screen when showPreview is false");
   assert.doesNotMatch(cardPlain, /本文はロック画面に出しません/, "the question body never leaves the server");
   // The open tab (now hidden) may also have shown its own alert for this card: same tag, so the
   // push replaces it and the device shows one notification for the card either way.
   const cardPath = `/?open=card&id=${encodeURIComponent(away)}`;
   await deliver(cdp, registrationId, cardPlain);
   const shown = await waitForShown(worker, `card:${away}`);
-  assert.deepEqual(
-    shown.map((n) => ({ title: n.title, body: n.body, tag: n.tag, path: n.path })),
-    [{ title: "Forge から新しい質問", body: "本番に反映してよいですか", tag: `card:${away}`, path: cardPath }],
-  );
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0]!.title, "Forge から新しい質問");
+  assert.match(shown[0]!.body, /^判断待ち 2 件・/);
+  assert.doesNotMatch(shown[0]!.body, /本番に反映してよいですか/);
+  assert.equal(shown[0]!.tag, `card:${away}`);
+  assert.equal(shown[0]!.path, cardPath);
   // The same card again: shown with the same tag, so the device keeps one notification for it.
   await deliver(cdp, registrationId, cardPlain);
   assert.equal((await waitForShown(worker, `card:${away}`, 2)).length, 2);

@@ -61,6 +61,7 @@ import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
 import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
+import { NotifySettingsStore } from "./notify/settings";
 import {
   buildAllowedHosts,
   buildMediaPolicy,
@@ -87,7 +88,7 @@ import {
 } from "./security";
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
-import { isNotifyTargetId } from "../shared/notify";
+import { isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -362,6 +363,10 @@ export interface AppOptions {
   notifySink?: NotifySink | null;
   /** Notification coalescing window in ms (default NOTIFY_COALESCE_MS = 2000). */
   notifyCoalesceMs?: number;
+  /** Notification batch max-wait override in ms (tests). */
+  notifyBatchMaxWaitMs?: number;
+  /** Notification settings file path; null = memory only. Default: SWIPEDECK_NOTIFY_SETTINGS_PATH / <dataDir>/notify-settings.json. */
+  notifySettingsPath?: string | null;
   /** Clock for notification presence expiry (tests). */
   notifyNow?: () => number;
 }
@@ -450,6 +455,7 @@ export interface App {
   inboxChats: InboxChats | null;
   /** Background notification hub (null in demo / LIVE off / no sender). */
   notifyHub: NotificationHub | null;
+  notifySettings: NotifySettingsStore;
   /** Immediately invalidates server-side bot list & chat destination caches. */
   invalidateChatCache: () => void;
 }
@@ -888,9 +894,16 @@ export function createApp(opts: AppOptions = {}): App {
       );
     }
   }
+  let notifySettings: NotifySettingsStore;
+  try {
+    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log });
+  } catch (e) {
+    log(`[notify-settings] ${(e as Error).message}; using in-memory defaults`);
+    notifySettings = new NotifySettingsStore({ path: null, log });
+  }
   const notifySink: NotifySink | null = opts.notifySink ?? webPush;
-  // Notifications (#411): only for a LIVE, non-demo server with a sender and a card source. The hub
-  // stays idle (no background polling, no extra CLI calls) until a device subscribes.
+  // Notifications (#411 / #421 U3): only for a LIVE, non-demo server with a sender and a card source.
+  // The hub stays idle (no background polling, no extra CLI calls) until a device subscribes.
   if (notifySink && !demoMode && liveEnabled && (providers.orca || inbox)) {
     const chatSource: ChatSource = {
       summary: () => chatUnread.summary(),
@@ -905,10 +918,18 @@ export function createApp(opts: AppOptions = {}): App {
     const hub = new NotificationHub({
       sink: notifySink,
       chat: chatSource,
+      settings: () => notifySettings.get(),
       log,
       now: opts.notifyNow,
       coalesceMs: opts.notifyCoalesceMs,
+      batchMaxWaitMs: opts.notifyBatchMaxWaitMs,
       inboxPending: () => inbox?.pendingCount ?? 0,
+      isCardPending: (cardId) => {
+        if (cardId.startsWith("inbox:")) return inbox?.get(cardId.slice("inbox:".length))?.status === "pending";
+        return adapter.peekCard(cardId) !== null;
+      },
+      cardPriority: (cardId) => (cardId.startsWith("inbox:") ? (inbox?.priorityOf(cardId.slice("inbox:".length)) ?? "normal") : "normal"),
+      oldestPendingAt: (isMuted) => inbox?.oldestPendingAt({ excludeLowPriority: true, isMuted }),
       cardUrgent: (cardId) => {
         const card = cardId.startsWith("inbox:") ? (inbox?.card(cardId.slice("inbox:".length)) ?? null) : adapter.peekCard(cardId);
         return card ? isCardUrgent(card, Date.now()) : false;
@@ -1390,6 +1411,18 @@ export function createApp(opts: AppOptions = {}): App {
             return fail(409, "too_many_devices", "Too many devices receive notifications; turn one off first");
           return fail(503, "push_store", "Could not update the Web Push subscription");
         }
+      }
+      if (path === "/api/notify/settings") {
+        // Inside browser CSRF + Origin guard (never reachable with an agent Bearer token).
+        if (method === "GET") return json({ ok: true, settings: notifySettings.get() });
+        if (method === "PUT") {
+          if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+          const body = await readJson<unknown>(req, false, NOTIFY_SETTINGS_MAX_BYTES);
+          const saved = notifySettings.update(body);
+          notifyHub?.onSettingsChanged();
+          return json({ ok: true, settings: saved });
+        }
+        return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
       }
       if (path === "/api/notify/test") {
         if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
@@ -1887,7 +1920,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, notifyHub, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, notifyHub, notifySettings, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -1907,6 +1940,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     const stopServer = server.stop.bind(server);
     const disposeServer = server[Symbol.dispose].bind(server);
     server.stop = async (force) => {
+      app.notifyHub?.dispose();
       app.chatUnread.dispose();
       app.inboxChats?.dispose();
       await stopServer(force);
@@ -1915,6 +1949,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
       configurable: true,
       writable: true,
       value() {
+        app.notifyHub?.dispose();
         app.chatUnread.dispose();
         app.inboxChats?.dispose();
         disposeServer();

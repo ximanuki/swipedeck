@@ -68,6 +68,8 @@ import { getDisplayedRailAgents, renderLedBar, updateRailFade } from "./rail";
 import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
+import { initNotifyPrefsUi } from "./notify-prefs-ui";
+import { isAgentMuted } from "../shared/notify";
 import { initAgentDialog } from "./agent-dialog";
 import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, isSnoozedBy, snoozeDurationFor, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
@@ -879,6 +881,12 @@ function syncOpenTargets(): void {
 // ---------------------------------------------------------------------------
 initSheets({ fx, drawerOpen: () => drawer.isOpen });
 const questionGateUi = initQuestionGateUi(fx);
+const notifyPrefsUi = initNotifyPrefsUi({
+  state,
+  fx,
+  displayName: resolveAgentDisplayName,
+});
+void notifyPrefsUi.syncFromServer();
 const railPrefsUi = initRailPrefsUi({
   state,
   fx,
@@ -898,10 +906,15 @@ const settingsBackdrop = initSettingsSheet({
   openLexicon,
   onSettingsOpen: () => {
     railPrefsUi.render();
+    notifyPrefsUi.render();
     void railPrefsUi.syncFromServer();
+    void notifyPrefsUi.syncFromServer();
     void questionGateUi.sync();
   },
-  onSettingsSync: () => railPrefsUi.render(),
+  onSettingsSync: () => {
+    railPrefsUi.render();
+    notifyPrefsUi.render();
+  },
 });
 const historyBackdrop = initHistorySheet({
   openMedia: openChatMedia,
@@ -975,6 +988,20 @@ const arrivals = createArrivalAnnouncer({
   registration: async () => ("serviceWorker" in navigator ? activeRegistration(navigator.serviceWorker) : undefined),
   serverKey: () => webPushKey,
   pushDelivering: webPushDelivering,
+  showPreview: () => notifyPrefsUi.current().showPreview,
+  locale: getLocale,
+  totalPending: () => state.cards.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, notifyPrefsUi.current().mutedAgents)).length,
+  oldestWaitingSec: () => {
+    const muted = notifyPrefsUi.current().mutedAgents;
+    let oldest: number | undefined;
+    for (const c of state.cards) {
+      if (c.priority === "low" || isAgentMuted(c.botName, muted)) continue;
+      if (typeof c.createdAt === "number" && Number.isFinite(c.createdAt)) {
+        if (oldest === undefined || c.createdAt < oldest) oldest = c.createdAt;
+      }
+    }
+    return oldest !== undefined ? Math.max(0, Math.floor((Date.now() - oldest) / 1000)) : 0;
+  },
   t,
   displayName: resolveAgentDisplayName,
   now: () => performance.now(),
@@ -1016,8 +1043,9 @@ const chatUnread = createChatUnreadController({
       const confirmed = unreadChannels.observe({ ids, asOf });
       closeResolved({ unreadChannels: ids, asOf }, confirmed && { unreadChannels: confirmed.ids, asOf: confirmed.asOf });
     }
+    const muted = notifyPrefsUi.current().mutedAgents;
     void arrivals.announce(withoutViewedChannel(
-      chatArrivals.observe(unreadSummary),
+      chatArrivals.observe(unreadSummary).filter((item) => !isAgentMuted(item.agent, muted)),
       document.visibilityState === "visible",
       conversations.viewingChannel(),
     ));
@@ -2129,7 +2157,11 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     queueMicrotask(() => assetGuard.check());
     if (!state.current()) void refreshSummary(true);
     if (background && added.length) {
-      void arrivals.announce(added.map((c): ArrivalItem => ({ kind: "card", cardId: c.id, agent: c.botName, title: c.title })));
+      const muted = notifyPrefsUi.current().mutedAgents;
+      const audible = added.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, muted));
+      if (audible.length) {
+        void arrivals.announce(audible.map((c): ArrivalItem => ({ kind: "card", cardId: c.id, agent: c.botName, title: c.title })));
+      }
     }
     noticeReturnedCards(returned);
     document.body.dataset.ready = "1";

@@ -97,6 +97,7 @@ describe("P2-2: replies reach a device that has push (PR2 hub + PR3 sender)", ()
         lexiconPath: null,
         historyStorePath: null,
         chatReadStatePath: null,
+        notifySettingsPath: null,
         publicUrl: origin,
         mediaPolicy: { roots: [], denied: [] },
         notifyCoalesceMs: 0,
@@ -123,6 +124,8 @@ describe("P2-2: replies reach a device that has push (PR2 hub + PR3 sender)", ()
         expect(app.webPush!.targets().map((t) => t.kinds)).toEqual([["card", "chat"]]);
         expect(JSON.parse(readFileSync(path, "utf8")).subscriptions[0].keys).toEqual({ p256dh: keys.p256dh, auth: keys.auth });
 
+        // Enable preview (Q6 default is false) to verify code/secret redaction in reply excerpts.
+        app.notifySettings.update({ showPreview: true });
         // An inbox conversation the owner started; the agent replies with a secret in a code block.
         const chId = "p22-channel";
         await call("/api/inbox/chat", { agent: "RelayBot", session: "相談", action: "poll", channelId: chId }, true);
