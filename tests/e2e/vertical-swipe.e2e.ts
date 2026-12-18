@@ -854,49 +854,125 @@ try {
       scBottom: sr.bottom,
       mediaTopInContent: mr ? mr.top - sr.top : -1,
       mediaHeight: mr ? mr.height : 0,
+      mediaX: mr ? mr.x : 0,
+      mediaWidth: mr ? mr.width : 0,
     };
   });
   assert(mediaStart.mediaHeight >= 40, `P1-2: .card-media rendered with non-trivial height (${mediaStart.mediaHeight})`);
   // Position .card-media cleanly in view, then launch a short fast upward flick so coasting is active while .card-media remains tappable.
-  await page.evaluate((topOffset) => {
-    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
-    sc.scrollTop = Math.max(0, topOffset);
-  }, mediaStart.mediaTopInContent);
-  await sleep(60);
-  await touchDrag(cdp, cx4B, m4CaseB.rect.y + 260, cx4B, m4CaseB.rect.y + 236, { steps: 3, stepMs: 7 });
-  await sleep(14);
-  const mediaCoastState = await page.evaluate(() => {
-    const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
-    const sr = sc.getBoundingClientRect();
-    const mr = document.querySelector<HTMLElement>("#card [data-testid=card-media]")?.getBoundingClientRect();
-    return {
-      scrollTop: sc.scrollTop,
-      maxScroll: Math.max(0, sc.scrollHeight - sc.clientHeight),
-      scTop: sr.top,
-      scBottom: sr.bottom,
-      media: mr ? { x: mr.x, y: mr.y, width: mr.width, height: mr.height } : null,
+  // Coasting decays (x0.94 per 16 ms) below COAST_TAP_SUPPRESS_VELOCITY (0.15 px/ms), so under heavy host load the tap can land after
+  // suppression ended — where opening fullscreen is the correct behaviour. A page-side probe (window capture listeners, which run before
+  // pointer.ts) mirrors pointer.ts `scrollVelocity` on the flick's pointer samples, decays that release velocity by the wall-clock time to
+  // the tap's pointerdown (conservative: pointer.ts caps each frame's decay dt at 32 ms), and checks the coast is still moving.
+  // The no-fullscreen assertion is only evaluated on an attempt confirmed that way; unconfirmed attempts are retried.
+  await page.evaluate(() => {
+    type Down = { pred: number; release: number; elapsed: number; onMedia: boolean };
+    const probe = {
+      ptr: [] as Array<{ y: number; t: number }>,
+      upT: -1,
+      release: 0,
+      down: null as null | Down,
     };
+    (window as any).__p12CoastProbe = probe;
+    const active = () => (window as any).__p12CoastProbe === probe;
+    // Same formula as pointer.ts scrollVelocity(): anchor on the newest sample at least 60 ms before release.
+    const velocity = (samples: Array<{ y: number; t: number }>, endY: number, endT: number) => {
+      if (samples.length < 2) return 0;
+      if (endT - samples[samples.length - 1]!.t > 80) return 0;
+      let anchor = samples[0]!;
+      for (let i = samples.length - 1; i >= 0; i--) {
+        anchor = samples[i]!;
+        if (endT - anchor.t >= 60) break;
+      }
+      const dt = endT - anchor.t;
+      return dt > 0 ? (endY - anchor.y) / dt : 0;
+    };
+    window.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (!active() || probe.down) return;
+        if (probe.upT < 0) {
+          probe.ptr = [{ y: e.clientY, t: e.timeStamp }];
+          return;
+        }
+        const elapsed = e.timeStamp - probe.upT;
+        const onMedia = !!(e.target as Element | null)?.closest?.("#card [data-testid=card-media]");
+        probe.down = { pred: probe.release * Math.pow(0.94, elapsed / 16), release: probe.release, elapsed, onMedia };
+      },
+      { capture: true },
+    );
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (active() && probe.upT < 0 && probe.ptr.length > 0) probe.ptr.push({ y: e.clientY, t: e.timeStamp });
+      },
+      { capture: true },
+    );
+    window.addEventListener(
+      "pointerup",
+      (e) => {
+        if (!active() || probe.upT >= 0 || probe.ptr.length === 0) return;
+        probe.upT = e.timeStamp;
+        probe.release = Math.abs(velocity(probe.ptr, e.clientY, e.timeStamp));
+      },
+      { capture: true },
+    );
   });
-  assert(mediaCoastState.media, "P1-2: .card-media bounding box present during coast");
-  assert(
-    mediaCoastState.scrollTop > 0 && mediaCoastState.scrollTop < mediaCoastState.maxScroll - 10,
-    `P1-2: scroller is actively coasting before media tap (${mediaCoastState.scrollTop} / ${mediaCoastState.maxScroll})`,
-  );
-  const mediaVisTop = Math.max(mediaCoastState.scTop + 2, mediaCoastState.media.y);
-  const mediaVisBot = Math.min(mediaCoastState.scBottom - 2, mediaCoastState.media.y + mediaCoastState.media.height);
-  assert(
-    mediaVisBot - mediaVisTop >= 12,
-    `P1-2: .card-media must remain visibly tappable during coast (visTop=${mediaVisTop}, visBot=${mediaVisBot})`,
-  );
-  await touchTap(cdp, mediaCoastState.media.x + mediaCoastState.media.width / 2, (mediaVisTop + mediaVisBot) / 2);
-  const mediaScrollRightAfter = (await getScrollMetrics(page)).scrollTop;
-  await sleep(160);
-  const mediaScrollSettled = (await getScrollMetrics(page)).scrollTop;
-  assert(
-    Math.abs(mediaScrollSettled - mediaScrollRightAfter) < 2,
-    `P1-2: coast-stop tap on .card-media halted coasting (${mediaScrollRightAfter} -> ${mediaScrollSettled})`,
-  );
-  assert.equal(await page.evaluate(() => (document.getElementById("fs") as HTMLElement).hidden), true, "P1-2: coast-stop tap on .card-media must NOT open fullscreen");
+  const P12_MEDIA_MAX_ATTEMPTS = 5; // retries only cover load-delayed taps that land after the coast ended (see probe above)
+  const P12_CONFIRM_VELOCITY = 0.18; // 20% margin above COAST_TAP_SUPPRESS_VELOCITY (0.15)
+  let mediaCoastConfirmed = false;
+  const mediaAttemptLog: string[] = [];
+  for (let attempt = 1; attempt <= P12_MEDIA_MAX_ATTEMPTS && !mediaCoastConfirmed; attempt++) {
+    await page.evaluate((topOffset) => {
+      const sc = document.querySelector<HTMLElement>("#card .card-scroll")!;
+      sc.scrollTop = Math.max(0, topOffset);
+      const probe = (window as any).__p12CoastProbe;
+      probe.down = null;
+      probe.upT = -1;
+      probe.ptr = [];
+      probe.release = 0;
+    }, mediaStart.mediaTopInContent);
+    await sleep(60);
+    // .card-media sits at the top of the scroller (~1 short flick tall), so the tap is dispatched straight after the flick's touchEnd
+    // without an intermediate page round-trip, aimed 8 px below the scroller top where the media stays until it scrolls past.
+    // Flick: hold ~40 ms, then one 24 px move immediately followed by touchEnd, so pointer.ts scrollVelocity (anchor >= 60 ms back) sees
+    // ~0.4 px/ms — well above the 0.15 suppress threshold — while the content only travels a short distance.
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: Math.round(cx4B), y: Math.round(m4CaseB.rect.y + 260), id: 1 }] });
+    await sleep(40);
+    await Promise.all([
+      cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: Math.round(cx4B), y: Math.round(m4CaseB.rect.y + 236), id: 1 }] }),
+      cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }),
+    ]);
+    await touchTap(cdp, mediaStart.mediaX + mediaStart.mediaWidth / 2, mediaStart.scTop + 8);
+    const mediaScrollRightAfter = (await getScrollMetrics(page)).scrollTop;
+    await sleep(160);
+    const mediaScrollSettled = (await getScrollMetrics(page)).scrollTop;
+    const down = await page.evaluate(
+      () => (window as any).__p12CoastProbe.down as null | { pred: number; release: number; elapsed: number; onMedia: boolean },
+    );
+    assert(down, "P1-2: coast probe recorded the media tap's pointerdown");
+    const fsHidden = await page.evaluate(() => (document.getElementById("fs") as HTMLElement).hidden);
+    mediaAttemptLog.push(
+      `#${attempt} release=${down.release.toFixed(3)} elapsed=${down.elapsed.toFixed(0)}ms pred=${down.pred.toFixed(3)} onMedia=${down.onMedia} fsHidden=${fsHidden}`,
+    );
+    if (down.pred >= P12_CONFIRM_VELOCITY && down.onMedia) {
+      mediaCoastConfirmed = true;
+      assert(
+        Math.abs(mediaScrollSettled - mediaScrollRightAfter) < 2,
+        `P1-2: coast-stop tap on .card-media halted coasting (${mediaScrollRightAfter} -> ${mediaScrollSettled})`,
+      );
+      assert.equal(fsHidden, true, `P1-2: coast-stop tap on .card-media must NOT open fullscreen (${mediaAttemptLog.join("; ")})`);
+    } else if (!fsHidden) {
+      // Coast had already decayed (host load) before the tap: a plain media tap legitimately opens fullscreen — close and retry.
+      await page.locator("[data-testid=fs-close-btn]").click();
+      await page.waitForSelector("#fs[hidden]", { state: "attached", timeout: 4000 });
+    }
+  }
+  await page.evaluate(() => {
+    (window as any).__p12CoastProbe = null;
+  });
+  assert(mediaCoastConfirmed, `P1-2: could not land a media tap while coasting above the suppress threshold (${mediaAttemptLog.join("; ")})`);
+  console.log(`P1-2 media coast-stop tap: ${mediaAttemptLog.join("; ")}`);
 
   // --- G. P1-3 Regressions: multi-touch guard & per-pointer downTarget isolation ---
   // G1. Finger 1 scrolling .card-scroll while Finger 2 drags right on area outside .card-scroll
