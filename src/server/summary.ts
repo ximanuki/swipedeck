@@ -181,6 +181,7 @@ export function cardSummarySource(card: Card, demo = false): SummaryCardSource {
 }
 
 export function isCardUrgent(card: Card, serverTime: number): boolean {
+  if (card.priority === "high") return true;
   if (card.risk?.irreversible === true) return true;
   if (typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt)) {
     return card.expiresAt - serverTime <= SUMMARY_URGENT_WINDOW_MS;
@@ -188,7 +189,12 @@ export function isCardUrgent(card: Card, serverTime: number): boolean {
   return false;
 }
 
-export function toSummaryTopCard(card: Card, serverTime: number, opts: { demo?: boolean; updatedAt?: number } = {}): SummaryTopCard {
+export function toSummaryTopCard(
+  card: Card,
+  serverTime: number,
+  opts: { demo?: boolean; updatedAt?: number; showPreview?: boolean } = {},
+): SummaryTopCard {
+  const showPreview = opts.showPreview !== false;
   const askText = card.layers?.decide || card.question || card.gist || card.title;
   const expiresAt = typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt) ? card.expiresAt : null;
   const updatedAt = typeof opts.updatedAt === "number" && Number.isFinite(opts.updatedAt) ? opts.updatedAt : serverTime;
@@ -196,8 +202,8 @@ export function toSummaryTopCard(card: Card, serverTime: number, opts: { demo?: 
     id: card.id,
     source: cardSummarySource(card, opts.demo),
     bot: card.botName,
-    title: clipSummaryAsk(card.title, 200),
-    ask: clipSummaryAsk(askText, SUMMARY_ASK_MAX),
+    title: showPreview ? clipSummaryAsk(card.title, 200) : "",
+    ask: showPreview ? clipSummaryAsk(askText, SUMMARY_ASK_MAX) : "",
     irreversible: card.risk?.irreversible === true,
     expiresAt,
     updatedAt,
@@ -209,6 +215,8 @@ export interface BuildSummaryOptions {
   activeWork?: readonly SummaryActiveWork[];
   serverTime?: number;
   demo?: boolean;
+  /** Q6: when false, mask `topCards[].title` and `topCards[].ask` to empty strings for lock-screen privacy. */
+  showPreview?: boolean;
   /** Optional map of `card.id -> updatedAt` (e.g. from GenericInbox). */
   updatedAtByCardId?: ReadonlyMap<string, number>;
 }
@@ -217,6 +225,7 @@ export interface BuildSummaryOptions {
 export function buildSummary(opts: BuildSummaryOptions): SummaryResponse {
   const serverTime = opts.serverTime ?? Date.now();
   const demo = opts.demo === true;
+  const showPreview = opts.showPreview !== false;
   let urgentCount = 0;
   for (const card of opts.cards) {
     if (isCardUrgent(card, serverTime)) urgentCount++;
@@ -224,6 +233,7 @@ export function buildSummary(opts: BuildSummaryOptions): SummaryResponse {
   const topCards = opts.cards.slice(0, SUMMARY_TOP_CARDS_MAX).map((card) =>
     toSummaryTopCard(card, serverTime, {
       demo,
+      showPreview,
       updatedAt: opts.updatedAtByCardId?.get(card.id),
     }),
   );

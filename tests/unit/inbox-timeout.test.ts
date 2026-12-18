@@ -458,20 +458,28 @@ describe("Q5: an option that cannot be undone is never applied at the deadline",
   });
 });
 
-describe("renotify runs as stop until owner re-notification exists", () => {
-  test("warning at creation, stop at the deadline, and the history says why", () => {
+describe("renotify sends one reminder at the deadline and keeps the card pending (U3 C7)", () => {
+  test("no warning at creation, emits ask_renotify once at the deadline, keeps card pending", () => {
     const clock = { now: T0 };
     const box = memBox(clock);
+    const events: Array<{ type: string; askId: string }> = [];
+    box.onChange((e) => events.push({ type: e.type, askId: e.askId }));
     try {
       const created = box.create({ ...REC_ASK, timeoutSeconds: 10, onTimeout: "renotify" });
-      expect(created.warnings).toEqual(['onTimeout "renotify" is not available yet (owner re-notification); the card stops at the deadline instead ("stop")']);
+      expect(created.warnings).toEqual([]);
       expect(created.ask.onTimeout).toBe("renotify");
-      expect(box.card(created.ask.id)!.onTimeout).toEqual({ action: "stop", instead: "renotify" });
+      expect(box.card(created.ask.id)!.onTimeout).toEqual({ action: "renotify" });
       clock.now += 10_000;
-      box.sweepExpired();
+      expect(box.sweepExpired()).toBe(1);
       const view = box.get(created.ask.id)!;
-      expect(view.resolution!.appliedDefault).toEqual({ action: "stop", requested: "renotify", instead: "renotify" });
-      expect(inboxHistoryRecord(view)!.summary).toBe("期限切れ・止める（再通知は未対応）");
+      expect(view.status).toBe("pending");
+      expect(view.renotifiedAt).toBe(T0 + 10_000);
+      expect(view.resolution).toBeNull();
+      expect(events.filter((e) => e.type === "ask_renotify")).toEqual([{ type: "ask_renotify", askId: created.ask.id }]);
+      // Subsequent sweeps never loop or re-emit.
+      clock.now += 60_000;
+      expect(box.sweepExpired()).toBe(0);
+      expect(events.filter((e) => e.type === "ask_renotify")).toHaveLength(1);
     } finally {
       box.dispose();
     }

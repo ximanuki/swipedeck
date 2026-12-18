@@ -277,6 +277,7 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 | `context` の `変更前:` / `変更後:` | `before` / `after` |
 | *(なし)* | `expiresAt`（エポック ms）または `timeoutSeconds`（カードに残り時間カウントダウン表示） |
 | *(なし)* | `onTimeout`（期限までに返事がないときの扱い。§8.1） |
+| *(なし)* | `priority`（通知の優先度: `"high"` / `"normal"` / `"low"`。省略時は `"normal"`。§8.3） |
 
 - 構造化した欄（`decide` など）は、`context` の先頭に `決めること:` などの行として足され、原文を消しません。`context` の中に同じ行があっても、構造化した欄が優先されます。
 - `options[]` は `detail` の日英記法でも、構造化フィールド（`change` / `pros` / `cons` / `effort` / `effect` / `agentDoes` / `youDo` / `reversible` / `why`）でも書けます。
@@ -294,7 +295,7 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 | `"stop"` | カードを下げる。エージェントはこの件を止める | `cancelled`（`reason: "expired"`） |
 | `"recommended"` | 各問いの推奨案で答えたことにして進める（推奨案に `reversible: true` があるときだけ。無ければ止める） | `answered`（`via: "default"`・`reason: "expired"`） |
 | `"cancel"` | 取り下げる（`cancelOnTimeout: true` と同じ） | `cancelled`（`reason: "expired"`） |
-| `"renotify"` | まだ使えない。`"stop"` として動き、作成時に `warnings` で知らせる | `cancelled`（`reason: "expired"`） |
+| `"renotify"` | 期限到来時にオーナーへ再通知を 1 回だけ送り、カードは待ちのまま残す（`renotifiedAt` を記録し再送ループしない） | `pending` のまま |
 
 - 期限切れで決まったものは、`resolution.reason` が `"expired"`、`resolution.appliedDefault` が `{ action, requested, instead?, answers? }` になります。`action` が実際にしたこと、`requested` が頼まれたこと、`instead` は違ったときの理由です。新しい状態の名前は増やしていません。
 - `"recommended"` は、**すべての問いに `recommended` を明示したときだけ**使えます。推奨が無い問い（カード上で 1 番目が推奨に見えるだけのものを含む）、選択肢の無いカード、推奨を出さない種類のカード（制作物の確認）では、`400`（`code: "bad_on_timeout"`）で作成を断ります。
@@ -317,6 +318,21 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","unkn
 - 同じエージェント名（大文字小文字は区別しない）と同じキーで、**取り下げ（`cancelled`）になっていない**問いがあれば、新しいカードは作らず、その問いを返します（`deduplicated: true`）。待ち中の問いと、決まった問いの直近 500 件が対象です。期限の推奨案で決まった問い（`answered`）も照合されます。
 - 取り下げられた問いは照合しません。期限切れで止めた・取り下げた問いも同じなので、同じキーで出し直すと新しいカードになります。
 - 同じキーで中身が違う問いを送った場合も `409` にはせず、前の問いを返し、`warnings` で「中身が違うので使わなかった」と知らせます。別の問いには新しいキーを使ってください。期限そのものの違いは中身の違いに数えません（`timeoutSeconds` は再送のたびに変わるため）。
+
+### 8.3 通知の優先度（`priority`）
+
+`POST /api/inbox/asks` と MCP `ask_owner` には任意の `priority`（`"high"` / `"normal"` / `"low"`、省略時は `"normal"`）を付けられます。
+
+| `priority` | オーナー向けプッシュ通知の扱い |
+|---|---|
+| `"high"` | 急ぎの質問としてまとめ通知を待たず即通知する |
+| `"normal"`（省略時） | オーナーのまとめ通知設定に従う（取り消せない操作・期限が近いカードは急ぎ扱い） |
+| `"low"` | 定例の報告など。カード一覧には通常どおり表示されるが、プッシュ通知を鳴らさずまとめ件数にも含めない |
+
+- 許可値以外は `400`（`code: "bad_priority"`）で拒否されます。既存のクライアントが `priority` を送らなくても従来どおり動作します。
+- ロック画面への題名・書き出し表示（既定 OFF）、まとめ通知のしきい値・待ち時間上限、エージェント単位のミュートはオーナー側の設定画面で管理します（エージェント API からは変更できません）。
+- **既知の制限**: SWIPEDECK は Mac 上の `127.0.0.1` で稼働し外向き HTTPS で Web Push を送るため、Mac がスリープしている間は通知を送信できません。
+
 
 ---
 
