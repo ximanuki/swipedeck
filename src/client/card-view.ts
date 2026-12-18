@@ -1955,6 +1955,9 @@ export function fitCard(root: HTMLElement): number {
   let level = 0;
   while (over() && level < levels.length) root.classList.add(levels[level++]!);
   if (over()) root.dataset.overflow = "true";
+  for (const pre of root.querySelectorAll<HTMLElement>(".card-code-block .code-pre")) {
+    pre.dataset.scrollY = pre.scrollHeight > pre.clientHeight + 2 ? "true" : "false";
+  }
   const title = root.querySelector<HTMLElement>(".card-title");
   if (title) {
     title.hidden = false;

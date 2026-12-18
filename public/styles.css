@@ -757,7 +757,9 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
+  /* Touch scrolling & boundary up/down swipe handoff are arbitrated in pointer.ts;
+     touch-action: none prevents Android Chrome/PWA from firing pointercancel or overscroll stretch. */
+  touch-action: none;
   scrollbar-width: none;
 }
 /* When the body scrolls, its last rows fade out, so it reads as "more below" (the thin scrollbar alone
@@ -1438,6 +1440,9 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   color: var(--ink-primary);
   white-space: pre;
   tab-size: 2;
+}
+.card[data-overflow="true"] .code-pre[data-scroll-y="false"] {
+  touch-action: pan-x;
 }
 .code-pre > code {
   display: block;
@@ -10530,7 +10535,8 @@ html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-sc
 }
 html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-scroll {
   overflow-y: auto;
-  touch-action: pan-y;
+  overscroll-behavior-y: contain;
+  touch-action: none;
 }
 html body #app #arena :is(#card, #cardUnder).card .card-scroll::-webkit-scrollbar,
 html body #app #arena :is(#card, #cardUnder).card[data-overflow="true"] .card-scroll::-webkit-scrollbar,
