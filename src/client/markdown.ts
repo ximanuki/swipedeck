@@ -3,7 +3,7 @@
 
 import { sanitizeHttpUrl, trimUrlTail } from "../shared/links";
 import { t } from "./i18n";
-import { watchHorizontalEdgeFade } from "./scroll-edge-fade";
+import { disconnectHorizontalEdgeFades, watchHorizontalEdgeFade } from "./scroll-edge-fade";
 
 const ESCAPABLE = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "|", "~", "<", ">"]);
 // Test the original token before URL parsing can silently strip controls.
@@ -1053,7 +1053,9 @@ export function renderChatPreview(parent: HTMLElement, raw: string, opts: { cut?
   for (; n > 0; n--) {
     const probe = document.createElement("div");
     renderMarkdownBlock(probe, withClosers(n), { chat: true });
-    if ((probe.textContent ?? "").endsWith("\u2026")) break;
+    const endsWithEllipsis = (probe.textContent ?? "").endsWith("\u2026");
+    disconnectHorizontalEdgeFades(probe);
+    if (endsWithEllipsis) break;
   }
   renderMarkdownBlock(parent, withClosers(n), { chat: true });
   if (!(parent.textContent ?? "").endsWith("\u2026")) lastLeaf(parent).append("\u2026");

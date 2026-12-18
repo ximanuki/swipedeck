@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { inflateSync } from "node:zlib";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { surfaces } from "../../src/client/surfaces";
 import { PRESET_SCHEME_IDS } from "../../src/shared/themes";
@@ -162,6 +163,16 @@ const CARD_WITH_CODE_TEXT = [
   "| 依存 | 0 |",
 ].join("\n");
 
+const MULTILINE_TABLE_REPLY = [
+  "### 複数行折り返し日本語テーブル（水平罫線ピクセル行整合回帰）",
+  "",
+  "| モジュール名 | 主な責務と折り返し時の挙動確認（複数行セル） | スクロール同期・補償方式 | 対象テーマ・条件 | 状態 | 備考メモ |",
+  "| --- | --- | --- | --- | :---: | --- |",
+  "| `scroll-edge-fade.ts` | 横スクロール可能な表とコード枠の端フェード状態を動的に計算し、水平罫線の補償レイヤーをフレーム背景へ描画します。 | `ResizeObserver` と `scroll` で同期し、`-0.5px` 中心線オフセットを独立丸めします。 | Standard / Daily / OnAir / Terminal、倍率 1.0 / 1.15 | 完了 | 誤差 0 device px |",
+  "| `72-scrollbars-edge-fade.css` | 全画面のスクロールバーを非表示に統一しつつ、内側スクローラのみへ端マスクを適用します。 | Porter-Duff アルファ補償係数で端フェード帯の罫線コントラストを一定に保ちます。 | 360 / 393 / 412 / 1440px、@2x | 完了 | 二重描画ゼロ |",
+  "| `markdown.ts` + `card-view.ts` | 原文シート・リーダー・履歴詳細・チャット本文・カードコード枠の DOM を構築し離脱時に掃除します。 | `WeakRef` レジストリとコンテナ単位の掃除で非表示 `0×0` 要素も確実に解放します。 | 閉じた `<details>` および `display: none` シート | 完了 | 確定的 disconnect |",
+].join("\n");
+
 const agent = "Assistant";
 const chatA = { id: "chat-scroll", title: "スクロール設計の整理", home: true };
 const chatB = { id: "chat-release", title: "リリース前チェック", home: false };
@@ -270,7 +281,8 @@ const { app, server } = startServer({
         return ok({ orcaSessionId: chatA.id, state: "done", kind: "chat", entries });
       case "agent send": {
         const text = args.find((a) => a.startsWith("--text="))!.slice(7);
-        entries.push({ kind: "message", role: "user", text }, { kind: "message", role: "assistant", text: CHAT_MD_REPLY });
+        const reply = text.includes("MULTILINE_RULE_CHECK") ? MULTILINE_TABLE_REPLY : CHAT_MD_REPLY;
+        entries.push({ kind: "message", role: "user", text }, { kind: "message", role: "assistant", text: reply });
         return ok({ status: "accepted", receipt: { requestId: crypto.randomUUID() } });
       }
       default:
@@ -304,6 +316,178 @@ async function waitFrames(page: Page, count = 3): Promise<void> {
       }),
     count,
   );
+}
+
+interface DecodedPng {
+  width: number;
+  height: number;
+  bpp: number;
+  pixels: Uint8Array;
+}
+
+function decodePng(buf: Buffer): DecodedPng {
+  let off = 8;
+  let width = 0;
+  let height = 0;
+  let colorType = 6;
+  const idats: Buffer[] = [];
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString("ascii", off + 4, off + 8);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      colorType = data[9]!;
+    } else if (type === "IDAT") {
+      idats.push(data);
+    } else if (type === "IEND") {
+      break;
+    }
+    off += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idats));
+  const bpp = colorType === 2 ? 3 : 4;
+  const stride = width * bpp;
+  const pixels = new Uint8Array(width * height * bpp);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]!;
+    const rowStart = y * (stride + 1) + 1;
+    const outStart = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const val = raw[rowStart + x]!;
+      const a = x >= bpp ? pixels[outStart + x - bpp]! : 0;
+      const b = y > 0 ? pixels[outStart - stride + x]! : 0;
+      const c = y > 0 && x >= bpp ? pixels[outStart - stride + x - bpp]! : 0;
+      let recon = val;
+      if (filter === 1) recon = (val + a) & 0xff;
+      else if (filter === 2) recon = (val + b) & 0xff;
+      else if (filter === 3) recon = (val + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        recon = (val + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff;
+      }
+      pixels[outStart + x] = recon;
+    }
+  }
+  return { width, height, bpp, pixels };
+}
+
+function sampleRuleDeviceRows(img: DecodedPng, xStart: number, xEnd: number, centerPy: number, halfWin: number): number[] {
+  const y0 = Math.max(0, centerPy - halfWin);
+  const y1 = Math.min(img.height - 1, centerPy + halfWin);
+  const medians: Array<{ py: number; val: number }> = [];
+  for (let py = y0; py <= y1; py++) {
+    const vals: number[] = [];
+    for (let px = xStart; px <= xEnd; px++) {
+      const idx = (py * img.width + px) * img.bpp;
+      vals.push(0.2126 * img.pixels[idx]! + 0.7152 * img.pixels[idx + 1]! + 0.0722 * img.pixels[idx + 2]!);
+    }
+    vals.sort((a, b) => a - b);
+    medians.push({ py, val: vals[Math.floor(vals.length / 2)]! });
+  }
+  const topBg = (medians[0]!.val + medians[1]!.val) / 2;
+  const botBg = (medians[medians.length - 2]!.val + medians[medians.length - 1]!.val) / 2;
+  const deltas = medians.map((m) => ({
+    py: m.py,
+    delta: Math.min(Math.abs(m.val - topBg), Math.abs(m.val - botBg)),
+  }));
+  const maxDelta = Math.max(...deltas.map((d) => d.delta));
+  const thresh = Math.max(2.0, maxDelta * 0.25);
+  return deltas.filter((d) => d.delta >= thresh).map((d) => d.py);
+}
+
+/**
+ * Pixel-row regression guard for P1-1: samples real PNG rows of every horizontal table divider
+ * at the unmasked center vs the 42px edge-fade zone(s) and fails immediately if any +1 CSS px
+ * offset or 4 device px double-drawing occurs.
+ */
+async function assertTableRulePixelAlignment(
+  page: Page,
+  frameSelector: string,
+  index: number,
+  dpr: number,
+  side: "end" | "start" | "both",
+  label: string,
+): Promise<number> {
+  const ok = await page.evaluate(
+    ({ frameSelector, index, side }) => {
+      const frame = document.querySelectorAll<HTMLElement>(frameSelector)[index];
+      if (!frame) return false;
+      const scroller = frame.querySelector<HTMLElement>(".md-scroll");
+      if (!scroller) return false;
+      if (side === "end") scroller.scrollLeft = 0;
+      else if (side === "start") scroller.scrollLeft = scroller.scrollWidth;
+      else scroller.scrollLeft = Math.round((scroller.scrollWidth - scroller.clientWidth) / 2);
+      scroller.dispatchEvent(new Event("scroll"));
+      frame.scrollIntoView({ block: "center" });
+      return true;
+    },
+    { frameSelector, index, side },
+  );
+  assert(ok, `${label}: table frame missing (${frameSelector}[${index}])`);
+  await waitFrames(page, 4);
+
+  const geom = await page.evaluate(
+    ({ frameSelector, index }) => {
+      const frame = document.querySelectorAll<HTMLElement>(frameSelector)[index]!;
+      const fr = frame.getBoundingClientRect();
+      const rows = Array.from(frame.querySelectorAll<HTMLElement>("tbody > tr")).map((tr) => tr.getBoundingClientRect().top);
+      return {
+        overflow: frame.dataset.overflow ?? "",
+        left: fr.left + frame.clientLeft,
+        right: fr.right - frame.clientLeft,
+        rows,
+        vpH: window.innerHeight,
+      };
+    },
+    { frameSelector, index },
+  );
+  assert.equal(geom.overflow, side, `${label}: expected data-overflow="${side}", got "${geom.overflow}"`);
+
+  const img = decodePng(await page.screenshot({ animations: "disabled" }));
+  const midX0 = Math.round((geom.left + 64) * dpr);
+  const midX1 = Math.round((geom.left + 96) * dpr);
+  const rightX0 = Math.round((geom.right - 22) * dpr);
+  const rightX1 = Math.round((geom.right - 6) * dpr);
+  const leftX0 = Math.round((geom.left + 6) * dpr);
+  const leftX1 = Math.round((geom.left + 22) * dpr);
+  const halfWin = Math.max(4, Math.ceil(3 * dpr));
+  const expectedThickness = Math.round(dpr);
+
+  let verified = 0;
+  for (let i = 0; i < geom.rows.length; i++) {
+    const cssY = Math.round(geom.rows[i]! - 0.5);
+    if (cssY < 10 || cssY > geom.vpH - 10) continue;
+    const centerPy = Math.round(cssY * dpr);
+    const midPys = sampleRuleDeviceRows(img, midX0, midX1, centerPy, halfWin);
+    if (midPys.length === 0) continue;
+    if (Number.isInteger(dpr)) {
+      assert.equal(midPys.length, expectedThickness, `${label} row[${i}]: mid rule thickness=${midPys.length}, expected ${expectedThickness}`);
+    }
+    if (side === "end" || side === "both") {
+      const rightPys = sampleRuleDeviceRows(img, rightX0, rightX1, centerPy, halfWin);
+      assert.deepEqual(
+        rightPys,
+        midPys,
+        `${label} row[${i}]: right edge-fade rule drifted/doubled (mid=${JSON.stringify(midPys)} vs right=${JSON.stringify(rightPys)})`,
+      );
+    }
+    if (side === "start" || side === "both") {
+      const leftPys = sampleRuleDeviceRows(img, leftX0, leftX1, centerPy, halfWin);
+      assert.deepEqual(
+        leftPys,
+        midPys,
+        `${label} row[${i}]: left edge-fade rule drifted/doubled (mid=${JSON.stringify(midPys)} vs left=${JSON.stringify(leftPys)})`,
+      );
+    }
+    verified++;
+  }
+  assert(verified >= 2, `${label}: expected >= 2 verified table rules, got ${verified}`);
+  return verified;
 }
 
 /** Verifies dynamic edge-fade transitions on a frame + inner scroller pair. */
@@ -578,6 +762,14 @@ try {
   await assertAllScrollbarsHidden(mob, ["#origBody", "#origBody .md-scroll"], "mobile-dark original");
   await verifyFrameStates(mob, "#origBody .md-table-frame", ".md-scroll", "mobile-dark original wide table", true, 0);
   await verifyFrameStates(mob, "#origBody .md-table-frame", ".md-scroll", "mobile-dark original short table", false, 1);
+  // P1-1 pixel-row regression guard on #origBody at font-scale 1.0 and 1.15 (@2x)
+  for (const fs of ["1", "1.15"]) {
+    await mob.evaluate((s) => document.documentElement.style.setProperty("--font-scale", s), fs);
+    await waitFrames(mob, 4);
+    await assertTableRulePixelAlignment(mob, "#origBody .md-table-frame", 0, 2, "end", `origBody@2x(fs=${fs},end)`);
+    await assertTableRulePixelAlignment(mob, "#origBody .md-table-frame", 0, 2, "start", `origBody@2x(fs=${fs},start)`);
+  }
+  await mob.evaluate(() => document.documentElement.style.removeProperty("--font-scale"));
   await mob.locator("#origClose").click();
   await mob.locator("#origBackdrop").waitFor({ state: "hidden" });
 
@@ -600,6 +792,9 @@ try {
   });
   await waitFrames(mob, 2);
   saveShot("08-mobile-dark-history-detail.png", await mob.screenshot({ animations: "disabled" }));
+  // P1-1 pixel-row regression guard directly on #historyDetailBody (end + start @2x)
+  await assertTableRulePixelAlignment(mob, "#historyDetailBody .md-table-frame", 0, 2, "end", "historyDetail@2x(end)");
+  await assertTableRulePixelAlignment(mob, "#historyDetailBody .md-table-frame", 0, 2, "start", "historyDetail@2x(start)");
   await mob.locator("#historyDetailClose").click();
   await mob.locator("#historyBackdrop").waitFor({ state: "hidden" });
 
@@ -891,6 +1086,102 @@ try {
   assert.equal(demoOverflow, 0, `demo mode overflow=${demoOverflow}px`);
   await demoPage.close();
   console.log("verified demo mode non-regression");
+
+  // -------------------------------------------------------------------------
+  // 5. P1-1 multi-line Japanese table pixel-row regression (#agentDialog,
+  //    font-scale 1.0 & 1.15, @2x) + P2-1 hidden 0x0 ResizeObserver disconnect
+  // -------------------------------------------------------------------------
+  const regPage = await browser.newPage({
+    viewport: { width: 412, height: 915 },
+    deviceScaleFactor: 2,
+    locale: "ja-JP",
+    isMobile: true,
+    hasTouch: true,
+    serviceWorkers: "block",
+    reducedMotion: "reduce",
+  });
+  regPage.on("pageerror", (e) => errors.push("reg: " + e.message));
+  await regPage.addInitScript(() => {
+    const OrigRO = window.ResizeObserver;
+    const stats = { created: 0, disconnected: 0 };
+    (window as unknown as { __roStats: typeof stats }).__roStats = stats;
+    window.ResizeObserver = class TrackedRO extends OrigRO {
+      private _done = false;
+      constructor(cb: ResizeObserverCallback) {
+        super(cb);
+        stats.created++;
+      }
+      override disconnect() {
+        if (!this._done) {
+          this._done = true;
+          stats.disconnected++;
+        }
+        return super.disconnect();
+      }
+    };
+  });
+
+  await regPage.goto(`${server.url.origin}/?theme=standard&mode=dark&scheme=ink`);
+  await regPage.locator("body[data-ready] #card .bot-chip").click();
+  await regPage.locator("#agentDraft:enabled").waitFor();
+  await regPage.fill("#agentDraft", "MULTILINE_RULE_CHECK");
+  await regPage.locator("#agentSend").click();
+  await regPage.locator('#agentFeed .thread-line[data-role="agent"]').nth(1).locator(".md-table-frame").waitFor();
+  await regPage.evaluate(() => document.fonts.ready);
+
+  const multilineFrameIdx = await regPage.evaluate(() => {
+    const all = Array.from(document.querySelectorAll<HTMLElement>("#agentDialog .is-md .md-table-frame"));
+    return all.findIndex((f) => (f.textContent ?? "").includes("主な責務と折り返し時の挙動確認"));
+  });
+  assert(multilineFrameIdx >= 0, "multi-line Japanese regression table not found in #agentDialog");
+
+  for (const fs of ["1", "1.15"]) {
+    await regPage.evaluate((s) => document.documentElement.style.setProperty("--font-scale", s), fs);
+    await waitFrames(regPage, 5);
+    await assertTableRulePixelAlignment(
+      regPage,
+      "#agentDialog .is-md .md-table-frame",
+      multilineFrameIdx,
+      2,
+      "end",
+      `agentDialog-multiline@2x(fs=${fs},end)`,
+    );
+    await assertTableRulePixelAlignment(
+      regPage,
+      "#agentDialog .is-md .md-table-frame",
+      multilineFrameIdx,
+      2,
+      "start",
+      `agentDialog-multiline@2x(fs=${fs},start)`,
+    );
+  }
+  await regPage.evaluate(() => document.documentElement.style.removeProperty("--font-scale"));
+  await regPage.locator("#agentDialog .thread-close").click();
+  await regPage.locator("#agentDialog").waitFor({ state: "hidden" });
+
+  // Verify hidden 0x0 detach (display: none #origBody) disconnects every ResizeObserver deterministically
+  await regPage.locator('[data-testid="card-original-btn"]').click();
+  await regPage.locator("#origBackdrop:not([hidden]) #origBody .md-table-frame").first().waitFor();
+  await waitFrames(regPage, 3);
+  await regPage.locator("#origClose").click();
+  await regPage.locator("#origBackdrop").waitFor({ state: "hidden" });
+  const hiddenDetach = await regPage.evaluate(async () => {
+    const stats = (window as unknown as { __roStats: { created: number; disconnected: number } }).__roStats;
+    const origBody = document.getElementById("origBody")!;
+    const frames = origBody.querySelectorAll(".md-scroll-frame").length;
+    const before = stats.disconnected;
+    origBody.replaceChildren();
+    await new Promise((r) => setTimeout(r, 30));
+    return { frames, deltaDisconnected: stats.disconnected - before };
+  });
+  assert(hiddenDetach.frames >= 2, `expected >= 2 hidden frames in #origBody, got ${hiddenDetach.frames}`);
+  assert.equal(
+    hiddenDetach.deltaDisconnected,
+    hiddenDetach.frames,
+    `hidden 0x0 detach must disconnect all observers: ${JSON.stringify(hiddenDetach)}`,
+  );
+  await regPage.close();
+  console.log("verified P1-1 pixel-row alignment (history/orig/chat multiline @2x fs=1.0/1.15) & P2-1 hidden 0x0 disconnect");
 
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
   console.log("PASS scrollbar-edge-fade.e2e.ts");

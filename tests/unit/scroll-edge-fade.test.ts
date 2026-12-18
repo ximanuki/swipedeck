@@ -4,7 +4,11 @@ import { resolve } from "node:path";
 import {
   buildTableRuleLayers,
   computeHorizontalEdgeFade,
+  disconnectHorizontalEdgeFades,
   EDGE_FADE_TOLERANCE_PX,
+  measureTableChrome,
+  snapTableRuleY,
+  sweepDetachedEdgeFades,
   watchHorizontalEdgeFade,
 } from "../../src/client/scroll-edge-fade";
 import { installMiniDom, MiniEvent, type InstalledDom, type MiniElement } from "./helpers/mini-dom";
@@ -92,6 +96,89 @@ describe("buildTableRuleLayers", () => {
     expect(bothLayers).toContain("left 0px top 32px");
     expect(bothLayers).toContain("right 0px top 104px");
     expect(bothLayers).toContain("left 0px top 104px");
+  });
+});
+
+describe("snapTableRuleY & measureTableChrome (collapsed border -0.5px independent snap)", () => {
+  test("accounts for -0.5px collapsed border center offset and independent padTop rounding", () => {
+    // R1 regression case 1: padTop rounds up (201.6 -> 202), rowTop-0.5 rounds down (311.163 -> 311)
+    // Naive Math.round(311.663 - 201.6) = 110 (+1px error); actual rendered border is 109px.
+    expect(snapTableRuleY(311.663, 201.6)).toBe(109);
+
+    // R1 regression case 2: fractional difference in [0.5, 1.0)
+    // padTop = 100.0, rowTop = 165.5625 -> borderTop = 165.0625 -> 165 - 100 = 65 (not 66)
+    expect(snapTableRuleY(165.5625, 100.0)).toBe(65);
+    expect(snapTableRuleY(284.6875, 100.0)).toBe(184);
+
+    // Exact integer & .5 boundaries
+    expect(snapTableRuleY(46.0, 21.5)).toBe(24);
+    expect(snapTableRuleY(86.5, 21.5)).toBe(64);
+    expect(snapTableRuleY(106.9844, 21.5)).toBe(84);
+    expect(snapTableRuleY(127.4844, 21.5)).toBe(105);
+
+    // Clamps negative / non-finite safely
+    expect(snapTableRuleY(10, 20)).toBe(0);
+    expect(snapTableRuleY(Number.NaN, 10)).toBe(0);
+    expect(snapTableRuleY(50, Number.POSITIVE_INFINITY)).toBe(0);
+  });
+
+  test("measures header rule, body dividers, headHeight, and fallback branches consistently", () => {
+    const dom = installMiniDom({ language: "ja-JP" });
+    try {
+      const makeRect = (top: number, height: number) => ({
+        left: 0,
+        top,
+        right: 300,
+        bottom: top + height,
+        width: 300,
+        height,
+        x: 0,
+        y: top,
+      });
+
+      const frame = document.createElement("div") as unknown as MiniElement & { clientTop: number };
+      frame.clientTop = 1;
+      frame.getBoundingClientRect = () => makeRect(200.6, 220);
+
+      const table = document.createElement("table") as unknown as MiniElement;
+      const thead = document.createElement("thead") as unknown as MiniElement;
+      thead.getBoundingClientRect = () => makeRect(201.6, 33.9);
+      const tbody = document.createElement("tbody") as unknown as MiniElement;
+
+      const r0 = document.createElement("tr") as unknown as MiniElement;
+      r0.getBoundingClientRect = () => makeRect(235.5, 76.163);
+      const r1 = document.createElement("tr") as unknown as MiniElement;
+      r1.getBoundingClientRect = () => makeRect(311.663, 60.5);
+      const r2 = document.createElement("tr") as unknown as MiniElement;
+      r2.getBoundingClientRect = () => makeRect(372.163, 48.0);
+
+      tbody.append(r0, r1, r2);
+      table.append(thead, tbody);
+
+      const measured = measureTableChrome(frame as unknown as HTMLElement, table as unknown as HTMLElement);
+      // padTop = 201.6 -> round = 202
+      // r0: round(235.5 - 0.5) - 202 = 235 - 202 = 33
+      // r1: round(311.663 - 0.5) - 202 = 311 - 202 = 109
+      // r2: round(372.163 - 0.5) - 202 = 372 - 202 = 170
+      expect(measured.rules.headRuleY).toBe(33);
+      expect(measured.rules.bodyRuleYs).toEqual([109, 170]);
+      expect(measured.headHeight).toBe(33);
+
+      // Fallback when first body row has 0 height: uses thead bottom with the same -0.5px snap
+      r0.getBoundingClientRect = () => makeRect(235.5, 0);
+      const fallbackFirstZero = measureTableChrome(frame as unknown as HTMLElement, table as unknown as HTMLElement);
+      expect(fallbackFirstZero.rules.headRuleY).toBe(33);
+      expect(fallbackFirstZero.headHeight).toBe(33);
+
+      // Fallback when tbody is empty: still snaps thead bottom consistently
+      tbody.replaceChildren();
+      const headOnly = measureTableChrome(frame as unknown as HTMLElement, table as unknown as HTMLElement);
+      expect(headOnly.rules.headRuleY).toBe(33);
+      expect(headOnly.rules.bodyRuleYs).toEqual([]);
+      expect(headOnly.headHeight).toBe(33);
+    } finally {
+      dom.restore();
+    }
   });
 });
 
@@ -195,6 +282,90 @@ describe("watchHorizontalEdgeFade DOM lifecycle", () => {
     scroller.scrollLeft = 200;
     scroller.dispatchEvent(new MiniEvent("scroll"));
     expect(frame.dataset.overflow).toBe("end");
+  });
+
+  test("disconnects hidden 0x0 watchers (closed <details> / display:none) deterministically on detach", () => {
+    let created = 0;
+    let disconnected = 0;
+    class HiddenTrackingRO {
+      constructor(_cb: () => void) {
+        created++;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        disconnected++;
+      }
+    }
+    const origMutationObserver = (globalThis as Record<string, unknown>).MutationObserver;
+    const mutationCbs: Array<(records: Array<{ removedNodes: Node[] }>) => void> = [];
+    let domObsDisconnected = 0;
+    class FakeMutationObserver {
+      constructor(cb: (records: Array<{ removedNodes: Node[] }>) => void) {
+        mutationCbs.push(cb);
+      }
+      observe() {}
+      disconnect() {
+        domObsDisconnected++;
+      }
+    }
+    (globalThis as Record<string, unknown>).ResizeObserver = HiddenTrackingRO;
+    (globalThis as Record<string, unknown>).MutationObserver = FakeMutationObserver;
+
+    try {
+      // 1. Container-level disconnectHorizontalEdgeFades before replaceChildren() (closed <details>, 0x0, RO never fired)
+      const hostA = document.createElement("div") as unknown as MiniElement;
+      document.body.appendChild(hostA as unknown as Node);
+      for (let i = 0; i < 4; i++) {
+        const closed = renderCodeBlock(
+          { label: `closed-${i}.ts`, lang: "ts", content: "const x = " + "'a'".repeat(120) + ";" },
+          i + 1,
+          false,
+        ) as unknown as MiniElement;
+        hostA.appendChild(closed);
+      }
+      expect(created).toBe(4);
+      expect(disconnected).toBe(0);
+      disconnectHorizontalEdgeFades(hostA as unknown as ParentNode);
+      hostA.replaceChildren();
+      expect(disconnected).toBe(4);
+
+      // 2. Raw replaceChildren() WITHOUT explicit container call: MutationObserver + WeakRef sweep disconnects all 0x0 frames
+      const hostB = document.createElement("div") as unknown as MiniElement;
+      document.body.appendChild(hostB as unknown as Node);
+      const removedNodes: Node[] = [];
+      for (let i = 0; i < 5; i++) {
+        const closed = renderCodeBlock(
+          { label: `hidden-${i}.ts`, lang: "ts", content: "const y = " + "'b'".repeat(120) + ";" },
+          i + 1,
+          false,
+        ) as unknown as MiniElement;
+        hostB.appendChild(closed);
+        removedNodes.push(closed as unknown as Node);
+      }
+      // Simulate initial mount mutation so entries are marked connected (even though RO never fired)
+      const activeMutationCb = mutationCbs[mutationCbs.length - 1];
+      expect(activeMutationCb).toBeDefined();
+      activeMutationCb?.([]);
+      expect(created).toBe(9);
+      expect(disconnected).toBe(4);
+
+      // Detach all 5 hidden 0x0 <details> via raw replaceChildren()
+      hostB.replaceChildren();
+      activeMutationCb?.([{ removedNodes }]);
+      expect(disconnected).toBe(9);
+      expect(domObsDisconnected).toBeGreaterThanOrEqual(1);
+
+      // Sweeping again is a safe no-op
+      sweepDetachedEdgeFades();
+      expect(disconnected).toBe(9);
+
+      hostA.remove();
+      hostB.remove();
+    } finally {
+      if (origMutationObserver === undefined) delete (globalThis as Record<string, unknown>).MutationObserver;
+      else (globalThis as Record<string, unknown>).MutationObserver = origMutationObserver;
+    }
   });
 });
 

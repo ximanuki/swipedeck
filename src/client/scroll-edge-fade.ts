@@ -35,6 +35,103 @@ export interface HorizontalEdgeFadeHandle {
 
 export const EDGE_FADE_TOLERANCE_PX = 2;
 
+interface WatchedFrameEntry {
+  ref: WeakRef<HTMLElement>;
+  connected: boolean;
+}
+
+const disconnectByFrame = new WeakMap<HTMLElement, () => void>();
+const activeFrames = new Set<WatchedFrameEntry>();
+let domObserver: MutationObserver | null = null;
+
+function stopDomObserver(): void {
+  domObserver?.disconnect();
+  domObserver = null;
+}
+
+function isInsideRemovedNodes(el: Node, removed: ReadonlySet<Node>): boolean {
+  for (let cur: Node | null = el; cur; cur = cur.parentNode) {
+    if (removed.has(cur)) return true;
+  }
+  return false;
+}
+
+/**
+ * Sweeps active WeakRef entries and disconnects any watched frame that has left the document,
+ * including hidden 0x0 frames inside closed <details> or display:none sheets whose
+ * ResizeObserver never fires on detachment. Holds zero strong references to DOM nodes.
+ */
+export function sweepDetachedEdgeFades(removedNodes?: ReadonlySet<Node>): void {
+  for (const entry of Array.from(activeFrames)) {
+    const el = entry.ref.deref();
+    if (!el) {
+      activeFrames.delete(entry);
+      continue;
+    }
+    if (el.isConnected) {
+      entry.connected = true;
+      continue;
+    }
+    if (entry.connected || (removedNodes && removedNodes.size > 0 && isInsideRemovedNodes(el, removedNodes))) {
+      activeFrames.delete(entry);
+      disconnectByFrame.get(el)?.();
+    }
+  }
+  if (activeFrames.size === 0) stopDomObserver();
+}
+
+function ensureDomObserver(): void {
+  if (domObserver || activeFrames.size === 0) return;
+  if (typeof MutationObserver !== "function" || typeof document === "undefined" || !document.documentElement) return;
+  domObserver = new MutationObserver((mutations) => {
+    let removed: Set<Node> | undefined;
+    for (const m of mutations) {
+      if (m.removedNodes.length > 0) {
+        removed ??= new Set<Node>();
+        for (const n of Array.from(m.removedNodes)) removed.add(n);
+      }
+    }
+    if (removed) {
+      sweepDetachedEdgeFades(removed);
+      return;
+    }
+    for (const entry of Array.from(activeFrames)) {
+      const el = entry.ref.deref();
+      if (!el) activeFrames.delete(entry);
+      else if (el.isConnected) entry.connected = true;
+    }
+    if (activeFrames.size === 0) stopDomObserver();
+  });
+  domObserver.observe(document.documentElement, { childList: true, subtree: true });
+}
+
+/**
+ * Synchronously disconnects every horizontal edge-fade watcher mounted on `root` or its
+ * descendants. Safe to call before `root.replaceChildren()` so hidden 0x0 watchers clean up
+ * immediately without waiting for ResizeObserver or GC.
+ */
+export function disconnectHorizontalEdgeFades(root: ParentNode | null | undefined): void {
+  if (!root) return;
+  disconnectByFrame.get(root as HTMLElement)?.();
+  if (typeof root.querySelectorAll === "function") {
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>("[data-overflow]"))) {
+      disconnectByFrame.get(el)?.();
+    }
+  }
+}
+
+/**
+ * Computes the vertical offset (CSS px, relative to the frame's snapped padding-box top)
+ * of a 1px collapsed horizontal table border (`border-collapse: collapse`).
+ * CSS Tables centers a 1px collapsed border on the row boundary grid line (`rowTop`), so its
+ * top edge sits at `rowTop - 0.5`. Independently rounding `rowTop - 0.5` and `padTop` matches
+ * Blink's independent layout-box pixel snapping across `@1x`, `@2x`, `@2.625x`, and `@3x`.
+ */
+export function snapTableRuleY(rowTop: number, padTop: number): number {
+  if (!Number.isFinite(rowTop) || !Number.isFinite(padTop)) return 0;
+  return Math.max(0, Math.round(rowTop - 0.5) - Math.round(padTop));
+}
+
 /**
  * Classifies horizontal scroll edge-fade visibility from scroller metrics:
  * - "none"  : no overflow beyond subpixel tolerance / trailing blank padding
@@ -95,7 +192,7 @@ export function buildTableRuleLayers(state: EdgeFadeState, geom: TableRuleGeomet
   return layers.join(", ");
 }
 
-function measureTableChrome(
+export function measureTableChrome(
   frame: HTMLElement,
   content: HTMLElement,
 ): { headHeight: number; rules: TableRuleGeometry } {
@@ -106,28 +203,42 @@ function measureTableChrome(
   const padTop = frameRect.top + (frame.clientTop || 0);
   const head = content.querySelector("thead") as HTMLElement | null;
   const headRect = head?.getBoundingClientRect?.();
-  const headHeight = headRect && headRect.height > 0 ? headRect.height : 0;
+  const rawHeadHeight = headRect && headRect.height > 0 ? headRect.height : 0;
+  const headBottom =
+    headRect && rawHeadHeight > 0
+      ? Number.isFinite(headRect.bottom)
+        ? headRect.bottom
+        : headRect.top + rawHeadHeight
+      : 0;
 
   const bodyRows = Array.from(content.querySelectorAll<HTMLElement>("tbody > tr"));
   let headRuleY: number | null = null;
   const bodyRuleYs: number[] = [];
 
   if (bodyRows.length > 0) {
-    const firstRect = bodyRows[0]!.getBoundingClientRect?.();
-    if (firstRect && firstRect.height > 0) {
-      headRuleY = Math.max(0, Math.round(firstRect.top - padTop));
-    } else if (headHeight > 0) {
-      headRuleY = Math.max(0, Math.round(headHeight - 1));
+    if (rawHeadHeight > 0) {
+      const firstRect = bodyRows[0]!.getBoundingClientRect?.();
+      headRuleY =
+        firstRect && firstRect.height > 0
+          ? snapTableRuleY(firstRect.top, padTop)
+          : snapTableRuleY(headBottom, padTop);
     }
     for (let i = 1; i < bodyRows.length; i++) {
       const rowRect = bodyRows[i]!.getBoundingClientRect?.();
       if (rowRect && rowRect.height > 0) {
-        bodyRuleYs.push(Math.max(0, Math.round(rowRect.top - padTop)));
+        bodyRuleYs.push(snapTableRuleY(rowRect.top, padTop));
       }
     }
-  } else if (headHeight > 0) {
-    headRuleY = Math.max(0, Math.round(headHeight - 1));
+  } else if (rawHeadHeight > 0) {
+    headRuleY = snapTableRuleY(headBottom, padTop);
   }
+
+  const headHeight =
+    rawHeadHeight > 0
+      ? headRuleY !== null && headRuleY > 0
+        ? headRuleY
+        : Math.max(0, Math.round(headBottom) - Math.round(padTop))
+      : 0;
 
   return { headHeight, rules: { headRuleY, bodyRuleYs } };
 }
@@ -145,15 +256,18 @@ export function watchHorizontalEdgeFade(
 ): HorizontalEdgeFadeHandle {
   const isTable = opts.table === true || content.tagName === "TABLE";
   const ignoreEndPadding = opts.ignoreEndPadding === true;
+  disconnectByFrame.get(frame)?.();
   frame.dataset.overflow = "none";
 
   let endSlack = 0;
   let lastRules = "";
   let cachedGeom: TableRuleGeometry = { headRuleY: null, bodyRuleYs: [] };
   let observer: ResizeObserver | null = null;
-  let shown = false;
+  let shown = Boolean(frame.isConnected);
   let queued = false;
   let disconnected = false;
+  const entry: WatchedFrameEntry | null =
+    typeof WeakRef === "function" ? { ref: new WeakRef(frame), connected: Boolean(frame.isConnected) } : null;
 
   const measurePadding = () => {
     if (!ignoreEndPadding || typeof getComputedStyle !== "function") {
@@ -244,7 +358,18 @@ export function watchHorizontalEdgeFade(
     detailsTarget?.removeEventListener("toggle", onToggle);
     observer?.disconnect();
     observer = null;
+    if (disconnectByFrame.get(frame) === disconnect) disconnectByFrame.delete(frame);
+    if (entry) {
+      activeFrames.delete(entry);
+      if (activeFrames.size === 0) stopDomObserver();
+    }
   };
+
+  disconnectByFrame.set(frame, disconnect);
+  if (entry) {
+    activeFrames.add(entry);
+    ensureDomObserver();
+  }
 
   if (typeof ResizeObserver === "function") {
     const refit = () => {
@@ -256,8 +381,10 @@ export function watchHorizontalEdgeFade(
     };
     observer = new ResizeObserver(() => {
       if (disconnected) return;
-      if (frame.isConnected) shown = true;
-      else if (shown) {
+      if (frame.isConnected) {
+        shown = true;
+        if (entry) entry.connected = true;
+      } else if (shown || entry?.connected) {
         disconnect();
         return;
       }
