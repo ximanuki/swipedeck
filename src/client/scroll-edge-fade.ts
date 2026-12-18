@@ -192,6 +192,24 @@ export function buildTableRuleLayers(state: EdgeFadeState, geom: TableRuleGeomet
   return layers.join(", ");
 }
 
+const PURE_TRANSLATE_MATRIX_RE = /^matrix\(\s*1\s*,\s*0\s*,\s*0\s*,\s*1\s*,/;
+
+function hasVerticalScaleTransform(frame: HTMLElement): boolean {
+  if (typeof getComputedStyle !== "function") return true;
+  for (let el: HTMLElement | null = frame; el; el = el.parentElement) {
+    const cs = getComputedStyle(el);
+    const scale = cs.scale;
+    if (scale && scale !== "none" && scale !== "1" && scale !== "1 1" && scale !== "1 1 1") {
+      return true;
+    }
+    const tf = cs.transform;
+    if (tf && tf !== "none" && !PURE_TRANSLATE_MATRIX_RE.test(tf)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function measureTableChrome(
   frame: HTMLElement,
   content: HTMLElement,
@@ -200,7 +218,17 @@ export function measureTableChrome(
   if (!frameRect || frameRect.height <= 0) {
     return { headHeight: 0, rules: { headRuleY: null, bodyRuleYs: [] } };
   }
-  const padTop = frameRect.top + (frame.clientTop || 0);
+  const clientTop = frame.clientTop || 0;
+  const rawOffsetHeight = frame.offsetHeight;
+  const scaleY =
+    Number.isFinite(rawOffsetHeight) && rawOffsetHeight > 0 && frameRect.height > 0 && hasVerticalScaleTransform(frame)
+      ? frameRect.height / rawOffsetHeight
+      : 1;
+  const scaled = Math.abs(scaleY - 1) > 1e-4;
+  const padTop = scaled ? clientTop : frameRect.top + clientTop;
+  const toRuleY = (rectTop: number) =>
+    snapTableRuleY(scaled ? (rectTop - frameRect.top) / scaleY : rectTop, padTop);
+
   const head = content.querySelector("thead") as HTMLElement | null;
   const headRect = head?.getBoundingClientRect?.();
   const rawHeadHeight = headRect && headRect.height > 0 ? headRect.height : 0;
@@ -218,26 +246,24 @@ export function measureTableChrome(
   if (bodyRows.length > 0) {
     if (rawHeadHeight > 0) {
       const firstRect = bodyRows[0]!.getBoundingClientRect?.();
-      headRuleY =
-        firstRect && firstRect.height > 0
-          ? snapTableRuleY(firstRect.top, padTop)
-          : snapTableRuleY(headBottom, padTop);
+      headRuleY = firstRect && firstRect.height > 0 ? toRuleY(firstRect.top) : toRuleY(headBottom);
     }
     for (let i = 1; i < bodyRows.length; i++) {
       const rowRect = bodyRows[i]!.getBoundingClientRect?.();
       if (rowRect && rowRect.height > 0) {
-        bodyRuleYs.push(snapTableRuleY(rowRect.top, padTop));
+        bodyRuleYs.push(toRuleY(rowRect.top));
       }
     }
   } else if (rawHeadHeight > 0) {
-    headRuleY = snapTableRuleY(headBottom, padTop);
+    headRuleY = toRuleY(headBottom);
   }
 
+  const headBottomCoord = scaled ? (headBottom - frameRect.top) / scaleY : headBottom;
   const headHeight =
     rawHeadHeight > 0
       ? headRuleY !== null && headRuleY > 0
         ? headRuleY
-        : Math.max(0, Math.round(headBottom) - Math.round(padTop))
+        : Math.max(0, Math.round(headBottomCoord) - Math.round(padTop))
       : 0;
 
   return { headHeight, rules: { headRuleY, bodyRuleYs } };
@@ -266,6 +292,11 @@ export function watchHorizontalEdgeFade(
   let shown = Boolean(frame.isConnected);
   let queued = false;
   let disconnected = false;
+  let refitRaf: number | null = null;
+  let toggleRaf: number | null = null;
+  let animResyncRaf: number | null = null;
+  const trackedAnims = new WeakSet<Animation>();
+  const animListenerTargets = new Set<HTMLElement>();
   const entry: WatchedFrameEntry | null =
     typeof WeakRef === "function" ? { ref: new WeakRef(frame), connected: Boolean(frame.isConnected) } : null;
 
@@ -325,11 +356,58 @@ export function watchHorizontalEdgeFade(
     applyTableRules(state);
   };
 
+  const onAnimSettled = () => {
+    if (disconnected || !frame.isConnected) return;
+    if (animResyncRaf !== null) return;
+    if (typeof requestAnimationFrame === "function") {
+      animResyncRaf = requestAnimationFrame(() => {
+        animResyncRaf = null;
+        if (disconnected || !frame.isConnected) return;
+        sync();
+      });
+    } else {
+      sync();
+    }
+  };
+
+  const onAnimEvent = (ev: Event) => {
+    if (disconnected || !frame.isConnected) return;
+    if (ev.target && !animListenerTargets.has(ev.target as HTMLElement)) return;
+    if (ev.currentTarget && ev.target !== ev.currentTarget) return;
+    onAnimSettled();
+  };
+
+  const watchAncestorAnimations = () => {
+    if (!isTable || disconnected || !frame.isConnected) return;
+    const body = typeof document !== "undefined" ? document.body : null;
+    for (let el: HTMLElement | null = frame; el; el = el.parentElement) {
+      if (!animListenerTargets.has(el)) {
+        animListenerTargets.add(el);
+        el.addEventListener("animationend", onAnimEvent, { passive: true });
+        el.addEventListener("animationcancel", onAnimEvent, { passive: true });
+      }
+      const anims = typeof el.getAnimations === "function" ? el.getAnimations() : null;
+      if (anims) {
+        for (const anim of anims) {
+          const state = anim.playState as string;
+          if (state !== "running" && state !== "pending" && !anim.pending) continue;
+          if (trackedAnims.has(anim)) continue;
+          trackedAnims.add(anim);
+          if (anim.finished && typeof anim.finished.then === "function") {
+            void anim.finished.then(onAnimSettled, onAnimSettled);
+          }
+        }
+      }
+      if (body && el === body) break;
+    }
+  };
+
   const sync = () => {
     if (disconnected) return;
     measurePadding();
     refreshChrome();
     updateState();
+    watchAncestorAnimations();
   };
 
   const onScroll = () => {
@@ -341,7 +419,11 @@ export function watchHorizontalEdgeFade(
     if (disconnected) return;
     sync();
     if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => {
+      if (toggleRaf !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(toggleRaf);
+      }
+      toggleRaf = requestAnimationFrame(() => {
+        toggleRaf = null;
         if (!disconnected && frame.isConnected) sync();
       });
     }
@@ -354,8 +436,22 @@ export function watchHorizontalEdgeFade(
   const disconnect = () => {
     if (disconnected) return;
     disconnected = true;
+    if (typeof cancelAnimationFrame === "function") {
+      if (refitRaf !== null) cancelAnimationFrame(refitRaf);
+      if (toggleRaf !== null) cancelAnimationFrame(toggleRaf);
+      if (animResyncRaf !== null) cancelAnimationFrame(animResyncRaf);
+    }
+    refitRaf = null;
+    toggleRaf = null;
+    animResyncRaf = null;
+    queued = false;
     scroller.removeEventListener("scroll", onScroll);
     detailsTarget?.removeEventListener("toggle", onToggle);
+    for (const el of animListenerTargets) {
+      el.removeEventListener("animationend", onAnimEvent);
+      el.removeEventListener("animationcancel", onAnimEvent);
+    }
+    animListenerTargets.clear();
     observer?.disconnect();
     observer = null;
     if (disconnectByFrame.get(frame) === disconnect) disconnectByFrame.delete(frame);
@@ -370,14 +466,17 @@ export function watchHorizontalEdgeFade(
     activeFrames.add(entry);
     ensureDomObserver();
   }
+  watchAncestorAnimations();
 
   if (typeof ResizeObserver === "function") {
     const refit = () => {
+      refitRaf = null;
       queued = false;
       if (disconnected || !frame.isConnected) return;
       fitTable();
       refreshChrome();
       updateState();
+      watchAncestorAnimations();
     };
     observer = new ResizeObserver(() => {
       if (disconnected) return;
@@ -391,7 +490,7 @@ export function watchHorizontalEdgeFade(
       sync();
       if (isTable && !queued && typeof requestAnimationFrame === "function") {
         queued = true;
-        requestAnimationFrame(refit);
+        refitRaf = requestAnimationFrame(refit);
       }
     });
     observer.observe(scroller);
