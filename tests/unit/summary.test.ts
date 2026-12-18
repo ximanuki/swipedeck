@@ -298,7 +298,7 @@ describe("GET /api/summary route", () => {
       return { code: 0, stderr: "", stdout: JSON.stringify({ ok: true, result: {} }) };
     };
 
-    const app = createApp({ runner, inboxToken: INBOX_TOKEN, inboxStorePath: null, historyStorePath: null });
+    const app = createApp({ runner, inboxToken: INBOX_TOKEN, inboxStorePath: null, historyStorePath: null, notifySettingsPath: null });
 
     // Bad Host rejected
     const badHost = await app.fetch(new Request(`${HOST}/api/summary`, { headers: { host: "evil.example:4177" } }));
@@ -337,6 +337,7 @@ describe("GET /api/summary route", () => {
     );
     expect(created.status).toBe(201);
 
+    // Default showPreview=false masks title & ask on /api/summary for lock-screen privacy (U3 Q6)
     const liveRes = await app.fetch(new Request(`${HOST}/api/summary?mode=live`, { headers: { host: "127.0.0.1:4177" } }));
     expect(liveRes.status).toBe(200);
     expect(liveRes.headers.get("cache-control")).toBe("no-store");
@@ -347,12 +348,25 @@ describe("GET /api/summary route", () => {
     expect(liveJson.topCards[0]).toMatchObject({
       source: "inbox",
       bot: "Claude Code",
-      title: "Approve migration",
+      title: "",
+      ask: "",
       irreversible: true,
     });
     expect(liveJson.activeWork).toEqual([
       { bot: "ReleaseBot", itemNumber: 12, title: "Deploy staging", status: "in_progress", detail: "Uploading artifacts" },
     ]);
+
+    // When showPreview=true is enabled, /api/summary exposes the clipped title & ask
+    app.notifySettings.update({ showPreview: true });
+    const previewRes = await app.fetch(new Request(`${HOST}/api/summary?mode=live`, { headers: { host: "127.0.0.1:4177" } }));
+    expect(previewRes.status).toBe(200);
+    const previewJson = (await previewRes.json()) as SummaryResponse;
+    expect(previewJson.topCards[0]).toMatchObject({
+      source: "inbox",
+      bot: "Claude Code",
+      title: "Approve migration",
+      irreversible: true,
+    });
   });
 
   test("degrades gracefully (HTTP 200, never 500) when Orca CLI fails", async () => {

@@ -17,6 +17,7 @@ import type {
   SummaryResponse,
 } from "../shared/types";
 import type { RailAvatarUploadResponse, RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
+import type { NotifySettingsPatch, NotifySettingsResponse } from "../shared/notify";
 
 export class ApiError extends Error {
   constructor(
@@ -196,6 +197,29 @@ export const fetchHistory = (limit = 20): Promise<HistoryResponse> => apiGet<His
 export const fetchHistoryDetail = (id: string, opts: { signal?: AbortSignal } = {}): Promise<HistoryDetailResponse> =>
   apiGet<HistoryDetailResponse>(`/api/history/${encodeURIComponent(id)}`, { signal: opts.signal ?? AbortSignal.timeout?.(12_000) });
 export const fetchRailPrefs = (): Promise<RailPrefsResponse> => apiGet<RailPrefsResponse>("/api/rail-prefs", { signal: AbortSignal.timeout?.(8_000) });
+export async function fetchNotifySettings(
+  opts: { retry?: boolean; signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
+): Promise<NotifySettingsResponse> {
+  const f = opts.fetchImpl ?? fetch;
+  const signal = opts.signal ?? AbortSignal.timeout?.(8_000);
+  const res = await f("/api/notify/settings", {
+    method: "GET",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { "X-SwipeDeck-Token": getToken() },
+    ...(signal ? { signal } : {}),
+  });
+  const data = (await res.json().catch(() => null)) as (Omit<NotifySettingsResponse, "ok"> & Json) | null;
+  if (res.status === 403 && data?.code === "csrf" && (opts.retry ?? true)) {
+    await refreshToken(f);
+    return fetchNotifySettings({ ...opts, retry: false });
+  }
+  if (!res.ok || data?.ok === false) throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, data?.code);
+  if (!data || typeof data !== "object" || Array.isArray(data) || !data.settings) throw new ApiError("Invalid response", 502);
+  return data as NotifySettingsResponse;
+}
+export const putNotifySettings = (patch: NotifySettingsPatch): Promise<NotifySettingsResponse> =>
+  apiPut<NotifySettingsResponse>("/api/notify/settings", { v: 1, ...patch }, { keepalive: false });
 export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[] }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",

@@ -404,6 +404,7 @@ export function timeoutText(timeout: NonNullable<Card["onTimeout"]>, clip = true
     return t("card.onTimeout.recommendedMany", { labels: labels.join(getLocale() === "ja" ? "／" : " / ") });
   }
   if (timeout.action === "cancel") return t("card.onTimeout.cancel");
+  if (timeout.action === "renotify") return t("card.onTimeout.renotify");
   // An irreversible recommendation stops like any other stop: the risk band and the option already say why.
   if (timeout.instead === "renotify") return t("card.onTimeout.stopRenotify");
   return t("card.onTimeout.stop");
@@ -431,7 +432,7 @@ function timeoutLine(card: Card): HTMLElement | null {
   const head = el("span", "tl-head");
   // A small mark says what kind of line this is (a notice, not a control): a timer when it goes ahead by
   // itself, a pause when it only stops (not the clock: that is the snooze button in the card head).
-  const mark = icon(card.onTimeout.action === "recommended" ? "timer" : "pause");
+  const mark = icon(card.onTimeout.action === "recommended" ? "timer" : card.onTimeout.action === "renotify" ? "bell" : "pause");
   mark.classList.add("tl-icon");
   const value = el("span", "tl-v");
   value.append(...tightBrackets(timeoutText(card.onTimeout)));

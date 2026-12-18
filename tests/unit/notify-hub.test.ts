@@ -131,8 +131,10 @@ describe("buildDeliveries (pure)", () => {
     ...extra,
   });
 
-  test("one card: D2 title, deep link, tag, topic and urgency", () => {
-    const [d, ...rest] = buildDeliveries([card("orca:Forge:7")], 4);
+  test("one card: preview OFF by default, preview ON carries title, deep link, tag, topic and urgency", () => {
+    const [hidden] = buildDeliveries([card("orca:Forge:7")], 4);
+    expect(hidden!.payload).toEqual({ v: 1, kind: "card", count: 1, badge: 4, urgent: false, cardId: "orca:Forge:7", agent: "Forge" });
+    const [d, ...rest] = buildDeliveries([card("orca:Forge:7")], 4, { showPreview: true });
     expect(rest).toHaveLength(0);
     expect(d!.payload).toEqual({ v: 1, kind: "card", count: 1, badge: 4, urgent: false, cardId: "orca:Forge:7", agent: "Forge", title: "本番に反映してよいですか" });
     expect(d!.tag).toBe("card:orca:Forge:7");
@@ -151,9 +153,11 @@ describe("buildDeliveries (pure)", () => {
     expect(out[0]!.urgency).toBe("high");
   });
 
-  test("chat: one channel carries agent, label and reply opening; several channels aggregate", () => {
+  test("chat: one channel hides text/label by default, carries them with showPreview; several channels aggregate", () => {
     const chat = (channelKey: string, at = 1): NotifyEvent => ({ kind: "chat", agent: "Forge", channelKey, channelLabel: "デザイン確認", text: "修正を完了しました。", at });
-    const [one] = buildDeliveries([chat(KEY_X)], 2);
+    const [hidden] = buildDeliveries([chat(KEY_X)], 2);
+    expect(hidden!.payload).toEqual({ v: 1, kind: "chat", count: 1, badge: 2, agent: "Forge", channel: KEY_X });
+    const [one] = buildDeliveries([chat(KEY_X)], 2, { showPreview: true });
     expect(one!.payload).toEqual({ v: 1, kind: "chat", count: 1, badge: 2, agent: "Forge", channel: KEY_X, label: "デザイン確認", text: "修正を完了しました。" });
     expect(one!.tag).toBe(`chat:${KEY_X}`);
     expect(one!.path).toBe(`/?open=chat&agent=Forge&channel=${KEY_X}`);
@@ -171,11 +175,11 @@ describe("buildDeliveries (pure)", () => {
 
   test("payload stays under 1 KB even with long multibyte text; title / label clipped to 80", () => {
     const longJa = "長".repeat(500);
-    const [c] = buildDeliveries([card("orca:" + "B".repeat(64) + ":123456789", { agent: "A".repeat(200), title: longJa })], 3);
+    const [c] = buildDeliveries([card("orca:" + "B".repeat(64) + ":123456789", { agent: "A".repeat(200), title: longJa })], 3, { showPreview: true });
     expect(Array.from((c!.payload as { title: string }).title)).toHaveLength(80);
     expect((c!.payload as { agent: string }).agent.length).toBeLessThanOrEqual(64);
     expect(notifyPayloadBytes(c!.payload)).toBeLessThanOrEqual(NOTIFY_PAYLOAD_MAX_BYTES);
-    const [m] = buildDeliveries([{ kind: "chat", agent: "B".repeat(64), channelKey: KEY_X, channelLabel: "🦆".repeat(300), text: "語".repeat(300), at: 1 }], 3);
+    const [m] = buildDeliveries([{ kind: "chat", agent: "B".repeat(64), channelKey: KEY_X, channelLabel: "🦆".repeat(300), text: "語".repeat(300), at: 1 }], 3, { showPreview: true });
     expect(notifyPayloadBytes(m!.payload)).toBeLessThanOrEqual(NOTIFY_PAYLOAD_MAX_BYTES);
     expect((m!.payload as { channel: string }).channel).toBe(KEY_X);
   });
@@ -217,7 +221,8 @@ describe("NotificationHub", () => {
     hub.observeOrca(snap([["Forge", [orcaCard("Forge", 1, "e1"), orcaCard("Forge", 2, "e2", "本番に反映してよいですか")]]]));
     hub.flushNow();
     expect(sink.sent).toHaveLength(1);
-    expect(sink.sent[0]!.d.payload).toMatchObject({ kind: "card", cardId: "orca:Forge:2", agent: "Forge", title: "本番に反映してよいですか", badge: 2 });
+    expect(sink.sent[0]!.d.payload).toMatchObject({ kind: "card", cardId: "orca:Forge:2", agent: "Forge", badge: 2 });
+    expect((sink.sent[0]!.d.payload as { title?: string }).title).toBeUndefined();
     // Re-polling the same asks never re-announces.
     for (let i = 0; i < 3; i++) hub.observeOrca(snap([["Forge", [orcaCard("Forge", 1, "e1"), orcaCard("Forge", 2, "e2")]]]));
     hub.flushNow();
@@ -279,7 +284,8 @@ describe("NotificationHub", () => {
     expect(urgentAsked).toEqual([]); // never inside the producer's emit
     hub.flushNow();
     expect(sink.sent).toHaveLength(1);
-    expect(sink.sent[0]!.d.payload).toEqual({ v: 1, kind: "card", count: 1, badge: 5, urgent: true, cardId: "inbox:q1", agent: "Codex", title: "PR を出しますか" });
+    expect(sink.sent[0]!.d.payload).toMatchObject({ v: 1, kind: "card", count: 1, badge: 5, urgent: true, cardId: "inbox:q1", agent: "Codex" });
+    expect((sink.sent[0]!.d.payload as { title?: string }).title).toBeUndefined();
     expect(sink.sent[0]!.d.urgency).toBe("high");
     expect(urgentAsked).toEqual(["inbox:q1"]);
   });
@@ -389,7 +395,8 @@ describe("NotificationHub", () => {
     hub.checkChat();
     hub.flushNow();
     expect(sink.sent).toHaveLength(1);
-    expect(sink.sent[0]!.d.payload).toMatchObject({ kind: "chat", channel: KEY_X, label: "X", text: "返信" });
+    expect(sink.sent[0]!.d.payload).toMatchObject({ kind: "chat", channel: KEY_X, agent: "Forge" });
+    expect((sink.sent[0]!.d.payload as { text?: string }).text).toBeUndefined();
     // Read (channel leaves byChannel), then a new reply on it -> notifies again.
     summary = { ...summary, byChannel: {} };
     hub.checkChat();
@@ -504,6 +511,7 @@ function harness(extra: Partial<AppOptions> = {}, opts: { providers?: AppOptions
     chatReadStatePath: null,
     chatUnreadSyncCooldownMs: 0,
     inboxStorePath: null,
+    notifySettingsPath: null,
     inboxToken: INBOX_TOKEN,
     botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
     mediaPolicy: { roots: [], denied: [] },
@@ -576,7 +584,8 @@ describe("createApp wiring", () => {
     await Bun.sleep(100);
     expect(sink.sent).toHaveLength(1);
     expect(sink.sent[0]!.id).toBe(DEV_A);
-    expect(sink.sent[0]!.d.payload).toMatchObject({ kind: "card", count: 1, cardId: "orca:Forge:2", agent: "Forge", title: "本番に反映してよいですか", badge: 2 });
+    expect(sink.sent[0]!.d.payload).toMatchObject({ kind: "card", count: 1, cardId: "orca:Forge:2", agent: "Forge", badge: 2 });
+    expect((sink.sent[0]!.d.payload as { title?: string }).title).toBeUndefined();
     expect(sink.sent[0]!.d.path).toBe("/?open=card&id=orca%3AForge%3A2");
     // Still zero streams the whole time.
     expect(app.events.clientCount).toBe(0);
@@ -637,10 +646,10 @@ describe("createApp wiring", () => {
     await until(() => sink.sent.length === 1);
     await Bun.sleep(60);
     expect(sink.sent).toHaveLength(1);
-    const p = sink.sent[0]!.d.payload as { cardId: string; title: string; agent: string; badge: number };
+    const p = sink.sent[0]!.d.payload as { cardId: string; title?: string; agent: string; badge: number };
     expect(p.cardId.startsWith("inbox:")).toBe(true);
     expect(p.cardId).toBe(r.data.ask.cardId);
-    expect(p.title).toBe("PR を出しますか");
+    expect(p.title).toBeUndefined();
     expect(p.agent).toBe("Codex");
     expect(p.badge).toBe(2);
   });
@@ -685,6 +694,7 @@ describe("createApp wiring", () => {
     expect(app.events.clientCount).toBe(0);
     await Bun.sleep(60);
     expect(sink.sent).toHaveLength(0);
+    app.notifySettings.update({ showPreview: true });
     fx.reads["chat-side"] = {
       orcaSessionId: "chat-side",
       kind: "chat",
@@ -727,7 +737,8 @@ describe("createApp wiring", () => {
     await until(() => sink.sent.length === 1);
     await Bun.sleep(60);
     expect(sink.sent).toHaveLength(1);
-    expect(sink.sent[0]!.d.payload).toMatchObject({ kind: "chat", agent: "RelayBot", channel: channelKey, label: "相談A", text: "了解しました！" });
+    expect(sink.sent[0]!.d.payload).toMatchObject({ kind: "chat", agent: "RelayBot", channel: channelKey });
+    expect((sink.sent[0]!.d.payload as { text?: string }).text).toBeUndefined();
     await call("/api/agent/read", { body: { channelKey } });
     await Bun.sleep(60);
     expect(sink.sent).toHaveLength(1);
@@ -787,7 +798,7 @@ describe("createApp wiring", () => {
 
 describe("GET /api/summary chat block", () => {
   test("live: chat block reports unread replies; existing fields unchanged", async () => {
-    const { call } = harness({}, { providers: "inbox" });
+    const { app, call } = harness({}, { providers: "inbox" });
     const empty = await call("/api/summary");
     expect(empty.status).toBe(200);
     expect(empty.data.chat).toEqual({ totalUnread: 0, latest: null });
@@ -802,10 +813,17 @@ describe("GET /api/summary chat block", () => {
       auth: "agent",
       body: { agent: "RelayBot", session: "相談B", action: "reply", channelId: chId, replyTo: "req-sum-01", text: "完了です", requestId: "rep-sum-01" },
     });
+    // Default showPreview=false omits channelLabel on /api/summary (U3 Q6)
     const s = await call("/api/summary");
     expect(s.data.chat.totalUnread).toBe(1);
-    expect(s.data.chat.latest).toMatchObject({ agent: "RelayBot", channelKey, channelLabel: "相談B" });
+    expect(s.data.chat.latest).toMatchObject({ agent: "RelayBot", channelKey });
+    expect(s.data.chat.latest.channelLabel).toBeUndefined();
     expect(typeof s.data.chat.latest.at).toBe("number");
+
+    // Enabling showPreview=true restores channelLabel
+    app.notifySettings.update({ showPreview: true });
+    const sPreview = await call("/api/summary");
+    expect(sPreview.data.chat.latest).toMatchObject({ agent: "RelayBot", channelKey, channelLabel: "相談B" });
   });
 
   test("demo: chat.totalUnread === 0", async () => {

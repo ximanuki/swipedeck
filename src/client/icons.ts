@@ -1,7 +1,7 @@
 // Lucide geometry is bundled locally. Only named imports reach the PWA.
 // No inner markup is interpolated and agent text cannot select an icon.
 import {
-  MessageCircle, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Disc3, PartyPopper, Spline, Images, Split, TvMinimalPlay, Coffee, CloudOff, Clock3, Timer, CirclePause, Radio, CircleAlert, ListFilter, Keyboard, Hand, MousePointerClick, Palette, Paintbrush, Type, AlignLeft, Activity, AudioLines, Languages, Bell, Unplug, Inbox, Volume2, BookOpen, Box, CloudUpload, Layers2, FlaskConical, Zap, Circle, Hexagon, Diamond, Square, Check, ChevronDown, ChevronRight, CircleHelp, FileText, History, Layers,
+  MessageCircle, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Disc3, PartyPopper, Spline, Images, Split, TvMinimalPlay, Coffee, CloudOff, Clock3, Timer, CirclePause, Radio, CircleAlert, ListFilter, Keyboard, Hand, MousePointerClick, Palette, Paintbrush, Type, AlignLeft, Activity, AudioLines, Languages, Bell, BellOff, Eye, Unplug, Inbox, Volume2, BookOpen, Box, CloudUpload, Layers2, FlaskConical, Zap, Circle, Hexagon, Diamond, Square, Check, ChevronDown, ChevronRight, CircleHelp, FileText, History, Layers,
   Gamepad2, Orbit, MoonStar, CloudFog, Sunrise, Waves, CircleDot, CloudSun, Book, Flower2, DiamondPlus, PanelsTopLeft,
   List, SlidersHorizontal, LockKeyhole, Search, Undo2, X, Plus, RefreshCw, PenTool, Terminal, Cloud, NotebookPen, Layers3,
   Reply, Copy, TextCursor, Link, Home, Archive, Pin, PinOff, Trash2,
@@ -23,7 +23,7 @@ export const icons = {
   swipeRight: ArrowRight, swipeLeft: ArrowLeft, swipeUp: ArrowUp, swipeDown: ArrowDown,
   disconnect: CloudOff, clock: Clock3, timer: Timer, pause: CirclePause, signal: Radio, warn: CircleAlert, filter: ListFilter,
   tea, coffee: Coffee, keyboard: Keyboard, hand: Hand, choose: MousePointerClick,
-  paint: Paintbrush, tint: Palette, type: Type, density: AlignLeft, motion: Activity, waveform: AudioLines, language: Languages, bell: Bell, connect: Unplug, inbox: Inbox,
+  paint: Paintbrush, tint: Palette, type: Type, density: AlignLeft, motion: Activity, waveform: AudioLines, language: Languages, bell: Bell, bellOff: BellOff, eye: Eye, connect: Unplug, inbox: Inbox,
   record: Disc3, party: PartyPopper, spring: Spline, images: Images, split: Split, onair: TvMinimalPlay, eight: Gamepad2, terminal: Terminal, halo: Orbit, night: MoonStar, mist: CloudFog, dawn: Sunrise, marine: Waves, carbon: CircleDot, sky: CloudSun,
   daily: Book, bloom: Flower2, porcelain: DiamondPlus, stack: Layers, standard: PanelsTopLeft,
   release: CloudUpload, batch: Layers2, test: FlaskConical, auto: Zap, circle: Circle, square: Square, diamond: Diamond, hexagon: Hexagon,

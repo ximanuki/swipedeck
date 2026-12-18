@@ -914,7 +914,8 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | `code` | `[{ label?, lang?, content }]`（8 個まで） | 折り畳みコード／差分ブロック（純粋テキスト表示） |
 | `expiresAt` / `timeoutSeconds` | 数値（エポック ms / 秒） | カードの残り時間カウントダウン（5 秒〜7 日に丸め） |
 | `cancelOnTimeout` | 真偽値 | `true` かつ期限ありのとき、`expiresAt` 到達後にサーバー側で自動取り下げ（`status: "cancelled"`、既定 `false`） |
-| `onTimeout` | 文字列 | 期限までに返事がないときの扱い: `"stop"`・`"recommended"`・`"cancel"`（＝`cancelOnTimeout: true`）・`"renotify"`（未対応のため `"stop"`）。付けなければ期限後も待ち続ける。結果は `resolution.reason: "expired"` と `appliedDefault`（[ASKING.md §8.1](ASKING.md)） |
+| `onTimeout` | 文字列 | 期限までに返事がないときの扱い: `"stop"`・`"recommended"`・`"cancel"`（＝`cancelOnTimeout: true`）・`"renotify"`（期限到来時に 1 回だけ再通知しカードを残す）。付けなければ期限後も待ち続ける。終了系の結果は `resolution.reason: "expired"` と `appliedDefault`（[ASKING.md §8.1](ASKING.md)） |
+| `priority` | 文字列 | 通知の優先度（任意）: `"high"`（まとめを飛ばし即通知）・`"normal"`（既定）・`"low"`（カード一覧には表示するがプッシュ通知せずまとめ件数にも含めない）。不正値は `400 bad_priority` |
 | `question`・`options`・`recommended` | 文字列・`[{ label, detail?, effect?, agentDoes?, botDoes?, youDo?, reversible?, why? }]`・番号 | 問いが 1 つのとき |
 | `questions` | `[{ prompt, options?, recommended? }]`（8 個まで） | 問いが複数のとき（連続質問） |
 | `media` | `[{ path, name? }]` | 手元のファイル（絶対パス）。許可ディレクトリ内の画像・動画・音声・PDF のみ |
