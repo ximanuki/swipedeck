@@ -199,10 +199,25 @@ export class PlainTextPreviewController {
   private activeObjectUrl: string | null = null;
 
   constructor(private readonly els: PlainTextPreviewEls) {
-    this.els.closeEl.addEventListener("click", () => this.close());
-    this.els.previewEl.addEventListener("click", (event) => {
-      if (event.target === this.els.previewEl) this.close();
+    this.els.closeEl.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.close();
     });
+    this.els.previewEl.addEventListener("click", (event) => {
+      if (event.target === this.els.previewEl) {
+        event.stopPropagation();
+        this.close();
+      }
+    });
+  }
+
+  private resetCardStyle(): void {
+    const card = this.els.previewEl.querySelector?.<HTMLElement>(".chat-text-card");
+    if (!card) return;
+    card.style.removeProperty("translate");
+    card.style.transform = "";
+    card.style.transition = "";
+    delete card.dataset.pulling;
   }
 
   get isOpen(): boolean {
@@ -211,6 +226,8 @@ export class PlainTextPreviewController {
 
   open(att: ChatAttachment): void {
     const seq = ++this.seq;
+    this.resetCardStyle();
+    this.els.bodyEl.scrollTop = 0;
     if (this.activeObjectUrl) {
       URL.revokeObjectURL(this.activeObjectUrl);
       this.activeObjectUrl = null;
@@ -247,6 +264,7 @@ export class PlainTextPreviewController {
         if (seq !== this.seq || this.els.previewEl.hidden) return;
         // Strictly plain text via textContent — zero HTML parsing, zero XSS.
         this.els.bodyEl.textContent = content;
+        this.els.bodyEl.scrollTop = 0;
       })
       .catch(() => {
         if (seq !== this.seq || this.els.previewEl.hidden) return;
@@ -257,8 +275,10 @@ export class PlainTextPreviewController {
   close(): boolean {
     if (this.els.previewEl.hidden) return false;
     ++this.seq;
+    this.resetCardStyle();
     this.els.previewEl.hidden = true;
     this.els.bodyEl.textContent = "";
+    this.els.bodyEl.scrollTop = 0;
     if (this.activeObjectUrl) {
       URL.revokeObjectURL(this.activeObjectUrl);
       this.activeObjectUrl = null;

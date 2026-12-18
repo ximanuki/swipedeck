@@ -30,6 +30,7 @@ import {
   type SessionSwitcherModel,
   type SessionViewItem,
 } from "./session-switcher-model";
+import { SHEET_PULL_END_EVENT } from "./sheets/mobile";
 
 const LONG_PRESS_MS = 420;
 const LONG_PRESS_SLOP_PX = 10;
@@ -123,6 +124,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   let swallowClickUntil = 0;
   let ignoreScrollUntil = 0;
   let suppressDestClickUntil = 0;
+  let pendingSheetRepaint = false;
   let pendingDestSlide: { key: string; step: -1 | 1 } | null = null;
   let destSlideAnim: Animation | null = null;
   const destTouchIds = new Set<number>();
@@ -224,6 +226,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
   const close = (restoreFocus = false) => {
     closeDeleteConfirm(false);
     closePopover(false);
+    pendingSheetRepaint = false;
     swallowClickUntil = 0;
     if (els.sheet.open) els.sheet.close();
     els.destBtn.setAttribute("aria-expanded", "false");
@@ -270,10 +273,20 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     const dim = document.createElement("div");
     dim.className = "cs-dim";
     dim.setAttribute("data-testid", "session-title-dim");
+    let dimPressed = false;
+    dim.addEventListener("pointerdown", () => {
+      dimPressed = true;
+    });
+    dim.addEventListener("pointercancel", () => {
+      dimPressed = false;
+    });
     dim.addEventListener("click", (event) => {
+      const startedHere = dimPressed;
+      dimPressed = false;
       event.preventDefault();
       event.stopPropagation();
-      if (performance.now() < swallowClickUntil) return;
+      if (!startedHere && event.detail !== 0 && performance.now() < swallowClickUntil) return;
+      swallowClickUntil = 0;
       closePopover(true);
     });
 
@@ -544,6 +557,10 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       const y = event.clientY;
       const timer = window.setTimeout(() => {
         if (!longPress || longPress.pointerId !== pointerId) return;
+        if (els.sheet.dataset.pulling === "1") {
+          longPress = null;
+          return;
+        }
         const current = longPress;
         longPress = null;
         const liveItem = model?.byKey.get(current.key) ?? item;
@@ -596,6 +613,11 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
 
   const paintSheet = () => {
     if (!model || !lastState) return;
+    if (els.sheet.open && els.sheet.dataset.pulling === "1") {
+      pendingSheetRepaint = true;
+      return;
+    }
+    pendingSheetRepaint = false;
     const prevScrollTop = els.sheetList.scrollTop;
     const focusedKey =
       document.activeElement instanceof HTMLElement ? document.activeElement.dataset.channelKey : undefined;
@@ -1210,8 +1232,23 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     });
   });
 
+  const flushPendingSheetRepaint = () => {
+    if (!pendingSheetRepaint || !els.sheet.open || els.sheet.dataset.pulling === "1") return;
+    pendingSheetRepaint = false;
+    paintSheet();
+  };
+
+  els.sheet.addEventListener(SHEET_PULL_END_EVENT, flushPendingSheetRepaint);
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(flushPendingSheetRepaint).observe(els.sheet, {
+      attributes: true,
+      attributeFilter: ["data-pulling"],
+    });
+  }
+
   els.sheet.addEventListener("close", () => {
     closeDeleteConfirm(false);
+    pendingSheetRepaint = false;
     closePopover(false);
     els.destBtn.setAttribute("aria-expanded", "false");
   });
