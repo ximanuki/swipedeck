@@ -232,7 +232,8 @@ describe("Apple Web Push — private signals", () => {
     const body = new Uint8Array(await enc.arrayBuffer());
     expect(Buffer.from(body).includes(Buffer.from("private-project-title"))).toBe(false);
     const payload = JSON.parse(decryptAes128gcm(body, keys).toString("utf8"));
-    expect(payload).toMatchObject({ v: 1, kind: "card", count: 1, agent: "Codex", title: "private-project-title" });
+    expect(payload).toMatchObject({ v: 1, kind: "card", count: 1, agent: "Codex" });
+    expect(payload.title).toBeUndefined(); // Q6 default: showPreview is false
     expect(payload.cardId).toMatch(/^inbox:/);
 
     expect((await app.fetch(post({ ...b, enabled: false }))).ok).toBe(true);

@@ -126,23 +126,28 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const FLAG_TAGS = /\u{1F3F4}(?:[\u{E0061}-\u{E007A}]{2}|[\u{E0030}-\u{E0039}]{3})[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{1,4}\u{E007F}/gu;
 const FORMAT = /(?![\u200c\u200d])\p{Cf}/u;
 const PUSH_FIELDS = {
-  card: ["v", "kind", "count", "badge", "urgent", "cardId", "agent", "title"],
+  card: ["v", "kind", "count", "badge", "urgent", "oldestWaitingSec", "reminder", "cardId", "agent", "title"],
   chat: ["v", "kind", "count", "badge", "agent", "channel", "label", "text"],
   test: ["v", "kind"],
 };
+const PUSH_OLDEST_MAX_SEC = 365 * 24 * 3600;
 const PUSH_TEXT = {
   ja: {
     card: "{agent} から新しい質問",
+    cardReminder: "{agent} の質問が期限です",
     cards: "新しい質問 {n} 件",
+    cardsReminder: "確認待ちの質問 {n} 件（期限）",
     chat: "{agent} から返信",
     chats: "新しい返信 {n} 件",
-    chatFallback: "返信が届きました",
+    chatFallback: "新しい返信が届きました",
     fixed: "新しい質問が届きました。",
     test: "通知のテストです。この端末に届いています。",
   },
   en: {
     card: "New question from {agent}",
+    cardReminder: "Reminder: question from {agent}",
     cards: "{n} new questions",
+    cardsReminder: "Reminder: {n} pending questions",
     chat: "Reply from {agent}",
     chats: "{n} new replies",
     chatFallback: "A new reply arrived",
@@ -150,6 +155,38 @@ const PUSH_TEXT = {
     test: "Test notification. Alerts reach this device.",
   },
 };
+
+function formatWaitingAge(sec, isJa) {
+  if (!Number.isInteger(sec) || sec < 0) return null;
+  if (sec < 60) return isJa ? "たった今" : "just now";
+  const totalMin = Math.floor(sec / 60);
+  if (totalMin < 60) return isJa ? totalMin + "分経過" : totalMin + "m";
+  const totalHours = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (totalHours < 24) {
+    if (isJa) return remMin > 0 ? totalHours + "時間" + remMin + "分経過" : totalHours + "時間経過";
+    return remMin > 0 ? totalHours + "h " + remMin + "m" : totalHours + "h";
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  if (isJa) return remHours > 0 ? days + "日" + remHours + "時間経過" : days + "日経過";
+  return remHours > 0 ? days + "d " + remHours + "h" : days + "d";
+}
+
+function formatWaitingSummary(msg, isJa) {
+  const pending = Math.max(1, msg.count, msg.badge || 0);
+  const hasAge = Number.isInteger(msg.oldestWaitingSec) && msg.oldestWaitingSec >= 0;
+  const age = hasAge ? formatWaitingAge(msg.oldestWaitingSec, isJa) : null;
+  const isShort = hasAge && msg.oldestWaitingSec < 60;
+  if (isJa) {
+    if (!age) return "判断待ち " + pending + " 件";
+    if (pending === 1) return "判断待ち 1 件・" + age;
+    return isShort ? "判断待ち " + pending + " 件・" + age : "判断待ち " + pending + " 件・最古 " + age;
+  }
+  if (!age) return pending + " pending";
+  if (pending === 1) return isShort ? "1 pending · " + age : "1 pending · waiting " + age;
+  return isShort ? pending + " pending · " + age : pending + " pending · oldest " + age;
+}
 
 function plainText(value, max) {
   return typeof value === "string" && !CONTROL.test(value) && !FORMAT.test(value.replace(FLAG_TAGS, "\u{1F3F4}")) && Array.from(value).length <= max;
@@ -182,6 +219,8 @@ function parsePayload(data) {
   if (msg.agent !== undefined && (!plainText(msg.agent, 64) || !msg.agent.trim())) return null;
   if (msg.kind === "card") {
     if (typeof msg.urgent !== "boolean") return null;
+    if (msg.oldestWaitingSec !== undefined && !count(msg.oldestWaitingSec, PUSH_OLDEST_MAX_SEC)) return null;
+    if (msg.reminder !== undefined && msg.reminder !== true) return null;
     if (msg.title !== undefined && !plainText(msg.title, 80)) return null;
     if (msg.cardId !== undefined && (typeof msg.cardId !== "string" || !CARD_ID.test(msg.cardId) || msg.count !== 1 || msg.agent === undefined)) return null;
   } else {
@@ -205,18 +244,26 @@ function fill(template, vars) {
 
 /** Title + options for showNotification. Same text and tag rules as the page (src/client/arrival.ts). */
 function buildNotification(msg, language) {
-  const text = PUSH_TEXT[typeof language === "string" && language.toLowerCase().startsWith("ja") ? "ja" : "en"];
+  const isJa = typeof language === "string" && language.toLowerCase().startsWith("ja");
+  const text = PUSH_TEXT[isJa ? "ja" : "en"];
   // Versioned like SHELL, so the cached copies are the ones the notification uses.
   const base = { icon: "/icons/icon-192.png?v=__ASSET_VER__", badge: "/icons/badge-96.png?v=__ASSET_VER__", renotify: false };
   if (!msg) return { title: "SwipeDeck", options: { ...base, body: text.fixed, tag: "swipedeck-inbox", data: {} } };
   if (msg.kind === "test") return { title: "SwipeDeck", options: { ...base, body: text.test, tag: "test", data: {} } };
   if (msg.kind === "card") {
-    const options = { ...base, requireInteraction: msg.urgent === true };
+    const isReminder = msg.reminder === true;
+    const options = { ...base, renotify: isReminder, requireInteraction: msg.urgent === true || isReminder };
+    const summary = formatWaitingSummary(msg, isJa);
     if (msg.cardId) {
       const path = safePath("/?open=card&id=" + encodeURIComponent(msg.cardId));
-      return { title: fill(text.card, { agent: msg.agent }), options: { ...options, body: msg.title ?? "", tag: "card:" + msg.cardId, data: path ? { path } : {} } };
+      const heading = fill(isReminder ? text.cardReminder : text.card, { agent: msg.agent });
+      const pending = Math.max(1, msg.count, msg.badge || 0);
+      const showSummaryWithTitle = pending > 1 || (Number.isInteger(msg.oldestWaitingSec) && msg.oldestWaitingSec >= 60);
+      const body = msg.title ? (showSummaryWithTitle ? msg.title + " · " + summary : msg.title) : summary;
+      return { title: heading, options: { ...options, body, tag: "card:" + msg.cardId, data: path ? { path } : {} } };
     }
-    return { title: fill(text.cards, { n: msg.count }), options: { ...options, body: "", tag: "cards", data: {} } };
+    const heading = fill(isReminder ? text.cardsReminder : text.cards, { n: msg.count });
+    return { title: heading, options: { ...options, body: summary, tag: "cards", data: {} } };
   }
   if (msg.channel) {
     const path = safePath("/?open=chat&agent=" + encodeURIComponent(msg.agent) + "&channel=" + msg.channel);

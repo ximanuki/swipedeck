@@ -61,6 +61,7 @@ import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
 import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
+import { NotifySettingsStore } from "./notify/settings";
 import {
   buildAllowedHosts,
   buildMediaPolicy,
@@ -68,6 +69,7 @@ import {
   checkMediaPath,
   checkStatePath,
   classifyConnectReachability,
+  CSRF_HEADER,
   guardInboxRequest,
   guardRequest,
   hostnameFromHostHeader,
@@ -83,11 +85,12 @@ import {
   resolveInboxToken,
   resolveDataDir,
   SECURITY_HEADERS,
+  tokensEqual,
   type MediaPolicy,
 } from "./security";
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
-import { isNotifyTargetId } from "../shared/notify";
+import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -362,6 +365,10 @@ export interface AppOptions {
   notifySink?: NotifySink | null;
   /** Notification coalescing window in ms (default NOTIFY_COALESCE_MS = 2000). */
   notifyCoalesceMs?: number;
+  /** Notification batch max-wait override in ms (tests). */
+  notifyBatchMaxWaitMs?: number;
+  /** Notification settings file path; null = memory only. Default: SWIPEDECK_NOTIFY_SETTINGS_PATH / <dataDir>/notify-settings.json. */
+  notifySettingsPath?: string | null;
   /** Clock for notification presence expiry (tests). */
   notifyNow?: () => number;
 }
@@ -450,6 +457,7 @@ export interface App {
   inboxChats: InboxChats | null;
   /** Background notification hub (null in demo / LIVE off / no sender). */
   notifyHub: NotificationHub | null;
+  notifySettings: NotifySettingsStore;
   /** Immediately invalidates server-side bot list & chat destination caches. */
   invalidateChatCache: () => void;
 }
@@ -888,9 +896,16 @@ export function createApp(opts: AppOptions = {}): App {
       );
     }
   }
+  let notifySettings: NotifySettingsStore;
+  try {
+    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log });
+  } catch (e) {
+    log(`[notify-settings] ${(e as Error).message}; using in-memory defaults`);
+    notifySettings = new NotifySettingsStore({ path: null, log });
+  }
   const notifySink: NotifySink | null = opts.notifySink ?? webPush;
-  // Notifications (#411): only for a LIVE, non-demo server with a sender and a card source. The hub
-  // stays idle (no background polling, no extra CLI calls) until a device subscribes.
+  // Notifications (#411 / #421 U3): only for a LIVE, non-demo server with a sender and a card source.
+  // The hub stays idle (no background polling, no extra CLI calls) until a device subscribes.
   if (notifySink && !demoMode && liveEnabled && (providers.orca || inbox)) {
     const chatSource: ChatSource = {
       summary: () => chatUnread.summary(),
@@ -905,13 +920,25 @@ export function createApp(opts: AppOptions = {}): App {
     const hub = new NotificationHub({
       sink: notifySink,
       chat: chatSource,
+      settings: () => notifySettings.get(),
       log,
       now: opts.notifyNow,
       coalesceMs: opts.notifyCoalesceMs,
-      inboxPending: () => inbox?.pendingCount ?? 0,
+      batchMaxWaitMs: opts.notifyBatchMaxWaitMs,
+      inboxPending: (isMuted) => inbox?.eligiblePendingCount({ excludeLowPriority: true, isMuted }) ?? 0,
+      isCardPending: (cardId) => {
+        if (cardId.startsWith("inbox:")) return inbox?.get(cardId.slice("inbox:".length))?.status === "pending";
+        return adapter.peekCard(cardId) !== null;
+      },
+      cardPriority: (cardId) => (cardId.startsWith("inbox:") ? (inbox?.priorityOf(cardId.slice("inbox:".length)) ?? "normal") : "normal"),
+      oldestPendingAt: (isMuted) => inbox?.oldestPendingAt({ excludeLowPriority: true, isMuted }),
       cardUrgent: (cardId) => {
         const card = cardId.startsWith("inbox:") ? (inbox?.card(cardId.slice("inbox:".length)) ?? null) : adapter.peekCard(cardId);
         return card ? isCardUrgent(card, Date.now()) : false;
+      },
+      cardExpiresAt: (cardId) => {
+        const card = cardId.startsWith("inbox:") ? (inbox?.card(cardId.slice("inbox:".length)) ?? null) : adapter.peekCard(cardId);
+        return typeof card?.expiresAt === "number" && Number.isFinite(card.expiresAt) ? card.expiresAt : undefined;
       },
       onActiveChange: (active) => {
         // Orca has no push channel: keep the existing 10 s poller (and its chat sync) running while
@@ -1391,6 +1418,29 @@ export function createApp(opts: AppOptions = {}): App {
           return fail(503, "push_store", "Could not update the Web Push subscription");
         }
       }
+      if (path === "/api/notify/settings") {
+        // Strictly browser-only (GET and PUT): refuse agent Authorization headers and enforce
+        // same-origin Origin / Sec-Fetch-Site plus the browser CSRF session token.
+        if (req.headers.has("authorization")) {
+          return fail(403, "forbidden_auth", "Authorization header is not allowed on notification settings");
+        }
+        const origin = req.headers.get("origin");
+        if (origin === null && req.headers.get("sec-fetch-site") !== "same-origin") {
+          return fail(403, "bad_origin", "Notification settings require a same-origin Origin or Sec-Fetch-Site");
+        }
+        if (!tokensEqual(token, req.headers.get(CSRF_HEADER))) {
+          return fail(403, "csrf", "Missing or invalid X-SwipeDeck-Token");
+        }
+        if (method === "GET") return json({ ok: true, settings: notifySettings.get() });
+        if (method === "PUT") {
+          if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
+          const body = await readJson<unknown>(req, false, NOTIFY_SETTINGS_MAX_BYTES);
+          const saved = notifySettings.update(body);
+          notifyHub?.onSettingsChanged();
+          return json({ ok: true, settings: saved });
+        }
+        return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
+      }
       if (path === "/api/notify/test") {
         if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
         if (!webPush) return fail(404, "push_disabled", "Web Push is not configured");
@@ -1667,11 +1717,55 @@ export function createApp(opts: AppOptions = {}): App {
           for (const ask of inbox.list("pending")) updatedAtByCardId.set(ask.cardId, ask.updatedAt);
         }
         const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
-        const summary: SummaryResponse = buildSummary({ cards, activeWork, updatedAtByCardId, serverTime: Date.now() });
-        // Chat replies for the Android app (#411). Same sync rule as GET /api/agent/unread: only
-        // channels with an accepted owner message are checked; a CLI failure keeps the last state.
+        const settings = notifySettings.get();
+        // U3 Q6/Q8/Q9: Android notifications & widget consume /api/summary, so exclude priority:"low"
+        // and mutedAgents from pendingCount/urgentCount/topCards, and mask title/ask when showPreview=false.
+        const audibleCards = cards.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, settings.mutedAgents));
+        const summary: SummaryResponse = buildSummary({
+          cards: audibleCards,
+          activeWork,
+          updatedAtByCardId,
+          serverTime: Date.now(),
+          showPreview: settings.showPreview,
+        });
+        // Chat replies for the Android app (#411 / #421 U3). Exclude mutedAgents and omit channelLabel
+        // when showPreview is off so lock-screen notifications / widgets stay private.
         const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
-        summary.chat = { totalUnread: unread.totalUnread, latest: unread.latest ? { ...unread.latest } : null };
+        let totalUnread = 0;
+        let latestChat: NonNullable<SummaryResponse["chat"]>["latest"] = null;
+        for (const [agent, entry] of Object.entries(unread.byAgent)) {
+          if (isAgentMuted(agent, settings.mutedAgents)) continue;
+          totalUnread += entry.unreadCount;
+          if (
+            !latestChat ||
+            entry.latestAt > latestChat.at ||
+            (entry.latestAt === latestChat.at && entry.latestChannelKey.localeCompare(latestChat.channelKey, "en") < 0)
+          ) {
+            let channelLabel: string | undefined;
+            if (settings.showPreview) {
+              if (unread.latest && unread.latest.channelKey === entry.latestChannelKey) {
+                channelLabel = unread.latest.channelLabel;
+              } else {
+                const rows = messageLog.forChannel(entry.latestChannelKey);
+                for (let i = rows.length - 1; i >= 0; i--) {
+                  const title = rows[i]?.title?.trim();
+                  if (title) {
+                    channelLabel = title;
+                    break;
+                  }
+                }
+              }
+            }
+            latestChat = {
+              agent,
+              channelKey: entry.latestChannelKey,
+              ...(channelLabel ? { channelLabel } : {}),
+              at: entry.latestAt,
+            };
+          }
+        }
+        summary.chat = { totalUnread, latest: latestChat };
+        // Web UI Queue Zero receipt (never rendered by Android notifications/widgets).
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];
           const receipt = latest && withReceipt(latest).codexReceipt;
@@ -1887,7 +1981,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, notifyHub, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, notifyHub, notifySettings, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -1907,6 +2001,9 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     const stopServer = server.stop.bind(server);
     const disposeServer = server[Symbol.dispose].bind(server);
     server.stop = async (force) => {
+      app.notifyHub?.dispose();
+      app.inbox?.dispose();
+      app.events.closeAll();
       app.chatUnread.dispose();
       app.inboxChats?.dispose();
       await stopServer(force);
@@ -1915,13 +2012,16 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
       configurable: true,
       writable: true,
       value() {
+        app.notifyHub?.dispose();
+        app.inbox?.dispose();
+        app.events.closeAll();
         app.chatUnread.dispose();
         app.inboxChats?.dispose();
         disposeServer();
       },
     });
   }
-  if (app.webPush || app.lexiconSync.getStatus().enabled) {
+  if (app.webPush || app.notifyHub || app.lexiconSync.getStatus().enabled) {
     // Bun exposes stop() and Symbol.dispose, with no close event.
     const stop = server.stop.bind(server);
     const dispose = server[Symbol.dispose].bind(server);

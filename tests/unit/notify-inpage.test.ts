@@ -95,14 +95,14 @@ describe("arrival announcer", () => {
     expect(h.shown).toEqual([]);
   });
 
-  test("hidden without push: one showNotification with the shared tag and deep link", async () => {
+  test("hidden without push: one showNotification with the shared tag and deep link (preview OFF by default)", async () => {
     setLocale("ja");
     const h = harness();
     await h.announcer.announce([card(1, "本番に反映してよいですか")]);
     expect(h.state.sounds).toBe(0);
     expect(h.shown).toEqual([{
       title: "Forge から新しい質問",
-      options: { body: "本番に反映してよいですか", tag: "card:inbox:ask1", icon: `/icons/icon-192.png?v=${ASSET_VERSION}`, data: { path: "/?open=card&id=inbox%3Aask1", shownAt: expect.any(Number) } },
+      options: { body: "判断待ち 1 件", tag: "card:inbox:ask1", icon: `/icons/icon-192.png?v=${ASSET_VERSION}`, data: { path: "/?open=card&id=inbox%3Aask1", shownAt: expect.any(Number) } },
     }]);
   });
 
@@ -149,7 +149,7 @@ describe("arrival announcer", () => {
     expect(away.state.sounds).toBe(0);
     expect(away.shown).toEqual([{
       title: "新しい質問 3 件",
-      options: { body: "Forge: 一つめ（ほか 2 件）", tag: "cards", icon: `/icons/icon-192.png?v=${ASSET_VERSION}`, data: { path: "/", shownAt: expect.any(Number) } },
+      options: { body: "判断待ち 3 件", tag: "cards", icon: `/icons/icon-192.png?v=${ASSET_VERSION}`, data: { path: "/", shownAt: expect.any(Number) } },
     }]);
   });
 
@@ -253,17 +253,21 @@ describe("notification text", () => {
   afterEach(() => setLocale("ja"));
   const name = (agent: string) => agent;
 
-  test("question: sender + title", () => {
+  test("question: sender + waiting summary by default, sender + title when showPreview is true", () => {
     setLocale("en");
     expect(buildArrivalNotifications([card(1, "Deploy to production?")], t, name)[0]).toMatchObject({
+      title: "New question from Forge",
+      body: "1 pending",
+    });
+    expect(buildArrivalNotifications([card(1, "Deploy to production?")], t, name, { showPreview: true })[0]).toMatchObject({
       title: "New question from Forge",
       body: "Deploy to production?",
     });
   });
 
-  test("reply: sender + opening, at most 80 characters, deep link to the channel", () => {
+  test("reply: sender + opening when showPreview is true, at most 80 characters, deep link to the channel", () => {
     setLocale("ja");
-    const [n] = buildArrivalNotifications([chat(KEY_A, "あ".repeat(200))], t, name);
+    const [n] = buildArrivalNotifications([chat(KEY_A, "あ".repeat(200))], t, name, { showPreview: true });
     expect(n!.title).toBe("Forge から返信");
     expect(Array.from(n!.body).length).toBe(80);
     expect(n!.body.endsWith("…")).toBe(true);
@@ -273,14 +277,14 @@ describe("notification text", () => {
 
   test("a reply without text uses fixed copy", () => {
     setLocale("ja");
-    expect(buildArrivalNotifications([chat(KEY_A, "")], t, name)[0]!.body).toBe("返信が届きました");
+    expect(buildArrivalNotifications([chat(KEY_A, "")], t, name, { showPreview: true })[0]!.body).toBe("新しい返信が届きました");
     setLocale("en");
-    expect(buildArrivalNotifications([chat(KEY_A, "")], t, name)[0]!.body).toBe("A new reply arrived");
+    expect(buildArrivalNotifications([chat(KEY_A, "")], t, name, { showPreview: true })[0]!.body).toBe("A new reply arrived");
   });
 
   test("replies in several conversations become one notification", () => {
     setLocale("ja");
-    expect(buildArrivalNotifications([chat(KEY_A, "新しい方"), chat(KEY_B, "前の方")], t, name)).toEqual([
+    expect(buildArrivalNotifications([chat(KEY_A, "新しい方"), chat(KEY_B, "前の方")], t, name, { showPreview: true })).toEqual([
       { title: "新しい返信 2 件", body: "Forge: 新しい方（ほか 1 件）", tag: "chats", path: "/" },
     ]);
   });
@@ -292,7 +296,7 @@ describe("notification text", () => {
   });
 
   test("line breaks in a title never reach the notification", () => {
-    expect(buildArrivalNotifications([card(1, "一行目\n二行目")], t, name)[0]!.body).toBe("一行目 二行目");
+    expect(buildArrivalNotifications([card(1, "一行目\n二行目")], t, name, { showPreview: true })[0]!.body).toBe("一行目 二行目");
   });
 });
 
