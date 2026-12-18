@@ -433,6 +433,16 @@
   </header>
   <div class="cs-scroll" id="agentSessionList" data-testid="agent-session-list"></div>
 </dialog>
+<dialog id="agentSessionDeleteDialog" class="cs-del-dialog" role="alertdialog" aria-modal="true" aria-labelledby="agentSessionDeleteTitle" aria-describedby="agentSessionDeleteBody" data-testid="session-delete-popover">
+  <div class="cs-del-card">
+    <h4 id="agentSessionDeleteTitle" class="cs-del-title"></h4>
+    <p id="agentSessionDeleteBody" class="cs-del-body"></p>
+    <div class="cs-pop-acts">
+      <button type="button" id="agentSessionDeleteCancel" data-testid="session-delete-cancel"></button>
+      <button type="button" id="agentSessionDeleteConfirm" class="is-danger" data-testid="session-delete-confirm"></button>
+    </div>
+  </div>
+</dialog>
 <dialog id="queueDialog" class="desk-dialog" aria-labelledby="queueTitle"></dialog>
 <dialog id="pendingDialog" class="desk-dialog" aria-labelledby="pendingTitle">
   <section class="navigator">

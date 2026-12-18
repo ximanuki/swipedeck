@@ -5,6 +5,7 @@ import {
   PREVIEW_ASKED_MAX,
   saidShownIn,
   type AgentThread,
+  type ChatChannelDeleteResponse,
   type ChatQuote,
   type ChatReceipt,
 } from "../shared/agent-chat";
@@ -179,7 +180,16 @@ export class AgentChat {
     }
     const selected = choice?.channel.key;
     const channelRows = selected ? this.log.forChannel(selected).sort((a,b) => a.at-b.at) : [];
-    const messages = channelRows.slice(-100).map(messageView);
+    const repliedOwnerIds = new Set<string>();
+    for (const r of channelRows) {
+      if (r.role === "agent" && r.replyTo) repliedOwnerIds.add(r.replyTo);
+    }
+    const messages = channelRows.slice(-100).map((row) => {
+      const view = messageView(row);
+      return row.role === "owner" && row.source === "inbox" && repliedOwnerIds.has(row.id)
+        ? { ...view, replied: true as const }
+        : view;
+    });
     let recent = choice?.recent;
     if (recent) {
       const wireMessages = channelRows.map((r) => ({ text: r.wireText ?? r.text }));
@@ -377,8 +387,11 @@ export class AgentChat {
     const priorMatches = target.chatId && journalMatches !== undefined
       ? this.computePriorMatches(channel, wireText, journalMatches)
       : undefined;
+    const at = target.chatId
+      ? Date.now()
+      : Math.max(Date.now(), this.log.forChannel(channel).reduce((m, r) => Math.max(m, r.at), 0) + 1);
     const row: ChatRow = {
-      id,agent,channel,text,at:Date.now(),role:"owner",title:target.channel.title,
+      id,agent,channel,text,at,role:"owner",title:target.channel.title,
       source:target.channel.source,status:target.chatId ? "sending" : "queued",
       ...(publicAttachments ? { attachments: publicAttachments } : {}),
       ...(quote ? { quote } : {}),
@@ -390,7 +403,10 @@ export class AgentChat {
     }
     this.log.save(row);
     if (attachmentIds.length > 0) this.attachments?.markReferenced(attachmentIds);
-    if (!target.chatId) return receipt(row);
+    if (!target.chatId) {
+      this.inbox?.notifyOwnerMessage(row);
+      return receipt(row);
+    }
     try {
       const mailId = await this.orca!.adapter.message(agent,target.chatId,wireText);
       const delivered: ChatRow = {...row,status:"accepted",mailId};
@@ -438,5 +454,16 @@ export class AgentChat {
       try { this.log.save({...row,status:"unknown"}); } catch { /* durable reservation remains */ }
       throw new DispatchError("send_unknown","message delivery unconfirmed",504);
     }
+  }
+
+  deleteChannel(raw: unknown): ChatChannelDeleteResponse {
+    const query = object(raw);
+    const agent = name(query.agent);
+    const channel = key(query.channel);
+    if (!this.inbox) throw new DispatchError("unknown_channel", "no such channel", 404);
+    if (!this.inbox.deleteChannel(agent, channel)) {
+      throw new DispatchError("unknown_channel", "no such channel", 404);
+    }
+    return { ok: true, deleted: true };
   }
 }
