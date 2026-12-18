@@ -18,7 +18,7 @@
 }
 /* Editor: keep Save reachable as settings expand. */
 .theme-editor .te-inner { display: flex; flex-direction: column; max-height: min(80dvh,672px); }
-.te-controls { overflow-y: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: thin; padding-inline: 3px; }
+.te-controls { overflow-y: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: none; padding-inline: 3px; }
 .te-inner .te-actions, .te-inner header { flex: none; }
 .te-group { border-bottom: 1px solid var(--border); padding: 3px 0; }
 .te-group:last-of-type { border-bottom: 0; }

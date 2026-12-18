@@ -42,6 +42,7 @@ import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
 import { renderMarkdownBlock } from "./markdown";
+import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 import { recentReplyView, settleRecentFold } from "./recent-reply";
 import { chatMotionSvg } from "./rail-motion";
 import { icon } from "./icons";
@@ -833,6 +834,7 @@ export function initAgentDialog(d: DialogOptions) {
     }
     if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
     if (history) paintedMessages.clear();
+    disconnectHorizontalEdgeFades(feed);
     feed.replaceChildren(content);
     settleRecentFold(feed);
     if (replyViews) restoreReplyViews(feed, replyViews);
@@ -1018,6 +1020,7 @@ export function initAgentDialog(d: DialogOptions) {
         attachments.render(true);
         switcher.hide();
         setStatus(t("chat.loading"));
+        disconnectHorizontalEdgeFades(feed);
         feed.replaceChildren();
         setRevalidating(false);
         dialog.dataset.busy = "true";
@@ -1522,6 +1525,7 @@ export function initAgentDialog(d: DialogOptions) {
     jumper.clear();
     paintHeld = false;
     paintedMessages.clear();
+    disconnectHorizontalEdgeFades(feed);
     feed.replaceChildren();
   });
   workerToggle.addEventListener("click", () => {

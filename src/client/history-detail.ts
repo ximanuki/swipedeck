@@ -26,6 +26,7 @@ import { $ } from "./dom";
 import { t } from "./i18n";
 import { icon } from "./icons";
 import { renderMarkdownBlock, renderMarkdownInline } from "./markdown";
+import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 
 const SOURCE_LABEL: Record<HistorySource, string> = { orca: "Orca", inbox: "Inbox", sandbox: "" };
 const KIND_KEY: Record<HistoryKind, string> = {
@@ -111,6 +112,7 @@ function renderSectionHeading(titleText: string, badgeText?: string): HTMLElemen
 /** Pure DOM renderer for the history detail body (also unit-testable with mini-dom). */
 export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDetailRenderState): void {
   const { record, status, detailSource, snapshot, error, onRetry } = state;
+  disconnectHorizontalEdgeFades(container);
   container.replaceChildren();
 
   // 1. Meta header card (bot, source, kind, timestamp, card title)

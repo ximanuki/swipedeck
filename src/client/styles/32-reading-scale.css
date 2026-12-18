@@ -21,9 +21,8 @@ html body #app :is(#card,#cardUnder) .cc-hint { font-size:calc(12px * var(--font
 html body #app :is(#card,#cardUnder) .bot-chip { font-size:calc(13px * var(--font-scale)); }
 html body #app :is(#card,#cardUnder) .evidence-toggle { font-size:var(--fs-small); }
 html body #app :is(#card,#cardUnder) .card-head .item-no { font-size:12px; }
-html body #app :is(#card,#cardUnder) .card-scroll .card-media-strip { scrollbar-width:thin; }
-html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar { height:3px; }
-html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar-thumb { background:var(--border-strong); border-radius:4px; }
+html body #app :is(#card,#cardUnder) .card-scroll .card-media-strip { scrollbar-width:none; }
+html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar { display:none; }
 html body #app .nav-heading h2, html body #navigator .nav-heading h2 { font-size:16px; }
 html body #app #navCount { font-size:16px; }
 html body #app .nav-agent { font-size:13px; }

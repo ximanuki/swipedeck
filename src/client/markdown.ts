@@ -3,6 +3,7 @@
 
 import { sanitizeHttpUrl, trimUrlTail } from "../shared/links";
 import { t } from "./i18n";
+import { disconnectHorizontalEdgeFades, watchHorizontalEdgeFade } from "./scroll-edge-fade";
 
 const ESCAPABLE = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "|", "~", "<", ">"]);
 // Test the original token before URL parsing can silently strip controls.
@@ -1052,7 +1053,9 @@ export function renderChatPreview(parent: HTMLElement, raw: string, opts: { cut?
   for (; n > 0; n--) {
     const probe = document.createElement("div");
     renderMarkdownBlock(probe, withClosers(n), { chat: true });
-    if ((probe.textContent ?? "").endsWith("\u2026")) break;
+    const endsWithEllipsis = (probe.textContent ?? "").endsWith("\u2026");
+    disconnectHorizontalEdgeFades(probe);
+    if (endsWithEllipsis) break;
   }
   renderMarkdownBlock(parent, withClosers(n), { chat: true });
   if (!(parent.textContent ?? "").endsWith("\u2026")) lastLeaf(parent).append("\u2026");
@@ -1279,85 +1282,8 @@ function parseFencedCode(
     wrap.append(badge);
   }
   wrap.append(pre);
-  watchScroll(wrap, pre, code);
+  watchHorizontalEdgeFade(wrap, pre, code, { ignoreEndPadding: true });
   return { node: wrap, nextIdx: i };
-}
-
-/**
- * Marks `frame` with where hidden content remains in `scroller` (data-overflow = none | end | start
- * | both), so CSS can fade the edge that has more to scroll to. Updated on scroll and on resize of
- * the scroller or its content (fonts, a <details> opening, rotation).
- */
-function watchScroll(frame: HTMLElement, scroller: HTMLElement, content: HTMLElement): void {
-  frame.dataset.overflow = "none";
-  // A table's header tint is drawn by the frame, as tall as the header row, so the edge fade (a mask
-  // on the scroller) dims the header's words but never cuts its band short of the frame's edge.
-  const head = content.querySelector("thead") as HTMLElement | null;
-  const table = content.tagName === "TABLE";
-  // A table that cannot fit even with its cells wrapped scrolls anyway: then (data-wide) each cell
-  // keeps its text on one line up to 17em, so a short heading never breaks inside a word. Measured
-  // in the wrapped layout, so a table that fits by wrapping keeps fitting. Only when a size changes
-  // (never on scroll): the wrapped layout is narrower, and reading it would clamp the scroll position,
-  // so the position is put back once the wide layout returns.
-  const fit = () => {
-    if (!table) return;
-    const left = scroller.scrollLeft;
-    const wide = frame.dataset.wide === "1";
-    if (wide) delete frame.dataset.wide;
-    if (scroller.scrollWidth - scroller.clientWidth > 1) {
-      frame.dataset.wide = "1";
-      if (wide && scroller.scrollLeft !== left) scroller.scrollLeft = left;
-    }
-  };
-  // What hides under the scroller's own end padding is blank: no fade for that (a code line that
-  // ends a few pixels into the padding is fully shown).
-  let slack = 1;
-  const measurePadding = () => {
-    const pad = parseFloat(getComputedStyle(scroller).paddingInlineEnd);
-    slack = Math.max(1, Number.isFinite(pad) ? pad : 0);
-  };
-  const update = () => {
-    const max = scroller.scrollWidth - scroller.clientWidth;
-    const at = Math.abs(scroller.scrollLeft);
-    const state = max <= slack ? "none" : at <= 1 ? "end" : at >= max - 1 ? "start" : "both";
-    if (frame.dataset.overflow !== state) frame.dataset.overflow = state;
-    const height = head?.getBoundingClientRect?.().height;
-    if (height && height > 0) {
-      frame.style.setProperty("--md-head", height + "px");
-      frame.dataset.head = "band";
-    }
-  };
-  scroller.addEventListener("scroll", update, { passive: true });
-  if (typeof ResizeObserver === "function") {
-    // Once the frame has been on the page and is taken off (the chat feed is redrawn), the observer
-    // lets go of it, so redraws never pile observers up.
-    let shown = false;
-    // fit() changes the table's size; done inside this callback, the shallower scroller's own change
-    // would be held to the next frame ("ResizeObserver loop completed with undelivered
-    // notifications"). So it runs on the next animation frame, at most once per frame.
-    let queued = false;
-    const refit = () => {
-      queued = false;
-      if (!frame.isConnected) return;
-      fit();
-      update();
-    };
-    const observer = new ResizeObserver(() => {
-      if (frame.isConnected) shown = true;
-      else if (shown) {
-        observer.disconnect();
-        return;
-      }
-      measurePadding();
-      update();
-      if (table && !queued) {
-        queued = true;
-        requestAnimationFrame(refit);
-      }
-    });
-    observer.observe(scroller);
-    observer.observe(content);
-  }
 }
 
 /**
@@ -1762,7 +1688,7 @@ function renderBlocksInto(parent: HTMLElement, lines: string[], depth: number, c
       wrap.classList.add("md-scroll");
       wrap.appendChild(table);
       frame.appendChild(wrap);
-      watchScroll(frame, wrap, table);
+      watchHorizontalEdgeFade(frame, wrap, table, { table: true });
       parent.appendChild(frame);
       continue;
     }
