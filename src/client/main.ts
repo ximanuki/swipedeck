@@ -2060,8 +2060,29 @@ const deepLinks = createDeepLinkRouter({
 });
 deepLinks.takeFromLocation(window.location, window.history, (path) => consumeTapMarker(path));
 
+let livenessTicker: number | null = null;
+function tickLivenessUi(): void {
+  if (document.visibilityState !== "visible") {
+    stopLivenessTicker();
+    return;
+  }
+  if (!loaded || !state.bots.some((b) => typeof b.lastActiveAt === "number" && b.lastActiveAt > 0)) return;
+  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary(), railPrefsUi.togglePin);
+  conversations.syncCount();
+  if (!settingsBackdrop.hidden) railPrefsUi.render();
+}
+function startLivenessTicker(): void {
+  if (livenessTicker !== null || document.visibilityState !== "visible") return;
+  livenessTicker = window.setInterval(tickLivenessUi, 60_000);
+}
+function stopLivenessTicker(): void {
+  if (livenessTicker === null) return;
+  window.clearInterval(livenessTicker);
+  livenessTicker = null;
+}
+
 bindLifecycle({
-  onPageHide: () => { fx.silenceVoice(); void undoQ.flushAll(); },
+  onPageHide: () => { stopLivenessTicker(); fx.silenceVoice(); void undoQ.flushAll(); },
   onOpenPath: (path) => void deepLinks.open(path),
   // The page's own arrival rules (sound, blink) run on the refreshed queue and unread summary.
   onArrival: () => {
@@ -2091,14 +2112,17 @@ bindLifecycle({
     countdown.start(state.current());
     if (!state.current() && loaded) void refreshSummary(true);
     void chatUnread.refresh();
+    startLivenessTicker();
   },
   onHidden: () => {
+    stopLivenessTicker();
     fx.silenceVoice();
     cancelActiveHold();
     if (!holdBackdrop.hidden) closeHold();
     countdown.stop();
   },
 });
+if (document.visibilityState === "visible") startLivenessTicker();
 
 // ---------------------------------------------------------------------------
 // Load: first fetch initializes the deck; later refreshes diff-merge (DeckState.sync)
@@ -2148,13 +2172,13 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
       if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(warm, { timeout: 1500 });
       else window.setTimeout(warm, 350);
       uiByCard.clear();
-      state.load(data.cards, data.bots, "live", data.errors);
+      state.load(data.cards, data.bots, "live", data.errors, data.fetchedAt);
     } else {
       const viewing = fs.isOpen ? state.current()?.id : undefined;
       const pending = undoQ.pendingCardIds();
       // A list that left before an answer was confirmed may still carry that card: never resurrect it.
       const hidden = new Set([...pending, ...sentGuard.hiddenFor(read, data.cards)]);
-      const delta = state.sync(data.cards, data.bots, "live", data.errors, hidden);
+      const delta = state.sync(data.cards, data.bots, "live", data.errors, hidden, data.fetchedAt);
       added = delta.added;
       // Keep per-card UI (step, picks, note, draft, codeOpen) for cards still queued or inside the undo window.
       // Never drop the owner's words: a card locked in an open sheet, or one holding an unsent draft,

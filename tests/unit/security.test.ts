@@ -171,6 +171,7 @@ describe("media boundary", () => {
     const home = process.env.HOME!;
     for (const d of [".ssh", ".aws", ".claude", ".codex", ".gemini", ".config"]) expect(p.denied).toContain(join(home, d));
     expect(p.roots).not.toContain(join(home, "Projects"));
+    expect(p.roots).not.toContain(join(home, ".orca"));
   });
   test("registry mints opaque ids, never exposes paths, refuses bad ids", () => {
     const reg = new MediaRegistry(policy());

@@ -348,6 +348,10 @@
         <h2 id="agentName" tabindex="-1" autofocus></h2>
         <span class="thread-sync-badge" id="agentSyncBadge" data-testid="agent-sync-badge" aria-live="off" hidden><span class="thread-sync-dot" aria-hidden="true"></span><span id="agentSyncLabel"></span></span>
       </div>
+      <div class="thread-liveness" id="agentLiveness" data-testid="agent-liveness" hidden>
+        <span class="thread-liveness-dot" aria-hidden="true"></span>
+        <span class="thread-liveness-text" id="agentLivenessText"></span>
+      </div>
     </div>
     <button type="button" class="thread-queue" id="agentQueue"></button>
     <button type="button" class="thread-history-btn" id="agentHistory" data-testid="agent-history-btn" aria-pressed="false" aria-label="回答履歴を開く" data-i18n-aria="chat.historyOpen" title="回答履歴を開く"><span data-icon="history"></span></button>
