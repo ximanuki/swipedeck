@@ -9,7 +9,7 @@
   html body #app :is(#card,#cardUnder) .card-scroll:has(> .split-question) {
     display: grid; grid-template-columns: minmax(0,.96fr) minmax(0,1.04fr);
     grid-template-rows: max-content; gap: 16px; align-items: start; align-content: start;
-    padding: 2px 3px; scrollbar-width: thin;
+    padding: 2px 3px; scrollbar-width: none;
   }
   .split-question, .split-response { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 7px; }
   .split-question > *, .split-response > * { min-width: 0; }

@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
             val closeOverlayScript = """
                 (function() {
                   try {
-                    const dlg = document.querySelector("dialog[open]");
+                    const dlg = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
                     if (dlg) {
                       if (typeof dlg.requestClose === "function") dlg.requestClose();
                       else if (dlg.dispatchEvent(new Event("cancel", { cancelable:true }))) dlg.close();

@@ -345,6 +345,10 @@ export interface AppOptions {
   botReplyAttachmentsMaxEntries?: number;
   /** Chat read-state JSON path (default <history dir>/chat-read-state.json; null = memory only). */
   chatReadStatePath?: string | null;
+  /** Persistent inbox chat channel store path (default <history dir>/inbox-channels.json; null = memory only). */
+  inboxChannelsPath?: string | null;
+  /** Clock for inbox chat channel liveness (tests). */
+  inboxChatNow?: () => number;
   /** Cooldown between background Orca unread sync passes in ms (default 2500). */
   chatUnreadSyncCooldownMs?: number;
   /** Short TTL cache window for Orca bot chats list in ms (default 8000; 0 disables). */
@@ -442,6 +446,8 @@ export interface App {
   demoShare: DemoShareManager | null;
   /** Chat unread tracking service. */
   chatUnread: ChatUnreadService;
+  /** Persistent inbox chat channel registry (null when inbox provider is off). */
+  inboxChats: InboxChats | null;
   /** Background notification hub (null in demo / LIVE off / no sender). */
   notifyHub: NotificationHub | null;
   /** Immediately invalidates server-side bot list & chat destination caches. */
@@ -781,9 +787,27 @@ export function createApp(opts: AppOptions = {}): App {
     adapter.invalidateBotsCache();
     orcaChats?.invalidate();
   };
-  const agentChat = new AgentChat(messageLog, providerRegistry,
-    orcaChats,
-    inbox ? new InboxChats(inbox, messageLog, Date.now, chatAttachments) : null, withReceipt, chatAttachments);
+  const inboxChannelsPath =
+    demoMode || !liveEnabled || !inbox
+      ? null
+      : opts.inboxChannelsPath !== undefined
+        ? opts.inboxChannelsPath
+        : history.path
+          ? join(dirname(history.path), "inbox-channels.json")
+          : opts.inboxStorePath
+            ? join(dirname(opts.inboxStorePath), "inbox-channels.json")
+            : null;
+  let eventsRef: EventHub | null = null;
+  const inboxChats = inbox
+    ? new InboxChats(inbox, messageLog, opts.inboxChatNow ?? Date.now, chatAttachments, {
+        storePath: inboxChannelsPath,
+        log,
+        onChannelChange: (reason) => {
+          eventsRef?.publish({ type: "queue_changed", source: "inbox-chat", reason });
+        },
+      })
+    : null;
+  const agentChat = new AgentChat(messageLog, providerRegistry, orcaChats, inboxChats, withReceipt, chatAttachments);
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
   const withExternalAgents = (bots: BotStatus[]) =>
     enrichRailBots({
@@ -802,7 +826,6 @@ export function createApp(opts: AppOptions = {}): App {
   const chatReadStore = new ChatReadStore(chatReadPath, log);
   // Next to the read state: what the answer watch last saw of each watched chat (hashes only).
   const watchLooks = new WatchLookStore(chatReadPath ? join(dirname(chatReadPath), "chat-watch-looks.json") : null, log);
-  let eventsRef: EventHub | null = null;
   let notifyHub: NotificationHub | null = null;
   /** Chat unread changed: tell open pages, and let the notification hub look for new replies. */
   const chatUnreadChanged = (reason: string) => {
@@ -1121,7 +1144,10 @@ export function createApp(opts: AppOptions = {}): App {
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
       const raw = await readJson<Record<string, unknown>>(req);
-      const result = agentChat.inbox!.handle(raw);
+      const result = await agentChat.inbox!.handleAsync(raw, {
+        signal: req.signal,
+        onWait: (ms) => server?.timeout?.(req, Math.ceil(ms / 1000) + 5),
+      });
       if (raw.action === "reply") chatUnreadChanged("inbox_reply");
       return json(result);
     }
@@ -1515,6 +1541,14 @@ export function createApp(opts: AppOptions = {}): App {
         if (demoMode || !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
         return json(chatUnread.markRead(await readJson(req)));
       }
+      if (path === "/api/agent/channel/delete") {
+        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+        if (demoMode || !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
+        const beforeSig = chatUnread.signature();
+        const result = agentChat.deleteChannel(await readJson(req));
+        if (chatUnread.signature() !== beforeSig) chatUnreadChanged("channel_deleted");
+        return json(result);
+      }
       if (path === "/api/agent/thread" || path === "/api/agent/message") {
         if (method !== "POST") return fail(405, "method", "method not allowed");
         if (demoMode || !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
@@ -1853,7 +1887,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, notifyHub, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, notifyHub, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -1874,6 +1908,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
     const disposeServer = server[Symbol.dispose].bind(server);
     server.stop = async (force) => {
       app.chatUnread.dispose();
+      app.inboxChats?.dispose();
       await stopServer(force);
     };
     Object.defineProperty(server, Symbol.dispose, {
@@ -1881,6 +1916,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
       writable: true,
       value() {
         app.chatUnread.dispose();
+        app.inboxChats?.dispose();
         disposeServer();
       },
     });

@@ -3,7 +3,7 @@
 
 import type { DockChatTarget } from "../shared/dock-chat";
 import type { SummaryActiveWork } from "../shared/types";
-import { avatarImg } from "./avatars";
+import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { $ } from "./dom";
 import { t } from "./i18n";
 import { icon, type icons } from "./icons";
@@ -232,7 +232,19 @@ export function renderQueueZeroView(
   $("tryInbox").hidden = !practice;
   $("emptyGuide").hidden = !welcome;
   $("emptyAll").hidden = stage !== "filtered";
-  $("qzHistory").hidden = waiting || problem;
+  const historyBtn = $("qzHistory");
+  historyBtn.hidden = waiting || problem;
+  if (state.filterBot) {
+    const botLabel = resolveAgentDisplayName(state.filterBot);
+    const label = t("qz.historyBot", { bot: botLabel });
+    setText(historyBtn, label);
+    historyBtn.setAttribute("aria-label", t("qz.historyBotAria", { bot: botLabel }));
+    historyBtn.dataset.filterBot = state.filterBot;
+  } else {
+    setText(historyBtn, t("qz.history"));
+    historyBtn.setAttribute("aria-label", t("qz.historyAria"));
+    delete historyBtn.dataset.filterBot;
+  }
   const refresh = $("qzRefresh");
   refresh.hidden = waiting || practice || stage === "filtered";
   const refreshLabel = problem ? t("queue.retry") : stage === "done" && ctx.demo ? t("queue.demoAgain") : t("html.refresh");

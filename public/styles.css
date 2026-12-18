@@ -760,8 +760,7 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   /* Touch scrolling & boundary up/down swipe handoff are arbitrated in pointer.ts;
      touch-action: none prevents Android Chrome/PWA from firing pointercancel or overscroll stretch. */
   touch-action: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
 }
 /* When the body scrolls, its last rows fade out, so it reads as "more below" (the thin scrollbar alone
    is hidden on phones); the fade goes as the end is reached. */
@@ -775,11 +774,7 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
     animation-duration: auto;
   }
 }
-.card[data-overflow="true"] .card-scroll::-webkit-scrollbar { width: 4px; }
-.card[data-overflow="true"] .card-scroll::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 999px;
-}
+.card[data-overflow="true"] .card-scroll::-webkit-scrollbar { display: none; }
 
 /* Card Meta Header */
 .card-head {
@@ -2829,8 +2824,7 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   line-height: 1.45;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -3540,14 +3534,9 @@ html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-over] {
   overscroll-behavior-y: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
 }
-.queue-zero::-webkit-scrollbar { width: 4px; }
-.queue-zero::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 999px;
-}
+.queue-zero::-webkit-scrollbar { display: none; }
 .qz-inner {
   display: flex;
   flex-direction: column;
@@ -4133,15 +4122,13 @@ body.fs-open .app { visibility: hidden; }
   100% { opacity: 0; transform: translate(var(--tx), var(--ty)) rotate(var(--rot)) scale(0.4); }
 }
 /* =========================================================================
-   DESKTOP POINTER MEDIA STRIP SCROLLBAR & GRAB CURSOR
+   DESKTOP POINTER MEDIA STRIP GRAB CURSOR (scrollbars hidden everywhere)
    ========================================================================= */
 @media (hover: hover) and (pointer: fine) {
   .card-media-strip,
   .fs-strip {
     cursor: grab;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
-    padding-bottom: 5px;
+    scrollbar-width: none;
   }
   .card-media-strip.is-dragging,
   .fs-strip.is-dragging {
@@ -4149,20 +4136,7 @@ body.fs-open .app { visibility: hidden; }
   }
   .card-media-strip::-webkit-scrollbar,
   .fs-strip::-webkit-scrollbar {
-    display: block;
-    height: 4px;
-  }
-  .card-media-strip::-webkit-scrollbar-track,
-  .fs-strip::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .card-media-strip::-webkit-scrollbar-thumb,
-  .fs-strip::-webkit-scrollbar-thumb {
-    background: var(--border-strong);
-    border-radius: 999px;
-  }
-  .fs-strip::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.3);
+    display: none;
   }
 }
 
@@ -5616,7 +5590,7 @@ html[data-scheme="ink"] .ledbar[data-demo] .led[data-led="needs-you"] .led-face:
 .navigator .nav-scopes { border-bottom: 1px solid var(--border); margin: 12px 0; padding: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .navigator .nav-scopes button { font-family: var(--font-sans); min-height: 42px; border-radius: 0; }
 .nav-heading h2 { font-size: 24px; }
-.nav-items { flex: 1; margin-inline: -12px; padding-inline: 3px; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; overscroll-behavior: contain; }
+.nav-items { flex: 1; margin-inline: -12px; padding-inline: 3px; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
 .nav-wake { flex: none; font-size: 12px; }
 .nav-empty { display: block; font-size: 14px; line-height: 1.65; color: var(--ink-muted); padding: 28px 10px; text-align: center; }
 .pending-more:disabled { pointer-events: none; }
@@ -6702,7 +6676,7 @@ html[data-design] .sp-state { font-weight: 500; }
   .app .card-head .pill-act[aria-expanded="true"] { background: var(--active-surface); }
   .app .card-head .pill-act { cursor: pointer; }
   .spotlight { left: calc(50% + (var(--rail) - var(--reader-width, 0px)) / 2); }
-  .queue-rail .nav-items, .reader .orig-body { scrollbar-width: thin; }
+  .queue-rail .nav-items, .reader .orig-body { scrollbar-width: none; }
 }
 @media (min-width:1200px) {
   body:has(.has-reader) {
@@ -7355,7 +7329,7 @@ body[data-user-motion="quiet"] { --motion-time: 150ms; --motion-depth: 1; --moti
 }
 /* Editor: keep Save reachable as settings expand. */
 .theme-editor .te-inner { display: flex; flex-direction: column; max-height: min(80dvh,672px); }
-.te-controls { overflow-y: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: thin; padding-inline: 3px; }
+.te-controls { overflow-y: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: none; padding-inline: 3px; }
 .te-inner .te-actions, .te-inner header { flex: none; }
 .te-group { border-bottom: 1px solid var(--border); padding: 3px 0; }
 .te-group:last-of-type { border-bottom: 0; }
@@ -7765,7 +7739,7 @@ body:has(#designMenu[open]) #settingsBackdrop { visibility:hidden; }
   color:var(--panel-ink); border:1px solid var(--panel-line); box-shadow:var(--panel-float);
   font-family:var(--panel-type); letter-spacing:0;
   border-radius:var(--panel-cap); corner-shape:var(--corner-curve);
-  scrollbar-width:thin; outline:none;
+  scrollbar-width:none; outline:none;
 }
 #settingsSheet {
   width:min(100%,540px); max-height:min(86dvh,850px); gap:0; padding:0; overflow:hidden;
@@ -7794,7 +7768,7 @@ body:has(#designMenu[open]) #settingsBackdrop { visibility:hidden; }
 .st-sections { display:none; }
 #settingsSheet .st-body {
   flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; align-items:stretch;
-  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin;
+  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;
   padding:0 18px calc(22px + var(--sab)); gap:25px; scroll-padding-block:12px;
 }
 .prefs-section { display:flex; flex-direction:column; gap:8px; min-width:0; flex:none; }
@@ -7872,7 +7846,7 @@ html[data-design] #settingsSheet .color-tools { display:none; }
   .st-sections {
     width:208px; background:color-mix(in srgb, var(--panel-ink) 3%,transparent); flex:none;
     padding:78px 13px 18px; border-right:1px solid var(--panel-line); display:flex; flex-direction:column; gap:5px;
-    overflow-y:auto; min-height:0; scrollbar-width:thin;
+    overflow-y:auto; min-height:0; scrollbar-width:none;
   }
   .st-sections button {
     display:flex; gap:12px; align-items:center; text-align:left; color:var(--panel-sub);
@@ -7945,7 +7919,7 @@ html[data-design=bloom] body:not([data-variant]) #origBackdrop > #origSheet { ba
 #designMenu header { padding:20px 22px 12px 28px; }
 #designMenu #designChoices {
   overflow:auto; overscroll-behavior:contain; min-height:0;
-  padding:12px 20px 26px; grid-template-columns:repeat(7,minmax(0,1fr)); gap:10px 5px; scrollbar-width:thin;
+  padding:12px 20px 26px; grid-template-columns:repeat(7,minmax(0,1fr)); gap:10px 5px; scrollbar-width:none;
 }
 #designMenu #designChoices button {
   min-height:96px; display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
@@ -7997,7 +7971,7 @@ html[data-design=bloom] body:not([data-variant]) #origBackdrop > #origSheet { ba
   color:var(--panel-sub); border-bottom:2px solid transparent;
 }
 #themeEditor .studio-bar button[aria-selected=true] { color:var(--panel-ink); border-color:var(--panel-active); font-weight:580; }
-#themeEditor .te-controls { padding:11px 20px; min-height:0; scrollbar-width:thin; }
+#themeEditor .te-controls { padding:11px 20px; min-height:0; scrollbar-width:none; }
 #themeEditor .te-mini {
   border:0; padding:18px 0; margin:0 0 14px; border-radius:var(--panel-radius); gap:10px;
   box-shadow: inset 0 0 0 .8px var(--panel-line);
@@ -8100,9 +8074,8 @@ html body #app :is(#card,#cardUnder) .cc-hint { font-size:calc(12px * var(--font
 html body #app :is(#card,#cardUnder) .bot-chip { font-size:calc(13px * var(--font-scale)); }
 html body #app :is(#card,#cardUnder) .evidence-toggle { font-size:var(--fs-small); }
 html body #app :is(#card,#cardUnder) .card-head .item-no { font-size:12px; }
-html body #app :is(#card,#cardUnder) .card-scroll .card-media-strip { scrollbar-width:thin; }
-html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar { height:3px; }
-html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar-thumb { background:var(--border-strong); border-radius:4px; }
+html body #app :is(#card,#cardUnder) .card-scroll .card-media-strip { scrollbar-width:none; }
+html body #app :is(#card,#cardUnder) .card-media-strip::-webkit-scrollbar { display:none; }
 html body #app .nav-heading h2, html body #navigator .nav-heading h2 { font-size:16px; }
 html body #app #navCount { font-size:16px; }
 html body #app .nav-agent { font-size:13px; }
@@ -8759,7 +8732,7 @@ body[data-user-motion="off"] #queueZero * { transition: none !important; }
 }
 #guideClose::before { content: ""; position: absolute; inset: -5px; }
 #guideClose svg { width: 16px; height: 16px; }
-.guide-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 23px 20px; }
+.guide-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 6px 23px 20px; }
 #guideDialog h3 { font: 560 calc(13.5px * var(--font-scale))/1.5 var(--panel-title); color: var(--panel-ink); margin: 0; }
 #guideDialog p {
   font: 420 calc(12.5px * var(--font-scale))/1.75 var(--panel-type); margin: 4px 0 0;
@@ -8928,7 +8901,7 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
 }
 #historySheet .nav-find { border-radius: var(--panel-radius); corner-shape: var(--corner-curve); border-color: var(--panel-line); background: var(--panel-well); }
 #historySheet .nav-find input { font-family: var(--panel-type); }
-#historySheet .cv-sheet-body { min-height: 0; flex: 1; scrollbar-width: thin; }
+#historySheet .cv-sheet-body { min-height: 0; flex: 1; scrollbar-width: none; }
 #historySheet .hist-list { flex: 1; gap: 0; }
 #historySheet .hist-row {
   display: flex; align-items: stretch; border: 0; border-radius: 0;
@@ -8971,7 +8944,7 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
   #historySheet, #pendingDialog .navigator { padding: 22px 26px; }
   #historySearch { font-size: 14px; }
 }
-#settingsSheet .st-sections { overflow-y: auto; min-height: 0; scrollbar-width: thin; overscroll-behavior: contain; }
+#settingsSheet .st-sections { overflow-y: auto; min-height: 0; scrollbar-width: none; overscroll-behavior: contain; }
 #settingsSheet .st-sections > button { flex-shrink: 0; }
 #settingsSheet .st-status-value, #settingsSheet .conn-status { font: 500 12px/1.5 var(--panel-type); color:var(--panel-ink); }
 #settingsSheet .prefs-feedback, #statusRetry {
@@ -9015,7 +8988,7 @@ html body #app .card:has(.review-head) .l1 > .card-links .card-link-pill {
   html body #app :is(#card,#cardUnder) .card-scroll:has(> .split-question) {
     display: grid; grid-template-columns: minmax(0,.96fr) minmax(0,1.04fr);
     grid-template-rows: max-content; gap: 16px; align-items: start; align-content: start;
-    padding: 2px 3px; scrollbar-width: thin;
+    padding: 2px 3px; scrollbar-width: none;
   }
   .split-question, .split-response { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 7px; }
   .split-question > *, .split-response > * { min-width: 0; }
@@ -9943,7 +9916,7 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 #agentDialog .thread-close{display:grid;place-items:center;width:38px;height:42px;color:var(--ink-secondary)}
 #agentDialog .thread-close .line-icon{width:19px;height:19px}
 #agentDialog .thread-feed{
-  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;
   display:flex;flex-direction:column;gap:14px;padding:18px 18px 14px;user-select:text;-webkit-user-select:text;
 }
 #agentDialog .thread-feed>*{flex:none}
@@ -12628,7 +12601,7 @@ html[data-design="terminal"] body #ledbar .led .cnt {
   overflow-x: hidden;
   padding-inline-end: 2px;
   padding-bottom: 6px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   overscroll-behavior: contain;
 }
 
@@ -16235,7 +16208,7 @@ html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"]
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 #agentDialog .is-md .md-scroll-frame {
   max-width: 100%;
@@ -17197,36 +17170,9 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
   white-space: normal;
 }
 /* Item #406 polish, shared by the agent chat (#agentDialog .is-md) and the card original / reader /
-   history detail (same renderer): scroll-edge fades, GFM task boxes and the <details> fold.
-   Marks use currentColor or the accent, so they keep the text's contrast on all 16 variants. */
-
-/* Fade the side of a code block or table that still has more to scroll to (markdown.ts sets
-   data-overflow on the frame). The mask sits on the scroller, so the frame's border stays whole. */
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="end"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 2.4em);
-  mask-image: linear-gradient(to left, transparent, #000 2.4em);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="start"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em);
-  mask-image: linear-gradient(to right, transparent, #000 2.4em);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="both"] > .md-scroll {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 2.4em, #000 calc(100% - 2.4em), transparent);
-}
-
-/* Tables: once the header row is measured (data-head), its tint is a band on the frame rather than
-   on the cells, so the edge fade above dims only words and the band runs to the frame's edge. */
-#agentDialog .is-md .md-table-frame[data-head] {
-  background: linear-gradient(var(--md-tint), var(--md-tint)) top / 100% var(--md-head) no-repeat;
-}
-:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] {
-  --md-head-tint: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
-  background: linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat, var(--sheet-bg);
-}
-:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
-  background: none;
-}
+   history detail (same renderer): GFM task boxes, <details> folds, image marks, and footnotes.
+   Scroll-edge fades and table header/row rule bands live in 72-scrollbars-edge-fade.css.
+   Marks use currentColor or the accent, so they keep the text's contrast on all 26 themes. */
 
 /* GFM task list: a checkbox look in the bullet's place (no bullet). It hangs in the list gutter,
    so wrapped lines still line up with the first. Checked = filled with the check cut out. */
@@ -18577,7 +18523,7 @@ html[data-surface="dark"] dialog#agentSessionSheet.cs-sheet::backdrop {
 #agentSessionSheet .cs-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   padding: 2px 10px max(16px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
@@ -19592,4 +19538,753 @@ html:is([data-design="eight"], [data-design="terminal"]) .rp-pin-btn {
   rotate: 45deg;
   vertical-align: -1px;
   margin-inline-end: 4px;
+}
+/* =========================================================================
+   PERSISTENT AGENT CHAT INBOX (Item #421 U4)
+   - 3-stage owner message status indicators for persistent inbox chats:
+     saved (queued) / picked (agent received) / replied (agent replied)
+   - Accurate disconnected/offline banner (sending remains enabled)
+   - Removable persistent conversation rows + 2-step confirmation popover
+   - Strict visual invariants: >= 44x44px tap targets, 0px horizontal overflow,
+     -webkit-tap-highlight-color: transparent, >= 4.5:1 WCAG AA contrast,
+     and 0px sharp corners on 8-Bit & Terminal themes.
+   ========================================================================= */
+
+:where(
+  #agentDialog .thread-stage,
+  #agentDialog .thread-status[data-inbox-offline="true"],
+  #agentSessionSheet .cs-row-wrap,
+  #agentSessionSheet .cs-row-del,
+  #agentSessionDeleteDialog,
+  #agentSessionDeleteDialog *
+) {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+:where(#agentSessionDeleteDialog button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: center;
+}
+
+/* -------------------------------------------------------------------------
+   1. Three-stage owner delivery indicator (inbox persistent chat)
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 560;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .thread-stage.is-replied {
+  color: var(--cs-accent);
+  font-weight: 650;
+}
+
+#agentDialog .thread-stage-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+#agentDialog .thread-stage-dot.is-saved {
+  border: 1.5px solid var(--ink-secondary);
+  background: transparent;
+}
+
+#agentDialog .thread-stage-dot.is-picked {
+  background: var(--ink-secondary);
+}
+
+#agentDialog .thread-stage-check {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.3;
+  flex: none;
+}
+
+/* -------------------------------------------------------------------------
+   2. Disconnected persistent inbox notice (above destination bar & composer)
+   ------------------------------------------------------------------------- */
+#agentDialog .thread-status[data-inbox-offline="true"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  margin-bottom: 2px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px dashed var(--border-strong);
+  background: var(--chat-low);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+  line-height: 1.45;
+}
+
+#agentDialog .cs-offline-s {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+
+#agentDialog .cs-online-s {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--cs-accent);
+}
+
+/* -------------------------------------------------------------------------
+   3. Session Switcher: connection indicators, removable rows & confirmation
+   ------------------------------------------------------------------------- */
+#agentSessionSheet .cs-sig .offline-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-secondary);
+  background: transparent;
+}
+
+#agentSessionSheet .cs-sig .online-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cs-accent);
+}
+
+#agentSessionSheet .cs-state.is-offline {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+#agentSessionSheet .cs-state.is-online {
+  color: var(--cs-accent);
+  font-weight: 650;
+}
+
+#agentSessionSheet .cs-l2 .cs-dot-sep {
+  flex: none;
+  margin: 0 -2px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+#agentSessionSheet .cs-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  border-radius: calc(14px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+
+#agentSessionSheet .cs-row-wrap.is-current {
+  background: color-mix(in srgb, var(--cs-accent) 13%, var(--sheet-bg));
+}
+
+#agentSessionSheet .cs-row-wrap.is-current .cs-row.is-current {
+  background: transparent;
+}
+
+#agentSessionSheet .cs-row-wrap .cs-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+#agentSessionSheet .cs-row-wrap + .cs-row-wrap::before,
+#agentSessionSheet .cs-row + .cs-row-wrap::before,
+#agentSessionSheet .cs-row-wrap + .cs-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 39px;
+  right: 12px;
+  height: 1px;
+  background: var(--cs-edge);
+}
+
+#agentSessionSheet .cs-row-wrap.is-current::before,
+#agentSessionSheet .cs-row-wrap.is-current + .cs-row-wrap::before,
+#agentSessionSheet .cs-row-wrap.is-current + .cs-row::before {
+  opacity: 0;
+}
+
+#agentSessionSheet .cs-row-del {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  margin-right: 4px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  color: var(--ink-secondary);
+  transition: background-color 140ms var(--cs-ease), color 140ms var(--cs-ease);
+}
+
+#agentSessionSheet .cs-row-del .line-icon {
+  width: 17px;
+  height: 17px;
+}
+
+#agentSessionSheet .cs-row-del:active {
+  background: var(--cs-low);
+  color: var(--ink-primary);
+}
+
+#agentSessionSheet .cs-row-del:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  #agentSessionSheet .cs-row-del:hover {
+    background: var(--cs-low);
+    color: var(--ink-primary);
+  }
+}
+
+#agentSessionSheet .cs-pop-acts {
+  flex-wrap: wrap;
+}
+
+#agentSessionSheet .cs-pop-acts .is-danger-ghost {
+  color: var(--ink-primary);
+  background: var(--cs-low);
+}
+
+/* -------------------------------------------------------------------------
+   3b. Dedicated Top-Layer Delete Confirmation Dialog (#agentSessionDeleteDialog)
+       Independent of #agentSessionSheet's overflow: hidden & height so even
+       a 1-item sheet with a long title on a 360px viewport never clips.
+   ------------------------------------------------------------------------- */
+dialog#agentSessionDeleteDialog.cs-del-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(calc(100vw - 32px), 360px);
+  max-width: calc(100vw - 32px);
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(18px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--ink-primary);
+  font: 500 13px/1.5 var(--cs-face);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 38%);
+}
+
+dialog#agentSessionDeleteDialog.cs-del-dialog::backdrop {
+  background: rgb(0 5 10 / 52%);
+}
+
+html[data-mode="dark"] dialog#agentSessionDeleteDialog.cs-del-dialog::backdrop,
+html[data-surface="dark"] dialog#agentSessionDeleteDialog.cs-del-dialog::backdrop {
+  background: rgb(0 3 8 / 68%);
+}
+
+#agentSessionDeleteDialog .cs-del-card {
+  padding: 18px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+#agentSessionDeleteDialog .cs-del-title {
+  margin: 0;
+  color: var(--ink-primary);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+#agentSessionDeleteDialog .cs-del-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--cs-low);
+  transition: background-color 140ms var(--cs-ease);
+}
+
+#agentSessionDeleteDialog .cs-pop-acts button:focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts .line-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts .is-danger {
+  background: #B81D13;
+  color: #FFFFFF;
+}
+
+#agentSessionDeleteDialog .cs-pop-acts .is-danger:disabled,
+#agentSessionDeleteDialog .cs-pop-acts button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* -------------------------------------------------------------------------
+   4. Retro 0px sharp corner enforcement (8-Bit & Terminal)
+   ------------------------------------------------------------------------- */
+html:is([data-design="eight"], [data-design="terminal"]) :is(
+  #agentDialog .thread-stage-dot,
+  #agentDialog .thread-status[data-inbox-offline="true"],
+  #agentSessionSheet .cs-sig .offline-dot,
+  #agentSessionSheet .cs-sig .online-dot,
+  #agentSessionSheet .cs-row-wrap,
+  #agentSessionSheet .cs-row-del,
+  dialog#agentSessionDeleteDialog.cs-del-dialog,
+  #agentSessionDeleteDialog .cs-del-card,
+  #agentSessionDeleteDialog .cs-pop-acts button
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agentSessionSheet .cs-row-del,
+  #agentSessionDeleteDialog .cs-pop-acts button {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] :is(
+  #agentSessionSheet .cs-row-del,
+  #agentSessionDeleteDialog .cs-pop-acts button
+) {
+  transition: none;
+}
+/* Unified scrollbar suppression (desktop + mobile) and dynamic horizontal edge-fade cues
+   for wide tables and code blocks across chat, cards, original/reader sheets, and history detail.
+   - Outer borders, continuous corners, language bars, and table header/row rules remain unbroken.
+   - Non-zero mask endpoints prevent hollow dark cavities while keeping edge glyphs softly legible.
+   - Respects 8-Bit / Terminal 0px sharp corners and -webkit-tap-highlight-color: transparent. */
+
+*,
+*::before,
+*::after {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Calibrated visibility curves (light defaults, dark surface/mode overrides). */
+:root {
+  --md-table-fade-w: 42px;
+  --md-table-fade-end: 0.30;
+  --md-table-fade-mid: 0.70;
+  --md-code-fade-w: 36px;
+  --md-code-fade-end: 0.36;
+  --md-code-fade-mid: 0.74;
+  --md-chat-rule-comp-end: 86%;
+  --md-chat-rule-comp-mid: 53%;
+}
+
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
+  --md-table-fade-end: 0.40;
+  --md-table-fade-mid: 0.76;
+  --md-code-fade-end: 0.46;
+  --md-code-fade-mid: 0.80;
+  --md-chat-rule-comp-end: 80%;
+  --md-chat-rule-comp-mid: 45%;
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame {
+  --edge-fade-w: var(--md-table-fade-w);
+  --edge-fade-end: var(--md-table-fade-end);
+  --edge-fade-mid: var(--md-table-fade-mid);
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .orig-md-codeblock,
+.card-code-block {
+  --edge-fade-w: var(--md-code-fade-w);
+  --edge-fade-end: var(--md-code-fade-end);
+  --edge-fade-mid: var(--md-code-fade-mid);
+}
+
+/* Dynamic scroll-state masks applied strictly to the inner scroller so outer frame borders,
+   rounded corners, and language headers are never faded or clipped. */
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="end"] > .md-scroll,
+.card-code-block[data-overflow="end"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+  mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="start"] > .md-scroll,
+.card-code-block[data-overflow="start"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w)
+  );
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-scroll-frame[data-overflow="both"] > .md-scroll,
+.card-code-block[data-overflow="both"] > .code-pre {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w),
+    #000 calc(100% - var(--edge-fade-w)),
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(100% - var(--edge-fade-w) * 0.44),
+    rgb(0 0 0 / var(--edge-fade-end)) 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / var(--edge-fade-end)) 0,
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(var(--edge-fade-w) * 0.44),
+    #000 var(--edge-fade-w),
+    #000 calc(100% - var(--edge-fade-w)),
+    rgb(0 0 0 / var(--edge-fade-mid)) calc(100% - var(--edge-fade-w) * 0.44),
+    rgb(0 0 0 / var(--edge-fade-end)) 100%
+  );
+}
+
+/* Tables: paint the header tint band and edge-compensated horizontal row dividers on the frame
+   itself (behind the masked scroller) so neither the header band nor horizontal rules fade out. */
+#agentDialog .is-md .md-table-frame[data-head] {
+  --md-rule-head-bg: var(--md-rule);
+  --md-rule-body-bg: var(--md-rule);
+  --md-rule-comp-end: var(--md-chat-rule-comp-end);
+  --md-rule-comp-mid: var(--md-chat-rule-comp-mid);
+  --md-rule-comp-inner: 0%;
+  background:
+    var(--md-row-rules, linear-gradient(transparent, transparent)),
+    linear-gradient(var(--md-tint), var(--md-tint)) top / 100% var(--md-head) no-repeat;
+}
+
+:is(#origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] {
+  --md-head-tint: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  --md-rule-head-bg: color-mix(in srgb, var(--ink-primary) 20%, var(--sheet-bg));
+  --md-rule-body-bg: color-mix(in srgb, var(--ink-primary) 12%, var(--sheet-bg));
+  --md-rule-comp-end: 100%;
+  --md-rule-comp-mid: 100%;
+  --md-rule-comp-inner: 100%;
+  background:
+    var(--md-row-rules, linear-gradient(transparent, transparent)),
+    linear-gradient(var(--md-head-tint), var(--md-head-tint)) top / 100% var(--md-head) no-repeat,
+    var(--sheet-bg);
+}
+
+:is(#agentDialog .is-md, #origBody, #readerBody, #historyDetailBody) .md-table-frame[data-head] th {
+  background: none;
+}
+
+.card-code-block,
+.card-code-block * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .card-code-block,
+html:is([data-design="eight"], [data-design="terminal"]) .card-code-block .code-lang {
+  border-radius: 0;
+  corner-shape: round;
+}
+/* =========================================================================
+   SHEET PULL-TO-DISMISS EXPANSION & BOT-FILTERED ANSWER HISTORY
+   - #historySheet top grab pill + mobile pull handles (list & detail views)
+   - #agentSessionSheet mobile pull handles (.cs-grab / .cs-head)
+   - Plain-text preview mobile pull handles (#chatTextPreview / #historyTextPreview)
+   - Bot-scoped answer history filter bar + Queue Zero button text wrapping
+   - Continuous curvature corners, 0px sharp on 8-Bit & Terminal,
+     -webkit-tap-highlight-color: transparent, >= 44px tap targets,
+     0px horizontal overflow, WCAG AA >= 4.5:1 across all 26 themes.
+   ========================================================================= */
+
+@media (max-width: 899px) {
+  #historySheet {
+    padding-top: 10px;
+    gap: 10px;
+  }
+
+  #historySheet > .dr-grip,
+  #historySheet .hist-list-view > .dr-head,
+  #historySheet .hist-detail-view > .hd-head,
+  #agentSessionSheet > .cs-grab,
+  #agentSessionSheet > .cs-head,
+  #chatTextPreview .chat-text-grip,
+  #chatTextPreview .chat-text-head,
+  #historyTextPreview .chat-text-grip,
+  #historyTextPreview .chat-text-head {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :is(#chatTextPreview, #historyTextPreview) .chat-text-grip {
+    position: relative;
+    margin: 8px auto 0;
+  }
+
+  :is(#chatTextPreview, #historyTextPreview) .chat-text-grip::after {
+    content: "";
+    position: absolute;
+    inset: -8px -28px;
+  }
+
+  #agentSessionSheet > .cs-grab {
+    position: relative;
+  }
+
+  #agentSessionSheet > .cs-grab::after {
+    content: "";
+    position: absolute;
+    inset: -8px -28px;
+  }
+}
+
+@media (min-width: 900px) {
+  #historySheet > .dr-grip,
+  :is(#chatTextPreview, #historyTextPreview) .chat-text-grip {
+    display: none;
+  }
+}
+
+/* Prevent flex-shrink clipping on #agentSessionSheet section labels & rows when list overflows */
+#agentSessionSheet :is(.cs-label, .cs-row, .cs-closed) {
+  flex: none;
+}
+
+/* Hide underlying #historySheet grip when #historyTextPreview covers the sheet */
+#historySheet:has(#historyTextPreview:not([hidden])) > .dr-grip {
+  visibility: hidden;
+}
+
+#historySheet .chat-text-preview {
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+/* Ensure crisp AA contrast on active-work item number in Dark & Light modes */
+#queueZero .qz-work-num {
+  color: var(--ink-secondary);
+}
+
+#historySheet > .dr-grip,
+#historySheet .hist-bot-filter,
+#historySheet .hist-bot-filter *,
+#historySheet .hist-empty-actions,
+#historySheet .hist-empty-actions *,
+#queueZero #qzHistory {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+/* Bot-scoped filter bar inside #historyListView */
+#historySheet .hist-bot-filter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--panel-line, var(--border));
+  border-radius: calc(var(--r-opt, 12px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--panel-well, var(--sheet-well-bg));
+  color: var(--panel-ink, var(--ink-primary));
+}
+
+#historySheet .hist-bot-filter[hidden] {
+  display: none;
+}
+
+#historySheet .hist-bot-filter-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+#historySheet .hist-bot-filter-av {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+#historySheet .hist-bot-filter-av[hidden] {
+  display: none;
+}
+
+#historySheet .hist-bot-filter-av .bot-av-hist {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  corner-shape: round;
+  flex: none;
+  object-fit: cover;
+}
+
+#historySheet .hist-bot-filter-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 560 calc(12.5px * var(--font-scale))/1.35 var(--panel-type);
+  color: var(--panel-ink, var(--ink-primary));
+}
+
+#historySheet .hist-bot-filter-clear {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink, var(--ink-primary)) 18%, transparent);
+  border-radius: calc(var(--r-opt, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg);
+  color: var(--panel-ink, var(--ink-primary));
+  font: 560 calc(12px * var(--font-scale))/1.2 var(--panel-type);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+#historySheet .hist-bot-filter-clear .line-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+#historySheet .hist-bot-filter-clear:focus-visible {
+  outline: 2px solid var(--panel-ink, var(--ink-primary));
+  outline-offset: 2px;
+}
+
+#historySheet .hist-bot-filter-clear:active {
+  background: color-mix(in srgb, var(--panel-ink, var(--ink-primary)) 12%, var(--sheet-bg));
+}
+
+@media (hover: hover) {
+  #historySheet .hist-bot-filter-clear:hover {
+    background: color-mix(in srgb, var(--panel-ink, var(--ink-primary)) 7%, var(--sheet-bg));
+  }
+}
+
+/* Empty-state action row when both Clear search and Show all are offered */
+#historySheet .hist-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+/* Prevent long bot display names on Queue Zero's history button from overflowing */
+#queueZero #qzHistory {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+/* Sharp 0px corners on 8-Bit & Terminal retro themes */
+html:is([data-design="eight"], [data-design="terminal"]) body :is(
+  #historySheet .dr-grip,
+  #historySheet .hist-bot-filter,
+  #historySheet .hist-bot-filter-clear,
+  #chatTextPreview .chat-text-grip,
+  #historyTextPreview .chat-text-grip
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
+
+/* Reduced motion compliance */
+@media (prefers-reduced-motion: reduce) {
+  #historySheet .hist-bot-filter-clear {
+    transition: none;
+  }
+}
+
+body[data-user-motion="off"] #historySheet .hist-bot-filter-clear {
+  transition: none;
 }

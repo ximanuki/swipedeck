@@ -938,6 +938,20 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | `GET /api/history?limit=` | Host + Origin（LIVE / Demo） | 最近の回答履歴を新しい順に返す（`{ ok: true, items: HistoryRecord[] }`）。`limit` は 1〜100（既定 20）。Orca 履歴（`~/.swipedeck/history.json`、最大 500 件）と Inbox 確定済み記録を統合。 |
 | `GET /api/outcome?requestId=` | Host + Origin | 回答の結果を、任意の冪等キーで照会する。冪等キーは `POST /api/decide`・`/api/clarify`・`/api/comment` の `requestId`（`^[A-Za-z0-9_-]{8,64}$`、不正な値は `400 bad_request_id`）。返り値は `{ ok, state, result?, status?, code?, message? }`。`state` は `sent`・`inflight`・`rejected`・`failed`・`unknown_after_send`・`unknown`（未受信）のいずれか。同じキーの再送は保存済みの結果を `replayed: true` で返し、二重送信しない。別のカードや別の操作に同じキーを使うと `409 request_id_conflict`。Orca 送信が 20 秒タイムアウトで打ち切られた場合は `504 send_unknown` を返し、再送はしない。確認結果は `history.json` に残るため、サーバー再起動後も照会できる。 |
 | `POST /api/test-card` | Host + Origin + `X-SwipeDeck-Token` | 疎通確認用の無害なテストカードを 1 枚 Inbox に投入し、SSE へ即通知（`201 { ok, ask, cardId }`）。Inbox 無効時や Demo モード時は `409 inbox_disabled`。 |
+| `POST /api/agent/channel/delete` | Host + Origin + `X-SwipeDeck-Token` | オーナーが不要になった永続 Inbox チャット登録を削除する（`{ agent, channel }`、`channel` は 32 桁 hex のハッシュ鍵）。Bearer 認証からは呼び出せない。未受取の `queued` メッセージも同時に取り消され、登録上限（128 件）の枠が解放される。 |
+
+### 4.3 Agent Chat 永続受信箱（`POST /api/inbox/chat` — Bearer 認証）
+
+エージェントが `POST /api/inbox/chat` の `action: "poll"` で登録した会話は `<dataDir>/inbox-channels.json`（`0600`・原子的書き込み）へ永続化されます。サーバー再起動後も登録は復元され、エージェントが未接続（最終 poll から 90 秒超、または再起動直後）の間もオーナーはメッセージを送信できます（SWIPEDECK 側で `queued` として永続保存され、次回の poll で確実に受け渡されます）。
+
+- **登録上限と削除**：同時登録の上限は **128 会話**（超過時 `429 channel_limit`）。不要になった登録はオーナー画面の会話切替シート（または `POST /api/agent/channel/delete`、ブラウザ CSRF 保護の内側）から削除できます。ブラウザ側には 32 桁 hex のハッシュ鍵（`channelKey`）のみ返し、生の `channelId` は露出しません。
+- **会話ごとの未受取上限**：1 つのオフライン会話が全体ログ上限（500 行）を占有して他会話を `409 chat_full` で詰まらせるのを防ぐため、**会話ごとの未受取（`queued`）上限は 50 件**です（超過時は該当会話のみ `409 channel_queue_full` で拒否し、他会話へは影響しません）。
+- **カーソル取得（`since` / `nextCursor`）とロングポーリング（`waitMs`）**：
+  - `poll` 応答は `{ ok: true, messages, nextCursor }` を返します。
+  - 任意の `since` に前回の `nextCursor`（不透明文字列・該当会話専用）を渡すと、その位置より新しい未受取メッセージのみ取得します（別会話や不正なカーソルは `400 bad_cursor`）。
+  - 任意の `waitMs`（0〜120,000 ms、上限は `INBOX_WAIT_MAX_MS` = 120 秒）を指定すると、新着がない間だけロングポーリング待機し、オーナー送信が届いた瞬間に即時復帰します。クライアント切断・チャンネル削除・サーバー停止時はタイマーと待機リスナーを即座に解放します。
+  - **旧クライアント互換**：`since`・`waitMs` を省略した呼び出し（既存 stdio ブリッジ等）は従来どおり未確認の `queued` メッセージを即時最大 50 件返します。
+- **重複防止と分離**：メッセージは `id` で重複排除され、返信は `requestId` による冪等制御（異なる内容での再利用は `409 request_id_conflict`）で 1 通のみ記録されます。カードの回答や他会話とは完全に分離されます。
 
 ---
 

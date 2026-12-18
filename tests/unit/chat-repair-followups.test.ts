@@ -179,15 +179,16 @@ describe("a reply dated back says when it arrived (R2 P2-4)", () => {
     bubble(message, { onOpenMedia() {}, onOpenText() {} }).querySelector(".thread-meta")!;
 
   test("the bubble shows a small note with the time it arrived; other bubbles do not", () => {
-    const at = new Date(2026, 11, 17, 8, 2).getTime();
-    const arrivedAt = new Date(2026, 11, 17, 10, 40).getTime();
+    const today = new Date();
+    const at = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 8, 2).getTime();
+    const arrivedAt = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 10, 40).getTime();
     const late = meta({ id: "r1", role: "agent", text: "直せます。", at, status: "received", arrivedAt });
     const note = late.querySelector(".thread-late");
     expect(note).not.toBeNull();
     expect(note!.textContent).toBe("10:40 に届いた");
     // One run of text, spaced like "09:00 · 受け取り済み" (no flex gap between the time and the note).
     expect(late.children.length).toBe(1);
-    expect(late.textContent).toMatch(/^(12\/17 )?08:02 · 10:40 に届いた$/);
+    expect(late.textContent).toBe("08:02 · 10:40 に届いた");
     expect(note!.getAttribute("title")).toContain("あとから届いた返事");
     expect(meta({ id: "r2", role: "agent", text: "x", at, status: "received" }).querySelector(".thread-late")).toBeNull();
     expect(meta({ id: "o1", role: "owner", text: "x", at, status: "received", arrivedAt }).querySelector(".thread-late")).toBeNull();

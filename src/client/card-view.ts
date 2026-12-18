@@ -14,6 +14,7 @@ import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
 import { classifyDiffLine, formatCountdown, remainingParts } from "./feature-utils";
 import { renderMarkdownBlock, renderMarkdownInline } from "./markdown";
+import { disconnectHorizontalEdgeFades, watchHorizontalEdgeFade } from "./scroll-edge-fade";
 
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
 export interface CardUi {
@@ -375,6 +376,7 @@ export function renderCodeBlock(block: NonNullable<Card["layers"]["codeBlocks"]>
   }
   pre.appendChild(code);
   details.append(summary, pre);
+  watchHorizontalEdgeFade(details, pre, code);
   return details;
 }
 
@@ -1716,6 +1718,7 @@ export function sourceState(card: Card, ui: CardUi): string {
 
 /** Source views are wired only to choice edits. They never arm or submit an answer. */
 export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceSelection): void {
+  disconnectHorizontalEdgeFades(body);
   body.replaceChildren();
   if (card.layers.plain) body.appendChild(el("div", "or-summary-label", t("original.summary")));
   const h = el("h3", "or-decide");

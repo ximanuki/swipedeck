@@ -13,6 +13,7 @@ import {
   type ChatQuote,
   type ChatReceipt,
   type ChatSend,
+  type ChatSource,
 } from "../shared/agent-chat";
 import { copyChatQuote, makeChatQuote, restoredQuoteFor } from "../shared/chat-quote";
 import { resolveBotMotion, type RailMotionKind } from "../shared/rail-motion";
@@ -42,6 +43,7 @@ import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
 import { renderMarkdownBlock } from "./markdown";
+import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 import { recentReplyView, settleRecentFold } from "./recent-reply";
 import { chatMotionSvg } from "./rail-motion";
 import { icon } from "./icons";
@@ -65,6 +67,7 @@ interface DialogOptions {
   onHistorySync?: () => void;
   onMarkChannelRead?: (channelKey: string, readAt?: number) => void;
   onChatActivity?: (agent: string) => void;
+  onChannelsChanged?: () => void;
   getOrderedAgents?: () => string[];
   initialChannelForAgent?: (agent: string) => string | undefined;
   openHistoryDetail?: (record: HistoryRecord, onClosed: () => void) => void;
@@ -141,6 +144,7 @@ export function bubble(
   handlers: BubbleAttachmentHandlers,
   failedHandlers?: FailedBubbleHandlers,
   quoteView?: BubbleQuoteView,
+  opts?: { channelSource?: ChatSource },
 ) {
   const mine = message.role === "owner";
   const row = document.createElement("div");
@@ -196,6 +200,25 @@ export function bubble(
     dot.className = "thread-fail-dot";
     dot.setAttribute("aria-hidden", "true");
     meta.append(dot, document.createTextNode(formatAnsweredAt(message.at) + " · " + t("chat.sendFailed")));
+  } else if (mine && opts?.channelSource === "inbox" && (message.status === "queued" || message.status === "received")) {
+    const stage: "saved" | "picked" | "replied" =
+      message.status === "queued" ? "saved" : message.replied ? "replied" : "picked";
+    row.dataset.inboxStage = stage;
+    const stageEl = document.createElement("span");
+    stageEl.className = "thread-stage is-" + stage;
+    stageEl.setAttribute("data-testid", "thread-inbox-stage");
+    stageEl.dataset.stage = stage;
+    if (stage === "replied") {
+      const checkIco = icon("check");
+      checkIco.classList.add("thread-stage-check");
+      stageEl.append(checkIco, document.createTextNode(t("chat.inboxReplied")));
+    } else {
+      const dot = document.createElement("span");
+      dot.className = "thread-stage-dot is-" + stage;
+      dot.setAttribute("aria-hidden", "true");
+      stageEl.append(dot, document.createTextNode(t(stage === "saved" ? "chat.inboxSaved" : "chat.inboxPicked")));
+    }
+    meta.append(document.createTextNode(formatAnsweredAt(message.at) + " · "), stageEl);
   } else {
     const statusLabel = mine && message.status !== "demo" ? " · " + t("chat." + message.status) : "";
     // A reply dated back to where it belongs: a quiet note of when it really arrived. It sits in the
@@ -330,6 +353,10 @@ export function initAgentDialog(d: DialogOptions) {
     const bot = d.state.bots.find(b => b.name === origin!.agent);
     return bot?.origin === "external" && bot.offline === true && channel()?.state !== "open";
   };
+  const isDisconnectedInbox = () => {
+    const target = channel();
+    return viewing === "live" && target?.source === "inbox" && target.connected === false && !target.closed;
+  };
   const draftKey = () => data?.selected && JSON.stringify([viewing,data.agent,data.selected]);
   const attachments = new ChatAttachmentsController({
     dialog,
@@ -389,7 +416,9 @@ export function initAgentDialog(d: DialogOptions) {
     send.disabled = offlineExt || !!lock || uploading || !hasContent || sameLost || channel()?.state !== "open";
     attachments.render(offlineExt || !!lock);
   };
-  const setStatus = (message: string, withRetry = false) => {
+  const setStatus = (message: string, withRetry = false, inboxOffline = false) => {
+    if (inboxOffline) status.dataset.inboxOffline = "true";
+    else delete status.dataset.inboxOffline;
     if (!withRetry || !message) {
       delete status.dataset.hasRetry;
       status.textContent = message;
@@ -527,6 +556,7 @@ export function initAgentDialog(d: DialogOptions) {
     else if (target?.state === "offline" || (!target && data?.unavailable)) setStatus(t("chat.offline"));
     else if (blocked) setStatus(t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose"));
     else if (key && optimistic.hasSending(key)) setStatus(t("chat.sending"));
+    else if (isDisconnectedInbox()) setStatus(t("chat.inboxOfflineBanner"), false, true);
     else if (data?.working) setStatus(t("chat.working", { agent }));
     else setStatus(viewing === "sample" ? t("chat.sample") : "");
     enable();
@@ -630,8 +660,15 @@ export function initAgentDialog(d: DialogOptions) {
     if (!dialog.open || !origin) return;
     const n = d.state.unsnoozed().filter(card => card.botName === origin!.agent).length;
     const offlineExt = isOfflineExternal();
-    queue.disabled = offlineExt && n === 0;
-    queue.textContent = n ? t("chat.queue",{n}) : offlineExt ? t("rail.status.offline") : t("chat.activity");
+    const disconnectedInbox = isDisconnectedInbox();
+    queue.disabled = (offlineExt || disconnectedInbox) && n === 0;
+    queue.textContent = n
+      ? t("chat.queue", { n })
+      : offlineExt
+        ? t("rail.status.offline")
+        : disconnectedInbox
+          ? t("chat.disconnected")
+          : t("chat.activity");
     syncWorkerBar();
   };
   const failedHandlers: FailedBubbleHandlers = {
@@ -735,6 +772,8 @@ export function initAgentDialog(d: DialogOptions) {
         mergedMessages, data.recent, Boolean(data.working),
         hasFailed ? draft.value.trim() : "", hasFailed && curKey ? quotes.get(curKey)?.messageId ?? "" : "",
         channel()?.state ?? "",
+        channel()?.source ?? "",
+        channel()?.connected ?? "",
       ],
     ]);
     if (key === lastFeed && !follow) return;
@@ -825,7 +864,7 @@ export function initAgentDialog(d: DialogOptions) {
           sep.appendChild(sepLabel);
           content.append(sep);
         }
-        const row = bubble(m, bubbleHandlers, failedHandlers, quoteView);
+        const row = bubble(m, bubbleHandlers, failedHandlers, quoteView, { channelSource: channel()?.source });
         menu.decorate(row, m.id);
         content.append(row);
       }
@@ -833,6 +872,7 @@ export function initAgentDialog(d: DialogOptions) {
     }
     if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
     if (history) paintedMessages.clear();
+    disconnectHorizontalEdgeFades(feed);
     feed.replaceChildren(content);
     settleRecentFold(feed);
     if (replyViews) restoreReplyViews(feed, replyViews);
@@ -936,6 +976,11 @@ export function initAgentDialog(d: DialogOptions) {
       sheetSub: $("agentSessionSheetSub"),
       sheetClose: $("agentSessionSheetClose") as HTMLButtonElement,
       sheetList: $("agentSessionList"),
+      deleteDialog: $("agentSessionDeleteDialog") as HTMLDialogElement,
+      deleteTitle: $("agentSessionDeleteTitle"),
+      deleteBody: $("agentSessionDeleteBody"),
+      deleteCancel: $("agentSessionDeleteCancel") as HTMLButtonElement,
+      deleteConfirm: $("agentSessionDeleteConfirm") as HTMLButtonElement,
     },
     onBeforeOpen: () => {
       menu.close();
@@ -943,6 +988,29 @@ export function initAgentDialog(d: DialogOptions) {
     },
     onToast: showQuoteToast,
     haptic: () => d.haptic?.(),
+    onDeleteChannel: async (channelKey) => {
+      if (!data || viewing !== "live") return false;
+      const agent = data.agent;
+      try {
+        await apiPost("/api/agent/channel/delete", { agent, channel: channelKey }, { keepalive: false });
+      } catch {
+        showQuoteToast(t("chat.switcher.deleteFailed"));
+        return false;
+      }
+      const delDraftKey = JSON.stringify([viewing, agent, channelKey]);
+      drafts.delete(delDraftKey);
+      quotes.delete(delDraftKey);
+      uncertain.delete(delDraftKey);
+      attachments.clearChannel(delDraftKey);
+      if (sessionChannels.get(agent) === channelKey) sessionChannels.delete(agent);
+      threadCache.invalidate(agent);
+      const remainingOpen = data.channels.find((c) => c.key !== channelKey && c.state === "open" && !c.closed);
+      const nextKey = data.selected === channelKey ? remainingOpen?.key : data.selected;
+      showQuoteToast(t("chat.switcher.deleted"));
+      d.onChannelsChanged?.();
+      await read(nextKey, true);
+      return true;
+    },
     onSelect: (channelKey, ctx) => {
       if (!channelKey) return;
       if (origin) sessionChannels.set(origin.agent, channelKey);
@@ -1007,7 +1075,7 @@ export function initAgentDialog(d: DialogOptions) {
         editor();
         fitInput();
         paintFeed(true);
-        syncWorkerBar();
+        syncCount();
         delete dialog.dataset.busy;
         setRevalidating(true);
       } else {
@@ -1018,6 +1086,7 @@ export function initAgentDialog(d: DialogOptions) {
         attachments.render(true);
         switcher.hide();
         setStatus(t("chat.loading"));
+        disconnectHorizontalEdgeFades(feed);
         feed.replaceChildren();
         setRevalidating(false);
         dialog.dataset.busy = "true";
@@ -1067,7 +1136,7 @@ export function initAgentDialog(d: DialogOptions) {
       fitInput();
       // Quietly update without clobbering user scroll on background poll or SWR revalidation.
       paintFeed(!background && !swrHit);
-      syncWorkerBar();
+      syncCount();
     } catch {
       if (generation !== version || !dialog.open) return;
       setStatus(t("chat.failed"), true);
@@ -1186,11 +1255,17 @@ export function initAgentDialog(d: DialogOptions) {
           if (dialog.open) {
             paintFeed(true);
             if (!optimistic.hasSending(key)) {
-              setStatus(t(result.status === "demo" ? "chat.sample" : "chat." + result.status));
+              if (isDisconnectedInbox()) {
+                setStatus(t("chat.inboxOfflineBanner"), false, true);
+              } else if (target.source === "inbox" && result.status === "queued") {
+                setStatus(t("chat.inboxSaved"));
+              } else {
+                setStatus(t(result.status === "demo" ? "chat.sample" : "chat." + result.status));
+              }
             }
             enable();
             syncSwitcher();
-            syncWorkerBar();
+            syncCount();
           }
         }
         if (dialog.open && draftKey() === key && sendViewing === "live" && !optimistic.hasSending(key)) {
@@ -1238,7 +1313,15 @@ export function initAgentDialog(d: DialogOptions) {
           if (dialog.open && draftKey() === key) {
             paintFeed(false);
             setStatus(
-              t(code === "chat_closed" ? "chat.offline" : code === "quote_unavailable" ? "chat.quote.unavailable" : "chat.error"),
+              t(
+                code === "chat_closed"
+                  ? "chat.offline"
+                  : code === "channel_queue_full"
+                    ? "chat.inboxQueueFull"
+                    : code === "quote_unavailable"
+                      ? "chat.quote.unavailable"
+                      : "chat.error",
+              ),
               false,
             );
             enable();
@@ -1522,6 +1605,7 @@ export function initAgentDialog(d: DialogOptions) {
     jumper.clear();
     paintHeld = false;
     paintedMessages.clear();
+    disconnectHorizontalEdgeFades(feed);
     feed.replaceChildren();
   });
   workerToggle.addEventListener("click", () => {
@@ -1567,6 +1651,10 @@ export function initAgentDialog(d: DialogOptions) {
   historyBack.addEventListener("click", () => toggleView(false));
   dialog.addEventListener("cancel", (event) => {
     if (event.defaultPrevented) return;
+    if (switcher.dismissTopLayer()) {
+      event.preventDefault();
+      return;
+    }
     if (history && data?.channels.length) {
       event.preventDefault();
       toggleView(false);

@@ -42,6 +42,7 @@ import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, upd
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
+import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 import { typesetCard } from "./typography";
 import { mountIcons } from "./icons";
 import { initThemeEditor } from "./theme-editor";
@@ -902,7 +903,10 @@ const settingsBackdrop = initSettingsSheet({
   },
   onSettingsSync: () => railPrefsUi.render(),
 });
-const historyBackdrop = initHistorySheet({ openMedia: openChatMedia });
+const historyBackdrop = initHistorySheet({
+  openMedia: openChatMedia,
+  getFilterBot: () => state.filterBot,
+});
 initThemeEditor(fx);
 let recentChat: RecentChatRecord | null = (() => {
   try {
@@ -941,6 +945,7 @@ const conversations = initAgentDialog({
   onHistorySync: () => void chatUnread.refresh({ sync: false }),
   onMarkChannelRead: (channelKey, readAt) => void chatUnread.markChannelRead(channelKey, readAt),
   onChatActivity: recordRecentChat,
+  onChannelsChanged: () => { void load({ background: true }); },
   getOrderedAgents: () => getDisplayedRailAgents(state, chatUnread.getSummary()),
   initialChannelForAgent: (agent) => latestUnreadChannelForAgent(chatUnread.getSummary(), agent),
 });
@@ -1215,6 +1220,7 @@ function renderCard(card: Card | undefined): void {
   const focused = sameView && cardEl.contains(document.activeElement)
     ? (document.activeElement as HTMLElement).dataset.testid : undefined;
   const scrollTop = sameView ? cardEl.querySelector(".card-scroll")?.scrollTop : 0;
+  disconnectHorizontalEdgeFades(cardEl);
   cardEl.replaceChildren();
   const position = state.filteredPosition();
   if (!handoff.take(cardEl, card, uiOf(card), position)) {

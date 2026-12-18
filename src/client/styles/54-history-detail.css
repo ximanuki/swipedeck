@@ -179,7 +179,7 @@
   overflow-x: hidden;
   padding-inline-end: 2px;
   padding-bottom: 6px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   overscroll-behavior: contain;
 }
 

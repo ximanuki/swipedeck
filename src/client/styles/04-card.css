@@ -40,8 +40,7 @@
   /* Touch scrolling & boundary up/down swipe handoff are arbitrated in pointer.ts;
      touch-action: none prevents Android Chrome/PWA from firing pointercancel or overscroll stretch. */
   touch-action: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
 }
 /* When the body scrolls, its last rows fade out, so it reads as "more below" (the thin scrollbar alone
    is hidden on phones); the fade goes as the end is reached. */
@@ -55,11 +54,7 @@
     animation-duration: auto;
   }
 }
-.card[data-overflow="true"] .card-scroll::-webkit-scrollbar { width: 4px; }
-.card[data-overflow="true"] .card-scroll::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 999px;
-}
+.card[data-overflow="true"] .card-scroll::-webkit-scrollbar { display: none; }
 
 /* Card Meta Header */
 .card-head {

@@ -28,7 +28,7 @@
 }
 #guideClose::before { content: ""; position: absolute; inset: -5px; }
 #guideClose svg { width: 16px; height: 16px; }
-.guide-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 6px 23px 20px; }
+.guide-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 6px 23px 20px; }
 #guideDialog h3 { font: 560 calc(13.5px * var(--font-scale))/1.5 var(--panel-title); color: var(--panel-ink); margin: 0; }
 #guideDialog p {
   font: 420 calc(12.5px * var(--font-scale))/1.75 var(--panel-type); margin: 4px 0 0;
