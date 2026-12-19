@@ -964,6 +964,100 @@
         </div>
       </details>
 
+      <details class="mcp-guide at-panel" id="settingsAgentTokens" data-testid="settings-agent-tokens">
+        <summary class="mcp-guide-summary" data-testid="settings-agent-tokens-summary">
+          <span class="mcp-guide-title" data-i18n="agentTokens.title">エージェントごとの接続鍵</span>
+          <span class="mcp-guide-badge" id="agentTokensCountBadge" data-testid="agent-tokens-count-badge" data-i18n="agentTokens.countNone">未発行</span>
+        </summary>
+        <div class="mcp-guide-body at-body" id="agentTokensBody" data-testid="agent-tokens-body">
+          <p class="mcp-guide-intro at-intro" data-i18n="agentTokens.intro">エージェントごとに専用の鍵を分けると、他のエージェント宛ての回答やチャットを見られなくなります。</p>
+
+          <p class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden></p>
+
+          <section class="at-reveal-box" id="agentTokensReveal" data-testid="agent-tokens-reveal" aria-live="polite" hidden>
+            <div class="at-reveal-head">
+              <strong class="at-reveal-title" data-i18n="agentTokens.revealTitle">新しい接続鍵（今だけ表示）</strong>
+              <span class="at-reveal-agent" id="agentTokensRevealAgent"></span>
+            </div>
+            <p class="at-reveal-note" data-i18n="agentTokens.revealNote">この画面を閉じると二度と確認できません。エージェントの設定へ貼り付けてください。</p>
+            <code class="at-secret-code" id="agentTokensRevealCode" data-testid="agent-tokens-reveal-code"></code>
+            <div class="at-reveal-actions">
+              <button type="button" class="at-btn at-btn-primary" id="agentTokensRevealCopy" data-testid="agent-tokens-reveal-copy" data-i18n="agentTokens.revealCopy">コピー</button>
+              <button type="button" class="at-btn at-btn-ghost" id="agentTokensRevealDismiss" data-testid="agent-tokens-reveal-dismiss" data-i18n="agentTokens.revealDismiss">閉じて隠す</button>
+            </div>
+          </section>
+
+          <section class="at-create-card" id="agentTokensCreateCard" data-testid="agent-tokens-create-card">
+            <h4 class="at-sec-title" data-i18n="agentTokens.createHeading">新しい鍵を発行</h4>
+
+            <div class="at-field">
+              <label class="at-field-label" for="agentTokensAgentInput" data-i18n="agentTokens.agentLabel">エージェント名</label>
+              <input type="text" class="at-input" id="agentTokensAgentInput" data-testid="agent-tokens-agent-input" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例: Forge" data-i18n-placeholder="agentTokens.agentPlaceholder">
+              <div class="at-chips" id="agentTokensAgentChips" data-testid="agent-tokens-agent-chips" role="group" aria-label="既存エージェントから選ぶ" data-i18n-aria="agentTokens.agentSuggestionsAria"></div>
+            </div>
+
+            <div class="at-field">
+              <label class="at-field-label" for="agentTokensLabelInput" data-i18n="agentTokens.memoLabel">用途メモ（任意）</label>
+              <input type="text" class="at-input" id="agentTokensLabelInput" data-testid="agent-tokens-label-input" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例: 本番 Bot" data-i18n-placeholder="agentTokens.memoPlaceholder">
+            </div>
+
+            <div class="at-field">
+              <span class="at-field-label" data-i18n="agentTokens.scopesLabel">使える範囲</span>
+              <div class="at-chips" id="agentTokensScopeChips" data-testid="agent-tokens-scope-chips" role="group" aria-label="この鍵で使える範囲" data-i18n-aria="agentTokens.scopesAria">
+                <button type="button" class="at-chip" data-at-scope="asks" aria-pressed="true" data-i18n="agentTokens.scope.asks">質問カード</button>
+                <button type="button" class="at-chip" data-at-scope="chat" aria-pressed="true" data-i18n="agentTokens.scope.chat">チャット</button>
+                <button type="button" class="at-chip" data-at-scope="lexicon" aria-pressed="true" data-i18n="agentTokens.scope.lexicon">用語辞書</button>
+                <button type="button" class="at-chip" data-at-scope="health" aria-pressed="true" data-i18n="agentTokens.scope.health">稼働確認</button>
+                <button type="button" class="at-chip" data-at-scope="clarify" aria-pressed="false" data-i18n="agentTokens.scope.clarify">言い直し管理</button>
+              </div>
+            </div>
+
+            <div class="at-field">
+              <span class="at-field-label" data-i18n="agentTokens.expiryLabel">有効期限</span>
+              <div class="at-seg at-expiry-seg" id="agentTokensExpirySeg" data-testid="agent-tokens-expiry-seg" role="radiogroup" aria-label="接続鍵の有効期限" data-i18n-aria="agentTokens.expiryAria">
+                <button type="button" class="at-seg-btn" role="radio" aria-checked="true" tabindex="0" data-expiry-days="" data-i18n="agentTokens.expiry.none">無期限</button>
+                <button type="button" class="at-seg-btn" role="radio" aria-checked="false" tabindex="-1" data-expiry-days="30" data-i18n="agentTokens.expiry.30">30日</button>
+                <button type="button" class="at-seg-btn" role="radio" aria-checked="false" tabindex="-1" data-expiry-days="90" data-i18n="agentTokens.expiry.90">90日</button>
+                <button type="button" class="at-seg-btn" role="radio" aria-checked="false" tabindex="-1" data-expiry-days="365" data-i18n="agentTokens.expiry.365">1年</button>
+              </div>
+            </div>
+
+            <p class="at-form-error" id="agentTokensFormError" data-testid="agent-tokens-form-error" role="alert" hidden></p>
+
+            <button type="button" class="at-btn at-btn-primary at-create-cta" id="agentTokensCreateBtn" data-testid="agent-tokens-create-btn" data-i18n="agentTokens.createBtn">接続鍵を発行</button>
+          </section>
+
+          <section class="at-list-sec" aria-label="発行済みの接続鍵">
+            <h4 class="at-sec-title" data-i18n="agentTokens.listHeading">発行済みの接続鍵</h4>
+            <div class="at-list" id="agentTokensList" data-testid="agent-tokens-list"></div>
+          </section>
+
+          <section class="at-policy-box" id="agentTokensPolicyBox" data-testid="agent-tokens-policy-box">
+            <button type="button" class="st-item st-item-btn at-legacy-btn" id="agentTokensLegacyToggle" data-testid="agent-tokens-legacy-toggle" role="switch" aria-checked="true">
+              <span class="at-legacy-text">
+                <span class="st-item-title" data-i18n="agentTokens.legacyTitle">共通トークンを受け付ける（移行用）</span>
+                <span class="at-hint" data-i18n="agentTokens.legacyHint">未移行のローカルツール向け。すべてのエージェントを個別鍵へ切り替え後にオフにできます。</span>
+              </span>
+              <span class="st-switch-wrap">
+                <span class="st-switch-state" id="agentTokensLegacyState">ON</span>
+                <span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span>
+              </span>
+            </button>
+
+            <div class="at-confirm-box" id="agentTokensLegacyConfirm" data-testid="agent-tokens-legacy-confirm" role="alert" hidden>
+              <p class="at-confirm-text" data-i18n="agentTokens.legacyConfirmWarn">有効な個別鍵がまだありません。共通トークンをオフにすると、すべての外部エージェント接続が止まります。</p>
+              <div class="at-confirm-actions">
+                <button type="button" class="at-btn at-btn-danger" id="agentTokensLegacyConfirmYes" data-testid="agent-tokens-legacy-confirm-yes" data-i18n="agentTokens.legacyConfirmYes">それでもオフにする</button>
+                <button type="button" class="at-btn at-btn-ghost" id="agentTokensLegacyConfirmNo" data-testid="agent-tokens-legacy-confirm-no" data-i18n="agentTokens.legacyConfirmNo">やめる</button>
+              </div>
+            </div>
+
+            <p class="at-policy-note" id="agentTokensPolicyNote" data-testid="agent-tokens-policy-note" hidden></p>
+            <p class="at-status" id="agentTokensStatus" data-testid="agent-tokens-status" role="status" hidden></p>
+          </section>
+        </div>
+      </details>
+
       <details class="mcp-guide" id="settingsMcpGuide" data-testid="settings-mcp-guide">
         <summary class="mcp-guide-summary" data-testid="settings-mcp-guide-summary">
           <span class="mcp-guide-title" data-i18n="settings.mcpGuideTitle">他の AI をつなぐ（MCP）</span>

@@ -139,6 +139,8 @@ export interface StoredChatAttachment {
   createdAt: number;
   lastAccessedAt: number;
   referenced: boolean;
+  /** Normalized agentKey that uploaded this attachment via per-agent token (null/undefined for owner or legacy shared). */
+  ownerAgentKey?: string | null;
 }
 
 export interface ResolvedChatAttachment extends StoredChatAttachment {
@@ -411,7 +413,8 @@ function isStoredRecord(v: unknown): v is StoredChatAttachment {
     Number.isFinite(r.createdAt) &&
     typeof r.lastAccessedAt === "number" &&
     Number.isFinite(r.lastAccessedAt) &&
-    typeof r.referenced === "boolean"
+    typeof r.referenced === "boolean" &&
+    (r.ownerAgentKey === undefined || r.ownerAgentKey === null || (typeof r.ownerAgentKey === "string" && r.ownerAgentKey.length <= 80))
   );
 }
 
@@ -553,7 +556,7 @@ export class ChatAttachmentStore {
 
   /** Validates and stores an uploaded file, returning safe public attachment metadata. */
   save(
-    input: { fileName: string; declaredMime?: string; bytes: Uint8Array },
+    input: { fileName: string; declaredMime?: string; bytes: Uint8Array; ownerAgentKey?: string | null },
     baseUrl = "/api/agent/attachment",
   ): ChatAttachment {
     const { spec, safeName } = validateAttachmentUpload(input);
@@ -577,6 +580,7 @@ export class ChatAttachmentStore {
       createdAt: ts,
       lastAccessedAt: ts,
       referenced: false,
+      ...(input.ownerAgentKey !== undefined ? { ownerAgentKey: input.ownerAgentKey } : {}),
     };
 
     if (this.dir) {
@@ -671,6 +675,7 @@ export async function handleAttachmentUpload(
   req: Request,
   store: ChatAttachmentStore,
   baseUrl = "/api/agent/attachment",
+  opts: { ownerAgentKey?: string | null } = {},
 ): Promise<Response> {
   const ct = (req.headers.get("content-type") ?? "").toLowerCase();
   if (!ct.startsWith("multipart/form-data")) {
@@ -701,6 +706,7 @@ export async function handleAttachmentUpload(
       fileName: file.name || "attachment",
       declaredMime: file.type,
       bytes,
+      ...(opts.ownerAgentKey !== undefined ? { ownerAgentKey: opts.ownerAgentKey } : {}),
     },
     baseUrl,
   );
