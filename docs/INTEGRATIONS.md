@@ -979,10 +979,46 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
   - 対象イベント：カード作成（`POST /api/inbox/asks` / MCP `ask_owner`）、回答取得・待機・一覧・取り下げ（`GET /api/inbox/asks/:id`・`/wait`・`?agent=`・`DELETE` / MCP `get_answer`・`list_asks`・`cancel_ask`）、チャット（`POST /api/inbox/chat` の `poll`・`reply`）。
   - 判定しきい値（`AGENT_ACTIVE_WINDOW_MS`）：最終活動時刻から **15 分以内（900,000 ms 以下）** を `"active"`（最近活動）、**15 分超** を `"idle"`（しばらく動きなし）として分類します。同じ判定はオーナー画面の Bot レール・チャットヘッダー・設定一覧および `GET /api/bots` の任意フィールド（`lastActiveAt` / `liveness`）にも反映されます。
   - 保存方式：活動時刻はメモリ上で更新し、**60 秒に 1 回（スロットル）およびサーバー終了時（`dispose()`）** にのみ `<dataDir>/agent-activity.json`（`0600`・一時ファイル経由の原子的置換・シンボリックリンク拒否）へ保存します。破損 JSON を検出した場合は退避して空状態から安全に起動します。
-- **共通トークン期間中の注意**：エージェントごとの個別トークン（U7）が導入されるまでの間は全エージェント共通の Bearer トークンを使用しているため、`agent` 名は呼び出し側の自己申告に基づきます。
+- **共通トークン期間中の注意**：共通トークン（`~/.swipedeck/inbox-token`）で認証している間は `agent` 名は自己申告に基づき、全エージェントの稼働状況と未回答件数を返します。エージェントごとの個別トークン（下記 §4.5）で認証した場合は、認証済みエージェント名で `agentActivity` が記録され、`GET /api/inbox/health` の `agents` と `inboxPending` も自動的にそのエージェント分だけへ絞り込まれます（`authenticatedAgent` フィールド付与）。
 - **元に戻す手順（ロールバック）**：
   - 旧クライアントは `GET /api/inbox/health` や `/api/bots` の任意フィールド（`lastActiveAt` / `liveness`）を呼ばなくても従来どおり動作します。
   - 記録済みの活動履歴をリセットしたい場合は、サーバー停止後に `<dataDir>/agent-activity.json` を削除して再起動してください（既存のカード・履歴・チャット登録には影響しません）。なお、既存の未削除カード（`inbox.json`）や永続チャット登録（`inbox-channels.json`）があるエージェントは、再起動時にそれらの作成・最終 poll 時刻から初期値が補完されます。機能自体を戻す場合は本変更のコミットを `git revert` して `bun run build` を再実行すれば完全に元へ戻せます。
+
+---
+
+### 4.5 エージェントごとの個別トークン管理とローテーション（U7）
+
+全エージェント共通の `~/.swipedeck/inbox-token` に加え、エージェント単位の個別トークン（`sd_ag_<base64url(32B)>`）を発行・ローテーション・即時失効できます。
+
+#### セキュリティモデル
+- **ハッシュのみ保存**: `<dataDir>/agent-tokens.json`（親 `0700`・ファイル `0600`、`O_EXCL` 一時ファイル + アトミック `rename`、シンボリックリンク拒否）には SHA-256 hex ダイジェストと識別用プレフィックス（先頭 10 文字 `sd_ag_xxxx`）のみを保存します。平文トークンは発行・ローテーション時の応答（`Cache-Control: no-store`）で **1 回限り** 表示され、一覧 API・ログ・`swipedeck doctor`・`localStorage` には一切保存・出力されません。
+- **厳格なエージェント分離**: 個別トークンは初日から厳格分離（`strictAgentBinding: true`）で動作します。別エージェントの `askId` 取得・待機・削除、別エージェント名でのカード作成／チャット、他エージェントの添付ファイル取得はすべて `403 agent_mismatch` で拒否されます。`GET /api/inbox/asks` と `GET /api/inbox/health` も認証済みエージェント分のみへ自動絞り込みされます。Streamable HTTP `/mcp` でも呼び出し元の個別トークンがそのまま内部転送されます。
+- **スコープ制御**: 既定スコープは `asks`・`chat`・`lexicon`・`health` です（`clarify` 管理は明示付与）。権限不足時は `403 insufficient_scope` を返します。
+- **ブラウザ専用管理 API**: トークンの一覧・発行・ローテーション・失効・削除・ポリシー変更（`/api/agent-tokens*`）はブラウザ UI の同一オリジン + `X-SwipeDeck-Token` CSRF 認証専用です。`Authorization` ヘッダ付きリクエスト（エージェントからの呼び出し）は GET を含めすべて即 `403 forbidden_auth` で拒否されます。
+- **破損時 fail-closed**: `agent-tokens.json` の JSON 破損・スキーマ不正・サイズ上限超過を検出した場合、元ファイルを壊さず `.unreadable-<timestamp>` へ退避し、読み取り専用かつ **共通トークン無効（`allowLegacyShared: false`）の fail-closed** で起動します。
+
+#### 共通トークンからの無停止移行手順
+1. **初期状態（`allowLegacyShared: true`）**: 既存のローカル `swipedeck mcp` やスクリプトは `~/.swipedeck/inbox-token` のまま止まらず動作します。
+2. **個別トークンを発行**: 設定画面 → **接続** → **エージェントごとの接続鍵** から各エージェントのトークンを発行し（既定の有効期限は「無期限」、`30日` / `90日` / `1年` も選択可能）、1 回限り表示されるトークンを各エージェントの `Authorization: Bearer <AGENT_TOKEN>`（または `SWIPEDECK_INBOX_TOKEN`）へ差し替えます。
+3. **無停止ローテーション**: 定期更新時は一覧の **作り直す** から猶予時間（既定 `24時間`、`1時間`・`すぐ切替` も選択可、API 許可値 `0 | 1 | 6 | 24 | 72 | 168`）を選んで新鍵を発行します。猶予期間中は新旧どちらも受理され、旧鍵利用時の応答には `X-SwipeDeck-Token-Deprecated: grace` ヘッダが付きます。
+4. **即時失効**: 漏洩時などは一覧の **失効**（2 段階確認）を実行すると、旧猶予鍵を含めて即座に `401 unauthorized` になります。
+5. **共通トークンの停止**: すべてのエージェントを個別トークンへ移行したら、設定画面の **共通トークンを受け付ける（移行用）** をオフ（または `~/.swipedeck/config.env` に `SWIPEDECK_DISABLE_LEGACY_TOKEN=1`）にします。
+
+#### ロックアウト時の復旧手順
+ブラウザ UI はエージェント用トークンとは独立したセッション CSRF 鍵で認証されるため、全個別トークンを失効・共通トークンをオフにしてもオーナー自身の設定画面はロックアウトされません。万一 `agent-tokens.json` の破損や設定ミスで外部エージェントが接続できなくなった場合は、ローカル Mac で次のいずれかを実行して復旧できます。
+
+```bash
+# 1. CLI 復旧コマンド（推奨: 破損時は .unreadable-<ts> へ退避し、既存有効ストアならレコードを保持したまま allowLegacyShared=true に戻す）
+bun src/cli.ts token recovery --enable-legacy
+bun src/cli.ts doctor
+
+# 2. 緊急環境変数で 1 回限り起動（該当プロセスのみ共通トークンを強制許可）
+SWIPEDECK_ALLOW_LEGACY_TOKEN=1 bun src/cli.ts start
+
+# 3. 手動退避して既定状態（allowLegacyShared=true）で再起動
+mv ~/.swipedeck/agent-tokens.json ~/.swipedeck/agent-tokens.json.bak
+bun src/cli.ts service restart
+```
 
 ---
 

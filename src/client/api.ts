@@ -18,6 +18,17 @@ import type {
 } from "../shared/types";
 import type { RailAvatarUploadResponse, RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
 import type { NotifySettingsPatch, NotifySettingsResponse } from "../shared/notify";
+import type {
+  AgentTokenCreateResponse,
+  AgentTokenDeleteResponse,
+  AgentTokenGraceHours,
+  AgentTokenPolicy,
+  AgentTokenPolicyResponse,
+  AgentTokenRevokeResponse,
+  AgentTokenRotateResponse,
+  AgentTokenScope,
+  AgentTokensListResponse,
+} from "../shared/agent-tokens";
 
 export class ApiError extends Error {
   constructor(
@@ -220,6 +231,69 @@ export async function fetchNotifySettings(
 }
 export const putNotifySettings = (patch: NotifySettingsPatch): Promise<NotifySettingsResponse> =>
   apiPut<NotifySettingsResponse>("/api/notify/settings", { v: 1, ...patch }, { keepalive: false });
+
+export async function fetchAgentTokens(
+  opts: { retry?: boolean; signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
+): Promise<AgentTokensListResponse> {
+  const f = opts.fetchImpl ?? fetch;
+  const signal = opts.signal ?? AbortSignal.timeout?.(8_000);
+  const res = await f("/api/agent-tokens", {
+    method: "GET",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { "X-SwipeDeck-Token": getToken() },
+    ...(signal ? { signal } : {}),
+  });
+  const data = (await res.json().catch(() => null)) as (Omit<AgentTokensListResponse, "ok"> & Json) | null;
+  if (res.status === 403 && data?.code === "csrf" && (opts.retry ?? true)) {
+    await refreshToken(f);
+    return fetchAgentTokens({ ...opts, retry: false });
+  }
+  if (!res.ok || data?.ok === false) throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, data?.code);
+  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.tokens)) {
+    throw new ApiError("Invalid response", 502);
+  }
+  return data as AgentTokensListResponse;
+}
+
+export const createAgentToken = (input: {
+  agent: string;
+  label?: string;
+  scopes: AgentTokenScope[];
+  expiresInDays: number | null;
+}): Promise<AgentTokenCreateResponse> =>
+  apiPost<AgentTokenCreateResponse>("/api/agent-tokens", input, { keepalive: false });
+
+export const rotateAgentToken = (id: string, graceHours: AgentTokenGraceHours): Promise<AgentTokenRotateResponse> =>
+  apiPost<AgentTokenRotateResponse>(`/api/agent-tokens/${encodeURIComponent(id)}/rotate`, { graceHours }, { keepalive: false });
+
+export const revokeAgentToken = (id: string): Promise<AgentTokenRevokeResponse> =>
+  apiPost<AgentTokenRevokeResponse>(`/api/agent-tokens/${encodeURIComponent(id)}/revoke`, {}, { keepalive: false });
+
+export async function deleteAgentToken(
+  id: string,
+  opts: { retry?: boolean; signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
+): Promise<AgentTokenDeleteResponse> {
+  const f = opts.fetchImpl ?? fetch;
+  const signal = opts.signal ?? AbortSignal.timeout?.(8_000);
+  const res = await f(`/api/agent-tokens/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { "X-SwipeDeck-Token": getToken() },
+    ...(signal ? { signal } : {}),
+  });
+  const data = (await res.json().catch(() => null)) as (Omit<AgentTokenDeleteResponse, "ok"> & Json) | null;
+  if (res.status === 403 && data?.code === "csrf" && (opts.retry ?? true)) {
+    await refreshToken(f);
+    return deleteAgentToken(id, { ...opts, retry: false });
+  }
+  if (!res.ok || data?.ok === false) throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status, data?.code);
+  return { ok: true };
+}
+
+export const putAgentTokensPolicy = (patch: Partial<AgentTokenPolicy>): Promise<AgentTokenPolicyResponse> =>
+  apiPut<AgentTokenPolicyResponse>("/api/agent-tokens/policy", patch, { keepalive: false });
 export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[] }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",

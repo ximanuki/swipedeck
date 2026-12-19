@@ -75,6 +75,7 @@ import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initNotifyPrefsUi } from "./notify-prefs-ui";
+import { initAgentTokensUi } from "./agent-tokens-ui";
 import { initAgentDialog } from "./agent-dialog";
 import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, isSnoozedBy, snoozeDurationFor, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
@@ -892,6 +893,12 @@ const notifyPrefsUi = initNotifyPrefsUi({
   displayName: resolveAgentDisplayName,
   onChange: () => arrivals.onSettingsChanged(),
 });
+const agentTokensUi = initAgentTokensUi({
+  state,
+  fx,
+  displayName: resolveAgentDisplayName,
+  isDemo: () => summaryMode === "demo",
+});
 const railPrefsUi = initRailPrefsUi({
   state,
   fx,
@@ -912,13 +919,19 @@ const settingsBackdrop = initSettingsSheet({
   onSettingsOpen: () => {
     railPrefsUi.render();
     notifyPrefsUi.render();
+    agentTokensUi.render();
     void railPrefsUi.syncFromServer();
     void notifyPrefsUi.syncFromServer();
+    void agentTokensUi.syncFromServer();
     void questionGateUi.sync();
   },
   onSettingsSync: () => {
     railPrefsUi.render();
     notifyPrefsUi.render();
+    agentTokensUi.render();
+  },
+  onSettingsClose: () => {
+    agentTokensUi.clearSecret();
   },
 });
 const historyBackdrop = initHistorySheet({

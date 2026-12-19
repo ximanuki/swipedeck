@@ -63,6 +63,7 @@ import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from ".
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import { NotifySettingsStore } from "./notify/settings";
 import {
+  authenticateInboxRequest,
   buildAllowedHosts,
   buildMediaPolicy,
   checkInboxTokenValue,
@@ -70,7 +71,7 @@ import {
   checkStatePath,
   classifyConnectReachability,
   CSRF_HEADER,
-  guardInboxRequest,
+  guardBrowserAdminRequest,
   guardRequest,
   hostnameFromHostHeader,
   isAllowedHost,
@@ -85,16 +86,20 @@ import {
   resolveInboxToken,
   resolveDataDir,
   SECURITY_HEADERS,
-  tokensEqual,
+  TOKEN_DEPRECATED_HEADER,
+  type InboxGuardResult,
+  type InboxPrincipal,
   type MediaPolicy,
 } from "./security";
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
+import type { AgentTokenScope } from "../shared/agent-tokens";
 import { isValidBotName } from "../shared/bot-name";
 import type { InboxHealthResponse } from "../shared/agent-liveness";
 import { normalizeAgentKey } from "../shared/rail-prefs";
 import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
+import { AgentTokenError, AgentTokenStore } from "./agent-tokens";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -135,6 +140,11 @@ export function safePathname(url: string): string {
 /** `/api/inbox` and everything below it (exact segment match: `/api/inboxes` is not an inbox route). */
 function isInboxPath(path: string): boolean {
   return path === "/api/inbox" || path.startsWith("/api/inbox/");
+}
+
+/** Browser-only admin endpoints guarded by `guardBrowserAdminRequest` on every method including GET. */
+function isBrowserAdminPath(path: string): boolean {
+  return path === "/api/notify/settings" || path === "/api/agent-tokens" || path.startsWith("/api/agent-tokens/");
 }
 
 export const CONNECT_QR_NOTE = "URL only — never contains tokens or credentials";
@@ -366,6 +376,14 @@ export interface AppOptions {
   agentActivityFlushIntervalMs?: number;
   /** Active liveness threshold in ms (default AGENT_ACTIVE_WINDOW_MS = 15 min; tests). */
   agentActivityWindowMs?: number;
+  /** Persistent per-agent token store path (default SWIPEDECK_AGENT_TOKENS_PATH or `<dataDir>/agent-tokens.json`; null = memory only). */
+  agentTokensPath?: string | null;
+  /** Clock for per-agent token expiry, rotation grace, and lastUsedAt (tests). */
+  agentTokensNow?: () => number;
+  /** Throttle interval for per-agent token `lastUsedAt` writes in ms (default 60,000 ms; tests). */
+  agentTokensLastUsedFlushMs?: number;
+  /** Env override for per-agent token store (`SWIPEDECK_ALLOW_LEGACY_TOKEN` / `SWIPEDECK_DISABLE_LEGACY_TOKEN`; tests). */
+  agentTokensEnv?: NodeJS.ProcessEnv;
   /** Cooldown between background Orca unread sync passes in ms (default 2500). */
   chatUnreadSyncCooldownMs?: number;
   /** Short TTL cache window for Orca bot chats list in ms (default 8000; 0 disables). */
@@ -471,6 +489,8 @@ export interface App {
   inboxChats: InboxChats | null;
   /** Per-agent last-activity tracker for liveness and GET /api/inbox/health. */
   agentActivity: AgentActivityTracker;
+  /** Per-agent access token store (SHA-256 hashes only, 0600, fail-closed). */
+  agentTokens: AgentTokenStore;
   /** Background notification hub (null in demo / LIVE off / no sender). */
   notifyHub: NotificationHub | null;
   notifySettings: NotifySettingsStore;
@@ -873,6 +893,25 @@ export function createApp(opts: AppOptions = {}): App {
     activeWindowMs: opts.agentActivityWindowMs,
     log,
   });
+  const agentTokensPath =
+    demoMode || !liveEnabled
+      ? null
+      : opts.agentTokensPath !== undefined
+        ? opts.agentTokensPath
+        : opts.inboxStorePath === null
+          ? null
+          : history.path
+            ? join(dirname(history.path), "agent-tokens.json")
+            : opts.inboxStorePath
+              ? join(dirname(opts.inboxStorePath), "agent-tokens.json")
+              : undefined;
+  const agentTokens = new AgentTokenStore({
+    path: agentTokensPath,
+    env: opts.agentTokensEnv,
+    now: opts.agentTokensNow,
+    lastUsedFlushMs: opts.agentTokensLastUsedFlushMs,
+    log,
+  });
   let eventsRef: EventHub | null = null;
   const inboxChats = inbox
     ? new InboxChats(inbox, messageLog, opts.inboxChatNow ?? Date.now, chatAttachments, {
@@ -1229,18 +1268,53 @@ export function createApp(opts: AppOptions = {}): App {
   /** Lexicon as the API shows it: display path (`~/…`), never an absolute home path. */
   const lexiconBody = (lex: Lexicon): LexiconResponse => ({ ok: true, mode: "live", persistent: lex.persistent, path: lex.path ? formatDisplayPath(lex.path, home) : null, entries: lex.entries() });
 
-  /** `/api/inbox/*` (already past guardInboxRequest). */
-  async function inboxRoute(req: Request, url: URL, server: ServerHandle | undefined): Promise<Response> {
+  function requireScope(principal: InboxPrincipal, ...allowedScopes: AgentTokenScope[]): void {
+    if (principal.kind !== "agent_token") return;
+    if (!allowedScopes.some((s) => principal.scopes.has(s))) {
+      throw new DispatchError("insufficient_scope", `token lacks required scope (${allowedScopes.join(" or ")})`, 403);
+    }
+  }
+
+  function withPrincipalHeaders(res: Response, principal: InboxPrincipal | null): Response {
+    if (!principal?.viaGracePeriod) return res;
+    const headers = new Headers(res.headers);
+    headers.set(TOKEN_DEPRECATED_HEADER, "grace");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  }
+
+  function isAttachmentOwnedByAgent(attId: string, agentKey: string, box: GenericInbox): boolean {
+    if (!commentAttachments) return false;
+    const resolved = commentAttachments.resolve(attId);
+    if (!resolved) return false;
+    if (resolved.ownerAgentKey) {
+      return resolved.ownerAgentKey === agentKey;
+    }
+    for (const ask of box.list("all")) {
+      if (normalizeAgentKey(ask.agent) !== agentKey) continue;
+      if (ask.resolution?.comment?.attachments?.some((a) => a.id === attId)) return true;
+    }
+    for (const row of messageLog.all()) {
+      if (normalizeAgentKey(row.agent) !== agentKey) continue;
+      if (row.attachments?.some((a) => a.id === attId)) return true;
+    }
+    return false;
+  }
+
+  /** `/api/inbox/*` (already past authenticateInboxRequest). */
+  async function inboxRoute(req: Request, url: URL, server: ServerHandle | undefined, principal: InboxPrincipal): Promise<Response> {
     const path = url.pathname;
     const method = req.method.toUpperCase();
+    const isAgentToken = principal.kind === "agent_token";
     if (path === "/api/inbox/lexicon" && method === "POST") {
+      requireScope(principal, "lexicon");
       const obj = await readJson<Record<string, unknown>>(req);
       if (Object.keys(obj).some((key) => !["word", "note", "source"].includes(key))) {
         throw new DispatchError("bad_body", "body may contain only word, note, and optional source");
       }
       const lex = lexiconFor(demoMode ? "sandbox" : "live");
       const { word, note, source } = obj;
-      const result = await lex.addWord({ word, note, source }, inboxDefaultAgent);
+      const defaultSource = isAgentToken ? principal.agent : inboxDefaultAgent;
+      const result = await lex.addWord({ word, note, source }, defaultSource);
       if (result.added) {
         const { persistent, path, entries } = lexiconBody(lex);
         return json({
@@ -1270,39 +1344,57 @@ export function createApp(opts: AppOptions = {}): App {
     const box = requireInbox();
     if (path === "/api/inbox/health") {
       if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+      requireScope(principal, "health");
       const nowMs = Math.floor(agentActivityNow());
+      const allAgents = agentActivity.snapshot(nowMs, activityFallbacks());
+      const scopedAgents = isAgentToken
+        ? allAgents.filter((entry) => normalizeAgentKey(entry.agent) === principal.agentKey)
+        : allAgents;
       const healthBody: InboxHealthResponse = {
         ok: true,
         version: VERSION,
-        inboxPending: box.pendingCount,
+        inboxPending: isAgentToken ? box.pendingCountForAgent(principal.agentKey) : box.pendingCount,
         serverTime: nowMs,
         activeThresholdMs: agentActivity.activeWindowMs,
         webhooks: { configured: 0, failing: 0 },
-        agents: agentActivity.snapshot(nowMs, activityFallbacks()),
+        agents: scopedAgents,
+        ...(isAgentToken ? { authenticatedAgent: principal.agent } : {}),
       };
       return json(healthBody);
     }
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
+      requireScope(principal, "chat");
       const raw = await readJson<Record<string, unknown>>(req);
       const result = await agentChat.inbox!.handleAsync(raw, {
         signal: req.signal,
         onWait: (ms) => server?.timeout?.(req, Math.ceil(ms / 1000) + 5),
+        authenticatedAgent: isAgentToken ? principal.agent : null,
+        strictAgentBinding: agentTokens.isStrictAgentBinding(),
       });
-      if (!req.signal.aborted && raw.action === "poll" && typeof raw.agent === "string") agentActivity.touch(raw.agent);
+      if (!req.signal.aborted && raw.action === "poll") {
+        const touchAgent = isAgentToken ? principal.agent : typeof raw.agent === "string" ? raw.agent : null;
+        if (touchAgent) agentActivity.touch(touchAgent);
+      }
       if (raw.action === "reply") chatUnreadChanged("inbox_reply");
       return json(result);
     }
     if (path === "/api/inbox/attachment") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
+      requireScope(principal, "chat");
       if (demoMode || !liveEnabled || !chatAttachments) return fail(403, "live_disabled", "agent messaging is disabled");
-      return await handleAttachmentUpload(req, chatAttachments);
+      return await handleAttachmentUpload(req, chatAttachments, "/api/agent/attachment", {
+        ownerAgentKey: isAgentToken ? principal.agentKey : null,
+      });
     }
     if (path === "/api/inbox/lexicon/sync-status") {
-      return method === "GET" ? json(lexiconSync.getStatus()) : fail(405, "method", "method not allowed", { Allow: "GET" });
+      if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+      requireScope(principal, "lexicon");
+      return json(lexiconSync.getStatus());
     }
     if (path === "/api/inbox/clarify-events") {
       if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+      requireScope(principal, "clarify");
       const status = url.searchParams.get("status") ?? undefined;
       const reason = url.searchParams.get("reason") ?? undefined;
       const limit = Number(url.searchParams.get("limit") || 50);
@@ -1317,6 +1409,7 @@ export function createApp(opts: AppOptions = {}): App {
     const captureId = path.match(/^\/api\/inbox\/clarify-events\/([^/]+)$/)?.[1];
     if (captureId) {
       if (method !== "PATCH") return fail(405, "method", "method not allowed", { Allow: "PATCH" });
+      requireScope(principal, "clarify");
       const { status, promotedRecordPath } = await readJson<Record<string, unknown>>(req);
       if (!isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
       if (promotedRecordPath !== undefined && !validRecordPath(promotedRecordPath)) return fail(400, "bad_path", "invalid record path");
@@ -1329,11 +1422,13 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path === "/api/inbox/lexicon") {
       if (method === "GET") {
+        requireScope(principal, "lexicon");
         const lex = lexiconFor(demoMode ? "sandbox" : "live");
         const body = lexiconBody(lex);
         return json({ ok: true, persistent: body.persistent, path: body.path, unknown: body.entries.filter((e) => !e.known).map((e) => e.word), known: body.entries.filter((e) => e.known).map((e) => e.word), entries: body.entries });
       }
       if (method === "PATCH") {
+        requireScope(principal, "lexicon");
         const raw = await readJson<unknown>(req);
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new DispatchError("bad_body", "body must be a JSON object");
         const obj = raw as Record<string, unknown>;
@@ -1375,23 +1470,49 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path === "/api/inbox/asks") {
       if (method === "POST") {
-        const body = await readJson<unknown>(req);
+        requireScope(principal, "asks");
+        const rawBody = await readJson<Record<string, unknown>>(req);
+        let effectiveBody: Record<string, unknown> = rawBody;
+        const extraWarnings: string[] = [];
+        if (isAgentToken) {
+          const rawAgent = rawBody.agent;
+          if (rawAgent !== undefined && rawAgent !== null && !(typeof rawAgent === "string" && rawAgent.trim() === "")) {
+            if (typeof rawAgent === "string" && normalizeAgentKey(rawAgent) !== principal.agentKey) {
+              if (agentTokens.isStrictAgentBinding()) {
+                return fail(403, "agent_mismatch", "ask agent does not match authenticated token");
+              }
+              effectiveBody = { ...rawBody, agent: principal.agent };
+              extraWarnings.push("agent was overridden to match the authenticated agent token");
+            } else if (typeof rawAgent === "string") {
+              effectiveBody = { ...rawBody, agent: principal.agent };
+            }
+          }
+        }
         // Permission requests from the CLI hook are not questions about a choice: they are never held back.
         const approval = req.headers.get("x-swipedeck-ask-kind") === "approval";
         let created;
         try {
-          created = box.create(body, inboxDefaultAgent, false, approval ? undefined : (normalized) => {
-            const input = inboxGateInput(normalized);
-            const verdict = questionGate.checkInbox({ agent: normalized.agent, session: normalized.session, input });
-            if (verdict.action === "reject") throw new QuestionGateError(verdict.findings, input.questions);
-            return verdict.notice;
-          });
+          created = box.create(
+            effectiveBody,
+            isAgentToken ? principal.agent : inboxDefaultAgent,
+            false,
+            approval
+              ? undefined
+              : (normalized) => {
+                  const input = inboxGateInput(normalized);
+                  const verdict = questionGate.checkInbox({ agent: normalized.agent, session: normalized.session, input });
+                  if (verdict.action === "reject") throw new QuestionGateError(verdict.findings, input.questions);
+                  return verdict.notice;
+                },
+            isAgentToken ? principal.agentKey : undefined,
+          );
         } catch (e) {
           if (!(e instanceof QuestionGateError)) throw e;
           return json({ ok: false, code: e.code, error: e.message, gate: e.gate }, e.status);
         }
-        const { ask, warnings, deduplicated } = created;
-        agentActivity.touch(ask.agent);
+        const { ask, warnings: baseWarnings, deduplicated } = created;
+        const warnings = extraWarnings.length ? [...extraWarnings, ...baseWarnings] : baseWarnings;
+        agentActivity.touch(isAgentToken ? principal.agent : ask.agent);
         if (deduplicated) {
           log(`[inbox] deduplicated ask #${ask.itemNumber} (${ask.status}) from ${sanitizeLogValue(ask.agent)}`);
           return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings, deduplicated: true }, 200);
@@ -1402,6 +1523,7 @@ export function createApp(opts: AppOptions = {}): App {
         return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings }, 201);
       }
       if (method === "GET") {
+        requireScope(principal, "asks");
         const status = url.searchParams.get("status") ?? "pending";
         if (!(INBOX_LIST_STATUSES as readonly string[]).includes(status)) {
           throw new DispatchError("bad_status", "status must be pending, answered, cancelled, or all");
@@ -1414,6 +1536,20 @@ export function createApp(opts: AppOptions = {}): App {
           throw new DispatchError("bad_order", "order must be newest or oldest");
         }
         const order = orderParam ?? "newest";
+        if (isAgentToken) {
+          if (agent && agent.trim() !== "" && normalizeAgentKey(agent) !== principal.agentKey) {
+            return fail(403, "agent_mismatch", "agent filter does not match authenticated token");
+          }
+          const asks = box.query({
+            status: status as InboxListStatus,
+            session,
+            exactAgent: principal.agentKey,
+            limit,
+            order,
+          });
+          agentActivity.touch(principal.agent);
+          return json({ ok: true, asks });
+        }
         const asks = box.query({ status: status as InboxListStatus, session, agent, limit, order });
         if (agent) {
           const trimmedAgent = agent.trim();
@@ -1428,8 +1564,16 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path.startsWith("/api/inbox/attachments/")) {
       if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed", { Allow: "GET, HEAD" });
+      requireScope(principal, "asks", "chat");
       if (!commentAttachments) return fail(404, "not_found", "unknown attachment id");
       const attId = path.slice("/api/inbox/attachments/".length);
+      if (isAgentToken) {
+        const exists = commentAttachments.resolve(attId);
+        if (!exists) return fail(404, "not_found", "unknown attachment id");
+        if (!isAttachmentOwnedByAgent(attId, principal.agentKey, box)) {
+          return fail(403, "agent_mismatch", "attachment does not belong to authenticated agent");
+        }
+      }
       return serveChatAttachment(attId, req, commentAttachments);
     }
     const m = /^\/api\/inbox\/asks\/([^/]+)(\/wait)?$/.exec(path);
@@ -1437,49 +1581,70 @@ export function createApp(opts: AppOptions = {}): App {
     const id = m[1]!;
     if (m[2]) {
       if (method !== "GET") return fail(405, "method", "method not allowed");
+      requireScope(principal, "asks");
       const timeoutMs = parseWaitTimeout(url.searchParams.get("timeoutMs"));
       // Bun closes idle connections after 10 s by default; give this long-poll its own bounded window.
       server?.timeout?.(req, Math.ceil(timeoutMs / 1000) + 5);
       const existing = box.get(id);
-      if (existing) agentActivity.touch(existing.agent);
+      if (isAgentToken) {
+        if (!existing) return fail(404, "not_found", "unknown ask id");
+        if (normalizeAgentKey(existing.agent) !== principal.agentKey) {
+          return fail(403, "agent_mismatch", "ask does not belong to authenticated agent");
+        }
+        agentActivity.touch(principal.agent);
+      } else if (existing) {
+        agentActivity.touch(existing.agent);
+      }
       const r = await box.waitForResolution(id, timeoutMs, req.signal);
       if (!r) return fail(404, "not_found", "unknown ask id");
-      if (!req.signal.aborted) agentActivity.touch(r.ask.agent);
+      if (!req.signal.aborted) agentActivity.touch(isAgentToken ? principal.agent : r.ask.agent);
       return json(r);
     }
     if (method === "GET") {
+      requireScope(principal, "asks");
       const ask = box.get(id);
       if (!ask) return fail(404, "not_found", "unknown ask id");
-      agentActivity.touch(ask.agent);
+      if (isAgentToken && normalizeAgentKey(ask.agent) !== principal.agentKey) {
+        return fail(403, "agent_mismatch", "ask does not belong to authenticated agent");
+      }
+      agentActivity.touch(isAgentToken ? principal.agent : ask.agent);
       return json({ ok: true, ask });
     }
     if (method === "DELETE") {
+      requireScope(principal, "asks");
       const reason = url.searchParams.get("reason");
       if (reason !== null && reason !== "expired") return fail(400, "bad_reason", 'reason must be "expired" (or omitted)');
+      const existing = box.get(id);
+      if (!existing) return fail(404, "not_found", "unknown ask id");
+      if (isAgentToken && normalizeAgentKey(existing.agent) !== principal.agentKey) {
+        return fail(403, "agent_mismatch", "ask does not belong to authenticated agent");
+      }
       const ask = box.cancel(id, reason === "expired" ? { reason: "expired" } : {});
       if (!ask) return fail(404, "not_found", "unknown ask id");
-      agentActivity.touch(ask.agent);
+      agentActivity.touch(isAgentToken ? principal.agent : ask.agent);
       log(`[inbox] cancel #${ask.itemNumber} -> ${ask.status}`);
       return json({ ok: true, ask });
     }
     return fail(405, "method", "method not allowed");
   }
 
-  async function route(req: Request, server?: ServerHandle): Promise<Response> {
+  async function route(req: Request, server?: ServerHandle, principal: InboxPrincipal | null = null): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     const method = req.method.toUpperCase();
 
-    if (isInboxPath(path)) return inboxRoute(req, url, server);
+    if (isInboxPath(path)) return withPrincipalHeaders(await inboxRoute(req, url, server, principal!), principal);
     if (isMcpPath(path)) {
       if (!inbox) throw new DispatchError("inbox_disabled", "the inbox is not enabled on this server", 403);
-      return handleMcpHttp(
+      const isAgentToken = principal?.kind === "agent_token";
+      const mcpRes = await handleMcpHttp(
         req,
         {
           appFetch: (r) => fetch(r),
-          inboxToken: () => inboxToken || null,
+          authorization: req.headers.get("authorization"),
+          inboxToken: () => (principal?.kind === "legacy_shared" ? inboxToken || null : null),
           version: VERSION,
-          agentName: inboxDefaultAgent,
+          agentName: isAgentToken ? principal.agent : inboxDefaultAgent,
           maxBodyBytes: MAX_BODY_BYTES,
           headers: SECURITY_HEADERS,
           log,
@@ -1487,6 +1652,7 @@ export function createApp(opts: AppOptions = {}): App {
         },
         server,
       );
+      return withPrincipalHeaders(mcpRes, principal);
     }
     if (path.startsWith("/api/")) {
       if (method === "GET" && path === "/api/health") {
@@ -1549,18 +1715,7 @@ export function createApp(opts: AppOptions = {}): App {
         }
       }
       if (path === "/api/notify/settings") {
-        // Strictly browser-only (GET and PUT): refuse agent Authorization headers and enforce
-        // same-origin Origin / Sec-Fetch-Site plus the browser CSRF session token.
-        if (req.headers.has("authorization")) {
-          return fail(403, "forbidden_auth", "Authorization header is not allowed on notification settings");
-        }
-        const origin = req.headers.get("origin");
-        if (origin === null && req.headers.get("sec-fetch-site") !== "same-origin") {
-          return fail(403, "bad_origin", "Notification settings require a same-origin Origin or Sec-Fetch-Site");
-        }
-        if (!tokensEqual(token, req.headers.get(CSRF_HEADER))) {
-          return fail(403, "csrf", "Missing or invalid X-SwipeDeck-Token");
-        }
+        // Guarded by guardBrowserAdminRequest in fetch() for all methods (GET and PUT).
         if (method === "GET") return json({ ok: true, settings: notifySettings.get() });
         if (method === "PUT") {
           if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -1570,6 +1725,76 @@ export function createApp(opts: AppOptions = {}): App {
           return json({ ok: true, settings: saved });
         }
         return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
+      }
+      if (path === "/api/agent-tokens" || path.startsWith("/api/agent-tokens/")) {
+        // Guarded by guardBrowserAdminRequest in fetch() for all methods (GET/POST/PUT/DELETE).
+        if (demoMode || !liveEnabled) {
+          return fail(403, "live_disabled", "Per-agent token management is disabled in demo or non-LIVE mode");
+        }
+        if (path === "/api/agent-tokens") {
+          if (method === "GET") {
+            const nowMs = Math.floor((opts.agentTokensNow ?? Date.now)());
+            return json({
+              ok: true,
+              tokens: agentTokens.list(nowMs),
+              policy: agentTokens.getPolicy(),
+              legacyConfigured: inboxToken.length >= 32,
+              legacyForcedByEnv: agentTokens.legacyForcedByEnv,
+              legacyDisabledByEnv: agentTokens.legacyDisabledByEnv,
+              readOnly: agentTokens.readOnly,
+              corrupt: agentTokens.corrupt,
+              serverTime: nowMs,
+            });
+          }
+          if (method === "POST") {
+            const body = await readJson<Record<string, unknown>>(req);
+            const created = agentTokens.create({
+              agent: body.agent,
+              label: body.label,
+              scopes: body.scopes,
+              expiresInDays: body.expiresInDays,
+            });
+            return json({ ok: true, token: created.token, record: created.record }, 201);
+          }
+          return fail(405, "method", "method not allowed", { Allow: "GET, POST" });
+        }
+        if (path === "/api/agent-tokens/policy") {
+          if (method !== "PUT") return fail(405, "method", "method not allowed", { Allow: "PUT" });
+          const body = await readJson<Record<string, unknown>>(req);
+          const policy = agentTokens.updatePolicy({
+            allowLegacyShared: body.allowLegacyShared,
+            strictAgentBinding: body.strictAgentBinding,
+          });
+          return json({ ok: true, policy });
+        }
+        const rotateMatch = /^\/api\/agent-tokens\/([^/]+)\/rotate$/.exec(path);
+        if (rotateMatch) {
+          if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+          let graceHours: unknown;
+          const ct = (req.headers.get("content-type") ?? "").toLowerCase();
+          if (ct.startsWith("application/json")) {
+            const body = await readJson<Record<string, unknown>>(req, true);
+            if (body) graceHours = body.graceHours;
+          } else {
+            const buf = await req.arrayBuffer();
+            if (buf.byteLength > 0) throw new DispatchError("content_type", "Content-Type must be application/json", 415);
+          }
+          const rotated = agentTokens.rotate(rotateMatch[1]!, { graceHours });
+          return json({ ok: true, token: rotated.token, record: rotated.record }, 200);
+        }
+        const revokeMatch = /^\/api\/agent-tokens\/([^/]+)\/revoke$/.exec(path);
+        if (revokeMatch) {
+          if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+          const record = agentTokens.revoke(revokeMatch[1]!);
+          return json({ ok: true, record }, 200);
+        }
+        const deleteMatch = /^\/api\/agent-tokens\/([^/]+)$/.exec(path);
+        if (deleteMatch) {
+          if (method !== "DELETE") return fail(405, "method", "method not allowed", { Allow: "DELETE" });
+          agentTokens.delete(deleteMatch[1]!);
+          return json({ ok: true }, 200);
+        }
+        return fail(404, "not_found", "unknown agent token route");
       }
       if (path === "/api/notify/test") {
         if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
@@ -2084,34 +2309,53 @@ export function createApp(opts: AppOptions = {}): App {
   const logSource = (providerId: string, runMode: RunMode): string => (providerId === "inbox" ? "inbox" : demoMode ? "demo" : runMode);
 
   async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
-    // /api/inbox/* and /mcp are for programmatic agents: Bearer inbox token instead of the browser CSRF token.
+    // /api/inbox/* and /mcp are for programmatic agents: per-agent or legacy Bearer token.
+    // Browser admin routes (/api/notify/settings, /api/agent-tokens*) enforce guardBrowserAdminRequest on every method.
     const reqPath = safePathname(req.url);
-    const denied = isInboxPath(reqPath) || isMcpPath(reqPath) ? guardInbox(req) : guardRequest(req, allowed, token);
-    if (denied) {
-      log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
-      return fail(denied.status, denied.code, denied.error);
+    let principal: InboxPrincipal | null = null;
+    if (isInboxPath(reqPath) || isMcpPath(reqPath)) {
+      const auth = guardInbox(req);
+      if (!auth.ok) {
+        log(`[guard] ${req.method} ${safePathname(req.url)} -> ${auth.failure.status} ${auth.failure.code}: ${auth.failure.error}`);
+        return fail(auth.failure.status, auth.failure.code, auth.failure.error);
+      }
+      principal = auth.principal;
+    } else if (isBrowserAdminPath(reqPath)) {
+      const denied = guardBrowserAdminRequest(req, allowed, token);
+      if (denied) {
+        log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
+        return fail(denied.status, denied.code, denied.error);
+      }
+    } else {
+      const denied = guardRequest(req, allowed, token);
+      if (denied) {
+        log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
+        return fail(denied.status, denied.code, denied.error);
+      }
     }
     try {
-      return await route(req, server);
+      return await route(req, server, principal);
     } catch (e) {
-      if (e instanceof DispatchError || e instanceof LexiconError) {
+      if (e instanceof DispatchError || e instanceof LexiconError || e instanceof AgentTokenError) {
         log(`[dispatch] ${req.method} ${safePathname(req.url)} -> ${e.status} ${e.code}: ${e.message}`);
-        return fail(e.status, e.code, e.message);
+        return withPrincipalHeaders(fail(e.status, e.code, e.message), principal);
       }
       log(`[error] ${(e as Error).stack ?? e}`);
       return fail(500, "internal", "internal error");
     }
   }
 
-  function guardInbox(req: Request) {
+  function guardInbox(req: Request): InboxGuardResult {
     if (!inbox) {
-      if (!isAllowedHost(req.headers.get("host"), allowed)) return { status: 403, code: "bad_host", error: "Host is not allowed" };
-      return { status: 403, code: "inbox_disabled", error: "the inbox is not enabled on this server" };
+      if (!isAllowedHost(req.headers.get("host"), allowed)) {
+        return { ok: false, failure: { status: 403, code: "bad_host", error: "Host is not allowed" } };
+      }
+      return { ok: false, failure: { status: 403, code: "inbox_disabled", error: "the inbox is not enabled on this server" } };
     }
-    return guardInboxRequest(req, allowed, inboxToken);
+    return authenticateInboxRequest(req, allowed, { inboxToken, agentTokens });
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, notifyHub, notifySettings, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, agentTokens, notifyHub, notifySettings, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -2137,6 +2381,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
       app.chatUnread.dispose();
       app.inboxChats?.dispose();
       app.agentActivity.dispose();
+      app.agentTokens.dispose();
       await stopServer(force);
     };
     Object.defineProperty(server, Symbol.dispose, {
@@ -2149,11 +2394,12 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
         app.chatUnread.dispose();
         app.inboxChats?.dispose();
         app.agentActivity.dispose();
+        app.agentTokens.dispose();
         disposeServer();
       },
     });
   }
-  if (app.webPush || app.notifyHub || app.lexiconSync.getStatus().enabled || app.agentActivity.path !== null) {
+  if (app.webPush || app.notifyHub || app.lexiconSync.getStatus().enabled || app.agentActivity.path !== null || app.agentTokens.path !== null) {
     // Bun exposes stop() and Symbol.dispose, with no close event.
     const stop = server.stop.bind(server);
     const dispose = server[Symbol.dispose].bind(server);

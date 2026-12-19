@@ -137,6 +137,8 @@ export interface InboxListOptions {
   session?: string;
   /** Case-insensitive substring match against the ask's `agent`. */
   agent?: string;
+  /** Case-insensitive exact match against the ask's `agent` (used for per-agent token isolation). */
+  exactAgent?: string;
   /** Maximum items to return (clamped to 1..100 when supplied). */
   limit?: number;
   /** Result order: "newest" (default for HTTP/MCP queries) or "oldest" (default for internal list()). */
@@ -203,6 +205,8 @@ interface StoredAsk {
   gateNotice?: GateRule[];
   itemNumber: number;
   agent: string;
+  /** Normalized agent key authenticated via per-agent token when created (undefined for legacy shared token). */
+  authAgentKey?: string;
   title: string;
   /** Composed context: structured lines (決めること: …) first, then the agent's raw context. */
   context: string;
@@ -254,6 +258,8 @@ export interface InboxAskView {
   cardId: string;
   itemNumber: number;
   agent: string;
+  /** Normalized agent key authenticated via per-agent token when created (undefined for legacy shared token). */
+  authAgentKey?: string;
   title: string;
   status: InboxStatus;
   createdAt: number;
@@ -1281,6 +1287,7 @@ export class GenericInbox {
       const fixed: StoredAsk = {
         ...rec,
         agent: sanitizeAgentName(rec.agent),
+        authAgentKey: typeof rec.authAgentKey === "string" && rec.authAgentKey.trim() ? rec.authAgentKey.trim().toLowerCase().slice(0, 80) : undefined,
         terms: Array.isArray(rec.terms) ? rec.terms : [],
         // `multi` survives only as `true` (never trust the file more than a request).
         questions: Array.isArray(rec.questions)
@@ -1490,18 +1497,32 @@ export class GenericInbox {
     return this.query({ status, order: "oldest" });
   }
 
+  /** Pending ask count scoped strictly to one normalized agentKey (used by U5+U7 GET /api/inbox/health). */
+  pendingCountForAgent(agentKey: string): number {
+    this.sweepExpired();
+    const norm = agentKey.trim().toLowerCase();
+    if (!norm) return 0;
+    let n = 0;
+    for (const a of this.asks.values()) {
+      if (a.status === "pending" && a.agent.trim().toLowerCase() === norm) n++;
+    }
+    return n;
+  }
+
   /** Filtered list of asks for GET /api/inbox/asks and MCP list_asks. */
   query(opts: InboxListOptions = {}): InboxAskView[] {
     this.sweepExpired();
     const status = opts.status ?? "pending";
     const sessionNeedle = typeof opts.session === "string" ? opts.session.trim().toLowerCase() : "";
     const agentNeedle = typeof opts.agent === "string" ? opts.agent.trim().toLowerCase() : "";
+    const exactAgentKey = typeof opts.exactAgent === "string" ? opts.exactAgent.trim().toLowerCase() : "";
     const order = opts.order ?? "newest";
     const matched = [...this.asks.values()].filter((a) => {
       if (status === "pending" && a.status !== "pending") return false;
       if (status === "answered" && a.status !== "answered" && a.status !== "clarify" && a.status !== "comment") return false;
       if (status === "cancelled" && a.status !== "cancelled") return false;
       if (sessionNeedle && !(a.session ?? "").toLowerCase().includes(sessionNeedle)) return false;
+      if (exactAgentKey && a.agent.trim().toLowerCase() !== exactAgentKey) return false;
       if (agentNeedle && !a.agent.toLowerCase().includes(agentNeedle)) return false;
       return true;
     });
@@ -1573,7 +1594,13 @@ export class GenericInbox {
    * `check` runs on a valid, new ask right before it is stored (never for an idempotent replay). It may
    * throw to refuse the ask, or return the question-gate rules to show as a notice on the card.
    */
-  create(raw: unknown, defaultAgent?: string, practice = false, check?: (ask: NormalizedAsk) => GateRule[] | undefined): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
+  create(
+    raw: unknown,
+    defaultAgent?: string,
+    practice = false,
+    check?: (ask: NormalizedAsk) => GateRule[] | undefined,
+    authAgentKey?: string,
+  ): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
     const n = normalizeAskInput(raw, defaultAgent, this.now());
     if (n.idempotencyKey) {
       const existing = this.findActiveByIdempotencyKey(n.idempotencyKey, n.agent);
@@ -1601,6 +1628,7 @@ export class GenericInbox {
       ...(gateNotice?.length ? { gateNotice: [...gateNotice] } : {}),
       itemNumber: this.nextItemNumber++,
       agent: n.agent,
+      ...(authAgentKey ? { authAgentKey } : {}),
       title: n.title,
       context: n.context,
       ...(n.erabo ? {erabo:n.erabo} : {}),

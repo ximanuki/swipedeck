@@ -1,0 +1,581 @@
+/* =========================================================================
+   ITEM #421 U7: PER-AGENT ACCESS TOKENS MANAGEMENT IN SETTINGS SHEET
+   Collapsible panel inside #pref-connection between #settingsQrGuide and
+   #settingsMcpGuide. 16-theme AA contrast (>= 4.5:1 text, >= 3.0:1 UI),
+   >= 44x44px tap targets, zero horizontal overflow at 390px and 360px,
+   pill controls (999px + --corner-curve-pill), and strict 0px square corners
+   on `eight` and `terminal` (including :focus-visible).
+   ========================================================================= */
+
+#settingsSheet #settingsAgentTokens {
+  min-width: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsSheet #settingsAgentTokens :is(summary, button, input) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsSheet #settingsAgentTokens > .mcp-guide-summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+#settingsSheet .at-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+#settingsSheet .at-intro {
+  margin: 0;
+  font: 430 12.5px/1.55 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
+}
+
+#settingsSheet .at-alert,
+#settingsSheet .at-form-error,
+#settingsSheet .at-status,
+#settingsSheet .at-policy-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 66%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 6%, var(--sheet-bg));
+  font: 500 12.5px/1.5 var(--panel-type);
+  color: var(--panel-ink);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet :is(.at-alert, .at-form-error, .at-status, .at-policy-note, .at-reveal-box, .at-confirm-box, .at-chips)[hidden] {
+  display: none;
+}
+
+/* ---- One-time reveal banner -------------------------------------------- */
+#settingsSheet .at-reveal-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1.5px solid var(--panel-active);
+  background: color-mix(in srgb, var(--panel-active) 10%, var(--sheet-bg));
+  min-width: 0;
+}
+
+#settingsSheet .at-reveal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+#settingsSheet .at-reveal-title {
+  font: 620 13.5px/1.4 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-reveal-agent {
+  font: 560 12px/1.3 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
+}
+
+#settingsSheet .at-reveal-note {
+  margin: 0;
+  font: 430 12.5px/1.5 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
+}
+
+#settingsSheet .at-secret-code {
+  display: block;
+  padding: 10px 11px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+  color: var(--panel-ink);
+  font: 500 12.5px/1.45 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  user-select: all;
+  min-width: 0;
+}
+
+#settingsSheet .at-reveal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ---- Create form ------------------------------------------------------- */
+#settingsSheet .at-create-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 13px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 3%, var(--sheet-bg));
+  min-width: 0;
+}
+
+#settingsSheet .at-sec-title {
+  margin: 0;
+  font: 600 13px/1.35 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+#settingsSheet .at-field-label {
+  font: 520 12.5px/1.35 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 88%, var(--sheet-bg));
+}
+
+#settingsSheet .at-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+  color: var(--panel-ink);
+  font: 460 14px/1.35 var(--panel-type);
+}
+
+#settingsSheet .at-input::placeholder {
+  color: color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+}
+
+#settingsSheet .at-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* ---- Pill chips & segmented controls ----------------------------------- */
+#settingsSheet .at-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+#settingsSheet .at-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 8px 13px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 12.5px/1.25 var(--panel-type);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+#settingsSheet .at-chip[aria-pressed="true"] {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  border-color: var(--panel-active);
+  font-weight: 600;
+}
+
+#settingsSheet .at-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+#settingsSheet .at-seg {
+  display: grid;
+  gap: 3px;
+  padding: 3px;
+  min-width: 0;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 5%, transparent);
+}
+
+#settingsSheet .at-expiry-seg {
+  grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr));
+}
+
+#settingsSheet .at-grace-seg {
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.85fr) minmax(0, 1.05fr);
+}
+
+#settingsSheet .at-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 12.5px/1.25 var(--panel-type);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+#settingsSheet .at-seg-btn[aria-checked="true"] {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  font-weight: 600;
+}
+
+#settingsSheet .at-seg-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* ---- Buttons ----------------------------------------------------------- */
+#settingsSheet .at-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  font: 560 13px/1.25 var(--panel-type);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+#settingsSheet .at-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+#settingsSheet .at-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+#settingsSheet .at-btn-primary {
+  border: 1px solid var(--panel-active);
+  background: var(--panel-active);
+  color: var(--panel-label);
+  font-weight: 620;
+}
+
+#settingsSheet .at-btn-ghost {
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: transparent;
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-btn-danger-outline {
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 68%, var(--sheet-bg));
+  background: transparent;
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-btn-danger {
+  border: 1px solid var(--panel-active);
+  background: var(--panel-active);
+  color: var(--panel-label);
+  font-weight: 620;
+}
+
+#settingsSheet .at-create-cta {
+  width: 100%;
+}
+
+/* ---- Issued token list ------------------------------------------------- */
+#settingsSheet .at-list-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+#settingsSheet .at-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+#settingsSheet .at-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px dashed color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  font: 430 12.5px/1.5 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+}
+
+#settingsSheet .at-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+  min-width: 0;
+}
+
+#settingsSheet .at-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+#settingsSheet .at-item-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+#settingsSheet .at-item-agent {
+  font: 620 14px/1.35 var(--panel-type);
+  color: var(--panel-ink);
+  overflow-wrap: anywhere;
+}
+
+#settingsSheet .at-item-memo {
+  font: 440 12.5px/1.35 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+  overflow-wrap: anywhere;
+}
+
+#settingsSheet .at-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  font: 560 11.5px/1.3 var(--panel-type);
+  color: var(--panel-ink);
+  white-space: nowrap;
+}
+
+#settingsSheet .at-status-pill[data-status="active"],
+#settingsSheet .at-status-pill[data-status="grace"] {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  border-color: var(--panel-active);
+}
+
+#settingsSheet .at-item-id-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+#settingsSheet .at-prefix {
+  padding: 3px 8px;
+  border-radius: calc(6px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 5%, var(--sheet-bg));
+  color: var(--panel-ink);
+  font: 500 12px/1.35 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+#settingsSheet .at-scopes-summary {
+  font: 440 12px/1.4 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet .at-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font: 430 12px/1.4 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+}
+
+#settingsSheet .at-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+#settingsSheet .at-inline-drawer,
+#settingsSheet .at-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 11px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 64%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 5%, var(--sheet-bg));
+  min-width: 0;
+}
+
+#settingsSheet .at-confirm-text {
+  margin: 0;
+  font: 460 12.5px/1.5 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ---- Legacy migration policy box --------------------------------------- */
+#settingsSheet .at-policy-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--panel-ink) 22%, var(--sheet-bg));
+  min-width: 0;
+}
+
+#settingsSheet .at-legacy-btn {
+  width: 100%;
+  text-align: left;
+  min-height: 58px;
+  padding: 10px 12px;
+  align-items: center;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+}
+
+#settingsSheet .at-legacy-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+#settingsSheet .at-legacy-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#settingsSheet .at-hint {
+  font: 430 12.5px/1.5 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet .at-legacy-btn .st-switch {
+  background: color-mix(in srgb, var(--panel-ink) 32%, var(--sheet-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+}
+
+html[data-mode="light"] #settingsSheet .at-legacy-btn:not([aria-checked="true"]) .st-switch {
+  background: color-mix(in srgb, var(--panel-ink) 56%, var(--sheet-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-ink) 68%, var(--sheet-bg));
+}
+
+#settingsSheet .at-legacy-btn[aria-checked="true"] .st-switch {
+  background: var(--panel-active);
+  box-shadow: inset 0 0 0 1px var(--panel-active);
+}
+
+@media (hover: hover) {
+  #settingsSheet .at-seg-btn:not([aria-checked="true"]):hover,
+  #settingsSheet .at-chip:not([aria-pressed="true"]):hover,
+  #settingsSheet .at-btn-ghost:not(:disabled):hover,
+  #settingsSheet .at-btn-danger-outline:not(:disabled):hover {
+    background: var(--panel-hit);
+  }
+}
+
+@media (max-width: 374px) {
+  #settingsSheet .at-create-card,
+  #settingsSheet .at-item,
+  #settingsSheet .at-reveal-box {
+    padding: 10px;
+  }
+  #settingsSheet .at-seg-btn {
+    font-size: 11.5px;
+    padding-inline: 4px;
+  }
+}
+
+/* Strict 0px square corners on 8-Bit and Terminal themes across every element including :focus-visible */
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #settingsAgentTokens,
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #settingsAgentTokens :is(
+  .mcp-guide-summary,
+  .mcp-guide-summary:focus-visible,
+  .mcp-guide-badge,
+  .at-alert,
+  .at-form-error,
+  .at-status,
+  .at-policy-note,
+  .at-reveal-box,
+  .at-secret-code,
+  .at-create-card,
+  .at-input,
+  .at-input:focus-visible,
+  .at-chip,
+  .at-chip:focus-visible,
+  .at-seg,
+  .at-seg-btn,
+  .at-seg-btn:focus-visible,
+  .at-btn,
+  .at-btn:focus-visible,
+  .at-empty,
+  .at-item,
+  .at-status-pill,
+  .at-prefix,
+  .at-inline-drawer,
+  .at-confirm-box,
+  .at-legacy-btn,
+  .at-legacy-btn:focus-visible,
+  .st-switch,
+  .st-switch-knob
+) {
+  border-radius: 0;
+  corner-shape: round;
+}

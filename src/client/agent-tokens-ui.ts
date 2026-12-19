@@ -1,0 +1,823 @@
+// Settings UI controller for U7 per-agent access tokens (#421 U7):
+// - Lists masked per-agent tokens (never plaintext or hashes)
+// - Issues new tokens with agent selector, optional note, scope pills, expiry pill segment (default: no expiry)
+// - Displays newly created / rotated plaintext ONCE in `.at-reveal-box`; wipes from DOM + closure on
+//   dismiss, settings sheet close, `pagehide`, or 5-minute timeout (never uses localStorage/sessionStorage)
+// - Supports zero-downtime rotation with inline grace period selector (`24h (rec)` / `1h` / `Immediate`)
+// - Supports inline 2-step confirmation for revoke and for turning OFF legacy shared token when 0 active keys exist
+// - Builds all DOM nodes via `document.createElement` + `textContent` (never `innerHTML`, never `window.confirm`)
+
+import {
+  ALL_AGENT_TOKEN_SCOPES,
+  DEFAULT_AGENT_TOKEN_SCOPES,
+  defaultAgentTokenPolicy,
+  type AgentTokenGraceHours,
+  type AgentTokenPolicy,
+  type AgentTokenScope,
+  type PublicAgentToken,
+} from "../shared/agent-tokens";
+import { isValidBotName } from "../shared/bot-name";
+import { normalizeAgentKey } from "../shared/rail-prefs";
+import {
+  ApiError,
+  createAgentToken,
+  deleteAgentToken,
+  fetchAgentTokens,
+  putAgentTokensPolicy,
+  revokeAgentToken,
+  rotateAgentToken,
+} from "./api";
+import { copyText } from "./clipboard";
+import type { Fx } from "./fx";
+import { t } from "./i18n";
+import { formatRelativeActivityTime } from "./liveness";
+import type { DeckState } from "./state";
+
+const SECRET_AUTO_CLEAR_MS = 5 * 60 * 1000;
+const UI_GRACE_CHOICES: readonly AgentTokenGraceHours[] = [24, 1, 0];
+
+export interface AgentTokensUiDeps {
+  state: DeckState;
+  fx: Fx;
+  displayName: (agent: string) => string;
+  isDemo: () => boolean;
+}
+
+export interface AgentTokensUiController {
+  syncFromServer: () => Promise<void>;
+  render: () => void;
+  clearSecret: () => void;
+}
+
+function formatExpiryDate(epochMs: number): string {
+  const d = new Date(epochMs);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiController {
+  const panel = document.getElementById("settingsAgentTokens") as HTMLDetailsElement | null;
+  const countBadge = document.getElementById("agentTokensCountBadge");
+  const alertEl = document.getElementById("agentTokensAlert");
+  const revealBox = document.getElementById("agentTokensReveal");
+  const revealAgentEl = document.getElementById("agentTokensRevealAgent");
+  const revealCodeEl = document.getElementById("agentTokensRevealCode");
+  const revealCopyBtn = document.getElementById("agentTokensRevealCopy") as HTMLButtonElement | null;
+  const revealDismissBtn = document.getElementById("agentTokensRevealDismiss") as HTMLButtonElement | null;
+  const createCard = document.getElementById("agentTokensCreateCard");
+  const agentInput = document.getElementById("agentTokensAgentInput") as HTMLInputElement | null;
+  const agentChips = document.getElementById("agentTokensAgentChips");
+  const labelInput = document.getElementById("agentTokensLabelInput") as HTMLInputElement | null;
+  const scopeChips = document.getElementById("agentTokensScopeChips");
+  const expirySeg = document.getElementById("agentTokensExpirySeg");
+  const formErrorEl = document.getElementById("agentTokensFormError");
+  const createBtn = document.getElementById("agentTokensCreateBtn") as HTMLButtonElement | null;
+  const listEl = document.getElementById("agentTokensList");
+  const policyBox = document.getElementById("agentTokensPolicyBox");
+  const legacyToggle = document.getElementById("agentTokensLegacyToggle") as HTMLButtonElement | null;
+  const legacyStateEl = document.getElementById("agentTokensLegacyState");
+  const legacyConfirmBox = document.getElementById("agentTokensLegacyConfirm");
+  const legacyConfirmYes = document.getElementById("agentTokensLegacyConfirmYes") as HTMLButtonElement | null;
+  const legacyConfirmNo = document.getElementById("agentTokensLegacyConfirmNo") as HTMLButtonElement | null;
+  const policyNoteEl = document.getElementById("agentTokensPolicyNote");
+  const statusEl = document.getElementById("agentTokensStatus");
+
+  let tokens: PublicAgentToken[] = [];
+  let policy: AgentTokenPolicy = defaultAgentTokenPolicy();
+  let readOnly = false;
+  let corrupt = false;
+  let legacyForcedByEnv = false;
+  let legacyDisabledByEnv = false;
+  let serverClockOffsetMs = 0;
+
+  let selectedScopes = new Set<AgentTokenScope>(DEFAULT_AGENT_TOKEN_SCOPES);
+  let selectedExpiryDays: number | null = null; // Default: no expiry
+  let creating = false;
+  let busyRowId: string | null = null;
+  let rotatingId: string | null = null;
+  let rotateGraceHours: AgentTokenGraceHours = 24;
+  let confirmingRevokeId: string | null = null;
+  let confirmingLegacyOff = false;
+  let policyBusy = false;
+
+  let formError: string | null = null;
+  let statusError: string | null = null;
+  let generation = 0;
+
+  // One-time plaintext secret: held ONLY in memory here, never in storage or datasets.
+  let revealedToken: string | null = null;
+  let revealedAgent: string | null = null;
+  let secretTimer: number | null = null;
+  let copyFlashTimer: number | null = null;
+  let copiedFlash = false;
+
+  const nowRef = (): number => Date.now() + serverClockOffsetMs;
+
+  const activeTokenCount = (): number =>
+    tokens.filter((item) => item.status === "active" || item.status === "grace").length;
+
+  const clearSecret = (): void => {
+    revealedToken = null;
+    revealedAgent = null;
+    copiedFlash = false;
+    if (secretTimer !== null) {
+      window.clearTimeout(secretTimer);
+      secretTimer = null;
+    }
+    if (copyFlashTimer !== null) {
+      window.clearTimeout(copyFlashTimer);
+      copyFlashTimer = null;
+    }
+    if (revealCodeEl) revealCodeEl.textContent = "";
+    if (revealAgentEl) revealAgentEl.textContent = "";
+    if (revealBox) revealBox.hidden = true;
+    if (revealCopyBtn) {
+      revealCopyBtn.dataset.copied = "false";
+      revealCopyBtn.textContent = t("agentTokens.revealCopy");
+    }
+  };
+
+  const showSecretOnce = (plaintext: string, agent: string): void => {
+    clearSecret();
+    revealedToken = plaintext;
+    revealedAgent = agent;
+    secretTimer = window.setTimeout(() => {
+      clearSecret();
+    }, SECRET_AUTO_CLEAR_MS);
+    renderReveal();
+  };
+
+  const renderReveal = (): void => {
+    if (!revealBox || !revealCodeEl || !revealAgentEl || !revealCopyBtn) return;
+    if (!revealedToken) {
+      revealCodeEl.textContent = "";
+      revealAgentEl.textContent = "";
+      revealBox.hidden = true;
+      return;
+    }
+    revealBox.hidden = false;
+    revealAgentEl.textContent = revealedAgent ? deps.displayName(revealedAgent) : "";
+    revealCodeEl.textContent = revealedToken;
+    revealCopyBtn.dataset.copied = String(copiedFlash);
+    revealCopyBtn.textContent = t(copiedFlash ? "agentTokens.revealCopied" : "agentTokens.revealCopy");
+  };
+
+  const collectKnownAgents = (): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const bot of deps.state.bots) {
+      const name = bot.name.trim();
+      const key = normalizeAgentKey(name);
+      if (!key || seen.has(key) || !isValidBotName(name)) continue;
+      seen.add(key);
+      out.push(name);
+    }
+    return out;
+  };
+
+  const formatStatusText = (item: PublicAgentToken, nowMs: number): string => {
+    if (item.status === "revoked") return t("agentTokens.status.revoked");
+    if (item.status === "expired") return t("agentTokens.status.expired");
+    if (item.status === "grace" && item.graceUntil !== null) {
+      const hoursLeft = Math.ceil((item.graceUntil - nowMs) / 3_600_000);
+      return hoursLeft >= 1
+        ? t("agentTokens.status.grace", { h: hoursLeft })
+        : t("agentTokens.status.graceSoon");
+    }
+    return t("agentTokens.status.active");
+  };
+
+  const renderAgentSuggestions = (): void => {
+    if (!agentChips) return;
+    const agents = collectKnownAgents();
+    const typedKey = normalizeAgentKey(agentInput?.value ?? "");
+    agentChips.replaceChildren();
+    agentChips.hidden = agents.length === 0;
+    for (const name of agents) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "at-chip at-agent-chip";
+      chip.dataset.agentSuggestion = name;
+      chip.setAttribute("aria-pressed", String(typedKey !== "" && typedKey === normalizeAgentKey(name)));
+      chip.textContent = deps.displayName(name);
+      agentChips.appendChild(chip);
+    }
+  };
+
+  const renderScopeChips = (): void => {
+    if (!scopeChips) return;
+    for (const btn of scopeChips.querySelectorAll<HTMLButtonElement>("[data-at-scope]")) {
+      const scope = btn.dataset.atScope as AgentTokenScope | undefined;
+      if (!scope) continue;
+      btn.setAttribute("aria-pressed", String(selectedScopes.has(scope)));
+      btn.disabled = readOnly || creating || deps.isDemo();
+    }
+  };
+
+  const renderExpirySeg = (): void => {
+    if (!expirySeg) return;
+    const btns = [...expirySeg.querySelectorAll<HTMLButtonElement>("[data-expiry-days]")];
+    for (const btn of btns) {
+      const raw = btn.dataset.expiryDays ?? "";
+      const val = raw === "" ? null : Number(raw);
+      const active = val === selectedExpiryDays;
+      btn.setAttribute("aria-checked", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      btn.disabled = readOnly || creating || deps.isDemo();
+    }
+  };
+
+  const renderList = (): void => {
+    if (!listEl) return;
+    listEl.replaceChildren();
+    if (tokens.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "at-empty";
+      empty.textContent = t("agentTokens.empty");
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const nowMs = nowRef();
+    for (const item of tokens) {
+      const card = document.createElement("article");
+      card.className = "at-item";
+      card.dataset.tokenId = item.id;
+      card.dataset.status = item.status;
+      card.dataset.testid = `agent-token-item-${item.id}`;
+
+      const head = document.createElement("div");
+      head.className = "at-item-head";
+
+      const titleWrap = document.createElement("div");
+      titleWrap.className = "at-item-title-wrap";
+      const nameEl = document.createElement("strong");
+      nameEl.className = "at-item-agent";
+      nameEl.textContent = deps.displayName(item.agent);
+      titleWrap.appendChild(nameEl);
+      if (item.label) {
+        const memoEl = document.createElement("span");
+        memoEl.className = "at-item-memo";
+        memoEl.textContent = item.label;
+        titleWrap.appendChild(memoEl);
+      }
+
+      const statusBadge = document.createElement("span");
+      statusBadge.className = "at-status-pill";
+      statusBadge.dataset.status = item.status;
+      statusBadge.textContent = formatStatusText(item, nowMs);
+
+      head.append(titleWrap, statusBadge);
+      card.appendChild(head);
+
+      const idRow = document.createElement("div");
+      idRow.className = "at-item-id-row";
+      const prefixEl = document.createElement("code");
+      prefixEl.className = "at-prefix";
+      prefixEl.textContent = item.maskedToken;
+      idRow.appendChild(prefixEl);
+
+      const scopesText = document.createElement("span");
+      scopesText.className = "at-scopes-summary";
+      scopesText.textContent = item.scopes
+        .map((sc) => t(`agentTokens.scope.${sc}`))
+        .join(" · ");
+      idRow.appendChild(scopesText);
+      card.appendChild(idRow);
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "at-item-meta";
+      const usedSpan = document.createElement("span");
+      usedSpan.textContent = item.lastUsedAt
+        ? t("agentTokens.lastUsed", { rel: formatRelativeActivityTime(item.lastUsedAt, nowMs) })
+        : t("agentTokens.lastUsedNever");
+      const sepSpan = document.createElement("span");
+      sepSpan.setAttribute("aria-hidden", "true");
+      sepSpan.textContent = "·";
+      const expSpan = document.createElement("span");
+      expSpan.textContent = item.expiresAt
+        ? t("agentTokens.expiresOn", { date: formatExpiryDate(item.expiresAt) })
+        : t("agentTokens.expiresNever");
+      metaRow.append(usedSpan, sepSpan, expSpan);
+      card.appendChild(metaRow);
+
+      const rowBusy = busyRowId === item.id || readOnly || deps.isDemo();
+      const actions = document.createElement("div");
+      actions.className = "at-item-actions";
+
+      if (item.status !== "revoked") {
+        const rotBtn = document.createElement("button");
+        rotBtn.type = "button";
+        rotBtn.className = "at-btn at-btn-ghost";
+        rotBtn.dataset.atAction = "open-rotate";
+        rotBtn.dataset.tokenId = item.id;
+        rotBtn.dataset.testid = `agent-token-rotate-${item.id}`;
+        rotBtn.setAttribute("aria-expanded", String(rotatingId === item.id));
+        rotBtn.disabled = rowBusy;
+        rotBtn.textContent = t("agentTokens.rotateBtn");
+
+        const revBtn = document.createElement("button");
+        revBtn.type = "button";
+        revBtn.className = "at-btn at-btn-danger-outline";
+        revBtn.dataset.atAction = "open-revoke";
+        revBtn.dataset.tokenId = item.id;
+        revBtn.dataset.testid = `agent-token-revoke-${item.id}`;
+        revBtn.setAttribute("aria-expanded", String(confirmingRevokeId === item.id));
+        revBtn.disabled = rowBusy;
+        revBtn.textContent = t("agentTokens.revokeBtn");
+
+        actions.append(rotBtn, revBtn);
+      } else {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "at-btn at-btn-ghost";
+        delBtn.dataset.atAction = "delete";
+        delBtn.dataset.tokenId = item.id;
+        delBtn.dataset.testid = `agent-token-delete-${item.id}`;
+        delBtn.disabled = rowBusy;
+        delBtn.textContent = t("agentTokens.deleteBtn");
+        actions.appendChild(delBtn);
+      }
+      card.appendChild(actions);
+
+      if (rotatingId === item.id && item.status !== "revoked") {
+        const drawer = document.createElement("div");
+        drawer.className = "at-inline-drawer";
+        drawer.dataset.testid = `agent-token-rotate-panel-${item.id}`;
+
+        const graceSeg = document.createElement("div");
+        graceSeg.className = "at-seg at-grace-seg";
+        graceSeg.setAttribute("role", "radiogroup");
+        graceSeg.setAttribute("aria-label", t("agentTokens.rotateGraceAria"));
+        for (const h of UI_GRACE_CHOICES) {
+          const opt = document.createElement("button");
+          opt.type = "button";
+          opt.className = "at-seg-btn";
+          opt.setAttribute("role", "radio");
+          const active = rotateGraceHours === h;
+          opt.setAttribute("aria-checked", String(active));
+          opt.tabIndex = active ? 0 : -1;
+          opt.dataset.atGrace = String(h);
+          opt.disabled = rowBusy;
+          opt.textContent = t(`agentTokens.rotateGrace.${h}`);
+          graceSeg.appendChild(opt);
+        }
+
+        const drawerActions = document.createElement("div");
+        drawerActions.className = "at-confirm-actions";
+
+        const confirmBtn = document.createElement("button");
+        confirmBtn.type = "button";
+        confirmBtn.className = "at-btn at-btn-primary";
+        confirmBtn.dataset.atAction = "confirm-rotate";
+        confirmBtn.dataset.tokenId = item.id;
+        confirmBtn.dataset.testid = `agent-token-rotate-confirm-${item.id}`;
+        confirmBtn.disabled = rowBusy;
+        confirmBtn.textContent = t("agentTokens.rotateConfirm");
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "at-btn at-btn-ghost";
+        cancelBtn.dataset.atAction = "cancel-inline";
+        cancelBtn.disabled = rowBusy;
+        cancelBtn.textContent = t("agentTokens.rotateCancel");
+
+        drawerActions.append(confirmBtn, cancelBtn);
+        drawer.append(graceSeg, drawerActions);
+        card.appendChild(drawer);
+      }
+
+      if (confirmingRevokeId === item.id && item.status !== "revoked") {
+        const confirmBox = document.createElement("div");
+        confirmBox.className = "at-confirm-box";
+        confirmBox.setAttribute("role", "alert");
+        confirmBox.dataset.testid = `agent-token-revoke-confirm-box-${item.id}`;
+
+        const msg = document.createElement("p");
+        msg.className = "at-confirm-text";
+        msg.textContent = t("agentTokens.revokePrompt");
+
+        const btnRow = document.createElement("div");
+        btnRow.className = "at-confirm-actions";
+
+        const yesBtn = document.createElement("button");
+        yesBtn.type = "button";
+        yesBtn.className = "at-btn at-btn-danger";
+        yesBtn.dataset.atAction = "confirm-revoke";
+        yesBtn.dataset.tokenId = item.id;
+        yesBtn.dataset.testid = `agent-token-revoke-confirm-${item.id}`;
+        yesBtn.disabled = rowBusy;
+        yesBtn.textContent = t("agentTokens.revokeConfirm");
+
+        const noBtn = document.createElement("button");
+        noBtn.type = "button";
+        noBtn.className = "at-btn at-btn-ghost";
+        noBtn.dataset.atAction = "cancel-inline";
+        noBtn.disabled = rowBusy;
+        noBtn.textContent = t("agentTokens.revokeCancel");
+
+        btnRow.append(yesBtn, noBtn);
+        confirmBox.append(msg, btnRow);
+        card.appendChild(confirmBox);
+      }
+
+      listEl.appendChild(card);
+    }
+  };
+
+  const render = (): void => {
+    if (!panel) return;
+    const demo = deps.isDemo();
+    const activeCount = activeTokenCount();
+
+    if (countBadge) {
+      countBadge.textContent = activeCount > 0 ? t("agentTokens.countBadge", { n: activeCount }) : t("agentTokens.countNone");
+    }
+
+    if (alertEl) {
+      const msg = demo
+        ? t("agentTokens.demoAlert")
+        : corrupt
+          ? t("agentTokens.corruptAlert")
+          : readOnly
+            ? t("agentTokens.readOnlyAlert")
+            : null;
+      alertEl.hidden = !msg;
+      alertEl.textContent = msg ?? "";
+    }
+
+    if (createCard) createCard.hidden = demo;
+    if (policyBox) policyBox.hidden = demo;
+
+    renderReveal();
+    renderAgentSuggestions();
+    renderScopeChips();
+    renderExpirySeg();
+
+    if (agentInput) agentInput.disabled = readOnly || creating || demo;
+    if (labelInput) labelInput.disabled = readOnly || creating || demo;
+    if (createBtn) {
+      createBtn.disabled = readOnly || creating || demo;
+      createBtn.textContent = creating ? t("agentTokens.creating") : t("agentTokens.createBtn");
+    }
+    if (formErrorEl) {
+      formErrorEl.hidden = !formError;
+      formErrorEl.textContent = formError ?? "";
+    }
+
+    renderList();
+
+    if (legacyToggle) {
+      legacyToggle.setAttribute("aria-checked", String(policy.allowLegacyShared));
+      legacyToggle.disabled = readOnly || policyBusy || demo || legacyForcedByEnv || legacyDisabledByEnv;
+    }
+    if (legacyStateEl) {
+      legacyStateEl.textContent = policy.allowLegacyShared ? "ON" : "OFF";
+    }
+    if (legacyConfirmBox) {
+      legacyConfirmBox.hidden = !confirmingLegacyOff;
+    }
+    if (legacyConfirmYes) legacyConfirmYes.disabled = policyBusy;
+    if (legacyConfirmNo) legacyConfirmNo.disabled = policyBusy;
+
+    if (policyNoteEl) {
+      const note = legacyForcedByEnv
+        ? t("agentTokens.legacyForcedEnv")
+        : legacyDisabledByEnv
+          ? t("agentTokens.legacyDisabledEnv")
+          : null;
+      policyNoteEl.hidden = !note;
+      policyNoteEl.textContent = note ?? "";
+    }
+    if (statusEl) {
+      statusEl.hidden = !statusError;
+      statusEl.textContent = statusError ?? "";
+    }
+  };
+
+  const syncFromServer = async (): Promise<void> => {
+    if (deps.isDemo()) {
+      clearSecret();
+      tokens = [];
+      render();
+      return;
+    }
+    const mine = ++generation;
+    try {
+      const res = await fetchAgentTokens();
+      if (mine !== generation) return;
+      tokens = res.tokens;
+      policy = res.policy;
+      readOnly = res.readOnly;
+      corrupt = res.corrupt;
+      legacyForcedByEnv = res.legacyForcedByEnv;
+      legacyDisabledByEnv = res.legacyDisabledByEnv;
+      serverClockOffsetMs = Number.isFinite(res.serverTime) ? res.serverTime - Date.now() : 0;
+      statusError = null;
+      render();
+    } catch (e) {
+      if (mine !== generation) return;
+      if (e instanceof ApiError && e.code === "live_disabled") {
+        tokens = [];
+        statusError = null;
+      } else {
+        statusError = t("agentTokens.loadFailed");
+      }
+      render();
+    }
+  };
+
+  const commitLegacyToggle = async (nextAllow: boolean): Promise<void> => {
+    if (policyBusy || readOnly || deps.isDemo()) return;
+    policyBusy = true;
+    confirmingLegacyOff = false;
+    statusError = null;
+    render();
+    try {
+      const res = await putAgentTokensPolicy({ allowLegacyShared: nextAllow });
+      policy = res.policy;
+      deps.fx.lockTick();
+    } catch {
+      statusError = t("agentTokens.errFailed");
+    } finally {
+      policyBusy = false;
+      render();
+    }
+  };
+
+  // ---- Event wiring --------------------------------------------------------
+
+  revealCopyBtn?.addEventListener("click", async () => {
+    if (!revealedToken) return;
+    const ok = await copyText(revealedToken);
+    if (!ok) return;
+    copiedFlash = true;
+    deps.fx.lockTick();
+    renderReveal();
+    if (copyFlashTimer !== null) window.clearTimeout(copyFlashTimer);
+    copyFlashTimer = window.setTimeout(() => {
+      copiedFlash = false;
+      copyFlashTimer = null;
+      renderReveal();
+    }, 1800);
+  });
+
+  revealDismissBtn?.addEventListener("click", () => {
+    clearSecret();
+    deps.fx.lockTick();
+  });
+
+  agentInput?.addEventListener("input", () => {
+    formError = null;
+    if (formErrorEl) formErrorEl.hidden = true;
+    renderAgentSuggestions();
+  });
+
+  agentChips?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-agent-suggestion]");
+    const name = btn?.dataset.agentSuggestion;
+    if (!name || !agentInput) return;
+    agentInput.value = name;
+    formError = null;
+    deps.fx.lockTick();
+    render();
+  });
+
+  scopeChips?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-at-scope]");
+    const scope = btn?.dataset.atScope as AgentTokenScope | undefined;
+    if (!scope || btn?.disabled) return;
+    if (selectedScopes.has(scope)) selectedScopes.delete(scope);
+    else selectedScopes.add(scope);
+    formError = null;
+    deps.fx.lockTick();
+    render();
+  });
+
+  if (expirySeg) {
+    const pickExpiry = (btn: HTMLButtonElement) => {
+      const raw = btn.dataset.expiryDays ?? "";
+      selectedExpiryDays = raw === "" ? null : Number(raw);
+      deps.fx.lockTick();
+      renderExpirySeg();
+    };
+    expirySeg.addEventListener("click", (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-expiry-days]");
+      if (btn && !btn.disabled) pickExpiry(btn);
+    });
+    expirySeg.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const opts = [...expirySeg.querySelectorAll<HTMLButtonElement>("[data-expiry-days]")];
+      if (!opts.length) return;
+      const at = Math.max(0, opts.findIndex((o) => o.getAttribute("aria-checked") === "true"));
+      const next = opts[(at + step + opts.length) % opts.length]!;
+      pickExpiry(next);
+      next.focus();
+    });
+  }
+
+  createBtn?.addEventListener("click", async () => {
+    if (creating || readOnly || deps.isDemo()) return;
+    const rawAgent = (agentInput?.value ?? "").trim();
+    if (!rawAgent) {
+      formError = t("agentTokens.errAgentRequired");
+      render();
+      agentInput?.focus();
+      return;
+    }
+    if (!isValidBotName(rawAgent)) {
+      formError = t("agentTokens.errAgentInvalid");
+      render();
+      agentInput?.focus();
+      return;
+    }
+    const scopes = ALL_AGENT_TOKEN_SCOPES.filter((s) => selectedScopes.has(s));
+    if (scopes.length === 0) {
+      formError = t("agentTokens.errScopeRequired");
+      render();
+      return;
+    }
+    creating = true;
+    formError = null;
+    statusError = null;
+    render();
+    try {
+      const res = await createAgentToken({
+        agent: rawAgent,
+        label: (labelInput?.value ?? "").trim(),
+        scopes,
+        expiresInDays: selectedExpiryDays,
+      });
+      if (agentInput) agentInput.value = "";
+      if (labelInput) labelInput.value = "";
+      selectedScopes = new Set(DEFAULT_AGENT_TOKEN_SCOPES);
+      selectedExpiryDays = null;
+      confirmingLegacyOff = false;
+      tokens = [res.record, ...tokens.filter((item) => item.id !== res.record.id)];
+      showSecretOnce(res.token, res.record.agent);
+      deps.fx.lockTick();
+    } catch {
+      formError = t("agentTokens.errFailed");
+    } finally {
+      creating = false;
+      render();
+    }
+  });
+
+  listEl?.addEventListener("click", async (e) => {
+    const target = e.target as HTMLElement;
+    const graceBtn = target.closest<HTMLButtonElement>("[data-at-grace]");
+    if (graceBtn && !graceBtn.disabled) {
+      const val = Number(graceBtn.dataset.atGrace) as AgentTokenGraceHours;
+      if (UI_GRACE_CHOICES.includes(val)) {
+        rotateGraceHours = val;
+        deps.fx.lockTick();
+        renderList();
+      }
+      return;
+    }
+    const actionBtn = target.closest<HTMLButtonElement>("[data-at-action]");
+    if (!actionBtn || actionBtn.disabled) return;
+    const action = actionBtn.dataset.atAction;
+    const id = actionBtn.dataset.tokenId ?? "";
+
+    if (action === "cancel-inline") {
+      rotatingId = null;
+      confirmingRevokeId = null;
+      deps.fx.lockTick();
+      renderList();
+      return;
+    }
+    if (action === "open-rotate") {
+      confirmingRevokeId = null;
+      rotatingId = rotatingId === id ? null : id;
+      rotateGraceHours = 24;
+      deps.fx.lockTick();
+      renderList();
+      return;
+    }
+    if (action === "open-revoke") {
+      rotatingId = null;
+      confirmingRevokeId = confirmingRevokeId === id ? null : id;
+      deps.fx.lockTick();
+      renderList();
+      return;
+    }
+    if (action === "confirm-rotate" && id) {
+      busyRowId = id;
+      statusError = null;
+      renderList();
+      try {
+        const res = await rotateAgentToken(id, rotateGraceHours);
+        tokens = tokens.map((item) => (item.id === res.record.id ? res.record : item));
+        rotatingId = null;
+        showSecretOnce(res.token, res.record.agent);
+        deps.fx.lockTick();
+      } catch {
+        statusError = t("agentTokens.errFailed");
+      } finally {
+        busyRowId = null;
+        render();
+      }
+      return;
+    }
+    if (action === "confirm-revoke" && id) {
+      busyRowId = id;
+      statusError = null;
+      renderList();
+      try {
+        const res = await revokeAgentToken(id);
+        tokens = tokens.map((item) => (item.id === res.record.id ? res.record : item));
+        confirmingRevokeId = null;
+        deps.fx.lockTick();
+      } catch {
+        statusError = t("agentTokens.errFailed");
+      } finally {
+        busyRowId = null;
+        render();
+      }
+      return;
+    }
+    if (action === "delete" && id) {
+      busyRowId = id;
+      statusError = null;
+      renderList();
+      try {
+        await deleteAgentToken(id);
+        tokens = tokens.filter((item) => item.id !== id);
+        deps.fx.lockTick();
+      } catch {
+        statusError = t("agentTokens.errFailed");
+      } finally {
+        busyRowId = null;
+        render();
+      }
+    }
+  });
+
+  listEl?.addEventListener("keydown", (e) => {
+    const graceSeg = (e.target as HTMLElement).closest<HTMLElement>(".at-grace-seg");
+    if (!graceSeg) return;
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const opts = [...graceSeg.querySelectorAll<HTMLButtonElement>("[data-at-grace]")];
+    if (!opts.length) return;
+    const at = Math.max(0, opts.findIndex((o) => o.getAttribute("aria-checked") === "true"));
+    const next = opts[(at + step + opts.length) % opts.length]!;
+    rotateGraceHours = Number(next.dataset.atGrace) as AgentTokenGraceHours;
+    deps.fx.lockTick();
+    renderList();
+    listEl.querySelector<HTMLButtonElement>(`.at-grace-seg [data-at-grace="${rotateGraceHours}"]`)?.focus();
+  });
+
+  legacyToggle?.addEventListener("click", () => {
+    if (policyBusy || readOnly || deps.isDemo() || legacyForcedByEnv || legacyDisabledByEnv) return;
+    if (policy.allowLegacyShared) {
+      if (activeTokenCount() === 0) {
+        confirmingLegacyOff = !confirmingLegacyOff;
+        deps.fx.lockTick();
+        render();
+        return;
+      }
+      void commitLegacyToggle(false);
+    } else {
+      void commitLegacyToggle(true);
+    }
+  });
+
+  legacyConfirmYes?.addEventListener("click", () => {
+    void commitLegacyToggle(false);
+  });
+
+  legacyConfirmNo?.addEventListener("click", () => {
+    confirmingLegacyOff = false;
+    deps.fx.lockTick();
+    render();
+  });
+
+  panel?.addEventListener("toggle", () => {
+    if (panel.open) {
+      void syncFromServer();
+    } else {
+      clearSecret();
+      confirmingLegacyOff = false;
+      rotatingId = null;
+      confirmingRevokeId = null;
+    }
+  });
+
+  window.addEventListener("pagehide", clearSecret);
+  document.addEventListener("swipedeck:locale", render);
+  render();
+
+  return {
+    syncFromServer,
+    render,
+    clearSecret,
+  };
+}
