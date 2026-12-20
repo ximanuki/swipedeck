@@ -372,8 +372,10 @@ export interface AnswerPick {
   q: number;
   dir?: Direction;
   more?: number;
-  /** Free-text answer for question `q` (multi-question cards; 1..ANSWER_COMMENT_MAX chars after trim). */
+  /** Free-text answer for question `q` (multi-question cards; 1..ANSWER_COMMENT_MAX chars after trim, or empty when attachmentIds is non-empty). */
   comment?: string;
+  /** Uploaded attachment IDs for a per-question comment answer (`comment !== undefined`, max 6, 32-hex each). */
+  attachmentIds?: string[];
   /**
    * Several options of question `q` in one answer: indices into the question's ORIGINAL options
    * (ChoiceOption.replyIndex), 1..MULTI_PICK_MAX, unique. Exactly one of dir / more / comment / options.
@@ -580,6 +582,8 @@ export interface HistorySnapshotQuestion {
   ask: string;
   options?: HistorySnapshotOption[];
   answer?: string;
+  /** Path-free attachment metadata attached to this question's comment answer. */
+  attachments?: ChatAttachment[];
 }
 
 /** Safe http(s) link captured in a history card snapshot. */

@@ -14,7 +14,7 @@ import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
 import { $ } from "../dom";
 import { icon } from "../icons";
 import { renderHistoryMedia } from "../history-media";
-import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
+import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, localizeHistorySummary, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
 export { closeHistoryTextPreview };
 import { hideSheet, onSheetHidden, registerSheet, showSheet } from "./base";
 import { SHEET_PULL_END_EVENT } from "./mobile";
@@ -106,7 +106,7 @@ export function historyRow(
     pill.textContent = t(r.onSelect === "done" ? "history.handling.recordOnlyDone" : "history.handling.recordOnly");
     sum.append(" ", pill);
   }
-  sum.append(document.createTextNode(` ${r.summary}`));
+  sum.append(document.createTextNode(` ${localizeHistorySummary(r.summary)}`));
 
   main.append(head, title, sum);
   if (r.codexReceipt) main.append(receiptView(r.codexReceipt));

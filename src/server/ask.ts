@@ -203,29 +203,115 @@ export function parseLayers(context: string | undefined, firstPrompt: string): C
 
 /** `detail` labels of the comparison fields, Japanese and English. */
 const COMPARE_SEGMENTS: ReadonlyArray<readonly [keyof CompareFields, RegExp]> = [
-  ["change", /^(?:変わること|何が変わるか|change)\s*[:：]\s*(.+)$/i],
-  ["pros", /^(?:よい点|良い点|pros?)\s*[:：]\s*(.+)$/i],
-  ["cons", /^(?:悪い点|注意点|cons?)\s*[:：]\s*(.+)$/i],
-  ["effort", /^(?:手間|effort)\s*[:：]\s*(.+)$/i],
+  ["change", /^(?:変わること|変わる|何が変わるか|change)\s*[:：]\s*(.*)$/i],
+  ["pros", /^(?:よい点|良い点|pros?)\s*[:：]\s*(.*)$/i],
+  ["cons", /^(?:悪い点|注意点|cons?)\s*[:：]\s*(.*)$/i],
+  ["effort", /^(?:手間|effort)\s*[:：]\s*(.*)$/i],
 ];
 
-const EFFECT_SEGMENT = /^(?:起きること|effect)\s*[:：]\s*(.+)$/i;
+const EFFECT_SEGMENT = /^(?:起きること|effect)\s*[:：]\s*(.*)$/i;
 
 const CONTROL_DIRECTIVE_SEG = /^(?:自動完了|auto-done|起こさない|no-wake)$/i;
 
 /**
- * ／ and newlines always separate segments; an ASCII " / " only does when a known label follows it,
- * or right after/before a control directive (起こさない / no-wake / 自動完了 / auto-done).
- * No `\s*` around the separators (segments are trimmed instead): that backtracks quadratically on long runs of spaces.
+ * Matches a known option-detail segment label at the start of the remaining text (after a `/` or `／`
+ * separator). Checking for a known label prevents fullwidth `／` inside prose or parenthetical notes
+ * (e.g. `（コメント／分からんは即時）`, `長寿チャット／手順書短縮`) from splitting a field mid-sentence
+ * and leaking fragments into `effect`.
  */
-const SEGMENT_BREAK =
-  /／|\n|(?<=\s)\/(?=\s+(?:変わること|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること|change|pros?|cons?|effort|effect|あなた|you|bot|agent|戻せる|reversible|戻せない|irreversible|自動完了|auto-done|起こさない|no-wake)(?:$|\s|[:：／/（(]))|(?<=(?:^|／|\n|\/)\s*(?:自動完了|auto-done|起こさない|no-wake))\s+\/(?=\s)/i;
+const KNOWN_SEGMENT_START =
+  /^(?:(?:変わること|変わる|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること|あなた|bot|agent|change|pros?|cons?|effort|effect|you)\s*[:：]|(?:戻せない|戻せる|irreversible|reversible|自動完了|起こさない|auto-done|no-wake)(?:\s*$|\s*\n|\s*[（(:：]|\s*／|\s+\/))/i;
 
+const OPEN_TO_CLOSE: Record<string, string> = {
+  "(": ")",
+  "（": "）",
+  "「": "」",
+  "『": "』",
+  "[": "]",
+  "【": "】",
+  "［": "］",
+};
+const CLOSE_TO_OPEN: Record<string, string> = {
+  ")": "(",
+  "）": "（",
+  "」": "「",
+  "』": "『",
+  "]": "[",
+  "】": "【",
+  "］": "［",
+};
+
+const isInlineSpace = (c: string): boolean => c === " " || c === "\u3000";
+
+/**
+ * Splits a single line of an option's `detail` into segments in O(N) time without regex backtracking.
+ * Operating per line prevents an unclosed bracket on one line from pairing with a closing bracket on
+ * the next line (which would otherwise underflow depth and suppress later field / hold markers).
+ */
+function splitDetailLine(line: string, out: string[]): void {
+  const n = line.length;
+  if (!n) return;
+
+  // Mark balanced bracket/parenthesis pairs on this line only so unmatched openers never suppress breaks.
+  const paired = new Uint8Array(n);
+  const stacks: Record<string, number[]> = { "(": [], "（": [], "「": [], "『": [], "[": [], "【": [], "［": [] };
+  for (let i = 0; i < n; i++) {
+    const ch = line[i]!;
+    if (OPEN_TO_CLOSE[ch]) {
+      stacks[ch]!.push(i);
+    } else if (CLOSE_TO_OPEN[ch]) {
+      const openIdx = stacks[CLOSE_TO_OPEN[ch]!]!.pop();
+      if (openIdx !== undefined) {
+        paired[openIdx] = 1;
+        paired[i] = 1;
+      }
+    }
+  }
+
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < n; i++) {
+    const ch = line[i]!;
+    if (paired[i]) {
+      if (OPEN_TO_CLOSE[ch]) depth++;
+      else depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth !== 0) continue;
+    const isFullSlash = ch === "／";
+    const isAsciiSlash =
+      ch === "/" && i > start && isInlineSpace(line[i - 1]!) && i + 1 < n && isInlineSpace(line[i + 1]!);
+    if (!isFullSlash && !isAsciiSlash) continue;
+    // Skip ASCII and ideographic spaces after the slash and check whether a known segment label follows
+    // (or the preceding segment itself is a standalone control directive like `自動完了` / `no-wake`).
+    let j = i + 1;
+    while (j < n && isInlineSpace(line[j]!)) j++;
+    const seg = line.slice(start, i).trim();
+    if (j < n && (KNOWN_SEGMENT_START.test(line.slice(j)) || CONTROL_DIRECTIVE_SEG.test(seg))) {
+      if (seg) out.push(seg);
+      start = j;
+      i = j - 1;
+    }
+  }
+  const tail = line.slice(start).trim();
+  if (tail) out.push(tail);
+}
+
+/**
+ * Splits an option's `detail` into segments in O(N) time without regex backtracking:
+ * - Newlines always separate segments (each line is bracket-matched independently).
+ * - Fullwidth `／` and whitespace-bounded ASCII ` / ` separate segments ONLY when outside balanced
+ *   parentheses/brackets (`()`, `（）`, `「」`, `『』`, `[]`, `【】`, `［］`) AND followed by a known field label.
+ * - Raw tabs are normalized to spaces so pre-wrap option rows never jump to tab stops.
+ */
 function detailSegments(detail: string | undefined): string[] {
-  return String(detail ?? "")
-    .split(SEGMENT_BREAK)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const raw = String(detail ?? "").replace(/\r\n?/g, "\n").replace(/\t+/g, " ");
+  if (!raw.trim()) return [];
+  const out: string[] = [];
+  for (const line of raw.split("\n")) {
+    if (line.trim()) splitDetailLine(line, out);
+  }
+  return out;
 }
 
 /**
@@ -269,10 +355,10 @@ export function parsePlainOption(detail: string | undefined): PlainOption {
     if (field) {
       // A repeated label (or 悪い点 next to 注意点) adds to the cell: no line of the asker's is dropped.
       const value = seg.match(field[1])![1]!.trim();
-      plain[field[0]] = plain[field[0]] ? `${plain[field[0]]} / ${value}` : value;
+      if (value) plain[field[0]] = plain[field[0]] ? `${plain[field[0]]} / ${value}` : value;
       continue;
     }
-    let m = seg.match(/^(?:戻せない|irreversible)\s*(?:[（(](.+?)[)）]|[:：]\s*(.+))?$/i);
+    let m = seg.match(/^(?:戻せない|irreversible)\s*(?:[（(](.+)[)）]|[:：]\s*(.*))?$/i);
     if (m) {
       plain.reversible = "no";
       const why = (m[1] ?? m[2] ?? "").trim();
@@ -292,18 +378,25 @@ export function parsePlainOption(detail: string | undefined): PlainOption {
       plain.wake = "none";
       continue;
     }
-    m = seg.match(/^(?:あなた|you)\s*[:：]\s*(.+)$/i);
+    m = seg.match(/^(?:あなた|you)\s*[:：]\s*(.*)$/i);
     if (m) {
-      plain.youDo = m[1]!.trim();
+      const v = m[1]!.trim();
+      if (v) plain.youDo = v;
       continue;
     }
-    m = seg.match(/^(?:bot|agent)\s*[:：]\s*(.+)$/i);
+    m = seg.match(/^(?:bot|agent)\s*[:：]\s*(.*)$/i);
     if (m) {
-      plain.botDoes = m[1]!.trim();
+      const v = m[1]!.trim();
+      if (v) plain.botDoes = v;
       continue;
     }
     m = seg.match(EFFECT_SEGMENT);
-    effect.push((m ? m[1]! : seg).trim());
+    if (m) {
+      const v = m[1]!.trim();
+      if (v) effect.push(v);
+      continue;
+    }
+    effect.push(seg.trim());
   }
   if (effect.length) plain.effect = effect.join(" ");
   return plain;

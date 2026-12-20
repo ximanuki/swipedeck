@@ -627,4 +627,171 @@ describe("compare table moved from card surface to 原文 sheet", () => {
       else (globalThis as Record<string, unknown>).MutationObserver = origMO;
     }
   });
+
+  test("Item #501: parsePlainOption keeps fullwidth ／ inside prose & nested parens, normalizes tabs, ignores blank labels, and renders 4-question 原文 tables faithfully", () => {
+    // Q2: fullwidth ／ inside parentheses must stay intact inside change and never leak into effect.
+    const q2Opt1 = parsePlainOption(
+      "変わること: 連続スワイプを 15 秒まとめて 1 回で届ける（コメント／分からんは即時） ／ よい点: 起動回数を大きく減らせる ／ 悪い点: 最後のスワイプから最大 15 秒待つ ／ 手間: 初回設定のみ",
+    );
+    expect(q2Opt1).toEqual({
+      reversible: "unknown",
+      change: "連続スワイプを 15 秒まとめて 1 回で届ける（コメント／分からんは即時）",
+      pros: "起動回数を大きく減らせる",
+      cons: "最後のスワイプから最大 15 秒待つ",
+      effort: "初回設定のみ",
+    });
+
+    // Q4: deeply nested parentheses with multiple fullwidth ／ stay intact.
+    const q4Opt1 = parsePlainOption(
+      "変わること: 長寿チャット切替（上限到達／話題切替（自動／手動））と手順書短縮・返却最小化を先に進める ／ よい点: 削減効果が一番大きくすぐ効く ／ 悪い点: 他施策は後回しになる ／ 手間: なし（承認後に自動着手）",
+    );
+    expect(q4Opt1).toEqual({
+      reversible: "unknown",
+      change: "長寿チャット切替（上限到達／話題切替（自動／手動））と手順書短縮・返却最小化を先に進める",
+      pros: "削減効果が一番大きくすぐ効く",
+      cons: "他施策は後回しになる",
+      effort: "なし（承認後に自動着手）",
+    });
+
+    // Bare fullwidth ／ not followed by a known label, `変わる:` alias, blank field, raw tab, ASCII / before Bot/戻せる.
+    expect(
+      parsePlainOption("変わる:\t承認／却下を即処理 ／ よい点: 高速／低コスト ／ 悪い点:  ／ 手間: なし / Bot: 自動実行 / あなた: なし / 戻せる"),
+    ).toEqual({
+      reversible: "yes",
+      change: "承認／却下を即処理",
+      pros: "高速／低コスト",
+      effort: "なし",
+      botDoes: "自動実行",
+      youDo: "なし",
+    });
+
+    // Label-like text inside closed parentheses never splits, while unmatched opener does not block real splits.
+    expect(
+      parsePlainOption("変わること: 例（手間: なし／よい点: 速い）をそのまま表示 ／ 手間: 5 分"),
+    ).toEqual({
+      reversible: "unknown",
+      change: "例（手間: なし／よい点: 速い）をそのまま表示",
+      effort: "5 分",
+    });
+    expect(parsePlainOption("変わること: 未閉じ（注 ／ よい点: 安全")).toEqual({
+      reversible: "unknown",
+      change: "未閉じ（注",
+      pros: "安全",
+    });
+    expect(parsePlainOption("変わること: 設定／戻せるようにする ／ よい点: 安心")).toEqual({
+      reversible: "unknown",
+      change: "設定／戻せるようにする",
+      pros: "安心",
+    });
+
+    // L3 F-01: unclosed bracket on line 1 must never pair across newline or suppress 戻せない hold markers on line 2.
+    expect(
+      parsePlainOption("変わること: 本番DB移行（仮\nよい点: 高速） ／ 悪い点: ダウンタイムあり ／ 戻せない（旧テーブルを削除するため）"),
+    ).toEqual({
+      reversible: "no",
+      change: "本番DB移行（仮",
+      pros: "高速）",
+      cons: "ダウンタイムあり",
+      why: "旧テーブルを削除するため",
+    });
+    expect(parsePlainOption("変わること: A案 (暫定\n1) よい点: 速い ／ 悪い点: 遅い")).toEqual({
+      reversible: "unknown",
+      change: "A案 (暫定",
+      effect: "1) よい点: 速い",
+      cons: "遅い",
+    });
+
+    // L3 F-03: ideographic space \u3000 around ／ and / + 【】 / [] / ［］ balanced brackets.
+    expect(parsePlainOption("変わること: 設定更新／\u3000よい点: 高速 ／\u3000手間: なし")).toEqual({
+      reversible: "unknown",
+      change: "設定更新",
+      pros: "高速",
+      effort: "なし",
+    });
+    expect(parsePlainOption("変わること: 設定【手間: なし／よい点: 速い】を反映 ／ 手間: 5 分")).toEqual({
+      reversible: "unknown",
+      change: "設定【手間: なし／よい点: 速い】を反映",
+      effort: "5 分",
+    });
+    expect(parsePlainOption("Change: update [change: A / pros: B] / Effort: 5 min")).toEqual({
+      reversible: "unknown",
+      change: "update [change: A / pros: B]",
+      effort: "5 min",
+    });
+    expect(parsePlainOption("変わること: 表記［よい点: A／悪い点: B］を維持 ／ よい点: 正確")).toEqual({
+      reversible: "unknown",
+      change: "表記［よい点: A／悪い点: B］を維持",
+      pros: "正確",
+    });
+
+    // Full 4-question Item #489 sequence card rendered in 原文: zero truncated cells, zero leaked 起きる: fragments,
+    // and saved per-question comment + attachments show cleanly below ul.or-opts.
+    const seq4 = cardFor([
+      {
+        prompt: "「問題なし・完了にする」（ひとこと無し）のとき、AI を起こさず 0 トークンで閉じてよいですか?",
+        recommended: 0,
+        options: [
+          { label: "0 トークンで閉じる", detail: "変わること: ひとこと無しの完了承認は AI を起こさずそのまま完了にする ／ よい点: 1 件あたり数万トークン節約できる ／ 悪い点: AI の完了あいさつが出なくなる ／ 手間: なし（承認後に設計へ反映）" },
+          { label: "今まで通り AI を起こす", detail: "変わること: 完了承認でも AI が起動して返事をする ／ よい点: 完了ログがチャットに残る ／ 悪い点: 毎回トークンを消費する ／ 手間: なし" },
+        ],
+      },
+      {
+        prompt: "連続スワイプのまとめ配送（コメントや分からんは常に即時）、どう待ちますか?",
+        recommended: 0,
+        options: [
+          { label: "15 秒の無操作でまとめて送る", detail: "変わること: 連続スワイプを 15 秒まとめて 1 回で届ける（コメント／分からんは即時） ／ よい点: 起動回数を大きく減らせる ／ 悪い点: 最後のスワイプから最大 15 秒待つ ／ 手間: 初回設定のみ" },
+          { label: "5 秒だけ待ってまとめて送る", detail: "変わること: 5 秒以内の連続スワイプだけまとめる ／ よい点: 反応が速い ／ 悪い点: 読む時間が長いとまとまらない ／ 手間: なし" },
+          { label: "まとめず毎回すぐ送る", detail: "変わること: 今まで通り 1 件ずつ即座に送る ／ よい点: 待ち時間ゼロ ／ 悪い点: 連続承認のたびに AI が起きる ／ 手間: なし" },
+        ],
+      },
+      {
+        prompt: "比較表を「原文」へ移した今のカード面、さらに短い lite 表示を作りますか?",
+        recommended: 0,
+        options: [
+          { label: "今は作らず現行のままでいく", detail: "変わること: 現行のカード面のまま運用する ／ よい点: 実装・保守コストが増えない ／ 悪い点: 情報量が多いカードでは少し縦に長い ／ 手間: なし" },
+          { label: "設定で切替できる lite 表示を作る", detail: "変わること: タイトルと選択肢だけの短い表示を選べるようにする ／ よい点: 流し読みが速くなる ／ 悪い点: 切替 UI とテストが増える ／ 手間: なし" },
+          { label: "自動で短い表示に切り替える", detail: "変わること: 設問数が多いカードだけ自動で lite 表示にする ／ よい点: 設定不要で画面がすっきりする ／ 悪い点: カードごとに見た目が変わる ／ 手間: なし" },
+        ],
+      },
+      {
+        prompt: "一番効く「長寿チャット切替運用」と「手順書短縮・返却最小化」からすぐ着手してよいですか?",
+        recommended: 0,
+        options: [
+          { label: "この 2 つから着手する", detail: "変わること: 長寿チャット切替（上限到達／話題切替（自動／手動））と手順書短縮・返却最小化を先に進める ／ よい点: 削減効果が一番大きくすぐ効く ／ 悪い点: 他施策は後回しになる ／ 手間: なし（承認後に自動着手）" },
+          { label: "まず計測レポートだけ先に確認する", detail: "変わること: 実装前にトークン消費の内訳レポートだけ先に出す ／ よい点: 数値を見てから優先順位を決められる ／ 悪い点: 着手が 1 ターン遅れる ／ 手間: なし" },
+        ],
+      },
+    ]);
+    const ui = newCardUi();
+    seq4.layers.decide = "Compare 4 questions";
+    const attId = "a".repeat(32);
+    ui.picks[2] = { q: 2, comment: "画面スクショを見て調整したい", attachmentIds: [attId] };
+    ui.answerAttachments = [];
+    ui.answerAttachments[2] = [
+      { id: attId, name: "q3-note.png", mime: "image/png", kind: "image", size: 2048, url: `/api/comment/attachment/${attId}` },
+    ];
+    const body = document.createElement("div");
+    document.body.appendChild(body);
+    try {
+      renderOriginal(body, seq4, { ui: () => ui, choose: () => true });
+      const tables = [...body.querySelectorAll('[data-testid="option-compare"]')];
+      expect(tables).toHaveLength(4);
+      expect(tables[1]!.textContent).toContain("連続スワイプを 15 秒まとめて 1 回で届ける（コメント／分からんは即時）");
+      expect(tables[3]!.textContent).toContain("長寿チャット切替（上限到達／話題切替（自動／手動））と手順書短縮・返却最小化を先に進める");
+      const lists = [...body.querySelectorAll("ul.or-opts")];
+      expect(lists).toHaveLength(4);
+      for (const ul of lists) {
+        expect(ul.textContent).not.toContain("起きる:");
+      }
+      const savedBox = body.querySelector('[data-testid="orig-comment-answer-2"]');
+      expect(savedBox).not.toBeNull();
+      expect(savedBox!.textContent).toContain("画面スクショを見て調整したい");
+      expect((savedBox!.querySelector('[data-testid="orig-comment-attachments-2"] img') as HTMLImageElement | null)?.src).toBe(
+        `/api/comment/attachment/${attId}`,
+      );
+    } finally {
+      disconnectHorizontalEdgeFades(body);
+      body.remove();
+    }
+  });
 });

@@ -1602,7 +1602,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed", { Allow: "GET, HEAD" });
       if (!commentAttachments) return fail(404, "not_found", "unknown attachment id");
       const attId = path.slice("/api/inbox/attachments/".length);
-      return serveChatAttachment(attId, req, commentAttachments);
+      return serveChatAttachment(attId, req, commentAttachments, { cacheControl: "no-store" });
     }
     const m = /^\/api\/inbox\/asks\/([^/]+)(\/wait)?$/.exec(path);
     if (!m) return fail(404, "not_found", "unknown inbox route");

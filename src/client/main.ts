@@ -6,6 +6,7 @@
 import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, MediaAsset, SummaryActiveWork, SummaryResponse } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
+import type { ChatAttachment } from "../shared/agent-chat";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
 import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
@@ -174,7 +175,11 @@ function reloadSafe(): boolean {
       !!pick && !samePick(pick, listStepOptions(card, step)[0]?.pick))) return false;
     if (ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim()) return false;
     // Unsent multi-question progress: picked answers (incl. per-question comment answers) and drafts.
-    if (ui.picks.some((p) => !!p) || ui.answerDrafts?.some((d) => !!d?.note?.trim() || !!d?.draftNote?.trim())) return false;
+    if (
+      ui.picks.some((p) => !!p) ||
+      ui.answerDrafts?.some((d) => !!d?.note?.trim() || !!d?.draftNote?.trim()) ||
+      ui.answerAttachments?.some((a) => !!a?.length)
+    ) return false;
     // Unsent multi-select checks are owner input too (multi mode alone, with nothing checked, is not).
     if (ui.checked?.some((c) => !!c?.length)) return false;
   }
@@ -766,15 +771,24 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
  */
 function commentAnswersDraft(body: DecisionPayload): string {
   const comments = (body.answers ?? []).filter(isCommentPick);
-  if (comments.length === 0) return "";
-  if (comments.length === 1) return comments[0]!.comment.trim();
-  const total = body.answers?.length ?? comments.length;
-  return comments.map((c) => `${t("target.step", { step: c.q + 1, n: total })}: ${c.comment.trim()}`).join("\n\n");
+  const textOf = (c: AnswerPick & { comment: string }) =>
+    c.comment.trim() ||
+    (c.attachmentIds?.length
+      ? t(c.attachmentIds.length === 1 ? "card.answerCommentAttachOnlyOne" : "card.answerCommentAttachOnly", { n: c.attachmentIds.length })
+      : "");
+  const nonEmpty = comments.filter((c) => textOf(c).length > 0);
+  if (nonEmpty.length === 0) return "";
+  if (nonEmpty.length === 1) return textOf(nonEmpty[0]!);
+  const total = body.answers?.length ?? nonEmpty.length;
+  return nonEmpty.map((c) => `${t("target.step", { step: c.q + 1, n: total })}: ${textOf(c)}`).join("\n\n");
 }
 
 const drawer = new VoiceDrawer(
   drawerElements(),
-  (s) => (drawer.mode === "answer" ? submitAnswerComment(drawer.target, mergeNote(s.chips, s.text)) : submitComment(drawer.target, s.text, s.chips, s.attachmentIds)),
+  (s) =>
+    drawer.mode === "answer"
+      ? submitAnswerComment(drawer.target, mergeNote(s.chips, s.text), s.attachmentIds, s.attachments)
+      : submitComment(drawer.target, s.text, s.chips, s.attachmentIds),
   () => {},
   (noteText) => {
     // The memo belongs to the snapshotted card, never to whatever card is in view now.
@@ -820,18 +834,25 @@ function openAnswerComment(card: Card, step: number): void {
   ui.answerDrafts ??= [];
   const slot = (ui.answerDrafts[step] ??= { note: "" });
   slot.note = commentAnswerOf(ui, step)?.comment ?? "";
+  slot.attachments = ui.answerAttachments?.[step]?.length ? ui.answerAttachments[step]!.map((a) => ({ ...a })) : undefined;
   drawer.open(withQuestion(snapshotOf(card), card, step), slot, { answer: { final: completesAllWith(card, ui, step) }, staleSink: ui });
   setSheetAvatar(document.querySelector("#drawer > .dr-head"), card.botName);
 }
 
 /**
- * Saves the drawer's words as the answer to its snapshotted question, then moves to the next open
- * question, or sends every answer as one message (8 s undo) when this was the last one. Returns false
- * (drawer stays open, words intact, Send blocked with the notice) when the target went stale.
+ * Saves the drawer's words (and/or attachments) as the answer to its snapshotted question, then moves
+ * to the next open question, or sends every answer as one message (8 s undo) when this was the last one.
+ * Returns false (drawer stays open, words intact, Send blocked with the notice) when the target went stale.
  */
-function submitAnswerComment(target: TargetSnapshot | null, text: string): boolean {
+function submitAnswerComment(
+  target: TargetSnapshot | null,
+  text: string,
+  attachmentIds: string[] = [],
+  attachments: ChatAttachment[] = [],
+): boolean {
   const q = target?.question;
-  if (!target || !q || !text.trim()) return false;
+  const trimmed = text.trim();
+  if (!target || !q || (!trimmed && attachmentIds.length === 0)) return false;
   const status = statusOf(target);
   if (status !== "live") {
     drawer.setTargetStatus(status);
@@ -841,11 +862,17 @@ function submitAnswerComment(target: TargetSnapshot | null, text: string): boole
   const card = state.byId(target.cardId);
   if (!card || busy || card.questions.length !== q.total) return false;
   const ui = uiOf(card);
-  const pick: AnswerPick = { q: q.index, comment: text.trim() };
+  const pick: AnswerPick = {
+    q: q.index,
+    comment: trimmed,
+    ...(attachmentIds.length > 0 ? { attachmentIds: [...attachmentIds] } : {}),
+  };
   ui.armedMore = null;
   ui.picks[q.index] = pick;
   ui.picks.length = card.questions.length;
   ui.selected[q.index] = pick;
+  ui.answerAttachments ??= [];
+  ui.answerAttachments[q.index] = attachments.length > 0 ? attachments.map((a) => ({ ...a })) : undefined;
   if (ui.answerDrafts) ui.answerDrafts[q.index] = undefined;
   const next = nextUnansweredStep(card, ui, q.index);
   if (next === null) {
@@ -1388,6 +1415,7 @@ function pickAnswer(card: Card, pick: AnswerPick, flyDir: Direction, inFs: boole
     ui.picks[ui.step] = pick;
     ui.picks.length = card.questions.length;
     ui.selected[ui.step] = pick;
+    if (!isCommentPick(pick) && ui.answerAttachments) ui.answerAttachments[ui.step] = undefined;
     if (ui.step < card.questions.length - 1) {
       ui.step += 1;
       dragUi.snapBack(inFs, false);
@@ -2019,7 +2047,8 @@ function deepLinkBlocked(): boolean {
   const ui = card ? uiByCard.get(card.id) : undefined;
   if (!ui) return false;
   return !!(ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim() ||
-    ui.answerDrafts?.some((d) => d?.note?.trim() || d?.draftNote?.trim()));
+    ui.answerDrafts?.some((d) => d?.note?.trim() || d?.draftNote?.trim()) ||
+    ui.answerAttachments?.some((a) => !!a?.length));
 }
 
 const deepLinks = createDeepLinkRouter({

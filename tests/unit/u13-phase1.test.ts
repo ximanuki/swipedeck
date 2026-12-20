@@ -415,6 +415,39 @@ describe("U13-2: Inbox record_only, ASCII / stripping, safety guards & Orca hone
     expect(parsePlainOption(trailingAscii)).toMatchObject({ wake: "none", onSelect: "done", effect: "確認済みとして閉じる" });
     expect(stripControlDirectives(trailingAscii)).toBe("確認済みとして閉じる");
 
+    // Combined PR #40 balanced-bracket scanner + PR #41 control directives:
+    // nested `（コメント／分からんは即時）` must NOT split mid-parenthesis while trailing directives still parse & strip.
+    const nestedDone = "変わること: 記録のみで閉じる（コメント／分からんは即時） ／ 自動完了";
+    expect(parsePlainOption(nestedDone)).toMatchObject({
+      change: "記録のみで閉じる（コメント／分からんは即時）",
+      wake: "none",
+      onSelect: "done",
+    });
+    expect(parsePlainOption(nestedDone).effect).toBeUndefined();
+    expect(stripControlDirectives(nestedDone)).toBe("変わること: 記録のみで閉じる（コメント／分からんは即時）");
+
+    const nestedNoWake = "変わること: 記録のみ残す（コメント／分からんは即時） ／ 起こさない";
+    expect(parsePlainOption(nestedNoWake)).toMatchObject({
+      change: "記録のみ残す（コメント／分からんは即時）",
+      wake: "none",
+    });
+    expect(parsePlainOption(nestedNoWake).onSelect).toBeUndefined();
+    expect(parsePlainOption(nestedNoWake).effect).toBeUndefined();
+    expect(stripControlDirectives(nestedNoWake)).toBe("変わること: 記録のみ残す（コメント／分からんは即時）");
+
+    const nestedAsciiDone = "変わること: 記録のみで閉じる（コメント／分からんは即時） / auto-done";
+    expect(parsePlainOption(nestedAsciiDone)).toMatchObject({
+      change: "記録のみで閉じる（コメント／分からんは即時）",
+      wake: "none",
+      onSelect: "done",
+    });
+    expect(parsePlainOption(nestedAsciiDone).effect).toBeUndefined();
+    expect(stripControlDirectives(nestedAsciiDone)).toBe("変わること: 記録のみで閉じる（コメント／分からんは即時）");
+
+    // Leading standalone control directive before unlabelled prose also splits cleanly
+    expect(parsePlainOption("auto-done / Confirm only")).toMatchObject({ wake: "none", onSelect: "done", effect: "Confirm only" });
+    expect(stripControlDirectives("auto-done / Confirm only")).toBe("Confirm only");
+
     // buildQuestionCard never leaks raw control directives into opt.detail
     const qCard = buildQuestionCard({
       prompt: "確認",

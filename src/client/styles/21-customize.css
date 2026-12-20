@@ -65,7 +65,8 @@ html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked)
   box-shadow: inset 0 0 0 1px var(--personal-selection);
 }
 html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked)
-  :is(.opt-label,.opt-rec,.opt-wake,.opt-radio,.opt-line,.opt-k,.opt-rev,.opt-symbol,.line-icon) { color: var(--personal-selection-ink); }
+  :is(.opt-label,.opt-rec,.opt-wake,.opt-radio,.opt-line,.opt-k,.opt-rev,.opt-symbol,.line-icon,.oc-icon,.oc-preview,.oc-edit) { color: var(--personal-selection-ink); }
+html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked) .oc-edit { text-decoration-color: currentColor; }
 html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked) .opt-rec { background: transparent; }
 html body[data-own-selection] .app .card .opts .opt.multi.is-checked .opt-check {
   background: var(--personal-selection-ink); border-color: var(--personal-selection-ink);

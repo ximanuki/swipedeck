@@ -218,16 +218,17 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 .arena-msg[data-over][hidden] {
   display: none;
 }
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-tone="error"],
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-tone="ok"],
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-receipt],
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-over] {
+html[data-design="eight"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
+html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]) {
   border-radius: 0;
   corner-shape: round;
 }
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-receipt]:not([hidden]) {
+html[data-design="eight"] .arena-msg[data-receipt]:not([hidden]),
+html[data-design="terminal"] .arena-msg[data-receipt]:not([hidden]) {
   background: var(--sheet-bg, var(--card));
   opacity: 1;
+  border-radius: 0;
+  corner-shape: round;
 }
 
 .queue-zero {

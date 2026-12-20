@@ -462,7 +462,7 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
         mime: "image/png",
         kind: "image",
         size: img.size,
-        url: `/api/comment/attachment/${img.id}`,
+        url: `/api/inbox/attachments/${img.id}`,
       });
       // Zero local filesystem paths in Inbox payload
       expect(JSON.stringify(poll)).not.toContain(dir);
@@ -471,18 +471,24 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       // External agent can download attachment bytes via Bearer-protected /api/inbox/attachments/:id
       const unauthDl = await h.getRaw(`/api/inbox/attachments/${jsonFile.id}`);
       expect(unauthDl.status).toBe(401);
+      const wrongBearerDl = await h.getRaw(`/api/inbox/attachments/${jsonFile.id}`, {
+        authorization: "Bearer wrong-token",
+      });
+      expect(wrongBearerDl.status).toBe(401);
       const authDl = await h.getRaw(`/api/inbox/attachments/${jsonFile.id}`, {
         authorization: `Bearer ${INBOX_TOKEN}`,
       });
       expect(authDl.status).toBe(200);
       expect(authDl.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(authDl.headers.get("cache-control")).toBe("no-store");
       expect(await authDl.text()).toBe('{"accent":"#225CA8"}');
 
-      // History detail for inbox ask includes the attachments with zero paths
+      // History detail for inbox ask includes the attachments with same-origin browser URLs and zero paths
       const detailRes = await h.getRaw(`/api/history/inbox:${ask.id}`);
       expect(detailRes.status).toBe(200);
       const detail = (await detailRes.json()) as HistoryDetailResponse;
       expect(detail.snapshot?.attachments?.map((a) => a.id)).toEqual([img.id, jsonFile.id]);
+      expect(detail.snapshot?.attachments?.[0]?.url).toBe(`/api/comment/attachment/${img.id}`);
       expect(JSON.stringify(detail)).not.toContain(dir);
     } finally {
       h.app.inbox?.dispose();

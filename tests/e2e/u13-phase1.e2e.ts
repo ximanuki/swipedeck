@@ -317,6 +317,10 @@ try {
   // 8-Bit & Terminal 0px corners on badges/pills
   for (const design of ["eight", "terminal"] as const) {
     await page.evaluate((d) => document.documentElement.setAttribute("data-design", d), design);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="history-detail-handling-pill"]');
+      return !!el && el.getAnimations().length === 0;
+    });
     const radius = await hdPill.evaluate((el) => getComputedStyle(el).borderRadius);
     assert.equal(radius, "0px", `${design} hd-handling-badge must be 0px`);
   }
@@ -341,6 +345,12 @@ try {
   await assertReceiptUnoccluded(page, "412x915 Dark JA (no sheet)");
   for (const design of ["eight", "terminal"] as const) {
     await page.evaluate((d) => document.documentElement.setAttribute("data-design", d), design);
+    await page.waitForFunction(() => {
+      const el = document.getElementById("arenaMsg");
+      if (!el) return false;
+      void getComputedStyle(el).borderRadius;
+      return el.getAnimations().length === 0;
+    });
     await assertReceiptUnoccluded(page, `412x915 ${design} JA (no sheet)`);
     assert.equal(await page.locator("#arenaMsg").evaluate((el) => getComputedStyle(el).borderRadius), "0px", `${design} receipt must have 0px corners`);
   }

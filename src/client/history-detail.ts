@@ -23,7 +23,7 @@ import { PlainTextPreviewController, renderBubbleAttachments, type BubbleAttachm
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
 import { receiptView } from "./codex-receipt";
 import { $ } from "./dom";
-import { t } from "./i18n";
+import { getLocale, t } from "./i18n";
 import { icon } from "./icons";
 import { renderMarkdownBlock, renderMarkdownInline } from "./markdown";
 import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
@@ -35,6 +35,17 @@ const KIND_KEY: Record<HistoryKind, string> = {
   comment: "history.kind.comment",
   cancelled: "history.kind.cancelled",
 };
+
+/** Localizes server-stored Japanese comment/attachment summary tokens for the active UI locale. */
+export function localizeHistorySummary(raw: string): string {
+  if (!raw || getLocale() === "ja") return raw;
+  return raw
+    .replace(/添付ファイル\s*(\d+)\s*件を送信しました/g, (_, n: string) =>
+      t(Number(n) === 1 ? "history.attachmentOnlySentOne" : "history.attachmentOnlySent", { n }),
+    )
+    .replace(/\[コメント\]/g, () => t("history.commentTag"))
+    .replace(/\(添付(\d+)件\)/g, (_, n: string) => t("history.attachCountParen", { n }));
+}
 
 /** Full local timestamp for detail view: "YYYY/M/D HH:MM". */
 export function formatAnsweredAtDetail(ms: number): string {
@@ -177,7 +188,7 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
 
   const answerText = document.createElement("p");
   answerText.className = "hd-answer-text";
-  answerText.textContent = record.summary || t(KIND_KEY[record.kind]);
+  answerText.textContent = record.summary ? localizeHistorySummary(record.summary) : t(KIND_KEY[record.kind]);
   answerSec.appendChild(answerText);
 
   const note = snapshot?.note?.trim();
@@ -189,25 +200,30 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
     noteLabel.textContent = t("history.detail.note");
     const noteBody = document.createElement("p");
     noteBody.className = "hd-answer-note-body";
-    noteBody.textContent = note;
+    noteBody.textContent = localizeHistorySummary(note);
     noteBox.append(noteLabel, noteBody);
     answerSec.appendChild(noteBox);
   }
   if (record.codexReceipt) answerSec.appendChild(receiptView(record.codexReceipt));
+  const hasPerQuestionAttachments =
+    status === "ready" &&
+    detailSource !== "summary-only" &&
+    Array.isArray(snapshot?.questions) &&
+    snapshot.questions.some((q) => Array.isArray(q.attachments) && q.attachments.length > 0);
+  const attHandlers: BubbleAttachmentHandlers = state.attachmentHandlers ?? {
+    onOpenMedia: () => {},
+    onOpenText: () => {},
+  };
   const attachments: ChatAttachment[] = snapshot?.attachments?.length
     ? snapshot.attachments
     : record.attachments?.length
       ? record.attachments
       : [];
-  if (attachments.length > 0) {
+  if (attachments.length > 0 && !hasPerQuestionAttachments) {
     const attBox = document.createElement("div");
     attBox.className = "hd-attachments";
     attBox.setAttribute("data-testid", "history-detail-attachments");
-    const handlers: BubbleAttachmentHandlers = state.attachmentHandlers ?? {
-      onOpenMedia: () => {},
-      onOpenText: () => {},
-    };
-    attBox.appendChild(renderBubbleAttachments(attachments, handlers));
+    attBox.appendChild(renderBubbleAttachments(attachments, attHandlers));
     answerSec.appendChild(attBox);
   }
   container.appendChild(answerSec);
@@ -303,8 +319,15 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
           const tag = document.createElement("span");
           tag.className = "hd-q-answer-label";
           tag.textContent = t("history.detail.answerLabel");
-          ansLine.append(tag, document.createTextNode(q.answer));
+          ansLine.append(tag, document.createTextNode(localizeHistorySummary(q.answer)));
           block.appendChild(ansLine);
+        }
+        if (q.attachments?.length) {
+          const qAttBox = document.createElement("div");
+          qAttBox.className = "hd-attachments hd-q-attachments";
+          qAttBox.setAttribute("data-testid", `history-detail-q-attachments-${idx}`);
+          qAttBox.appendChild(renderBubbleAttachments(q.attachments, attHandlers));
+          block.appendChild(qAttBox);
         }
         qSec.appendChild(block);
       });
