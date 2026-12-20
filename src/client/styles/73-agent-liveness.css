@@ -163,9 +163,9 @@ body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-wor
 
 #agentDialog .thread-liveness-text {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Keep the time readable when longer English labels meet the fixed-width retro fonts. */
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 /* Narrow viewports (<= 380px, e.g. 360x640): reclaim ~20px in header so full idle timestamps

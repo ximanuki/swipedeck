@@ -1,6 +1,26 @@
 // Pure agent liveness classification & relative activity formatting shared by Bun server and browser client.
 // Keep this file free of Node / DOM imports so both sides apply the exact same threshold and rules.
 
+import type { BotStatus } from "./types";
+
+export type AgentActivity = Partial<Pick<BotStatus,
+  "lastActiveAt" | "liveness" | "paused" | "selfWorking" | "workerCount" | "inProgress" | "led"
+>>;
+
+/** A live turn or worker takes precedence over the age of the last recorded event. */
+export function isAgentWorking(bot: AgentActivity | null | undefined): boolean {
+  return !!bot && !bot.paused && (bot.selfWorking === true || (bot.workerCount ?? 0) > 0 ||
+    (bot.inProgress ?? 0) > 0 || bot.led === "in-progress");
+}
+
+export function latestActivityAt(...times: (number | undefined)[]): number | undefined {
+  let latest = 0;
+  for (const at of times) {
+    if (typeof at === "number" && Number.isFinite(at) && at > latest) latest = at;
+  }
+  return latest || undefined;
+}
+
 /**
  * Duration (in ms) after an agent's last recorded activity during which it is classified as
  * "active" (recently active). Beyond this threshold, it is classified as "idle" (no recent activity).

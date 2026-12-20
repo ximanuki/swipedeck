@@ -3,10 +3,13 @@
 
 import {
   classifyAgentLiveness,
+  isAgentWorking,
+  latestActivityAt,
   describeRelativeActivity,
+  type AgentActivity,
   type AgentLiveness,
 } from "../shared/agent-liveness";
-import type { BotStatus } from "../shared/types";
+import type { AgentThread } from "../shared/agent-chat";
 import { t } from "./i18n";
 
 /**
@@ -40,11 +43,12 @@ export interface FormattedAgentLiveness {
 }
 
 export function formatAgentLiveness(
-  bot: Pick<BotStatus, "lastActiveAt" | "liveness"> | null | undefined,
+  bot: AgentActivity | null | undefined,
   clockOffsetMs = 0,
   localNow: number = Date.now(),
 ): FormattedAgentLiveness | null {
   if (!bot) return null;
+  if (isAgentWorking(bot)) return { liveness: "active", text: t("liveness.working") };
   const now = livenessReferenceNow(clockOffsetMs, localNow);
   const hasTs = typeof bot.lastActiveAt === "number" && Number.isFinite(bot.lastActiveAt) && bot.lastActiveAt > 0;
   // Always re-evaluate against current reference time when `lastActiveAt` is present so an open
@@ -62,4 +66,24 @@ export function formatAgentLiveness(
     liveness,
     text: liveness === "active" ? t("liveness.active") : t("liveness.idle"),
   };
+}
+
+export function formatThreadLiveness(
+  bot: AgentActivity | undefined,
+  thread: AgentThread | undefined,
+  clockOffsetMs = 0,
+  localNow = Date.now(),
+): FormattedAgentLiveness | null {
+  // An owner can queue a message to a disconnected Inbox. That is not an agent heartbeat.
+  if (!thread || (!thread.recent && !thread.working && !thread.lastActiveAt &&
+    thread.channels.length > 0 && thread.channels.every((ch) => ch.source === "inbox"))) {
+    return formatAgentLiveness(bot, clockOffsetMs, localNow);
+  }
+  const selected = thread.channels.find((ch) => ch.key === thread.selected);
+  const working = thread.working || (selected?.state === "open" && selected.working);
+  let lastActiveAt = latestActivityAt(bot?.lastActiveAt, thread.lastActiveAt, selected?.lastActivityAt, thread.recent?.at);
+  for (const message of thread.messages) {
+    lastActiveAt = latestActivityAt(lastActiveAt, message.at, message.arrivedAt);
+  }
+  return formatAgentLiveness({ ...bot, lastActiveAt, selfWorking: bot?.selfWorking || working }, clockOffsetMs, localNow);
 }

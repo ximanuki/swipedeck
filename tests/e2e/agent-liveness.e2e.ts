@@ -201,6 +201,8 @@ async function auditSurface(page: Page, theme: { id: string; sharp?: boolean }, 
       const liveText = document.getElementById("agentLivenessText")!;
       const liveDot = live.querySelector<HTMLElement>(".thread-liveness-dot")!;
       if (live.hidden) failures.push("agentLiveness hidden in open dialog");
+      const tap = getComputedStyle(liveText).getPropertyValue("-webkit-tap-highlight-color");
+      if (tap !== "rgba(0, 0, 0, 0)" && tap !== "transparent") failures.push("header tap highlight " + tap);
       const bg = effectiveBg(liveText);
       const fg = composite(parseColor(getComputedStyle(liveText).color), bg);
       const textRatio = contrastRgb(fg, bg);
@@ -215,7 +217,7 @@ async function auditSurface(page: Page, theme: { id: string; sharp?: boolean }, 
         if (br > 0) failures.push(`thread-liveness-dot borderRadius ${br} > 0 on sharp theme`);
       }
       const txt = liveText.textContent ?? "";
-      if (/\b(active|idle|queued|received)\b/i.test(txt)) {
+      if (/\b(active|idle|queued|received)\b/i.test(txt.replace(/^Last active: /, ""))) {
         failures.push(`raw internal token leaked in agentLivenessText: ${txt}`);
       }
       if (liveText.scrollWidth > liveText.clientWidth + 1) {
@@ -260,7 +262,92 @@ async function auditSurface(page: Page, theme: { id: string; sharp?: boolean }, 
   assert.deepEqual(result, [], `Theme ${theme.id} (${label}) audit failures: ${result.join("; ")}`);
 }
 
+// #519: stale Inbox timestamps must not hide an Orca turn, including work outside SwipeDeck.
+async function verifyOrcaLiveness() {
+  const now = Date.parse("2026-12-19T15:23:00+09:00");
+  const at = now - 5 * 60_000;
+  const bots = ["Muse", "BuildBot", "Grok Bot"];
+  let sideWorking = false;
+  const { app, server } = startServer({
+    host: "127.0.0.1", port: 0, liveEnabled: true, providers: "all", demoMode: false, demoShareEnabled: false,
+    allowedHosts: ["127.0.0.1"], publicUrl: null, inboxToken: secret, inboxStorePath: null, historyStorePath: null,
+    lexiconPath: null, agentActivityPath: null, agentActivityNow: () => now, chatCacheTtlMs: 0,
+    railPrefsPath: join(dataDir, "rail-prefs.json"), botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+    runner: async (args) => {
+      const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+      switch (args.slice(0, 2).join(" ")) {
+        case "bot list": return ok({ bots: bots.map((name) => ({ id: name, name })) });
+        case "worktree ps": return ok({ worktrees: [
+          { bot: "Muse", botHome: true, agents: [{ state: "working" }] },
+          { bot: "BuildBot", botHome: false, agents: [{ state: "working", taskTitle: "Review" }] },
+        ] });
+        case "bot item": case "bot work": return ok({ items: [] });
+        case "bot chats": return ok({ chats: [
+          { id: "home", home: true, title: "Home", lastAsked: "Check the draft", lastActivityAt: at },
+          { id: "side", title: "Side", working: sideWorking, lastActivityAt: at },
+        ] });
+        default: throw Error("Unexpected fixture command");
+      }
+    },
+  });
+  try {
+    for (const bot of bots) app.agentActivity.touch(bot, now - 6 * 86_400_000);
+    for (const [width, height] of [[1440, 900], [390, 844], [412, 915]] as const) {
+      for (const locale of ["ja-JP", "en-US"]) {
+        for (const theme of ALL_THEMES.filter((t) => ["standard-dark", "standard-light", "eight", "terminal"].includes(t.id))) {
+          sideWorking = false;
+          const mobile = width < 900;
+          const page = await browser.newPage({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile,
+            locale, serviceWorkers: "block", reducedMotion: "reduce", timezoneId: "Asia/Tokyo" });
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.setDefaultTimeout(8000);
+          const hit = (selector: string) => mobile ? page.tap(selector) : page.click(selector);
+          const check = async (working: boolean) => {
+            const expected = locale === "ja-JP" ? (working ? "作業中" : "最終活動: 5分前")
+              : (working ? "Working" : "Last active: 5m ago");
+            await page.locator("#agentLiveness[data-liveness=active]").getByText(expected, { exact: true }).waitFor();
+            await auditSurface(page, theme, [width, locale, expected].join(" "));
+            if (SHOTS_DIR) {
+              const name = await page.locator("#agentName").textContent();
+              await page.locator("#agentDialog").screenshot({ path: join(SHOTS_DIR, [theme.id, width, locale, name, working].join("-") + ".png") });
+            }
+          };
+          await page.goto(server.url.origin + "/?" + theme.query, { waitUntil: "domcontentloaded" });
+          await page.waitForSelector("body[data-ready]");
+          await page.evaluate(() => document.fonts.ready);
+          for (const bot of bots) {
+            await hit('#ledbar button.led[data-bot="' + bot + '"]');
+            await page.locator(".thread-recent").getByText("Check the draft").waitFor();
+            await check(bot !== "Grok Bot");
+            await hit("#agentClose");
+          }
+          await hit("#dockChat");
+          await page.locator("#agentName").filter({hasText: "Grok Bot"}).waitFor();
+          await check(false);
+          sideWorking = true;
+          await hit("#agentDestBtn");
+          await hit('#agentSessionSheet [data-testid=session-row]:not(.is-current)');
+          await check(true);
+          if (theme.id === "standard-dark" && locale === "ja-JP") {
+            sideWorking = false;
+            await check(false); // next background poll, without reopening or sending
+          }
+          assert.deepEqual(errors, []);
+          await page.close();
+          console.log("Orca header passed", width, height, locale, theme.id);
+        }
+      }
+    }
+  } finally {
+    await server.stop(true);
+    app.inbox?.dispose();
+    app.agentActivity.dispose();
+  }
+}
+
 try {
+  await verifyOrcaLiveness();
   // 1. Seed LongIdleBot (12 hours ago -> tests longest Japanese string "しばらく動きなし・12時間前" on 360px!)
   const longIdlePoll = await fetch(root + "/api/inbox/chat", {
     method: "POST",

@@ -6,6 +6,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent, type RawAskOption } from "./ask";
+import { latestActivityAt } from "../shared/agent-liveness";
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
@@ -122,7 +123,7 @@ export interface RawBot {
   id?: string;
   name?: string;
   paused?: boolean;
-  chats?: { count?: number };
+  chats?: { count?: number; lastActivityAt?: number };
 }
 
 export interface RawReply extends CompareFields {
@@ -559,6 +560,19 @@ export class OrcaAdapter {
     this.pendingHistory.clear();
   }
   private liveBots = new Set<string>();
+  // Queue reads invalidate send routes. Only the observed time survives, scoped to the same bot.
+  private chatActivity = new Map<string, { id: string; at?: number }>();
+
+  noteChatActivity(name: string, id: string, at: number): void {
+    const bot = this.chatActivity.get(name);
+    if (bot?.id === id) bot.at = latestActivityAt(bot.at, at);
+  }
+
+  lastChatActivity(name: string, id?: string): number | undefined {
+    const bot = this.chatActivity.get(name);
+    return id === undefined || bot?.id === id ? bot?.at : undefined;
+  }
+
   /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
   private queueStarted = 0;
   private queueApplied = 0;
@@ -685,11 +699,14 @@ export class OrcaAdapter {
     const promise = (async (): Promise<BotStatus[]> => {
       const result = await this.json<{ bots?: RawBot[] }>(["bot", "list", "--json"]);
       const bots: BotStatus[] = [];
+      const activity = new Map<string, { id: string; at?: number }>();
       for (const b of result.bots ?? []) {
         if (!b?.name || !isValidBotName(b.name)) continue;
         const s = { paused: b.paused === true, needsYou: 0, inProgress: 0 };
+        const id = String(b.id ?? b.name);
+        activity.set(b.name, { id, at: latestActivityAt(this.lastChatActivity(b.name, id), b.chats?.lastActivityAt) });
         bots.push({
-          id: String(b.id ?? b.name),
+          id,
           name: b.name,
           paused: s.paused,
           chats: Number(b.chats?.count ?? 0),
@@ -703,6 +720,7 @@ export class OrcaAdapter {
       }
       this.liveBots = new Set(bots.map((b) => b.name));
       if (startGen === this.botsCacheGen) {
+        this.chatActivity = activity;
         const sig = botsSignature(bots);
         const prevSig = this.botsCache?.signature ?? null;
         if (this.botsTtlMs > 0) {
@@ -949,6 +967,8 @@ export class OrcaAdapter {
     // card that already left "Needs you").
     if (newest) {
       this.cards = new Map(shown.map((c) => [c.id, c]));
+      // Reuse the fleet probe for /api/bots without extending the bot list's lifetime.
+      if (this.botsCache?.signature === botsSignature(bots)) this.botsCache.bots = bots.map(cloneBotStatus);
       this.notifyBotsInvalidated();
       return { bots, cards: shown, errors, awaitingBot: this.sent.size };
     }

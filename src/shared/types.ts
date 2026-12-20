@@ -320,9 +320,9 @@ export interface BotStatus {
   firstSeenAt?: number;
   /** True when a known external agent is currently offline (read-only history view). */
   offline?: boolean;
-  /** Epoch ms of the agent's last recorded activity (ask/read/wait/cancel/chat poll/reply). */
+  /** Latest observed Inbox or Orca chat activity, in epoch milliseconds. */
   lastActiveAt?: number;
-  /** Derived liveness classification based on AGENT_ACTIVE_WINDOW_MS (15 minutes). */
+  /** Active while working or within AGENT_ACTIVE_WINDOW_MS of the latest activity. */
   liveness?: AgentLiveness;
 }
 

@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { formatAgentLiveness, livenessReferenceNow } from "../../src/client/liveness";
+import type { AgentThread } from "../../src/shared/agent-chat";
+import { formatAgentLiveness, formatThreadLiveness, livenessReferenceNow } from "../../src/client/liveness";
 import { setLocale } from "../../src/client/i18n";
 import { DeckState } from "../../src/client/state";
 import {
@@ -386,6 +387,113 @@ describe("AgentActivityTracker persistence, throttling, security & resilience", 
     tracker.touch("SkewBot", farFuture);
     expect(tracker.lastActiveAt("SkewBot")).toBe(now);
     tracker.dispose();
+  });
+});
+
+describe("Orca activity in Agent Chat (#519)", () => {
+  const now = Date.parse("2026-12-19T15:23:00+09:00");
+  const stale = now - 6 * 86_400_000;
+  const recent = Date.parse("2026-12-19T15:18:00+09:00");
+  const bot = { lastActiveAt: stale, liveness: "idle" as const };
+  const thread: AgentThread = {
+    ok: true, agent: "Studio", messages: [], history: [], selected: "home",
+    channels: [{ key: "home", title: "Home", source: "orca", state: "open" }],
+    recent: { at: recent, asked: "Check the draft" },
+  };
+
+  test("work without a pending send wins over a six-day-old Inbox timestamp", () => {
+    setLocale("ja");
+    for (const motion of [{ selfWorking: true, workerCount: 1 }, { selfWorking: true }, { workerCount: 1 },
+      { inProgress: 1 }, { led: "in-progress" as const }]) {
+      expect(formatThreadLiveness({ ...bot, ...motion }, thread, 0, now)).toEqual({ liveness: "active", text: "作業中" });
+    }
+    const nextDay = Date.parse("2026-12-20T19:48:00+09:00");
+    const nextBot = { ...bot, lastActiveAt: nextDay - 6 * 86_400_000 };
+    expect(formatThreadLiveness({ ...nextBot, selfWorking: true, workerCount: 1 }, thread, 0, nextDay)?.text).toBe("作業中");
+    expect(formatThreadLiveness(nextBot, thread, 0, nextDay)?.text).toBe("しばらく動きなし・1日前");
+    expect(formatThreadLiveness(undefined, { ...thread, working: true }, 0, now)?.text).toBe("作業中");
+    expect(formatThreadLiveness(bot, { ...thread, channels: [{ ...thread.channels[0]!, working: true }] }, 0, now)?.text).toBe("作業中");
+    expect(formatThreadLiveness(bot, thread, 0, now)?.text).toBe("最終活動: 5分前");
+    const messages: AgentThread["messages"] = [
+      { id: "new", role: "agent", at: now - 120_000, status: "received", text: "Ready" },
+      { id: "old", role: "owner", at: stale, status: "received", text: "Earlier" },
+    ];
+    expect(formatThreadLiveness(bot, { ...thread, messages }, 0, now)?.text).toBe("最終活動: 2分前");
+    expect(formatThreadLiveness({ lastActiveAt: now }, thread, 0, now)?.text).toBe("最終活動: たった今");
+    expect(formatThreadLiveness(bot, { ...thread, recent: undefined, messages }, 0, now)?.text).toBe("最終活動: 2分前");
+    expect(formatThreadLiveness(bot, thread, 0, now + 20 * 60_000)?.text).toBe("しばらく動きなし・25分前");
+  });
+
+  test("a queued owner message does not wake a disconnected Inbox-only agent", () => {
+    setLocale("ja");
+    const inbox: AgentThread = {
+      ...thread, recent: undefined, channels: [{ ...thread.channels[0]!, source: "inbox", connected: false, lastActivityAt: now }],
+      messages: [{ id: "pending", role: "owner", at: now, status: "queued", text: "Anyone there?" }],
+    };
+    expect(formatThreadLiveness(bot, inbox, 0, now)).toEqual({ liveness: "idle", text: "しばらく動きなし・6日前" });
+  });
+
+  test("thread observations survive queue invalidation without polling chats or changing Inbox health", async () => {
+    const token = randomUUID() + randomUUID();
+    let chatReads = 0;
+    let id = "bot-a";
+    let working = true;
+    const app = createApp({
+      providers: "all", liveEnabled: true, demoMode: false, demoShareEnabled: false, publicUrl: null,
+      inboxToken: token, inboxStorePath: null, historyStorePath: null, lexiconPath: null, agentActivityPath: null,
+      agentActivityNow: () => now, allowedHosts: ["127.0.0.1"], botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      runner: async (args) => {
+        const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+        switch (args.slice(0, 2).join(" ")) {
+          case "bot list": return ok({ bots: [{ id, name: "Studio" }] });
+          case "bot chats":
+            chatReads++;
+            return ok({ chats: [
+              { id: "home", home: true, state: "working", lastAsked: "Draft", lastActivityAt: recent },
+              { id: "side", lastActivityAt: recent + 60_000 },
+              { id: "closed", closed: true, lastActivityAt: now },
+            ] });
+          case "worktree ps": return ok({ worktrees: working ? [true, false].map((botHome) =>
+            ({ bot: "Studio", botHome, agents: [{ state: "working" }] })) : [] });
+          case "bot work": case "bot item": return ok({ items: [] });
+          default: throw Error("Unexpected command");
+        }
+      },
+    });
+    const call = async <T>(path: string, body?: object) => {
+      const origin = "http://127.0.0.1";
+      const response = await app.fetch(new Request(origin + path, {
+        method: body ? "POST" : "GET", body: JSON.stringify(body),
+        headers: { host: "127.0.0.1", origin, "content-type": "application/json",
+          ...(path.startsWith("/api/inbox/") ? { authorization: "Bearer " + token } : { "x-swipedeck-token": app.token }) },
+      }));
+      expect(response.status).toBe(200);
+      return response.json() as Promise<T>;
+    };
+    const status = async (path = "/api/queue") => (await call<{ bots: BotStatus[] }>(path)).bots[0]!;
+    try {
+      app.agentActivity.touch("Studio", stale);
+      expect(await status()).toMatchObject({ lastActiveAt: stale, selfWorking: true, workerCount: 1, led: "in-progress", liveness: "active" });
+      expect(chatReads).toBe(0);
+      const view = await call<AgentThread>("/api/agent/thread", { agent: "Studio" });
+      expect(view.messages).toEqual([]);
+      expect(view.working).toBe(true);
+      expect(view.channels.find((ch) => ch.key === view.selected)?.working).toBe(true);
+      expect(view.lastActiveAt).toBe(recent + 60_000);
+      expect(await status("/api/bots")).toMatchObject({ lastActiveAt: recent + 60_000, selfWorking: true, workerCount: 1 });
+      working = false;
+      expect(await status()).toMatchObject({ lastActiveAt: recent + 60_000, liveness: "active", selfWorking: false, workerCount: 0 });
+      expect((await call<InboxHealthResponse>("/api/inbox/health")).agents[0]).toMatchObject({ lastActiveAt: stale, liveness: "idle" });
+      id = "replacement";
+      expect(await status()).toMatchObject({ lastActiveAt: stale, liveness: "idle" });
+      expect(chatReads).toBe(1);
+      app.agentActivity.touch("Studio", now);
+      expect((await call<AgentThread>("/api/agent/thread", { agent: "Studio" })).lastActiveAt).toBe(now);
+      expect((await status()).lastActiveAt).toBe(now);
+    } finally {
+      app.agentActivity.dispose();
+      app.inbox?.dispose();
+    }
   });
 });
 

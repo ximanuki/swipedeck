@@ -91,7 +91,7 @@ import {
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
 import { isValidBotName } from "../shared/bot-name";
-import type { InboxHealthResponse } from "../shared/agent-liveness";
+import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
 import { normalizeAgentKey } from "../shared/rail-prefs";
 import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
@@ -912,10 +912,14 @@ export function createApp(opts: AppOptions = {}): App {
     return map;
   };
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
+  const withOrcaActivity = (bots: BotStatus[]) => bots.map((bot) => {
+    const at = adapter.lastChatActivity(bot.name, bot.id);
+    return at ? { ...bot, lastActiveAt: latestActivityAt(bot.lastActiveAt, at) } : bot;
+  });
   const withExternalAgents = (bots: BotStatus[]) =>
     agentActivity.enrichBots(
       enrichRailBots({
-        baseBots: withChats(withDeskStatus(bots)),
+        baseBots: withChats(withDeskStatus(withOrcaActivity(bots))),
         historyItems: providerRegistry.historyItems(Number.MAX_SAFE_INTEGER, undefined, "inbox"),
         inboxAsks: inbox?.list("all"),
       }),
@@ -1746,6 +1750,11 @@ export function createApp(opts: AppOptions = {}): App {
           }
           if (!marked && chatUnread.signature() !== beforeSig) {
             chatUnreadChanged("sync");
+          }
+          const orcaAt = adapter.lastChatActivity(thread.agent);
+          if (orcaAt !== undefined || thread.channels.some((ch) => ch.source === "orca")) {
+            const inboxAt = agentActivity.lastActiveAt(thread.agent) ?? activityFallbackMap().get(normalizeAgentKey(thread.agent));
+            thread.lastActiveAt = latestActivityAt(inboxAt, orcaAt);
           }
           return json(thread);
         }

@@ -42,7 +42,7 @@ import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
-import { formatAgentLiveness } from "./liveness";
+import { formatThreadLiveness } from "./liveness";
 import { renderMarkdownBlock } from "./markdown";
 import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 import { recentReplyView, settleRecentFold } from "./recent-reply";
@@ -674,7 +674,7 @@ export function initAgentDialog(d: DialogOptions) {
           : t("chat.activity");
     if (livenessEl && livenessText) {
       const bot = d.state.bots.find((b) => b.name === origin!.agent);
-      const live = formatAgentLiveness(bot, d.state.clockOffsetMs);
+      const live = formatThreadLiveness(bot, data, d.state.clockOffsetMs);
       if (live) {
         livenessEl.hidden = false;
         livenessEl.dataset.liveness = live.liveness;
@@ -1106,6 +1106,7 @@ export function initAgentDialog(d: DialogOptions) {
         feed.replaceChildren();
         setRevalidating(false);
         dialog.dataset.busy = "true";
+        syncCount();
       }
     }
     try {
