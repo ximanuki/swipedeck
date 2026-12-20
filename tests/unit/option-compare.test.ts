@@ -621,6 +621,7 @@ describe("compare table moved from card surface to 原文 sheet", () => {
       expect(moDisconnected).toBe(4);
     } finally {
       backdrop.remove();
+      sweepDetachedEdgeFades();
       if (origRO === undefined) delete (globalThis as Record<string, unknown>).ResizeObserver;
       else (globalThis as Record<string, unknown>).ResizeObserver = origRO;
       if (origMO === undefined) delete (globalThis as Record<string, unknown>).MutationObserver;

@@ -34,7 +34,7 @@ import type { ResolvedChatAttachment } from "./chat-attachments";
 import { formatGateBounceMessage, orcaGateInput, type QuestionGate } from "./question-gate";
 import type { GateFinding, GateInput } from "../shared/question-gate";
 import { COMPARE_KEYS } from "../shared/types";
-import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, CompareFields, DecisionPayload, DispatchResult, MediaAsset, RunMode, SummaryActiveWork } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, CompareFields, DecisionPayload, DispatchResult, MediaAsset, ResolutionHandling, RunMode, SummaryActiveWork } from "../shared/types";
 
 // Re-exported so existing imports from "./orca-adapter" keep working after the pure helpers moved to card-core.ts.
 export {
@@ -597,7 +597,7 @@ export class OrcaAdapter {
    * Told after an answer (decision, multi-select, comment, 分からん) was handed to a bot, also when the
    * hand-off may have gone through (`send_unknown`): the bot's report comes back in its chat.
    */
-  onAnswerSent?: (card: Card) => void;
+  onAnswerSent?: (card: Card, meta?: { handling?: ResolutionHandling; payloadBytes?: number }) => void;
   /**
    * Awaited right before an answer is handed to a bot (after the live check), so the bot's chats can
    * be looked at as they were before it. Must settle quickly and never throw (see `beforeAnswer`).
@@ -1416,16 +1416,26 @@ export class OrcaAdapter {
     }
   }
 
-  private answerSent(card: Card): void {
+  private answerSent(card: Card, meta?: { handling?: ResolutionHandling; payloadBytes?: number }): void {
     try {
-      this.onAnswerSent?.(card);
+      this.onAnswerSent?.(card, meta);
     } catch {
       /* A watcher never fails a send that already went out. */
     }
   }
 
   /** Live check + send + sent-guard for a card already claimed with `claim()`. Always releases it. */
-  private async deliverClaimed(card: Card, subject: string, body: string, files: readonly string[] = []): Promise<void> {
+  private async deliverClaimed(
+    card: Card,
+    subject: string,
+    body: string,
+    files: readonly string[] = [],
+  ): Promise<void> {
+    const payloadBytes = Buffer.byteLength(body, "utf8");
+    // Orca external delivery always sends `orchestration send --type handoff`, which wakes the Bot
+    // (upstream Orca CLI lacks external `--as-owner --answer-ask --no-wake`), so handling is honestly
+    // always "action_required" and chatUnread watching remains active.
+    const handling: ResolutionHandling = "action_required";
     try {
       await this.assertLive(card);
       try {
@@ -1440,13 +1450,13 @@ export class OrcaAdapter {
         if (e instanceof DispatchError && e.code === "send_unknown") {
           this.markSent(card);
           this.cards.delete(card.id);
-          this.answerSent(card);
+          this.answerSent(card, { handling, payloadBytes });
         }
         throw e;
       }
       this.markSent(card);
       this.cards.delete(card.id);
-      this.answerSent(card);
+      this.answerSent(card, { handling, payloadBytes });
     } finally {
       this.inflight.delete(card.id);
     }
@@ -1464,7 +1474,7 @@ export class OrcaAdapter {
     if (p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs confirmLive: true");
     const card = this.validate(p);
     this.claim(card);
-    let built: { subject: string; body: string };
+    let built: ReturnType<typeof buildDecisionMessage>;
     try {
       built = buildDecisionMessage(card, p, note, { attachments });
     } catch (e) {
@@ -1475,7 +1485,7 @@ export class OrcaAdapter {
       .map((a) => a.realPath)
       .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
     await this.deliverClaimed(card, built.subject, built.body, files);
-    return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
+    return { ok: true, sent: true, sandbox: false, handling: "action_required", message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
   }
 
   /** LIVE "分からん": sends the hand-off and guards the card. The caller updates the lexicon. */

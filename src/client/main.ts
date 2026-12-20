@@ -516,8 +516,12 @@ const undoQ = new UndoQueue<Pending>({
       fx.settled(p.body.requestId, res.sent === true || res.sandbox === true ? "sent" : "failed");
       if (p.kind === "clarify") void loadLexicon();
       if (res && !res.sandbox && res.sent && !p.entry.card.practice) {
-        const message = res.awaitingReceipt ? t("receipt.saved") : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
-        showMessage(message, "ok", res.awaitingReceipt ? 1600 : 3500);
+        const message = res.awaitingReceipt
+          ? t("receipt.saved")
+          : res.handling === "record_only"
+            ? t(res.onSelect === "done" ? "send.recordedDone" : "send.recordedOnly", { bot: p.body.botName, n: p.body.itemNumber })
+            : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
+        showMessage(message, "ok", res.awaitingReceipt ? 1600 : 3500, undefined, { receipt: true });
       }
     } catch (e) {
       const verifying = e instanceof AmbiguousSendError && e.kind !== "send_unknown" && !!p.body.requestId;

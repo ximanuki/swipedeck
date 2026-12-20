@@ -32,6 +32,18 @@ export function allChoices(choices: Partial<ChoiceMap> | null | undefined, more:
 /** Meaning of a choice. Fixed cards use go/reject/god, dynamic cards use reply. */
 export type ChoiceKind = "go" | "reject" | "god" | "reply";
 
+/** Optional per-option wake behavior when selected without note/comment/clarify. */
+export type OptionWake = "default" | "immediate" | "none";
+export const OPTION_WAKE_VALUES: readonly OptionWake[] = ["default", "immediate", "none"];
+
+/** Optional per-option completion intent when selected without note/comment/clarify. */
+export type OptionOnSelect = "none" | "done";
+export const OPTION_ON_SELECT_VALUES: readonly OptionOnSelect[] = ["none", "done"];
+
+/** Whether a settled answer requires waking the agent or is record-only (0-token). */
+export type ResolutionHandling = "action_required" | "record_only";
+export const RESOLUTION_HANDLINGS: readonly ResolutionHandling[] = ["action_required", "record_only"];
+
 export interface ChoiceOption {
   kind: ChoiceKind;
   /** Short label shown on the pill and stamp (e.g. "承認 GO", or the bot's reply label). */
@@ -44,6 +56,10 @@ export interface ChoiceOption {
   replyIndex: number | null;
   /** Layer 2: what choosing this means, split out of the bot's option detail. */
   plain?: PlainOption;
+  /** Optional wake policy when this option is chosen without note/comment/clarify. */
+  wake?: OptionWake;
+  /** Optional completion action when this option is chosen without note/comment/clarify. */
+  onSelect?: OptionOnSelect;
 }
 
 /** Whether a choice can be undone after the bot acts on it. */
@@ -79,6 +95,10 @@ export interface PlainOption extends CompareFields {
   reversible: Reversible;
   /** Why it cannot be undone (required for a red, irreversible card). */
   why?: string;
+  /** Optional wake policy parsed from detail or structured option field. */
+  wake?: OptionWake;
+  /** Optional completion action parsed from detail or structured option field. */
+  onSelect?: OptionOnSelect;
 }
 
 /** A term the bot glossed for the owner (`用語:` line in the ask context). */
@@ -443,6 +463,10 @@ export interface DispatchResult {
   message: string;
   /** true when this is the saved result of an earlier request with the same `requestId` (nothing re-sent). */
   replayed?: boolean;
+  /** "record_only" when settled without waking the agent (wake: "none" and no note/comment/clarify). */
+  handling?: ResolutionHandling;
+  /** "done" when settled as record_only via options carrying onSelect: "done". */
+  onSelect?: OptionOnSelect;
 }
 
 /**
@@ -612,6 +636,12 @@ export interface HistoryRecord {
   media?: MediaAsset[];
   /** How many media items the question had before retention removed them (shown as "expired"). */
   mediaExpired?: number;
+  /** Whether the settled answer requires agent action or was recorded without waking the agent. */
+  handling?: ResolutionHandling;
+  /** "done" when settled as record_only via options carrying onSelect: "done". */
+  onSelect?: OptionOnSelect;
+  /** Epoch ms when the agent read back a settled inbox ask (null while unread). */
+  readBackAt?: number | null;
 }
 
 export interface HistoryResponse {

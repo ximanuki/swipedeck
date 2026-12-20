@@ -90,10 +90,9 @@ body.undo-open .arena { padding-bottom: 66px; }
   line-break: strict;
 }
 /* With a card on screen the notice takes its own row above the card and pushes it down (the card refits
-   to the height left), so it never covers the card's head, heading or deadline line. The rear cards'
-   peeks would sit under it, so they step aside while it is there. The empty deck does the same (its own
-   row above the panel, not a box nested just inside the panel's frame), so a notice sits in one place. */
-#arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]) {
+   to the height left), so it never covers the card's head, heading or deadline line. Completion receipts
+   ([data-receipt]) float above the deck instead so the next card never jumps vertically (0px shift). */
+#arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]) {
   position: relative;
   inset: auto;
   order: -1;
@@ -102,20 +101,20 @@ body.undo-open .arena { padding-bottom: 66px; }
   border-radius: calc(var(--r-card) * var(--corner-k));
 }
 /* The square designs keep the notice square in its own row too, as over a sheet (#27). */
-html:is([data-design="eight"], [data-design="terminal"]) #arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]) {
+html:is([data-design="eight"], [data-design="terminal"]) #arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]) {
   border-radius: 0;
   corner-shape: round;
 }
-#arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) > :is(.card-back-1, .card-back-2) {
+#arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt])):has(> #card:not([hidden])) > :is(.card-back-1, .card-back-2) {
   visibility: hidden;
 }
 /* The deck keeps room above the card for those peeks; with them stepped aside the notice row starts where
    it does over a single card, not 20px lower (VISUAL_U2_R10 minor 3). */
-html[data-design] #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) {
+html[data-design] #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt])):has(> #card:not([hidden])) {
   padding-top: 3px;
 }
 @media (max-width: 899px) {
-  html:not([data-design]) #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) {
+  html:not([data-design]) #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt])):has(> #card:not([hidden])) {
     padding-top: 6px;
   }
 }
@@ -149,6 +148,45 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   cursor: pointer;
 }
 
+/* Non-layout-shifting floating completion receipt: reparented to document.body above header.top
+   (z-index: 30), giving 0px card shift and identical y whether a sheet is open or closed. */
+.arena-msg[data-receipt]:not([hidden]) {
+  position: fixed;
+  position-anchor: auto;
+  inset: calc(8px + var(--sat)) 10px auto 10px;
+  z-index: 70;
+  box-sizing: border-box;
+  width: auto;
+  max-width: 440px;
+  min-height: 40px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--r-opt) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg, var(--card));
+  color: var(--ink-primary);
+  opacity: 1;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  font-size: 12.5px;
+  text-align: center;
+  line-height: 1.35;
+  -webkit-tap-highlight-color: transparent;
+}
+.arena-msg[data-receipt][hidden] {
+  display: none;
+}
+.arena-msg[data-receipt] .msg-text {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* A sheet, the media viewer or a modal dialog is open: banner.ts has moved the banner out of #arena. */
 .arena-msg[data-over] {
   position: fixed;
@@ -180,9 +218,15 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 .arena-msg[data-over][hidden] {
   display: none;
 }
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-tone="error"],
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-tone="ok"],
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-over] {
+html[data-design="eight"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
+html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]) {
+  border-radius: 0;
+  corner-shape: round;
+}
+html[data-design="eight"] .arena-msg[data-receipt]:not([hidden]),
+html[data-design="terminal"] .arena-msg[data-receipt]:not([hidden]) {
+  background: var(--sheet-bg, var(--card));
+  opacity: 1;
   border-radius: 0;
   corner-shape: round;
 }

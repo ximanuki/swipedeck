@@ -18,6 +18,8 @@
 
 「コメント」はその質問に返事をする操作。自由送信は別の記録で、カードを消費しない。回答の取り消し時間や長押し確定は適用しない。本文はプレーンテキストで最大2,000 UTF-16コード単位。メッセージで「進めて」と伝えた場合もエージェントの側で作業が始まる可能性がある。
 
+Orca Bot へのカード回答・コメント・分からん通知に付く進行手順は 1 行の短縮版（`orca bot item show` → `orca bot item set --expected-version <V> --status in-progress`、チャットへの 1〜3 行報告、`NO_REPLY` 不可、SWIPEDECK 宛ての不要な `orca orchestration reply` 抑止）で送られる。なお外部プロセスからの Orca CLI 配送（`orca orchestration send --type handoff`）は常に Bot を起動するため、Orca カードの回答は常に `handling: "action_required"` として扱いチャット監視（`watchAgent`）を維持する（Orca 側の 0 トークン完了は上流 Orca CLI の `--as-owner --answer-ask --no-wake` 対応後に連携予定）。HTTP Inbox / MCP カードでは、選択肢に `wake: "none"`（任意で `onSelect: "done"`）が指定され、オーナーがひとこと・コメント・分からん無しで確定した場合に `handling: "record_only"` として記録のみで確定し、ひとこと・コメント・分からんが添えられた場合は必ず `handling: "action_required"` へ昇格する。
+
 ## 接続ごとの動き
 
 | 接続 | 送信先の特定 | 表示するもの |

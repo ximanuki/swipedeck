@@ -6,22 +6,13 @@ import { askToCardParts, type RawAsk } from "./ask";
 import { attachmentOnlyCommentText, checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
 import { attachmentView, formatAttachmentBytes, type ChatAttachment } from "../shared/agent-chat";
 import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
-import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext } from "../shared/types";
+import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext, ResolutionHandling } from "../shared/types";
 import { CLARIFY_REASONS, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
 import type { ResolvedChatAttachment } from "./chat-attachments";
 
 export { attachmentOnlyCommentText };
 
-function wireAttBlock(resolved: readonly ResolvedChatAttachment[]): string {
-  if (!resolved.length) return "";
-  const lines = resolved.map((a) => {
-    const loc = a.realPath ?? `attachment:${a.id}${a.ext}`;
-    return `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${loc}`;
-  });
-  return `[添付ファイル]\n${lines.join("\n")}`;
-}
-
-/** Path-free attachment list for Orca per-question handoff bodies (files are delivered via `--file` argv). */
+/** Path-free attachment list for Orca handoff bodies (files are delivered via `--file` argv). */
 function pathFreeAttBlock(resolved: readonly ResolvedChatAttachment[]): string {
   if (!resolved.length) return "";
   const lines = resolved.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)})`);
@@ -261,23 +252,17 @@ function safeSummary(summary: string): string {
 export function clearDirective(itemNumber: number, summary: string, kind: DirectiveKind = "answer"): string {
   const n = Number.isInteger(itemNumber) && itemNumber > 0 ? itemNumber : 0;
   const safe = safeSummary(summary);
-  const lead: Record<DirectiveKind, string> = {
-    answer: `これはオーナーからの #${n} に対する正式な回答です。まず最優先で §1 の確認待ち（needs-you）を解除してください（まだ完了していない別の問い・残作業がなければ進行中または完了処理へ）。`,
-    comment: `これはオーナーからの #${n} に対するコメント・補足です。まず最優先で §1 の確認待ち（needs-you）を解除して（--status in-progress）内容を確認してください。`,
-    clarify: `これはオーナーからの #${n} に対する言い直し依頼です（まだ決定していません）。まず確認待ち（needs-you）を一度解除（--status in-progress）してから、分かりやすく書き直した問いを新しいイベントで出し直してください。`,
+  const label: Record<DirectiveKind, string> = {
+    answer: "回答",
+    comment: "補足",
+    clarify: "未決定・言直",
   };
   const prefix: Record<DirectiveKind, string> = {
-    answer: "SWIPEDECK から回答",
-    comment: "SWIPEDECK からコメント",
-    clarify: "SWIPEDECK から分からん依頼",
+    answer: "SD回答",
+    comment: "SD補足",
+    clarify: "SD分からん",
   };
-  return [
-    "【受信 Bot への最優先手順】",
-    lead[kind],
-    `1. \`orca bot item show ${n}\` で現在の Version を確認`,
-    `2. \`orca bot item set ${n} --expected-version <Version> --status in-progress --comment '${prefix[kind]}: ${safe}'\` でステータスを進行中へ更新`,
-    `3. 対応したら、何をしたか・次に何が起きるかを 1〜3 行で、チャット（最終メッセージ）にも返す。NO_REPLY にしない。`,
-  ].join("\n");
+  return `手順(${label[kind]}): \`orca bot item show ${n}\`→\`orca bot item set ${n} --expected-version <V> --status in-progress --comment '${prefix[kind]}: ${safe}'\`。チャット1〜3行報告(NO_REPLY不可)・SWIPEDECK宛orca orchestration reply不要`;
 }
 
 /**
@@ -455,6 +440,33 @@ export function formatAnswerMessage(
 export type BuiltDecision = { kind: "send"; subject: string; body: string; via: string; held: boolean };
 
 /**
+ * Computes whether a decision can settle without waking the agent (`record_only`) or must wake (`action_required`).
+ * Safety guard: any non-empty owner `note`, any per-question free `comment`, or any selected option without
+ * `wake === "none"` (including every choice in a multi-select answer) forces `"action_required"`.
+ */
+export function resolveDecisionHandling(
+  answers: readonly ResolvedAnswer[],
+  note: string,
+): { handling: ResolutionHandling; onSelectDone: boolean } {
+  if (note.trim().length > 0 || answers.length === 0) {
+    return { handling: "action_required", onSelectDone: false };
+  }
+  const chosenChoices: ChoiceOption[] = [];
+  for (const a of answers) {
+    if (a.comment !== undefined || (a.attachmentIds && a.attachmentIds.length > 0)) {
+      return { handling: "action_required", onSelectDone: false };
+    }
+    if (a.multi && a.multi.length > 0) chosenChoices.push(...a.multi);
+    else chosenChoices.push(a.choice);
+  }
+  if (chosenChoices.length === 0) return { handling: "action_required", onSelectDone: false };
+  if (!chosenChoices.every((c) => c.wake === "none")) {
+    return { handling: "action_required", onSelectDone: false };
+  }
+  return { handling: "record_only", onSelectDone: chosenChoices.every((c) => c.onSelect === "done") };
+}
+
+/**
  * Turns a decision payload into the message for one card (pure; used by LIVE and SANDBOX).
  * - No `answers`: a single swipe on question 0 (any edge with a choice; an empty edge is a wall).
  * - `answers`: tap rows / sequences, all answers in one message.
@@ -580,7 +592,7 @@ export function formatCommentMessage(
       const safeLines = attachments.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${baseUrl}/${a.id}`);
       lines.push("", `[添付ファイル]\n${safeLines.join("\n")}`);
     } else {
-      lines.push("", wireAttBlock(attachments));
+      lines.push("", pathFreeAttBlock(attachments));
     }
   }
   if (card.eventId) lines.push("", `対象の問い: ${card.eventId}`);
