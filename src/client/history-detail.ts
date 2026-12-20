@@ -40,7 +40,9 @@ const KIND_KEY: Record<HistoryKind, string> = {
 export function localizeHistorySummary(raw: string): string {
   if (!raw || getLocale() === "ja") return raw;
   return raw
-    .replace(/添付ファイル\s*(\d+)\s*件を送信しました/g, (_, n: string) => t("history.attachmentOnlySent", { n }))
+    .replace(/添付ファイル\s*(\d+)\s*件を送信しました/g, (_, n: string) =>
+      t(Number(n) === 1 ? "history.attachmentOnlySentOne" : "history.attachmentOnlySent", { n }),
+    )
     .replace(/\[コメント\]/g, () => t("history.commentTag"))
     .replace(/\(添付(\d+)件\)/g, (_, n: string) => t("history.attachCountParen", { n }));
 }

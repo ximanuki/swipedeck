@@ -687,16 +687,20 @@ describe("Item #501: per-question comment attachments (validation, Orca, Inbox/M
       } finally {
         dom.restore();
       }
-      // L2 P2-3: EN locale localizes comment/attachment summaries with zero raw Japanese leak
+      // L2 P2-3 + R2 F5: EN locale localizes comment/attachment summaries with proper singular/plural and zero raw Japanese leak
       const enDom = installMiniDom({ language: "en-US" });
-      const { resetLocaleForTests } = await import("../../src/client/i18n");
+      const { resetLocaleForTests, t: tEn } = await import("../../src/client/i18n");
       resetLocaleForTests();
       try {
         const { localizeHistorySummary, renderHistoryDetailBody } = await import("../../src/client/history-detail");
         const { historyRow } = await import("../../src/client/sheets/history");
-        expect(localizeHistorySummary("[コメント] Please check (添付3件) / [コメント] 添付ファイル 1 件を送信しました")).toBe(
-          "[Comment] Please check (3 attached) / [Comment] Sent 1 attachment(s)",
-        );
+        expect(
+          localizeHistorySummary(
+            "[コメント] Please check (添付3件) / [コメント] 添付ファイル 1 件を送信しました / [コメント] 添付ファイル 2 件を送信しました",
+          ),
+        ).toBe("[Comment] Please check (3 attached) / [Comment] Sent 1 attachment / [Comment] Sent 2 attachments");
+        expect(tEn("card.answerCommentAttachOnlyOne", { n: 1 })).toBe("1 attachment");
+        expect(tEn("card.answerCommentAttachOnly", { n: 2 })).toBe("2 attachments");
         const rec = {
           id: orcaHist.id,
           cardId: "orca:Planner:102",
@@ -705,12 +709,14 @@ describe("Item #501: per-question comment attachments (validation, Orca, Inbox/M
           itemNumber: 102,
           title: "Harbor Notes v2",
           kind: "decide" as const,
-          summary: "[コメント] Ship v2 (添付2件) / [コメント] 添付ファイル 1 件を送信しました",
+          summary: "[コメント] Ship v2 (添付2件) / [コメント] 添付ファイル 1 件を送信しました / [コメント] 添付ファイル 3 件を送信しました",
           answeredAt: Date.now(),
         };
         const rowEl = historyRow(rec);
         expect(rowEl.textContent).toContain("[Comment] Ship v2 (2 attached)");
-        expect(rowEl.textContent).toContain("[Comment] Sent 1 attachment(s)");
+        expect(rowEl.textContent).toContain("[Comment] Sent 1 attachment");
+        expect(rowEl.textContent).toContain("[Comment] Sent 3 attachments");
+        expect(rowEl.textContent).not.toContain("attachment(s)");
         expect(rowEl.textContent).not.toContain("[コメント]");
         expect(rowEl.textContent).not.toContain("添付ファイル");
         const detailEl = document.createElement("div");
@@ -722,14 +728,17 @@ describe("Item #501: per-question comment attachments (validation, Orca, Inbox/M
             questions: [
               { ask: "Q1?", answer: "[コメント] Ship v2 (添付2件)" },
               { ask: "Q2?", answer: "[コメント] 添付ファイル 1 件を送信しました" },
+              { ask: "Q3?", answer: "[コメント] 添付ファイル 2 件を送信しました" },
             ],
           },
         });
         expect(detailEl.textContent).not.toContain("[コメント]");
         expect(detailEl.textContent).not.toContain("(添付");
         expect(detailEl.textContent).not.toContain("添付ファイル");
+        expect(detailEl.textContent).not.toContain("attachment(s)");
         expect(detailEl.textContent).toContain("[Comment] Ship v2 (2 attached)");
-        expect(detailEl.textContent).toContain("[Comment] Sent 1 attachment(s)");
+        expect(detailEl.textContent).toContain("[Comment] Sent 1 attachment");
+        expect(detailEl.textContent).toContain("[Comment] Sent 2 attachments");
       } finally {
         resetLocaleForTests();
         enDom.restore();

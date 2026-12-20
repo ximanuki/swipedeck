@@ -392,13 +392,27 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     expect(((await page.textContent('[data-testid="opt-comment-attach-badge"]')) ?? "").includes("添付 1 件"), "Q1 attach badge shown");
     await shot(page, "412-dark-seq-comment-attach-card.png");
 
-    // Tap opt-comment to edit -> staged attachment restored -> close without discarding saved attachment
+    // Tap opt-comment to edit -> staged attachment restored -> attach spec-notes.md chip so contrast & retro tests cover file chips too
+    const mdPath = join(tmp, "spec-notes.md");
+    writeFileSync(mdPath, "# Spec Notes\nKeep selected comment contrast >= 4.5:1.\n");
     await page.locator('[data-testid="opt-comment"]').click();
     await page.locator("#drawerBackdrop:not([hidden])").waitFor({ timeout: 5_000 });
     expect((await page.locator('#commentStaging [data-testid="staged-item-image"]').count()) === 1, "edit restores saved thumbnail");
     await page.locator('[data-testid="comment-close-btn"]').click();
     await page.locator("#drawerBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
     expect((await page.locator('[data-testid="opt-comment-attachments"] img').count()) === 1, "closing edit keeps saved thumbnail");
+
+    // Re-open Q1 edit to add a .md chip so .oc-att-chip/.oc-att-name/.oc-att-ext are verified live on selected card face
+    await page.locator('[data-testid="opt-comment"]').click();
+    await page.locator("#drawerBackdrop:not([hidden])").waitFor({ timeout: 5_000 });
+    await page.locator('[data-testid="comment-attach-input"]').setInputFiles(mdPath);
+    await page.waitForFunction(() => document.querySelectorAll('#commentStaging .staged-item:not([data-uploading="true"])').length === 2);
+    await page.locator('[data-testid="comment-send-btn"]').click();
+    await page.locator("#drawerBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("2 / 4"));
+    await page.locator('[data-act="back"]').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("1 / 4"));
+    expect((await page.locator('[data-testid="opt-comment-attachments"] .oc-att-chip').count()) === 1, "Q1 opt-comment shows file chip");
 
     // Open 原文 -> verify saved Q1 comment + thumbnail render alongside compare table
     await page.locator('#card [data-testid="card-original-btn"]').click();
@@ -408,23 +422,96 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     await page.locator("#origClose").click();
     await page.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
 
-    // Check 8-Bit & Terminal retro 0px corners on card attachment preview, badges & drawer (L2 P2-1)
-    for (const retro of ["eight", "terminal"] as const) {
-      await page.evaluate((d) => {
-        document.documentElement.dataset.design = d;
-      }, retro);
-      await sleep(80);
-      const radii = await page.evaluate(() => ({
-        thumb: parseFloat(getComputedStyle(document.querySelector(".oc-att-thumb")!).borderTopLeftRadius),
-        badge: parseFloat(getComputedStyle(document.querySelector(".oc-badge")!).borderTopLeftRadius),
-        attBadge: parseFloat(getComputedStyle(document.querySelector(".oc-att-badge")!).borderTopLeftRadius),
-      }));
-      expect(
-        radii.thumb === 0 && radii.badge === 0 && radii.attBadge === 0,
-        `${retro}: .oc-att-thumb/.oc-badge/.oc-att-badge must have 0px border-radius (got ${JSON.stringify(radii)})`,
-      );
+    // Check 8-Bit & Terminal retro 0px corners + WCAG AA >= 4.5:1 contrast on selected .opt.opt-comment across terminal, eight, dark, light (L2 P2-1 + R2 F1)
+    const contrastThemes: Array<{ label: string; design: "standard" | "eight" | "terminal"; scheme: "smoke" | "ink"; mode: "dark" | "light" }> = [
+      { label: "terminal", design: "terminal", scheme: "ink", mode: "dark" },
+      { label: "eight", design: "eight", scheme: "ink", mode: "dark" },
+      { label: "dark", design: "standard", scheme: "smoke", mode: "dark" },
+      { label: "light", design: "standard", scheme: "smoke", mode: "light" },
+    ];
+    for (const theme of contrastThemes) {
+      await page.evaluate(({ design, scheme, mode }) => {
+        const w = window as Window & { swipedeckPrefs?: { set: (p: { scheme?: string; mode?: string }, o?: { animate?: boolean }) => void } };
+        w.swipedeckPrefs?.set({ scheme, mode }, { animate: false });
+        if (design === "standard") delete document.documentElement.dataset.design;
+        else document.documentElement.dataset.design = design;
+      }, theme);
+      await sleep(160);
+      if (theme.design !== "standard") {
+        const radii = await page.evaluate(() => ({
+          thumb: parseFloat(getComputedStyle(document.querySelector(".oc-att-thumb")!).borderTopLeftRadius),
+          badge: parseFloat(getComputedStyle(document.querySelector(".oc-badge")!).borderTopLeftRadius),
+          attBadge: parseFloat(getComputedStyle(document.querySelector(".oc-att-badge")!).borderTopLeftRadius),
+          chip: parseFloat(getComputedStyle(document.querySelector(".oc-att-chip")!).borderTopLeftRadius),
+          ext: parseFloat(getComputedStyle(document.querySelector(".oc-att-ext")!).borderTopLeftRadius),
+        }));
+        expect(
+          radii.thumb === 0 && radii.badge === 0 && radii.attBadge === 0 && radii.chip === 0 && radii.ext === 0,
+          `${theme.label}: retro comment attachment elements must have 0px border-radius (got ${JSON.stringify(radii)})`,
+        );
+      }
+      const probe = await page.evaluate(() => {
+        const parseRgba = (raw: string): [number, number, number, number] => {
+          const m = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+          if (!m) return [0, 0, 0, 0];
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        };
+        const composite = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => {
+          const a = fg[3];
+          return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+        };
+        const resolveBg = (el: Element): [number, number, number] => {
+          const chain: Array<[number, number, number, number]> = [];
+          let cur: Element | null = el;
+          while (cur) {
+            const c = parseRgba(getComputedStyle(cur).backgroundColor);
+            if (c[3] > 0) chain.push(c);
+            if (c[3] >= 0.999) break;
+            cur = cur.parentElement;
+          }
+          let rgb: [number, number, number] = [255, 255, 255];
+          for (let i = chain.length - 1; i >= 0; i--) rgb = composite(chain[i]!, rgb);
+          return rgb;
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const lin = [r, g, b].map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * lin[0]! + 0.7152 * lin[1]! + 0.0722 * lin[2]!;
+        };
+        const ratio = (fg: [number, number, number], bg: [number, number, number]) => {
+          const l1 = lum(fg);
+          const l2 = lum(bg);
+          return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        };
+        const root = document.querySelector("#card .opt.opt-comment.is-selected");
+        if (!root) return { error: "missing .opt.opt-comment.is-selected" };
+        const sels = [".oc-icon", ".oc-label", ".oc-preview", ".oc-edit", ".oc-badge:not(.oc-att-badge)", ".oc-att-badge", ".oc-att-chip", ".oc-att-name", ".oc-att-ext"];
+        const ratios: Record<string, number> = {};
+        for (const s of sels) {
+          const node = root.querySelector(s);
+          if (!node) return { error: `missing ${s}` };
+          const bg = resolveBg(node);
+          const fgRgba = parseRgba(getComputedStyle(node).color);
+          const fg = composite(fgRgba, bg);
+          ratios[s] = ratio(fg, bg);
+        }
+        return { rootBg: getComputedStyle(root).backgroundColor, ratios };
+      });
+      expect(!("error" in probe), `${theme.label} selected .opt-comment contrast probe failed: ${JSON.stringify(probe)}`);
+      const { rootBg, ratios } = probe as { rootBg: string; ratios: Record<string, number> };
+      if (theme.label === "terminal") {
+        expect(rootBg === "rgb(146, 246, 185)", `terminal selected .opt-comment must use mint #92F6B9 background, got ${rootBg}`);
+      }
+      for (const [sel, val] of Object.entries(ratios)) {
+        expect(val >= 4.5, `R2 F1 (${theme.label}): ${sel} inside .opt.opt-comment.is-selected contrast ${val}:1 < 4.5:1 (${JSON.stringify(ratios)})`);
+      }
+      if (theme.label === "terminal") {
+        await shot(page, "412-terminal-seq-comment-attach-card.png");
+        console.log(`  ✓ R2 F1 Terminal (${rootBg}) selected .opt-comment WCAG AA ratios: ${JSON.stringify(ratios)}`);
+      }
     }
-    await page.evaluate(() => { delete document.documentElement.dataset.design; });
     await setMode(page, "dark");
 
     // Advance Q1 via confirm -> Q2 attachment-only comment answer -> Q3 option -> Q4 option -> send now
@@ -459,8 +546,13 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     await page.locator("#sendNowBtn").click();
     for (let i = 0; i < 60 && orcaSends.length === 0; i++) await sleep(100);
     expect(orcaSends.length === 1, `expected 1 Orca send, got ${orcaSends.length}`);
-    expect(orcaSends[0]!.files.length === 2, `expected 2 --file args on Orca send, got ${orcaSends[0]!.files.length}`);
-    expect(orcaSends[0]!.body.includes("q1-mockup.png") && orcaSends[0]!.body.includes("q2-only.png"), "Orca body includes both filenames");
+    expect(orcaSends[0]!.files.length === 3, `expected 3 --file args on Orca send, got ${orcaSends[0]!.files.length}`);
+    expect(
+      orcaSends[0]!.body.includes("q1-mockup.png") &&
+        orcaSends[0]!.body.includes("spec-notes.md") &&
+        orcaSends[0]!.body.includes("q2-only.png"),
+      "Orca body includes all 3 filenames",
+    );
     expect(!orcaSends[0]!.body.includes(tmp) && !orcaSends[0]!.body.includes("chat-attachments"), "L4 P1-1: Orca --body-file must not leak raw local filesystem paths");
 
     // Open History Detail and verify per-question attachments render
@@ -483,24 +575,26 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     const enListText = (await page.textContent("#historyList")) ?? "";
     expect(
       enListText.includes("[Comment]") &&
-        enListText.includes("(1 attached)") &&
-        enListText.includes("Sent 1 attachment(s)") &&
+        enListText.includes("(2 attached)") &&
+        enListText.includes("Sent 1 attachment") &&
+        !enListText.includes("attachment(s)") &&
         !enListText.includes("[コメント]") &&
         !enListText.includes("(添付") &&
         !enListText.includes("添付ファイル"),
-      `L2 P2-3: EN History List leaked Japanese markers: ${enListText}`,
+      `L2 P2-3 + R2 F5: EN History List leaked Japanese or mechanical plural: ${enListText}`,
     );
     await page.locator("#historyList button").first().click();
     await page.locator('[data-testid="history-detail-q-attachments-0"]').waitFor({ timeout: 5_000 });
     const enDetailText = (await page.textContent("#historyDetailBody")) ?? "";
     expect(
       enDetailText.includes("[Comment]") &&
-        enDetailText.includes("(1 attached)") &&
-        enDetailText.includes("Sent 1 attachment(s)") &&
+        enDetailText.includes("(2 attached)") &&
+        enDetailText.includes("Sent 1 attachment") &&
+        !enDetailText.includes("attachment(s)") &&
         !enDetailText.includes("[コメント]") &&
         !enDetailText.includes("(添付") &&
         !enDetailText.includes("添付ファイル"),
-      `L2 P2-3: EN History Detail leaked Japanese markers: ${enDetailText}`,
+      `L2 P2-3 + R2 F5: EN History Detail leaked Japanese or mechanical plural: ${enDetailText}`,
     );
     expect(pageErrors.length === 0, `mobile page errors: ${pageErrors.join("; ")}`);
     await mobCtx.close();

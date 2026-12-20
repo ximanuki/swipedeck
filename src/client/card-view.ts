@@ -1147,6 +1147,10 @@ function commentIcon(): SVGSVGElement {
   return svg;
 }
 
+function attachOnlyLabel(n: number): string {
+  return t(n === 1 ? "card.answerCommentAttachOnlyOne" : "card.answerCommentAttachOnly", { n });
+}
+
 /** One line preview of a saved comment answer (whitespace collapsed). */
 export function commentPreview(text: string, max = 80): string {
   const one = text.replace(/\s+/g, " ").trim();
@@ -1214,7 +1218,7 @@ function answerCommentRow(card: Card, ui: CardUi): HTMLElement {
   const previewText = saved
     ? saved.comment.trim()
       ? commentPreview(saved.comment, 120) + (attCount > 0 ? ` (${t("card.answerCommentAttachCount", { n: attCount })})` : "")
-      : t("card.answerCommentAttachOnly", { n: attCount })
+      : attachOnlyLabel(attCount)
     : "";
   btn.setAttribute("aria-label", saved ? t("card.answerCommentEditAria", { step, text: previewText }) : t("card.answerCommentAria", { step }));
   const head = el("div", "opt-head");
@@ -1246,7 +1250,7 @@ function answerCommentRow(card: Card, ui: CardUi): HTMLElement {
       pv.setAttribute("data-testid", "opt-comment-preview");
       btn.appendChild(pv);
     } else if (savedAtts.length === 0 && attCount > 0) {
-      const pv = el("p", "oc-preview", t("card.answerCommentAttachOnly", { n: attCount }));
+      const pv = el("p", "oc-preview", attachOnlyLabel(attCount));
       pv.setAttribute("data-testid", "opt-comment-preview");
       btn.appendChild(pv);
     }
@@ -1373,7 +1377,7 @@ function sequenceBar(card: Card, ui: CardUi): HTMLElement {
         done.append(
           el("span", "sd-num", `${i + 1}.`),
           el("span", "sd-badge sd-att", t("card.answerCommentAttachDone")),
-          el("span", "sd-text", t("card.answerCommentAttachOnly", { n: attCount })),
+          el("span", "sd-text", attachOnlyLabel(attCount)),
         );
       } else {
         done.append(el("span", "sd-num", `${i + 1}.`), el("span", "sd-badge", t("card.seqDoneComment")));
@@ -1934,7 +1938,7 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
       if (hasText) {
         box.appendChild(el("p", "or-ca-text", savedComment.comment.trim()));
       } else if (savedAtts.length === 0 && attCount > 0) {
-        box.appendChild(el("p", "or-ca-text", t("card.answerCommentAttachOnly", { n: attCount })));
+        box.appendChild(el("p", "or-ca-text", attachOnlyLabel(attCount)));
       }
       const strip = renderCommentAttachmentStrip(savedAtts, attCount, "oc-att-strip or-ca-atts", `orig-comment-attachments-${qi}`);
       if (strip) box.appendChild(strip);

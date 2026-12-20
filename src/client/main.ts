@@ -768,7 +768,10 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
 function commentAnswersDraft(body: DecisionPayload): string {
   const comments = (body.answers ?? []).filter(isCommentPick);
   const textOf = (c: AnswerPick & { comment: string }) =>
-    c.comment.trim() || (c.attachmentIds?.length ? t("card.answerCommentAttachOnly", { n: c.attachmentIds.length }) : "");
+    c.comment.trim() ||
+    (c.attachmentIds?.length
+      ? t(c.attachmentIds.length === 1 ? "card.answerCommentAttachOnlyOne" : "card.answerCommentAttachOnly", { n: c.attachmentIds.length })
+      : "");
   const nonEmpty = comments.filter((c) => textOf(c).length > 0);
   if (nonEmpty.length === 0) return "";
   if (nonEmpty.length === 1) return textOf(nonEmpty[0]!);
