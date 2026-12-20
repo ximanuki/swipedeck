@@ -399,3 +399,111 @@ describe("renderChatPreview with a cut end", () => {
     expect(preview("閉じた **太字** です。", true).textContent).toBe("閉じた 太字 です。…");
   });
 });
+
+describe("Item #532: extractAgentTurns structural suppression of intermediate chatter", () => {
+  const sys = (text: string): RawAgentReadEntry => ({ kind: "message", role: "system", text });
+  const tool = (name: string): RawAgentReadEntry => ({ kind: "tool", name });
+
+  test("XBR real journal: intermediate I'll wait chatter is suppressed during working and on done", async () => {
+    const workingEntries: RawAgentReadEntry[] = [
+      user("確認して"),
+      tool("execute"),
+      bot("I'll wait for execute."),
+      tool("read_file"),
+      bot("I'll wait for read_file."),
+      tool("invoke_subagent"),
+      sys("Ran subagent"),
+      bot("I'll wait for subagent 1."),
+      bot("I'll wait for subagent 2."),
+    ];
+    const whileWorking = extractAgentTurns(workingEntries, { holdOpenLast: true });
+    expect(whileWorking).toHaveLength(1);
+    expect(whileWorking[0]!.assistantTexts).toEqual([]);
+    expect(whileWorking[0]!.assistantAt).toEqual([]);
+
+    const finalReport = "最終報告です。問題ありません。";
+    const doneEntries: RawAgentReadEntry[] = [...workingEntries, sys("Subagent done"), bot(finalReport)];
+    const whenDone = extractAgentTurns(doneEntries, { holdOpenLast: false });
+    expect(whenDone[0]!.assistantTexts).toEqual([finalReport]);
+    expect(whenDone[0]!.assistantAt).toEqual([doneEntries.length - 1]);
+
+    // Sync integration check: working emits 0 bot bubbles, done emits only the final report.
+    const h = harness();
+    await h.send("確認して");
+    h.botSays(workingEntries.slice(1), "working");
+    expect(h.bubbles(await h.thread())).toEqual([["owner", "確認して", "accepted"]]);
+    h.botSays([sys("Subagent done"), bot(finalReport)], "done");
+    expect(h.bubbles(await h.thread())).toEqual([
+      ["owner", "確認して", "received"],
+      ["agent", finalReport, "received"],
+    ]);
+  });
+
+  test("language-independent suppression: Japanese wait before system + final report", () => {
+    const entries: RawAgentReadEntry[] = [user("お願い"), bot("待ちます"), sys("Ran subagent"), bot("最終報告")];
+    const turns = extractAgentTurns(entries);
+    expect(turns[0]!.assistantTexts).toEqual(["最終報告"]);
+    expect(turns[0]!.assistantAt).toEqual([3]);
+  });
+
+  test("trailing system or system + NO_REPLY keeps the completed reply before it", () => {
+    const withNoReply = extractAgentTurns([user("お願い"), bot("完了しました。"), sys("bg done"), bot("NO_REPLY")]);
+    expect(withNoReply[0]!.assistantTexts).toEqual(["完了しました。"]);
+    expect(withNoReply[0]!.assistantAt).toEqual([1]);
+
+    const trailingSys = extractAgentTurns([user("お願い"), bot("完了しました。"), sys("bg done")]);
+    expect(trailingSys[0]!.assistantTexts).toEqual(["完了しました。"]);
+    expect(trailingSys[0]!.assistantAt).toEqual([1]);
+  });
+
+  test("consecutive final assistant replies without tool or system between them are both kept", () => {
+    const turns = extractAgentTurns([user("お願い"), bot("途中"), tool("Bash"), bot("最終1"), bot("最終2")]);
+    expect(turns[0]!.assistantTexts).toEqual(["最終1", "最終2"]);
+    expect(turns[0]!.assistantAt).toEqual([3, 4]);
+  });
+
+  test("confirmed replies before MAIL and ORCA_RESUME_PROMPT survive later tools and holdOpenLast: true with matching *At arrays", () => {
+    const mailEntries: RawAgentReadEntry[] = [
+      user("実装して"),
+      bot("途中0"),
+      tool("Bash"),
+      bot("確定1"),
+      user(MAIL),
+      bot("途中M"),
+      tool("Bash"),
+      bot("未確定M"),
+    ];
+    const mailWorking = extractAgentTurns(mailEntries, { holdOpenLast: true });
+    expect(mailWorking[0]!.assistantTexts).toEqual(["確定1"]);
+    expect(mailWorking[0]!.assistantAt).toEqual([3]);
+    expect(mailWorking[0]!.followUpTexts).toEqual([]);
+    expect(mailWorking[0]!.followUpAt).toEqual([]);
+    expect(mailWorking[0]!.assistantTexts.length).toBe(mailWorking[0]!.assistantAt.length);
+    expect(mailWorking[0]!.followUpTexts.length).toBe(mailWorking[0]!.followUpAt.length);
+
+    const mailDone = extractAgentTurns([...mailEntries, bot("確定M")], { holdOpenLast: false });
+    expect(mailDone[0]!.assistantTexts).toEqual(["確定1"]);
+    expect(mailDone[0]!.assistantAt).toEqual([3]);
+    expect(mailDone[0]!.followUpTexts).toEqual(["未確定M", "確定M"]);
+    expect(mailDone[0]!.followUpAt).toEqual([7, 8]);
+
+    const resumeEntries: RawAgentReadEntry[] = [
+      user("表を直して"),
+      bot("途中R"),
+      tool("Bash"),
+      bot("前半確定"),
+      user(ORCA_RESUME_PROMPT),
+      tool("Bash"),
+      bot("後半作業中"),
+    ];
+    const resumeWorking = extractAgentTurns(resumeEntries, { holdOpenLast: true });
+    expect(resumeWorking[0]!.assistantTexts).toEqual(["前半確定"]);
+    expect(resumeWorking[0]!.assistantAt).toEqual([3]);
+    expect(resumeWorking[0]!.assistantTexts.length).toBe(resumeWorking[0]!.assistantAt.length);
+
+    const resumeDone = extractAgentTurns([...resumeEntries, sys("bg"), bot("後半確定")], { holdOpenLast: false });
+    expect(resumeDone[0]!.assistantTexts).toEqual(["前半確定", "後半確定"]);
+    expect(resumeDone[0]!.assistantAt).toEqual([3, 8]);
+    expect(resumeDone[0]!.assistantTexts.length).toBe(resumeDone[0]!.assistantAt.length);
+  });
+});

@@ -175,6 +175,58 @@ export function matchesUserTurn(ownerText: string, turn: Pick<AgentTurn, "userTe
  * Empty and `NO_REPLY` assistant entries are ignored. `isLastTurn` is true only when no later `user`
  * entry other than a resume appeared after that turn.
  */
+function isSystemMessage(entry: RawAgentReadEntry | undefined): boolean {
+  return entry?.kind === "message" && entry.role === "system";
+}
+
+function assistantReplyText(entry: RawAgentReadEntry | undefined): string | null {
+  if (!entry || entry.kind !== "message" || entry.role !== "assistant" || typeof entry.text !== "string") return null;
+  const text = normChatText(entry.text);
+  return text && text !== "NO_REPLY" ? text : null;
+}
+
+/**
+ * Truncates the active tail `[tailStart, end)` while `state === "working"`: keeps entries up to the
+ * last `tool` in that tail (if any), otherwise drops the whole tail so uncommitted replies wait.
+ */
+function workingTailEnd(entries: readonly RawAgentReadEntry[], tailStart: number, end: number): number {
+  for (let i = end - 1; i >= tailStart; i--) {
+    if (entries[i]?.kind === "tool") return i + 1;
+  }
+  return tailStart;
+}
+
+/**
+ * Keeps only the final assistant replies of one boundary-free segment `[start, end)`.
+ * Any assistant message followed by a `tool` entry, or by a `system` message that is followed by a
+ * `tool` or another valid (non-empty, non-`NO_REPLY`) assistant message, is intermediate chatter
+ * and is suppressed. Trailing `system` (or `system` + `NO_REPLY`) does not erase the reply before
+ * it, and consecutive final assistant messages with no `tool`/`system` between them are all kept.
+ */
+function finalSegmentReplies(
+  entries: readonly RawAgentReadEntry[],
+  start: number,
+  end: number,
+): Array<{ at: number; text: string }> {
+  const kept: Array<{ at: number; text: string }> = [];
+  let seenValidAssistant = false;
+  for (let at = end - 1; at >= start; at--) {
+    const entry = entries[at];
+    if (!entry) continue;
+    if (entry.kind === "tool") break;
+    if (isSystemMessage(entry)) {
+      if (seenValidAssistant) break;
+      continue;
+    }
+    const text = assistantReplyText(entry);
+    if (text === null) continue;
+    kept.push({ at, text });
+    seenValidAssistant = true;
+  }
+  kept.reverse();
+  return kept;
+}
+
 export function extractAgentTurns(
   entries: readonly RawAgentReadEntry[] | undefined,
   opts: { ownerTexts?: ReadonlySet<string>; holdOpenLast?: boolean } = {},
@@ -186,54 +238,58 @@ export function extractAgentTurns(
   let afterMail = false;
   let idx = 0;
   const list = entries ?? [];
+  let segStart = 0;
+  const flush = (segEnd: number, holdOpen: boolean) => {
+    if (!current || segStart >= segEnd) return;
+    const effectiveEnd = holdOpen ? workingTailEnd(list, segStart, segEnd) : segEnd;
+    if (segStart >= effectiveEnd) return;
+    const texts = afterMail ? current.followUpTexts : current.assistantTexts;
+    const positions = afterMail ? current.followUpAt : current.assistantAt;
+    for (const { at, text } of finalSegmentReplies(list, segStart, effectiveEnd)) {
+      texts.push(text);
+      positions.push(at);
+    }
+  };
   for (let at = 0; at < list.length; at++) {
     const entry = list[at];
-    if (!entry || entry.kind !== "message" || typeof entry.text !== "string") continue;
-    if (entry.role === "user") {
-      const text = normChatText(entry.text);
-      if (!text) {
-        current = null;
-        lastWasCandidate = false;
-        continue;
-      }
-      const ownerSent = owned?.has(text) === true;
-      if (!ownerSent && isOrcaMailHeader(text)) {
-        lastWasCandidate = false;
-        afterMail = true;
-        continue;
-      }
-      if (!ownerSent && isOrcaResumePrompt(text)) continue;
-      current = {
-        userIndex: idx++,
-        userText: text,
-        shortened: entry.shortened === true,
-        assistantTexts: [],
-        followUpTexts: [],
-        assistantAt: [],
-        followUpAt: [],
-        isLastTurn: false,
-      };
-      turns.push(current);
-      lastWasCandidate = true;
-      afterMail = false;
-    } else if (entry.role === "assistant" && current) {
-      const text = normChatText(entry.text);
-      if (!text || text === "NO_REPLY") continue;
-      if (opts.holdOpenLast && isOpenLast(list, at)) continue;
-      (afterMail ? current.followUpTexts : current.assistantTexts).push(text);
-      (afterMail ? current.followUpAt : current.assistantAt).push(at);
+    if (!entry || entry.kind !== "message" || entry.role !== "user" || typeof entry.text !== "string") continue;
+    flush(at, false);
+    const text = normChatText(entry.text);
+    if (!text) {
+      current = null;
+      lastWasCandidate = false;
+      segStart = at + 1;
+      continue;
     }
+    const ownerSent = owned?.has(text) === true;
+    if (!ownerSent && isOrcaMailHeader(text)) {
+      lastWasCandidate = false;
+      afterMail = true;
+      segStart = at + 1;
+      continue;
+    }
+    if (!ownerSent && isOrcaResumePrompt(text)) {
+      segStart = at + 1;
+      continue;
+    }
+    current = {
+      userIndex: idx++,
+      userText: text,
+      shortened: entry.shortened === true,
+      assistantTexts: [],
+      followUpTexts: [],
+      assistantAt: [],
+      followUpAt: [],
+      isLastTurn: false,
+    };
+    turns.push(current);
+    lastWasCandidate = true;
+    afterMail = false;
+    segStart = at + 1;
   }
+  flush(list.length, opts.holdOpenLast === true);
   if (lastWasCandidate && turns.length > 0) turns[turns.length - 1]!.isLastTurn = true;
   return turns;
-}
-
-/**
- * While the chat is working, its very last entry may be a reply still being written: nothing has come
- * after it yet. It is left for a later read, so a bubble never keeps half a reply.
- */
-function isOpenLast(entries: readonly RawAgentReadEntry[], at: number): boolean {
-  return at === entries.length - 1;
 }
 
 /**
@@ -290,10 +346,6 @@ export function newReplies(
   prev: JournalLook | null,
   opts: { ownerTexts: ReadonlySet<string>; lastAsked?: string },
 ): { look: JournalLook; replies: NewReply[] } {
-  const entries = (read.entries ?? []).slice();
-  const last = entries.at(-1);
-  if (read.state === "working" && last?.kind === "message" && last.role === "assistant") entries.pop();
-  const keys = entries.map(entryKey);
   const toldAt = (e: RawAgentReadEntry | undefined): ReplyTo | null => {
     if (!e || e.kind !== "message" || e.role !== "user" || typeof e.text !== "string") return null;
     const text = normChatText(e.text);
@@ -302,7 +354,24 @@ export function newReplies(
     if (isOrcaResumePrompt(text)) return null; // Orca's resume continues the same turn
     return isOrcaMailHeader(text) ? "mail" : "prompt";
   };
+  const isResumeEntry = (e: RawAgentReadEntry | undefined): boolean => {
+    if (!e || e.kind !== "message" || e.role !== "user" || typeof e.text !== "string") return false;
+    const text = normChatText(e.text);
+    return !!text && !opts.ownerTexts.has(text) && isOrcaResumePrompt(text);
+  };
+  let entries = (read.entries ?? []).slice();
+  let keys = entries.map(entryKey);
   let from = prev ? newEntriesFrom(prev.keys, keys) : 0;
+  if (read.state === "working") {
+    let lastBoundaryAt = -1;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (toldAt(entries[i]) !== null || isResumeEntry(entries[i])) { lastBoundaryAt = i; break; }
+    }
+    const cut = workingTailEnd(entries, lastBoundaryAt + 1, entries.length);
+    if (prev && cut <= from) return { look: prev, replies: [] };
+    entries = entries.slice(0, cut);
+    keys = keys.slice(0, cut);
+  }
   if (!prev) {
     for (let i = entries.length - 1; i >= 0; i--) if (toldAt(entries[i])) { from = i; break; }
   }
@@ -312,18 +381,25 @@ export function newReplies(
   const carried: ReplyTo = prev && from > 0 ? prev.tail : "unknown";
   let state: ReplyTo = !toldInWalk && asked !== "unknown" ? asked : carried !== "unknown" ? carried : toldInWalk ? "unknown" : asked;
   const replies: NewReply[] = [];
-  for (let at = from; at < entries.length; at++) {
-    const e = entries[at]!;
-    const told = toldAt(e);
-    if (told) {
-      state = told;
-      continue;
+  let segStart = from;
+  const flush = (segEnd: number) => {
+    if (segStart >= segEnd) return;
+    for (const { at, text } of finalSegmentReplies(entries, segStart, segEnd)) {
+      replies.push({ at, text, replyTo: state });
     }
-    if (e.kind !== "message" || e.role !== "assistant" || typeof e.text !== "string") continue;
-    const text = normChatText(e.text);
-    if (!text || text === "NO_REPLY") continue;
-    replies.push({ at, text, replyTo: state });
+  };
+  for (let at = from; at < entries.length; at++) {
+    const told = toldAt(entries[at]);
+    if (told) {
+      flush(at);
+      state = told;
+      segStart = at + 1;
+    } else if (isResumeEntry(entries[at])) {
+      flush(at);
+      segStart = at + 1;
+    }
   }
+  flush(entries.length);
   return { look: { keys, tail: state }, replies };
 }
 
