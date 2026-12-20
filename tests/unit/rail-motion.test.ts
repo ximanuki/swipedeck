@@ -8,6 +8,8 @@ import {
   resolveBotMotion,
   sanitizeWorkerLabel,
 } from "../../src/shared/rail-motion";
+import { getLocale, setLocale } from "../../src/client/i18n";
+import { railWorkerStatus } from "../../src/client/rail";
 import { composeBotActivity, isWorkingState, parseWorktreePsActivity } from "../../src/server/rail-motion";
 import { OrcaAdapter, type Runner } from "../../src/server/orca-adapter";
 import { mergeBots } from "../../src/server/inbox";
@@ -457,6 +459,24 @@ describe("Item #374: server-side Orca activity parsing and composition", () => {
     expect(kinds.get("OpsBot")).toBe("self");
     expect(kinds.get("EditorialBot")).toBe("idle");
     expect(kinds.get("BuildBot")).toBe("worker");
+  });
+
+  test("rail title and accessible name use the correct worker count in both motion states", () => {
+    const previous = getLocale();
+    try {
+      setLocale("en", { persist: false });
+      expect(railWorkerStatus("worker", 1)).toBe("1 background worker running (available)");
+      expect(railWorkerStatus("worker", 2)).toBe("2 background workers running (available)");
+      expect(railWorkerStatus("both", 1)).toBe("Bot replying · 1 background worker running");
+      expect(railWorkerStatus("both", 2)).toBe("Bot replying · 2 background workers running");
+      setLocale("ja", { persist: false });
+      for (const n of [1, 2]) {
+        expect(railWorkerStatus("worker", n)).toBe(`裏ワーカー ${n} 件作業中（すぐ会話可）`);
+        expect(railWorkerStatus("both", n)).toBe(`本人が応答中・裏ワーカー ${n} 件作業中`);
+      }
+    } finally {
+      setLocale(previous, { persist: false });
+    }
   });
 
   test("client rail-motion modules never use innerHTML (XSS-safe DOM/SVG construction)", () => {

@@ -28,6 +28,12 @@ import { installRailLongPress, pinGlyph, railPinMenuOpen } from "./rail-pins";
 import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
 import type { DeckState } from "./state";
 
+/** Shared by the rail button's tooltip and accessible name. */
+export function railWorkerStatus(kind: "worker" | "both", n: number): string {
+  if (kind === "both") return t(n === 1 ? "rail.status.bothOne" : "rail.status.both", { n });
+  return t(n === 1 ? "rail.status.workerOne" : "rail.status.worker", { n });
+}
+
 /** The quiet "working in the background" ring around a bot's avatar (SVG via createElementNS only). */
 export function orbitArc(): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
@@ -409,8 +415,7 @@ export function renderLedBar(
     b.setAttribute("aria-pressed", String(isSelected));
     const statuses: string[] = [];
     if (n) statuses.push(t("rail.status.needs-you") + " " + t("rail.count", { n }));
-    if (motion.kind === "both") statuses.push(t("rail.status.both", { n: motion.workerCount }));
-    else if (motion.kind === "worker") statuses.push(t("rail.status.worker", { n: motion.workerCount }));
+    if (motion.kind === "both" || motion.kind === "worker") statuses.push(railWorkerStatus(motion.kind, motion.workerCount));
     else if (motion.kind === "self") statuses.push(t("rail.status.self"));
     if (unreadN > 0) statuses.push(t("chat.unreadRail", { n: unreadN }));
     if (bot.paused) statuses.push(t("rail.status.paused"));

@@ -270,6 +270,49 @@ async function auditSurface(page: Page, theme: { id: string; sharp?: boolean }, 
   assert.deepEqual(result, [], `Theme ${theme.id} (${label}) audit failures: ${result.join("; ")}`);
 }
 
+// Hold the first uncached channel read long enough to observe the loading state as well as the result.
+async function checkIdleChannelSwitch(page: Page, expected: string) {
+  await page.click("#agentDestBtn");
+  const side = page.locator('#agentSessionSheet [data-testid=session-row]:not(.is-current)');
+  const key = await side.getAttribute("data-channel-key");
+  assert.ok(key);
+  await page.route("**/api/agent/thread", async (route) => {
+    assert.equal(route.request().postDataJSON().channel, key);
+    await Bun.sleep(200);
+    await route.continue();
+  }, { times: 1 });
+  const trace = await page.evaluateHandle(() => {
+    const dialog = document.getElementById("agentDialog")!;
+    const name = document.getElementById("agentName")!;
+    const live = document.getElementById("agentLiveness")!;
+    const text = document.getElementById("agentLivenessText")!;
+    const top = name.getBoundingClientRect().top;
+    const result = { loading: false, hidden: false, empty: false, shift: 0, labels: new Set<string>() };
+    const sample = () => {
+      result.loading ||= dialog.dataset.busy === "true";
+      result.hidden ||= live.hasAttribute("hidden");
+      result.empty ||= !text.textContent?.trim();
+      result.shift = Math.max(result.shift, Math.abs(name.getBoundingClientRect().top - top));
+      result.labels.add(text.textContent ?? "");
+    };
+    const observer = new MutationObserver(sample);
+    observer.observe(dialog, { subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ["hidden", "data-busy", "data-liveness"] });
+    sample();
+    return () => {
+      observer.disconnect();
+      sample();
+      return { ...result, labels: [...result.labels] };
+    };
+  });
+  await side.click();
+  await page.locator('#agentDestBtn[data-channel-key="' + key + '"]').waitFor();
+  const result = await trace.evaluate((finish) => finish());
+  await trace.dispose();
+  console.log("Idle channel switch", page.viewportSize()?.width, JSON.stringify(result));
+  assert.deepEqual(result, { loading: true, hidden: false, empty: false, shift: 0, labels: [expected] });
+}
+
 // #519: stale Inbox timestamps must not hide an Orca turn, including work outside SwipeDeck.
 async function verifyOrcaLiveness() {
   const now = Date.parse("2026-12-19T15:23:00+09:00");
@@ -357,8 +400,16 @@ async function verifyOrcaLiveness() {
             await page.locator(".thread-recent").getByText("Check the draft").waitFor();
             const idle = bot === "XBR" ? day : bot === "Vega" ? hours : undefined;
             await check(!idle && bot !== "Grok Bot", idle);
+            if (bot === "XBR") await checkIdleChannelSwitch(page, day);
             assert.equal(await page.locator("#agentLivenessText").getAttribute("data-stale"), null);
             if (!ja && ["BuildBot", "Both", "Team"].includes(bot)) {
+              const button = page.getByTestId("bot-led-" + bot);
+              const status = bot === "Both" ? "Bot replying · 1 background worker running" :
+                bot === "Team" ? "2 background workers running (available)" : "1 background worker running (available)";
+              for (const attr of ["title", "aria-label"]) {
+                const value = await button.getAttribute(attr);
+                assert.ok(value?.includes(status), bot + " " + attr + " was " + value);
+              }
               assert.equal(await page.locator("#agentWorkerMain").textContent(),
                 bot === "Both" ? "Bot replying · 1 background worker also running" :
                   bot === "Team" ? "2 background workers running" : "1 background worker running");

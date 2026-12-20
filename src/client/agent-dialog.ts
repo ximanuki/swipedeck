@@ -42,7 +42,7 @@ import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
-import { formatThreadLiveness } from "./liveness";
+import { formatThreadLiveness, type FormattedAgentLiveness } from "./liveness";
 import { renderMarkdownBlock } from "./markdown";
 import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 import { recentReplyView, settleRecentFold } from "./recent-reply";
@@ -335,6 +335,8 @@ export function initAgentDialog(d: DialogOptions) {
   let agentOrderSnapshot: string[] = [];
   /** Last viewed/selected channel per bot within the current open #agentDialog session. */
   const sessionChannels = new Map<string, string>();
+  // A channel cache miss clears the feed, but the same bot's resolved header stays visible.
+  const sessionLiveness = new Map<string, FormattedAgentLiveness>();
   /** Initial card origin preserved across bot swipe round-trips until #agentDialog closes. */
   let initialCardOrigin: ChatQuery | null = null;
   /** Pending horizontal slide direction for the next feed paint after a swipe switch. */
@@ -674,10 +676,13 @@ export function initAgentDialog(d: DialogOptions) {
           : t("chat.activity");
     if (livenessEl && livenessText) {
       const bot = d.state.bots.find((b) => b.name === origin!.agent);
-      const live = formatThreadLiveness(bot, data, d.state.clockOffsetMs);
-      // An older server can still supply an Inbox-only timestamp until the first Orca read.
-      const awaitingThread = !data && bot?.origin === "orca" && live?.liveness === "idle";
-      if (live && !awaitingThread) {
+      let live = formatThreadLiveness(bot, data, d.state.clockOffsetMs);
+      if (bot?.origin === "orca") {
+        if (data && live) sessionLiveness.set(origin.agent, live);
+        // Until the first read, the queue may only know an old Inbox timestamp.
+        else if (!data && live?.liveness !== "active") live = sessionLiveness.get(origin.agent) ?? null;
+      }
+      if (live) {
         livenessEl.hidden = false;
         livenessEl.dataset.liveness = live.liveness;
         livenessText.textContent = live.text;
@@ -1442,6 +1447,7 @@ export function initAgentDialog(d: DialogOptions) {
     peek = opts.peek === true;
     agentOrderSnapshot = snapshotAgentOrder(d.getOrderedAgents?.() ?? []);
     sessionChannels.clear();
+    sessionLiveness.clear();
     initialCardOrigin = card ? { agent, cardId: card.id, eventId: card.eventId } : null;
     if (initialChannel) sessionChannels.set(agent, initialChannel);
     pendingFeedSlideStep = 0;
@@ -1617,6 +1623,7 @@ export function initAgentDialog(d: DialogOptions) {
     newDivider = null;
     agentOrderSnapshot = [];
     sessionChannels.clear();
+    sessionLiveness.clear();
     initialCardOrigin = null;
     pendingFeedSlideStep = 0;
     feedSwipe.reset();
