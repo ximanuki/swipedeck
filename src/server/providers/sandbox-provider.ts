@@ -44,16 +44,16 @@ export class SandboxProvider implements QueueProvider {
     return buildSandboxDeck().find((c) => c.id === cardId) ?? null;
   }
 
-  async decide(p: DecisionPayload): Promise<DispatchResult> {
+  async decide(p: DecisionPayload, attachments: readonly ResolvedChatAttachment[] = []): Promise<DispatchResult> {
     const sp: DecisionPayload = { ...p, mode: "sandbox" };
     const note = checkDecisionShape(sp);
     const card = this.peekCard(String(sp.cardId));
     let preview: string | undefined;
     if (card) {
-      const built = buildDecisionMessage(card, sp, note);
+      const built = buildDecisionMessage(card, sp, note, { attachments });
       if (built.kind === "send") preview = built.body;
     }
-    const result = await this.adapter.dispatchDecision(sp, "sandbox");
+    const result = await this.adapter.dispatchDecision(sp, "sandbox", attachments);
     const detail = sp.answers ? JSON.stringify(sp.answers) : String(sp.direction);
     this.log.push({ kind: "decide", cardId: String(sp.cardId), at: Date.now(), detail, ...(preview ? { body: preview } : {}) });
     return result;

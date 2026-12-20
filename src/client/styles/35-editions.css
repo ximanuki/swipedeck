@@ -52,7 +52,8 @@ body[data-variant] #app .reader { background:var(--panel); }
 body[data-variant] #app .card .opts .opt:is(.is-selected,.is-checked) {
   background:var(--personal-selection); border-color:var(--personal-accent); color:var(--personal-selection-ink); box-shadow:none;
 }
-body[data-variant] #app .card .opts .opt:is(.is-selected,.is-checked) :is(.opt-num,.opt-label,.opt-line,.opt-k,.opt-rec,.opt-rev,.opt-radio,.opt-symbol) { color:var(--personal-selection-ink); }
+body[data-variant] #app .card .opts .opt:is(.is-selected,.is-checked) :is(.opt-num,.opt-label,.opt-line,.opt-k,.opt-rec,.opt-rev,.opt-radio,.opt-symbol,.oc-icon,.oc-preview,.oc-edit) { color:var(--personal-selection-ink); }
+body[data-variant] #app .card .opts .opt:is(.is-selected,.is-checked) .oc-edit { text-decoration-color:currentColor; }
 body[data-variant] #app .dock .dock-btn { color:var(--ink-primary); }
 body[data-variant] #app .card .card-confirm-bar:is(:enabled,[data-hold-confirm]):not([aria-disabled=true]) {
   background:var(--personal-cta); color:var(--personal-cta-ink);

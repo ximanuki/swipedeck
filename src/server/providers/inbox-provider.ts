@@ -4,6 +4,8 @@
 
 import { attachmentOnlyCommentText } from "../card-core";
 import { sanitizeAttachmentList, type ResolvedChatAttachment } from "../chat-attachments";
+import { CHAT_ATTACH_MAX_COUNT } from "../../shared/agent-chat";
+import { MAX_ANSWERS } from "../../shared/answer";
 import { expiredRejection, isInboxCardId, type GenericInbox, type InboxAppliedDefault, type InboxAskView } from "../inbox";
 import { clipSummary } from "../history";
 import { compareHistoryNewestFirst } from "../history-media";
@@ -28,11 +30,24 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
   if (!r || a.status === "pending") return null;
   let summary: string;
   switch (r.status) {
-    case "answered":
-      summary = (r.answers ?? []).map((x) => (x.via === "comment" ? `[コメント] ${x.label}` : x.label)).join(" / ") + (r.note ? ` — ${r.note}` : "");
+    case "answered": {
+      const answers = Array.isArray(r.answers) ? r.answers : [];
+      summary =
+        answers
+          .map((x) => {
+            if (!x || typeof x !== "object") return "";
+            if (x.via !== "comment") return x.label;
+            const attCount = Array.isArray(x.attachments) ? x.attachments.length : 0;
+            const text = (x.comment ?? x.label ?? "").trim();
+            if (!text && attCount > 0) return `[コメント] ${attachmentOnlyCommentText(attCount)}`;
+            return attCount > 0 ? `[コメント] ${text} (添付${attCount}件)` : `[コメント] ${text}`;
+          })
+          .filter(Boolean)
+          .join(" / ") + (r.note ? ` — ${r.note}` : "");
       // Nobody answered: the deadline applied the recommended option(s).
       if (r.reason === "expired") summary = `期限切れ・推奨案で進行: ${summary}`;
       break;
+    }
     case "clarify":
       summary = `分からん: ${r.clarify?.reasonText ?? ""}${r.clarify?.unknownTerms.length ? `（${r.clarify.unknownTerms.join("、")}）` : ""}`;
       break;
@@ -50,7 +65,16 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
       // Records written before onTimeout carry no reason: they read as a plain withdrawal.
       summary = r.reason === "expired" ? expiredSummary(r.appliedDefault) : "取り下げ（未回答）";
   }
-  const safeAttachments = r.status === "comment" ? sanitizeAttachmentList(r.comment?.attachments) : [];
+  const safeAttachments =
+    r.status === "comment"
+      ? sanitizeAttachmentList(r.comment?.attachments, CHAT_ATTACH_MAX_COUNT, "/api/comment/attachment")
+      : r.status === "answered"
+        ? sanitizeAttachmentList(
+            (Array.isArray(r.answers) ? r.answers : []).flatMap((ans) => (Array.isArray(ans?.attachments) ? ans.attachments : [])),
+            CHAT_ATTACH_MAX_COUNT * MAX_ANSWERS,
+            "/api/comment/attachment",
+          )
+        : [];
   return {
     id: `inbox:${a.id}`,
     cardId: a.cardId,
@@ -97,8 +121,8 @@ export class InboxProvider implements QueueProvider {
     return { bots: this.box().bots() };
   }
 
-  decide(p: DecisionPayload): DispatchResult {
-    return this.box().decide(p);
+  decide(p: DecisionPayload, attachments?: readonly ResolvedChatAttachment[]): DispatchResult {
+    return this.box().decide(p, attachments);
   }
 
   clarify(p: ClarifyPayload): ClarifyOutcome {

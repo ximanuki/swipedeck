@@ -17,6 +17,32 @@ export interface ChatAttachment {
   /** Same-origin URL (`/api/agent/attachment/<id>`) or client-local preview URL in demo mode. Never a filesystem path. */
   url?: string;
 }
+
+/** Formats byte counts into a concise, human-readable label (pure, shared across server & client). */
+export function formatAttachmentBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Public path-free view of an attachment metadata object. Never contains filesystem paths. */
+export function attachmentView(
+  item: Pick<ChatAttachment, "id" | "name" | "mime" | "kind" | "size">,
+  baseUrl = "/api/agent/attachment",
+): ChatAttachment {
+  return {
+    id: item.id,
+    name: item.name,
+    mime: item.mime,
+    kind: item.kind,
+    size: item.size,
+    url: `${baseUrl}/${item.id}`,
+  };
+}
 export type ChatSource = "orca" | "inbox" | "demo";
 export type ChatStatus = "sending" | "queued" | "accepted" | "received" | "unknown" | "demo";
 /** A snapshot of the message an owner message replies to (#414). */

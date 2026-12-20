@@ -3,11 +3,30 @@
 
 import { wikiHint } from "./wiki";
 import { askToCardParts, type RawAsk } from "./ask";
-import { checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
+import { attachmentOnlyCommentText, checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
+import { attachmentView, formatAttachmentBytes, type ChatAttachment } from "../shared/agent-chat";
 import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext } from "../shared/types";
 import { CLARIFY_REASONS, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
-import { formatAttachmentBytes, formatAttachmentWireBlock, type ResolvedChatAttachment } from "./chat-attachments";
+import type { ResolvedChatAttachment } from "./chat-attachments";
+
+export { attachmentOnlyCommentText };
+
+function wireAttBlock(resolved: readonly ResolvedChatAttachment[]): string {
+  if (!resolved.length) return "";
+  const lines = resolved.map((a) => {
+    const loc = a.realPath ?? `attachment:${a.id}${a.ext}`;
+    return `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${loc}`;
+  });
+  return `[添付ファイル]\n${lines.join("\n")}`;
+}
+
+/** Path-free attachment list for Orca per-question handoff bodies (files are delivered via `--file` argv). */
+function pathFreeAttBlock(resolved: readonly ResolvedChatAttachment[]): string {
+  if (!resolved.length) return "";
+  const lines = resolved.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)})`);
+  return `[添付ファイル]\n${lines.join("\n")}`;
+}
 
 // ---------------------------------------------------------------------------
 // Card mapping
@@ -152,11 +171,6 @@ export function checkComment(
   return { text, chips, questionContext };
 }
 
-/** Human-readable fallback text when the owner sends attachments with empty text & chips. */
-export function attachmentOnlyCommentText(count: number): string {
-  return `添付ファイル ${count} 件を送信しました`;
-}
-
 /** One line for a question prompt inside 「…」 (whitespace collapsed, control chars removed, capped). */
 export function promptOneLine(prompt: string, max = 160): string {
   return clip(String(prompt ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim(), max);
@@ -207,7 +221,17 @@ export interface SwipeDeckLine {
    * answer has `option: null`, `label` = the labels joined with ", " (Orca's own wording) and the
    * additive `multi` / `options` (agent order) / `labels` / `multiBy`.
    */
-  answers: Array<{ q: number; option: number | null; label: string; via?: "comment"; multi?: true; options?: number[]; labels?: string[]; multiBy?: MultiBy }>;
+  answers: Array<{
+    q: number;
+    option: number | null;
+    label: string;
+    via?: "comment";
+    attachments?: ChatAttachment[];
+    multi?: true;
+    options?: number[];
+    labels?: string[];
+    multiBy?: MultiBy;
+  }>;
   via: string;
   note: string | null;
 }
@@ -308,7 +332,13 @@ export const COMMENT_ANSWER_TAG = "[コメント]";
 
 /** Short label of an answer (subject, directive, history): the option label or `[コメント] <text>`. */
 export function answerLabelOf(a: ResolvedAnswer): string {
-  return a.comment !== undefined ? `${COMMENT_ANSWER_TAG} ${promptOneLine(a.comment, 120)}` : a.choice.label;
+  if (a.comment !== undefined) {
+    const attCount = a.attachmentIds?.length ?? 0;
+    const text = promptOneLine(a.comment, 120);
+    if (!text && attCount > 0) return `${COMMENT_ANSWER_TAG} ${attachmentOnlyCommentText(attCount)}`;
+    return attCount > 0 ? `${COMMENT_ANSWER_TAG} ${text} (添付${attCount}件)` : `${COMMENT_ANSWER_TAG} ${text}`;
+  }
+  return a.choice.label;
 }
 
 /** Subject-sized label: a multi-select answer reads `<first> 他N件`; everything else is answerLabelOf. */
@@ -330,14 +360,23 @@ export function multiNoteLine(prompt: string, a: ResolvedAnswer, hintPhrase?: st
   return `※ 「${p}」は multi 指定がありませんでしたが、文面（${phrase}）に従って複数を選びました（${a.multi.length} 件）。`;
 }
 
+export interface DecisionAttachmentOptions {
+  attachments?: readonly ResolvedChatAttachment[];
+  attachmentBaseUrl?: string;
+}
+
 export function formatAnswerMessage(
   card: Card,
   answers: ResolvedAnswer[],
   via: string,
   note?: string,
-  opts: { held?: boolean } & MessageAudience = {},
+  opts: { held?: boolean } & MessageAudience & DecisionAttachmentOptions = {},
 ): { subject: string; body: string } {
   const lines: string[] = [];
+  const baseUrl = opts.attachmentBaseUrl ?? "/api/comment/attachment";
+  const attById = new Map((opts.attachments ?? []).map((a) => [a.id, a]));
+  const attachmentsFor = (a: ResolvedAnswer): ResolvedChatAttachment[] =>
+    (a.attachmentIds ?? []).map((id) => attById.get(id)).filter((x): x is ResolvedChatAttachment => !!x);
   // A reply that mixes options and the owner's own words numbers every question, so the bot can tell
   // which step was answered how ("1. Q1 → [コメント] …", "2. Q2 → 選択肢A"). Pure option replies keep
   // Orca's own "問い → 答え" wording.
@@ -346,9 +385,18 @@ export function formatAnswerMessage(
     const { q, choice } = a;
     const prompt = card.questions[q]?.prompt || card.question || card.title;
     if (a.comment !== undefined) {
-      const [first = "", ...rest] = a.comment.split(/\r?\n/);
+      const stepAtts = attachmentsFor(a);
+      const commentBody = a.comment || (stepAtts.length > 0 ? attachmentOnlyCommentText(stepAtts.length) : "");
+      const [first = "", ...rest] = commentBody.split(/\r?\n/);
       lines.push(`${q + 1}. ${prompt} → ${COMMENT_ANSWER_TAG} ${first}`);
       for (const r of rest) lines.push(`   ${r}`);
+      if (stepAtts.length > 0) {
+        const block =
+          opts.audience === "agent"
+            ? `[添付ファイル]\n${stepAtts.map((att) => `- ${att.name} (${att.mime}, ${formatAttachmentBytes(att.size)}): ${baseUrl}/${att.id}`).join("\n")}`
+            : pathFreeAttBlock(stepAtts);
+        for (const bl of block.split("\n")) lines.push(`   ${bl}`);
+      }
       continue;
     }
     const answer = choice.kind === "reply" ? choice.label : KIND_ANSWER[choice.kind as keyof typeof KIND_ANSWER] ?? choice.label;
@@ -371,21 +419,30 @@ export function formatAnswerMessage(
       v: 1,
       item: card.itemNumber,
       ask: card.eventId ?? null,
-      answers: answers.map((a) =>
-        a.comment !== undefined
-          ? { q: a.q, option: null, label: a.comment, via: "comment" as const }
-          : a.multi
-            ? {
-                q: a.q,
-                option: null,
-                label: a.choice.label,
-                multi: true as const,
-                options: a.multi.map((c) => c.replyIndex!),
-                labels: a.multi.map((c) => c.label),
-                ...(a.multiBy ? { multiBy: a.multiBy } : {}),
-              }
-            : { q: a.q, option: a.choice.replyIndex, label: a.choice.label },
-      ),
+      answers: answers.map((a) => {
+        if (a.comment !== undefined) {
+          const stepAtts = attachmentsFor(a);
+          const publicAtts = stepAtts.length ? stepAtts.map((x) => attachmentView(x, baseUrl)) : undefined;
+          return {
+            q: a.q,
+            option: null,
+            label: a.comment || (stepAtts.length > 0 ? attachmentOnlyCommentText(stepAtts.length) : ""),
+            via: "comment" as const,
+            ...(publicAtts ? { attachments: publicAtts } : {}),
+          };
+        }
+        return a.multi
+          ? {
+              q: a.q,
+              option: null,
+              label: a.choice.label,
+              multi: true as const,
+              options: a.multi.map((c) => c.replyIndex!),
+              labels: a.multi.map((c) => c.label),
+              ...(a.multiBy ? { multiBy: a.multiBy } : {}),
+            }
+          : { q: a.q, option: a.choice.replyIndex, label: a.choice.label };
+      }),
       via,
       note: n || null,
     }),
@@ -403,7 +460,12 @@ export type BuiltDecision = { kind: "send"; subject: string; body: string; via: 
  * - `answers`: tap rows / sequences, all answers in one message.
  * - An irreversible choice (戻せない＋理由) is refused unless the owner held 押さえて確定.
  */
-export function buildDecisionMessage(card: Card, p: DecisionPayload, note: string, opts: MessageAudience = {}): BuiltDecision & { answers: ResolvedAnswer[] } {
+export function buildDecisionMessage(
+  card: Card,
+  p: DecisionPayload,
+  note: string,
+  opts: MessageAudience & DecisionAttachmentOptions = {},
+): BuiltDecision & { answers: ResolvedAnswer[] } {
   let picks: AnswerPick[];
   if (p.answers === undefined) {
     const dir = p.direction as Direction;
@@ -518,7 +580,7 @@ export function formatCommentMessage(
       const safeLines = attachments.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${baseUrl}/${a.id}`);
       lines.push("", `[添付ファイル]\n${safeLines.join("\n")}`);
     } else {
-      lines.push("", formatAttachmentWireBlock(attachments));
+      lines.push("", wireAttBlock(attachments));
     }
   }
   if (card.eventId) lines.push("", `対象の問い: ${card.eventId}`);

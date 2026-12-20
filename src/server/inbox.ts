@@ -159,6 +159,8 @@ export interface InboxAnswer {
   /** "comment" for a free-comment answer (then `option` is null and `label` / `comment` hold the text). */
   via?: "comment";
   comment?: string;
+  /** Path-free attachment metadata attached to a per-question comment answer. */
+  attachments?: ChatAttachment[];
   /** Multi-select answer: `option` is null, `label` joins the labels with ", ". */
   multi?: true;
   /** Multi-select: the chosen option indices, agent order. */
@@ -1038,6 +1040,54 @@ export function isInboxId(id: string): boolean {
 
 type Waiter = () => void;
 
+/**
+ * Sanitizes a persisted `resolution` loaded from `inbox.json`:
+ * - Explicitly strips non-array `answers` so corrupted records never crash history / MCP readers.
+ * - Filters `answers` entries to plain objects and removes falsy/invalid/empty `attachments`.
+ * - Rewrites valid attachment URLs to the Bearer-protected `/api/inbox/attachments/<id>` route.
+ */
+function sanitizeLoadedResolution(raw: unknown): InboxResolution | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const { answers: rawAnswers, comment: rawComment, ...rest } = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...rest };
+
+  if (rawComment !== undefined) {
+    if (rawComment && typeof rawComment === "object" && !Array.isArray(rawComment)) {
+      const { attachments: rawCommentAtts, ...commentRest } = rawComment as Record<string, unknown>;
+      const safeCommentAtts =
+        rawCommentAtts !== undefined
+          ? sanitizeAttachmentList(rawCommentAtts, undefined, "/api/inbox/attachments")
+          : [];
+      out.comment = safeCommentAtts.length
+        ? { ...commentRest, attachments: safeCommentAtts }
+        : commentRest;
+    }
+  }
+
+  if (Array.isArray(rawAnswers)) {
+    const cleanedAnswers: InboxAnswer[] = [];
+    for (const entry of rawAnswers) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const { attachments: rawAtts, ...ansRest } = entry as Record<string, unknown>;
+      if (rawAtts !== undefined) {
+        const safe = sanitizeAttachmentList(rawAtts, undefined, "/api/inbox/attachments");
+        cleanedAnswers.push((safe.length ? { ...ansRest, attachments: safe } : ansRest) as unknown as InboxAnswer);
+      } else {
+        cleanedAnswers.push(ansRest as unknown as InboxAnswer);
+      }
+    }
+    out.answers = cleanedAnswers;
+  }
+
+  return out as unknown as InboxResolution;
+}
+
+/** Projects a resolution for agent-facing Inbox API / MCP responses (Bearer `/api/inbox/attachments/<id>`). */
+function agentResolutionView(res: InboxResolution | undefined): InboxResolution | null {
+  if (!res) return null;
+  return sanitizeLoadedResolution(res) ?? null;
+}
+
 export class GenericInbox {
   readonly storePath: string | null;
   private asks = new Map<string, StoredAsk>();
@@ -1313,19 +1363,7 @@ export class GenericInbox {
             ? rec.idempotencyKey.trim()
             : undefined,
         status: (["pending", "answered", "clarify", "comment", "cancelled"] as const).includes(rec.status) ? rec.status : "cancelled",
-        ...(rec.resolution
-          ? {
-              resolution: rec.resolution.comment?.attachments
-                ? {
-                    ...rec.resolution,
-                    comment: {
-                      ...rec.resolution.comment,
-                      attachments: sanitizeAttachmentList(rec.resolution.comment.attachments),
-                    },
-                  }
-                : rec.resolution,
-            }
-          : {}),
+        ...(sanitizeLoadedResolution(rec.resolution) ? { resolution: sanitizeLoadedResolution(rec.resolution)! } : {}),
         snapshot: sanitizeSnapshot(rec.snapshot),
         gateNotice: Array.isArray(rec.gateNotice) ? GATE_RULES.filter((r) => rec.gateNotice!.includes(r)) : undefined,
       };
@@ -1420,7 +1458,7 @@ export class GenericInbox {
       ...(typeof rec.renotifiedAt === "number" ? { renotifiedAt: rec.renotifiedAt } : {}),
       ...(rec.priority ? { priority: rec.priority } : {}),
       ...(rec.idempotencyKey ? { idempotencyKey: rec.idempotencyKey } : {}),
-      resolution: rec.resolution ?? null,
+      resolution: agentResolutionView(rec.resolution),
     };
   }
 
@@ -1728,20 +1766,43 @@ export class GenericInbox {
     if (p.mode !== "live" || p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs mode: \"live\" and confirmLive: true");
   }
 
-  decide(p: DecisionPayload): DispatchResult {
+  decide(p: DecisionPayload, attachments: readonly ResolvedChatAttachment[] = []): DispatchResult {
     const note = checkDecisionShape(p);
     GenericInbox.confirmLive(p);
     const { rec, card } = this.pendingFor(p);
+    const attById = new Map(attachments.map((a) => [a.id, a]));
+    const browserAttachments = attachments.length
+      ? attachments.map((a) => attachmentView(a, "/api/comment/attachment"))
+      : undefined;
     // Same rules as Orca: walls, sequences answered in one go, irreversible choices need the hold.
-    const built = buildDecisionMessage(card, p, note, { audience: "agent" });
-    const snapshot = buildDecisionSnapshot(card, p);
+    const built = buildDecisionMessage(card, p, note, {
+      audience: "agent",
+      attachments,
+      attachmentBaseUrl: "/api/inbox/attachments",
+    });
+    const snapshot = buildDecisionSnapshot(card, p, browserAttachments);
     this.settle(rec, {
       status: "answered",
       summary: built.body.trim(),
-      answers: built.answers.map(({ q, choice, comment, multi, multiBy }): InboxAnswer => {
+      answers: built.answers.map(({ q, choice, comment, attachmentIds, multi, multiBy }): InboxAnswer => {
         const prompt = card.questions[q]?.prompt || card.question || card.title;
-        // A per-question free comment: the owner's own words instead of one of the agent's options.
-        if (comment !== undefined) return { q, prompt, option: null, label: comment, kind: "comment", via: "comment", comment };
+        // A per-question free comment: the owner's own words (and/or attachments) instead of one of the agent's options.
+        if (comment !== undefined) {
+          const stepAtts = (attachmentIds ?? [])
+            .map((id) => attById.get(id))
+            .filter((x): x is ResolvedChatAttachment => !!x)
+            .map((a) => attachmentView(a, "/api/inbox/attachments"));
+          return {
+            q,
+            prompt,
+            option: null,
+            label: comment || choice.label,
+            kind: "comment",
+            via: "comment",
+            comment,
+            ...(stepAtts.length ? { attachments: stepAtts } : {}),
+          };
+        }
         // Several options at once: `label` is Orca's own "A, B" wording; the arrays are authoritative.
         if (multi) {
           return { q, prompt, option: null, label: choice.label, kind: "reply", multi: true, options: multi.map((c) => c.replyIndex!), labels: multi.map((c) => c.label), ...(multiBy ? { multiBy } : {}) };
@@ -1780,14 +1841,15 @@ export class GenericInbox {
     GenericInbox.confirmLive(p);
     const { rec, card } = this.pendingFor(p);
     const questionContext = resolveQuestionContext(card, shape);
-    const publicAttachments = attachments.length ? attachments.map((a) => attachmentView(a, "/api/comment/attachment")) : undefined;
+    const agentAttachments = attachments.length ? attachments.map((a) => attachmentView(a, "/api/inbox/attachments")) : undefined;
+    const browserAttachments = attachments.length ? attachments.map((a) => attachmentView(a, "/api/comment/attachment")) : undefined;
     const msg = formatCommentMessage(card, text, chips, {
       audience: "agent",
       questionContext,
       attachments,
-      attachmentBaseUrl: "/api/comment/attachment",
+      attachmentBaseUrl: "/api/inbox/attachments",
     });
-    const snapshot = buildCommentSnapshot(card, p, publicAttachments);
+    const snapshot = buildCommentSnapshot(card, p, browserAttachments);
     this.settle(rec, {
       status: "comment",
       summary: msg.body.trim(),
@@ -1795,7 +1857,7 @@ export class GenericInbox {
         text: text.trim(),
         chips,
         ...(questionContext ? { questionContext } : {}),
-        ...(publicAttachments ? { attachments: publicAttachments } : {}),
+        ...(agentAttachments ? { attachments: agentAttachments } : {}),
       },
       note: text.trim() || null,
       answeredAt: this.now(),

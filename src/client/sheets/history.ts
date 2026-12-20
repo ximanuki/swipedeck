@@ -14,7 +14,7 @@ import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
 import { $ } from "../dom";
 import { icon } from "../icons";
 import { renderHistoryMedia } from "../history-media";
-import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
+import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, localizeHistorySummary, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
 export { closeHistoryTextPreview };
 import { hideSheet, onSheetHidden, registerSheet, showSheet } from "./base";
 import { SHEET_PULL_END_EVENT } from "./mobile";
@@ -98,7 +98,7 @@ export function historyRow(
   const kind = document.createElement("span");
   kind.className = "hist-kind";
   kind.textContent = t(KIND_KEY[r.kind]);
-  sum.append(kind, document.createTextNode(` ${r.summary}`));
+  sum.append(kind, document.createTextNode(` ${localizeHistorySummary(r.summary)}`));
 
   main.append(head, title, sum);
   if (r.codexReceipt) main.append(receiptView(r.codexReceipt));

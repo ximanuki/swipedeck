@@ -494,9 +494,27 @@ interface AskView {
   resolution: null | {
     status: string;
     summary: string;
-    answers?: Array<{ q: number; prompt: string; option: number | null; label: string; kind: string; via?: string; comment?: string; multi?: boolean; options?: number[]; labels?: string[]; multiBy?: string }>;
+    answers?: Array<{
+      q: number;
+      prompt: string;
+      option: number | null;
+      label: string;
+      kind: string;
+      via?: string;
+      comment?: string;
+      attachments?: Array<{ id: string; name: string; mime: string; kind: string; size: number; url?: string }>;
+      multi?: boolean;
+      options?: number[];
+      labels?: string[];
+      multiBy?: string;
+    }>;
     clarify?: { reason: string; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
-    comment?: { text: string; chips: string[]; questionContext?: { index: number; total: number; prompt?: string } };
+    comment?: {
+      text: string;
+      chips: string[];
+      questionContext?: { index: number; total: number; prompt?: string };
+      attachments?: Array<{ id: string; name: string; mime: string; kind: string; size: number; url?: string }>;
+    };
     note?: string | null;
     held?: boolean;
     via?: string;
@@ -591,8 +609,19 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
           : `${head}: the owner answered.`,
       ];
       for (const a of r?.answers ?? []) {
-        // A per-question free comment: the owner's own words, not one of your options.
-        if (a.via === "comment" || a.kind === "comment") lines.push(`- ${a.prompt} → [free comment] ${a.comment ?? a.label}`);
+        // A per-question free comment: the owner's own words (and/or attachments), not one of your options.
+        if (a.via === "comment" || a.kind === "comment") {
+          lines.push(`- ${a.prompt} → [free comment] ${a.comment || a.label}`);
+          if (a.attachments?.length) {
+            const files = a.attachments
+              .map((att) => {
+                const url = att.url?.startsWith("/api/inbox/attachments/") ? att.url : `/api/inbox/attachments/${att.id}`;
+                return `${att.name} (${att.mime}, ${att.size} bytes, ${url})`;
+              })
+              .join("; ");
+            lines.push(`  Attachments: ${files}`);
+          }
+        }
         else if (a.multi && Array.isArray(a.options)) {
           const by = a.multiBy === "owner" ? " chosen by the owner — the question was single-select" : a.multiBy === "hint" ? " — the prompt's wording allowed several" : "";
           lines.push(`- ${a.prompt} → ${a.label} (options ${a.options.join(", ")}; multi-select${by})`);
@@ -620,7 +649,15 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
     case "comment": {
       const qc = r?.comment?.questionContext;
       const about = qc && qc.total > 1 ? `About question ${qc.index + 1}/${qc.total}${qc.prompt ? ` "${qc.prompt}"` : ""}.\n` : "";
-      return `${head}: the owner replied with a comment instead of choosing.\n${about}${r?.comment?.chips.length ? `Quick instructions: ${r.comment.chips.join(" / ")}\n` : ""}${r?.comment?.text ?? ""}`.trim();
+      const attLine = r?.comment?.attachments?.length
+        ? `\nAttachments: ${r.comment.attachments
+            .map((att) => {
+              const url = att.url?.startsWith("/api/inbox/attachments/") ? att.url : `/api/inbox/attachments/${att.id}`;
+              return `${att.name} (${att.mime}, ${att.size} bytes, ${url})`;
+            })
+            .join("; ")}`
+        : "";
+      return `${head}: the owner replied with a comment instead of choosing.\n${about}${r?.comment?.chips.length ? `Quick instructions: ${r.comment.chips.join(" / ")}\n` : ""}${r?.comment?.text ?? ""}${attLine}`.trim();
     }
     case "cancelled":
       if (r?.reason === "expired") {
