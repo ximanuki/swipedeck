@@ -1216,12 +1216,21 @@ bindBanner();
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
+let liteMode = !!window.swipedeckPrefs?.get().lite;
 bindViewportSync({
   ledbar: $("ledbar"),
   cardEl,
   updateRailFade,
   fitCard,
   onPrefs: () => {
+    const lite = !!window.swipedeckPrefs?.get().lite;
+    if (lite !== liteMode) {
+      liteMode = lite;
+      handoff.clear();
+      const card = state.current();
+      if (card) uiOf(card).liteExpanded = false;
+      if (!busy && card) renderCard(card);
+    }
     syncSettingsUi();
     syncDockControls();
   },
@@ -1367,6 +1376,10 @@ function render(keepActiveCard = false): void {
   // Outside a press, a change of viewed card drops any leftover gesture card (mid-press it is kept, so
   // a drag that started on another card still snaps back instead of committing).
   if (cardId !== lastRenderedCardId && !pointerPressed) gesture = null;
+  if (lastRenderedCardId && lastRenderedCardId !== cardId) {
+    const previous = uiByCard.get(lastRenderedCardId);
+    if (previous) previous.liteExpanded = false;
+  }
   lastRenderedCardId = cardId;
   dragUi.renderPills(card);
   if (!busy) {
@@ -1625,6 +1638,10 @@ function cardAction(btn: HTMLElement): void {
       }
       cancelActiveHold();
       conversations.open(card.botName, card);
+      break;
+    case "lite-details":
+      ui.liteExpanded = !ui.liteExpanded;
+      renderCard(card);
       break;
     case "original":
       // A real touch tap is routed before pointerup clears its guard.

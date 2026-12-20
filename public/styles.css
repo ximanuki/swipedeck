@@ -21216,3 +21216,48 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
   border-radius: 0;
   corner-shape: round;
 }
+/* The disclosure stays on the swipe surface and uses the card's own ink. */
+#settingsSheet #settingsLite .st-item-left {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  text-align: start;
+}
+#settingsLite #liteHint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--panel-sub);
+  white-space: normal;
+}
+.card .lite-details {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  align-self: stretch;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: calc(12px * var(--corner-k, 1));
+  color: var(--ink-primary);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font: 600 calc(13px * var(--font-scale))/1.4 var(--font-ui);
+}
+html:is([data-design="eight"], [data-design="terminal"]) .card .lite-details { border-radius: 0; }
+.lite-details .line-icon { width: 16px; height: 16px; }
+.lite-details[aria-expanded="true"] .line-icon { transform: rotate(180deg); }
+#settingsLite, .card .lite-details { -webkit-tap-highlight-color: transparent; }
+#settingsSheet #settingsLite:active, .card .lite-details:active { background: color-mix(in srgb, currentColor 15%, transparent); }
+#settingsSheet #settingsLite:focus-visible, .card .lite-details:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+
+/* Use the space the folded controls need, up to the usual scroll limit. */
+#app #arena #card:has(.lite-details[aria-expanded="false"]) { flex: 0 1 auto; }
+#app #arena #cardUnder:has(.lite-details[aria-expanded="false"]) { max-height: max-content; }
+html[data-lite="true"] #app #arena :is(#card, #cardUnder).risk-hard {
+  border-color: var(--signal-red);
+}
+html[data-lite="true"] #app #arena .risk-hard .risk-band,
+html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
+  color: color-mix(in srgb, var(--signal-red) 72%, var(--ink-primary));
+}
