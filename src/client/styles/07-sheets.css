@@ -315,6 +315,27 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
 .hist-title { margin: 0; font-size: calc(12px * var(--font-scale)); font-weight: 700; color: var(--ink-primary); overflow-wrap: anywhere; }
 .hist-summary { margin: 0; font-size: calc(11px * var(--font-scale)); color: var(--ink-secondary); overflow-wrap: anywhere; }
 .hist-kind { font-weight: 750; color: var(--ink-primary); }
+.hist-handling {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: baseline;
+  padding: 1px 6px;
+  margin-inline-end: 2px;
+  border-radius: calc(var(--r-tag) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 24%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  color: var(--ink-primary);
+  font-size: calc(9.5px * var(--font-scale));
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+html:is([data-design="eight"], [data-design="terminal"]) .hist-handling {
+  border-radius: 0;
+  corner-shape: round;
+}
 .hist-row.kind-cancelled { opacity: 0.7; }
 .hist-empty { padding: 10px 2px; font-size: 11.5px; color: var(--ink-secondary); }
 .hist-meta { display: flex; align-items: center; justify-content: flex-end; margin-top: 3px; }

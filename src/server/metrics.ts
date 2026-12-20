@@ -267,6 +267,8 @@ export class MetricsStore {
     if (!this.path || !existsSync(this.path)) return;
     try {
       checkNoSymlinks(this.path);
+      const st = statSync(this.path);
+      if ((st.mode & 0o077) !== 0) chmodSync(this.path, 0o600);
       const raw = readFileSync(this.path, "utf8");
       const loaded: MetricsEvent[] = [];
       let bytes = 0;
@@ -488,6 +490,8 @@ export class MetricsStore {
       return b;
     };
 
+    let recordOnlyTotal = 0;
+
     for (const ev of this.events) {
       if (ev.at < cutoff) continue;
       if (normAgent && ev.agent.toLowerCase() !== normAgent) continue;
@@ -504,7 +508,11 @@ export class MetricsStore {
           settledByHandling[ev.handling]++;
           deliveryByMode[ev.deliveryMode]++;
           b.settled++;
-          if (ev.handling === "record_only") b.recordOnly++;
+          // Exclude cancelled asks (e.g. agent cancel_ask) from recordOnly completion/read-back denominators.
+          if (ev.handling === "record_only" && ev.kind !== "cancelled") {
+            recordOnlyTotal++;
+            b.recordOnly++;
+          }
           break;
         case "delivery_dispatched":
           counts.dispatched++;
@@ -537,14 +545,13 @@ export class MetricsStore {
         created: b.created,
         settled: b.settled,
         recordOnly: b.recordOnly,
-        recordOnlyReadBack: b.recordOnlyReadBack,
+        recordOnlyReadBack: Math.min(b.recordOnlyReadBack, b.recordOnly),
         polls: b.polls,
         pollMisses: b.pollMisses,
         pollAvgBytes: b.polls > 0 ? Math.round(b.pollBytesSum / b.polls) : null,
       };
     }
 
-    const recordOnlyTotal = settledByHandling.record_only;
     const clampedReadBack = Math.min(recordOnlyReadBack, recordOnlyTotal);
 
     return {

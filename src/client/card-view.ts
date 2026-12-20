@@ -867,7 +867,64 @@ function whyNote(c: ChoiceOption): HTMLElement | null {
   return row;
 }
 
-function optionHead(item: OptionItem, selected: boolean): HTMLElement {
+/** Only Inbox cards genuinely settle locally without waking an agent; Orca cards still wake via CLI handoff. */
+function isRecordOnlyCard(card: Card): boolean {
+  return card.id.startsWith("inbox:");
+}
+
+function optionWakeBadge(card: Card, c: ChoiceOption): HTMLElement | null {
+  if (!isRecordOnlyCard(card) || c.wake !== "none") return null;
+  const badge = el("span", "opt-wake", t(c.onSelect === "done" ? "card.wakeDone" : "card.wakeRecordOnly"));
+  badge.setAttribute("data-testid", "opt-wake-badge");
+  return badge;
+}
+
+/**
+ * Preview of whether confirming right now settles as record-only ("done" | "only") or wakes the agent (null).
+ * Mirrors the server safety guard: any owner note, any free-comment answer, or any non-wake:none choice reverts to null.
+ */
+function recordOnlyConfirmPreview(card: Card, ui: CardUi): "done" | "only" | null {
+  if (!isRecordOnlyCard(card) || ui.note.trim().length > 0) return null;
+  if (selectedCommentPick(card, ui)) return null;
+  const chosen: ChoiceOption[] = [];
+  if (isSequence(card)) {
+    for (let s = 0; s < card.questions.length; s++) {
+      if (s === ui.step) continue;
+      const pick = ui.picks[s];
+      if (!pick || isCommentPick(pick)) return null;
+      if (isMultiPick(pick)) {
+        const opts = replyOptionsOf(card, s);
+        for (const idx of pick.options) {
+          const found = opts.find((o) => o.replyIndex === idx);
+          if (!found) return null;
+          chosen.push(found);
+        }
+      } else {
+        const c = choiceForPick(card, pick);
+        if (!c) return null;
+        chosen.push(c);
+      }
+    }
+  }
+  if (multiActive(card, ui, ui.step)) {
+    const idxs = checkedOf(card, ui, ui.step);
+    if (!idxs.length) return null;
+    const opts = replyOptionsOf(card, ui.step);
+    for (const idx of idxs) {
+      const found = opts.find((o) => o.replyIndex === idx);
+      if (!found) return null;
+      chosen.push(found);
+    }
+  } else {
+    const sel = selectedOptionFor(card, ui);
+    if (!sel) return null;
+    chosen.push(sel.choice);
+  }
+  if (chosen.length === 0 || !chosen.every((c) => c.wake === "none")) return null;
+  return chosen.every((c) => c.onSelect === "done") ? "done" : "only";
+}
+
+function optionHead(card: Card, item: OptionItem, selected: boolean): HTMLElement {
   const c = item.choice;
   const head = el("div", "opt-head");
   const left = el("div", "opt-head-l");
@@ -883,6 +940,8 @@ function optionHead(item: OptionItem, selected: boolean): HTMLElement {
   }
   const right = el("div", "opt-head-r");
   if (c.recommended) right.appendChild(el("span", "opt-rec", t("card.recommended")));
+  const wakeBadge = optionWakeBadge(card, c);
+  if (wakeBadge) right.appendChild(wakeBadge);
   const rev = reversibleText(c.plain);
   if (rev) {
     const isNo = c.plain!.reversible === "no";
@@ -1015,6 +1074,8 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     }
     const right = el("div", "opt-head-r");
     if (showRec) right.appendChild(el("span", "opt-rec", t("card.recommended")));
+    const wakeBadge = optionWakeBadge(card, c);
+    if (wakeBadge) right.appendChild(wakeBadge);
     const rev = reversibleText(c.plain);
     if (rev) {
       const isNo = c.plain!.reversible === "no";
@@ -1083,7 +1144,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
     btn.setAttribute("aria-selected", String(selected));
     btn.setAttribute("data-testid", item.dir ? `opt-${item.dir}` : `opt-more-${item.moreIndex}`);
     btn.setAttribute("aria-label", `${item.num} ${item.choice.label}${item.choice.recommended ? ` (${t("card.recommended")})` : ""}${needsHold(item.choice) ? ` (${t("common.reversible.no")})` : ""}`);
-    btn.appendChild(optionHead(item, selected));
+    btn.appendChild(optionHead(card, item, selected));
     if (item.dir) btn.setAttribute("aria-label", t("drag." + item.dir) + " " + btn.getAttribute("aria-label"));
     if (compare) {
       const key = btn.querySelector(".opt-ar, .opt-more");
@@ -1352,6 +1413,7 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   const n = multi ? checkedOf(card, ui, ui.step).length : 0;
   const rec = multi ? multiRowsOf(card, ui.step).find((c) => multiShowsRecommended(card, ui.step, c))?.label : undefined;
   const empty = card.erabo?.requireExplicit && !selectedOptionFor(card,ui);
+  const recordPreview = !empty && mode === "tap" && !hard ? recordOnlyConfirmPreview(card, ui) : null;
   const label = empty ? t("erabo.pick") :
     mode === "multi-empty"
       ? rec && Array.from(rec).length <= 10
@@ -1359,15 +1421,19 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
         : t("card.confirmMultiEmpty")
       : multi && mode === "next"
         ? t("card.confirmMultiNext", { n })
-        : multi && mode === "tap"
-          ? t("card.confirmMulti", { n })
-          : mode === "next"
-            ? t("card.confirmNext")
-            : mode === "review-hold"
-              ? t("card.confirmReview")
-              : hard
-                ? t("card.confirmHold")
-                : t("card.confirmChoice");
+        : recordPreview === "done"
+          ? t("card.confirmRecordDone")
+          : recordPreview === "only"
+            ? t("card.confirmRecordOnly")
+            : multi && mode === "tap"
+              ? t("card.confirmMulti", { n })
+              : mode === "next"
+                ? t("card.confirmNext")
+                : mode === "review-hold"
+                  ? t("card.confirmReview")
+                  : hard
+                    ? t("card.confirmHold")
+                    : t("card.confirmChoice");
   const hintText = mode === "multi-empty" ? "SELECT" : mode === "next" ? "NEXT" : mode === "review-hold" ? "REVIEW" : hard ? "0.65s" : "TAP";
 
   const btn = el("button", "card-confirm-bar");

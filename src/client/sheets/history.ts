@@ -98,7 +98,15 @@ export function historyRow(
   const kind = document.createElement("span");
   kind.className = "hist-kind";
   kind.textContent = t(KIND_KEY[r.kind]);
-  sum.append(kind, document.createTextNode(` ${r.summary}`));
+  sum.append(kind);
+  if (r.handling === "record_only") {
+    const pill = document.createElement("span");
+    pill.className = "hist-handling";
+    pill.setAttribute("data-testid", "history-handling-pill");
+    pill.textContent = t(r.onSelect === "done" ? "history.handling.recordOnlyDone" : "history.handling.recordOnly");
+    sum.append(" ", pill);
+  }
+  sum.append(document.createTextNode(` ${r.summary}`));
 
   main.append(head, title, sum);
   if (r.codexReceipt) main.append(receiptView(r.codexReceipt));

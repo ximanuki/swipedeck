@@ -1342,26 +1342,30 @@ export class GenericInbox {
         status: (["pending", "answered", "clarify", "comment", "cancelled"] as const).includes(rec.status) ? rec.status : "cancelled",
         ...(rec.resolution
           ? {
-              resolution: {
-                ...(rec.resolution.comment?.attachments
+              resolution: (() => {
+                const { handling: rawHandling, onSelect: rawOnSelect, readBackAt: rawReadBackAt, ...restRes } = rec.resolution;
+                const base = restRes.comment?.attachments
                   ? {
-                      ...rec.resolution,
+                      ...restRes,
                       comment: {
-                        ...rec.resolution.comment,
-                        attachments: sanitizeAttachmentList(rec.resolution.comment.attachments),
+                        ...restRes.comment,
+                        attachments: sanitizeAttachmentList(restRes.comment.attachments),
                       },
                     }
-                  : rec.resolution),
-                ...(rec.resolution.handling !== undefined && (RESOLUTION_HANDLINGS as readonly string[]).includes(rec.resolution.handling)
-                  ? { handling: rec.resolution.handling }
-                  : {}),
-                ...(rec.resolution.onSelect !== undefined && (OPTION_ON_SELECT_VALUES as readonly string[]).includes(rec.resolution.onSelect)
-                  ? { onSelect: rec.resolution.onSelect }
-                  : {}),
-                ...(rec.resolution.readBackAt === null || (typeof rec.resolution.readBackAt === "number" && Number.isFinite(rec.resolution.readBackAt))
-                  ? { readBackAt: rec.resolution.readBackAt }
-                  : {}),
-              },
+                  : restRes;
+                return {
+                  ...base,
+                  ...(typeof rawHandling === "string" && (RESOLUTION_HANDLINGS as readonly string[]).includes(rawHandling)
+                    ? { handling: rawHandling as ResolutionHandling }
+                    : {}),
+                  ...(typeof rawOnSelect === "string" && (OPTION_ON_SELECT_VALUES as readonly string[]).includes(rawOnSelect)
+                    ? { onSelect: rawOnSelect as OptionOnSelect }
+                    : {}),
+                  ...(rawReadBackAt === null || (typeof rawReadBackAt === "number" && Number.isFinite(rawReadBackAt))
+                    ? { readBackAt: rawReadBackAt }
+                    : {}),
+                };
+              })(),
             }
           : {}),
         snapshot: sanitizeSnapshot(rec.snapshot),
@@ -1726,7 +1730,7 @@ export class GenericInbox {
         rec,
         opts.reason === "expired"
           ? { status: "cancelled", summary: "期限切れにより自動的に取り下げられました（オーナーは未回答）。", reason: "expired", appliedDefault: { action: "cancel", requested: "cancel" }, handling: "action_required", readBackAt: null, answeredAt: now }
-          : { status: "cancelled", summary: "エージェントが問いを取り下げました（オーナーは未回答）。", handling: "record_only", readBackAt: null, answeredAt: now },
+          : { status: "cancelled", summary: "エージェントが問いを取り下げました（オーナーは未回答）。", readBackAt: null, answeredAt: now },
       );
     }
     return this.view(rec);
@@ -1832,9 +1836,10 @@ export class GenericInbox {
         sent: true,
         sandbox: false,
         handling: "record_only",
+        ...(onSelectDone ? { onSelect: "done" as const } : {}),
         message: onSelectDone
-          ? `✓ ${rec.agent} #${rec.itemNumber} を完了として記録しました（AI 起床なし）`
-          : `✓ ${rec.agent} #${rec.itemNumber} を記録しました（AI 起床なし）`,
+          ? `${rec.agent} #${rec.itemNumber} 完了として記録`
+          : `${rec.agent} #${rec.itemNumber} 記録のみ`,
       };
     }
     return { ok: true, sent: true, sandbox: false, handling: "action_required", message: `${rec.agent} #${rec.itemNumber} へ回答を返しました` };

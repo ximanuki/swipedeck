@@ -79,13 +79,20 @@ function place(el: HTMLElement): void {
 }
 
 /** Shows (or clears with null) the arena banner. autoClearMs > 0 hides it later. */
-export function showMessage(text: string | null, tone: BannerTone = "info", autoClearMs = 0, action?: BannerAction): void {
+export function showMessage(
+  text: string | null,
+  tone: BannerTone = "info",
+  autoClearMs = 0,
+  action?: BannerAction,
+  opts?: { receipt?: boolean },
+): void {
   const arenaMsg = $("arenaMsg");
   if (msgTimer) {
     clearTimeout(msgTimer);
     msgTimer = 0;
   }
   arenaMsg.hidden = !text;
+  arenaMsg.toggleAttribute("data-receipt", !!text && opts?.receipt === true);
   place(arenaMsg);
   // One span for the text: over a sheet the banner is a flex box, which would make each bracket its own item.
   const body = document.createElement("span");

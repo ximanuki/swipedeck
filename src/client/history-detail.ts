@@ -135,6 +135,13 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
   kind.className = `hd-kind-badge kind-${record.kind}`;
   kind.textContent = t(KIND_KEY[record.kind]);
   metaTop.append(src, who, kind);
+  if (record.handling === "record_only") {
+    const pill = document.createElement("span");
+    pill.className = "hd-handling-badge";
+    pill.setAttribute("data-testid", "history-detail-handling-pill");
+    pill.textContent = t(record.onSelect === "done" ? "history.handling.recordOnlyDone" : "history.handling.recordOnly");
+    metaTop.append(pill);
+  }
 
   const metaSub = document.createElement("div");
   metaSub.className = "hd-meta-sub";

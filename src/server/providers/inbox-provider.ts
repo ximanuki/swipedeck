@@ -32,7 +32,6 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
       summary = (r.answers ?? []).map((x) => (x.via === "comment" ? `[コメント] ${x.label}` : x.label)).join(" / ") + (r.note ? ` — ${r.note}` : "");
       // Nobody answered: the deadline applied the recommended option(s).
       if (r.reason === "expired") summary = `期限切れ・推奨案で進行: ${summary}`;
-      else if (r.handling === "record_only") summary = r.onSelect === "done" ? `✓ ${summary}（完了・AI起床なし）` : `${summary}（記録のみ・AI起床なし）`;
       break;
     case "clarify":
       summary = `分からん: ${r.clarify?.reasonText ?? ""}${r.clarify?.unknownTerms.length ? `（${r.clarify.unknownTerms.join("、")}）` : ""}`;
@@ -63,6 +62,7 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
     summary: clipSummary(summary),
     answeredAt: r.answeredAt,
     ...(r.handling ? { handling: r.handling } : {}),
+    ...(r.onSelect ? { onSelect: r.onSelect } : {}),
     ...(r.readBackAt !== undefined ? { readBackAt: r.readBackAt } : {}),
     ...(safeAttachments.length ? { attachments: safeAttachments } : {}),
   };

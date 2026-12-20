@@ -463,6 +463,8 @@ export interface DispatchResult {
   replayed?: boolean;
   /** "record_only" when settled without waking the agent (wake: "none" and no note/comment/clarify). */
   handling?: ResolutionHandling;
+  /** "done" when settled as record_only via options carrying onSelect: "done". */
+  onSelect?: OptionOnSelect;
 }
 
 /**
@@ -632,6 +634,8 @@ export interface HistoryRecord {
   mediaExpired?: number;
   /** Whether the settled answer requires agent action or was recorded without waking the agent. */
   handling?: ResolutionHandling;
+  /** "done" when settled as record_only via options carrying onSelect: "done". */
+  onSelect?: OptionOnSelect;
   /** Epoch ms when the agent read back a settled inbox ask (null while unread). */
   readBackAt?: number | null;
 }

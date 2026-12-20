@@ -24,7 +24,6 @@ import {
   FIXED_CHOICES,
   formatClarifyMessage,
   formatCommentMessage,
-  resolveDecisionHandling,
   resolveQuestionContext,
   guessAspect,
   mediaKind,
@@ -51,7 +50,6 @@ export {
   formatAnswerMessage,
   formatClarifyMessage,
   formatCommentMessage,
-  resolveDecisionHandling,
   resolveQuestionContext,
   formatDecisionMessage,
   machineLine,
@@ -1353,17 +1351,18 @@ export class OrcaAdapter {
     subject: string,
     body: string,
     files: readonly string[] = [],
-    handling: ResolutionHandling = "action_required",
   ): Promise<void> {
     const payloadBytes = Buffer.byteLength(body, "utf8");
+    // Orca external delivery always sends `orchestration send --type handoff`, which wakes the Bot
+    // (upstream Orca CLI lacks external `--as-owner --answer-ask --no-wake`), so handling is honestly
+    // always "action_required" and chatUnread watching remains active.
+    const handling: ResolutionHandling = "action_required";
     try {
       await this.assertLive(card);
-      if (handling !== "record_only") {
-        try {
-          await this.beforeAnswerSend?.(card);
-        } catch {
-          /* Only the watch's starting point is lost; the answer still goes out. */
-        }
+      try {
+        await this.beforeAnswerSend?.(card);
+      } catch {
+        /* Only the watch's starting point is lost; the answer still goes out. */
       }
       try {
         await this.send(card.botName, card.itemNumber, subject, body, files);
@@ -1399,9 +1398,8 @@ export class OrcaAdapter {
       this.inflight.delete(card.id);
       throw e;
     }
-    const { handling } = resolveDecisionHandling(built.answers, note);
-    await this.deliverClaimed(card, built.subject, built.body, [], handling);
-    return { ok: true, sent: true, sandbox: false, handling, message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
+    await this.deliverClaimed(card, built.subject, built.body, []);
+    return { ok: true, sent: true, sandbox: false, handling: "action_required", message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
   }
 
   /** LIVE "分からん": sends the hand-off and guards the card. The caller updates the lexicon. */

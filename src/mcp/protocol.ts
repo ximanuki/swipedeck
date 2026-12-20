@@ -79,7 +79,7 @@ export function resolveMaxRpcWaitSeconds(raw: string | number | null | undefined
 
 /** Hint returned when a wait slice ends while the card stays open on SWIPEDECK (built from the resolved cap). */
 export function pendingWaitHint(capS: number = MAX_RPC_WAIT_SECONDS): string {
-  return `Owner has not answered yet. Card remains open on SWIPEDECK. Call get_answer({ askId, waitSeconds: ${capS} }) to keep waiting without re-sending.`;
+  return `Owner has not answered yet. Card remains open on SWIPEDECK. Call get_answer({ askId, waitSeconds: ${capS} }) (or pass view: "minimal" for compact output) to keep waiting without re-sending.`;
 }
 
 /** Universal MCP initialize instructions (60 s / 120 s / 180 s hosts), built from the resolved per-RPC cap. */
@@ -90,6 +90,7 @@ export function mcpInstructions(capS: number = MAX_RPC_WAIT_SECONDS): string {
     `prefer ask_owner(..., wait: false, idempotencyKey: "...") to receive askId immediately, then call get_answer({ askId, waitSeconds: ${capS} }) in a loop until settled. ` +
     `Even with wait: true, a single RPC call blocks at most ${capS} s (while keeping the full card lifetime, default ${ASK_TIMEOUT_DEFAULT_S} s / max ${ASK_TIMEOUT_MAX_S} s, open on the deck) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
     'After any restart, disconnect, or timeout, call list_asks({ session, status: "pending" }) (or status: "all") to recover askId and inspect answers without creating duplicate cards. ' +
+    'Pass view: "minimal" (or fields) to get_answer / list_asks for compact low-token responses. ' +
     "If a call fails because SWIPEDECK is temporarily unreachable (restart, sleep/wake), retry it after a few seconds with the same idempotencyKey; it never creates a duplicate card."
   );
 }
@@ -584,7 +585,11 @@ export function answerSummaryFor(ask: AskView): string | null {
   return oneLine.length > 240 ? `${oneLine.slice(0, 239)}…` : oneLine;
 }
 
-export function structuredFor(ask: AskView, extra: Record<string, unknown> = {}): Record<string, unknown> {
+export function structuredFor(
+  ask: AskView,
+  extra: Record<string, unknown> = {},
+  opts: { omitSummary?: boolean } = {},
+): Record<string, unknown> {
   const r = ask.resolution;
   return {
     askId: ask.id,
@@ -610,7 +615,7 @@ export function structuredFor(ask: AskView, extra: Record<string, unknown> = {})
     ...(r?.handling ? { handling: r.handling } : {}),
     ...(r?.onSelect ? { onSelect: r.onSelect } : {}),
     ...(r && r.readBackAt !== undefined ? { readBackAt: r.readBackAt } : {}),
-    ...(r ? { answeredAt: r.answeredAt, summary: r.summary } : {}),
+    ...(r ? { answeredAt: r.answeredAt, ...(opts.omitSummary ? {} : { summary: r.summary }) } : {}),
   };
 }
 
@@ -684,10 +689,10 @@ function toolResult(
   data: Record<string, unknown>,
   text: string,
   isError = false,
-  opts: { compactText?: boolean } = {},
+  opts: { includeJsonInText?: boolean } = {},
 ) {
   return {
-    content: [{ type: "text", text: opts.compactText ? text : `${text}\n\n${JSON.stringify(data, null, 2)}` }],
+    content: [{ type: "text", text: opts.includeJsonInText ? `${text}\n\n${JSON.stringify(data, null, 2)}` : text }],
     structuredContent: data,
     isError,
   };
@@ -1110,7 +1115,12 @@ export function createMcpHandler(cfg: McpConfig) {
           if (waitS <= 0) {
             const r = await http("GET", `/api/inbox/asks/${id}${projQuery ? `?${projQuery}` : ""}`, undefined, signal);
             projected = (isObject(r.ask) ? r.ask : {}) as Record<string, unknown>;
-            status = typeof projected.status === "string" ? projected.status : "settled";
+            status =
+              typeof r.status === "string"
+                ? r.status
+                : typeof projected.status === "string"
+                  ? projected.status
+                  : "pending";
           } else {
             const waitStart = Date.now();
             const waited = await waitUntil(id, waitStart + waitS * 1000, signal, progressToken, { view, fields });
@@ -1130,21 +1140,28 @@ export function createMcpHandler(cfg: McpConfig) {
               ...(status === "pending" && waitedSeconds !== undefined ? { waitedSeconds } : {}),
             };
           }
-          return toolResult(data, conciseProjectedText({ ...data, status }, id), false, { compactText: true });
+          return toolResult(data, conciseProjectedText({ ...data, status }, id));
         }
 
+        const isStandard = view === "standard";
+        const includeJsonInText = view === "full";
         if (waitS <= 0) {
           const ask = (await http("GET", `/api/inbox/asks/${id}${projQuery ? `?${projQuery}` : ""}`, undefined, signal)).ask as AskView;
           const extra = ask.status === "pending" ? { hint: pendingHint } : {};
-          return toolResult(structuredFor(ask, extra), readable(ask));
+          return toolResult(structuredFor(ask, extra, { omitSummary: isStandard }), readable(ask), false, { includeJsonInText });
         }
         const waitStart = Date.now();
         const ask = (await waitUntil(id, waitStart + waitS * 1000, signal, progressToken, view ? { view } : undefined)).ask as AskView;
         const waitedSeconds = roundSeconds(Date.now() - waitStart);
         if (ask.status === "pending") {
-          return toolResult(structuredFor(ask, { waitedSeconds, hint: pendingHint }), readable(ask, { timedOut: true }));
+          return toolResult(
+            structuredFor(ask, { waitedSeconds, hint: pendingHint }, { omitSummary: isStandard }),
+            readable(ask, { timedOut: true }),
+            false,
+            { includeJsonInText },
+          );
         }
-        return toolResult(structuredFor(ask), readable(ask));
+        return toolResult(structuredFor(ask, {}, { omitSummary: isStandard }), readable(ask), false, { includeJsonInText });
       }
       case "list_asks": {
         const status = args.status ?? "all";
@@ -1177,9 +1194,23 @@ export function createMcpHandler(cfg: McpConfig) {
                 const { id: rawId, ...rest } = a;
                 return { ...(typeof rawId === "string" ? { askId: rawId } : {}), ...rest };
               });
-          return toolResult({ count: items.length, asks: items }, conciseListText(items), false, { compactText: true });
+          return toolResult({ count: items.length, asks: items }, conciseListText(items));
         }
         const rawAsks = Array.isArray(res.asks) ? (res.asks as AskView[]) : [];
+        if (view === "standard") {
+          const items = rawAsks.map((a) => ({
+            askId: a.id,
+            itemNumber: a.itemNumber,
+            title: a.title,
+            status: a.status,
+            agent: a.agent,
+            ...(a.resolution?.answeredAt !== undefined ? { answeredAt: a.resolution.answeredAt } : {}),
+            ...(a.resolution?.handling ? { handling: a.resolution.handling } : {}),
+            ...(a.resolution?.onSelect ? { onSelect: a.resolution.onSelect } : {}),
+            ...(answerSummaryFor(a) ? { answerSummary: answerSummaryFor(a) } : {}),
+          }));
+          return toolResult({ count: items.length, asks: items }, conciseListText(items));
+        }
         const items = rawAsks.map((a) => ({
           askId: a.id,
           cardId: a.cardId,
@@ -1194,6 +1225,7 @@ export function createMcpHandler(cfg: McpConfig) {
           ...(a.priority ? { priority: a.priority } : {}),
           ...(a.idempotencyKey ? { idempotencyKey: a.idempotencyKey } : {}),
           ...(a.resolution?.handling ? { handling: a.resolution.handling } : {}),
+          ...(a.resolution?.onSelect ? { onSelect: a.resolution.onSelect } : {}),
           ...(a.resolution && a.resolution.readBackAt !== undefined ? { readBackAt: a.resolution.readBackAt } : {}),
           answerSummary: answerSummaryFor(a),
         }));
@@ -1211,6 +1243,8 @@ export function createMcpHandler(cfg: McpConfig) {
             asks: items,
           },
           lines.join("\n"),
+          false,
+          { includeJsonInText: view === "full" },
         );
       }
       case "cancel_ask": {

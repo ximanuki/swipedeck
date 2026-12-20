@@ -208,7 +208,8 @@
   overflow-wrap: anywhere;
 }
 
-#historyDetailBody .hd-kind-badge {
+#historyDetailBody .hd-kind-badge,
+#historyDetailBody .hd-handling-badge {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
@@ -219,6 +220,7 @@
   color: var(--ink-primary);
   font: 600 calc(11px * var(--font-scale))/1.35 var(--panel-type);
   white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #historyDetailBody .hd-meta-sub {
@@ -589,6 +591,7 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   .hd-back-btn,
   .hd-close-btn,
   .hd-kind-badge,
+  .hd-handling-badge,
   .hd-sec-pill,
   .hd-answer-card,
   .hd-questions-sec,

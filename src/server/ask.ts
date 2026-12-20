@@ -211,17 +211,34 @@ const COMPARE_SEGMENTS: ReadonlyArray<readonly [keyof CompareFields, RegExp]> = 
 
 const EFFECT_SEGMENT = /^(?:起きること|effect)\s*[:：]\s*(.+)$/i;
 
+const CONTROL_DIRECTIVE_SEG = /^(?:自動完了|auto-done|起こさない|no-wake)$/i;
+
 /**
- * ／ and newlines always separate segments; an ASCII " / " only does when a known label follows it.
+ * ／ and newlines always separate segments; an ASCII " / " only does when a known label follows it,
+ * or right after/before a control directive (起こさない / no-wake / 自動完了 / auto-done).
  * No `\s*` around the separators (segments are trimmed instead): that backtracks quadratically on long runs of spaces.
  */
-const SEGMENT_BREAK = /／|\n|(?<=\s)\/(?=\s+(?:変わること|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること|change|pros?|cons?|effort|effect)\s*[:：])/i;
+const SEGMENT_BREAK =
+  /／|\n|(?<=\s)\/(?=\s+(?:変わること|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること|change|pros?|cons?|effort|effect|あなた|you|bot|agent|戻せる|reversible|戻せない|irreversible|自動完了|auto-done|起こさない|no-wake)(?:$|\s|[:：／/（(]))|(?<=(?:^|／|\n|\/)\s*(?:自動完了|auto-done|起こさない|no-wake))\s+\/(?=\s)/i;
 
 function detailSegments(detail: string | undefined): string[] {
   return String(detail ?? "")
     .split(SEGMENT_BREAK)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/**
+ * Removes control-only option directives (`自動完了` / `auto-done` / `起こさない` / `no-wake`) from a
+ * display detail string so raw directives never appear on card faces, 原文, or History Detail.
+ * Leaves strings without any control directives verbatim (byte-identical for legacy options).
+ */
+export function stripControlDirectives(detail: string | undefined): string {
+  const raw = String(detail ?? "").trim();
+  if (!raw) return "";
+  const segs = detailSegments(raw);
+  if (!segs.some((s) => CONTROL_DIRECTIVE_SEG.test(s))) return raw;
+  return segs.filter((s) => !CONTROL_DIRECTIVE_SEG.test(s)).join(" ／ ");
 }
 
 /**
@@ -393,7 +410,8 @@ export function buildQuestionCard(q: RawAskQuestion, index: number): AskQuestion
       ...(plain.wake ? { wake: plain.wake } : {}),
       ...(plain.onSelect ? { onSelect: plain.onSelect } : {}),
     };
-    if (o.detail && o.detail.trim()) opt.detail = o.detail.trim();
+    const cleanDetail = stripControlDirectives(o.detail);
+    if (cleanDetail) opt.detail = cleanDetail;
     else if (hasStructuredFields(o)) {
       const composed = composeDetail(plain);
       if (composed) opt.detail = composed;

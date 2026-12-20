@@ -259,6 +259,7 @@ export class ProviderRegistry {
       kind,
       summary,
       ...(result.handling ? { handling: result.handling } : {}),
+      ...(result.onSelect ? { onSelect: result.onSelect } : {}),
       ...(requestId ? { requestId } : {}),
       ...(snapshot ? { snapshot } : {}),
       ...(attachments?.length ? { attachments } : {}),

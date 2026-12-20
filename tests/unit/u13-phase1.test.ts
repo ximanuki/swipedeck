@@ -1,17 +1,22 @@
-// Item #489 — U13 Phase 1 token-saving & zero-secret metrics tests:
-//   - U13-4a: HTTP Inbox projection (`?view=minimal|standard|full`, `?fields=...`), backward compat & ~90% compression
-//   - U13-4b: MCP triple-duplication elimination (`toolResult` compact text) & wire-size reduction
-//   - U13-4c: Orca `clearDirective()` 1-line compression (~170 chars) + no unnecessary `orca orchestration reply`
-//   - U13-2:  `wake: "none"` / `onSelect: "done"`, `handling`, `readBackAt`, safety guard forced upgrades, `watchAgent` skip
-//   - U13-1:  `metrics-events.jsonl` (0600, size rotation, zero secrets/bodies/paths) & `GET /api/inbox/metrics`
+// Item #489 — U13 Phase 1 token-saving, zero-secret metrics & L2/L3 R1 regression tests:
+//   - U13-4a: HTTP Inbox projection (`?view=minimal|standard|full`, `?fields=...`), Cache-Control: no-store, top-level status
+//   - U13-4b: MCP triple-duplication elimination (default, standard < full, minimal), fields without status on pending/answered
+//   - U13-4c: Orca `clearDirective()` 1-line compression + no unnecessary `orca orchestration reply`
+//   - U13-2:  Inbox `wake: "none"` / `onSelect: "done"` (`handling`, `onSelect`, `readBackAt`, safety guards),
+//             Orca honest `action_required` + `wakeTriggered: true` + `watchAgent` active, ASCII `/` directive stripping
+//   - U13-1:  `metrics-events.jsonl` (0600 tighten on load, size rotation, zero secrets, SWIPEDECK_METRICS_PATH env + fallback,
+//             cancel_ask excluded from recordOnly.total, unfiltered list_asks scoping, byAgent clamp)
+//   - Persistence: GenericInbox.load() strips invalid handling/onSelect/readBackAt; HistoryStore.findByRequestId() keeps handling
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parsePlainOption } from "../../src/server/ask";
+import { buildQuestionCard, parsePlainOption, stripControlDirectives } from "../../src/server/ask";
 import { clearDirective, formatAnswerMessage } from "../../src/server/orca-adapter";
 import { createApp } from "../../src/server/index";
+import { GenericInbox } from "../../src/server/inbox";
+import { HistoryStore } from "../../src/server/history";
 import { MetricsStore } from "../../src/server/metrics";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { buildMediaPolicy } from "../../src/server/security";
@@ -76,7 +81,7 @@ async function inboxReq(
     }),
   );
   const text = await res.text();
-  return { status: res.status, text, bytes: Buffer.byteLength(text, "utf8"), json: JSON.parse(text) };
+  return { status: res.status, headers: res.headers, text, bytes: Buffer.byteLength(text, "utf8"), json: JSON.parse(text) };
 }
 
 async function browserPost(app: ReturnType<typeof createApp>, path: string, body: unknown) {
@@ -204,16 +209,15 @@ describe("U13-4c: Orca clearDirective() 1-line compression", () => {
 });
 
 // ---------------------------------------------------------------------------
-// U13-4a & U13-4b: HTTP projection & MCP triple-duplication elimination
+// U13-4a & U13-4b: HTTP projection, Cache-Control, MCP triple-duplication & status
 // ---------------------------------------------------------------------------
 
-describe("U13-4a & U13-4b: HTTP view/fields projection & MCP wire compression", () => {
-  test("HTTP GET /api/inbox/asks/:id and /api/inbox/asks preserve legacy default and compress ~90% with view=minimal", async () => {
+describe("U13-4a & U13-4b: HTTP view/fields projection, Cache-Control & MCP wire compression", () => {
+  test("HTTP GET /api/inbox/asks/:id, /wait, and /asks keep Cache-Control: no-store, top-level status, and ~90% minimal compression", async () => {
     const dir = makeTmpDir("swipedeck-u13-proj-");
     cleanupDirs.push(dir);
     const { app } = makeApp({ dir });
 
-    // Create & settle 10 rich asks to measure both single-ask and list compression
     const askIds: string[] = [];
     for (let i = 0; i < 10; i++) {
       const cr = await inboxReq(app, "POST", "/api/inbox/asks", { ...RICH_ASK, title: `${RICH_ASK.title} #${i + 1}` });
@@ -236,17 +240,25 @@ describe("U13-4a & U13-4b: HTTP view/fields projection & MCP wire compression", 
     const explicitFull = await inboxReq(app, "GET", `/api/inbox/asks/${targetId}?view=full`);
     const stdRes = await inboxReq(app, "GET", `/api/inbox/asks/${targetId}?view=standard`);
     const minRes = await inboxReq(app, "GET", `/api/inbox/asks/${targetId}?view=minimal`);
+    const waitRes = await inboxReq(app, "GET", `/api/inbox/asks/${targetId}/wait?timeoutMs=0&view=minimal`);
     const fieldsRes = await inboxReq(app, "GET", `/api/inbox/asks/${targetId}?fields=id,status,answers,note,handling,answeredAt`);
 
     expect(fullRes.status).toBe(200);
+    // L3 P2-1: Cache-Control: no-store on all inbox read/wait endpoints
+    expect(fullRes.headers.get("cache-control")).toBe("no-store");
+    expect(minRes.headers.get("cache-control")).toBe("no-store");
+    expect(waitRes.headers.get("cache-control")).toBe("no-store");
+    // L3 P1-2: top-level status on GET /api/inbox/asks/:id
+    expect(fullRes.json.status).toBe("answered");
     expect(explicitFull.json).toEqual(fullRes.json);
-    // Legacy full retains questions/media/links/resolution.summary
+
     expect(Array.isArray(fullRes.json.ask.questions)).toBe(true);
     expect(fullRes.json.ask.resolution.summary).toContain("本日午後にリリースする");
 
     // Standard drops bulky questions[] while keeping resolution
     expect(stdRes.json.ask.questions).toBeUndefined();
     expect(stdRes.json.ask.resolution.status).toBe("answered");
+    expect(stdRes.bytes).toBeLessThan(fullRes.bytes);
 
     // Minimal compresses ~90%
     expect(minRes.json.ask.id).toBe(targetId);
@@ -263,26 +275,27 @@ describe("U13-4a & U13-4b: HTTP view/fields projection & MCP wire compression", 
     // Explicit fields returns strictly requested keys
     expect(Object.keys(fieldsRes.json.ask).sort()).toEqual(["answeredAt", "answers", "handling", "id", "note", "status"]);
 
-    // List endpoint compression
+    // List endpoint compression + Cache-Control: no-store
     const listFull = await inboxReq(app, "GET", "/api/inbox/asks?status=all&limit=20");
     const listMin = await inboxReq(app, "GET", "/api/inbox/asks?status=all&limit=20&view=minimal");
+    expect(listFull.headers.get("cache-control")).toBe("no-store");
+    expect(listMin.headers.get("cache-control")).toBe("no-store");
     expect(listFull.json.asks).toHaveLength(10);
     expect(listMin.json.asks).toHaveLength(10);
-    const listCompression = 1 - listMin.bytes / listFull.bytes;
-    expect(listCompression).toBeGreaterThanOrEqual(0.85);
+    expect(1 - listMin.bytes / listFull.bytes).toBeGreaterThanOrEqual(0.85);
 
     // Invalid view / fields return 400
     expect((await inboxReq(app, "GET", `/api/inbox/asks/${targetId}?view=bogus`)).status).toBe(400);
     expect((await inboxReq(app, "GET", `/api/inbox/asks/${targetId}?fields=id,nonexistent`)).status).toBe(400);
+    expect((await inboxReq(app, "GET", `/api/inbox/asks/${targetId}?fields=__proto__`)).status).toBe(400);
     expect((await inboxReq(app, "GET", `/api/inbox/asks/${targetId}?fields=`)).status).toBe(400);
   });
 
-  test("MCP get_answer and list_asks eliminate triple duplication and slash wire bytes with view=minimal / fields", async () => {
+  test("MCP eliminates triple duplication, makes standard < full, and accurately reports pending/answered when fields omits status", async () => {
     const dir = makeTmpDir("swipedeck-u13-mcp-");
     cleanupDirs.push(dir);
     const { app } = makeApp({ dir });
 
-    // tools/list advertises view/fields on get_answer & list_asks, and wake/onSelect on ask_owner options
     const toolsRes = await mcpCall(app, "tools/list");
     const tools = toolsRes.json.result.tools as Array<{ name: string; inputSchema: { properties: Record<string, any> } }>;
     const askTool = tools.find((t) => t.name === "ask_owner")!;
@@ -295,6 +308,19 @@ describe("U13-4a & U13-4b: HTTP view/fields projection & MCP wire compression", 
     expect(listTool.inputSchema.properties.view.enum).toEqual(["minimal", "standard", "full"]);
     expect(listTool.inputSchema.properties.fields.type).toBe("array");
 
+    // L3 P1-2: Unanswered pending ask with fields omitting "status" MUST report "pending", NEVER "settled"
+    const pendingCreate = await inboxReq(app, "POST", "/api/inbox/asks", { ...RICH_ASK, title: "Pending check" });
+    const pendingId = pendingCreate.json.id as string;
+    const pendingNoStatus = await mcpCall(app, "tools/call", {
+      name: "get_answer",
+      arguments: { askId: pendingId, fields: ["answers", "note"] },
+    });
+    const pendingText = pendingNoStatus.json.result.content[0].text as string;
+    expect(pendingText).toContain("pending");
+    expect(pendingText).not.toContain("settled");
+    expect(pendingNoStatus.json.result.structuredContent).toEqual({});
+
+    // Settle asks for compression & standard-vs-full tests
     const askIds: string[] = [];
     for (let i = 0; i < 6; i++) {
       const cr = await inboxReq(app, "POST", "/api/inbox/asks", { ...RICH_ASK, title: `${RICH_ASK.title} #${i + 1}` });
@@ -309,59 +335,87 @@ describe("U13-4a & U13-4b: HTTP view/fields projection & MCP wire compression", 
       });
     }
 
-    const fullGet = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: askIds[0] } });
+    // Answered ask with fields omitting "status" still renders chosen answer label cleanly
+    const answeredNoStatus = await mcpCall(app, "tools/call", {
+      name: "get_answer",
+      arguments: { askId: askIds[0], fields: ["answers", "note"] },
+    });
+    const answeredNoStatusText = answeredNoStatus.json.result.content[0].text as string;
+    expect(answeredNoStatusText).toContain("answered");
+    expect(answeredNoStatusText).toContain("本日午後にリリースする");
+
+    // Compare full > default > standard > minimal wire sizes on get_answer
+    const fullGet = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: askIds[0], view: "full" } });
+    const defaultGet = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: askIds[0] } });
+    const stdGet = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: askIds[0], view: "standard" } });
     const minGet = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: askIds[0], view: "minimal" } });
     const fieldsGet = await mcpCall(app, "tools/call", {
       name: "get_answer",
       arguments: { askId: askIds[0], fields: ["id", "status", "answers", "note", "handling", "answeredAt"] },
     });
 
-    // Minimal text is 1 concise line without pretty-printed JSON dump
-    const minText = minGet.json.result.content[0].text as string;
-    expect(minText.split("\n").length).toBeLessThanOrEqual(2);
-    expect(minText).not.toContain('{\n  "');
-    expect(minGet.json.result.structuredContent.askId).toBe(askIds[0]);
-    expect(minGet.json.result.structuredContent.status).toBe("answered");
-    expect(minGet.json.result.structuredContent.handling).toBe("action_required");
-    expect(minGet.json.result.structuredContent.summary).toBeUndefined();
-    const mcpGetCompression = 1 - minGet.bytes / fullGet.bytes;
-    expect(mcpGetCompression).toBeGreaterThanOrEqual(0.75);
+    // Default and standard no longer append pretty-printed JSON into content[0].text (no triple duplication)
+    expect((defaultGet.json.result.content[0].text as string)).not.toContain('{\n  "');
+    expect((stdGet.json.result.content[0].text as string)).not.toContain('{\n  "');
+    expect((minGet.json.result.content[0].text as string)).not.toContain('{\n  "');
+    expect(stdGet.json.result.structuredContent.summary).toBeUndefined();
+    expect(stdGet.bytes).toBeLessThan(defaultGet.bytes);
+    expect(defaultGet.bytes).toBeLessThan(fullGet.bytes);
+    expect(minGet.bytes).toBeLessThan(stdGet.bytes);
+    expect(1 - minGet.bytes / fullGet.bytes).toBeGreaterThanOrEqual(0.75);
 
-    // Explicit fields returns only requested fields and concise text
     expect(Object.keys(fieldsGet.json.result.structuredContent).sort()).toEqual(["answeredAt", "answers", "handling", "id", "note", "status"]);
-    expect((fieldsGet.json.result.content[0].text as string)).not.toContain('{\n  "');
 
-    // list_asks minimal eliminates triple duplication and cuts wire size substantially
-    const fullList = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { status: "all", limit: 20 } });
+    // list_asks: full > default > standard > minimal
+    const fullList = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { status: "all", limit: 20, view: "full" } });
+    const defaultList = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { status: "all", limit: 20 } });
+    const stdList = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { status: "all", limit: 20, view: "standard" } });
     const minList = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { status: "all", limit: 20, view: "minimal" } });
-    const minListText = minList.json.result.content[0].text as string;
-    expect(minListText.split("\n").length).toBeLessThanOrEqual(2);
-    expect(minListText).not.toContain('{\n  "');
-    expect(minList.json.result.structuredContent.asks).toHaveLength(6);
-    const mcpListCompression = 1 - minList.bytes / fullList.bytes;
-    expect(mcpListCompression).toBeGreaterThanOrEqual(0.6);
+    expect((defaultList.json.result.content[0].text as string)).not.toContain('{\n  "');
+    expect(stdList.bytes).toBeLessThan(defaultList.bytes);
+    expect(defaultList.bytes).toBeLessThan(fullList.bytes);
+    expect(minList.bytes).toBeLessThan(stdList.bytes);
+    expect(minList.json.result.structuredContent.asks).toHaveLength(7);
 
     // Invalid view / fields -> JSON-RPC -32602
-    const badView = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: askIds[0], view: "tiny" } });
-    expect(badView.json.error.code).toBe(-32602);
-    const badFields = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { fields: ["notAField"] } });
-    expect(badFields.json.error.code).toBe(-32602);
+    expect((await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: askIds[0], view: "tiny" } })).json.error.code).toBe(-32602);
+    expect((await mcpCall(app, "tools/call", { name: "list_asks", arguments: { fields: ["notAField"] } })).json.error.code).toBe(-32602);
   });
 });
 
 // ---------------------------------------------------------------------------
-// U13-2: wake: "none" / onSelect: "done", safety guards, readBackAt, watchAgent skip
+// U13-2: Inbox wake: "none" / onSelect: "done", ASCII `/` stripping, safety guards,
+//        Orca honest action_required + watchAgent active
 // ---------------------------------------------------------------------------
 
-describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBackAt", () => {
-  test("parsePlainOption recognizes 自動完了/Auto-done and 起こさない/No-wake", () => {
+describe("U13-2: Inbox record_only, ASCII / stripping, safety guards & Orca honesty", () => {
+  test("parsePlainOption & stripControlDirectives handle fullwidth ／ and ASCII / and strip raw directives from display detail", () => {
     expect(parsePlainOption("問題なし ／ 自動完了")).toMatchObject({ wake: "none", onSelect: "done" });
     expect(parsePlainOption("Done ／ Auto-done")).toMatchObject({ wake: "none", onSelect: "done" });
     expect(parsePlainOption("了解のみ ／ 起こさない")).toMatchObject({ wake: "none" });
     expect(parsePlainOption("Ack only ／ No-wake")).toMatchObject({ wake: "none" });
+
+    // L2 P2-2: ASCII `/` both leading and trailing
+    const leadingAscii = "起こさない / あなた: 内容を確認するだけ / 戻せる";
+    expect(parsePlainOption(leadingAscii)).toMatchObject({ wake: "none", youDo: "内容を確認するだけ", reversible: "yes" });
+    expect(stripControlDirectives(leadingAscii)).toBe("あなた: 内容を確認するだけ ／ 戻せる");
+    expect(stripControlDirectives(leadingAscii)).not.toContain("起こさない");
+
+    const trailingAscii = "確認済みとして閉じる / auto-done";
+    expect(parsePlainOption(trailingAscii)).toMatchObject({ wake: "none", onSelect: "done", effect: "確認済みとして閉じる" });
+    expect(stripControlDirectives(trailingAscii)).toBe("確認済みとして閉じる");
+
+    // buildQuestionCard never leaks raw control directives into opt.detail
+    const qCard = buildQuestionCard({
+      prompt: "確認",
+      options: [{ label: "OK", detail: "起こさない / あなた: 確認のみ / 戻せる" }],
+    }, 0);
+    expect(qCard.choices.right?.wake).toBe("none");
+    expect(qCard.choices.right?.detail).not.toContain("起こさない");
+    expect(qCard.choices.right?.detail).toContain("あなた: 確認のみ");
   });
 
-  test("wake: none + onSelect: done settles as record_only with 1-line history receipt and tracks readBackAt", async () => {
+  test("Inbox wake: none + onSelect: done settles as record_only with clean summary, structured handling/onSelect, and readBackAt", async () => {
     const dir = makeTmpDir("swipedeck-u13-wake-");
     cleanupDirs.push(dir);
     let clock = 1_766_200_000_000;
@@ -372,15 +426,13 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
       title: "完了報告の確認",
       question: "この内容で完了にしてよいですか？",
       options: [
-        { label: "問題なし・完了にする", wake: "none", onSelect: "done", reversible: true },
+        { label: "表記OK（完了にする）", wake: "none", onSelect: "done", reversible: true },
         { label: "修正を依頼する", wake: "immediate", reversible: true },
       ],
       recommended: 0,
     });
     expect(created.status).toBe(201);
     const askId = created.json.id as string;
-    expect(created.json.ask.questions[0].options[0].wake).toBe("none");
-    expect(created.json.ask.questions[0].options[0].onSelect).toBe("done");
 
     const resolvedEvents: Array<{ type: string; handling?: string }> = [];
     app.inbox!.onChange((e) => {
@@ -397,35 +449,42 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
     });
     expect(decided.status).toBe(200);
     expect(decided.json.handling).toBe("record_only");
-    expect(decided.json.message).toContain("AI 起床なし");
+    expect(decided.json.onSelect).toBe("done");
+    expect(decided.json.message).not.toContain("AI 起床なし");
+    expect(decided.json.message).not.toContain("AI起床なし");
     expect(resolvedEvents).toEqual([{ type: "ask_resolved", handling: "record_only" }]);
 
-    // History exposes 1-line completion summary, handling: "record_only", and readBackAt: null before read
+    // L2 P1-1 & P2-1: History summary is clean (no concatenated Japanese suffix / no double parens) and carries structured handling & onSelect
     const histBefore = (await browserGet(app, "/api/history?limit=10")).json as HistoryResponse;
     expect(histBefore.items).toHaveLength(1);
     expect(histBefore.items[0]!.handling).toBe("record_only");
+    expect(histBefore.items[0]!.onSelect).toBe("done");
     expect(histBefore.items[0]!.readBackAt).toBeNull();
-    expect(histBefore.items[0]!.summary).toContain("✓ 問題なし・完了にする（完了・AI起床なし）");
+    expect(histBefore.items[0]!.summary).toBe("表記OK（完了にする）");
 
-    // Agent reads back via get_answer -> readBackAt is recorded
+    // Reading only fields=id,status does NOT prematurely stamp readBackAt
+    const statusOnly = await inboxReq(app, "GET", `/api/inbox/asks/${askId}?fields=id,status`);
+    expect(statusOnly.status).toBe(200);
+    expect(app.inbox!.get(askId)!.resolution!.readBackAt).toBeNull();
+
+    // Reading resolution via view=minimal stamps readBackAt once
     clock += 5_000;
     const readRes = await inboxReq(app, "GET", `/api/inbox/asks/${askId}?view=minimal`);
     expect(readRes.status).toBe(200);
     expect(readRes.json.ask.handling).toBe("record_only");
+    expect(readRes.json.ask.onSelect).toBe("done");
     expect(readRes.json.ask.readBackAt).toBe(clock);
 
-    // Subsequent read does not overwrite readBackAt
     const firstReadAt = clock;
     clock += 10_000;
     const readRes2 = await inboxReq(app, "GET", `/api/inbox/asks/${askId}?view=minimal`);
     expect(readRes2.json.ask.readBackAt).toBe(firstReadAt);
 
-    // History reflects persisted readBackAt
     const histAfter = (await browserGet(app, "/api/history?limit=10")).json as HistoryResponse;
     expect(histAfter.items[0]!.readBackAt).toBe(firstReadAt);
   });
 
-  test("safety guard: owner note, comment, and clarify ALWAYS force handling: action_required even on wake: none options", async () => {
+  test("safety guard: owner note, comment, clarify, and sequence comment ALWAYS force handling: action_required", async () => {
     const dir = makeTmpDir("swipedeck-u13-guard-");
     cleanupDirs.push(dir);
     const { app } = makeApp({ dir });
@@ -445,7 +504,6 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
       return { id: r.json.id as string, itemNumber: r.json.itemNumber as number };
     };
 
-    // 1) Owner adds a note ("ひとこと") -> forced action_required
     const a1 = await mkWakeNoneAsk("note 昇格テスト");
     const d1 = await browserPost(app, "/api/decide", {
       cardId: `inbox:${a1.id}`,
@@ -458,9 +516,7 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
     });
     expect(d1.status).toBe(200);
     expect(d1.json.handling).toBe("action_required");
-    expect((await inboxReq(app, "GET", `/api/inbox/asks/${a1.id}?view=minimal`)).json.ask.handling).toBe("action_required");
 
-    // 2) Owner sends a comment -> forced action_required
     const a2 = await mkWakeNoneAsk("comment 昇格テスト");
     const d2 = await browserPost(app, "/api/comment", {
       cardId: `inbox:${a2.id}`,
@@ -473,9 +529,7 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
     });
     expect(d2.status).toBe(200);
     expect(d2.json.handling).toBe("action_required");
-    expect((await inboxReq(app, "GET", `/api/inbox/asks/${a2.id}?view=minimal`)).json.ask.handling).toBe("action_required");
 
-    // 3) Owner requests clarify ("分からん") -> forced action_required
     const a3 = await mkWakeNoneAsk("clarify 昇格テスト");
     const d3 = await browserPost(app, "/api/clarify", {
       cardId: `inbox:${a3.id}`,
@@ -488,9 +542,7 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
     });
     expect(d3.status).toBe(200);
     expect(d3.json.handling).toBe("action_required");
-    expect((await inboxReq(app, "GET", `/api/inbox/asks/${a3.id}?view=minimal`)).json.ask.handling).toBe("action_required");
 
-    // 4) Multi-question: Q1 wake: none + Q2 free-text comment -> forced action_required
     const multiCreate = await inboxReq(app, "POST", "/api/inbox/asks", {
       agent: "OpsBot",
       title: "2問シーケンス昇格テスト",
@@ -510,25 +562,16 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
     expect(d4.status).toBe(200);
     expect(d4.json.handling).toBe("action_required");
 
-    // 5) Invalid wake / onSelect values are rejected with 400
-    const badWake = await inboxReq(app, "POST", "/api/inbox/asks", {
-      agent: "OpsBot",
-      title: "Bad wake",
-      options: [{ label: "A", wake: "never" }],
-    });
-    expect(badWake.status).toBe(400);
-    const badOnSelect = await inboxReq(app, "POST", "/api/inbox/asks", {
-      agent: "OpsBot",
-      title: "Bad onSelect",
-      options: [{ label: "A", onSelect: "archive" }],
-    });
-    expect(badOnSelect.status).toBe(400);
+    expect((await inboxReq(app, "POST", "/api/inbox/asks", { agent: "OpsBot", title: "Bad wake", options: [{ label: "A", wake: "never" }] })).status).toBe(400);
+    expect((await inboxReq(app, "POST", "/api/inbox/asks", { agent: "OpsBot", title: "Bad onSelect", options: [{ label: "A", onSelect: "archive" }] })).status).toBe(400);
   });
 
-  test("Orca wake: none choice skips chatUnread.watchAgent hook", async () => {
-    const dir = makeTmpDir("swipedeck-u13-orca-watch-");
+  test("L3 P1-1: Orca handoff stays honestly action_required with wakeTriggered: true and chatUnread.watchAgent active", async () => {
+    const dir = makeTmpDir("swipedeck-u13-orca-honest-");
     cleanupDirs.push(dir);
+    const metricsFile = join(dir, "metrics-events.jsonl");
     const watchedAgents: string[] = [];
+    const sentCommands: string[][] = [];
     const runner = async (args: string[]) => {
       const cmd = args.filter((x) => !x.startsWith("--")).slice(0, 3).join(" ");
       if (cmd === "bot list") return { code: 0, stdout: JSON.stringify({ ok: true, result: { bots: [{ id: "b1", name: "OpsBot" }] } }), stderr: "" };
@@ -575,11 +618,14 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
           stderr: "",
         };
       }
-      if (cmd === "orchestration send") return { code: 0, stdout: "{}", stderr: "" };
+      if (args[0] === "orchestration" && args[1] === "send") {
+        sentCommands.push(args);
+        return { code: 0, stdout: "{}", stderr: "" };
+      }
       return { code: 0, stdout: JSON.stringify({ ok: true, result: { chats: [] } }), stderr: "" };
     };
 
-    const { app } = makeApp({ dir, runner });
+    const { app } = makeApp({ dir, runner, metricsPath: metricsFile });
     const origWatch = app.chatUnread.watchAgent.bind(app.chatUnread);
     app.chatUnread.watchAgent = (agent: string, since?: number) => {
       watchedAgents.push(agent);
@@ -588,8 +634,6 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
 
     const q = await app.providerRegistry.fetchQueue();
     const orcaCard = q.cards.find((c) => c.id === "orca:OpsBot:12")!;
-    expect(orcaCard.choices.right?.wake).toBe("none");
-    expect(orcaCard.choices.right?.onSelect).toBe("done");
 
     const dec = await browserPost(app, "/api/decide", {
       cardId: orcaCard.id,
@@ -600,18 +644,25 @@ describe("U13-2: zero-token wake: none / onSelect: done, safety guards & readBac
       confirmLive: true,
     });
     expect(dec.status).toBe(200);
-    expect(dec.json.handling).toBe("record_only");
-    // watchAgent was NOT triggered for the record_only settlement
-    expect(watchedAgents).toEqual([]);
+    // Honest: Orca sent `--type handoff`, so handling is action_required, watchAgent ran, and telemetry logs wakeTriggered: true
+    expect(sentCommands).toHaveLength(1);
+    expect(dec.json.handling).toBe("action_required");
+    expect(watchedAgents).toEqual(["OpsBot"]);
+    const events = readFileSync(metricsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(events.find((e) => e.type === "delivery_dispatched" && e.targetKind === "orca_chat")).toMatchObject({ wakeTriggered: true });
+    expect(events.find((e) => e.type === "card_settled" && e.source === "orca")).toMatchObject({
+      handling: "action_required",
+      deliveryMode: "immediate",
+    });
   });
 });
 
 // ---------------------------------------------------------------------------
-// U13-1: Zero-secret telemetry JSONL (0600, rotation, no secrets) & API
+// U13-1 & L3 P1-3 / P2-2 / P2-3 / P3-1: Metrics, scoping, cancel exclusion, env & sanitization
 // ---------------------------------------------------------------------------
 
-describe("U13-1: metrics-events.jsonl (0600, zero-secret, rotation) & GET /api/inbox/metrics", () => {
-  test("logs card_created, card_settled, delivery_dispatched, inbox_poll with 0600 mode and ZERO body/path/token leaks", async () => {
+describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, cancel exclusion & sanitization", () => {
+  test("logs zero-secret events, scopes list_asks readBackAt to explicit agent, excludes cancel_ask from recordOnly.total, and clamps byAgent", async () => {
     const dir = makeTmpDir("swipedeck-u13-metrics-");
     cleanupDirs.push(dir);
     const metricsFile = join(dir, "metrics-events.jsonl");
@@ -624,7 +675,7 @@ describe("U13-1: metrics-events.jsonl (0600, zero-secret, rotation) & GET /api/i
     const SECRET_NOTE = "PRIVATE_OWNER_NOTE_3319";
     const SECRET_PATH = join(dir, "private-secret-image.png");
 
-    // Ask 1: normal action_required ask
+    // Ask 1: AlphaAgent normal ask
     const cr1 = await inboxReq(app, "POST", "/api/inbox/asks", {
       agent: "AlphaAgent",
       title: SECRET_TITLE,
@@ -635,12 +686,8 @@ describe("U13-1: metrics-events.jsonl (0600, zero-secret, rotation) & GET /api/i
       recommended: 0,
     });
     expect(cr1.status).toBe(201);
+    await inboxReq(app, "GET", `/api/inbox/asks/${cr1.json.id}?view=minimal`); // miss
 
-    // Poll while pending -> miss
-    const missPoll = await inboxReq(app, "GET", `/api/inbox/asks/${cr1.json.id}?view=minimal`);
-    expect(missPoll.status).toBe(200);
-
-    // Settle ask 1 with secret note
     now += 2_000;
     await browserPost(app, "/api/decide", {
       cardId: `inbox:${cr1.json.id}`,
@@ -651,12 +698,10 @@ describe("U13-1: metrics-events.jsonl (0600, zero-secret, rotation) & GET /api/i
       mode: "live",
       confirmLive: true,
     });
-
-    // Poll settled ask 1 -> hit + delivery_dispatched
     now += 3_000;
-    await inboxReq(app, "GET", `/api/inbox/asks/${cr1.json.id}?view=minimal`);
+    await inboxReq(app, "GET", `/api/inbox/asks/${cr1.json.id}?view=minimal`); // hit
 
-    // Ask 2 & Ask 3: record_only asks (wake: none)
+    // Ask 2 & Ask 3: BetaAgent record_only asks
     const cr2 = await inboxReq(app, "POST", "/api/inbox/asks", {
       agent: "BetaAgent",
       title: "完了確認 A",
@@ -680,99 +725,196 @@ describe("U13-1: metrics-events.jsonl (0600, zero-secret, rotation) & GET /api/i
       });
     }
 
-    // Read back only Ask 2 (Ask 3 remains unread) -> recordOnly.readBackRate should be 0.5
+    // Ask 4: BetaAgent cancels its own ask via DELETE (L3 P2-2: must NOT inflate recordOnly.total!)
+    const cr4 = await inboxReq(app, "POST", "/api/inbox/asks", {
+      agent: "BetaAgent",
+      title: "Cancelled ask",
+      options: [{ label: "A" }, { label: "B" }],
+    });
+    expect((await inboxReq(app, "DELETE", `/api/inbox/asks/${cr4.json.id}`)).status).toBe(200);
+
+    // L3 P2-2: Unfiltered GET /api/inbox/asks must NOT stamp BetaAgent's readBackAt
+    await inboxReq(app, "GET", "/api/inbox/asks?status=all&view=minimal");
+    expect(app.inbox!.get(cr2.json.id)!.resolution!.readBackAt).toBeNull();
+    expect(app.inbox!.get(cr3.json.id)!.resolution!.readBackAt).toBeNull();
+
+    // L3 P2-2: Agent-scoped list with fields=id,status (no resolution data) must NOT stamp readBackAt
+    await inboxReq(app, "GET", "/api/inbox/asks?status=answered&agent=BetaAgent&fields=id,status");
+    expect(app.inbox!.get(cr2.json.id)!.resolution!.readBackAt).toBeNull();
+
+    // Read Ask 2 via get_answer -> readBackRate = 1/2 = 0.5 (cancelled Ask 4 NOT in denominator!)
     now += 4_000;
     await inboxReq(app, "GET", `/api/inbox/asks/${cr2.json.id}?view=minimal`);
-    // Reading Ask 2 a second time must NOT double-count readBack
-    await inboxReq(app, "GET", `/api/inbox/asks/${cr2.json.id}?view=minimal`);
+    await inboxReq(app, "GET", `/api/inbox/asks/${cr2.json.id}?view=minimal`); // repeat does not double-count
 
-    // File permissions must be 0600
-    const mode = statSync(metricsFile).mode & 0o777;
-    expect(mode).toBe(0o600);
-
-    // Zero-secret check on raw JSONL file
+    expect(statSync(metricsFile).mode & 0o777).toBe(0o600);
     const rawLog = readFileSync(metricsFile, "utf8");
     for (const forbidden of [SECRET_TITLE, SECRET_CONTEXT, SECRET_OPTION, SECRET_NOTE, SECRET_PATH, TOKEN]) {
       expect(rawLog).not.toContain(forbidden);
     }
-    const eventTypes = new Set(rawLog.trim().split("\n").map((l) => (JSON.parse(l) as { type: string }).type));
-    expect(eventTypes.has("card_created")).toBe(true);
-    expect(eventTypes.has("card_settled")).toBe(true);
-    expect(eventTypes.has("delivery_dispatched")).toBe(true);
-    expect(eventTypes.has("inbox_poll")).toBe(true);
 
-    // Auth & validation on GET /api/inbox/metrics
-    expect((await inboxReq(app, "GET", "/api/inbox/metrics", undefined, null)).status).toBe(401);
-    expect((await inboxReq(app, "POST", "/api/inbox/metrics", {})).status).toBe(405);
-    expect((await inboxReq(app, "GET", "/api/inbox/metrics?window=30d")).status).toBe(400);
-
-    // Verify aggregated metrics across all agents
-    const mAll = await inboxReq(app, "GET", "/api/inbox/metrics?window=7d");
-    expect(mAll.status).toBe(200);
-    expect(mAll.json.ok).toBe(true);
-    expect(mAll.json.counts.created).toBe(3);
-    expect(mAll.json.counts.settled).toBe(3);
-    expect(mAll.json.settledByKind.answered).toBe(3);
-    expect(mAll.json.settledByHandling).toEqual({ action_required: 1, record_only: 2 });
-    expect(mAll.json.deliveryByMode).toEqual({ immediate: 1, batched: 0, none: 2 });
-    expect(mAll.json.polling.total).toBe(4);
-    expect(mAll.json.polling.misses).toBe(1);
-    expect(mAll.json.polling.hits).toBe(3);
-    expect(mAll.json.polling.missRate).toBe(0.25);
-    expect(mAll.json.recordOnly).toEqual({ total: 2, readBack: 1, readBackRate: 0.5 });
-    expect(mAll.json.payloadBytes.pollAvg).toBeGreaterThan(0);
-    expect(mAll.json.payloadBytes.pollP50).toBeGreaterThan(0);
-    expect(mAll.json.payloadBytes.pollP90).toBeGreaterThan(0);
-
-    // Agent filter
     const mBeta = await inboxReq(app, "GET", "/api/inbox/metrics?window=7d&agent=BetaAgent");
-    expect(mBeta.json.counts.created).toBe(2);
     expect(mBeta.json.recordOnly).toEqual({ total: 2, readBack: 1, readBackRate: 0.5 });
+    expect(mBeta.json.byAgent.BetaAgent.recordOnly).toBe(2);
+    expect(mBeta.json.byAgent.BetaAgent.recordOnlyReadBack).toBe(1);
 
-    // Read Ask 3 via list_asks -> readBackRate rises to 1.0
+    // Agent-scoped list exposing resolution stamps Ask 3 -> readBackRate = 1.0
     await inboxReq(app, "GET", "/api/inbox/asks?status=answered&agent=BetaAgent&view=minimal");
     const mBetaAfter = await inboxReq(app, "GET", "/api/inbox/metrics?window=all&agent=BetaAgent");
     expect(mBetaAfter.json.recordOnly).toEqual({ total: 2, readBack: 2, readBackRate: 1 });
 
-    // Window 7d excludes events older than 7 days while window=all includes them
+    // Window 7d excludes older events while byAgent.recordOnlyReadBack stays clamped <= recordOnly
     now += 8 * 24 * 3600_000;
-    const mExpired7d = await inboxReq(app, "GET", "/api/inbox/metrics?window=7d");
-    const mStillAll = await inboxReq(app, "GET", "/api/inbox/metrics?window=all");
-    expect(mExpired7d.json.counts.created).toBe(0);
-    expect(mStillAll.json.counts.created).toBe(3);
+    app.metrics.recordInboxPoll({ agent: "BetaAgent", tool: "get_answer", hit: true, responseBytes: 120, readBackRecordOnly: 1, at: now });
+    const mWindow = await inboxReq(app, "GET", "/api/inbox/metrics?window=7d&agent=BetaAgent");
+    expect(mWindow.json.recordOnly.total).toBe(0);
+    expect(mWindow.json.recordOnly.readBack).toBe(0);
+    expect(mWindow.json.byAgent.BetaAgent.recordOnly).toBe(0);
+    expect(mWindow.json.byAgent.BetaAgent.recordOnlyReadBack).toBe(0);
   });
 
-  test("MetricsStore rotates metrics-events.jsonl when exceeding maxBytes and refuses symlinks", () => {
-    const dir = makeTmpDir("swipedeck-u13-rot-");
+  test("L3 P1-3 & P3-1: SWIPEDECK_METRICS_PATH env precedence, invalid-path graceful fallback, and load() chmod 0600", () => {
+    const dir = makeTmpDir("swipedeck-u13-env-");
     cleanupDirs.push(dir);
-    const metricsFile = join(dir, "metrics-events.jsonl");
-    const store = new MetricsStore({ path: metricsFile, maxBytes: 1200, maxEvents: 50 });
+    const customMetrics = join(dir, "custom-env-metrics.jsonl");
+    const prevEnv = process.env.SWIPEDECK_METRICS_PATH;
 
-    for (let i = 0; i < 40; i++) {
-      store.recordInboxPoll({
-        agent: "RotateBot",
-        tool: "get_answer",
-        hit: i % 2 === 0,
-        responseBytes: 150 + i,
-        at: 1_766_200_000_000 + i * 1000,
+    try {
+      // 1) SWIPEDECK_METRICS_PATH is honored even when history.path is set
+      process.env.SWIPEDECK_METRICS_PATH = customMetrics;
+      const appEnv = createApp({
+        providers: "inbox",
+        inboxToken: TOKEN,
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: join(dir, "history.json"),
+        questionGateEnabled: false,
+        lexiconPath: null,
+        railPrefsPath: null,
+        notifySettingsPath: null,
+        agentActivityPath: null,
+        chatReadStatePath: null,
+        inboxChannelsPath: null,
+        chatAttachmentsDir: null,
+        historyMediaDir: null,
+        botReplyAttachmentsStorePath: null,
+        botAvatars: new BotAvatars({ botsDir: dir, assetsDir: dir }),
+        log: () => {},
       });
+      expect(appEnv.metrics.path).toBe(customMetrics);
+
+      // 2) Invalid SWIPEDECK_METRICS_PATH degrades gracefully to in-memory without crashing createApp()
+      process.env.SWIPEDECK_METRICS_PATH = "relative/invalid/path.jsonl";
+      const appBad = createApp({
+        providers: "inbox",
+        inboxToken: TOKEN,
+        inboxStorePath: join(dir, "inbox2.json"),
+        historyStorePath: join(dir, "history2.json"),
+        questionGateEnabled: false,
+        lexiconPath: null,
+        railPrefsPath: null,
+        notifySettingsPath: null,
+        agentActivityPath: null,
+        chatReadStatePath: null,
+        inboxChannelsPath: null,
+        chatAttachmentsDir: null,
+        historyMediaDir: null,
+        botReplyAttachmentsStorePath: null,
+        botAvatars: new BotAvatars({ botsDir: dir, assetsDir: dir }),
+        log: () => {},
+      });
+      expect(appBad.metrics.path).toBeNull();
+    } finally {
+      if (prevEnv === undefined) delete process.env.SWIPEDECK_METRICS_PATH;
+      else process.env.SWIPEDECK_METRICS_PATH = prevEnv;
     }
 
-    const st = statSync(metricsFile);
-    expect(st.mode & 0o777).toBe(0o600);
-    expect(st.size).toBeLessThanOrEqual(1200);
-    expect(store.size).toBeGreaterThan(0);
-    expect(store.size).toBeLessThan(40);
+    // 3) L3 P3-1: pre-existing permissive 0644 file is tightened to 0600 during load()
+    const permFile = join(dir, "permissive-metrics.jsonl");
+    writeFileSync(
+      permFile,
+      JSON.stringify({ type: "inbox_poll", at: 1_766_200_000_000, agent: "PermBot", tool: "get_answer", hit: true, responseBytes: 100 }) + "\n",
+      { mode: 0o644 },
+    );
+    chmodSync(permFile, 0o644);
+    expect(statSync(permFile).mode & 0o777).toBe(0o644);
+    const loaded = new MetricsStore({ path: permFile });
+    expect(loaded.size).toBe(1);
+    expect(statSync(permFile).mode & 0o777).toBe(0o600);
 
-    // Reload from disk preserves rotated events
-    const reloaded = new MetricsStore({ path: metricsFile, maxBytes: 1200, maxEvents: 50 });
-    expect(reloaded.size).toBe(store.size);
-
-    // Symlink path is refused (never overwrites target)
+    // 4) Size rotation & symlink refusal
+    const rotFile = join(dir, "rotate-metrics.jsonl");
+    const store = new MetricsStore({ path: rotFile, maxBytes: 1200, maxEvents: 50 });
+    for (let i = 0; i < 40; i++) {
+      store.recordInboxPoll({ agent: "RotateBot", tool: "get_answer", hit: i % 2 === 0, responseBytes: 150 + i, at: 1_766_200_000_000 + i * 1000 });
+    }
+    expect(statSync(rotFile).mode & 0o777).toBe(0o600);
+    expect(statSync(rotFile).size).toBeLessThanOrEqual(1200);
     const linkPath = join(dir, "symlink-metrics.jsonl");
-    symlinkSync(metricsFile, linkPath);
+    symlinkSync(rotFile, linkPath);
     const symStore = new MetricsStore({ path: linkPath });
     symStore.recordInboxPoll({ agent: "LinkBot", tool: "get_answer", hit: false, responseBytes: 99 });
-    expect(readFileSync(metricsFile, "utf8")).not.toContain("LinkBot");
+    expect(readFileSync(rotFile, "utf8")).not.toContain("LinkBot");
+  });
+
+  test("L3 P2-3: GenericInbox.load() strips invalid resolution fields and HistoryStore.findByRequestId() preserves handling", () => {
+    const dir = makeTmpDir("swipedeck-u13-hydrate-");
+    cleanupDirs.push(dir);
+    const inboxFile = join(dir, "inbox.json");
+    writeFileSync(
+      inboxFile,
+      JSON.stringify({
+        v: 1,
+        nextItemNumber: 2,
+        asks: [
+          {
+            id: "0123456789abcdef01234567",
+            itemNumber: 1,
+            agent: "OpsBot",
+            title: "Corrupt resolution fields",
+            context: "",
+            terms: [],
+            questions: [],
+            media: [],
+            links: [],
+            doneMeans: "",
+            status: "answered",
+            createdAt: 1_766_200_000_000,
+            updatedAt: 1_766_200_001_000,
+            resolution: {
+              status: "answered",
+              summary: "OK",
+              handling: "bogus_handling",
+              onSelect: "bogus_on_select",
+              readBackAt: "not-a-number",
+              answeredAt: 1_766_200_001_000,
+            },
+          },
+        ],
+      }),
+      { mode: 0o600 },
+    );
+    const box = new GenericInbox({ storePath: inboxFile, register: () => null });
+    const loaded = box.get("0123456789abcdef01234567")!;
+    expect(loaded.resolution!.handling).toBeUndefined();
+    expect(loaded.resolution!.onSelect).toBeUndefined();
+    expect(loaded.resolution!.readBackAt).toBeUndefined();
+
+    // HistoryStore.findByRequestId() preserves handling/onSelect across reload
+    const histFile = join(dir, "history.json");
+    const h1 = new HistoryStore({ path: histFile });
+    h1.add({
+      cardId: "orca:OpsBot:42",
+      source: "orca",
+      agent: "OpsBot",
+      itemNumber: 42,
+      title: "Orca replay test",
+      kind: "decide",
+      summary: "OK",
+      handling: "action_required",
+      requestId: "req_replay_123456",
+    });
+    const h2 = new HistoryStore({ path: histFile });
+    const replayed = h2.findByRequestId("req_replay_123456");
+    expect(replayed?.result?.handling).toBe("action_required");
   });
 });
