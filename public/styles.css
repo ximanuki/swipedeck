@@ -1574,6 +1574,30 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   line-height: 1.3;
 }
 
+/* Calm, subtle pre-answer affordance for record-only options (wake: "none" / onSelect: "done"). */
+.opt-wake {
+  display: inline-flex;
+  align-items: center;
+  font-size: calc(9.5px * var(--font-scale));
+  font-weight: 640;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--ink-primary);
+  line-height: 1.3;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.opt:is(.is-selected, .is-checked) .opt-wake {
+  color: inherit;
+}
+html:is([data-design="eight"], [data-design="terminal"]) .opt-wake {
+  border-radius: 0;
+  corner-shape: round;
+}
+
 /* Irreversible tag: strictly monochrome chip + 2px vertical signal-red tick */
 .opt-rev {
   display: inline-flex;
@@ -3165,6 +3189,27 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
 .hist-title { margin: 0; font-size: calc(12px * var(--font-scale)); font-weight: 700; color: var(--ink-primary); overflow-wrap: anywhere; }
 .hist-summary { margin: 0; font-size: calc(11px * var(--font-scale)); color: var(--ink-secondary); overflow-wrap: anywhere; }
 .hist-kind { font-weight: 750; color: var(--ink-primary); }
+.hist-handling {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: baseline;
+  padding: 1px 6px;
+  margin-inline-end: 2px;
+  border-radius: calc(var(--r-tag) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 24%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--ink-primary) 8%, var(--sheet-bg));
+  color: var(--ink-primary);
+  font-size: calc(9.5px * var(--font-scale));
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+html:is([data-design="eight"], [data-design="terminal"]) .hist-handling {
+  border-radius: 0;
+  corner-shape: round;
+}
 .hist-row.kind-cancelled { opacity: 0.7; }
 .hist-empty { padding: 10px 2px; font-size: 11.5px; color: var(--ink-secondary); }
 .hist-meta { display: flex; align-items: center; justify-content: flex-end; margin-top: 3px; }
@@ -3418,10 +3463,9 @@ body.undo-open .arena { padding-bottom: 66px; }
   line-break: strict;
 }
 /* With a card on screen the notice takes its own row above the card and pushes it down (the card refits
-   to the height left), so it never covers the card's head, heading or deadline line. The rear cards'
-   peeks would sit under it, so they step aside while it is there. The empty deck does the same (its own
-   row above the panel, not a box nested just inside the panel's frame), so a notice sits in one place. */
-#arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]) {
+   to the height left), so it never covers the card's head, heading or deadline line. Completion receipts
+   ([data-receipt]) float above the deck instead so the next card never jumps vertically (0px shift). */
+#arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]) {
   position: relative;
   inset: auto;
   order: -1;
@@ -3430,20 +3474,20 @@ body.undo-open .arena { padding-bottom: 66px; }
   border-radius: calc(var(--r-card) * var(--corner-k));
 }
 /* The square designs keep the notice square in its own row too, as over a sheet (#27). */
-html:is([data-design="eight"], [data-design="terminal"]) #arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]) {
+html:is([data-design="eight"], [data-design="terminal"]) #arena:is(:has(> #card:not([hidden])), :has(> .queue-zero:not([hidden]))) > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]) {
   border-radius: 0;
   corner-shape: round;
 }
-#arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) > :is(.card-back-1, .card-back-2) {
+#arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt])):has(> #card:not([hidden])) > :is(.card-back-1, .card-back-2) {
   visibility: hidden;
 }
 /* The deck keeps room above the card for those peeks; with them stepped aside the notice row starts where
    it does over a single card, not 20px lower (VISUAL_U2_R10 minor 3). */
-html[data-design] #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) {
+html[data-design] #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt])):has(> #card:not([hidden])) {
   padding-top: 3px;
 }
 @media (max-width: 899px) {
-  html:not([data-design]) #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden])):has(> #card:not([hidden])) {
+  html:not([data-design]) #app #arena:has(> .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt])):has(> #card:not([hidden])) {
     padding-top: 6px;
   }
 }
@@ -3477,6 +3521,49 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   cursor: pointer;
 }
 
+/* Non-layout-shifting floating completion receipt: reparented to document.body above header.top
+   (z-index: 30), giving 0px card shift and identical y whether a sheet is open or closed. */
+.arena-msg[data-receipt]:not([hidden]) {
+  position: fixed;
+  position-anchor: auto;
+  inset: calc(8px + var(--sat)) 10px auto 10px;
+  z-index: 70;
+  box-sizing: border-box;
+  width: auto;
+  max-width: 440px;
+  min-height: 40px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--r-opt) * var(--corner-k));
+  corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg, var(--card));
+  color: var(--ink-primary);
+  opacity: 1;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  font-size: 12.5px;
+  text-align: center;
+  line-height: 1.35;
+  -webkit-tap-highlight-color: transparent;
+}
+.arena-msg[data-receipt][data-handoff]:not([hidden]) {
+  border-inline-start: 4px solid var(--ink-primary);
+  font-weight: 600;
+}
+.arena-msg[data-receipt][hidden] {
+  display: none;
+}
+.arena-msg[data-receipt] .msg-text {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* A sheet, the media viewer or a modal dialog is open: banner.ts has moved the banner out of #arena. */
 .arena-msg[data-over] {
   position: fixed;
@@ -3508,9 +3595,15 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 .arena-msg[data-over][hidden] {
   display: none;
 }
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-tone="error"],
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-tone="ok"],
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg[data-over] {
+html[data-design="eight"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
+html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]) {
+  border-radius: 0;
+  corner-shape: round;
+}
+html[data-design="eight"] .arena-msg[data-receipt]:not([hidden]),
+html[data-design="terminal"] .arena-msg[data-receipt]:not([hidden]) {
+  background: var(--sheet-bg, var(--card));
+  opacity: 1;
   border-radius: 0;
   corner-shape: round;
 }
@@ -6779,7 +6872,7 @@ html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked)
   box-shadow: inset 0 0 0 1px var(--personal-selection);
 }
 html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked)
-  :is(.opt-label,.opt-rec,.opt-radio,.opt-line,.opt-k,.opt-rev,.opt-symbol,.line-icon,.oc-icon,.oc-preview,.oc-edit) { color: var(--personal-selection-ink); }
+  :is(.opt-label,.opt-rec,.opt-wake,.opt-radio,.opt-line,.opt-k,.opt-rev,.opt-symbol,.line-icon,.oc-icon,.oc-preview,.oc-edit) { color: var(--personal-selection-ink); }
 html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked) .oc-edit { text-decoration-color: currentColor; }
 html body[data-own-selection] .app .card .opts .opt:is(.is-selected,.is-checked) .opt-rec { background: transparent; }
 html body[data-own-selection] .app .card .opts .opt.multi.is-checked .opt-check {
@@ -10715,6 +10808,9 @@ html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDial
 html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.thread-copy, .thread-input, .thread-queue) {
   corner-shape: round;
 }
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-queue {
+  border-radius: 0;
+}
 html[data-design="eight"] #app #arena .card .card-link-pill {
   border-radius: 0;
 }
@@ -12633,7 +12729,8 @@ html[data-design="terminal"] body #ledbar .led .cnt {
   overflow-wrap: anywhere;
 }
 
-#historyDetailBody .hd-kind-badge {
+#historyDetailBody .hd-kind-badge,
+#historyDetailBody .hd-handling-badge {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
@@ -12644,6 +12741,7 @@ html[data-design="terminal"] body #ledbar .led .cnt {
   color: var(--ink-primary);
   font: 600 calc(11px * var(--font-scale))/1.35 var(--panel-type);
   white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #historyDetailBody .hd-meta-sub {
@@ -13014,6 +13112,7 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   .hd-back-btn,
   .hd-close-btn,
   .hd-kind-badge,
+  .hd-handling-badge,
   .hd-sec-pill,
   .hd-answer-card,
   .hd-questions-sec,
@@ -20711,7 +20810,7 @@ body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-wor
    ------------------------------------------------------------------------- */
 #agentDialog .thread-liveness {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4.5px;
   margin-top: 1px;
   min-width: 0;
@@ -20727,6 +20826,7 @@ body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-wor
 
 #agentDialog .thread-liveness-dot {
   flex: none;
+  margin-top: calc((1.3em - 6.5px) / 2);
   width: 6.5px;
   height: 6.5px;
   border-radius: 50%;
@@ -20745,19 +20845,35 @@ body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-wor
 
 #agentDialog .thread-liveness-text {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
-/* Narrow viewports (<= 380px, e.g. 360x640): reclaim ~20px in header so full idle timestamps
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-liveness {
+  font-size: 9.5px;
+  letter-spacing: -0.02em;
+}
+
+/* The desktop dialog is 415px wide too. Give the longer English labels the same room there. */
+html:lang(en):is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-top {
+  padding-inline: 10px 6px;
+  gap: 4px;
+}
+
+html:lang(en):is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-queue {
+  padding-inline: 4px;
+  min-width: 44px;
+}
+
+/* Narrow viewports: reclaim space in the header so full idle timestamps
    ("しばらく動きなし・12時間前") render without ellipsis while keeping >= 44px tap targets. */
-@media (max-width: 380px) {
+@media (max-width: 420px) {
   #agentDialog .thread-top {
     padding: 10px 6px 8px 10px;
     gap: 5px;
   }
   #agentDialog .thread-queue {
+    min-width: 44px;
     padding: 0 7px;
   }
   #agentDialog .thread-liveness {

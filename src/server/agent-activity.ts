@@ -9,6 +9,8 @@ import { join } from "node:path";
 import {
   AGENT_ACTIVE_WINDOW_MS,
   classifyAgentLiveness,
+  isAgentWorking,
+  latestActivityAt,
   type AgentHealthEntry,
   type AgentLiveness,
 } from "../shared/agent-liveness";
@@ -377,21 +379,11 @@ export class AgentActivityTracker {
       const key = normalizeAgentKey(bot.name);
       const tracked = key && !FORBIDDEN_KEYS.has(key) ? this.records.get(key)?.lastActiveAt : undefined;
       const fallback = tracked === undefined && key ? fallbacks?.get(key) : undefined;
-      const existing = typeof bot.lastActiveAt === "number" && Number.isFinite(bot.lastActiveAt) && bot.lastActiveAt > 0
-        ? Math.floor(bot.lastActiveAt)
-        : undefined;
-      let resolved: number | undefined;
-      if (tracked !== undefined) resolved = existing !== undefined ? Math.max(tracked, existing) : tracked;
-      else if (fallback !== undefined && Number.isFinite(fallback) && fallback > 0) {
-        resolved = existing !== undefined ? Math.max(Math.floor(fallback), existing) : Math.floor(fallback);
-      } else {
-        resolved = existing;
-      }
-      if (resolved === undefined) return { ...bot };
-      const liveness = classifyAgentLiveness(resolved, safeNow, this.activeWindowMs);
+      const resolved = latestActivityAt(tracked ?? fallback, bot.lastActiveAt);
+      const liveness = isAgentWorking(bot) ? "active" : classifyAgentLiveness(resolved, safeNow, this.activeWindowMs);
       return {
         ...bot,
-        lastActiveAt: resolved,
+        ...(resolved ? { lastActiveAt: Math.floor(resolved) } : {}),
         ...(liveness ? { liveness } : {}),
       };
     });

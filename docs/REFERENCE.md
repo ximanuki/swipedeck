@@ -107,6 +107,7 @@ All persistent SWIPEDECK state lives in `~/.swipedeck/` (override with `SWIPEDEC
 | `~/.swipedeck/config.env` | regular (`≤ 64 KiB`) | Optional `SWIPEDECK_*` defaults read by `start`, `mcp`, `doctor`, and `token` (shell env vars always win). |
 | `~/.swipedeck/inbox-token` | `0600` | 256-bit Bearer token minted on first start for `/api/inbox/*` and `/mcp`. |
 | `~/.swipedeck/inbox.json` | `0600` | Pending and settled inbox asks (atomic temp file + rename). |
+| `~/.swipedeck/metrics-events.jsonl` | `0600` | Zero-secret telemetry event log (`card_created`, `card_settled`, `delivery_dispatched`, `inbox_poll`; counts/enums/sizes only, size-rotated at 1 MiB). |
 | `~/.swipedeck/history.json` | `0600` | Bounded (500 newest) answer history for Orca answers across restarts. |
 | `~/.swipedeck/history-media/` | `0700` dir, `0600` files | Copies of the media of the newest answered questions (union of newest 10 overall and newest 3 per bot by default), stored as random `<32 hex><ext>` names with an `index.json`; older copies are deleted automatically. |
 | `~/.swipedeck/chat-attachments/` | `0700` dir, `0600` files | Unified store for owner-uploaded chat and card-comment attachments (stored strictly as `<32 hex><ext>` + `index.json`, 200 MiB LRU cap, 30-day retention for referenced files, 24 h for unreferenced files). |
@@ -172,9 +173,10 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 |---|---|---|
 | `POST /mcp` | Bearer + Host/Origin | Streamable HTTP MCP (JSON-RPC 2.0 single/batch → `200`, notifications → `202`); `GET /mcp` → `405`, `DELETE /mcp` → `200`. |
 | `POST /api/inbox/asks` | Bearer | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `multi: true` (top level or per question; 2+ options), `code[]`, `expiresAt` / `timeoutSeconds`, `onTimeout` (`stop` \| `recommended` \| `renotify` \| `cancel`; see [Deadline defaults](#deadline-defaults-ontimeout)), `cancelOnTimeout`, and optional per-agent `idempotencyKey` deduplication across non-cancelled active & retained settled asks returning `200` with `deduplicated: true` — never `409`; a different question under the same key gets a `warnings` entry and the existing ask) |
-| `GET /api/inbox/asks?status=pending\|answered\|cancelled\|all&session=&agent=&limit=` | Bearer | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment` and a recommended default applied at the deadline; `cancelled` = withdrawn by the agent or at the deadline; `session`/`agent` case-insensitive substring filters; integer `limit` clamped to `1..100`) |
-| `GET /api/inbox/asks/:id` | Bearer | `{ ok, ask }` / `404` |
-| `GET /api/inbox/asks/:id/wait?timeoutMs=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call) |
+| `GET /api/inbox/asks?status=pending\|answered\|cancelled\|all&session=&agent=&limit=&view=&fields=` | Bearer | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment` and a recommended default applied at the deadline; `cancelled` = withdrawn by the agent or at the deadline; `session`/`agent` case-insensitive substring filters; integer `limit` clamped to `1..100`; optional `view=minimal\|standard\|full` and comma-separated `fields=...` project responses, with `view=minimal` compressing payloads by ~90% while omitted args stay 100% legacy) |
+| `GET /api/inbox/asks/:id?view=&fields=` | Bearer | `{ ok, status, ask }` / `404` (supports optional `view=minimal\|standard\|full` and `fields=id,status,answers,note,handling,answeredAt`; marks settled asks with `readBackAt` when resolution/answer data is exposed) |
+| `GET /api/inbox/asks/:id/wait?timeoutMs=&view=&fields=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call; supports optional `view` / `fields`) |
+| `GET /api/inbox/metrics?window=7d\|all&agent=` | Bearer | Zero-secret telemetry summary (counts, `settledByKind`, `settledByHandling`, `deliveryByMode`, polling `missRate`, `recordOnly.readBackRate`, `payloadBytes`, `byAgent`) |
 | `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404`. `?reason=expired` records it as an expiry (`reason: "expired"`, `appliedDefault: { action: "cancel", requested: "cancel" }`); any other `reason` is `400` |
 | `GET /api/inbox/attachments/:id` | Bearer | Download an owner-uploaded comment/answer attachment (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; `Content-Disposition: attachment` for text, SVG, Office, video, audio, and design files). |
 | `GET /api/inbox/lexicon` | Bearer | Read owner lexicon (`{ ok, persistent, path, unknown, known, entries }`) |
@@ -244,6 +246,44 @@ A card with a deadline (`expiresAt` / `timeoutSeconds`) may say what happens if 
 - MCP `get_answer` / `ask_owner` results carry `reason`, `appliedDefault`, `onTimeout` and (while pending) `defaultAt`; `list_asks` accepts `status: "cancelled"`. MCP `cancelOnTimeout: true` with a `timeoutSeconds` under 5 s (no server deadline) also records `reason: "expired"` (`DELETE /api/inbox/asks/:id?reason=expired`).
 - The live stream's `ask_resolved` event carries `reason: "expired"` for a deadline default.
 - If writing the store fails while applying a default, the ask stays pending and the sweep backs off (1 s doubling to 60 s) for every kind of default.
+
+### Token-Saving Projections, Zero-Token Options & Metrics
+
+- **Response projection (`view` / `fields`):** Both HTTP (`GET /api/inbox/asks`, `GET /api/inbox/asks/:id`, `/wait`) and MCP (`get_answer`, `list_asks`) accept optional `view: "minimal" | "standard" | "full"` and `fields` (comma-separated in HTTP, string array in MCP). Omitting both keeps the full HTTP payload backward-compatible; `view: "minimal"` returns only the core status/answer/note/handling/timestamp fields (~90% smaller). Over MCP, `content[0].text` no longer appends a duplicate formatted JSON block by default (only explicit `view: "full"` includes it), `view: "standard"` drops verbose `summary`/metadata bloat, and `view: "minimal"` emits a 1–2 line summary alongside projected `structuredContent`.
+- **Zero-token record-only options (`wake` / `onSelect`):** Individual options on Inbox / MCP (`POST /api/inbox/asks`, `ask_owner`) accept optional `wake: "default" | "immediate" | "none"` and `onSelect: "none" | "done"`. When the owner selects a `wake: "none"` option on an Inbox card with **no** `note`, **no** per-question free comment, and **no** `comment` / `clarify`, the ask settles with `handling: "record_only"` (and optional `onSelect: "done"`), displays a localized 1-line receipt and History pill, and sets `readBackAt` when later read back with answer/resolution data (or via `agent`-scoped `list_asks`). **Safety guard:** attaching a `note`, sending a `comment`, or requesting `clarify` always upgrades `handling` to `"action_required"`. Orca keeps its usual handoff and chat watch for these legacy hints. Use an explicit option action for local execution.
+- **Zero-secret telemetry (`GET /api/inbox/metrics`):** Server events (`card_created`, `card_settled`, `delivery_dispatched`, `inbox_poll`) are logged to `<dataDir>/metrics-events.jsonl` (override with `SWIPEDECK_METRICS_PATH`; mode `0600`, size-rotated at 1 MiB, graceful in-memory fallback on invalid path) using only timestamps, enums, integer counts/sizes, booleans, and sanitized agent names — never card text, notes, paths, or tokens. Query `GET /api/inbox/metrics?window=7d|all&agent=<name>` with the Inbox Bearer token.
+
+### Explicit option actions
+
+Set `options[i].action` on HTTP asks or MCP `ask_owner`. A choice like `{"label":"Finish","action":{"id":"item_done","itemId":12,"expectedVersion":8}}` binds exactly one operation. Labels have no effect on execution. Unknown IDs and command fields are rejected. Treat the Inbox token as authority to **propose** these actions. The owner confirms each one.
+
+| ID | Fields and checks |
+|---|---|
+| `record_only` | Optional `onSelect` of `done` or `none`. Saves the answer locally. |
+| `item_done` | Positive `itemId` and `expectedVersion`, optional `note`. The live item must match the version, be in `needs-you` and have no open or draft PR, live worker or active wait. |
+| `item_cancel` | Same checks, plus required `reason`. |
+| `item_wait` | Same identifiers and status, no live workers, required `note`. The write includes the expected version. |
+| `gh_pr_merge` | `repo` as owner/repo, positive `prNumber`, 40-hex `expectedHeadSha`, optional `method` (`squash` by default, `merge` or `rebase`) and `deleteBranch` (default false). Requires a hold, an open non-draft clean mergeable PR at that commit, no changes requested, and completed checks with success, neutral or skipped results. The merge pins the commit. |
+| `preset_runbook` | Server-defined `presetId`, optional string map `params`, and `expectedVersion` or `expectedHeadSha` for the configured check. |
+
+Item notes and reasons are single lines of 1–200 characters. Orca options may omit the item and version to use the current card and its loaded version. Bare Orca `action:item_cancel` and `action:item_wait` record a fixed explanation of the owner’s request. Supply an explicit reason or note when available. A standalone detail segment also works, such as `Effect: Close / action:item_done(item=12,version=8)`, `action:item_wait(note=Await CI)`, `action:item_cancel(reason=Duplicate)`, `action:record_only`, `action:gh_pr_merge(repo=acme/widget,pr=77,sha=0123456789abcdef0123456789abcdef01234567)` or `action:preset_runbook(preset=report)`. Separate segments with a newline, ` / ` or `／`.
+
+Only the server reads `<dataDir>/action-presets.json` or `SWIPEDECK_ACTION_PRESETS_PATH`. Restrict write access to the operator. An example registry follows.
+
+```json
+{"presets":[{
+  "id":"report", "label":{"ja":"集計","en":"Report"}, "irreversible":true,
+  "timeoutMs":10000, "command":"/opt/tools/report", "argsTemplate":["--team={{team}}"],
+  "paramsSchema":{"team":{"pattern":"^[a-z]+$","maxLength":24,"required":true}},
+  "preflight":{"type":"itemVersion","itemId":12}
+}]}
+```
+
+Use a trusted absolute executable or the binary name `orca` or `gh`. Each argument stays one argument. Presets without parameters may omit `paramsSchema`. Every placeholder and supplied parameter must be declared. Patterns match the whole value and support literals, a single repeated character or class, and literal alternatives. Leading dashes require `allowLeadingDash: true`. Execution is capped at 30 seconds. Omit `preflight` or use `itemVersion` as above or `{"type":"ghPrClean","repo":"acme/widget","prNumber":77}`. Irreversible presets require a hold. Set `SWIPEDECK_ACTION_ALLOWED_REPOS` to a comma-separated list to restrict GitHub checks.
+
+A note, comment, clarification, attachment, multiple picks or a multi-question card with side effects skips execution. Only all-record answers can settle a sequence locally. A deadline never runs commands. `actionOutcome.status` is `executed`, `escalated`, `fallback_preflight` or `fallback_error`. Only success sets `wakeTriggered: false` and `handling` to `action_executed` or `record_only`. Otherwise handle the original answer (`action_required`). Check live state after an error or timeout before taking further action. Reuse `requestId` on transport retries. Compact views omit duration, and full views include it.
+
+The authenticated metrics response adds `actions` with `totalAttempted` (including escalations), `executedZeroWake`, `zeroWakeActionRate`, counts `byActionId`, `fallbackToWake` (preflight and error) and `escalatedToWake`. Both handoff groups include totals and counts `byReasonCode`. Action events store only ID, status, reason code, duration and wake flag alongside settlement metadata.
 
 ### `idempotencyKey`
 
@@ -340,6 +380,9 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_QUESTION_GATE` | `on` | Initial position of the question gate switch (`off` to start disabled). After that the value saved from Settings wins. See [ASKING.md §9](ASKING.md#9-問いの自動チェック差し戻し). |
 | `SWIPEDECK_QUESTION_GATE_STORE` | `<data dir>/question-gate.json` | Question gate state (switch, per-question decisions, counters). The block log is `question-gate-events.jsonl` next to it. |
 | `SWIPEDECK_INBOX_STORE` | `<data dir>/inbox.json` | Inbox store (`0600`, atomic temp file + `rename`). |
+| `SWIPEDECK_ACTION_ALLOWED_REPOS` | unset | Comma-separated GitHub repositories allowed for PR checks and merges. |
+| `SWIPEDECK_ACTION_PRESETS_PATH` | `<data dir>/action-presets.json` | Trusted server-side [option actions](#explicit-option-actions). |
+| `SWIPEDECK_METRICS_PATH` | `<data dir>/metrics-events.jsonl` | Zero-secret telemetry JSONL log (`0600`, size-rotated at 1 MiB). |
 | `SWIPEDECK_HISTORY_MEDIA_KEEP` | `3` | How many answered questions per bot keep their media in the answer history (`0`–`100`). Setting `0` without `SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL` disables history media completely. |
 | `SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL` | `10` | How many newest answered questions overall keep their media in the answer history (`0`–`100`; kept set is the union of global `keepGlobal` and per-bot `keep`; `0` uses the per-bot rule only). |
 | `SWIPEDECK_INBOX_TOKEN` / `SWIPEDECK_INBOX_TOKEN_FILE` | `<data dir>/inbox-token` | Bearer token for `/api/inbox/*` and `/mcp`. Env value must be `≥ 32` chars with no whitespace/control chars; file is minted (256-bit, `0600`) on first start. |

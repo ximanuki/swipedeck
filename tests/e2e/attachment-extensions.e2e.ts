@@ -757,6 +757,8 @@ async function run(): Promise<void> {
     const { result } = await listed.json();
     const row = result.structuredContent.asks[0];
     assert.equal(row.askId, askId);
+    assert.equal(row.handling, "action_required");
+    assert.equal(row.wakeTriggered, true);
     assert.equal(row.attachments.length, 3);
     assert.match(result.content[0].text, /Attachments \(3\): brand-mark.svg, proposal.docx, metrics.csv/);
     for (const [q, file] of files.entries()) {

@@ -143,6 +143,7 @@ export class VoiceDrawer {
   private submitting = false;
   /** Called whenever the drawer hides (close, send, memo save, 消す). */
   onHidden: (() => void) | null = null;
+  onComposing?: (active: boolean) => void;
 
   constructor(
     private els: DrawerEls,
@@ -762,6 +763,7 @@ export class VoiceDrawer {
     this.speech.stop();
     this.els.backdrop.hidden = true;
     document.body.classList.remove("sheet-open");
+    this.onComposing?.(false);
     this.onHidden?.();
   }
 
@@ -832,6 +834,7 @@ export class VoiceDrawer {
     const uploading = this.isUploadingAttachments();
     const readyCount = this.readyAttachmentIds().length;
     const empty = !this.els.input.value.trim() && this.selected.size === 0 && readyCount === 0;
+    if (this.isOpen) this.onComposing?.(!empty || uploading || this.mode === "answer");
     const blocked = empty || uploading || this.submitting || this.status !== "live";
     this.els.send.disabled = blocked;
     this.els.send.setAttribute("aria-disabled", String(blocked));

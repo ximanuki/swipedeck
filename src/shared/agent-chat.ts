@@ -388,7 +388,9 @@ export interface AgentThread {
     /** `saidFull` was longer than `RECENT_SAID_FULL_MAX` and ends where it was cut. */
     saidFullCut?: true;
   };
-  /** True while the selected chat is actively generating a reply for our sent message. */
+  /** Latest observed Orca or Inbox activity for this bot, independent of the selected preview. */
+  lastActiveAt?: number;
+  /** True while the selected chat is working, including turns started outside SwipeDeck. */
   working?: boolean;
   unavailable?: boolean;
 }

@@ -1,6 +1,7 @@
 // 押さえて確定 sheet: a swipe / keyboard pick onto an irreversible option must be confirmed with a
 // 650 ms hold (pointer or Space / Enter) before delivery.
 
+import { actionCopy } from "../action-copy";
 import { bindBackdropDismiss } from "../backdrop";
 import type { AnswerPick, Card, Direction } from "../../shared/types";
 import { choiceForPick, HOLD_MS, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../../shared/answer";
@@ -112,7 +113,7 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
         if (needsHold(c)) {
           const w = document.createElement("span");
           w.className = "why";
-          w.textContent = t("hold.irreversibleWhy", { why: c.plain!.why ?? "" });
+          w.textContent = c.action && !c.plain?.why ? actionCopy(c.action.id).badge : t("hold.irreversibleWhy", { why: c.plain?.why ?? "" });
           li.appendChild(w);
         }
         list.appendChild(li);
@@ -135,7 +136,7 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
     if (needsHold(c)) {
       const w = document.createElement("span");
       w.className = "why";
-      w.textContent = t("hold.irreversibleWhy", { why: c.plain!.why ?? "" });
+      w.textContent = c.action && !c.plain?.why ? actionCopy(c.action.id).badge : t("hold.irreversibleWhy", { why: c.plain?.why ?? "" });
       li.appendChild(w);
     }
     list.appendChild(li);

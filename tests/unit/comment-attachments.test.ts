@@ -194,7 +194,7 @@ function makeHarness(opts: { dir?: string; demo?: boolean; liveEnabled?: boolean
 }
 
 describe("Item #384: card comment attachments (Orca, Inbox, Security, History Detail & Demo isolation)", () => {
-  test("Orca comment with image + PDF + markdown delivers --file args and wire paths, while UI/History expose zero raw paths", async () => {
+  test("Orca comment with image + PDF + markdown keeps paths in --file args and out of --body-file, UI and History", async () => {
     const dir = makeTmp("sd-cm-orca-");
     const h = makeHarness({ dir });
     try {
@@ -246,9 +246,10 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(res.status).toBe(200);
       expect(res.data.ok).toBe(true);
       expect(res.data.sent).toBe(true);
+      expect(res.data.wakeTriggered).toBe(true);
       expect(JSON.stringify(res.data)).not.toContain(dir);
 
-      // Verify Orca CLI received --file flags AND handoff --body-file omits raw local paths
+      // The canonical paths belong only in --file argv.
       expect(h.sentHandoffs).toHaveLength(1);
       const sent = h.sentHandoffs[0]!;
       expect(sent.files).toEqual([
@@ -259,6 +260,9 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(sent.body).toContain("SWIPEDECK で #84");
       expect(sent.body).toContain("[添付ファイル]");
       expect(sent.body).toContain(`- screen-mock.png (image/png,`);
+      expect(sent.body).toContain("review-spec.pdf");
+      expect(sent.body).toContain("notes.md");
+      expect(sent.body).not.toContain(attDir);
       expect(sent.body).not.toContain(dir);
       expect(sent.body).not.toContain("chat-attachments");
       // clearDirective line must NOT include local paths
@@ -481,6 +485,7 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       }, { auth: "agent", headers: { origin: null } });
       expect(listed.status).toBe(200);
       const row = listed.data.result.structuredContent.asks[0];
+      expect(row.wakeTriggered).toBe(true);
       expect(row.attachments).toEqual(poll.ask.resolution.comment.attachments);
       expect(row.answerSummary).toContain("Attachments (2): wireframe.png, tokens.json");
       expect(listed.data.result.content[0].text).toContain(row.answerSummary);

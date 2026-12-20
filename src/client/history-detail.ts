@@ -16,6 +16,7 @@ import type {
   HistorySource,
   MediaAsset,
 } from "../shared/types";
+import { actionReceipt, historyHandling } from "./action-copy";
 import { fetchHistoryDetail } from "./api";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { renderHistoryMedia } from "./history-media";
@@ -146,6 +147,13 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
   kind.className = `hd-kind-badge kind-${record.kind}`;
   kind.textContent = t(KIND_KEY[record.kind]);
   metaTop.append(src, who, kind);
+  if (record.actionOutcome || record.handling === "record_only") {
+    const pill = document.createElement("span");
+    pill.className = "hd-handling-badge";
+    pill.setAttribute("data-testid", "history-detail-handling-pill");
+    pill.textContent = historyHandling(record);
+    metaTop.append(pill);
+  }
 
   const metaSub = document.createElement("div");
   metaSub.className = "hd-meta-sub";
@@ -183,6 +191,13 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
   answerText.className = "hd-answer-text";
   answerText.textContent = record.summary ? localizeHistorySummary(record.summary) : t(KIND_KEY[record.kind]);
   answerSec.appendChild(answerText);
+  if (record.actionOutcome) {
+    const row = document.createElement("p");
+    row.className = "hd-answer-note-body";
+    row.setAttribute("data-testid", "history-detail-action");
+    row.textContent = actionReceipt(record.actionOutcome);
+    answerSec.appendChild(row);
+  }
 
   const note = snapshot?.note?.trim();
   if (note && note !== record.summary.trim() && !record.summary.includes(note)) {

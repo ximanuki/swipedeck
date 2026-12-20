@@ -508,6 +508,9 @@ html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDial
 html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(.thread-copy, .thread-input, .thread-queue) {
   corner-shape: round;
 }
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-queue {
+  border-radius: 0;
+}
 html[data-design="eight"] #app #arena .card .card-link-pill {
   border-radius: 0;
 }

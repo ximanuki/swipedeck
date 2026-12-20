@@ -49,9 +49,12 @@ import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
 import { HISTORY_MEDIA_DIR_NAME, HISTORY_MEDIA_URL_PREFIX, HistoryMediaStore, serveHistoryMedia, type HistoryMediaSource } from "./history-media";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
-import { GenericInbox, INBOX_LIST_STATUSES, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
+import { GenericInbox, INBOX_LIST_STATUSES, normalizeAgentKey, parseInboxListLimit, parseWaitTimeout, type InboxAskView, type InboxListStatus, type NormalizedAsk } from "./inbox";
+import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-projection";
+import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
+import { conciseListText } from "../mcp/protocol";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
-import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
+import { bunRunner, ORCA_TIMEOUT_MS, DispatchError, mapBounded, QUEUE_CONCURRENCY, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
 import { inboxHistoryRecord, InboxProvider } from "./providers/inbox-provider";
 import { OrcaProvider } from "./providers/orca-provider";
@@ -95,8 +98,8 @@ import {
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
 import { isValidBotName } from "../shared/bot-name";
-import type { InboxHealthResponse } from "../shared/agent-liveness";
-import { normalizeAgentKey } from "../shared/rail-prefs";
+import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
+import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
 import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
 import { AgentChat } from "./agent-chat";
@@ -279,6 +282,7 @@ export interface AppOptions {
   /** Overrides the advertised client bundle hash (tests); defaults to the built ASSET_VERSION. */
   assetVersion?: string;
   runner?: Runner;
+  actionRunners?: import("./actions").ActionRunners;
   mediaPolicy?: MediaPolicy;
   allowedHosts?: Set<string> | Iterable<string>;
   /** Canonical public origin (`SWIPEDECK_PUBLIC_URL`) for Smart Live QR; its host is auto-trusted when valid. */
@@ -389,6 +393,10 @@ export interface AppOptions {
   notifySettingsPath?: string | null;
   /** Clock for notification presence expiry (tests). */
   notifyNow?: () => number;
+  /** Zero-secret telemetry JSONL path (default <dataDir>/metrics-events.jsonl; null = memory only). */
+  metricsPath?: string | null;
+  /** Clock for metrics events and window filtering (tests). */
+  metricsNow?: () => number;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -478,6 +486,8 @@ export interface App {
   /** Background notification hub (null in demo / LIVE off / no sender). */
   notifyHub: NotificationHub | null;
   notifySettings: NotifySettingsStore;
+  /** Zero-secret telemetry log and metrics aggregator (GET /api/inbox/metrics). */
+  metrics: MetricsStore;
   /** Immediately invalidates server-side bot list & chat destination caches. */
   invalidateChatCache: () => void;
 }
@@ -515,12 +525,29 @@ function practiceAsk(locale: string | null) {
 /** Bun's server handle, when the app runs under Bun.serve (lets a long-poll extend its idle timeout). */
 type ServerHandle = { timeout?: (req: Request, seconds: number) => void };
 
-function json(data: unknown, status = 200, extra: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(data), {
+function jsonText(text: string, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(text, {
     status,
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS, ...extra },
   });
 }
+
+function json(data: unknown, status = 200, extra: Record<string, string> = {}): Response {
+  return jsonText(JSON.stringify(data), status, extra);
+}
+
+/** Fields that actually expose the owner's resolution/answer (used to guard readBackAt stamping). */
+const RESOLUTION_EXPOSING_FIELDS: ReadonlySet<string> = new Set([
+  "resolution",
+  "answers",
+  "clarify",
+  "comment",
+  "note",
+  "summary",
+  "answerSummary",
+  "appliedDefault",
+  "actionOutcome",
+]);
 
 function fail(status: number, code: string, error: string, extra: Record<string, string> = {}): Response {
   return json({ ok: false, code, error }, status, extra);
@@ -604,7 +631,8 @@ export function createApp(opts: AppOptions = {}): App {
     log(`[question-gate] ${(e as Error).message.slice(0, 200)}; keeping its state in memory`);
     questionGate = new QuestionGate({ path: null, defaultEnabled: questionGateEnabled, log });
   }
-  const adapter = new OrcaAdapter(runner, (p, name) => registry.register(p, name), { ...opts.adapterOptions, gate: questionGate });
+  const actionRunners = opts.actionRunners ?? opts.adapterOptions?.actionRunners ?? { orca: runner };
+  const adapter = new OrcaAdapter(runner, (p, name) => registry.register(p, name), { ...opts.adapterOptions, actionRunners, gate: questionGate });
   const demoShareAllowed = !demoMode && (opts.demoShareEnabled ?? liveEnabled);
   const demoShare = demoShareAllowed
     ? new DemoShareManager({ publicDir, log, ...opts.demoShareOptions })
@@ -653,7 +681,7 @@ export function createApp(opts: AppOptions = {}): App {
   if (providers.inbox) {
     try {
       inboxToken = resolveInboxToken({ token: opts.inboxToken, path: opts.inboxTokenPath }).token;
-      inbox = new GenericInbox({ storePath: opts.inboxStorePath, register: (p, name) => registry.register(p, name), log });
+      inbox = new GenericInbox({ actionRunners, storePath: opts.inboxStorePath, register: (p, name) => registry.register(p, name), log });
     } catch (e) {
       // Never log the token; the message only names the failing step.
       inboxError = (e as Error).message.slice(0, 200);
@@ -673,6 +701,10 @@ export function createApp(opts: AppOptions = {}): App {
   } catch (e) {
     log(`[history] ${(e as Error).message.slice(0, 200)}; keeping history in memory`);
     history = new HistoryStore({ path: null, log });
+  }
+  for (const row of history.list(Number.MAX_SAFE_INTEGER).reverse()) {
+    if (row.source === "orca" && row.actionEventId && row.actionOutcome?.status === "executed")
+      adapter.restoreAction(row.cardId, row.actionEventId);
   }
   const railPrefsPath = opts.railPrefsPath !== undefined ? opts.railPrefsPath : demoMode || opts.inboxStorePath === null ? null : undefined;
   let railPrefs: RailPrefsStore;
@@ -882,6 +914,45 @@ export function createApp(opts: AppOptions = {}): App {
     activeWindowMs: opts.agentActivityWindowMs,
     log,
   });
+  const metricsNow = opts.metricsNow ?? Date.now;
+  const envMetricsPath = process.env.SWIPEDECK_METRICS_PATH?.trim() || undefined;
+  const metricsPath =
+    demoMode || !liveEnabled
+      ? null
+      : opts.metricsPath !== undefined
+        ? opts.metricsPath
+        : opts.inboxStorePath === null
+          ? null
+          : envMetricsPath
+            ? envMetricsPath
+            : history.path
+              ? join(dirname(history.path), "metrics-events.jsonl")
+              : opts.inboxStorePath
+                ? join(dirname(opts.inboxStorePath), "metrics-events.jsonl")
+                : undefined;
+  let metrics: MetricsStore;
+  try {
+    metrics = new MetricsStore({ path: metricsPath, now: metricsNow, log });
+  } catch (e) {
+    log(`[metrics] store unavailable (${(e as Error).message.slice(0, 120)}); keeping metrics in memory`);
+    metrics = new MetricsStore({ path: null, now: metricsNow, log });
+  }
+  if (inbox) {
+    inbox.onChange((e) => {
+      if (e.type === "ask_resolved") {
+        const kind = e.reason === "expired" ? "expired" : e.status;
+        const handling = e.handling ?? "action_required";
+        metrics.recordCardSettled({
+          source: "inbox",
+          agent: e.agent,
+          kind,
+          handling,
+          actionOutcome: e.actionOutcome,
+          deliveryMode: handling !== "action_required" || kind === "cancelled" ? "none" : "immediate",
+        });
+      }
+    });
+  }
   let eventsRef: EventHub | null = null;
   const inboxChats = inbox
     ? new InboxChats(inbox, messageLog, opts.inboxChatNow ?? Date.now, chatAttachments, {
@@ -914,23 +985,36 @@ export function createApp(opts: AppOptions = {}): App {
   const activityFallbackMap = (): Map<string, number> => {
     const map = new Map<string, number>();
     for (const fb of activityFallbacks()) {
-      const k = normalizeAgentKey(fb.agent);
+      const k = normalizeRailAgentKey(fb.agent);
       const prev = map.get(k);
       if (prev === undefined || fb.lastActiveAt > prev) map.set(k, fb.lastActiveAt);
     }
     return map;
   };
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
-  const withExternalAgents = (bots: BotStatus[]) =>
-    agentActivity.enrichBots(
+  const withExternalAgents = async (bots: BotStatus[]) => {
+    const fallbacks = activityFallbackMap();
+    if (orcaChats) {
+      // Seed cold rail timestamps through the same TTL cache and in-flight lookup as opening a chat.
+      const cold = bots.filter((bot) => !isExternalBot(bot) &&
+        !adapter.lastChatActivity(bot.name, bot.id) &&
+        (bot.chats > 0 || agentActivity.lastActiveAt(bot.name) || fallbacks.has(normalizeRailAgentKey(bot.name))));
+      await mapBounded(cold, QUEUE_CONCURRENCY, async (bot) => {
+        try { await orcaChats.list(bot.name); } catch { /* Keep the known activity if Orca is unavailable. */ }
+        const at = adapter.lastOrcaActivity(bot.name, bot.id);
+        if (at) bot.lastActiveAt = latestActivityAt(bot.lastActiveAt, at);
+      });
+    }
+    return agentActivity.enrichBots(
       enrichRailBots({
         baseBots: withChats(withDeskStatus(bots)),
         historyItems: providerRegistry.historyItems(Number.MAX_SAFE_INTEGER, undefined, "inbox"),
         inboxAsks: inbox?.list("all"),
       }),
-      activityFallbackMap(),
+      fallbacks,
       agentActivityNow(),
     );
+  };
   const chatReadPath =
     demoMode || !liveEnabled
       ? null
@@ -961,13 +1045,37 @@ export function createApp(opts: AppOptions = {}): App {
     // After a card answer the bot reports in its chat with no owner message waiting there, so the
     // pending sync never looks: watch that bot's chats for a while (see ANSWER_WATCH_WINDOW_MS).
     adapter.beforeAnswerSend = (card) => chatUnread.beforeAnswer(card.botName);
-    adapter.onAnswerSent = (card) => void chatUnread.watchAgent(card.botName);
+    adapter.onAnswerSent = (card, meta) => {
+      // Orca external delivery always sends `orchestration send --type handoff`, which wakes the Bot.
+      metrics.recordDeliveryDispatched({
+        targetKind: "orca_chat",
+        agent: card.botName,
+        batchSize: 1,
+        payloadBytes: meta?.payloadBytes ?? 0,
+        firstAnsweredAt: metricsNow(),
+        deliveryLatencyMs: 0,
+        wakeTriggered: true,
+      });
+      void chatUnread.watchAgent(card.botName);
+    };
     // The watch lives in memory; answers kept in the history pick it up again after a restart.
     // (The history keeps a bounded number of answers; one older than the window is ignored.)
     for (const r of history.list(Number.MAX_SAFE_INTEGER)) {
-      if (r.source === "orca" && r.agent) chatUnread.watchAgent(r.agent, r.answeredAt);
+      if (r.source === "orca" && r.agent && r.wakeTriggered !== false) chatUnread.watchAgent(r.agent, r.answeredAt);
     }
     chatUnread.pruneLooks();
+  } else {
+    adapter.onAnswerSent = (card, meta) => {
+      metrics.recordDeliveryDispatched({
+        targetKind: "orca_chat",
+        agent: card.botName,
+        batchSize: 1,
+        payloadBytes: meta?.payloadBytes ?? 0,
+        firstAnsweredAt: metricsNow(),
+        deliveryLatencyMs: 0,
+        wakeTriggered: true,
+      });
+    };
   }
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({
@@ -1248,7 +1356,7 @@ export function createApp(opts: AppOptions = {}): App {
     const entries = entriesFor(backend);
     // Copies: the adapter's cache (used to build messages) keeps the bot's own terms.
     const cards = q.cards.map((c) => annotateTerms(structuredClone(c), entries));
-    const bots = avatars.decorate(backend === "sandbox" ? withChats(withDeskStatus(q.bots)) : withExternalAgents(q.bots));
+    const bots = avatars.decorate(backend === "sandbox" ? withChats(withDeskStatus(q.bots)) : await withExternalAgents(q.bots));
     const botAvatars = avatars.infoMap([...bots.map((b) => b.name), ...cards.map((c) => c.botName)]);
     const fetchedAt = opts.agentActivityNow ? Math.floor(agentActivityNow()) : Date.now();
     const body: QueueResponse =
@@ -1318,6 +1426,15 @@ export function createApp(opts: AppOptions = {}): App {
         agents: agentActivity.snapshot(nowMs, activityFallbacks()),
       };
       return json(healthBody);
+    }
+    if (path === "/api/inbox/metrics") {
+      if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+      const rawWindow = url.searchParams.get("window") ?? "7d";
+      if (!(METRICS_WINDOWS as readonly string[]).includes(rawWindow)) {
+        return fail(400, "bad_window", `window must be one of ${METRICS_WINDOWS.join(", ")}`);
+      }
+      const agentFilter = url.searchParams.get("agent");
+      return json(metrics.summarize({ window: rawWindow as MetricsWindow, agent: agentFilter }));
     }
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
@@ -1416,15 +1533,43 @@ export function createApp(opts: AppOptions = {}): App {
         // Permission requests from the CLI hook are not questions about a choice: they are never held back.
         const approval = req.headers.get("x-swipedeck-ask-kind") === "approval";
         let created;
+        let normalizedForMetrics: NormalizedAsk | null = null;
+        let gateOutcome: "pass" | "rejected" | "notice" | "skipped" = approval ? "skipped" : "pass";
+        const optionCharsOf = (n: NormalizedAsk): number => {
+          let total = 0;
+          for (const q of n.questions) {
+            for (const o of q.options ?? []) {
+              total += (o.label?.length ?? 0) + (o.detail?.length ?? 0) + (o.effect?.length ?? 0) + (o.change?.length ?? 0) + (o.pros?.length ?? 0) + (o.cons?.length ?? 0) + (o.effort?.length ?? 0);
+            }
+          }
+          return total;
+        };
+        const cardCharsOf = (n: NormalizedAsk): number =>
+          n.title.length + n.context.length + n.doneMeans.length + n.questions.reduce((s, q) => s + (q.prompt?.length ?? 0), 0) + optionCharsOf(n);
         try {
-          created = box.create(body, inboxDefaultAgent, false, approval ? undefined : (normalized) => {
+          created = box.create(body, inboxDefaultAgent, false, (normalized) => {
+            normalizedForMetrics = normalized;
+            if (approval) return undefined;
             const input = inboxGateInput(normalized);
             const verdict = questionGate.checkInbox({ agent: normalized.agent, session: normalized.session, input });
-            if (verdict.action === "reject") throw new QuestionGateError(verdict.findings, input.questions);
+            if (verdict.action === "reject") {
+              gateOutcome = "rejected";
+              throw new QuestionGateError(verdict.findings, input.questions);
+            }
+            if (verdict.notice?.length) gateOutcome = "notice";
             return verdict.notice;
           });
         } catch (e) {
           if (!(e instanceof QuestionGateError)) throw e;
+          if (normalizedForMetrics) {
+            metrics.recordCardCreated({
+              source: "inbox",
+              agent: (normalizedForMetrics as NormalizedAsk).agent,
+              cardChars: cardCharsOf(normalizedForMetrics as NormalizedAsk),
+              optionChars: optionCharsOf(normalizedForMetrics as NormalizedAsk),
+              gateOutcome: "rejected",
+            });
+          }
           return json({ ok: false, code: e.code, error: e.message, gate: e.gate }, e.status);
         }
         const { ask, warnings, deduplicated } = created;
@@ -1432,6 +1577,15 @@ export function createApp(opts: AppOptions = {}): App {
         if (deduplicated) {
           log(`[inbox] deduplicated ask #${ask.itemNumber} (${ask.status}) from ${sanitizeLogValue(ask.agent)}`);
           return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings, deduplicated: true }, 200);
+        }
+        if (normalizedForMetrics) {
+          metrics.recordCardCreated({
+            source: "inbox",
+            agent: ask.agent,
+            cardChars: cardCharsOf(normalizedForMetrics),
+            optionChars: optionCharsOf(normalizedForMetrics),
+            gateOutcome,
+          });
         }
         const card = box.card(ask.id);
         if (card) await backfillFromTerms(demoMode ? "sandbox" : "live", card.layers.terms);
@@ -1450,16 +1604,55 @@ export function createApp(opts: AppOptions = {}): App {
         if (orderParam !== null && orderParam !== "newest" && orderParam !== "oldest") {
           throw new DispatchError("bad_order", "order must be newest or oldest");
         }
+        const view = parseInboxView(url.searchParams.get("view"));
+        const fields = parseInboxFields(url.searchParams.get("fields"));
         const order = orderParam ?? "newest";
-        const asks = box.query({ status: status as InboxListStatus, session, agent, limit, order });
-        if (agent) {
-          const trimmedAgent = agent.trim();
-          const norm = normalizeAgentKey(trimmedAgent);
-          const exactAsk = asks.find((a) => normalizeAgentKey(a.agent) === norm);
-          if (exactAsk) agentActivity.touch(exactAsk.agent);
-          else if (asks.length === 0 && isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
+        const rawAsks = box.query({ status: status as InboxListStatus, session, agent, limit, order });
+        const exposesResolution = !fields || fields.some((f) => RESOLUTION_EXPOSING_FIELDS.has(f));
+        const trimmedAgent = typeof agent === "string" ? agent.trim() : "";
+        const normAgent = normalizeAgentKey(agent ?? "");
+        const exactAsks = normAgent ? rawAsks.filter((a) => normalizeAgentKey(a.agent) === normAgent) : [];
+        const exactAgent = exactAsks[0]?.agent;
+        // Only stamp readBackAt when the caller explicitly scoped to an agent AND requested resolution/answer data.
+        const readBackIds = exposesResolution ? exactAsks.filter((a) => a.status !== "pending").map((a) => a.id) : [];
+        const readBack =
+          readBackIds.length > 0
+            ? box.markReadBack(readBackIds, metricsNow())
+            : { newlyRead: 0, newlyReadRecordOnly: 0, newlyReadAsks: [] as InboxAskView[] };
+        const refreshed = new Map(readBack.newlyReadAsks.map((a) => [a.id, a]));
+        const asks = rawAsks.map((a) => projectInboxAsk(refreshed.get(a.id) ?? a, { view, fields }));
+        if (trimmedAgent) {
+          if (exactAgent) agentActivity.touch(exactAgent);
+          else if (rawAsks.length === 0 && isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
         }
-        return json({ ok: true, asks });
+        const listText = url.searchParams.get("includeListText") === "1" ? conciseListText(rawAsks) : undefined;
+        const payloadText = JSON.stringify({ ok: true, asks, listText });
+        const responseBytes = Buffer.byteLength(payloadText, "utf8");
+        const pollAgent = exactAgent || trimmedAgent || rawAsks[0]?.agent || "Agent";
+        metrics.recordInboxPoll({
+          agent: pollAgent,
+          tool: "list_asks",
+          hit: rawAsks.some((a) => a.status !== "pending"),
+          responseBytes,
+          readBackRecordOnly: readBack.newlyReadRecordOnly,
+        });
+        if (readBack.newlyReadAsks.length > 0) {
+          const nowMs = metricsNow();
+          const answeredAts = readBack.newlyReadAsks
+            .map((ra) => ra.resolution?.answeredAt)
+            .filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+          const firstAnsweredAt = answeredAts.length > 0 ? Math.min(...answeredAts) : nowMs;
+          metrics.recordDeliveryDispatched({
+            targetKind: "poll_read",
+            agent: readBack.newlyReadAsks[0]!.agent,
+            batchSize: readBack.newlyReadAsks.length,
+            payloadBytes: responseBytes,
+            firstAnsweredAt,
+            deliveryLatencyMs: Math.max(0, nowMs - firstAnsweredAt),
+            wakeTriggered: readBack.newlyReadAsks.some((ra) => (ra.resolution?.handling ?? "action_required") === "action_required"),
+          });
+        }
+        return jsonText(payloadText);
       }
       return fail(405, "method", "method not allowed");
     }
@@ -1475,20 +1668,84 @@ export function createApp(opts: AppOptions = {}): App {
     if (m[2]) {
       if (method !== "GET") return fail(405, "method", "method not allowed");
       const timeoutMs = parseWaitTimeout(url.searchParams.get("timeoutMs"));
+      const view = parseInboxView(url.searchParams.get("view"));
+      const fields = parseInboxFields(url.searchParams.get("fields"));
       // Bun closes idle connections after 10 s by default; give this long-poll its own bounded window.
       server?.timeout?.(req, Math.ceil(timeoutMs / 1000) + 5);
       const existing = box.get(id);
       if (existing) agentActivity.touch(existing.agent);
       const r = await box.waitForResolution(id, timeoutMs, req.signal);
       if (!r) return fail(404, "not_found", "unknown ask id");
-      if (!req.signal.aborted) agentActivity.touch(r.ask.agent);
+      if (!req.signal.aborted) {
+        agentActivity.touch(r.ask.agent);
+        let fullAsk: InboxAskView = r.ask;
+        const exposesResolution = !fields || fields.some((f) => RESOLUTION_EXPOSING_FIELDS.has(f));
+        let readBack = { newlyRead: 0, newlyReadRecordOnly: 0, newlyReadAsks: [] as InboxAskView[] };
+        if (fullAsk.status !== "pending" && exposesResolution) {
+          readBack = box.markReadBack([id], metricsNow());
+          fullAsk = readBack.newlyReadAsks[0] ?? box.get(id) ?? fullAsk;
+        }
+        const projected = projectInboxAsk(fullAsk, { view, fields });
+        const payloadText = JSON.stringify({ ok: true, status: r.status, ask: projected });
+        const responseBytes = Buffer.byteLength(payloadText, "utf8");
+        metrics.recordInboxPoll({
+          agent: fullAsk.agent,
+          tool: "get_answer",
+          hit: r.status !== "pending",
+          responseBytes,
+          readBackRecordOnly: readBack.newlyReadRecordOnly,
+        });
+        if (readBack.newlyRead > 0 && fullAsk.resolution) {
+          const nowMs = metricsNow();
+          metrics.recordDeliveryDispatched({
+            targetKind: "poll_read",
+            agent: fullAsk.agent,
+            batchSize: 1,
+            payloadBytes: responseBytes,
+            firstAnsweredAt: fullAsk.resolution.answeredAt,
+            deliveryLatencyMs: Math.max(0, nowMs - fullAsk.resolution.answeredAt),
+            wakeTriggered: (fullAsk.resolution.handling ?? "action_required") === "action_required",
+          });
+        }
+        return jsonText(payloadText);
+      }
       return json(r);
     }
     if (method === "GET") {
-      const ask = box.get(id);
+      const view = parseInboxView(url.searchParams.get("view"));
+      const fields = parseInboxFields(url.searchParams.get("fields"));
+      let ask = box.get(id);
       if (!ask) return fail(404, "not_found", "unknown ask id");
       agentActivity.touch(ask.agent);
-      return json({ ok: true, ask });
+      const exposesResolution = !fields || fields.some((f) => RESOLUTION_EXPOSING_FIELDS.has(f));
+      let readBack = { newlyRead: 0, newlyReadRecordOnly: 0, newlyReadAsks: [] as InboxAskView[] };
+      if (ask.status !== "pending" && exposesResolution) {
+        readBack = box.markReadBack([id], metricsNow());
+        ask = readBack.newlyReadAsks[0] ?? box.get(id) ?? ask;
+      }
+      const projected = projectInboxAsk(ask, { view, fields });
+      const payloadText = JSON.stringify({ ok: true, status: ask.status, ask: projected });
+      const responseBytes = Buffer.byteLength(payloadText, "utf8");
+      metrics.recordInboxPoll({
+        agent: ask.agent,
+        tool: "get_answer",
+        hit: ask.status !== "pending",
+        responseBytes,
+        readBackRecordOnly: readBack.newlyReadRecordOnly,
+      });
+      if (readBack.newlyRead > 0 && ask.resolution) {
+        const nowMs = metricsNow();
+        metrics.recordDeliveryDispatched({
+          targetKind: "poll_read",
+          agent: ask.agent,
+          batchSize: 1,
+          payloadBytes: responseBytes,
+          firstAnsweredAt: ask.resolution.answeredAt,
+          deliveryLatencyMs: Math.max(0, nowMs - ask.resolution.answeredAt),
+          wakeTriggered: (ask.resolution.handling ?? "action_required") === "action_required",
+        });
+      }
+      return jsonText(payloadText);
     }
     if (method === "DELETE") {
       const reason = url.searchParams.get("reason");
@@ -1624,7 +1881,7 @@ export function createApp(opts: AppOptions = {}): App {
         if (backend === "sandbox") return json({ mode: "live", bots: avatars.decorate(SANDBOX_BOTS) });
         if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled");
         const { bots } = await providerRegistry.fetchBots(path);
-        return json({ mode: "live", bots: avatars.decorate(withExternalAgents(bots)) });
+        return json({ mode: "live", bots: avatars.decorate(await withExternalAgents(bots)) });
       }
       if (path === "/api/question-gate") {
         if (method === "GET") return json({ ok: true, enabled: questionGate.enabled, stats: questionGate.stats() });
@@ -1782,6 +2039,9 @@ export function createApp(opts: AppOptions = {}): App {
           if (!marked && chatUnread.signature() !== beforeSig) {
             chatUnreadChanged("sync");
           }
+          const inboxAt = agentActivity.lastActiveAt(thread.agent) ?? activityFallbackMap().get(normalizeRailAgentKey(thread.agent));
+          const at = latestActivityAt(inboxAt, adapter.lastOrcaActivity(thread.agent));
+          if (at !== undefined) thread.lastActiveAt = at;
           return json(thread);
         }
         // The owner's own send moves its bot to the front of the rail on every open page.
@@ -2023,8 +2283,20 @@ export function createApp(opts: AppOptions = {}): App {
         const runMode = backendFor(raw.mode);
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: DecisionPayload = { ...raw, mode: runMode };
+        // Allow two target checks, preflight, the 30s preset limit and a fallback handoff.
+        server?.timeout?.(req, 4 * ORCA_TIMEOUT_MS / 1000 + 30 + 5);
         // Routed by card id: inbox:* -> the inbox, orca:* (and unknown ids) -> Orca, demo -> the sample deck.
         const { provider, result, replayed } = await providerRegistry.decide(p);
+        if (!replayed && result.ok && runMode === "live" && provider.id === "orca") {
+          metrics.recordCardSettled({
+            source: "orca",
+            agent: p.botName,
+            kind: "answered",
+            handling: result.handling ?? "action_required",
+            actionOutcome: result.actionOutcome,
+            deliveryMode: result.wakeTriggered === false ? "none" : "immediate",
+          });
+        }
         log(`[decide] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(p.answers ? "answers" : p.direction)} sent=${result.sent}${replayed ? " replayed" : ""}`);
         return json(acknowledge(result, p.cardId));
       }
@@ -2040,6 +2312,16 @@ export function createApp(opts: AppOptions = {}): App {
           // Already handled by the first request with this requestId: never count the words twice.
           log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent} replayed`);
           return json({ ...acknowledge(result, p.cardId), lexiconAdded });
+        }
+        if (result.ok && runMode === "live" && provider.id === "orca") {
+          metrics.recordCardSettled({
+            source: "orca",
+            agent: p.botName,
+            kind: "clarify",
+            handling: result.handling ?? "action_required",
+            actionOutcome: result.actionOutcome,
+            deliveryMode: result.wakeTriggered === false ? "none" : "immediate",
+          });
         }
         if (captures.enabled && result.ok && runMode === "live" && (provider.id === "inbox" || provider.id === "orca")) {
           try {
@@ -2110,6 +2392,16 @@ export function createApp(opts: AppOptions = {}): App {
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: CommentPayload = { ...raw, mode: runMode };
         const { provider, result, replayed } = await providerRegistry.comment(p);
+        if (!replayed && result.ok && runMode === "live" && provider.id === "orca") {
+          metrics.recordCardSettled({
+            source: "orca",
+            agent: p.botName,
+            kind: "comment",
+            handling: result.handling ?? "action_required",
+            actionOutcome: result.actionOutcome,
+            deliveryMode: result.wakeTriggered === false ? "none" : "immediate",
+          });
+        }
         log(`[comment] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} sent=${result.sent}${replayed ? " replayed" : ""}`);
         return json(acknowledge(result, p.cardId));
       }
@@ -2152,7 +2444,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, notifyHub, notifySettings, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, notifyHub, notifySettings, metrics, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {

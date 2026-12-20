@@ -12,8 +12,10 @@ import type {
   HistoryResponse,
   LexiconOpPayload,
   LexiconResponse,
+  OptionOnSelect,
   OutcomeResponse,
   QueueResponse,
+  ResolutionHandling,
   SummaryResponse,
 } from "../shared/types";
 import type { RailAvatarUploadResponse, RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
@@ -160,11 +162,14 @@ export const apiPut = <T = unknown>(path: string, body: unknown, opts: PostOptio
 // Typed endpoints
 // ---------------------------------------------------------------------------
 export interface DispatchResponse {
+  actionOutcome?: import("../shared/types").ActionOutcome;
   awaitingReceipt?: boolean;
   ok?: boolean;
   message?: string;
   sent?: boolean;
   sandbox?: boolean;
+  handling?: ResolutionHandling;
+  onSelect?: OptionOnSelect;
 }
 
 export interface HealthResponse {

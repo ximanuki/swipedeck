@@ -23,7 +23,7 @@ import type {
 } from "../shared/types";
 import { CHAT_ATTACH_MAX_COUNT, type ChatAttachment } from "../shared/agent-chat";
 import { sanitizeHttpUrl } from "../shared/links";
-import { composeDetail, hasStructuredFields, plainForOption, type RawAskOption, type RawAskQuestion } from "./ask";
+import { composeDetail, hasStructuredFields, plainForOption, stripControlDirectives, type RawAskOption, type RawAskQuestion } from "./ask";
 import { answerLabelOf, buildDecisionMessage, checkDecisionShape } from "./card-core";
 import { sanitizeAttachmentList } from "./chat-attachments";
 import type { HistoryStore } from "./history";
@@ -92,7 +92,7 @@ function sanitizeOption(raw: unknown): HistorySnapshotOption | null {
   if (!label) return null;
   const out: HistorySnapshotOption = { label };
   if (typeof r.description === "string") {
-    const desc = clipText(r.description, SNAPSHOT_OPTION_DESC_MAX, true);
+    const desc = clipText(stripControlDirectives(r.description), SNAPSHOT_OPTION_DESC_MAX, true);
     if (desc) out.description = desc;
   }
   if (r.recommended === true) out.recommended = true;
@@ -207,7 +207,7 @@ export function hasHistoryDetail(record: HistoryRecord): boolean {
 /** Lightweight projection for `GET /api/history`: drops heavy `snapshot` body, keeps `hasDetail`. */
 export function stripHistorySnapshot(record: HistoryRecord): HistoryRecord {
   const detail = hasHistoryDetail(record);
-  const { snapshot: _omit, ...rest } = record;
+  const { snapshot: _omit, actionEventId: _event, ...rest } = record;
   return { ...rest, hasDetail: detail };
 }
 
@@ -224,7 +224,8 @@ function orderedChoices(q: Pick<AskQuestionCard, "choices" | "more">): ChoiceOpt
 }
 
 function optionDescription(c: ChoiceOption): string | undefined {
-  if (typeof c.detail === "string" && c.detail.trim()) return c.detail.trim();
+  const clean = stripControlDirectives(c.detail);
+  if (clean) return clean;
   if (c.plain) {
     const composed = composeDetail(c.plain);
     if (composed.trim()) return composed.trim();
@@ -389,7 +390,8 @@ export interface StoredInboxAskLike {
 }
 
 function rawOptionDesc(o: RawAskOption): string | undefined {
-  if (typeof o.detail === "string" && o.detail.trim()) return o.detail.trim();
+  const clean = stripControlDirectives(o.detail);
+  if (clean) return clean;
   if (hasStructuredFields(o)) {
     const composed = composeDetail(plainForOption(o));
     if (composed.trim()) return composed.trim();

@@ -5,7 +5,9 @@ import { createHash } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
+import { escalate, executeAction, planComment, runBounded, type ActionResult, type ActionRunners, type PlannedResult } from "./actions";
 import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent, type RawAskOption } from "./ask";
+import { latestActivityAt } from "../shared/agent-liveness";
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
@@ -33,7 +35,7 @@ import type { ResolvedChatAttachment } from "./chat-attachments";
 import { formatGateBounceMessage, orcaGateInput, type QuestionGate } from "./question-gate";
 import type { GateFinding, GateInput } from "../shared/question-gate";
 import { COMPARE_KEYS } from "../shared/types";
-import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, CompareFields, DecisionPayload, DispatchResult, MediaAsset, RunMode, SummaryActiveWork } from "../shared/types";
+import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, CompareFields, DecisionPayload, DispatchResult, MediaAsset, ResolutionHandling, RunMode, SummaryActiveWork } from "../shared/types";
 
 // Re-exported so existing imports from "./orca-adapter" keep working after the pure helpers moved to card-core.ts.
 export {
@@ -83,29 +85,7 @@ export function resolveOrcaBin(): string {
 }
 
 export function bunRunner(orcaBin: string, timeoutMs = ORCA_TIMEOUT_MS): Runner {
-  return async (args: string[]) => {
-    const proc = Bun.spawn([orcaBin, ...args], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: process.env,
-    });
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      proc.kill();
-    }, timeoutMs);
-    try {
-      const [stdout, stderr, code] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
-      return { code, stdout, stderr, timedOut };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  return args => runBounded([orcaBin, ...args], timeoutMs);
 }
 
 // ---------------------------------------------------------------------------
@@ -122,10 +102,11 @@ export interface RawBot {
   id?: string;
   name?: string;
   paused?: boolean;
-  chats?: { count?: number };
+  chats?: { count?: number; lastActivityAt?: number };
 }
 
 export interface RawReply extends CompareFields {
+  action?: RawAskOption["action"];
   label?: string;
   detail?: string;
   recommended?: boolean;
@@ -139,6 +120,8 @@ export interface RawDecision {
 }
 
 export interface RawItem {
+  version?: number;
+  updatedAt?: number | string;
   number?: number;
   owner?: { name?: string; botId?: string };
   title?: string;
@@ -216,6 +199,7 @@ function legacyQuestion(d: RawDecision): { prompt: string; options: RawAskOption
     prompt: String(d.question ?? ""),
     options: replies.map((r) => ({
       ...(r?.label !== undefined ? { label: r.label } : {}),
+      ...(r?.action !== undefined ? { action: r.action } : {}),
       ...(r?.detail !== undefined ? { detail: r.detail } : {}),
       ...Object.fromEntries(COMPARE_KEYS.flatMap((k) => (typeof r?.[k] === "string" ? [[k, r[k]]] : []))),
     })),
@@ -411,6 +395,7 @@ function gateProbe(card: Card, events: RawEvent[]): GateProbe | null {
   };
 }
 
+const loadedVersion = new WeakMap<Card, number>();
 export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[] | undefined, register: RegisterMedia): Card {
   const number = Number(item.number);
   // A bot that received a SWIPEDECK answer moves the item to in-progress; Orca never marks
@@ -452,6 +437,7 @@ export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[]
     risk: { irreversible: false, suspected: false },
   };
   applyAskToCard(card, ask, media.length > 0, resolvedOriginal, shown);
+  if (typeof item.version === "number") loadedVersion.set(card, item.version);
   const eventId = pending?.eventId ?? legacy?.eventId;
   if (eventId) card.eventId = eventId;
   // Side-chat source pill: only for a real non-home chat with a title (control chars stripped, bounded).
@@ -518,6 +504,7 @@ export const ACTIVE_WORK_TTL_MS = 12_000;
 export const BOTS_TTL_MS = 8_000;
 
 export interface AdapterOptions {
+  actionRunners?: ActionRunners;
   now?: () => number;
   sentTtlMs?: number;
   activeWorkTtlMs?: number;
@@ -526,6 +513,12 @@ export interface AdapterOptions {
   from?: string;
   /** Holds incomplete questions back and hands them back to their bot. Absent: every question is shown. */
   gate?: QuestionGate;
+}
+
+interface ObservedActivity {
+  id: string;
+  chatAt?: number;
+  itemAt?: number;
 }
 
 function cloneBotStatus(bot: BotStatus): BotStatus {
@@ -559,25 +552,52 @@ export class OrcaAdapter {
     this.pendingHistory.clear();
   }
   private liveBots = new Set<string>();
+  // Retain observations across route invalidations only while the same bot identity exists.
+  private observedActivity = new Map<string, ObservedActivity>();
+
+  noteChatActivity(name: string, id: string, at: number): void {
+    const bot = this.observedActivity.get(name);
+    if (bot?.id === id) bot.chatAt = latestActivityAt(bot.chatAt, at);
+  }
+
+  lastOrcaActivity(name: string, id?: string): number | undefined {
+    const bot = this.observedActivity.get(name);
+    return id === undefined || bot?.id === id ? latestActivityAt(bot?.chatAt, bot?.itemAt) : undefined;
+  }
+
+  lastChatActivity(name: string, id: string): number | undefined {
+    const bot = this.observedActivity.get(name);
+    return bot?.id === id ? bot.chatAt : undefined;
+  }
+
   /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
   private queueStarted = 0;
   private queueApplied = 0;
   private cards = new Map<string, Card>();
   /** Card ids with a LIVE send in flight: a second answer to the same card is refused (409). */
   private readonly inflight = new Set<string>();
+  private readonly actionRunners: ActionRunners;
+  // A successful local action does not start a bot/watch or age out with the handoff TTL.
+  private readonly completed = new Map<string, string>();
+  private readonly undelivered = new Map<string, { event?: string; result: ActionResult }>();
+  restoreAction(cardId: string, eventId: string): void { this.completed.set(cardId, eventId); }
   /** card.id -> the ask it answered and until when it stays hidden. */
   private sent = new Map<string, { eventId: string | null; until: number }>();
   /**
    * Told after an answer (decision, multi-select, comment, 分からん) was handed to a bot, also when the
    * hand-off may have gone through (`send_unknown`): the bot's report comes back in its chat.
    */
-  onAnswerSent?: (card: Card) => void;
+  onAnswerSent?: (card: Card, meta?: { handling?: ResolutionHandling; payloadBytes?: number }) => void;
   /**
    * Awaited right before an answer is handed to a bot (after the live check), so the bot's chats can
    * be looked at as they were before it. Must settle quickly and never throw (see `beforeAnswer`).
    */
   beforeAnswerSend?: (card: Card) => Promise<void>;
-  private activeWorkCache: { items: SummaryActiveWork[]; expiresAt: number } | null = null;
+  private activeWorkCache: {
+    signature: string;
+    result: Promise<SummaryActiveWork[]>;
+    expiresAt: number;
+  } | null = null;
   private activitySignature: string | null = null;
   private botsCache: { bots: BotStatus[]; signature: string; expiresAt: number } | null = null;
   private botsInFlight: { gen: number; promise: Promise<BotStatus[]> } | null = null;
@@ -602,6 +622,7 @@ export class OrcaAdapter {
   ) {
     this.now = opts.now ?? Date.now;
     this.gate = opts.gate;
+    this.actionRunners = opts.actionRunners ?? { orca: runner };
     const envTtl = Number(process.env.SWIPEDECK_SENT_TTL_MS);
     this.sentTtlMs = opts.sentTtlMs ?? (Number.isFinite(envTtl) && envTtl >= 0 && process.env.SWIPEDECK_SENT_TTL_MS ? envTtl : SENT_TTL_MS);
     this.activeWorkTtlMs = opts.activeWorkTtlMs ?? ACTIVE_WORK_TTL_MS;
@@ -654,6 +675,7 @@ export class OrcaAdapter {
 
   /** True while the card's ask was already answered from SWIPEDECK and the guard is still on. */
   isSuppressed(card: Card): boolean {
+    if (this.completed.has(card.id) && this.completed.get(card.id) === (card.eventId ?? "")) return true;
     const s = this.sent.get(card.id);
     if (!s) return false;
     if (this.now() >= s.until || (card.eventId ?? null) !== s.eventId) {
@@ -673,8 +695,14 @@ export class OrcaAdapter {
     return parseJson<T>(res.stdout);
   }
 
-  async fetchBots(opts: { bypassCache?: boolean } = {}): Promise<BotStatus[]> {
-    const bypass = opts.bypassCache === true;
+  async fetchBots(opts: { bypassCache?: boolean; includeWork?: boolean } = {}): Promise<BotStatus[]> {
+    const bots = await this.fetchBotList(opts.bypassCache === true);
+    // Route resolution only needs identities. Avoid a fleet probe for a single chat read.
+    if (opts.includeWork) await this.includeActiveWork(bots);
+    return bots;
+  }
+
+  private async fetchBotList(bypass: boolean): Promise<BotStatus[]> {
     if (!bypass && this.botsTtlMs > 0 && this.botsCache && this.now() < this.botsCache.expiresAt) {
       return this.botsCache.bots.map(cloneBotStatus);
     }
@@ -685,11 +713,18 @@ export class OrcaAdapter {
     const promise = (async (): Promise<BotStatus[]> => {
       const result = await this.json<{ bots?: RawBot[] }>(["bot", "list", "--json"]);
       const bots: BotStatus[] = [];
+      const activity = new Map<string, ObservedActivity>();
       for (const b of result.bots ?? []) {
         if (!b?.name || !isValidBotName(b.name)) continue;
         const s = { paused: b.paused === true, needsYou: 0, inProgress: 0 };
+        const id = String(b.id ?? b.name);
+        const prev = this.observedActivity.get(b.name);
+        activity.set(b.name, {
+          id, chatAt: latestActivityAt(prev?.id === id ? prev.chatAt : undefined, b.chats?.lastActivityAt),
+          itemAt: prev?.id === id ? prev.itemAt : undefined,
+        });
         bots.push({
-          id: String(b.id ?? b.name),
+          id,
           name: b.name,
           paused: s.paused,
           chats: Number(b.chats?.count ?? 0),
@@ -703,8 +738,10 @@ export class OrcaAdapter {
       }
       this.liveBots = new Set(bots.map((b) => b.name));
       if (startGen === this.botsCacheGen) {
+        this.observedActivity = activity;
         const sig = botsSignature(bots);
         const prevSig = this.botsCache?.signature ?? null;
+        if (this.activeWorkCache?.signature !== sig) this.activeWorkCache = null;
         if (this.botsTtlMs > 0) {
           this.botsCache = { bots: bots.map(cloneBotStatus), signature: sig, expiresAt: this.now() + this.botsTtlMs };
         } else {
@@ -922,6 +959,9 @@ export class OrcaAdapter {
     for (const bot of bots) {
       this.applyBotActivity(bot, psMap, workListMap.get(bot.name) ?? null);
     }
+    // Keep the list/worker snapshot independent of the active item cache's expiration.
+    const fleet = bots.map(cloneBotStatus);
+    await this.includeActiveWork(bots);
     // Deterministic order: per bot (in `bots` order) its list error, or its item errors in list order.
     const all: Card[] = shownItems.map((r) => r.card);
     const errors: string[] = [];
@@ -948,8 +988,15 @@ export class OrcaAdapter {
     // Only the newest read replaces the answer-target cache (a slow older read must not resurrect a
     // card that already left "Needs you").
     if (newest) {
+      const routesChanged = this.cards.size !== shown.length ||
+        shown.some((c) => {
+          const previous = this.cards.get(c.id);
+          return !previous || previous.chatRef !== c.chatRef || previous.eventId !== c.eventId;
+        });
       this.cards = new Map(shown.map((c) => [c.id, c]));
-      this.notifyBotsInvalidated();
+      // Reuse the fleet probe for /api/bots without extending the bot list's lifetime.
+      if (this.botsCache?.signature === botsSignature(bots)) this.botsCache.bots = fleet;
+      if (routesChanged) this.notifyBotsInvalidated();
       return { bots, cards: shown, errors, awaitingBot: this.sent.size };
     }
     // A newer read already applied: answer with that fresher cache instead of this stale snapshot.
@@ -1004,51 +1051,70 @@ export class OrcaAdapter {
     return typeof cardId === "string" ? (this.cards.get(cardId) ?? null) : null;
   }
 
-  /**
-   * Lightweight read-only active work snapshot across Orca bots (`--status in-progress`, first page
-   * only, no `item show`). Cached for `activeWorkTtlMs` (default 12 s) and falls back to `[]` on
-   * any CLI error or timeout so `/api/summary` never fails with 500.
-   */
+  /** One bounded, single-flight first page per bot for the queue, bot list and summary. */
+  private activeWorkFor(bots: BotStatus[]): Promise<SummaryActiveWork[]> {
+    const signature = botsSignature(bots);
+    const cached = this.activeWorkCache;
+    if (cached?.signature === signature && this.now() < cached.expiresAt) return cached.result;
+    const entry = { signature, result: this.readActiveWork(bots), expiresAt: Infinity };
+    this.activeWorkCache = entry;
+    // A superseded request can only update its own detached entry.
+    return entry.result.finally(() => { entry.expiresAt = this.now() + this.activeWorkTtlMs; });
+  }
+
+  private async readActiveWork(bots: BotStatus[]): Promise<SummaryActiveWork[]> {
+    const activeBots = bots.filter((b) => !b.paused);
+    const perBot = await mapBounded(activeBots, QUEUE_CONCURRENCY, async (bot) => {
+      try {
+        const list = await this.json<RawItemList>(["bot", "item", "list", "--bot", bot.name, "--status", "in-progress", "--json"]);
+        const out: SummaryActiveWork[] = [];
+        for (const it of list.items ?? []) {
+          if (it.status && it.status !== "in-progress" && it.status !== "in_progress") continue;
+          const updatedAt = typeof it.updatedAt === "string" ? Date.parse(it.updatedAt) : it.updatedAt;
+          const observation = this.observedActivity.get(bot.name);
+          if (observation?.id === bot.id) observation.itemAt = latestActivityAt(observation.itemAt, updatedAt);
+          const n = Number(it?.number);
+          const title = cleanActiveWorkText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
+          const rawDetail = typeof it?.description === "string" && it.description.trim()
+            ? it.description
+            : typeof it?.chat?.title === "string" && it.chat.title.trim()
+              ? it.chat.title
+              : "";
+          const detail = rawDetail ? cleanActiveWorkText(rawDetail, 120) : "";
+          out.push({
+            bot: bot.name,
+            ...(Number.isInteger(n) && n > 0 ? { itemNumber: n } : {}),
+            title: title || `#${n}`,
+            status: "in_progress",
+            ...(detail ? { detail } : {}),
+          });
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    });
+    return perBot.flat();
+  }
+
+  private async includeActiveWork(bots: BotStatus[]): Promise<void> {
+    const counts = new Map<string, number>();
+    for (const item of await this.activeWorkFor(bots)) counts.set(item.bot, (counts.get(item.bot) ?? 0) + 1);
+    for (const bot of bots) {
+      bot.inProgress = Math.max(bot.inProgress, counts.get(bot.name) ?? 0);
+      bot.led = ledFor(bot);
+      const at = this.lastOrcaActivity(bot.name, bot.id);
+      if (at) bot.lastActiveAt = at;
+    }
+  }
+
   async fetchActiveWork(limit = 8): Promise<SummaryActiveWork[]> {
     const cap = Math.max(0, Math.floor(limit));
-    const snapshot = this.activitySignature;
     if (cap === 0) return [];
-    const now = this.now();
-    if (this.activeWorkCache && now < this.activeWorkCache.expiresAt) {
-      return this.activeWorkCache.items.slice(0, cap).map((item) => ({ ...item }));
-    }
     try {
-      const bots = await this.fetchBots();
-      const activeBots = bots.filter((b) => !b.paused);
-      const perBot = await mapBounded(activeBots, QUEUE_CONCURRENCY, async (bot) => {
-        try {
-          const list = await this.json<RawItemList>(["bot", "item", "list", "--bot", bot.name, "--status", "in-progress", "--json"]);
-          const out: SummaryActiveWork[] = [];
-          for (const it of list.items ?? []) {
-            const n = Number(it?.number);
-            const title = cleanActiveWorkText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
-            const rawDetail = typeof it?.description === "string" && it.description.trim()
-              ? it.description
-              : typeof it?.chat?.title === "string" && it.chat.title.trim()
-                ? it.chat.title
-                : "";
-            const detail = rawDetail ? cleanActiveWorkText(rawDetail, 120) : "";
-            out.push({
-              bot: bot.name,
-              ...(Number.isInteger(n) && n > 0 ? { itemNumber: n } : {}),
-              title: title || `#${n}`,
-              status: "in_progress",
-              ...(detail ? { detail } : {}),
-            });
-          }
-          return out;
-        } catch {
-          return [];
-        }
-      });
-      const items = perBot.flat();
-      // Don't let an older, in-flight summary overwrite a newer activity snapshot.
-      if (snapshot === this.activitySignature) this.activeWorkCache = { items, expiresAt: this.now() + this.activeWorkTtlMs };
+      const cached = this.activeWorkCache;
+      const items = cached && this.now() < cached.expiresAt
+        ? await cached.result : await this.activeWorkFor(await this.fetchBots());
       return items.slice(0, cap).map((item) => ({ ...item }));
     } catch {
       return [];
@@ -1204,11 +1270,16 @@ export class OrcaAdapter {
     });
     const activity = JSON.stringify([parts.map((part) => part.slice(0, 3)), motionParts]);
     if (activity !== this.activitySignature) {
+      if (this.activitySignature !== null) {
+        this.activeWorkCache = null;
+        this.notifyBotsInvalidated();
+      }
       this.activitySignature = activity;
-      this.activeWorkCache = null;
-      this.notifyBotsInvalidated();
     }
-    return createHash("sha256").update(JSON.stringify([parts, motionParts, ...gatePart])).digest("hex").slice(0, 32);
+    // Some CLI versions omit in_progress counts on needs-you lists. Expiry of the shared
+    // snapshot must still let an open rail see those items start and stop.
+    const activeItems = (await this.activeWorkFor(bots)).map((item) => [item.bot, item.itemNumber]);
+    return createHash("sha256").update(JSON.stringify([parts, motionParts, activeItems, ...gatePart])).digest("hex").slice(0, 32);
   }
 
   /** Validates bot/item against the live allowlist and the server-side card cache. */
@@ -1290,7 +1361,12 @@ export class OrcaAdapter {
     // Killed at the timeout: Orca may already have accepted the message, so the outcome is unknown
     // (504, never retried). Any other non-zero exit is a definitive failure (502).
     if (res.timedOut) throw new DispatchError("send_unknown", "orca send timed out; the message may already have been delivered (it was not repeated)", 504);
-    if (res.code !== 0) throw new DispatchError("orca_failed", `orca send failed: ${res.stderr.trim().slice(0, 300)}`, 502);
+    if (res.code !== 0) {
+      // Only relay short, known CLI diagnostics. Other stderr may contain paths or credentials.
+      const reason = res.stderr.trim();
+      const safe = /^orca: (?:send rejected|permission denied|session not found|unknown bot)$/i.test(reason);
+      throw new DispatchError("orca_failed", safe ? "orca send failed: " + reason : "orca send failed", 502);
+    }
   }
 
   /**
@@ -1314,7 +1390,7 @@ export class OrcaAdapter {
     try {
       shown = await this.fetchItemWithEvents(card.itemNumber);
     } catch (e) {
-      throw new DispatchError("orca_unavailable", `live check failed: ${(e as Error).message.slice(0, 200)}`, 503);
+      throw new DispatchError("orca_unavailable", "live check failed", 503);
     }
     const item = shown.item;
     const status = item?.status;
@@ -1337,16 +1413,26 @@ export class OrcaAdapter {
     }
   }
 
-  private answerSent(card: Card): void {
+  private answerSent(card: Card, meta?: { handling?: ResolutionHandling; payloadBytes?: number }): void {
     try {
-      this.onAnswerSent?.(card);
+      this.onAnswerSent?.(card, meta);
     } catch {
       /* A watcher never fails a send that already went out. */
     }
   }
 
   /** Live check + send + sent-guard for a card already claimed with `claim()`. Always releases it. */
-  private async deliverClaimed(card: Card, subject: string, body: string, files: readonly string[] = []): Promise<void> {
+  private async deliverClaimed(
+    card: Card,
+    subject: string,
+    body: string,
+    files: readonly string[] = [],
+  ): Promise<void> {
+    const payloadBytes = Buffer.byteLength(body, "utf8");
+    // Orca external delivery always sends `orchestration send --type handoff`, which wakes the Bot
+    // (upstream Orca CLI lacks external `--as-owner --answer-ask --no-wake`), so handling is honestly
+    // always "action_required" and chatUnread watching remains active.
+    const handling: ResolutionHandling = "action_required";
     try {
       await this.assertLive(card);
       try {
@@ -1361,13 +1447,13 @@ export class OrcaAdapter {
         if (e instanceof DispatchError && e.code === "send_unknown") {
           this.markSent(card);
           this.cards.delete(card.id);
-          this.answerSent(card);
+          this.answerSent(card, { handling, payloadBytes });
         }
         throw e;
       }
       this.markSent(card);
       this.cards.delete(card.id);
-      this.answerSent(card);
+      this.answerSent(card, { handling, payloadBytes });
     } finally {
       this.inflight.delete(card.id);
     }
@@ -1385,7 +1471,7 @@ export class OrcaAdapter {
     if (p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs confirmLive: true");
     const card = this.validate(p);
     this.claim(card);
-    let built: { subject: string; body: string };
+    let built: ReturnType<typeof buildDecisionMessage>;
     try {
       built = buildDecisionMessage(card, p, note, { attachments });
     } catch (e) {
@@ -1395,8 +1481,39 @@ export class OrcaAdapter {
     const files = attachments
       .map((a) => a.realPath)
       .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
-    await this.deliverClaimed(card, built.subject, built.body, files);
-    return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
+    let result: PlannedResult | undefined;
+    try {
+      const { plan } = built;
+      if (plan && "wakeTriggered" in plan) {
+        result = plan;
+        if (!result.wakeTriggered) await this.assertLive(card);
+      } else if (plan) {
+        // A failed handoff can be retried. A mutation with an uncertain result cannot.
+        const previous = this.undelivered.get(card.id);
+        if (previous && previous.event === card.eventId) result = previous.result;
+        else {
+          await this.assertLive(card);
+          result = await executeAction(plan, this.actionRunners, {
+            itemId: card.itemNumber, expectedVersion: loadedVersion.get(card), held: built.held,
+          });
+          if (result.actionOutcome.status === "fallback_error") this.undelivered.set(card.id, { event: card.eventId, result });
+        }
+      }
+      if (result && !result.wakeTriggered) {
+        this.restoreAction(card.id, card.eventId ?? "");
+        this.cards.delete(card.id);
+        this.inflight.delete(card.id);
+        return { ok: true, sent: true, sandbox: false, ...result, message: "Answer saved" };
+      }
+    } catch (e) {
+      this.inflight.delete(card.id);
+      throw e;
+    }
+    const outcome = result?.actionOutcome;
+    const tag = outcome?.fallbackWake ? `[自動実行フォールバック: ${outcome.actionId} / ${outcome.reasonCode}]\n` : "";
+    await this.deliverClaimed(card, built.subject, tag + built.body, files);
+    this.undelivered.delete(card.id);
+    return { ok: true, sent: true, sandbox: false, handling: "action_required", ...result, message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
   }
 
   /** LIVE "分からん": sends the hand-off and guards the card. The caller updates the lexicon. */
@@ -1416,7 +1533,7 @@ export class OrcaAdapter {
       throw e;
     }
     await this.deliverClaimed(card, msg.subject, msg.body);
-    return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へ言い直しを頼みました`, request, card };
+    return { ok: true, sent: true, sandbox: false, ...escalate(card, "escalated_clarify"), message: `bot:${card.botName} #${card.itemNumber} へ言い直しを頼みました`, request, card };
   }
 
   async dispatchComment(
@@ -1446,6 +1563,6 @@ export class OrcaAdapter {
       .map((a) => a.realPath)
       .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
     await this.deliverClaimed(card, msg.subject, msg.body, files);
-    return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へコメントを送信しました` };
+    return { ok: true, sent: true, sandbox: false, ...planComment(card, p, attachments.length > 0), message: `bot:${card.botName} #${card.itemNumber} へコメントを送信しました` };
   }
 }

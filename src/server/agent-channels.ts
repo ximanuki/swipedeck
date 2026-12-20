@@ -536,6 +536,7 @@ export class OrcaChats {
         const lastActivityAt = typeof c.lastActivityAt === "number" && Number.isFinite(c.lastActivityAt) && c.lastActivityAt > 0
           ? c.lastActivityAt
           : undefined;
+        if (lastActivityAt !== undefined) this.adapter.noteChatActivity(agent, bot.id, lastActivityAt);
         const isWorking = c.working === true || c.state === "working";
         return {
           channel: {
