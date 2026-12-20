@@ -46,6 +46,7 @@ export function cloneAgentThread(thread: AgentThread): AgentThread {
     messages: thread.messages.map(cloneMessage),
     history: thread.history.map((h) => ({ ...h })),
     ...(thread.recent ? { recent: { ...thread.recent } } : {}),
+    ...(thread.lastActiveAt !== undefined ? { lastActiveAt: thread.lastActiveAt } : {}),
     ...(thread.working !== undefined ? { working: thread.working } : {}),
     ...(thread.unavailable !== undefined ? { unavailable: thread.unavailable } : {}),
   };
