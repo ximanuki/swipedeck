@@ -5,6 +5,7 @@
 import { isValidBotName } from "../../shared/bot-name";
 import { normalizeAgentKey } from "../../shared/rail-prefs";
 import type { HistoryKind, HistoryRecord, HistorySource, MediaAsset } from "../../shared/types";
+import { historyHandling } from "../action-copy";
 import { receiptView } from "../codex-receipt";
 import { fetchHistory } from "../api";
 import { avatarImg, resolveAgentDisplayName } from "../avatars";
@@ -99,11 +100,11 @@ export function historyRow(
   kind.className = "hist-kind";
   kind.textContent = t(KIND_KEY[r.kind]);
   sum.append(kind);
-  if (r.handling === "record_only") {
+  if (r.actionOutcome || r.handling === "record_only") {
     const pill = document.createElement("span");
     pill.className = "hist-handling";
     pill.setAttribute("data-testid", "history-handling-pill");
-    pill.textContent = t(r.onSelect === "done" ? "history.handling.recordOnlyDone" : "history.handling.recordOnly");
+    pill.textContent = historyHandling(r);
     sum.append(" ", pill);
   }
   sum.append(document.createTextNode(` ${localizeHistorySummary(r.summary)}`));

@@ -86,6 +86,7 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
     summary: clipSummary(summary),
     answeredAt: r.answeredAt,
     ...(r.handling ? { handling: r.handling } : {}),
+    ...(r.actionOutcome ? { actionOutcome: r.actionOutcome, wakeTriggered: r.wakeTriggered } : {}),
     ...(r.onSelect ? { onSelect: r.onSelect } : {}),
     ...(r.readBackAt !== undefined ? { readBackAt: r.readBackAt } : {}),
     ...(safeAttachments.length ? { attachments: safeAttachments } : {}),
@@ -124,7 +125,7 @@ export class InboxProvider implements QueueProvider {
     return { bots: this.box().bots() };
   }
 
-  decide(p: DecisionPayload, attachments?: readonly ResolvedChatAttachment[]): DispatchResult {
+  decide(p: DecisionPayload, attachments?: readonly ResolvedChatAttachment[]): DispatchResult | Promise<DispatchResult> {
     return this.box().decide(p, attachments);
   }
 

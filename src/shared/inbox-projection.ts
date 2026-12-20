@@ -35,6 +35,8 @@ export const INBOX_PROJECTABLE_FIELDS = [
   "reason",
   "appliedDefault",
   "handling",
+  "actionOutcome",
+  "wakeTriggered",
   "onSelect",
   "readBackAt",
   "answeredAt",

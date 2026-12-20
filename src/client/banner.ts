@@ -87,7 +87,7 @@ export function showMessage(
   tone: BannerTone = "info",
   autoClearMs = 0,
   action?: BannerAction,
-  opts?: { receipt?: boolean },
+  opts?: { receipt?: boolean; handoff?: boolean },
 ): void {
   const arenaMsg = $("arenaMsg");
   if (msgTimer) {
@@ -96,6 +96,7 @@ export function showMessage(
   }
   arenaMsg.hidden = !text;
   arenaMsg.toggleAttribute("data-receipt", !!text && opts?.receipt === true);
+  arenaMsg.toggleAttribute("data-handoff", !!text && opts?.handoff === true);
   place(arenaMsg);
   // One span for the text: over a sheet the banner is a flex box, which would make each bracket its own item.
   const body = document.createElement("span");

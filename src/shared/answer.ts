@@ -18,7 +18,12 @@ export const HOLD_MS = 650;
 
 /** An irreversible choice (戻せない with a reason): it is only sent after a hold. */
 export function needsHold(c: ChoiceOption | null | undefined): boolean {
-  return !!c && c.plain?.reversible === "no" && !!c.plain.why;
+  return !!c && (c.irreversible === true || (c.plain?.reversible === "no" && !!c.plain.why));
+}
+
+/** A handoff does not run the automatic operation. An independently declared risk still needs a hold. */
+export function needsAnswerHold(c: ChoiceOption | null | undefined, handoff: boolean): boolean {
+  return needsHold(c) && (!handoff || !c?.irreversible || !!c.plain?.why);
 }
 
 /** True for a per-question free-comment answer (「コメントで答える」). */
@@ -51,7 +56,7 @@ export function replyOptionsOf(card: Card, q: number): ChoiceOption[] {
 export function multiChoice(set: readonly ChoiceOption[]): ChoiceOption {
   const hard = set.filter(needsHold);
   const out: ChoiceOption = { kind: "reply", label: set.map((c) => c.label).join(", "), replyIndex: null };
-  if (hard.length) out.plain = { reversible: "no", why: hard.map((c) => `${c.label}: ${c.plain!.why}`).join(" / ") };
+  if (hard.length) out.plain = { reversible: "no", why: hard.map((c) => c.plain?.why ? `${c.label}: ${c.plain.why}` : c.label).join(" / ") };
   return out;
 }
 

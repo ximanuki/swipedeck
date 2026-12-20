@@ -1,9 +1,10 @@
 // Pure card / message helpers shared by every provider (Orca adapter, generic HTTP inbox).
 // No I/O: the Orca CLI bridge and the inbox both build cards and owner-answer messages here.
 
+import { planAction } from "./actions";
 import { wikiHint } from "./wiki";
 import { askToCardParts, type RawAsk } from "./ask";
-import { attachmentOnlyCommentText, checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
+import { attachmentOnlyCommentText, checkPickShape, needsAnswerHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
 import { attachmentView, formatAttachmentBytes, type ChatAttachment } from "../shared/agent-chat";
 import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext, ResolutionHandling } from "../shared/types";
@@ -477,7 +478,7 @@ export function buildDecisionMessage(
   p: DecisionPayload,
   note: string,
   opts: MessageAudience & DecisionAttachmentOptions = {},
-): BuiltDecision & { answers: ResolvedAnswer[] } {
+): BuiltDecision & { answers: ResolvedAnswer[]; plan?: ReturnType<typeof planAction> } {
   let picks: AnswerPick[];
   if (p.answers === undefined) {
     const dir = p.direction as Direction;
@@ -489,13 +490,15 @@ export function buildDecisionMessage(
   }
   const r = resolvePicks(card, picks);
   if (!r.ok) throw new DispatchError(r.code, r.message);
-  const held = r.answers.some((a) => needsHold(a.choice));
+  const plan = planAction(card, r.answers, p, !!opts.attachments?.length);
+  const handoff = !!plan && "actionOutcome" in plan && plan.wakeTriggered;
+  const held = r.answers.some(a => (a.multi ?? [a.choice]).some(c => needsAnswerHold(c, handoff)));
   if (held && p.confirmIrreversible !== true) {
     throw new DispatchError("hold_required", "an irreversible choice needs 押さえて確定 (confirmIrreversible: true)");
   }
   const via = viaFor(picks);
   const msg = formatAnswerMessage(card, r.answers, via, note, { held, ...opts });
-  return { kind: "send", ...msg, via, held, answers: r.answers };
+  return { kind: "send", ...msg, via, held, answers: r.answers, ...(plan ? { plan } : {}) };
 }
 
 /** Validates everything that does not need the card. Returns the trimmed note. */

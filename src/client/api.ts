@@ -162,6 +162,7 @@ export const apiPut = <T = unknown>(path: string, body: unknown, opts: PostOptio
 // Typed endpoints
 // ---------------------------------------------------------------------------
 export interface DispatchResponse {
+  actionOutcome?: import("../shared/types").ActionOutcome;
   awaitingReceipt?: boolean;
   ok?: boolean;
   message?: string;

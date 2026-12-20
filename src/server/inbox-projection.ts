@@ -188,6 +188,10 @@ function resolveField(ask: InboxAskView, field: InboxProjectableField, compact: 
         : r.appliedDefault;
     case "handling":
       return r ? (r.handling ?? "action_required") : undefined;
+    case "actionOutcome":
+      return r?.actionOutcome && compact ? compactOutcome(r.actionOutcome) : r?.actionOutcome;
+    case "wakeTriggered":
+      return r?.wakeTriggered;
     case "onSelect":
       return r?.onSelect;
     case "readBackAt":
@@ -199,6 +203,10 @@ function resolveField(ask: InboxAskView, field: InboxProjectableField, compact: 
     case "answerSummary":
       return compactSummary(ask);
   }
+}
+
+function compactOutcome({ durationMs: _duration, ...outcome }: import("../shared/types").ActionOutcome) {
+  return outcome;
 }
 
 /**
@@ -216,7 +224,7 @@ export function projectInboxAsk(
     const compact = view === "minimal";
     const out: Record<string, unknown> = {};
     for (const f of fields) {
-      const v = resolveField(ask, f, compact);
+      const v = resolveField(ask, f, compact || (view === "standard" && f === "actionOutcome"));
       if (v !== undefined) out[f] = v;
     }
     return out;
@@ -241,7 +249,9 @@ export function projectInboxAsk(
       ...(typeof ask.renotifiedAt === "number" ? { renotifiedAt: ask.renotifiedAt } : {}),
       ...(ask.priority ? { priority: ask.priority } : {}),
       ...(ask.idempotencyKey ? { idempotencyKey: ask.idempotencyKey } : {}),
-      resolution: ask.resolution,
+      resolution: ask.resolution?.actionOutcome
+        ? { ...ask.resolution, actionOutcome: compactOutcome(ask.resolution.actionOutcome) }
+        : ask.resolution,
     };
   }
 
@@ -274,6 +284,7 @@ export function projectInboxAsk(
       : {}),
     note: r.note ?? null,
     handling: r.handling ?? "action_required",
+    ...(r.actionOutcome ? { actionOutcome: compactOutcome(r.actionOutcome) } : {}),
     ...(r.onSelect ? { onSelect: r.onSelect } : {}),
     ...(r.held ? { held: true } : {}),
     ...(r.reason ? { reason: r.reason } : {}),

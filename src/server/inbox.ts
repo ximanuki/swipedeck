@@ -11,7 +11,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clipCode, CODE_BLOCKS_MAX, CODE_LABEL_MAX, CODE_LANG_RE, composeDetail, hasStructuredFields, normalizeReversible, parseLayers, parsePlainOption, plainForOption, type RawAsk, type RawAskOption, type RawAskQuestion } from "./ask";
+import { cleanActionOutcome, validateAskKeys } from "./action-input";
+import { escalate, executeAction, runBounded, type ActionResult, type ActionRunners } from "./actions";
+import type { ActionOutcome, WhitelistedAction } from "../shared/types";
+import { optionAction, stripControlDirectives, clipCode, CODE_BLOCKS_MAX, CODE_LABEL_MAX, CODE_LANG_RE, composeDetail, hasStructuredFields, normalizeReversible, parseLayers, parsePlainOption, plainForOption, type RawAsk, type RawAskOption, type RawAskQuestion } from "./ask";
 import {
   applyAskToCard,
   buildDecisionMessage,
@@ -191,6 +194,8 @@ export interface InboxResolution {
   appliedDefault?: InboxAppliedDefault;
   /** Whether the agent needs to wake for this resolution ("action_required") or only record it ("record_only"). */
   handling?: ResolutionHandling;
+  actionOutcome?: ActionOutcome;
+  wakeTriggered?: boolean;
   /** Set to "done" when settled as record_only via options carrying onSelect: "done". */
   onSelect?: OptionOnSelect;
   /** Epoch ms when the agent read back this settled resolution (null until read). */
@@ -242,12 +247,15 @@ interface StoredAsk {
   createdAt: number;
   updatedAt: number;
   resolution?: InboxResolution;
+  /** Crash recovery. Save the answer before invoking a side effect and never auto-retry it. */
+  actionPending?: InboxResolution;
   /** Bounded snapshot captured when the owner settled this ask (Item #372). */
   snapshot?: HistoryCardSnapshot;
 }
 
 /** A structured answer option as API callers see it. */
 export interface InboxOptionView extends CompareFields {
+  action?: WhitelistedAction;
   label: string;
   detail?: string;
   effect?: string;
@@ -291,7 +299,7 @@ export interface InboxAskView {
 export type InboxChange =
   | { type: "ask_created"; askId: string; cardId: string; agent: string; itemNumber: number; title: string; priority?: InboxPriority }
   | { type: "ask_renotify"; askId: string; cardId: string; agent: string; itemNumber: number; title: string; priority?: InboxPriority }
-  | { type: "ask_resolved"; askId: string; cardId: string; agent: string; itemNumber: number; title: string; status: Exclude<InboxStatus, "pending">; reason?: "expired"; handling?: ResolutionHandling };
+  | { type: "ask_resolved"; askId: string; cardId: string; agent: string; itemNumber: number; title: string; status: Exclude<InboxStatus, "pending">; reason?: "expired"; handling?: ResolutionHandling; actionOutcome?: ActionOutcome };
 
 export interface InboxWaitResult {
   ok: true;
@@ -302,6 +310,7 @@ export interface InboxWaitResult {
 export type InboxRegister = (path: string, name: string) => { id: string; mime: string; size: number } | null;
 
 export interface GenericInboxOptions {
+  actionRunners?: ActionRunners;
   /** JSON store path; null = memory only. Default: SWIPEDECK_INBOX_STORE, then <data dir>/inbox.json. */
   storePath?: string | null;
   /** Registers a local media path (MediaRegistry.register: checkMediaPath policy). */
@@ -396,6 +405,20 @@ function checkOptions(v: unknown, field: string): RawAskOption[] {
     if (typeof label !== "string" || !label.trim()) throw bad(`${field}[${i}].label must be a non-empty string`);
     if (detail !== undefined && detail !== null && typeof detail !== "string") throw bad(`${field}[${i}].detail must be a string`);
     const out: RawAskOption = { label: label.trim(), ...(typeof detail === "string" && detail.trim() ? { detail: detail.trim() } : {}) };
+    try {
+      const action = optionAction({ detail: out.detail, action: r.action as WhitelistedAction | undefined }, true);
+      if (action) {
+        out.action = action;
+        if (out.detail && /action:/i.test(out.detail)) {
+          const parsed = parsePlainOption(out.detail);
+          if (parsed.onSelect) out.onSelect = parsed.onSelect;
+          if (parsed.wake) out.wake = parsed.wake;
+          const clean = stripControlDirectives(out.detail);
+          if (clean) out.detail = clean;
+          else delete out.detail;
+        }
+      }
+    } catch { throw bad(`${field}[${i}].action is invalid`); }
     for (const k of OPTION_TEXT_FIELDS) {
       const val = r[k];
       if (val === undefined || val === null) continue;
@@ -670,6 +693,8 @@ function optionText(o: RawAskOption): string {
  */
 export function optionReversibility(o: RawAskOption | undefined): Reversible {
   if (!o) return "unknown";
+  // Deadline defaults must never stand in for explicit approval of a side effect.
+  if (o.action && o.action.id !== "record_only") return "no";
   const parsed = parsePlainOption(o.detail).reversible;
   const declared = normalizeReversible(o.reversible);
   if (parsed === "no" || declared === "no") return "no";
@@ -857,6 +882,7 @@ export interface NormalizedAsk {
 /** Validates `POST /api/inbox/asks`. Throws DispatchError(400) with a field-level message. */
 export function normalizeAskInput(raw: unknown, defaultAgent = DEFAULT_AGENT_NAME, now: number = Date.now()): NormalizedAsk {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("body must be a JSON object");
+  try { validateAskKeys(raw); } catch { throw bad("Invalid or unsupported option action"); }
   let incoming;
   try { incoming = fromErabo(raw as Record<string, unknown>); }
   catch (err) { throw bad(err instanceof Error ? err.message : "Invalid Erabo chapter"); }
@@ -1053,6 +1079,7 @@ function optionView(o: RawAskOption): InboxOptionView {
   const rev = normalizeReversible(o.reversible);
   if (rev) out.reversible = rev;
   if (o.why) out.why = o.why;
+  if (o.action) out.action = structuredClone(o.action);
   if (o.wake) out.wake = o.wake;
   if (o.onSelect) out.onSelect = o.onSelect;
   return out;
@@ -1080,6 +1107,8 @@ function sanitizeLoadedResolution(raw: unknown): InboxResolution | undefined {
     answers: rawAnswers,
     comment: rawComment,
     handling: rawHandling,
+    actionOutcome: rawAction,
+    wakeTriggered: _wake,
     onSelect: rawOnSelect,
     readBackAt: rawReadBackAt,
     ...rest
@@ -1087,6 +1116,11 @@ function sanitizeLoadedResolution(raw: unknown): InboxResolution | undefined {
   const out: Record<string, unknown> = { ...rest };
   if (typeof rawHandling === "string" && (RESOLUTION_HANDLINGS as readonly string[]).includes(rawHandling)) {
     out.handling = rawHandling as ResolutionHandling;
+  }
+  const outcome = cleanActionOutcome(rawAction);
+  if (outcome) {
+    out.actionOutcome = outcome;
+    out.wakeTriggered = outcome.status !== "executed";
   }
   if (typeof rawOnSelect === "string" && (OPTION_ON_SELECT_VALUES as readonly string[]).includes(rawOnSelect)) {
     out.onSelect = rawOnSelect as OptionOnSelect;
@@ -1154,10 +1188,12 @@ export class GenericInbox {
   private sweepFailureBackoffMs = 0;
   private sweepBackoffUntil = 0;
   private sweeping = false;
+  private readonly actionRunners: ActionRunners;
 
   constructor(opts: GenericInboxOptions) {
     this.storePath = resolveInboxStorePath(opts.storePath);
     this.register = opts.register;
+    this.actionRunners = opts.actionRunners ?? { orca: args => runBounded([process.env.SWIPEDECK_ORCA_BIN || "orca", ...args], 20_000) };
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? Date.now;
     this.sweepBackoffBaseMs =
@@ -1189,7 +1225,7 @@ export class GenericInbox {
     if (this.storeReadOnly) return;
     let earliest = Number.POSITIVE_INFINITY;
     for (const a of this.asks.values()) {
-      const due = a.status === "pending" ? defaultDueAt(a) : undefined;
+      const due = a.status === "pending" && !a.actionPending ? defaultDueAt(a) : undefined;
       if (due !== undefined && due < earliest) earliest = due;
     }
     if (!Number.isFinite(earliest)) return;
@@ -1224,7 +1260,7 @@ export class GenericInbox {
     if (this.sweepBackoffUntil > now) return 0;
     const expired: StoredAsk[] = [];
     for (const a of this.asks.values()) {
-      const due = a.status === "pending" ? defaultDueAt(a) : undefined;
+      const due = a.status === "pending" && !a.actionPending ? defaultDueAt(a) : undefined;
       if (due !== undefined && now >= due) expired.push(a);
     }
     if (expired.length === 0) {
@@ -1415,6 +1451,16 @@ export class GenericInbox {
         snapshot: sanitizeSnapshot(rec.snapshot),
         gateNotice: Array.isArray(rec.gateNotice) ? GATE_RULES.filter((r) => rec.gateNotice!.includes(r)) : undefined,
       };
+      if (fixed.status === "pending" && fixed.actionPending) {
+        // The process stopped after reserving this ask. Report uncertainty, never execute twice.
+        const saved = sanitizeLoadedResolution(fixed.actionPending);
+        if (saved?.actionOutcome && saved.status === "answered") {
+          fixed.status = "answered";
+          fixed.resolution = saved;
+          fixed.updatedAt = saved.answeredAt;
+        } else fixed.status = "cancelled";
+      }
+      delete fixed.actionPending;
       this.asks.set(fixed.id, fixed);
       maxItem = Math.max(maxItem, fixed.itemNumber);
     }
@@ -1768,6 +1814,7 @@ export class GenericInbox {
   cancel(id: string, opts: { reason?: "expired" } = {}): InboxAskView | null {
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
     if (!rec) return null;
+    if (rec.actionPending) throw new DispatchError("already_sending", "the owner is answering this ask", 409);
     if (rec.status === "pending") {
       const now = this.now();
       this.settle(
@@ -1804,7 +1851,7 @@ export class GenericInbox {
       throw e;
     }
     if (storedOnTimeout(rec) && !this.sweeping) this.armExpiryTimer();
-    this.emit({ type: "ask_resolved", askId: rec.id, cardId: `${CARD_PREFIX}${rec.id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title, status: resolution.status, ...(resolution.reason ? { reason: resolution.reason } : {}), ...(resolution.handling === "record_only" ? { handling: "record_only" as const } : {}) });
+    this.emit({ type: "ask_resolved", askId: rec.id, cardId: `${CARD_PREFIX}${rec.id}`, agent: rec.agent, itemNumber: rec.itemNumber, title: rec.title, status: resolution.status, ...(resolution.reason ? { reason: resolution.reason } : {}), ...(resolution.handling && resolution.handling !== "action_required" ? { handling: resolution.handling } : {}), ...(resolution.actionOutcome ? { actionOutcome: resolution.actionOutcome } : {}) });
     const ws = this.waiters.get(rec.id);
     if (ws) {
       this.waiters.delete(rec.id);
@@ -1829,6 +1876,7 @@ export class GenericInbox {
     const rec = ID_RE.test(id) ? this.asks.get(id) : undefined;
     if (!rec) throw new DispatchError("unknown_card", "card is not in the current queue; refresh first", 409);
     if (rec.status !== "pending") throw expiredRejection(rec) ?? new DispatchError("already_resolved", "this ask was already answered or withdrawn; refresh first", 409);
+    if (rec.actionPending) throw new DispatchError("already_sending", "the owner is answering this ask", 409);
     if (p.botName !== rec.agent || p.itemNumber !== rec.itemNumber) throw new DispatchError("unknown_card", "card does not match the agent / item number; refresh first", 409);
     let built = this.cards.get(rec.id);
     if (!built) {
@@ -1842,7 +1890,7 @@ export class GenericInbox {
     if (p.mode !== "live" || p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs mode: \"live\" and confirmLive: true");
   }
 
-  decide(p: DecisionPayload, attachments: readonly ResolvedChatAttachment[] = []): DispatchResult {
+  decide(p: DecisionPayload, attachments: readonly ResolvedChatAttachment[] = []): DispatchResult | Promise<DispatchResult> {
     const note = checkDecisionShape(p);
     GenericInbox.confirmLive(p);
     const { rec, card } = this.pendingFor(p);
@@ -1859,7 +1907,8 @@ export class GenericInbox {
     const snapshot = buildDecisionSnapshot(card, p, browserAttachments);
     // Safety guard: any note, per-question comment, or attachment forces action_required even if option has wake: "none".
     const { handling, onSelectDone } = resolveDecisionHandling(built.answers, note);
-    this.settle(rec, {
+    const { plan } = built;
+    const resolution: InboxResolution = {
       status: "answered",
       summary: built.body.trim(),
       answers: built.answers.map(({ q, choice, comment, attachmentIds, multi, multiBy }): InboxAnswer => {
@@ -1892,11 +1941,31 @@ export class GenericInbox {
       note: note || null,
       held: built.held,
       via: built.via,
-      handling,
-      ...(onSelectDone ? { onSelect: "done" as const } : {}),
+      handling: plan ? "action_required" : handling,
+      ...(!plan && onSelectDone ? { onSelect: "done" as const } : {}),
       readBackAt: null,
       answeredAt: this.now(),
-    }, snapshot);
+    };
+    if (plan) {
+      const commit = (result: ActionResult): DispatchResult => {
+        this.settle(rec, { ...resolution, ...result, answeredAt: this.now() }, snapshot);
+        return { ok: true, sent: true, sandbox: false, message: "Answer saved", ...result };
+      };
+      if ("actionOutcome" in plan) return commit(plan);
+      this.assertWritable();
+      // Claim synchronously before any await. Expiry, cancellation and double taps respect this marker.
+      rec.actionPending = { ...resolution, wakeTriggered: true, actionOutcome: {
+        actionId: plan.id, status: "fallback_error", reasonCode: "action_unconfirmed", fallbackWake: true, durationMs: 0,
+      } };
+      try { this.persist(); } catch (e) { delete rec.actionPending; throw e; }
+      return executeAction(plan, this.actionRunners, { held: built.held }).then(result => {
+        const reservation = rec.actionPending;
+        delete rec.actionPending;
+        try { return commit(result); }
+        catch (e) { rec.actionPending = reservation; throw e; }
+      });
+    }
+    this.settle(rec, resolution, snapshot);
     if (handling === "record_only") {
       return {
         ok: true,
@@ -1919,16 +1988,18 @@ export class GenericInbox {
     const msg = formatClarifyMessage(card, request, { audience: "agent" });
     const snapshot = buildClarifySnapshot(card, p, request);
     const ja = REASON_JA[request.reason];
+    const action = escalate(card, "escalated_clarify");
     this.settle(rec, {
       status: "clarify",
       summary: msg.body.trim(),
       clarify: { reason: request.reason, reasonText: ja.title, request: ja.ask, unknownTerms: request.unknownTerms, note: request.note || null },
       note: request.note || null,
       handling: "action_required",
+      ...action,
       readBackAt: null,
       answeredAt: this.now(),
     }, snapshot);
-    return { result: { ok: true, sent: true, sandbox: false, handling: "action_required", message: `${rec.agent} #${rec.itemNumber} へ言い直しを頼みました` }, request, card };
+    return { result: { ok: true, sent: true, sandbox: false, handling: "action_required", ...action, message: `${rec.agent} #${rec.itemNumber} へ言い直しを頼みました` }, request, card };
   }
 
   comment(p: CommentPayload, attachments: readonly ResolvedChatAttachment[] = []): DispatchResult {
@@ -1945,6 +2016,7 @@ export class GenericInbox {
       attachmentBaseUrl: "/api/inbox/attachments",
     });
     const snapshot = buildCommentSnapshot(card, p, browserAttachments);
+    const action = escalate(card, attachments.length || p.attachmentIds?.length || (p as { attachments?: unknown[] }).attachments?.length ? "escalated_attachment" : "escalated_comment");
     this.settle(rec, {
       status: "comment",
       summary: msg.body.trim(),
@@ -1956,10 +2028,11 @@ export class GenericInbox {
       },
       note: text.trim() || null,
       handling: "action_required",
+      ...action,
       readBackAt: null,
       answeredAt: this.now(),
     }, snapshot);
-    return { ok: true, sent: true, sandbox: false, handling: "action_required", message: `${rec.agent} #${rec.itemNumber} へコメントを返しました` };
+    return { ok: true, sent: true, sandbox: false, handling: "action_required", ...action, message: `${rec.agent} #${rec.itemNumber} へコメントを返しました` };
   }
 
   // ---- long-poll -----------------------------------------------------------
