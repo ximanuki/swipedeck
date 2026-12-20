@@ -52,6 +52,7 @@ import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexicon
 import { GenericInbox, INBOX_LIST_STATUSES, parseInboxListLimit, parseWaitTimeout, type InboxAskView, type InboxListStatus, type NormalizedAsk } from "./inbox";
 import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-projection";
 import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
+import { conciseListText } from "../mcp/protocol";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
@@ -1568,7 +1569,8 @@ export function createApp(opts: AppOptions = {}): App {
           if (exactAsk) agentActivity.touch(exactAsk.agent);
           else if (rawAsks.length === 0 && isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
         }
-        const payloadText = JSON.stringify({ ok: true, asks });
+        const listText = url.searchParams.get("includeListText") === "1" ? conciseListText(rawAsks) : undefined;
+        const payloadText = JSON.stringify({ ok: true, asks, listText });
         const responseBytes = Buffer.byteLength(payloadText, "utf8");
         const pollAgent = trimmedAgent || rawAsks[0]?.agent || "Agent";
         metrics.recordInboxPoll({

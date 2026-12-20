@@ -128,6 +128,54 @@ async function mcpCall(app: ReturnType<typeof createApp>, method: string, params
   return { status: res.status, text, bytes: Buffer.byteLength(text, "utf8"), json: JSON.parse(text) };
 }
 
+async function checkListViews(
+  app: ReturnType<typeof createApp>, session: string, id: string, status: "answered" | "comment",
+  handling: string, files: Array<{ id: string; name: string }> = [],
+) {
+  const field = status === "answered" ? "answers" : "comment";
+  const call = async (view?: string, fields?: string[]) => {
+    const { json } = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { session, status: "all", view, fields } });
+    expect(json.result.structuredContent.asks).toHaveLength(1);
+    const text = json.result.content[0].text;
+    expect(text).toContain(id);
+    expect(text).toContain(status);
+    expect(text).toContain(handling);
+    expect(text).not.toContain("(chips)");
+    if (fields || view === "minimal" || view === "standard") expect(text).not.toContain("?");
+    if (files.length) expect(text).toContain(`${files.length} attachment`);
+    for (const file of files) {
+      expect(text).toContain(file.name);
+      expect(text).toContain(`/api/inbox/attachments/${file.id}`);
+    }
+    return json.result;
+  };
+  const httpBytes: number[] = [];
+  const mcpBytes: number[] = [];
+  const raw = app.inbox!.get(id)!;
+  await call();
+  for (const view of ["minimal", "standard", "full"]) {
+    const http = await inboxReq(app, "GET", `/api/inbox/asks?status=all&session=${session}&view=${view}`);
+    expect(http.json.asks).toHaveLength(1);
+    httpBytes.push(http.bytes);
+    const result = await call(view);
+    mcpBytes.push(Buffer.byteLength(JSON.stringify(result)));
+    const row = result.structuredContent.asks[0];
+    expect(row.askId).toBe(id);
+    if (view === "full") expect(row).toMatchObject(http.json.asks[0]);
+    else expect(row[field]).toEqual(http.json.asks[0][field] ?? http.json.asks[0].resolution[field]);
+    const selected = await call(view, [field]);
+    const httpFields = await inboxReq(app, "GET", `/api/inbox/asks?status=all&session=${session}&view=${view}&fields=${field}`);
+    expect(selected.structuredContent.asks).toEqual(httpFields.json.asks);
+    expect(Object.keys(selected.structuredContent.asks[0])).toEqual([field]);
+  }
+  expect((await call(undefined, [field])).structuredContent.asks).toEqual([{ [field]: raw.resolution![field] }]);
+  expect((await call(undefined, ["title"])).structuredContent.asks).toEqual([{ title: raw.title }]);
+  for (const sizes of [httpBytes, mcpBytes]) {
+    expect(sizes[0]!).toBeLessThan(sizes[1]!);
+    expect(sizes[1]!).toBeLessThan(sizes[2]!);
+  }
+}
+
 const RICH_ASK = {
   agent: "ReleaseBot",
   session: "release-v2.4",
@@ -783,6 +831,7 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
 
     // L3 P2-2: Agent-scoped list with fields=id,status (no resolution data) must NOT stamp readBackAt
     await inboxReq(app, "GET", "/api/inbox/asks?status=answered&agent=BetaAgent&fields=id,status");
+    await mcpCall(app, "tools/call", { name: "list_asks", arguments: { agent: "BetaAgent", fields: ["status"] } });
     expect(app.inbox!.get(cr2.json.id)!.resolution!.readBackAt).toBeNull();
 
     // Read Ask 2 via get_answer -> readBackRate = 1/2 = 0.5 (cancelled Ask 4 NOT in denominator!)
@@ -997,6 +1046,7 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
     const seqCreated = await inboxReq(app, "POST", "/api/inbox/asks", {
       agent: "MediaBot",
       title: "Multi-question attachment projection check",
+      session: "triple",
       context: "Long context explaining deployment options and migration details for wire size ordering.",
       questions: [
         {
@@ -1013,6 +1063,7 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
             { label: "Dark", detail: "変わること: Dark theme ／ よい点: Calm ／ 戻せる", reversible: true },
           ],
         },
+        { prompt: "Question 3 view?", options: [{ label: "Grid" }, { label: "List" }] },
       ],
     });
     expect(seqCreated.status).toBe(201);
@@ -1025,6 +1076,7 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
       answers: [
         { q: 0, comment: "See attached screenshot", attachmentIds: [att1.id] },
         { q: 1, comment: "", attachmentIds: [att2.id] },
+        { q: 2, dir: "right" },
       ],
       mode: "live",
       confirmLive: true,
@@ -1035,7 +1087,7 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
     // HTTP ?view=minimal and ?view=minimal&fields=answers preserve attachments with /api/inbox/attachments/<id> URLs
     const seqHttpMin = await inboxReq(app, "GET", `/api/inbox/asks/${seqId}?view=minimal`);
     expect(seqHttpMin.status).toBe(200);
-    expect(seqHttpMin.json.ask.answers).toHaveLength(2);
+    expect(seqHttpMin.json.ask.answers).toHaveLength(3);
     expect(seqHttpMin.json.ask.answers[0].attachments?.[0]?.url).toBe(`/api/inbox/attachments/${att1.id}`);
     expect(seqHttpMin.json.ask.answers[1].attachments?.[0]?.url).toBe(`/api/inbox/attachments/${att2.id}`);
 
@@ -1067,6 +1119,7 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
     const cmtCreated = await inboxReq(app, "POST", "/api/inbox/asks", {
       agent: "MediaBot",
       title: "Attachment-only top-level comment check",
+      session: "image",
       question: "Proceed with release?",
       options: [
         { label: "Approve", wake: "none", onSelect: "done", reversible: true },
@@ -1111,13 +1164,29 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
     expect(cmtMcpFields.json.result.content[0].text).not.toContain("(chips)");
     expect(cmtMcpFields.json.result.content[0].text).toContain(`/api/inbox/attachments/${att3.id}`);
 
-    const listMin = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { agent: "MediaBot", status: "all", view: "minimal" } });
-    const listAsks = listMin.json.result.structuredContent.asks as Array<Record<string, any>>;
-    const listedSeq = listAsks.find((a) => a.askId === seqId)!;
-    const listedCmt = listAsks.find((a) => a.askId === cmtId)!;
-    expect(listedSeq.answers[1].attachments[0].url).toBe(`/api/inbox/attachments/${att2.id}`);
-    expect(listedCmt.comment.attachments[0].url).toBe(`/api/inbox/attachments/${att3.id}`);
+    await checkListViews(app, "triple", seqId, "answered", "action_required", [att1, att2]);
+    await checkListViews(app, "image", cmtId, "comment", "action_required", [att3]);
   });
+
+  for (const session of ["text", "single", "record_only"]) {
+    test(`list_asks preserves context and strictly orders HTTP and MCP bytes for ${session}`, async () => {
+      const { app, dir } = makeApp();
+      cleanupDirs.push(dir);
+      const created = await inboxReq(app, "POST", "/api/inbox/asks", {
+        agent: "ListBot", title: "Review", session,
+        options: [{ label: "OK", wake: session === "record_only" ? "none" : "default" }, { label: "Hold" }],
+      });
+      expect(created.status).toBe(201);
+      const { id, itemNumber } = created.json;
+      const comment = session === "text";
+      const settled = await browserPost(app, comment ? "/api/comment" : "/api/decide", {
+        cardId: `inbox:${id}`, botName: "ListBot", itemNumber, mode: "live", confirmLive: true,
+        ...(comment ? { text: "確認お願いします", chips: [] } : { direction: "right" }),
+      });
+      expect(settled.status).toBe(200);
+      await checkListViews(app, session, id, comment ? "comment" : "answered", session === "record_only" ? "record_only" : "action_required");
+    });
+  }
 
   test("F-R4-03: MetricsStore.summarize and GET /api/inbox/metrics normalize agent filter via normalizeAgentKey", async () => {
     const dir = makeTmpDir("swipedeck-u13-metrics-norm-");

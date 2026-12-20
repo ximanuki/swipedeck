@@ -819,15 +819,20 @@ function conciseProjectedText(ask: Record<string, unknown>, fallbackId: string):
   return `${ref} ${status}${handling}`;
 }
 
-function conciseListText(asks: Array<Record<string, unknown>>): string {
-  if (asks.length === 0) return "SWIPEDECK asks (0): none";
-  const preview = asks.slice(0, 5).map((a) => {
-    const ref = typeof a.itemNumber === "number" ? `#${a.itemNumber}` : String(a.askId ?? a.id ?? "?");
-    const st = typeof a.status === "string" ? a.status : "";
-    return st ? `${ref} ${st}` : ref;
-  });
-  const more = asks.length > 5 ? `, +${asks.length - 5} more` : "";
-  return `SWIPEDECK asks (${asks.length}): ${preview.join(", ")}${more}`;
+function listResolutionText(resolution: AskView["resolution"]): string {
+  if (!resolution) return "";
+  const files = formatConciseAttachments([
+    ...(resolution.answers ?? []).flatMap((a) => a.attachments ?? []),
+    ...(resolution.comment?.attachments ?? []),
+  ]);
+  return ` [${resolution.handling ?? "action_required"}]${files ? `: ${files}` : ""}`;
+}
+
+/** Format before field selection so text-only callers retain identity and file references. */
+export function conciseListText(asks: readonly AskView[]): string {
+  if (!asks.length) return "SWIPEDECK asks (0): none";
+  const lines = asks.map(({ id, status, resolution }) => `${id} ${status}${listResolutionText(resolution)}`);
+  return `SWIPEDECK asks (${asks.length}): ${lines.join("\n")}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1249,31 +1254,32 @@ export function createMcpHandler(cfg: McpConfig) {
         if (agent) params.set("agent", agent);
         if (view) params.set("view", view);
         if (fields?.length) params.set("fields", fields.join(","));
+        // Keep fields on the HTTP request: metadata-only polls must not mark resolutions read.
+        if (compactMode) params.set("includeListText", "1");
         const res = await http("GET", `/api/inbox/asks?${params.toString()}`, undefined, signal);
+        const rows = Array.isArray(res.asks) ? res.asks : [];
         if (compactMode) {
-          const rawAsks = Array.isArray(res.asks) ? (res.asks as Array<Record<string, unknown>>) : [];
-          const items = fields?.length
-            ? rawAsks
-            : rawAsks.map((a) => {
-                const { id: rawId, ...rest } = a;
-                return { ...(typeof rawId === "string" ? { askId: rawId } : {}), ...rest };
-              });
-          return toolResult({ count: items.length, asks: items }, conciseListText(items));
+          const items = fields?.length ? rows : rows.map(({ id, ...rest }) => ({ askId: id, ...rest }));
+          // Older HTTP servers may omit the optional pre-projection text.
+          const text = typeof res.listText === "string" ? res.listText : `SWIPEDECK asks (${items.length}): ${JSON.stringify(items)}`;
+          return toolResult({ count: items.length, asks: items }, text);
         }
-        const rawAsks = Array.isArray(res.asks) ? (res.asks as AskView[]) : [];
+        const rawAsks = rows as AskView[];
         if (view === "standard") {
-          const items = rawAsks.map((a) => ({
-            askId: a.id,
-            itemNumber: a.itemNumber,
-            title: a.title,
-            status: a.status,
-            agent: a.agent,
-            ...(a.resolution?.answeredAt !== undefined ? { answeredAt: a.resolution.answeredAt } : {}),
-            ...(a.resolution?.handling ? { handling: a.resolution.handling } : {}),
-            ...(a.resolution?.onSelect ? { onSelect: a.resolution.onSelect } : {}),
-            ...(answerSummaryFor(a) ? { answerSummary: answerSummaryFor(a) } : {}),
-          }));
-          return toolResult({ count: items.length, asks: items }, conciseListText(items));
+          const items = rawAsks.map((a) => {
+            const { summary, status, ...details } = a.resolution ?? {};
+            return {
+              askId: a.id,
+              itemNumber: a.itemNumber,
+              title: a.title,
+              status: a.status,
+              agent: a.agent,
+              createdAt: a.createdAt,
+              ...details,
+              ...(a.resolution ? { handling: a.resolution.handling ?? "action_required", answerSummary: answerSummaryFor(a) } : {}),
+            };
+          });
+          return toolResult({ count: items.length, asks: items }, conciseListText(rawAsks));
         }
         const items = rawAsks.map((a) => ({
           askId: a.id,
@@ -1293,23 +1299,19 @@ export function createMcpHandler(cfg: McpConfig) {
           ...(a.resolution && a.resolution.readBackAt !== undefined ? { readBackAt: a.resolution.readBackAt } : {}),
           answerSummary: answerSummaryFor(a),
         }));
+        const filters = { status, ...(session ? { session } : {}), ...(agent ? { agent } : {}), limit };
+        if (view === "full") {
+          const asks = rawAsks.map((ask, i) => ({ ...items[i], ...ask }));
+          return toolResult({ count: asks.length, filters, asks }, conciseListText(rawAsks), false, { includeJsonInText: true });
+        }
         const lines = [`SWIPEDECK asks (${items.length} item(s), newest first; status=${status}${session ? `, session~="${session}"` : ""}${agent ? `, agent~="${agent}"` : ""}).`];
-        for (const it of items) {
+        for (const [i, it] of items.entries()) {
           const meta = [it.status, it.agent, it.session ? `session:${it.session}` : ""].filter(Boolean).join(" · ");
-          lines.push(`- #${it.itemNumber} [${meta}] "${it.title}" (askId ${it.askId})${it.answerSummary ? ` — ${it.answerSummary}` : ""}`);
+          lines.push(`- #${it.itemNumber} [${meta}] "${it.title}" (askId ${it.askId})${listResolutionText(rawAsks[i]!.resolution)}${it.answerSummary ? ` — ${it.answerSummary}` : ""}`);
         }
         if (!items.length) lines.push("(no matching asks)");
         else lines.push(`Call get_answer({ askId, waitSeconds: ${advertisedCapS} }) to wait for or inspect any ask in full.`);
-        return toolResult(
-          {
-            count: items.length,
-            filters: { status, ...(session ? { session } : {}), ...(agent ? { agent } : {}), limit },
-            asks: items,
-          },
-          lines.join("\n"),
-          false,
-          { includeJsonInText: view === "full" },
-        );
+        return toolResult({ count: items.length, filters, asks: items }, lines.join("\n"));
       }
       case "cancel_ask": {
         const id = askIdArg(args);
