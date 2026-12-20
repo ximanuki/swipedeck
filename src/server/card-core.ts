@@ -4,7 +4,7 @@
 import { wikiHint } from "./wiki";
 import { askToCardParts, type RawAsk } from "./ask";
 import { attachmentOnlyCommentText, checkPickShape, needsHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
-import type { ChatAttachment } from "../shared/agent-chat";
+import { attachmentView, formatAttachmentBytes, type ChatAttachment } from "../shared/agent-chat";
 import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext } from "../shared/types";
 import { CLARIFY_REASONS, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
@@ -12,33 +12,19 @@ import type { ResolvedChatAttachment } from "./chat-attachments";
 
 export { attachmentOnlyCommentText };
 
-function formatAttBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) {
-    const kb = bytes / 1024;
-    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function publicAttView(item: ResolvedChatAttachment, baseUrl: string): ChatAttachment {
-  return {
-    id: item.id,
-    name: item.name,
-    mime: item.mime,
-    kind: item.kind,
-    size: item.size,
-    url: `${baseUrl}/${item.id}`,
-  };
-}
-
 function wireAttBlock(resolved: readonly ResolvedChatAttachment[]): string {
   if (!resolved.length) return "";
   const lines = resolved.map((a) => {
     const loc = a.realPath ?? `attachment:${a.id}${a.ext}`;
-    return `- ${a.name} (${a.mime}, ${formatAttBytes(a.size)}): ${loc}`;
+    return `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${loc}`;
   });
+  return `[添付ファイル]\n${lines.join("\n")}`;
+}
+
+/** Path-free attachment list for Orca per-question handoff bodies (files are delivered via `--file` argv). */
+function pathFreeAttBlock(resolved: readonly ResolvedChatAttachment[]): string {
+  if (!resolved.length) return "";
+  const lines = resolved.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)})`);
   return `[添付ファイル]\n${lines.join("\n")}`;
 }
 
@@ -407,8 +393,8 @@ export function formatAnswerMessage(
       if (stepAtts.length > 0) {
         const block =
           opts.audience === "agent"
-            ? `[添付ファイル]\n${stepAtts.map((att) => `- ${att.name} (${att.mime}, ${formatAttBytes(att.size)}): ${baseUrl}/${att.id}`).join("\n")}`
-            : wireAttBlock(stepAtts);
+            ? `[添付ファイル]\n${stepAtts.map((att) => `- ${att.name} (${att.mime}, ${formatAttachmentBytes(att.size)}): ${baseUrl}/${att.id}`).join("\n")}`
+            : pathFreeAttBlock(stepAtts);
         for (const bl of block.split("\n")) lines.push(`   ${bl}`);
       }
       continue;
@@ -436,7 +422,7 @@ export function formatAnswerMessage(
       answers: answers.map((a) => {
         if (a.comment !== undefined) {
           const stepAtts = attachmentsFor(a);
-          const publicAtts = stepAtts.length ? stepAtts.map((x) => publicAttView(x, baseUrl)) : undefined;
+          const publicAtts = stepAtts.length ? stepAtts.map((x) => attachmentView(x, baseUrl)) : undefined;
           return {
             q: a.q,
             option: null,
@@ -591,7 +577,7 @@ export function formatCommentMessage(
   else if (!chips.length && attachments.length > 0) lines.push("", attachmentOnlyCommentText(attachments.length));
   if (attachments.length > 0) {
     if (opts.audience === "agent") {
-      const safeLines = attachments.map((a) => `- ${a.name} (${a.mime}, ${formatAttBytes(a.size)}): ${baseUrl}/${a.id}`);
+      const safeLines = attachments.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${baseUrl}/${a.id}`);
       lines.push("", `[添付ファイル]\n${safeLines.join("\n")}`);
     } else {
       lines.push("", wireAttBlock(attachments));

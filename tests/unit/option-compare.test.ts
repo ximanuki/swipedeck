@@ -684,6 +684,46 @@ describe("compare table moved from card surface to 原文 sheet", () => {
       pros: "安心",
     });
 
+    // L3 F-01: unclosed bracket on line 1 must never pair across newline or suppress 戻せない hold markers on line 2.
+    expect(
+      parsePlainOption("変わること: 本番DB移行（仮\nよい点: 高速） ／ 悪い点: ダウンタイムあり ／ 戻せない（旧テーブルを削除するため）"),
+    ).toEqual({
+      reversible: "no",
+      change: "本番DB移行（仮",
+      pros: "高速）",
+      cons: "ダウンタイムあり",
+      why: "旧テーブルを削除するため",
+    });
+    expect(parsePlainOption("変わること: A案 (暫定\n1) よい点: 速い ／ 悪い点: 遅い")).toEqual({
+      reversible: "unknown",
+      change: "A案 (暫定",
+      effect: "1) よい点: 速い",
+      cons: "遅い",
+    });
+
+    // L3 F-03: ideographic space \u3000 around ／ and / + 【】 / [] / ［］ balanced brackets.
+    expect(parsePlainOption("変わること: 設定更新／\u3000よい点: 高速 ／\u3000手間: なし")).toEqual({
+      reversible: "unknown",
+      change: "設定更新",
+      pros: "高速",
+      effort: "なし",
+    });
+    expect(parsePlainOption("変わること: 設定【手間: なし／よい点: 速い】を反映 ／ 手間: 5 分")).toEqual({
+      reversible: "unknown",
+      change: "設定【手間: なし／よい点: 速い】を反映",
+      effort: "5 分",
+    });
+    expect(parsePlainOption("Change: update [change: A / pros: B] / Effort: 5 min")).toEqual({
+      reversible: "unknown",
+      change: "update [change: A / pros: B]",
+      effort: "5 min",
+    });
+    expect(parsePlainOption("変わること: 表記［よい点: A／悪い点: B］を維持 ／ よい点: 正確")).toEqual({
+      reversible: "unknown",
+      change: "表記［よい点: A／悪い点: B］を維持",
+      pros: "正確",
+    });
+
     // Full 4-question Item #489 sequence card rendered in 原文: zero truncated cells, zero leaked 起きる: fragments,
     // and saved per-question comment + attachments show cleanly below ul.or-opts.
     const seq4 = cardFor([

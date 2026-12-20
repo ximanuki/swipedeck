@@ -24,14 +24,18 @@ import {
 } from "node:fs";
 import { extname, join } from "node:path";
 import {
+  attachmentView,
   CHAT_ATTACH_ID_RE,
   CHAT_ATTACH_IMAGE_MAX_BYTES,
   CHAT_ATTACH_MAX_COUNT,
   CHAT_ATTACH_PDF_MAX_BYTES,
   CHAT_ATTACH_TEXT_MAX_BYTES,
+  formatAttachmentBytes,
   type ChatAttachment,
   type ChatAttachmentKind,
 } from "../shared/agent-chat";
+
+export { attachmentView, formatAttachmentBytes };
 import { DispatchError } from "./card-core";
 import { writeFileAtomic } from "./inbox";
 import type { PdfRenderer } from "./pdf-render";
@@ -174,7 +178,7 @@ export function sanitizeAttachmentName(rawName: string, fallbackExt: string): st
     .split(/[\\/]/)
     .pop() ?? "";
   const cleaned = leaf
-    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
     .replace(/\s+/g, " ")
     .replace(/^\.+/, "")
     .trim();
@@ -183,17 +187,6 @@ export function sanitizeAttachmentName(rawName: string, fallbackExt: string): st
   const ext = extname(cleaned).slice(0, 12);
   const stem = cleaned.slice(0, Math.max(1, 120 - ext.length));
   return `${stem}${ext}`;
-}
-
-/** Formats byte counts into a concise, human-readable label. */
-export function formatAttachmentBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) {
-    const kb = bytes / 1024;
-    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** Validates file extension, declared MIME, size limit, and magic bytes / strict UTF-8 content. */
@@ -307,23 +300,12 @@ export function sameAttachmentIds(prev: readonly ChatAttachment[] | undefined, i
   return existing.length === ids.length && existing.every((v, i) => v === ids[i]);
 }
 
-/** Public view of an attachment returned to the browser. Never contains filesystem paths. */
-export function attachmentView(
-  item: Pick<StoredChatAttachment, "id" | "name" | "mime" | "kind" | "size">,
-  baseUrl = "/api/agent/attachment",
-): ChatAttachment {
-  return {
-    id: item.id,
-    name: item.name,
-    mime: item.mime,
-    kind: item.kind,
-    size: item.size,
-    url: `${baseUrl}/${item.id}`,
-  };
-}
-
 /** Validates and sanitizes an untrusted attachment metadata array (e.g. from persisted JSON). Never keeps paths. */
-export function sanitizeAttachmentList(raw: unknown, maxCount = CHAT_ATTACH_MAX_COUNT): ChatAttachment[] {
+export function sanitizeAttachmentList(
+  raw: unknown,
+  maxCount = CHAT_ATTACH_MAX_COUNT,
+  rewriteBaseUrl?: "/api/comment/attachment" | "/api/inbox/attachments" | "/api/agent/attachment",
+): ChatAttachment[] {
   if (!Array.isArray(raw)) return [];
   const limit = Math.max(0, Math.floor(maxCount));
   const out: ChatAttachment[] = [];
@@ -339,12 +321,15 @@ export function sanitizeAttachmentList(raw: unknown, maxCount = CHAT_ATTACH_MAX_
     if (typeof r.size !== "number" || !Number.isInteger(r.size) || r.size <= 0) continue;
     const allowedAgentUrl = `/api/agent/attachment/${r.id}`;
     const allowedCommentUrl = `/api/comment/attachment/${r.id}`;
+    const allowedInboxUrl = `/api/inbox/attachments/${r.id}`;
     const url =
-      r.url === allowedCommentUrl
-        ? allowedCommentUrl
-        : r.url === allowedAgentUrl || r.url === undefined
-          ? allowedAgentUrl
-          : null;
+      r.url === allowedInboxUrl
+        ? allowedInboxUrl
+        : r.url === allowedCommentUrl
+          ? allowedCommentUrl
+          : r.url === allowedAgentUrl || r.url === undefined
+            ? allowedAgentUrl
+            : null;
     if (!url) continue;
     seen.add(r.id);
     out.push({
@@ -353,7 +338,7 @@ export function sanitizeAttachmentList(raw: unknown, maxCount = CHAT_ATTACH_MAX_
       mime: r.mime,
       kind: r.kind,
       size: r.size,
-      url,
+      url: rewriteBaseUrl ? `${rewriteBaseUrl}/${r.id}` : url,
     });
   }
   return out;
@@ -724,8 +709,13 @@ function attachmentFailureResponse(reason: AttachmentResolveFailure): Response {
   }
 }
 
-/** Serves `GET/HEAD /api/agent/attachment/:id` with strict non-executing headers. */
-export function serveChatAttachment(id: string, req: Request, store: AttachmentResolver): Response {
+/** Serves `GET/HEAD /api/agent/attachment/:id` (or comment / inbox attachment) with strict non-executing headers. */
+export function serveChatAttachment(
+  id: string,
+  req: Request,
+  store: AttachmentResolver,
+  opts: { cacheControl?: string } = {},
+): Response {
   let resolved: ResolvedChatAttachment;
   if (store.resolveDetailed) {
     const result = store.resolveDetailed(id);
@@ -742,7 +732,7 @@ export function serveChatAttachment(id: string, req: Request, store: AttachmentR
   const headers: Record<string, string> = {
     "Content-Type": isText ? "text/plain; charset=utf-8" : resolved.mime,
     "Accept-Ranges": "bytes",
-    "Cache-Control": "private, max-age=600",
+    "Cache-Control": opts.cacheControl ?? "private, max-age=600",
     "Content-Security-Policy": isPdf
       ? "default-src 'none'; object-src 'self'; frame-ancestors 'none'"
       : "default-src 'none'; sandbox",

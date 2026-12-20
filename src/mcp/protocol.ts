@@ -613,7 +613,12 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
         if (a.via === "comment" || a.kind === "comment") {
           lines.push(`- ${a.prompt} → [free comment] ${a.comment || a.label}`);
           if (a.attachments?.length) {
-            const files = a.attachments.map((att) => `${att.name} (${att.mime}, ${att.size} bytes, ${att.url})`).join("; ");
+            const files = a.attachments
+              .map((att) => {
+                const url = att.url?.startsWith("/api/inbox/attachments/") ? att.url : `/api/inbox/attachments/${att.id}`;
+                return `${att.name} (${att.mime}, ${att.size} bytes, ${url})`;
+              })
+              .join("; ");
             lines.push(`  Attachments: ${files}`);
           }
         }
@@ -644,7 +649,15 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
     case "comment": {
       const qc = r?.comment?.questionContext;
       const about = qc && qc.total > 1 ? `About question ${qc.index + 1}/${qc.total}${qc.prompt ? ` "${qc.prompt}"` : ""}.\n` : "";
-      return `${head}: the owner replied with a comment instead of choosing.\n${about}${r?.comment?.chips.length ? `Quick instructions: ${r.comment.chips.join(" / ")}\n` : ""}${r?.comment?.text ?? ""}`.trim();
+      const attLine = r?.comment?.attachments?.length
+        ? `\nAttachments: ${r.comment.attachments
+            .map((att) => {
+              const url = att.url?.startsWith("/api/inbox/attachments/") ? att.url : `/api/inbox/attachments/${att.id}`;
+              return `${att.name} (${att.mime}, ${att.size} bytes, ${url})`;
+            })
+            .join("; ")}`
+        : "";
+      return `${head}: the owner replied with a comment instead of choosing.\n${about}${r?.comment?.chips.length ? `Quick instructions: ${r.comment.chips.join(" / ")}\n` : ""}${r?.comment?.text ?? ""}${attLine}`.trim();
     }
     case "cancelled":
       if (r?.reason === "expired") {

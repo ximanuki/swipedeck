@@ -4,12 +4,13 @@
 // Synthetic data only (Planner #102, Storyteller #155).
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkPickShape, choiceForPick, resolvePicks, viaFor } from "../../src/shared/answer";
 import type { AnswerPick, Card } from "../../src/shared/types";
 import { buildDecisionMessage, checkComment, formatCommentMessage, resolveQuestionContext } from "../../src/server/card-core";
+import { sanitizeAttachmentName } from "../../src/server/chat-attachments";
 import { GenericInbox } from "../../src/server/inbox";
 import { OrcaAdapter, type Runner } from "../../src/server/orca-adapter";
 import { readableFor, structuredFor, answerSummaryFor } from "../../src/mcp/protocol";
@@ -581,6 +582,9 @@ describe("Item #501: per-question comment attachments (validation, Orca, Inbox/M
       expect(orcaSends[0]!.body).toContain("q1-shot.png");
       expect(orcaSends[0]!.body).toContain("2. 告知はどこで出しますか？ → [コメント] 添付ファイル 1 件を送信しました");
       expect(orcaSends[0]!.body).toContain("q2-note.txt");
+      // L4 P1-1: Orca --body-file must contain ZERO local filesystem paths (files arrive via --file argv)
+      expect(orcaSends[0]!.body).not.toContain(dir);
+      expect(orcaSends[0]!.body).not.toContain("chat-attachments");
       const trailer = JSON.parse(orcaSends[0]!.body.trim().split("\n").pop()!.replace(/^swipedeck: /, ""));
       expect(trailer.answers[0].attachments).toEqual([expect.objectContaining({ id: attImg.id, url: `/api/comment/attachment/${attImg.id}` })]);
       expect(trailer.answers[1].attachments).toEqual([expect.objectContaining({ id: attTxt.id, url: `/api/comment/attachment/${attTxt.id}` })]);
@@ -620,23 +624,41 @@ describe("Item #501: per-question comment attachments (validation, Orca, Inbox/M
       const view = (got.ask ?? got) as AskView;
       expect(JSON.stringify(view)).not.toContain(dir);
       expect(view.resolution!.answers![0]!.attachments).toEqual([
-        expect.objectContaining({ id: attImg2.id, name: "inbox-q1.png", url: `/api/comment/attachment/${attImg2.id}` }),
+        expect.objectContaining({ id: attImg2.id, name: "inbox-q1.png", url: `/api/inbox/attachments/${attImg2.id}` }),
       ]);
-      expect(readableFor(view)).toContain("Attachments: inbox-q1.png");
-      expect(inboxHistoryRecord(view as never)!.attachments).toHaveLength(1);
+      expect(readableFor(view)).toContain(`Attachments: inbox-q1.png (image/png, ${PNG_BYTES.byteLength} bytes, /api/inbox/attachments/${attImg2.id})`);
+      expect(inboxHistoryRecord(view as never)!.attachments).toEqual([
+        expect.objectContaining({ id: attImg2.id, url: `/api/comment/attachment/${attImg2.id}` }),
+      ]);
 
-      // Agent can fetch attachment via Bearer-authenticated /api/inbox/attachments/:id
+      // Agent route enforces Bearer auth (401 on missing/wrong) and returns Cache-Control: no-store
+      const noAuthFetch = await app.fetch(new Request(`${ORIGIN}/api/inbox/attachments/${attImg2.id}`, { headers: { host: HOST } }));
+      expect(noAuthFetch.status).toBe(401);
+      const badBearerFetch = await app.fetch(
+        new Request(`${ORIGIN}/api/inbox/attachments/${attImg2.id}`, {
+          headers: { host: HOST, authorization: "Bearer invalid-token" },
+        }),
+      );
+      expect(badBearerFetch.status).toBe(401);
       const agentFetch = await inboxReq("GET", `/api/inbox/attachments/${attImg2.id}`);
       expect(agentFetch.status).toBe(200);
       expect(agentFetch.headers.get("content-type")).toBe("image/png");
+      expect(agentFetch.headers.get("cache-control")).toBe("no-store");
 
-      // Reloading from disk preserves sanitized per-question attachments
+      // Reloading from disk preserves sanitized per-question attachments with Bearer agent URL
       const reloaded = makeAppInstance();
       const reloadedAsk = (await (await reloaded.fetch(
         new Request(`${ORIGIN}/api/inbox/asks/${created.id}`, { headers: { host: HOST, authorization: `Bearer ${INBOX_TOKEN}` } }),
       )).json()) as { ask?: AskView } & AskView;
       const rView = (reloadedAsk.ask ?? reloadedAsk) as AskView;
-      expect(rView.resolution!.answers![0]!.attachments?.[0]?.id).toBe(attImg2.id);
+      expect(rView.resolution!.answers![0]!.attachments?.[0]).toEqual(
+        expect.objectContaining({ id: attImg2.id, url: `/api/inbox/attachments/${attImg2.id}` }),
+      );
+      // Browser History Detail for inbox ask keeps /api/comment/attachment/<id>
+      const inboxHistDetail = (await (await reloaded.fetch(
+        new Request(`${ORIGIN}/api/history/inbox:${created.id}`, { headers: { host: HOST } }),
+      )).json()) as { snapshot: { questions: Array<{ attachments?: Array<{ id: string; url: string }> }> } };
+      expect(inboxHistDetail.snapshot.questions[0]!.attachments?.[0]?.url).toBe(`/api/comment/attachment/${attImg2.id}`);
 
       // History detail client renderer renders per-question attachments cleanly without duplicating top-level block
       const dom = installMiniDom({ language: "ja-JP" });
@@ -665,6 +687,199 @@ describe("Item #501: per-question comment attachments (validation, Orca, Inbox/M
       } finally {
         dom.restore();
       }
+      // L2 P2-3: EN locale localizes comment/attachment summaries with zero raw Japanese leak
+      const enDom = installMiniDom({ language: "en-US" });
+      const { resetLocaleForTests } = await import("../../src/client/i18n");
+      resetLocaleForTests();
+      try {
+        const { localizeHistorySummary, renderHistoryDetailBody } = await import("../../src/client/history-detail");
+        const { historyRow } = await import("../../src/client/sheets/history");
+        expect(localizeHistorySummary("[コメント] Please check (添付3件) / [コメント] 添付ファイル 1 件を送信しました")).toBe(
+          "[Comment] Please check (3 attached) / [Comment] Sent 1 attachment(s)",
+        );
+        const rec = {
+          id: orcaHist.id,
+          cardId: "orca:Planner:102",
+          source: "orca" as const,
+          agent: "Planner",
+          itemNumber: 102,
+          title: "Harbor Notes v2",
+          kind: "decide" as const,
+          summary: "[コメント] Ship v2 (添付2件) / [コメント] 添付ファイル 1 件を送信しました",
+          answeredAt: Date.now(),
+        };
+        const rowEl = historyRow(rec);
+        expect(rowEl.textContent).toContain("[Comment] Ship v2 (2 attached)");
+        expect(rowEl.textContent).toContain("[Comment] Sent 1 attachment(s)");
+        expect(rowEl.textContent).not.toContain("[コメント]");
+        expect(rowEl.textContent).not.toContain("添付ファイル");
+        const detailEl = document.createElement("div");
+        renderHistoryDetailBody(detailEl, {
+          record: rec,
+          status: "ready",
+          detailSource: "snapshot",
+          snapshot: {
+            questions: [
+              { ask: "Q1?", answer: "[コメント] Ship v2 (添付2件)" },
+              { ask: "Q2?", answer: "[コメント] 添付ファイル 1 件を送信しました" },
+            ],
+          },
+        });
+        expect(detailEl.textContent).not.toContain("[コメント]");
+        expect(detailEl.textContent).not.toContain("(添付");
+        expect(detailEl.textContent).not.toContain("添付ファイル");
+        expect(detailEl.textContent).toContain("[Comment] Ship v2 (2 attached)");
+        expect(detailEl.textContent).toContain("[Comment] Sent 1 attachment(s)");
+      } finally {
+        resetLocaleForTests();
+        enDom.restore();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("L3 F-02 + F-04 + L3 F-05: inbox.json load strips non-array answers & falsy attachments, MAX_ANSWERS precedes resolve, bidi/C1 names stripped, comment readableFor includes Bearer URL", async () => {
+    // L3 F-04: Unicode bidi overrides and C1 controls are stripped from attachment filenames
+    expect(sanitizeAttachmentName("evil\u202Egpj\u2066\u0085\u009F\u200F.png", ".png")).toBe("evilgpj.png");
+
+    // L3 F-05: MCP readableFor case "comment" prints Bearer /api/inbox/attachments/<id>
+    const attId = "b".repeat(32);
+    const commentText = readableFor({
+      id: "ask1",
+      cardId: "inbox:ask1",
+      itemNumber: 7,
+      agent: "Planner",
+      title: "Review",
+      status: "comment",
+      resolution: {
+        status: "comment",
+        summary: "see file",
+        comment: {
+          text: "see file",
+          chips: [],
+          attachments: [{ id: attId, name: "wire.png", mime: "image/png", kind: "image", size: 512, url: `/api/comment/attachment/${attId}` }],
+        },
+        answeredAt: 1,
+      },
+    } as AskView);
+    expect(commentText).toContain(`Attachments: wire.png (image/png, 512 bytes, /api/inbox/attachments/${attId})`);
+
+    // L3 F-02: GenericInbox.load() strips corrupted non-array answers, primitive entries, and falsy attachments
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "sd-f02-")));
+    try {
+      const storePath = join(dir, "inbox.json");
+      const idBadAns = "a".repeat(24);
+      const idFalsyAtt = "b".repeat(24);
+      writeFileSync(
+        storePath,
+        JSON.stringify({
+          version: 1,
+          nextItemNumber: 3,
+          asks: [
+            {
+              id: idBadAns,
+              itemNumber: 1,
+              agent: "Planner",
+              title: "Corrupted answers",
+              context: "",
+              doneMeans: "",
+              questions: Q,
+              media: [],
+              links: [],
+              status: "answered",
+              createdAt: 1,
+              updatedAt: 2,
+              resolution: { status: "answered", summary: "ok", answers: "not-an-array", answeredAt: 2 },
+            },
+            {
+              id: idFalsyAtt,
+              itemNumber: 2,
+              agent: "Planner",
+              title: "Falsy attachments",
+              context: "",
+              doneMeans: "",
+              questions: Q,
+              media: [],
+              links: [],
+              status: "answered",
+              createdAt: 3,
+              updatedAt: 4,
+              resolution: {
+                status: "answered",
+                summary: "ok",
+                answers: [
+                  null,
+                  42,
+                  { q: 0, prompt: "Q1?", option: null, label: "hi", kind: "comment", via: "comment", comment: "hi", attachments: false },
+                  { q: 1, prompt: "Q2?", option: null, label: "yo", kind: "comment", via: "comment", comment: "yo", attachments: null },
+                ],
+                comment: { text: "c", chips: [], attachments: 0 },
+                answeredAt: 4,
+              },
+            },
+          ],
+        }),
+      );
+      const app = createApp({
+        publicDir: resolve(import.meta.dir, "../../public"),
+        mediaPolicy: buildMediaPolicy({ roots: [dir] }),
+        allowedHosts: buildAllowedHosts(""),
+        token: "t".repeat(43),
+        inboxToken: INBOX_TOKEN,
+        inboxStorePath: storePath,
+        historyStorePath: null,
+        chatAttachmentsDir: join(dir, "chat-attachments"),
+        providers: "inbox",
+        liveEnabled: true,
+        lexiconPath: join(dir, "LEXICON.md"),
+        botAvatars: new BotAvatars({ botsDir: join(dir, "nb"), assetsDir: join(dir, "na") }),
+        log: () => {},
+      });
+
+      // Neither /api/history nor /api/history/inbox:<id> crashes with 500
+      const histRes = await app.fetch(new Request(`${ORIGIN}/api/history?limit=10`, { headers: { host: HOST } }));
+      expect(histRes.status).toBe(200);
+      const detBad = await app.fetch(new Request(`${ORIGIN}/api/history/inbox:${idBadAns}`, { headers: { host: HOST } }));
+      expect(detBad.status).toBe(200);
+      const detFalsy = await app.fetch(new Request(`${ORIGIN}/api/history/inbox:${idFalsyAtt}`, { headers: { host: HOST } }));
+      expect(detFalsy.status).toBe(200);
+
+      const askBad = (await (await app.fetch(
+        new Request(`${ORIGIN}/api/inbox/asks/${idBadAns}`, { headers: { host: HOST, authorization: `Bearer ${INBOX_TOKEN}` } }),
+      )).json()) as { ask: { resolution: Record<string, unknown> } };
+      expect("answers" in askBad.ask.resolution).toBe(false);
+
+      const askFalsy = (await (await app.fetch(
+        new Request(`${ORIGIN}/api/inbox/asks/${idFalsyAtt}`, { headers: { host: HOST, authorization: `Bearer ${INBOX_TOKEN}` } }),
+      )).json()) as { ask: { resolution: { answers: Array<Record<string, unknown>>; comment: Record<string, unknown> } } };
+      expect(askFalsy.ask.resolution.answers).toHaveLength(2);
+      expect("attachments" in askFalsy.ask.resolution.answers[0]!).toBe(false);
+      expect("attachments" in askFalsy.ask.resolution.answers[1]!).toBe(false);
+      expect("attachments" in askFalsy.ask.resolution.comment).toBe(false);
+
+      // L3 F-04: > MAX_ANSWERS rejected with 400 bad_answers before touching attachment resolution
+      const created = (await (await app.fetch(
+        new Request(`${ORIGIN}/api/inbox/asks`, {
+          method: "POST",
+          headers: { host: HOST, authorization: `Bearer ${INBOX_TOKEN}`, "content-type": "application/json" },
+          body: JSON.stringify({ agent: "Planner", title: "MaxAnswers", questions: Q }),
+        }),
+      )).json()) as { cardId: string; itemNumber: number };
+      const tooManyAnswers = Array.from({ length: 12 }, (_, i) => ({
+        q: i,
+        comment: "x",
+        attachmentIds: [String(i).padStart(32, "0")],
+      }));
+      const rej = await app.fetch(
+        new Request(`${ORIGIN}/api/decide`, {
+          method: "POST",
+          headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", "x-swipedeck-token": app.token },
+          body: JSON.stringify({ cardId: created.cardId, botName: "Planner", itemNumber: created.itemNumber, mode: "live", confirmLive: true, answers: tooManyAnswers }),
+        }),
+      );
+      expect(rej.status).toBe(400);
+      expect(((await rej.json()) as { code: string }).code).toBe("bad_answers");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

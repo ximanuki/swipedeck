@@ -337,6 +337,28 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     expect(attachMetrics.tapHighlight === "rgba(0, 0, 0, 0)", `transparent tap highlight expected: ${attachMetrics.tapHighlight}`);
     expect(attachMetrics.overflowX <= 1, `0px overflow in answer drawer: ${attachMetrics.overflowX}`);
 
+    // L2 P1-1: empty JA placeholder in answer mode must fit cleanly on 1 line with zero vertical clipping at 412px & 390px
+    const placeholderCheck412 = await page.evaluate(() => {
+      const inp = document.getElementById("commentInput") as HTMLTextAreaElement;
+      return { placeholder: inp.placeholder, scrollH: inp.scrollHeight, clientH: inp.clientHeight };
+    });
+    expect(
+      placeholderCheck412.scrollH <= placeholderCheck412.clientH + 1,
+      `412px empty answer textarea must not vertically clip placeholder: ${JSON.stringify(placeholderCheck412)}`,
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sleep(100);
+    const placeholderCheck390 = await page.evaluate(() => {
+      const inp = document.getElementById("commentInput") as HTMLTextAreaElement;
+      return { placeholder: inp.placeholder, scrollH: inp.scrollHeight, clientH: inp.clientHeight };
+    });
+    expect(
+      placeholderCheck390.scrollH <= placeholderCheck390.clientH + 1,
+      `390px empty answer textarea must not vertically clip placeholder: ${JSON.stringify(placeholderCheck390)}`,
+    );
+    await page.setViewportSize(PHONE);
+    await sleep(100);
+
     // Unsupported SVG shows inline error (no alert)
     await page.locator('[data-testid="comment-attach-input"]').setInputFiles(badSvgPath);
     await page.locator('[data-testid="comment-attach-status"]:not([hidden])').waitFor({ timeout: 5_000 });
@@ -386,14 +408,21 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     await page.locator("#origClose").click();
     await page.locator("#origBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
 
-    // Check 8-Bit & Terminal retro 0px corners on card attachment preview & drawer
+    // Check 8-Bit & Terminal retro 0px corners on card attachment preview, badges & drawer (L2 P2-1)
     for (const retro of ["eight", "terminal"] as const) {
       await page.evaluate((d) => {
         document.documentElement.dataset.design = d;
       }, retro);
       await sleep(80);
-      const rThumb = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".oc-att-thumb")!).borderTopLeftRadius));
-      expect(rThumb === 0, `${retro}: .oc-att-thumb must have 0px border-radius (got ${rThumb})`);
+      const radii = await page.evaluate(() => ({
+        thumb: parseFloat(getComputedStyle(document.querySelector(".oc-att-thumb")!).borderTopLeftRadius),
+        badge: parseFloat(getComputedStyle(document.querySelector(".oc-badge")!).borderTopLeftRadius),
+        attBadge: parseFloat(getComputedStyle(document.querySelector(".oc-att-badge")!).borderTopLeftRadius),
+      }));
+      expect(
+        radii.thumb === 0 && radii.badge === 0 && radii.attBadge === 0,
+        `${retro}: .oc-att-thumb/.oc-badge/.oc-att-badge must have 0px border-radius (got ${JSON.stringify(radii)})`,
+      );
     }
     await page.evaluate(() => { delete document.documentElement.dataset.design; });
     await setMode(page, "dark");
@@ -410,7 +439,17 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     await page.locator('[data-testid="comment-send-btn"]').click();
     await page.locator("#drawerBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
     await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("3 / 4"));
-    expect(((await page.textContent('[data-testid="seq-done-1"]')) ?? "").includes("添付ファイル 1 件"), "Q2 attachment-only shown in seq-done-1");
+    expect(((await page.textContent('[data-testid="seq-done-1"]')) ?? "").includes("添付で回答"), "Q2 attachment-only shown with concise badge in seq-done-1");
+
+    // L2 P2-2: go back to Q2 and confirm attachment-only renders single concise badge + thumbnail with no redundant preview line
+    await page.locator('[data-act="back"]').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("2 / 4"));
+    expect((await page.locator('[data-testid="opt-comment-badge"]').count()) === 0, "Q2 attachment-only omits redundant コメント入力済み badge");
+    expect((await page.locator('[data-testid="opt-comment-preview"]').count()) === 0, "Q2 attachment-only omits redundant preview body line");
+    expect(((await page.textContent('[data-testid="opt-comment-attach-badge"]')) ?? "").includes("添付で回答"), "Q2 attachment-only shows concise 添付で回答 badge");
+    expect((await page.locator('[data-testid="opt-comment-attachments"] img').count()) === 1, "Q2 attachment-only shows thumbnail");
+    await page.locator('[data-testid="card-confirm-btn"]').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("3 / 4"));
 
     // Q3 & Q4 options
     await page.locator('[data-testid="card-confirm-btn"]').click();
@@ -422,6 +461,7 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     expect(orcaSends.length === 1, `expected 1 Orca send, got ${orcaSends.length}`);
     expect(orcaSends[0]!.files.length === 2, `expected 2 --file args on Orca send, got ${orcaSends[0]!.files.length}`);
     expect(orcaSends[0]!.body.includes("q1-mockup.png") && orcaSends[0]!.body.includes("q2-only.png"), "Orca body includes both filenames");
+    expect(!orcaSends[0]!.body.includes(tmp) && !orcaSends[0]!.body.includes("chat-attachments"), "L4 P1-1: Orca --body-file must not leak raw local filesystem paths");
 
     // Open History Detail and verify per-question attachments render
     await page.locator('[data-testid="qz-history-btn"]').click();
@@ -432,6 +472,36 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     expect((await page.locator('[data-testid="history-detail-attachments"]').count()) === 0, "History detail avoids duplicate top-level attachment block");
     await page.locator('[data-testid="history-detail-q-attachments-0"]').scrollIntoViewIfNeeded();
     await shot(page, "412-dark-history-detail-seq-attach.png");
+
+    // L2 P2-3: EN locale History List & History Detail must have ZERO Japanese [コメント] / (添付 / 添付ファイル leak
+    await page.evaluate(() => localStorage.setItem("swipedeck.lang", "en"));
+    await page.reload({ waitUntil: "load" });
+    await page.waitForFunction(() => document.body.dataset.ready === "1");
+    await page.locator('[data-testid="qz-history-btn"]').click();
+    await page.locator("#historyBackdrop:not([hidden])").waitFor({ timeout: 5_000 });
+    await page.locator("#historyList button").first().waitFor({ timeout: 5_000 });
+    const enListText = (await page.textContent("#historyList")) ?? "";
+    expect(
+      enListText.includes("[Comment]") &&
+        enListText.includes("(1 attached)") &&
+        enListText.includes("Sent 1 attachment(s)") &&
+        !enListText.includes("[コメント]") &&
+        !enListText.includes("(添付") &&
+        !enListText.includes("添付ファイル"),
+      `L2 P2-3: EN History List leaked Japanese markers: ${enListText}`,
+    );
+    await page.locator("#historyList button").first().click();
+    await page.locator('[data-testid="history-detail-q-attachments-0"]').waitFor({ timeout: 5_000 });
+    const enDetailText = (await page.textContent("#historyDetailBody")) ?? "";
+    expect(
+      enDetailText.includes("[Comment]") &&
+        enDetailText.includes("(1 attached)") &&
+        enDetailText.includes("Sent 1 attachment(s)") &&
+        !enDetailText.includes("[コメント]") &&
+        !enDetailText.includes("(添付") &&
+        !enDetailText.includes("添付ファイル"),
+      `L2 P2-3: EN History Detail leaked Japanese markers: ${enDetailText}`,
+    );
     expect(pageErrors.length === 0, `mobile page errors: ${pageErrors.join("; ")}`);
     await mobCtx.close();
     console.log("  ✓ Part 2 mobile 412px: Orca per-question comment attachments + History Detail verified");
@@ -529,9 +599,19 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     }
     expect(resolvedAsk !== null, "Inbox ask did not settle");
     expect(resolvedAsk.resolution.answers[0].attachments?.length === 1, `Inbox Q1 attachment missing: ${JSON.stringify(resolvedAsk.resolution.answers[0])}`);
-    const attId = resolvedAsk.resolution.answers[0].attachments[0].id as string;
-    const fetchedAtt = await fetch(`${base}/api/inbox/attachments/${attId}`, { headers: { authorization: `Bearer ${TOKEN}` } });
-    expect(fetchedAtt.status === 200 && fetchedAtt.headers.get("content-type") === "image/png", `Bearer fetch failed: ${fetchedAtt.status}`);
+    const att = resolvedAsk.resolution.answers[0].attachments[0] as { id: string; url: string };
+    expect(att.url === `/api/inbox/attachments/${att.id}`, `L4 P1-2: Inbox answer attachment URL must use Bearer /api/inbox/attachments/<id>, got ${att.url}`);
+    const unauthAtt = await fetch(`${base}${att.url}`);
+    expect(unauthAtt.status === 401, `L4 P1-2: unauthenticated ${att.url} must return 401, got ${unauthAtt.status}`);
+    const wrongBearerAtt = await fetch(`${base}${att.url}`, { headers: { authorization: "Bearer wrong-token" } });
+    expect(wrongBearerAtt.status === 401, `L4 P1-2: wrong Bearer ${att.url} must return 401, got ${wrongBearerAtt.status}`);
+    const fetchedAtt = await fetch(`${base}${att.url}`, { headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(
+      fetchedAtt.status === 200 &&
+        fetchedAtt.headers.get("content-type") === "image/png" &&
+        fetchedAtt.headers.get("cache-control") === "no-store",
+      `Bearer fetch failed or missing no-store: status=${fetchedAtt.status}, cc=${fetchedAtt.headers.get("cache-control")}`,
+    );
     expect(deskErrors.length === 0, `desktop page errors: ${deskErrors.join("; ")}`);
     await deskCtx.close();
     console.log("  ✓ Part 1 & Part 2 desktop 1440px Dark/Light: reader compare tables + Inbox/MCP attachment delivery verified");

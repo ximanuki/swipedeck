@@ -285,6 +285,12 @@
   overflow-wrap: anywhere;
 }
 
+#drawer .dr-composer textarea:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 #drawer .dr-composer textarea::placeholder {
   font-size: 13px;
   line-height: 24px;
@@ -760,6 +766,10 @@ html:is([data-design="eight"], [data-design="terminal"]) body :is(
   #historySheet .chat-text-badge,
   #historySheet .chat-text-dl,
   #historySheet .chat-text-close,
+  .oc-badge,
+  .oc-att-badge,
+  .sd-badge,
+  .sd-att,
   .oc-att-thumb,
   .oc-att-chip,
   .oc-att-ext,

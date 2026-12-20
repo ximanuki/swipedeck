@@ -214,26 +214,41 @@ const EFFECT_SEGMENT = /^(?:起きること|effect)\s*[:：]\s*(.*)$/i;
 const KNOWN_SEGMENT_START =
   /^(?:(?:変わること|変わる|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること|あなた|bot|agent|change|pros?|cons?|effort|effect|you)\s*[:：]|(?:戻せない|戻せる|irreversible|reversible)(?:\s*$|\s*\n|\s*[（(:：]|\s*／|\s+\/))/i;
 
-const OPEN_TO_CLOSE: Record<string, string> = { "(": ")", "（": "）", "「": "」", "『": "』" };
-const CLOSE_TO_OPEN: Record<string, string> = { ")": "(", "）": "（", "」": "「", "』": "『" };
+const OPEN_TO_CLOSE: Record<string, string> = {
+  "(": ")",
+  "（": "）",
+  "「": "」",
+  "『": "』",
+  "[": "]",
+  "【": "】",
+  "［": "］",
+};
+const CLOSE_TO_OPEN: Record<string, string> = {
+  ")": "(",
+  "）": "（",
+  "」": "「",
+  "』": "『",
+  "]": "[",
+  "】": "【",
+  "］": "［",
+};
+
+const isInlineSpace = (c: string): boolean => c === " " || c === "\u3000";
 
 /**
- * Splits an option's `detail` into segments in O(N) time without regex backtracking:
- * - Newlines always separate segments.
- * - Fullwidth `／` and whitespace-bounded ASCII ` / ` separate segments ONLY when outside balanced
- *   parentheses/quotes (`(...)`, `（...）`, `「...」`, `『...』`) AND followed by a known field label.
- * - Raw tabs are normalized to spaces so pre-wrap option rows never jump to tab stops.
+ * Splits a single line of an option's `detail` into segments in O(N) time without regex backtracking.
+ * Operating per line prevents an unclosed bracket on one line from pairing with a closing bracket on
+ * the next line (which would otherwise underflow depth and suppress later field / hold markers).
  */
-function detailSegments(detail: string | undefined): string[] {
-  const raw = String(detail ?? "").replace(/\r\n?/g, "\n").replace(/\t+/g, " ");
-  if (!raw.trim()) return [];
+function splitDetailLine(line: string, out: string[]): void {
+  const n = line.length;
+  if (!n) return;
 
-  // Mark balanced bracket/parenthesis pairs so unmatched openers never suppress later field breaks.
-  const n = raw.length;
+  // Mark balanced bracket/parenthesis pairs on this line only so unmatched openers never suppress breaks.
   const paired = new Uint8Array(n);
-  const stacks: Record<string, number[]> = { "(": [], "（": [], "「": [], "『": [] };
+  const stacks: Record<string, number[]> = { "(": [], "（": [], "「": [], "『": [], "[": [], "【": [], "［": [] };
   for (let i = 0; i < n; i++) {
-    const ch = raw[i]!;
+    const ch = line[i]!;
     if (OPEN_TO_CLOSE[ch]) {
       stacks[ch]!.push(i);
     } else if (CLOSE_TO_OPEN[ch]) {
@@ -245,40 +260,48 @@ function detailSegments(detail: string | undefined): string[] {
     }
   }
 
-  const out: string[] = [];
   let start = 0;
   let depth = 0;
   for (let i = 0; i < n; i++) {
-    const ch = raw[i]!;
+    const ch = line[i]!;
     if (paired[i]) {
       if (OPEN_TO_CLOSE[ch]) depth++;
-      else depth--;
-      continue;
-    }
-    if (ch === "\n") {
-      const seg = raw.slice(start, i).trim();
-      if (seg) out.push(seg);
-      start = i + 1;
-      depth = 0;
+      else depth = Math.max(0, depth - 1);
       continue;
     }
     if (depth !== 0) continue;
     const isFullSlash = ch === "／";
     const isAsciiSlash =
-      ch === "/" && i > start && raw[i - 1] === " " && i + 1 < n && raw[i + 1] === " ";
+      ch === "/" && i > start && isInlineSpace(line[i - 1]!) && i + 1 < n && isInlineSpace(line[i + 1]!);
     if (!isFullSlash && !isAsciiSlash) continue;
-    // Skip spaces after the slash and check whether a known segment label follows.
+    // Skip ASCII and ideographic spaces after the slash and check whether a known segment label follows.
     let j = i + 1;
-    while (j < n && raw[j] === " ") j++;
-    if (j < n && KNOWN_SEGMENT_START.test(raw.slice(j))) {
-      const seg = raw.slice(start, i).trim();
+    while (j < n && isInlineSpace(line[j]!)) j++;
+    if (j < n && KNOWN_SEGMENT_START.test(line.slice(j))) {
+      const seg = line.slice(start, i).trim();
       if (seg) out.push(seg);
       start = j;
       i = j - 1;
     }
   }
-  const tail = raw.slice(start).trim();
+  const tail = line.slice(start).trim();
   if (tail) out.push(tail);
+}
+
+/**
+ * Splits an option's `detail` into segments in O(N) time without regex backtracking:
+ * - Newlines always separate segments (each line is bracket-matched independently).
+ * - Fullwidth `／` and whitespace-bounded ASCII ` / ` separate segments ONLY when outside balanced
+ *   parentheses/brackets (`()`, `（）`, `「」`, `『』`, `[]`, `【】`, `［］`) AND followed by a known field label.
+ * - Raw tabs are normalized to spaces so pre-wrap option rows never jump to tab stops.
+ */
+function detailSegments(detail: string | undefined): string[] {
+  const raw = String(detail ?? "").replace(/\r\n?/g, "\n").replace(/\t+/g, " ");
+  if (!raw.trim()) return [];
+  const out: string[] = [];
+  for (const line of raw.split("\n")) {
+    if (line.trim()) splitDetailLine(line, out);
+  }
   return out;
 }
 

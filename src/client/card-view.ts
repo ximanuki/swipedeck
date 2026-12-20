@@ -1220,24 +1220,36 @@ function answerCommentRow(card: Card, ui: CardUi): HTMLElement {
   const head = el("div", "opt-head");
   const left = el("div", "opt-head-l");
   left.append(commentIcon(), el("span", "opt-label oc-label", t("card.answerComment")));
+  const hasText = Boolean(saved?.comment.trim());
   const right = el("div", "opt-head-r");
   if (saved) {
-    if (attCount > 0) {
-      const attBadge = el("span", "oc-badge oc-att-badge", t("card.answerCommentAttachCount", { n: attCount }));
+    if (!hasText && attCount > 0) {
+      const attBadge = el("span", "oc-badge oc-att-badge", t("card.answerCommentAttachDoneCount", { n: attCount }));
       attBadge.setAttribute("data-testid", "opt-comment-attach-badge");
-      right.appendChild(attBadge);
+      right.append(attBadge, el("span", "oc-edit", t("card.answerCommentEdit")));
+    } else {
+      if (attCount > 0) {
+        const attBadge = el("span", "oc-badge oc-att-badge", t("card.answerCommentAttachCount", { n: attCount }));
+        attBadge.setAttribute("data-testid", "opt-comment-attach-badge");
+        right.appendChild(attBadge);
+      }
+      const badge = el("span", "oc-badge", t("card.answerCommentDone"));
+      badge.setAttribute("data-testid", "opt-comment-badge");
+      right.append(badge, el("span", "oc-edit", t("card.answerCommentEdit")));
     }
-    const badge = el("span", "oc-badge", t("card.answerCommentDone"));
-    badge.setAttribute("data-testid", "opt-comment-badge");
-    right.append(badge, el("span", "oc-edit", t("card.answerCommentEdit")));
   }
   head.append(left, right);
   btn.appendChild(head);
   if (saved) {
-    const bodyText = saved.comment.trim() ? commentPreview(saved.comment) : t("card.answerCommentAttachOnly", { n: attCount });
-    const pv = el("p", "oc-preview", bodyText);
-    pv.setAttribute("data-testid", "opt-comment-preview");
-    btn.appendChild(pv);
+    if (hasText) {
+      const pv = el("p", "oc-preview", commentPreview(saved.comment));
+      pv.setAttribute("data-testid", "opt-comment-preview");
+      btn.appendChild(pv);
+    } else if (savedAtts.length === 0 && attCount > 0) {
+      const pv = el("p", "oc-preview", t("card.answerCommentAttachOnly", { n: attCount }));
+      pv.setAttribute("data-testid", "opt-comment-preview");
+      btn.appendChild(pv);
+    }
     const attStrip = renderCommentAttachmentStrip(savedAtts, attCount, "oc-att-strip", "opt-comment-attachments");
     if (attStrip) btn.appendChild(attStrip);
   } else {
@@ -1353,15 +1365,21 @@ function sequenceBar(card: Card, ui: CardUi): HTMLElement {
     if (isCommentPick(pick)) {
       // Answered in the owner's own words (and/or attachments): a compact badge + one-line preview.
       const attCount = pick.attachmentIds?.length ?? ui.answerAttachments?.[i]?.length ?? 0;
+      const hasText = Boolean(pick.comment.trim());
       const done = el("p", "seq-done is-comment");
       done.setAttribute("data-testid", `seq-done-${i}`);
       done.dataset.via = "comment";
-      const summaryText = pick.comment.trim()
-        ? commentPreview(pick.comment, 60)
-        : t("card.answerCommentAttachOnly", { n: attCount });
-      done.append(el("span", "sd-num", `${i + 1}.`), el("span", "sd-badge", t("card.seqDoneComment")));
-      if (attCount > 0) done.appendChild(el("span", "sd-badge sd-att", t("card.answerCommentAttachCount", { n: attCount })));
-      done.appendChild(el("span", "sd-text", summaryText));
+      if (!hasText && attCount > 0) {
+        done.append(
+          el("span", "sd-num", `${i + 1}.`),
+          el("span", "sd-badge sd-att", t("card.answerCommentAttachDone")),
+          el("span", "sd-text", t("card.answerCommentAttachOnly", { n: attCount })),
+        );
+      } else {
+        done.append(el("span", "sd-num", `${i + 1}.`), el("span", "sd-badge", t("card.seqDoneComment")));
+        if (attCount > 0) done.appendChild(el("span", "sd-badge sd-att", t("card.answerCommentAttachCount", { n: attCount })));
+        done.appendChild(el("span", "sd-text", commentPreview(pick.comment, 60)));
+      }
       wrap.appendChild(done);
       continue;
     }
@@ -1902,14 +1920,22 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
     if (savedComment) {
       const savedAtts = ui?.answerAttachments?.[qi] ?? [];
       const attCount = savedComment.attachmentIds?.length ?? savedAtts.length;
+      const hasText = Boolean(savedComment.comment.trim());
       const box = el("div", "or-comment-answer");
       box.setAttribute("data-testid", `orig-comment-answer-${qi}`);
       const head = el("div", "or-ca-head");
-      head.appendChild(el("span", "or-ca-badge", t("card.answerCommentDone")));
-      if (attCount > 0) head.appendChild(el("span", "or-ca-badge", t("card.answerCommentAttachCount", { n: attCount })));
+      if (!hasText && attCount > 0) {
+        head.appendChild(el("span", "or-ca-badge", t("card.answerCommentAttachDoneCount", { n: attCount })));
+      } else {
+        head.appendChild(el("span", "or-ca-badge", t("card.answerCommentDone")));
+        if (attCount > 0) head.appendChild(el("span", "or-ca-badge", t("card.answerCommentAttachCount", { n: attCount })));
+      }
       box.appendChild(head);
-      const bodyText = savedComment.comment.trim() || t("card.answerCommentAttachOnly", { n: attCount });
-      box.appendChild(el("p", "or-ca-text", bodyText));
+      if (hasText) {
+        box.appendChild(el("p", "or-ca-text", savedComment.comment.trim()));
+      } else if (savedAtts.length === 0 && attCount > 0) {
+        box.appendChild(el("p", "or-ca-text", t("card.answerCommentAttachOnly", { n: attCount })));
+      }
       const strip = renderCommentAttachmentStrip(savedAtts, attCount, "oc-att-strip or-ca-atts", `orig-comment-attachments-${qi}`);
       if (strip) box.appendChild(strip);
       s2.appendChild(box);

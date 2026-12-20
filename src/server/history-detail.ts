@@ -401,23 +401,23 @@ function rawOptionDesc(o: RawAskOption): string | undefined {
 export function buildInboxSnapshotFromStored(rec: StoredInboxAskLike): HistoryCardSnapshot | undefined {
   const res = rec.resolution;
   const answerByQ = new Map<number, { indices: Set<number>; answerText?: string; attachments?: ChatAttachment[] }>();
-  if (res?.answers) {
-    for (const a of res.answers) {
-      const indices = new Set<number>();
-      if (a.multi && Array.isArray(a.options)) {
-        for (const idx of a.options) if (typeof idx === "number") indices.add(idx);
-      } else if (typeof a.option === "number") {
-        indices.add(a.option);
-      }
-      const qAtts = sanitizeAttachmentList(a.attachments);
-      const answerText =
-        a.via === "comment"
-          ? qAtts.length > 0 && (a.comment ?? "").trim()
-            ? `[コメント] ${a.comment} (添付${qAtts.length}件)`
-            : `[コメント] ${a.label}`
-          : a.label;
-      answerByQ.set(a.q, { indices, answerText, ...(qAtts.length ? { attachments: qAtts } : {}) });
+  const storedAnswers = Array.isArray(res?.answers) ? res.answers : [];
+  for (const a of storedAnswers) {
+    if (!a || typeof a !== "object") continue;
+    const indices = new Set<number>();
+    if (a.multi && Array.isArray(a.options)) {
+      for (const idx of a.options) if (typeof idx === "number") indices.add(idx);
+    } else if (typeof a.option === "number") {
+      indices.add(a.option);
     }
+    const qAtts = sanitizeAttachmentList(a.attachments, CHAT_ATTACH_MAX_COUNT, "/api/comment/attachment");
+    const answerText =
+      a.via === "comment"
+        ? qAtts.length > 0 && (a.comment ?? "").trim()
+          ? `[コメント] ${a.comment} (添付${qAtts.length}件)`
+          : `[コメント] ${a.label}`
+        : a.label;
+    answerByQ.set(a.q, { indices, answerText, ...(qAtts.length ? { attachments: qAtts } : {}) });
   }
 
   let note: string | undefined;
@@ -436,10 +436,11 @@ export function buildInboxSnapshotFromStored(rec: StoredInboxAskLike): HistoryCa
   if (links.length) snap.links = links;
   if (note) snap.note = note;
   const answerAtts = sanitizeAttachmentList(
-    (res?.answers ?? []).flatMap((a) => a.attachments ?? []),
+    storedAnswers.flatMap((a) => (Array.isArray(a?.attachments) ? a.attachments : [])),
     CHAT_ATTACH_MAX_COUNT * SNAPSHOT_QUESTIONS_MAX,
+    "/api/comment/attachment",
   );
-  const commentAtts = sanitizeAttachmentList(res?.comment?.attachments);
+  const commentAtts = sanitizeAttachmentList(res?.comment?.attachments, CHAT_ATTACH_MAX_COUNT, "/api/comment/attachment");
   const mergedAtts = commentAtts.length ? commentAtts : answerAtts;
   if (mergedAtts.length) snap.attachments = mergedAtts;
 

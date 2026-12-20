@@ -21,6 +21,7 @@ import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot } fro
 import { compareHistoryNewestFirst, type HistoryMediaSource, type HistoryMediaStore } from "../history-media";
 import { mergeBots } from "../inbox";
 import type { ChatAttachment } from "../../shared/agent-chat";
+import { MAX_ANSWERS } from "../../shared/answer";
 import { REQUEST_ID_RE } from "../../shared/types";
 import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, HistoryRecord, MediaAsset, OutcomeResponse } from "../../shared/types";
 import { OutcomeStore } from "../outcome-store";
@@ -385,6 +386,9 @@ export class ProviderRegistry {
   /** Collects & validates unique attachment IDs referenced across per-question comment answers. */
   private collectDecisionAttachmentIds(payload: DecisionPayload): string[] {
     if (!Array.isArray(payload.answers)) return [];
+    if (payload.answers.length > MAX_ANSWERS) {
+      throw new DispatchError("bad_answers", `answers must be an array of 1..${MAX_ANSWERS}`, 400);
+    }
     const seen = new Set<string>();
     const out: string[] = [];
     for (const p of payload.answers) {

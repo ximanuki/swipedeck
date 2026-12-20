@@ -7,7 +7,7 @@ import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload,
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
 import type { ChatAttachment } from "../shared/agent-chat";
-import { attachmentOnlyCommentText, choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../shared/answer";
+import { choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../shared/answer";
 import type {} from "./skin-init";
 import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
 import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
@@ -768,7 +768,7 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
 function commentAnswersDraft(body: DecisionPayload): string {
   const comments = (body.answers ?? []).filter(isCommentPick);
   const textOf = (c: AnswerPick & { comment: string }) =>
-    c.comment.trim() || (c.attachmentIds?.length ? attachmentOnlyCommentText(c.attachmentIds.length) : "");
+    c.comment.trim() || (c.attachmentIds?.length ? t("card.answerCommentAttachOnly", { n: c.attachmentIds.length }) : "");
   const nonEmpty = comments.filter((c) => textOf(c).length > 0);
   if (nonEmpty.length === 0) return "";
   if (nonEmpty.length === 1) return textOf(nonEmpty[0]!);
