@@ -5,13 +5,14 @@
 
 import type { ChatAttachment } from "../shared/agent-chat";
 import { COMPARE_KEYS, type AnswerPick, type Card, type ChoiceMap, type ChoiceOption, type CompareFields, type Direction, type PlainOption } from "../shared/types";
-import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsHold, replyOptionsOf } from "../shared/answer";
+import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsAnswerHold, needsHold, replyOptionsOf } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
 import { extBadgeLabel, isServerAttachmentUrl } from "./chat-attachments";
 import { icon, sourceIcon, directionIcon } from "./icons";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { setHeading, typesetCard } from "./typography";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
+import { actionCopy } from "./action-copy";
 import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
 import { classifyDiffLine, formatCountdown, remainingParts } from "./feature-utils";
@@ -21,6 +22,7 @@ import { disconnectHorizontalEdgeFades, watchHorizontalEdgeFade } from "./scroll
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
 export interface CardUi {
   showFullExplanation?: boolean;
+  composingReply?: boolean;
   step: number;
   picks: Array<AnswerPick | undefined>;
   selected: Array<AnswerPick | undefined>;
@@ -325,29 +327,25 @@ export function selectedOptionFor(card: Card, ui: CardUi): OptionItem | null {
 
 export type ConfirmMode = "next" | "review-hold" | "direct-hold" | "tap" | "multi-empty";
 
+/** Preview and submission must check the same individual choices, including earlier multi picks. */
+export function answerHoldState(card: Card, picks: readonly AnswerPick[], note: string) {
+  const handoff = !!note.trim() || picks.length > 1 || picks.some(p => isMultiPick(p) && p.options.length !== 1);
+  const hardPicks = picks.filter(p => (isMultiPick(p) ? multiSetOf(card, p) ?? [] : [choiceForPick(card, p)])
+    .some(c => needsAnswerHold(c, handoff)));
+  return { required: hardPicks.length > 0, earlier: hardPicks.some(p => p !== picks.at(-1)) };
+}
+
 /** Determines how the primary confirm trigger behaves for the active card/step. */
 export function confirmModeFor(card: Card, ui: CardUi): ConfirmMode {
-  if (selectedCommentPick(card, ui)) {
-    if (ui.step < card.questions.length - 1) return "next";
-    const earlierHard = ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    return earlierHard ? "review-hold" : "tap";
-  }
-  if (multiActive(card, ui, ui.step)) {
-    const set = checkedChoices(card, ui, ui.step);
-    if (!set.length) return "multi-empty";
-    if (isSequence(card) && ui.step < card.questions.length - 1) return "next";
-    const earlierHard = isSequence(card) && ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    // A checked irreversible option is listed with the whole set on the 押さえて確定 sheet.
-    return earlierHard || set.some(needsHold) ? "review-hold" : "tap";
-  }
-  const sel = selectedOptionFor(card, ui);
-  if (!sel) return "tap";
-  if (isSequence(card)) {
-    if (ui.step < card.questions.length - 1) return "next";
-    const earlierHard = ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    if (earlierHard) return "review-hold";
-  }
-  return needsHold(sel.choice) ? "direct-hold" : "tap";
+  const comment = selectedCommentPick(card, ui);
+  const multi = !comment && multiActive(card, ui, ui.step);
+  const pick = comment ?? (multi ? multiPickOf(card, ui, ui.step) : selectedOptionFor(card, ui)?.pick);
+  if (!pick) return multi ? "multi-empty" : "tap";
+  if (ui.step < card.questions.length - 1) return "next";
+  const prior = ui.picks.slice(0, ui.step).filter((p): p is AnswerPick => !!p);
+  const hold = answerHoldState(card, [...prior, pick], ui.note);
+  if (!hold.required) return "tap";
+  return multi || hold.earlier ? "review-hold" : "direct-hold";
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -874,16 +872,30 @@ function whyNote(c: ChoiceOption): HTMLElement | null {
   return row;
 }
 
-/** Only Inbox cards genuinely settle locally without waking an agent; Orca cards still wake via CLI handoff. */
+/** Legacy wake hints on Orca still use the normal handoff. */
 function isRecordOnlyCard(card: Card): boolean {
   return card.id.startsWith("inbox:");
 }
 
 function optionWakeBadge(card: Card, ui: CardUi, c: ChoiceOption): HTMLElement | null {
-  if (!isRecordOnlyCard(card) || c.wake !== "none" || ui.note.trim().length > 0) return null;
-  const badge = el("span", "opt-wake", t(c.onSelect === "done" ? "card.wakeDone" : "card.wakeRecordOnly"));
+  if (!previewAllowed(card, ui)) return null;
+  if (!c.action && (!isRecordOnlyCard(card) || c.wake !== "none")) return null;
+  const badge = el("span", "opt-wake", c.action ? actionCopy(c.action.id).badge :
+    t(c.onSelect === "done" ? "card.wakeDone" : "card.wakeRecordOnly"));
   badge.setAttribute("data-testid", "opt-wake-badge");
   return badge;
+}
+
+function previewAllowed(card: Card, ui: CardUi): boolean {
+  if (ui.note.trim() || ui.composingReply || multiActive(card, ui, ui.step) || selectedCommentPick(card, ui)) return false;
+  if (!isSequence(card)) return true;
+  // The active selection can already have replaced its saved comment without advancing the step.
+  const otherPicks = ui.picks.filter((_, i) => i !== ui.step);
+  if (otherPicks.some(p => isCommentPick(p) || (isMultiPick(p) && p.options.length !== 1))) return false;
+  const sets = card.questions.map((_, index) => replyOptionsOf(card, index));
+  if (!sets.some(set => set.some(c => c.action))) return true;
+  return sets.every(set => set.some(c => c.action) && set.every(c => !c.action || c.action.id === "record_only")) &&
+    otherPicks.every(p => !p || choiceForPick(card, p)?.action?.id === "record_only");
 }
 
 /**
@@ -891,8 +903,7 @@ function optionWakeBadge(card: Card, ui: CardUi, c: ChoiceOption): HTMLElement |
  * Mirrors the server safety guard: any owner note, any free-comment answer, or any non-wake:none choice reverts to null.
  */
 function recordOnlyConfirmPreview(card: Card, ui: CardUi): "done" | "only" | null {
-  if (!isRecordOnlyCard(card) || ui.note.trim().length > 0) return null;
-  if (selectedCommentPick(card, ui)) return null;
+  if (!isRecordOnlyCard(card) || !previewAllowed(card, ui)) return null;
   const chosen: ChoiceOption[] = [];
   if (isSequence(card)) {
     for (let s = 0; s < card.questions.length; s++) {
@@ -1501,7 +1512,10 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   const rec = multi ? multiRowsOf(card, ui.step).find((c) => multiShowsRecommended(card, ui.step, c))?.label : undefined;
   const empty = card.erabo?.requireExplicit && !selectedOptionFor(card,ui);
   const recordPreview = !empty && mode === "tap" && !hard ? recordOnlyConfirmPreview(card, ui) : null;
-  const label = empty ? t("erabo.pick") :
+  const action = !empty && (mode === "tap" || hard) && previewAllowed(card, ui)
+    ? selectedOptionFor(card, ui)?.choice.action : undefined;
+  const copy = action ? actionCopy(action.id) : undefined;
+  const label = copy ? (hard ? copy.hold ?? t("card.confirmHold") : copy.confirm) : empty ? t("erabo.pick") :
     mode === "multi-empty"
       ? rec && Array.from(rec).length <= 10
         ? t("card.confirmMultiEmptyRec", { label: rec })
@@ -1530,7 +1544,7 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   btn.dataset.confirmMode = mode;
   if (empty) btn.disabled = true;
   btn.setAttribute("data-testid", "card-confirm-btn");
-  btn.setAttribute("aria-label", hard ? t("card.holdAria") : label);
+  btn.setAttribute("aria-label", hard && !copy?.hold ? t("card.holdAria") : label);
   // 0 checked: still focusable and announced (never `disabled`); a press only explains what to do.
   if (mode === "multi-empty") btn.setAttribute("aria-disabled", "true");
 

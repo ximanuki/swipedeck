@@ -23,6 +23,8 @@ import { wikiHint } from "../server/wiki";
 import { DEFAULT_PREAMBLE, defaultMcpLexiconSource, formatLexicon, isPendingNote, LexiconError, validateAddWordInput } from "../server/lexicon";
 import { INBOX_FIELDS_MAX, INBOX_PROJECTABLE_FIELDS, INBOX_VIEW_MODES, type InboxProjectableField, type InboxViewMode } from "../shared/inbox-projection";
 import { cleanNote, cleanWord } from "../shared/clarify";
+import { ACTION_IDS, type ActionOutcome } from "../shared/types";
+import { validateAskKeys } from "../server/action-input";
 import type { LexiconEntry, OptionOnSelect, OptionWake, ResolutionHandling } from "../shared/types";
 
 export const MCP_SERVER_NAME = "swipedeck";
@@ -145,6 +147,24 @@ const OPTION_SCHEMA = {
   type: "object",
   properties: {
     label: { type: "string", description: "Short answer label shown on the swipe edge." },
+    action: {
+      type: "object",
+      description: "Explicit server action. Item actions require itemId and expectedVersion, cancel requires reason and wait requires note. Merge requires repo, prNumber and expectedHeadSha. Presets require presetId. Check handling before acting on the answer.",
+      properties: {
+        id: { type: "string", enum: ACTION_IDS },
+        onSelect: { type: "string", enum: ["none", "done"] },
+        itemId: { type: "integer", minimum: 1 }, expectedVersion: { type: "integer", minimum: 1 },
+        note: { type: "string", maxLength: 200 }, reason: { type: "string", maxLength: 200 },
+        repo: { type: "string" }, prNumber: { type: "integer", minimum: 1 },
+        expectedHeadSha: { type: "string", pattern: "^[0-9a-fA-F]{40}$" },
+        method: { type: "string", enum: ["squash", "merge", "rebase"] }, deleteBranch: { type: "boolean" },
+        presetId: { type: "string" },
+        params: { type: "object", description: "String values by server-defined parameter name.",
+          properties: { target: { type: "string", description: "Only if declared in this preset." } }, additionalProperties: { type: "string" } },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
     detail: {
       type: "string",
       description:
@@ -551,6 +571,8 @@ interface AskView {
     reason?: string;
     appliedDefault?: { action: string; requested: string; instead?: string; answers?: unknown[] };
     handling?: ResolutionHandling;
+    actionOutcome?: ActionOutcome;
+    wakeTriggered?: boolean;
     onSelect?: OptionOnSelect;
     readBackAt?: number | null;
     answeredAt: number;
@@ -631,6 +653,7 @@ export function structuredFor(
     ...(typeof ask.renotifiedAt === "number" ? { renotifiedAt: ask.renotifiedAt } : {}),
     ...(ask.priority ? { priority: ask.priority } : {}),
     ...(r?.handling ? { handling: r.handling } : {}),
+    ...(r?.actionOutcome ? { actionOutcome: r.actionOutcome, wakeTriggered: r.wakeTriggered } : {}),
     ...(r?.onSelect ? { onSelect: r.onSelect } : {}),
     ...(r && r.readBackAt !== undefined ? { readBackAt: r.readBackAt } : {}),
     ...(r ? { answeredAt: r.answeredAt, ...(opts.omitSummary ? {} : { summary: r.summary }) } : {}),
@@ -648,6 +671,9 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
           ? `${head}: the owner did NOT answer before the deadline; the card's default (onTimeout: "recommended") applied the recommended option. Proceed with it.`
           : `${head}: the owner answered.`,
       ];
+      if (r?.actionOutcome) lines.push(r.actionOutcome.status === "executed"
+        ? "The server completed this action. Do not repeat it."
+        : "Handle this answer. Verify live state before taking any action.");
       for (const a of r?.answers ?? []) {
         // A per-question free comment: the owner's own words (and/or attachments), not one of your options.
         if (a.via === "comment" || a.kind === "comment") {
@@ -1087,6 +1113,8 @@ export function createMcpHandler(cfg: McpConfig) {
   async function callTool(name: string, args: Record<string, unknown>, signal: AbortSignal, progressToken: unknown) {
     switch (name) {
       case "ask_owner": {
+        try { validateAskKeys(args); }
+        catch { throw new RpcError(INVALID_PARAMS, "Invalid or unsupported option action"); }
         if (typeof args.title !== "string" || !args.title.trim()) throw new RpcError(INVALID_PARAMS, "title is required");
         const wait = args.wait === undefined ? true : args.wait;
         if (typeof wait !== "boolean") throw new RpcError(INVALID_PARAMS, "wait must be a boolean");
@@ -1295,6 +1323,7 @@ export function createMcpHandler(cfg: McpConfig) {
           ...(a.priority ? { priority: a.priority } : {}),
           ...(a.idempotencyKey ? { idempotencyKey: a.idempotencyKey } : {}),
           ...(a.resolution?.handling ? { handling: a.resolution.handling } : {}),
+          ...(a.resolution?.actionOutcome ? { actionOutcome: a.resolution.actionOutcome, wakeTriggered: a.resolution.wakeTriggered } : {}),
           ...(a.resolution?.onSelect ? { onSelect: a.resolution.onSelect } : {}),
           ...(a.resolution && a.resolution.readBackAt !== undefined ? { readBackAt: a.resolution.readBackAt } : {}),
           answerSummary: answerSummaryFor(a),

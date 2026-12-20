@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
+import { escalate, executeAction, runBounded, type ActionResult, type ActionRunners } from "./actions";
 import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent, type RawAskOption } from "./ask";
 import { latestActivityAt } from "../shared/agent-liveness";
 import { sanitizeHttpUrl } from "../shared/links";
@@ -84,29 +85,7 @@ export function resolveOrcaBin(): string {
 }
 
 export function bunRunner(orcaBin: string, timeoutMs = ORCA_TIMEOUT_MS): Runner {
-  return async (args: string[]) => {
-    const proc = Bun.spawn([orcaBin, ...args], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: process.env,
-    });
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      proc.kill();
-    }, timeoutMs);
-    try {
-      const [stdout, stderr, code] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
-      return { code, stdout, stderr, timedOut };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  return args => runBounded([orcaBin, ...args], timeoutMs);
 }
 
 // ---------------------------------------------------------------------------
@@ -127,6 +106,7 @@ export interface RawBot {
 }
 
 export interface RawReply extends CompareFields {
+  action?: RawAskOption["action"];
   label?: string;
   detail?: string;
   recommended?: boolean;
@@ -140,6 +120,7 @@ export interface RawDecision {
 }
 
 export interface RawItem {
+  version?: number;
   updatedAt?: number | string;
   number?: number;
   owner?: { name?: string; botId?: string };
@@ -218,6 +199,7 @@ function legacyQuestion(d: RawDecision): { prompt: string; options: RawAskOption
     prompt: String(d.question ?? ""),
     options: replies.map((r) => ({
       ...(r?.label !== undefined ? { label: r.label } : {}),
+      ...(r?.action !== undefined ? { action: r.action } : {}),
       ...(r?.detail !== undefined ? { detail: r.detail } : {}),
       ...Object.fromEntries(COMPARE_KEYS.flatMap((k) => (typeof r?.[k] === "string" ? [[k, r[k]]] : []))),
     })),
@@ -413,6 +395,7 @@ function gateProbe(card: Card, events: RawEvent[]): GateProbe | null {
   };
 }
 
+const loadedVersion = new WeakMap<Card, number>();
 export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[] | undefined, register: RegisterMedia): Card {
   const number = Number(item.number);
   // A bot that received a SWIPEDECK answer moves the item to in-progress; Orca never marks
@@ -454,6 +437,7 @@ export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[]
     risk: { irreversible: false, suspected: false },
   };
   applyAskToCard(card, ask, media.length > 0, resolvedOriginal, shown);
+  if (typeof item.version === "number") loadedVersion.set(card, item.version);
   const eventId = pending?.eventId ?? legacy?.eventId;
   if (eventId) card.eventId = eventId;
   // Side-chat source pill: only for a real non-home chat with a title (control chars stripped, bounded).
@@ -520,6 +504,7 @@ export const ACTIVE_WORK_TTL_MS = 12_000;
 export const BOTS_TTL_MS = 8_000;
 
 export interface AdapterOptions {
+  actionRunners?: ActionRunners;
   now?: () => number;
   sentTtlMs?: number;
   activeWorkTtlMs?: number;
@@ -591,6 +576,11 @@ export class OrcaAdapter {
   private cards = new Map<string, Card>();
   /** Card ids with a LIVE send in flight: a second answer to the same card is refused (409). */
   private readonly inflight = new Set<string>();
+  private readonly actionRunners: ActionRunners;
+  // A successful local action does not start a bot/watch or age out with the handoff TTL.
+  private readonly completed = new Map<string, string>();
+  private readonly undelivered = new Map<string, { event?: string; result: ActionResult }>();
+  restoreAction(cardId: string, eventId: string): void { this.completed.set(cardId, eventId); }
   /** card.id -> the ask it answered and until when it stays hidden. */
   private sent = new Map<string, { eventId: string | null; until: number }>();
   /**
@@ -632,6 +622,7 @@ export class OrcaAdapter {
   ) {
     this.now = opts.now ?? Date.now;
     this.gate = opts.gate;
+    this.actionRunners = opts.actionRunners ?? { orca: runner };
     const envTtl = Number(process.env.SWIPEDECK_SENT_TTL_MS);
     this.sentTtlMs = opts.sentTtlMs ?? (Number.isFinite(envTtl) && envTtl >= 0 && process.env.SWIPEDECK_SENT_TTL_MS ? envTtl : SENT_TTL_MS);
     this.activeWorkTtlMs = opts.activeWorkTtlMs ?? ACTIVE_WORK_TTL_MS;
@@ -684,6 +675,7 @@ export class OrcaAdapter {
 
   /** True while the card's ask was already answered from SWIPEDECK and the guard is still on. */
   isSuppressed(card: Card): boolean {
+    if (this.completed.has(card.id) && this.completed.get(card.id) === (card.eventId ?? "")) return true;
     const s = this.sent.get(card.id);
     if (!s) return false;
     if (this.now() >= s.until || (card.eventId ?? null) !== s.eventId) {
@@ -1369,7 +1361,12 @@ export class OrcaAdapter {
     // Killed at the timeout: Orca may already have accepted the message, so the outcome is unknown
     // (504, never retried). Any other non-zero exit is a definitive failure (502).
     if (res.timedOut) throw new DispatchError("send_unknown", "orca send timed out; the message may already have been delivered (it was not repeated)", 504);
-    if (res.code !== 0) throw new DispatchError("orca_failed", `orca send failed: ${res.stderr.trim().slice(0, 300)}`, 502);
+    if (res.code !== 0) {
+      // Only relay short, known CLI diagnostics. Other stderr may contain paths or credentials.
+      const reason = res.stderr.trim();
+      const safe = /^orca: (?:send rejected|permission denied|session not found|unknown bot)$/i.test(reason);
+      throw new DispatchError("orca_failed", safe ? "orca send failed: " + reason : "orca send failed", 502);
+    }
   }
 
   /**
@@ -1393,7 +1390,7 @@ export class OrcaAdapter {
     try {
       shown = await this.fetchItemWithEvents(card.itemNumber);
     } catch (e) {
-      throw new DispatchError("orca_unavailable", `live check failed: ${(e as Error).message.slice(0, 200)}`, 503);
+      throw new DispatchError("orca_unavailable", "live check failed", 503);
     }
     const item = shown.item;
     const status = item?.status;
@@ -1484,8 +1481,39 @@ export class OrcaAdapter {
     const files = attachments
       .map((a) => a.realPath)
       .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
-    await this.deliverClaimed(card, built.subject, built.body, files);
-    return { ok: true, sent: true, sandbox: false, handling: "action_required", message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
+    let result: ActionResult | undefined;
+    try {
+      const { plan } = built;
+      if (plan && "actionOutcome" in plan) {
+        result = plan;
+        if (!result.wakeTriggered) await this.assertLive(card);
+      } else if (plan) {
+        // A failed handoff can be retried. A mutation with an uncertain result cannot.
+        const previous = this.undelivered.get(card.id);
+        if (previous && previous.event === card.eventId) result = previous.result;
+        else {
+          await this.assertLive(card);
+          result = await executeAction(plan, this.actionRunners, {
+            itemId: card.itemNumber, expectedVersion: loadedVersion.get(card), held: built.held,
+          });
+          if (result.actionOutcome.status === "fallback_error") this.undelivered.set(card.id, { event: card.eventId, result });
+        }
+      }
+      if (result && !result.wakeTriggered) {
+        this.restoreAction(card.id, card.eventId ?? "");
+        this.cards.delete(card.id);
+        this.inflight.delete(card.id);
+        return { ok: true, sent: true, sandbox: false, ...result, message: "Answer saved" };
+      }
+    } catch (e) {
+      this.inflight.delete(card.id);
+      throw e;
+    }
+    const outcome = result?.actionOutcome;
+    const tag = outcome?.fallbackWake ? `[自動実行フォールバック: ${outcome.actionId} / ${outcome.reasonCode}]\n` : "";
+    await this.deliverClaimed(card, built.subject, tag + built.body, files);
+    this.undelivered.delete(card.id);
+    return { ok: true, sent: true, sandbox: false, handling: "action_required", ...result, message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
   }
 
   /** LIVE "分からん": sends the hand-off and guards the card. The caller updates the lexicon. */
@@ -1505,7 +1533,7 @@ export class OrcaAdapter {
       throw e;
     }
     await this.deliverClaimed(card, msg.subject, msg.body);
-    return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へ言い直しを頼みました`, request, card };
+    return { ok: true, sent: true, sandbox: false, ...escalate(card, "escalated_clarify"), message: `bot:${card.botName} #${card.itemNumber} へ言い直しを頼みました`, request, card };
   }
 
   async dispatchComment(
@@ -1535,6 +1563,6 @@ export class OrcaAdapter {
       .map((a) => a.realPath)
       .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
     await this.deliverClaimed(card, msg.subject, msg.body, files);
-    return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へコメントを送信しました` };
+    return { ok: true, sent: true, sandbox: false, ...escalate(card, attachments.length || p.attachmentIds?.length ? "escalated_attachment" : "escalated_comment"), message: `bot:${card.botName} #${card.itemNumber} へコメントを送信しました` };
   }
 }

@@ -9,7 +9,8 @@ import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSy
 import { dirname, join } from "node:path";
 import { normalizeAgentKey, sanitizeAgentName, writeFileAtomic } from "./inbox";
 import { checkStatePath, resolveDataDir } from "./security";
-import type { ResolutionHandling } from "../shared/types";
+import { RESOLUTION_HANDLINGS, type ActionOutcome, type ResolutionHandling } from "../shared/types";
+import { cleanActionOutcome } from "./action-input";
 
 export const METRICS_MAX_BYTES = 1024 * 1024; // 1 MiB
 export const METRICS_MAX_EVENTS = 10_000;
@@ -44,6 +45,11 @@ export type MetricsEvent =
       kind: MetricsSettleKind;
       handling: ResolutionHandling;
       deliveryMode: MetricsDeliveryMode;
+      actionId?: ActionOutcome["actionId"];
+      actionStatus?: ActionOutcome["status"];
+      actionReasonCode?: ActionOutcome["reasonCode"];
+      durationMs?: number;
+      wakeTriggered?: boolean;
     }
   | {
       type: "delivery_dispatched";
@@ -76,6 +82,14 @@ export interface MetricsSummaryResponse {
     settled: number;
     dispatched: number;
     polls: number;
+  };
+  actions: {
+    totalAttempted: number;
+    executedZeroWake: number;
+    fallbackToWake: { total: number; preflight: number; error: number; byReasonCode: Record<string, number> };
+    escalatedToWake: { total: number; byReasonCode: Record<string, number> };
+    byActionId: Record<string, number>;
+    zeroWakeActionRate: number | null;
   };
   settledByKind: Record<MetricsSettleKind, number>;
   settledByHandling: Record<ResolutionHandling, number>;
@@ -116,7 +130,7 @@ export interface MetricsSummaryResponse {
 const SOURCES: readonly MetricsSource[] = ["orca", "inbox"];
 const GATE_OUTCOMES: readonly MetricsGateOutcome[] = ["pass", "rejected", "notice", "skipped"];
 const SETTLE_KINDS: readonly MetricsSettleKind[] = ["answered", "comment", "clarify", "expired", "cancelled"];
-const HANDLINGS: readonly ResolutionHandling[] = ["action_required", "record_only"];
+const HANDLINGS = RESOLUTION_HANDLINGS;
 const DELIVERY_MODES: readonly MetricsDeliveryMode[] = ["immediate", "batched", "none"];
 const TARGET_KINDS: readonly MetricsTargetKind[] = ["orca_chat", "webhook", "poll_read"];
 const POLL_TOOLS: readonly MetricsPollTool[] = ["get_answer", "list_asks", "changes"];
@@ -157,6 +171,15 @@ function checkNoSymlinks(path: string): void {
   if (st && !st.isFile()) throw new Error("metrics path is not a regular file");
 }
 
+function actionFields(outcome?: ActionOutcome) {
+  if (!outcome) return {};
+  return {
+    actionId: outcome.actionId, actionStatus: outcome.status, durationMs: outcome.durationMs,
+    ...(outcome.reasonCode ? { actionReasonCode: outcome.reasonCode } : {}),
+    wakeTriggered: outcome.status !== "executed",
+  };
+}
+
 function sanitizeEvent(raw: unknown): MetricsEvent | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -193,6 +216,7 @@ function sanitizeEvent(raw: unknown): MetricsEvent | null {
         kind: r.kind as MetricsSettleKind,
         handling: r.handling as ResolutionHandling,
         deliveryMode: r.deliveryMode as MetricsDeliveryMode,
+        ...actionFields(cleanActionOutcome({ actionId: r.actionId, status: r.actionStatus, reasonCode: r.actionReasonCode, durationMs: r.durationMs })),
       };
     }
     case "delivery_dispatched": {
@@ -382,6 +406,7 @@ export class MetricsStore {
     kind: MetricsSettleKind;
     handling: ResolutionHandling;
     deliveryMode: MetricsDeliveryMode;
+    actionOutcome?: ActionOutcome;
     at?: number;
   }): void {
     this.record({
@@ -392,6 +417,7 @@ export class MetricsStore {
       kind: input.kind,
       handling: input.handling,
       deliveryMode: input.deliveryMode,
+      ...actionFields(cleanActionOutcome(input.actionOutcome)),
     });
   }
 
@@ -455,6 +481,7 @@ export class MetricsStore {
     const settledByHandling: Record<ResolutionHandling, number> = {
       action_required: 0,
       record_only: 0,
+      action_executed: 0,
     };
     const deliveryByMode: Record<MetricsDeliveryMode, number> = {
       immediate: 0,
@@ -490,6 +517,11 @@ export class MetricsStore {
       return b;
     };
 
+    const actions: MetricsSummaryResponse["actions"] = {
+      totalAttempted: 0, executedZeroWake: 0, zeroWakeActionRate: null, byActionId: {},
+      fallbackToWake: { total: 0, error: 0, preflight: 0, byReasonCode: {} },
+      escalatedToWake: { total: 0, byReasonCode: {} },
+    };
     let recordOnlyTotal = 0;
 
     for (const ev of this.events) {
@@ -508,6 +540,18 @@ export class MetricsStore {
           settledByHandling[ev.handling]++;
           deliveryByMode[ev.deliveryMode]++;
           b.settled++;
+          if (ev.actionId && ev.actionStatus) {
+            actions.totalAttempted++;
+            actions.byActionId[ev.actionId] = (actions.byActionId[ev.actionId] ?? 0) + 1;
+            if (ev.actionStatus === "executed" && ev.wakeTriggered === false) actions.executedZeroWake++;
+            else if (ev.actionReasonCode) {
+              const group = ev.actionStatus === "escalated" ? actions.escalatedToWake : actions.fallbackToWake;
+              group.total++;
+              group.byReasonCode[ev.actionReasonCode] = (group.byReasonCode[ev.actionReasonCode] ?? 0) + 1;
+              if (ev.actionStatus === "fallback_error") actions.fallbackToWake.error++;
+              if (ev.actionStatus === "fallback_preflight") actions.fallbackToWake.preflight++;
+            }
+          }
           // Exclude cancelled asks (e.g. agent cancel_ask) from recordOnly completion/read-back denominators.
           if (ev.handling === "record_only" && ev.kind !== "cancelled") {
             recordOnlyTotal++;
@@ -560,6 +604,7 @@ export class MetricsStore {
       agent: rawAgent,
       generatedAt,
       counts,
+      actions: { ...actions, zeroWakeActionRate: roundRate(actions.executedZeroWake, actions.totalAttempted) },
       settledByKind,
       settledByHandling,
       deliveryByMode,

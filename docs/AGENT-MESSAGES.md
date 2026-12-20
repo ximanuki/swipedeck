@@ -18,7 +18,15 @@
 
 「コメント」はその質問に返事をする操作。自由送信は別の記録で、カードを消費しない。回答の取り消し時間や長押し確定は適用しない。本文はプレーンテキストで最大2,000 UTF-16コード単位。メッセージで「進めて」と伝えた場合もエージェントの側で作業が始まる可能性がある。
 
-Orca Bot へのカード回答・コメント・分からん通知に付く進行手順は 1 行の短縮版（`orca bot item show` → `orca bot item set --expected-version <V> --status in-progress`、チャットへの 1〜3 行報告、`NO_REPLY` 不可、SWIPEDECK 宛ての不要な `orca orchestration reply` 抑止）で送られる。なお外部プロセスからの Orca CLI 配送（`orca orchestration send --type handoff`）は常に Bot を起動するため、Orca カードの回答は常に `handling: "action_required"` として扱いチャット監視（`watchAgent`）を維持する（Orca 側の 0 トークン完了は上流 Orca CLI の `--as-owner --answer-ask --no-wake` 対応後に連携予定）。HTTP Inbox / MCP カードでは、選択肢に `wake: "none"`（任意で `onSelect: "done"`）が指定され、オーナーがひとこと・コメント・分からん無しで確定した場合に `handling: "record_only"` として記録のみで確定し、ひとこと・コメント・分からんが添えられた場合は必ず `handling: "action_required"` へ昇格する。
+Orca の通常の回答は `orca orchestration send --type handoff` で Bot に渡し、チャットで報告を待つ。HTTP Inbox / MCP では、従来どおり `wake: "none"` と任意の `onSelect: "done"` で記録だけ残せる。Orca で記録だけ残すときは、選択肢の詳細に `action:record_only` を明記する。
+
+### 選択肢に操作を指定する
+
+HTTP の質問と MCP の `ask_owner` は、選択肢ごとに `action` を指定できる。例は `{"label":"完了にする","action":{"id":"item_done","itemId":12,"expectedVersion":8}}`。対象の版と状態、進行中の作業を確認する。`item_cancel` には理由 `reason`、`item_wait` には待機内容 `note` が必要。Orca では `action:item_done` のように詳細の独立した区切りに書けばカードの番号と版を使う。文面から操作を推測しない。
+
+`gh_pr_merge` は `repo`、`prNumber`、`expectedHeadSha` を指定し、長押し後に変更内容とチェック結果を再確認する。`preset_runbook` は `presetId` と必要な `params` を渡す。サーバーの `action-presets.json` に名前、実行ファイル、引数のひな型、入力規則、制限時間を登録する。[設定例と項目一覧](REFERENCE.md#explicit-option-actions)を参照。
+
+ひとこと、コメント、分からん、添付、複数の選択、操作を含む複数問では自動実行を見送り、回答を AI に渡す。`handling` が `action_executed` または `record_only` なら再実行しない。`action_required` なら元の回答と `actionOutcome` を確認する。前提の変化や失敗時にも回答は残る。時間切れなどで結果が不明な場合は、再操作の前に現在の状態を確認する。集計は `GET /api/inbox/metrics` の `actions` で操作別、引き継ぎ理由別に確認できる。
 
 ## 接続ごとの動き
 

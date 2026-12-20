@@ -40,11 +40,41 @@ export const OPTION_WAKE_VALUES: readonly OptionWake[] = ["default", "immediate"
 export type OptionOnSelect = "none" | "done";
 export const OPTION_ON_SELECT_VALUES: readonly OptionOnSelect[] = ["none", "done"];
 
-/** Whether a settled answer requires waking the agent or is record-only (0-token). */
-export type ResolutionHandling = "action_required" | "record_only";
-export const RESOLUTION_HANDLINGS: readonly ResolutionHandling[] = ["action_required", "record_only"];
+export const ACTION_IDS = ["record_only", "item_done", "item_cancel", "item_wait", "gh_pr_merge", "preset_runbook"] as const;
+export type WhitelistedActionId = typeof ACTION_IDS[number];
+type ItemTarget = { itemId?: number; expectedVersion?: number };
+export type WhitelistedAction =
+  | { id: "record_only"; onSelect?: OptionOnSelect }
+  | (ItemTarget & { id: "item_done"; note?: string })
+  | (ItemTarget & { id: "item_cancel"; reason: string })
+  | (ItemTarget & { id: "item_wait"; note: string })
+  | { id: "gh_pr_merge"; repo: string; prNumber: number; expectedHeadSha: string; method?: "squash" | "merge" | "rebase"; deleteBranch?: boolean }
+  | { id: "preset_runbook"; presetId: string; params?: Record<string, string>; expectedVersion?: number; expectedHeadSha?: string };
+
+export const ACTION_REASONS = [
+  "escalated_note", "escalated_comment", "escalated_clarify", "escalated_attachment", "escalated_multi",
+  "invalid_target", "version_mismatch", "item_not_pending", "open_pr", "live_worker", "active_wait",
+  "repo_not_allowed", "pr_not_open", "pr_draft", "head_mismatch", "not_mergeable", "merge_not_clean",
+  "changes_requested", "checks_not_green", "preset_invalid", "params_invalid", "hold_required",
+  "preflight_failed", "execution_failed", "timeout", "action_unconfirmed",
+] as const;
+export type ActionReasonCode = typeof ACTION_REASONS[number];
+export const ACTION_STATUSES = ["executed", "escalated", "fallback_preflight", "fallback_error"] as const;
+export interface ActionOutcome {
+  actionId: WhitelistedActionId;
+  status: typeof ACTION_STATUSES[number];
+  reasonCode?: ActionReasonCode;
+  durationMs: number;
+  fallbackWake?: true;
+}
+
+export const RESOLUTION_HANDLINGS = ["action_required", "record_only", "action_executed"] as const;
+export type ResolutionHandling = typeof RESOLUTION_HANDLINGS[number];
 
 export interface ChoiceOption {
+  /** Only presentation metadata travels to the browser. */
+  action?: { id: WhitelistedActionId };
+  irreversible?: true;
   kind: ChoiceKind;
   /** Short label shown on the pill and stamp (e.g. "承認 GO", or the bot's reply label). */
   label: string;
@@ -465,6 +495,8 @@ export interface DispatchResult {
   replayed?: boolean;
   /** "record_only" when settled without waking the agent (wake: "none" and no note/comment/clarify). */
   handling?: ResolutionHandling;
+  actionOutcome?: ActionOutcome;
+  wakeTriggered?: boolean;
   /** "done" when settled as record_only via options carrying onSelect: "done". */
   onSelect?: OptionOnSelect;
 }
@@ -610,6 +642,8 @@ export type HistoryDetailSource = "snapshot" | "orca-live" | "summary-only";
 
 /** One settled card in the answer history (`GET /api/history`). */
 export interface HistoryRecord {
+  /** The Orca question settled locally, for restart-safe suppression. */
+  actionEventId?: string;
   codexReceipt?: CodexReceipt;
   id: string;
   cardId: string;
@@ -638,6 +672,8 @@ export interface HistoryRecord {
   mediaExpired?: number;
   /** Whether the settled answer requires agent action or was recorded without waking the agent. */
   handling?: ResolutionHandling;
+  actionOutcome?: ActionOutcome;
+  wakeTriggered?: boolean;
   /** "done" when settled as record_only via options carrying onSelect: "done". */
   onSelect?: OptionOnSelect;
   /** Epoch ms when the agent read back a settled inbox ask (null while unread). */

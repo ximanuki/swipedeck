@@ -92,7 +92,7 @@ function sanitizeOption(raw: unknown): HistorySnapshotOption | null {
   if (!label) return null;
   const out: HistorySnapshotOption = { label };
   if (typeof r.description === "string") {
-    const desc = clipText(r.description, SNAPSHOT_OPTION_DESC_MAX, true);
+    const desc = clipText(stripControlDirectives(r.description), SNAPSHOT_OPTION_DESC_MAX, true);
     if (desc) out.description = desc;
   }
   if (r.recommended === true) out.recommended = true;
@@ -207,7 +207,7 @@ export function hasHistoryDetail(record: HistoryRecord): boolean {
 /** Lightweight projection for `GET /api/history`: drops heavy `snapshot` body, keeps `hasDetail`. */
 export function stripHistorySnapshot(record: HistoryRecord): HistoryRecord {
   const detail = hasHistoryDetail(record);
-  const { snapshot: _omit, ...rest } = record;
+  const { snapshot: _omit, actionEventId: _event, ...rest } = record;
   return { ...rest, hasDetail: detail };
 }
 

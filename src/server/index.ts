@@ -54,7 +54,7 @@ import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-proje
 import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
 import { conciseListText } from "../mcp/protocol";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
-import { bunRunner, DispatchError, mapBounded, QUEUE_CONCURRENCY, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
+import { bunRunner, ORCA_TIMEOUT_MS, DispatchError, mapBounded, QUEUE_CONCURRENCY, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
 import { inboxHistoryRecord, InboxProvider } from "./providers/inbox-provider";
 import { OrcaProvider } from "./providers/orca-provider";
@@ -278,6 +278,7 @@ export interface AppOptions {
   /** Overrides the advertised client bundle hash (tests); defaults to the built ASSET_VERSION. */
   assetVersion?: string;
   runner?: Runner;
+  actionRunners?: import("./actions").ActionRunners;
   mediaPolicy?: MediaPolicy;
   allowedHosts?: Set<string> | Iterable<string>;
   /** Canonical public origin (`SWIPEDECK_PUBLIC_URL`) for Smart Live QR; its host is auto-trusted when valid. */
@@ -541,6 +542,7 @@ const RESOLUTION_EXPOSING_FIELDS: ReadonlySet<string> = new Set([
   "summary",
   "answerSummary",
   "appliedDefault",
+  "actionOutcome",
 ]);
 
 function fail(status: number, code: string, error: string, extra: Record<string, string> = {}): Response {
@@ -620,7 +622,8 @@ export function createApp(opts: AppOptions = {}): App {
     log(`[question-gate] ${(e as Error).message.slice(0, 200)}; keeping its state in memory`);
     questionGate = new QuestionGate({ path: null, defaultEnabled: questionGateEnabled, log });
   }
-  const adapter = new OrcaAdapter(runner, (p, name) => registry.register(p, name), { ...opts.adapterOptions, gate: questionGate });
+  const actionRunners = opts.actionRunners ?? opts.adapterOptions?.actionRunners ?? { orca: runner };
+  const adapter = new OrcaAdapter(runner, (p, name) => registry.register(p, name), { ...opts.adapterOptions, actionRunners, gate: questionGate });
   const demoShareAllowed = !demoMode && (opts.demoShareEnabled ?? liveEnabled);
   const demoShare = demoShareAllowed
     ? new DemoShareManager({ publicDir, log, ...opts.demoShareOptions })
@@ -669,7 +672,7 @@ export function createApp(opts: AppOptions = {}): App {
   if (providers.inbox) {
     try {
       inboxToken = resolveInboxToken({ token: opts.inboxToken, path: opts.inboxTokenPath }).token;
-      inbox = new GenericInbox({ storePath: opts.inboxStorePath, register: (p, name) => registry.register(p, name), log });
+      inbox = new GenericInbox({ actionRunners, storePath: opts.inboxStorePath, register: (p, name) => registry.register(p, name), log });
     } catch (e) {
       // Never log the token; the message only names the failing step.
       inboxError = (e as Error).message.slice(0, 200);
@@ -689,6 +692,10 @@ export function createApp(opts: AppOptions = {}): App {
   } catch (e) {
     log(`[history] ${(e as Error).message.slice(0, 200)}; keeping history in memory`);
     history = new HistoryStore({ path: null, log });
+  }
+  for (const row of history.list(Number.MAX_SAFE_INTEGER).reverse()) {
+    if (row.source === "orca" && row.actionEventId && row.actionOutcome?.status === "executed")
+      adapter.restoreAction(row.cardId, row.actionEventId);
   }
   const railPrefsPath = opts.railPrefsPath !== undefined ? opts.railPrefsPath : demoMode || opts.inboxStorePath === null ? null : undefined;
   let railPrefs: RailPrefsStore;
@@ -931,7 +938,8 @@ export function createApp(opts: AppOptions = {}): App {
           agent: e.agent,
           kind,
           handling,
-          deliveryMode: handling === "record_only" || kind === "cancelled" ? "none" : "immediate",
+          actionOutcome: e.actionOutcome,
+          deliveryMode: handling !== "action_required" || kind === "cancelled" ? "none" : "immediate",
         });
       }
     });
@@ -1044,7 +1052,7 @@ export function createApp(opts: AppOptions = {}): App {
     // The watch lives in memory; answers kept in the history pick it up again after a restart.
     // (The history keeps a bounded number of answers; one older than the window is ignored.)
     for (const r of history.list(Number.MAX_SAFE_INTEGER)) {
-      if (r.source === "orca" && r.agent) chatUnread.watchAgent(r.agent, r.answeredAt);
+      if (r.source === "orca" && r.agent && r.wakeTriggered !== false) chatUnread.watchAgent(r.agent, r.answeredAt);
     }
     chatUnread.pruneLooks();
   } else {
@@ -1604,7 +1612,7 @@ export function createApp(opts: AppOptions = {}): App {
             payloadBytes: responseBytes,
             firstAnsweredAt,
             deliveryLatencyMs: Math.max(0, nowMs - firstAnsweredAt),
-            wakeTriggered: readBack.newlyReadAsks.some((ra) => ra.resolution?.handling !== "record_only"),
+            wakeTriggered: readBack.newlyReadAsks.some((ra) => (ra.resolution?.handling ?? "action_required") === "action_required"),
           });
         }
         return jsonText(payloadText);
@@ -1659,7 +1667,7 @@ export function createApp(opts: AppOptions = {}): App {
             payloadBytes: responseBytes,
             firstAnsweredAt: fullAsk.resolution.answeredAt,
             deliveryLatencyMs: Math.max(0, nowMs - fullAsk.resolution.answeredAt),
-            wakeTriggered: fullAsk.resolution.handling !== "record_only",
+            wakeTriggered: (fullAsk.resolution.handling ?? "action_required") === "action_required",
           });
         }
         return jsonText(payloadText);
@@ -1697,7 +1705,7 @@ export function createApp(opts: AppOptions = {}): App {
           payloadBytes: responseBytes,
           firstAnsweredAt: ask.resolution.answeredAt,
           deliveryLatencyMs: Math.max(0, nowMs - ask.resolution.answeredAt),
-          wakeTriggered: ask.resolution.handling !== "record_only",
+          wakeTriggered: (ask.resolution.handling ?? "action_required") === "action_required",
         });
       }
       return jsonText(payloadText);
@@ -2234,16 +2242,18 @@ export function createApp(opts: AppOptions = {}): App {
         const runMode = backendFor(raw.mode);
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: DecisionPayload = { ...raw, mode: runMode };
+        // Allow two target checks, preflight, the 30s preset limit and a fallback handoff.
+        server?.timeout?.(req, 4 * ORCA_TIMEOUT_MS / 1000 + 30 + 5);
         // Routed by card id: inbox:* -> the inbox, orca:* (and unknown ids) -> Orca, demo -> the sample deck.
         const { provider, result, replayed } = await providerRegistry.decide(p);
         if (!replayed && result.ok && runMode === "live" && provider.id === "orca") {
-          // Orca external delivery sends `orchestration send --type handoff`, which always wakes the Bot.
           metrics.recordCardSettled({
             source: "orca",
             agent: p.botName,
             kind: "answered",
-            handling: "action_required",
-            deliveryMode: "immediate",
+            handling: result.handling ?? "action_required",
+            actionOutcome: result.actionOutcome,
+            deliveryMode: result.wakeTriggered === false ? "none" : "immediate",
           });
         }
         log(`[decide] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(p.answers ? "answers" : p.direction)} sent=${result.sent}${replayed ? " replayed" : ""}`);
@@ -2267,8 +2277,9 @@ export function createApp(opts: AppOptions = {}): App {
             source: "orca",
             agent: p.botName,
             kind: "clarify",
-            handling: "action_required",
-            deliveryMode: "immediate",
+            handling: result.handling ?? "action_required",
+            actionOutcome: result.actionOutcome,
+            deliveryMode: result.wakeTriggered === false ? "none" : "immediate",
           });
         }
         if (captures.enabled && result.ok && runMode === "live" && (provider.id === "inbox" || provider.id === "orca")) {
@@ -2345,8 +2356,9 @@ export function createApp(opts: AppOptions = {}): App {
             source: "orca",
             agent: p.botName,
             kind: "comment",
-            handling: "action_required",
-            deliveryMode: "immediate",
+            handling: result.handling ?? "action_required",
+            actionOutcome: result.actionOutcome,
+            deliveryMode: result.wakeTriggered === false ? "none" : "immediate",
           });
         }
         log(`[comment] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} sent=${result.sent}${replayed ? " replayed" : ""}`);

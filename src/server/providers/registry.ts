@@ -260,6 +260,8 @@ export class ProviderRegistry {
       kind,
       summary,
       ...(result.handling ? { handling: result.handling } : {}),
+      ...(result.actionOutcome ? { actionOutcome: result.actionOutcome, wakeTriggered: result.wakeTriggered } : {}),
+      ...(result.actionOutcome?.status === "executed" && card?.eventId && /^[A-Za-z0-9_-]+$/.test(card.eventId) ? { actionEventId: card.eventId } : {}),
       ...(result.onSelect ? { onSelect: result.onSelect } : {}),
       ...(requestId ? { requestId } : {}),
       ...(snapshot ? { snapshot } : {}),

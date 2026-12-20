@@ -176,6 +176,10 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   line-height: 1.35;
   -webkit-tap-highlight-color: transparent;
 }
+.arena-msg[data-receipt][data-handoff]:not([hidden]) {
+  border-inline-start: 4px solid var(--ink-primary);
+  font-weight: 600;
+}
 .arena-msg[data-receipt][hidden] {
   display: none;
 }
