@@ -49,7 +49,7 @@ import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
 import { HISTORY_MEDIA_DIR_NAME, HISTORY_MEDIA_URL_PREFIX, HistoryMediaStore, serveHistoryMedia, type HistoryMediaSource } from "./history-media";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
-import { GenericInbox, INBOX_LIST_STATUSES, parseInboxListLimit, parseWaitTimeout, type InboxAskView, type InboxListStatus, type NormalizedAsk } from "./inbox";
+import { GenericInbox, INBOX_LIST_STATUSES, normalizeAgentKey, parseInboxListLimit, parseWaitTimeout, type InboxAskView, type InboxListStatus, type NormalizedAsk } from "./inbox";
 import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-projection";
 import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
 import { conciseListText } from "../mcp/protocol";
@@ -95,7 +95,7 @@ import {
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
 import { isValidBotName } from "../shared/bot-name";
 import type { InboxHealthResponse } from "../shared/agent-liveness";
-import { normalizeAgentKey } from "../shared/rail-prefs";
+import { normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
 import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
 import { AgentChat } from "./agent-chat";
@@ -968,7 +968,7 @@ export function createApp(opts: AppOptions = {}): App {
   const activityFallbackMap = (): Map<string, number> => {
     const map = new Map<string, number>();
     for (const fb of activityFallbacks()) {
-      const k = normalizeAgentKey(fb.agent);
+      const k = normalizeRailAgentKey(fb.agent);
       const prev = map.get(k);
       if (prev === undefined || fb.lastActiveAt > prev) map.set(k, fb.lastActiveAt);
     }
@@ -1552,12 +1552,11 @@ export function createApp(opts: AppOptions = {}): App {
         const rawAsks = box.query({ status: status as InboxListStatus, session, agent, limit, order });
         const exposesResolution = !fields || fields.some((f) => RESOLUTION_EXPOSING_FIELDS.has(f));
         const trimmedAgent = typeof agent === "string" ? agent.trim() : "";
-        const normAgent = trimmedAgent ? normalizeAgentKey(trimmedAgent) : "";
+        const normAgent = normalizeAgentKey(agent ?? "");
+        const exactAsks = normAgent ? rawAsks.filter((a) => normalizeAgentKey(a.agent) === normAgent) : [];
+        const exactAgent = exactAsks[0]?.agent;
         // Only stamp readBackAt when the caller explicitly scoped to an agent AND requested resolution/answer data.
-        const readBackIds =
-          trimmedAgent && exposesResolution
-            ? rawAsks.filter((a) => a.status !== "pending" && normalizeAgentKey(a.agent) === normAgent).map((a) => a.id)
-            : [];
+        const readBackIds = exposesResolution ? exactAsks.filter((a) => a.status !== "pending").map((a) => a.id) : [];
         const readBack =
           readBackIds.length > 0
             ? box.markReadBack(readBackIds, metricsNow())
@@ -1565,14 +1564,13 @@ export function createApp(opts: AppOptions = {}): App {
         const refreshed = new Map(readBack.newlyReadAsks.map((a) => [a.id, a]));
         const asks = rawAsks.map((a) => projectInboxAsk(refreshed.get(a.id) ?? a, { view, fields }));
         if (trimmedAgent) {
-          const exactAsk = rawAsks.find((a) => normalizeAgentKey(a.agent) === normAgent);
-          if (exactAsk) agentActivity.touch(exactAsk.agent);
+          if (exactAgent) agentActivity.touch(exactAgent);
           else if (rawAsks.length === 0 && isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
         }
         const listText = url.searchParams.get("includeListText") === "1" ? conciseListText(rawAsks) : undefined;
         const payloadText = JSON.stringify({ ok: true, asks, listText });
         const responseBytes = Buffer.byteLength(payloadText, "utf8");
-        const pollAgent = trimmedAgent || rawAsks[0]?.agent || "Agent";
+        const pollAgent = exactAgent || trimmedAgent || rawAsks[0]?.agent || "Agent";
         metrics.recordInboxPoll({
           agent: pollAgent,
           tool: "list_asks",

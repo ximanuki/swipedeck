@@ -1188,6 +1188,76 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
     });
   }
 
+  // L4 R6 Matrix 3.2: input, lookup, and stored display name (if sanitized on write).
+  for (const [agent, query, display = agent] of [
+    ["Foo   Bar", "Foo   Bar"],
+    ["Foo   Bar", "Foo Bar"],
+    ["Alpha Beta", "Alpha   Beta"],
+    ["Tab\t\tAgent", "Tab\t\tAgent", "Tab Agent"],
+    ["Full\u3000\u3000Space", "Full\u3000\u3000Space", "Full Space"],
+    ["Ａｌｐｈａ\u3000Ｂｅｔａ", "Ａｌｐｈａ\u3000Ｂｅｔａ", "Ａｌｐｈａ Ｂｅｔａ"],
+    ["Ａｌｐｈａ\u3000Ｂｅｔａ", "alpha beta", "Ａｌｐｈａ Ｂｅｔａ"],
+    ["Ａｇｅｎｔ１", "Agent1"],
+    ["Agent2", "Ａｇｅｎｔ２"],
+    ["ｶﾀｶﾅ", "カタカナ"],
+  ] as const) {
+    test(`R6 agent lookup ${JSON.stringify(agent)} via ${JSON.stringify(query)} across HTTP, metrics and MCP`, async () => {
+      const { app, dir } = makeApp();
+      cleanupDirs.push(dir);
+      const ask = { agent, title: "Check", options: [{ label: "OK" }, { label: "Hold" }] };
+      const created = await inboxReq(app, "POST", "/api/inbox/asks", ask);
+      expect(created.status).toBe(201);
+      const owner = await mcpCall(app, "tools/call", { name: "ask_owner", arguments: { ...ask, wait: false } });
+      expect(owner.json.result.isError).toBe(false);
+      const ids = [owner.json.result.structuredContent.askId, created.json.id];
+      expect((await inboxReq(app, "POST", "/api/inbox/asks", { ...ask, agent: "Unrelated" })).status).toBe(201);
+
+      const filter = encodeURIComponent(query);
+      const http = await inboxReq(app, "GET", `/api/inbox/asks?status=all&agent=${filter}`);
+      const mcp = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { status: "all", agent: query } });
+      const metrics = await inboxReq(app, "GET", `/api/inbox/metrics?agent=${filter}`);
+      expect(http.json.asks.map((a: { id: string }) => a.id)).toEqual(ids);
+      expect(http.json.asks.map((a: { agent: string }) => a.agent)).toEqual([display, display]);
+      expect(mcp.json.result.structuredContent.asks.map((a: { askId: string }) => a.askId)).toEqual(ids);
+      expect(metrics.json.counts.created).toBe(2);
+      expect(metrics.json.byAgent[display].created).toBe(2);
+    });
+  }
+
+  test("R6 agent lookup stamps only exact normalized matches, including when another agent shares the prefix", async () => {
+    let now = Date.now();
+    const { app, dir } = makeApp({ metricsNow: () => now });
+    cleanupDirs.push(dir);
+    const settle = async (agent: string) => {
+      const created = await inboxReq(app, "POST", "/api/inbox/asks", {
+        agent, title: "Review", options: [{ label: "OK", wake: "none" }, { label: "Hold" }],
+      });
+      const { id, cardId, itemNumber } = created.json;
+      const decision = await browserPost(app, "/api/decide", {
+        cardId, itemNumber, botName: agent, direction: "right", mode: "live", confirmLive: true,
+      });
+      expect(decision.json.handling).toBe("record_only");
+      return () => app.inbox!.get(id)!.resolution!.readBackAt;
+    };
+    const alpha = await settle("Ａｌｐｈａ   Team");
+    const beta = await settle("Alpha Team Beta");
+    const agent = "alpha\t\tteam";
+    const list = (fields?: string[]) => mcpCall(app, "tools/call", { name: "list_asks", arguments: { agent, fields } });
+    expect((await list(["status"])).json.result.structuredContent.count).toBe(2);
+    expect([alpha(), beta()]).toEqual([null, null]);
+    await list();
+    const first = now;
+    expect([alpha(), beta()]).toEqual([first, null]);
+    now += 1000;
+    await list();
+    const metrics = await inboxReq(app, "GET", "/api/inbox/metrics?agent=alpha%20team");
+    expect(metrics.json.byAgent["Ａｌｐｈａ   Team"].recordOnlyReadBack).toBe(1);
+    expect(metrics.json.recordOnly).toEqual({ total: 1, readBack: 1, readBackRate: 1 });
+    expect([alpha(), beta()]).toEqual([first, null]);
+    await inboxReq(app, "GET", "/api/inbox/asks?status=all&agent=ALPHA%20%20TEAM%20BETA");
+    expect([alpha(), beta()]).toEqual([first, now]);
+  });
+
   test("F-R4-03: MetricsStore.summarize and GET /api/inbox/metrics normalize agent filter via normalizeAgentKey", async () => {
     const dir = makeTmpDir("swipedeck-u13-metrics-norm-");
     cleanupDirs.push(dir);

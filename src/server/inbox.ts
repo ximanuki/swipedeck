@@ -136,7 +136,7 @@ export interface InboxListOptions {
   status?: InboxListStatus;
   /** Case-insensitive substring match against the ask's `session`. */
   session?: string;
-  /** Case-insensitive substring match against the ask's `agent`. */
+  /** Substring match after folding case, compatibility characters and whitespace. */
   agent?: string;
   /** Maximum items to return (clamped to 1..100 when supplied). */
   limit?: number;
@@ -356,6 +356,11 @@ function optString(v: unknown, field: string): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v !== "string") throw bad(`${field} must be a string`);
   return v;
+}
+
+/** Inbox lookup only. Keep the validated display name for storage and delivery. */
+export function normalizeAgentKey(name: string): string {
+  return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 /**
@@ -1604,14 +1609,14 @@ export class GenericInbox {
     this.sweepExpired();
     const status = opts.status ?? "pending";
     const sessionNeedle = typeof opts.session === "string" ? opts.session.trim().toLowerCase() : "";
-    const agentNeedle = typeof opts.agent === "string" ? opts.agent.trim().toLowerCase() : "";
+    const agentNeedle = typeof opts.agent === "string" ? normalizeAgentKey(opts.agent) : "";
     const order = opts.order ?? "newest";
     const matched = [...this.asks.values()].filter((a) => {
       if (status === "pending" && a.status !== "pending") return false;
       if (status === "answered" && a.status !== "answered" && a.status !== "clarify" && a.status !== "comment") return false;
       if (status === "cancelled" && a.status !== "cancelled") return false;
       if (sessionNeedle && !(a.session ?? "").toLowerCase().includes(sessionNeedle)) return false;
-      if (agentNeedle && !a.agent.toLowerCase().includes(agentNeedle)) return false;
+      if (agentNeedle && !normalizeAgentKey(a.agent).includes(agentNeedle)) return false;
       return true;
     });
     if (order === "oldest") {
