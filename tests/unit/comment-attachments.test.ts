@@ -476,6 +476,14 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       // Zero local filesystem paths in Inbox payload
       expect(JSON.stringify(poll)).not.toContain(dir);
       expect(JSON.stringify(poll)).not.toContain("chat-attachments");
+      const listed = await h.postJson("/mcp", {
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_asks", arguments: { status: "all" } },
+      }, { auth: "agent", headers: { origin: null } });
+      expect(listed.status).toBe(200);
+      const row = listed.data.result.structuredContent.asks[0];
+      expect(row.attachments).toEqual(poll.ask.resolution.comment.attachments);
+      expect(row.answerSummary).toContain("Attachments (2): wireframe.png, tokens.json");
+      expect(listed.data.result.content[0].text).toContain(row.answerSummary);
 
       // External agent can download attachment bytes via Bearer-protected /api/inbox/attachments/:id
       const unauthDl = await h.getRaw(`/api/inbox/attachments/${jsonFile.id}`);
@@ -584,6 +592,9 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
     const css = readFileSync(join(root, "public/styles.css"), "utf8");
     expect(css).toContain("#drawer .dr-attach:has(> input:focus-visible)");
     expect(css).not.toContain("#drawer .dr-attach:focus-within");
+    for (const id of ["chatTextPreview", "historyTextPreview"]) {
+      expect(css).toMatch(new RegExp(`html[^{}]*data-design="eight"[^{}]*data-design="terminal"[^{}]*#${id}[^{}]*\\{[^}]*border-radius: 0;`));
+    }
   });
 
   test("VoiceDrawer blurs #commentAttachInput on file picker change and cancel so no focus ring lingers", async () => {

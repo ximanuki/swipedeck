@@ -657,13 +657,14 @@ async function run(): Promise<void> {
       assert(audit.nameRatio >= 4.5, `${target.label}: chip name WCAG AA < 4.5: ${JSON.stringify(audit)}`);
       assert(audit.sizeRatio >= 4.5, `${target.label}: chip size WCAG AA < 4.5: ${JSON.stringify(audit)}`);
       assert(audit.badgeRatio >= 4.5, `${target.label}: chip badge WCAG AA < 4.5: ${JSON.stringify(audit)}`);
-      if (target.id === "eight") {
-        assert.equal(audit.chipRadius, "0px", `8-Bit chip must be 0px sharp: ${JSON.stringify(audit)}`);
-        assert.equal(audit.imgRadius, "0px", `8-Bit image thumb must be 0px sharp: ${JSON.stringify(audit)}`);
-      }
-      if (target.id === "terminal") {
-        assert.equal(audit.chipRadius, "2px", `Terminal chip must be 2px sharp: ${JSON.stringify(audit)}`);
-        assert.equal(audit.imgRadius, "2px", `Terminal image thumb must be 2px sharp: ${JSON.stringify(audit)}`);
+      if (target.id === "eight" || target.id === "terminal") {
+        assert.equal(audit.chipRadius, "0px", `${target.label} chip must be square: ${JSON.stringify(audit)}`);
+        assert.equal(audit.imgRadius, "0px", `${target.label} image thumb must be square: ${JSON.stringify(audit)}`);
+        await page.locator('#agentFeed .thread-line[data-role="agent"] [data-testid="chat-att-text"]').first().tap();
+        const preview = page.locator("#chatTextPreview");
+        await preview.waitFor();
+        assert.equal(await preview.evaluate(el => getComputedStyle(el).borderRadius), "0px", `${target.label} preview frame`);
+        await page.locator("#chatTextClose").tap();
       }
     }
 

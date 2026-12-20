@@ -201,6 +201,52 @@ function makeValidSvg(): Uint8Array {
 }
 
 describe("Expanded attachment matrix: validation, magic bytes, security headers, size tiers & safe rendering", () => {
+  test("chat rejection owns the status across a poll, until valid staging, replacement or expiry", async () => {
+    const dom = installMiniDom();
+    try {
+      const { ChatAttachmentsController } = await import("../../src/client/chat-attachments");
+      const timers = new Map<number, () => void>();
+      Object.defineProperty(globalThis, "window", { configurable: true, value: {
+        addEventListener() {},
+        setTimeout(fn: () => void, ms: number) { timers.set(ms, fn); return ms; },
+        clearTimeout(ms: number) { timers.delete(ms); },
+      } });
+      Object.assign(document, { createDocumentFragment: () => document.createElement("div") });
+      for (const id of ["agentAttach", "agentAttachInput", "agentStaging", "chatTextPreview",
+        "chatTextBadge", "chatTextTitle", "chatTextBody", "chatTextDownload", "chatTextClose"]) {
+        const el = document.createElement("div");
+        el.id = id;
+        document.body.append(el);
+      }
+      const status = document.createElement("span");
+      const controller = new ChatAttachmentsController({
+        status, dialog: document.createElement("dialog"), draft: document.createElement("textarea"),
+        getKey: () => "live", isDemo: () => true, isOpenAndWritable: () => true, onChange() {},
+      });
+      const reject = () => controller.addFiles([new File(["bad"], "bad.html", { type: "text/html" })]);
+      await reject();
+      const warning = status.textContent;
+      expect(warning).toBeTruthy();
+      expect([...timers.keys()]).toEqual([5000]);
+      controller.render();
+      expect(controller.hasActiveError()).toBe(true);
+      expect(status.textContent).toBe(warning);
+      await controller.addFiles([new File(["a,b"], "ok.csv", { type: "text/csv" })]);
+      expect(status.textContent).toBe("");
+      expect(timers.size).toBe(0);
+      await reject();
+      status.textContent = "Channel offline";
+      timers.get(5000)!();
+      expect(status.textContent).toBe("Channel offline");
+      await reject();
+      timers.get(5000)!();
+      expect(controller.hasActiveError()).toBe(false);
+      expect(status.textContent).toBe("");
+    } finally {
+      dom.restore();
+    }
+  });
+
   test("accepts every new extension with valid magic bytes/structure and serves strict security headers", async () => {
     const dir = makeTmp("sd-ext-valid-");
     const store = new ChatAttachmentStore({ dir });

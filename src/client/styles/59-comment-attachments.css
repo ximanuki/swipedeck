@@ -806,6 +806,8 @@ html:is([data-design="eight"], [data-design="terminal"]) body :is(
   #historySheet .chat-att-chip,
   #historySheet .chat-att-badge,
   #historySheet .chat-att-pdf-thumb,
+  #historyTextPreview,
+  #historySheet .chat-text-preview,
   #historySheet .chat-text-card,
   #historySheet .chat-text-badge,
   #historySheet .chat-text-dl,

@@ -380,6 +380,7 @@ describe("client sequence comment state", () => {
         voiceText: mk("span"),
         voiceStatus: mk("span"),
         noteSave: mk("button"),
+        noteAttachmentHint: mk("p"),
         noteClear: mk("button"),
         send: mk("button"),
         close: mk("button"),
@@ -393,6 +394,7 @@ describe("client sequence comment state", () => {
       };
       els.backdrop.hidden = true;
       const submits: Array<{ text: string; attachmentIds?: string[] }> = [];
+      const notes: string[] = [];
       const d = new drawerMod.VoiceDrawer(
         els as unknown as import("../../src/client/voice-drawer").DrawerEls,
         (s) => {
@@ -400,7 +402,7 @@ describe("client sequence comment state", () => {
           return true;
         },
         () => {},
-        undefined,
+        text => notes.push(text),
         undefined,
         null,
       );
@@ -419,6 +421,7 @@ describe("client sequence comment state", () => {
         { answer: { final: false } },
       );
       expect(d.mode).toBe("answer");
+      expect(els.noteAttachmentHint.hidden).toBe(true);
       expect(attachBtn.hidden).toBe(false);
       expect((attachInput as unknown as HTMLInputElement).disabled).toBe(false);
       expect(staging.hidden).toBe(false);
@@ -427,6 +430,24 @@ describe("client sequence comment state", () => {
       expect(els.send.disabled).toBe(false);
       els.send.click();
       expect(submits).toEqual([{ text: "", attachmentIds: [savedAtt.id] }]);
+
+      // A live target refresh or a synthetic click must not bypass the text-only note guard.
+      d.open(card, { note: "draft", attachments: [savedAtt] });
+      d.setTargetStatus("live");
+      expect(els.noteSave.disabled).toBe(true);
+      expect(els.noteSave.getAttribute("aria-disabled")).toBe("true");
+      expect(els.noteAttachmentHint.hidden).toBe(false);
+      els.noteSave.click();
+      expect(notes).toEqual([]);
+      expect(d.isOpen).toBe(true);
+      d.setTargetStatus("changed");
+      staging.querySelector(".staged-remove")!.click();
+      expect(els.noteAttachmentHint.hidden).toBe(true);
+      expect(els.noteSave.disabled).toBe(true);
+      d.setTargetStatus("live");
+      expect(els.noteSave.getAttribute("aria-disabled")).toBe("false");
+      els.noteSave.click();
+      expect(notes).toEqual(["draft"]);
     } finally {
       if (savedCreateFrag) Object.defineProperty(document, "createDocumentFragment", savedCreateFrag);
       else delete (document as unknown as Record<string, unknown>).createDocumentFragment;
@@ -627,6 +648,13 @@ describe("Item #501: per-question comment attachments (validation, Orca, Inbox/M
         expect.objectContaining({ id: attImg2.id, name: "inbox-q1.png", url: `/api/inbox/attachments/${attImg2.id}` }),
       ]);
       expect(readableFor(view)).toContain(`Attachments: inbox-q1.png (image/png, ${PNG_BYTES.byteLength} bytes, /api/inbox/attachments/${attImg2.id})`);
+      const listed = await inboxReq("POST", "/mcp", {
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_asks", arguments: { status: "all" } },
+      });
+      expect(listed.status).toBe(200);
+      const { result } = await listed.json();
+      expect(result.structuredContent.asks[0].attachments).toEqual([{ ...view.resolution!.answers![0]!.attachments![0], q: 0 }]);
+      expect(result.content[0].text).toContain("Attachments (1): inbox-q1.png");
       expect(inboxHistoryRecord(view as never)!.attachments).toEqual([
         expect.objectContaining({ id: attImg2.id, url: `/api/comment/attachment/${attImg2.id}` }),
       ]);

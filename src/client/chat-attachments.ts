@@ -576,29 +576,24 @@ export class ChatAttachmentsController {
   private lastAttachStatus: string | null = null;
 
   private setAttachStatus(message: string): void {
-    if (this.statusTimer !== null) {
-      window.clearTimeout(this.statusTimer);
-      this.statusTimer = null;
-    }
+    this.clearAttachStatus();
+    delete this.opts.status.dataset.hasRetry;
+    delete this.opts.status.dataset.inboxOffline;
     this.opts.status.textContent = message;
-    this.lastAttachStatus = message || null;
-    if (message) {
-      this.statusTimer = window.setTimeout(() => {
-        this.statusTimer = null;
-        if (this.lastAttachStatus && this.opts.status.textContent === this.lastAttachStatus) {
-          this.opts.status.textContent = "";
-        }
-        this.lastAttachStatus = null;
-      }, 5000);
-    }
+    this.lastAttachStatus = message;
+    this.statusTimer = window.setTimeout(() => this.clearAttachStatus(), 5000);
   }
 
-  private clearAttachStatus(): void {
+  hasActiveError(): boolean {
+    return this.lastAttachStatus !== null && this.opts.status.textContent === this.lastAttachStatus;
+  }
+
+  clearAttachStatus(): void {
     if (this.statusTimer !== null) {
       window.clearTimeout(this.statusTimer);
       this.statusTimer = null;
     }
-    if (this.lastAttachStatus && this.opts.status.textContent === this.lastAttachStatus) {
+    if (this.hasActiveError()) {
       this.opts.status.textContent = "";
     }
     this.lastAttachStatus = null;
@@ -876,7 +871,6 @@ export class ChatAttachmentsController {
     const list = this.listFor(key);
 
     let hadError = false;
-    let stagedAny = false;
 
     for (const rawFile of files) {
       if (list.length >= CHAT_ATTACH_MAX_COUNT) {
@@ -902,7 +896,6 @@ export class ChatAttachmentsController {
       }
 
       if (!hadError) this.clearAttachStatus();
-      stagedAny = true;
 
       const localId = newRequestId();
       const isRaster = checked.kind === "image";
@@ -962,9 +955,6 @@ export class ChatAttachmentsController {
           if (!slot.previewUrl && isRasterImageAttachment(uploaded)) {
             slot.previewUrl = uploaded.url ?? `/api/agent/attachment/${uploaded.id}`;
           }
-          if (this.opts.getKey() === key && !hadError) {
-            this.clearAttachStatus();
-          }
           this.render();
           this.opts.onChange();
         })
@@ -980,7 +970,6 @@ export class ChatAttachmentsController {
           }
         });
     }
-    if (stagedAny && !hadError) this.clearAttachStatus();
   }
 
   render(locked = false): void {

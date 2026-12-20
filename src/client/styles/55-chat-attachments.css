@@ -572,6 +572,8 @@ html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDial
   .chat-att-chip,
   .chat-att-badge,
   .chat-att-pdf-thumb,
+  #chatTextPreview,
+  .chat-text-preview,
   .chat-text-card,
   .chat-text-badge,
   .chat-text-dl,

@@ -533,8 +533,21 @@ function insteadText(instead: string | undefined): string {
   return "";
 }
 
+function listAttachments(ask: AskView) {
+  const r = ask.resolution;
+  if (!r || ask.status === "pending") return [];
+  const files = [
+    ...(r.comment?.attachments ?? []).map(file => ({ file, q: r.comment?.questionContext?.index })),
+    ...(r.answers ?? []).flatMap(answer => (answer.attachments ?? []).map(file => ({ file, q: answer.q }))),
+  ];
+  return files.map(({ file: { id, name, mime, kind, size }, q }) => ({
+    id, name, mime, kind, size, url: `/api/inbox/attachments/${id}`,
+    ...(q !== undefined ? { q } : {}),
+  }));
+}
+
 /** Concise one-line summary for list_asks (null while pending). */
-export function answerSummaryFor(ask: AskView): string | null {
+export function answerSummaryFor(ask: AskView, attachments = listAttachments(ask)): string | null {
   const r = ask.resolution;
   if (!r || ask.status === "pending") return null;
   let text: string;
@@ -564,6 +577,10 @@ export function answerSummaryFor(ask: AskView): string | null {
       break;
     default:
       text = r.summary;
+  }
+  // Keep the count visible even when a long answer hits the one-line limit.
+  if (attachments.length) {
+    text = `Attachments (${attachments.length}): ${attachments.map(a => a.name).join(", ")}${text ? ` — ${text}` : ""}`;
   }
   const oneLine = String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
   if (!oneLine) return null;
@@ -1039,21 +1056,25 @@ export function createMcpHandler(cfg: McpConfig) {
         if (agent) params.set("agent", agent);
         const res = await http("GET", `/api/inbox/asks?${params.toString()}`, undefined, signal);
         const rawAsks = Array.isArray(res.asks) ? (res.asks as AskView[]) : [];
-        const items = rawAsks.map((a) => ({
-          askId: a.id,
-          cardId: a.cardId,
-          itemNumber: a.itemNumber,
-          title: a.title,
-          status: a.status,
-          createdAt: a.createdAt ?? null,
-          answeredAt: a.resolution?.answeredAt ?? null,
-          expiresAt: a.expiresAt ?? null,
-          session: a.session ?? null,
-          agent: a.agent,
-          ...(a.priority ? { priority: a.priority } : {}),
-          ...(a.idempotencyKey ? { idempotencyKey: a.idempotencyKey } : {}),
-          answerSummary: answerSummaryFor(a),
-        }));
+        const items = rawAsks.map(a => {
+          const attachments = listAttachments(a);
+          return {
+            askId: a.id,
+            cardId: a.cardId,
+            itemNumber: a.itemNumber,
+            title: a.title,
+            status: a.status,
+            createdAt: a.createdAt ?? null,
+            answeredAt: a.resolution?.answeredAt ?? null,
+            expiresAt: a.expiresAt ?? null,
+            session: a.session ?? null,
+            agent: a.agent,
+            ...(a.priority ? { priority: a.priority } : {}),
+            ...(a.idempotencyKey ? { idempotencyKey: a.idempotencyKey } : {}),
+            ...(attachments.length ? { attachments } : {}),
+            answerSummary: answerSummaryFor(a, attachments),
+          };
+        });
         const lines = [`SWIPEDECK asks (${items.length} item(s), newest first; status=${status}${session ? `, session~="${session}"` : ""}${agent ? `, agent~="${agent}"` : ""}).`];
         for (const it of items) {
           const meta = [it.status, it.agent, it.session ? `session:${it.session}` : ""].filter(Boolean).join(" · ");

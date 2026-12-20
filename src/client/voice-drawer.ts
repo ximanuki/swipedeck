@@ -46,6 +46,7 @@ export interface DrawerEls {
   voiceText: HTMLElement;
   voiceStatus: HTMLElement;
   noteSave: HTMLButtonElement;
+  noteAttachmentHint?: HTMLElement | null;
   noteClear: HTMLButtonElement;
   send: HTMLButtonElement;
   close: HTMLButtonElement;
@@ -74,6 +75,7 @@ export function drawerElements(): DrawerEls {
     voiceText: $("voiceBtnText"),
     voiceStatus: $("voiceStatus"),
     noteSave: $("noteSave") as HTMLButtonElement,
+    noteAttachmentHint: document.getElementById("noteAttachmentHint"),
     noteClear: $("noteClear") as HTMLButtonElement,
     send: $("commentSend") as HTMLButtonElement,
     close: $("drawerClose") as HTMLButtonElement,
@@ -375,6 +377,17 @@ export class VoiceDrawer {
   }
 
   private renderAttachments(): void {
+    const { noteSave, noteAttachmentHint } = this.els;
+    const showHint = !this.answerMode && this.staged.length > 0;
+    noteSave.disabled = !this.canSaveNote();
+    noteSave.setAttribute("aria-disabled", String(noteSave.disabled));
+    if (noteAttachmentHint) {
+      noteAttachmentHint.hidden = !showHint;
+      const hint = showHint ? t("drawer.noteAttachmentHint") : "";
+      if (noteAttachmentHint.textContent !== hint) noteAttachmentHint.textContent = hint;
+      if (showHint) noteSave.setAttribute("aria-describedby", noteAttachmentHint.id);
+      else noteSave.removeAttribute("aria-describedby");
+    }
     const btn = this.els.attachBtn;
     const input = this.els.attachInput;
     const staging = this.els.staging;
@@ -517,7 +530,6 @@ export class VoiceDrawer {
     if (!this.snap) return;
     this.status = status;
     this.renderTarget();
-    this.els.noteSave.disabled = status !== "live";
     this.renderAttachments();
     this.refreshSend();
   }
@@ -729,7 +741,6 @@ export class VoiceDrawer {
     this.renderChips();
     this.els.input.value = st.draftNote ?? st.note;
     this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
-    this.els.noteSave.disabled = !card;
     this.applyMode();
     this.renderTarget();
     this.speech.refreshIdle();
@@ -760,8 +771,12 @@ export class VoiceDrawer {
     delete this.cardState.draftChips;
   }
 
+  private canSaveNote(): boolean {
+    return !!this.snap && this.status === "live" && !this.answerMode && !this.submitting && !this.staged.length;
+  }
+
   private saveNote(): void {
-    if (this.status !== "live") return;
+    if (!this.canSaveNote()) return;
     const text = mergeNote(this.selectedChips(), this.els.input.value);
     this.clearAttachments();
     this.clearDraft();

@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { assertSharpPreview } from "./attachment-preview";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import type { Runner } from "../../src/server/orca-adapter";
@@ -491,23 +492,22 @@ async function run(): Promise<void> {
     assert.equal(mobileStripFit.moreVisible, true, `expected +4 badge fully visible without scrolling inside button: ${JSON.stringify(mobileStripFit)}`);
 
     // 3) Audit WCAG AA+ (>= 4.5:1) contrast & 0px corners on 8-Bit / Terminal / Dark / Light for selected .opt.opt-comment.is-selected
-    const themes: Array<{ label: string; design: string; scheme: string; mode: string; zero: boolean }> = [
+    const themes = [
       { label: "dark", design: "standard", scheme: "cobalt", mode: "dark", zero: false },
       { label: "light", design: "standard", scheme: "cobalt", mode: "light", zero: false },
       { label: "eight", design: "eight", scheme: "ink", mode: "dark", zero: true },
       { label: "terminal", design: "terminal", scheme: "ink", mode: "dark", zero: true },
-    ];
-    for (const th of themes) {
-      await page.evaluate(
-        ({ design, scheme, mode }) => {
-          const w = window as Window & { swipedeckPrefs?: { set: (p: Record<string, string>, o?: { animate?: boolean }) => void } };
-          w.swipedeckPrefs?.set({ scheme, mode }, { animate: false });
-          if (design === "standard") delete document.documentElement.dataset.design;
-          else document.documentElement.dataset.design = design;
-        },
-        th,
-      );
+    ] as const;
+    const applyTheme = async (th: typeof themes[number]) => {
+      await page.evaluate(({ design, scheme, mode }) => {
+        window.swipedeckPrefs!.set({ scheme, mode }, { animate: false });
+        if (design === "standard") delete document.documentElement.dataset.design;
+        else document.documentElement.dataset.design = design;
+      }, th);
       await sleep(80);
+    };
+    for (const th of themes) {
+      await applyTheme(th);
       await auditContrastAndCorners(page, ".opt.opt-comment.is-selected .oc-att-chip", { expectZeroRadius: th.zero });
       await auditContrastAndCorners(page, ".opt.opt-comment.is-selected .oc-att-ext", { expectZeroRadius: th.zero });
       await auditContrastAndCorners(page, ".opt.opt-comment.is-selected .oc-att-name", { expectZeroRadius: false });
@@ -653,21 +653,13 @@ async function run(): Promise<void> {
     await page.waitForFunction(() => (document.getElementById("historyTextBody")?.textContent ?? "").includes("colA,colB"));
     const csvXss = await page.evaluate(() => (window as Window & { __csvXss?: number }).__csvXss);
     assert.equal(csvXss, undefined, "CSV script payload must NEVER execute");
+    await assertSharpPreview(page, "#historyTextPreview");
     await page.keyboard.press("Escape");
     await page.waitForSelector('[data-testid="history-text-preview"]', { state: "hidden" });
 
     // Audit History Detail file chips across Dark / Light / 8-Bit / Terminal
     for (const th of themes) {
-      await page.evaluate(
-        ({ design, scheme, mode }) => {
-          const w = window as Window & { swipedeckPrefs?: { set: (p: Record<string, string>, o?: { animate?: boolean }) => void } };
-          w.swipedeckPrefs?.set({ scheme, mode }, { animate: false });
-          if (design === "standard") delete document.documentElement.dataset.design;
-          else document.documentElement.dataset.design = design;
-        },
-        th,
-      );
-      await sleep(80);
+      await applyTheme(th);
       await auditContrastAndCorners(page, "#historyDetailBody .chat-att-chip", { expectZeroRadius: th.zero });
       await auditContrastAndCorners(page, "#historyDetailBody .chat-att-badge", { expectZeroRadius: th.zero });
       await auditContrastAndCorners(page, "#historyDetailBody .chat-att-name", { expectZeroRadius: false });
@@ -696,6 +688,89 @@ async function run(): Promise<void> {
     assert.equal(enCheck.imgs, 0);
     assert.equal(enCheck.fileChips, 5);
     assert(enCheck.svgAria.includes("Download brand-mark.svg"), `expected EN download aria-label, got: ${enCheck.svgAria}`);
+
+    // A three-question inbox card exercises both the dock note guard and MCP recovery.
+    const headers = { Authorization: `Bearer ${inboxToken}` };
+    const session = "attachment-recovery";
+    const created = await ctx.request.post(`${baseUrl}/api/inbox/asks`, {
+      headers, data: {
+        session, agent: "Planner", title: "Review the three files",
+        questions: ["Logo", "Proposal", "Metrics"].map(name => ({
+          prompt: `Approve the ${name} file?`, options: [{ label: "Approve" }, { label: "Revise" }],
+        })),
+      },
+    });
+    assert.equal(created.status(), 201);
+    const askId = (await created.json()).ask.id;
+    const note = page.locator("#noteSave");
+    const hint = page.locator("#noteAttachmentHint");
+    for (const lang of ["ja", "en"]) {
+      await page.evaluate(locale => localStorage.setItem("swipedeck.lang", locale), lang);
+      await page.reload();
+      await page.locator('[data-testid="dock-comment-btn"]').click();
+      await input.setInputFiles([svgPath, docxPath, mp4Path, csvPath]);
+      await page.fill("#commentInput", "Keep all four files");
+      await page.waitForFunction(() => document.querySelectorAll('#commentStaging .staged-item:not([data-uploading])').length === 4);
+      assert(await note.isDisabled());
+      assert.equal(await note.getAttribute("aria-disabled"), "true");
+      assert(await hint.isVisible());
+      assert.match(await hint.innerText(), lang === "ja" ? /メモ.*コメント/ : /Notes.*comment/);
+      await note.dispatchEvent("click");
+      assert.equal(await page.locator("#commentInput").inputValue(), "Keep all four files");
+      const remove = page.locator("#commentStaging .staged-remove");
+      assert.equal(await remove.count(), 4);
+      for (const th of themes) {
+        await applyTheme(th);
+        const { design, mode, zero } = th;
+        const [audit] = await auditContrastAndCorners(page, "#noteAttachmentHint", { expectZeroRadius: zero });
+        console.log(lang, design, mode, "note hint contrast", audit!.ratio);
+      }
+      for (let n = 4; n > 0; n--) {
+        assert(await note.isDisabled());
+        await remove.first().click();
+      }
+      assert(await hint.isHidden());
+      assert(await note.isEnabled());
+      assert.equal(await note.getAttribute("aria-disabled"), "false");
+      await note.click();
+      await page.locator("#drawer").waitFor({ state: "hidden" });
+    }
+
+    const files = [svgPath, docxPath, csvPath];
+    for (const [q, file] of files.entries()) {
+      await page.locator('[data-testid="seq-step"]').filter({ hasText: `${q + 1} / 3` }).waitFor();
+      await page.locator('[data-testid="opt-comment"]').click();
+      await input.setInputFiles(file);
+      await page.locator("#commentStaging .staged-item:not([data-uploading])").waitFor();
+      assert(await hint.isHidden());
+      await page.fill("#commentInput", `Reply ${q}`);
+      await page.locator("#commentSend").click();
+    }
+    const decision = page.waitForResponse(r => r.url() === baseUrl + "/api/decide");
+    await page.locator('[data-testid="send-now-btn"]').click();
+    assert.equal((await decision).status(), 200);
+    const listed = await ctx.request.post(`${baseUrl}/mcp`, {
+      headers, data: { jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name: "list_asks", arguments: { session, status: "all" } } },
+    });
+    assert.equal(listed.status(), 200);
+    const { result } = await listed.json();
+    const row = result.structuredContent.asks[0];
+    assert.equal(row.askId, askId);
+    assert.equal(row.attachments.length, 3);
+    assert.match(result.content[0].text, /Attachments \(3\): brand-mark.svg, proposal.docx, metrics.csv/);
+    for (const [q, file] of files.entries()) {
+      const att = row.attachments[q];
+      assert.equal(att.q, q);
+      assert.equal(att.name, file.split("/").pop());
+      assert.equal(att.size, readFileSync(file).length);
+      assert(att.kind && att.mime && att.id);
+      assert.equal(att.url, `/api/inbox/attachments/${att.id}`);
+      const fetched = await ctx.request.get(baseUrl + att.url, { headers });
+      assert.equal(fetched.status(), 200);
+      assert.deepEqual(await fetched.body(), readFileSync(file));
+    }
+    console.log("JA/EN dock note guard and three-question MCP list_asks attachment recovery passed.");
 
     assert.deepEqual(errors, [], `unexpected browser errors: ${errors.join(" | ")}`);
     console.log("Attachment extensions E2E passed! Verified non-inline SVG/Office/CSV/Video/Audio/Design chips, rejections, JA/EN reload persistence, WCAG AA+ contrast & 0px retro corners.");
