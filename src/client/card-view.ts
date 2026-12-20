@@ -1891,8 +1891,9 @@ export function renderCardContent(
   if (briefing) {
     const question = el("div", "split-question");
     const response = el("div", "split-response");
-    question.append(...briefing);
-    if (mediaBlock) question.append(mediaBlock);
+    // Lite may have removed supporting content since we collected the briefing.
+    question.append(...briefing.filter(node => node.parentElement === scroll));
+    if (mediaBlock?.parentElement === question) question.append(mediaBlock);
     response.append(...scroll.children);
     scroll.append(question, response);
   }

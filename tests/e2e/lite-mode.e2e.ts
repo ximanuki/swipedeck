@@ -32,6 +32,10 @@ const normal = {
     { label: "あとで決める", effect: "明日もう一度確認します" },
   ], recommended: 0,
 };
+const comparisonOnly = {
+  title: "配信時刻", agent: "Forge", question: "配信を朝に変更しますか？",
+  before: "毎日午後6時", after: "毎日午前8時", options: [{ label: "朝に変更する" }, { label: "夕方のままにする" }],
+};
 const risk = {
   title: "古い下書きの整理", agent: "Editor", question: "先月の下書きを削除しますか？",
   stopped: "整理を保留しています", reassurance: "今月の下書きは残ります",
@@ -95,8 +99,37 @@ async function switchMode(page: Page, on: boolean, name?: string) {
 }
 async function folded(page: Page) {
   await page.waitForSelector(details + '[aria-expanded="false"]');
+  assert.equal(await page.locator("#card .cmp").count(), 0);
   assert.equal(await page.locator("#card :is(.l1-row,.card-links,.cmp,.choice-impact,.opt-details,.opt-compact):visible").count(), 0);
   await layout(page, details);
+}
+async function checkComparison(page: Page, card: typeof normal | typeof comparisonOnly) {
+  await page.locator("#card .card-title", { hasText: card.title }).waitFor();
+  for (const viewport of [{ width: 844, height: 390 }, { width: 812, height: 375 }, phone]) {
+    await page.setViewportSize(viewport);
+    const landscape = viewport.width > viewport.height;
+    await page.locator("#card .split-question").waitFor({ state: landscape ? "visible" : "detached" });
+    await folded(page);
+    await page.tap(details);
+    await page.waitForSelector(details + '[aria-expanded="true"]');
+    const panel = page.locator(landscape ? "#card .split-question > .cmp" : "#card .card-scroll > .cmp");
+    await panel.waitFor();
+    const text = await panel.innerText();
+    assert(text.includes(card.before) && text.includes(card.after));
+    await layout(page, details);
+    if (viewport.width === 812) {
+      await page.setViewportSize(phone);
+      await page.locator("#card .split-question").waitFor({ state: "detached" });
+      await page.waitForSelector(details + '[aria-expanded="true"]');
+      await page.locator("#card .card-scroll > .cmp").waitFor();
+      await page.setViewportSize(viewport);
+      await page.locator("#card .split-question > .cmp").waitFor();
+      await page.waitForSelector(details + '[aria-expanded="true"]');
+    }
+    await page.tap(details);
+    await folded(page);
+    console.log("PASS comparison toggle", card.title, viewport);
+  }
 }
 async function swipe(page: Page, dx: number, dy: number) {
   const box = (await page.locator(details).boundingBox())!;
@@ -117,6 +150,18 @@ const browser = await chromium.launch({ executablePath });
 try {
   await seed(normal);
   await seed(risk);
+  await seed(comparisonOnly);
+  const mobile = await browser.newPage({ locale: "ja", viewport: phone, hasTouch: true, isMobile: true, reducedMotion: "reduce", serviceWorkers: "block" });
+  setup(mobile);
+  await mobile.goto(base);
+  await mobile.waitForSelector("#card .choice-impact");
+  await switchMode(mobile, true);
+  await checkComparison(mobile, normal);
+  await mobile.tap("#card [data-act=next-card]");
+  await mobile.waitForSelector("#card .risk-band");
+  await mobile.tap("#card [data-act=next-card]");
+  await checkComparison(mobile, comparisonOnly);
+  await mobile.close();
   for (const locale of ["ja", "en"]) {
     const page = await browser.newPage({ locale, viewport: phone, hasTouch: true, isMobile: true, reducedMotion: "reduce", serviceWorkers: "block" });
     setup(page);
