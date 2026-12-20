@@ -14,7 +14,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createApp, startServer, type App } from "../../src/server/index";
-import { type RawAgentReadEntry } from "../../src/server/agent-channels";
+import { extractAgentTurns, newReplies, type RawAgentReadEntry } from "../../src/server/agent-channels";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { ChatLog, type ChatRow } from "../../src/server/chat-log";
 import { ANSWER_WATCH_INTERVALS_MS, ANSWER_WATCH_WINDOW_MS } from "../../src/server/chat-unread";
@@ -954,5 +954,158 @@ describe("re-audit R3: the remaining P2", () => {
     await s.answer("multi");
     expect((await s.unread()).totalUnread).toBe(1);
     expect(changes).toContain("sync");
+  });
+});
+
+describe("Item #532: structural suppression of intermediate chatter", () => {
+  const sys = (text: string): RawAgentReadEntry => ({ kind: "message", role: "system", text });
+  const tool = (name: string): RawAgentReadEntry => ({ kind: "tool", name });
+  const emptyOwners = new Set<string>();
+
+  test("XBR real journal: intermediate I'll wait messages are suppressed during working and on done (newReplies + extractAgentTurns + watch)", async () => {
+    const xbrWorking: RawAgentReadEntry[] = [
+      user(EARLIER),
+      bot(EARLIER_REPLY),
+      mail(),
+      tool("execute"),
+      bot("I'll wait for the command to finish."),
+      tool("read_file"),
+      bot("I'll wait for the file check."),
+      tool("invoke_subagent"),
+      sys("Ran subagent worker-1"),
+      bot("I'll wait for the subagent to report back."),
+      bot("I'll wait a moment while it finishes."),
+    ];
+    const r1 = newReplies({ state: "working", entries: xbrWorking }, null, { ownerTexts: emptyOwners });
+    expect(r1.replies).toEqual([]);
+    const t1 = extractAgentTurns(xbrWorking, { ownerTexts: new Set([EARLIER]), holdOpenLast: true });
+    expect(t1).toHaveLength(1);
+    expect(t1[0]!.assistantTexts).toEqual([EARLIER_REPLY]);
+    expect(t1[0]!.followUpTexts).toEqual([]);
+    expect(t1[0]!.followUpAt).toEqual([]);
+
+    const finalReport = "最終報告です。修正と検証を完了しました。";
+    const xbrDone: RawAgentReadEntry[] = [...xbrWorking, sys("Subagent completed"), bot(finalReport)];
+    const r2 = newReplies({ state: "done", entries: xbrDone }, r1.look, { ownerTexts: emptyOwners });
+    expect(r2.replies.map((r) => r.text)).toEqual([finalReport]);
+    expect(r2.replies[0]!.at).toBe(xbrDone.length - 1);
+    expect(r2.replies[0]!.replyTo).toBe("mail");
+    const t2 = extractAgentTurns(xbrDone, { ownerTexts: new Set([EARLIER]), holdOpenLast: false });
+    expect(t2[0]!.followUpTexts).toEqual([finalReport]);
+    expect(t2[0]!.followUpAt).toEqual([xbrDone.length - 1]);
+
+    // End-to-end watch check: 0 bubbles while working, only the final report once done.
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.state = "working";
+    fake.journal = xbrWorking.slice();
+    fake.lastSaid = "I'll wait a moment while it finishes.";
+    fake.touch();
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(0);
+    expect(s.ledger().some((r) => r.text.includes("I'll wait"))).toBe(false);
+
+    fake.state = "done";
+    fake.journal = xbrDone.slice();
+    fake.lastSaid = finalReport;
+    fake.touch();
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(1);
+    expect(s.reports(finalReport)).toHaveLength(1);
+    expect(s.ledger().some((r) => r.text.includes("I'll wait"))).toBe(false);
+  });
+
+  test("language-independent suppression: Japanese wait before system + final report (and multi-stage system chains)", () => {
+    const single = newReplies(
+      { state: "done", entries: [mail(), bot("待ちます"), sys("Ran subagent"), bot("最終報告")] },
+      null,
+      { ownerTexts: emptyOwners },
+    );
+    expect(single.replies.map((r) => r.text)).toEqual(["最終報告"]);
+
+    const chained = newReplies(
+      { state: "done", entries: [mail(), bot("1段目待ち"), sys("subagent 1"), bot("2段目待ち"), sys("subagent 2"), bot("最終報告")] },
+      null,
+      { ownerTexts: emptyOwners },
+    );
+    expect(chained.replies.map((r) => r.text)).toEqual(["最終報告"]);
+  });
+
+  test("trailing system or system + NO_REPLY does not erase the completed reply before it", () => {
+    const withNoReply = newReplies(
+      { state: "done", entries: [mail(), bot("完了しました。"), sys("bg done"), bot("NO_REPLY")] },
+      null,
+      { ownerTexts: emptyOwners },
+    );
+    expect(withNoReply.replies.map((r) => r.text)).toEqual(["完了しました。"]);
+
+    const trailingSys = newReplies(
+      { state: "done", entries: [mail(), bot("完了しました。"), sys("bg done")] },
+      null,
+      { ownerTexts: emptyOwners },
+    );
+    expect(trailingSys.replies.map((r) => r.text)).toEqual(["完了しました。"]);
+  });
+
+  test("consecutive final assistant replies with no tool or system between them are all kept", () => {
+    const res = newReplies(
+      { state: "done", entries: [mail(), bot("途中経過"), tool("execute"), bot("最終1"), bot("最終2")] },
+      null,
+      { ownerTexts: emptyOwners },
+    );
+    expect(res.replies.map((r) => r.text)).toEqual(["最終1", "最終2"]);
+  });
+
+  test("truncated working page of length 0 with prev keeps prev.keys overlap intact, and 60+60 tool runs under working preserve P1-1", async () => {
+    const first = newReplies(
+      { state: "working", entries: [user("PC から: 調べて"), tool("t1"), tool("t2")] },
+      null,
+      { ownerTexts: emptyOwners },
+    );
+    expect(first.look.tail).toBe("prompt");
+    expect(first.look.keys).toHaveLength(3);
+
+    // Page has neither user nor tool while working -> truncated length is 0 -> must keep prev intact.
+    const emptyTail = newReplies(
+      { state: "working", entries: [bot("I'll wait 1"), bot("I'll wait 2")] },
+      first.look,
+      { ownerTexts: emptyOwners },
+    );
+    expect(emptyTail.look).toBe(first.look);
+    expect(emptyTail.replies).toEqual([]);
+
+    // Overlap with prev.keys still works on the next read.
+    const resumed = newReplies(
+      { state: "done", entries: [tool("t2"), bot("調査結果です。")] },
+      emptyTail.look,
+      { ownerTexts: emptyOwners },
+    );
+    expect(resumed.replies).toEqual([{ at: 1, text: "調査結果です。", replyTo: "prompt" }]);
+
+    // Long 60+60 tool runs across state="working" keep P1-1 intact.
+    const fake = orca();
+    const clock = { now: Date.now() };
+    const s = start(dataDir(), fake, clock);
+    await s.answer("decide");
+    fake.state = "working";
+    fake.journal.push(user("PC から: 60+60 ツール実行"));
+    fake.touch();
+    await s.nextCheck();
+    fake.toolRuns(60);
+    fake.journal.push(bot("I'll wait 60..."));
+    fake.touch();
+    await s.nextCheck();
+    fake.toolRuns(60);
+    fake.journal.push(bot("I'll wait 120..."));
+    fake.touch();
+    await s.nextCheck();
+    fake.state = "done";
+    fake.say("PC 依頼の完了報告です。");
+    await s.nextCheck();
+    expect((await s.unread()).totalUnread).toBe(0);
+    expect(s.ledger().some((r) => r.text.includes("PC 依頼の完了報告"))).toBe(false);
+    expect(s.ledger().some((r) => r.text.includes("I'll wait"))).toBe(false);
   });
 });
