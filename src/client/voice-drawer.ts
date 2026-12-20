@@ -2,7 +2,7 @@
 // through the shared SpeechController (language follows the UI locale). Per-card unsaved drafts
 // survive close / backdrop tap and are cleared only by submit, memo save or 消す.
 
-import { CHAT_ATTACH_MAX_COUNT, type ChatAttachment } from "../shared/agent-chat";
+import { CHAT_ATTACH_ACCEPT, CHAT_ATTACH_MAX_COUNT, isRasterImageAttachment, type ChatAttachment } from "../shared/agent-chat";
 import type { Card } from "../shared/types";
 import { ApiError, newRequestId } from "./api";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
@@ -254,6 +254,7 @@ export class VoiceDrawer {
   private bindAttachments(): void {
     const input = this.els.attachInput;
     if (!input) return;
+    input.accept = CHAT_ATTACH_ACCEPT;
 
     const releaseAttachFocus = () => {
       if (typeof input.blur === "function") input.blur();
@@ -445,7 +446,7 @@ export class VoiceDrawer {
           slot.name = uploaded.name;
           slot.size = uploaded.size;
           slot.status = "ready";
-          if (!slot.previewUrl && uploaded.kind === "image") {
+          if (!slot.previewUrl && isRasterImageAttachment(uploaded)) {
             slot.previewUrl = uploaded.url ?? `/api/comment/attachment/${uploaded.id}`;
           }
           this.renderAttachments();
@@ -720,7 +721,7 @@ export class VoiceDrawer {
         kind: att.kind,
         status: "ready" as const,
         attachment: { ...att },
-        previewUrl: att.kind === "image" ? (att.url ?? `/api/comment/attachment/${att.id}`) : undefined,
+        previewUrl: isRasterImageAttachment(att) ? (att.url ?? `/api/comment/attachment/${att.id}`) : undefined,
       }));
     }
     const valid = this.allLabels();

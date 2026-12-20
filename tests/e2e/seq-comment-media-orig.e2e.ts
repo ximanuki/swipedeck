@@ -163,12 +163,12 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "swipedeck-seq-media-e2e-")));
   const img1Path = join(tmp, "q1-mockup.png");
   const img2Path = join(tmp, "q2-only.png");
-  const badSvgPath = join(tmp, "bad.svg");
+  const badHtmlPath = join(tmp, "bad.html");
   const png1 = makeSamplePng(46, 114, 184);
   const png2 = makeSamplePng(52, 148, 108);
   writeFileSync(img1Path, png1);
   writeFileSync(img2Path, png2);
-  writeFileSync(badSvgPath, "<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+  writeFileSync(badHtmlPath, "<!doctype html><html><body>blocked</body></html>");
 
   const orcaSends: Array<{ body: string; files: string[] }> = [];
   let orcaOpen = true;
@@ -359,10 +359,10 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     await page.setViewportSize(PHONE);
     await sleep(100);
 
-    // Unsupported SVG shows inline error (no alert)
-    await page.locator('[data-testid="comment-attach-input"]').setInputFiles(badSvgPath);
+    // Unsupported HTML shows inline error (no alert)
+    await page.locator('[data-testid="comment-attach-input"]').setInputFiles(badHtmlPath);
     await page.locator('[data-testid="comment-attach-status"]:not([hidden])').waitFor({ timeout: 5_000 });
-    expect(((await page.textContent('[data-testid="comment-attach-status"]')) ?? "").includes("PNG"), "unsupported format shows inline status");
+    expect(((await page.textContent('[data-testid="comment-attach-status"]')) ?? "").includes("添付できません"), "unsupported format shows inline status");
 
     // Upload 1 PNG via file input + paste a 2nd PNG -> 2 staged thumbnails -> remove 1 -> 1 remains
     await page.locator('[data-testid="comment-attach-input"]').setInputFiles(img1Path);

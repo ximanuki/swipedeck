@@ -109,6 +109,7 @@ All persistent SWIPEDECK state lives in `~/.swipedeck/` (override with `SWIPEDEC
 | `~/.swipedeck/inbox.json` | `0600` | Pending and settled inbox asks (atomic temp file + rename). |
 | `~/.swipedeck/history.json` | `0600` | Bounded (500 newest) answer history for Orca answers across restarts. |
 | `~/.swipedeck/history-media/` | `0700` dir, `0600` files | Copies of the media of the newest answered questions (union of newest 10 overall and newest 3 per bot by default), stored as random `<32 hex><ext>` names with an `index.json`; older copies are deleted automatically. |
+| `~/.swipedeck/chat-attachments/` | `0700` dir, `0600` files | Unified store for owner-uploaded chat and card-comment attachments (stored strictly as `<32 hex><ext>` + `index.json`, 200 MiB LRU cap, 30-day retention for referenced files, 24 h for unreferenced files). |
 | `~/.swipedeck/rail-prefs.json` | `0600` | Bot rail order, hidden bots and per-bot custom name/picture. |
 | `~/.swipedeck/rail-avatars/` | dir `0700`, files `0600` | Pictures uploaded in SWIPEDECK for the bot rail (PNG/JPEG/WebP, ≤ 2 MiB each). |
 | `~/.swipedeck/orca-avatar-copies/` | dir `0700`, files `0600` | Kept copies of pictures uploaded in Orca, named by the `upload:<hash>` in `bot.json` and served only while their bytes still match it. Shown when the file in `~/.orca/bots/<bot>/` goes missing; an unused copy is removed after 30 days. |
@@ -175,6 +176,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `GET /api/inbox/asks/:id` | Bearer | `{ ok, ask }` / `404` |
 | `GET /api/inbox/asks/:id/wait?timeoutMs=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call) |
 | `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404`. `?reason=expired` records it as an expiry (`reason: "expired"`, `appliedDefault: { action: "cancel", requested: "cancel" }`); any other `reason` is `400` |
+| `GET /api/inbox/attachments/:id` | Bearer | Download an owner-uploaded comment/answer attachment (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; `Content-Disposition: attachment` for text, SVG, Office, video, audio, and design files). |
 | `GET /api/inbox/lexicon` | Bearer | Read owner lexicon (`{ ok, persistent, path, unknown, known, entries }`) |
 | `POST /api/inbox/lexicon` | Bearer | Add one explicitly requested unknown word with `{ word, note, source? }` (`201`). An existing word returns `409` with its current state. |
 | `PATCH /api/inbox/lexicon` | Bearer | Safe pending-only lexicon writeback (`{ word, note }` or `{ notes }` ≤ 50): fills `（言い直し待ち）` notes only without overwriting existing notes or adding words |
@@ -191,6 +193,23 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `GET /api/history?limit=` | Browser guard | Recent answers across Orca & Inbox (`limit` 1..100, default 20) |
 | `GET /api/outcome?requestId=` | Browser guard | Outcome of an answer by its optional idempotency key (`requestId` on `POST /api/decide` / `clarify` / `comment`, `^[A-Za-z0-9_-]{8,64}$`): `{ ok, state: sent \| inflight \| rejected \| failed \| unknown_after_send \| unknown, result?, status?, code?, message? }`. A retry with the same key replays the saved result (`replayed: true`) instead of sending twice; a key reused for another card or action is `409 request_id_conflict`. |
 | `POST /api/test-card` | Browser CSRF | Dispatches one harmless sample card (`201 { ok, ask, cardId }`; `409` if inbox off) |
+
+### Owner Attachments (Chat, Card Comment & Sequence Comment)
+
+All owner-uploaded attachment flows (Agent Chat `/api/agent/attachment`, Card/Sequence Comment `/api/comment/attachment`, Inbox download `/api/inbox/attachments/:id`, Orca `--file` forwarding, and History Detail) share one strict allowlist, zero-dependency magic-byte/structure verifier, and per-category size cap (up to 6 attachments per message/comment):
+
+| Category | Extensions | Max Size | Validation | Client UI & HTTP Delivery |
+|---|---|---|---|---|
+| Raster images | `.png`, `.jpg`, `.jpeg`, `.webp` | 15 MB | Magic bytes (`PNG`, `JPEG`, `RIFF/WEBP`) | Inline thumbnail + fullscreen viewer; `nosniff`, sandbox CSP |
+| PDF | `.pdf` | 15 MB | `%PDF-` header (offset 0 or after UTF-8 BOM) | File chip + zero-dep page viewer; `nosniff`, PDF CSP |
+| Text | `.txt`, `.md`, `.json`, `.csv`, `.tsv`, `.yaml`, `.yml` | 2 MB | Strict UTF-8, zero NUL bytes | File chip + XSS-safe `textContent` modal; `text/plain; charset=utf-8`, `Content-Disposition: attachment`, `nosniff`, sandbox CSP |
+| Office OpenXML | `.docx`, `.xlsx`, `.pptx` | 15 MB | ZIP local header (`PK\x03\x04`) + EOCD/Central Directory check without full inflation (`[Content_Types].xml` + `word/` / `xl/` / `ppt/`, bomb & truncation guards; rejects renamed generic `.zip`) | Non-inline download chip; `Content-Disposition: attachment`, `nosniff`, sandbox CSP, `Cache-Control: no-store` |
+| SVG | `.svg` | 2 MB | Strict UTF-8, zero NUL bytes, root `<svg` tag, rejects `<!ENTITY` (XXE), HTML, and binary spoofs | **Always non-inline `SVG` download chip** (never rendered in `<img>`, `<object>`, `<embed>`, `<iframe>`, or `innerHTML`); `Content-Disposition: attachment`, `Content-Security-Policy: default-src 'none'; sandbox`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` |
+| Video | `.mp4`, `.mov`, `.webm` | 50 MB | Container header (`ftyp` for MP4; `ftyp`/`moov`/`mdat`/`wide`/`free` for MOV; EBML + `webm` for WebM) | Non-inline download chip; `Content-Disposition: attachment`, `nosniff`, sandbox CSP, `Cache-Control: no-store` |
+| Audio | `.mp3`, `.m4a`, `.wav` | 15 MB | `ID3` or valid MPEG frame sync (MP3); `ftyp` (M4A); `RIFF` + `WAVE` (WAV) | Non-inline download chip; `Content-Disposition: attachment`, `nosniff`, sandbox CSP, `Cache-Control: no-store` |
+| Design | `.ai`, `.psd` | 50 MB | `%PDF-` or `%!PS-Adobe-` (AI); `8BPS` version 1/2 (PSD) | Non-inline download chip; `Content-Disposition: attachment`, `nosniff`, sandbox CSP, `Cache-Control: no-store` |
+
+Executable, web-script, HTML, and generic archive formats (`.exe`, `.html`, `.htm`, `.js`, `.sh`, `.zip`, and any spoofed magic bytes) are rejected with `415` before disk writes, and oversized files are rejected with `413` per category cap before disk writes.
 
 | Inbox limit | Why |
 |---|---|

@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { encodePng } from "../../scripts/build";
+import { CHAT_ATTACH_ACCEPT } from "../../src/shared/agent-chat";
 import { designs } from "../../src/client/surfaces";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
@@ -750,7 +751,7 @@ async function run(): Promise<void> {
     assert.equal(attachBox.fileHidden, false, "file input must not have hidden attribute");
     assert.equal(attachBox.fileDisabled, false, "file input must be enabled");
     assert.equal(attachBox.fileMultiple, true, "file input must allow multiple files");
-    assert.equal(attachBox.fileAccept, "image/*,application/pdf,text/plain,.md,.json");
+    assert.equal(attachBox.fileAccept, CHAT_ATTACH_ACCEPT);
 
     // Capture cm01: clean empty 1-line comment sheet on mobile light (+ keep for 3-state compare)
     const shot1 = await saveShot(page, "cm01-comment-1line-empty-mobile-light.png");
@@ -808,7 +809,7 @@ async function run(): Promise<void> {
 
     // Verify unsupported file shows inline error (NEVER window.alert)
     await page.evaluate(() => {
-      const file = new File(["<svg/>"], "evil.svg", { type: "image/svg+xml" });
+      const file = new File(["<html><body>nope</body></html>"], "evil.html", { type: "text/html" });
       const dt = new DataTransfer();
       dt.items.add(file);
       const drawer = document.getElementById("drawer")!;

@@ -3,10 +3,11 @@
 // handoff (images + PDF), and XSS-safe plain-text preview modal.
 
 import {
-  CHAT_ATTACH_IMAGE_MAX_BYTES,
+  CHAT_ATTACH_ACCEPT,
+  CHAT_ATTACH_FORBIDDEN_MIMES,
+  CHAT_ATTACH_FORMATS,
   CHAT_ATTACH_MAX_COUNT,
-  CHAT_ATTACH_PDF_MAX_BYTES,
-  CHAT_ATTACH_TEXT_MAX_BYTES,
+  isRasterImageAttachment,
   type ChatAttachment,
   type ChatAttachmentKind,
 } from "../shared/agent-chat";
@@ -27,35 +28,52 @@ export interface StagedAttachment {
   objectUrl?: string;
 }
 
-const EXT_INFO: Record<string, { kind: ChatAttachmentKind; mime: string; maxBytes: number }> = {
-  ".png": { kind: "image", mime: "image/png", maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES },
-  ".jpg": { kind: "image", mime: "image/jpeg", maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES },
-  ".jpeg": { kind: "image", mime: "image/jpeg", maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES },
-  ".webp": { kind: "image", mime: "image/webp", maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES },
-  ".pdf": { kind: "pdf", mime: "application/pdf", maxBytes: CHAT_ATTACH_PDF_MAX_BYTES },
-  ".txt": { kind: "text", mime: "text/plain", maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES },
-  ".md": { kind: "text", mime: "text/markdown", maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES },
-  ".json": { kind: "text", mime: "application/json", maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES },
-};
-
 const MIME_TO_EXT: Record<string, string> = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
   "image/webp": ".webp",
+  "image/svg+xml": ".svg",
   "application/pdf": ".pdf",
   "text/plain": ".txt",
   "text/markdown": ".md",
   "application/json": ".json",
+  "text/csv": ".csv",
+  "text/tab-separated-values": ".tsv",
+  "application/yaml": ".yaml",
+  "text/yaml": ".yaml",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+  "video/mp4": ".mp4",
+  "video/quicktime": ".mov",
+  "video/webm": ".webm",
+  "audio/mpeg": ".mp3",
+  "audio/mp4": ".m4a",
+  "audio/wav": ".wav",
+  "application/postscript": ".ai",
+  "image/vnd.adobe.photoshop": ".psd",
 };
 
-const FORBIDDEN_MIMES = new Set([
-  "image/svg+xml",
-  "text/html",
-  "application/xhtml+xml",
-  "application/javascript",
-  "text/javascript",
-  "application/xml",
-  "text/xml",
+const KNOWN_BADGE_EXTS = new Set([
+  "TXT",
+  "MD",
+  "JSON",
+  "CSV",
+  "TSV",
+  "YAML",
+  "YML",
+  "DOCX",
+  "XLSX",
+  "PPTX",
+  "SVG",
+  "MP4",
+  "MOV",
+  "WEBM",
+  "MP3",
+  "M4A",
+  "WAV",
+  "AI",
+  "PSD",
 ]);
 
 export function formatAttachSize(bytes: number): string {
@@ -71,15 +89,28 @@ export function formatAttachSize(bytes: number): string {
 export function extBadgeLabel(name: string, kind: ChatAttachmentKind): string {
   if (kind === "pdf") return "PDF";
   if (kind === "image") return "IMG";
+  if (kind === "svg") return "SVG";
   const dot = name.lastIndexOf(".");
   const ext = dot >= 0 ? name.slice(dot + 1).toUpperCase() : "";
-  if (ext === "MD" || ext === "JSON" || ext === "TXT") return ext;
-  return "TXT";
+  if (KNOWN_BADGE_EXTS.has(ext)) return ext;
+  switch (kind) {
+    case "office":
+      return "DOC";
+    case "video":
+      return "VID";
+    case "audio":
+      return "AUD";
+    case "design":
+      return "DES";
+    case "text":
+    default:
+      return "TXT";
+  }
 }
 
 export function resolveClientFile(file: File): { file: File; kind: ChatAttachmentKind; mime: string; maxBytes: number } | null {
   const rawMime = (file.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
-  if (rawMime && FORBIDDEN_MIMES.has(rawMime)) return null;
+  if (rawMime && CHAT_ATTACH_FORBIDDEN_MIMES.has(rawMime)) return null;
 
   const rawName = (file.name || "").trim();
   const dot = rawName.lastIndexOf(".");
@@ -92,9 +123,12 @@ export function resolveClientFile(file: File): { file: File; kind: ChatAttachmen
     uploadFile = new File([file], `${base}${ext}`, { type: rawMime });
   }
 
-  const info = EXT_INFO[ext];
-  if (!info) return null;
-  return { file: uploadFile, ...info };
+  const spec = CHAT_ATTACH_FORMATS[ext];
+  if (!spec) return null;
+  if (rawMime && rawMime !== "application/octet-stream" && !spec.acceptedClientMimes.includes(rawMime)) {
+    return null;
+  }
+  return { file: uploadFile, kind: spec.kind, mime: spec.mime, maxBytes: spec.maxBytes };
 }
 
 export async function uploadAttachment(file: File, endpoint: string, retry = true): Promise<ChatAttachment> {
@@ -145,7 +179,7 @@ export function renderStagedStrip(
     card.setAttribute("data-testid", `staged-item-${item.kind}`);
     if (item.status === "uploading") card.dataset.uploading = "true";
 
-    if (item.kind === "image" && item.previewUrl) {
+    if (item.kind === "image" && item.previewUrl && !/\.svg$/i.test(item.name)) {
       const thumb = document.createElement("img");
       thumb.className = "staged-thumb";
       thumb.src = item.previewUrl;
@@ -313,7 +347,8 @@ export class PlainTextPreviewController {
 export function attachmentsToMediaAssets(attachments: readonly ChatAttachment[]): MediaAsset[] {
   const assets: MediaAsset[] = [];
   for (const att of attachments) {
-    if (att.kind !== "image" && att.kind !== "pdf") continue;
+    const isRaster = isRasterImageAttachment(att);
+    if (!isRaster && att.kind !== "pdf") continue;
     const url = att.url ?? `/api/agent/attachment/${att.id}`;
     assets.push({
       id: att.id,
@@ -346,8 +381,8 @@ export function renderBubbleAttachments(
   const viewerIndexById = new Map<string, number>();
   viewerAssets.forEach((asset, idx) => viewerIndexById.set(asset.id, idx));
 
-  const images = attachments.filter((a) => a.kind === "image");
-  const files = attachments.filter((a) => a.kind !== "image");
+  const images = attachments.filter((a) => isRasterImageAttachment(a));
+  const files = attachments.filter((a) => !isRasterImageAttachment(a));
 
   if (images.length > 0) {
     const grid = document.createElement("div");
@@ -378,46 +413,87 @@ export function renderBubbleAttachments(
     const list = document.createElement("div");
     list.className = "chat-att-chips";
     for (const att of files) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `chat-att-chip kind-${att.kind}`;
-      btn.setAttribute("data-testid", att.kind === "pdf" ? "chat-att-pdf" : "chat-att-text");
-      btn.setAttribute(
-        "aria-label",
-        t(att.kind === "pdf" ? "chat.attachOpenPdf" : "chat.attachOpenText", { name: att.name }),
-      );
-      btn.title = att.name;
+      const isPdf = att.kind === "pdf";
+      const isText = att.kind === "text";
 
-      if (att.kind === "pdf") {
-        const thumb = document.createElement("span");
-        thumb.className = "chat-att-pdf-thumb";
-        thumb.setAttribute("aria-hidden", "true");
-        const url = att.url ?? `/api/agent/attachment/${att.id}`;
-        if (isServerAttachmentUrl(url)) {
-          const img = document.createElement("img");
-          img.src = `${url}/pdf/page/1?thumb=1`;
-          img.alt = "";
-          img.loading = "lazy";
-          img.decoding = "async";
-          img.draggable = false;
-          img.addEventListener("error", () => {
+      if (isPdf || isText) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `chat-att-chip kind-${att.kind}`;
+        btn.setAttribute("data-testid", isPdf ? "chat-att-pdf" : "chat-att-text");
+        btn.setAttribute("aria-label", t(isPdf ? "chat.attachOpenPdf" : "chat.attachOpenText", { name: att.name }));
+        btn.title = att.name;
+
+        if (isPdf) {
+          const thumb = document.createElement("span");
+          thumb.className = "chat-att-pdf-thumb";
+          thumb.setAttribute("aria-hidden", "true");
+          const url = att.url ?? `/api/agent/attachment/${att.id}`;
+          if (isServerAttachmentUrl(url)) {
+            const img = document.createElement("img");
+            img.src = `${url}/pdf/page/1?thumb=1`;
+            img.alt = "";
+            img.loading = "lazy";
+            img.decoding = "async";
+            img.draggable = false;
+            img.addEventListener("error", () => {
+              thumb.classList.add("is-fallback");
+              thumb.replaceChildren(document.createTextNode("PDF"));
+            });
+            thumb.appendChild(img);
+          } else {
             thumb.classList.add("is-fallback");
-            thumb.replaceChildren(document.createTextNode("PDF"));
-          });
-          thumb.appendChild(img);
+            thumb.textContent = "PDF";
+          }
+          btn.appendChild(thumb);
         } else {
-          thumb.classList.add("is-fallback");
-          thumb.textContent = "PDF";
+          const badge = document.createElement("span");
+          badge.className = "chat-att-badge";
+          badge.setAttribute("aria-hidden", "true");
+          badge.textContent = extBadgeLabel(att.name, att.kind);
+          btn.appendChild(badge);
         }
-        btn.appendChild(thumb);
-      } else {
-        const badge = document.createElement("span");
-        badge.className = "chat-att-badge";
-        badge.setAttribute("aria-hidden", "true");
-        badge.textContent = extBadgeLabel(att.name, att.kind);
-        btn.appendChild(badge);
+
+        const info = document.createElement("span");
+        info.className = "chat-att-info";
+        const nameEl = document.createElement("span");
+        nameEl.className = "chat-att-name";
+        nameEl.textContent = att.name;
+        const metaEl = document.createElement("span");
+        metaEl.className = "chat-att-size";
+        metaEl.textContent = `${extBadgeLabel(att.name, att.kind)} · ${formatAttachSize(att.size)}`;
+        info.append(nameEl, metaEl);
+        btn.appendChild(info);
+
+        if (isPdf) {
+          const startIdx = viewerIndexById.get(att.id) ?? 0;
+          btn.addEventListener("click", () => handlers.onOpenMedia(viewerAssets, startIdx));
+        } else {
+          btn.addEventListener("click", () => handlers.onOpenText(att));
+        }
+        list.appendChild(btn);
+        continue;
       }
 
+      // Non-inline downloadable file chip (SVG, Office OpenXML, Video, Audio, Design).
+      // CRITICAL: NEVER render <img>, <object>, <embed>, <iframe>, or innerHTML for these kinds.
+      const link = document.createElement("a");
+      link.className = `chat-att-chip kind-${att.kind}`;
+      link.setAttribute("data-testid", "chat-att-file");
+      link.setAttribute("data-att-kind", att.kind);
+      link.setAttribute("aria-label", t("chat.attachDownloadFile", { name: att.name }));
+      link.title = att.name;
+      const rawUrl = att.url ?? `/api/agent/attachment/${att.id}`;
+      if (isServerAttachmentUrl(rawUrl) || rawUrl.startsWith("blob:")) {
+        link.href = rawUrl;
+        link.setAttribute("download", att.name);
+        link.rel = "noopener noreferrer";
+      }
+
+      const badge = document.createElement("span");
+      badge.className = "chat-att-badge";
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = extBadgeLabel(att.name, att.kind);
       const info = document.createElement("span");
       info.className = "chat-att-info";
       const nameEl = document.createElement("span");
@@ -427,15 +503,8 @@ export function renderBubbleAttachments(
       metaEl.className = "chat-att-size";
       metaEl.textContent = `${extBadgeLabel(att.name, att.kind)} · ${formatAttachSize(att.size)}`;
       info.append(nameEl, metaEl);
-      btn.appendChild(info);
-
-      if (att.kind === "pdf") {
-        const startIdx = viewerIndexById.get(att.id) ?? 0;
-        btn.addEventListener("click", () => handlers.onOpenMedia(viewerAssets, startIdx));
-      } else {
-        btn.addEventListener("click", () => handlers.onOpenText(att));
-      }
-      list.appendChild(btn);
+      link.append(badge, info);
+      list.appendChild(link);
     }
     wrap.appendChild(list);
   }
@@ -468,6 +537,7 @@ export class ChatAttachmentsController {
   constructor(private readonly opts: ChatAttachmentsOptions) {
     this.attachBtn = $("agentAttach");
     this.fileInput = $("agentAttachInput") as HTMLInputElement;
+    this.fileInput.accept = CHAT_ATTACH_ACCEPT;
     this.stagingEl = $("agentStaging");
     this.textPreview = new PlainTextPreviewController({
       previewEl: $("chatTextPreview"),
@@ -710,7 +780,7 @@ export class ChatAttachmentsController {
       kind: att.kind,
       status: "ready",
       attachment: { ...att },
-      previewUrl: att.kind === "image" ? (att.url ?? `/api/agent/attachment/${att.id}`) : undefined,
+      previewUrl: isRasterImageAttachment(att) ? (att.url ?? `/api/agent/attachment/${att.id}`) : undefined,
     }));
     this.staged.set(key, restored);
     this.render();
@@ -755,14 +825,15 @@ export class ChatAttachmentsController {
       }
 
       const localId = newRequestId();
-      const objectUrl = checked.kind === "image" || (demo && checked.kind === "pdf") ? URL.createObjectURL(checked.file) : undefined;
+      const isRaster = checked.kind === "image";
+      const objectUrl = isRaster || (demo && checked.kind !== "text") ? URL.createObjectURL(checked.file) : undefined;
       const entry: StagedAttachment = {
         localId,
         name: checked.file.name || "attachment",
         size: checked.file.size,
         kind: checked.kind,
         status: "uploading",
-        previewUrl: objectUrl,
+        previewUrl: isRaster ? objectUrl : undefined,
         objectUrl,
       };
       list.push(entry);
@@ -808,7 +879,7 @@ export class ChatAttachmentsController {
           slot.name = uploaded.name;
           slot.size = uploaded.size;
           slot.status = "ready";
-          if (!slot.previewUrl && uploaded.kind === "image") {
+          if (!slot.previewUrl && isRasterImageAttachment(uploaded)) {
             slot.previewUrl = uploaded.url ?? `/api/agent/attachment/${uploaded.id}`;
           }
           this.render();

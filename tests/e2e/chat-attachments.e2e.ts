@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { encodePng } from "../../scripts/build";
+import { CHAT_ATTACH_ACCEPT } from "../../src/shared/agent-chat";
 import { ASSET_VERSION } from "../../src/client/build-meta";
 import { designs } from "../../src/client/surfaces";
 import type { RawAgentReadEntry } from "../../src/server/agent-channels";
@@ -451,7 +452,7 @@ async function run(): Promise<void> {
     assert.equal(attachBox.fileHidden, false, `file input must not have hidden attribute: ${JSON.stringify(attachBox)}`);
     assert.equal(attachBox.fileDisabled, false, `file input must not be disabled on open chat: ${JSON.stringify(attachBox)}`);
     assert.equal(attachBox.fileMultiple, true, "file input must support multiple files");
-    assert.equal(attachBox.fileAccept, "image/*,application/pdf,text/plain,.md,.json");
+    assert.equal(attachBox.fileAccept, CHAT_ATTACH_ACCEPT);
 
     // Tap "+" button -> opens native file picker directly -> attach PNG + extra PNG + 3-page PDF + Markdown
     const [chooser] = await Promise.all([

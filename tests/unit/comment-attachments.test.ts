@@ -10,7 +10,7 @@ import { HistoryStore } from "../../src/server/history";
 import { sanitizeSnapshot } from "../../src/server/history-detail";
 import type { RunResult } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
-import type { ChatAttachment } from "../../src/shared/agent-chat";
+import { CHAT_ATTACH_ACCEPT, type ChatAttachment } from "../../src/shared/agent-chat";
 import type { Card, HistoryDetailResponse, HistoryRecord, HistoryResponse, MediaAsset, QueueResponse } from "../../src/shared/types";
 import { installMiniDom } from "./helpers/mini-dom";
 
@@ -352,9 +352,10 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
         confirmLive: true,
       };
 
-      // Forbidden upload types & origin/CSRF
-      expect((await h.upload("x.svg", new TextEncoder().encode("<svg onload=alert(1)/>"), "image/svg+xml")).status).toBe(415);
+      // Forbidden upload types, XXE SVG spoof & origin/CSRF
+      expect((await h.upload("xxe.svg", new TextEncoder().encode('<!DOCTYPE svg [<!ENTITY xxe "boom">]><svg>&xxe;</svg>'), "image/svg+xml")).status).toBe(415);
       expect((await h.upload("x.html", new TextEncoder().encode("<html>hi</html>"), "text/html")).status).toBe(415);
+      expect((await h.upload("x.zip", new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]), "application/zip")).status).toBe(415);
       expect((await h.upload("ok.png", makePng(), "image/png", "/api/comment/attachment", { origin: "https://evil.example" })).status).toBe(403);
       expect((await h.upload("ok.png", makePng(), "image/png", "/api/comment/attachment", { "x-swipedeck-token": null })).status).toBe(403);
 
@@ -566,7 +567,7 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
     expect(inner).toContain('id="commentAttachInput"');
     expect(inner).toContain('type="file"');
     expect(inner).toContain("multiple");
-    expect(inner).toContain('accept="image/*,application/pdf,text/plain,.md,.json"');
+    expect(inner).toContain(`accept="${CHAT_ATTACH_ACCEPT}"`);
     expect(inner).not.toMatch(/\bhidden\b/);
     expect(html).toContain('<div class="dr-composer" id="commentComposer" data-multiline="false">');
     expect(html).toMatch(/<textarea id="commentInput"[^>]*rows="1"/);

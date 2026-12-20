@@ -3,7 +3,7 @@
 // Interactive controls use <button data-tap data-act=…>; main.ts routes taps through the
 // gesture tracker so a swipe starting on a card control still swipes cleanly.
 
-import type { ChatAttachment } from "../shared/agent-chat";
+import { isRasterImageAttachment, type ChatAttachment } from "../shared/agent-chat";
 import { COMPARE_KEYS, type AnswerPick, type Card, type ChoiceMap, type ChoiceOption, type CompareFields, type Direction, type PlainOption } from "../shared/types";
 import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsHold, replyOptionsOf } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
@@ -1171,7 +1171,7 @@ function renderCommentAttachmentStrip(
   if (atts.length > 0) {
     for (const att of atts.slice(0, 4)) {
       const url = att.url ?? `/api/comment/attachment/${att.id}`;
-      if (att.kind === "image" && isServerAttachmentUrl(url)) {
+      if (isRasterImageAttachment(att) && isServerAttachmentUrl(url)) {
         const wrap = el("span", "oc-att-thumb");
         const img = document.createElement("img");
         img.src = url;

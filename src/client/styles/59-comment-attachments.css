@@ -106,6 +106,7 @@
   color: var(--cta-ink);
   font: 700 10px/1 var(--font-mono);
   letter-spacing: 0.03em;
+  white-space: nowrap;
   display: grid;
   place-items: center;
 }
@@ -368,6 +369,7 @@
   color: var(--cta-ink);
   font: 700 9px/1 var(--font-mono);
   letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 
 .oc-att-name {
@@ -533,6 +535,7 @@
   width: fit-content;
   padding: 5px 11px 5px 7px;
   text-align: start;
+  text-decoration: none;
   border-radius: calc(11px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   border: 1px solid color-mix(in srgb, var(--ink-primary) 20%, var(--sheet-bg));
@@ -587,6 +590,7 @@
   color: var(--cta-ink);
   font: 700 10px/1 var(--font-mono);
   letter-spacing: 0.03em;
+  white-space: nowrap;
   display: grid;
   place-items: center;
 }

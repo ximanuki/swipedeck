@@ -2203,7 +2203,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
  */
 export const SERVER_IDLE_TIMEOUT_S = 30;
 /** Hard upper bound on any HTTP request body accepted by Bun.serve (25 MiB). */
-export const SERVER_MAX_REQUEST_BODY_BYTES = 25 * 1024 * 1024;
+export const SERVER_MAX_REQUEST_BODY_BYTES = 70 * 1024 * 1024;
 
 /** The Bun.serve options of the HTTP server (exported for tests). */
 export function serveOptions(app: Pick<App, "fetch">, hostname: string, port: number) {
