@@ -4,7 +4,9 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import {
   CHAT_ATTACH_ID_RE,
   CHAT_ATTACH_MAX_COUNT,
+  CHAT_ATTACH_MIME_MAX_LEN,
   CHAT_TEXT_MAX,
+  isChatAttachmentKind,
   type ChatAttachment,
   type ChatMessage,
   type ChatSource,
@@ -61,8 +63,8 @@ const isAttachmentMeta = (a: ChatAttachment) =>
   a.name.length <= 160 &&
   typeof a.mime === "string" &&
   a.mime.length > 0 &&
-  a.mime.length <= 80 &&
-  (a.kind === "image" || a.kind === "pdf" || a.kind === "text") &&
+  a.mime.length <= CHAT_ATTACH_MIME_MAX_LEN &&
+  isChatAttachmentKind(a.kind) &&
   typeof a.size === "number" &&
   Number.isInteger(a.size) &&
   a.size > 0 &&

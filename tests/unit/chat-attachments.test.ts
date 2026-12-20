@@ -10,7 +10,7 @@ import { BotAvatars } from "../../src/server/bot-avatars";
 import { ChatAttachmentStore, buildWireText, stripWireAttachmentBlock, validateAttachmentUpload } from "../../src/server/chat-attachments";
 import type { RawAgentReadResult } from "../../src/server/agent-channels";
 import type { RunResult } from "../../src/server/orca-adapter";
-import type { AgentThread, ChatAttachment, ChatReceipt } from "../../src/shared/agent-chat";
+import { CHAT_ATTACH_ACCEPT, type AgentThread, type ChatAttachment, type ChatReceipt } from "../../src/shared/agent-chat";
 
 function makePng(): Uint8Array {
   const rgba = new Uint8Array(4 * 4 * 4).fill(200);
@@ -128,8 +128,12 @@ function makeHarness(opts: { dir?: string; demo?: boolean; totalMaxBytes?: numbe
     return { status: res.status, headers: res.headers, data: (await res.json()) as any };
   };
 
-  const getRaw = async (path: string, hdrOverrides: Record<string, string> = {}) => {
-    const headers: Record<string, string> = { host: "127.0.0.1", origin, ...hdrOverrides };
+  const getRaw = async (path: string, hdrOverrides: Record<string, string | null> = {}) => {
+    const headers: Record<string, string> = { host: "127.0.0.1", origin, "x-swipedeck-token": app.token };
+    for (const [k, v] of Object.entries(hdrOverrides)) {
+      if (v === null) delete headers[k];
+      else headers[k] = v;
+    }
     return app.fetch(new Request(origin + path, { method: "GET", headers }));
   };
 
@@ -234,11 +238,12 @@ describe("chat attachments: storage, permissions, MIME/magic & security headers"
     try {
       const { app, upload, getRaw, postJson } = makeHarness({ dir });
 
-      // Forbidden types
-      expect((await upload("vector.svg", new TextEncoder().encode("<svg onload=alert(1)/>"), "image/svg+xml")).status).toBe(415);
+      // Forbidden types (HTML, JS, shell, executable, generic ZIP) and malicious SVG (XXE)
+      expect((await upload("xxe.svg", new TextEncoder().encode('<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>'), "image/svg+xml")).status).toBe(415);
       expect((await upload("page.html", new TextEncoder().encode("<html><script>alert(1)</script></html>"), "text/html")).status).toBe(415);
       expect((await upload("app.js", new TextEncoder().encode("alert(1)"), "text/javascript")).status).toBe(415);
       expect((await upload("run.sh", new TextEncoder().encode("#!/bin/sh\nid"), "application/x-sh")).status).toBe(415);
+      expect((await upload("archive.zip", new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]), "application/zip")).status).toBe(415);
 
       // Spoofed extensions (HTML & SVG masquerading as PNG / JPEG / WebP / PDF)
       const htmlBytes = new TextEncoder().encode("<html><body>spoof</body></html>");
@@ -540,7 +545,7 @@ describe("chat attachments: native file input markup & Service Worker cache cont
     expect(inner).toContain('id="agentAttachInput"');
     expect(inner).toContain('type="file"');
     expect(inner).toContain("multiple");
-    expect(inner).toContain('accept="image/*,application/pdf,text/plain,.md,.json"');
+    expect(inner).toContain(`accept="${CHAT_ATTACH_ACCEPT}"`);
     expect(inner).not.toMatch(/\bhidden\b/);
   });
 

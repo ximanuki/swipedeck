@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cleanActionOutcome, validateAction, validateAskKeys } from "./action-input";
-import { escalate, executeAction, runBounded, type ActionResult, type ActionRunners } from "./actions";
+import { escalate, executeAction, planComment, runBounded, type PlannedResult, type ActionRunners } from "./actions";
 import type { ActionOutcome, WhitelistedAction } from "../shared/types";
 import { optionAction, stripControlDirectives, clipCode, CODE_BLOCKS_MAX, CODE_LABEL_MAX, CODE_LANG_RE, composeDetail, hasStructuredFields, normalizeReversible, parseLayers, parsePlainOption, plainForOption, type RawAsk, type RawAskOption, type RawAskQuestion } from "./ask";
 import {
@@ -1116,7 +1116,7 @@ function sanitizeLoadedResolution(raw: unknown): InboxResolution | undefined {
     comment: rawComment,
     handling: rawHandling,
     actionOutcome: rawAction,
-    wakeTriggered: _wake,
+    wakeTriggered: rawWake,
     onSelect: rawOnSelect,
     readBackAt: rawReadBackAt,
     ...rest
@@ -1129,6 +1129,8 @@ function sanitizeLoadedResolution(raw: unknown): InboxResolution | undefined {
   if (outcome) {
     out.actionOutcome = outcome;
     out.wakeTriggered = outcome.status !== "executed";
+  } else if (rawWake === true && out.handling === "action_required") {
+    out.wakeTriggered = true;
   }
   if (typeof rawOnSelect === "string" && (OPTION_ON_SELECT_VALUES as readonly string[]).includes(rawOnSelect)) {
     out.onSelect = rawOnSelect as OptionOnSelect;
@@ -1957,11 +1959,11 @@ export class GenericInbox {
       answeredAt: this.now(),
     };
     if (plan) {
-      const commit = (result: ActionResult): DispatchResult => {
+      const commit = (result: PlannedResult): DispatchResult => {
         this.settle(rec, { ...resolution, ...result, answeredAt: this.now() }, snapshot);
         return { ok: true, sent: true, sandbox: false, message: "Answer saved", ...result };
       };
-      if ("actionOutcome" in plan) return commit(plan);
+      if ("wakeTriggered" in plan) return commit(plan);
       this.assertWritable();
       // Claim synchronously before any await. Expiry, cancellation and double taps respect this marker.
       rec.actionPending = { ...resolution, wakeTriggered: true, actionOutcome: {
@@ -2026,7 +2028,7 @@ export class GenericInbox {
       attachmentBaseUrl: "/api/inbox/attachments",
     });
     const snapshot = buildCommentSnapshot(card, p, browserAttachments);
-    const action = escalate(card, attachments.length || p.attachmentIds?.length || (p as { attachments?: unknown[] }).attachments?.length ? "escalated_attachment" : "escalated_comment");
+    const action = planComment(card, p, attachments.length > 0);
     this.settle(rec, {
       status: "comment",
       summary: msg.body.trim(),

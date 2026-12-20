@@ -2,7 +2,7 @@
 // through the shared SpeechController (language follows the UI locale). Per-card unsaved drafts
 // survive close / backdrop tap and are cleared only by submit, memo save or 消す.
 
-import { CHAT_ATTACH_MAX_COUNT, type ChatAttachment } from "../shared/agent-chat";
+import { CHAT_ATTACH_ACCEPT, CHAT_ATTACH_MAX_COUNT, isRasterImageAttachment, type ChatAttachment } from "../shared/agent-chat";
 import type { Card } from "../shared/types";
 import { ApiError, newRequestId } from "./api";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
@@ -46,6 +46,7 @@ export interface DrawerEls {
   voiceText: HTMLElement;
   voiceStatus: HTMLElement;
   noteSave: HTMLButtonElement;
+  noteAttachmentHint?: HTMLElement | null;
   noteClear: HTMLButtonElement;
   send: HTMLButtonElement;
   close: HTMLButtonElement;
@@ -74,6 +75,7 @@ export function drawerElements(): DrawerEls {
     voiceText: $("voiceBtnText"),
     voiceStatus: $("voiceStatus"),
     noteSave: $("noteSave") as HTMLButtonElement,
+    noteAttachmentHint: document.getElementById("noteAttachmentHint"),
     noteClear: $("noteClear") as HTMLButtonElement,
     send: $("commentSend") as HTMLButtonElement,
     close: $("drawerClose") as HTMLButtonElement,
@@ -255,6 +257,7 @@ export class VoiceDrawer {
   private bindAttachments(): void {
     const input = this.els.attachInput;
     if (!input) return;
+    input.accept = CHAT_ATTACH_ACCEPT;
 
     const releaseAttachFocus = () => {
       if (typeof input.blur === "function") input.blur();
@@ -375,6 +378,17 @@ export class VoiceDrawer {
   }
 
   private renderAttachments(): void {
+    const { noteSave, noteAttachmentHint } = this.els;
+    const showHint = !this.answerMode && this.staged.length > 0;
+    noteSave.disabled = !this.canSaveNote();
+    noteSave.setAttribute("aria-disabled", String(noteSave.disabled));
+    if (noteAttachmentHint) {
+      noteAttachmentHint.hidden = !showHint;
+      const hint = showHint ? t("drawer.noteAttachmentHint") : "";
+      if (noteAttachmentHint.textContent !== hint) noteAttachmentHint.textContent = hint;
+      if (showHint) noteSave.setAttribute("aria-describedby", noteAttachmentHint.id);
+      else noteSave.removeAttribute("aria-describedby");
+    }
     const btn = this.els.attachBtn;
     const input = this.els.attachInput;
     const staging = this.els.staging;
@@ -446,7 +460,7 @@ export class VoiceDrawer {
           slot.name = uploaded.name;
           slot.size = uploaded.size;
           slot.status = "ready";
-          if (!slot.previewUrl && uploaded.kind === "image") {
+          if (!slot.previewUrl && isRasterImageAttachment(uploaded)) {
             slot.previewUrl = uploaded.url ?? `/api/comment/attachment/${uploaded.id}`;
           }
           this.renderAttachments();
@@ -517,7 +531,6 @@ export class VoiceDrawer {
     if (!this.snap) return;
     this.status = status;
     this.renderTarget();
-    this.els.noteSave.disabled = status !== "live";
     this.renderAttachments();
     this.refreshSend();
   }
@@ -721,7 +734,7 @@ export class VoiceDrawer {
         kind: att.kind,
         status: "ready" as const,
         attachment: { ...att },
-        previewUrl: att.kind === "image" ? (att.url ?? `/api/comment/attachment/${att.id}`) : undefined,
+        previewUrl: isRasterImageAttachment(att) ? (att.url ?? `/api/comment/attachment/${att.id}`) : undefined,
       }));
     }
     const valid = this.allLabels();
@@ -729,7 +742,6 @@ export class VoiceDrawer {
     this.renderChips();
     this.els.input.value = st.draftNote ?? st.note;
     this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
-    this.els.noteSave.disabled = !card;
     this.applyMode();
     this.renderTarget();
     this.speech.refreshIdle();
@@ -761,8 +773,12 @@ export class VoiceDrawer {
     delete this.cardState.draftChips;
   }
 
+  private canSaveNote(): boolean {
+    return !!this.snap && this.status === "live" && !this.answerMode && !this.submitting && !this.staged.length;
+  }
+
   private saveNote(): void {
-    if (this.status !== "live") return;
+    if (!this.canSaveNote()) return;
     const text = mergeNote(this.selectedChips(), this.els.input.value);
     this.clearAttachments();
     this.clearDraft();

@@ -84,7 +84,12 @@ function cleanResult(r: unknown): DispatchResult | undefined {
   const handling = typeof x.handling === "string" && (RESOLUTION_HANDLINGS as readonly string[]).includes(x.handling) ? (x.handling as ResolutionHandling) : undefined;
   const onSelect = typeof x.onSelect === "string" && (OPTION_ON_SELECT_VALUES as readonly string[]).includes(x.onSelect) ? (x.onSelect as OptionOnSelect) : undefined;
   const actionOutcome = cleanActionOutcome(x.actionOutcome);
-  return { ok: x.ok, sent: x.sent, sandbox: x.sandbox, message: actionOutcome ? "Answer saved" : x.message.slice(0, 300), ...(actionOutcome ? { actionOutcome, wakeTriggered: actionOutcome.status !== "executed" } : {}), ...(handling ? { handling } : {}), ...(onSelect ? { onSelect } : {}) };
+  return {
+    ok: x.ok, sent: x.sent, sandbox: x.sandbox, message: actionOutcome ? "Answer saved" : x.message.slice(0, 300),
+    ...(actionOutcome ? { actionOutcome, wakeTriggered: actionOutcome.status !== "executed" }
+      : handling === "action_required" && x.wakeTriggered === true ? { wakeTriggered: true } : {}),
+    ...(handling ? { handling } : {}), ...(onSelect ? { onSelect } : {}),
+  };
 }
 
 function validReceipt(r: unknown): r is RequestReceipt {
@@ -156,6 +161,8 @@ export class HistoryStore {
         if (outcome) {
           rec.actionOutcome = outcome;
           rec.wakeTriggered = outcome.status !== "executed";
+        } else if (r.wakeTriggered === true && rec.handling === "action_required") {
+          rec.wakeTriggered = true;
         }
         if (typeof rec.actionEventId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(rec.actionEventId)) delete rec.actionEventId;
         if (rec.handling !== undefined && !(RESOLUTION_HANDLINGS as readonly string[]).includes(rec.handling)) delete rec.handling;
@@ -230,7 +237,8 @@ export class HistoryStore {
         sent: !sandbox,
         sandbox,
         ...(rec.handling ? { handling: rec.handling } : {}),
-        ...(rec.actionOutcome ? { actionOutcome: rec.actionOutcome, wakeTriggered: rec.wakeTriggered } : {}),
+        ...(rec.actionOutcome ? { actionOutcome: rec.actionOutcome } : {}),
+        ...(rec.wakeTriggered !== undefined ? { wakeTriggered: rec.wakeTriggered } : {}),
         ...(rec.onSelect ? { onSelect: rec.onSelect } : {}),
         message: sandbox ? "SANDBOX: 送信はシミュレーションのみ" : `${rec.agent} #${rec.itemNumber} への送信を確認しました`,
       },

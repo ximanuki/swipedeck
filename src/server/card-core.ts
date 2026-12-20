@@ -491,7 +491,7 @@ export function buildDecisionMessage(
   const r = resolvePicks(card, picks);
   if (!r.ok) throw new DispatchError(r.code, r.message);
   const plan = planAction(card, r.answers, p, !!opts.attachments?.length);
-  const handoff = !!plan && "actionOutcome" in plan && plan.wakeTriggered;
+  const handoff = !!plan && "wakeTriggered" in plan && plan.wakeTriggered;
   const held = r.answers.some(a => (a.multi ?? [a.choice]).some(c => needsAnswerHold(c, handoff)));
   if (held && p.confirmIrreversible !== true) {
     throw new DispatchError("hold_required", "an irreversible choice needs 押さえて確定 (confirmIrreversible: true)");

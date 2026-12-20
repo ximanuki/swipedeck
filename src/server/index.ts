@@ -66,6 +66,7 @@ import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from ".
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import { NotifySettingsStore } from "./notify/settings";
 import {
+  BodyTooLargeError,
   buildAllowedHosts,
   buildMediaPolicy,
   checkInboxTokenValue,
@@ -83,11 +84,14 @@ import {
   mintToken,
   normalizeAllowedHosts,
   PAGE_CSP,
+  parseCookie,
   parsePublicUrl,
   parseRange,
+  readBoundedBytes,
   resolveInboxToken,
   resolveDataDir,
   SECURITY_HEADERS,
+  SESSION_COOKIE_NAME,
   tokensEqual,
   type MediaPolicy,
 } from "./security";
@@ -556,10 +560,13 @@ function fail(status: number, code: string, error: string, extra: Record<string,
 async function readJson<T>(req: Request, allowNull = false, maxBytes = MAX_BODY_BYTES): Promise<T> {
   const mediaType = (req.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
   if (mediaType !== "application/json") throw new DispatchError("content_type", "Content-Type must be application/json", 415);
-  const len = Number(req.headers.get("content-length") ?? "0");
-  if (len > maxBytes) throw new DispatchError("too_large", "body too large", 413);
-  const buf = await req.arrayBuffer();
-  if (buf.byteLength > maxBytes) throw new DispatchError("too_large", "body too large", 413);
+  let buf: Uint8Array;
+  try {
+    buf = await readBoundedBytes(req, maxBytes);
+  } catch (e) {
+    if (e instanceof BodyTooLargeError) throw new DispatchError("too_large", "body too large", 413);
+    throw e;
+  }
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder().decode(buf));
@@ -598,6 +605,8 @@ export function createApp(opts: AppOptions = {}): App {
     ? normalizeAllowedHosts(opts.allowedHosts, publicOrigin)
     : buildAllowedHosts(undefined, publicOrigin ?? undefined);
   const token = opts.token ?? mintToken();
+  // Independent per-server random browser session cookie minted at startup for authenticated GET/HEAD attachment reads.
+  const sessionCookieToken = mintToken();
   /** Web Push enrollment origin: an allowlisted HTTPS origin, or http on a loopback host (secure context). */
   const isPushOrigin = (origin: string | null): boolean => {
     if (!origin || !isAllowedOrigin(origin, allowed)) return false;
@@ -1209,8 +1218,36 @@ export function createApp(opts: AppOptions = {}): App {
   function serveIndex(): Response {
     const html = readFileSync(indexPath, "utf8").replace(TOKEN_PLACEHOLDER, token);
     return new Response(html, {
-      headers: { "Content-Type": STATIC_TYPES[".html"]!, "Cache-Control": "no-store", "Content-Security-Policy": PAGE_CSP, ...SECURITY_HEADERS },
+      headers: {
+        "Content-Type": STATIC_TYPES[".html"]!,
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": PAGE_CSP,
+        "Set-Cookie": `${SESSION_COOKIE_NAME}=${sessionCookieToken}; HttpOnly; SameSite=Strict; Path=/api/`,
+        ...SECURITY_HEADERS,
+      },
     });
+  }
+
+  /**
+   * Enforces authentication on GET/HEAD /api/comment/attachment/:id and /api/agent/attachment/:id:
+   * - If an Authorization header is present, it MUST match Bearer <inboxToken> (constant-time);
+   *   a wrong Bearer returns 401 + Cache-Control: no-store even when a valid session cookie is sent.
+   * - Otherwise requires EITHER a valid X-SwipeDeck-Token header OR the valid HttpOnly session cookie.
+   */
+  function authorizeAttachmentRead(req: Request): Response | null {
+    const authHeader = req.headers.get("authorization");
+    if (authHeader !== null) {
+      const m = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+      if (!m || !inboxToken || !tokensEqual(m[1]!, inboxToken)) {
+        return fail(401, "unauthorized", "invalid bearer token");
+      }
+      return null;
+    }
+    const csrfHeader = req.headers.get(CSRF_HEADER) ?? "";
+    if (csrfHeader && tokensEqual(csrfHeader, token)) return null;
+    const cookieVal = parseCookie(req.headers.get("cookie"), SESSION_COOKIE_NAME);
+    if (cookieVal && tokensEqual(cookieVal, sessionCookieToken)) return null;
+    return fail(401, "unauthorized", "authentication required");
   }
 
   function serveStatic(pathname: string): Response {
@@ -1877,14 +1914,12 @@ export function createApp(opts: AppOptions = {}): App {
         if (!ct.toLowerCase().startsWith("multipart/form-data")) {
           return fail(415, "content_type", "Content-Type must be multipart/form-data");
         }
-        const contentLen = Number(req.headers.get("content-length") ?? "0");
-        if (contentLen > RAIL_AVATAR_MAX_BYTES + 64 * 1024) {
-          return fail(413, "too_large", "image exceeds maximum size (2 MiB)");
-        }
         let form: FormData;
         try {
-          form = await req.formData();
-        } catch {
+          const bounded = await readBoundedBytes(req, RAIL_AVATAR_MAX_BYTES + 64 * 1024);
+          form = await new Response(new Uint8Array(bounded), { headers: { "content-type": ct } }).formData();
+        } catch (e) {
+          if (e instanceof BodyTooLargeError) return fail(413, "too_large", "image exceeds maximum size (2 MiB)");
           return fail(400, "bad_body", "invalid multipart form data");
         }
         const rawAgent = form.get("agent");
@@ -2027,6 +2062,8 @@ export function createApp(opts: AppOptions = {}): App {
       if (path.startsWith("/api/agent/attachment/")) {
         if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
         if (demoMode || !liveEnabled || !attachmentResolver) return fail(403, "live_disabled", "agent messaging is disabled");
+        const authErr = authorizeAttachmentRead(req);
+        if (authErr) return authErr;
         const rest = path.slice("/api/agent/attachment/".length);
         const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
         if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, attachmentResolver, pdfRenderer);
@@ -2042,6 +2079,8 @@ export function createApp(opts: AppOptions = {}): App {
       if (path.startsWith("/api/comment/attachment/")) {
         if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
         if ((!liveEnabled && !demoMode) || !commentAttachments) return fail(403, "live_disabled", "attachments are disabled");
+        const authErr = authorizeAttachmentRead(req);
+        if (authErr) return authErr;
         const rest = path.slice("/api/comment/attachment/".length);
         const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
         if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, commentAttachments, pdfRenderer);
@@ -2208,9 +2247,11 @@ export function createApp(opts: AppOptions = {}): App {
               minutes = rec.minutes;
             }
           } else {
-            const buf = await req.arrayBuffer();
-            if (buf.byteLength > 0) {
-              throw new DispatchError("content_type", "Content-Type must be application/json", 415);
+            try {
+              await readBoundedBytes(req, 0);
+            } catch (e) {
+              if (e instanceof BodyTooLargeError) throw new DispatchError("too_large", "body too large", 413);
+              throw e;
             }
           }
           return json(demoShare.start({ minutes }));
@@ -2494,8 +2535,8 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
  * request with `server.timeout(req, …)`.
  */
 export const SERVER_IDLE_TIMEOUT_S = 30;
-/** Hard upper bound on any HTTP request body accepted by Bun.serve (25 MiB). */
-export const SERVER_MAX_REQUEST_BODY_BYTES = 25 * 1024 * 1024;
+/** Hard upper bound on any HTTP request body accepted by Bun.serve (70 MiB). */
+export const SERVER_MAX_REQUEST_BODY_BYTES = 70 * 1024 * 1024;
 
 /** The Bun.serve options of the HTTP server (exported for tests). */
 export function serveOptions(app: Pick<App, "fetch">, hostname: string, port: number) {

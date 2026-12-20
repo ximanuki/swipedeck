@@ -13,7 +13,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { assertSharpPreview } from "./attachment-preview";
 import { encodePng } from "../../scripts/build";
+import { CHAT_ATTACH_ACCEPT } from "../../src/shared/agent-chat";
 import { ASSET_VERSION } from "../../src/client/build-meta";
 import { designs } from "../../src/client/surfaces";
 import type { RawAgentReadEntry } from "../../src/server/agent-channels";
@@ -451,7 +453,7 @@ async function run(): Promise<void> {
     assert.equal(attachBox.fileHidden, false, `file input must not have hidden attribute: ${JSON.stringify(attachBox)}`);
     assert.equal(attachBox.fileDisabled, false, `file input must not be disabled on open chat: ${JSON.stringify(attachBox)}`);
     assert.equal(attachBox.fileMultiple, true, "file input must support multiple files");
-    assert.equal(attachBox.fileAccept, "image/*,application/pdf,text/plain,.md,.json");
+    assert.equal(attachBox.fileAccept, CHAT_ATTACH_ACCEPT);
 
     // Tap "+" button -> opens native file picker directly -> attach PNG + extra PNG + 3-page PDF + Markdown
     const [chooser] = await Promise.all([
@@ -490,8 +492,23 @@ async function run(): Promise<void> {
     await saveShot(page, "ca01-composer-staged-mobile-light.png");
 
     // Send message with 3 attachments
+    const afterSend = page.waitForResponse(r => r.url() === baseUrl + "/api/agent/thread");
     await page.locator("#agentSend").tap();
+    await (await afterSend).finished();
+    // The next live poll brings in the reply. It must not clear a newer rejection.
+    const poll = page.waitForResponse(r => r.url() === baseUrl + "/api/agent/thread");
+    const picker = page.locator("#agentAttachInput");
+    const status = page.locator("#agentStatus");
+    await picker.setInputFiles({ name: "bad.html", mimeType: "text/html", buffer: Buffer.from("bad") });
+    const warning = await status.textContent();
+    assert.match(warning ?? "", /添付できません/);
+    await (await poll).finished();
     await page.getByText("画像・3ページPDF・メモを受け取りました。", { exact: false }).waitFor({ timeout: 8000 });
+    assert.equal(await status.textContent(), warning, "live poll must preserve the rejection");
+    await picker.setInputFiles(mdPath);
+    assert.equal(await status.textContent(), "", "valid staging must clear the rejection immediately");
+    await page.locator("#agentStaging .staged-remove").click();
+    console.log("Chat rejection survived the live poll and cleared on valid staging.");
 
     // Wait for bubble image + PDF page-1 thumbnail to load
     await page.waitForFunction(() => {
@@ -590,6 +607,7 @@ async function run(): Promise<void> {
     await page.waitForFunction(() => (document.getElementById("chatTextBody")?.textContent ?? "").includes("<script>window.__xss=1</script>"));
     const xssFired = await page.evaluate(() => (window as Window & { __xss?: number }).__xss);
     assert.equal(xssFired, undefined, "XSS script inside Markdown attachment must NEVER execute");
+    await assertSharpPreview(page, "#chatTextPreview");
     const dlHref = await page.locator('[data-testid="chat-text-download"]').getAttribute("href");
     assert(/^\/api\/agent\/attachment\/[0-9a-f]{32}$/.test(dlHref ?? ""), `download href invalid: ${dlHref}`);
     await page.locator('[data-testid="chat-text-close"]').tap();
@@ -631,8 +649,8 @@ async function run(): Promise<void> {
         assert.equal(audit.attachRadius, "0px", `8-Bit attach radius must stay sharp: ${JSON.stringify(audit)}`);
       }
       if (target.id === "terminal") {
-        assert.equal(audit.chipRadius, "2px", `Terminal chip radius must stay sharp: ${JSON.stringify(audit)}`);
-        assert.equal(audit.attachRadius, "2px", `Terminal attach radius must stay sharp: ${JSON.stringify(audit)}`);
+        assert.equal(audit.chipRadius, "0px", `Terminal chip radius must stay sharp (0px): ${JSON.stringify(audit)}`);
+        assert.equal(audit.attachRadius, "0px", `Terminal attach radius must stay sharp (0px): ${JSON.stringify(audit)}`);
       }
       // Verify keyboard Tab focus ring visibility & WCAG AA contrast across all 16 theme variants
       const restOutline = await page.evaluate(() => getComputedStyle(document.getElementById("agentAttach")!).outlineStyle);

@@ -9,6 +9,7 @@ import { executeAction, runBounded, type ActionRunners } from "../../src/server/
 import type { Runner, RunResult } from "../../src/server/orca-adapter";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { buildMediaPolicy } from "../../src/server/security";
+import { CHAT_ATTACH_FORMATS } from "../../src/shared/agent-chat";
 import type { WhitelistedAction } from "../../src/shared/types";
 
 const SHA = "ab".repeat(20);
@@ -310,6 +311,52 @@ describe("server-only preset registry", () => {
 });
 
 describe("escalation and exactly-once settlement", () => {
+  test("every attachment format vetoes a bound action before preflight", async () => {
+    const h = harness();
+    for (const [ext, spec] of Object.entries(CHAT_ATTACH_FORMATS)) {
+      const file = { id: "a".repeat(32), name: "review" + ext, mime: spec.mime, kind: spec.kind, size: 1 };
+      const payload = { ...await h.ask(), answers: [{ q: 0, dir: "right", attachments: [file] }] };
+      const response = await h.decide(payload);
+      expect(response.json, ext).toMatchObject({
+        handling: "action_required", wakeTriggered: true,
+        actionOutcome: { status: "escalated", reasonCode: "escalated_attachment" },
+      });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("files override legacy wake:none and survive a free-answer handoff and replay", async () => {
+    const h = harness();
+    const form = new FormData();
+    form.set("file", new File(["x,y\n1,2"], "review.csv", { type: "text/csv" }));
+    const upload = await h.request("/api/comment/attachment", form);
+    expect(upload.status).toBe(201);
+    const file = upload.json.attachment;
+    const options = [{ label: "Done", wake: "none", onSelect: "done" }];
+    for (const override of [{ attachmentIds: [file.id] }, { attachments: [file] }]) {
+      const result = await h.decide({ ...await h.ask(done, { options }), ...override });
+      expect(result.json).toMatchObject({ handling: "action_required", wakeTriggered: true });
+      expect(result.json).not.toHaveProperty("onSelect");
+    }
+    const target = await h.ask(done, {
+      question: undefined, options: undefined,
+      questions: [{ prompt: "First?", options: question(done).options }, { prompt: "Next?", options }],
+    });
+    const payload = { ...target, answers: [{ q: 0, comment: "", attachmentIds: [file.id] }, { q: 1, dir: "right" }] };
+    const result = await h.decide(payload);
+    expect(result.json).toMatchObject({ handling: "action_required", wakeTriggered: true });
+    expect(result.json).not.toHaveProperty("actionOutcome");
+    const restarted = harness();
+    expect((await restarted.decide(payload)).json).toMatchObject({ replayed: true, wakeTriggered: true });
+    const askId = target.cardId.slice(6);
+    for (const view of ["minimal", "standard", "full"]) {
+      const reply = await restarted.mcp("get_answer", { askId, view });
+      expect(reply.json.result.structuredContent).toMatchObject({ handling: "action_required", wakeTriggered: true });
+      expect(reply.text).toContain(`/api/inbox/attachments/${file.id}`);
+    }
+    expect(calls).toEqual([]);
+  });
+
   test("a note on a normal choice does not attribute an escalation to its sibling", async () => {
     const h = harness();
     const payload = await h.ask();

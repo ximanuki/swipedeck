@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import { escalate, executeAction, runBounded, type ActionResult, type ActionRunners } from "./actions";
+import { escalate, executeAction, planComment, runBounded, type ActionResult, type ActionRunners, type PlannedResult } from "./actions";
 import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent, type RawAskOption } from "./ask";
 import { latestActivityAt } from "../shared/agent-liveness";
 import { sanitizeHttpUrl } from "../shared/links";
@@ -1481,10 +1481,10 @@ export class OrcaAdapter {
     const files = attachments
       .map((a) => a.realPath)
       .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
-    let result: ActionResult | undefined;
+    let result: PlannedResult | undefined;
     try {
       const { plan } = built;
-      if (plan && "actionOutcome" in plan) {
+      if (plan && "wakeTriggered" in plan) {
         result = plan;
         if (!result.wakeTriggered) await this.assertLive(card);
       } else if (plan) {
@@ -1563,6 +1563,6 @@ export class OrcaAdapter {
       .map((a) => a.realPath)
       .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
     await this.deliverClaimed(card, msg.subject, msg.body, files);
-    return { ok: true, sent: true, sandbox: false, ...escalate(card, attachments.length || p.attachmentIds?.length ? "escalated_attachment" : "escalated_comment"), message: `bot:${card.botName} #${card.itemNumber} へコメントを送信しました` };
+    return { ok: true, sent: true, sandbox: false, ...planComment(card, p, attachments.length > 0), message: `bot:${card.botName} #${card.itemNumber} へコメントを送信しました` };
   }
 }

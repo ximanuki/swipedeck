@@ -422,6 +422,7 @@ export function initAgentDialog(d: DialogOptions) {
     attachments.render(offlineExt || !!lock);
   };
   const setStatus = (message: string, withRetry = false, inboxOffline = false) => {
+    attachments.clearAttachStatus();
     if (inboxOffline) status.dataset.inboxOffline = "true";
     else delete status.dataset.inboxOffline;
     if (!withRetry || !message) {
@@ -560,10 +561,13 @@ export function initAgentDialog(d: DialogOptions) {
     else if (target?.state === "paused") setStatus(t("chat.paused"));
     else if (target?.state === "offline" || (!target && data?.unavailable)) setStatus(t("chat.offline"));
     else if (blocked) setStatus(t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose"));
-    else if (key && optimistic.hasSending(key)) setStatus(t("chat.sending"));
-    else if (isDisconnectedInbox()) setStatus(t("chat.inboxOfflineBanner"), false, true);
-    else if (data?.working) setStatus(t("chat.working", { agent }));
-    else setStatus(viewing === "sample" ? t("chat.sample") : "");
+    else if (!attachments.hasActiveError()) {
+      // A routine poll must not shorten an attachment rejection's five-second lifetime.
+      if (key && optimistic.hasSending(key)) setStatus(t("chat.sending"));
+      else if (isDisconnectedInbox()) setStatus(t("chat.inboxOfflineBanner"), false, true);
+      else if (data?.working) setStatus(t("chat.working", { agent }));
+      else setStatus(viewing === "sample" ? t("chat.sample") : "");
+    }
     enable();
     renderReplyBar();
   };
@@ -1082,6 +1086,7 @@ export function initAgentDialog(d: DialogOptions) {
     fetching = true;
     let swrHit = false;
     if (!background) {
+      attachments.clearAttachStatus();
       keep();
       const cached = threadCache.get(reqViewing, query);
       if (cached) {
@@ -1142,6 +1147,7 @@ export function initAgentDialog(d: DialogOptions) {
         }
       }
       const k = draftKey();
+      if (oldKey !== k) attachments.clearAttachStatus();
       if ((!background && !swrHit) || oldKey !== k) draft.value = k ? drafts.get(k) ?? "" : "";
       if (!background && !data.channels.length && data.history.length) history = true;
       if (k) optimistic.reconcile(k, result.messages);
@@ -1370,6 +1376,7 @@ export function initAgentDialog(d: DialogOptions) {
     const trimmed = draft.value.trim();
     if (!data || !key || !target || target.state !== "open" || send.disabled || attachments.isUploading(key) || (!trimmed && !readyIds.length)) return;
     if (menu.isSelecting()) menu.endSelect(false);
+    attachments.clearAttachStatus();
     const taken = attachments.takeReadyForOptimistic(key);
     const quote = quotes.get(key);
     quotes.delete(key);
@@ -1601,6 +1608,7 @@ export function initAgentDialog(d: DialogOptions) {
     clearTimeout(timer);
     attachments.closeTextPreview();
     attachments.clearDragState();
+    attachments.clearAttachStatus();
     data = origin = undefined;
     workerDetailsOpen = false;
     lastBannerIconKind = "";

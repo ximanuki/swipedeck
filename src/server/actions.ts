@@ -48,13 +48,25 @@ function hasAttachments(v: unknown): boolean {
   return object(v) && [v.attachments, v.attachmentIds].some(a => Array.isArray(a) ? a.length > 0 : a != null);
 }
 
+// An attachment needs review even for legacy wake:none choices and free answers
+// with no bound action. Don't attribute an execution or veto to an unselected option.
+const attachmentHandoff = { handling: "action_required", wakeTriggered: true } as const;
+export type PlannedResult = ActionResult | (typeof attachmentHandoff & { actionOutcome?: never });
+
+export function planComment(card: Card, payload: unknown, hasFiles: boolean): PlannedResult | undefined {
+  if (hasFiles || hasAttachments(payload)) return escalate(card, "escalated_attachment") ?? attachmentHandoff;
+  return escalate(card, "escalated_comment");
+}
+
 /** Pure decision gate. No preflight, config reads or subprocesses before every veto has passed. */
-export function planAction(card: Card, answers: ResolvedAnswer[], p: DecisionPayload, hasFiles: boolean): ActionResult | WhitelistedAction | undefined {
+export function planAction(card: Card, answers: ResolvedAnswer[], p: DecisionPayload, hasFiles: boolean): PlannedResult | WhitelistedAction | undefined {
   const choices = answers.flatMap(a => a.multi ?? [a.choice]);
   const actionId = choices.find(c => c.action)?.action?.id;
+  if (hasFiles || hasAttachments(p) || p.answers?.some(hasAttachments) || answers.some(hasAttachments)) {
+    return actionId ? escalate(card, "escalated_attachment", actionId) : attachmentHandoff;
+  }
   if (!actionId) return;
   const veto = (reason: Escalation) => escalate(card, reason, actionId);
-  if (hasFiles || hasAttachments(p) || p.answers?.some(hasAttachments)) return veto("escalated_attachment");
   if (p.note?.trim()) return veto("escalated_note");
   if (answers.some(a => a.comment !== undefined) || Object.hasOwn(p, "comment")) return veto("escalated_comment");
   if (Object.hasOwn(p, "clarify")) return veto("escalated_clarify");

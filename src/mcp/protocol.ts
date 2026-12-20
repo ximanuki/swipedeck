@@ -588,8 +588,21 @@ function insteadText(instead: string | undefined): string {
   return "";
 }
 
+function listAttachments(ask: AskView) {
+  const r = ask.resolution;
+  if (!r || ask.status === "pending") return [];
+  const files = [
+    ...(r.comment?.attachments ?? []).map(file => ({ file, q: r.comment?.questionContext?.index })),
+    ...(r.answers ?? []).flatMap(answer => (answer.attachments ?? []).map(file => ({ file, q: answer.q }))),
+  ];
+  return files.map(({ file: { id, name, mime, kind, size }, q }) => ({
+    id, name, mime, kind, size, url: `/api/inbox/attachments/${id}`,
+    ...(q !== undefined ? { q } : {}),
+  }));
+}
+
 /** Concise one-line summary for list_asks (null while pending). */
-export function answerSummaryFor(ask: AskView): string | null {
+export function answerSummaryFor(ask: AskView, attachments = listAttachments(ask)): string | null {
   const r = ask.resolution;
   if (!r || ask.status === "pending") return null;
   let text: string;
@@ -619,6 +632,10 @@ export function answerSummaryFor(ask: AskView): string | null {
       break;
     default:
       text = r.summary;
+  }
+  // Keep the count visible even when a long answer hits the one-line limit.
+  if (attachments.length) {
+    text = `Attachments (${attachments.length}): ${attachments.map(a => a.name).join(", ")}${text ? ` — ${text}` : ""}`;
   }
   const oneLine = String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
   if (!oneLine) return null;
@@ -653,7 +670,8 @@ export function structuredFor(
     ...(typeof ask.renotifiedAt === "number" ? { renotifiedAt: ask.renotifiedAt } : {}),
     ...(ask.priority ? { priority: ask.priority } : {}),
     ...(r?.handling ? { handling: r.handling } : {}),
-    ...(r?.actionOutcome ? { actionOutcome: r.actionOutcome, wakeTriggered: r.wakeTriggered } : {}),
+    ...(r?.actionOutcome ? { actionOutcome: r.actionOutcome } : {}),
+    ...(r?.wakeTriggered !== undefined ? { wakeTriggered: r.wakeTriggered } : {}),
     ...(r?.onSelect ? { onSelect: r.onSelect } : {}),
     ...(r && r.readBackAt !== undefined ? { readBackAt: r.readBackAt } : {}),
     ...(r ? { answeredAt: r.answeredAt, ...(opts.omitSummary ? {} : { summary: r.summary }) } : {}),
@@ -1309,25 +1327,31 @@ export function createMcpHandler(cfg: McpConfig) {
           });
           return toolResult({ count: items.length, asks: items }, conciseListText(rawAsks));
         }
-        const items = rawAsks.map((a) => ({
-          askId: a.id,
-          cardId: a.cardId,
-          itemNumber: a.itemNumber,
-          title: a.title,
-          status: a.status,
-          createdAt: a.createdAt ?? null,
-          answeredAt: a.resolution?.answeredAt ?? null,
-          expiresAt: a.expiresAt ?? null,
-          session: a.session ?? null,
-          agent: a.agent,
-          ...(a.priority ? { priority: a.priority } : {}),
-          ...(a.idempotencyKey ? { idempotencyKey: a.idempotencyKey } : {}),
-          ...(a.resolution?.handling ? { handling: a.resolution.handling } : {}),
-          ...(a.resolution?.actionOutcome ? { actionOutcome: a.resolution.actionOutcome, wakeTriggered: a.resolution.wakeTriggered } : {}),
-          ...(a.resolution?.onSelect ? { onSelect: a.resolution.onSelect } : {}),
-          ...(a.resolution && a.resolution.readBackAt !== undefined ? { readBackAt: a.resolution.readBackAt } : {}),
-          answerSummary: answerSummaryFor(a),
-        }));
+        const items = rawAsks.map((a) => {
+          // Full rows already carry attachments under resolution. Default rows need their own file list.
+          const attachments = view === "full" ? [] : listAttachments(a);
+          return {
+            askId: a.id,
+            cardId: a.cardId,
+            itemNumber: a.itemNumber,
+            title: a.title,
+            status: a.status,
+            createdAt: a.createdAt ?? null,
+            answeredAt: a.resolution?.answeredAt ?? null,
+            expiresAt: a.expiresAt ?? null,
+            session: a.session ?? null,
+            agent: a.agent,
+            ...(a.priority ? { priority: a.priority } : {}),
+            ...(a.idempotencyKey ? { idempotencyKey: a.idempotencyKey } : {}),
+            ...(a.resolution?.handling ? { handling: a.resolution.handling } : {}),
+            ...(a.resolution?.actionOutcome ? { actionOutcome: a.resolution.actionOutcome } : {}),
+            ...(a.resolution?.wakeTriggered !== undefined ? { wakeTriggered: a.resolution.wakeTriggered } : {}),
+            ...(a.resolution?.onSelect ? { onSelect: a.resolution.onSelect } : {}),
+            ...(a.resolution && a.resolution.readBackAt !== undefined ? { readBackAt: a.resolution.readBackAt } : {}),
+            ...(attachments.length ? { attachments } : {}),
+            answerSummary: answerSummaryFor(a, attachments),
+          };
+        });
         const filters = { status, ...(session ? { session } : {}), ...(agent ? { agent } : {}), limit };
         if (view === "full") {
           const asks = rawAsks.map((ask, i) => ({ ...items[i], ...ask }));

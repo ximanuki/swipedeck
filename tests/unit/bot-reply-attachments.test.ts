@@ -146,7 +146,7 @@ function makeHarness(opts: { roots: string[]; maxEntries?: number; demoMode?: bo
   };
 
   const getRaw = async (path: string, hdrs: Record<string, string> = {}) => {
-    const headers: Record<string, string> = { host: "127.0.0.1", origin, ...hdrs };
+    const headers: Record<string, string> = { host: "127.0.0.1", origin, "x-swipedeck-token": app.token, ...hdrs };
     return app.fetch(new Request(origin + path, { method: "GET", headers }));
   };
 
@@ -1010,7 +1010,7 @@ describe("Item #472: scoped ~/.orca/bots/<bot>/memory Markdown preview, restart 
           return { status: res.status, data: (await res.json()) as any };
         };
         const getRaw = (path: string) =>
-          app.fetch(new Request(origin + path, { method: "GET", headers: { host: "127.0.0.1", origin } }));
+          app.fetch(new Request(origin + path, { method: "GET", headers: { host: "127.0.0.1", origin, "x-swipedeck-token": app.token } }));
         return { app, postJson, getRaw };
       };
 

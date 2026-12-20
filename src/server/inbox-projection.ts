@@ -285,6 +285,7 @@ export function projectInboxAsk(
     note: r.note ?? null,
     handling: r.handling ?? "action_required",
     ...(r.actionOutcome ? { actionOutcome: compactOutcome(r.actionOutcome) } : {}),
+    ...(r.wakeTriggered !== undefined ? { wakeTriggered: r.wakeTriggered } : {}),
     ...(r.onSelect ? { onSelect: r.onSelect } : {}),
     ...(r.held ? { held: true } : {}),
     ...(r.reason ? { reason: r.reason } : {}),
