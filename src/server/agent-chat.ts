@@ -177,6 +177,9 @@ export class AgentChat {
       const unseenSaid = unseenSaidOf(this.log, choice);
       try { ({ working, read: journal } = await this.orca.sync(agent,choice,this.log,{ unseenSaid, saidAt: choice.recent?.at })); }
       catch { /* The ledger and the agent's latest preview are still readable. */ }
+      // A turn started in Orca has no pending SwipeDeck send, so sync can skip the journal.
+      working = choice.channel.state === "open" && (working || journal?.state === "working" ||
+        (!journal?.state && choice.channel.working === true));
     }
     const selected = choice?.channel.key;
     const channelRows = selected ? this.log.forChannel(selected).sort((a,b) => a.at-b.at) : [];

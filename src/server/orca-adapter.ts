@@ -6,6 +6,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { buildQuestionCard, findPendingAsk, type RawAsk, type RawAskEvent, type RawAskOption } from "./ask";
+import { latestActivityAt } from "../shared/agent-liveness";
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
@@ -122,7 +123,7 @@ export interface RawBot {
   id?: string;
   name?: string;
   paused?: boolean;
-  chats?: { count?: number };
+  chats?: { count?: number; lastActivityAt?: number };
 }
 
 export interface RawReply extends CompareFields {
@@ -139,6 +140,7 @@ export interface RawDecision {
 }
 
 export interface RawItem {
+  updatedAt?: number | string;
   number?: number;
   owner?: { name?: string; botId?: string };
   title?: string;
@@ -528,6 +530,12 @@ export interface AdapterOptions {
   gate?: QuestionGate;
 }
 
+interface ObservedActivity {
+  id: string;
+  chatAt?: number;
+  itemAt?: number;
+}
+
 function cloneBotStatus(bot: BotStatus): BotStatus {
   return {
     ...bot,
@@ -559,6 +567,24 @@ export class OrcaAdapter {
     this.pendingHistory.clear();
   }
   private liveBots = new Set<string>();
+  // Retain observations across route invalidations only while the same bot identity exists.
+  private observedActivity = new Map<string, ObservedActivity>();
+
+  noteChatActivity(name: string, id: string, at: number): void {
+    const bot = this.observedActivity.get(name);
+    if (bot?.id === id) bot.chatAt = latestActivityAt(bot.chatAt, at);
+  }
+
+  lastOrcaActivity(name: string, id?: string): number | undefined {
+    const bot = this.observedActivity.get(name);
+    return id === undefined || bot?.id === id ? latestActivityAt(bot?.chatAt, bot?.itemAt) : undefined;
+  }
+
+  lastChatActivity(name: string, id: string): number | undefined {
+    const bot = this.observedActivity.get(name);
+    return bot?.id === id ? bot.chatAt : undefined;
+  }
+
   /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
   private queueStarted = 0;
   private queueApplied = 0;
@@ -577,7 +603,11 @@ export class OrcaAdapter {
    * be looked at as they were before it. Must settle quickly and never throw (see `beforeAnswer`).
    */
   beforeAnswerSend?: (card: Card) => Promise<void>;
-  private activeWorkCache: { items: SummaryActiveWork[]; expiresAt: number } | null = null;
+  private activeWorkCache: {
+    signature: string;
+    result: Promise<SummaryActiveWork[]>;
+    expiresAt: number;
+  } | null = null;
   private activitySignature: string | null = null;
   private botsCache: { bots: BotStatus[]; signature: string; expiresAt: number } | null = null;
   private botsInFlight: { gen: number; promise: Promise<BotStatus[]> } | null = null;
@@ -673,8 +703,14 @@ export class OrcaAdapter {
     return parseJson<T>(res.stdout);
   }
 
-  async fetchBots(opts: { bypassCache?: boolean } = {}): Promise<BotStatus[]> {
-    const bypass = opts.bypassCache === true;
+  async fetchBots(opts: { bypassCache?: boolean; includeWork?: boolean } = {}): Promise<BotStatus[]> {
+    const bots = await this.fetchBotList(opts.bypassCache === true);
+    // Route resolution only needs identities. Avoid a fleet probe for a single chat read.
+    if (opts.includeWork) await this.includeActiveWork(bots);
+    return bots;
+  }
+
+  private async fetchBotList(bypass: boolean): Promise<BotStatus[]> {
     if (!bypass && this.botsTtlMs > 0 && this.botsCache && this.now() < this.botsCache.expiresAt) {
       return this.botsCache.bots.map(cloneBotStatus);
     }
@@ -685,11 +721,18 @@ export class OrcaAdapter {
     const promise = (async (): Promise<BotStatus[]> => {
       const result = await this.json<{ bots?: RawBot[] }>(["bot", "list", "--json"]);
       const bots: BotStatus[] = [];
+      const activity = new Map<string, ObservedActivity>();
       for (const b of result.bots ?? []) {
         if (!b?.name || !isValidBotName(b.name)) continue;
         const s = { paused: b.paused === true, needsYou: 0, inProgress: 0 };
+        const id = String(b.id ?? b.name);
+        const prev = this.observedActivity.get(b.name);
+        activity.set(b.name, {
+          id, chatAt: latestActivityAt(prev?.id === id ? prev.chatAt : undefined, b.chats?.lastActivityAt),
+          itemAt: prev?.id === id ? prev.itemAt : undefined,
+        });
         bots.push({
-          id: String(b.id ?? b.name),
+          id,
           name: b.name,
           paused: s.paused,
           chats: Number(b.chats?.count ?? 0),
@@ -703,8 +746,10 @@ export class OrcaAdapter {
       }
       this.liveBots = new Set(bots.map((b) => b.name));
       if (startGen === this.botsCacheGen) {
+        this.observedActivity = activity;
         const sig = botsSignature(bots);
         const prevSig = this.botsCache?.signature ?? null;
+        if (this.activeWorkCache?.signature !== sig) this.activeWorkCache = null;
         if (this.botsTtlMs > 0) {
           this.botsCache = { bots: bots.map(cloneBotStatus), signature: sig, expiresAt: this.now() + this.botsTtlMs };
         } else {
@@ -922,6 +967,9 @@ export class OrcaAdapter {
     for (const bot of bots) {
       this.applyBotActivity(bot, psMap, workListMap.get(bot.name) ?? null);
     }
+    // Keep the list/worker snapshot independent of the active item cache's expiration.
+    const fleet = bots.map(cloneBotStatus);
+    await this.includeActiveWork(bots);
     // Deterministic order: per bot (in `bots` order) its list error, or its item errors in list order.
     const all: Card[] = shownItems.map((r) => r.card);
     const errors: string[] = [];
@@ -948,8 +996,15 @@ export class OrcaAdapter {
     // Only the newest read replaces the answer-target cache (a slow older read must not resurrect a
     // card that already left "Needs you").
     if (newest) {
+      const routesChanged = this.cards.size !== shown.length ||
+        shown.some((c) => {
+          const previous = this.cards.get(c.id);
+          return !previous || previous.chatRef !== c.chatRef || previous.eventId !== c.eventId;
+        });
       this.cards = new Map(shown.map((c) => [c.id, c]));
-      this.notifyBotsInvalidated();
+      // Reuse the fleet probe for /api/bots without extending the bot list's lifetime.
+      if (this.botsCache?.signature === botsSignature(bots)) this.botsCache.bots = fleet;
+      if (routesChanged) this.notifyBotsInvalidated();
       return { bots, cards: shown, errors, awaitingBot: this.sent.size };
     }
     // A newer read already applied: answer with that fresher cache instead of this stale snapshot.
@@ -1004,51 +1059,70 @@ export class OrcaAdapter {
     return typeof cardId === "string" ? (this.cards.get(cardId) ?? null) : null;
   }
 
-  /**
-   * Lightweight read-only active work snapshot across Orca bots (`--status in-progress`, first page
-   * only, no `item show`). Cached for `activeWorkTtlMs` (default 12 s) and falls back to `[]` on
-   * any CLI error or timeout so `/api/summary` never fails with 500.
-   */
+  /** One bounded, single-flight first page per bot for the queue, bot list and summary. */
+  private activeWorkFor(bots: BotStatus[]): Promise<SummaryActiveWork[]> {
+    const signature = botsSignature(bots);
+    const cached = this.activeWorkCache;
+    if (cached?.signature === signature && this.now() < cached.expiresAt) return cached.result;
+    const entry = { signature, result: this.readActiveWork(bots), expiresAt: Infinity };
+    this.activeWorkCache = entry;
+    // A superseded request can only update its own detached entry.
+    return entry.result.finally(() => { entry.expiresAt = this.now() + this.activeWorkTtlMs; });
+  }
+
+  private async readActiveWork(bots: BotStatus[]): Promise<SummaryActiveWork[]> {
+    const activeBots = bots.filter((b) => !b.paused);
+    const perBot = await mapBounded(activeBots, QUEUE_CONCURRENCY, async (bot) => {
+      try {
+        const list = await this.json<RawItemList>(["bot", "item", "list", "--bot", bot.name, "--status", "in-progress", "--json"]);
+        const out: SummaryActiveWork[] = [];
+        for (const it of list.items ?? []) {
+          if (it.status && it.status !== "in-progress" && it.status !== "in_progress") continue;
+          const updatedAt = typeof it.updatedAt === "string" ? Date.parse(it.updatedAt) : it.updatedAt;
+          const observation = this.observedActivity.get(bot.name);
+          if (observation?.id === bot.id) observation.itemAt = latestActivityAt(observation.itemAt, updatedAt);
+          const n = Number(it?.number);
+          const title = cleanActiveWorkText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
+          const rawDetail = typeof it?.description === "string" && it.description.trim()
+            ? it.description
+            : typeof it?.chat?.title === "string" && it.chat.title.trim()
+              ? it.chat.title
+              : "";
+          const detail = rawDetail ? cleanActiveWorkText(rawDetail, 120) : "";
+          out.push({
+            bot: bot.name,
+            ...(Number.isInteger(n) && n > 0 ? { itemNumber: n } : {}),
+            title: title || `#${n}`,
+            status: "in_progress",
+            ...(detail ? { detail } : {}),
+          });
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    });
+    return perBot.flat();
+  }
+
+  private async includeActiveWork(bots: BotStatus[]): Promise<void> {
+    const counts = new Map<string, number>();
+    for (const item of await this.activeWorkFor(bots)) counts.set(item.bot, (counts.get(item.bot) ?? 0) + 1);
+    for (const bot of bots) {
+      bot.inProgress = Math.max(bot.inProgress, counts.get(bot.name) ?? 0);
+      bot.led = ledFor(bot);
+      const at = this.lastOrcaActivity(bot.name, bot.id);
+      if (at) bot.lastActiveAt = at;
+    }
+  }
+
   async fetchActiveWork(limit = 8): Promise<SummaryActiveWork[]> {
     const cap = Math.max(0, Math.floor(limit));
-    const snapshot = this.activitySignature;
     if (cap === 0) return [];
-    const now = this.now();
-    if (this.activeWorkCache && now < this.activeWorkCache.expiresAt) {
-      return this.activeWorkCache.items.slice(0, cap).map((item) => ({ ...item }));
-    }
     try {
-      const bots = await this.fetchBots();
-      const activeBots = bots.filter((b) => !b.paused);
-      const perBot = await mapBounded(activeBots, QUEUE_CONCURRENCY, async (bot) => {
-        try {
-          const list = await this.json<RawItemList>(["bot", "item", "list", "--bot", bot.name, "--status", "in-progress", "--json"]);
-          const out: SummaryActiveWork[] = [];
-          for (const it of list.items ?? []) {
-            const n = Number(it?.number);
-            const title = cleanActiveWorkText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
-            const rawDetail = typeof it?.description === "string" && it.description.trim()
-              ? it.description
-              : typeof it?.chat?.title === "string" && it.chat.title.trim()
-                ? it.chat.title
-                : "";
-            const detail = rawDetail ? cleanActiveWorkText(rawDetail, 120) : "";
-            out.push({
-              bot: bot.name,
-              ...(Number.isInteger(n) && n > 0 ? { itemNumber: n } : {}),
-              title: title || `#${n}`,
-              status: "in_progress",
-              ...(detail ? { detail } : {}),
-            });
-          }
-          return out;
-        } catch {
-          return [];
-        }
-      });
-      const items = perBot.flat();
-      // Don't let an older, in-flight summary overwrite a newer activity snapshot.
-      if (snapshot === this.activitySignature) this.activeWorkCache = { items, expiresAt: this.now() + this.activeWorkTtlMs };
+      const cached = this.activeWorkCache;
+      const items = cached && this.now() < cached.expiresAt
+        ? await cached.result : await this.activeWorkFor(await this.fetchBots());
       return items.slice(0, cap).map((item) => ({ ...item }));
     } catch {
       return [];
@@ -1204,11 +1278,16 @@ export class OrcaAdapter {
     });
     const activity = JSON.stringify([parts.map((part) => part.slice(0, 3)), motionParts]);
     if (activity !== this.activitySignature) {
+      if (this.activitySignature !== null) {
+        this.activeWorkCache = null;
+        this.notifyBotsInvalidated();
+      }
       this.activitySignature = activity;
-      this.activeWorkCache = null;
-      this.notifyBotsInvalidated();
     }
-    return createHash("sha256").update(JSON.stringify([parts, motionParts, ...gatePart])).digest("hex").slice(0, 32);
+    // Some CLI versions omit in_progress counts on needs-you lists. Expiry of the shared
+    // snapshot must still let an open rail see those items start and stop.
+    const activeItems = (await this.activeWorkFor(bots)).map((item) => [item.bot, item.itemNumber]);
+    return createHash("sha256").update(JSON.stringify([parts, motionParts, activeItems, ...gatePart])).digest("hex").slice(0, 32);
   }
 
   /** Validates bot/item against the live allowlist and the server-side card cache. */

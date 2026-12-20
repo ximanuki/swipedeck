@@ -3,10 +3,13 @@
 
 import {
   classifyAgentLiveness,
+  isAgentWorking,
+  latestActivityAt,
   describeRelativeActivity,
+  type AgentActivity,
   type AgentLiveness,
 } from "../shared/agent-liveness";
-import type { BotStatus } from "../shared/types";
+import type { AgentThread } from "../shared/agent-chat";
 import { t } from "./i18n";
 
 /**
@@ -40,11 +43,12 @@ export interface FormattedAgentLiveness {
 }
 
 export function formatAgentLiveness(
-  bot: Pick<BotStatus, "lastActiveAt" | "liveness"> | null | undefined,
+  bot: AgentActivity | null | undefined,
   clockOffsetMs = 0,
   localNow: number = Date.now(),
 ): FormattedAgentLiveness | null {
   if (!bot) return null;
+  if (isAgentWorking(bot)) return { liveness: "active", text: t("liveness.working") };
   const now = livenessReferenceNow(clockOffsetMs, localNow);
   const hasTs = typeof bot.lastActiveAt === "number" && Number.isFinite(bot.lastActiveAt) && bot.lastActiveAt > 0;
   // Always re-evaluate against current reference time when `lastActiveAt` is present so an open
@@ -62,4 +66,33 @@ export function formatAgentLiveness(
     liveness,
     text: liveness === "active" ? t("liveness.active") : t("liveness.idle"),
   };
+}
+
+export function formatThreadLiveness(
+  bot: AgentActivity | undefined,
+  thread: AgentThread | undefined,
+  clockOffsetMs = 0,
+  localNow = Date.now(),
+): FormattedAgentLiveness | null {
+  if (!thread) return formatAgentLiveness(bot, clockOffsetMs, localNow);
+  const selected = thread.channels.find((ch) => ch.key === thread.selected);
+  const working = thread.working || (selected?.state === "open" && selected.working);
+  const inbox = selected?.source === "inbox";
+  let lastActiveAt = latestActivityAt(bot?.lastActiveAt, thread.lastActiveAt, thread.recent?.at);
+  let newestAt = 0;
+  let newestConfirmed = true;
+  for (const message of thread.messages) {
+    const confirmed = message.role === "agent" || message.status === "demo" ||
+      (!inbox && (message.status === "accepted" || message.status === "received"));
+    const at = latestActivityAt(message.at, message.arrivedAt);
+    if (at && at >= newestAt) {
+      newestAt = at;
+      newestConfirmed = confirmed;
+    }
+    if (confirmed) lastActiveAt = latestActivityAt(lastActiveAt, at);
+  }
+  // Channel ordering also includes queued or uncertain owner sends. Those cannot wake an agent.
+  const channelAt = inbox ? selected.lastPollAt : newestConfirmed ? selected?.lastActivityAt : undefined;
+  lastActiveAt = latestActivityAt(lastActiveAt, channelAt);
+  return formatAgentLiveness({ ...bot, lastActiveAt, selfWorking: bot?.selfWorking || working }, clockOffsetMs, localNow);
 }
