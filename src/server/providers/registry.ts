@@ -258,6 +258,7 @@ export class ProviderRegistry {
       title: card?.title ?? "",
       kind,
       summary,
+      ...(result.handling ? { handling: result.handling } : {}),
       ...(requestId ? { requestId } : {}),
       ...(snapshot ? { snapshot } : {}),
       ...(attachments?.length ? { attachments } : {}),

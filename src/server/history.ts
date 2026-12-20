@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { REASON_JA } from "../shared/clarify";
-import { REQUEST_ID_RE, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource } from "../shared/types";
+import { REQUEST_ID_RE, RESOLUTION_HANDLINGS, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource, type ResolutionHandling } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
 import { sanitizeAttachmentList } from "./chat-attachments";
 import { writeFileAtomic } from "./inbox";
@@ -78,7 +78,8 @@ function cleanResult(r: unknown): DispatchResult | undefined {
   if (!r || typeof r !== "object") return undefined;
   const x = r as Record<string, unknown>;
   if (typeof x.ok !== "boolean" || typeof x.sent !== "boolean" || typeof x.sandbox !== "boolean" || typeof x.message !== "string") return undefined;
-  return { ok: x.ok, sent: x.sent, sandbox: x.sandbox, message: x.message.slice(0, 300) };
+  const handling = typeof x.handling === "string" && (RESOLUTION_HANDLINGS as readonly string[]).includes(x.handling) ? (x.handling as ResolutionHandling) : undefined;
+  return { ok: x.ok, sent: x.sent, sandbox: x.sandbox, message: x.message.slice(0, 300), ...(handling ? { handling } : {}) };
 }
 
 function validReceipt(r: unknown): r is RequestReceipt {
@@ -143,6 +144,8 @@ export class HistoryStore {
         const atts = sanitizeAttachmentList(rec.attachments);
         if (atts.length) rec.attachments = atts;
         else delete rec.attachments;
+        if (rec.handling !== undefined && !(RESOLUTION_HANDLINGS as readonly string[]).includes(rec.handling)) delete rec.handling;
+        if (rec.readBackAt !== undefined && rec.readBackAt !== null && (typeof rec.readBackAt !== "number" || !Number.isFinite(rec.readBackAt))) delete rec.readBackAt;
         delete rec.hasDetail;
         return rec;
       });

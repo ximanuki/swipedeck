@@ -49,7 +49,9 @@ import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
 import { HISTORY_MEDIA_DIR_NAME, HISTORY_MEDIA_URL_PREFIX, HistoryMediaStore, serveHistoryMedia, type HistoryMediaSource } from "./history-media";
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
-import { GenericInbox, INBOX_LIST_STATUSES, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
+import { GenericInbox, INBOX_LIST_STATUSES, parseInboxListLimit, parseWaitTimeout, type InboxAskView, type InboxListStatus, type NormalizedAsk } from "./inbox";
+import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-projection";
+import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
@@ -385,6 +387,10 @@ export interface AppOptions {
   notifySettingsPath?: string | null;
   /** Clock for notification presence expiry (tests). */
   notifyNow?: () => number;
+  /** Zero-secret telemetry JSONL path (default <dataDir>/metrics-events.jsonl; null = memory only). */
+  metricsPath?: string | null;
+  /** Clock for metrics events and window filtering (tests). */
+  metricsNow?: () => number;
 }
 
 export type ProviderMode = "auto" | "all" | "orca" | "inbox";
@@ -474,6 +480,8 @@ export interface App {
   /** Background notification hub (null in demo / LIVE off / no sender). */
   notifyHub: NotificationHub | null;
   notifySettings: NotifySettingsStore;
+  /** Zero-secret telemetry log and metrics aggregator (GET /api/inbox/metrics). */
+  metrics: MetricsStore;
   /** Immediately invalidates server-side bot list & chat destination caches. */
   invalidateChatCache: () => void;
 }
@@ -873,6 +881,34 @@ export function createApp(opts: AppOptions = {}): App {
     activeWindowMs: opts.agentActivityWindowMs,
     log,
   });
+  const metricsNow = opts.metricsNow ?? Date.now;
+  const metricsPath =
+    demoMode || !liveEnabled
+      ? null
+      : opts.metricsPath !== undefined
+        ? opts.metricsPath
+        : opts.inboxStorePath === null
+          ? null
+          : history.path
+            ? join(dirname(history.path), "metrics-events.jsonl")
+            : opts.inboxStorePath
+              ? join(dirname(opts.inboxStorePath), "metrics-events.jsonl")
+              : undefined;
+  const metrics = new MetricsStore({ path: metricsPath, now: metricsNow, log });
+  if (inbox) {
+    inbox.onChange((e) => {
+      if (e.type === "ask_resolved") {
+        const handling = e.handling ?? "action_required";
+        metrics.recordCardSettled({
+          source: "inbox",
+          agent: e.agent,
+          kind: e.reason === "expired" ? "expired" : e.status,
+          handling,
+          deliveryMode: handling === "record_only" ? "none" : "immediate",
+        });
+      }
+    });
+  }
   let eventsRef: EventHub | null = null;
   const inboxChats = inbox
     ? new InboxChats(inbox, messageLog, opts.inboxChatNow ?? Date.now, chatAttachments, {
@@ -952,13 +988,38 @@ export function createApp(opts: AppOptions = {}): App {
     // After a card answer the bot reports in its chat with no owner message waiting there, so the
     // pending sync never looks: watch that bot's chats for a while (see ANSWER_WATCH_WINDOW_MS).
     adapter.beforeAnswerSend = (card) => chatUnread.beforeAnswer(card.botName);
-    adapter.onAnswerSent = (card) => void chatUnread.watchAgent(card.botName);
+    adapter.onAnswerSent = (card, meta) => {
+      const handling = meta?.handling ?? "action_required";
+      metrics.recordDeliveryDispatched({
+        targetKind: "orca_chat",
+        agent: card.botName,
+        batchSize: 1,
+        payloadBytes: meta?.payloadBytes ?? 0,
+        firstAnsweredAt: metricsNow(),
+        deliveryLatencyMs: 0,
+        wakeTriggered: handling !== "record_only",
+      });
+      if (handling !== "record_only") void chatUnread.watchAgent(card.botName);
+    };
     // The watch lives in memory; answers kept in the history pick it up again after a restart.
     // (The history keeps a bounded number of answers; one older than the window is ignored.)
     for (const r of history.list(Number.MAX_SAFE_INTEGER)) {
-      if (r.source === "orca" && r.agent) chatUnread.watchAgent(r.agent, r.answeredAt);
+      if (r.source === "orca" && r.agent && r.handling !== "record_only") chatUnread.watchAgent(r.agent, r.answeredAt);
     }
     chatUnread.pruneLooks();
+  } else {
+    adapter.onAnswerSent = (card, meta) => {
+      const handling = meta?.handling ?? "action_required";
+      metrics.recordDeliveryDispatched({
+        targetKind: "orca_chat",
+        agent: card.botName,
+        batchSize: 1,
+        payloadBytes: meta?.payloadBytes ?? 0,
+        firstAnsweredAt: metricsNow(),
+        deliveryLatencyMs: 0,
+        wakeTriggered: handling !== "record_only",
+      });
+    };
   }
   const assetVersion = opts.assetVersion ?? ASSET_VERSION;
   const events = new EventHub({
@@ -1282,6 +1343,15 @@ export function createApp(opts: AppOptions = {}): App {
       };
       return json(healthBody);
     }
+    if (path === "/api/inbox/metrics") {
+      if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+      const rawWindow = url.searchParams.get("window") ?? "7d";
+      if (!(METRICS_WINDOWS as readonly string[]).includes(rawWindow)) {
+        return fail(400, "bad_window", `window must be one of ${METRICS_WINDOWS.join(", ")}`);
+      }
+      const agentFilter = url.searchParams.get("agent");
+      return json(metrics.summarize({ window: rawWindow as MetricsWindow, agent: agentFilter }));
+    }
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
       const raw = await readJson<Record<string, unknown>>(req);
@@ -1379,15 +1449,43 @@ export function createApp(opts: AppOptions = {}): App {
         // Permission requests from the CLI hook are not questions about a choice: they are never held back.
         const approval = req.headers.get("x-swipedeck-ask-kind") === "approval";
         let created;
+        let normalizedForMetrics: NormalizedAsk | null = null;
+        let gateOutcome: "pass" | "rejected" | "notice" | "skipped" = approval ? "skipped" : "pass";
+        const optionCharsOf = (n: NormalizedAsk): number => {
+          let total = 0;
+          for (const q of n.questions) {
+            for (const o of q.options ?? []) {
+              total += (o.label?.length ?? 0) + (o.detail?.length ?? 0) + (o.effect?.length ?? 0) + (o.change?.length ?? 0) + (o.pros?.length ?? 0) + (o.cons?.length ?? 0) + (o.effort?.length ?? 0);
+            }
+          }
+          return total;
+        };
+        const cardCharsOf = (n: NormalizedAsk): number =>
+          n.title.length + n.context.length + n.doneMeans.length + n.questions.reduce((s, q) => s + (q.prompt?.length ?? 0), 0) + optionCharsOf(n);
         try {
-          created = box.create(body, inboxDefaultAgent, false, approval ? undefined : (normalized) => {
+          created = box.create(body, inboxDefaultAgent, false, (normalized) => {
+            normalizedForMetrics = normalized;
+            if (approval) return undefined;
             const input = inboxGateInput(normalized);
             const verdict = questionGate.checkInbox({ agent: normalized.agent, session: normalized.session, input });
-            if (verdict.action === "reject") throw new QuestionGateError(verdict.findings, input.questions);
+            if (verdict.action === "reject") {
+              gateOutcome = "rejected";
+              throw new QuestionGateError(verdict.findings, input.questions);
+            }
+            if (verdict.notice?.length) gateOutcome = "notice";
             return verdict.notice;
           });
         } catch (e) {
           if (!(e instanceof QuestionGateError)) throw e;
+          if (normalizedForMetrics) {
+            metrics.recordCardCreated({
+              source: "inbox",
+              agent: (normalizedForMetrics as NormalizedAsk).agent,
+              cardChars: cardCharsOf(normalizedForMetrics as NormalizedAsk),
+              optionChars: optionCharsOf(normalizedForMetrics as NormalizedAsk),
+              gateOutcome: "rejected",
+            });
+          }
           return json({ ok: false, code: e.code, error: e.message, gate: e.gate }, e.status);
         }
         const { ask, warnings, deduplicated } = created;
@@ -1395,6 +1493,15 @@ export function createApp(opts: AppOptions = {}): App {
         if (deduplicated) {
           log(`[inbox] deduplicated ask #${ask.itemNumber} (${ask.status}) from ${sanitizeLogValue(ask.agent)}`);
           return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings, deduplicated: true }, 200);
+        }
+        if (normalizedForMetrics) {
+          metrics.recordCardCreated({
+            source: "inbox",
+            agent: ask.agent,
+            cardChars: cardCharsOf(normalizedForMetrics),
+            optionChars: optionCharsOf(normalizedForMetrics),
+            gateOutcome,
+          });
         }
         const card = box.card(ask.id);
         if (card) await backfillFromTerms(demoMode ? "sandbox" : "live", card.layers.terms);
@@ -1413,16 +1520,45 @@ export function createApp(opts: AppOptions = {}): App {
         if (orderParam !== null && orderParam !== "newest" && orderParam !== "oldest") {
           throw new DispatchError("bad_order", "order must be newest or oldest");
         }
+        const view = parseInboxView(url.searchParams.get("view"));
+        const fields = parseInboxFields(url.searchParams.get("fields"));
         const order = orderParam ?? "newest";
-        const asks = box.query({ status: status as InboxListStatus, session, agent, limit, order });
+        const rawAsks = box.query({ status: status as InboxListStatus, session, agent, limit, order });
+        const readBack = box.markReadBack(rawAsks.filter((a) => a.status !== "pending").map((a) => a.id), metricsNow());
+        const refreshed = new Map(readBack.newlyReadAsks.map((a) => [a.id, a]));
+        const asks = rawAsks.map((a) => projectInboxAsk(refreshed.get(a.id) ?? a, { view, fields }));
         if (agent) {
           const trimmedAgent = agent.trim();
           const norm = normalizeAgentKey(trimmedAgent);
-          const exactAsk = asks.find((a) => normalizeAgentKey(a.agent) === norm);
+          const exactAsk = rawAsks.find((a) => normalizeAgentKey(a.agent) === norm);
           if (exactAsk) agentActivity.touch(exactAsk.agent);
-          else if (asks.length === 0 && isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
+          else if (rawAsks.length === 0 && isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
         }
-        return json({ ok: true, asks });
+        const payloadText = JSON.stringify({ ok: true, asks });
+        const responseBytes = Buffer.byteLength(payloadText, "utf8");
+        const pollAgent = agent?.trim() || rawAsks[0]?.agent || "Agent";
+        metrics.recordInboxPoll({
+          agent: pollAgent,
+          tool: "list_asks",
+          hit: rawAsks.some((a) => a.status !== "pending"),
+          responseBytes,
+          readBackRecordOnly: readBack.newlyReadRecordOnly,
+        });
+        for (const ra of readBack.newlyReadAsks) {
+          if (ra.resolution) {
+            const nowMs = metricsNow();
+            metrics.recordDeliveryDispatched({
+              targetKind: "poll_read",
+              agent: ra.agent,
+              batchSize: 1,
+              payloadBytes: responseBytes,
+              firstAnsweredAt: ra.resolution.answeredAt,
+              deliveryLatencyMs: Math.max(0, nowMs - ra.resolution.answeredAt),
+              wakeTriggered: ra.resolution.handling !== "record_only",
+            });
+          }
+        }
+        return new Response(payloadText, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "application/json; charset=utf-8" } });
       }
       return fail(405, "method", "method not allowed");
     }
@@ -1438,20 +1574,82 @@ export function createApp(opts: AppOptions = {}): App {
     if (m[2]) {
       if (method !== "GET") return fail(405, "method", "method not allowed");
       const timeoutMs = parseWaitTimeout(url.searchParams.get("timeoutMs"));
+      const view = parseInboxView(url.searchParams.get("view"));
+      const fields = parseInboxFields(url.searchParams.get("fields"));
       // Bun closes idle connections after 10 s by default; give this long-poll its own bounded window.
       server?.timeout?.(req, Math.ceil(timeoutMs / 1000) + 5);
       const existing = box.get(id);
       if (existing) agentActivity.touch(existing.agent);
       const r = await box.waitForResolution(id, timeoutMs, req.signal);
       if (!r) return fail(404, "not_found", "unknown ask id");
-      if (!req.signal.aborted) agentActivity.touch(r.ask.agent);
+      if (!req.signal.aborted) {
+        agentActivity.touch(r.ask.agent);
+        let fullAsk: InboxAskView = r.ask;
+        let readBack = { newlyRead: 0, newlyReadRecordOnly: 0, newlyReadAsks: [] as InboxAskView[] };
+        if (fullAsk.status !== "pending") {
+          readBack = box.markReadBack([id], metricsNow());
+          fullAsk = readBack.newlyReadAsks[0] ?? box.get(id) ?? fullAsk;
+        }
+        const projected = projectInboxAsk(fullAsk, { view, fields });
+        const payloadText = JSON.stringify({ ok: true, status: r.status, ask: projected });
+        const responseBytes = Buffer.byteLength(payloadText, "utf8");
+        metrics.recordInboxPoll({
+          agent: fullAsk.agent,
+          tool: "get_answer",
+          hit: r.status !== "pending",
+          responseBytes,
+          readBackRecordOnly: readBack.newlyReadRecordOnly,
+        });
+        if (readBack.newlyRead > 0 && fullAsk.resolution) {
+          const nowMs = metricsNow();
+          metrics.recordDeliveryDispatched({
+            targetKind: "poll_read",
+            agent: fullAsk.agent,
+            batchSize: 1,
+            payloadBytes: responseBytes,
+            firstAnsweredAt: fullAsk.resolution.answeredAt,
+            deliveryLatencyMs: Math.max(0, nowMs - fullAsk.resolution.answeredAt),
+            wakeTriggered: fullAsk.resolution.handling !== "record_only",
+          });
+        }
+        return new Response(payloadText, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "application/json; charset=utf-8" } });
+      }
       return json(r);
     }
     if (method === "GET") {
-      const ask = box.get(id);
+      const view = parseInboxView(url.searchParams.get("view"));
+      const fields = parseInboxFields(url.searchParams.get("fields"));
+      let ask = box.get(id);
       if (!ask) return fail(404, "not_found", "unknown ask id");
       agentActivity.touch(ask.agent);
-      return json({ ok: true, ask });
+      let readBack = { newlyRead: 0, newlyReadRecordOnly: 0, newlyReadAsks: [] as InboxAskView[] };
+      if (ask.status !== "pending") {
+        readBack = box.markReadBack([id], metricsNow());
+        ask = readBack.newlyReadAsks[0] ?? box.get(id) ?? ask;
+      }
+      const projected = projectInboxAsk(ask, { view, fields });
+      const payloadText = JSON.stringify({ ok: true, ask: projected });
+      const responseBytes = Buffer.byteLength(payloadText, "utf8");
+      metrics.recordInboxPoll({
+        agent: ask.agent,
+        tool: "get_answer",
+        hit: ask.status !== "pending",
+        responseBytes,
+        readBackRecordOnly: readBack.newlyReadRecordOnly,
+      });
+      if (readBack.newlyRead > 0 && ask.resolution) {
+        const nowMs = metricsNow();
+        metrics.recordDeliveryDispatched({
+          targetKind: "poll_read",
+          agent: ask.agent,
+          batchSize: 1,
+          payloadBytes: responseBytes,
+          firstAnsweredAt: ask.resolution.answeredAt,
+          deliveryLatencyMs: Math.max(0, nowMs - ask.resolution.answeredAt),
+          wakeTriggered: ask.resolution.handling !== "record_only",
+        });
+      }
+      return new Response(payloadText, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "application/json; charset=utf-8" } });
     }
     if (method === "DELETE") {
       const reason = url.searchParams.get("reason");
@@ -1984,6 +2182,16 @@ export function createApp(opts: AppOptions = {}): App {
         const p: DecisionPayload = { ...raw, mode: runMode };
         // Routed by card id: inbox:* -> the inbox, orca:* (and unknown ids) -> Orca, demo -> the sample deck.
         const { provider, result, replayed } = await providerRegistry.decide(p);
+        if (!replayed && result.ok && runMode === "live" && provider.id === "orca") {
+          const handling = result.handling ?? "action_required";
+          metrics.recordCardSettled({
+            source: "orca",
+            agent: p.botName,
+            kind: "answered",
+            handling,
+            deliveryMode: handling === "record_only" ? "none" : "immediate",
+          });
+        }
         log(`[decide] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(p.answers ? "answers" : p.direction)} sent=${result.sent}${replayed ? " replayed" : ""}`);
         return json(acknowledge(result, p.cardId));
       }
@@ -1999,6 +2207,15 @@ export function createApp(opts: AppOptions = {}): App {
           // Already handled by the first request with this requestId: never count the words twice.
           log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent} replayed`);
           return json({ ...acknowledge(result, p.cardId), lexiconAdded });
+        }
+        if (result.ok && runMode === "live" && provider.id === "orca") {
+          metrics.recordCardSettled({
+            source: "orca",
+            agent: p.botName,
+            kind: "clarify",
+            handling: "action_required",
+            deliveryMode: "immediate",
+          });
         }
         if (captures.enabled && result.ok && runMode === "live" && (provider.id === "inbox" || provider.id === "orca")) {
           try {
@@ -2069,6 +2286,15 @@ export function createApp(opts: AppOptions = {}): App {
         if (runMode === "live" && !liveEnabled) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         const p: CommentPayload = { ...raw, mode: runMode };
         const { provider, result, replayed } = await providerRegistry.comment(p);
+        if (!replayed && result.ok && runMode === "live" && provider.id === "orca") {
+          metrics.recordCardSettled({
+            source: "orca",
+            agent: p.botName,
+            kind: "comment",
+            handling: "action_required",
+            deliveryMode: "immediate",
+          });
+        }
         log(`[comment] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} sent=${result.sent}${replayed ? " replayed" : ""}`);
         return json(acknowledge(result, p.cardId));
       }
@@ -2111,7 +2337,7 @@ export function createApp(opts: AppOptions = {}): App {
     return guardInboxRequest(req, allowed, inboxToken);
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, notifyHub, notifySettings, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, notifyHub, notifySettings, metrics, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {

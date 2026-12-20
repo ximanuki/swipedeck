@@ -21,8 +21,9 @@
 
 import { wikiHint } from "../server/wiki";
 import { DEFAULT_PREAMBLE, defaultMcpLexiconSource, formatLexicon, isPendingNote, LexiconError, validateAddWordInput } from "../server/lexicon";
+import { INBOX_FIELDS_MAX, INBOX_PROJECTABLE_FIELDS, INBOX_VIEW_MODES, type InboxProjectableField, type InboxViewMode } from "../shared/inbox-projection";
 import { cleanNote, cleanWord } from "../shared/clarify";
-import type { LexiconEntry } from "../shared/types";
+import type { LexiconEntry, OptionOnSelect, OptionWake, ResolutionHandling } from "../shared/types";
 
 export const MCP_SERVER_NAME = "swipedeck";
 export const LEXICON_URI = "swipedeck://lexicon";
@@ -157,8 +158,32 @@ const OPTION_SCHEMA = {
     youDo: { type: "string", description: "What the owner has to do by hand (empty = nothing)." },
     reversible: { type: "boolean", description: "Whether the choice can be undone (true = reversible, false = irreversible). onTimeout: \"recommended\" applies the recommended option at the deadline only when it has reversible: true (or 戻せる / Reversible in detail) and no words saying it cannot be undone." },
     why: { type: "string", description: "Why it cannot be undone (required for a red, hold-to-confirm card)." },
+    wake: {
+      type: "string",
+      enum: ["default", "immediate", "none"],
+      description: "Optional wake policy when selected without a note/comment/clarify (\"none\" records the choice with 0-token handling: \"record_only\"; any owner note, comment, or clarify always upgrades to \"action_required\").",
+    },
+    onSelect: {
+      type: "string",
+      enum: ["none", "done"],
+      description: "Optional completion intent paired with wake: \"none\" (\"done\" marks the choice as a completed record).",
+    },
   },
   required: ["label"],
+} as const;
+
+const VIEW_SCHEMA = {
+  type: "string",
+  enum: ["minimal", "standard", "full"],
+  description: "Optional response projection. \"minimal\" omits question echo and redundant JSON in content text (~90% smaller). Omit for full legacy output.",
+} as const;
+
+const FIELDS_SCHEMA = {
+  type: "array",
+  items: { type: "string", enum: [...INBOX_PROJECTABLE_FIELDS] },
+  minItems: 1,
+  maxItems: INBOX_FIELDS_MAX,
+  description: "Optional list of fields to project (e.g. [\"id\", \"status\", \"answers\", \"note\", \"handling\", \"answeredAt\"]).",
 } as const;
 
 const MULTI_SCHEMA = {
@@ -306,6 +331,8 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
           maximum: capS,
           description: `Seconds to wait for an answer (default 0 = immediate read; recommended ${capS} when polling; capped at ${capS} s per RPC call on this server).`,
         },
+        view: VIEW_SCHEMA,
+        fields: FIELDS_SCHEMA,
       },
       required: ["askId"],
     },
@@ -329,6 +356,8 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
         session: { type: "string", description: "Optional case-insensitive substring filter matched against the ask's session." },
         agent: { type: "string", description: "Optional case-insensitive substring filter matched against the ask's agent name." },
         limit: { type: "integer", default: LIST_LIMIT_DEFAULT, minimum: 1, maximum: LIST_LIMIT_MAX, description: "Maximum number of asks to return, newest first (default 20, clamped 1..100)." },
+        view: VIEW_SCHEMA,
+        fields: FIELDS_SCHEMA,
       },
     },
   },
@@ -502,6 +531,9 @@ interface AskView {
     via?: string;
     reason?: string;
     appliedDefault?: { action: string; requested: string; instead?: string; answers?: unknown[] };
+    handling?: ResolutionHandling;
+    onSelect?: OptionOnSelect;
+    readBackAt?: number | null;
     answeredAt: number;
   };
 }
@@ -575,6 +607,9 @@ export function structuredFor(ask: AskView, extra: Record<string, unknown> = {})
     ...(ask.status === "pending" && typeof ask.defaultAt === "number" ? { defaultAt: ask.defaultAt } : {}),
     ...(typeof ask.renotifiedAt === "number" ? { renotifiedAt: ask.renotifiedAt } : {}),
     ...(ask.priority ? { priority: ask.priority } : {}),
+    ...(r?.handling ? { handling: r.handling } : {}),
+    ...(r?.onSelect ? { onSelect: r.onSelect } : {}),
+    ...(r && r.readBackAt !== undefined ? { readBackAt: r.readBackAt } : {}),
     ...(r ? { answeredAt: r.answeredAt, summary: r.summary } : {}),
   };
 }
@@ -645,12 +680,85 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
   }
 }
 
-function toolResult(data: Record<string, unknown>, text: string, isError = false) {
+function toolResult(
+  data: Record<string, unknown>,
+  text: string,
+  isError = false,
+  opts: { compactText?: boolean } = {},
+) {
   return {
-    content: [{ type: "text", text: `${text}\n\n${JSON.stringify(data, null, 2)}` }],
+    content: [{ type: "text", text: opts.compactText ? text : `${text}\n\n${JSON.stringify(data, null, 2)}` }],
     structuredContent: data,
     isError,
   };
+}
+
+const PROJECTABLE_FIELD_SET = new Set<string>(INBOX_PROJECTABLE_FIELDS);
+
+function parseMcpView(v: unknown): InboxViewMode | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string" || !(INBOX_VIEW_MODES as readonly string[]).includes(v)) {
+    throw new RpcError(INVALID_PARAMS, `view must be one of ${INBOX_VIEW_MODES.map((x) => `"${x}"`).join(", ")}`);
+  }
+  return v as InboxViewMode;
+}
+
+function parseMcpFields(v: unknown): InboxProjectableField[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || v.length === 0 || v.length > INBOX_FIELDS_MAX) {
+    throw new RpcError(INVALID_PARAMS, `fields must be an array of 1..${INBOX_FIELDS_MAX} field names`);
+  }
+  const out: InboxProjectableField[] = [];
+  const seen = new Set<string>();
+  for (const item of v) {
+    if (typeof item !== "string" || !PROJECTABLE_FIELD_SET.has(item)) {
+      throw new RpcError(INVALID_PARAMS, `unknown field in fields: ${describeValue(item)}`);
+    }
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item as InboxProjectableField);
+    }
+  }
+  return out;
+}
+
+function conciseProjectedText(ask: Record<string, unknown>, fallbackId: string): string {
+  const ref = typeof ask.itemNumber === "number" ? `#${ask.itemNumber}` : `ask ${String(ask.askId ?? ask.id ?? fallbackId)}`;
+  const status = typeof ask.status === "string" ? ask.status : "settled";
+  const handling = typeof ask.handling === "string" ? ` [${ask.handling}]` : "";
+  if (status === "answered" && Array.isArray(ask.answers)) {
+    const parts = (ask.answers as Array<{ option?: number | null; label?: string; via?: string }>).map((a) =>
+      a.via === "comment" ? `[comment] ${a.label ?? ""}` : a.option !== null && a.option !== undefined ? `[${a.option}] ${a.label ?? ""}` : String(a.label ?? ""),
+    );
+    const note = typeof ask.note === "string" && ask.note ? ` (note: ${ask.note.slice(0, 80)})` : "";
+    return `${ref} answered${handling}: ${parts.join(" / ")}${note}`;
+  }
+  if (status === "clarify" && isObject(ask.clarify)) {
+    const reason = typeof ask.clarify.reason === "string" ? ask.clarify.reason : "unclear";
+    return `${ref} clarify${handling}: ${reason}`;
+  }
+  if (status === "comment" && isObject(ask.comment)) {
+    const text = typeof ask.comment.text === "string" ? ask.comment.text.slice(0, 120) : "";
+    return `${ref} comment${handling}: ${text || "(chips)"}`;
+  }
+  if (status === "cancelled") {
+    return `${ref} cancelled${ask.reason === "expired" ? " (expired)" : ""}${handling}`;
+  }
+  if (status === "pending") {
+    return `${ref} pending (askId ${fallbackId})`;
+  }
+  return `${ref} ${status}${handling}`;
+}
+
+function conciseListText(asks: Array<Record<string, unknown>>): string {
+  if (asks.length === 0) return "SWIPEDECK asks (0): none";
+  const preview = asks.slice(0, 5).map((a) => {
+    const ref = typeof a.itemNumber === "number" ? `#${a.itemNumber}` : String(a.askId ?? a.id ?? "?");
+    const st = typeof a.status === "string" ? a.status : "";
+    return st ? `${ref} ${st}` : ref;
+  });
+  const more = asks.length > 5 ? `, +${asks.length - 5} more` : "";
+  return `SWIPEDECK asks (${asks.length}): ${preview.join(", ")}${more}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -839,12 +947,22 @@ export function createMcpHandler(cfg: McpConfig) {
    * A transient outage during a slice (server restart, sleep/wake) is retried until the deadline; the last
    * known pending view is then returned so the caller answers with the usual pending hint.
    */
-  async function waitUntil(id: string, deadline: number, signal: AbortSignal, progressToken: unknown): Promise<AskView> {
+  async function waitUntil(
+    id: string,
+    deadline: number,
+    signal: AbortSignal,
+    progressToken: unknown,
+    projection?: { view?: InboxViewMode; fields?: InboxProjectableField[] },
+  ): Promise<{ status: string; ask: AskView | Record<string, unknown> }> {
     const startedAt = Date.now();
     const totalS = roundSeconds(deadline - startedAt);
     const totalSlices = Math.max(1, Math.ceil((deadline - startedAt) / waitSliceMs));
     const hasProgressToken = typeof progressToken === "string" || typeof progressToken === "number";
-    let last: AskView | null = null;
+    const projParams = new URLSearchParams();
+    if (projection?.view) projParams.set("view", projection.view);
+    if (projection?.fields?.length) projParams.set("fields", projection.fields.join(","));
+    const projSuffix = projParams.toString();
+    let last: { status: string; ask: AskView | Record<string, unknown> } | null = null;
     let lastTransient: TransientToolError | null = null;
     let round = 0;
     while (last === null || last.status === "pending") {
@@ -854,10 +972,17 @@ export function createMcpHandler(cfg: McpConfig) {
       const slice = Math.min(remaining, waitSliceMs);
       try {
         // First read is immediate (an already-settled ask returns at once); later reads long-poll one slice.
-        const path = last === null ? `/api/inbox/asks/${id}` : `/api/inbox/asks/${id}/wait?timeoutMs=${Math.ceil(slice)}`;
+        const path =
+          last === null
+            ? projSuffix
+              ? `/api/inbox/asks/${id}/wait?timeoutMs=0&${projSuffix}`
+              : `/api/inbox/asks/${id}`
+            : `/api/inbox/asks/${id}/wait?timeoutMs=${Math.ceil(slice)}${projSuffix ? `&${projSuffix}` : ""}`;
         const r = await http("GET", path, undefined, signal);
         const wasInitial = last === null;
-        last = r.ask as AskView;
+        const askObj = r.ask as AskView | Record<string, unknown>;
+        const status = typeof r.status === "string" ? r.status : String((askObj as { status?: unknown })?.status ?? "pending");
+        last = { status, ask: askObj };
         lastTransient = null;
         if (wasInitial) continue;
       } catch (e) {
@@ -936,7 +1061,7 @@ export function createMcpHandler(cfg: McpConfig) {
         }
         const rpcWaitS = Math.min(timeoutS, rpcWaitCapS);
         const waitStart = Date.now();
-        ask = await waitUntil(ask.id, waitStart + rpcWaitS * 1000, signal, progressToken);
+        ask = (await waitUntil(ask.id, waitStart + rpcWaitS * 1000, signal, progressToken)).ask as AskView;
         const waitedSeconds = roundSeconds(Date.now() - waitStart);
         if (ask.status === "pending") {
           // Separate card lifetime from the single-RPC wait slice: never cancel while card expiresAt is still in the future.
@@ -970,13 +1095,51 @@ export function createMcpHandler(cfg: McpConfig) {
       case "get_answer": {
         const id = askIdArg(args);
         const waitS = clampSeconds(args.waitSeconds, 0, rpcWaitCapS, "waitSeconds");
+        const view = parseMcpView(args.view);
+        const fields = parseMcpFields(args.fields);
+        const compactMode = view === "minimal" || (fields !== undefined && fields.length > 0);
+        const projParams = new URLSearchParams();
+        if (view) projParams.set("view", view);
+        if (fields?.length) projParams.set("fields", fields.join(","));
+        const projQuery = projParams.toString();
+
+        if (compactMode) {
+          let projected: Record<string, unknown>;
+          let status: string;
+          let waitedSeconds: number | undefined;
+          if (waitS <= 0) {
+            const r = await http("GET", `/api/inbox/asks/${id}${projQuery ? `?${projQuery}` : ""}`, undefined, signal);
+            projected = (isObject(r.ask) ? r.ask : {}) as Record<string, unknown>;
+            status = typeof projected.status === "string" ? projected.status : "settled";
+          } else {
+            const waitStart = Date.now();
+            const waited = await waitUntil(id, waitStart + waitS * 1000, signal, progressToken, { view, fields });
+            waitedSeconds = roundSeconds(Date.now() - waitStart);
+            projected = (isObject(waited.ask) ? waited.ask : {}) as Record<string, unknown>;
+            status = waited.status;
+          }
+          let data: Record<string, unknown>;
+          if (fields?.length) {
+            data = { ...projected };
+            if (status === "pending" && waitedSeconds !== undefined) data.waitedSeconds = waitedSeconds;
+          } else {
+            const { id: rawId, ...rest } = projected;
+            data = {
+              askId: typeof rawId === "string" ? rawId : id,
+              ...rest,
+              ...(status === "pending" && waitedSeconds !== undefined ? { waitedSeconds } : {}),
+            };
+          }
+          return toolResult(data, conciseProjectedText({ ...data, status }, id), false, { compactText: true });
+        }
+
         if (waitS <= 0) {
-          const ask = (await http("GET", `/api/inbox/asks/${id}`, undefined, signal)).ask as AskView;
+          const ask = (await http("GET", `/api/inbox/asks/${id}${projQuery ? `?${projQuery}` : ""}`, undefined, signal)).ask as AskView;
           const extra = ask.status === "pending" ? { hint: pendingHint } : {};
           return toolResult(structuredFor(ask, extra), readable(ask));
         }
         const waitStart = Date.now();
-        const ask = await waitUntil(id, waitStart + waitS * 1000, signal, progressToken);
+        const ask = (await waitUntil(id, waitStart + waitS * 1000, signal, progressToken, view ? { view } : undefined)).ask as AskView;
         const waitedSeconds = roundSeconds(Date.now() - waitStart);
         if (ask.status === "pending") {
           return toolResult(structuredFor(ask, { waitedSeconds, hint: pendingHint }), readable(ask, { timedOut: true }));
@@ -997,10 +1160,25 @@ export function createMcpHandler(cfg: McpConfig) {
         const session = typeof args.session === "string" && args.session.trim() ? args.session.trim() : undefined;
         const agent = typeof args.agent === "string" && args.agent.trim() ? args.agent.trim() : undefined;
         const limit = clampLimit(args.limit);
+        const view = parseMcpView(args.view);
+        const fields = parseMcpFields(args.fields);
+        const compactMode = view === "minimal" || (fields !== undefined && fields.length > 0);
         const params = new URLSearchParams({ status, order: "newest", limit: String(limit) });
         if (session) params.set("session", session);
         if (agent) params.set("agent", agent);
+        if (view) params.set("view", view);
+        if (fields?.length) params.set("fields", fields.join(","));
         const res = await http("GET", `/api/inbox/asks?${params.toString()}`, undefined, signal);
+        if (compactMode) {
+          const rawAsks = Array.isArray(res.asks) ? (res.asks as Array<Record<string, unknown>>) : [];
+          const items = fields?.length
+            ? rawAsks
+            : rawAsks.map((a) => {
+                const { id: rawId, ...rest } = a;
+                return { ...(typeof rawId === "string" ? { askId: rawId } : {}), ...rest };
+              });
+          return toolResult({ count: items.length, asks: items }, conciseListText(items), false, { compactText: true });
+        }
         const rawAsks = Array.isArray(res.asks) ? (res.asks as AskView[]) : [];
         const items = rawAsks.map((a) => ({
           askId: a.id,
@@ -1015,6 +1193,8 @@ export function createMcpHandler(cfg: McpConfig) {
           agent: a.agent,
           ...(a.priority ? { priority: a.priority } : {}),
           ...(a.idempotencyKey ? { idempotencyKey: a.idempotencyKey } : {}),
+          ...(a.resolution?.handling ? { handling: a.resolution.handling } : {}),
+          ...(a.resolution && a.resolution.readBackAt !== undefined ? { readBackAt: a.resolution.readBackAt } : {}),
           answerSummary: answerSummaryFor(a),
         }));
         const lines = [`SWIPEDECK asks (${items.length} item(s), newest first; status=${status}${session ? `, session~="${session}"` : ""}${agent ? `, agent~="${agent}"` : ""}).`];

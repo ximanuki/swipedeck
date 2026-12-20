@@ -14,11 +14,13 @@ import type {
   CardRisk,
   ChoiceMap,
   ChoiceOption,
+  OptionOnSelect,
+  OptionWake,
   PlainOption,
   Reversible,
   Term,
 } from "../shared/types";
-import { allChoices, COMPARE_KEYS } from "../shared/types";
+import { allChoices, COMPARE_KEYS, OPTION_ON_SELECT_VALUES, OPTION_WAKE_VALUES } from "../shared/types";
 import type { MultiSource } from "../shared/types";
 import { multiHint } from "../shared/multi-hint";
 
@@ -37,6 +39,10 @@ export interface RawAskOption extends CompareFields {
   reversible?: boolean | Reversible;
   /** Why the choice cannot be undone (an irreversible option without it is only flagged, never red). */
   why?: string;
+  /** Optional wake policy ("default" | "immediate" | "none") when selected without note/comment/clarify. */
+  wake?: OptionWake;
+  /** Optional completion intent ("none" | "done") when selected without note/comment/clarify. */
+  onSelect?: OptionOnSelect;
 }
 
 export interface RawAskQuestion {
@@ -259,6 +265,15 @@ export function parsePlainOption(detail: string | undefined): PlainOption {
       plain.reversible = "yes";
       continue;
     }
+    if (/^(?:自動完了|auto-done)$/i.test(seg)) {
+      plain.wake = "none";
+      plain.onSelect = "done";
+      continue;
+    }
+    if (/^(?:起こさない|no-wake)$/i.test(seg)) {
+      plain.wake = "none";
+      continue;
+    }
     m = seg.match(/^(?:あなた|you)\s*[:：]\s*(.+)$/i);
     if (m) {
       plain.youDo = m[1]!.trim();
@@ -311,6 +326,12 @@ export function plainForOption(o: RawAskOption): PlainOption {
   if (rev) plain.reversible = rev;
   if (plain.reversible !== "no") delete plain.why;
   if (why && plain.reversible === "no") plain.why = why;
+  if (typeof o.wake === "string" && (OPTION_WAKE_VALUES as readonly string[]).includes(o.wake)) {
+    plain.wake = o.wake;
+  }
+  if (typeof o.onSelect === "string" && (OPTION_ON_SELECT_VALUES as readonly string[]).includes(o.onSelect)) {
+    plain.onSelect = o.onSelect;
+  }
   return plain;
 }
 
@@ -369,6 +390,8 @@ export function buildQuestionCard(q: RawAskQuestion, index: number): AskQuestion
       recommended: i === rec,
       replyIndex: i,
       plain,
+      ...(plain.wake ? { wake: plain.wake } : {}),
+      ...(plain.onSelect ? { onSelect: plain.onSelect } : {}),
     };
     if (o.detail && o.detail.trim()) opt.detail = o.detail.trim();
     else if (hasStructuredFields(o)) {
