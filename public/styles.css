@@ -5565,7 +5565,7 @@ html[data-scheme="ink"] .ledbar[data-demo] .led[data-led="needs-you"] .led-face:
   .app #desktopHistory { display: inline-flex; color: var(--ink-secondary); font-weight: 400; }
   .app :is(#mobileHistory,#openQueue,#queueClose) { display: none; }
   .app .ledbar {
-    z-index: 31; grid-area: 1 / 2 / 2 / -1; align-self: center; margin: 0 245px 0 22px;
+    z-index: 31; grid-area: 1 / 2 / 2 / -1; align-self: center; margin: 0 304px 0 22px;
     height: 60px; padding: 0; gap: var(--space-2);
   }
   .app .led { height: 42px; padding: 0 14px; font-size: 16px; }
@@ -9865,7 +9865,8 @@ html[data-design] #app #arena :is(#cardBack1,#cardBack2)[hidden]{display:none}
 #app .card .decision-tools .opts-multi-pill{padding-inline:6px}
 #app .card .decision-tools .opts-multi-pill:hover{color:var(--ink-primary)}
 @media(min-width:900px){
- html[data-design] #app #arena{--deck-inset:14px;--deck-radius:calc(var(--corner-k,1) * 23px)}
+ html[data-design] #app #arena{--deck-inset:14px}
+ html[data-design]:not([data-design="eight"],[data-design="terminal"]) #app #arena{--deck-radius:calc(var(--corner-k,1) * 23px)}
  html[data-design]:not([data-design=onair],[data-design=dawn]) #app #arena :is(#card,#cardUnder){padding:14px 20px 18px}
 }
 @media(max-width:899px){
@@ -9880,7 +9881,8 @@ html[data-design] #app #arena :is(#cardBack1,#cardBack2)[hidden]{display:none}
  html body #app :is(#card,#cardUnder).dense .direction-set .opt{min-height:44px}
 }
 @media(max-width:365px),(max-height:740px){
- html[data-design] #app #arena{--deck-inset:8px;--deck-radius:calc(18px * var(--corner-k,1))}
+ html[data-design] #app #arena{--deck-inset:8px}
+ html[data-design]:not([data-design="eight"],[data-design="terminal"]) #app #arena{--deck-radius:calc(18px * var(--corner-k,1))}
  html[data-design]:not([data-design=onair],[data-design=dawn]) #app #arena :is(#card,#cardUnder){padding-block:4px 8px}
  #app #arena .card .decision-tools{column-gap:4px}
  #app #arena .card .decision-tools .pill-act[data-act=original]{padding-inline:6px;font-size:12px}

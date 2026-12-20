@@ -317,7 +317,7 @@ function showResults(): void {
   const list = $("historyList");
   const scoped = filterHistory(historyItems, "", historyBotFilter);
   const matches = filterHistory(scoped, ($("historySearch") as HTMLInputElement).value);
-  $("historyCount").textContent = t("history.count", { n: matches.length });
+  $("historyCount").textContent = t(matches.length === 1 ? "history.countOne" : "history.count", { n: matches.length });
   $("historyCount").hidden = !historyItems.length;
   $("historySearch").parentElement!.hidden = !scoped.length;
   if (matches.length) {

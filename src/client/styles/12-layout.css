@@ -104,7 +104,7 @@ html[data-scheme="ink"] .ledbar[data-demo] .led[data-led="needs-you"] .led-face:
   .app #desktopHistory { display: inline-flex; color: var(--ink-secondary); font-weight: 400; }
   .app :is(#mobileHistory,#openQueue,#queueClose) { display: none; }
   .app .ledbar {
-    z-index: 31; grid-area: 1 / 2 / 2 / -1; align-self: center; margin: 0 245px 0 22px;
+    z-index: 31; grid-area: 1 / 2 / 2 / -1; align-self: center; margin: 0 304px 0 22px;
     height: 60px; padding: 0; gap: var(--space-2);
   }
   .app .led { height: 42px; padding: 0 14px; font-size: 16px; }

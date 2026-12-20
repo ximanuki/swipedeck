@@ -418,6 +418,16 @@ try {
   assert.equal(enHistPill, "Done · Record only");
   const enHistContrast = await measureContrast(enPage, '[data-testid="history-handling-pill"]');
   assert(enHistContrast >= 4.5, `hist-handling light contrast >= 4.5 (got ${enHistContrast.toFixed(2)})`);
+  // The first two answers are from OpsBot, the third from ReleaseBot.
+  const counts = [];
+  for (const query of ["no-such-bot", "ReleaseBot", "OpsBot"]) {
+    await enPage.locator("#historySearch").fill(query);
+    await enPage.locator("#historyCount").waitFor();
+    counts.push(await enPage.locator("#historyCount").innerText());
+  }
+  assert.deepEqual(counts, ["0 results", "1 result", "2 results"]);
+  console.log("EN history:", counts.join(", "));
+  await enPage.locator("#historySearch").clear();
   await enPage.locator(".hist-row-btn").first().click();
   await enPage.waitForSelector("#historyDetailView:not([hidden]) .hd-opt-item");
   const enOptDesc = (await enPage.locator("#historyDetailBody .hd-opt-desc").first().textContent())?.trim() ?? "";
@@ -425,6 +435,45 @@ try {
   assert(enOptDesc.includes(" / "), `EN History Detail must preserve ASCII ' / ' separator: ${enOptDesc}`);
 
   await enCtx.close();
+
+  // Exercise a crowded rail with real inbox agents and each theme's loaded fonts.
+  for (let i = 1; i <= 8; i++) {
+    await postAsk({
+      agent: `ReviewBot${i}`, title: `Review ${i}`, question: "Ready?",
+      options: [{ label: "Yes" }, { label: "No" }], recommended: 0,
+    });
+  }
+  const desktop = { width: 1440, height: 900 };
+  for (const locale of ["ja-JP", "en-US"]) {
+    const desk = await browser.newPage({ locale, viewport: desktop, reducedMotion: "reduce", serviceWorkers: "block" });
+    desk.setDefaultTimeout(12_000);
+    desk.on("pageerror", (e) => errors.push(e.message));
+    for (const theme of ["dark", "light", "eight", "terminal"]) {
+      const retro = theme === "eight" || theme === "terminal";
+      await desk.goto(`${origin}/?${retro ? "design" : "mode"}=${theme}`);
+      await desk.locator("body[data-ready] #card").waitFor();
+      await desk.locator("#ledbar .led[data-bot]").nth(7).waitFor();
+      await desk.locator("#desktopHistory").waitFor();
+      await desk.waitForFunction(() => document.fonts.ready.then(() => true));
+      assert.equal(await desk.locator("html").getAttribute("lang"), locale.slice(0, 2));
+      assert.equal(await desk.locator("html").getAttribute(retro ? "data-design" : "data-mode"), theme);
+      const gap = await desk.evaluate(() => document.getElementById("desktopHistory")!.getBoundingClientRect().left
+        - document.getElementById("ledbar")!.getBoundingClientRect().right);
+      const label = `${locale} ${theme}`;
+      console.log(`${label} desktop history gap: ${gap}px`);
+      assert(gap >= 12, `${label}: only ${gap}px between bot rail and history`);
+      if (retro) {
+        for (const viewport of [desktop, { width: 360, height: 740 }]) {
+          await desk.setViewportSize(viewport);
+          const radius = await desk.locator("#card").evaluate(el => getComputedStyle(el).borderRadius);
+          console.log(`${label} ${viewport.width}px card radius: ${radius}`);
+          assert.equal(radius, theme === "eight" ? "2px" : "7px", `${label} ${viewport.width}px radius: ${radius}`);
+        }
+        await desk.setViewportSize(desktop);
+      }
+    }
+    await desk.close();
+  }
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join("; ")}`);
   console.log("PASS u13-phase1.e2e.ts: JA/EN receipts unoccluded above header.top, badges suppressed on note, verb CTAs, ASCII / preserved, History pills, contrast >= 4.5, 0px card shift");
   await ctx.close();
