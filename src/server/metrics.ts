@@ -9,6 +9,7 @@ import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSy
 import { dirname, join } from "node:path";
 import { sanitizeAgentName, writeFileAtomic } from "./inbox";
 import { checkStatePath, resolveDataDir } from "./security";
+import { normalizeAgentKey } from "../shared/rail-prefs";
 import type { ResolutionHandling } from "../shared/types";
 
 export const METRICS_MAX_BYTES = 1024 * 1024; // 1 MiB
@@ -441,8 +442,10 @@ export class MetricsStore {
     const window: MetricsWindow = opts.window ?? "7d";
     const generatedAt = opts.now ?? this.now();
     const cutoff = window === "7d" ? generatedAt - METRICS_WINDOW_7D_MS : 0;
+const metricsAgentKey = (name: string): string => normalizeAgentKey(name.normalize("NFKC").replace(/\s+/g, " "));
+
     const rawAgent = typeof opts.agent === "string" && opts.agent.trim() ? opts.agent.trim() : null;
-    const normAgent = rawAgent ? rawAgent.toLowerCase() : null;
+    const normAgent = rawAgent ? metricsAgentKey(rawAgent) : null;
 
     const counts = { created: 0, settled: 0, dispatched: 0, polls: 0 };
     const settledByKind: Record<MetricsSettleKind, number> = {
@@ -494,7 +497,7 @@ export class MetricsStore {
 
     for (const ev of this.events) {
       if (ev.at < cutoff) continue;
-      if (normAgent && ev.agent.toLowerCase() !== normAgent) continue;
+      if (normAgent && metricsAgentKey(ev.agent) !== normAgent) continue;
 
       const b = bucket(ev.agent);
       switch (ev.type) {

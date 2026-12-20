@@ -372,6 +372,7 @@ describe("watchHorizontalEdgeFade DOM lifecycle", () => {
   });
 
   test("disconnects hidden 0x0 watchers (closed <details> / display:none) deterministically on detach", () => {
+    sweepDetachedEdgeFades();
     let created = 0;
     let disconnected = 0;
     class HiddenTrackingRO {
@@ -450,6 +451,7 @@ describe("watchHorizontalEdgeFade DOM lifecycle", () => {
       hostA.remove();
       hostB.remove();
     } finally {
+      sweepDetachedEdgeFades();
       if (origMutationObserver === undefined) delete (globalThis as Record<string, unknown>).MutationObserver;
       else (globalThis as Record<string, unknown>).MutationObserver = origMutationObserver;
     }

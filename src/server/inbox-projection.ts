@@ -56,6 +56,7 @@ export interface CompactInboxAnswer {
   label: string;
   via?: "comment";
   comment?: string;
+  attachments?: InboxAnswer["attachments"];
   multi?: true;
   options?: number[];
   labels?: string[];
@@ -70,6 +71,7 @@ export function compactAnswer(a: InboxAnswer): CompactInboxAnswer {
     label: a.label,
     ...(a.via ? { via: a.via } : {}),
     ...(a.comment !== undefined ? { comment: a.comment } : {}),
+    ...(a.attachments?.length ? { attachments: a.attachments } : {}),
     ...(a.multi
       ? {
           multi: true as const,
@@ -161,6 +163,7 @@ function resolveField(ask: InboxAskView, field: InboxProjectableField, compact: 
         ? {
             text: r.comment.text,
             chips: r.comment.chips,
+            ...(r.comment.attachments?.length ? { attachments: r.comment.attachments } : {}),
             ...(r.comment.questionContext
               ? { questionContext: { index: r.comment.questionContext.index, total: r.comment.questionContext.total } }
               : {}),
@@ -262,6 +265,7 @@ export function projectInboxAsk(
           comment: {
             text: r.comment.text,
             chips: r.comment.chips,
+            ...(r.comment.attachments?.length ? { attachments: r.comment.attachments } : {}),
             ...(r.comment.questionContext
               ? { questionContext: { index: r.comment.questionContext.index, total: r.comment.questionContext.total } }
               : {}),

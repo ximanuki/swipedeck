@@ -764,14 +764,36 @@ function parseMcpFields(v: unknown): InboxProjectableField[] | undefined {
   return out;
 }
 
+function formatConciseAttachments(raw: unknown): string {
+  if (!Array.isArray(raw) || raw.length === 0) return "";
+  const items = raw
+    .filter((att): att is Record<string, unknown> => isObject(att) && typeof att.id === "string")
+    .map((att) => {
+      const name = typeof att.name === "string" && att.name ? att.name : String(att.id);
+      const url =
+        typeof att.url === "string" && att.url.startsWith("/api/inbox/attachments/")
+          ? att.url
+          : `/api/inbox/attachments/${att.id}`;
+      return `${name} (${url})`;
+    });
+  if (items.length === 0) return "";
+  return `${items.length} attachment${items.length === 1 ? "" : "s"}: ${items.join("; ")}`;
+}
+
 function conciseProjectedText(ask: Record<string, unknown>, fallbackId: string): string {
   const ref = typeof ask.itemNumber === "number" ? `#${ask.itemNumber}` : `ask ${String(ask.askId ?? ask.id ?? fallbackId)}`;
   const status = typeof ask.status === "string" ? ask.status : "settled";
   const handling = typeof ask.handling === "string" ? ` [${ask.handling}]` : "";
   if (status === "answered" && Array.isArray(ask.answers)) {
-    const parts = (ask.answers as Array<{ option?: number | null; label?: string; via?: string }>).map((a) =>
-      a.via === "comment" ? `[comment] ${a.label ?? ""}` : a.option !== null && a.option !== undefined ? `[${a.option}] ${a.label ?? ""}` : String(a.label ?? ""),
-    );
+    const parts = (ask.answers as Array<{ option?: number | null; label?: string; via?: string; comment?: string; attachments?: unknown }>).map((a) => {
+      const attStr = formatConciseAttachments(a.attachments);
+      if (a.via === "comment") {
+        const body = (typeof a.comment === "string" && a.comment) || (typeof a.label === "string" ? a.label : "");
+        return attStr ? `[comment] ${body ? `${body} (${attStr})` : attStr}` : `[comment] ${body}`;
+      }
+      const base = a.option !== null && a.option !== undefined ? `[${a.option}] ${a.label ?? ""}` : String(a.label ?? "");
+      return attStr ? `${base} (${attStr})` : base;
+    });
     const note = typeof ask.note === "string" && ask.note ? ` (note: ${ask.note.slice(0, 80)})` : "";
     return `${ref} answered${handling}: ${parts.join(" / ")}${note}`;
   }
@@ -780,8 +802,13 @@ function conciseProjectedText(ask: Record<string, unknown>, fallbackId: string):
     return `${ref} clarify${handling}: ${reason}`;
   }
   if (status === "comment" && isObject(ask.comment)) {
-    const text = typeof ask.comment.text === "string" ? ask.comment.text.slice(0, 120) : "";
-    return `${ref} comment${handling}: ${text || "(chips)"}`;
+    const text = typeof ask.comment.text === "string" ? ask.comment.text.trim().slice(0, 120) : "";
+    const chips = Array.isArray(ask.comment.chips)
+      ? ask.comment.chips.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+      : [];
+    const attStr = formatConciseAttachments(ask.comment.attachments);
+    const body = [text, !text && chips.length > 0 ? chips.join(" / ") : "", attStr].filter(Boolean).join(" — ");
+    return `${ref} comment${handling}: ${body || "(empty)"}`;
   }
   if (status === "cancelled") {
     return `${ref} cancelled${ask.reason === "expired" ? " (expired)" : ""}${handling}`;

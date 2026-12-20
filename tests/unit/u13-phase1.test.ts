@@ -960,4 +960,192 @@ describe("U13-1 & L3 R1: metrics-events.jsonl, SWIPEDECK_METRICS_PATH, scoping, 
     const replayed = h2.findByRequestId("req_replay_123456");
     expect(replayed?.result?.handling).toBe("action_required");
   });
+
+  test("F-R4-01: HTTP view=minimal / fields and MCP conciseProjectedText preserve per-question & top-level comment attachments", async () => {
+    const dir = makeTmpDir("swipedeck-u13-att-proj-");
+    cleanupDirs.push(dir);
+    const { app } = makeApp({ dir });
+
+    const uploadPng = async (name: string) => {
+      // Minimal valid 1x1 PNG
+      const png = new Uint8Array([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+        0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x01, 0xe2, 0x21, 0xbc, 0x33, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+        0x42, 0x60, 0x82,
+      ]);
+      const form = new FormData();
+      form.append("file", new File([png], name, { type: "image/png" }), name);
+      const res = await app.fetch(
+        new Request("http://127.0.0.1:4177/api/comment/attachment", {
+          method: "POST",
+          headers: { host: "127.0.0.1:4177", origin: "http://127.0.0.1:4177", "x-swipedeck-token": app.token },
+          body: form,
+        }),
+      );
+      expect(res.status).toBe(201);
+      const data = (await res.json()) as { attachment: { id: string; name: string } };
+      return data.attachment;
+    };
+
+    const att1 = await uploadPng("q1-text-and-img.png");
+    const att2 = await uploadPng("q2-img-only.png");
+    const att3 = await uploadPng("top-comment-only.png");
+
+    // 1) Multi-question decision with per-question comment attachments (text+attachment and attachment-only comment: "")
+    const seqCreated = await inboxReq(app, "POST", "/api/inbox/asks", {
+      agent: "MediaBot",
+      title: "Multi-question attachment projection check",
+      context: "Long context explaining deployment options and migration details for wire size ordering.",
+      questions: [
+        {
+          prompt: "Question 1 layout?",
+          options: [
+            { label: "Option A", detail: "変わること: Keep layout A ／ よい点: Fast ／ 戻せる", wake: "none", onSelect: "done", reversible: true },
+            { label: "Option B", detail: "変わること: Try layout B ／ よい点: Compact ／ 戻せる", reversible: true },
+          ],
+        },
+        {
+          prompt: "Question 2 visual?",
+          options: [
+            { label: "Light", detail: "変わること: Light theme ／ よい点: Bright ／ 戻せる", wake: "none", reversible: true },
+            { label: "Dark", detail: "変わること: Dark theme ／ よい点: Calm ／ 戻せる", reversible: true },
+          ],
+        },
+      ],
+    });
+    expect(seqCreated.status).toBe(201);
+    const seqId = seqCreated.json.id as string;
+
+    const seqDecide = await browserPost(app, "/api/decide", {
+      cardId: `inbox:${seqId}`,
+      botName: "MediaBot",
+      itemNumber: seqCreated.json.itemNumber,
+      answers: [
+        { q: 0, comment: "See attached screenshot", attachmentIds: [att1.id] },
+        { q: 1, comment: "", attachmentIds: [att2.id] },
+      ],
+      mode: "live",
+      confirmLive: true,
+    });
+    expect(seqDecide.status).toBe(200);
+    expect(seqDecide.json.handling).toBe("action_required");
+
+    // HTTP ?view=minimal and ?view=minimal&fields=answers preserve attachments with /api/inbox/attachments/<id> URLs
+    const seqHttpMin = await inboxReq(app, "GET", `/api/inbox/asks/${seqId}?view=minimal`);
+    expect(seqHttpMin.status).toBe(200);
+    expect(seqHttpMin.json.ask.answers).toHaveLength(2);
+    expect(seqHttpMin.json.ask.answers[0].attachments?.[0]?.url).toBe(`/api/inbox/attachments/${att1.id}`);
+    expect(seqHttpMin.json.ask.answers[1].attachments?.[0]?.url).toBe(`/api/inbox/attachments/${att2.id}`);
+
+    const seqHttpFields = await inboxReq(app, "GET", `/api/inbox/asks/${seqId}?view=minimal&fields=answers`);
+    expect(seqHttpFields.status).toBe(200);
+    expect(seqHttpFields.json.ask.answers[0].attachments?.[0]?.id).toBe(att1.id);
+    expect(seqHttpFields.json.ask.answers[1].attachments?.[0]?.id).toBe(att2.id);
+
+    // MCP get_answer view=minimal/standard/full & fields=["answers"] preserve attachments + wire-byte ordering
+    const seqMcpMin = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: seqId, view: "minimal" } });
+    const seqMcpStd = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: seqId, view: "standard" } });
+    const seqMcpFull = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: seqId, view: "full" } });
+    const seqMcpFields = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: seqId, view: "minimal", fields: ["answers"] } });
+
+    expect(seqMcpMin.bytes).toBeLessThan(seqMcpStd.bytes);
+    expect(seqMcpStd.bytes).toBeLessThan(seqMcpFull.bytes);
+    const seqMinText = seqMcpMin.json.result.content[0].text as string;
+    expect(seqMinText).toContain("See attached screenshot");
+    expect(seqMinText).toContain("q1-text-and-img.png");
+    expect(seqMinText).toContain(`/api/inbox/attachments/${att1.id}`);
+    expect(seqMinText).toContain("q2-img-only.png");
+    expect(seqMinText).toContain(`/api/inbox/attachments/${att2.id}`);
+    expect(seqMcpMin.json.result.structuredContent.answers[0].attachments[0].url).toBe(`/api/inbox/attachments/${att1.id}`);
+    expect(seqMcpMin.json.result.structuredContent.answers[1].attachments[0].url).toBe(`/api/inbox/attachments/${att2.id}`);
+    expect(seqMcpFields.json.result.content[0].text).toContain(`/api/inbox/attachments/${att2.id}`);
+    expect(seqMcpFields.json.result.structuredContent.answers[1].attachments[0].id).toBe(att2.id);
+
+    // 2) Top-level attachment-only comment (text: "", chips: [], attachments: [att3])
+    const cmtCreated = await inboxReq(app, "POST", "/api/inbox/asks", {
+      agent: "MediaBot",
+      title: "Attachment-only top-level comment check",
+      question: "Proceed with release?",
+      options: [
+        { label: "Approve", wake: "none", onSelect: "done", reversible: true },
+        { label: "Hold", reversible: true },
+      ],
+    });
+    expect(cmtCreated.status).toBe(201);
+    const cmtId = cmtCreated.json.id as string;
+
+    const cmtRes = await browserPost(app, "/api/comment", {
+      cardId: `inbox:${cmtId}`,
+      botName: "MediaBot",
+      itemNumber: cmtCreated.json.itemNumber,
+      text: "",
+      chips: [],
+      attachmentIds: [att3.id],
+      mode: "live",
+      confirmLive: true,
+    });
+    expect(cmtRes.status).toBe(200);
+
+    // HTTP ?view=minimal and ?view=minimal&fields=comment retain comment.attachments
+    const cmtHttpMin = await inboxReq(app, "GET", `/api/inbox/asks/${cmtId}?view=minimal`);
+    expect(cmtHttpMin.status).toBe(200);
+    expect(cmtHttpMin.json.ask.comment.attachments).toHaveLength(1);
+    expect(cmtHttpMin.json.ask.comment.attachments[0].url).toBe(`/api/inbox/attachments/${att3.id}`);
+
+    const cmtHttpFields = await inboxReq(app, "GET", `/api/inbox/asks/${cmtId}?view=minimal&fields=comment`);
+    expect(cmtHttpFields.status).toBe(200);
+    expect(cmtHttpFields.json.ask.comment.attachments).toHaveLength(1);
+    expect(cmtHttpFields.json.ask.comment.attachments[0].id).toBe(att3.id);
+
+    // MCP get_answer & list_asks view=minimal surface attachment URL/name and NEVER emit "(chips)"
+    const cmtMcpMin = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: cmtId, view: "minimal" } });
+    const cmtMcpFields = await mcpCall(app, "tools/call", { name: "get_answer", arguments: { askId: cmtId, view: "minimal", fields: ["comment"] } });
+    const cmtMinText = cmtMcpMin.json.result.content[0].text as string;
+    expect(cmtMinText).not.toContain("(chips)");
+    expect(cmtMinText).toContain("1 attachment");
+    expect(cmtMinText).toContain("top-comment-only.png");
+    expect(cmtMinText).toContain(`/api/inbox/attachments/${att3.id}`);
+    expect(cmtMcpMin.json.result.structuredContent.comment.attachments[0].url).toBe(`/api/inbox/attachments/${att3.id}`);
+    expect(cmtMcpFields.json.result.content[0].text).not.toContain("(chips)");
+    expect(cmtMcpFields.json.result.content[0].text).toContain(`/api/inbox/attachments/${att3.id}`);
+
+    const listMin = await mcpCall(app, "tools/call", { name: "list_asks", arguments: { agent: "MediaBot", status: "all", view: "minimal" } });
+    const listAsks = listMin.json.result.structuredContent.asks as Array<Record<string, any>>;
+    const listedSeq = listAsks.find((a) => a.askId === seqId)!;
+    const listedCmt = listAsks.find((a) => a.askId === cmtId)!;
+    expect(listedSeq.answers[1].attachments[0].url).toBe(`/api/inbox/attachments/${att2.id}`);
+    expect(listedCmt.comment.attachments[0].url).toBe(`/api/inbox/attachments/${att3.id}`);
+  });
+
+  test("F-R4-03: MetricsStore.summarize and GET /api/inbox/metrics normalize agent filter via normalizeAgentKey", async () => {
+    const dir = makeTmpDir("swipedeck-u13-metrics-norm-");
+    cleanupDirs.push(dir);
+    const { app } = makeApp({ dir });
+
+    const created = await inboxReq(app, "POST", "/api/inbox/asks", {
+      agent: "Ops Bot",
+      title: "Agent key normalization test",
+      question: "OK?",
+      options: [{ label: "Yes", wake: "none", onSelect: "done", reversible: true }],
+    });
+    expect(created.status).toBe(201);
+
+    // Query with uncollapsed internal whitespace and full-width NFKC characters + ideographic space
+    const qSpaces = await inboxReq(app, "GET", `/api/inbox/metrics?window=7d&agent=${encodeURIComponent("  Ops   Bot  ")}`);
+    expect(qSpaces.status).toBe(200);
+    expect(qSpaces.json.counts.created).toBe(1);
+
+    const qNfkc = await inboxReq(app, "GET", `/api/inbox/metrics?window=7d&agent=${encodeURIComponent("Ｏｐｓ　Ｂｏｔ")}`);
+    expect(qNfkc.status).toBe(200);
+    expect(qNfkc.json.counts.created).toBe(1);
+
+    // Direct MetricsStore.summarize check
+    const store = new MetricsStore({ path: null });
+    store.recordCardCreated({ source: "inbox", agent: "Ops Bot", cardChars: 120, optionChars: 40, gateOutcome: "pass" });
+    expect(store.summarize({ window: "all", agent: "Ops   Bot" }).counts.created).toBe(1);
+    expect(store.summarize({ window: "all", agent: "Ｏｐｓ　Ｂｏｔ" }).counts.created).toBe(1);
+    expect(store.summarize({ window: "all", agent: "Other Bot" }).counts.created).toBe(0);
+  });
 });

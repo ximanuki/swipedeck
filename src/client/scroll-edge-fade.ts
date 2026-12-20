@@ -72,7 +72,7 @@ export function sweepDetachedEdgeFades(removedNodes?: ReadonlySet<Node>): void {
       entry.connected = true;
       continue;
     }
-    if (entry.connected || (removedNodes && removedNodes.size > 0 && isInsideRemovedNodes(el, removedNodes))) {
+    if (!removedNodes || entry.connected || (removedNodes.size > 0 && isInsideRemovedNodes(el, removedNodes))) {
       activeFrames.delete(entry);
       disconnectByFrame.get(el)?.();
     }
