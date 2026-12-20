@@ -51,7 +51,9 @@ const MIME_TO_EXT: Record<string, string> = {
   "audio/mp4": ".m4a",
   "audio/wav": ".wav",
   "application/postscript": ".ai",
+  "application/vnd.adobe.illustrator": ".ai",
   "image/vnd.adobe.photoshop": ".psd",
+  "application/vnd.adobe.photoshop": ".psd",
 };
 
 const KNOWN_BADGE_EXTS = new Set([
@@ -161,6 +163,21 @@ export function isServerAttachmentUrl(url: string): boolean {
   return SAFE_ATTACH_URL_RE.test(url);
 }
 
+const stagingFadeBound = new WeakSet<HTMLElement>();
+
+function syncStagingFade(stagingEl: HTMLElement): void {
+  const sw = stagingEl.scrollWidth ?? 0;
+  const cw = stagingEl.clientWidth ?? 0;
+  if (sw - cw <= 2) {
+    stagingEl.dataset.fade = "none";
+    return;
+  }
+  const sl = stagingEl.scrollLeft ?? 0;
+  const atStart = sl <= 2;
+  const atEnd = sl + cw >= sw - 2;
+  stagingEl.dataset.fade = atStart ? "end" : atEnd ? "start" : "both";
+}
+
 export function renderStagedStrip(
   stagingEl: HTMLElement,
   list: readonly StagedAttachment[],
@@ -168,8 +185,13 @@ export function renderStagedStrip(
 ): void {
   if (!list.length) {
     stagingEl.hidden = true;
+    stagingEl.dataset.fade = "none";
     stagingEl.replaceChildren();
     return;
+  }
+  if (!stagingFadeBound.has(stagingEl) && typeof stagingEl.addEventListener === "function") {
+    stagingFadeBound.add(stagingEl);
+    stagingEl.addEventListener("scroll", () => syncStagingFade(stagingEl), { passive: true });
   }
   const frag = document.createDocumentFragment();
   for (const item of list) {
@@ -215,6 +237,10 @@ export function renderStagedStrip(
   }
   stagingEl.replaceChildren(frag);
   stagingEl.hidden = false;
+  syncStagingFade(stagingEl);
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => syncStagingFade(stagingEl));
+  }
 }
 
 export interface PlainTextPreviewEls {
@@ -461,9 +487,18 @@ export function renderBubbleAttachments(
         nameEl.textContent = att.name;
         const metaEl = document.createElement("span");
         metaEl.className = "chat-att-size";
-        metaEl.textContent = `${extBadgeLabel(att.name, att.kind)} · ${formatAttachSize(att.size)}`;
+        // PDF shows a page-1 visual thumbnail, so include the "PDF ·" prefix; badge chips already display the extension.
+        metaEl.textContent = isPdf ? `PDF · ${formatAttachSize(att.size)}` : formatAttachSize(att.size);
         info.append(nameEl, metaEl);
         btn.appendChild(info);
+
+        if (!isPdf) {
+          const cue = document.createElement("span");
+          cue.className = "chat-att-cue is-preview";
+          cue.setAttribute("aria-hidden", "true");
+          cue.appendChild(icon("eye"));
+          btn.appendChild(cue);
+        }
 
         if (isPdf) {
           const startIdx = viewerIndexById.get(att.id) ?? 0;
@@ -501,9 +536,13 @@ export function renderBubbleAttachments(
       nameEl.textContent = att.name;
       const metaEl = document.createElement("span");
       metaEl.className = "chat-att-size";
-      metaEl.textContent = `${extBadgeLabel(att.name, att.kind)} · ${formatAttachSize(att.size)}`;
+      metaEl.textContent = formatAttachSize(att.size);
       info.append(nameEl, metaEl);
-      link.append(badge, info);
+      const cue = document.createElement("span");
+      cue.className = "chat-att-cue is-download";
+      cue.setAttribute("aria-hidden", "true");
+      cue.appendChild(icon("download"));
+      link.append(badge, info, cue);
       list.appendChild(link);
     }
     wrap.appendChild(list);
@@ -533,6 +572,37 @@ export class ChatAttachmentsController {
   private dragDepth = 0;
   private pointerAttachPending = false;
   private pointerFocusTimer: number | null = null;
+  private statusTimer: number | null = null;
+  private lastAttachStatus: string | null = null;
+
+  private setAttachStatus(message: string): void {
+    if (this.statusTimer !== null) {
+      window.clearTimeout(this.statusTimer);
+      this.statusTimer = null;
+    }
+    this.opts.status.textContent = message;
+    this.lastAttachStatus = message || null;
+    if (message) {
+      this.statusTimer = window.setTimeout(() => {
+        this.statusTimer = null;
+        if (this.lastAttachStatus && this.opts.status.textContent === this.lastAttachStatus) {
+          this.opts.status.textContent = "";
+        }
+        this.lastAttachStatus = null;
+      }, 5000);
+    }
+  }
+
+  private clearAttachStatus(): void {
+    if (this.statusTimer !== null) {
+      window.clearTimeout(this.statusTimer);
+      this.statusTimer = null;
+    }
+    if (this.lastAttachStatus && this.opts.status.textContent === this.lastAttachStatus) {
+      this.opts.status.textContent = "";
+    }
+    this.lastAttachStatus = null;
+  }
 
   constructor(private readonly opts: ChatAttachmentsOptions) {
     this.attachBtn = $("agentAttach");
@@ -805,24 +875,34 @@ export class ChatAttachmentsController {
     const demo = this.opts.isDemo();
     const list = this.listFor(key);
 
+    let hadError = false;
+    let stagedAny = false;
+
     for (const rawFile of files) {
       if (list.length >= CHAT_ATTACH_MAX_COUNT) {
-        this.opts.status.textContent = t("chat.attachLimit", { max: CHAT_ATTACH_MAX_COUNT });
+        this.setAttachStatus(t("chat.attachLimit", { max: CHAT_ATTACH_MAX_COUNT }));
+        hadError = true;
         break;
       }
       const checked = resolveClientFile(rawFile);
       if (!checked) {
-        this.opts.status.textContent = t("chat.attachUnsupported");
+        this.setAttachStatus(t("chat.attachUnsupported"));
+        hadError = true;
         continue;
       }
       if (checked.file.size === 0) {
-        this.opts.status.textContent = t("chat.attachFailed");
+        this.setAttachStatus(t("chat.attachFailed"));
+        hadError = true;
         continue;
       }
       if (checked.file.size > checked.maxBytes) {
-        this.opts.status.textContent = t("chat.attachTooLarge");
+        this.setAttachStatus(t("chat.attachTooLarge"));
+        hadError = true;
         continue;
       }
+
+      if (!hadError) this.clearAttachStatus();
+      stagedAny = true;
 
       const localId = newRequestId();
       const isRaster = checked.kind === "image";
@@ -859,7 +939,7 @@ export class ChatAttachmentsController {
         } catch {
           this.removeItem(key, localId);
           if (this.opts.getKey() === key) {
-            this.opts.status.textContent = t("chat.attachFailed");
+            this.setAttachStatus(t("chat.attachFailed"));
           }
         }
         this.render();
@@ -882,6 +962,9 @@ export class ChatAttachmentsController {
           if (!slot.previewUrl && isRasterImageAttachment(uploaded)) {
             slot.previewUrl = uploaded.url ?? `/api/agent/attachment/${uploaded.id}`;
           }
+          if (this.opts.getKey() === key && !hadError) {
+            this.clearAttachStatus();
+          }
           this.render();
           this.opts.onChange();
         })
@@ -889,14 +972,15 @@ export class ChatAttachmentsController {
           this.removeItem(key, localId);
           if (this.opts.getKey() !== key) return;
           if (err instanceof ApiError && err.status === 413) {
-            this.opts.status.textContent = t("chat.attachTooLarge");
+            this.setAttachStatus(t("chat.attachTooLarge"));
           } else if (err instanceof ApiError && err.status === 415) {
-            this.opts.status.textContent = t("chat.attachUnsupported");
+            this.setAttachStatus(t("chat.attachUnsupported"));
           } else {
-            this.opts.status.textContent = t("chat.attachFailed");
+            this.setAttachStatus(t("chat.attachFailed"));
           }
         });
     }
+    if (stagedAny && !hadError) this.clearAttachStatus();
   }
 
   render(locked = false): void {

@@ -632,8 +632,8 @@ async function run(): Promise<void> {
         assert.equal(audit.attachRadius, "0px", `8-Bit attach radius must stay sharp: ${JSON.stringify(audit)}`);
       }
       if (target.id === "terminal") {
-        assert.equal(audit.chipRadius, "2px", `Terminal chip radius must stay sharp: ${JSON.stringify(audit)}`);
-        assert.equal(audit.attachRadius, "2px", `Terminal attach radius must stay sharp: ${JSON.stringify(audit)}`);
+        assert.equal(audit.chipRadius, "0px", `Terminal chip radius must stay sharp (0px): ${JSON.stringify(audit)}`);
+        assert.equal(audit.attachRadius, "0px", `Terminal attach radius must stay sharp (0px): ${JSON.stringify(audit)}`);
       }
       // Verify keyboard Tab focus ring visibility & WCAG AA contrast across all 16 theme variants
       const restOutline = await page.evaluate(() => getComputedStyle(document.getElementById("agentAttach")!).outlineStyle);

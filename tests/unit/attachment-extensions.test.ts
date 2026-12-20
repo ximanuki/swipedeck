@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp, SERVER_MAX_REQUEST_BODY_BYTES } from "../../src/server";
@@ -682,8 +682,378 @@ describe("Expanded attachment matrix: validation, magic bytes, security headers,
       expect(CHAT_ATTACH_ACCEPT).toContain(".psd");
       expect(CHAT_ATTACH_ACCEPT).not.toContain(".html");
       expect(CHAT_ATTACH_ACCEPT).not.toContain(".zip");
+
+      // Finding 7: distinct cues (.is-download vs .is-preview) and non-redundant size text
+      expect(svgChip!.querySelector(".chat-att-cue.is-download")).not.toBeNull();
+      expect(svgChip!.querySelector(".chat-att-size")?.textContent).toBe("256 B");
+      expect(csvBtn!.querySelector(".chat-att-cue.is-preview")).not.toBeNull();
+      expect(csvBtn!.querySelector(".chat-att-size")?.textContent).toBe("128 B");
+
+      // Finding 8: Adobe vendor MIME types accepted on client
+      expect(resolveClientFile(new File(["%PDF-1.6"], "logo.ai", { type: "application/vnd.adobe.illustrator" }))?.kind).toBe("design");
+      expect(resolveClientFile(new File(["8BPS\x00\x01"], "hero.psd", { type: "application/vnd.adobe.photoshop" }))?.kind).toBe("design");
     } finally {
       dom.restore();
     }
+  });
+
+  test("R1 P0 Auth: GET/HEAD /api/comment/attachment/:id & /api/agent/attachment/:id enforce session cookie, X-SwipeDeck-Token, or valid Bearer; /api/inbox/attachments/:id is Bearer-only", async () => {
+    const dir = makeTmp("sd-ext-auth-");
+    const app = createApp({
+      demoMode: false,
+      liveEnabled: true,
+      demoShareEnabled: false,
+      providers: "all",
+      publicUrl: null,
+      allowedHosts: buildAllowedHosts(""),
+      lexiconPath: null,
+      historyStorePath: join(dir, "history.json"),
+      inboxStorePath: join(dir, "inbox.json"),
+      chatAttachmentsDir: join(dir, "chat-attachments"),
+      inboxToken: INBOX_TOKEN,
+      botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      mediaPolicy: buildMediaPolicy({ roots: [dir] }),
+    });
+
+    try {
+      // GET / issues HttpOnly; SameSite=Strict; Path=/api/ session cookie
+      const idxRes = await app.fetch(new Request(`${ORIGIN}/`, { headers: { host: HOST } }));
+      expect(idxRes.status).toBe(200);
+      const setCookie = idxRes.headers.get("set-cookie") ?? "";
+      expect(setCookie).toContain("swipedeck_session=");
+      expect(setCookie).toContain("HttpOnly");
+      expect(setCookie).toContain("SameSite=Strict");
+      expect(setCookie).toContain("Path=/api/");
+      const cookiePair = setCookie.split(";")[0]!;
+
+      const uploadTo = async (endpoint: string, name: string, bytes: Uint8Array, mime: string) => {
+        const form = new FormData();
+        form.append("file", new File([new Uint8Array(bytes)], name, { type: mime }), name);
+        const res = await app.fetch(
+          new Request(`${ORIGIN}${endpoint}`, {
+            method: "POST",
+            headers: { host: HOST, origin: ORIGIN, "x-swipedeck-token": app.token },
+            body: form,
+          }),
+        );
+        expect(res.status).toBe(201);
+        return ((await res.json()) as { attachment: ChatAttachment }).attachment;
+      };
+
+      const cmAtt = await uploadTo("/api/comment/attachment", "mark.svg", makeValidSvg(), "image/svg+xml");
+      const agAtt = await uploadTo("/api/agent/attachment", "spec.docx", makeDocx(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+
+      for (const route of [`/api/comment/attachment/${cmAtt.id}`, `/api/agent/attachment/${agAtt.id}`]) {
+        for (const method of ["GET", "HEAD"] as const) {
+          // 1) No auth -> 401 + Cache-Control: no-store
+          const noAuth = await app.fetch(new Request(`${ORIGIN}${route}`, { method, headers: { host: HOST } }));
+          expect(noAuth.status).toBe(401);
+          expect(noAuth.headers.get("cache-control")).toBe("no-store");
+
+          // 2) Wrong Bearer -> 401 + Cache-Control: no-store
+          const badBearer = await app.fetch(
+            new Request(`${ORIGIN}${route}`, { method, headers: { host: HOST, authorization: "Bearer wrong-token" } }),
+          );
+          expect(badBearer.status).toBe(401);
+          expect(badBearer.headers.get("cache-control")).toBe("no-store");
+
+          // 3) Wrong Bearer WITH valid session cookie -> STILL 401 + Cache-Control: no-store!
+          const badBearerWithCookie = await app.fetch(
+            new Request(`${ORIGIN}${route}`, {
+              method,
+              headers: { host: HOST, cookie: cookiePair, authorization: "Bearer wrong-token" },
+            }),
+          );
+          expect(badBearerWithCookie.status).toBe(401);
+          expect(badBearerWithCookie.headers.get("cache-control")).toBe("no-store");
+
+          // 4) Valid session cookie -> 200
+          const withCookie = await app.fetch(
+            new Request(`${ORIGIN}${route}`, { method, headers: { host: HOST, cookie: cookiePair } }),
+          );
+          expect(withCookie.status).toBe(200);
+
+          // 5) Valid X-SwipeDeck-Token -> 200
+          const withCsrf = await app.fetch(
+            new Request(`${ORIGIN}${route}`, { method, headers: { host: HOST, "x-swipedeck-token": app.token } }),
+          );
+          expect(withCsrf.status).toBe(200);
+
+          // 6) Valid Bearer -> 200
+          const withBearer = await app.fetch(
+            new Request(`${ORIGIN}${route}`, { method, headers: { host: HOST, authorization: `Bearer ${INBOX_TOKEN}` } }),
+          );
+          expect(withBearer.status).toBe(200);
+        }
+      }
+
+      // /api/inbox/attachments/:id remains strictly Bearer-only (cookie-only -> 401)
+      const inboxCookieOnly = await app.fetch(
+        new Request(`${ORIGIN}/api/inbox/attachments/${cmAtt.id}`, { headers: { host: HOST, cookie: cookiePair } }),
+      );
+      expect(inboxCookieOnly.status).toBe(401);
+      expect(inboxCookieOnly.headers.get("cache-control")).toBe("no-store");
+
+      const inboxBearerOk = await app.fetch(
+        new Request(`${ORIGIN}/api/inbox/attachments/${cmAtt.id}`, {
+          headers: { host: HOST, authorization: `Bearer ${INBOX_TOKEN}` },
+        }),
+      );
+      expect(inboxBearerOk.status).toBe(200);
+    } finally {
+      app.inbox?.dispose();
+    }
+  });
+
+  test("R1 P1-1: POST /api/comment forwards --file args and omits raw local paths from Orca --body-file", async () => {
+    const dir = makeTmp("sd-ext-comment-nopath-");
+    const sent: Array<{ files: string[]; body: string }> = [];
+    const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+    const item = {
+      number: 77,
+      status: "needs-you",
+      title: "単体コメント確認",
+      description: "コメント添付時の本文パス非混入を確認します。",
+      doneMeans: "完了",
+      owner: { name: "ReviewBot" },
+      question: {
+        eventId: "evt-cm-77",
+        text: "確認してください",
+        decisions: [{ question: "よいですか？", replies: [{ label: "OK", recommended: true }] }],
+      },
+    };
+    const app = createApp({
+      demoMode: false,
+      liveEnabled: true,
+      demoShareEnabled: false,
+      providers: "orca",
+      publicUrl: null,
+      allowedHosts: buildAllowedHosts(""),
+      lexiconPath: null,
+      historyStorePath: join(dir, "history.json"),
+      chatAttachmentsDir: join(dir, "chat-attachments"),
+      inboxStorePath: null,
+      inboxToken: INBOX_TOKEN,
+      botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      mediaPolicy: buildMediaPolicy({ roots: [dir] }),
+      runner: async (args) => {
+        const cmd = args.slice(0, 2).join(" ");
+        if (cmd === "bot list") return ok({ bots: [{ id: "b77", name: "ReviewBot", paused: false, chats: { count: 1 } }] });
+        if (cmd === "bot item" && args[2] === "list") return ok({ items: [item], counts: { needs_you: 1 } });
+        if (cmd === "bot item" && args[2] === "show") return ok({ item, events: [] });
+        if (cmd === "worktree ps" || cmd === "bot work") return ok({ worktrees: [], items: [] });
+        if (cmd === "orchestration send") {
+          const bodyIdx = args.indexOf("--body-file");
+          const body = bodyIdx >= 0 && args[bodyIdx + 1] ? readFileSync(args[bodyIdx + 1]!, "utf8") : "";
+          const files: string[] = [];
+          for (let i = 0; i < args.length; i++) if (args[i] === "--file" && args[i + 1]) files.push(args[i + 1]!);
+          sent.push({ files, body });
+          return ok({ delivered: true });
+        }
+        throw new Error(`unexpected CLI: ${args.join(" ")}`);
+      },
+    });
+    try {
+      await app.fetch(new Request(`${ORIGIN}/api/queue?mode=live`, { headers: { host: HOST } }));
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array(makeDocx())], "spec.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }), "spec.docx");
+      const up = await app.fetch(
+        new Request(`${ORIGIN}/api/comment/attachment`, {
+          method: "POST",
+          headers: { host: HOST, origin: ORIGIN, "x-swipedeck-token": app.token },
+          body: form,
+        }),
+      );
+      const att = ((await up.json()) as { attachment: ChatAttachment }).attachment;
+
+      const res = await app.fetch(
+        new Request(`${ORIGIN}/api/comment`, {
+          method: "POST",
+          headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", "x-swipedeck-token": app.token },
+          body: JSON.stringify({
+            cardId: "orca:ReviewBot:77",
+            botName: "ReviewBot",
+            itemNumber: 77,
+            text: "DOCXを確認してください",
+            chips: [],
+            attachmentIds: [att.id],
+            mode: "live",
+            confirmLive: true,
+            requestId: `req-${randomUUID().slice(0, 12)}`,
+          }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(sent).toHaveLength(1);
+      const attDir = realpathSync(join(dir, "chat-attachments"));
+      expect(sent[0]!.files).toEqual([join(attDir, `${att.id}.docx`)]);
+      expect(sent[0]!.body).toContain("[添付ファイル]");
+      expect(sent[0]!.body).toContain("- spec.docx");
+      expect(sent[0]!.body).not.toContain(dir);
+      expect(sent[0]!.body).not.toContain("chat-attachments");
+    } finally {
+      app.inbox?.dispose();
+    }
+  });
+
+  test("R1 P1-2: bounded streaming body reader rejects chunked >64 KiB JSON, /mcp, and non-JSON /api/demo-share/start with 413", async () => {
+    const dir = makeTmp("sd-ext-bounded-");
+    const app = createApp({
+      demoMode: false,
+      liveEnabled: true,
+      demoShareEnabled: true,
+      providers: "all",
+      publicUrl: null,
+      allowedHosts: buildAllowedHosts(""),
+      lexiconPath: null,
+      historyStorePath: join(dir, "history.json"),
+      inboxStorePath: join(dir, "inbox.json"),
+      chatAttachmentsDir: join(dir, "chat-attachments"),
+      inboxToken: INBOX_TOKEN,
+      botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      mediaPolicy: buildMediaPolicy({ roots: [dir] }),
+    });
+
+    const chunkedStream = (chunkSize: number, count: number) => {
+      let sentChunks = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sentChunks >= count) {
+            controller.close();
+            return;
+          }
+          sentChunks++;
+          controller.enqueue(new Uint8Array(chunkSize).fill(0x61));
+        },
+      });
+    };
+
+    try {
+      // 1) Chunked >64 KiB JSON to /api/comment (no Content-Length) -> 413
+      const bigJsonRes = await app.fetch(
+        new Request(`${ORIGIN}/api/comment`, {
+          method: "POST",
+          headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", "x-swipedeck-token": app.token },
+          body: chunkedStream(16 * 1024, 6), // 96 KiB
+        }),
+      );
+      expect(bigJsonRes.status).toBe(413);
+
+      // 2) Chunked >64 KiB JSON to /mcp -> 413
+      const bigMcpRes = await app.fetch(
+        new Request(`${ORIGIN}/mcp`, {
+          method: "POST",
+          headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", authorization: `Bearer ${INBOX_TOKEN}` },
+          body: chunkedStream(16 * 1024, 6),
+        }),
+      );
+      expect(bigMcpRes.status).toBe(413);
+
+      // 3) Non-JSON POST /api/demo-share/start with non-empty chunked body -> 413 immediately
+      const nonJsonDemoRes = await app.fetch(
+        new Request(`${ORIGIN}/api/demo-share/start`, {
+          method: "POST",
+          headers: { host: HOST, origin: ORIGIN, "content-type": "text/plain", "x-swipedeck-token": app.token },
+          body: chunkedStream(1024, 2),
+        }),
+      );
+      expect(nonJsonDemoRes.status).toBe(413);
+
+      // 4) Chunked >2 MiB + 64 KiB multipart to /api/rail-avatar -> 413
+      const bigAvatarRes = await app.fetch(
+        new Request(`${ORIGIN}/api/rail-avatar`, {
+          method: "POST",
+          headers: {
+            host: HOST,
+            origin: ORIGIN,
+            "content-type": "multipart/form-data; boundary=----sdtest",
+            "x-swipedeck-token": app.token,
+          },
+          body: chunkedStream(256 * 1024, 12), // 3 MiB
+        }),
+      );
+      expect(bigAvatarRes.status).toBe(413);
+    } finally {
+      app.inbox?.dispose();
+    }
+  });
+
+  test("R1 P2-1 & P3: UTF-16 surrogate emoji filenames never throw URIError 500, OpenXML rejects local-name mismatch & drive letters, Adobe vendor MIMEs work", () => {
+    const dir = makeTmp("sd-ext-surrogate-");
+    const store = new ChatAttachmentStore({ dir });
+
+    // 1) Long emoji filenames that slice mid-surrogate pair -> well-formed UTF-16 & 200 download!
+    const docxName = "🎨".repeat(60) + ".docx";
+    const svgName = "a" + "🎨".repeat(60) + ".svg";
+    const savedDocx = store.save({
+      fileName: docxName,
+      declaredMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      bytes: makeDocx(),
+    });
+    const savedSvg = store.save({
+      fileName: svgName,
+      declaredMime: "image/svg+xml",
+      bytes: makeValidSvg(),
+    });
+    expect(() => encodeURIComponent(savedDocx.name)).not.toThrow();
+    expect(() => encodeURIComponent(savedSvg.name)).not.toThrow();
+
+    const resDocx = serveChatAttachment(savedDocx.id, new Request(`${ORIGIN}/api/agent/attachment/${savedDocx.id}`), store);
+    expect(resDocx.status).toBe(200);
+    expect(resDocx.headers.get("content-disposition")).toContain("filename*=UTF-8''");
+
+    const resSvg = serveChatAttachment(savedSvg.id, new Request(`${ORIGIN}/api/agent/attachment/${savedSvg.id}`), store);
+    expect(resSvg.status).toBe(200);
+    expect(resSvg.headers.get("content-disposition")).toContain("filename*=UTF-8''");
+
+    // Inject lone high surrogate directly into index.json and confirm loadIndex() re-sanitizes cleanly
+    const idxPath = join(dir, "index.json");
+    const rawIdx = JSON.parse(readFileSync(idxPath, "utf8"));
+    rawIdx.items[0].name = "bad\uD83C.docx";
+    writeFileSync(idxPath, JSON.stringify(rawIdx));
+    const reloaded = new ChatAttachmentStore({ dir });
+    const reloadedRes = serveChatAttachment(savedDocx.id, new Request(`${ORIGIN}/api/agent/attachment/${savedDocx.id}`), reloaded);
+    expect(reloadedRes.status).toBe(200);
+
+    // 2) OpenXML local-header vs Central Directory filename mismatch -> 415
+    const mismatched = makeDocx();
+    // Flip a byte inside the local header filename "[Content_Types].xml" (offset 30) while leaving CD untouched
+    mismatched[31] = 0x58; // 'X'
+    expect(() =>
+      validateAttachmentUpload({
+        fileName: "mismatch.docx",
+        declaredMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        bytes: mismatched,
+      }),
+    ).toThrow();
+
+    // 3) OpenXML Windows drive-letter entry prefix -> 415
+    const driveZip = buildZip([
+      { name: "[Content_Types].xml", data: new TextEncoder().encode("<Types/>") },
+      { name: "C:/word/document.xml", data: new TextEncoder().encode("<w:document/>") },
+    ]);
+    expect(() =>
+      validateAttachmentUpload({
+        fileName: "drive.docx",
+        declaredMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        bytes: driveZip,
+      }),
+    ).toThrow();
+
+    // 4) Adobe vendor MIME types accepted on server
+    expect(
+      validateAttachmentUpload({
+        fileName: "logo.ai",
+        declaredMime: "application/vnd.adobe.illustrator",
+        bytes: makeAiPdf(),
+      }).spec.kind,
+    ).toBe("design");
+    expect(
+      validateAttachmentUpload({
+        fileName: "hero.psd",
+        declaredMime: "application/vnd.adobe.photoshop",
+        bytes: makePsd(1),
+      }).spec.kind,
+    ).toBe("design");
   });
 });

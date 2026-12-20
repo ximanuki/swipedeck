@@ -44,7 +44,7 @@ export { attachmentView, formatAttachmentBytes };
 import { DispatchError } from "./card-core";
 import { writeFileAtomic } from "./inbox";
 import type { PdfRenderer } from "./pdf-render";
-import { checkStatePath, isInside, parseRange, SECURITY_HEADERS } from "./security";
+import { BodyTooLargeError, checkStatePath, isInside, parseRange, readBoundedBytes, SECURITY_HEADERS } from "./security";
 
 export const CHAT_ATTACH_DIR_NAME = "chat-attachments";
 export const CHAT_ATTACH_TOTAL_MAX_BYTES = 200 * 1024 * 1024;
@@ -260,8 +260,14 @@ function validateOpenXmlZip(bytes: Uint8Array, requiredPrefix: string, ext: stri
     }
     const localNameLen = view.getUint16(localHeaderOffset + 26, true);
     const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
-    if (localHeaderOffset + 30 + localNameLen + localExtraLen > cdOffset) {
-      throw new DispatchError("invalid_file_content", `truncated ${ext} local file header`, 415);
+    if (localNameLen !== nameLen || localHeaderOffset + 30 + localNameLen + localExtraLen > cdOffset) {
+      throw new DispatchError("invalid_file_content", `truncated or mismatched ${ext} local file header`, 415);
+    }
+    // Cross-check exact local vs central directory filename bytes to block archive parser differentials.
+    for (let k = 0; k < nameLen; k++) {
+      if (bytes[localHeaderOffset + 30 + k] !== bytes[pos + 46 + k]) {
+        throw new DispatchError("invalid_file_content", `mismatched ${ext} local vs central directory entry name`, 415);
+      }
     }
 
     // Decompression bomb guard (checks declared sizes without inflating payloads).
@@ -277,7 +283,12 @@ function validateOpenXmlZip(bytes: Uint8Array, requiredPrefix: string, ext: stri
 
     const nameBytes = bytes.subarray(pos + 46, pos + 46 + nameLen);
     const name = decodeStrictUtf8NoNul(nameBytes, `${ext} entry name`);
-    if (name.startsWith("/") || name.startsWith("\\") || name.split(/[\\/]/).includes("..")) {
+    if (
+      name.startsWith("/") ||
+      name.startsWith("\\") ||
+      /^[A-Za-z]:/.test(name) ||
+      name.split(/[\\/]/).includes("..")
+    ) {
       throw new DispatchError("invalid_file_content", `unsafe entry path in ${ext} archive`, 415);
     }
     if (name === "[Content_Types].xml") hasContentTypes = true;
@@ -429,21 +440,55 @@ export interface ChatAttachmentStoreOptions {
   log?: (msg: string) => void;
 }
 
+/** Ensures a string contains no unpaired UTF-16 surrogates (ES2024 toWellFormed with pure fallback). */
+function toWellFormedUtf16(s: string): string {
+  const native = (s as string & { toWellFormed?: () => string }).toWellFormed;
+  if (typeof native === "function") return native.call(s);
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += s[i]! + s[i + 1]!;
+        i++;
+      } else {
+        out += "\uFFFD";
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      out += "\uFFFD";
+    } else {
+      out += s[i]!;
+    }
+  }
+  return out;
+}
+
 /** Sanitizes a user-supplied filename for UI display only (never used for filesystem paths). */
 export function sanitizeAttachmentName(rawName: string, fallbackExt: string): string {
   const leaf = String(rawName ?? "")
     .split(/[\\/]/)
     .pop() ?? "";
-  const cleaned = leaf
-    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/^\.+/, "")
-    .trim();
+  const cleaned = toWellFormedUtf16(
+    leaf
+      .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^\.+/, "")
+      .trim(),
+  );
   if (!cleaned) return `attachment${fallbackExt}`;
   if (cleaned.length <= 120) return cleaned;
-  const ext = extname(cleaned).slice(0, 12);
-  const stem = cleaned.slice(0, Math.max(1, 120 - ext.length));
-  return `${stem}${ext}`;
+  const ext = toWellFormedUtf16(extname(cleaned).slice(0, 12));
+  let stem = cleaned.slice(0, Math.max(1, 120 - ext.length));
+  // Strip any trailing unpaired UTF-16 high surrogate left by code-unit slicing so encodeURIComponent never throws.
+  if (stem.length > 0) {
+    const last = stem.charCodeAt(stem.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) {
+      stem = stem.slice(0, -1);
+    }
+  }
+  const safeStem = toWellFormedUtf16(stem) || "attachment";
+  return toWellFormedUtf16(`${safeStem}${ext}`);
 }
 
 /** Validates file extension, declared MIME, size limit, and magic bytes / strict UTF-8 content. */
@@ -632,11 +677,12 @@ export function stripWireAttachmentBlock(preview: string): string {
 }
 
 function contentDispositionAttachment(fileName: string): string {
-  const ascii = fileName
+  const wellFormed = toWellFormedUtf16(fileName);
+  const ascii = wellFormed
     .replace(/[^\x20-\x7E]/g, "_")
     .replace(/["\\;/]/g, "_")
     .trim() || "attachment";
-  const encoded = encodeURIComponent(fileName).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const encoded = encodeURIComponent(wellFormed).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
@@ -727,7 +773,7 @@ export class ChatAttachmentStore {
           if (fst.isSymbolicLink() || !fst.isFile()) continue;
           const real = realpathSync(diskPath);
           if (!isInside(real, realDir)) continue;
-          this.items.set(raw.id, { ...raw, size: fst.size });
+          this.items.set(raw.id, { ...raw, name: sanitizeAttachmentName(raw.name, raw.ext), size: fst.size });
         } catch {
           /* skip missing file */
         }
@@ -923,8 +969,8 @@ export async function handleAttachmentUpload(
   store: ChatAttachmentStore,
   baseUrl = "/api/agent/attachment",
 ): Promise<Response> {
-  const ct = (req.headers.get("content-type") ?? "").toLowerCase();
-  if (!ct.startsWith("multipart/form-data")) {
+  const rawCt = req.headers.get("content-type") ?? "";
+  if (!rawCt.toLowerCase().startsWith("multipart/form-data")) {
     throw new DispatchError("content_type", "Content-Type must be multipart/form-data", 415);
   }
   const contentLen = Number(req.headers.get("content-length") ?? "0");
@@ -934,8 +980,16 @@ export async function handleAttachmentUpload(
 
   let form: FormData;
   try {
-    form = await req.formData();
-  } catch {
+    if (!req.headers.has("content-length")) {
+      const bounded = await readBoundedBytes(req, CHAT_ATTACH_UPLOAD_MAX_BODY_BYTES);
+      form = await new Response(new Uint8Array(bounded), { headers: { "content-type": rawCt } }).formData();
+    } else {
+      form = await req.formData();
+    }
+  } catch (e) {
+    if (e instanceof BodyTooLargeError) {
+      throw new DispatchError("too_large", "upload exceeds maximum allowed size", 413);
+    }
     throw new DispatchError("bad_multipart", "invalid multipart/form-data payload", 400);
   }
   const field = form.get("file");

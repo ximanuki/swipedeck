@@ -13154,6 +13154,21 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   display: none;
 }
 
+#agentDialog .thread-staging[data-fade="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+}
+
+#agentDialog .thread-staging[data-fade="start"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 18px);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px);
+}
+
+#agentDialog .thread-staging[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+}
+
 #agentDialog .staged-item {
   position: relative;
   flex: none;
@@ -13342,6 +13357,7 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: min(216px, 100%);
   max-width: min(276px, 78vw);
   width: fit-content;
 }
@@ -13351,6 +13367,8 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   align-items: center;
   gap: 9px;
   min-height: 44px;
+  width: 100%;
+  min-width: min(196px, 100%);
   max-width: 100%;
   padding: 5px 11px 5px 7px;
   text-align: start;
@@ -13414,10 +13432,25 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
 }
 
 #agentDialog .chat-att-info {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+#agentDialog .chat-att-cue {
+  flex: none;
+  margin-inline-start: auto;
+  display: grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--ink-primary) 78%, var(--card));
+}
+
+#agentDialog .chat-att-cue .line-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
 }
 
 #agentDialog .chat-att-name {
@@ -13562,7 +13595,7 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   -webkit-user-select: text;
 }
 
-/* Sharp-corner theme overrides: 8-Bit & Terminal */
+/* Sharp-corner theme overrides: 8-Bit & Terminal (strict 0px corners) */
 html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(
   .thread-attach,
   .staged-item,
@@ -13574,41 +13607,11 @@ html[data-design]:is([data-design="eight"], [data-design="terminal"]) #agentDial
   .chat-att-pdf-thumb,
   .chat-text-card,
   .chat-text-badge,
-  .chat-text-dl
-) {
-  corner-shape: round;
-}
-
-html[data-design="eight"] #agentDialog :is(
-  .thread-attach,
-  .staged-item,
-  .staged-badge,
-  .staged-remove,
-  .chat-att-img-btn,
-  .chat-att-chip,
-  .chat-att-badge,
-  .chat-att-pdf-thumb,
-  .chat-text-card,
-  .chat-text-badge,
-  .chat-text-dl
+  .chat-text-dl,
+  .chat-text-close
 ) {
   border-radius: 0;
-}
-
-html[data-design="terminal"] #agentDialog :is(
-  .thread-attach,
-  .staged-item,
-  .staged-badge,
-  .staged-remove,
-  .chat-att-img-btn,
-  .chat-att-chip,
-  .chat-att-badge,
-  .chat-att-pdf-thumb,
-  .chat-text-card,
-  .chat-text-badge,
-  .chat-text-dl
-) {
-  border-radius: 2px;
+  corner-shape: round;
 }
 /* =========================================================================
    CHAT UNREAD INDICATORS (Item #375 Round 3 — Approved Option B)
@@ -14492,6 +14495,21 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   display: none;
 }
 
+#drawer .dr-staging[data-fade="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+}
+
+#drawer .dr-staging[data-fade="start"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 18px);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px);
+}
+
+#drawer .dr-staging[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+}
+
 #drawer .staged-item {
   position: relative;
   flex: none;
@@ -14757,6 +14775,10 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   -webkit-tap-highlight-color: transparent;
 }
 
+.opt.opt-comment .oc-att-strip {
+  overflow: hidden;
+}
+
 .oc-att-strip::-webkit-scrollbar {
   display: none;
 }
@@ -14780,7 +14802,7 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
 }
 
 .oc-att-chip {
-  flex: none;
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -14794,6 +14816,10 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   color: var(--ink-primary);
   font-size: calc(10.5px * var(--font-scale, 1));
   line-height: 1.25;
+}
+
+.opt.opt-comment .oc-att-chip {
+  max-width: min(124px, 36vw);
 }
 
 .oc-att-ext {
@@ -14958,8 +14984,9 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 100%;
-  min-width: 0;
+  width: fit-content;
+  min-width: min(216px, 100%);
+  max-width: min(320px, 100%);
 }
 
 #historyDetailBody .chat-att-chip {
@@ -14967,8 +14994,9 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   align-items: center;
   gap: 9px;
   min-height: 44px;
+  width: 100%;
+  min-width: min(196px, 100%);
   max-width: 100%;
-  width: fit-content;
   padding: 5px 11px 5px 7px;
   text-align: start;
   text-decoration: none;
@@ -15032,10 +15060,25 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
 }
 
 #historyDetailBody .chat-att-info {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+#historyDetailBody .chat-att-cue {
+  flex: none;
+  margin-inline-start: auto;
+  display: grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--ink-primary) 78%, var(--card));
+}
+
+#historyDetailBody .chat-att-cue .line-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
 }
 
 #historyDetailBody .chat-att-name {

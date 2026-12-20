@@ -12,16 +12,7 @@ import type { ResolvedChatAttachment } from "./chat-attachments";
 
 export { attachmentOnlyCommentText };
 
-function wireAttBlock(resolved: readonly ResolvedChatAttachment[]): string {
-  if (!resolved.length) return "";
-  const lines = resolved.map((a) => {
-    const loc = a.realPath ?? `attachment:${a.id}${a.ext}`;
-    return `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${loc}`;
-  });
-  return `[添付ファイル]\n${lines.join("\n")}`;
-}
-
-/** Path-free attachment list for Orca per-question handoff bodies (files are delivered via `--file` argv). */
+/** Path-free attachment list for Orca handoff bodies (files are delivered via `--file` argv). */
 function pathFreeAttBlock(resolved: readonly ResolvedChatAttachment[]): string {
   if (!resolved.length) return "";
   const lines = resolved.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)})`);
@@ -580,7 +571,7 @@ export function formatCommentMessage(
       const safeLines = attachments.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${baseUrl}/${a.id}`);
       lines.push("", `[添付ファイル]\n${safeLines.join("\n")}`);
     } else {
-      lines.push("", wireAttBlock(attachments));
+      lines.push("", pathFreeAttBlock(attachments));
     }
   }
   if (card.eventId) lines.push("", `対象の問い: ${card.eventId}`);

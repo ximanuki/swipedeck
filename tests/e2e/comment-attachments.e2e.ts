@@ -938,6 +938,7 @@ async function run(): Promise<void> {
     assert.equal(sentHandoffs[0]!.files.length, 3, "Orca must receive 3 --file paths");
     assert(sentHandoffs[0]!.files.every((f) => f.startsWith(realAttDir)), "all --file paths must reside in chat-attachments");
     assert(sentHandoffs[0]!.body.includes("[添付ファイル]"), "handoff body must include [添付ファイル] block");
+    assert(!sentHandoffs[0]!.body.includes(tmp) && !sentHandoffs[0]!.body.includes("chat-attachments"), "Orca --body-file must not leak raw local paths");
 
     // Open History Sheet -> open detail for comment #41
     await page.locator("#openQueue").tap();

@@ -1169,9 +1169,18 @@ function renderCommentAttachmentStrip(
   const strip = el("div", cls);
   strip.setAttribute("data-testid", testid);
   if (atts.length > 0) {
-    for (const att of atts.slice(0, 4)) {
+    // Budget visible items inside the compact card button strip (raster thumb = 1 slot, file chip = 2 slots, max 4 slots)
+    // so `+N` remains visible on 390px/412px mobile without horizontal scrolling inside a <button>.
+    let usedSlots = 0;
+    let shown = 0;
+    for (const att of atts) {
       const url = att.url ?? `/api/comment/attachment/${att.id}`;
-      if (isRasterImageAttachment(att) && isServerAttachmentUrl(url)) {
+      const isThumb = isRasterImageAttachment(att) && isServerAttachmentUrl(url);
+      const cost = isThumb ? 1 : 2;
+      if (shown > 0 && usedSlots + cost > 4) break;
+      usedSlots += cost;
+      shown++;
+      if (isThumb) {
         const wrap = el("span", "oc-att-thumb");
         const img = document.createElement("img");
         img.src = url;
@@ -1187,7 +1196,7 @@ function renderCommentAttachmentStrip(
         strip.appendChild(chip);
       }
     }
-    if (atts.length > 4) strip.appendChild(el("span", "oc-att-more", `+${atts.length - 4}`));
+    if (atts.length > shown) strip.appendChild(el("span", "oc-att-more", `+${atts.length - shown}`));
   } else {
     strip.appendChild(el("span", "oc-att-more", t("card.answerCommentAttachCount", { n: count })));
   }

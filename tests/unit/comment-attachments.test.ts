@@ -152,8 +152,17 @@ function makeHarness(opts: { dir?: string; demo?: boolean; liveEnabled?: boolean
     return { status: res.status, headers: res.headers, data: (await res.json()) as any };
   };
 
-  const getRaw = (path: string, hdrs: Record<string, string> = {}) =>
-    app.fetch(new Request(`${ORIGIN}${path}`, { headers: { host: HOST, ...hdrs } }));
+  const getRaw = (path: string, hdrs: Record<string, string | null> = {}) => {
+    const headers: Record<string, string> = { host: HOST };
+    if (path.startsWith("/api/comment/attachment/") || path.startsWith("/api/agent/attachment/")) {
+      headers["x-swipedeck-token"] = app.token;
+    }
+    for (const [k, v] of Object.entries(hdrs)) {
+      if (v === null) delete headers[k];
+      else headers[k] = v;
+    }
+    return app.fetch(new Request(`${ORIGIN}${path}`, { headers }));
+  };
 
   const postJson = async (
     path: string,
@@ -239,7 +248,7 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(res.data.sent).toBe(true);
       expect(JSON.stringify(res.data)).not.toContain(dir);
 
-      // Verify Orca CLI received --file flags AND handoff body lists canonical paths for read_file
+      // Verify Orca CLI received --file flags AND handoff --body-file omits raw local paths
       expect(h.sentHandoffs).toHaveLength(1);
       const sent = h.sentHandoffs[0]!;
       expect(sent.files).toEqual([
@@ -250,9 +259,8 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(sent.body).toContain("SWIPEDECK で #84");
       expect(sent.body).toContain("[添付ファイル]");
       expect(sent.body).toContain(`- screen-mock.png (image/png,`);
-      expect(sent.body).toContain(join(attDir, `${img.id}.png`));
-      expect(sent.body).toContain(join(attDir, `${pdf.id}.pdf`));
-      expect(sent.body).toContain(join(attDir, `${md.id}.md`));
+      expect(sent.body).not.toContain(dir);
+      expect(sent.body).not.toContain("chat-attachments");
       // clearDirective line must NOT include local paths
       const directiveLine = sent.body.split("\n").find((l) => l.includes("orca bot item set 84")) ?? "";
       expect(directiveLine).toContain("(添付3件)");

@@ -269,8 +269,30 @@ async function run(): Promise<void> {
       ],
     },
   };
-  const activeItems = new Map([[seqItem.number, seqItem]]);
-  const sentHandoffs: Array<{ files: string[]; body: string }> = [];
+  const singleItem = {
+    number: 102,
+    status: "needs-you",
+    title: "単体コメントのパス非混入確認",
+    description: "単体コメント添付でも Orca --body-file に生パスが出ないことを確認します。",
+    doneMeans: "完了",
+    owner: { name: botName },
+    question: {
+      eventId: "evt-ext-102",
+      text: "この案で問題ありませんか？",
+      decisions: [
+        {
+          question: "この案で進めますか？",
+          replies: [
+            { label: "進める", recommended: true },
+            { label: "見直す" },
+          ],
+        },
+      ],
+    },
+  };
+  const allItems = [seqItem, singleItem];
+  const activeItems = new Map(allItems.map((it) => [it.number, it]));
+  const sentHandoffs: Array<{ item: number; files: string[]; body: string }> = [];
 
   const runner: Runner = async (args) => {
     const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
@@ -281,31 +303,38 @@ async function run(): Promise<void> {
       const list = [...activeItems.values()];
       return ok({ items: list, counts: { needs_you: list.length } });
     }
-    if (cmd === "bot item" && args[2] === "show") return ok({ item: seqItem, events: [] });
+    if (cmd === "bot item" && args[2] === "show") {
+      const num = Number(args[3]);
+      return ok({ item: allItems.find((i) => i.number === num) ?? seqItem, events: [] });
+    }
     if (cmd === "orchestration send") {
+      const itemIdx = args.indexOf("--item");
+      const itemNum = itemIdx >= 0 ? Number(args[itemIdx + 1]) : 0;
       const bodyIdx = args.indexOf("--body-file");
       const body = bodyIdx >= 0 && args[bodyIdx + 1] ? readFileSync(args[bodyIdx + 1]!, "utf8") : "";
       const files: string[] = [];
       for (let i = 0; i < args.length; i++) if (args[i] === "--file" && args[i + 1]) files.push(args[i + 1]!);
-      sentHandoffs.push({ files, body });
-      activeItems.delete(seqItem.number);
+      sentHandoffs.push({ item: itemNum, files, body });
+      activeItems.delete(itemNum);
       return ok({ delivered: true });
     }
     throw new Error(`unexpected CLI: ${args.join(" ")}`);
   };
 
+  const inboxToken = "t".repeat(40);
   const attDir = join(tmp, "chat-attachments");
   const { app, server } = startServer({
     host: "127.0.0.1",
     port: 0,
-    providers: "orca",
+    providers: "all",
     runner,
     liveEnabled: true,
     demoMode: false,
     ssePollMs: 30_000,
     historyStorePath: join(tmp, "history.json"),
     chatAttachmentsDir: attDir,
-    inboxStorePath: null,
+    inboxStorePath: join(tmp, "inbox.json"),
+    inboxToken,
     lexiconPath: join(tmp, "LEXICON.md"),
     demoShareEnabled: false,
     publicUrl: null,
@@ -337,7 +366,12 @@ async function run(): Promise<void> {
     });
     page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
     page.on("console", (m) => {
-      if (m.type() === "error" && !m.text().includes("status of 415") && !m.text().includes("status of 413")) {
+      if (
+        m.type() === "error" &&
+        !m.text().includes("status of 415") &&
+        !m.text().includes("status of 413") &&
+        !m.text().includes("status of 401")
+      ) {
         errors.push(`console.error: ${m.text()}`);
       }
     });
@@ -440,6 +474,22 @@ async function run(): Promise<void> {
     assert(cardStripCheck.badges.includes("SVG"), `expected SVG chip badge on card, got: ${JSON.stringify(cardStripCheck.badges)}`);
     assert(cardStripCheck.badges.includes("DOCX"), `expected DOCX chip badge on card, got: ${JSON.stringify(cardStripCheck.badges)}`);
 
+    // Verify .oc-att-more (+4) is visible inside .opt.opt-comment.is-selected without horizontal scroll/clipping on 412px mobile
+    const mobileStripFit = await page.evaluate(() => {
+      const strip = document.querySelector<HTMLElement>('.opt.opt-comment.is-selected [data-testid="opt-comment-attachments"]')!;
+      const more = strip.querySelector<HTMLElement>(".oc-att-more");
+      const sr = strip.getBoundingClientRect();
+      const mr = more?.getBoundingClientRect();
+      return {
+        moreText: more?.textContent?.trim() ?? "",
+        chipCount: strip.querySelectorAll(".oc-att-chip").length,
+        moreVisible: !!mr && mr.right <= sr.right + 1 && mr.width > 0,
+      };
+    });
+    assert.equal(mobileStripFit.chipCount, 2, `expected 2 visible file chips in compact card strip, got ${mobileStripFit.chipCount}`);
+    assert.equal(mobileStripFit.moreText, "+4", `expected +4 overflow badge, got ${mobileStripFit.moreText}`);
+    assert.equal(mobileStripFit.moreVisible, true, `expected +4 badge fully visible without scrolling inside button: ${JSON.stringify(mobileStripFit)}`);
+
     // 3) Audit WCAG AA+ (>= 4.5:1) contrast & 0px corners on 8-Bit / Terminal / Dark / Light for selected .opt.opt-comment.is-selected
     const themes: Array<{ label: string; design: string; scheme: string; mode: string; zero: boolean }> = [
       { label: "dark", design: "standard", scheme: "cobalt", mode: "dark", zero: false },
@@ -478,13 +528,36 @@ async function run(): Promise<void> {
     assert.equal(sentHandoffs[0]!.files.length, 6, "Orca must receive all 6 --file paths");
     assert(!sentHandoffs[0]!.body.includes(tmp) && !sentHandoffs[0]!.body.includes("chat-attachments"), "zero raw local paths in Orca --body-file");
 
-    // 4) Reload page -> Verify persistence in JA History Detail + ZERO inline SVG rendering + HTTP headers + theme contrast/0px corners
+    // 3b) Single-card POST /api/comment on Card #102 with .svg + .docx -> verify Orca --body-file has ZERO raw local paths
+    await page.waitForSelector("#card:visible");
+    await page.locator('[data-testid="dock-comment-btn"]').click();
+    await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
+    await page.locator('[data-testid="comment-attach-input"]').setInputFiles([svgPath, docxPath]);
+    await page.waitForFunction(() => {
+      const items = document.querySelectorAll("#commentStaging .staged-item");
+      return items.length === 2 && Array.from(items).every((el) => el.getAttribute("data-uploading") !== "true");
+    });
+    await page.fill('[data-testid="comment-input"]', "単体コメントにSVGとDOCXを添付します");
+    await page.locator('[data-testid="comment-send-btn"]').click();
+    await page.waitForSelector('[data-testid="comment-drawer"]', { state: "hidden" });
+    await page.waitForSelector('[data-testid="undo-toast"]:not([hidden])');
+    await sleep(380);
+    await page.locator('[data-testid="send-now-btn"]').click();
+    await page.waitForSelector('[data-testid="undo-toast"]', { state: "hidden" });
+    for (let i = 0; i < 60 && sentHandoffs.length < 2; i++) await sleep(100);
+    assert.equal(sentHandoffs.length, 2, "single-card comment must be dispatched to Orca");
+    assert.equal(sentHandoffs[1]!.item, 102);
+    assert.equal(sentHandoffs[1]!.files.length, 2, "single-card comment must pass 2 --file args");
+    assert(sentHandoffs[1]!.body.includes("[添付ファイル]"), "single-card comment body includes attachment metadata");
+    assert(!sentHandoffs[1]!.body.includes(tmp) && !sentHandoffs[1]!.body.includes("chat-attachments"), "R1 P1-1: POST /api/comment Orca --body-file must contain ZERO raw local paths");
+
+    // 4) Reload page -> Verify persistence in JA History Detail (open Card #101, which is 2nd newest row after #102) + ZERO inline SVG rendering + HTTP headers + theme contrast/0px corners
     await page.reload({ waitUntil: "load" });
     await page.waitForFunction(() => document.body.dataset.ready === "1");
     await page.locator("#openQueue").click();
     await page.locator("#mobileHistory:visible").click();
     await page.waitForSelector('[data-testid="history-sheet"]:visible');
-    await page.locator("#historyList .hist-row-btn").first().click();
+    await page.locator("#historyList .hist-row-btn").nth(1).click();
     await page.waitForSelector('[data-testid="history-detail-q-attachments-0"]:visible');
 
     const histCheck = await page.evaluate(() => {
@@ -512,7 +585,7 @@ async function run(): Promise<void> {
     assert.equal(histCheck.svgDownload, "brand-mark.svg");
     assert.equal(histCheck.svgXss, undefined);
 
-    // Verify HTTP headers returned by the live server for uploaded .svg
+    // Verify HTTP headers returned by the live server for uploaded .svg (authenticated via browser HttpOnly session cookie)
     const svgHeaders = await page.evaluate(async (url) => {
       const r = await fetch(url, { credentials: "same-origin" });
       return {
@@ -530,6 +603,49 @@ async function run(): Promise<void> {
     assert.equal(svgHeaders.csp, "default-src 'none'; sandbox");
     assert.equal(svgHeaders.nosniff, "nosniff");
     assert.equal(svgHeaders.cc, "no-store");
+
+    // R1 P0 Auth E2E assertions:
+    // 1) Unauthenticated external fetch (no cookie / no token / no Bearer) -> 401 + Cache-Control: no-store
+    const unauthRes = await fetch(`${baseUrl}${histCheck.svgHref}`);
+    assert.equal(unauthRes.status, 401, `unauthenticated read must return 401, got ${unauthRes.status}`);
+    assert.equal(unauthRes.headers.get("cache-control"), "no-store");
+
+    // 2) Wrong Bearer WITH valid browser session cookie -> STILL 401 + Cache-Control: no-store
+    const wrongBearerWithCookie = await page.evaluate(async (url) => {
+      const r = await fetch(url, {
+        credentials: "same-origin",
+        headers: { Authorization: "Bearer wrong-token" },
+      });
+      return { status: r.status, cc: r.headers.get("cache-control") };
+    }, histCheck.svgHref);
+    assert.equal(wrongBearerWithCookie.status, 401, "wrong Bearer must return 401 even with valid browser cookie");
+    assert.equal(wrongBearerWithCookie.cc, "no-store");
+
+    // 3) /api/inbox/attachments/:id rejects browser cookie-only with 401 + Cache-Control: no-store, accepts valid Bearer with 200
+    const inboxId = histCheck.svgHref.split("/").pop()!;
+    const inboxCookieOnly = await page.evaluate(async (id) => {
+      const r = await fetch(`/api/inbox/attachments/${id}`, { credentials: "same-origin" });
+      return { status: r.status, cc: r.headers.get("cache-control") };
+    }, inboxId);
+    assert.equal(inboxCookieOnly.status, 401, "/api/inbox/attachments/:id must reject cookie-only with 401");
+    assert.equal(inboxCookieOnly.cc, "no-store");
+    const inboxValidBearer = await fetch(`${baseUrl}/api/inbox/attachments/${inboxId}`, {
+      headers: { Authorization: `Bearer ${inboxToken}` },
+    });
+    assert.equal(inboxValidBearer.status, 200, "/api/inbox/attachments/:id must accept valid Bearer token");
+    assert.equal(inboxValidBearer.headers.get("cache-control"), "no-store");
+
+    // Verify visual distinction cues (.is-download vs .is-preview) and non-redundant size text in History Detail
+    const cueCheck = await page.evaluate(() => {
+      const box = document.querySelector('[data-testid="history-detail-q-attachments-0"]')!;
+      const dlCues = box.querySelectorAll('[data-testid="chat-att-file"] .chat-att-cue.is-download').length;
+      const pvCues = box.querySelectorAll('[data-testid="chat-att-text"] .chat-att-cue.is-preview').length;
+      const svgSize = box.querySelector('[data-att-kind="svg"] .chat-att-size')?.textContent?.trim() ?? "";
+      return { dlCues, pvCues, svgSize };
+    });
+    assert.equal(cueCheck.dlCues, 5, "all 5 download chips should render download cue icon");
+    assert.equal(cueCheck.pvCues, 1, "text chip should render preview cue icon");
+    assert(!cueCheck.svgSize.includes("SVG"), `size line must not duplicate SVG badge prefix: ${cueCheck.svgSize}`);
 
     // Verify CSV preview opens XSS-safe plain-text modal
     await page.locator('#historyDetailBody [data-testid="chat-att-text"]').first().click();
@@ -565,7 +681,7 @@ async function run(): Promise<void> {
     await page.locator("#openQueue").click();
     await page.locator("#mobileHistory:visible").click();
     await page.waitForSelector('[data-testid="history-sheet"]:visible');
-    await page.locator("#historyList .hist-row-btn").first().click();
+    await page.locator("#historyList .hist-row-btn").nth(1).click();
     await page.waitForSelector('[data-testid="history-detail-q-attachments-0"]:visible');
 
     const enCheck = await page.evaluate(() => {

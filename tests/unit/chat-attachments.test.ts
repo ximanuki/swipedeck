@@ -128,8 +128,12 @@ function makeHarness(opts: { dir?: string; demo?: boolean; totalMaxBytes?: numbe
     return { status: res.status, headers: res.headers, data: (await res.json()) as any };
   };
 
-  const getRaw = async (path: string, hdrOverrides: Record<string, string> = {}) => {
-    const headers: Record<string, string> = { host: "127.0.0.1", origin, ...hdrOverrides };
+  const getRaw = async (path: string, hdrOverrides: Record<string, string | null> = {}) => {
+    const headers: Record<string, string> = { host: "127.0.0.1", origin, "x-swipedeck-token": app.token };
+    for (const [k, v] of Object.entries(hdrOverrides)) {
+      if (v === null) delete headers[k];
+      else headers[k] = v;
+    }
     return app.fetch(new Request(origin + path, { method: "GET", headers }));
   };
 

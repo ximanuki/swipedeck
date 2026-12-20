@@ -672,3 +672,85 @@ export const SECURITY_HEADERS: Record<string, string> = {
 
 export const PAGE_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'";
+
+export const SESSION_COOKIE_NAME = "swipedeck_session";
+
+/** Extracts a named cookie value from a raw HTTP Cookie header (exact name match). */
+export function parseCookie(header: string | null, name: string): string | null {
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    if (part.slice(0, eq).trim() === name) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return null;
+}
+
+/** Error thrown by readBoundedBytes when a request body exceeds its per-route byte cap. */
+export class BodyTooLargeError extends Error {
+  readonly code = "too_large" as const;
+  readonly status = 413 as const;
+  constructor(message = "body too large") {
+    super(message);
+  }
+}
+
+/**
+ * Reads a Request body with a strict streaming byte cap. Cancels the underlying ReadableStream
+ * immediately when accumulated bytes exceed `maxBytes` so chunked / lying-Content-Length requests
+ * cannot buffer up to Bun's global 70 MiB body limit in RAM.
+ */
+export async function readBoundedBytes(req: Request, maxBytes: number): Promise<Uint8Array> {
+  const limit = Math.max(0, Math.floor(maxBytes));
+  const clRaw = req.headers.get("content-length");
+  if (clRaw !== null && clRaw.trim() !== "") {
+    const cl = Number(clRaw);
+    if (Number.isFinite(cl) && cl > limit) {
+      try {
+        await req.body?.cancel();
+      } catch {
+        /* ignore cancel error */
+      }
+      throw new BodyTooLargeError();
+    }
+  }
+  const body = req.body;
+  if (!body) return new Uint8Array(0);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > limit) {
+        try {
+          await reader.cancel();
+        } catch {
+          /* ignore cancel error */
+        }
+        throw new BodyTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* ignore release error */
+    }
+  }
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}

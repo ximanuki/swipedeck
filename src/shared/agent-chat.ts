@@ -229,7 +229,12 @@ export const CHAT_ATTACH_FORMATS: Readonly<Record<string, AttachmentFormatSpec>>
     mime: "application/postscript",
     kind: "design",
     maxBytes: CHAT_ATTACH_DESIGN_MAX_BYTES,
-    acceptedClientMimes: ["application/postscript", "application/pdf", "application/illustrator"],
+    acceptedClientMimes: [
+      "application/postscript",
+      "application/pdf",
+      "application/illustrator",
+      "application/vnd.adobe.illustrator",
+    ],
   },
   ".psd": {
     ext: ".psd",
@@ -238,6 +243,7 @@ export const CHAT_ATTACH_FORMATS: Readonly<Record<string, AttachmentFormatSpec>>
     maxBytes: CHAT_ATTACH_DESIGN_MAX_BYTES,
     acceptedClientMimes: [
       "image/vnd.adobe.photoshop",
+      "application/vnd.adobe.photoshop",
       "application/x-photoshop",
       "application/photoshop",
       "image/x-photoshop",
