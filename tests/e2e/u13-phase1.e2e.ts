@@ -106,6 +106,42 @@ async function measureContrast(page: Page, selector: string): Promise<number> {
   return contrastRatio(colors.fg, colors.bg);
 }
 
+async function assertReceiptUnoccluded(page: Page, label: string): Promise<{ top: number; height: number; spanHeight: number }> {
+  const probe = await page.evaluate(() => {
+    const msg = document.getElementById("arenaMsg") as HTMLElement | null;
+    if (!msg) return null;
+    const rect = msg.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const hit = document.elementFromPoint(cx, cy);
+    const hitInside = !!hit && (hit === msg || msg.contains(hit));
+    const span = msg.querySelector(".msg-text") as HTMLElement | null;
+    const bg = getComputedStyle(msg).backgroundColor;
+    const m = bg.match(/rgba?\(([^)]+)\)/);
+    const parts = m ? m[1]!.split(/[\s,/]+/).filter(Boolean).map(Number) : [0, 0, 0, 0];
+    const alpha = parts.length >= 4 ? (parts[3] ?? 1) : 1;
+    return {
+      hidden: msg.hidden,
+      parentTag: msg.parentElement?.tagName ?? "",
+      rectTop: rect.top,
+      rectHeight: rect.height,
+      spanHeight: span?.getBoundingClientRect().height ?? 0,
+      hitInside,
+      hitTag: hit ? `${hit.tagName}${hit.id ? "#" + hit.id : ""}${hit.className ? "." + String(hit.className).trim().split(/\s+/).join(".") : ""}` : "null",
+      bg,
+      alpha,
+      radius: getComputedStyle(msg).borderRadius,
+    };
+  });
+  assert(probe, `${label}: #arenaMsg missing`);
+  assert.equal(probe.hidden, false, `${label}: receipt should be visible`);
+  assert.equal(probe.parentTag, "BODY", `${label}: receipt must be reparented to document.body (got ${probe.parentTag})`);
+  assert.equal(probe.hitInside, true, `${label}: elementFromPoint at receipt center hit ${probe.hitTag} instead of #arenaMsg`);
+  assert.equal(probe.alpha, 1, `${label}: receipt background must be 100% opaque (got ${probe.bg})`);
+  assert(probe.spanHeight <= 24, `${label}: receipt must stay 1 line (spanHeight=${probe.spanHeight})`);
+  return { top: probe.rectTop, height: probe.rectHeight, spanHeight: probe.spanHeight };
+}
+
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--disable-gpu"] });
 try {
   // Seed cards:
@@ -138,7 +174,8 @@ try {
     title: "EN locale record-only check",
     question: "Mark this release note done?",
     options: [
-      { label: "Approve and mark done", wake: "none", onSelect: "done", reversible: true },
+      { label: "Approve and mark done", detail: "auto-done / you: Review summary only / reversible", wake: "none", onSelect: "done", reversible: true },
+      { label: "Acknowledge silently", wake: "none", onSelect: "none", reversible: true },
       { label: "Request edits", wake: "immediate", reversible: true },
     ],
     recommended: 0,
@@ -199,18 +236,20 @@ try {
   await page.locator("#card .opt").nth(0).click();
   assert.equal((await page.locator('[data-testid="card-confirm-btn"] .cc-label').textContent())?.trim(), "完了として記録");
 
-  // Attaching an owner note immediately reverts CTA to standard confirm copy (mirroring server upgrade)
+  // Attaching an owner note immediately reverts CTA to standard confirm copy AND suppresses .opt-wake badges (L2 P2-1)
   await page.locator("#openNoteDock").click();
   await page.locator("#drawer textarea").fill("あとでログも確認して");
   await page.locator("#drawer [data-act='memo'], #drSaveNote, #drawer button", { hasText: /メモとして添える|メモを保存/ }).first().click();
   const ctaWithNote = (await page.locator('[data-testid="card-confirm-btn"] .cc-label').textContent())?.trim();
   assert.equal(ctaWithNote, "この選択で決定", `CTA should revert when note is attached, got ${ctaWithNote}`);
+  assert.equal(await page.locator('[data-testid="opt-wake-badge"]').count(), 0, ".opt-wake badges must be suppressed while note is attached");
 
-  // Clear note -> CTA returns to 完了として記録
+  // Clear note -> CTA returns to 完了として記録 AND .opt-wake badge returns
   await page.locator("#openNoteDock").click();
   await page.locator("#drawer textarea").fill("");
   await page.locator("#drawer [data-act='memo'], #drSaveNote, #drawer button", { hasText: /メモとして添える|メモを保存/ }).first().click();
   assert.equal((await page.locator('[data-testid="card-confirm-btn"] .cc-label').textContent())?.trim(), "完了として記録");
+  assert.equal(await page.locator('[data-testid="opt-wake-badge"]').count(), 1, ".opt-wake badge must return after clearing note");
   // Dismiss any memo notice before measuring baseline #card anchor
   if (await page.locator("#arenaMsg:not([hidden])").count()) {
     await page.locator("#arenaMsg").click();
@@ -224,28 +263,26 @@ try {
   await page.waitForTimeout(450);
   await page.locator("#sendNowBtn").click();
 
-  // Wait for completion receipt and next card
+  // Wait for completion receipt and next card -> verify unoccluded above header.top (no sheet open) + 0px shift!
   await page.locator("#arenaMsg[data-receipt]").waitFor({ state: "visible" });
   const receiptText = (await page.locator("#arenaMsg").textContent())?.trim() ?? "";
   assert.equal(receiptText, "✓ OpsBot #1 完了として記録", `unexpected JA receipt: ${receiptText}`);
   assert(!receiptText.includes("AI 起床なし") && !receiptText.includes("AI起床なし"), "no developer calque in receipt");
+  const unoccluded390 = await assertReceiptUnoccluded(page, "390x844 Dark JA (no sheet)");
 
   // Single-line check (no wrap) + 0px vertical #card anchor shift
   const receiptMetrics = await page.evaluate(() => {
     const msg = document.getElementById("arenaMsg")!;
-    const span = msg.querySelector(".msg-text") as HTMLElement;
     const card = document.getElementById("card")!;
     return {
       msgTop: msg.getBoundingClientRect().top,
-      msgHeight: msg.getBoundingClientRect().height,
       cardTop: card.getBoundingClientRect().top,
       overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      spanHeight: span.getBoundingClientRect().height,
     };
   });
   assert.equal(Math.round(receiptMetrics.cardTop - cardTopBefore), 0, `card vertical shift must be 0px (before=${cardTopBefore}, after=${receiptMetrics.cardTop})`);
   assert.equal(receiptMetrics.overflowX, 0, "0px horizontal overflow");
-  assert(receiptMetrics.spanHeight <= 24, `receipt must stay 1 line (spanHeight=${receiptMetrics.spanHeight})`);
+  assert(unoccluded390.spanHeight <= 24, `receipt must stay 1 line (spanHeight=${unoccluded390.spanHeight})`);
 
   // Open History WHILE receipt is still visible -> receipt y must stay consistent (no jump!)
   await page.locator("#openQueue").click();
@@ -287,13 +324,13 @@ try {
   await page.locator("#historyDetailClose").click();
   await page.waitForSelector("#historyBackdrop[hidden]", { state: "attached" });
 
-  // 2) Card #2 at 412x915 Dark: ASCII `/` directive (`起こさない / あなた: 内容確認のみ / 戻せる`) parsed & stripped + 0px shift!
+  // 2) Card #2 at 412x915 Dark: ASCII `/` directive (`起こさない / あなた: 内容確認のみ / 戻せる`) parsed & stripped + verb CTA + 0px shift + 8-Bit/Terminal unoccluded!
   await page.setViewportSize({ width: 412, height: 915 });
   await page.locator('#card [data-testid="card-title"]', { hasText: "ASCII スラッシュ短縮カード" }).waitFor();
   const cardFaceText = (await page.locator("#card").textContent()) ?? "";
   assert(!cardFaceText.includes("起こさない"), `raw directive leaked onto card face: ${cardFaceText}`);
   assert.equal((await page.locator('[data-testid="opt-wake-badge"]').first().textContent())?.trim(), "記録のみ");
-  assert.equal((await page.locator('[data-testid="card-confirm-btn"] .cc-label').textContent())?.trim(), "記録のみ");
+  assert.equal((await page.locator('[data-testid="card-confirm-btn"] .cc-label').textContent())?.trim(), "記録のみ残す");
   const cardTopBefore412 = await page.locator("#card").evaluate((el) => el.getBoundingClientRect().top);
   await page.locator('[data-testid="card-confirm-btn"]').click();
   await page.waitForSelector("#undoToast:not([hidden]) #sendNowBtn");
@@ -301,10 +338,18 @@ try {
   await page.locator("#sendNowBtn").click();
   await page.locator("#arenaMsg[data-receipt]").waitFor({ state: "visible" });
   assert.equal((await page.locator("#arenaMsg").textContent())?.trim(), "✓ OpsBot #2 記録のみ");
+  await assertReceiptUnoccluded(page, "412x915 Dark JA (no sheet)");
+  for (const design of ["eight", "terminal"] as const) {
+    await page.evaluate((d) => document.documentElement.setAttribute("data-design", d), design);
+    await assertReceiptUnoccluded(page, `412x915 ${design} JA (no sheet)`);
+    assert.equal(await page.locator("#arenaMsg").evaluate((el) => getComputedStyle(el).borderRadius), "0px", `${design} receipt must have 0px corners`);
+  }
+  await page.evaluate(() => document.documentElement.removeAttribute("data-design"));
   const cardTopAfter412 = await page.locator("#card").evaluate((el) => el.getBoundingClientRect().top);
   assert.equal(Math.round(cardTopAfter412 - cardTopBefore412), 0, `412x915 card vertical shift must be 0px (${cardTopBefore412} -> ${cardTopAfter412})`);
-  // Also verify 0px shift on the SAME card when the receipt auto-hides
+  // Also verify 0px shift AND clean reparenting back to #arena when the receipt auto-hides
   await page.waitForSelector("#arenaMsg[hidden]", { state: "attached", timeout: 6000 });
+  assert.equal(await page.locator("#arenaMsg").evaluate((el) => el.parentElement?.id ?? ""), "arena", "hidden receipt must restore back inside #arena");
   const cardTopAfter412Hide = await page.locator("#card").evaluate((el) => el.getBoundingClientRect().top);
   assert.equal(Math.round(cardTopAfter412Hide - cardTopAfter412), 0, `412x915 card shift on receipt hide must be 0px (${cardTopAfter412} -> ${cardTopAfter412Hide})`);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -324,10 +369,16 @@ try {
 
   assert.equal((await enPage.locator('[data-testid="opt-wake-badge"]').first().textContent())?.trim(), "Marks done");
   assert.equal((await enPage.locator('[data-testid="card-confirm-btn"] .cc-label').textContent())?.trim(), "Record as done");
+  // Plain wake:none option keeps chip "Record only" and verb-driven CTA "Save without reply" (L2 P2-2)
+  await enPage.locator("#card .opt").nth(1).click();
+  assert.equal((await enPage.locator('[data-testid="opt-wake-badge"]').nth(1).textContent())?.trim(), "Record only");
+  assert.equal((await enPage.locator('[data-testid="card-confirm-btn"] .cc-label').textContent())?.trim(), "Save without reply");
+  await enPage.locator("#card .opt").nth(0).click();
+  assert.equal((await enPage.locator('[data-testid="card-confirm-btn"] .cc-label').textContent())?.trim(), "Record as done");
   const badgeContrastLight = await measureContrast(enPage, '[data-testid="opt-wake-badge"]');
   assert(badgeContrastLight >= 4.5, `opt-wake light contrast >= 4.5 (got ${badgeContrastLight.toFixed(2)})`);
 
-  // Desktop 1440x900 Light: confirm 0px vertical card shift on EN receipt
+  // Desktop 1440x900 Light: confirm 0px vertical card shift AND unoccluded receipt above header.top!
   await enPage.setViewportSize({ width: 1440, height: 900 });
   const deskCardTopBefore = await enPage.locator("#card").evaluate((el) => el.getBoundingClientRect().top);
   await enPage.locator('[data-testid="card-confirm-btn"]').click();
@@ -338,10 +389,16 @@ try {
   const enReceipt = (await enPage.locator("#arenaMsg").textContent())?.trim() ?? "";
   assert.equal(enReceipt, "✓ Recorded ReleaseBot #3 as done");
   assert(!/[\u3040-\u30ff\u4e00-\u9faf]/.test(enReceipt), `Japanese leaked into EN receipt: ${enReceipt}`);
+  await assertReceiptUnoccluded(enPage, "1440x900 Light EN (no sheet)");
+  for (const design of ["eight", "terminal"] as const) {
+    await enPage.evaluate((d) => document.documentElement.setAttribute("data-design", d), design);
+    await assertReceiptUnoccluded(enPage, `1440x900 ${design} EN (no sheet)`);
+  }
+  await enPage.evaluate(() => document.documentElement.removeAttribute("data-design"));
   const deskCardTopAfter = await enPage.locator("#card").evaluate((el) => el.getBoundingClientRect().top);
   assert.equal(Math.round(deskCardTopAfter - deskCardTopBefore), 0, `desktop card shift must be 0px (${deskCardTopBefore} -> ${deskCardTopAfter})`);
 
-  // EN History pills contain zero Japanese & pass Light WCAG AA contrast
+  // EN History pills & History Detail contain zero Japanese and zero stray fullwidth CJK ／ (L2 P2-3)
   await enPage.setViewportSize({ width: 390, height: 844 });
   await enPage.locator("#openQueue").click();
   await enPage.waitForSelector("#mobileHistory:visible");
@@ -351,10 +408,15 @@ try {
   assert.equal(enHistPill, "Done · Record only");
   const enHistContrast = await measureContrast(enPage, '[data-testid="history-handling-pill"]');
   assert(enHistContrast >= 4.5, `hist-handling light contrast >= 4.5 (got ${enHistContrast.toFixed(2)})`);
+  await enPage.locator(".hist-row-btn").first().click();
+  await enPage.waitForSelector("#historyDetailView:not([hidden]) .hd-opt-item");
+  const enOptDesc = (await enPage.locator("#historyDetailBody .hd-opt-desc").first().textContent())?.trim() ?? "";
+  assert(!enOptDesc.includes("／"), `EN History Detail must not contain fullwidth CJK slash: ${enOptDesc}`);
+  assert(enOptDesc.includes(" / "), `EN History Detail must preserve ASCII ' / ' separator: ${enOptDesc}`);
 
   await enCtx.close();
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join("; ")}`);
-  console.log("PASS u13-phase1.e2e.ts: JA/EN receipts, badges, CTA reversion, ASCII / stripping, History pills, contrast >= 4.5, 0px card shift");
+  console.log("PASS u13-phase1.e2e.ts: JA/EN receipts unoccluded above header.top, badges suppressed on note, verb CTAs, ASCII / preserved, History pills, contrast >= 4.5, 0px card shift");
   await ctx.close();
 } finally {
   await browser.close();

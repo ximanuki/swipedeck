@@ -395,11 +395,21 @@ describe("U13-2: Inbox record_only, ASCII / stripping, safety guards & Orca hone
     expect(parsePlainOption("了解のみ ／ 起こさない")).toMatchObject({ wake: "none" });
     expect(parsePlainOption("Ack only ／ No-wake")).toMatchObject({ wake: "none" });
 
-    // L2 P2-2: ASCII `/` both leading and trailing
+    // L2 P2-2 & R2 P2-3: ASCII `/` both leading and trailing preserve ASCII " / " (zero stray fullwidth ／)
     const leadingAscii = "起こさない / あなた: 内容を確認するだけ / 戻せる";
     expect(parsePlainOption(leadingAscii)).toMatchObject({ wake: "none", youDo: "内容を確認するだけ", reversible: "yes" });
-    expect(stripControlDirectives(leadingAscii)).toBe("あなた: 内容を確認するだけ ／ 戻せる");
+    expect(stripControlDirectives(leadingAscii)).toBe("あなた: 内容を確認するだけ / 戻せる");
     expect(stripControlDirectives(leadingAscii)).not.toContain("起こさない");
+    expect(stripControlDirectives(leadingAscii)).not.toContain("／");
+
+    const enAscii = "auto-done / you: Review summary only / agent: Archives to history / reversible";
+    expect(parsePlainOption(enAscii)).toMatchObject({ wake: "none", onSelect: "done", youDo: "Review summary only", botDoes: "Archives to history", reversible: "yes" });
+    expect(stripControlDirectives(enAscii)).toBe("you: Review summary only / agent: Archives to history / reversible");
+    expect(stripControlDirectives(enAscii)).not.toContain("／");
+
+    // Fullwidth ／ input preserves fullwidth " ／ "
+    const fullwidthJa = "起こさない ／ あなた: 内容確認のみ ／ 戻せる";
+    expect(stripControlDirectives(fullwidthJa)).toBe("あなた: 内容確認のみ ／ 戻せる");
 
     const trailingAscii = "確認済みとして閉じる / auto-done";
     expect(parsePlainOption(trailingAscii)).toMatchObject({ wake: "none", onSelect: "done", effect: "確認済みとして閉じる" });

@@ -238,7 +238,8 @@ export function stripControlDirectives(detail: string | undefined): string {
   if (!raw) return "";
   const segs = detailSegments(raw);
   if (!segs.some((s) => CONTROL_DIRECTIVE_SEG.test(s))) return raw;
-  return segs.filter((s) => !CONTROL_DIRECTIVE_SEG.test(s)).join(" ／ ");
+  const sep = !raw.includes("／") && /\s\/\s/.test(raw) ? " / " : " ／ ";
+  return segs.filter((s) => !CONTROL_DIRECTIVE_SEG.test(s)).join(sep);
 }
 
 /**

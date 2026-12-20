@@ -872,8 +872,8 @@ function isRecordOnlyCard(card: Card): boolean {
   return card.id.startsWith("inbox:");
 }
 
-function optionWakeBadge(card: Card, c: ChoiceOption): HTMLElement | null {
-  if (!isRecordOnlyCard(card) || c.wake !== "none") return null;
+function optionWakeBadge(card: Card, ui: CardUi, c: ChoiceOption): HTMLElement | null {
+  if (!isRecordOnlyCard(card) || c.wake !== "none" || ui.note.trim().length > 0) return null;
   const badge = el("span", "opt-wake", t(c.onSelect === "done" ? "card.wakeDone" : "card.wakeRecordOnly"));
   badge.setAttribute("data-testid", "opt-wake-badge");
   return badge;
@@ -924,7 +924,7 @@ function recordOnlyConfirmPreview(card: Card, ui: CardUi): "done" | "only" | nul
   return chosen.every((c) => c.onSelect === "done") ? "done" : "only";
 }
 
-function optionHead(card: Card, item: OptionItem, selected: boolean): HTMLElement {
+function optionHead(card: Card, ui: CardUi, item: OptionItem, selected: boolean): HTMLElement {
   const c = item.choice;
   const head = el("div", "opt-head");
   const left = el("div", "opt-head-l");
@@ -940,7 +940,7 @@ function optionHead(card: Card, item: OptionItem, selected: boolean): HTMLElemen
   }
   const right = el("div", "opt-head-r");
   if (c.recommended) right.appendChild(el("span", "opt-rec", t("card.recommended")));
-  const wakeBadge = optionWakeBadge(card, c);
+  const wakeBadge = optionWakeBadge(card, ui, c);
   if (wakeBadge) right.appendChild(wakeBadge);
   const rev = reversibleText(c.plain);
   if (rev) {
@@ -1074,7 +1074,7 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     }
     const right = el("div", "opt-head-r");
     if (showRec) right.appendChild(el("span", "opt-rec", t("card.recommended")));
-    const wakeBadge = optionWakeBadge(card, c);
+    const wakeBadge = optionWakeBadge(card, ui, c);
     if (wakeBadge) right.appendChild(wakeBadge);
     const rev = reversibleText(c.plain);
     if (rev) {
@@ -1144,7 +1144,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
     btn.setAttribute("aria-selected", String(selected));
     btn.setAttribute("data-testid", item.dir ? `opt-${item.dir}` : `opt-more-${item.moreIndex}`);
     btn.setAttribute("aria-label", `${item.num} ${item.choice.label}${item.choice.recommended ? ` (${t("card.recommended")})` : ""}${needsHold(item.choice) ? ` (${t("common.reversible.no")})` : ""}`);
-    btn.appendChild(optionHead(card, item, selected));
+    btn.appendChild(optionHead(card, ui, item, selected));
     if (item.dir) btn.setAttribute("aria-label", t("drag." + item.dir) + " " + btn.getAttribute("aria-label"));
     if (compare) {
       const key = btn.querySelector(".opt-ar, .opt-more");
