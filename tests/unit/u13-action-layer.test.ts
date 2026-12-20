@@ -244,6 +244,20 @@ describe("untrusted input", () => {
 });
 
 describe("server-only preset registry", () => {
+  test("a parameterless preset can omit paramsSchema without accepting placeholders or input keys", async () => {
+    const { paramsSchema: _schema, ...fixed } = config;
+    const action = { id: "preset_runbook", presetId: fixed.id } as const;
+    writePreset({ ...fixed, argsTemplate: ["--report"] });
+    expect(await run(action)).toMatchObject({ handling: "action_executed", wakeTriggered: false });
+    expect(calls.splice(0)).toEqual([[fixed.command, "--report", "30000"]]);
+    expect((await run(preset)).actionOutcome.reasonCode).toBe("params_invalid");
+    writePreset(fixed); // The template still refers to {{target}}.
+    expect((await run(action)).actionOutcome.reasonCode).toBe("preset_invalid");
+    writePreset({ ...fixed, argsTemplate: [], paramsSchema: null });
+    expect((await run(action)).actionOutcome.reasonCode).toBe("preset_invalid");
+    expect(calls).toEqual([]);
+  });
+
   test("requires explicit hold when irreversible, interpolates individual arguments and caps duration", async () => {
     writePreset({ ...config, irreversible: true });
     const h = harness();
@@ -296,6 +310,50 @@ describe("server-only preset registry", () => {
 });
 
 describe("escalation and exactly-once settlement", () => {
+  test("a note on a normal choice does not attribute an escalation to its sibling", async () => {
+    const h = harness();
+    const payload = await h.ask();
+    const ordinary = await h.decide({ ...payload, direction: "left", note: "Review first" });
+    expect(ordinary.status).toBe(200);
+    expect(ordinary.json.handling).toBe("action_required");
+    expect(ordinary.json).not.toHaveProperty("actionOutcome");
+    const saved = h.app.inbox!.get(payload.cardId.slice(6))!.resolution!;
+    expect(saved.answers?.[0]?.label).toBe("Review");
+    expect(saved.note).toBe("Review first");
+    expect(saved).not.toHaveProperty("actionOutcome");
+    expect(h.app.metrics.summarize({ window: "all" }).actions.totalAttempted).toBe(0);
+    const selected = await h.decide({ ...await h.ask(), answers: [{ q: 0, options: [1, 0] }], note: "Review both" });
+    expect(selected.json.actionOutcome).toMatchObject({ actionId: "item_done", reasonCode: "escalated_note" });
+    expect(calls).toEqual([]);
+  });
+
+  test("loading edited inbox options strips invalid actions and preserves valid siblings", async () => {
+    const h = harness();
+    const payload = await h.ask(done, { options: [
+      { label: "Bad command", action: done }, { label: "Bad ID", action: done },
+      { label: "Missing version", action: done }, { label: "Good", action: done },
+    ] });
+    const file = join(dir, "inbox.json");
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    const options = data.asks[0].questions[0].options;
+    options[0].action.command = secret;
+    options[1].action.id = "unknown";
+    delete options[2].action.expectedVersion;
+    writeFileSync(file, JSON.stringify(data));
+    const restarted = harness();
+    const reply = await restarted.request("/api/inbox/asks/" + payload.cardId.slice(6));
+    expect(reply.status).toBe(200);
+    expect(reply.text).not.toContain(secret);
+    expect(reply.json.ask.questions[0].options).toEqual([
+      { label: "Bad command" }, { label: "Bad ID" }, { label: "Missing version" }, { label: "Good", action: done },
+    ]);
+    const card = restarted.app.inbox!.pendingCards()[0]!;
+    expect(card.choices.right?.action).toBeUndefined();
+    expect(card.choices.down?.action).toEqual({ id: "item_done" });
+    expect((await restarted.decide(payload)).json).not.toHaveProperty("actionOutcome");
+    expect(calls).toEqual([]);
+  });
+
   test("all owner overrides skip every runner, including per-step answers and mixed sequences", async () => {
     const h = harness();
     const check = async (payload: object, reason: string, route = "/api/decide") => {

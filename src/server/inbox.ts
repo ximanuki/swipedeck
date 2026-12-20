@@ -11,7 +11,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { cleanActionOutcome, validateAskKeys } from "./action-input";
+import { cleanActionOutcome, validateAction, validateAskKeys } from "./action-input";
 import { escalate, executeAction, runBounded, type ActionResult, type ActionRunners } from "./actions";
 import type { ActionOutcome, WhitelistedAction } from "../shared/types";
 import { optionAction, stripControlDirectives, clipCode, CODE_BLOCKS_MAX, CODE_LABEL_MAX, CODE_LANG_RE, composeDetail, hasStructuredFields, normalizeReversible, parseLayers, parsePlainOption, plainForOption, type RawAsk, type RawAskOption, type RawAskQuestion } from "./ask";
@@ -1066,6 +1066,14 @@ export function buildInboxCard(rec: StoredAsk, register: InboxRegister): { card:
 // GenericInbox
 // ---------------------------------------------------------------------------
 
+/** Preserve the original option index and label even if a stored binding is corrupt. */
+function sanitizeLoadedOption(o: RawAskOption): RawAskOption {
+  if (o?.action === undefined) return o;
+  const { action, ...option } = o;
+  try { return { ...option, action: validateAction(action, true) }; }
+  catch { return option; }
+}
+
 /** API view of one option: label, detail (composed from the structured fields when omitted) and the fields. */
 function optionView(o: RawAskOption): InboxOptionView {
   const out: InboxOptionView = { label: String(o.label ?? "") };
@@ -1419,8 +1427,10 @@ export class GenericInbox {
         // `multi` survives only as `true` (never trust the file more than a request).
         questions: Array.isArray(rec.questions)
           ? rec.questions.slice(0, INBOX_QUESTIONS_MAX).map((q) => {
-              if (!q || typeof q !== "object" || !("multi" in q) || q.multi === true) return q;
-              const { multi: _drop, ...rest } = q;
+              if (!q || typeof q !== "object") return q;
+              const { multi, ...rest } = q;
+              if (Array.isArray(q.options)) rest.options = q.options.map(sanitizeLoadedOption);
+              if (multi === true) return { ...rest, multi };
               return rest;
             })
           : [],

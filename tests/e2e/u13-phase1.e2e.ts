@@ -43,7 +43,7 @@ const { app, server } = startServer({
   metricsPath: join(tmp, "metrics-events.jsonl"),
   questionGateEnabled: false,
   chatReadStatePath: null,
-  lexiconPath: null,
+  lexiconPath: join(tmp, "lexicon.md"),
   demoShareEnabled: false,
   publicUrl: null,
   allowedHosts: buildAllowedHosts(""),

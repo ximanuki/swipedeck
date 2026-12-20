@@ -327,29 +327,25 @@ export function selectedOptionFor(card: Card, ui: CardUi): OptionItem | null {
 
 export type ConfirmMode = "next" | "review-hold" | "direct-hold" | "tap" | "multi-empty";
 
+/** Preview and submission must check the same individual choices, including earlier multi picks. */
+export function answerHoldState(card: Card, picks: readonly AnswerPick[], note: string) {
+  const handoff = !!note.trim() || picks.length > 1 || picks.some(p => isMultiPick(p) && p.options.length !== 1);
+  const hardPicks = picks.filter(p => (isMultiPick(p) ? multiSetOf(card, p) ?? [] : [choiceForPick(card, p)])
+    .some(c => needsAnswerHold(c, handoff)));
+  return { required: hardPicks.length > 0, earlier: hardPicks.some(p => p !== picks.at(-1)) };
+}
+
 /** Determines how the primary confirm trigger behaves for the active card/step. */
 export function confirmModeFor(card: Card, ui: CardUi): ConfirmMode {
-  if (selectedCommentPick(card, ui)) {
-    if (ui.step < card.questions.length - 1) return "next";
-    const earlierHard = ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    return earlierHard ? "review-hold" : "tap";
-  }
-  if (multiActive(card, ui, ui.step)) {
-    const set = checkedChoices(card, ui, ui.step);
-    if (!set.length) return "multi-empty";
-    if (isSequence(card) && ui.step < card.questions.length - 1) return "next";
-    const earlierHard = isSequence(card) && ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    // A checked irreversible option is listed with the whole set on the 押さえて確定 sheet.
-    return earlierHard || set.some(needsHold) ? "review-hold" : "tap";
-  }
-  const sel = selectedOptionFor(card, ui);
-  if (!sel) return "tap";
-  if (isSequence(card)) {
-    if (ui.step < card.questions.length - 1) return "next";
-    const earlierHard = ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    if (earlierHard) return "review-hold";
-  }
-  return needsAnswerHold(sel.choice, !previewAllowed(card, ui)) ? "direct-hold" : "tap";
+  const comment = selectedCommentPick(card, ui);
+  const multi = !comment && multiActive(card, ui, ui.step);
+  const pick = comment ?? (multi ? multiPickOf(card, ui, ui.step) : selectedOptionFor(card, ui)?.pick);
+  if (!pick) return multi ? "multi-empty" : "tap";
+  if (ui.step < card.questions.length - 1) return "next";
+  const prior = ui.picks.slice(0, ui.step).filter((p): p is AnswerPick => !!p);
+  const hold = answerHoldState(card, [...prior, pick], ui.note);
+  if (!hold.required) return "tap";
+  return multi || hold.earlier ? "review-hold" : "direct-hold";
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -893,11 +889,13 @@ function optionWakeBadge(card: Card, ui: CardUi, c: ChoiceOption): HTMLElement |
 function previewAllowed(card: Card, ui: CardUi): boolean {
   if (ui.note.trim() || ui.composingReply || multiActive(card, ui, ui.step) || selectedCommentPick(card, ui)) return false;
   if (!isSequence(card)) return true;
-  if (ui.picks.some(p => isCommentPick(p) || (isMultiPick(p) && p.options.length !== 1))) return false;
+  // The active selection can already have replaced its saved comment without advancing the step.
+  const otherPicks = ui.picks.filter((_, i) => i !== ui.step);
+  if (otherPicks.some(p => isCommentPick(p) || (isMultiPick(p) && p.options.length !== 1))) return false;
   const sets = card.questions.map((_, index) => replyOptionsOf(card, index));
   if (!sets.some(set => set.some(c => c.action))) return true;
   return sets.every(set => set.some(c => c.action) && set.every(c => !c.action || c.action.id === "record_only")) &&
-    ui.picks.every(p => !p || choiceForPick(card, p)?.action?.id === "record_only");
+    otherPicks.every(p => !p || choiceForPick(card, p)?.action?.id === "record_only");
 }
 
 /**

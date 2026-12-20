@@ -50,17 +50,16 @@ function hasAttachments(v: unknown): boolean {
 
 /** Pure decision gate. No preflight, config reads or subprocesses before every veto has passed. */
 export function planAction(card: Card, answers: ResolvedAnswer[], p: DecisionPayload, hasFiles: boolean): ActionResult | WhitelistedAction | undefined {
-  const ids = cardActions(card);
-  if (!ids.length) return;
   const choices = answers.flatMap(a => a.multi ?? [a.choice]);
-  const actionId = choices.find(c => c.action)?.action?.id ?? ids[0]!;
+  const actionId = choices.find(c => c.action)?.action?.id;
+  if (!actionId) return;
   const veto = (reason: Escalation) => escalate(card, reason, actionId);
   if (hasFiles || hasAttachments(p) || p.answers?.some(hasAttachments)) return veto("escalated_attachment");
   if (p.note?.trim()) return veto("escalated_note");
   if (answers.some(a => a.comment !== undefined) || Object.hasOwn(p, "comment")) return veto("escalated_comment");
   if (Object.hasOwn(p, "clarify")) return veto("escalated_clarify");
   if (answers.some(a => a.multi && a.multi.length !== 1)) return veto("escalated_multi");
-  if (card.questions.length > 1 && (ids.some(id => id !== "record_only") ||
+  if (card.questions.length > 1 && (cardActions(card).some(id => id !== "record_only") ||
       choices.some(c => c.action?.id !== "record_only"))) return veto("escalated_multi");
   const action = choices[0] && bindings.get(choices[0]);
   if (action?.id === "record_only") {

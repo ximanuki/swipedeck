@@ -61,7 +61,7 @@ const text = (v: unknown): v is string => typeof v === "string" && !CONTROL.test
 
 function parsePreset(v: unknown): Preset {
   if (!object(v) || !only(v, ["id", "label", "irreversible", "timeoutMs", "command", "argsTemplate", "paramsSchema", "preflight"])) invalid();
-  const { label, irreversible, timeoutMs, command, argsTemplate, paramsSchema } = v;
+  const { label, irreversible, timeoutMs, command, argsTemplate, paramsSchema = {} } = v;
   if (!object(label) || !only(label, ["ja", "en"]) || !text(label.ja) || !text(label.en) ||
       (irreversible !== undefined && typeof irreversible !== "boolean") || !positive(timeoutMs) ||
       !text(command) || (!isAbsolute(command) && !["orca", "gh"].includes(command)) || unsafeProgram.test(basename(command)) ||

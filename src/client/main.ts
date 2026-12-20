@@ -7,13 +7,13 @@ import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload,
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
 import type { ChatAttachment } from "../shared/agent-chat";
-import { choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsAnswerHold } from "../shared/answer";
+import { choiceForPick, isCommentPick, isMultiPick, multiSetOf } from "../shared/answer";
 import type {} from "./skin-init";
 import { actionReceipt } from "./action-copy";
 import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
 import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
-import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
+import { LANDSCAPE_QUERY, activeChoices, answerHoldState, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
 import {
   NOTIFY_CONFIRM_DELAY_MS,
@@ -1442,17 +1442,14 @@ function pickAnswer(card: Card, pick: AnswerPick, flyDir: Direction, inFs: boole
 }
 
 function finalize(card: Card, picks: AnswerPick[], flyDir: Direction, inFs: boolean, alreadyHeld = false): void {
-  const handoff = !!uiOf(card).note.trim() || picks.length > 1 || picks.some(p => isMultiPick(p) && p.options.length !== 1);
-  const hardPicks = picks.filter(p => (isMultiPick(p) ? multiSetOf(card, p) ?? [] : [choiceForPick(card, p)])
-    .some(c => needsAnswerHold(c, handoff)));
-  const hasEarlierHard = hardPicks.some(p => p !== picks.at(-1));
-  if (hardPicks.length > 0 && (!alreadyHeld || hasEarlierHard)) {
+  const hold = answerHoldState(card, picks, uiOf(card).note);
+  if (hold.required && (!alreadyHeld || hold.earlier)) {
     dragUi.snapBack(inFs, false);
     if (inFs) fs.close();
     openHold(card, picks, flyDir);
     return;
   }
-  deliver(card, picks, flyDir, inFs, hardPicks.length > 0 && alreadyHeld);
+  deliver(card, picks, flyDir, inFs, hold.required && alreadyHeld);
 }
 
 function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean, held: boolean): void {

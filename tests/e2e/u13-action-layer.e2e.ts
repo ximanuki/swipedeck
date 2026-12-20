@@ -58,14 +58,17 @@ const button = '#card [data-testid="card-confirm-btn"]';
 const cta = button + " .cc-label";
 const receipt = "#arenaMsg[data-receipt]";
 const raw = /item_done|action:|gh_pr_merge|preset_runbook|wake:none|AI起床なし|version_mismatch|fallback_preflight/;
-async function seed(title: string, action: WhitelistedAction = done) {
+async function postAsk(title: string, body: object) {
   const res = await fetch(origin + "/api/inbox/asks", {
     method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-    body: JSON.stringify({ title, question: "Is the work ready?", agent: "Studio", recommended: 0,
-      options: [{ label: "Approve", action }, { label: "Keep a record", detail: "Effect: Log / action:record_only ／ Reversible" }] }),
+    body: JSON.stringify({ title, agent: "Studio", ...body }),
   });
   assert.equal(res.status, 201);
   return (await res.json() as { id: string }).id;
+}
+async function seed(title: string, action: WhitelistedAction = done) {
+  return postAsk(title, { question: "Is the work ready?", recommended: 0,
+    options: [{ label: "Approve", action }, { label: "Keep a record", detail: "Effect: Log / action:record_only ／ Reversible" }] });
 }
 async function checkPage(page: Page) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, "horizontal overflow");
@@ -154,16 +157,84 @@ async function verifyHistory(page: Page, desktop: boolean, ja: boolean) {
 const success = (ja: boolean) => ja ? "✓ 完了にしました" : "✓ Marked complete";
 const fallback = (ja: boolean) => ja ? "前提が変わったため AI へ引き継ぎました" : "Conditions changed — handed off to AI";
 
+async function checkAnswerChanges(page: Page, ja: boolean) {
+  const initial = calls().length;
+  const options = [{ label: "Merge", action: merge }, { label: "Review" }];
+  const record = { prompt: "Log this?", options: [{ label: "Save", action: { id: "record_only" } }, { label: "Discuss" }] };
+  const multi = await postAsk("Both options", { question: "Select options", multi: true, options });
+  const sequence = await postAsk("Two decisions", { questions: [{ prompt: "Ready?", options }, record] });
+  const edited = await postAsk("Change answer", { questions: [record, { ...record, prompt: "Keep this too?" }] });
+  const badges = page.locator('#card [data-testid="opt-wake-badge"]');
+  const confirm = page.locator(button);
+  async function submit(id: string, label: string) {
+    assert.equal(await confirm.getAttribute("data-confirm-mode"), "tap", label);
+    assert.equal(await page.locator(cta).textContent(), label);
+    await confirm.click();
+    await page.waitForSelector("#undoToast:not([hidden]), #holdBackdrop:not([hidden])");
+    assert.equal(await page.isVisible("#holdBackdrop"), false, "handoff unexpectedly opened a hold sheet");
+    await page.click("#sendNowBtn");
+    await page.locator(receipt).click();
+    const result = app.inbox!.get(id)!.resolution!;
+    assert.equal(result.wakeTriggered, id !== edited);
+    if (id === edited) assert.equal(result.handling, "record_only");
+    else assert.equal(result.actionOutcome?.reasonCode, "escalated_multi");
+    assert.equal(calls().length, initial);
+    await checkPage(page);
+  }
+
+  await page.goto(origin + "/?mode=dark", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("body[data-ready]");
+  await waitForTitle(page, "Both options");
+  await page.click('[data-testid="opt-check-0"]');
+  assert.equal(await confirm.getAttribute("data-confirm-mode"), "review-hold", "one merge still needs a hold");
+  await page.click('[data-testid="opt-check-1"]');
+  assert.equal(await page.locator('#card [aria-checked="true"]').count(), 2);
+  assert.equal(await badges.count(), 0);
+  await submit(multi, ja ? "2件で決定" : "Confirm 2");
+
+  await waitForTitle(page, "Two decisions");
+  assert.equal(await confirm.getAttribute("data-confirm-mode"), "next");
+  await confirm.click();
+  await page.waitForSelector('#card [data-act="back"]');
+  await submit(sequence, ja ? "この選択で決定" : "Choose this option");
+
+  await waitForTitle(page, "Change answer");
+  assert.equal(await badges.count(), 1);
+  await page.click('[data-testid="opt-comment"]');
+  await page.fill("#commentInput", "Replace this");
+  await page.click("#commentSend");
+  await page.waitForSelector('#card [data-act="back"]');
+  assert.equal(await badges.count(), 0, "another step still has a saved comment");
+  await page.click('#card [data-act="back"]');
+  await page.waitForSelector('[data-testid="opt-comment"][aria-selected="true"]');
+  assert.equal(await badges.count(), 0);
+  await page.click('#card [data-act="select-opt"][data-dir="right"]');
+  assert.deepEqual(await badges.allTextContents(), [ja ? "記録のみ" : "Record only"]);
+  await confirm.click();
+  await page.waitForSelector('#card [data-act="back"]');
+  await submit(edited, ja ? "回答を記録" : "Save answer");
+  console.log("PASS", ja ? "ja" : "en", "multi and sequence CTA/hold parity, record badge restored after replacing comment");
+}
+
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--disable-gpu"] });
+async function mobilePage(locale: string) {
+  const page = await browser.newPage({ locale, viewport: { width: 390, height: 844 }, reducedMotion: "reduce", serviceWorkers: "block" });
+  page.setDefaultTimeout(10_000);
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  await page.addInitScript(lang => localStorage.setItem("swipedeck.lang", lang), locale);
+  return page;
+}
 try {
+  for (const locale of ["ja", "en"]) {
+    const page = await mobilePage(locale);
+    await checkAnswerChanges(page, locale === "ja");
+    await page.close();
+  }
   // Cover owner context vetoes and the irreversible confirmation path with real upload and hold gestures.
   for (const locale of ["ja", "en"]) {
     const ja = locale === "ja";
-    const page = await browser.newPage({ locale, viewport: { width: 390, height: 844 }, reducedMotion: "reduce", serviceWorkers: "block" });
-    page.setDefaultTimeout(10_000);
-    page.on("pageerror", e => errors.push(e.message));
-    page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
-    await page.addInitScript(lang => localStorage.setItem("swipedeck.lang", lang), locale);
+    const page = await mobilePage(locale);
     const ids = new Map<string, string>();
     for (const type of ["note", "attachment", "clarify", "merge", "tail", "last"]) ids.set(type, await seed(type, type === "merge" ? merge : done));
     const initial = calls().length;
