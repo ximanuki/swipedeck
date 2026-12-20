@@ -732,6 +732,18 @@ function runSkinInit(opts: { storage?: Record<string, string>; search?: string; 
 }
 
 describe("skin-init.js (generated from src/client/skin-init.ts), legacy migration, SW content-hash upgrade safety, PWA manifest/icons & sequence confirmModeFor", () => {
+  test("lite is opt-in, persists across palette changes and rejects non-boolean storage", () => {
+    const { api, store, attrs } = runSkinInit({ storage: { [PREFS_STORAGE_KEY]: '{"lite":"true"}' } });
+    expect(attrs.get("data-lite")).toBe("false");
+    api.set({ lite: true });
+    api.set({ mode: "light" });
+    const restored = runSkinInit({ storage: Object.fromEntries(store) });
+    expect(restored.attrs.get("data-lite")).toBe("true");
+    restored.api.set({ lite: false });
+    expect(restored.attrs.get("data-lite")).toBe("false");
+    expect(restored.api.get().mode).toBe("light");
+  });
+
   test("is bundled from src/client/skin-init.ts (IIFE) and its lists + defaults match src/shared/themes.ts 100%", () => {
     const src = readFileSync(join(ROOT, "src/client/skin-init.ts"), "utf8");
     const build = readFileSync(join(ROOT, "scripts/build.ts"), "utf8");

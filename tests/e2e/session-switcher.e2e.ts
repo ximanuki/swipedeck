@@ -810,7 +810,7 @@ try {
     await page.waitForTimeout(waitToMidPoll);
     const pollsBeforeHold = threadReqCount;
 
-    await page.evaluate((targetKey) => {
+    const startHold = () => page.evaluate((targetKey) => {
       const list = document.getElementById("agentSessionList")!;
       const row = list.querySelector<HTMLButtonElement>(`.cs-row[data-channel-key="${targetKey}"]`)!;
       (window as unknown as { __origHoldRow?: HTMLButtonElement }).__origHoldRow = row;
@@ -829,6 +829,7 @@ try {
       );
     }, KEY.unreadA);
 
+    await startHold();
     // Wait for the 3s poll to land mid-hold AND for the 420ms long-press timer to fire
     await page.waitForSelector('[data-testid="session-title-popover"]', { timeout: 3000 });
     assert.ok(threadReqCount > pollsBeforeHold, "background 3s poll must have fired during long-press");
@@ -856,15 +857,22 @@ try {
     const stillOpenAfterEarlyDimClick = await page.evaluate(() => {
       const dim = document.querySelector<HTMLElement>('[data-testid="session-title-dim"]')!;
       dim.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-      dim.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
       return Boolean(document.querySelector('[data-testid="session-title-popover"]'));
     });
     assert.equal(stillOpenAfterEarlyDimClick, true, "P1-2: synthetic click on .cs-dim within 700ms must not close popover");
 
-    // Release touch pointer and verify `.cs-dim` click DOES close after 700ms guard expires
-    await page.evaluate(() => {
+    const releaseHold = () => page.evaluate(() => {
       window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", isPrimary: true, pointerId: 11 }));
     });
+    await releaseHold();
+    // Zero-detail activation (keyboard / assistive tech) bypasses the touch ghost-click guard.
+    await page.locator('[data-testid="session-title-dim"]').dispatchEvent("click", { detail: 0 });
+    assert.equal(await page.locator('[data-testid="session-title-popover"]').count(), 0, "non-pointer activation must dismiss immediately");
+
+    // Start a fresh guard and check a later click after it expires.
+    await startHold();
+    await page.waitForSelector('[data-testid="session-title-popover"]');
+    await releaseHold();
     await page.waitForTimeout(760);
     await page.locator('[data-testid="session-title-dim"]').click({ position: { x: 10, y: 10 } });
     assert.equal(await page.locator('[data-testid="session-title-popover"]').count(), 0, "P1-2: .cs-dim click after 700ms must close popover");

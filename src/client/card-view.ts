@@ -36,6 +36,7 @@ export interface CardUi {
   codeOpen?: Record<number, boolean>;
   termsOpen?: boolean;
   evidenceOpen?: boolean;
+  liteExpanded?: boolean;
   /** Ask event id the step / picks / selections belong to (a newer ask on the same card resets them). */
   askEventId?: string;
   /**
@@ -82,6 +83,7 @@ export function reconcileAskRound(ui: CardUi, card: Pick<Card, "eventId">): bool
   ui.answerAttachments = [];
   ui.termsOpen = undefined;
   ui.evidenceOpen = false;
+  ui.liteExpanded = false;
   ui.codeOpen = {};
   ui.multiOn = [];
   ui.checked = [];
@@ -1049,8 +1051,28 @@ function appendImpact(btn: HTMLElement, c: ChoiceOption, tabled: boolean): void 
   btn.setAttribute("aria-label", btn.getAttribute("aria-label") + " " + impact);
 }
 
+/** Lite keeps the reason on every irreversible row, even before a selection. */
+function appendOptionDetails(btn: HTMLElement, choice: ChoiceOption, tabled: boolean, active: boolean, lite: boolean): void {
+  if (active || lite) {
+    const lines = plainLines(choice, tabled);
+    if (lines.length) {
+      const details = el("div", "opt-details");
+      details.append(...lines);
+      btn.appendChild(details);
+    }
+    const why = whyNote(choice);
+    if (why) {
+      btn.appendChild(why);
+      if (lite) btn.setAttribute("aria-label", btn.getAttribute("aria-label") + " " + why.textContent);
+    }
+  } else {
+    const summary = compactSummaryText(choice, tabled);
+    if (summary) btn.appendChild(el("p", "opt-compact", summary));
+  }
+}
+
 /** Multi-select rows: check boxes (no swipe arrows), any number checked, the focused row shows its details. */
-function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
+function multiOptionList(card: Card, ui: CardUi, compact: boolean, lite: boolean): HTMLElement {
   const rows = multiRowsOf(card, ui.step);
   const checked = new Set(checkedOf(card, ui, ui.step));
   const focus = ui.focus?.[ui.step];
@@ -1112,21 +1134,9 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     if (compare) {
       const box = btn.querySelector(".opt-check");
       if (box) btn.prepend(box);
-      appendImpact(btn, c, tabled);
+      if (!lite) appendImpact(btn, c, tabled);
     }
-    if (focused) {
-      const lines = plainLines(c, tabled);
-      if (lines.length) {
-        const details = el("div", "opt-details");
-        details.append(...lines);
-        btn.appendChild(details);
-      }
-      const why = whyNote(c);
-      if (why) btn.appendChild(why);
-    } else {
-      const summary = compactSummaryText(c, tabled);
-      if (summary) btn.appendChild(el("p", "opt-compact", summary));
-    }
+    appendOptionDetails(btn, c, tabled, focused, lite);
     li.appendChild(btn);
     ol.appendChild(li);
   });
@@ -1135,8 +1145,8 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
 }
 
 /** Layer 2 for the question on screen: selectable option rows (arrow + mono index 01-04). */
-function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
-  if (multiActive(card, ui, ui.step)) return multiOptionList(card, ui, compact);
+function optionList(card: Card, ui: CardUi, compact: boolean, lite: boolean): HTMLElement {
+  if (multiActive(card, ui, ui.step)) return multiOptionList(card, ui, compact, lite);
   const items = listStepOptions(card, ui.step);
   const active = selectedOptionFor(card, ui);
   const ol = el("ol", `opts${compact ? " compact" : ""}`);
@@ -1167,7 +1177,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
     if (compare) {
       const key = btn.querySelector(".opt-ar, .opt-more");
       if (key) btn.prepend(key);
-      appendImpact(btn, item.choice, tabled);
+      if (!lite) appendImpact(btn, item.choice, tabled);
     }
 
     const copy = item.choice.replyIndex==null ? undefined : card.erabo?.options[item.choice.replyIndex];
@@ -1177,20 +1187,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
       btn.append(subtitle);
       btn.setAttribute("aria-label",btn.getAttribute("aria-label")+"　"+subtitle.textContent);
     }
-    if (selected) {
-      const lines = plainLines(item.choice, tabled);
-      if (lines.length) {
-        const details = el("div", "opt-details");
-        details.append(...lines);
-        btn.appendChild(details);
-      }
-      const why = whyNote(item.choice);
-      if (why) btn.appendChild(why);
-    } else {
-      const summary = compactSummaryText(item.choice, tabled);
-      if (summary) btn.appendChild(el("p", "opt-compact", summary));
-    }
-
+    appendOptionDetails(btn, item.choice, tabled, selected, lite);
     li.appendChild(btn);
     ol.appendChild(li);
   }
@@ -1767,6 +1764,7 @@ export function renderCardContent(
     scroll.appendChild(mediaBlock);
   }
 
+  const lite = document.documentElement?.dataset?.lite === "true";
   const overview = layerOne(card, false, ui);
   scroll.appendChild(overview);
   (card.layers.codeBlocks ?? []).forEach((block, idx) => {
@@ -1801,10 +1799,31 @@ export function renderCardContent(
   }
   scroll.appendChild(tools);
   if (card.erabo?.options.some(item=>item.summary!==item.source)) scroll.append(explanationMode(card,ui));
-  const choices = optionList(card, ui, compact);
+  const choices = optionList(card, ui, compact, lite);
   if (card.erabo) choices.classList.add("erabo-choices");
   if (card.erabo?.questionId === "owner-decision") choices.classList.add("desk-choices");
   scroll.appendChild(choices);
+
+  // Fold only supporting copy. The risk band, deadline, locks, reasons and
+  // confirm control stay outside this list, including during a card handoff.
+  if (lite) {
+    // An explicit-choice brief can use reassurance for its risk note.
+    const context = card.erabo?.requireExplicit ? ".l1-row.stopped" : ".l1-row";
+    const details = scroll.querySelectorAll(context + ", .card-links, .cmp, .opt-details, .erabo-copy, .erabo-mode");
+    if (details.length) {
+      const expanded = !!ui.liteExpanded;
+      const label = t(expanded ? "card.hideDetails" : "card.showDetails");
+      const toggle = tapButton("lite-details", "lite-details", label, label, "lite-details");
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.appendChild(icon("down"));
+      const first = overview.querySelector(context + ", .context-bar, .l1-terms");
+      overview.insertBefore(toggle, first);
+      if (!expanded) {
+        for (const detail of details) detail.remove();
+        overview.querySelector(".context-bar:empty")?.remove();
+      }
+    }
+  }
   // Compact review mode keeps the consequence of a selection next to the
   // confirm key. No answer is generated when evidence is opened or closed.
   if (document.documentElement?.hasAttribute?.("data-design") && !compact && !isSequence(card) && !multiActive(card, ui, ui.step)) {
@@ -1815,7 +1834,7 @@ export function renderCardContent(
     extra.id = "askEvidence";
     const kinds: string[] = [];
     if (card.layers.terms.length) kinds.push(t("card.terms") + " " + card.layers.terms.length);
-    const small = typeof matchMedia === "function" && matchMedia("(max-height: 650px) and (max-width: 899px)").matches;
+    const small = !lite && typeof matchMedia === "function" && matchMedia("(max-height: 650px) and (max-width: 899px)").matches;
     if (small && overview.querySelector(".l1-row")) kinds.push(t("detail.context"));
     const name = kinds.join(getLocale() === "ja" ? "・" : " · ") || t("detail.context");
     const disclosure = tapButton("evidence", "evidence-toggle", name, name, "evidence-toggle");

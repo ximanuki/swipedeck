@@ -96,6 +96,7 @@ function normalize(p: Partial<ThemePrefs> & { style?: unknown }): ThemePrefs {
     scheme,
     mode: normMode(p.mode),
     density: normDensity(p.density),
+    ...(p.lite === true ? { lite: true } : {}),
     fontScale: normalizeFontScale(p.fontScale, DEFAULT_PREFS.fontScale),
     sound: typeof p.sound === "boolean" ? p.sound : DEFAULT_PREFS.sound,
     custom: sanitizeCustomStore(p.custom, DEFAULT_CUSTOM_THEME),
@@ -240,6 +241,7 @@ function apply(prefs: ThemePrefs, animate: boolean): ThemePrefs {
   root.setAttribute("data-scheme", current.scheme);
   root.setAttribute("data-mode", current.mode);
   root.setAttribute("data-density", current.density);
+  root.setAttribute("data-lite", String(!!current.lite));
   root.setAttribute("data-font-scale", current.fontScale);
   root.style.colorScheme = current.mode;
   const palette = resolvePalette(current);
