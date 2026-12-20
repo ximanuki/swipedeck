@@ -21,7 +21,7 @@ import type {
   HistorySnapshotOption,
   HistorySnapshotQuestion,
 } from "../shared/types";
-import type { ChatAttachment } from "../shared/agent-chat";
+import { CHAT_ATTACH_MAX_COUNT, type ChatAttachment } from "../shared/agent-chat";
 import { sanitizeHttpUrl } from "../shared/links";
 import { composeDetail, hasStructuredFields, plainForOption, type RawAskOption, type RawAskQuestion } from "./ask";
 import { answerLabelOf, buildDecisionMessage, checkDecisionShape } from "./card-core";
@@ -115,6 +115,8 @@ function sanitizeQuestion(raw: unknown): HistorySnapshotQuestion | null {
     const ans = clipText(r.answer, SNAPSHOT_ANSWER_MAX, true);
     if (ans) out.answer = ans;
   }
+  const atts = sanitizeAttachmentList(r.attachments);
+  if (atts.length) out.attachments = atts;
   return out;
 }
 
@@ -184,7 +186,10 @@ export function sanitizeSnapshot(raw: unknown): HistoryCardSnapshot | undefined 
     const v = clipText(r.note, SNAPSHOT_NOTE_MAX, true);
     if (v) out.note = v;
   }
-  const attachments = sanitizeAttachmentList(r.attachments);
+  const maxTopAtts = Array.isArray(r.questions) && r.questions.length > 1
+    ? CHAT_ATTACH_MAX_COUNT * SNAPSHOT_QUESTIONS_MAX
+    : CHAT_ATTACH_MAX_COUNT;
+  const attachments = sanitizeAttachmentList(r.attachments, maxTopAtts);
   if (attachments.length) out.attachments = attachments;
   return hasSnapshotContent(out) ? out : undefined;
 }
@@ -273,20 +278,33 @@ function buildUnselectedCardSnapshot(card: Card, note?: string): HistoryCardSnap
 }
 
 /** Captures the full card snapshot + selected option(s) when the owner commits a decision. */
-export function buildDecisionSnapshot(card: Card | null, payload: DecisionPayload): HistoryCardSnapshot | undefined {
-  if (!card) return undefined;
+export function buildDecisionSnapshot(
+  card: Card | null,
+  payload: DecisionPayload,
+  attachments?: readonly ChatAttachment[],
+): HistoryCardSnapshot | undefined {
+  const safeAtts = sanitizeAttachmentList(attachments, CHAT_ATTACH_MAX_COUNT * SNAPSHOT_QUESTIONS_MAX);
+  if (!card) return safeAtts.length ? { attachments: safeAtts } : undefined;
+  const attById = new Map(safeAtts.map((a) => [a.id, a]));
   let note = typeof payload.note === "string" ? payload.note.trim() : "";
-  const selectedByQ = new Map<number, { replyIndices: Set<number>; fixedKinds: Set<string>; labels: Set<string>; answerText: string }>();
+  const selectedByQ = new Map<
+    number,
+    { replyIndices: Set<number>; fixedKinds: Set<string>; labels: Set<string>; answerText: string; attachments?: ChatAttachment[] }
+  >();
   try {
     const cleanNote = checkDecisionShape(payload);
     note = cleanNote;
     const built = buildDecisionMessage(card, payload, cleanNote);
     for (const ans of built.answers) {
+      const qAtts = (ans.attachmentIds ?? [])
+        .map((id) => attById.get(id))
+        .filter((x): x is ChatAttachment => !!x);
       const entry = {
         replyIndices: new Set<number>(),
         fixedKinds: new Set<string>(),
         labels: new Set<string>(),
         answerText: answerLabelOf(ans),
+        ...(qAtts.length ? { attachments: qAtts } : {}),
       };
       if (ans.multi && ans.multi.length) {
         for (const m of ans.multi) {
@@ -305,6 +323,7 @@ export function buildDecisionSnapshot(card: Card | null, payload: DecisionPayloa
   }
 
   const snap = buildBaseCardSnapshot(card, note || undefined);
+  if (safeAtts.length) snap.attachments = safeAtts;
   const isChosen = (qIdx: number, c: ChoiceOption): boolean => {
     const sel = selectedByQ.get(qIdx);
     if (!sel) return false;
@@ -320,6 +339,7 @@ export function buildDecisionSnapshot(card: Card | null, payload: DecisionPayloa
         ask: q.prompt || card.question || card.title,
         ...(opts.length ? { options: opts } : {}),
         ...(sel?.answerText ? { answer: sel.answerText } : {}),
+        ...(sel?.attachments?.length ? { attachments: sel.attachments } : {}),
       };
     });
   } else {
@@ -380,7 +400,7 @@ function rawOptionDesc(o: RawAskOption): string | undefined {
 /** Builds a bounded snapshot from a settled inbox ask (used when an older inbox.json lacks `snapshot`). */
 export function buildInboxSnapshotFromStored(rec: StoredInboxAskLike): HistoryCardSnapshot | undefined {
   const res = rec.resolution;
-  const answerByQ = new Map<number, { indices: Set<number>; answerText?: string }>();
+  const answerByQ = new Map<number, { indices: Set<number>; answerText?: string; attachments?: ChatAttachment[] }>();
   if (res?.answers) {
     for (const a of res.answers) {
       const indices = new Set<number>();
@@ -389,8 +409,14 @@ export function buildInboxSnapshotFromStored(rec: StoredInboxAskLike): HistoryCa
       } else if (typeof a.option === "number") {
         indices.add(a.option);
       }
-      const answerText = a.via === "comment" ? `[コメント] ${a.label}` : a.label;
-      answerByQ.set(a.q, { indices, answerText });
+      const qAtts = sanitizeAttachmentList(a.attachments);
+      const answerText =
+        a.via === "comment"
+          ? qAtts.length > 0 && (a.comment ?? "").trim()
+            ? `[コメント] ${a.comment} (添付${qAtts.length}件)`
+            : `[コメント] ${a.label}`
+          : a.label;
+      answerByQ.set(a.q, { indices, answerText, ...(qAtts.length ? { attachments: qAtts } : {}) });
     }
   }
 
@@ -409,8 +435,13 @@ export function buildInboxSnapshotFromStored(rec: StoredInboxAskLike): HistoryCa
   const links = mapCardLinks(rec.links);
   if (links.length) snap.links = links;
   if (note) snap.note = note;
+  const answerAtts = sanitizeAttachmentList(
+    (res?.answers ?? []).flatMap((a) => a.attachments ?? []),
+    CHAT_ATTACH_MAX_COUNT * SNAPSHOT_QUESTIONS_MAX,
+  );
   const commentAtts = sanitizeAttachmentList(res?.comment?.attachments);
-  if (commentAtts.length) snap.attachments = commentAtts;
+  const mergedAtts = commentAtts.length ? commentAtts : answerAtts;
+  if (mergedAtts.length) snap.attachments = mergedAtts;
 
   if (rec.questions.length > 1) {
     snap.question = rec.decide || rec.questions[0]?.prompt || rec.title;
@@ -429,6 +460,7 @@ export function buildInboxSnapshotFromStored(rec: StoredInboxAskLike): HistoryCa
         ask: String(q.prompt ?? rec.title),
         ...(opts.length ? { options: opts } : {}),
         ...(sel?.answerText ? { answer: sel.answerText } : {}),
+        ...(sel?.attachments?.length ? { attachments: sel.attachments } : {}),
       };
     });
   } else if (rec.questions.length === 1) {

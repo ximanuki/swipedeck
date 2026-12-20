@@ -88,23 +88,30 @@ html:lang(en) :is(#app .card, #origBody, #readerBody) .cmp-table.cols .cmp-key {
 :is(#app .card, #origBody, #readerBody) .cmp-table.cols :is(thead th, tbody td) { border-inline-start: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent); }
 :is(#app .card, #origBody, #readerBody) .cmp-table .is-rec { background: color-mix(in srgb, var(--ink-primary) 6%, transparent); }
 :is(#app .card, #origBody, #readerBody) .cmp-opt {
-  display: flex;
-  align-items: flex-start;
-  gap: 3px;
-  min-width: 0;
+  display: inline-block;
+  vertical-align: top;
+  padding-inline-start: 16px;
+  text-indent: -16px;
+  max-width: 100%;
+  box-sizing: border-box;
   font-weight: 620;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  line-break: strict;
 }
 :is(#app .card, #origBody, #readerBody) .cmp-mark {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
+  display: inline-block;
+  text-indent: 0;
   min-width: 13px;
   height: 1.44em;
+  line-height: 1.44em;
+  margin-inline-end: 3px;
+  vertical-align: top;
   color: var(--ink-secondary);
   font-size: 0.85em;
   font-weight: 600;
 }
-:is(#app .card, #origBody, #readerBody) .cmp-mark .line-icon { width: 13px; height: 13px; stroke-width: 2.2; }
+:is(#app .card, #origBody, #readerBody) .cmp-mark .line-icon { display: inline-block; vertical-align: middle; width: 13px; height: 13px; stroke-width: 2.2; }
 :is(#app .card, #origBody, #readerBody) .cmp-label { min-width: 0; overflow-wrap: anywhere; }
 :is(#app .card, #origBody, #readerBody) .cmp-none { color: var(--ink-secondary); }
 /* Four or more options: one block per row heading, the options listed under it. */

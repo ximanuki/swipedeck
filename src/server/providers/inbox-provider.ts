@@ -4,6 +4,8 @@
 
 import { attachmentOnlyCommentText } from "../card-core";
 import { sanitizeAttachmentList, type ResolvedChatAttachment } from "../chat-attachments";
+import { CHAT_ATTACH_MAX_COUNT } from "../../shared/agent-chat";
+import { MAX_ANSWERS } from "../../shared/answer";
 import { expiredRejection, isInboxCardId, type GenericInbox, type InboxAppliedDefault, type InboxAskView } from "../inbox";
 import { clipSummary } from "../history";
 import { compareHistoryNewestFirst } from "../history-media";
@@ -29,7 +31,16 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
   let summary: string;
   switch (r.status) {
     case "answered":
-      summary = (r.answers ?? []).map((x) => (x.via === "comment" ? `[コメント] ${x.label}` : x.label)).join(" / ") + (r.note ? ` — ${r.note}` : "");
+      summary =
+        (r.answers ?? [])
+          .map((x) => {
+            if (x.via !== "comment") return x.label;
+            const attCount = x.attachments?.length ?? 0;
+            const text = (x.comment ?? x.label ?? "").trim();
+            if (!text && attCount > 0) return `[コメント] ${attachmentOnlyCommentText(attCount)}`;
+            return attCount > 0 ? `[コメント] ${text} (添付${attCount}件)` : `[コメント] ${text}`;
+          })
+          .join(" / ") + (r.note ? ` — ${r.note}` : "");
       // Nobody answered: the deadline applied the recommended option(s).
       if (r.reason === "expired") summary = `期限切れ・推奨案で進行: ${summary}`;
       break;
@@ -50,7 +61,12 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
       // Records written before onTimeout carry no reason: they read as a plain withdrawal.
       summary = r.reason === "expired" ? expiredSummary(r.appliedDefault) : "取り下げ（未回答）";
   }
-  const safeAttachments = r.status === "comment" ? sanitizeAttachmentList(r.comment?.attachments) : [];
+  const safeAttachments =
+    r.status === "comment"
+      ? sanitizeAttachmentList(r.comment?.attachments)
+      : r.status === "answered"
+        ? sanitizeAttachmentList((r.answers ?? []).flatMap((ans) => ans.attachments ?? []), CHAT_ATTACH_MAX_COUNT * MAX_ANSWERS)
+        : [];
   return {
     id: `inbox:${a.id}`,
     cardId: a.cardId,
@@ -97,8 +113,8 @@ export class InboxProvider implements QueueProvider {
     return { bots: this.box().bots() };
   }
 
-  decide(p: DecisionPayload): DispatchResult {
-    return this.box().decide(p);
+  decide(p: DecisionPayload, attachments?: readonly ResolvedChatAttachment[]): DispatchResult {
+    return this.box().decide(p, attachments);
   }
 
   clarify(p: ClarifyPayload): ClarifyOutcome {

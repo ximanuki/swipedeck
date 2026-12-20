@@ -187,20 +187,25 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
     answerSec.appendChild(noteBox);
   }
   if (record.codexReceipt) answerSec.appendChild(receiptView(record.codexReceipt));
+  const hasPerQuestionAttachments =
+    status === "ready" &&
+    detailSource !== "summary-only" &&
+    Array.isArray(snapshot?.questions) &&
+    snapshot.questions.some((q) => Array.isArray(q.attachments) && q.attachments.length > 0);
+  const attHandlers: BubbleAttachmentHandlers = state.attachmentHandlers ?? {
+    onOpenMedia: () => {},
+    onOpenText: () => {},
+  };
   const attachments: ChatAttachment[] = snapshot?.attachments?.length
     ? snapshot.attachments
     : record.attachments?.length
       ? record.attachments
       : [];
-  if (attachments.length > 0) {
+  if (attachments.length > 0 && !hasPerQuestionAttachments) {
     const attBox = document.createElement("div");
     attBox.className = "hd-attachments";
     attBox.setAttribute("data-testid", "history-detail-attachments");
-    const handlers: BubbleAttachmentHandlers = state.attachmentHandlers ?? {
-      onOpenMedia: () => {},
-      onOpenText: () => {},
-    };
-    attBox.appendChild(renderBubbleAttachments(attachments, handlers));
+    attBox.appendChild(renderBubbleAttachments(attachments, attHandlers));
     answerSec.appendChild(attBox);
   }
   container.appendChild(answerSec);
@@ -298,6 +303,13 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
           tag.textContent = t("history.detail.answerLabel");
           ansLine.append(tag, document.createTextNode(q.answer));
           block.appendChild(ansLine);
+        }
+        if (q.attachments?.length) {
+          const qAttBox = document.createElement("div");
+          qAttBox.className = "hd-attachments hd-q-attachments";
+          qAttBox.setAttribute("data-testid", `history-detail-q-attachments-${idx}`);
+          qAttBox.appendChild(renderBubbleAttachments(q.attachments, attHandlers));
+          block.appendChild(qAttBox);
         }
         qSec.appendChild(block);
       });

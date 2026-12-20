@@ -159,6 +159,8 @@ export interface InboxAnswer {
   /** "comment" for a free-comment answer (then `option` is null and `label` / `comment` hold the text). */
   via?: "comment";
   comment?: string;
+  /** Path-free attachment metadata attached to a per-question comment answer. */
+  attachments?: ChatAttachment[];
   /** Multi-select answer: `option` is null, `label` joins the labels with ", ". */
   multi?: true;
   /** Multi-select: the chosen option indices, agent order. */
@@ -1315,15 +1317,30 @@ export class GenericInbox {
         status: (["pending", "answered", "clarify", "comment", "cancelled"] as const).includes(rec.status) ? rec.status : "cancelled",
         ...(rec.resolution
           ? {
-              resolution: rec.resolution.comment?.attachments
-                ? {
-                    ...rec.resolution,
-                    comment: {
-                      ...rec.resolution.comment,
-                      attachments: sanitizeAttachmentList(rec.resolution.comment.attachments),
-                    },
-                  }
-                : rec.resolution,
+              resolution: {
+                ...rec.resolution,
+                ...(rec.resolution.comment?.attachments
+                  ? {
+                      comment: {
+                        ...rec.resolution.comment,
+                        attachments: sanitizeAttachmentList(rec.resolution.comment.attachments),
+                      },
+                    }
+                  : {}),
+                ...(Array.isArray(rec.resolution.answers)
+                  ? {
+                      answers: rec.resolution.answers.map((ans) => {
+                        if (!ans.attachments) return ans;
+                        const safe = sanitizeAttachmentList(ans.attachments);
+                        if (!safe.length) {
+                          const { attachments: _drop, ...rest } = ans;
+                          return rest;
+                        }
+                        return { ...ans, attachments: safe };
+                      }),
+                    }
+                  : {}),
+              },
             }
           : {}),
         snapshot: sanitizeSnapshot(rec.snapshot),
@@ -1728,20 +1745,43 @@ export class GenericInbox {
     if (p.mode !== "live" || p.confirmLive !== true) throw new DispatchError("confirm_live", "LIVE dispatch needs mode: \"live\" and confirmLive: true");
   }
 
-  decide(p: DecisionPayload): DispatchResult {
+  decide(p: DecisionPayload, attachments: readonly ResolvedChatAttachment[] = []): DispatchResult {
     const note = checkDecisionShape(p);
     GenericInbox.confirmLive(p);
     const { rec, card } = this.pendingFor(p);
+    const attById = new Map(attachments.map((a) => [a.id, a]));
+    const publicAttachments = attachments.length
+      ? attachments.map((a) => attachmentView(a, "/api/comment/attachment"))
+      : undefined;
     // Same rules as Orca: walls, sequences answered in one go, irreversible choices need the hold.
-    const built = buildDecisionMessage(card, p, note, { audience: "agent" });
-    const snapshot = buildDecisionSnapshot(card, p);
+    const built = buildDecisionMessage(card, p, note, {
+      audience: "agent",
+      attachments,
+      attachmentBaseUrl: "/api/comment/attachment",
+    });
+    const snapshot = buildDecisionSnapshot(card, p, publicAttachments);
     this.settle(rec, {
       status: "answered",
       summary: built.body.trim(),
-      answers: built.answers.map(({ q, choice, comment, multi, multiBy }): InboxAnswer => {
+      answers: built.answers.map(({ q, choice, comment, attachmentIds, multi, multiBy }): InboxAnswer => {
         const prompt = card.questions[q]?.prompt || card.question || card.title;
-        // A per-question free comment: the owner's own words instead of one of the agent's options.
-        if (comment !== undefined) return { q, prompt, option: null, label: comment, kind: "comment", via: "comment", comment };
+        // A per-question free comment: the owner's own words (and/or attachments) instead of one of the agent's options.
+        if (comment !== undefined) {
+          const stepAtts = (attachmentIds ?? [])
+            .map((id) => attById.get(id))
+            .filter((x): x is ResolvedChatAttachment => !!x)
+            .map((a) => attachmentView(a, "/api/comment/attachment"));
+          return {
+            q,
+            prompt,
+            option: null,
+            label: comment || choice.label,
+            kind: "comment",
+            via: "comment",
+            comment,
+            ...(stepAtts.length ? { attachments: stepAtts } : {}),
+          };
+        }
         // Several options at once: `label` is Orca's own "A, B" wording; the arrays are authoritative.
         if (multi) {
           return { q, prompt, option: null, label: choice.label, kind: "reply", multi: true, options: multi.map((c) => c.replyIndex!), labels: multi.map((c) => c.label), ...(multiBy ? { multiBy } : {}) };

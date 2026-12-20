@@ -1373,7 +1373,11 @@ export class OrcaAdapter {
     }
   }
 
-  async dispatchDecision(p: DecisionPayload, runMode: RunMode): Promise<DispatchResult> {
+  async dispatchDecision(
+    p: DecisionPayload,
+    runMode: RunMode,
+    attachments: readonly ResolvedChatAttachment[] = [],
+  ): Promise<DispatchResult> {
     const note = checkDecisionShape(p);
     if (runMode === "sandbox" || p.mode !== "live") {
       return { ok: true, sent: false, sandbox: true, message: "SANDBOX: 送信はシミュレーションのみ" };
@@ -1383,12 +1387,15 @@ export class OrcaAdapter {
     this.claim(card);
     let built: { subject: string; body: string };
     try {
-      built = buildDecisionMessage(card, p, note);
+      built = buildDecisionMessage(card, p, note, { attachments });
     } catch (e) {
       this.inflight.delete(card.id);
       throw e;
     }
-    await this.deliverClaimed(card, built.subject, built.body);
+    const files = attachments
+      .map((a) => a.realPath)
+      .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
+    await this.deliverClaimed(card, built.subject, built.body, files);
     return { ok: true, sent: true, sandbox: false, message: `bot:${card.botName} #${card.itemNumber} へ送信しました` };
   }
 

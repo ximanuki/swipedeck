@@ -57,7 +57,7 @@ export interface QueueProvider {
   ownsCard(cardId: string): boolean;
   fetchQueue(): Promise<ProviderQueue>;
   fetchBots?(): Promise<{ bots: BotStatus[]; errors?: string[] }>;
-  decide(payload: DecisionPayload): Promise<DispatchResult> | DispatchResult;
+  decide(payload: DecisionPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<DispatchResult> | DispatchResult;
   clarify(payload: ClarifyPayload): Promise<ClarifyOutcome> | ClarifyOutcome;
   comment(payload: CommentPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<DispatchResult> | DispatchResult;
   /** Push notifications of changes (inbox). Returns the unsubscribe function. */

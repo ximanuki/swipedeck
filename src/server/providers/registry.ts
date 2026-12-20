@@ -382,10 +382,31 @@ export class ProviderRegistry {
     return { ok: true, state: "unknown" };
   }
 
+  /** Collects & validates unique attachment IDs referenced across per-question comment answers. */
+  private collectDecisionAttachmentIds(payload: DecisionPayload): string[] {
+    if (!Array.isArray(payload.answers)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const p of payload.answers) {
+      if (!p || typeof p !== "object" || p.attachmentIds === undefined) continue;
+      if (typeof p.comment !== "string") {
+        throw new DispatchError("bad_attachments", "answer.attachmentIds is only allowed on comment answers", 400);
+      }
+      for (const id of parseAttachmentIds(p.attachmentIds)) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          out.push(id);
+        }
+      }
+    }
+    return out;
+  }
+
   // ---- answers (with idempotency) -------------------------------------------
 
   async decide(payload: DecisionPayload): Promise<{ provider: QueueProvider; result: DispatchResult; replayed?: boolean }> {
     const requestId = readRequestId(payload);
+    const attachmentIds = this.collectDecisionAttachmentIds(payload);
     const cardId = String(payload.cardId);
     const hit = this.lookup(requestId, "decide", cardId);
     if (hit && "wait" in hit) return { ...((await hit.wait) as { provider: QueueProvider; result: DispatchResult }), replayed: true };
@@ -393,9 +414,24 @@ export class ProviderRegistry {
     return this.track(requestId, "decide", cardId, async () => {
       const p = this.route(payload.cardId);
       const card = this.guard(p, payload);
-      const result = await p.decide(payload);
+      const resolvedAttachments = resolveAttachmentIds(attachmentIds, this.attachments);
+      const result = await p.decide(payload, resolvedAttachments);
       if (result.ok) {
-        this.record(p, card, cardId, "decide", decisionSummary(card, payload), requestId, result, buildDecisionSnapshot(card, payload));
+        if (attachmentIds.length > 0) this.attachments?.markReferenced(attachmentIds);
+        const publicAttachments = resolvedAttachments.length
+          ? resolvedAttachments.map((a) => attachmentView(a, "/api/comment/attachment"))
+          : undefined;
+        this.record(
+          p,
+          card,
+          cardId,
+          "decide",
+          decisionSummary(card, payload),
+          requestId,
+          result,
+          buildDecisionSnapshot(card, payload, publicAttachments),
+          publicAttachments,
+        );
         this.announce(p, "decide");
       }
       return { provider: p, result };

@@ -323,12 +323,13 @@ export function attachmentView(
 }
 
 /** Validates and sanitizes an untrusted attachment metadata array (e.g. from persisted JSON). Never keeps paths. */
-export function sanitizeAttachmentList(raw: unknown): ChatAttachment[] {
+export function sanitizeAttachmentList(raw: unknown, maxCount = CHAT_ATTACH_MAX_COUNT): ChatAttachment[] {
   if (!Array.isArray(raw)) return [];
+  const limit = Math.max(0, Math.floor(maxCount));
   const out: ChatAttachment[] = [];
   const seen = new Set<string>();
   for (const entry of raw) {
-    if (out.length >= CHAT_ATTACH_MAX_COUNT) break;
+    if (out.length >= limit) break;
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const r = entry as Record<string, unknown>;
     if (typeof r.id !== "string" || !CHAT_ATTACH_ID_RE.test(r.id) || seen.has(r.id)) continue;
