@@ -354,18 +354,24 @@ export function newReplies(
     if (isOrcaResumePrompt(text)) return null; // Orca's resume continues the same turn
     return isOrcaMailHeader(text) ? "mail" : "prompt";
   };
+  const isResumeEntry = (e: RawAgentReadEntry | undefined): boolean => {
+    if (!e || e.kind !== "message" || e.role !== "user" || typeof e.text !== "string") return false;
+    const text = normChatText(e.text);
+    return !!text && !opts.ownerTexts.has(text) && isOrcaResumePrompt(text);
+  };
   let entries = (read.entries ?? []).slice();
-  if (read.state === "working") {
-    let lastUserAt = -1;
-    for (let i = entries.length - 1; i >= 0; i--) {
-      if (toldAt(entries[i]) !== null) { lastUserAt = i; break; }
-    }
-    const cut = workingTailEnd(entries, lastUserAt + 1, entries.length);
-    entries = entries.slice(0, cut);
-    if (entries.length === 0 && prev) return { look: prev, replies: [] };
-  }
-  const keys = entries.map(entryKey);
+  let keys = entries.map(entryKey);
   let from = prev ? newEntriesFrom(prev.keys, keys) : 0;
+  if (read.state === "working") {
+    let lastBoundaryAt = -1;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (toldAt(entries[i]) !== null || isResumeEntry(entries[i])) { lastBoundaryAt = i; break; }
+    }
+    const cut = workingTailEnd(entries, lastBoundaryAt + 1, entries.length);
+    if (prev && cut <= from) return { look: prev, replies: [] };
+    entries = entries.slice(0, cut);
+    keys = keys.slice(0, cut);
+  }
   if (!prev) {
     for (let i = entries.length - 1; i >= 0; i--) if (toldAt(entries[i])) { from = i; break; }
   }
@@ -387,6 +393,9 @@ export function newReplies(
     if (told) {
       flush(at);
       state = told;
+      segStart = at + 1;
+    } else if (isResumeEntry(entries[at])) {
+      flush(at);
       segStart = at + 1;
     }
   }

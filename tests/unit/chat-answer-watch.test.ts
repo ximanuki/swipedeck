@@ -21,7 +21,7 @@ import { ANSWER_WATCH_INTERVALS_MS, ANSWER_WATCH_WINDOW_MS } from "../../src/ser
 import type { RunResult } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import { payloadTarget, snapshotOf } from "../../src/client/target";
-import { ORCA_PREVIEW_CHARS } from "../../src/shared/agent-chat";
+import { ORCA_PREVIEW_CHARS, ORCA_RESUME_PROMPT } from "../../src/shared/agent-chat";
 import type { ChatUnreadSummary } from "../../src/shared/chat-unread";
 import type { Card } from "../../src/shared/types";
 
@@ -1107,5 +1107,164 @@ describe("Item #532: structural suppression of intermediate chatter", () => {
     expect((await s.unread()).totalUnread).toBe(0);
     expect(s.ledger().some((r) => r.text.includes("PC 依頼の完了報告"))).toBe(false);
     expect(s.ledger().some((r) => r.text.includes("I'll wait"))).toBe(false);
+  });
+
+  test("L3 P1-1 Case 1 (pure newReplies): done -> working(sys) -> done(NO_REPLY) never rolls back or duplicates the completed reply", () => {
+    const done1 = newReplies(
+      { state: "done", entries: [mail(), bot("完了しました。")] },
+      null,
+      { ownerTexts: emptyOwners },
+    );
+    expect(done1.replies).toEqual([{ at: 1, text: "完了しました。", replyTo: "mail" }]);
+
+    const working2 = newReplies(
+      { state: "working", entries: [mail(), bot("完了しました。"), sys("bg done")] },
+      done1.look,
+      { ownerTexts: emptyOwners },
+    );
+    expect(working2.look).toBe(done1.look);
+    expect(working2.replies).toEqual([]);
+
+    const done3 = newReplies(
+      { state: "done", entries: [mail(), bot("完了しました。"), sys("bg done"), bot("NO_REPLY")] },
+      working2.look,
+      { ownerTexts: emptyOwners },
+    );
+    expect(done3.replies).toEqual([]);
+    expect(done3.look.keys).toHaveLength(4);
+    expect(done3.look.tail).toBe("mail");
+  });
+
+  test("L3 P1-1 Case 2 (pure newReplies): done after desktop turn -> working(sys) never replays an older mail report", () => {
+    const base: RawAgentReadEntry[] = [mail(), bot("過去の報告"), user("PC依頼"), bot("PC返事")];
+    const done1 = newReplies({ state: "done", entries: base }, null, { ownerTexts: emptyOwners });
+    expect(done1.replies).toEqual([{ at: 3, text: "PC返事", replyTo: "prompt" }]);
+
+    const working2 = newReplies(
+      { state: "working", entries: [...base, sys("bg done")] },
+      done1.look,
+      { ownerTexts: emptyOwners },
+    );
+    expect(working2.look).toBe(done1.look);
+    expect(working2.replies).toEqual([]);
+  });
+
+  test("L3 P1-1 ChatUnreadService integration: Case 1 (no duplicate / ghost unread) and Case 2 (no replay of past mail report)", async () => {
+    // Case 1: report placed on done -> bg sys while working -> NO_REPLY on done => still 1 bubble & totalUnread 1.
+    const fake1 = orca();
+    const clock1 = { now: Date.now() };
+    const s1 = start(dataDir(), fake1, clock1);
+    await s1.answer("decide");
+    fake1.report("完了しました。", { tools: 110 });
+    await s1.nextCheck();
+    expect(s1.reports("完了しました。")).toHaveLength(1);
+    expect((await s1.unread()).totalUnread).toBe(1);
+
+    fake1.state = "working";
+    fake1.journal.push(sys("bg done"));
+    fake1.touch();
+    await s1.nextCheck();
+    expect(s1.reports("完了しました。")).toHaveLength(1);
+    expect((await s1.unread()).totalUnread).toBe(1);
+
+    fake1.state = "done";
+    fake1.journal.push(bot("NO_REPLY"));
+    fake1.touch();
+    await s1.nextCheck();
+    expect(s1.reports("完了しました。")).toHaveLength(1);
+    expect((await s1.unread()).totalUnread).toBe(1);
+
+    // Case 2: past mail report before desktop turn (with baseline look) -> bg sys while working => 0 replayed, totalUnread 0.
+    const fake2 = orca();
+    fake2.toolRuns(110);
+    fake2.journal.push(mail(), bot("過去の報告"), user("PC依頼"), bot("PC返事"));
+    fake2.lastSaid = "PC返事";
+    fake2.touch();
+    const clock2 = { now: Date.now() };
+    const s2 = start(dataDir(), fake2, clock2);
+    await s2.answer("decide");
+    await s2.nextCheck();
+    expect(s2.reports("過去の報告")).toHaveLength(0);
+    expect((await s2.unread()).totalUnread).toBe(0);
+
+    fake2.state = "working";
+    fake2.journal.push(sys("bg done"));
+    fake2.touch();
+    await s2.nextCheck();
+    expect(s2.reports("過去の報告")).toHaveLength(0);
+    expect((await s2.unread()).totalUnread).toBe(0);
+  });
+
+  test("L3 P3-1: ORCA_RESUME_PROMPT flushes prior confirmed reply in one done read and advances cleanly across done -> working -> done", () => {
+    // Single-poll done read with ORCA_RESUME_PROMPT: confirmed reply before resume survives a tool after resume.
+    const single = newReplies(
+      {
+        state: "done",
+        entries: [
+          mail(),
+          bot("途中0"),
+          tool("Bash"),
+          bot("前半確定"),
+          user(ORCA_RESUME_PROMPT),
+          bot("再開後つぶやき"),
+          tool("Bash"),
+          bot("後半確定"),
+        ],
+      },
+      null,
+      { ownerTexts: emptyOwners, lastAsked: ORCA_RESUME_PROMPT },
+    );
+    expect(single.replies).toEqual([
+      { at: 3, text: "前半確定", replyTo: "mail" },
+      { at: 7, text: "後半確定", replyTo: "mail" },
+    ]);
+
+    // Multi-poll: done -> working(ORCA_RESUME_PROMPT) -> working(tool + chatter) -> done(final)
+    const step1 = newReplies(
+      { state: "done", entries: [mail(), bot("前半確定")] },
+      null,
+      { ownerTexts: emptyOwners },
+    );
+    expect(step1.replies).toEqual([{ at: 1, text: "前半確定", replyTo: "mail" }]);
+
+    const step2 = newReplies(
+      { state: "working", entries: [mail(), bot("前半確定"), user(ORCA_RESUME_PROMPT), bot("作業開始します")] },
+      step1.look,
+      { ownerTexts: emptyOwners, lastAsked: ORCA_RESUME_PROMPT },
+    );
+    expect(step2.replies).toEqual([]);
+    expect(step2.look.keys).toHaveLength(3);
+    expect(step2.look.tail).toBe("mail");
+
+    const step3 = newReplies(
+      {
+        state: "working",
+        entries: [mail(), bot("前半確定"), user(ORCA_RESUME_PROMPT), bot("作業開始します"), tool("execute"), bot("I'll wait...")],
+      },
+      step2.look,
+      { ownerTexts: emptyOwners, lastAsked: ORCA_RESUME_PROMPT },
+    );
+    expect(step3.replies).toEqual([]);
+    expect(step3.look.keys).toHaveLength(5);
+    expect(step3.look.tail).toBe("mail");
+
+    const step4 = newReplies(
+      {
+        state: "done",
+        entries: [
+          mail(),
+          bot("前半確定"),
+          user(ORCA_RESUME_PROMPT),
+          bot("作業開始します"),
+          tool("execute"),
+          bot("I'll wait..."),
+          sys("done"),
+          bot("後半確定"),
+        ],
+      },
+      step3.look,
+      { ownerTexts: emptyOwners, lastAsked: ORCA_RESUME_PROMPT },
+    );
+    expect(step4.replies).toEqual([{ at: 7, text: "後半確定", replyTo: "mail" }]);
   });
 });
