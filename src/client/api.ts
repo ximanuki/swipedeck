@@ -12,8 +12,10 @@ import type {
   HistoryResponse,
   LexiconOpPayload,
   LexiconResponse,
+  OptionOnSelect,
   OutcomeResponse,
   QueueResponse,
+  ResolutionHandling,
   SummaryResponse,
 } from "../shared/types";
 import type { RailAvatarUploadResponse, RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
@@ -165,6 +167,8 @@ export interface DispatchResponse {
   message?: string;
   sent?: boolean;
   sandbox?: boolean;
+  handling?: ResolutionHandling;
+  onSelect?: OptionOnSelect;
 }
 
 export interface HealthResponse {

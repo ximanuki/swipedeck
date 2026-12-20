@@ -14,11 +14,13 @@ import type {
   CardRisk,
   ChoiceMap,
   ChoiceOption,
+  OptionOnSelect,
+  OptionWake,
   PlainOption,
   Reversible,
   Term,
 } from "../shared/types";
-import { allChoices, COMPARE_KEYS } from "../shared/types";
+import { allChoices, COMPARE_KEYS, OPTION_ON_SELECT_VALUES, OPTION_WAKE_VALUES } from "../shared/types";
 import type { MultiSource } from "../shared/types";
 import { multiHint } from "../shared/multi-hint";
 
@@ -37,6 +39,10 @@ export interface RawAskOption extends CompareFields {
   reversible?: boolean | Reversible;
   /** Why the choice cannot be undone (an irreversible option without it is only flagged, never red). */
   why?: string;
+  /** Optional wake policy ("default" | "immediate" | "none") when selected without note/comment/clarify. */
+  wake?: OptionWake;
+  /** Optional completion intent ("none" | "done") when selected without note/comment/clarify. */
+  onSelect?: OptionOnSelect;
 }
 
 export interface RawAskQuestion {
@@ -205,6 +211,8 @@ const COMPARE_SEGMENTS: ReadonlyArray<readonly [keyof CompareFields, RegExp]> = 
 
 const EFFECT_SEGMENT = /^(?:起きること|effect)\s*[:：]\s*(.*)$/i;
 
+const CONTROL_DIRECTIVE_SEG = /^(?:自動完了|auto-done|起こさない|no-wake)$/i;
+
 /**
  * Matches a known option-detail segment label at the start of the remaining text (after a `/` or `／`
  * separator). Checking for a known label prevents fullwidth `／` inside prose or parenthetical notes
@@ -212,7 +220,7 @@ const EFFECT_SEGMENT = /^(?:起きること|effect)\s*[:：]\s*(.*)$/i;
  * and leaking fragments into `effect`.
  */
 const KNOWN_SEGMENT_START =
-  /^(?:(?:変わること|変わる|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること|あなた|bot|agent|change|pros?|cons?|effort|effect|you)\s*[:：]|(?:戻せない|戻せる|irreversible|reversible)(?:\s*$|\s*\n|\s*[（(:：]|\s*／|\s+\/))/i;
+  /^(?:(?:変わること|変わる|何が変わるか|よい点|良い点|悪い点|注意点|手間|起きること|あなた|bot|agent|change|pros?|cons?|effort|effect|you)\s*[:：]|(?:戻せない|戻せる|irreversible|reversible|自動完了|起こさない|auto-done|no-wake)(?:\s*$|\s*\n|\s*[（(:：]|\s*／|\s+\/))/i;
 
 const OPEN_TO_CLOSE: Record<string, string> = {
   "(": ")",
@@ -274,11 +282,12 @@ function splitDetailLine(line: string, out: string[]): void {
     const isAsciiSlash =
       ch === "/" && i > start && isInlineSpace(line[i - 1]!) && i + 1 < n && isInlineSpace(line[i + 1]!);
     if (!isFullSlash && !isAsciiSlash) continue;
-    // Skip ASCII and ideographic spaces after the slash and check whether a known segment label follows.
+    // Skip ASCII and ideographic spaces after the slash and check whether a known segment label follows
+    // (or the preceding segment itself is a standalone control directive like `自動完了` / `no-wake`).
     let j = i + 1;
     while (j < n && isInlineSpace(line[j]!)) j++;
-    if (j < n && KNOWN_SEGMENT_START.test(line.slice(j))) {
-      const seg = line.slice(start, i).trim();
+    const seg = line.slice(start, i).trim();
+    if (j < n && (KNOWN_SEGMENT_START.test(line.slice(j)) || CONTROL_DIRECTIVE_SEG.test(seg))) {
       if (seg) out.push(seg);
       start = j;
       i = j - 1;
@@ -303,6 +312,20 @@ function detailSegments(detail: string | undefined): string[] {
     if (line.trim()) splitDetailLine(line, out);
   }
   return out;
+}
+
+/**
+ * Removes control-only option directives (`自動完了` / `auto-done` / `起こさない` / `no-wake`) from a
+ * display detail string so raw directives never appear on card faces, 原文, or History Detail.
+ * Leaves strings without any control directives verbatim (byte-identical for legacy options).
+ */
+export function stripControlDirectives(detail: string | undefined): string {
+  const raw = String(detail ?? "").trim();
+  if (!raw) return "";
+  const segs = detailSegments(raw);
+  if (!segs.some((s) => CONTROL_DIRECTIVE_SEG.test(s))) return raw;
+  const sep = !raw.includes("／") && /\s\/\s/.test(raw) ? " / " : " ／ ";
+  return segs.filter((s) => !CONTROL_DIRECTIVE_SEG.test(s)).join(sep);
 }
 
 /**
@@ -344,6 +367,15 @@ export function parsePlainOption(detail: string | undefined): PlainOption {
     }
     if (/^(?:戻せる|reversible)\s*(?:[（(].*[)）])?$/i.test(seg)) {
       plain.reversible = "yes";
+      continue;
+    }
+    if (/^(?:自動完了|auto-done)$/i.test(seg)) {
+      plain.wake = "none";
+      plain.onSelect = "done";
+      continue;
+    }
+    if (/^(?:起こさない|no-wake)$/i.test(seg)) {
+      plain.wake = "none";
       continue;
     }
     m = seg.match(/^(?:あなた|you)\s*[:：]\s*(.*)$/i);
@@ -405,6 +437,12 @@ export function plainForOption(o: RawAskOption): PlainOption {
   if (rev) plain.reversible = rev;
   if (plain.reversible !== "no") delete plain.why;
   if (why && plain.reversible === "no") plain.why = why;
+  if (typeof o.wake === "string" && (OPTION_WAKE_VALUES as readonly string[]).includes(o.wake)) {
+    plain.wake = o.wake;
+  }
+  if (typeof o.onSelect === "string" && (OPTION_ON_SELECT_VALUES as readonly string[]).includes(o.onSelect)) {
+    plain.onSelect = o.onSelect;
+  }
   return plain;
 }
 
@@ -463,8 +501,11 @@ export function buildQuestionCard(q: RawAskQuestion, index: number): AskQuestion
       recommended: i === rec,
       replyIndex: i,
       plain,
+      ...(plain.wake ? { wake: plain.wake } : {}),
+      ...(plain.onSelect ? { onSelect: plain.onSelect } : {}),
     };
-    if (o.detail && o.detail.trim()) opt.detail = o.detail.trim();
+    const cleanDetail = stripControlDirectives(o.detail);
+    if (cleanDetail) opt.detail = cleanDetail;
     else if (hasStructuredFields(o)) {
       const composed = composeDetail(plain);
       if (composed) opt.detail = composed;

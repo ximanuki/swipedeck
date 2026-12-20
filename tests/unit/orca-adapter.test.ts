@@ -527,73 +527,70 @@ describe("原文 of the active turn", () => {
 describe("Step-1 clear directive", () => {
   const card = () => mapItemToCard("ReleaseBot", ITEM, [], register);
   const lastLine = (body: string) => body.trim().split("\n").at(-1)!;
-  const STEP1 = "1. `orca bot item show 89` で現在の Version を確認";
-  const STEP3 = "3. 対応したら、何をしたか・次に何が起きるかを 1〜3 行で、チャット（最終メッセージ）にも返す。NO_REPLY にしない。";
+  const SHOW89 = "`orca bot item show 89`";
+  const CHAT_AND_NO_REPLY = "チャット1〜3行報告(NO_REPLY不可)・SWIPEDECK宛orca orchestration reply不要";
 
-  test("clearDirective strips quotes and line breaks and clips the summary", () => {
+  test("clearDirective is a compact 1-line directive that strips quotes/breaks and clips the summary", () => {
     const d = clearDirective(89, "it's \u2018x\u2019\n`rm`\\ done");
-    expect(d.split("\n")).toEqual([
-      "【受信 Bot への最優先手順】",
-      "これはオーナーからの #89 に対する正式な回答です。まず最優先で §1 の確認待ち（needs-you）を解除してください（まだ完了していない別の問い・残作業がなければ進行中または完了処理へ）。",
-      STEP1,
-      "2. `orca bot item set 89 --expected-version <Version> --status in-progress --comment 'SWIPEDECK から回答: its x rm done'` でステータスを進行中へ更新",
-      STEP3,
-    ]);
+    expect(d.split("\n")).toHaveLength(1);
+    expect(d).toBe(
+      `手順(回答): \`orca bot item show 89\`→\`orca bot item set 89 --expected-version <V> --status in-progress --comment 'SD回答: its x rm done'\`。${CHAT_AND_NO_REPLY}`,
+    );
+    expect(d.length).toBeLessThan(200);
     const long = clearDirective(89, "あ".repeat(500));
     const quoted = long.match(/--comment '([^']*)'/)![1]!;
-    expect(quoted.length).toBeLessThanOrEqual("SWIPEDECK から回答: ".length + 80);
+    expect(quoted.length).toBeLessThanOrEqual("SD回答: ".length + 80);
     expect(quoted.endsWith("…")).toBe(true);
   });
 
   test("answer, comment and clarify messages carry it; swipedeck: stays the last line", () => {
     const c = card();
     const ans = formatAnswerMessage(c, [{ q: 0, choice: c.choices.right! }], "swipe-right", "注文 'あり'");
-    expect(ans.body).toContain("【受信 Bot への最優先手順】");
-    expect(ans.body).toContain(STEP1);
-    expect(ans.body).toContain("--comment 'SWIPEDECK から回答: B マージで止める'");
+    expect(ans.body).toContain("手順(回答):");
+    expect(ans.body).toContain(SHOW89);
+    expect(ans.body).toContain("--comment 'SD回答: B マージで止める'");
+    expect(ans.body).toContain(CHAT_AND_NO_REPLY);
     expect(lastLine(ans.body).startsWith("swipedeck: {")).toBe(true);
-    expect(ans.body.indexOf("【受信 Bot")).toBeLessThan(ans.body.indexOf("swipedeck: {"));
+    expect(ans.body.indexOf("手順(回答):")).toBeLessThan(ans.body.indexOf("swipedeck: {"));
 
     const cl = formatClarifyMessage(c, checkClarify({ cardId: c.id, botName: "ReleaseBot", itemNumber: 89, mode: "sandbox", reason: "term", unknownTerms: ["npm"] }));
-    expect(cl.body).toContain(STEP1);
+    expect(cl.body).toContain(SHOW89);
     expect(lastLine(cl.body).startsWith("swipedeck: {")).toBe(true);
-    expect(cl.body.indexOf("【受信 Bot")).toBeLessThan(cl.body.indexOf("swipedeck: {"));
+    expect(cl.body.indexOf("手順(未決定・言直):")).toBeLessThan(cl.body.indexOf("swipedeck: {"));
 
     const cm = formatCommentMessage(c, "it's\n'急ぎ'", ["もっと短く"]);
     expect(cm.body).toContain("オーナーが SWIPEDECK で #89");
-    expect(cm.body).toContain(STEP1);
-    const set = cm.body.split("\n").find((l) => l.startsWith("2. "))!;
-    expect(set.match(/'/g)).toHaveLength(2);
-    expect(set).toContain("--comment 'SWIPEDECK からコメント: もっと短く its 急ぎ'");
-    expect(cm.body).toContain("に対するコメント・補足です。");
-    expect(cl.body).toContain("に対する言い直し依頼です（まだ決定していません）。");
-    expect(cl.body).toContain("--comment 'SWIPEDECK から分からん依頼: 分からん（言葉が分からない）'");
-    expect(ans.body).toContain("に対する正式な回答です。");
+    expect(cm.body).toContain(SHOW89);
+    const dirLine = cm.body.split("\n").find((l) => l.startsWith("手順("))!;
+    expect(dirLine.match(/'/g)).toHaveLength(2);
+    expect(dirLine).toContain("--comment 'SD補足: もっと短く its 急ぎ'");
+    expect(cm.body).toContain("手順(補足):");
+    expect(cl.body).toContain("手順(未決定・言直):");
+    expect(cl.body).toContain("--comment 'SD分からん: 分からん（言葉が分からない）'");
   });
 
   test("each kind has its own wording and --comment prefix; backticks never survive in the summary", () => {
     const want = {
-      answer: ["正式な回答です。", "SWIPEDECK から回答: "],
-      comment: ["コメント・補足です。", "SWIPEDECK からコメント: "],
-      clarify: ["言い直し依頼です（まだ決定していません）。", "SWIPEDECK から分からん依頼: "],
+      answer: ["手順(回答):", "SD回答: "],
+      comment: ["手順(補足):", "SD補足: "],
+      clarify: ["手順(未決定・言直):", "SD分からん: "],
     } as const;
     for (const kind of ["answer", "comment", "clarify"] as const) {
       const d = clearDirective(7, "a`b` `rm -rf /`'x'\r\n\ty", kind);
       const lines = d.split("\n");
-      expect(lines).toHaveLength(5);
-      expect(lines[4]).toBe(STEP3);
-      expect(lines[1]!).toContain(`#7 に対する${want[kind][0]}`);
-      const set = lines[3]!;
-      expect(set).toContain(`--comment '${want[kind][1]}ab rm -rf /x y'`);
-      // Exactly the two backticks that wrap the command, and the two quotes that wrap the comment.
-      expect(set.match(/`/g)).toHaveLength(2);
-      expect(set.match(/'/g)).toHaveLength(2);
+      expect(lines).toHaveLength(1);
+      expect(d).toContain(want[kind][0]);
+      expect(d).toContain(CHAT_AND_NO_REPLY);
+      expect(d).toContain(`--comment '${want[kind][1]}ab rm -rf /x y'`);
+      // Exactly the four backticks wrapping the two commands, and the two quotes wrapping the comment.
+      expect(d.match(/`/g)).toHaveLength(4);
+      expect(d.match(/'/g)).toHaveLength(2);
     }
   });
 });
 
-describe("chat report step (last step of the directive)", () => {
-  const STEP3 = "3. 対応したら、何をしたか・次に何が起きるかを 1〜3 行で、チャット（最終メッセージ）にも返す。NO_REPLY にしない。";
+describe("chat report step (compact directive)", () => {
+  const CHAT_AND_NO_REPLY = "チャット1〜3行報告(NO_REPLY不可)・SWIPEDECK宛orca orchestration reply不要";
   const card = () => mapItemToCard("ReleaseBot", ITEM, [], register);
   const base = (c: Card) => ({ cardId: c.id, botName: "ReleaseBot", itemNumber: 89, mode: "sandbox" as const });
   const multiCard = (): Card => {
@@ -619,16 +616,14 @@ describe("chat report step (last step of the directive)", () => {
   ];
 
   for (const [name, build] of kinds) {
-    test(`${name}: step 3 comes right after step 2, once`, () => {
-      const lines = build("orca").split("\n");
-      const i = lines.indexOf(STEP3);
-      expect(i).toBeGreaterThan(0);
-      expect(lines[i - 1]!.startsWith("2. `orca bot item set 89 ")).toBe(true);
-      expect(lines.filter((l) => l === STEP3)).toHaveLength(1);
-      expect(lines.some((l) => /^4\. /.test(l))).toBe(false);
+    test(`${name}: compact directive includes set command, chat report, and no-reply instruction once`, () => {
+      const lines = build("orca").split("\n").filter((l) => l.includes(CHAT_AND_NO_REPLY));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]!).toContain("`orca bot item show 89`→`orca bot item set 89 --expected-version <V> --status in-progress");
     });
-    test(`${name}: an agent without Orca gets no step 3`, () => {
+    test(`${name}: an agent without Orca gets no Orca directive`, () => {
       expect(build("agent")).not.toContain("NO_REPLY");
+      expect(build("agent")).not.toContain("orca orchestration reply");
     });
   }
 });
@@ -795,7 +790,7 @@ describe("safeSummary strips C1 controls", () => {
   test("\\u0085 and \\u009b never reach the --comment summary", () => {
     const d = clearDirective(3, "a\u0085b\u009b[31mc\u0080d");
     const quoted = d.match(/--comment '([^']*)'/)![1]!;
-    expect(quoted).toBe("SWIPEDECK から回答: a b [31mc d");
+    expect(quoted).toBe("SD回答: a b [31mc d");
     expect(/[\u0000-\u001f\u007f-\u009f]/.test(quoted)).toBe(false);
   });
 });

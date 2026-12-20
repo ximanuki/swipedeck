@@ -55,17 +55,20 @@ function bracketNodes(text: string): Node[] {
  * below every sheet scrim and inert while one is open (modal-focus.ts), and a modal <dialog> makes
  * everything outside itself inert, so z-index alone is not enough.
  */
-function overlayHost(): HTMLElement | null {
+function overlayHost(el: HTMLElement): HTMLElement | null {
   if (typeof document.querySelectorAll !== "function") return null;
   const dialogs = document.querySelectorAll<HTMLElement>("dialog:modal");
   if (dialogs.length) {
     return document.activeElement?.closest<HTMLElement>("dialog:modal") ?? dialogs[dialogs.length - 1]!;
   }
-  return document.querySelector("body > :is(.sheet-backdrop, #fs):not([hidden])") ? document.body : null;
+  if (document.querySelector("body > :is(.sheet-backdrop, #fs):not([hidden])")) return document.body;
+  // Floating completion receipts must escape #arena's z-index: 1 stacking context so they render
+  // strictly above header.top (z-index: 30) across all themes and viewports even with no sheet open.
+  return el.hasAttribute("data-receipt") ? document.body : null;
 }
 
 function place(el: HTMLElement): void {
-  const host = el.hidden ? null : overlayHost();
+  const host = el.hidden ? null : overlayHost(el);
   const parent = host ?? $("arena");
   if (el.parentElement !== parent) parent.appendChild(el);
   el.toggleAttribute("data-over", !!host);
@@ -79,13 +82,20 @@ function place(el: HTMLElement): void {
 }
 
 /** Shows (or clears with null) the arena banner. autoClearMs > 0 hides it later. */
-export function showMessage(text: string | null, tone: BannerTone = "info", autoClearMs = 0, action?: BannerAction): void {
+export function showMessage(
+  text: string | null,
+  tone: BannerTone = "info",
+  autoClearMs = 0,
+  action?: BannerAction,
+  opts?: { receipt?: boolean },
+): void {
   const arenaMsg = $("arenaMsg");
   if (msgTimer) {
     clearTimeout(msgTimer);
     msgTimer = 0;
   }
   arenaMsg.hidden = !text;
+  arenaMsg.toggleAttribute("data-receipt", !!text && opts?.receipt === true);
   place(arenaMsg);
   // One span for the text: over a sheet the banner is a flex box, which would make each bracket its own item.
   const body = document.createElement("span");

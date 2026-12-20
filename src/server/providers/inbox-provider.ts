@@ -85,6 +85,9 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
     kind: KIND[r.status] ?? "cancelled",
     summary: clipSummary(summary),
     answeredAt: r.answeredAt,
+    ...(r.handling ? { handling: r.handling } : {}),
+    ...(r.onSelect ? { onSelect: r.onSelect } : {}),
+    ...(r.readBackAt !== undefined ? { readBackAt: r.readBackAt } : {}),
     ...(safeAttachments.length ? { attachments: safeAttachments } : {}),
   };
 }

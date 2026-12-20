@@ -185,7 +185,7 @@ function makeHarness(opts: { dir?: string; demo?: boolean; liveEnabled?: boolean
 }
 
 describe("Item #384: card comment attachments (Orca, Inbox, Security, History Detail & Demo isolation)", () => {
-  test("Orca comment with image + PDF + markdown delivers --file args and wire paths, while UI/History expose zero raw paths", async () => {
+  test("Orca comment with image + PDF + markdown keeps paths in --file args and out of --body-file, UI and History", async () => {
     const dir = makeTmp("sd-cm-orca-");
     const h = makeHarness({ dir });
     try {
@@ -239,7 +239,7 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(res.data.sent).toBe(true);
       expect(JSON.stringify(res.data)).not.toContain(dir);
 
-      // Verify Orca CLI received --file flags AND handoff body lists canonical paths for read_file
+      // The canonical paths belong only in --file argv.
       expect(h.sentHandoffs).toHaveLength(1);
       const sent = h.sentHandoffs[0]!;
       expect(sent.files).toEqual([
@@ -250,9 +250,11 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(sent.body).toContain("SWIPEDECK で #84");
       expect(sent.body).toContain("[添付ファイル]");
       expect(sent.body).toContain(`- screen-mock.png (image/png,`);
-      expect(sent.body).toContain(join(attDir, `${img.id}.png`));
-      expect(sent.body).toContain(join(attDir, `${pdf.id}.pdf`));
-      expect(sent.body).toContain(join(attDir, `${md.id}.md`));
+      expect(sent.body).toContain("review-spec.pdf");
+      expect(sent.body).toContain("notes.md");
+      expect(sent.body).not.toContain(attDir);
+      expect(sent.body).not.toContain(dir);
+      expect(sent.body).not.toContain("chat-attachments/");
       // clearDirective line must NOT include local paths
       const directiveLine = sent.body.split("\n").find((l) => l.includes("orca bot item set 84")) ?? "";
       expect(directiveLine).toContain("(添付3件)");
