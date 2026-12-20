@@ -51,7 +51,7 @@ import { HISTORY_MEDIA_DIR_NAME, HISTORY_MEDIA_URL_PREFIX, HistoryMediaStore, se
 import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
 import { GenericInbox, INBOX_LIST_STATUSES, parseInboxListLimit, parseWaitTimeout, type InboxListStatus } from "./inbox";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
-import { bunRunner, DispatchError, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
+import { bunRunner, DispatchError, mapBounded, QUEUE_CONCURRENCY, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
 import { inboxHistoryRecord, InboxProvider } from "./providers/inbox-provider";
 import { OrcaProvider } from "./providers/orca-provider";
@@ -92,7 +92,7 @@ import {
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
-import { normalizeAgentKey } from "../shared/rail-prefs";
+import { isExternalBot, normalizeAgentKey } from "../shared/rail-prefs";
 import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
 import { AgentChat } from "./agent-chat";
@@ -912,20 +912,29 @@ export function createApp(opts: AppOptions = {}): App {
     return map;
   };
   const withChats = (bots: BotStatus[]) => agentChat.inbox?.addBots(bots) ?? bots;
-  const withOrcaActivity = (bots: BotStatus[]) => bots.map((bot) => {
-    const at = adapter.lastChatActivity(bot.name, bot.id);
-    return at ? { ...bot, lastActiveAt: latestActivityAt(bot.lastActiveAt, at) } : bot;
-  });
-  const withExternalAgents = (bots: BotStatus[]) =>
-    agentActivity.enrichBots(
+  const withExternalAgents = async (bots: BotStatus[]) => {
+    const fallbacks = activityFallbackMap();
+    if (orcaChats) {
+      // Seed cold rail timestamps through the same TTL cache and in-flight lookup as opening a chat.
+      const cold = bots.filter((bot) => !isExternalBot(bot) &&
+        !adapter.lastChatActivity(bot.name, bot.id) &&
+        (bot.chats > 0 || agentActivity.lastActiveAt(bot.name) || fallbacks.has(normalizeAgentKey(bot.name))));
+      await mapBounded(cold, QUEUE_CONCURRENCY, async (bot) => {
+        try { await orcaChats.list(bot.name); } catch { /* Keep the known activity if Orca is unavailable. */ }
+        const at = adapter.lastOrcaActivity(bot.name, bot.id);
+        if (at) bot.lastActiveAt = latestActivityAt(bot.lastActiveAt, at);
+      });
+    }
+    return agentActivity.enrichBots(
       enrichRailBots({
-        baseBots: withChats(withDeskStatus(withOrcaActivity(bots))),
+        baseBots: withChats(withDeskStatus(bots)),
         historyItems: providerRegistry.historyItems(Number.MAX_SAFE_INTEGER, undefined, "inbox"),
         inboxAsks: inbox?.list("all"),
       }),
-      activityFallbackMap(),
+      fallbacks,
       agentActivityNow(),
     );
+  };
   const chatReadPath =
     demoMode || !liveEnabled
       ? null
@@ -1215,7 +1224,7 @@ export function createApp(opts: AppOptions = {}): App {
     const entries = entriesFor(backend);
     // Copies: the adapter's cache (used to build messages) keeps the bot's own terms.
     const cards = q.cards.map((c) => annotateTerms(structuredClone(c), entries));
-    const bots = avatars.decorate(backend === "sandbox" ? withChats(withDeskStatus(q.bots)) : withExternalAgents(q.bots));
+    const bots = avatars.decorate(backend === "sandbox" ? withChats(withDeskStatus(q.bots)) : await withExternalAgents(q.bots));
     const botAvatars = avatars.infoMap([...bots.map((b) => b.name), ...cards.map((c) => c.botName)]);
     const fetchedAt = opts.agentActivityNow ? Math.floor(agentActivityNow()) : Date.now();
     const body: QueueResponse =
@@ -1591,7 +1600,7 @@ export function createApp(opts: AppOptions = {}): App {
         if (backend === "sandbox") return json({ mode: "live", bots: avatars.decorate(SANDBOX_BOTS) });
         if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled");
         const { bots } = await providerRegistry.fetchBots(path);
-        return json({ mode: "live", bots: avatars.decorate(withExternalAgents(bots)) });
+        return json({ mode: "live", bots: avatars.decorate(await withExternalAgents(bots)) });
       }
       if (path === "/api/question-gate") {
         if (method === "GET") return json({ ok: true, enabled: questionGate.enabled, stats: questionGate.stats() });
@@ -1751,11 +1760,9 @@ export function createApp(opts: AppOptions = {}): App {
           if (!marked && chatUnread.signature() !== beforeSig) {
             chatUnreadChanged("sync");
           }
-          const orcaAt = adapter.lastChatActivity(thread.agent);
-          if (orcaAt !== undefined || thread.channels.some((ch) => ch.source === "orca")) {
-            const inboxAt = agentActivity.lastActiveAt(thread.agent) ?? activityFallbackMap().get(normalizeAgentKey(thread.agent));
-            thread.lastActiveAt = latestActivityAt(inboxAt, orcaAt);
-          }
+          const inboxAt = agentActivity.lastActiveAt(thread.agent) ?? activityFallbackMap().get(normalizeAgentKey(thread.agent));
+          const at = latestActivityAt(inboxAt, adapter.lastOrcaActivity(thread.agent));
+          if (at !== undefined) thread.lastActiveAt = at;
           return json(thread);
         }
         // The owner's own send moves its bot to the front of the rail on every open page.

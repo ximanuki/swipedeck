@@ -433,21 +433,55 @@ describe("Orca activity in Agent Chat (#519)", () => {
     expect(formatThreadLiveness(bot, inbox, 0, now)).toEqual({ liveness: "idle", text: "しばらく動きなし・6日前" });
   });
 
-  test("thread observations survive queue invalidation without polling chats or changing Inbox health", async () => {
+  test("a pure Inbox reply or poll refreshes an open thread while the queue is stale", () => {
+    setLocale("ja");
+    const inbox: AgentThread = {
+      ...thread, recent: undefined, channels: [{ ...thread.channels[0]!, source: "inbox", lastPollAt: stale }],
+      messages: [{ id: "reply", role: "agent", at: now, status: "received", text: "Ready" }],
+    };
+    const active = { liveness: "active", text: "最終活動: たった今" } as const;
+    expect(formatThreadLiveness(bot, inbox, 0, now)).toEqual(active);
+    inbox.messages = [];
+    inbox.channels[0]!.lastPollAt = now;
+    expect(formatThreadLiveness(bot, inbox, 0, now)).toEqual(active);
+    inbox.channels[0]!.lastPollAt = stale;
+    expect(formatThreadLiveness(bot, { ...inbox, lastActiveAt: now }, 0, now)).toEqual(active);
+  });
+
+  test("a mixed agent stays idle for queued Inbox and uncertain Orca sends", () => {
+    setLocale("ja");
+    const channels: AgentThread["channels"] = [
+      { ...thread.channels[0]!, lastActivityAt: now },
+      { key: "box", title: "Inbox", source: "inbox", state: "open", connected: false, lastPollAt: stale, lastActivityAt: now },
+    ];
+    for (const [selected, status] of [["box", "queued"], ["box", "received"], ["home", "unknown"], ["home", "sending"]] as const) {
+      const view: AgentThread = {
+        ...thread, channels, selected, recent: undefined, lastActiveAt: stale,
+        messages: [{ id: "owner", role: "owner", at: now, status, text: "Anyone there?" }],
+      };
+      expect(formatThreadLiveness(bot, view, 0, now)).toEqual({ liveness: "idle", text: "しばらく動きなし・6日前" });
+    }
+  });
+
+  test("cold queue shares chat and active item reads with threads, bots and summary", async () => {
     const token = randomUUID() + randomUUID();
     let chatReads = 0;
+    let itemReads = 0;
+    let itemOnly = false;
+    let clock = now;
     let id = "bot-a";
     let working = true;
     const app = createApp({
       providers: "all", liveEnabled: true, demoMode: false, demoShareEnabled: false, publicUrl: null,
       inboxToken: token, inboxStorePath: null, historyStorePath: null, lexiconPath: null, agentActivityPath: null,
-      agentActivityNow: () => now, allowedHosts: ["127.0.0.1"], botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      adapterOptions: { now: () => clock }, agentActivityNow: () => now, allowedHosts: ["127.0.0.1"], botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
       runner: async (args) => {
         const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
         switch (args.slice(0, 2).join(" ")) {
           case "bot list": return ok({ bots: [{ id, name: "Studio" }] });
           case "bot chats":
             chatReads++;
+            if (id === "replacement") return ok({ chats: [] });
             return ok({ chats: [
               { id: "home", home: true, state: "working", lastAsked: "Draft", lastActivityAt: recent },
               { id: "side", lastActivityAt: recent + 60_000 },
@@ -455,7 +489,14 @@ describe("Orca activity in Agent Chat (#519)", () => {
             ] });
           case "worktree ps": return ok({ worktrees: working ? [true, false].map((botHome) =>
             ({ bot: "Studio", botHome, agents: [{ state: "working" }] })) : [] });
-          case "bot work": case "bot item": return ok({ items: [] });
+          case "bot item":
+            if (args.includes("in-progress")) {
+              itemReads++;
+              await Bun.sleep(5);
+              if (itemOnly) return ok({ items: [{ number: 202, title: "Check", status: "in-progress", updatedAt: now }] });
+            }
+            return ok({ items: [], counts: { in_progress: 0 } });
+          case "bot work": return ok({ items: [] });
           default: throw Error("Unexpected command");
         }
       },
@@ -473,8 +514,8 @@ describe("Orca activity in Agent Chat (#519)", () => {
     const status = async (path = "/api/queue") => (await call<{ bots: BotStatus[] }>(path)).bots[0]!;
     try {
       app.agentActivity.touch("Studio", stale);
-      expect(await status()).toMatchObject({ lastActiveAt: stale, selfWorking: true, workerCount: 1, led: "in-progress", liveness: "active" });
-      expect(chatReads).toBe(0);
+      expect(await status()).toMatchObject({ lastActiveAt: recent + 60_000, selfWorking: true, workerCount: 1, led: "in-progress", liveness: "active" });
+      expect(chatReads).toBe(1);
       const view = await call<AgentThread>("/api/agent/thread", { agent: "Studio" });
       expect(view.messages).toEqual([]);
       expect(view.working).toBe(true);
@@ -484,9 +525,27 @@ describe("Orca activity in Agent Chat (#519)", () => {
       working = false;
       expect(await status()).toMatchObject({ lastActiveAt: recent + 60_000, liveness: "active", selfWorking: false, workerCount: 0 });
       expect((await call<InboxHealthResponse>("/api/inbox/health")).agents[0]).toMatchObject({ lastActiveAt: stale, liveness: "idle" });
+      expect(chatReads).toBe(1);
+      expect(itemReads).toBe(1);
+      const inactive = await app.adapter.fingerprint();
+      itemOnly = true;
+      clock += 13_000;
+      const [queued, summary] = await Promise.all([status(), call<{ activeWork: { itemNumber: number }[] }>("/api/summary?mode=live")]);
+      const active = { inProgress: 1, led: "in-progress", workerCount: 0, selfWorking: false, liveness: "active", lastActiveAt: now };
+      expect(queued).toMatchObject(active);
+      expect(summary.activeWork[0]?.itemNumber).toBe(202);
+      expect(await status("/api/bots")).toMatchObject(active);
+      expect(await app.adapter.fingerprint()).not.toBe(inactive);
+      expect(itemReads).toBe(2);
+      itemOnly = false;
+      clock += 13_000;
+      expect(await app.adapter.fingerprint()).toBe(inactive);
+      expect(await status()).toMatchObject({ inProgress: 0, led: "idle", lastActiveAt: now });
       id = "replacement";
       expect(await status()).toMatchObject({ lastActiveAt: stale, liveness: "idle" });
-      expect(chatReads).toBe(1);
+      expect(chatReads).toBe(2);
+      app.agentActivity.touch("InboxOnly", now);
+      expect((await call<AgentThread>("/api/agent/thread", { agent: "InboxOnly" })).lastActiveAt).toBe(now);
       app.agentActivity.touch("Studio", now);
       expect((await call<AgentThread>("/api/agent/thread", { agent: "Studio" })).lastActiveAt).toBe(now);
       expect((await status()).lastActiveAt).toBe(now);

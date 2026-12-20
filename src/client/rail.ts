@@ -388,9 +388,10 @@ export function renderLedBar(
     // A bot can have a pending question in one session and work in another.
     const unreadN = agentUnreadCount(unread, bot.name);
     // Pinned bots stay full contrast so the shelf stays scannable at a glance.
-    b.classList.toggle("quiet", n === 0 && !working && unreadN === 0 && !pinned);
+    const busy = working || (!bot.paused && bot.inProgress > 0);
+    b.classList.toggle("quiet", n === 0 && !busy && unreadN === 0 && !pinned);
     b.dataset.led = led;
-    b.dataset.working = String(working);
+    b.dataset.working = String(busy);
     b.dataset.motion = motion.kind;
     b.dataset.workers = String(motion.workerCount);
     b.dataset.origin = origin;

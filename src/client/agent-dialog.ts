@@ -608,11 +608,11 @@ export function initAgentDialog(d: DialogOptions) {
     }
     const n = resolved.workerCount;
     if (resolved.kind === "worker") {
-      workerMain.textContent = t("chat.worker.onlyMain", { n });
+      workerMain.textContent = t(n === 1 ? "chat.worker.onlyMainOne" : "chat.worker.onlyMain", { n });
       workerSub.textContent = t("chat.worker.onlySub");
       workerPill.textContent = t("chat.worker.onlyPill");
     } else {
-      workerMain.textContent = t("chat.worker.bothMain", { n });
+      workerMain.textContent = t(n === 1 ? "chat.worker.bothMainOne" : "chat.worker.bothMain", { n });
       workerSub.textContent = t("chat.worker.bothSub");
       workerPill.textContent = t("chat.worker.bothPill");
     }
@@ -675,7 +675,9 @@ export function initAgentDialog(d: DialogOptions) {
     if (livenessEl && livenessText) {
       const bot = d.state.bots.find((b) => b.name === origin!.agent);
       const live = formatThreadLiveness(bot, data, d.state.clockOffsetMs);
-      if (live) {
+      // An older server can still supply an Inbox-only timestamp until the first Orca read.
+      const awaitingThread = !data && bot?.origin === "orca" && live?.liveness === "idle";
+      if (live && !awaitingThread) {
         livenessEl.hidden = false;
         livenessEl.dataset.liveness = live.liveness;
         livenessText.textContent = live.text;
@@ -1168,6 +1170,7 @@ export function initAgentDialog(d: DialogOptions) {
           history = true;
           syncHistoryChrome();
           paintFeed(true);
+          syncCount();
           setStatus(t("chat.failed"), true);
         } catch { /* Keep retry and the filter available. */ }
       }

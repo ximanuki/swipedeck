@@ -203,6 +203,14 @@ async function auditSurface(page: Page, theme: { id: string; sharp?: boolean }, 
       if (live.hidden) failures.push("agentLiveness hidden in open dialog");
       const tap = getComputedStyle(liveText).getPropertyValue("-webkit-tap-highlight-color");
       if (tap !== "rgba(0, 0, 0, 0)" && tap !== "transparent") failures.push("header tap highlight " + tap);
+      const height = liveText.getBoundingClientRect().height;
+      if (height > parseFloat(getComputedStyle(liveText).lineHeight) + 1) {
+        failures.push("wrapped header " + liveText.textContent + " at width " + liveText.clientWidth);
+      }
+      const queue = document.getElementById("agentQueue")!;
+      const rect = queue.getBoundingClientRect();
+      if (rect.width < 44 || rect.height < 44) failures.push("small queue button");
+      if (sharp && getComputedStyle(queue).borderTopLeftRadius !== "0px") failures.push("rounded queue button");
       const bg = effectiveBg(liveText);
       const fg = composite(parseColor(getComputedStyle(liveText).color), bg);
       const textRatio = contrastRgb(fg, bg);
@@ -266,32 +274,41 @@ async function auditSurface(page: Page, theme: { id: string; sharp?: boolean }, 
 async function verifyOrcaLiveness() {
   const now = Date.parse("2026-12-19T15:23:00+09:00");
   const at = now - 5 * 60_000;
-  const bots = ["Muse", "BuildBot", "Grok Bot"];
+  const bots = ["XBR", "Vega", "ItemOnly", "Muse", "BuildBot", "Both", "Team", "Grok Bot"];
+  const times: Record<string, number> = { XBR: now - 28 * 3600_000, Vega: now - 12 * 3600_000, ItemOnly: now - 6 * 86_400_000 };
   let sideWorking = false;
+  let clock = now;
   const { app, server } = startServer({
     host: "127.0.0.1", port: 0, liveEnabled: true, providers: "all", demoMode: false, demoShareEnabled: false,
     allowedHosts: ["127.0.0.1"], publicUrl: null, inboxToken: secret, inboxStorePath: null, historyStorePath: null,
-    lexiconPath: null, agentActivityPath: null, agentActivityNow: () => now, chatCacheTtlMs: 0,
+    lexiconPath: null, agentActivityPath: null, agentActivityNow: () => clock, inboxChatNow: () => clock, chatCacheTtlMs: 0,
     railPrefsPath: join(dataDir, "rail-prefs.json"), botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
     runner: async (args) => {
       const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+      const name = args[args.indexOf("--bot") + 1]!;
+      const lastActivityAt = name === "Dual" ? now - 6 * 86_400_000 : times[name] ?? at;
       switch (args.slice(0, 2).join(" ")) {
-        case "bot list": return ok({ bots: bots.map((name) => ({ id: name, name })) });
+        case "bot list": return ok({ bots: [...bots, "Dual"].map((name) => ({ id: name, name })) });
         case "worktree ps": return ok({ worktrees: [
           { bot: "Muse", botHome: true, agents: [{ state: "working" }] },
           { bot: "BuildBot", botHome: false, agents: [{ state: "working", taskTitle: "Review" }] },
+          { bot: "Both", botHome: true, agents: [{ state: "working" }] },
+          { bot: "Both", botHome: false, agents: [{ state: "working", taskTitle: "Review" }] },
+          { bot: "Team", botHome: false, agents: [{ state: "working", taskTitle: "Review" }, { state: "working", taskTitle: "Design" }] },
         ] });
-        case "bot item": case "bot work": return ok({ items: [] });
+        case "bot item": return ok({ items: name === "ItemOnly" && args.includes("in-progress")
+          ? [{ number: 202, title: "Review", status: "in-progress", updatedAt: at }] : [] });
+        case "bot work": return ok({ items: [] });
         case "bot chats": return ok({ chats: [
-          { id: "home", home: true, title: "Home", lastAsked: "Check the draft", lastActivityAt: at },
-          { id: "side", title: "Side", working: sideWorking, lastActivityAt: at },
+          { id: "home", home: true, title: "Home", lastAsked: "Check the draft", lastActivityAt },
+          { id: "side", title: "Side", working: sideWorking, lastActivityAt },
         ] });
         default: throw Error("Unexpected fixture command");
       }
     },
   });
   try {
-    for (const bot of bots) app.agentActivity.touch(bot, now - 6 * 86_400_000);
+    for (const bot of [...bots, "Dual"]) app.agentActivity.touch(bot, now - 6 * 86_400_000);
     for (const [width, height] of [[1440, 900], [390, 844], [412, 915]] as const) {
       for (const locale of ["ja-JP", "en-US"]) {
         for (const theme of ALL_THEMES.filter((t) => ["standard-dark", "standard-light", "eight", "terminal"].includes(t.id))) {
@@ -303,10 +320,14 @@ async function verifyOrcaLiveness() {
           page.on("pageerror", (err) => errors.push(err.message));
           page.setDefaultTimeout(8000);
           const hit = (selector: string) => mobile ? page.tap(selector) : page.click(selector);
-          const check = async (working: boolean) => {
-            const expected = locale === "ja-JP" ? (working ? "作業中" : "最終活動: 5分前")
-              : (working ? "Working" : "Last active: 5m ago");
-            await page.locator("#agentLiveness[data-liveness=active]").getByText(expected, { exact: true }).waitFor();
+          const ja = locale === "ja-JP";
+          const day = ja ? "しばらく動きなし・1日前" : "No recent activity · 1d ago";
+          const hours = ja ? "しばらく動きなし・12時間前" : "No recent activity · 12h ago";
+          const work = ja ? "作業中" : "Working";
+          const check = async (working: boolean, idle?: string) => {
+            const expected = idle ?? (working ? work : ja ? "最終活動: 5分前" : "Last active: 5m ago");
+            await page.locator(idle ? "#agentLiveness[data-liveness=idle]" : "#agentLiveness[data-liveness=active]")
+              .getByText(expected, { exact: true }).waitFor();
             await auditSurface(page, theme, [width, locale, expected].join(" "));
             if (SHOTS_DIR) {
               const name = await page.locator("#agentName").textContent();
@@ -316,10 +337,32 @@ async function verifyOrcaLiveness() {
           await page.goto(server.url.origin + "/?" + theme.query, { waitUntil: "domcontentloaded" });
           await page.waitForSelector("body[data-ready]");
           await page.evaluate(() => document.fonts.ready);
+          const cold = page.getByTestId("bot-led-XBR");
+          await cold.waitFor();
+          assert.ok((await cold.getAttribute("title"))?.includes(day));
+          const item = page.getByTestId("bot-led-ItemOnly");
+          assert.equal(await item.getAttribute("data-working"), "true");
+          assert.equal(await item.getAttribute("data-led"), "in-progress");
+          assert.ok((await item.getAttribute("title"))?.includes(work));
+          await page.evaluate(() => {
+            const header = document.getElementById("agentLivenessText")!;
+            new MutationObserver((records) => {
+              for (const record of records) for (const node of record.addedNodes) {
+                if (/6日前|6d ago/.test(node.textContent ?? "")) header.dataset.stale = "true";
+              }
+            }).observe(header, { childList: true, subtree: true });
+          });
           for (const bot of bots) {
             await hit('#ledbar button.led[data-bot="' + bot + '"]');
             await page.locator(".thread-recent").getByText("Check the draft").waitFor();
-            await check(bot !== "Grok Bot");
+            const idle = bot === "XBR" ? day : bot === "Vega" ? hours : undefined;
+            await check(!idle && bot !== "Grok Bot", idle);
+            assert.equal(await page.locator("#agentLivenessText").getAttribute("data-stale"), null);
+            if (!ja && ["BuildBot", "Both", "Team"].includes(bot)) {
+              assert.equal(await page.locator("#agentWorkerMain").textContent(),
+                bot === "Both" ? "Bot replying · 1 background worker also running" :
+                  bot === "Team" ? "2 background workers running" : "1 background worker running");
+            }
             await hit("#agentClose");
           }
           await hit("#dockChat");
@@ -339,6 +382,45 @@ async function verifyOrcaLiveness() {
         }
       }
     }
+    // Keep the original queue snapshot while the real thread polls. Only an agent reply or poll
+    // may advance the disconnected Inbox timestamp, even if another channel uses Orca.
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "ja-JP",
+      isMobile: true, hasTouch: true, serviceWorkers: "block", reducedMotion: "reduce" });
+    page.setDefaultTimeout(8000);
+    const box = app.inboxChats!;
+    const pure = { agent: "InboxOnly", channelId: randomUUID() };
+    const mixed = { agent: "Dual", channelId: randomUUID() };
+    clock = now - 6 * 86_400_000;
+    for (const target of [pure, mixed]) box.handle({ ...target, action: "poll", session: "Inbox channel" });
+    clock = now;
+    const snapshot = await (await fetch(server.url.origin + "/api/queue")).json();
+    await page.route("**/api/queue*", (route) => route.fulfill({ json: snapshot }));
+    await page.goto(server.url.origin, { waitUntil: "domcontentloaded" });
+    for (const target of [mixed, pure]) {
+      await page.getByTestId("bot-led-" + target.agent).tap();
+      if (target === mixed) {
+        await page.tap("#agentDestBtn");
+        await page.locator('#agentSessionSheet [data-testid="session-row"]', { hasText: "Inbox channel" }).tap();
+      }
+      await page.locator('#agentStatus[data-inbox-offline="true"]').waitFor();
+      await page.fill("#agentDraft", "Anyone there?");
+      const refresh = page.waitForResponse((r) => r.url().endsWith("/api/agent/thread"));
+      await page.tap("#agentSend");
+      await page.locator('.thread-line.out[data-inbox-stage="saved"]').waitFor();
+      await refresh;
+      assert.equal(await page.textContent("#agentLivenessText"), "しばらく動きなし・6日前");
+      if (target === pure) {
+        const pending = box.handle({ ...pure, action: "poll" });
+        assert.ok("messages" in pending);
+        box.handle({ ...pure, action: "reply", replyTo: pending.messages[0]!.id, requestId: randomUUID(), text: "Here" });
+        await page.getByText("Here", { exact: true }).waitFor();
+        assert.equal(await page.textContent("#agentLivenessText"), "最終活動: たった今");
+        assert.match(await page.getByTestId("bot-led-InboxOnly").getAttribute("title") ?? "", /6日前/);
+      }
+      await page.tap("#agentClose");
+    }
+    await page.close();
+    console.log("Disconnected mixed Inbox stays idle and pure Inbox reply wakes header with stale queue");
   } finally {
     await server.stop(true);
     app.inbox?.dispose();

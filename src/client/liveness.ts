@@ -74,16 +74,25 @@ export function formatThreadLiveness(
   clockOffsetMs = 0,
   localNow = Date.now(),
 ): FormattedAgentLiveness | null {
-  // An owner can queue a message to a disconnected Inbox. That is not an agent heartbeat.
-  if (!thread || (!thread.recent && !thread.working && !thread.lastActiveAt &&
-    thread.channels.length > 0 && thread.channels.every((ch) => ch.source === "inbox"))) {
-    return formatAgentLiveness(bot, clockOffsetMs, localNow);
-  }
+  if (!thread) return formatAgentLiveness(bot, clockOffsetMs, localNow);
   const selected = thread.channels.find((ch) => ch.key === thread.selected);
   const working = thread.working || (selected?.state === "open" && selected.working);
-  let lastActiveAt = latestActivityAt(bot?.lastActiveAt, thread.lastActiveAt, selected?.lastActivityAt, thread.recent?.at);
+  const inbox = selected?.source === "inbox";
+  let lastActiveAt = latestActivityAt(bot?.lastActiveAt, thread.lastActiveAt, thread.recent?.at);
+  let newestAt = 0;
+  let newestConfirmed = true;
   for (const message of thread.messages) {
-    lastActiveAt = latestActivityAt(lastActiveAt, message.at, message.arrivedAt);
+    const confirmed = message.role === "agent" || message.status === "demo" ||
+      (!inbox && (message.status === "accepted" || message.status === "received"));
+    const at = latestActivityAt(message.at, message.arrivedAt);
+    if (at && at >= newestAt) {
+      newestAt = at;
+      newestConfirmed = confirmed;
+    }
+    if (confirmed) lastActiveAt = latestActivityAt(lastActiveAt, at);
   }
+  // Channel ordering also includes queued or uncertain owner sends. Those cannot wake an agent.
+  const channelAt = inbox ? selected.lastPollAt : newestConfirmed ? selected?.lastActivityAt : undefined;
+  lastActiveAt = latestActivityAt(lastActiveAt, channelAt);
   return formatAgentLiveness({ ...bot, lastActiveAt, selfWorking: bot?.selfWorking || working }, clockOffsetMs, localNow);
 }

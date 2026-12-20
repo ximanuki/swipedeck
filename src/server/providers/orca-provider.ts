@@ -34,7 +34,7 @@ export class OrcaProvider implements QueueProvider {
   }
 
   async fetchBots(): Promise<{ bots: BotStatus[] }> {
-    return { bots: await this.adapter.fetchBots() };
+    return { bots: await this.adapter.fetchBots({ includeWork: true }) };
   }
 
   decide(p: DecisionPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<DispatchResult> {
