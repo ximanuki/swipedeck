@@ -22,6 +22,7 @@ import { chmodSync, constants as fsc, existsSync, lstatSync, mkdirSync, readdirS
 import { open, rename, rm } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { MediaAsset, MediaKind } from "../shared/types";
+import { contentDispositionAttachment, isDownloadRequested } from "../shared/media-download";
 import type { PdfRenderer } from "./pdf-render";
 import { checkStatePath, isInside, MAX_MEDIA_FILE_BYTES, MEDIA_TYPES, parseRange, SECURITY_HEADERS } from "./security";
 
@@ -664,12 +665,13 @@ export async function serveHistoryMedia(rest: string, req: Request, url: URL, st
   }
 
   const isPdf = entry.mime === "application/pdf";
+  const download = isDownloadRequested(url);
   const headers: Record<string, string> = {
     "Content-Type": entry.mime,
     "Accept-Ranges": "bytes",
     "Cache-Control": "private, max-age=600",
     "Content-Security-Policy": isPdf ? "default-src 'none'; object-src 'self'; frame-ancestors 'none'" : "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
-    "Content-Disposition": "inline",
+    "Content-Disposition": download ? contentDispositionAttachment(entry.name, entry.mime) : "inline",
     ...SECURITY_HEADERS,
   };
   const range = parseRange(req.headers.get("range"), entry.size);

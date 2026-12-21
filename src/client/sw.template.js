@@ -90,6 +90,7 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
+  if (url.searchParams.get("download") === "1") return;
   if (url.pathname.startsWith("/api/") || url.pathname === "/mcp") return;
   if (req.cache === "no-store" || req.headers.has("range") || req.headers.has("authorization")) return;
   const index = url.pathname === "/" || url.pathname === "/index.html";

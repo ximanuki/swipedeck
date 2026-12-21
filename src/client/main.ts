@@ -2347,6 +2347,7 @@ document.addEventListener("swipedeck:locale", () => {
   updateToast(undoQ);
   navigation.drawPending();
   drawer.refreshLocale?.();
+  fs.refreshLocale();
   syncSettingsUi();
 });
 

@@ -5,11 +5,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
+import { contentDispositionAttachment, isDownloadRequested } from "../shared/media-download";
 import { parseRange, SECURITY_HEADERS } from "./security";
 
 interface SandboxMediaSpec {
   mime: string;
   body: Uint8Array;
+  filename: string;
   disposition?: string;
 }
 
@@ -417,27 +419,28 @@ export function resolveSandboxMedia(id: string, publicDir: string): SandboxMedia
 
   let spec: SandboxMediaSpec | null = null;
   if (clean === "demo-screen-specimen") {
-    spec = { mime: "image/png", body: makeDemoScreenSpecimenPng() };
+    spec = { mime: "image/png", filename: "demo-screen-specimen.png", body: makeDemoScreenSpecimenPng() };
   } else if (clean === "specimen-grid") {
-    spec = { mime: "image/svg+xml", body: new TextEncoder().encode(SPECIMEN_GRID_SVG) };
+    spec = { mime: "image/svg+xml", filename: "specimen-grid.svg", body: new TextEncoder().encode(SPECIMEN_GRID_SVG) };
   } else if (clean === "specimen-kerning") {
-    spec = { mime: "image/svg+xml", body: new TextEncoder().encode(SPECIMEN_KERNING_SVG) };
+    spec = { mime: "image/svg+xml", filename: "specimen-kerning.svg", body: new TextEncoder().encode(SPECIMEN_KERNING_SVG) };
   } else if (clean === "specimen-contrast") {
-    spec = { mime: "image/png", body: makeSpecimenContrastPng() };
+    spec = { mime: "image/png", filename: "specimen-contrast.png", body: makeSpecimenContrastPng() };
   } else if (clean === "demo-spec-pdf") {
-    spec = { mime: "application/pdf", body: makeDemoSpecPdf() };
+    spec = { mime: "application/pdf", filename: "layout-review-spec.pdf", body: makeDemoSpecPdf() };
   } else if (clean === "demo-release-notes") {
     spec = {
       mime: "text/plain; charset=utf-8",
+      filename: "release-checklist.md",
       body: new TextEncoder().encode(DEMO_RELEASE_NOTES_MD),
       disposition: 'attachment; filename="release-checklist.md"',
     };
   } else if (clean === "demo-audio") {
-    spec = { mime: "audio/wav", body: generateDemoWav(2.0, 22050) };
+    spec = { mime: "audio/wav", filename: "voice-brief.wav", body: generateDemoWav(2.0, 22050) };
   } else if (clean === "demo-video") {
     try {
       const buf = readFileSync(join(publicDir, "sandbox", "demo-preview.mp4"));
-      spec = { mime: "video/mp4", body: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
+      spec = { mime: "video/mp4", filename: "demo-preview.mp4", body: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
     } catch {
       return null;
     }
@@ -475,7 +478,7 @@ export function serveSandboxMedia(id: string, req: Request, publicDir: string): 
     const cacheKey = `demo-spec-pdf-p${pageNum}-${variant}`;
     let spec = cache.get(cacheKey);
     if (!spec) {
-      spec = { mime: "image/png", body: makeDemoSpecPdfPagePng(pageNum, variant) };
+      spec = { mime: "image/png", filename: `demo-spec-page-${pageNum}.png`, body: makeDemoSpecPdfPagePng(pageNum, variant) };
       cache.set(cacheKey, spec);
     }
     const headers: Record<string, string> = {
@@ -505,11 +508,12 @@ export function serveSandboxMedia(id: string, req: Request, publicDir: string): 
   const size = spec.body.byteLength;
   const isPdf = spec.mime === "application/pdf";
   const isText = spec.mime.startsWith("text/plain");
+  const download = isDownloadRequested(url);
   const headers: Record<string, string> = {
     "Content-Type": spec.mime,
     "Accept-Ranges": "bytes",
     "Cache-Control": "public, max-age=300",
-    "Content-Disposition": spec.disposition ?? "inline",
+    "Content-Disposition": download ? contentDispositionAttachment(spec.filename, spec.mime) : (spec.disposition ?? "inline"),
     ...(spec.mime === "image/svg+xml"
       ? { "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" }
       : isPdf

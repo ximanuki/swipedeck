@@ -32,6 +32,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
+import { contentDispositionAttachment, isDownloadRequested } from "../shared/media-download";
 import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_REASONS } from "../shared/types";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
@@ -1275,10 +1276,11 @@ export function createApp(opts: AppOptions = {}): App {
     return new Response(Bun.file(real), { headers });
   }
 
-  function serveMedia(id: string, req: Request): Response {
+  function serveMedia(id: string, req: Request, url: URL): Response {
     const entry = registry.resolve(id);
     if (!entry) return fail(404, "not_found", "unknown media id");
     const isPdf = entry.mime === "application/pdf";
+    const download = isDownloadRequested(url);
     const headers: Record<string, string> = {
       "Content-Type": entry.mime,
       "Accept-Ranges": "bytes",
@@ -1288,7 +1290,7 @@ export function createApp(opts: AppOptions = {}): App {
       "Content-Security-Policy": isPdf
         ? "default-src 'none'; object-src 'self'; frame-ancestors 'none'"
         : "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
-      "Content-Disposition": "inline",
+      "Content-Disposition": download ? contentDispositionAttachment(entry.name, entry.mime) : "inline",
       ...SECURITY_HEADERS,
     };
     const range = parseRange(req.headers.get("range"), entry.size);
@@ -2268,7 +2270,7 @@ export function createApp(opts: AppOptions = {}): App {
         if (pdfInfoMatch) return await servePdfInfo(pdfInfoMatch[1]!, req);
         const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
         if (pdfPageMatch) return await servePdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req);
-        return serveMedia(rest, req);
+        return serveMedia(rest, req, url);
       }
       if (path.startsWith(HISTORY_MEDIA_URL_PREFIX)) {
         if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed", { Allow: "GET, HEAD" });

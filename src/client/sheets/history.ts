@@ -440,16 +440,29 @@ export interface HistorySheetOptions {
  */
 function openSheetMedia(agent: string, assets: MediaAsset[], startIndex: number): void {
   if (!sheetOpenMedia || !historyBackdrop || !assets.length) return;
-  const scrollers = [document.getElementById("historyDetailBody"), document.getElementById("historyList")?.parentElement ?? null].filter(
-    (el): el is HTMLElement => el !== null,
-  );
+  const settingsBackdropEl = document.getElementById("settingsBackdrop");
+  const settingsWasOpen = !!settingsBackdropEl && !settingsBackdropEl.hidden;
+  const settingsBody = settingsWasOpen ? settingsBackdropEl.querySelector<HTMLElement>(".st-body") : null;
+  const scrollers = [
+    document.getElementById("historyDetailBody"),
+    document.getElementById("historyList")?.parentElement ?? null,
+    settingsBody,
+  ].filter((el): el is HTMLElement => el !== null);
   const saved = scrollers.map((el) => el.scrollTop);
   const backdrop = historyBackdrop;
   backdrop.hidden = true;
   document.body.classList.remove("sheet-open");
+  if (settingsWasOpen && settingsBackdropEl) {
+    settingsBackdropEl.hidden = true;
+    document.body.classList.remove("settings-open");
+  }
   sheetOpenMedia(agent, assets, startIndex, () => {
-    backdrop.hidden = false;
     document.body.classList.add("sheet-open");
+    if (settingsWasOpen && settingsBackdropEl) {
+      document.body.classList.add("settings-open");
+      settingsBackdropEl.hidden = false;
+    }
+    backdrop.hidden = false;
     scrollers.forEach((el, i) => (el.scrollTop = saved[i] ?? 0));
   });
 }
