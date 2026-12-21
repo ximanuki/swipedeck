@@ -103,13 +103,13 @@ async function run(): Promise<void> {
     demoMode: false,
     liveEnabled: true,
     providers: "inbox",
-    inboxStorePath: null,
-    historyStorePath: null,
+    inboxStorePath: join(workDir, "inbox.json"),
+    historyStorePath: join(workDir, "history.json"),
     lexiconPath: join(workDir, "lexicon.md"),
     railPrefsPath: null,
     questionGatePath: null,
     chatAttachmentsDir: null,
-    historyMediaDir: null,
+    historyMediaDir: join(workDir, "history-media"),
     botReplyAttachmentsStorePath: null,
     chatReadStatePath: null,
     inboxChannelsPath: null,
@@ -473,6 +473,361 @@ async function run(): Promise<void> {
       await mCtx.close();
     }
     console.log(`  ✓ Verified ${matrixChecks} layout matrix checks (4 viewports × 4 themes × JA/EN, minContrast=${minContrast}:1)`);
+
+    // =========================================================================
+    // 4. Regression (L2 R1 P1): Settings (#openSettings) -> History (#settingsOpenHistory)
+    //    -> Media in #fs must NOT re-open #settingsBackdrop over #fs; #fsDownload & #fsClose
+    //    must be unobstructed and Esc staged close must unwind #fs -> History -> Settings -> Main
+    // =========================================================================
+    const histAskRes = await fetch(`${liveBase}/api/inbox/asks`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${inboxToken}`,
+      },
+      body: JSON.stringify({
+        agent: "HistoryBot",
+        title: "履歴メディア確認",
+        question: "履歴から全画面表示して保存できますか？",
+        options: [{ label: "進める" }, { label: "保留" }],
+        media: [{ path: jpFilePath, name: "履歴標本.png" }],
+      }),
+    });
+    assert.equal(histAskRes.status, 201, "history ask created");
+    const histAsk = (await histAskRes.json()) as { id: string; cardId: string; itemNumber: number };
+    await fetch(`${liveBase}/api/queue`, { headers: { "x-swipedeck-token": liveSrv.app.token } });
+    const decideRes = await fetch(`${liveBase}/api/decide`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        origin: liveBase,
+        "x-swipedeck-token": liveSrv.app.token,
+      },
+      body: JSON.stringify({
+        cardId: histAsk.cardId,
+        botName: "HistoryBot",
+        itemNumber: histAsk.itemNumber,
+        direction: "right",
+        mode: "live",
+        confirmLive: true,
+      }),
+    });
+    assert.equal(decideRes.status, 200, "history ask decided");
+    await liveSrv.app.providerRegistry.historyMedia?.whenIdle();
+
+    for (const vp of [
+      { name: "390x844", width: 390, height: 844, hasTouch: true },
+      { name: "1440x900", width: 1440, height: 900, hasTouch: false },
+    ]) {
+      const hCtx = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        locale: "ja-JP",
+        acceptDownloads: true,
+        hasTouch: vp.hasTouch,
+        serviceWorkers: "block",
+      });
+      const hPage = await hCtx.newPage();
+      attachMonitors(hPage, `settings-history-fs-${vp.name}`);
+      await hPage.goto(`${liveBase}/?scheme=ink&mode=dark`, { waitUntil: "networkidle" });
+      await hPage.waitForFunction(() => document.body.dataset.ready === "1");
+
+      // Open Settings -> History -> History Media Thumbnail
+      await hPage.click("#openSettings");
+      await hPage.waitForSelector("#settingsBackdrop:not([hidden])", { state: "visible", timeout: 4000 });
+      await hPage.click("#settingsOpenHistory");
+      await hPage.waitForSelector("#historyBackdrop:not([hidden])", { state: "visible", timeout: 4000 });
+      const thumbSel = `[data-testid="history-media-open-${histAsk.cardId}-0"]`;
+      await hPage.waitForSelector(thumbSel, { state: "visible", timeout: 4000 });
+      await hPage.click(thumbSel);
+      await hPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "visible", timeout: 4000 });
+      await hPage.waitForFunction(() => {
+        const img = document.querySelector<HTMLImageElement>("#fsFrame img");
+        return !!img && img.complete && img.naturalWidth > 0;
+      }, { timeout: 4000 });
+      await sleep(140);
+
+      // Verify #settingsBackdrop is NOT covering #fs and pointer hit-tests land directly on #fsDownload / #fsClose
+      const stackCheck = await hPage.evaluate(() => {
+        const settings = document.getElementById("settingsBackdrop")!;
+        const history = document.getElementById("historyBackdrop")!;
+        const fs = document.getElementById("fs")!;
+        const dl = document.getElementById("fsDownload")!;
+        const close = document.getElementById("fsClose")!;
+        const dlRect = dl.getBoundingClientRect();
+        const closeRect = close.getBoundingClientRect();
+        const dlHit = document.elementFromPoint(dlRect.left + dlRect.width / 2, dlRect.top + dlRect.height / 2);
+        const closeHit = document.elementFromPoint(closeRect.left + closeRect.width / 2, closeRect.top + closeRect.height / 2);
+        return {
+          fsHidden: fs.hidden,
+          settingsHidden: settings.hidden,
+          settingsVis: getComputedStyle(settings).visibility,
+          historyHidden: history.hidden,
+          bodyFsOpen: document.body.classList.contains("fs-open"),
+          bodySheetOpen: document.body.classList.contains("sheet-open"),
+          dlHitOk: !!dlHit && (dlHit === dl || dl.contains(dlHit)),
+          closeHitOk: !!closeHit && (closeHit === close || close.contains(closeHit)),
+        };
+      });
+      assert.equal(stackCheck.fsHidden, false, `${vp.name}: #fs must be visible`);
+      assert.equal(stackCheck.settingsHidden, true, `${vp.name}: #settingsBackdrop must be hidden while #fs is open`);
+      assert.equal(stackCheck.historyHidden, true, `${vp.name}: #historyBackdrop must step aside while #fs is open`);
+      assert.equal(stackCheck.bodyFsOpen, true, `${vp.name}: body.fs-open must be set`);
+      assert.equal(stackCheck.bodySheetOpen, false, `${vp.name}: body.sheet-open must be cleared while #fs is open`);
+      assert.equal(stackCheck.dlHitOk, true, `${vp.name}: #fsDownload must receive pointer hits unobstructed`);
+      assert.equal(stackCheck.closeHitOk, true, `${vp.name}: #fsClose must receive pointer hits unobstructed`);
+
+      // Download directly from History -> #fs viewer
+      const [hDl] = await Promise.all([
+        hPage.waitForEvent("download"),
+        hPage.click("[data-testid=fs-download-btn]"),
+      ]);
+      assert.equal(hDl.suggestedFilename(), "履歴標本.png", `${vp.name}: history media filename`);
+      const hDlPath = await hDl.path();
+      assert.equal(sha256(readFileSync(hDlPath!)), sha256(jpPngBytes), `${vp.name}: history media SHA-256`);
+
+      // Close via #fsClose -> returns cleanly to History with #settingsBackdrop still hidden behind sheet-open
+      await hPage.click("[data-testid=fs-close-btn]");
+      await hPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden", timeout: 3000 });
+      await hPage.waitForSelector("#historyBackdrop:not([hidden])", { state: "visible", timeout: 3000 });
+      const afterClose = await hPage.evaluate(() => ({
+        historyHidden: document.getElementById("historyBackdrop")!.hidden,
+        settingsVis: getComputedStyle(document.getElementById("settingsBackdrop")!).visibility,
+        bodySheetOpen: document.body.classList.contains("sheet-open"),
+      }));
+      assert.equal(afterClose.historyHidden, false, `${vp.name}: History restored after #fsClose`);
+      assert.equal(afterClose.bodySheetOpen, true, `${vp.name}: sheet-open restored`);
+      assert.equal(afterClose.settingsVis, "hidden", `${vp.name}: Settings remains tucked behind History`);
+
+      // Re-open #fs from History and verify staged Esc unwinds: #fs -> History -> Settings -> Main
+      await hPage.click(thumbSel);
+      await hPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "visible", timeout: 3000 });
+      await sleep(80);
+      await hPage.keyboard.press("Escape");
+      await hPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden", timeout: 3000 });
+      assert.equal(await hPage.evaluate(() => document.getElementById("historyBackdrop")!.hidden), false, `${vp.name}: Esc #1 returns to History`);
+      await hPage.keyboard.press("Escape");
+      await hPage.waitForSelector("#historyBackdrop[hidden]", { state: "hidden", timeout: 3000 });
+      const backToSettings = await hPage.evaluate(() => ({
+        settingsHidden: document.getElementById("settingsBackdrop")!.hidden,
+        settingsVis: getComputedStyle(document.getElementById("settingsBackdrop")!).visibility,
+      }));
+      assert.equal(backToSettings.settingsHidden, false, `${vp.name}: Esc #2 returns to Settings`);
+      assert.equal(backToSettings.settingsVis, "visible", `${vp.name}: Settings visible again after closing History`);
+      await hPage.keyboard.press("Escape");
+      await hPage.waitForSelector("#settingsBackdrop[hidden]", { state: "hidden", timeout: 3000 });
+      await hCtx.close();
+    }
+    console.log("  ✓ Verified Settings -> History -> #fs stacking, pointer hit-test, download & staged Esc unwind (mobile + desktop)");
+
+    // =========================================================================
+    // 5. Regression (L2 R1 P2-1): #copyToast bounding box must NEVER intersect #fsHudBot,
+    //    #fsHudTop, #fsPdfBar, or .mv-controls across all 4 viewports & 4 themes
+    // =========================================================================
+    const toastCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      locale: "ja-JP",
+      acceptDownloads: true,
+      serviceWorkers: "block",
+    });
+    const toastPage = await toastCtx.newPage();
+    attachMonitors(toastPage, "toast-collision");
+
+    const assertNoToastOverlap = async (page: Page, tag: string, extraSelectors: string[] = []) => {
+      const [dl] = await Promise.all([
+        page.waitForEvent("download"),
+        page.click("[data-testid=fs-download-btn]"),
+      ]);
+      await dl.cancel().catch(() => {});
+      await page.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 2000 });
+      await sleep(40);
+      const res = await page.evaluate((extras) => {
+        const intersects = (a: DOMRect, b: DOMRect) =>
+          !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+        const toast = document.getElementById("copyToast")!;
+        const tRect = toast.getBoundingClientRect();
+        const targets = ["#fsHudTop", "#fsHudBot", ...extras];
+        const collisions: string[] = [];
+        for (const sel of targets) {
+          const el = document.querySelector<HTMLElement>(sel);
+          if (!el || el.hidden) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          if (intersects(tRect, r)) {
+            collisions.push(`${sel} (${Math.round(r.left)},${Math.round(r.top)}..${Math.round(r.right)},${Math.round(r.bottom)})`);
+          }
+        }
+        const inBounds =
+          tRect.top >= 0 &&
+          tRect.left >= 0 &&
+          tRect.bottom <= window.innerHeight &&
+          tRect.right <= window.innerWidth;
+        return {
+          tRect: { left: Math.round(tRect.left), top: Math.round(tRect.top), right: Math.round(tRect.right), bottom: Math.round(tRect.bottom) },
+          collisions,
+          inBounds,
+        };
+      }, extraSelectors);
+      assert.equal(res.inBounds, true, `${tag}: #copyToast out of viewport bounds (${JSON.stringify(res.tRect)})`);
+      assert.deepEqual(res.collisions, [], `${tag}: #copyToast collided with HUD/controls: ${res.collisions.join(", ")} (toast=${JSON.stringify(res.tRect)})`);
+    };
+
+    for (const th of themes) {
+      await toastPage.setViewportSize({ width: 390, height: 844 });
+      await toastPage.goto(`${demoBase}/${th.query}`, { waitUntil: "networkidle" });
+      await navigateToMediaCard(toastPage);
+      await openViewerAt(toastPage, 0);
+      for (const vp of viewports) {
+        await toastPage.setViewportSize({ width: vp.width, height: vp.height });
+        await sleep(60);
+        await assertNoToastOverlap(toastPage, `toast/${th.id}@${vp.name}`);
+      }
+      // Also verify video controls + compare mode on mobile 390x844 and landscape 844x390
+      if (th.id === "dark" || th.id === "eight") {
+        await toastPage.setViewportSize({ width: 390, height: 844 });
+        await toastPage.click("[data-testid=fs-thumb-4]"); // video
+        await sleep(140);
+        await assertNoToastOverlap(toastPage, `toast-video/${th.id}@390x844`, [".mv-controls"]);
+        await toastPage.click("[data-testid=fs-thumb-0]");
+        await sleep(120);
+        await toastPage.click("[data-testid=fs-compare-btn]");
+        await sleep(140);
+        await assertNoToastOverlap(toastPage, `toast-compare/${th.id}@390x844`, [".cmp-pill-before", ".cmp-pill-after", ".cmp-pair-bar"]);
+        await toastPage.setViewportSize({ width: 844, height: 390 });
+        await sleep(80);
+        await assertNoToastOverlap(toastPage, `toast-compare/${th.id}@844x390`, [".cmp-pill-before", ".cmp-pill-after", ".cmp-pair-bar"]);
+        await toastPage.click("[data-testid=fs-compare-btn]");
+        await sleep(100);
+      }
+    }
+    await toastCtx.close();
+    console.log("  ✓ Verified #copyToast 0px collision with #fsHudTop/#fsHudBot/video/compare across 4 viewports × 4 themes");
+
+    // =========================================================================
+    // 6. Regression (L2 R1 P2-2): Strict 0px border-radius on #copyToast and ALL visible
+    //    #fs chrome elements in 8-Bit and Terminal themes (Image, Compare, Video, Audio, PDF)
+    // =========================================================================
+    const assertAllFsChromeZeroRadius = async (page: Page, tag: string) => {
+      const offenders = await page.evaluate(() => {
+        const bad: string[] = [];
+        const check = (el: HTMLElement, label: string) => {
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden") return;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return;
+          const corners = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius];
+          if (corners.some((v) => v !== "0px")) {
+            bad.push(`${label}: ${corners.join("/")}`);
+          }
+        };
+        const toast = document.getElementById("copyToast");
+        if (toast && !toast.hidden) check(toast, "#copyToast");
+        const selectors = [
+          "#fsDownload",
+          "#fsHudToggle",
+          "#fsNativeFs",
+          "#fsClose",
+          "#fsCounter",
+          "#fsKind",
+          "#fsPrev",
+          "#fsNext",
+          "#fsCompare",
+          "#fsRotate",
+          "#fsComment",
+          "#fsPdfBar",
+          "#fsPdfPrev",
+          "#fsPdfNext",
+          "#fsPdfOpen",
+          "#fs .fs-thumb",
+          "#fs .fs-thumb-n",
+          "#fs .fs-video",
+          "#fs .mv-controls",
+          "#fs .mv-btn",
+          "#fs .mv-play",
+          "#fs .mv-fs",
+          "#fs .fs-pdf-page-img",
+          "#fs .cmp-slider",
+          "#fs .cmp-handle",
+          "#fs .cmp-pill",
+          "#fs .cmp-pair-slot",
+          "#fs .au-panel",
+          "#fs .au-led",
+          "#fs .au-wave",
+          "#fs .au-wave i",
+          "#fs .au-skip",
+          "#fs .au-play",
+          "#fs .au-pill",
+          "#fs .bot-av",
+        ];
+        for (const sel of selectors) {
+          document.querySelectorAll<HTMLElement>(sel).forEach((el, idx) => {
+            check(el, idx === 0 ? sel : `${sel}[${idx}]`);
+          });
+        }
+        return bad;
+      });
+      assert.deepEqual(offenders, [], `${tag}: non-0px border-radius found: ${offenders.join("; ")}`);
+    };
+
+    const retroCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: "ja-JP",
+      acceptDownloads: true,
+      serviceWorkers: "block",
+    });
+    const retroPage = await retroCtx.newPage();
+    attachMonitors(retroPage, "retro-radii");
+
+    for (const design of ["eight", "terminal"] as const) {
+      await retroPage.goto(`${demoBase}/?design=${design}`, { waitUntil: "networkidle" });
+      await navigateToMediaCard(retroPage);
+      await openViewerAt(retroPage, 0);
+
+      // Image + Filmstrip + #copyToast
+      const [dl1] = await Promise.all([
+        retroPage.waitForEvent("download"),
+        retroPage.click("[data-testid=fs-download-btn]"),
+      ]);
+      await dl1.cancel().catch(() => {});
+      await retroPage.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 2000 });
+      await assertAllFsChromeZeroRadius(retroPage, `${design}/image+toast`);
+
+      // Compare Mode + #copyToast
+      await retroPage.click("[data-testid=fs-compare-btn]");
+      await sleep(140);
+      await assertAllFsChromeZeroRadius(retroPage, `${design}/compare`);
+      await retroPage.click("[data-testid=fs-compare-btn]");
+      await sleep(100);
+
+      // Video + Audio
+      await retroPage.click("[data-testid=fs-thumb-4]");
+      await sleep(140);
+      await assertAllFsChromeZeroRadius(retroPage, `${design}/video`);
+      await retroPage.click("[data-testid=fs-thumb-5]");
+      await sleep(140);
+      await assertAllFsChromeZeroRadius(retroPage, `${design}/audio`);
+
+      // Close viewer, open Agent Chat PDF -> PDF bar + #copyToast
+      await retroPage.click("[data-testid=fs-close-btn]");
+      await retroPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden" });
+      await retroPage.click('[data-testid="dock-chat-btn"]');
+      await retroPage.waitForSelector("#agentDialog[open]", { timeout: 3000 });
+      await retroPage.locator('#agentDialog [data-testid="chat-att-pdf"]').first().click();
+      await retroPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "visible", timeout: 4000 });
+      await retroPage.waitForFunction(() => (document.getElementById("fsPdfPage")?.textContent ?? "").includes("1 / 2"), { timeout: 4000 });
+      const [dlPdf] = await Promise.all([
+        retroPage.waitForEvent("download"),
+        retroPage.click("[data-testid=fs-download-btn]"),
+      ]);
+      await dlPdf.cancel().catch(() => {});
+      await retroPage.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 2000 });
+      await assertAllFsChromeZeroRadius(retroPage, `${design}/pdf+toast`);
+      await assertNoToastOverlap(retroPage, `toast-pdf/${design}@1440x900`, ["#fsPdfBar"]);
+      await retroPage.click("[data-testid=fs-close-btn]");
+      await retroPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden" });
+      await retroPage.click("#agentClose");
+    }
+    await retroCtx.close();
+    console.log("  ✓ Verified strict 0px border-radius on #copyToast & all #fs chrome across 8-Bit & Terminal (Image/Compare/Video/Audio/PDF)");
 
     assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(" | ")}`);
     assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join(" | ")}`);

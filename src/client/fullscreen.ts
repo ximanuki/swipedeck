@@ -790,6 +790,7 @@ export class FullscreenController {
           e.preventDefault();
           return;
         }
+        this.updateLayoutMetrics();
         showCopyToast(t("fullscreen.downloadStarted"));
       });
     }
@@ -1709,6 +1710,8 @@ export class FullscreenController {
     this.els.root.dataset.fullscreen = "off";
     this.els.root.style.removeProperty?.("--fs-hud-top-h");
     this.els.root.style.removeProperty?.("--fs-hud-bot-h");
+    document.body?.style?.removeProperty?.("--fs-hud-top-h");
+    document.body?.style?.removeProperty?.("--fs-hud-bot-h");
     this.els.frame.classList.remove("turning", "rot");
     this.els.frame.replaceChildren();
     this.els.strip.replaceChildren();
@@ -1745,8 +1748,14 @@ export class FullscreenController {
     if (!this.isOpen) return;
     const topH = Math.ceil(this.els.hudTop.getBoundingClientRect().height || 0);
     const botH = Math.ceil(this.els.hudBot.getBoundingClientRect().height || 0);
-    if (topH > 0) this.els.root.style.setProperty("--fs-hud-top-h", `${topH}px`);
-    if (botH > 0) this.els.root.style.setProperty("--fs-hud-bot-h", `${botH}px`);
+    if (topH > 0) {
+      this.els.root.style.setProperty("--fs-hud-top-h", `${topH}px`);
+      document.body?.style?.setProperty?.("--fs-hud-top-h", `${topH}px`);
+    }
+    if (botH > 0) {
+      this.els.root.style.setProperty("--fs-hud-bot-h", `${botH}px`);
+      document.body?.style?.setProperty?.("--fs-hud-bot-h", `${botH}px`);
+    }
   }
 
   private scheduleLayoutRefresh(): void {
