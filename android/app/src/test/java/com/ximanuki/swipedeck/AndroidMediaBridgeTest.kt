@@ -75,6 +75,13 @@ class AndroidMediaBridgeTest {
             "data:image/png;base64,iVBORw0KGgo=",
             "blob:https://deck.example.ts.net:7443/uuid",
             "$configured/api/media/$hexId\r\nX-Inject: 1",
+            // L3 R1 P1-1 regression: authority immediately followed by '?' or '#' smuggling allowed path in query/fragment
+            "$configured?x=/api/media/$hexId",
+            "$configured?/api/media/$hexId",
+            "$configured?a=1&b=/api/agent/attachment/$hexId",
+            "$configured#?/api/media/$hexId",
+            "$configured/api/media/$hexId?bad={unencoded}",
+            "$configured/api/media/$hexId?bad=\"quote\"",
         )
         for (url in rejected) {
             assertNull("Expected rejection for: $url", AndroidMediaBridge.validateMediaUrl(url, configured))
@@ -189,9 +196,16 @@ class AndroidMediaBridgeTest {
 
         val goodPayload = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3, 4)
         val seenCookie = AtomicReference<String?>(null)
+        val rootHitCookie = AtomicReference<String?>(null)
         val goodServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val evilPort = evilServer.address.port
 
+        goodServer.createContext("/") { ex ->
+            rootHitCookie.set(ex.requestHeaders.getFirst("Cookie") ?: "NO_COOKIE_BUT_HIT")
+            val body = "<meta name=\"swipedeck-token\" content=\"secret\">".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
         goodServer.createContext("/api/media/$hexId") { ex ->
             seenCookie.set(ex.requestHeaders.getFirst("Cookie"))
             ex.responseHeaders.add("Content-Type", "image/png")
@@ -219,6 +233,13 @@ class AndroidMediaBridgeTest {
         goodServer.createContext("/api/media/44444444444444444444444444444444") { ex ->
             // HTTP 500 error
             ex.sendResponseHeaders(500, 0)
+            ex.close()
+        }
+        goodServer.createContext("/api/media/55555555555555555555555555555555") { ex ->
+            // L3 R1 P1-1 regression: same-origin 302 to ?x=/api/media/<id> (empty path -> '/') MUST be blocked
+            val selfBase = "http://127.0.0.1:${goodServer.address.port}"
+            ex.responseHeaders.add("Location", "$selfBase?x=/api/media/$hexId")
+            ex.sendResponseHeaders(302, -1)
             ex.close()
         }
         goodServer.start()
@@ -294,6 +315,17 @@ class AndroidMediaBridgeTest {
                 maxBytes = 4L,
             )
             assertEquals(FetchMediaResult.Error("too-large"), res6)
+
+            // 7. L3 R1 P1-1 regression: 302 Location: $baseUrl?x=/api/media/$hexId MUST be blocked with zero '/' hit
+            val out7 = ByteArrayOutputStream()
+            val res7 = AndroidMediaBridge.fetchMediaToStream(
+                rawUrl = "$baseUrl/api/media/55555555555555555555555555555555",
+                configuredServerUrl = baseUrl,
+                outputStreamProvider = { out7 },
+                cookieProvider = { cookie },
+            )
+            assertEquals(FetchMediaResult.Error("redirect-blocked"), res7)
+            assertNull("Root '/' must NEVER receive a secondary request or Cookie on ?x=/api/media/... redirect", rootHitCookie.get())
         } finally {
             goodServer.stop(0)
             evilServer.stop(0)

@@ -110,7 +110,7 @@ class AndroidMediaBridge(
     fun shareMedia(requestId: String?, url: String?, suggestedName: String?, mime: String?) {
         val safeReqId = requestId?.trim()
         if (safeReqId == null || !isValidRequestId(safeReqId)) return
-        runIfSameOrigin { _, configured ->
+        runIfSameOrigin { webView, configured ->
             val validatedUrl = validateMediaUrl(url, configured)
             if (validatedUrl == null) {
                 deliverCallback(safeReqId, STATUS_ERROR, "invalid-url")
@@ -118,7 +118,7 @@ class AndroidMediaBridge(
             }
             val safeMime = sanitizeMimeType(mime, suggestedName)
             val safeName = sanitizeFileName(suggestedName, safeMime)
-            executeShare(safeReqId, validatedUrl, configured, safeName, safeMime)
+            executeShare(safeReqId, webView, validatedUrl, configured, safeName, safeMime)
         }
     }
 
@@ -197,12 +197,10 @@ class AndroidMediaBridge(
 
         runCatching {
             ioExecutor.execute {
-                var openedStream = false
                 val result = fetchMediaToStream(
                     rawUrl = request.validatedUrl,
                     configuredServerUrl = request.configuredServerUrl,
                     outputStreamProvider = {
-                        openedStream = true
                         context.contentResolver.openOutputStream(targetUri, "wt")
                             ?: throw IllegalStateException("Unable to open destination stream")
                     },
@@ -221,9 +219,7 @@ class AndroidMediaBridge(
                         }
                     }
                     is FetchMediaResult.Cancelled -> {
-                        if (openedStream) {
-                            runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
-                        }
+                        runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
                         if (request.requestId != null) {
                             deliverCallback(request.requestId, STATUS_CANCELLED, "")
                         }
@@ -249,6 +245,7 @@ class AndroidMediaBridge(
 
     private fun executeShare(
         requestId: String,
+        owner: WebView,
         validatedUrl: String,
         configuredServerUrl: String,
         safeName: String,
@@ -312,7 +309,10 @@ class AndroidMediaBridge(
 
                 val chooser = buildShareChooserIntent(contentUri, safeName, effectiveMime)
                 postMain {
-                    if (destroyed.get()) {
+                    val currentWebView = webViewProvider()
+                    if (destroyed.get() || currentWebView !== owner ||
+                        !OriginGuard.isSameOrigin(currentWebView.url, configuredServerUrl)
+                    ) {
                         reqDir.deleteRecursively()
                         return@postMain
                     }
@@ -518,9 +518,24 @@ class AndroidMediaBridge(
             val schemeSep = withoutHash.indexOf("://")
             if (schemeSep <= 0) return null
             val pathStart = withoutHash.indexOf('/', schemeSep + 3)
-            if (pathStart < 0) return null
+            val queryStart = withoutHash.indexOf('?', schemeSep + 3)
+            if (pathStart < 0 || (queryStart >= 0 && pathStart > queryStart)) return null
             val pathAndQuery = withoutHash.substring(pathStart)
             val rawPath = pathAndQuery.substringBefore('?')
+
+            val parsedUri = runCatching { URI(withoutHash) }.getOrNull() ?: return null
+            val uriScheme = parsedUri.scheme?.lowercase(Locale.ROOT) ?: return null
+            val uriHost = parsedUri.host?.lowercase(Locale.ROOT)?.trim('[', ']') ?: return null
+            val configuredHost = configuredOrigin.host.trim('[', ']')
+            val uriEffectivePort = if (parsedUri.port > 0) parsedUri.port else defaultPort
+            if (uriScheme != configuredOrigin.scheme ||
+                uriHost != configuredHost ||
+                uriEffectivePort != configuredOrigin.port ||
+                parsedUri.rawUserInfo != null ||
+                parsedUri.rawPath != rawPath
+            ) {
+                return null
+            }
 
             if ("//" in rawPath) return null
             val lowerPath = rawPath.lowercase(Locale.ROOT)
