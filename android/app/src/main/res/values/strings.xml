@@ -15,4 +15,6 @@
     <string name="notif_channel_urgent_desc">不可逆操作や期限が近いカードを優先通知します</string>
     <string name="notif_channel_live_name">リアルタイム監視</string>
     <string name="notif_channel_live_desc">即時通知のために SWIPEDECK サーバーへ接続中であることを表示します</string>
+    <string name="media_saved_toast">保存しました（%1$s）</string>
+    <string name="media_save_failed_toast">保存できませんでした</string>
 </resources>

@@ -162,6 +162,33 @@ export function isDownloadRequested(reqOrUrl: Request | URL): boolean {
   }
 }
 
+/**
+ * Extracts and sanitizes a filename from an HTTP `Content-Disposition` header
+ * (prefers RFC 5987 `filename*=UTF-8''...`, falls back to quoted/unquoted `filename=...`).
+ * Returns `null` when the header does not contain a usable filename.
+ */
+export function parseContentDispositionFilename(
+  header: string | null | undefined,
+  fallbackMime?: string | null,
+): string | null {
+  if (typeof header !== "string" || !header.trim()) return null;
+  const starMatch = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\r\n]+)/i.exec(header);
+  if (starMatch?.[1]) {
+    try {
+      const decoded = decodeURIComponent(starMatch[1].trim().replace(/^"|"$/g, ""));
+      if (decoded.trim()) return safeDownloadFilename(decoded, fallbackMime);
+    } catch {
+      /* fall through to ASCII filename */
+    }
+  }
+  const plainMatch = /filename\s*=\s*(?:"([^"\r\n]+)"|([^;\s\r\n]+))/i.exec(header);
+  const raw = plainMatch?.[1] ?? plainMatch?.[2];
+  if (raw && raw.trim()) {
+    return safeDownloadFilename(raw, fallbackMime);
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Client-side download URL allowlist & ?download=1 builder
 // ---------------------------------------------------------------------------

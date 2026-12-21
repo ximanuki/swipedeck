@@ -15,6 +15,7 @@ import {
   contentDispositionAttachment,
   isDownloadRequested,
   mimeToExtension,
+  parseContentDispositionFilename,
   resolveDownloadTarget,
   safeDownloadFilename,
 } from "../../src/shared/media-download";
@@ -155,6 +156,17 @@ describe("media-download shared helpers", () => {
     expect(isDownloadRequested(new URL("http://127.0.0.1/api/media/x?download=1"))).toBe(true);
     expect(isDownloadRequested(new URL("http://127.0.0.1/api/media/x?download=0"))).toBe(false);
     expect(isDownloadRequested(new URL("http://127.0.0.1/api/media/x"))).toBe(false);
+
+    // parseContentDispositionFilename (RFC 5987 UTF-8 + ASCII fallback + sanitization)
+    expect(
+      parseContentDispositionFilename(
+        'attachment; filename="attachment.png"; filename*=UTF-8\'\'%E8%A8%AD%E8%A8%88%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC_%E6%A8%99%E6%9C%AC.png',
+        "image/png",
+      ),
+    ).toBe("設計レビュー_標本.png");
+    expect(parseContentDispositionFilename('attachment; filename="demo-preview.mp4"', "video/mp4")).toBe("demo-preview.mp4");
+    expect(parseContentDispositionFilename("inline", "image/png")).toBeNull();
+    expect(parseContentDispositionFilename(null, "image/png")).toBeNull();
   });
 });
 
@@ -463,12 +475,15 @@ describe("server ?download=1 endpoints", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. FullscreenController client behavior (#fsDownload)
+// 3. FullscreenController client behavior (#fsDownload & #fsShare + real completion toasts)
 // ---------------------------------------------------------------------------
-describe("FullscreenController download button", () => {
+describe("FullscreenController save & share actions", () => {
   let dom: InstalledDom;
   let fsMod: typeof import("../../src/client/fullscreen");
+  let mediaActions: typeof import("../../src/client/media-actions");
   let i18n: typeof import("../../src/client/i18n");
+  let activeCtrl: InstanceType<typeof import("../../src/client/fullscreen").FullscreenController> | null = null;
+  const origFetch = globalThis.fetch;
 
   beforeAll(async () => {
     dom = installMiniDom({ language: "ja-JP" });
@@ -479,13 +494,32 @@ describe("FullscreenController download button", () => {
     g.removeEventListener = () => {};
     g.setTimeout = setTimeout;
     g.clearTimeout = clearTimeout;
+    if (!g.location) {
+      g.location = { origin: "http://127.0.0.1:4177", href: "http://127.0.0.1:4177/" };
+    }
     fsMod = await import("../../src/client/fullscreen");
+    mediaActions = await import("../../src/client/media-actions");
     i18n = await import("../../src/client/i18n");
   });
 
-  afterAll(() => dom.restore());
+  afterAll(() => {
+    globalThis.fetch = origFetch;
+    dom.restore();
+  });
 
   afterEach(() => {
+    activeCtrl?.close();
+    activeCtrl = null;
+    globalThis.fetch = origFetch;
+    mediaActions.clearPendingMediaBridgeRequests();
+    const w = window as unknown as Record<string, unknown>;
+    delete w.showSaveFilePicker;
+    delete w.SwipedeckMedia;
+    const nav = navigator as unknown as Record<string, unknown>;
+    delete nav.share;
+    delete nav.canShare;
+    delete nav.clipboard;
+    delete (globalThis as Record<string, unknown>).ClipboardItem;
     i18n.resetLocaleForTests();
   });
 
@@ -507,7 +541,9 @@ describe("FullscreenController download button", () => {
     const counter = mk("span", "fsCounter");
     const kindBadge = mk("span", "fsKind");
     const title = mk("span", "fsTitle");
-    const downloadBtn = mk("a", "fsDownload");
+    const shareBtn = mk("button", "fsShare");
+    shareBtn.hidden = true;
+    const downloadBtn = mk("button", "fsDownload");
     downloadBtn.hidden = true;
     const closeBtn = mk("button", "fsClose");
     const prevBtn = mk("button", "fsPrev");
@@ -525,7 +561,7 @@ describe("FullscreenController download button", () => {
 
     zoom.appendChild(frame);
     stage.appendChild(zoom);
-    hudTop.append(counter, kindBadge, title, downloadBtn, hudToggleBtn, nativeFsBtn, closeBtn);
+    hudTop.append(counter, kindBadge, title, shareBtn, downloadBtn, hudToggleBtn, nativeFsBtn, closeBtn);
     hudBot.append(navRow, strip, hint, compareBtn, rotateBtn, zoomResetBtn);
     root.append(stage, hudTop, hudBot);
     document.body.replaceChildren(copyToast as unknown as Node, root as unknown as Node);
@@ -552,9 +588,11 @@ describe("FullscreenController download button", () => {
       zoomVal: zoomVal as unknown as HTMLElement,
       nativeFsBtn: nativeFsBtn as unknown as HTMLButtonElement,
       hudToggleBtn: hudToggleBtn as unknown as HTMLButtonElement,
-      downloadBtn: downloadBtn as unknown as HTMLAnchorElement,
+      shareBtn: shareBtn as unknown as HTMLButtonElement,
+      downloadBtn: downloadBtn as unknown as HTMLButtonElement,
     });
-    return { ctrl, root, downloadBtn, copyToast };
+    activeCtrl = ctrl;
+    return { ctrl, root, shareBtn, downloadBtn, copyToast };
   }
 
   function makeCard(media: MediaAsset[]): Card {
@@ -580,79 +618,236 @@ describe("FullscreenController download button", () => {
     };
   }
 
-  test("tracks active slide, compare mode, unsafe URL rejection, JA/EN locale switch, toast & stopPropagation", () => {
-    const idA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const idB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    const { ctrl, root, downloadBtn, copyToast } = makeViewer();
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
 
+  test("buildSaveFilePickerOptions safely builds types for known MIMEs and omits types for unknown ones", () => {
+    const png = mediaActions.buildSaveFilePickerOptions("設計図.png", "image/png; charset=binary");
+    expect(png.suggestedName).toBe("設計図.png");
+    expect(png.types?.[0]?.accept).toEqual({ "image/png": [".png"] });
+
+    const unknown = mediaActions.buildSaveFilePickerOptions("archive.custombin", "application/x-custom");
+    expect(unknown.suggestedName).toBe("archive.custombin");
+    expect(unknown.types).toBeUndefined();
+  });
+
+  test("showSaveFilePicker runs BEFORE fetch, shows toast ONLY after writable.close(), stays silent on AbortError, and errors on HTTP/write failure", async () => {
+    const idA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const { ctrl, root, downloadBtn, copyToast } = makeViewer();
     const card = makeCard([
       { id: "1", kind: "image", name: "画面A.png", aspect: 1, mime: "image/png", url: `/api/media/${idA}` },
-      { id: "2", kind: "svg", name: "図表B", aspect: 16 / 9, mime: "image/svg+xml", url: `/api/history-media/${idB}` },
+    ]);
+
+    const order: string[] = [];
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((r) => {
+      releaseClose = r;
+    });
+
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = async (opts: { suggestedName?: string }) => {
+      order.push(`picker:${opts.suggestedName}`);
+      return {
+        name: "保存先_画面A.png",
+        createWritable: async () => ({
+          write: async () => {
+            order.push("write");
+          },
+          close: async () => {
+            order.push("close:start");
+            await closeGate;
+            order.push("close:end");
+          },
+        }),
+      };
+    };
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      order.push(`fetch:${String(input)}`);
+      return new Response(TINY_PNG, { status: 200, headers: { "Content-Type": "image/png" } });
+    }) as unknown as typeof fetch;
+
+    i18n.setLocale("ja", { persist: false });
+    ctrl.open(card, 0);
+    expect(downloadBtn.hidden).toBe(false);
+    expect(downloadBtn.getAttribute("data-download-url")).toBe(`/api/media/${idA}?download=1`);
+
+    let rootClicked = false;
+    root.addEventListener("click", () => {
+      rootClicked = true;
+    });
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    expect(rootClicked).toBe(false);
+    await flushMicrotasks();
+
+    // Must NOT show any optimistic toast before writable.close() completes!
+    expect(copyToast.hidden).toBe(true);
+    expect(order[0]).toBe("picker:画面A.png");
+    expect(order[1]).toBe(`fetch:/api/media/${idA}?download=1`);
+    expect(order[2]).toBe("write");
+    expect(order[3]).toBe("close:start");
+
+    // Double-click while busy is ignored
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    expect(order.filter((x) => x.startsWith("picker:")).length).toBe(1);
+
+    // Complete writable.close() -> real completion toast appears
+    releaseClose();
+    await flushMicrotasks();
+    expect(order[4]).toBe("close:end");
+    expect(copyToast.hidden).toBe(false);
+    expect(copyToast.textContent).toBe("保存しました（保存先_画面A.png）");
+
+    // AbortError (user cancelled picker) -> completely silent (no toast change)
+    copyToast.hidden = true;
+    copyToast.textContent = "";
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = async () => {
+      const err = new Error("User aborted");
+      err.name = "AbortError";
+      throw err;
+    };
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    expect(copyToast.hidden).toBe(true);
+    expect(copyToast.textContent).toBe("");
+
+    // HTTP 500 -> MUST NOT call createWritable and shows error toast (JA & EN)
+    let writableCalledOn500 = false;
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = async () => ({
+      name: "fail.png",
+      createWritable: async () => {
+        writableCalledOn500 = true;
+        return { write: async () => {}, close: async () => {} };
+      },
+    });
+    globalThis.fetch = (async () => new Response("server error", { status: 500 })) as unknown as typeof fetch;
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    expect(writableCalledOn500).toBe(false);
+    expect(copyToast.hidden).toBe(false);
+    expect(copyToast.textContent).toBe("保存できませんでした");
+
+    i18n.setLocale("en", { persist: false });
+    ctrl.refreshLocale();
+    expect(downloadBtn.getAttribute("aria-label")).toBe("Save file");
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    expect(copyToast.textContent).toBe("Save failed");
+  });
+
+  test("Android SwipedeckMedia bridge handles saveMedia & shareMedia callbacks and suppresses stale callbacks after close", async () => {
+    const idA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const { ctrl, shareBtn, downloadBtn, copyToast } = makeViewer();
+    const calls: Array<{ kind: string; requestId: string; url: string; name: string; mime: string }> = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = {
+      saveMedia: (requestId: string, url: string, name: string, mime: string) => {
+        calls.push({ kind: "save", requestId, url, name, mime });
+      },
+      shareMedia: (requestId: string, url: string, name: string, mime: string) => {
+        calls.push({ kind: "share", requestId, url, name, mime });
+      },
+    };
+
+    const card = makeCard([
+      { id: "1", kind: "video", name: "デモ動画.mp4", aspect: 16 / 9, mime: "video/mp4", url: `/api/media/${idA}` },
+    ]);
+    i18n.setLocale("ja", { persist: false });
+    ctrl.open(card, 0);
+
+    // Even non-image video shows #fsShare when Android bridge exists
+    expect(shareBtn.hidden).toBe(false);
+    expect(shareBtn.getAttribute("data-share-mode")).toBe("android");
+    expect(shareBtn.getAttribute("aria-label")).toBe("共有");
+
+    // 1. saveMedia -> saved callback
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    expect(calls.length).toBe(1);
+    expect(calls[0]!.kind).toBe("save");
+    expect(calls[0]!.url).toContain(`/api/media/${idA}?download=1`);
+    expect(copyToast.hidden).toBe(true);
+
+    const cb = (window as unknown as { __swipedeckMediaCallback: (id: string, status: string, detail?: string) => void })
+      .__swipedeckMediaCallback;
+    cb(calls[0]!.requestId, "saved", "デモ動画_保存済.mp4");
+    await flushMicrotasks();
+    expect(copyToast.hidden).toBe(false);
+    expect(copyToast.textContent).toBe("保存しました（デモ動画_保存済.mp4）");
+
+    // 2. saveMedia -> cancelled callback stays silent
+    copyToast.hidden = true;
+    copyToast.textContent = "";
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    cb(calls[1]!.requestId, "cancelled", "");
+    await flushMicrotasks();
+    expect(copyToast.hidden).toBe(true);
+
+    // 3. shareMedia -> shared callback shows real notification
+    shareBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    expect(calls[2]!.kind).toBe("share");
+    cb(calls[2]!.requestId, "shared", "デモ動画.mp4");
+    await flushMicrotasks();
+    expect(copyToast.hidden).toBe(false);
+    expect(copyToast.textContent).toBe("共有シートを開きました");
+
+    // 4. Close viewer mid-flight -> stale callback is safely ignored (no toast!)
+    copyToast.hidden = true;
+    copyToast.textContent = "";
+    shareBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    const staleReqId = calls[3]!.requestId;
+    ctrl.close();
+    cb(staleReqId, "error", "late-error");
+    await flushMicrotasks();
+    expect(copyToast.hidden).toBe(true);
+    expect(shareBtn.hidden).toBe(true);
+    expect(downloadBtn.hidden).toBe(true);
+  });
+
+  test("hides #fsShare when unsupported (no dead empty buttons) and hides both buttons for unsafe URLs", () => {
+    const idA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const idB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const { ctrl, shareBtn, downloadBtn } = makeViewer();
+    const card = makeCard([
+      { id: "1", kind: "video", name: "clip.mp4", aspect: 16 / 9, mime: "video/mp4", url: `/api/media/${idA}` },
+      { id: "2", kind: "image", name: "photo.png", aspect: 1, mime: "image/png", url: `/api/media/${idB}` },
       { id: "3", kind: "image", name: "evil", aspect: 1, mime: "image/png", url: "javascript:alert(1)" },
       { id: "4", kind: "image", name: "xss", aspect: 1, mime: "image/svg+xml", url: "data:image/svg+xml,<svg/>" },
       { id: "5", kind: "image", name: "ext", aspect: 1, mime: "image/png", url: "https://evil.example/a.png" },
     ]);
 
-    i18n.setLocale("ja", { persist: false });
+    // No bridge, no navigator.share, no ClipboardItem -> #fsShare hidden on video & image
     ctrl.open(card, 0);
     expect(downloadBtn.hidden).toBe(false);
-    expect(downloadBtn.getAttribute("href")).toBe(`/api/media/${idA}?download=1`);
-    expect(downloadBtn.getAttribute("download")).toBe("画面A.png");
-    expect(downloadBtn.getAttribute("aria-label")).toBe("ファイルを保存");
-    expect(downloadBtn.getAttribute("title")).toBe("ファイルを保存");
+    expect(shareBtn.hidden).toBe(true);
 
-    // Click shows toast, stops propagation, keeps viewer open
-    let rootClicked = false;
-    root.addEventListener("click", () => {
-      rootClicked = true;
-    });
-    const clickEv = new MiniEvent("click", { bubbles: true });
-    downloadBtn.dispatchEvent(clickEv);
-    expect(rootClicked).toBe(false);
-    expect(ctrl.isOpen).toBe(true);
-    expect(copyToast.hidden).toBe(false);
-    expect(copyToast.textContent).toBe("保存を開始しました");
+    // Enable desktop ClipboardItem + clipboard.write -> image shows #fsShare, video STILL hides #fsShare!
+    (globalThis as Record<string, unknown>).ClipboardItem = class {
+      constructor(public items: Record<string, unknown>) {}
+    };
+    (navigator as unknown as Record<string, unknown>).clipboard = {
+      write: async () => {},
+    };
+    ctrl.open(card, 0); // video
+    expect(shareBtn.hidden).toBe(true);
+    ctrl.go(1); // raster image
+    expect(shareBtn.hidden).toBe(false);
+    expect(shareBtn.getAttribute("data-share-mode")).toBe("clipboard-image");
 
-    // Switch to slide 2 -> href & download (with MIME ext completion) update immediately
-    ctrl.next();
-    expect(downloadBtn.hidden).toBe(false);
-    expect(downloadBtn.getAttribute("href")).toBe(`/api/history-media/${idB}?download=1`);
-    expect(downloadBtn.getAttribute("download")).toBe("図表B.svg");
-
-    // Switch locale to EN -> labels & toast follow immediately
-    i18n.setLocale("en", { persist: false });
-    ctrl.refreshLocale();
-    expect(downloadBtn.getAttribute("aria-label")).toBe("Save file");
-    expect(downloadBtn.getAttribute("title")).toBe("Save file");
-    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
-    expect(copyToast.textContent).toBe("Download started");
-
-    // Compare mode stays synced to currently selected asset (slide 2 = idB)
-    ctrl.toggleCompare();
-    expect(ctrl.isCompareMode).toBe(true);
-    expect(downloadBtn.hidden).toBe(false);
-    expect(downloadBtn.getAttribute("href")).toBe(`/api/history-media/${idB}?download=1`);
-    ctrl.toggleCompare();
-
-    // Unsafe URLs -> button hidden and href/download removed
+    // Unsafe URLs -> BOTH buttons hidden
     for (const idx of [2, 3, 4]) {
       ctrl.go(idx);
       expect(downloadBtn.hidden).toBe(true);
-      expect(downloadBtn.getAttribute("href")).toBeNull();
-      expect(downloadBtn.getAttribute("download")).toBeNull();
+      expect(shareBtn.hidden).toBe(true);
     }
 
-    // Text-only card -> hidden
+    // Text-only card -> BOTH hidden
     ctrl.open(makeCard([]), 0);
     expect(downloadBtn.hidden).toBe(true);
-    expect(downloadBtn.getAttribute("href")).toBeNull();
-
-    // Close resets button
-    ctrl.open(card, 0);
-    expect(downloadBtn.hidden).toBe(false);
-    ctrl.close();
-    expect(downloadBtn.hidden).toBe(true);
-    expect(downloadBtn.getAttribute("href")).toBeNull();
+    expect(shareBtn.hidden).toBe(true);
   });
 });
 
