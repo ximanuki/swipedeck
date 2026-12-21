@@ -41,6 +41,11 @@ import {
 } from "../shared/agent-chat";
 
 export { attachmentView, formatAttachmentBytes };
+import {
+  contentDispositionAttachment,
+  isDownloadRequested,
+  toWellFormedUtf16,
+} from "../shared/media-download";
 import { DispatchError } from "./card-core";
 import { writeFileAtomic } from "./inbox";
 import type { PdfRenderer } from "./pdf-render";
@@ -440,30 +445,6 @@ export interface ChatAttachmentStoreOptions {
   log?: (msg: string) => void;
 }
 
-/** Ensures a string contains no unpaired UTF-16 surrogates (ES2024 toWellFormed with pure fallback). */
-function toWellFormedUtf16(s: string): string {
-  const native = (s as string & { toWellFormed?: () => string }).toWellFormed;
-  if (typeof native === "function") return native.call(s);
-  let out = "";
-  for (let i = 0; i < s.length; i++) {
-    const code = s.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        out += s[i]! + s[i + 1]!;
-        i++;
-      } else {
-        out += "\uFFFD";
-      }
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      out += "\uFFFD";
-    } else {
-      out += s[i]!;
-    }
-  }
-  return out;
-}
-
 /** Sanitizes a user-supplied filename for UI display only (never used for filesystem paths). */
 export function sanitizeAttachmentName(rawName: string, fallbackExt: string): string {
   const leaf = String(rawName ?? "")
@@ -674,16 +655,6 @@ export function stripWireAttachmentBlock(preview: string): string {
   const idx = preview.indexOf("[添付ファイル]");
   if (idx < 0) return preview;
   return preview.slice(0, idx).trim();
-}
-
-function contentDispositionAttachment(fileName: string): string {
-  const wellFormed = toWellFormedUtf16(fileName);
-  const ascii = wellFormed
-    .replace(/[^\x20-\x7E]/g, "_")
-    .replace(/["\\;/]/g, "_")
-    .trim() || "attachment";
-  const encoded = encodeURIComponent(wellFormed).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 function isStoredRecord(v: unknown): v is StoredChatAttachment {
@@ -1066,8 +1037,9 @@ export function serveChatAttachment(
   const isPdf = resolved.kind === "pdf";
   const isText = resolved.kind === "text";
   const isRasterImage = resolved.kind === "image" && resolved.ext !== ".svg" && resolved.mime !== "image/svg+xml";
-  // All non-raster, non-PDF categories (text, office, svg, video, audio, design) are forced attachments.
-  const forceDownload = !isRasterImage && !isPdf;
+  // All non-raster, non-PDF categories (text, office, svg, video, audio, design) are forced attachments;
+  // explicit ?download=1 also forces Content-Disposition: attachment for raster images and PDFs.
+  const forceDownload = isDownloadRequested(req) || (!isRasterImage && !isPdf);
   // New binary/document/SVG categories always enforce Cache-Control: no-store.
   const strictNoStore = !isRasterImage && !isPdf && !isText;
   const headers: Record<string, string> = {
@@ -1077,7 +1049,7 @@ export function serveChatAttachment(
     "Content-Security-Policy": isPdf
       ? "default-src 'none'; object-src 'self'; frame-ancestors 'none'"
       : "default-src 'none'; sandbox",
-    "Content-Disposition": forceDownload ? contentDispositionAttachment(resolved.name) : "inline",
+    "Content-Disposition": forceDownload ? contentDispositionAttachment(resolved.name, resolved.mime) : "inline",
     ...SECURITY_HEADERS,
   };
 

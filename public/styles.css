@@ -15857,10 +15857,11 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
   background: var(--amoled, #050507);
 }
 
-/* Top HUD icon controls (HUD toggle + Native Fullscreen) */
+/* Top HUD icon controls (Download + HUD toggle + Native Fullscreen) */
 .fs-hud-btn {
   pointer-events: auto;
   flex: none;
+  box-sizing: border-box;
   width: 44px;
   height: 44px;
   min-width: 44px;
@@ -15871,11 +15872,22 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
   border: 1px solid rgba(255, 255, 255, 0.28);
   background: rgba(24, 26, 32, 0.88);
   color: #F4F4F4;
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.08s ease;
+}
+
+.fs-download:visited {
+  color: #F4F4F4;
+}
+
+.fs-close {
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.08s ease;
 }
 
 .fs-hud-btn[hidden] {
@@ -15886,6 +15898,13 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
   background: #F4F4F4;
   color: #111216;
   border-color: transparent;
+}
+
+.fs-hud-btn:active:not(:disabled):not([aria-disabled="true"]),
+.fs-close:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.95);
+  background: rgba(54, 58, 70, 0.96);
+  border-color: rgba(255, 255, 255, 0.5);
 }
 
 .fs-hud-btn:focus-visible,
@@ -16188,6 +16207,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .mv-fs {
   .fs-hud-top,
   .fs-hud-bot,
   .fs-hud-btn,
+  .fs-close,
   .fs-frame,
   .fs-frame.turning,
   .fs .fs-video-shell,

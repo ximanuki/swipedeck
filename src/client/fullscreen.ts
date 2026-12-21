@@ -3,7 +3,9 @@
 // pinch-zoom transform layer, filmstrip jump bar, interactive video & hardware-instrument audio players,
 // and strict media-lifecycle cleanup on slide change / close.
 
+import { resolveDownloadTarget } from "../shared/media-download";
 import type { Card, ChoiceOption, Direction, MediaAsset, MediaKind } from "../shared/types";
+import { showCopyToast } from "./clipboard";
 import { clampComparePct, comparableImages, createComparePairBar, createCompareSlider, resetCompareDrag, resolveComparePair } from "./compare-slider";
 import { t } from "./i18n";
 
@@ -68,7 +70,8 @@ export function mediaIconSvg(
     | "fs-enter"
     | "fs-exit"
     | "hud-hide"
-    | "hud-show",
+    | "hud-show"
+    | "download",
   size = 16,
 ): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -144,6 +147,11 @@ export function mediaIconSvg(
     case "hud-show":
       svg.appendChild(svgEl("path", { d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" }));
       svg.appendChild(svgEl("circle", { cx: "12", cy: "12", r: "3" }));
+      break;
+    case "download":
+      svg.appendChild(svgEl("path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }));
+      svg.appendChild(svgEl("polyline", { points: "7 10 12 15 17 10" }));
+      svg.appendChild(svgEl("line", { x1: "12", y1: "15", x2: "12", y2: "3" }));
       break;
     default:
       svg.appendChild(svgEl("path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }));
@@ -623,6 +631,7 @@ export interface FullscreenEls {
   zoomVal: HTMLElement;
   nativeFsBtn?: HTMLButtonElement | null;
   hudToggleBtn?: HTMLButtonElement | null;
+  downloadBtn?: HTMLAnchorElement | null;
   pdfBar?: HTMLElement | null;
   pdfPrevBtn?: HTMLButtonElement | null;
   pdfNextBtn?: HTMLButtonElement | null;
@@ -773,6 +782,17 @@ export class FullscreenController {
       e.stopPropagation();
       this.toggleHud();
     });
+    if (this.els.downloadBtn) {
+      isolateControlEvents(this.els.downloadBtn);
+      this.els.downloadBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!this.els.downloadBtn?.getAttribute("href")) {
+          e.preventDefault();
+          return;
+        }
+        showCopyToast(t("fullscreen.downloadStarted"));
+      });
+    }
     this.els.pdfPrevBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.prevPdfPage();
@@ -1402,6 +1422,10 @@ export class FullscreenController {
       this.compareB = bIdx;
       const before = cmpImgs[aIdx]!.asset;
       const after = cmpImgs[bIdx]!.asset;
+      const activeCompareAsset = this.index === cmpImgs[bIdx]!.mediaIndex ? after : before;
+      if (this.index !== cmpImgs[aIdx]!.mediaIndex && this.index !== cmpImgs[bIdx]!.mediaIndex) {
+        this.index = cmpImgs[aIdx]!.mediaIndex;
+      }
       const shell = document.createElement("div");
       shell.className = "fs-compare-shell";
       shell.setAttribute("data-testid", "fs-compare-shell");
@@ -1428,8 +1452,15 @@ export class FullscreenController {
             afterIdx: bIdx,
             variant: "fullscreen",
             onChange: (nextA, nextB) => {
+              const prevA = this.compareA;
+              const prevB = this.compareB;
               this.compareA = nextA;
               this.compareB = nextB;
+              if (nextA !== prevA && cmpImgs[nextA]) {
+                this.index = cmpImgs[nextA]!.mediaIndex;
+              } else if (nextB !== prevB && cmpImgs[nextB]) {
+                this.index = cmpImgs[nextB]!.mediaIndex;
+              }
               this.renderSlide();
             },
           }),
@@ -1450,6 +1481,7 @@ export class FullscreenController {
       this.els.root.dataset.total = String(total);
       this.els.navRow.hidden = true;
       this.els.root.classList.remove("has-multi");
+      this.syncDownloadButton(activeCompareAsset);
       this.syncHudButtonVisibility();
       this.setZoom(1, 0, 0);
       this.setStage(0, 0, 0, false);
@@ -1526,6 +1558,7 @@ export class FullscreenController {
     this.els.nextBtn.disabled = !this.hasNext;
     this.els.root.classList.toggle("has-multi", multi);
 
+    this.syncDownloadButton(media ?? null);
     this.syncHudButtonVisibility();
     this.syncFullscreenUi();
     this.syncFilmstripActive();
@@ -1534,6 +1567,41 @@ export class FullscreenController {
     this.updateLayoutMetrics();
     this.applyRotation();
     this.scheduleLayoutRefresh();
+  }
+
+  private activeDownloadAsset(): MediaAsset | null {
+    if (!this.card) return null;
+    if (this.compareMode) {
+      const cmpImgs = comparableImages(this.card.media);
+      if (cmpImgs.length >= 2) {
+        const [aIdx, bIdx] = resolveComparePair(cmpImgs.length, this.compareA, this.compareB);
+        return this.index === cmpImgs[bIdx]!.mediaIndex ? cmpImgs[bIdx]!.asset : cmpImgs[aIdx]!.asset;
+      }
+    }
+    return this.currentMedia;
+  }
+
+  private syncDownloadButton(asset: MediaAsset | null): void {
+    const btn = this.els.downloadBtn;
+    if (!btn) return;
+    const label = t("fullscreen.download");
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
+    const target = asset ? resolveDownloadTarget(asset.url, asset.name, asset.mime, origin) : null;
+    if (!target) {
+      btn.hidden = true;
+      btn.removeAttribute("href");
+      btn.removeAttribute("download");
+      return;
+    }
+    btn.hidden = false;
+    btn.setAttribute("href", target.href);
+    btn.setAttribute("download", target.filename);
+  }
+
+  refreshLocale(): void {
+    this.syncDownloadButton(this.isOpen ? this.activeDownloadAsset() : null);
   }
 
   private syncHudButtonVisibility(): void {
@@ -1645,6 +1713,7 @@ export class FullscreenController {
     this.els.frame.replaceChildren();
     this.els.strip.replaceChildren();
     this.clearRotBounds();
+    this.syncDownloadButton(null);
     this.syncFullscreenUi();
     this.card = null;
     this.index = 0;
