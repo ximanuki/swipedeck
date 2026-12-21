@@ -15858,7 +15858,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
   background: var(--amoled, #050507);
 }
 
-/* Top HUD icon controls (Download + HUD toggle + Native Fullscreen) */
+/* Top HUD icon controls (Share + Download + HUD toggle + Native Fullscreen) */
 .fs-hud-btn {
   pointer-events: auto;
   flex: none;
@@ -15882,8 +15882,10 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
   transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.08s ease;
 }
 
-.fs-download:visited {
-  color: #F4F4F4;
+.fs-hud-btn:disabled,
+.fs-hud-btn[aria-busy="true"] {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .fs-close,
@@ -15947,11 +15949,11 @@ body.fs-open .copy-toast {
 }
 
 @media (hover: hover) {
-  .fs-hud-btn:hover {
+  .fs-hud-btn:hover:not(:disabled):not([aria-busy="true"]) {
     background: rgba(44, 48, 58, 0.96);
     border-color: rgba(255, 255, 255, 0.44);
   }
-  .fs-hud-btn[aria-pressed="true"]:hover {
+  .fs-hud-btn[aria-pressed="true"]:hover:not(:disabled):not([aria-busy="true"]) {
     background: #FFFFFF;
     color: #0E0F12;
   }
@@ -16132,11 +16134,26 @@ body.fs-open .copy-toast {
   max-height: 100%;
 }
 
-/* Narrow viewports (360px phones keep 44x44px fullscreen targets with zero overflow) */
-@media (max-width: 390px) {
+/* Narrow viewports (360px / 375px / 390px / 412px phones keep 44x44px targets & #fsTitle ellipsis with zero overflow) */
+@media (max-width: 430px) {
   .fs-hud-top {
     gap: 5px;
     padding-inline: 10px;
+  }
+  .fs-counter,
+  .fs-kind-badge {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 390px) {
+  .fs-hud-top {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .fs-kind-badge {
+    display: none;
   }
 }
 

@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=a4d0e852bb" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=a4d0e852bb" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=a4d0e852bb" />
-<script src="/skin-init.js?v=a4d0e852bb"></script>
-<link rel="stylesheet" href="/styles.css?v=a4d0e852bb" />
-<script type="module" src="/dist/app.js?v=a4d0e852bb"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=94c2c8a28d" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=94c2c8a28d" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=94c2c8a28d" />
+<script src="/skin-init.js?v=94c2c8a28d"></script>
+<link rel="stylesheet" href="/styles.css?v=94c2c8a28d" />
+<script type="module" src="/dist/app.js?v=94c2c8a28d"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -472,9 +472,12 @@
     <span class="fs-counter" id="fsCounter" data-testid="fs-counter">1 / 1</span>
     <span class="fs-kind-badge" id="fsKind" data-testid="fs-kind">写真</span>
     <span class="fs-title" id="fsTitle" data-testid="fs-title" role="heading" aria-level="2" aria-label="全画面のカード名" data-i18n-aria="fullscreen.titleAria"></span>
-    <a class="fs-hud-btn fs-download" id="fsDownload" data-testid="fs-download-btn" aria-label="ファイルを保存" title="ファイルを保存" data-i18n-aria="fullscreen.download" data-i18n-title="fullscreen.download" hidden>
+    <button type="button" class="fs-hud-btn fs-share" id="fsShare" data-testid="fs-share-btn" aria-label="共有" title="共有" data-i18n-aria="fullscreen.share" data-i18n-title="fullscreen.share" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+    </button>
+    <button type="button" class="fs-hud-btn fs-download" id="fsDownload" data-testid="fs-download-btn" aria-label="ファイルを保存" title="ファイルを保存" data-i18n-aria="fullscreen.download" data-i18n-title="fullscreen.download" hidden>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-    </a>
+    </button>
     <button type="button" class="fs-hud-btn" id="fsHudToggle" data-testid="fs-hud-toggle-btn" aria-pressed="false" aria-label="ツールバーを隠す" data-i18n-aria="fullscreen.hideHud">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>

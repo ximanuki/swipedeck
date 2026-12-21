@@ -12,6 +12,7 @@ import android.provider.OpenableColumns
 import android.webkit.ValueCallback
 import android.speech.RecognizerIntent
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var configStore: ServerConfigStore
     private lateinit var notificationPrefs: NotificationPrefsStore
     private lateinit var voiceBridge: AndroidVoiceBridge
+    private lateinit var mediaBridge: AndroidMediaBridge
     private lateinit var fullscreenController: WebFullscreenController
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val healthCheckSeq = AtomicInteger(0)
@@ -144,6 +146,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }.getOrNull()
+
+    private val createDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (::mediaBridge.isInitialized) {
+            mediaBridge.onCreateDocumentResult(result.resultCode, result.data?.data)
+        }
+    }
 
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -288,6 +298,42 @@ class MainActivity : ComponentActivity() {
             },
         )
 
+        mediaBridge = AndroidMediaBridge(
+            context = applicationContext,
+            webViewProvider = { webView },
+            configuredServerUrlProvider = { activeServerUrl },
+            onLaunchCreateDocument = { intent ->
+                if (isFinishing || isDestroyed) {
+                    false
+                } else {
+                    runCatching {
+                        createDocumentLauncher.launch(intent)
+                        true
+                    }.getOrDefault(false)
+                }
+            },
+            onLaunchShareChooser = { chooser ->
+                if (isFinishing || isDestroyed) {
+                    false
+                } else {
+                    runCatching {
+                        startActivity(chooser)
+                        true
+                    }.getOrDefault(false)
+                }
+            },
+            onDownloadListenerFeedback = { saved, fileName ->
+                if (!isFinishing && !isDestroyed) {
+                    val msg = if (saved) {
+                        getString(R.string.media_saved_toast, fileName)
+                    } else {
+                        getString(R.string.media_save_failed_toast)
+                    }
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+
         fullscreenController = WebFullscreenController(
             activity = this,
             onRestoreAppearance = {
@@ -380,6 +426,7 @@ class MainActivity : ComponentActivity() {
                                         context = ctx,
                                         voiceBridge = voiceBridge,
                                         configuredServerUrlProvider = { activeServerUrl },
+                                        mediaBridge = mediaBridge,
                                         callbacks = WebViewCallbacks(
                                             onShowFileChooser = ::launchFileChooser,
                                             onShowCustomView = { customView, customCallback ->
@@ -524,6 +571,9 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         healthCheckSeq.incrementAndGet()
         ioExecutor.shutdownNow()
+        if (::mediaBridge.isInitialized) {
+            mediaBridge.shutdown()
+        }
         if (::fullscreenController.isInitialized) {
             fullscreenController.destroy()
         }
@@ -572,12 +622,17 @@ class MainActivity : ComponentActivity() {
 
     private fun releaseWebView(view: WebView) {
         pendingFileChooser.cancel(forOwner = view)
+        if (::mediaBridge.isInitialized) {
+            mediaBridge.cancelPendingForWebView(view)
+        }
         if (webView === view && ::fullscreenController.isInitialized) {
             fullscreenController.onHideCustomView()
         }
         if (destroyedWebViews.add(view)) {
             view.stopLoading()
             view.removeJavascriptInterface(AndroidVoiceBridge.JS_INTERFACE_NAME)
+            view.removeJavascriptInterface(AndroidMediaBridge.JS_INTERFACE_NAME)
+            view.setDownloadListener(null)
             view.destroy()
         }
         if (webView === view) {
