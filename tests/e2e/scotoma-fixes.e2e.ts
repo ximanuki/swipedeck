@@ -7,6 +7,7 @@
 // Captures @2x shots into .jade/scotoma-fix-shots/.
 // Runs standalone (`bun tests/e2e/scotoma-fixes.e2e.ts`) and at the end of v2-features.e2e.ts.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

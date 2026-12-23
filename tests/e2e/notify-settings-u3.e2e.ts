@@ -8,6 +8,7 @@
 //         strict 0px square corners on `eight` & `terminal`, and WCAG AA contrast (>= 4.5:1 text, >= 3:1 UI)
 //   U3-6  Captures 390x844 @2x screenshots for 5 key themes (default & active states) into .jade/u3-shots/
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";

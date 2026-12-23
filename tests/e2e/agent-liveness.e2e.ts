@@ -11,6 +11,7 @@
 // 6. Live transition from idle -> active when an agent resumes activity via HTTP Inbox.
 // 7. When SWIPEDECK_U5_SHOTS_DIR is set, captures key verification screenshots (5 key themes rail/chat/settings,
 //    halo pressed 390px, onair & terminal 360px chat header, standard-dark 360px settings).
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

@@ -4,6 +4,7 @@
 // accidental-commit protection, short 3/4-option cards, non-regression (←/→, image tap, multi-select, 原文,
 // desktop mouse & keyboard, horizontal media strip), and captures Light/Dark @2x shots into .jade/fix-vertical-swipe-shots/.
 // Synthetic data only.
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

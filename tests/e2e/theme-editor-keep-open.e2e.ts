@@ -1,6 +1,7 @@
 // Real Chromium E2E for Item #371: Theme editor stays open after Save, shows
 // inline saved feedback, isolates saved/draft references across tabs, rolls
 // back only unsaved edits on × / backdrop / Esc, and meets WCAG AA across all themes.
+import "../isolate-data-dir";
 import { chromium } from "playwright-core";
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";

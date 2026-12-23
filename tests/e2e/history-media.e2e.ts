@@ -15,6 +15,7 @@
 //     and row texts in every theme (Standard Light/Dark + every design).
 //   - @2x screenshots (IHDR/IDAT/IEND only) into .jade/history-media-shots/.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

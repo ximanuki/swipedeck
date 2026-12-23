@@ -14,6 +14,7 @@
 // Captures @2x Light/Dark shots into .jade/multi-select-shots/ (untracked).
 // Runs standalone (`bun tests/e2e/multi-select.e2e.ts`) and inside `bun run test:e2e`.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page, type Route } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,5 +1,6 @@
 // Real inbox rendering with synthetic questions and a private test avatar
 // directory. No requests or answers are routed to external services.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

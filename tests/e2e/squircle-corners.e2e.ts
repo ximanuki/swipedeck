@@ -9,6 +9,7 @@
 //   5. All Standard schemes in Light and Dark, zero horizontal overflow, Signal-Red <= 0.50%, M7 zero overlap
 //   6. Captures 13 @2x PNGs into .jade/squircle-shots/ containing ONLY IHDR/IDAT/IEND chunks and zero PII.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

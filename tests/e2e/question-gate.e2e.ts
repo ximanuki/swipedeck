@@ -6,6 +6,7 @@
 // Captures @2x shots into .jade/question-gate-shots/ (untracked).
 // Runs standalone (`bun tests/e2e/question-gate.e2e.ts`) and inside `bun run test:e2e`.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

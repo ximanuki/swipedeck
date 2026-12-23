@@ -16,6 +16,7 @@
 //       om04-orig-md-desktop-light.png
 //       om05-orig-md-themes.png
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

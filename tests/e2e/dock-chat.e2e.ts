@@ -12,6 +12,7 @@
 //       WCAG 2.1 AA >= 4.5:1 contrast, 0px horizontal overflow
 //   - Captures 4 @2x PNGs (IHDR,IDAT,IEND only, Signal-Red <= 0.50%, 0 PII) into .jade/dock-chat-shots/
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

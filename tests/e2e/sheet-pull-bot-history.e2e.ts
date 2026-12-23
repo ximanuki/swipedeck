@@ -14,6 +14,7 @@
 //   4. Captures 10 @2x PNG screenshots (strictly IHDR/IDAT/IEND) into .jade/sheet-pull-bot-history-shots/.
 // Strictly synthetic dummy data, zero real Orca calls, zero private identifiers.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

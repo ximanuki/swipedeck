@@ -8,6 +8,7 @@
 // Captures 5 @2x PNGs (strictly IHDR,IDAT,IEND; Signal-Red <= 0.50%; 0 PII) into
 // .jade/bot-reply-attach-shots/.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

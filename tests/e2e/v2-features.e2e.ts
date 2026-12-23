@@ -1,4 +1,5 @@
 // Wave 3 live-feature E2E against an in-process Bun server with the real HTTP Inbox provider.
+import "../isolate-data-dir";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

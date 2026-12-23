@@ -7,6 +7,7 @@
 // Ephemeral 127.0.0.1:0 server + isolated temp data dir + mock Orca CLI only.
 // Captures 5 @2x PNGs (strictly IHDR,IDAT,IEND) into .jade/chat-attach-shots/.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

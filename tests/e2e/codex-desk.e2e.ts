@@ -1,4 +1,5 @@
 // Regression for the opt-in desk. A preview cannot launch the Codex app server.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";

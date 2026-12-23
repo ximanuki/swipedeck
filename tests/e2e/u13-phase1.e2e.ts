@@ -8,6 +8,7 @@
 //   WCAG AA contrast >= 4.5:1, 0px corners on 8-Bit/Terminal, -webkit-tap-highlight-color: transparent
 // - ASCII `/` shorthand (`起こさない / あなた: ... / 戻せる`) parsed as wake:none & stripped from UI
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";

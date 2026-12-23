@@ -3,6 +3,7 @@
 // so "readable" is asserted with hit testing: the banner is the element under its own points (that
 // fails when something covers it and when it is inert), and a real tap dismisses it.
 // Ephemeral 127.0.0.1 server, synthetic inbox, no Orca CLI; the push service is a no-op function.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";

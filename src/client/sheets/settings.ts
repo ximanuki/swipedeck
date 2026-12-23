@@ -14,7 +14,7 @@ import { ApiError, type HealthResponse, fetchConnectQr, fetchDemoShareStatus, fe
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
 import { androidCanOpenSettings, openAndroidAppSettings, WebPushClient } from "../web-push-client";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
-import { notifySwitchWorks, renderVersionLine } from "../android-app";
+import { notifyBatchWorks, notifySwitchWorks, renderVersionLine } from "../android-app";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
 import { copyText } from "../clipboard";
@@ -412,6 +412,7 @@ function drawNotifySwitch(): void {
   const canOpenApp = androidCanOpenSettings(window);
   $("notifyOpenApp").hidden = !canOpenApp;
   notify.hidden = !notifySwitchWorks(window);
+  $("notifyBatchRow").hidden = !notifyBatchWorks(window);
   if (notify.hidden) {
     // No switch, so nothing to explain. Only an app too old for the button needs the way by hand.
     const hint = $("phonePushHint");

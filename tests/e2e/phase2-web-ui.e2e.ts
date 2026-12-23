@@ -4,6 +4,7 @@
 // Custom quick-reply chips (Comment drawer + Clarify sheet + XSS textContent guard),
 // Settings QR 1-second connect panel + Claude Code hook guide, and Desktop 1280x800 layout.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

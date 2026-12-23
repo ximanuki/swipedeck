@@ -355,7 +355,8 @@ The build outputs `android/dist/swipedeck-android.apk` (requires JDK 21 and Andr
 - **Change server anytime without chrome clutter:** Long-press the SWIPEDECK launcher icon and choose **サーバー設定 / Server URL**.
 - **Native Android dictation & theme sync:** Exposes an origin-verified `SwipedeckAndroid` bridge so **Comment** and **分からん (Clarify)** voice buttons work via `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` even when WebView omits `SpeechRecognition`, and Android status/navigation bar contrast tracks Light / Dark switches live.
 - **Version line:** The last row of the settings sheet shows the app version next to the web build (a browser shows the web build only). The page reads it through `SwipedeckAndroid.getAppVersion()`, which answers the deck's own origin only; v0.6.0 and earlier, which have no such method, are recognised by the bridges they do have.
-- **Notifications:** The page cannot switch the app's notifications, so the app shows no notification switch, only a button that opens the app's own settings.
+- **Notifications:** The page cannot switch the app's notifications, so the app shows no notification switch, only a button that opens the app's own settings. It leaves out **Batch pending cards** as well: the app builds its notifications from `GET /api/summary`, which follows the title preview and the muted agents but not the batch size.
+- **Saving files:** A file is received in full before the place you picked is opened, so a failed download never changes a file that was already there. If a save fails, only a file created for that save is removed.
 - **External links & Back button:** Same-origin navigation stays inside the deck; external PR/Linear links open in your default browser; pressing Back closes any open sheet, comment drawer, or fullscreen viewer first.
 
 To run Android unit & Robolectric UI tests:

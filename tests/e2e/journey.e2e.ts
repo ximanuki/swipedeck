@@ -1,5 +1,6 @@
 // From a cold start to a verified receipt. The only "live" provider is an
 // ephemeral test inbox on loopback. No accounts, filesystem inbox or agents.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { chromium, type Page } from "playwright-core";

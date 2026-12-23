@@ -337,6 +337,7 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+        mediaBridge.pickerOpenedAt = savedInstanceState?.getLong(STATE_PICKER_OPENED_AT)?.takeIf { it > 0L }
 
         fullscreenController = WebFullscreenController(
             activity = this,
@@ -528,6 +529,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** The system may restart this screen while the folder picker covers it. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::mediaBridge.isInitialized) mediaBridge.pickerOpenedAt?.let { outState.putLong(STATE_PICKER_OPENED_AT, it) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -742,5 +749,6 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_SETUP = "com.ximanuki.swipedeck.ACTION_OPEN_SETUP"
         const val EXTRA_OPEN_SETUP = "com.ximanuki.swipedeck.EXTRA_OPEN_SETUP"
         const val EXTRA_REFRESH_WEBVIEW = "com.ximanuki.swipedeck.EXTRA_REFRESH_WEBVIEW"
+        private const val STATE_PICKER_OPENED_AT = "pickerOpenedAt"
     }
 }

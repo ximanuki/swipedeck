@@ -1,13 +1,16 @@
 // #542: the version line at the bottom of settings, the notification switch that is left out where it
 // cannot work, and the media routes / failure codes the page and the Android app must agree on.
 import { afterAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { detectAppVersion, isAndroidApp, notifySwitchWorks, renderVersionLine } from "../../src/client/android-app";
+import { detectAppVersion, isAndroidApp, notifyBatchWorks, notifySwitchWorks, renderVersionLine } from "../../src/client/android-app";
 import { ASSET_VERSION } from "../../src/client/build-meta";
+import { isServerAttachmentUrl } from "../../src/client/chat-attachments";
 import { hasKey, resetLocaleForTests, setLocale } from "../../src/client/i18n";
 import { androidFailReason } from "../../src/client/media-actions";
+import { createApp } from "../../src/server/index";
 import { ALLOWED_SERVER_MEDIA_PATHS, resolveDownloadTarget } from "../../src/shared/media-download";
+import type { SummaryResponse } from "../../src/shared/types";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
@@ -91,15 +94,66 @@ describe("notification switch", () => {
   });
 });
 
+describe("other notification rows in the Android app", () => {
+  test("only the batch row is left out, and only there", () => {
+    expect(notifyBatchWorks({})).toBe(true);
+    expect(notifyBatchWorks(undefined)).toBe(true);
+    expect(notifyBatchWorks({ SwipedeckAndroid: { openSettings() {} } })).toBe(false);
+    expect(notifyBatchWorks(throwing)).toBe(false);
+    expect(notifyBatchWorks({ SwipedeckAndroid: {} }, true)).toBe(true);
+  });
+
+  test("the summary the app builds notifications from follows the preview and the muted agents, not the batch size", async () => {
+    const app = createApp({
+      providers: "inbox", liveEnabled: true, demoMode: false, inboxToken: "a".repeat(40), inboxStorePath: null,
+      historyStorePath: null, chatReadStatePath: null, lexiconPath: null, notifySettingsPath: null, railPrefsPath: null,
+      questionGatePath: null, questionGateEnabled: false, allowedHosts: ["127.0.0.1"], mediaPolicy: { roots: [], denied: [] }, log: () => {},
+    });
+    app.inbox!.create({ agent: "Forge", title: "配色の確認", question: "進めますか？", options: [{ label: "進める" }] });
+    app.inbox!.create({ agent: "Nova", title: "文言の確認", question: "進めますか？", options: [{ label: "進める" }] });
+    const summary = async () => {
+      const res = await app.fetch(new Request("http://127.0.0.1:4177/api/summary", { headers: { host: "127.0.0.1:4177" } }));
+      const { serverTime: _serverTime, ...rest } = (await res.json()) as SummaryResponse;
+      return rest;
+    };
+    try {
+      const atOnce = await summary();
+      expect(atOnce.pendingCount).toBe(2);
+      app.notifySettings.update({ batchThreshold: 5, batchMaxWaitMin: 60 });
+      expect(await summary()).toEqual(atOnce);
+
+      expect(atOnce.topCards.map((c) => c.title)).toEqual(["", ""]);
+      app.notifySettings.update({ showPreview: true });
+      expect((await summary()).topCards.map((c) => c.title).sort()).toEqual(["文言の確認", "配色の確認"]);
+      app.notifySettings.update({ mutedAgents: ["Nova"] });
+      expect((await summary()).topCards.map((c) => c.bot)).toEqual(["Forge"]);
+    } finally {
+      app.inbox?.dispose();
+    }
+  });
+
+  test("the app itself knows no batch setting (once it does, set APP_BATCHES_NOTIFICATIONS)", () => {
+    const dir = "android/app/src/main/java/com/ximanuki/swipedeck";
+    const sources = readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".kt"));
+    expect(sources).toContain("NotificationDeduper.kt");
+    for (const file of sources) expect(read(`${dir}/${file}`), file).not.toMatch(/batch(?:Threshold|MaxWait)|notify\/settings/i);
+  });
+});
+
 describe("the page and the Android app agree", () => {
   const kotlin = read("android/app/src/main/java/com/ximanuki/swipedeck/AndroidMediaBridge.kt");
 
-  test("both allow the same media routes", () => {
+  // Android leaves out the agents' download route: it takes a token the app does not have, and no screen links to it.
+  const AGENTS_ONLY = "/api/inbox/attachments/";
+
+  test("both allow the same media routes, but for the agents' own", () => {
     const block = /val ALLOWED_MEDIA_PREFIXES = listOf\(([\s\S]*?)\n\s*\)/.exec(kotlin)?.[1];
     const android = [...(block ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
     const web = ALLOWED_SERVER_MEDIA_PATHS.map((re) => re.source.replace(/\\\//g, "/").replace(/^\^/, "").replace(/\[.*$/, ""));
     expect(web.length).toBeGreaterThan(0);
-    expect([...android].sort()).toEqual([...web].sort());
+    expect(web).toContain(AGENTS_ONLY);
+    expect([...android].sort()).toEqual(web.filter((route) => route !== AGENTS_ONLY).sort());
+    expect(isServerAttachmentUrl(AGENTS_ONLY + "0".repeat(32))).toBe(false);
     for (const prefix of android) {
       expect(resolveDownloadTarget(prefix + "0".repeat(32), "a.png", "image/png", "https://deck.example"), prefix).not.toBeNull();
     }
@@ -113,6 +167,7 @@ describe("the page and the Android app agree", () => {
     }
     expect(androidFailReason("http-404")).toBe("missing");
     expect(androidFailReason("http-500")).toBe("network");
+    expect(androidFailReason("no-space")).toBe("noSpace");
     expect(androidFailReason("origin-mismatch")).toBe("other");
     expect(androidFailReason("https://deck.example/api/media/x")).toBe("other");
   });

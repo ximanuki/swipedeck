@@ -11,6 +11,7 @@
 // 7. Layout, Contrast & Retro Matrix: 6 viewports (360x800, 375x812, 390x844, 412x915, 1440x900, 844x390)
 //    x 4 themes (Dark, Light, 8-Bit, Terminal) x JA/EN + Settings->History->#fs stacking + #copyToast collision
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

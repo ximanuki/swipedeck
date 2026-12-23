@@ -2,6 +2,7 @@
 // - Feed body touch swipe -> adjacent bot in snapshotted top-rail order (no wrap-around)
 // - Destination bar touch/pen swipe -> adjacent open conversation in switcher order
 // Strictly synthetic dummy data, zero real Orca calls, zero private paths or names.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";

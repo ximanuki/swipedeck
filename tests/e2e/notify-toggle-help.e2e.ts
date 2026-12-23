@@ -12,6 +12,7 @@
 //   H6  PC browser (Mac; Dia is Chromium): the ready hint says a prompt appears only the first time;
 //       a dismissed / auto-blocked prompt explains where to allow it.
 // Screenshots (390 px; standard dark / light, terminal, onair) go to .jade/notify-toggle-fix/.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";

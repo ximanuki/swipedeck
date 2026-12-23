@@ -19,6 +19,7 @@
 //     - mu03-unread-badge-blink-dim-mobile-light.png (393x852 @2x)
 //     - mu04-unread-badge-blink-mobile-dark.png (393x852 @2x)
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

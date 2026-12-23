@@ -1,5 +1,6 @@
 // Real SSE and browser, with only local agent fixtures. An unchanged question
 // must never mask work starting/ending in another session, or reset selection.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";

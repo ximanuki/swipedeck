@@ -60,7 +60,7 @@ interface MediaActionWindow {
 }
 
 /** Why a save / share failed, in the few kinds worth telling apart on screen (never a URL or a path). */
-export type MediaFailReason = "network" | "destination" | "unsupported" | "tooLarge" | "missing" | "other";
+export type MediaFailReason = "network" | "destination" | "noSpace" | "unsupported" | "tooLarge" | "missing" | "other";
 
 export type SaveMediaOutcome =
   | { status: "saved"; filename: string }
@@ -96,6 +96,8 @@ export function androidFailReason(code: string): MediaFailReason {
     case "picker-unavailable":
     case "invalid-target-uri":
       return "destination";
+    case "no-space":
+      return "noSpace";
     case "invalid-url":
     case "redirect-blocked":
     case "cross-origin-blocked":

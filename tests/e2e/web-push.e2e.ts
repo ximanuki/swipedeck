@@ -6,6 +6,7 @@
 // Ephemeral 127.0.0.1 server, synthetic inbox, no Orca CLI. The push service is a capture function:
 // nothing leaves the machine. The browser's PushManager is replaced by a stub that hands out a
 // subscription whose keys the test holds (headless Chromium has no push service to subscribe with).
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";

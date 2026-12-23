@@ -4,11 +4,16 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -51,6 +56,8 @@ sealed class FetchMediaResult {
  * Capabilities:
  * - `saveMedia(requestId, url, suggestedName, mime)`: saves an authenticated same-origin
  *   SWIPEDECK media file to a user-chosen destination via Android SAF (`ACTION_CREATE_DOCUMENT`).
+ *   The user may pick a file that already exists, so the destination is opened only once every byte
+ *   has arrived, and clean-up deletes nothing but the file the picker has just created.
  * - `shareMedia(requestId, url, suggestedName, mime)`: downloads an authenticated same-origin
  *   SWIPEDECK media file into `cacheDir/shared_media/` and shares it via `FileProvider`
  *   (`content://...fileprovider/...`, never `file://`) + `Intent.ACTION_SEND` chooser.
@@ -83,10 +90,23 @@ class AndroidMediaBridge(
     },
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor(),
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    /** Bytes that fit where the picked document lives, or `null` when that cannot be known. */
+    private val roomFor: (Uri) -> Long? = { uri -> localRoomFor(context, uri) },
 ) {
 
     private val destroyed = AtomicBoolean(false)
     private var pendingSave: PendingSaveRequest? = null
+
+    /**
+     * When the open folder picker was launched. The activity keeps it across a restart: a picked
+     * document that is empty and newer than this was created by the picker, anything else was not.
+     */
+    var pickerOpenedAt: Long? = null
+
+    init {
+        // Files a killed process left behind. This is the first task, so it never meets a running save.
+        runOnIo(onFailure = {}) { File(context.cacheDir, SAVE_TEMP_SUBDIR).deleteRecursively() }
+    }
 
     @JavascriptInterface
     fun saveMedia(requestId: String?, url: String?, suggestedName: String?, mime: String?) {
@@ -164,9 +184,11 @@ class AndroidMediaBridge(
             deliverCallback(previous.requestId, STATUS_CANCELLED, "")
         }
         val intent = buildCreateDocumentIntent(request.suggestedName, request.mime)
+        pickerOpenedAt = System.currentTimeMillis()
         val launched = runCatching { onLaunchCreateDocument(intent) }.getOrDefault(false)
         if (!launched) {
             if (pendingSave === request) pendingSave = null
+            pickerOpenedAt = null
             reportFailure(request, "picker-unavailable")
         }
     }
@@ -180,47 +202,39 @@ class AndroidMediaBridge(
     }
 
     fun onCreateDocumentResult(resultCode: Int, targetUri: Uri?) {
-        val request = pendingSave ?: return
+        val openedAt = pickerOpenedAt
+        val request = pendingSave
+        pickerOpenedAt = null
         pendingSave = null
 
+        if (resultCode != Activity.RESULT_OK || targetUri == null) {
+            if (request?.requestId != null) {
+                deliverCallback(request.requestId, STATUS_CANCELLED, "")
+            }
+            return
+        }
+        if (targetUri.scheme?.lowercase(Locale.ROOT) != "content") {
+            if (request != null) reportFailure(request, "invalid-target-uri")
+            return
+        }
+
         val currentWebView = webViewProvider()
-        if (destroyed.get() || currentWebView !== request.owner ||
+        if (request == null || destroyed.get() || currentWebView !== request.owner ||
             !OriginGuard.isSameOrigin(currentWebView.url, request.configuredServerUrl)
         ) {
             // The user did pick a place, so an unsaved file must not pass for a cancellation.
-            if (resultCode == Activity.RESULT_OK) {
+            runOnIo(onFailure = {}) { discardIfNew(targetUri, openedAt) }
+            if (request != null) {
                 reportFailure(request, CODE_ORIGIN_MISMATCH)
-            } else if (request.requestId != null) {
-                deliverCallback(request.requestId, STATUS_CANCELLED, "")
+            } else if (openedAt != null) {
+                // The page that asked is gone (the app was restarted under the picker).
+                postMain { if (!destroyed.get()) onDownloadListenerFeedback(null, "picker-interrupted") }
             }
-            return
-        }
-
-        if (resultCode != Activity.RESULT_OK || targetUri == null) {
-            if (request.requestId != null) {
-                deliverCallback(request.requestId, STATUS_CANCELLED, "")
-            }
-            return
-        }
-
-        val scheme = targetUri.scheme?.lowercase(Locale.ROOT)
-        if (scheme != "content") {
-            reportFailure(request, "invalid-target-uri")
             return
         }
 
         runOnIo(onFailure = { reportFailure(request, "executor-failed") }) {
-            val result = fetchMediaToStream(
-                rawUrl = request.validatedUrl,
-                configuredServerUrl = request.configuredServerUrl,
-                outputStreamProvider = {
-                    openDestinationStream { mode -> context.contentResolver.openOutputStream(targetUri, mode) }
-                },
-                cookieProvider = cookieProvider,
-                isCancelled = { destroyed.get() },
-                connectionFactory = connectionFactory,
-            )
-            when (result) {
+            when (val result = receiveAndStore(request, targetUri, openedAt)) {
                 is FetchMediaResult.Success -> {
                     val displayName = queryDisplayName(targetUri)?.takeIf { it.isNotBlank() }
                         ?: request.suggestedName
@@ -231,17 +245,94 @@ class AndroidMediaBridge(
                     }
                 }
                 is FetchMediaResult.Cancelled -> {
-                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
                     if (request.requestId != null) {
                         deliverCallback(request.requestId, STATUS_CANCELLED, "")
                     }
                 }
-                is FetchMediaResult.Error -> {
-                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
-                    reportFailure(request, result.code)
-                }
+                is FetchMediaResult.Error -> reportFailure(request, result.code)
             }
         }
+    }
+
+    /** Receives the whole file first; until then the picked document is not opened, let alone emptied. */
+    private fun receiveAndStore(request: PendingSaveRequest, target: Uri, openedAt: Long?): FetchMediaResult {
+        var temp: File? = null
+        try {
+            val received = try {
+                val dir = File(context.cacheDir, SAVE_TEMP_SUBDIR).apply { mkdirs() }
+                val file = File.createTempFile("save", null, dir).also { temp = it }
+                fetchMediaToStream(
+                    rawUrl = request.validatedUrl,
+                    configuredServerUrl = request.configuredServerUrl,
+                    outputStreamProvider = { FileOutputStream(file) },
+                    cookieProvider = cookieProvider,
+                    isCancelled = { destroyed.get() },
+                    connectionFactory = connectionFactory,
+                )
+            } catch (e: IOException) {
+                FetchMediaResult.Error(destinationCode(e))
+            }
+            val file = temp
+            if (received !is FetchMediaResult.Success || file == null || destroyed.get()) {
+                discardIfNew(target, openedAt)
+                return when {
+                    received is FetchMediaResult.Success -> FetchMediaResult.Cancelled
+                    // It was the app's own temporary file that failed, not the place the user picked.
+                    received == FetchMediaResult.Error(CODE_DESTINATION) -> FetchMediaResult.Error(CODE_CACHE)
+                    else -> received
+                }
+            }
+
+            // From here on it runs to the end even if the screen closes: half a file helps nobody.
+            val isNew = isNewAndEmpty(target, openedAt)
+            return try {
+                writeDocument(target, file)
+                received
+            } catch (e: Exception) {
+                // Still the file this save created, now holding part of our own data.
+                if (isNew) deleteDocument(target)
+                FetchMediaResult.Error(destinationCode(e))
+            }
+        } finally {
+            temp?.delete()
+        }
+    }
+
+    private fun writeDocument(target: Uri, source: File) {
+        val resolver = context.contentResolver
+        source.inputStream().use { input ->
+            // Emptying the old file and then running out of room would lose it for nothing.
+            val room = roomFor(target)
+            if (room != null && room < source.length()) throw IOException(NO_SPACE_MESSAGE)
+            openDestinationStream(
+                open = { mode -> resolver.openOutputStream(target, mode) },
+                isEmpty = { isEmptyDocument(target) },
+            ).use { output ->
+                input.copyTo(output, COPY_BUFFER_SIZE)
+                // Some providers report a full or lost destination only on close.
+                output.flush()
+                output.close()
+            }
+        }
+    }
+
+    private fun isEmptyDocument(uri: Uri): Boolean = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { it.read() == -1 }
+    }.getOrNull() ?: false
+
+    /** Unknown counts as "was already there". */
+    private fun isNewAndEmpty(uri: Uri, openedAt: Long?): Boolean {
+        if (openedAt == null) return false
+        val modifiedAt = queryColumn(uri, DocumentsContract.Document.COLUMN_LAST_MODIFIED) { getLong(it) }
+        return modifiedAt != null && modifiedAt >= openedAt && isEmptyDocument(uri)
+    }
+
+    private fun discardIfNew(uri: Uri, openedAt: Long?) {
+        if (isNewAndEmpty(uri, openedAt)) deleteDocument(uri)
+    }
+
+    private fun deleteDocument(uri: Uri) {
+        runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
     }
 
     private fun executeShare(
@@ -256,14 +347,14 @@ class AndroidMediaBridge(
             if (destroyed.get()) return@runOnIo
             val sharedRoot = File(context.cacheDir, SHARED_MEDIA_SUBDIR)
             if (!sharedRoot.exists() && !sharedRoot.mkdirs()) {
-                deliverCallback(requestId, STATUS_ERROR, "cache-dir-failed")
+                deliverCallback(requestId, STATUS_ERROR, CODE_CACHE)
                 return@runOnIo
             }
             cleanupSharedMediaDir(sharedRoot)
 
             val reqDir = File(sharedRoot, requestId)
             if (!reqDir.exists() && !reqDir.mkdirs()) {
-                deliverCallback(requestId, STATUS_ERROR, "cache-dir-failed")
+                deliverCallback(requestId, STATUS_ERROR, CODE_CACHE)
                 return@runOnIo
             }
             val targetFile = File(reqDir, safeName)
@@ -338,7 +429,9 @@ class AndroidMediaBridge(
     fun shutdown() {
         if (destroyed.compareAndSet(false, true)) {
             pendingSave = null
-            ioExecutor.shutdownNow()
+            // Not shutdownNow(): waiting saves still have to clean up, and an interrupt would close a
+            // half-written file. Each one sees `destroyed` and stops by itself.
+            ioExecutor.shutdown()
         }
     }
 
@@ -392,25 +485,31 @@ class AndroidMediaBridge(
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) cursor.getString(idx) else null
-            } else {
-                null
-            }
+    private fun queryDisplayName(uri: Uri): String? =
+        queryColumn(uri, OpenableColumns.DISPLAY_NAME) { getString(it) }
+
+    private fun <T> queryColumn(uri: Uri, column: String, read: Cursor.(Int) -> T): T? = runCatching {
+        context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(column)
+            if (idx >= 0 && cursor.moveToFirst() && !cursor.isNull(idx)) cursor.read(idx) else null
         }
     }.getOrNull()
 
     companion object {
         const val JS_INTERFACE_NAME = "SwipedeckMedia"
         const val SHARED_MEDIA_SUBDIR = "shared_media"
+
+        /** Files being received for a save. Not one of the `FileProvider` paths, so never shared. */
+        const val SAVE_TEMP_SUBDIR = "save_tmp"
         const val STATUS_SAVED = "saved"
         const val STATUS_SHARED = "shared"
         const val STATUS_CANCELLED = "cancelled"
         const val STATUS_ERROR = "error"
         const val CODE_ORIGIN_MISMATCH = "origin-mismatch"
+        private const val CODE_DESTINATION = "destination-error"
+        private const val CODE_NO_SPACE = "no-space"
+        private const val CODE_CACHE = "cache-dir-failed"
+        private const val NO_SPACE_MESSAGE = "No space left on device"
 
         const val MAX_MEDIA_BYTES = 100L * 1024L * 1024L
         const val CONNECT_TIMEOUT_MS = 10_000
@@ -419,13 +518,23 @@ class AndroidMediaBridge(
         private const val FILENAME_MAX_LEN = 120
         private const val COPY_BUFFER_SIZE = 16 * 1024
 
-        /** Keep in step with `ALLOWED_SERVER_MEDIA_PATHS` in `src/shared/media-download.ts` (a unit test compares them). */
+        /** The storage providers that ship with Android: real files, cheap to open. */
+        private val LOCAL_PROVIDERS = setOf(
+            "com.android.externalstorage.documents",
+            "com.android.providers.downloads.documents",
+            "com.android.providers.media.documents",
+        )
+
+        /**
+         * Keep in step with `ALLOWED_SERVER_MEDIA_PATHS` in `src/shared/media-download.ts` (a unit test
+         * compares them). `/api/inbox/attachments/` is left out: it takes the agents' own token, and no
+         * screen links to it (the owner sees the same files under `/api/comment/attachment/`).
+         */
         val ALLOWED_MEDIA_PREFIXES = listOf(
             "/api/media/",
             "/api/history-media/",
             "/api/agent/attachment/",
             "/api/comment/attachment/",
-            "/api/inbox/attachments/",
             "/api/sandbox-media/",
         )
 
@@ -716,7 +825,8 @@ class AndroidMediaBridge(
             code == "http-404" || code == "http-410" -> R.string.media_failed_missing
             code == "http-413" || code == "too-large" -> R.string.media_failed_too_large
             code.startsWith("http-") || code == "io-error" -> R.string.media_failed_network
-            code == "destination-error" || code == "picker-unavailable" || code == "invalid-target-uri" ->
+            code == CODE_NO_SPACE -> R.string.media_failed_no_space
+            code == CODE_DESTINATION || code == "picker-unavailable" || code == "invalid-target-uri" ->
                 R.string.media_failed_destination
             code == "invalid-url" || code == "redirect-blocked" || code == "cross-origin-blocked" ->
                 R.string.media_failed_unsupported
@@ -725,14 +835,44 @@ class AndroidMediaBridge(
 
         /**
          * Opens the picked document for writing. `"wt"` empties an existing file first, but some
-         * document providers refuse that mode; they get plain `"w"`, emptied by hand where the
-         * stream is a real file so a longer old file leaves no tail behind.
+         * document providers refuse that mode. They get plain `"w"`, which may leave the end of a longer
+         * old file behind the new data: a real file is emptied by hand, and one that cannot be emptied is
+         * accepted only if there was nothing in it.
          */
-        fun openDestinationStream(open: (mode: String) -> OutputStream?): OutputStream {
-            runCatching { open("wt") }.getOrNull()?.let { return it }
+        fun openDestinationStream(open: (mode: String) -> OutputStream?, isEmpty: () -> Boolean): OutputStream {
+            runCatching { open("wt") }.getOrNull()?.let { return it.also(::emptyByHand) }
+            val wasEmpty = isEmpty()
             val stream = open("w") ?: throw FileNotFoundException("No stream for the picked document")
-            if (stream is FileOutputStream) runCatching { stream.channel.truncate(0) }
+            if (!emptyByHand(stream) && !wasEmpty) {
+                runCatching { stream.close() }
+                throw IOException("The picked document cannot be emptied")
+            }
             return stream
+        }
+
+        /** False for anything but a real file: a pipe has no position to go back to and throws. */
+        private fun emptyByHand(stream: OutputStream): Boolean = stream is FileOutputStream && runCatching {
+            stream.channel.position(0).truncate(0).size() == 0L
+        }.getOrDefault(false)
+
+        /** Room for a new version of a document on this device, counting what the old one gives back. */
+        private fun localRoomFor(context: Context, uri: Uri): Long? {
+            if (uri.authority !in LOCAL_PROVIDERS) return null
+            return runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd: ParcelFileDescriptor ->
+                    val file = Os.fstat(pfd.fileDescriptor)
+                    val volume = Os.fstatvfs(pfd.fileDescriptor)
+                    if (OsConstants.S_ISREG(file.st_mode)) volume.f_bavail * volume.f_frsize + file.st_size else null
+                }
+            }.getOrNull()
+        }
+
+        private fun destinationCode(e: Throwable): String {
+            val full = generateSequence(e) { it.cause }.take(8).any {
+                (it is ErrnoException && it.errno == OsConstants.ENOSPC) ||
+                    it.message.orEmpty().let { m -> "ENOSPC" in m || NO_SPACE_MESSAGE in m }
+            }
+            return if (full) CODE_NO_SPACE else CODE_DESTINATION
         }
 
         /** The destination failed, not the network: the two are told apart on screen. */
@@ -854,9 +994,13 @@ class AndroidMediaBridge(
                             }
                         }
                     }
+                    // A connection that closes early can look like a normal end of the data.
+                    if (declaredLength >= 0 && total != declaredLength) {
+                        return FetchMediaResult.Error("io-error")
+                    }
                     return FetchMediaResult.Success(bytesWritten = total, contentType = contentType)
                 } catch (e: Exception) {
-                    val code = if (e is DestinationException) "destination-error" else "io-error"
+                    val code = if (e is DestinationException) destinationCode(e) else "io-error"
                     return if (isCancelled()) FetchMediaResult.Cancelled else FetchMediaResult.Error(code)
                 } finally {
                     runCatching { conn?.disconnect() }

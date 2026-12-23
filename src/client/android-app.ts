@@ -73,6 +73,15 @@ export function renderVersionLine(el: HTMLElement): void {
 // Notification switch
 // ---------------------------------------------------------------------------
 
+/** A detached WebView throws on any access: still the app. */
+function inAndroidApp(w: unknown): boolean {
+  try {
+    return hasAndroidBridge(w);
+  } catch {
+    return true;
+  }
+}
+
 /** The native notification methods PR #13 adds; the switch needs all three. */
 const NATIVE_NOTIFY_METHODS = ["getNotificationState", "setNotificationsEnabled", "setLiveMonitorEnabled"] as const;
 /** Becomes true together with the code that connects the switch to those methods. */
@@ -84,11 +93,19 @@ const NATIVE_NOTIFY_CONNECTED = false;
  * native methods and the code that uses them. Until then the row is left out, not shown dead.
  */
 export function notifySwitchWorks(w: unknown = pageWindow(), connected: boolean = NATIVE_NOTIFY_CONNECTED): boolean {
-  try {
-    if (!hasAndroidBridge(w)) return true;
-  } catch {
-    return false; // the bridge is there but detached
-  }
+  if (!inAndroidApp(w)) return true;
   const app = bridgeOf(w, "SwipedeckAndroid");
   return connected && NATIVE_NOTIFY_METHODS.every((name) => typeof app?.[name] === "function");
+}
+
+/** Becomes true when the app's notifications hold cards back until the chosen number is waiting. */
+const APP_BATCHES_NOTIFICATIONS = false;
+
+/**
+ * Whether "batch pending cards" changes anything on this page. A browser: yes. The Android app: no,
+ * it builds its own notifications from `GET /api/summary`, which ignores the batch settings (unlike
+ * the title preview and the muted agents), and a WebView has no page notifications to hold back.
+ */
+export function notifyBatchWorks(w: unknown = pageWindow(), supported: boolean = APP_BATCHES_NOTIFICATIONS): boolean {
+  return supported || !inAndroidApp(w);
 }

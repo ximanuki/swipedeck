@@ -3,9 +3,11 @@
 //   V1  the version text for each host: app with a version method, v0.6.0, v0.5.0 or earlier, browser
 //   V2  360×800, 412×915, 1440×900: scrolled to the end, the whole row is in view, uncovered and last
 //   V3  the row can be selected for a bug report and does not look or act like a button
-//   V4  Android app: no switch and no "cannot be used" text; the button opens the app's settings once
-//   V5  browser: the switch, its hint and its row are still there
+//   V4  Android app: no switch and no "cannot be used" text; the button opens the app's settings once;
+//       no batch row (the app's notifications ignore it), and the rows around it close up
+//   V5  browser: the switch, its hint, its row and the batch row are still there
 //   V6  standard light / dark, 8-Bit, Terminal × ja / en: no overflow, no tap highlight, 0px retro corners
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -185,6 +187,10 @@ try {
     assert(await page.locator("#settingsBackdrop").isVisible(), "clicking the version does nothing else");
     assert(await page.locator("#settingsNotify").isVisible(), "the browser keeps its switch");
     assert(await page.locator("#phonePushHint").isVisible(), "and its hint");
+    assert(await page.locator("#notifyBatchRow").isVisible(), "and the batch row");
+    await page.locator('[data-batch-threshold="3"]').click();
+    await page.waitForFunction(() => !document.getElementById("notifyBatchWaitRow")!.hidden);
+    await page.locator('[data-batch-threshold="1"]').click();
     assert(await page.locator("#notifyOpenApp").isHidden(), "and has no app button");
     await ctx.close();
     console.log("PASS V3/V5 selectable plain text; browser switch unchanged");
@@ -209,6 +215,25 @@ try {
     });
     assert(gaps.above >= 4 && gaps.above <= 16 && gaps.below >= 4 && gaps.below <= 16, `${host}: gaps ${JSON.stringify(gaps)}`);
     assert(Math.abs(gaps.tail) < 1, `${host}: no leftover space in the list ${JSON.stringify(gaps)}`);
+    // The batch row is gone; the preview and mute rows, which the app does follow, meet at one divider.
+    const rows = await page.evaluate(() => {
+      const list = document.querySelector("#notifyPrefsPanel .ns-list")!;
+      const shown = [...list.children].filter((el) => (el as HTMLElement).offsetParent);
+      const [first, second] = shown.map((el) => el.getBoundingClientRect());
+      return {
+        ids: shown.map((el) => el.id),
+        gap: second!.top - first!.bottom,
+        // A divider is drawn above each row except the list's first (`.st-item + .st-item::before`).
+        dividers: shown.map((el) => {
+          const line = getComputedStyle(el, "::before");
+          return line.content === "none" ? null : `${line.height} at ${line.top}`;
+        }),
+        tail: list.getBoundingClientRect().bottom - second!.bottom,
+      };
+    });
+    assert.deepEqual(rows.ids, ["notifyPreviewToggle", "notifyMuteRow"], host);
+    assert(Math.abs(rows.gap) < 1 && rows.tail >= 0 && rows.tail <= 2, `${host}: ${JSON.stringify(rows)}`);
+    assert.deepEqual(rows.dividers, [null, "1px at 0px"], `${host}: one divider between them, none above the first`);
     await button.tap();
     await page.waitForTimeout(150);
     assert.equal(await page.evaluate(() => (window as unknown as { __opened: number }).__opened), 1, `${host}: opened once`);
@@ -236,6 +261,7 @@ try {
     }
     if (host !== "browser") {
       assert.doesNotMatch(await page.locator("#settingsSheet").innerText(), /使えません|does not work|Arrival notifications/, tag);
+      assert(await page.locator("#notifyBatchRow").isHidden(), `${tag}: no batch row`);
       assert.match(await page.locator("#notifyOpenApp").evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color")), /rgba\(0, 0, 0, 0\)|transparent/, tag);
     }
     await ctx.close();

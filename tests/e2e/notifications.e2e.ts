@@ -1,6 +1,7 @@
 // #411 PR1: in-page arrival sound and notifications, and notification deep links, in a real
 // Chromium with the real service worker. Ephemeral 127.0.0.1 server, synthetic inbox, mock Orca
 // runner: no real CLI, inbox, bots or push service.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";

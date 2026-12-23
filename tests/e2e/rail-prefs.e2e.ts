@@ -11,6 +11,7 @@
 //   0px horizontal overflow, >= 44px tap targets, sharp 0px corners on 8-Bit & Terminal (including custom avatars)
 // - 5 @2x PNG screenshots in .jade/rail-prefs-shots/ with strictly IHDR/IDAT/IEND chunks and zero PII.
 
+import "../isolate-data-dir";
 import { chromium, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
