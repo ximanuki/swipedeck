@@ -271,6 +271,11 @@ export class MiniElement extends MiniNode {
   removeAttribute(k: string): void {
     this.attrs.delete(k.toLowerCase());
   }
+  toggleAttribute(name: string, force = !this.hasAttribute(name)): boolean {
+    if (force) this.setAttribute(name, "");
+    else this.removeAttribute(name);
+    return force;
+  }
 
   private adopt(n: MiniNode | string): MiniNode {
     const node = typeof n === "string" ? new MiniText(n) : n;

@@ -11,6 +11,7 @@ import { androidFailReason } from "../../src/client/media-actions";
 import { createApp } from "../../src/server/index";
 import { ALLOWED_SERVER_MEDIA_PATHS, resolveDownloadTarget } from "../../src/shared/media-download";
 import type { SummaryResponse } from "../../src/shared/types";
+import { installMiniDom, MiniElement, type InstalledDom } from "./helpers/mini-dom";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
@@ -18,8 +19,10 @@ const media = { saveMedia() {}, shareMedia() {} };
 const throwing = Object.defineProperty({}, "SwipedeckAndroid", { get() { throw new Error("Java object is gone"); } });
 
 describe("app version", () => {
+  let dom: InstalledDom | undefined;
   afterAll(() => {
     resetLocaleForTests();
+    dom?.restore();
     delete (globalThis as Record<string, unknown>).window;
   });
 
@@ -45,8 +48,9 @@ describe("app version", () => {
   test("an unanswered question is asked again; an answer is kept", () => {
     const answers = ["", "0.6.1"];
     let calls = 0;
+    dom = installMiniDom();
     (globalThis as Record<string, unknown>).window = { SwipedeckAndroid: { getAppVersion: () => answers[calls++] ?? "9.9.9" } };
-    const el = { textContent: "" } as unknown as HTMLElement;
+    const el = new MiniElement("p") as unknown as HTMLElement;
     setLocale("ja", { persist: false });
     renderVersionLine(el);
     expect(el.textContent).toBe(`SwipeDeck Androidアプリ（版数を確認中） · Web版 ${ASSET_VERSION}`);
@@ -56,6 +60,8 @@ describe("app version", () => {
     renderVersionLine(el);
     expect(el.textContent).toBe(`SwipeDeck Android app v0.6.1 · Web ${ASSET_VERSION}`);
     expect(calls).toBe(2);
+    // Two unbroken pieces: a narrow sheet can only break between the app and the page.
+    expect(Array.from(el.children, (piece) => piece.textContent)).toEqual(["SwipeDeck Android app v0.6.1 ·", `Web ${ASSET_VERSION}`]);
   });
 
   test("the version is the last thing in the settings sheet, whatever sections are added", () => {

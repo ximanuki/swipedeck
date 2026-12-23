@@ -126,7 +126,7 @@ async function measureEnd(page: Page) {
     const y = (text.top + text.bottom) / 2;
     const covered = [text.left + 2, (text.left + text.right) / 2, text.right - 2]
       .map((x) => document.elementFromPoint(x, y))
-      .filter((el) => el !== row)
+      .filter((el) => !row.contains(el))
       .map((el) => el?.id || el?.className || "none");
     const cs = getComputedStyle(row);
     return {

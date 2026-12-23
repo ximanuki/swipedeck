@@ -64,9 +64,15 @@ export function renderVersionLine(el: HTMLElement): void {
   const app = known ?? detectAppVersion();
   known = app.kind === "unknown" ? null : app;
   const web = ASSET_VERSION;
-  el.textContent = app.kind === "exact" ? t("settings.versionApp", { app: app.name, web })
+  const text = app.kind === "exact" ? t("settings.versionApp", { app: app.name, web })
     : app.kind === "browser" ? t("settings.versionWeb", { web })
       : t(app.kind === "legacy" ? "settings.versionAppLegacy" : "settings.versionAppUnknown", { web });
+  // One unbroken piece per version, so a narrow sheet breaks after the "·" and nowhere else.
+  el.replaceChildren(...text.split(/(?<=·) /).flatMap((part, i) => {
+    const piece = document.createElement("span");
+    piece.textContent = part;
+    return i ? [" ", piece] : [piece];
+  }));
 }
 
 // ---------------------------------------------------------------------------

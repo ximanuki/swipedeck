@@ -5,19 +5,10 @@
 
 import { resolveDownloadTarget, type ResolvedDownloadTarget } from "../shared/media-download";
 import type { Card, ChoiceOption, Direction, MediaAsset, MediaKind } from "../shared/types";
-import { showCopyToast } from "./clipboard";
 import { clampComparePct, comparableImages, createComparePairBar, createCompareSlider, resetCompareDrag, resolveComparePair } from "./compare-slider";
 import { t } from "./i18n";
-import { isAndroidApp } from "./android-app";
-import {
-  afterVisible,
-  ANDROID_BUSY_RELEASE_MS,
-  type MediaFailReason,
-  resolveAssetMime,
-  resolveShareMode,
-  saveMediaAsset,
-  shareMediaAsset,
-} from "./media-actions";
+import { resolveShareMode } from "./media-actions";
+import { isMediaBusy, onMediaJobsChange, saveMedia, shareMedia } from "./media-jobs";
 
 /** Landscape visual media (aspect > 1.25) on a portrait viewport is rotated 90° to fill the screen. */
 export const ROTATE_ASPECT = 1.25;
@@ -700,10 +691,8 @@ export class FullscreenController {
   private ghostClickArmed = false;
   private currentActionTarget: ResolvedDownloadTarget | null = null;
   private currentActionAsset: MediaAsset | null = null;
-  private mediaActionSeq = 0;
-  private readonly mediaActionAborts = new Set<AbortController>();
-  private saveBusy = false;
-  private shareBusy = false;
+  /** Gives up browser shares whose sheet has not opened yet; replaced each time the viewer closes. */
+  private untilClosed = new AbortController();
   rotated = false;
   onSlideChange?: () => void;
   onClose?: () => void;
@@ -811,16 +800,17 @@ export class FullscreenController {
       isolateControlEvents(this.els.shareBtn);
       this.els.shareBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        void this.handleShareClick();
+        this.handleShareClick();
       });
     }
     if (this.els.downloadBtn) {
       isolateControlEvents(this.els.downloadBtn);
       this.els.downloadBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        void this.handleDownloadClick();
+        this.handleDownloadClick();
       });
     }
+    onMediaJobsChange(() => this.syncMediaBusy());
     this.els.pdfPrevBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.prevPdfPage();
@@ -1432,7 +1422,6 @@ export class FullscreenController {
   private renderSlide(): void {
     const card = this.card;
     if (!card) return;
-    this.cancelPendingMediaActions();
     const media = card.media[this.index];
     const total = card.media.length;
     const cmpImgs = comparableImages(card.media);
@@ -1610,110 +1599,31 @@ export class FullscreenController {
     return this.currentMedia;
   }
 
-  private setMediaActionBusy(kind: "save" | "share", busy: boolean): void {
-    if (kind === "save") this.saveBusy = busy;
-    else this.shareBusy = busy;
-    const btn = kind === "save" ? this.els.downloadBtn : this.els.shareBtn;
-    if (!btn) return;
-    btn.disabled = busy;
-    if (busy) btn.setAttribute("aria-busy", "true");
-    else btn.removeAttribute("aria-busy");
+  /** The buttons follow the file on screen: held while that file is still being saved or shared. */
+  private syncMediaBusy(): void {
+    const href = this.currentActionTarget?.href;
+    for (const [btn, kind] of [[this.els.downloadBtn, "save"], [this.els.shareBtn, "share"]] as const) {
+      if (!btn) continue;
+      const busy = !!href && isMediaBusy(href, kind);
+      btn.disabled = busy;
+      if (busy) btn.setAttribute("aria-busy", "true");
+      else btn.removeAttribute("aria-busy");
+    }
   }
 
-  private cancelPendingMediaActions(): void {
-    this.mediaActionSeq += 1;
-    for (const ac of this.mediaActionAborts) ac.abort();
-    this.mediaActionAborts.clear();
-    this.setMediaActionBusy("save", false);
-    this.setMediaActionBusy("share", false);
-  }
-
-  /**
-   * Marks the button busy for one save / share. In the Android app the button comes back by itself
-   * when nothing is heard for a while; the action stays alive and its result is still shown.
-   */
-  private beginMediaAction(kind: "save" | "share"): { signal: AbortSignal; live: () => boolean; end: () => void } {
-    const seq = ++this.mediaActionSeq;
-    const ac = new AbortController();
-    this.mediaActionAborts.add(ac);
-    this.setMediaActionBusy(kind, true);
+  private handleDownloadClick(): void {
+    const target = this.currentActionTarget;
+    if (!this.isOpen || !target || isMediaBusy(target.href)) return;
+    void saveMedia(this.currentActionAsset, target);
     this.updateLayoutMetrics();
-    const release = () => {
-      if (seq === this.mediaActionSeq) this.setMediaActionBusy(kind, false);
-    };
-    const stopWaiting = isAndroidApp() ? afterVisible(ANDROID_BUSY_RELEASE_MS, release) : null;
-    return {
-      signal: ac.signal,
-      live: () => this.isOpen && !ac.signal.aborted,
-      end: () => {
-        stopWaiting?.();
-        this.mediaActionAborts.delete(ac);
-        release();
-      },
-    };
   }
 
-  private showMediaFailure(kind: "save" | "share", reason: MediaFailReason): void {
-    showCopyToast(t(kind === "save" ? "fullscreen.saveFailed" : "fullscreen.shareFailed", { reason: t(`fullscreen.failed.${reason}`) }), 3500);
-  }
-
-  private async handleDownloadClick(): Promise<void> {
-    if (!this.isOpen || this.saveBusy || this.shareBusy) return;
+  private handleShareClick(): void {
     const target = this.currentActionTarget;
     const asset = this.currentActionAsset;
-    if (!target) return;
-
-    const action = this.beginMediaAction("save");
-    try {
-      const result = await saveMediaAsset(target, {
-        mime: resolveAssetMime(asset, target.filename),
-        signal: action.signal,
-      });
-      if (!action.live()) return;
-      if (result.status === "saved") {
-        showCopyToast(t("fullscreen.saved", { name: result.filename }));
-      } else if (result.status === "saved-fallback") {
-        showCopyToast(t("fullscreen.savedToDownloads", { name: result.filename }));
-      } else if (result.status === "update-app") {
-        showCopyToast(t("fullscreen.updateApp"), 3500);
-      } else if (result.status === "error") {
-        this.showMediaFailure("save", result.reason);
-      }
-      // status === "cancelled": silent (no toast, no error)
-    } catch {
-      if (action.live()) this.showMediaFailure("save", "other");
-    } finally {
-      action.end();
-    }
-  }
-
-  private async handleShareClick(): Promise<void> {
-    if (!this.isOpen || this.saveBusy || this.shareBusy) return;
-    const target = this.currentActionTarget;
-    const asset = this.currentActionAsset;
-    if (!target || !asset) return;
-
-    const action = this.beginMediaAction("share");
-    try {
-      const result = await shareMediaAsset(asset, target, { signal: action.signal });
-      if (!action.live()) return;
-      if (result.status === "shared") {
-        showCopyToast(t("fullscreen.shared"));
-      } else if (result.status === "share-sheet-opened") {
-        showCopyToast(t("fullscreen.shareSheetOpened"));
-      } else if (result.status === "copied-image") {
-        showCopyToast(t("fullscreen.imageCopied"));
-      } else if (result.status === "update-app") {
-        showCopyToast(t("fullscreen.updateApp"), 3500);
-      } else if (result.status === "error") {
-        this.showMediaFailure("share", result.reason);
-      }
-      // status === "cancelled": silent (no toast, no error)
-    } catch {
-      if (action.live()) this.showMediaFailure("share", "other");
-    } finally {
-      action.end();
-    }
+    if (!this.isOpen || !target || !asset || isMediaBusy(target.href)) return;
+    void shareMedia(asset, target, this.untilClosed.signal);
+    this.updateLayoutMetrics();
   }
 
   private syncDownloadButton(asset: MediaAsset | null): void {
@@ -1733,6 +1643,7 @@ export class FullscreenController {
     const target = asset ? resolveDownloadTarget(asset.url, asset.name, asset.mime, origin) : null;
     this.currentActionAsset = target ? asset : null;
     this.currentActionTarget = target;
+    this.syncMediaBusy();
 
     if (!target) {
       if (dlBtn) {
@@ -1844,7 +1755,8 @@ export class FullscreenController {
 
   close(): void {
     ++this.pdfLoadSeq;
-    this.cancelPendingMediaActions();
+    this.untilClosed.abort();
+    this.untilClosed = new AbortController();
     this.detachSessionListeners();
     if (getNativeFullscreenElement()) {
       const doc = document as FullscreenDocument;

@@ -125,12 +125,14 @@ async function openSettingsAt(page: Page, theme: { id: string; mode: string }): 
 }
 
 const pushState = (page: Page) => page.locator("#settingsNotify").evaluate((b) => (b as HTMLElement).dataset.pushState);
+/** The states in which the switch cannot be turned on: it answers a tap with the reason instead. */
+const LOCKED = ["android", "denied"];
 /** Waits for a settled state: the settings sheet checks again when it opens, so the first match may be mid-check. */
 async function waitState(page: Page, want: string): Promise<void> {
-  await page.waitForFunction((s) => {
+  await page.waitForFunction(([s, locked]) => {
     const b = document.getElementById("settingsNotify") as HTMLButtonElement | null;
-    return b?.dataset.pushState === s && !b.disabled && b.getAttribute("aria-busy") !== "true";
-  }, want);
+    return b?.dataset.pushState === s && !b.disabled && b.getAttribute("aria-busy") !== "true" && b.getAttribute("aria-disabled") === locked;
+  }, [want, String(LOCKED.includes(want))] as const);
 }
 /** Brings the switch, its hint and the buttons under it into view for a screenshot. */
 async function frame(page: Page): Promise<void> {

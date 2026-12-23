@@ -157,8 +157,17 @@ async function tapNotification(worker: Worker, path: string | null, noTabs = fal
     };
     const reg = self as unknown as { registration: { showNotification(t: string, o: unknown): Promise<void> } };
     const tag = "e2e-tap";
-    await reg.registration.showNotification("tap", { tag, ...(target ? { data: { path: target } } : {}) });
-    const notification = (await scope.registration.getNotifications()).find((n) => (n as unknown as { tag: string }).tag === tag);
+    // showNotification() resolves before the system lists the notification, and a list taken in between
+    // drops it for good: ask again, and show it again, until the browser hands the object out.
+    const find = async () => (await scope.registration.getNotifications()).find((n) => (n as unknown as { tag: string }).tag === tag);
+    let notification: Awaited<ReturnType<typeof find>>;
+    for (let tries = 0; !notification && tries < 10; tries++) {
+      await reg.registration.showNotification("tap", { tag, ...(target ? { data: { path: target } } : {}) });
+      for (let wait = 0; !notification && wait < 5; wait++) {
+        notification = await find();
+        if (!notification) await new Promise((r) => setTimeout(r, 100));
+      }
+    }
     if (!notification) throw new Error("test notification was not created");
     const opened: string[] = [];
     const { matchAll, openWindow } = scope.clients;

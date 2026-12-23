@@ -6,6 +6,7 @@ import type { DensityMode, FontScale } from "../shared/themes";
 import { fetchHealth, type HealthResponse } from "./api";
 import { updateCountdownBadge } from "./card-view";
 import { $ } from "./dom";
+import { guardDoublePress } from "./double-press";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
 import { backoffDelay, LiveEventClient } from "./sse";
@@ -294,7 +295,7 @@ export function bindDeckButtons(opts: {
   $("openNoteDock").addEventListener("click", opts.onDockComment);
   // Bind press and release to the same immutable undo entry. A second finger,
   // an expiring timer or a keyboard repeat must never act on its neighbour.
-  function pendingButton(name: string, action: (id: number) => void) {
+  function pendingButton(name: string, action: (id: number) => void, repeat = false) {
     const button = $(name);
     const current = () => Number($("undoToast").dataset.pendingId);
     let armed: number | undefined;
@@ -307,13 +308,17 @@ export function bindDeckButtons(opts: {
       if (event.repeat) { event.preventDefault(); return; }
       armed = current();
     });
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
       const target = armed ?? current();
       armed = undefined;
-      if (target === current() && Number.isSafeInteger(target)) action(target);
+      if (target !== current() || !Number.isSafeInteger(target)) return;
+      // The bar closes under the finger: a second press must not decide the card that takes its place.
+      guardDoublePress(event, repeat ? button : null);
+      action(target);
     });
   }
-  pendingButton("undoBtn", opts.onUndo);
+  // Pressed again, 取り消す takes back the answer before it; 今すぐ送る never sends a second one.
+  pendingButton("undoBtn", opts.onUndo, true);
   pendingButton("sendNowBtn", opts.onSendNow);
   $("qzRefresh").addEventListener("click", opts.onQzRefresh);
 }

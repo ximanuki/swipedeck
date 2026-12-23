@@ -37,6 +37,7 @@
   .fs-hud-top { padding: calc(6px + var(--sat)) 10px 8px; }
   .fs-hud-bot { padding: 8px 10px calc(8px + var(--sab)); gap: 5px; }
   .fs-nav { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+  .fs-strip { padding-block: 6px; margin-block: -4px; }
   .fs-thumb { width: 42px; height: 32px; }
   .fs-pill { height: 32px; font-size: 11px; }
   .fs-video-shell { padding-top: calc(50px + var(--sat)); padding-bottom: calc(134px + var(--sab)); gap: 6px; }
