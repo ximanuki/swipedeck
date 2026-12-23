@@ -34,6 +34,24 @@
   color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
 }
 
+/* Typed text (agent names, notes): the one place that decides how a long value stays inside its box.
+   Set through setUserText() in user-text.ts, never by hand. */
+#settingsSheet [data-user-text] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#settingsSheet [data-user-text="wrap"] {
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
+}
+
+#settingsSheet [data-user-text="clip"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Break Japanese copy between phrases, not inside words (same as U3's .ns-hint). */
 #settingsSheet :is(
   .at-intro,
@@ -81,6 +99,16 @@
   border: 1.5px solid var(--panel-active);
   background: color-mix(in srgb, var(--panel-active) 10%, var(--sheet-bg));
   min-width: 0;
+}
+
+#settingsSheet .at-reveal-box:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#settingsSheet .at-reveal-box:focus:not(:focus-visible),
+#settingsSheet .at-sec-title:focus:not(:focus-visible) {
+  outline: none;
 }
 
 #settingsSheet .at-reveal-head {
@@ -178,7 +206,7 @@
 
 #settingsSheet .at-input::placeholder {
   overflow: visible; /* Chrome clips it to a fixed `normal` line box, cutting the descenders of g, p and y */
-  color: color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  color: color-mix(in srgb, var(--panel-ink) 70%, var(--sheet-bg));
 }
 
 #settingsSheet .at-input:focus-visible {
@@ -225,13 +253,6 @@
 #settingsSheet .at-chip:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
-}
-
-#settingsSheet .at-chip-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
 }
 
 #settingsSheet .at-seg {
@@ -303,7 +324,7 @@
   outline-offset: 2px;
 }
 
-#settingsSheet .at-btn:disabled {
+#settingsSheet #settingsAgentTokens :is(.at-btn, .at-chip, .at-seg-btn, .at-input, .at-legacy-btn):disabled {
   opacity: 0.52;
   cursor: not-allowed;
 }
@@ -395,13 +416,11 @@
 #settingsSheet .at-item-agent {
   font: 620 14px/1.35 var(--panel-type);
   color: var(--panel-ink);
-  overflow-wrap: anywhere;
 }
 
 #settingsSheet .at-item-memo {
   font: 440 12.5px/1.35 var(--panel-type);
   color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
-  overflow-wrap: anywhere;
 }
 
 #settingsSheet .at-status-pill {
@@ -534,6 +553,7 @@
 }
 
 #settingsSheet .at-hint {
+  margin: 0;
   font: 430 12.5px/1.5 var(--panel-type);
   color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
   min-width: 0;
@@ -556,8 +576,8 @@ html[data-mode="light"] #settingsSheet .at-legacy-btn:not([aria-checked="true"])
 }
 
 @media (hover: hover) {
-  #settingsSheet .at-seg-btn:not([aria-checked="true"]):hover,
-  #settingsSheet .at-chip:not([aria-pressed="true"]):hover,
+  #settingsSheet .at-seg-btn:not([aria-checked="true"], :disabled):hover,
+  #settingsSheet .at-chip:not([aria-pressed="true"], :disabled):hover,
   #settingsSheet .at-btn-ghost:not(:disabled):hover,
   #settingsSheet .at-btn-danger-outline:not(:disabled):hover {
     background: var(--panel-hit);
@@ -587,6 +607,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #setting
   .at-status,
   .at-policy-note,
   .at-reveal-box,
+  .at-reveal-box:focus-visible,
   .at-secret-code,
   .at-create-card,
   .at-input,

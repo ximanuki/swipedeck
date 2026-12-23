@@ -26,11 +26,14 @@ import {
   revokeAgentToken,
   rotateAgentToken,
 } from "./api";
+import type { AgentTokensPanelState } from "./agent-tokens-states";
 import { copyText } from "./clipboard";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
 import { formatRelativeActivityTime } from "./liveness";
+import { reduced, reveal } from "./motion";
 import type { DeckState } from "./state";
+import { setUserText } from "./user-text";
 
 const SECRET_AUTO_CLEAR_MS = 5 * 60 * 1000;
 const UI_GRACE_CHOICES: readonly AgentTokenGraceHours[] = [24, 1, 0];
@@ -64,6 +67,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   const revealAgentEl = document.getElementById("agentTokensRevealAgent");
   const revealCodeEl = document.getElementById("agentTokensRevealCode");
   const revealCopyBtn = document.getElementById("agentTokensRevealCopy") as HTMLButtonElement | null;
+  const revealMsgEl = document.getElementById("agentTokensRevealMsg");
   const revealDismissBtn = document.getElementById("agentTokensRevealDismiss") as HTMLButtonElement | null;
   const createCard = document.getElementById("agentTokensCreateCard");
   const agentInput = document.getElementById("agentTokensAgentInput") as HTMLInputElement | null;
@@ -101,8 +105,11 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   let confirmingLegacyOff = false;
   let policyBusy = false;
 
-  let formError: string | null = null;
-  let statusError: string | null = null;
+  /** Each error shows next to what it is about: the field, the token's own card, or the policy switch. */
+  let formError: { at: "agent" | "scopes" | "create"; text: string } | null = null;
+  let rowError: { id: string; text: string } | null = null;
+  let policyError: string | null = null;
+  let loadFailed = false;
   let generation = 0;
 
   // One-time plaintext secret: held ONLY in memory here, never in storage or datasets.
@@ -111,6 +118,13 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   let secretTimer: number | null = null;
   let copyFlashTimer: number | null = null;
   let copiedFlash = false;
+  let copyFailed = false;
+  /** A token has arrived and has not been brought in front of the owner yet. */
+  let secretUnseen = false;
+
+  /** Selectors: where a handler sends the focus next, and who lost it to a request still running. */
+  let focusNext: string | null = null;
+  let focusHeld: string | null = null;
 
   const nowRef = (): number => Date.now() + serverClockOffsetMs;
 
@@ -121,6 +135,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     revealedToken = null;
     revealedAgent = null;
     copiedFlash = false;
+    copyFailed = false;
+    secretUnseen = false;
     if (secretTimer !== null) {
       window.clearTimeout(secretTimer);
       secretTimer = null;
@@ -131,6 +147,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     }
     if (revealCodeEl) revealCodeEl.textContent = "";
     if (revealAgentEl) revealAgentEl.textContent = "";
+    if (revealMsgEl) revealMsgEl.hidden = true;
     if (revealBox) revealBox.hidden = true;
     if (revealCopyBtn) {
       revealCopyBtn.dataset.copied = "false";
@@ -138,14 +155,82 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     }
   };
 
+  /** Puts the secret box away; the focus moves to the panel's heading right above it, not to the page. */
+  const hideSecret = (): void => {
+    const hadFocus = !!revealBox?.contains(document.activeElement);
+    clearSecret();
+    render();
+    if (hadFocus) panel?.querySelector<HTMLElement>("summary")?.focus();
+  };
+
+  /** The caller renders next; that is when the box is brought into view (`presentSecret`). */
   const showSecretOnce = (plaintext: string, agent: string): void => {
     clearSecret();
     revealedToken = plaintext;
     revealedAgent = agent;
-    secretTimer = window.setTimeout(() => {
-      clearSecret();
-    }, SECRET_AUTO_CLEAR_MS);
-    renderReveal();
+    secretUnseen = true;
+    secretTimer = window.setTimeout(hideSecret, SECRET_AUTO_CLEAR_MS);
+    // The answer can arrive after the owner folded the panel: the only copy must not wait unseen.
+    if (panel) panel.open = true;
+  };
+
+  /**
+   * The token is shown once and the buttons that create it sit far below its box. Bring the box to the
+   * top and move the focus (keyboard and screen reader) to it. The jump is immediate on purpose: a
+   * smooth scroll can be cut short by a closing on-screen keyboard. Waits while the sheet is closed.
+   */
+  const presentSecret = (): void => {
+    if (!secretUnseen || !revealBox || revealBox.offsetParent === null) return;
+    secretUnseen = false;
+    focusNext = focusHeld = null;
+    revealBox.focus({ preventScroll: true });
+    revealBox.scrollIntoView({ block: "start", behavior: "instant" });
+    reveal(revealBox);
+  };
+
+  const ensureVisible = (el: Element | null | undefined): void => {
+    el?.scrollIntoView({ block: "nearest", behavior: reduced() ? "instant" : "smooth" });
+  };
+
+  const byTestId = (id: string): string => `[data-testid="${CSS.escape(id)}"]`;
+
+  const selectorOf = (el: HTMLElement): string | null => {
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    for (const attr of ["data-testid", "data-agent-suggestion", "data-at-scope", "data-expiry-days", "data-at-grace"]) {
+      const value = el.getAttribute(attr);
+      if (value !== null) return `[${attr}="${CSS.escape(value)}"]`;
+    }
+    return null;
+  };
+
+  const focusInPanel = (): HTMLElement | null => {
+    const el = document.activeElement;
+    return el instanceof HTMLElement && el !== document.body && panel?.contains(el) ? el : null;
+  };
+
+  /** Next stop for the focus when its control is about to disappear. No-op if the focus is elsewhere. */
+  const moveFocusTo = (selector: string): void => {
+    if (focusHeld !== null || focusInPanel()) focusNext = selector;
+  };
+
+  const canFocus = (el: HTMLElement | null | undefined): el is HTMLElement =>
+    !!el && !el.matches(":disabled") && el.offsetParent !== null;
+
+  /**
+   * Repainting rebuilds or disables controls, which drops the focus to the page. Give it back to the
+   * same control, or to where `moveFocusTo` sent it; while a request is running, once that has ended.
+   */
+  const keepFocus = (paint: () => void): void => {
+    const before = focusInPanel();
+    const own = before && selectorOf(before);
+    const wanted = focusNext ?? (canFocus(before) ? own : (focusHeld ?? own));
+    focusNext = focusHeld = null;
+    paint();
+    const now = document.activeElement;
+    if (!wanted || (now && now !== document.body && !panel?.contains(now))) return;
+    const target = panel?.querySelector<HTMLElement>(wanted);
+    if (!canFocus(target)) focusHeld = creating || policyBusy || busyRowId !== null ? wanted : null;
+    else if (target !== now) target.focus();
   };
 
   const renderReveal = (): void => {
@@ -157,10 +242,14 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       return;
     }
     revealBox.hidden = false;
-    revealAgentEl.textContent = revealedAgent ? deps.displayName(revealedAgent) : "";
+    setUserText(revealAgentEl, revealedAgent ? deps.displayName(revealedAgent) : "", "wrap");
     revealCodeEl.textContent = revealedToken;
     revealCopyBtn.dataset.copied = String(copiedFlash);
     revealCopyBtn.textContent = t(copiedFlash ? "agentTokens.revealCopied" : "agentTokens.revealCopy");
+    if (revealMsgEl) {
+      revealMsgEl.hidden = !copyFailed;
+      revealMsgEl.textContent = copyFailed ? t("agentTokens.revealCopyFailed") : "";
+    }
   };
 
   const collectKnownAgents = (): string[] => {
@@ -200,11 +289,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       chip.className = "at-chip at-agent-chip";
       chip.dataset.agentSuggestion = name;
       chip.setAttribute("aria-pressed", String(typedKey !== "" && typedKey === agentIdentityKey(name)));
-      const label = document.createElement("span");
-      label.className = "at-chip-label";
-      label.textContent = deps.displayName(name);
-      chip.title = label.textContent;
-      chip.appendChild(label);
+      chip.disabled = readOnly || creating || deps.isDemo();
+      chip.appendChild(setUserText(document.createElement("span"), deps.displayName(name), "clip"));
       agentChips.appendChild(chip);
     }
   };
@@ -236,6 +322,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     if (!listEl) return;
     listEl.replaceChildren();
     if (tokens.length === 0) {
+      if (loadFailed) return; // unknown, not empty
       const empty = document.createElement("p");
       empty.className = "at-empty";
       empty.textContent = t("agentTokens.empty");
@@ -258,12 +345,12 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       titleWrap.className = "at-item-title-wrap";
       const nameEl = document.createElement("strong");
       nameEl.className = "at-item-agent";
-      nameEl.textContent = deps.displayName(item.agent);
+      setUserText(nameEl, deps.displayName(item.agent), "wrap");
       titleWrap.appendChild(nameEl);
       if (item.label) {
         const memoEl = document.createElement("span");
         memoEl.className = "at-item-memo";
-        memoEl.textContent = item.label;
+        setUserText(memoEl, item.label, "wrap");
         titleWrap.appendChild(memoEl);
       }
 
@@ -384,6 +471,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         cancelBtn.type = "button";
         cancelBtn.className = "at-btn at-btn-ghost";
         cancelBtn.dataset.atAction = "cancel-inline";
+        cancelBtn.dataset.testid = `agent-token-rotate-cancel-${item.id}`;
         cancelBtn.disabled = rowBusy;
         cancelBtn.textContent = t("agentTokens.rotateCancel");
 
@@ -418,6 +506,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         noBtn.type = "button";
         noBtn.className = "at-btn at-btn-ghost";
         noBtn.dataset.atAction = "cancel-inline";
+        noBtn.dataset.testid = `agent-token-revoke-cancel-${item.id}`;
         noBtn.disabled = rowBusy;
         noBtn.textContent = t("agentTokens.revokeCancel");
 
@@ -426,12 +515,64 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         card.appendChild(confirmBox);
       }
 
+      if (rowError?.id === item.id) {
+        const err = document.createElement("p");
+        err.className = "at-status";
+        err.setAttribute("role", "alert");
+        err.dataset.testid = `agent-token-error-${item.id}`;
+        err.textContent = rowError.text;
+        card.appendChild(err);
+      }
+
       listEl.appendChild(card);
     }
   };
 
+  const currentStates = (): Record<AgentTokensPanelState, boolean> => {
+    const demo = deps.isDemo();
+    const nowMs = nowRef();
+    const has = (status: PublicAgentToken["status"]) => tokens.some((item) => item.status === status);
+    const graceEndsSoon = (item: PublicAgentToken) => item.graceUntil !== null && item.graceUntil <= nowMs;
+    const inGrace = tokens.filter((item) => item.status === "grace");
+    return {
+      demo,
+      corrupt: corrupt && !demo,
+      readOnly: readOnly && !corrupt && !demo,
+      loadFailed: loadFailed && !demo,
+      revealed: revealedToken !== null,
+      copied: copiedFlash,
+      copyFailed,
+      creating,
+      agentError: formError?.at === "agent",
+      scopeError: formError?.at === "scopes",
+      createError: formError?.at === "create",
+      listEmpty: tokens.length === 0 && !loadFailed,
+      statusActive: has("active"),
+      statusGrace: inGrace.some((item) => !graceEndsSoon(item)),
+      statusGraceSoon: inGrace.some(graceEndsSoon),
+      statusExpired: has("expired"),
+      statusRevoked: has("revoked"),
+      rotateOpen: rotatingId !== null,
+      revokeOpen: confirmingRevokeId !== null,
+      rowBusy: busyRowId !== null,
+      rowError: rowError !== null,
+      legacyOff: !policy.allowLegacyShared,
+      legacyConfirm: confirmingLegacyOff,
+      legacyError: policyError !== null,
+      legacyForcedEnv: legacyForcedByEnv,
+      legacyDisabledEnv: legacyDisabledByEnv && !legacyForcedByEnv,
+    };
+  };
+
   const render = (): void => {
+    keepFocus(paint);
+    presentSecret();
+  };
+
+  const paint = (): void => {
     if (!panel) return;
+    const states = currentStates();
+    panel.dataset.atStates = (Object.keys(states) as AgentTokensPanelState[]).filter((s) => states[s]).join(" ");
     const demo = deps.isDemo();
     const activeCount = activeTokenCount();
 
@@ -446,7 +587,9 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
           ? t("agentTokens.corruptAlert")
           : readOnly
             ? t("agentTokens.readOnlyAlert")
-            : null;
+            : loadFailed
+              ? t("agentTokens.loadFailed")
+              : null;
       alertEl.hidden = !msg;
       alertEl.textContent = msg ?? "";
     }
@@ -466,8 +609,19 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       createBtn.textContent = creating ? t("agentTokens.creating") : t("agentTokens.createBtn");
     }
     if (formErrorEl) {
+      if (formError?.at === "agent") agentInput?.after(formErrorEl);
+      else if (formError?.at === "scopes") scopeChips?.after(formErrorEl);
+      else createBtn?.before(formErrorEl);
       formErrorEl.hidden = !formError;
-      formErrorEl.textContent = formError ?? "";
+      formErrorEl.textContent = formError?.text ?? "";
+    }
+    if (agentInput) {
+      agentInput.removeAttribute("aria-invalid");
+      agentInput.removeAttribute("aria-describedby");
+      if (formError?.at === "agent") {
+        agentInput.setAttribute("aria-invalid", "true");
+        agentInput.setAttribute("aria-describedby", "agentTokensFormError");
+      }
     }
 
     renderList();
@@ -495,8 +649,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       policyNoteEl.textContent = note ?? "";
     }
     if (statusEl) {
-      statusEl.hidden = !statusError;
-      statusEl.textContent = statusError ?? "";
+      statusEl.hidden = !policyError;
+      statusEl.textContent = policyError ?? "";
     }
   };
 
@@ -518,15 +672,15 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       legacyForcedByEnv = res.legacyForcedByEnv;
       legacyDisabledByEnv = res.legacyDisabledByEnv;
       serverClockOffsetMs = Number.isFinite(res.serverTime) ? res.serverTime - Date.now() : 0;
-      statusError = null;
+      loadFailed = false;
       render();
     } catch (e) {
       if (mine !== generation) return;
       if (e instanceof ApiError && e.code === "live_disabled") {
         tokens = [];
-        statusError = null;
+        loadFailed = false;
       } else {
-        statusError = t("agentTokens.loadFailed");
+        loadFailed = true;
       }
       render();
     }
@@ -536,17 +690,19 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     if (policyBusy || readOnly || deps.isDemo()) return;
     policyBusy = true;
     confirmingLegacyOff = false;
-    statusError = null;
+    policyError = null;
+    moveFocusTo("#agentTokensLegacyToggle");
     render();
     try {
       const res = await putAgentTokensPolicy({ allowLegacyShared: nextAllow });
       policy = res.policy;
       deps.fx.lockTick();
     } catch {
-      statusError = t("agentTokens.errFailed");
+      policyError = t("agentTokens.errFailed");
     } finally {
       policyBusy = false;
       render();
+      if (policyError) ensureVisible(statusEl);
     }
   };
 
@@ -554,28 +710,37 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
   revealCopyBtn?.addEventListener("click", async () => {
     if (!revealedToken) return;
-    const ok = await copyText(revealedToken);
-    if (!ok) return;
-    copiedFlash = true;
-    deps.fx.lockTick();
-    renderReveal();
+    const token = revealedToken;
+    const ok = await copyText(token);
+    if (revealedToken !== token) return; // hidden or replaced while the clipboard was asked
     if (copyFlashTimer !== null) window.clearTimeout(copyFlashTimer);
+    copyFlashTimer = null;
+    copiedFlash = ok;
+    copyFailed = !ok;
+    render();
+    // The clipboard fallback may have taken the focus with its helper field.
+    if (!focusInPanel()) revealCopyBtn.focus({ preventScroll: true });
+    if (!ok) {
+      if (revealCodeEl) window.getSelection()?.selectAllChildren(revealCodeEl);
+      ensureVisible(revealMsgEl);
+      return;
+    }
+    deps.fx.lockTick();
     copyFlashTimer = window.setTimeout(() => {
       copiedFlash = false;
       copyFlashTimer = null;
-      renderReveal();
+      render();
     }, 1800);
   });
 
   revealDismissBtn?.addEventListener("click", () => {
-    clearSecret();
+    hideSecret();
     deps.fx.lockTick();
   });
 
   agentInput?.addEventListener("input", () => {
     formError = null;
-    if (formErrorEl) formErrorEl.hidden = true;
-    renderAgentSuggestions();
+    render();
   });
 
   agentChips?.addEventListener("click", (e) => {
@@ -604,7 +769,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       const raw = btn.dataset.expiryDays ?? "";
       selectedExpiryDays = raw === "" ? null : Number(raw);
       deps.fx.lockTick();
-      renderExpirySeg();
+      render();
     };
     expirySeg.addEventListener("click", (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-expiry-days]");
@@ -623,30 +788,33 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     });
   }
 
+  /** Shows the reason right under the field and puts both in view with the focus on the field. */
+  const failField = (at: "agent" | "scopes", text: string): void => {
+    formError = { at, text };
+    render();
+    const field = at === "agent" ? agentInput : scopeChips?.querySelector<HTMLElement>("[data-at-scope]");
+    field?.focus({ preventScroll: true });
+    ensureVisible(formErrorEl?.closest(".at-field"));
+  };
+
   createBtn?.addEventListener("click", async () => {
     if (creating || readOnly || deps.isDemo()) return;
     const rawAgent = (agentInput?.value ?? "").trim();
     if (!rawAgent) {
-      formError = t("agentTokens.errAgentRequired");
-      render();
-      agentInput?.focus();
+      failField("agent", t("agentTokens.errAgentRequired"));
       return;
     }
     if (!isValidBotName(rawAgent)) {
-      formError = t("agentTokens.errAgentInvalid");
-      render();
-      agentInput?.focus();
+      failField("agent", t("agentTokens.errAgentInvalid"));
       return;
     }
     const scopes = ALL_AGENT_TOKEN_SCOPES.filter((s) => selectedScopes.has(s));
     if (scopes.length === 0) {
-      formError = t("agentTokens.errScopeRequired");
-      render();
+      failField("scopes", t("agentTokens.errScopeRequired"));
       return;
     }
     creating = true;
     formError = null;
-    statusError = null;
     render();
     try {
       const res = await createAgentToken({
@@ -664,12 +832,19 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       showSecretOnce(res.token, res.record.agent);
       deps.fx.lockTick();
     } catch {
-      formError = t("agentTokens.errFailed");
+      formError = { at: "create", text: t("agentTokens.errFailed") };
     } finally {
       creating = false;
       render();
+      if (formError) ensureVisible(formErrorEl);
     }
   });
+
+  const cardOf = (id: string) => listEl?.querySelector(byTestId(`agent-token-item-${id}`));
+  const rowErrorEl = () => (rowError ? listEl?.querySelector(byTestId(`agent-token-error-${rowError.id}`)) : null);
+  const failRow = (id: string): void => {
+    rowError = { id, text: t("agentTokens.errFailed") };
+  };
 
   listEl?.addEventListener("click", async (e) => {
     const target = e.target as HTMLElement;
@@ -679,7 +854,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       if (UI_GRACE_CHOICES.includes(val)) {
         rotateGraceHours = val;
         deps.fx.lockTick();
-        renderList();
+        render();
       }
       return;
     }
@@ -689,31 +864,35 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     const id = actionBtn.dataset.tokenId ?? "";
 
     if (action === "cancel-inline") {
+      if (rotatingId) moveFocusTo(byTestId(`agent-token-rotate-${rotatingId}`));
+      if (confirmingRevokeId) moveFocusTo(byTestId(`agent-token-revoke-${confirmingRevokeId}`));
       rotatingId = null;
       confirmingRevokeId = null;
       deps.fx.lockTick();
-      renderList();
+      render();
       return;
     }
+    rowError = null;
     if (action === "open-rotate") {
       confirmingRevokeId = null;
       rotatingId = rotatingId === id ? null : id;
       rotateGraceHours = 24;
       deps.fx.lockTick();
-      renderList();
+      render();
+      if (rotatingId) ensureVisible(cardOf(id));
       return;
     }
     if (action === "open-revoke") {
       rotatingId = null;
       confirmingRevokeId = confirmingRevokeId === id ? null : id;
       deps.fx.lockTick();
-      renderList();
+      render();
+      if (confirmingRevokeId) ensureVisible(cardOf(id));
       return;
     }
     if (action === "confirm-rotate" && id) {
       busyRowId = id;
-      statusError = null;
-      renderList();
+      render();
       try {
         const res = await rotateAgentToken(id, rotateGraceHours);
         tokens = tokens.map((item) => (item.id === res.record.id ? res.record : item));
@@ -721,43 +900,47 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         showSecretOnce(res.token, res.record.agent);
         deps.fx.lockTick();
       } catch {
-        statusError = t("agentTokens.errFailed");
+        failRow(id);
       } finally {
         busyRowId = null;
         render();
+        ensureVisible(rowErrorEl());
       }
       return;
     }
     if (action === "confirm-revoke" && id) {
       busyRowId = id;
-      statusError = null;
-      renderList();
+      render();
       try {
         const res = await revokeAgentToken(id);
         tokens = tokens.map((item) => (item.id === res.record.id ? res.record : item));
         confirmingRevokeId = null;
+        moveFocusTo(byTestId(`agent-token-delete-${id}`));
         deps.fx.lockTick();
       } catch {
-        statusError = t("agentTokens.errFailed");
+        failRow(id);
       } finally {
         busyRowId = null;
         render();
+        ensureVisible(rowErrorEl());
       }
       return;
     }
     if (action === "delete" && id) {
       busyRowId = id;
-      statusError = null;
-      renderList();
+      render();
       try {
         await deleteAgentToken(id);
+        const next = tokens[tokens.findIndex((item) => item.id === id) + 1];
         tokens = tokens.filter((item) => item.id !== id);
+        moveFocusTo(next ? `[data-token-id="${CSS.escape(next.id)}"] button` : "#agentTokensListHeading");
         deps.fx.lockTick();
       } catch {
-        statusError = t("agentTokens.errFailed");
+        failRow(id);
       } finally {
         busyRowId = null;
         render();
+        ensureVisible(rowErrorEl());
       }
     }
   });
@@ -774,8 +957,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     const next = opts[(at + step + opts.length) % opts.length]!;
     rotateGraceHours = Number(next.dataset.atGrace) as AgentTokenGraceHours;
     deps.fx.lockTick();
-    renderList();
-    listEl.querySelector<HTMLButtonElement>(`.at-grace-seg [data-at-grace="${rotateGraceHours}"]`)?.focus();
+    moveFocusTo(`[data-at-grace="${rotateGraceHours}"]`);
+    render();
   });
 
   legacyToggle?.addEventListener("click", () => {
@@ -785,6 +968,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         confirmingLegacyOff = !confirmingLegacyOff;
         deps.fx.lockTick();
         render();
+        if (confirmingLegacyOff) ensureVisible(legacyConfirmBox);
         return;
       }
       void commitLegacyToggle(false);
@@ -800,17 +984,24 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   legacyConfirmNo?.addEventListener("click", () => {
     confirmingLegacyOff = false;
     deps.fx.lockTick();
+    moveFocusTo("#agentTokensLegacyToggle");
     render();
   });
 
   panel?.addEventListener("toggle", () => {
     if (panel.open) {
-      void syncFromServer();
+      // The panel often opens below the fold: a warning at its top must not go unnoticed.
+      void syncFromServer().then(() => {
+        const at = focusInPanel(); // on the summary, unless the owner is already using the form
+        if (panel.open && (!at || at.closest("summary"))) ensureVisible(alertEl);
+      });
     } else {
       clearSecret();
       confirmingLegacyOff = false;
       rotatingId = null;
       confirmingRevokeId = null;
+      formError = rowError = policyError = null;
+      render();
     }
   });
 

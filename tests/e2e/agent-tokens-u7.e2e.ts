@@ -153,6 +153,19 @@ async function scrollSettingsTo(page: Page, id: string): Promise<void> {
   await page.waitForTimeout(100);
 }
 
+/** The one-time token must be on screen and hold the focus the moment it exists (#421 U7 visual audit R2). */
+async function assertSecretPresented(page: Page, label: string): Promise<void> {
+  const seen = await page.evaluate(() => {
+    const view = document.querySelector("#settingsSheet .st-body")!.getBoundingClientRect();
+    const inside = (id: string) => {
+      const r = document.getElementById(id)!.getBoundingClientRect();
+      return r.height > 0 && r.top >= view.top - 1 && r.bottom <= Math.min(view.bottom, window.innerHeight) + 1;
+    };
+    return { focus: document.activeElement?.id, code: inside("agentTokensRevealCode"), copy: inside("agentTokensRevealCopy") };
+  });
+  assert.deepEqual(seen, { focus: "agentTokensReveal", code: true, copy: true }, `${label}: one-time token on screen and focused`);
+}
+
 interface AuditResult {
   pageOverflowX: number;
   bodyOverflowX: number;
@@ -295,6 +308,14 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
       const ratio = contrast(fg, bg);
       if (ratio < 4.5) lowTextContrasts.push({ text: txt.slice(0, 28), ratio: Math.round(ratio * 100) / 100 });
     }
+    for (const el of panel.querySelectorAll<HTMLInputElement>("input[placeholder]")) {
+      if (el.offsetParent === null) continue;
+      const cs = getComputedStyle(el, "::placeholder");
+      const bg = effectiveBg(el);
+      const color = parseColor(cs.color);
+      const ratio = contrast(over([color[0], color[1], color[2], color[3] * Number(cs.opacity)], bg), bg);
+      if (ratio < 4.5) lowTextContrasts.push({ text: `placeholder ${el.placeholder}`, ratio: Math.round(ratio * 100) / 100 });
+    }
 
     const lowUiContrasts: Array<{ sel: string; ratio: number }> = [];
     const borderEls = panel.querySelectorAll<HTMLElement>(
@@ -408,7 +429,7 @@ async function auditVisualR1(page: Page): Promise<VisualR1Result> {
     for (const chip of [...panel.querySelectorAll<HTMLElement>(".at-chip")].filter(visible)) {
       const range = document.createRange();
       range.selectNodeContents(chip);
-      const label = chip.querySelector<HTMLElement>(".at-chip-label");
+      const label = chip.querySelector<HTMLElement>("[data-user-text]");
       const text = (label ?? range).getBoundingClientRect();
       const box = chip.getBoundingClientRect();
       if (text.left < box.left || text.right > box.right || chip.scrollWidth > chip.clientWidth + 1) {
@@ -416,12 +437,12 @@ async function auditVisualR1(page: Page): Promise<VisualR1Result> {
       }
     }
     const longEl = panel.querySelector<HTMLElement>(`[data-agent-suggestion="${longName}"]`);
-    const longLabel = longEl?.querySelector<HTMLElement>(".at-chip-label");
+    const longLabel = longEl?.querySelector<HTMLElement>("[data-user-text]");
     const longChip =
       longEl && longLabel
         ? {
             ellipsized: longLabel.scrollWidth > longLabel.clientWidth && getComputedStyle(longLabel).textOverflow === "ellipsis",
-            title: longEl.title,
+            title: longLabel.title,
           }
         : null;
 
@@ -509,6 +530,8 @@ try {
     await page.locator("#agentTokensCreateBtn").tap();
     await page.locator("#agentTokensReveal").waitFor({ state: "visible" });
 
+    await assertSecretPresented(page, "create");
+
     const createdPlaintext = (await page.locator("#agentTokensRevealCode").innerText()).trim();
     assert.ok(createdPlaintext.startsWith(AGENT_TOKEN_PREFIX), "plaintext must have sd_ag_ prefix");
     assert.equal(await page.locator("#agentTokensCountBadge").innerText(), "1件");
@@ -555,6 +578,8 @@ try {
     await page.locator(`[data-testid="agent-token-rotate-panel-${itemId}"]`).waitFor({ state: "visible" });
     await page.locator(`[data-testid="agent-token-rotate-confirm-${itemId}"]`).tap();
     await page.locator("#agentTokensReveal").waitFor({ state: "visible" });
+
+    await assertSecretPresented(page, "rotate");
 
     const rotatedPlaintext = (await page.locator("#agentTokensRevealCode").innerText()).trim();
     assert.ok(rotatedPlaintext.startsWith(AGENT_TOKEN_PREFIX));
