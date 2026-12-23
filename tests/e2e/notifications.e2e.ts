@@ -96,13 +96,34 @@ interface Shown {
   tag: string;
   path: string | undefined;
 }
+/**
+ * What is on show: Chrome's own list plus what this page has shown since `clearNotifications` (the real
+ * `showNotification` resolved; see `recordShown`). The list alone is not enough on macOS, where all
+ * Chromes of a machine share one notification centre: when another one quits, ours leave the list too.
+ */
 const notifications = (page: Page): Promise<Shown[]> =>
   page.evaluate(async () => {
     const reg = await navigator.serviceWorker.ready;
-    return (await reg.getNotifications()).map((n) => ({ title: n.title, body: n.body, tag: n.tag, path: (n.data as { path?: string } | null)?.path }));
+    const shown = new Map((window as unknown as { __shown: Shown[] }).__shown.map((n) => [n.tag, n]));
+    for (const n of await reg.getNotifications()) {
+      shown.set(n.tag, { title: n.title, body: n.body, tag: n.tag, path: (n.data as { path?: string } | null)?.path });
+    }
+    return [...shown.values()];
   });
+/** Page init script. A repeated tag replaces the earlier notification, as it does on the screen. */
+function recordShown(): void {
+  const log: Shown[] = ((window as unknown as { __shown: Shown[] }).__shown = []);
+  const proto = window.ServiceWorkerRegistration?.prototype;
+  if (!proto) return;
+  const real = proto.showNotification;
+  proto.showNotification = async function (title: string, options: NotificationOptions = {}) {
+    await real.call(this, title, options);
+    log.push({ title, body: options.body ?? "", tag: options.tag ?? "", path: (options.data as { path?: string } | undefined)?.path });
+  };
+}
 const clearNotifications = (page: Page) =>
   page.evaluate(async () => {
+    (window as unknown as { __shown: Shown[] }).__shown.length = 0;
     const reg = await navigator.serviceWorker.ready;
     for (const n of await reg.getNotifications()) n.close();
   });
@@ -156,8 +177,14 @@ async function tapNotification(worker: Worker, path: string | null, noTabs = fal
     };
     const reg = self as unknown as { registration: { showNotification(t: string, o: unknown): Promise<void> } };
     const tag = "e2e-tap";
-    await reg.registration.showNotification("tap", { tag, ...(target ? { data: { path: target } } : {}) });
-    const notification = (await scope.registration.getNotifications()).find((n) => (n as unknown as { tag: string }).tag === tag);
+    // Another Chrome quitting on this Mac can take it out of the list at once (see `notifications`):
+    // show it again. What is tested is the tap, which needs a real Notification to act on.
+    let notification: { data: unknown; close(): void } | undefined;
+    for (let i = 0; i < 20 && !notification; i++) {
+      await reg.registration.showNotification("tap", { tag, ...(target ? { data: { path: target } } : {}) });
+      notification = (await scope.registration.getNotifications()).find((n) => (n as unknown as { tag: string }).tag === tag);
+      if (!notification) await new Promise((r) => setTimeout(r, 100));
+    }
     if (!notification) throw new Error("test notification was not created");
     const opened: string[] = [];
     const { matchAll, openWindow } = scope.clients;
@@ -187,6 +214,7 @@ try {
   ask("最初の質問");
   const context = await browser.newContext({ ...devices["Pixel 7"], locale: "ja-JP", reducedMotion: "reduce" });
   await context.grantPermissions(["notifications"], { origin });
+  await context.addInitScript(recordShown);
   await context.addInitScript(() => {
     if (localStorage.getItem("swipedeck.notify") === null) localStorage.setItem("swipedeck.notify", "1");
     const w = window as unknown as { __hidden: boolean; __sounds: number; __constructed: number };
