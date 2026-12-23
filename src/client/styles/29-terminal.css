@@ -61,7 +61,8 @@ html[data-design="terminal"][data-scheme="ink"][data-mode="dark"] {
   .app .card .opt .opt-head-r { margin-inline: auto 0; }
   .app .card .opt .opt-radio { margin-left: 0; }
   .app .card .opts .opt:is(.is-selected,.is-checked) { background: var(--selection); color:var(--cta-ink); }
-  .app .card .opts .opt:is(.is-selected,.is-checked) :is(.opt-num,.opt-rec,.opt-radio,.opt-rev,.opt-label,.opt-line,.opt-k,.line-icon) { color: inherit; }
+  .app .card .opts .opt:is(.is-selected,.is-checked) :is(.opt-num,.opt-rec,.opt-radio,.opt-rev,.opt-label,.opt-line,.opt-k,.line-icon,.oc-icon,.oc-preview,.oc-edit) { color: inherit; }
+  .app .card .opts .opt:is(.is-selected,.is-checked) .oc-edit { text-decoration-color: currentColor; }
   .app .card .opts .opt .opt-radio .line-icon { width:16px; height:16px; stroke-width:2.35; }
   .app .card .opts .opt.multi .opt-check { border-radius: 1px; }
   .app .card .card-bottom-row .card-confirm-bar { border-radius: 4px; background:none; border: 1px solid var(--cursor); color:var(--cursor); min-height: 50px; }

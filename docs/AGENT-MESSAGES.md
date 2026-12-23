@@ -6,7 +6,7 @@
 
 ## ファイル添付（両方向）
 
-- **オーナー → エージェント（送信時）**: チャット入力欄の `+` ボタンまたはドラッグ＆ドロップでファイルを添付できる（1 通につき最大 4 件）。画像（PNG / JPEG / WebP）・PDF は 15 MB まで、テキスト（TXT / MD / JSON）は 2 MB まで対応し、送信後はサーバー上の添付ストア（`0600`）へ保存してエージェントへ安全に受け渡す。
+- **オーナー → エージェント（送信時）**: チャット入力欄・コメントシートの `+` ボタン、貼り付け、またはドラッグ＆ドロップでファイルを添付できる（1 通につき最大 6 件）。テキスト（TXT / MD / JSON / CSV / TSV / YAML / YML）・SVG は 2 MB まで、画像（PNG / JPEG / WebP）・PDF・Office（DOCX / XLSX / PPTX）・音声（MP3 / M4A / WAV）は 15 MB まで、動画（MP4 / MOV / WebM）・デザイン（AI / PSD）は 50 MB まで対応する。拡張子・マジックバイト／構造検証を通過したファイルのみサーバー上の添付ストア（`0600`）へ保存し、SVG や Office・動画・音声・デザインファイルはインライン描画せず安全なダウンロードチップ＋`Content-Disposition: attachment` / `CSP sandbox` / `nosniff` / `no-store` で配信する。
 - **エージェント → オーナー（返信時）**: エージェントの返信に含まれるローカルファイルパスは、サーバーが `SWIPEDECK_MEDIA_ROOTS` 配下の許可ディレクトリ（`~/.orca` 配下は `~/.orca/bots/<bot>/memory/**`・`work`・`scratch`・`tmp` 等および直下の `*.md` に限定し、`bot.json`・ドット始まりパス・`.json`・認証情報・セッション・DB は拒否）・拡張子・マジックバイト／UTF-8 を検証したうえで、128-bit の不透明 ID で配信する（生パスはブラウザに出ない）。ID マップは `<dataDir>/bot-reply-attachments.json`（`0600`）に保持され、サーバー再起動後もプレビューとダウンロードの両方で同一の `realpath` 境界チェックを通過したファイルだけが開ける。画像・PDF はタップで全画面表示やページ送り、テキストはプレビュー表示できる。
 
 ## キャッシュ再表示と楽観送信（8 秒キャッシュ再利用）
@@ -17,6 +17,16 @@
 ## カードの操作との関係
 
 「コメント」はその質問に返事をする操作。自由送信は別の記録で、カードを消費しない。回答の取り消し時間や長押し確定は適用しない。本文はプレーンテキストで最大2,000 UTF-16コード単位。メッセージで「進めて」と伝えた場合もエージェントの側で作業が始まる可能性がある。
+
+Orca の通常の回答は `orca orchestration send --type handoff` で Bot に渡し、チャットで報告を待つ。HTTP Inbox / MCP では、従来どおり `wake: "none"` と任意の `onSelect: "done"` で記録だけ残せる。Orca で記録だけ残すときは、選択肢の詳細に `action:record_only` を明記する。
+
+### 選択肢に操作を指定する
+
+HTTP の質問と MCP の `ask_owner` は、選択肢ごとに `action` を指定できる。例は `{"label":"完了にする","action":{"id":"item_done","itemId":12,"expectedVersion":8}}`。対象の版と状態、進行中の作業を確認する。`item_cancel` には理由 `reason`、`item_wait` には待機内容 `note` が必要。Orca では `action:item_done` のように詳細の独立した区切りに書けばカードの番号と版を使う。文面から操作を推測しない。
+
+`gh_pr_merge` は `repo`、`prNumber`、`expectedHeadSha` を指定し、長押し後に変更内容とチェック結果を再確認する。`preset_runbook` は `presetId` と必要な `params` を渡す。サーバーの `action-presets.json` に名前、実行ファイル、引数のひな型、入力規則、制限時間を登録する。[設定例と項目一覧](REFERENCE.md#explicit-option-actions)を参照。
+
+ひとこと、コメント、分からん、添付、複数の選択、操作を含む複数問では自動実行を見送り、回答を AI に渡す。`handling` が `action_executed` または `record_only` なら再実行しない。`action_required` なら元の回答と `actionOutcome` を確認する。前提の変化や失敗時にも回答は残る。時間切れなどで結果が不明な場合は、再操作の前に現在の状態を確認する。集計は `GET /api/inbox/metrics` の `actions` で操作別、引き継ぎ理由別に確認できる。
 
 ## 接続ごとの動き
 

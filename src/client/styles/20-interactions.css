@@ -16,7 +16,8 @@
 .color-tools > summary::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .color-tools[open] > summary::after { transform: rotate(225deg); }
 .color-tools > .st-group { margin-block: 3px 10px; }
-body.sheet-open #settingsBackdrop { visibility: hidden; pointer-events: none; }
+body.sheet-open #settingsBackdrop,
+body.fs-open #settingsBackdrop { visibility: hidden; pointer-events: none; }
 #detailBackdrop .evidence-tools { padding: 0 2px; background: none; border: 0; }
 #detailBackdrop .l1-terms { font-size: 14px; line-height: 1.6; margin-bottom: 10px; }
 #detailBackdrop .opt-line { font-size: 14px; padding: 8px 0; }

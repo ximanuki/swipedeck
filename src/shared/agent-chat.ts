@@ -6,8 +6,274 @@ export const CHAT_ATTACH_MAX_COUNT = 6;
 export const CHAT_ATTACH_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
 export const CHAT_ATTACH_PDF_MAX_BYTES = 15 * 1024 * 1024;
 export const CHAT_ATTACH_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+export const CHAT_ATTACH_SVG_MAX_BYTES = 2 * 1024 * 1024;
+export const CHAT_ATTACH_OFFICE_MAX_BYTES = 15 * 1024 * 1024;
+export const CHAT_ATTACH_AUDIO_MAX_BYTES = 15 * 1024 * 1024;
+export const CHAT_ATTACH_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
+export const CHAT_ATTACH_DESIGN_MAX_BYTES = 50 * 1024 * 1024;
+export const CHAT_ATTACH_MAX_FILE_BYTES = CHAT_ATTACH_VIDEO_MAX_BYTES;
+export const CHAT_ATTACH_MIME_MAX_LEN = 128;
 export const CHAT_ATTACH_ID_RE = /^[0-9a-f]{32}$/;
-export type ChatAttachmentKind = "image" | "pdf" | "text";
+
+export type ChatAttachmentKind =
+  | "image"
+  | "pdf"
+  | "text"
+  | "office"
+  | "svg"
+  | "video"
+  | "audio"
+  | "design";
+
+export const CHAT_ATTACHMENT_KINDS: readonly ChatAttachmentKind[] = [
+  "image",
+  "pdf",
+  "text",
+  "office",
+  "svg",
+  "video",
+  "audio",
+  "design",
+] as const;
+
+const CHAT_ATTACHMENT_KIND_SET: ReadonlySet<string> = new Set(CHAT_ATTACHMENT_KINDS);
+
+export function isChatAttachmentKind(v: unknown): v is ChatAttachmentKind {
+  return typeof v === "string" && CHAT_ATTACHMENT_KIND_SET.has(v);
+}
+
+/** True ONLY for raster images (PNG/JPEG/WebP). Never returns true for SVG or any other kind. */
+export function isRasterImageAttachment(att: Pick<ChatAttachment, "kind" | "mime" | "name">): boolean {
+  if (att.kind !== "image") return false;
+  const mime = (att.mime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mime === "image/svg+xml") return false;
+  if (/\.svg$/i.test(att.name ?? "")) return false;
+  return true;
+}
+
+export interface AttachmentFormatSpec {
+  /** Canonical stored extension (lowercase with leading dot, e.g. `.jpg` for `.jpeg`). */
+  ext: string;
+  mime: string;
+  kind: ChatAttachmentKind;
+  maxBytes: number;
+  acceptedClientMimes: readonly string[];
+}
+
+/** Unified allowlist shared across server validation, client picker, and tests. */
+export const CHAT_ATTACH_FORMATS: Readonly<Record<string, AttachmentFormatSpec>> = {
+  // Raster images (15 MB, inline thumbnails)
+  ".png": {
+    ext: ".png",
+    mime: "image/png",
+    kind: "image",
+    maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES,
+    acceptedClientMimes: ["image/png"],
+  },
+  ".jpg": {
+    ext: ".jpg",
+    mime: "image/jpeg",
+    kind: "image",
+    maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES,
+    acceptedClientMimes: ["image/jpeg", "image/jpg"],
+  },
+  ".jpeg": {
+    ext: ".jpg",
+    mime: "image/jpeg",
+    kind: "image",
+    maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES,
+    acceptedClientMimes: ["image/jpeg", "image/jpg"],
+  },
+  ".webp": {
+    ext: ".webp",
+    mime: "image/webp",
+    kind: "image",
+    maxBytes: CHAT_ATTACH_IMAGE_MAX_BYTES,
+    acceptedClientMimes: ["image/webp"],
+  },
+  // PDF (15 MB, file chip + PDF viewer)
+  ".pdf": {
+    ext: ".pdf",
+    mime: "application/pdf",
+    kind: "pdf",
+    maxBytes: CHAT_ATTACH_PDF_MAX_BYTES,
+    acceptedClientMimes: ["application/pdf"],
+  },
+  // Text (2 MB, UTF-8 non-binary, file chip + plain-text preview)
+  ".txt": {
+    ext: ".txt",
+    mime: "text/plain",
+    kind: "text",
+    maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES,
+    acceptedClientMimes: ["text/plain"],
+  },
+  ".md": {
+    ext: ".md",
+    mime: "text/markdown",
+    kind: "text",
+    maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES,
+    acceptedClientMimes: ["text/markdown", "text/x-markdown", "text/plain"],
+  },
+  ".json": {
+    ext: ".json",
+    mime: "application/json",
+    kind: "text",
+    maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES,
+    acceptedClientMimes: ["application/json", "text/json", "text/plain"],
+  },
+  ".csv": {
+    ext: ".csv",
+    mime: "text/csv",
+    kind: "text",
+    maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES,
+    acceptedClientMimes: ["text/csv", "application/csv", "application/vnd.ms-excel", "text/plain"],
+  },
+  ".tsv": {
+    ext: ".tsv",
+    mime: "text/tab-separated-values",
+    kind: "text",
+    maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES,
+    acceptedClientMimes: ["text/tab-separated-values", "text/tsv", "text/plain"],
+  },
+  ".yaml": {
+    ext: ".yaml",
+    mime: "application/yaml",
+    kind: "text",
+    maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES,
+    acceptedClientMimes: ["application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml", "text/plain"],
+  },
+  ".yml": {
+    ext: ".yml",
+    mime: "application/yaml",
+    kind: "text",
+    maxBytes: CHAT_ATTACH_TEXT_MAX_BYTES,
+    acceptedClientMimes: ["application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml", "text/plain"],
+  },
+  // Office OpenXML (15 MB, non-inline download chip)
+  ".docx": {
+    ext: ".docx",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    kind: "office",
+    maxBytes: CHAT_ATTACH_OFFICE_MAX_BYTES,
+    acceptedClientMimes: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  },
+  ".xlsx": {
+    ext: ".xlsx",
+    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    kind: "office",
+    maxBytes: CHAT_ATTACH_OFFICE_MAX_BYTES,
+    acceptedClientMimes: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  },
+  ".pptx": {
+    ext: ".pptx",
+    mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    kind: "office",
+    maxBytes: CHAT_ATTACH_OFFICE_MAX_BYTES,
+    acceptedClientMimes: ["application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  },
+  // SVG (2 MB, STRICT XSS-SAFE NON-INLINE download chip — NEVER rendered inline)
+  ".svg": {
+    ext: ".svg",
+    mime: "image/svg+xml",
+    kind: "svg",
+    maxBytes: CHAT_ATTACH_SVG_MAX_BYTES,
+    acceptedClientMimes: ["image/svg+xml"],
+  },
+  // Video (50 MB, non-inline download chip)
+  ".mp4": {
+    ext: ".mp4",
+    mime: "video/mp4",
+    kind: "video",
+    maxBytes: CHAT_ATTACH_VIDEO_MAX_BYTES,
+    acceptedClientMimes: ["video/mp4"],
+  },
+  ".mov": {
+    ext: ".mov",
+    mime: "video/quicktime",
+    kind: "video",
+    maxBytes: CHAT_ATTACH_VIDEO_MAX_BYTES,
+    acceptedClientMimes: ["video/quicktime"],
+  },
+  ".webm": {
+    ext: ".webm",
+    mime: "video/webm",
+    kind: "video",
+    maxBytes: CHAT_ATTACH_VIDEO_MAX_BYTES,
+    acceptedClientMimes: ["video/webm"],
+  },
+  // Audio (15 MB, non-inline download chip)
+  ".mp3": {
+    ext: ".mp3",
+    mime: "audio/mpeg",
+    kind: "audio",
+    maxBytes: CHAT_ATTACH_AUDIO_MAX_BYTES,
+    acceptedClientMimes: ["audio/mpeg", "audio/mp3"],
+  },
+  ".m4a": {
+    ext: ".m4a",
+    mime: "audio/mp4",
+    kind: "audio",
+    maxBytes: CHAT_ATTACH_AUDIO_MAX_BYTES,
+    acceptedClientMimes: ["audio/mp4", "audio/x-m4a", "audio/m4a"],
+  },
+  ".wav": {
+    ext: ".wav",
+    mime: "audio/wav",
+    kind: "audio",
+    maxBytes: CHAT_ATTACH_AUDIO_MAX_BYTES,
+    acceptedClientMimes: ["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"],
+  },
+  // Design (50 MB, non-inline download chip)
+  ".ai": {
+    ext: ".ai",
+    mime: "application/postscript",
+    kind: "design",
+    maxBytes: CHAT_ATTACH_DESIGN_MAX_BYTES,
+    acceptedClientMimes: [
+      "application/postscript",
+      "application/pdf",
+      "application/illustrator",
+      "application/vnd.adobe.illustrator",
+    ],
+  },
+  ".psd": {
+    ext: ".psd",
+    mime: "image/vnd.adobe.photoshop",
+    kind: "design",
+    maxBytes: CHAT_ATTACH_DESIGN_MAX_BYTES,
+    acceptedClientMimes: [
+      "image/vnd.adobe.photoshop",
+      "application/vnd.adobe.photoshop",
+      "application/x-photoshop",
+      "application/photoshop",
+      "image/x-photoshop",
+      "image/psd",
+    ],
+  },
+};
+
+export const CHAT_ATTACH_FORBIDDEN_MIMES: ReadonlySet<string> = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "application/javascript",
+  "text/javascript",
+  "application/ecmascript",
+  "text/xml",
+  "application/xml",
+  "application/x-executable",
+  "application/x-msdownload",
+  "application/x-dosexec",
+  "application/x-sh",
+  "application/x-shellscript",
+  "application/x-mach-binary",
+  "application/zip",
+  "application/x-zip-compressed",
+]);
+
+/** Unified client `<input type="file" accept="...">` value across Agent Chat and Comment Drawer. */
+export const CHAT_ATTACH_ACCEPT =
+  "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg,application/pdf,.pdf,text/plain,text/csv,.txt,.md,.json,.csv,.tsv,.yaml,.yml,.docx,.xlsx,.pptx,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav,.ai,.psd";
+
 export interface ChatAttachment {
   id: string;
   name: string;
@@ -16,6 +282,32 @@ export interface ChatAttachment {
   size: number;
   /** Same-origin URL (`/api/agent/attachment/<id>`) or client-local preview URL in demo mode. Never a filesystem path. */
   url?: string;
+}
+
+/** Formats byte counts into a concise, human-readable label (pure, shared across server & client). */
+export function formatAttachmentBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Public path-free view of an attachment metadata object. Never contains filesystem paths. */
+export function attachmentView(
+  item: Pick<ChatAttachment, "id" | "name" | "mime" | "kind" | "size">,
+  baseUrl = "/api/agent/attachment",
+): ChatAttachment {
+  return {
+    id: item.id,
+    name: item.name,
+    mime: item.mime,
+    kind: item.kind,
+    size: item.size,
+    url: `${baseUrl}/${item.id}`,
+  };
 }
 export type ChatSource = "orca" | "inbox" | "demo";
 export type ChatStatus = "sending" | "queued" | "accepted" | "received" | "unknown" | "demo";
@@ -96,7 +388,9 @@ export interface AgentThread {
     /** `saidFull` was longer than `RECENT_SAID_FULL_MAX` and ends where it was cut. */
     saidFullCut?: true;
   };
-  /** True while the selected chat is actively generating a reply for our sent message. */
+  /** Latest observed Orca or Inbox activity for this bot, independent of the selected preview. */
+  lastActiveAt?: number;
+  /** True while the selected chat is working, including turns started outside SwipeDeck. */
   working?: boolean;
   unavailable?: boolean;
 }

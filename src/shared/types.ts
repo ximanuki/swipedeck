@@ -32,7 +32,49 @@ export function allChoices(choices: Partial<ChoiceMap> | null | undefined, more:
 /** Meaning of a choice. Fixed cards use go/reject/god, dynamic cards use reply. */
 export type ChoiceKind = "go" | "reject" | "god" | "reply";
 
+/** Optional per-option wake behavior when selected without note/comment/clarify. */
+export type OptionWake = "default" | "immediate" | "none";
+export const OPTION_WAKE_VALUES: readonly OptionWake[] = ["default", "immediate", "none"];
+
+/** Optional per-option completion intent when selected without note/comment/clarify. */
+export type OptionOnSelect = "none" | "done";
+export const OPTION_ON_SELECT_VALUES: readonly OptionOnSelect[] = ["none", "done"];
+
+export const ACTION_IDS = ["record_only", "item_done", "item_cancel", "item_wait", "gh_pr_merge", "preset_runbook"] as const;
+export type WhitelistedActionId = typeof ACTION_IDS[number];
+type ItemTarget = { itemId?: number; expectedVersion?: number };
+export type WhitelistedAction =
+  | { id: "record_only"; onSelect?: OptionOnSelect }
+  | (ItemTarget & { id: "item_done"; note?: string })
+  | (ItemTarget & { id: "item_cancel"; reason: string })
+  | (ItemTarget & { id: "item_wait"; note: string })
+  | { id: "gh_pr_merge"; repo: string; prNumber: number; expectedHeadSha: string; method?: "squash" | "merge" | "rebase"; deleteBranch?: boolean }
+  | { id: "preset_runbook"; presetId: string; params?: Record<string, string>; expectedVersion?: number; expectedHeadSha?: string };
+
+export const ACTION_REASONS = [
+  "escalated_note", "escalated_comment", "escalated_clarify", "escalated_attachment", "escalated_multi",
+  "invalid_target", "version_mismatch", "item_not_pending", "open_pr", "live_worker", "active_wait",
+  "repo_not_allowed", "pr_not_open", "pr_draft", "head_mismatch", "not_mergeable", "merge_not_clean",
+  "changes_requested", "checks_not_green", "preset_invalid", "params_invalid", "hold_required",
+  "preflight_failed", "execution_failed", "timeout", "action_unconfirmed",
+] as const;
+export type ActionReasonCode = typeof ACTION_REASONS[number];
+export const ACTION_STATUSES = ["executed", "escalated", "fallback_preflight", "fallback_error"] as const;
+export interface ActionOutcome {
+  actionId: WhitelistedActionId;
+  status: typeof ACTION_STATUSES[number];
+  reasonCode?: ActionReasonCode;
+  durationMs: number;
+  fallbackWake?: true;
+}
+
+export const RESOLUTION_HANDLINGS = ["action_required", "record_only", "action_executed"] as const;
+export type ResolutionHandling = typeof RESOLUTION_HANDLINGS[number];
+
 export interface ChoiceOption {
+  /** Only presentation metadata travels to the browser. */
+  action?: { id: WhitelistedActionId };
+  irreversible?: true;
   kind: ChoiceKind;
   /** Short label shown on the pill and stamp (e.g. "承認 GO", or the bot's reply label). */
   label: string;
@@ -44,6 +86,10 @@ export interface ChoiceOption {
   replyIndex: number | null;
   /** Layer 2: what choosing this means, split out of the bot's option detail. */
   plain?: PlainOption;
+  /** Optional wake policy when this option is chosen without note/comment/clarify. */
+  wake?: OptionWake;
+  /** Optional completion action when this option is chosen without note/comment/clarify. */
+  onSelect?: OptionOnSelect;
 }
 
 /** Whether a choice can be undone after the bot acts on it. */
@@ -79,6 +125,10 @@ export interface PlainOption extends CompareFields {
   reversible: Reversible;
   /** Why it cannot be undone (required for a red, irreversible card). */
   why?: string;
+  /** Optional wake policy parsed from detail or structured option field. */
+  wake?: OptionWake;
+  /** Optional completion action parsed from detail or structured option field. */
+  onSelect?: OptionOnSelect;
 }
 
 /** A term the bot glossed for the owner (`用語:` line in the ask context). */
@@ -320,9 +370,9 @@ export interface BotStatus {
   firstSeenAt?: number;
   /** True when a known external agent is currently offline (read-only history view). */
   offline?: boolean;
-  /** Epoch ms of the agent's last recorded activity (ask/read/wait/cancel/chat poll/reply). */
+  /** Latest observed Inbox or Orca chat activity, in epoch milliseconds. */
   lastActiveAt?: number;
-  /** Derived liveness classification based on AGENT_ACTIVE_WINDOW_MS (15 minutes). */
+  /** Active while working or within AGENT_ACTIVE_WINDOW_MS of the latest activity. */
   liveness?: AgentLiveness;
 }
 
@@ -352,8 +402,10 @@ export interface AnswerPick {
   q: number;
   dir?: Direction;
   more?: number;
-  /** Free-text answer for question `q` (multi-question cards; 1..ANSWER_COMMENT_MAX chars after trim). */
+  /** Free-text answer for question `q` (multi-question cards; 1..ANSWER_COMMENT_MAX chars after trim, or empty when attachmentIds is non-empty). */
   comment?: string;
+  /** Uploaded attachment IDs for a per-question comment answer (`comment !== undefined`, max 6, 32-hex each). */
+  attachmentIds?: string[];
   /**
    * Several options of question `q` in one answer: indices into the question's ORIGINAL options
    * (ChoiceOption.replyIndex), 1..MULTI_PICK_MAX, unique. Exactly one of dir / more / comment / options.
@@ -441,6 +493,12 @@ export interface DispatchResult {
   message: string;
   /** true when this is the saved result of an earlier request with the same `requestId` (nothing re-sent). */
   replayed?: boolean;
+  /** "record_only" when settled without waking the agent (wake: "none" and no note/comment/clarify). */
+  handling?: ResolutionHandling;
+  actionOutcome?: ActionOutcome;
+  wakeTriggered?: boolean;
+  /** "done" when settled as record_only via options carrying onSelect: "done". */
+  onSelect?: OptionOnSelect;
 }
 
 /**
@@ -556,6 +614,8 @@ export interface HistorySnapshotQuestion {
   ask: string;
   options?: HistorySnapshotOption[];
   answer?: string;
+  /** Path-free attachment metadata attached to this question's comment answer. */
+  attachments?: ChatAttachment[];
 }
 
 /** Safe http(s) link captured in a history card snapshot. */
@@ -582,6 +642,8 @@ export type HistoryDetailSource = "snapshot" | "orca-live" | "summary-only";
 
 /** One settled card in the answer history (`GET /api/history`). */
 export interface HistoryRecord {
+  /** The Orca question settled locally, for restart-safe suppression. */
+  actionEventId?: string;
   codexReceipt?: CodexReceipt;
   id: string;
   cardId: string;
@@ -608,6 +670,14 @@ export interface HistoryRecord {
   media?: MediaAsset[];
   /** How many media items the question had before retention removed them (shown as "expired"). */
   mediaExpired?: number;
+  /** Whether the settled answer requires agent action or was recorded without waking the agent. */
+  handling?: ResolutionHandling;
+  actionOutcome?: ActionOutcome;
+  wakeTriggered?: boolean;
+  /** "done" when settled as record_only via options carrying onSelect: "done". */
+  onSelect?: OptionOnSelect;
+  /** Epoch ms when the agent read back a settled inbox ask (null while unread). */
+  readBackAt?: number | null;
 }
 
 export interface HistoryResponse {

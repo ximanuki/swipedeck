@@ -14,6 +14,7 @@
 // server's own inbox routes directly (no network hop). The HTTP request's AbortSignal is passed down,
 // so a client that disconnects ends its ask_owner long-poll too.
 
+import { BodyTooLargeError, readBoundedBytes } from "./security";
 import {
   createMcpHandler,
   INVALID_REQUEST,
@@ -86,9 +87,13 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
   const requested = requestedHeader !== null ? requestedHeader.trim() || null : null;
   const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (mediaType !== "application/json") return json({ ok: false, code: "content_type", error: "Content-Type must be application/json" }, 415);
-  if (Number(req.headers.get("content-length") ?? "0") > opts.maxBodyBytes) return json({ ok: false, code: "too_large", error: "body too large" }, 413);
-  const buf = await req.arrayBuffer();
-  if (buf.byteLength > opts.maxBodyBytes) return json({ ok: false, code: "too_large", error: "body too large" }, 413);
+  let buf: Uint8Array;
+  try {
+    buf = await readBoundedBytes(req, opts.maxBodyBytes);
+  } catch (e) {
+    if (e instanceof BodyTooLargeError) return json({ ok: false, code: "too_large", error: "body too large" }, 413);
+    throw e;
+  }
   let msg: unknown;
   try {
     msg = JSON.parse(new TextDecoder().decode(buf));

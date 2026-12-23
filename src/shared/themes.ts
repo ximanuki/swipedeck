@@ -36,6 +36,7 @@ export interface ThemePrefs {
   density: DensityMode;
   fontScale: FontScale;
   sound: boolean;
+  lite?: boolean;
   custom: CustomThemeStore;
   /** Per-polarity "the user has made this custom palette their own" flag. */
   customEdited?: { light?: boolean; dark?: boolean };

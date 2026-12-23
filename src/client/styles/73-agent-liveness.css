@@ -129,7 +129,7 @@ body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-wor
    ------------------------------------------------------------------------- */
 #agentDialog .thread-liveness {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4.5px;
   margin-top: 1px;
   min-width: 0;
@@ -145,6 +145,7 @@ body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-wor
 
 #agentDialog .thread-liveness-dot {
   flex: none;
+  margin-top: calc((1.3em - 6.5px) / 2);
   width: 6.5px;
   height: 6.5px;
   border-radius: 50%;
@@ -163,19 +164,35 @@ body #ledbar .led[data-liveness="idle"]:not([aria-pressed="true"]):not([data-wor
 
 #agentDialog .thread-liveness-text {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
-/* Narrow viewports (<= 380px, e.g. 360x640): reclaim ~20px in header so full idle timestamps
+html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-liveness {
+  font-size: 9.5px;
+  letter-spacing: -0.02em;
+}
+
+/* The desktop dialog is 415px wide too. Give the longer English labels the same room there. */
+html:lang(en):is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-top {
+  padding-inline: 10px 6px;
+  gap: 4px;
+}
+
+html:lang(en):is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-queue {
+  padding-inline: 4px;
+  min-width: 44px;
+}
+
+/* Narrow viewports: reclaim space in the header so full idle timestamps
    ("しばらく動きなし・12時間前") render without ellipsis while keeping >= 44px tap targets. */
-@media (max-width: 380px) {
+@media (max-width: 420px) {
   #agentDialog .thread-top {
     padding: 10px 6px 8px 10px;
     gap: 5px;
   }
   #agentDialog .thread-queue {
+    min-width: 44px;
     padding: 0 7px;
   }
   #agentDialog .thread-liveness {

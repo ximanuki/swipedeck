@@ -470,6 +470,8 @@ export function syncSettingsUi(): void {
   syncCustomPanel(prefs);
   syncMcpGuide();
 
+  $("settingsLite").setAttribute("aria-checked", String(!!prefs.lite));
+  $("settingsLiteLabel").textContent = prefs.lite ? "ON" : "OFF";
   const soundBtn = $("settingsSound");
   soundBtn.setAttribute("aria-checked", String(prefs.sound));
   $("settingsSoundLabel").textContent = prefs.sound ? "ON" : "OFF";
@@ -861,6 +863,10 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     fx.lockTick();
   });
 
+  $("settingsLite").addEventListener("click", () => {
+    window.swipedeckPrefs?.set({ lite: !currentPrefs().lite }, { animate: false });
+    fx.lockTick();
+  });
   $("settingsSound").addEventListener("click", () => {
     const cur = window.swipedeckPrefs?.get().sound ?? fx.soundOn;
     const next = !cur;

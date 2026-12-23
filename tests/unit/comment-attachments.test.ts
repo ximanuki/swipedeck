@@ -10,7 +10,7 @@ import { HistoryStore } from "../../src/server/history";
 import { sanitizeSnapshot } from "../../src/server/history-detail";
 import type { RunResult } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
-import type { ChatAttachment } from "../../src/shared/agent-chat";
+import { CHAT_ATTACH_ACCEPT, type ChatAttachment } from "../../src/shared/agent-chat";
 import type { Card, HistoryDetailResponse, HistoryRecord, HistoryResponse, MediaAsset, QueueResponse } from "../../src/shared/types";
 import { installMiniDom } from "./helpers/mini-dom";
 
@@ -152,8 +152,17 @@ function makeHarness(opts: { dir?: string; demo?: boolean; liveEnabled?: boolean
     return { status: res.status, headers: res.headers, data: (await res.json()) as any };
   };
 
-  const getRaw = (path: string, hdrs: Record<string, string> = {}) =>
-    app.fetch(new Request(`${ORIGIN}${path}`, { headers: { host: HOST, ...hdrs } }));
+  const getRaw = (path: string, hdrs: Record<string, string | null> = {}) => {
+    const headers: Record<string, string> = { host: HOST };
+    if (path.startsWith("/api/comment/attachment/") || path.startsWith("/api/agent/attachment/")) {
+      headers["x-swipedeck-token"] = app.token;
+    }
+    for (const [k, v] of Object.entries(hdrs)) {
+      if (v === null) delete headers[k];
+      else headers[k] = v;
+    }
+    return app.fetch(new Request(`${ORIGIN}${path}`, { headers }));
+  };
 
   const postJson = async (
     path: string,
@@ -185,7 +194,7 @@ function makeHarness(opts: { dir?: string; demo?: boolean; liveEnabled?: boolean
 }
 
 describe("Item #384: card comment attachments (Orca, Inbox, Security, History Detail & Demo isolation)", () => {
-  test("Orca comment with image + PDF + markdown delivers --file args and wire paths, while UI/History expose zero raw paths", async () => {
+  test("Orca comment with image + PDF + markdown keeps paths in --file args and out of --body-file, UI and History", async () => {
     const dir = makeTmp("sd-cm-orca-");
     const h = makeHarness({ dir });
     try {
@@ -237,9 +246,10 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(res.status).toBe(200);
       expect(res.data.ok).toBe(true);
       expect(res.data.sent).toBe(true);
+      expect(res.data.wakeTriggered).toBe(true);
       expect(JSON.stringify(res.data)).not.toContain(dir);
 
-      // Verify Orca CLI received --file flags AND handoff body lists canonical paths for read_file
+      // The canonical paths belong only in --file argv.
       expect(h.sentHandoffs).toHaveLength(1);
       const sent = h.sentHandoffs[0]!;
       expect(sent.files).toEqual([
@@ -250,9 +260,11 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(sent.body).toContain("SWIPEDECK で #84");
       expect(sent.body).toContain("[添付ファイル]");
       expect(sent.body).toContain(`- screen-mock.png (image/png,`);
-      expect(sent.body).toContain(join(attDir, `${img.id}.png`));
-      expect(sent.body).toContain(join(attDir, `${pdf.id}.pdf`));
-      expect(sent.body).toContain(join(attDir, `${md.id}.md`));
+      expect(sent.body).toContain("review-spec.pdf");
+      expect(sent.body).toContain("notes.md");
+      expect(sent.body).not.toContain(attDir);
+      expect(sent.body).not.toContain(dir);
+      expect(sent.body).not.toContain("chat-attachments");
       // clearDirective line must NOT include local paths
       const directiveLine = sent.body.split("\n").find((l) => l.includes("orca bot item set 84")) ?? "";
       expect(directiveLine).toContain("(添付3件)");
@@ -352,9 +364,10 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
         confirmLive: true,
       };
 
-      // Forbidden upload types & origin/CSRF
-      expect((await h.upload("x.svg", new TextEncoder().encode("<svg onload=alert(1)/>"), "image/svg+xml")).status).toBe(415);
+      // Forbidden upload types, XXE SVG spoof & origin/CSRF
+      expect((await h.upload("xxe.svg", new TextEncoder().encode('<!DOCTYPE svg [<!ENTITY xxe "boom">]><svg>&xxe;</svg>'), "image/svg+xml")).status).toBe(415);
       expect((await h.upload("x.html", new TextEncoder().encode("<html>hi</html>"), "text/html")).status).toBe(415);
+      expect((await h.upload("x.zip", new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]), "application/zip")).status).toBe(415);
       expect((await h.upload("ok.png", makePng(), "image/png", "/api/comment/attachment", { origin: "https://evil.example" })).status).toBe(403);
       expect((await h.upload("ok.png", makePng(), "image/png", "/api/comment/attachment", { "x-swipedeck-token": null })).status).toBe(403);
 
@@ -462,27 +475,42 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
         mime: "image/png",
         kind: "image",
         size: img.size,
-        url: `/api/comment/attachment/${img.id}`,
+        url: `/api/inbox/attachments/${img.id}`,
       });
       // Zero local filesystem paths in Inbox payload
       expect(JSON.stringify(poll)).not.toContain(dir);
       expect(JSON.stringify(poll)).not.toContain("chat-attachments");
+      const listed = await h.postJson("/mcp", {
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_asks", arguments: { status: "all" } },
+      }, { auth: "agent", headers: { origin: null } });
+      expect(listed.status).toBe(200);
+      const row = listed.data.result.structuredContent.asks[0];
+      expect(row.wakeTriggered).toBe(true);
+      expect(row.attachments).toEqual(poll.ask.resolution.comment.attachments);
+      expect(row.answerSummary).toContain("Attachments (2): wireframe.png, tokens.json");
+      expect(listed.data.result.content[0].text).toContain(row.answerSummary);
 
       // External agent can download attachment bytes via Bearer-protected /api/inbox/attachments/:id
       const unauthDl = await h.getRaw(`/api/inbox/attachments/${jsonFile.id}`);
       expect(unauthDl.status).toBe(401);
+      const wrongBearerDl = await h.getRaw(`/api/inbox/attachments/${jsonFile.id}`, {
+        authorization: "Bearer wrong-token",
+      });
+      expect(wrongBearerDl.status).toBe(401);
       const authDl = await h.getRaw(`/api/inbox/attachments/${jsonFile.id}`, {
         authorization: `Bearer ${INBOX_TOKEN}`,
       });
       expect(authDl.status).toBe(200);
       expect(authDl.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(authDl.headers.get("cache-control")).toBe("no-store");
       expect(await authDl.text()).toBe('{"accent":"#225CA8"}');
 
-      // History detail for inbox ask includes the attachments with zero paths
+      // History detail for inbox ask includes the attachments with same-origin browser URLs and zero paths
       const detailRes = await h.getRaw(`/api/history/inbox:${ask.id}`);
       expect(detailRes.status).toBe(200);
       const detail = (await detailRes.json()) as HistoryDetailResponse;
       expect(detail.snapshot?.attachments?.map((a) => a.id)).toEqual([img.id, jsonFile.id]);
+      expect(detail.snapshot?.attachments?.[0]?.url).toBe(`/api/comment/attachment/${img.id}`);
       expect(JSON.stringify(detail)).not.toContain(dir);
     } finally {
       h.app.inbox?.dispose();
@@ -560,7 +588,7 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
     expect(inner).toContain('id="commentAttachInput"');
     expect(inner).toContain('type="file"');
     expect(inner).toContain("multiple");
-    expect(inner).toContain('accept="image/*,application/pdf,text/plain,.md,.json"');
+    expect(inner).toContain(`accept="${CHAT_ATTACH_ACCEPT}"`);
     expect(inner).not.toMatch(/\bhidden\b/);
     expect(html).toContain('<div class="dr-composer" id="commentComposer" data-multiline="false">');
     expect(html).toMatch(/<textarea id="commentInput"[^>]*rows="1"/);
@@ -569,6 +597,9 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
     const css = readFileSync(join(root, "public/styles.css"), "utf8");
     expect(css).toContain("#drawer .dr-attach:has(> input:focus-visible)");
     expect(css).not.toContain("#drawer .dr-attach:focus-within");
+    for (const id of ["chatTextPreview", "historyTextPreview"]) {
+      expect(css).toMatch(new RegExp(`html[^{}]*data-design="eight"[^{}]*data-design="terminal"[^{}]*#${id}[^{}]*\\{[^}]*border-radius: 0;`));
+    }
   });
 
   test("VoiceDrawer blurs #commentAttachInput on file picker change and cancel so no focus ring lingers", async () => {

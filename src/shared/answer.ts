@@ -1,8 +1,14 @@
 // Pure answer rules shared by the server (validation, message) and the client (UI gating).
 // No DOM and no Node APIs, so both bundles can import it.
 
+import { CHAT_ATTACH_ID_RE, CHAT_ATTACH_MAX_COUNT } from "./agent-chat";
 import type { AnswerPick, Card, ChoiceOption, MultiBy } from "./types";
 import { allChoices, ANSWER_COMMENT_MAX, DIRECTIONS, MULTI_PICK_MAX } from "./types";
+
+/** Human-readable fallback text when the owner sends attachments with empty text & chips. */
+export function attachmentOnlyCommentText(count: number): string {
+  return `添付ファイル ${count} 件を送信しました`;
+}
 
 /** A card never has more questions than this (ask.ts keeps the first 8). */
 export const MAX_ANSWERS = 8;
@@ -12,7 +18,12 @@ export const HOLD_MS = 650;
 
 /** An irreversible choice (戻せない with a reason): it is only sent after a hold. */
 export function needsHold(c: ChoiceOption | null | undefined): boolean {
-  return !!c && c.plain?.reversible === "no" && !!c.plain.why;
+  return !!c && (c.irreversible === true || (c.plain?.reversible === "no" && !!c.plain.why));
+}
+
+/** A handoff does not run the automatic operation. An independently declared risk still needs a hold. */
+export function needsAnswerHold(c: ChoiceOption | null | undefined, handoff: boolean): boolean {
+  return needsHold(c) && (!handoff || !c?.irreversible || !!c.plain?.why);
 }
 
 /** True for a per-question free-comment answer (「コメントで答える」). */
@@ -45,7 +56,7 @@ export function replyOptionsOf(card: Card, q: number): ChoiceOption[] {
 export function multiChoice(set: readonly ChoiceOption[]): ChoiceOption {
   const hard = set.filter(needsHold);
   const out: ChoiceOption = { kind: "reply", label: set.map((c) => c.label).join(", "), replyIndex: null };
-  if (hard.length) out.plain = { reversible: "no", why: hard.map((c) => `${c.label}: ${c.plain!.why}`).join(" / ") };
+  if (hard.length) out.plain = { reversible: "no", why: hard.map((c) => c.plain?.why ? `${c.label}: ${c.plain.why}` : c.label).join(" / ") };
   return out;
 }
 
@@ -62,18 +73,20 @@ export function multiSetOf(card: Card, pick: AnswerPick & { options: number[] })
 }
 
 /** A free-comment answer seen as a choice: a reply whose label is the owner's words (never held). */
-export function commentChoice(text: string): ChoiceOption {
-  return { kind: "reply", label: text.trim(), replyIndex: null };
+export function commentChoice(text: string, attachmentCount = 0): ChoiceOption {
+  const trimmed = text.trim();
+  return { kind: "reply", label: trimmed || attachmentOnlyCommentText(attachmentCount), replyIndex: null };
 }
 
 /**
  * The choice a pick points at. Question 0 uses `card.choices` (fixed choices included). A comment pick
- * on a real question of a multi-question card resolves to `commentChoice(text)`.
+ * on a real question of a multi-question card resolves to `commentChoice(text, attachmentCount)`.
  */
 export function choiceForPick(card: Card, pick: AnswerPick): ChoiceOption | null {
   if (isCommentPick(pick)) {
-    if (card.questions.length < 2 || !card.questions[pick.q] || !pick.comment.trim()) return null;
-    return commentChoice(pick.comment);
+    const attCount = Array.isArray(pick.attachmentIds) ? pick.attachmentIds.length : 0;
+    if (card.questions.length < 2 || !card.questions[pick.q] || (!pick.comment.trim() && attCount === 0)) return null;
+    return commentChoice(pick.comment, attCount);
   }
   if (isMultiPick(pick)) {
     if (pick.options.length === 0 || replyOptionsOf(card, pick.q).length < 2) return null;
@@ -90,11 +103,13 @@ export function choiceForPick(card: Card, pick: AnswerPick): ChoiceOption | null
   return null;
 }
 
-/** One resolved answer. `comment` is set (and `choice` is `commentChoice(comment)`) for free-comment answers. */
+/** One resolved answer. `comment` is set (and `choice` is `commentChoice(comment, attachmentIds.length)`) for free-comment answers. */
 export interface ResolvedAnswer {
   q: number;
   choice: ChoiceOption;
   comment?: string;
+  /** Validated 32-hex attachment IDs attached to a per-question comment answer. */
+  attachmentIds?: string[];
   /** Multi-select: every chosen option, agent order (`choice` is then multiChoice(multi)). */
   multi?: ChoiceOption[];
   /** Who made it multi: the asker (`multi: true`), the prompt wording, or the owner's own toggle. */
@@ -112,7 +127,7 @@ export function checkPickShape(raw: unknown): PickCheck | null {
   }
   for (const p of raw as unknown[]) {
     if (!p || typeof p !== "object") return { ok: false, code: "bad_answers", message: "answer must be an object" };
-    const { q, dir, more, comment, options } = p as Record<string, unknown>;
+    const { q, dir, more, comment, options, attachmentIds } = p as Record<string, unknown>;
     if (typeof q !== "number" || !Number.isInteger(q) || q < 0 || q >= MAX_ANSWERS) return { ok: false, code: "bad_answers", message: "answer.q is out of range" };
     const hasDir = dir !== undefined;
     const hasMore = more !== undefined;
@@ -120,6 +135,20 @@ export function checkPickShape(raw: unknown): PickCheck | null {
     const hasOptions = options !== undefined;
     if (Number(hasDir) + Number(hasMore) + Number(hasComment) + Number(hasOptions) !== 1) {
       return { ok: false, code: "bad_answers", message: hasOptions ? "answer needs exactly one of dir / more / comment / options" : "answer needs exactly one of dir / more / comment" };
+    }
+    if (attachmentIds !== undefined) {
+      if (!hasComment) return { ok: false, code: "bad_attachments", message: "answer.attachmentIds is only allowed on comment answers" };
+      if (!Array.isArray(attachmentIds)) return { ok: false, code: "bad_attachments", message: "answer.attachmentIds must be an array" };
+      if (attachmentIds.length > CHAT_ATTACH_MAX_COUNT) {
+        return { ok: false, code: "too_many_attachments", message: `at most ${CHAT_ATTACH_MAX_COUNT} attachments per answer` };
+      }
+      const seenAtt = new Set<string>();
+      for (const id of attachmentIds) {
+        if (typeof id !== "string" || !CHAT_ATTACH_ID_RE.test(id) || seenAtt.has(id)) {
+          return { ok: false, code: "bad_attachments", message: "invalid attachment id" };
+        }
+        seenAtt.add(id);
+      }
     }
     if (hasOptions) {
       if (!Array.isArray(options)) return { ok: false, code: "bad_options", message: "answer.options must be an array of option indices" };
@@ -130,7 +159,8 @@ export function checkPickShape(raw: unknown): PickCheck | null {
     }
     if (hasComment) {
       if (typeof comment !== "string") return { ok: false, code: "bad_comment", message: "answer.comment must be a string" };
-      if (!comment.trim()) return { ok: false, code: "empty_comment", message: "answer.comment is empty" };
+      const attCount = Array.isArray(attachmentIds) ? attachmentIds.length : 0;
+      if (!comment.trim() && attCount === 0) return { ok: false, code: "empty_comment", message: "answer.comment is empty" };
       if (comment.length > ANSWER_COMMENT_MAX) return { ok: false, code: "too_long", message: `answer.comment exceeds ${ANSWER_COMMENT_MAX} chars` };
     }
     if (hasDir && !DIRECTIONS.includes(dir as never)) return { ok: false, code: "bad_direction", message: "invalid direction" };
@@ -157,7 +187,13 @@ export function resolvePicks(card: Card, raw: unknown): PickCheck {
       if (card.questions.length < 2) return { ok: false, code: "bad_answers", message: "comment answers need a multi-question card (use /api/comment)" };
       if (!card.questions[p.q]) return { ok: false, code: "bad_answers", message: `no question ${p.q} for a comment answer` };
       const text = p.comment.trim();
-      answers.push({ q: p.q, choice: commentChoice(text), comment: text });
+      const attIds = Array.isArray(p.attachmentIds) && p.attachmentIds.length ? [...p.attachmentIds] : undefined;
+      answers.push({
+        q: p.q,
+        choice: commentChoice(text, attIds?.length ?? 0),
+        comment: text,
+        ...(attIds ? { attachmentIds: attIds } : {}),
+      });
       continue;
     }
     if (isMultiPick(p)) {

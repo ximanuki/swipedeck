@@ -32,6 +32,8 @@ export function createFullscreen(): FullscreenController {
     zoomVal: $("fsZoomVal"),
     nativeFsBtn: document.getElementById("fsNativeFs") as HTMLButtonElement | null,
     hudToggleBtn: document.getElementById("fsHudToggle") as HTMLButtonElement | null,
+    shareBtn: document.getElementById("fsShare") as HTMLButtonElement | null,
+    downloadBtn: document.getElementById("fsDownload") as HTMLButtonElement | null,
     pdfBar: document.getElementById("fsPdfBar"),
     pdfPrevBtn: document.getElementById("fsPdfPrev") as HTMLButtonElement | null,
     pdfNextBtn: document.getElementById("fsPdfNext") as HTMLButtonElement | null,

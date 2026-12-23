@@ -42,7 +42,7 @@ import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
 import { t } from "./i18n";
-import { formatAgentLiveness } from "./liveness";
+import { formatThreadLiveness, type FormattedAgentLiveness } from "./liveness";
 import { renderMarkdownBlock } from "./markdown";
 import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 import { recentReplyView, settleRecentFold } from "./recent-reply";
@@ -335,6 +335,8 @@ export function initAgentDialog(d: DialogOptions) {
   let agentOrderSnapshot: string[] = [];
   /** Last viewed/selected channel per bot within the current open #agentDialog session. */
   const sessionChannels = new Map<string, string>();
+  // A channel cache miss clears the feed, but the same bot's resolved header stays visible.
+  const sessionLiveness = new Map<string, FormattedAgentLiveness>();
   /** Initial card origin preserved across bot swipe round-trips until #agentDialog closes. */
   let initialCardOrigin: ChatQuery | null = null;
   /** Pending horizontal slide direction for the next feed paint after a swipe switch. */
@@ -420,6 +422,7 @@ export function initAgentDialog(d: DialogOptions) {
     attachments.render(offlineExt || !!lock);
   };
   const setStatus = (message: string, withRetry = false, inboxOffline = false) => {
+    attachments.clearAttachStatus();
     if (inboxOffline) status.dataset.inboxOffline = "true";
     else delete status.dataset.inboxOffline;
     if (!withRetry || !message) {
@@ -558,10 +561,13 @@ export function initAgentDialog(d: DialogOptions) {
     else if (target?.state === "paused") setStatus(t("chat.paused"));
     else if (target?.state === "offline" || (!target && data?.unavailable)) setStatus(t("chat.offline"));
     else if (blocked) setStatus(t(!data?.channels.length ? "chat.unsupported" : origin?.cardId ? "chat.changed" : "chat.choose"));
-    else if (key && optimistic.hasSending(key)) setStatus(t("chat.sending"));
-    else if (isDisconnectedInbox()) setStatus(t("chat.inboxOfflineBanner"), false, true);
-    else if (data?.working) setStatus(t("chat.working", { agent }));
-    else setStatus(viewing === "sample" ? t("chat.sample") : "");
+    else if (!attachments.hasActiveError()) {
+      // A routine poll must not shorten an attachment rejection's five-second lifetime.
+      if (key && optimistic.hasSending(key)) setStatus(t("chat.sending"));
+      else if (isDisconnectedInbox()) setStatus(t("chat.inboxOfflineBanner"), false, true);
+      else if (data?.working) setStatus(t("chat.working", { agent }));
+      else setStatus(viewing === "sample" ? t("chat.sample") : "");
+    }
     enable();
     renderReplyBar();
   };
@@ -608,11 +614,11 @@ export function initAgentDialog(d: DialogOptions) {
     }
     const n = resolved.workerCount;
     if (resolved.kind === "worker") {
-      workerMain.textContent = t("chat.worker.onlyMain", { n });
+      workerMain.textContent = t(n === 1 ? "chat.worker.onlyMainOne" : "chat.worker.onlyMain", { n });
       workerSub.textContent = t("chat.worker.onlySub");
       workerPill.textContent = t("chat.worker.onlyPill");
     } else {
-      workerMain.textContent = t("chat.worker.bothMain", { n });
+      workerMain.textContent = t(n === 1 ? "chat.worker.bothMainOne" : "chat.worker.bothMain", { n });
       workerSub.textContent = t("chat.worker.bothSub");
       workerPill.textContent = t("chat.worker.bothPill");
     }
@@ -674,7 +680,12 @@ export function initAgentDialog(d: DialogOptions) {
           : t("chat.activity");
     if (livenessEl && livenessText) {
       const bot = d.state.bots.find((b) => b.name === origin!.agent);
-      const live = formatAgentLiveness(bot, d.state.clockOffsetMs);
+      let live = formatThreadLiveness(bot, data, d.state.clockOffsetMs);
+      if (bot?.origin === "orca") {
+        if (data && live) sessionLiveness.set(origin.agent, live);
+        // Until the first read, the queue may only know an old Inbox timestamp.
+        else if (!data && live?.liveness !== "active") live = sessionLiveness.get(origin.agent) ?? null;
+      }
       if (live) {
         livenessEl.hidden = false;
         livenessEl.dataset.liveness = live.liveness;
@@ -1075,6 +1086,7 @@ export function initAgentDialog(d: DialogOptions) {
     fetching = true;
     let swrHit = false;
     if (!background) {
+      attachments.clearAttachStatus();
       keep();
       const cached = threadCache.get(reqViewing, query);
       if (cached) {
@@ -1106,6 +1118,7 @@ export function initAgentDialog(d: DialogOptions) {
         feed.replaceChildren();
         setRevalidating(false);
         dialog.dataset.busy = "true";
+        syncCount();
       }
     }
     try {
@@ -1134,6 +1147,7 @@ export function initAgentDialog(d: DialogOptions) {
         }
       }
       const k = draftKey();
+      if (oldKey !== k) attachments.clearAttachStatus();
       if ((!background && !swrHit) || oldKey !== k) draft.value = k ? drafts.get(k) ?? "" : "";
       if (!background && !data.channels.length && data.history.length) history = true;
       if (k) optimistic.reconcile(k, result.messages);
@@ -1167,6 +1181,7 @@ export function initAgentDialog(d: DialogOptions) {
           history = true;
           syncHistoryChrome();
           paintFeed(true);
+          syncCount();
           setStatus(t("chat.failed"), true);
         } catch { /* Keep retry and the filter available. */ }
       }
@@ -1361,6 +1376,7 @@ export function initAgentDialog(d: DialogOptions) {
     const trimmed = draft.value.trim();
     if (!data || !key || !target || target.state !== "open" || send.disabled || attachments.isUploading(key) || (!trimmed && !readyIds.length)) return;
     if (menu.isSelecting()) menu.endSelect(false);
+    attachments.clearAttachStatus();
     const taken = attachments.takeReadyForOptimistic(key);
     const quote = quotes.get(key);
     quotes.delete(key);
@@ -1438,6 +1454,7 @@ export function initAgentDialog(d: DialogOptions) {
     peek = opts.peek === true;
     agentOrderSnapshot = snapshotAgentOrder(d.getOrderedAgents?.() ?? []);
     sessionChannels.clear();
+    sessionLiveness.clear();
     initialCardOrigin = card ? { agent, cardId: card.id, eventId: card.eventId } : null;
     if (initialChannel) sessionChannels.set(agent, initialChannel);
     pendingFeedSlideStep = 0;
@@ -1591,6 +1608,7 @@ export function initAgentDialog(d: DialogOptions) {
     clearTimeout(timer);
     attachments.closeTextPreview();
     attachments.clearDragState();
+    attachments.clearAttachStatus();
     data = origin = undefined;
     workerDetailsOpen = false;
     lastBannerIconKind = "";
@@ -1613,6 +1631,7 @@ export function initAgentDialog(d: DialogOptions) {
     newDivider = null;
     agentOrderSnapshot = [];
     sessionChannels.clear();
+    sessionLiveness.clear();
     initialCardOrigin = null;
     pendingFeedSlideStep = 0;
     feedSwipe.reset();

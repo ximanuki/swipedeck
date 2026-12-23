@@ -3,7 +3,7 @@
 // (then scrolls internally from line 5+), resets cleanly to 1 line on clear/send/reopen, keeps the
 // Android APK v0.4.0 native <label> + full-bleed <input type="file"> elementFromPoint & filechooser,
 // pre-send staging strip with individual "x" removal, inline error (no alert), PC paste & drag-drop,
-// attachments-only send, cancel queue clear, Orca --file + wire-path handoff, History Detail (#372)
+// attachments-only send, cancel queue clear, Orca --file + path-free handoff, History Detail (#372)
 // image zoom + zero-dep PDF viewer + XSS-safe text preview + Escape priority, and 15-theme audit
 // across 360px / 393px / 1440px.
 //
@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { encodePng } from "../../scripts/build";
+import { CHAT_ATTACH_ACCEPT } from "../../src/shared/agent-chat";
 import { designs } from "../../src/client/surfaces";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
@@ -750,7 +751,7 @@ async function run(): Promise<void> {
     assert.equal(attachBox.fileHidden, false, "file input must not have hidden attribute");
     assert.equal(attachBox.fileDisabled, false, "file input must be enabled");
     assert.equal(attachBox.fileMultiple, true, "file input must allow multiple files");
-    assert.equal(attachBox.fileAccept, "image/*,application/pdf,text/plain,.md,.json");
+    assert.equal(attachBox.fileAccept, CHAT_ATTACH_ACCEPT);
 
     // Capture cm01: clean empty 1-line comment sheet on mobile light (+ keep for 3-state compare)
     const shot1 = await saveShot(page, "cm01-comment-1line-empty-mobile-light.png");
@@ -808,7 +809,7 @@ async function run(): Promise<void> {
 
     // Verify unsupported file shows inline error (NEVER window.alert)
     await page.evaluate(() => {
-      const file = new File(["<svg/>"], "evil.svg", { type: "image/svg+xml" });
+      const file = new File(["<html><body>nope</body></html>"], "evil.html", { type: "text/html" });
       const dt = new DataTransfer();
       dt.items.add(file);
       const drawer = document.getElementById("drawer")!;
@@ -931,12 +932,13 @@ async function run(): Promise<void> {
     await page.locator('[data-testid="send-now-btn"]').tap();
     await page.waitForSelector('[data-testid="undo-toast"]', { state: "hidden" });
 
-    // Confirm server delivered --file flags + canonical wire paths to Orca
+    // Confirm canonical paths are confined to Orca --file flags
     assert.equal(sentHandoffs.length, 1, "first comment must be dispatched to Orca");
     assert.equal(sentHandoffs[0]!.item, 41);
     assert.equal(sentHandoffs[0]!.files.length, 3, "Orca must receive 3 --file paths");
     assert(sentHandoffs[0]!.files.every((f) => f.startsWith(realAttDir)), "all --file paths must reside in chat-attachments");
     assert(sentHandoffs[0]!.body.includes("[添付ファイル]"), "handoff body must include [添付ファイル] block");
+    assert(!sentHandoffs[0]!.body.includes(tmp) && !sentHandoffs[0]!.body.includes(realAttDir) && !sentHandoffs[0]!.body.includes("chat-attachments"), "Orca --body-file must omit storage paths");
 
     // Open History Sheet -> open detail for comment #41
     await page.locator("#openQueue").tap();

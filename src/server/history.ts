@@ -14,8 +14,11 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { REASON_JA } from "../shared/clarify";
-import { REQUEST_ID_RE, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource } from "../shared/types";
+import { cleanActionOutcome } from "./action-input";
+import { OPTION_ON_SELECT_VALUES, REQUEST_ID_RE, RESOLUTION_HANDLINGS, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource, type OptionOnSelect, type ResolutionHandling } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
+import { CHAT_ATTACH_MAX_COUNT } from "../shared/agent-chat";
+import { MAX_ANSWERS } from "../shared/answer";
 import { sanitizeAttachmentList } from "./chat-attachments";
 import { writeFileAtomic } from "./inbox";
 import { sanitizeSnapshot } from "./history-detail";
@@ -78,7 +81,15 @@ function cleanResult(r: unknown): DispatchResult | undefined {
   if (!r || typeof r !== "object") return undefined;
   const x = r as Record<string, unknown>;
   if (typeof x.ok !== "boolean" || typeof x.sent !== "boolean" || typeof x.sandbox !== "boolean" || typeof x.message !== "string") return undefined;
-  return { ok: x.ok, sent: x.sent, sandbox: x.sandbox, message: x.message.slice(0, 300) };
+  const handling = typeof x.handling === "string" && (RESOLUTION_HANDLINGS as readonly string[]).includes(x.handling) ? (x.handling as ResolutionHandling) : undefined;
+  const onSelect = typeof x.onSelect === "string" && (OPTION_ON_SELECT_VALUES as readonly string[]).includes(x.onSelect) ? (x.onSelect as OptionOnSelect) : undefined;
+  const actionOutcome = cleanActionOutcome(x.actionOutcome);
+  return {
+    ok: x.ok, sent: x.sent, sandbox: x.sandbox, message: actionOutcome ? "Answer saved" : x.message.slice(0, 300),
+    ...(actionOutcome ? { actionOutcome, wakeTriggered: actionOutcome.status !== "executed" }
+      : handling === "action_required" && x.wakeTriggered === true ? { wakeTriggered: true } : {}),
+    ...(handling ? { handling } : {}), ...(onSelect ? { onSelect } : {}),
+  };
 }
 
 function validReceipt(r: unknown): r is RequestReceipt {
@@ -140,9 +151,23 @@ export class HistoryStore {
         const snap = sanitizeSnapshot(rec.snapshot);
         if (snap) rec.snapshot = snap;
         else delete rec.snapshot;
-        const atts = sanitizeAttachmentList(rec.attachments);
+        const maxAtts = rec.kind === "decide" ? CHAT_ATTACH_MAX_COUNT * MAX_ANSWERS : CHAT_ATTACH_MAX_COUNT;
+        const atts = sanitizeAttachmentList(rec.attachments, maxAtts);
         if (atts.length) rec.attachments = atts;
         else delete rec.attachments;
+        const outcome = cleanActionOutcome(rec.actionOutcome);
+        delete rec.actionOutcome;
+        delete rec.wakeTriggered;
+        if (outcome) {
+          rec.actionOutcome = outcome;
+          rec.wakeTriggered = outcome.status !== "executed";
+        } else if (r.wakeTriggered === true && rec.handling === "action_required") {
+          rec.wakeTriggered = true;
+        }
+        if (typeof rec.actionEventId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(rec.actionEventId)) delete rec.actionEventId;
+        if (rec.handling !== undefined && !(RESOLUTION_HANDLINGS as readonly string[]).includes(rec.handling)) delete rec.handling;
+        if (rec.onSelect !== undefined && !(OPTION_ON_SELECT_VALUES as readonly string[]).includes(rec.onSelect)) delete rec.onSelect;
+        if (rec.readBackAt !== undefined && rec.readBackAt !== null && (typeof rec.readBackAt !== "number" || !Number.isFinite(rec.readBackAt))) delete rec.readBackAt;
         delete rec.hasDetail;
         return rec;
       });
@@ -174,7 +199,8 @@ export class HistoryStore {
     const snap = sanitizeSnapshot(rec.snapshot);
     if (snap) rec.snapshot = snap;
     else delete rec.snapshot;
-    const atts = sanitizeAttachmentList(rec.attachments);
+    const maxAtts = rec.kind === "decide" ? CHAT_ATTACH_MAX_COUNT * MAX_ANSWERS : CHAT_ATTACH_MAX_COUNT;
+    const atts = sanitizeAttachmentList(rec.attachments, maxAtts);
     if (atts.length) rec.attachments = atts;
     else delete rec.attachments;
     delete rec.hasDetail;
@@ -206,7 +232,16 @@ export class HistoryStore {
       action: rec.kind as ActionKind,
       state: "sent",
       at: rec.answeredAt,
-      result: { ok: true, sent: !sandbox, sandbox, message: sandbox ? "SANDBOX: 送信はシミュレーションのみ" : `${rec.agent} #${rec.itemNumber} への送信を確認しました` },
+      result: {
+        ok: true,
+        sent: !sandbox,
+        sandbox,
+        ...(rec.handling ? { handling: rec.handling } : {}),
+        ...(rec.actionOutcome ? { actionOutcome: rec.actionOutcome } : {}),
+        ...(rec.wakeTriggered !== undefined ? { wakeTriggered: rec.wakeTriggered } : {}),
+        ...(rec.onSelect ? { onSelect: rec.onSelect } : {}),
+        message: sandbox ? "SANDBOX: 送信はシミュレーションのみ" : `${rec.agent} #${rec.itemNumber} への送信を確認しました`,
+      },
     };
   }
 

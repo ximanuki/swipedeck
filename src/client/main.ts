@@ -6,12 +6,14 @@
 import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, MediaAsset, SummaryActiveWork, SummaryResponse } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
-import { choiceForPick, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../shared/answer";
+import type { ChatAttachment } from "../shared/agent-chat";
+import { choiceForPick, isCommentPick, isMultiPick, multiSetOf } from "../shared/answer";
 import type {} from "./skin-init";
+import { actionReceipt } from "./action-copy";
 import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
 import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, showMessage } from "./banner";
-import { LANDSCAPE_QUERY, activeChoices, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
+import { LANDSCAPE_QUERY, activeChoices, answerHoldState, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
 import {
   NOTIFY_CONFIRM_DELAY_MS,
@@ -175,7 +177,11 @@ function reloadSafe(): boolean {
       !!pick && !samePick(pick, listStepOptions(card, step)[0]?.pick))) return false;
     if (ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim()) return false;
     // Unsent multi-question progress: picked answers (incl. per-question comment answers) and drafts.
-    if (ui.picks.some((p) => !!p) || ui.answerDrafts?.some((d) => !!d?.note?.trim() || !!d?.draftNote?.trim())) return false;
+    if (
+      ui.picks.some((p) => !!p) ||
+      ui.answerDrafts?.some((d) => !!d?.note?.trim() || !!d?.draftNote?.trim()) ||
+      ui.answerAttachments?.some((a) => !!a?.length)
+    ) return false;
     // Unsent multi-select checks are owner input too (multi mode alone, with nothing checked, is not).
     if (ui.checked?.some((c) => !!c?.length)) return false;
   }
@@ -512,8 +518,12 @@ const undoQ = new UndoQueue<Pending>({
       fx.settled(p.body.requestId, res.sent === true || res.sandbox === true ? "sent" : "failed");
       if (p.kind === "clarify") void loadLexicon();
       if (res && !res.sandbox && res.sent && !p.entry.card.practice) {
-        const message = res.awaitingReceipt ? t("receipt.saved") : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
-        showMessage(message, "ok", res.awaitingReceipt ? 1600 : 3500);
+        const message = res.actionOutcome ? actionReceipt(res.actionOutcome) : res.awaitingReceipt
+          ? t("receipt.saved")
+          : res.handling === "record_only"
+            ? t(res.onSelect === "done" ? "send.recordedDone" : "send.recordedOnly", { bot: p.body.botName, n: p.body.itemNumber })
+            : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
+        showMessage(message, "ok", res.awaitingReceipt ? 1600 : 3500, undefined, { receipt: true, handoff: !!res.actionOutcome && res.actionOutcome.status !== "executed" });
       }
     } catch (e) {
       const verifying = e instanceof AmbiguousSendError && e.kind !== "send_unknown" && !!p.body.requestId;
@@ -600,7 +610,8 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
       sentGuard.answered(p.entry.card);
       undoQ.settle(id, "sent");
       if (p.kind === "clarify") void loadLexicon();
-      showMessage(t("send.confirmed", who), "ok", 3500);
+      if (end.result?.actionOutcome) showMessage(actionReceipt(end.result.actionOutcome), "ok", 3500, undefined, { receipt: true, handoff: end.result.actionOutcome.status !== "executed" });
+      else showMessage(t("send.confirmed", who), "ok", 3500);
       liveSync.schedule(0);
       return;
     case "rejected":
@@ -763,15 +774,24 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
  */
 function commentAnswersDraft(body: DecisionPayload): string {
   const comments = (body.answers ?? []).filter(isCommentPick);
-  if (comments.length === 0) return "";
-  if (comments.length === 1) return comments[0]!.comment.trim();
-  const total = body.answers?.length ?? comments.length;
-  return comments.map((c) => `${t("target.step", { step: c.q + 1, n: total })}: ${c.comment.trim()}`).join("\n\n");
+  const textOf = (c: AnswerPick & { comment: string }) =>
+    c.comment.trim() ||
+    (c.attachmentIds?.length
+      ? t(c.attachmentIds.length === 1 ? "card.answerCommentAttachOnlyOne" : "card.answerCommentAttachOnly", { n: c.attachmentIds.length })
+      : "");
+  const nonEmpty = comments.filter((c) => textOf(c).length > 0);
+  if (nonEmpty.length === 0) return "";
+  if (nonEmpty.length === 1) return textOf(nonEmpty[0]!);
+  const total = body.answers?.length ?? nonEmpty.length;
+  return nonEmpty.map((c) => `${t("target.step", { step: c.q + 1, n: total })}: ${textOf(c)}`).join("\n\n");
 }
 
 const drawer = new VoiceDrawer(
   drawerElements(),
-  (s) => (drawer.mode === "answer" ? submitAnswerComment(drawer.target, mergeNote(s.chips, s.text)) : submitComment(drawer.target, s.text, s.chips, s.attachmentIds)),
+  (s) =>
+    drawer.mode === "answer"
+      ? submitAnswerComment(drawer.target, mergeNote(s.chips, s.text), s.attachmentIds, s.attachments)
+      : submitComment(drawer.target, s.text, s.chips, s.attachmentIds),
   () => {},
   (noteText) => {
     // The memo belongs to the snapshotted card, never to whatever card is in view now.
@@ -784,6 +804,14 @@ const drawer = new VoiceDrawer(
   },
   () => fx.sheetOpen(),
 );
+drawer.onComposing = (active) => {
+  const card = drawer.target && state.byId(drawer.target.cardId);
+  if (!card) return;
+  const ui = uiOf(card);
+  if (!!ui.composingReply === active) return;
+  ui.composingReply = active;
+  if (state.current() === card && !busy) renderCard(card);
+};
 drawer.onHidden = scheduleSurface;
 onSheetHidden(scheduleSurface);
 
@@ -817,18 +845,25 @@ function openAnswerComment(card: Card, step: number): void {
   ui.answerDrafts ??= [];
   const slot = (ui.answerDrafts[step] ??= { note: "" });
   slot.note = commentAnswerOf(ui, step)?.comment ?? "";
+  slot.attachments = ui.answerAttachments?.[step]?.length ? ui.answerAttachments[step]!.map((a) => ({ ...a })) : undefined;
   drawer.open(withQuestion(snapshotOf(card), card, step), slot, { answer: { final: completesAllWith(card, ui, step) }, staleSink: ui });
   setSheetAvatar(document.querySelector("#drawer > .dr-head"), card.botName);
 }
 
 /**
- * Saves the drawer's words as the answer to its snapshotted question, then moves to the next open
- * question, or sends every answer as one message (8 s undo) when this was the last one. Returns false
- * (drawer stays open, words intact, Send blocked with the notice) when the target went stale.
+ * Saves the drawer's words (and/or attachments) as the answer to its snapshotted question, then moves
+ * to the next open question, or sends every answer as one message (8 s undo) when this was the last one.
+ * Returns false (drawer stays open, words intact, Send blocked with the notice) when the target went stale.
  */
-function submitAnswerComment(target: TargetSnapshot | null, text: string): boolean {
+function submitAnswerComment(
+  target: TargetSnapshot | null,
+  text: string,
+  attachmentIds: string[] = [],
+  attachments: ChatAttachment[] = [],
+): boolean {
   const q = target?.question;
-  if (!target || !q || !text.trim()) return false;
+  const trimmed = text.trim();
+  if (!target || !q || (!trimmed && attachmentIds.length === 0)) return false;
   const status = statusOf(target);
   if (status !== "live") {
     drawer.setTargetStatus(status);
@@ -838,11 +873,17 @@ function submitAnswerComment(target: TargetSnapshot | null, text: string): boole
   const card = state.byId(target.cardId);
   if (!card || busy || card.questions.length !== q.total) return false;
   const ui = uiOf(card);
-  const pick: AnswerPick = { q: q.index, comment: text.trim() };
+  const pick: AnswerPick = {
+    q: q.index,
+    comment: trimmed,
+    ...(attachmentIds.length > 0 ? { attachmentIds: [...attachmentIds] } : {}),
+  };
   ui.armedMore = null;
   ui.picks[q.index] = pick;
   ui.picks.length = card.questions.length;
   ui.selected[q.index] = pick;
+  ui.answerAttachments ??= [];
+  ui.answerAttachments[q.index] = attachments.length > 0 ? attachments.map((a) => ({ ...a })) : undefined;
   if (ui.answerDrafts) ui.answerDrafts[q.index] = undefined;
   const next = nextUnansweredStep(card, ui, q.index);
   if (next === null) {
@@ -1188,12 +1229,21 @@ bindBanner();
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
+let liteMode = !!window.swipedeckPrefs?.get().lite;
 bindViewportSync({
   ledbar: $("ledbar"),
   cardEl,
   updateRailFade,
   fitCard,
   onPrefs: () => {
+    const lite = !!window.swipedeckPrefs?.get().lite;
+    if (lite !== liteMode) {
+      liteMode = lite;
+      handoff.clear();
+      const card = state.current();
+      if (card) uiOf(card).liteExpanded = false;
+      if (!busy && card) renderCard(card);
+    }
     syncSettingsUi();
     syncDockControls();
   },
@@ -1339,6 +1389,10 @@ function render(keepActiveCard = false): void {
   // Outside a press, a change of viewed card drops any leftover gesture card (mid-press it is kept, so
   // a drag that started on another card still snaps back instead of committing).
   if (cardId !== lastRenderedCardId && !pointerPressed) gesture = null;
+  if (lastRenderedCardId && lastRenderedCardId !== cardId) {
+    const previous = uiByCard.get(lastRenderedCardId);
+    if (previous) previous.liteExpanded = false;
+  }
   lastRenderedCardId = cardId;
   dragUi.renderPills(card);
   if (!busy) {
@@ -1397,6 +1451,7 @@ function pickAnswer(card: Card, pick: AnswerPick, flyDir: Direction, inFs: boole
     ui.picks[ui.step] = pick;
     ui.picks.length = card.questions.length;
     ui.selected[ui.step] = pick;
+    if (!isCommentPick(pick) && ui.answerAttachments) ui.answerAttachments[ui.step] = undefined;
     if (ui.step < card.questions.length - 1) {
       ui.step += 1;
       dragUi.snapBack(inFs, false);
@@ -1413,15 +1468,14 @@ function pickAnswer(card: Card, pick: AnswerPick, flyDir: Direction, inFs: boole
 }
 
 function finalize(card: Card, picks: AnswerPick[], flyDir: Direction, inFs: boolean, alreadyHeld = false): void {
-  const hardPicks = picks.filter((p) => needsHold(choiceForPick(card, p)));
-  const hasEarlierHard = picks.length > 1 && picks.slice(0, -1).some((p) => needsHold(choiceForPick(card, p)));
-  if (hardPicks.length > 0 && (!alreadyHeld || hasEarlierHard)) {
+  const hold = answerHoldState(card, picks, uiOf(card).note);
+  if (hold.required && (!alreadyHeld || hold.earlier)) {
     dragUi.snapBack(inFs, false);
     if (inFs) fs.close();
     openHold(card, picks, flyDir);
     return;
   }
-  deliver(card, picks, flyDir, inFs, hardPicks.length > 0 && alreadyHeld);
+  deliver(card, picks, flyDir, inFs, hold.required && alreadyHeld);
 }
 
 function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean, held: boolean): void {
@@ -1597,6 +1651,10 @@ function cardAction(btn: HTMLElement): void {
       }
       cancelActiveHold();
       conversations.open(card.botName, card);
+      break;
+    case "lite-details":
+      ui.liteExpanded = !ui.liteExpanded;
+      renderCard(card);
       break;
     case "original":
       // A real touch tap is routed before pointerup clears its guard.
@@ -2028,7 +2086,8 @@ function deepLinkBlocked(): boolean {
   const ui = card ? uiByCard.get(card.id) : undefined;
   if (!ui) return false;
   return !!(ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim() ||
-    ui.answerDrafts?.some((d) => d?.note?.trim() || d?.draftNote?.trim()));
+    ui.answerDrafts?.some((d) => d?.note?.trim() || d?.draftNote?.trim()) ||
+    ui.answerAttachments?.some((a) => !!a?.length));
 }
 
 const deepLinks = createDeepLinkRouter({
@@ -2301,6 +2360,7 @@ document.addEventListener("swipedeck:locale", () => {
   updateToast(undoQ);
   navigation.drawPending();
   drawer.refreshLocale?.();
+  fs.refreshLocale();
   syncSettingsUi();
 });
 

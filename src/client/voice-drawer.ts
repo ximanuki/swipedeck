@@ -2,7 +2,7 @@
 // through the shared SpeechController (language follows the UI locale). Per-card unsaved drafts
 // survive close / backdrop tap and are cleared only by submit, memo save or 消す.
 
-import { CHAT_ATTACH_MAX_COUNT } from "../shared/agent-chat";
+import { CHAT_ATTACH_ACCEPT, CHAT_ATTACH_MAX_COUNT, isRasterImageAttachment, type ChatAttachment } from "../shared/agent-chat";
 import type { Card } from "../shared/types";
 import { ApiError, newRequestId } from "./api";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
@@ -46,6 +46,7 @@ export interface DrawerEls {
   voiceText: HTMLElement;
   voiceStatus: HTMLElement;
   noteSave: HTMLButtonElement;
+  noteAttachmentHint?: HTMLElement | null;
   noteClear: HTMLButtonElement;
   send: HTMLButtonElement;
   close: HTMLButtonElement;
@@ -74,6 +75,7 @@ export function drawerElements(): DrawerEls {
     voiceText: $("voiceBtnText"),
     voiceStatus: $("voiceStatus"),
     noteSave: $("noteSave") as HTMLButtonElement,
+    noteAttachmentHint: document.getElementById("noteAttachmentHint"),
     noteClear: $("noteClear") as HTMLButtonElement,
     send: $("commentSend") as HTMLButtonElement,
     close: $("drawerClose") as HTMLButtonElement,
@@ -110,6 +112,7 @@ export interface DrawerSubmit {
   text: string;
   chips: string[];
   attachmentIds?: string[];
+  attachments?: ChatAttachment[];
 }
 
 /** The per-card slice of CardUi the drawer reads and writes (saved memo + unsaved draft). */
@@ -117,6 +120,8 @@ export interface DrawerCardState {
   note: string;
   draftNote?: string;
   draftChips?: string[];
+  /** Previously saved attachments (restored into the staging strip when editing a per-question comment). */
+  attachments?: ChatAttachment[];
 }
 
 export class VoiceDrawer {
@@ -138,6 +143,7 @@ export class VoiceDrawer {
   private submitting = false;
   /** Called whenever the drawer hides (close, send, memo save, 消す). */
   onHidden: (() => void) | null = null;
+  onComposing?: (active: boolean) => void;
 
   constructor(
     private els: DrawerEls,
@@ -233,7 +239,7 @@ export class VoiceDrawer {
   }
 
   private canAttach(): boolean {
-    return this.isOpen && !this.answerMode && this.status === "live" && !this.submitting && !!this.els.attachInput;
+    return this.isOpen && this.status === "live" && !this.submitting && !!this.els.attachInput;
   }
 
   private setAttachStatus(message: string): void {
@@ -251,6 +257,7 @@ export class VoiceDrawer {
   private bindAttachments(): void {
     const input = this.els.attachInput;
     if (!input) return;
+    input.accept = CHAT_ATTACH_ACCEPT;
 
     const releaseAttachFocus = () => {
       if (typeof input.blur === "function") input.blur();
@@ -335,10 +342,14 @@ export class VoiceDrawer {
     });
   }
 
-  private readyAttachmentIds(): string[] {
+  private readyAttachments(): ChatAttachment[] {
     return this.staged
       .filter((item): item is StagedAttachment & { attachment: NonNullable<StagedAttachment["attachment"]> } => item.status === "ready" && !!item.attachment)
-      .map((item) => item.attachment.id);
+      .map((item) => item.attachment);
+  }
+
+  private readyAttachmentIds(): string[] {
+    return this.readyAttachments().map((a) => a.id);
   }
 
   private isUploadingAttachments(): boolean {
@@ -367,21 +378,22 @@ export class VoiceDrawer {
   }
 
   private renderAttachments(): void {
+    const { noteSave, noteAttachmentHint } = this.els;
+    const showHint = !this.answerMode && this.staged.length > 0;
+    noteSave.disabled = !this.canSaveNote();
+    noteSave.setAttribute("aria-disabled", String(noteSave.disabled));
+    if (noteAttachmentHint) {
+      noteAttachmentHint.hidden = !showHint;
+      const hint = showHint ? t("drawer.noteAttachmentHint") : "";
+      if (noteAttachmentHint.textContent !== hint) noteAttachmentHint.textContent = hint;
+      if (showHint) noteSave.setAttribute("aria-describedby", noteAttachmentHint.id);
+      else noteSave.removeAttribute("aria-describedby");
+    }
     const btn = this.els.attachBtn;
     const input = this.els.attachInput;
     const staging = this.els.staging;
     if (!btn || !input || !staging) return;
-    const inAnswerMode = !!this.answerMode;
-    btn.hidden = inAnswerMode;
-    if (inAnswerMode) {
-      input.disabled = true;
-      btn.dataset.disabled = "true";
-      btn.setAttribute("aria-disabled", "true");
-      staging.hidden = true;
-      staging.replaceChildren();
-      this.setAttachStatus("");
-      return;
-    }
+    btn.hidden = false;
     const disabled = this.status !== "live" || this.submitting || this.staged.length >= CHAT_ATTACH_MAX_COUNT;
     input.disabled = disabled;
     input.setAttribute("aria-label", t("chat.attach"));
@@ -448,7 +460,7 @@ export class VoiceDrawer {
           slot.name = uploaded.name;
           slot.size = uploaded.size;
           slot.status = "ready";
-          if (!slot.previewUrl && uploaded.kind === "image") {
+          if (!slot.previewUrl && isRasterImageAttachment(uploaded)) {
             slot.previewUrl = uploaded.url ?? `/api/comment/attachment/${uploaded.id}`;
           }
           this.renderAttachments();
@@ -519,7 +531,6 @@ export class VoiceDrawer {
     if (!this.snap) return;
     this.status = status;
     this.renderTarget();
-    this.els.noteSave.disabled = status !== "live";
     this.renderAttachments();
     this.refreshSend();
   }
@@ -715,12 +726,22 @@ export class VoiceDrawer {
     this.clearAttachments();
     const st: DrawerCardState = typeof state === "string" ? { note: state } : state;
     this.cardState = typeof state === "string" ? null : state;
+    if (st.attachments?.length) {
+      this.staged = st.attachments.slice(0, CHAT_ATTACH_MAX_COUNT).map((att) => ({
+        localId: newRequestId(),
+        name: att.name,
+        size: att.size,
+        kind: att.kind,
+        status: "ready" as const,
+        attachment: { ...att },
+        previewUrl: isRasterImageAttachment(att) ? (att.url ?? `/api/comment/attachment/${att.id}`) : undefined,
+      }));
+    }
     const valid = this.allLabels();
     this.selected = new Set((st.draftChips ?? []).filter((c) => valid.includes(c)));
     this.renderChips();
     this.els.input.value = st.draftNote ?? st.note;
     this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
-    this.els.noteSave.disabled = !card;
     this.applyMode();
     this.renderTarget();
     this.speech.refreshIdle();
@@ -742,6 +763,7 @@ export class VoiceDrawer {
     this.speech.stop();
     this.els.backdrop.hidden = true;
     document.body.classList.remove("sheet-open");
+    this.onComposing?.(false);
     this.onHidden?.();
   }
 
@@ -751,8 +773,12 @@ export class VoiceDrawer {
     delete this.cardState.draftChips;
   }
 
+  private canSaveNote(): boolean {
+    return !!this.snap && this.status === "live" && !this.answerMode && !this.submitting && !this.staged.length;
+  }
+
   private saveNote(): void {
-    if (this.status !== "live") return;
+    if (!this.canSaveNote()) return;
     const text = mergeNote(this.selectedChips(), this.els.input.value);
     this.clearAttachments();
     this.clearDraft();
@@ -805,9 +831,10 @@ export class VoiceDrawer {
   }
 
   private refreshSend(): void {
-    const uploading = !this.answerMode && this.isUploadingAttachments();
-    const readyCount = this.answerMode ? 0 : this.readyAttachmentIds().length;
+    const uploading = this.isUploadingAttachments();
+    const readyCount = this.readyAttachmentIds().length;
     const empty = !this.els.input.value.trim() && this.selected.size === 0 && readyCount === 0;
+    if (this.isOpen) this.onComposing?.(!empty || uploading || this.mode === "answer");
     const blocked = empty || uploading || this.submitting || this.status !== "live";
     this.els.send.disabled = blocked;
     this.els.send.setAttribute("aria-disabled", String(blocked));
@@ -826,8 +853,9 @@ export class VoiceDrawer {
     if (this.submitting) return;
     const text = this.els.input.value.trim();
     const chips = this.selectedChips();
-    const attachmentIds = this.answerMode ? [] : this.readyAttachmentIds();
-    if (!this.answerMode && this.isUploadingAttachments()) return;
+    const attachments = this.readyAttachments();
+    const attachmentIds = attachments.map((a) => a.id);
+    if (this.isUploadingAttachments()) return;
     if (!text && chips.length === 0 && attachmentIds.length === 0) return;
     if (this.status !== "live") {
       // Re-assert the block (and the notice) even if something re-enabled the button.
@@ -838,7 +866,8 @@ export class VoiceDrawer {
     this.renderAttachments();
     this.refreshSend();
     // The owner's words leave the drawer only once the bound target accepted them.
-    const payload: DrawerSubmit = attachmentIds.length > 0 ? { text, chips, attachmentIds } : { text, chips };
+    const payload: DrawerSubmit =
+      attachmentIds.length > 0 ? { text, chips, attachmentIds, attachments } : { text, chips };
     if (this.onSubmit(payload) === false) {
       this.submitting = false;
       this.renderAttachments();

@@ -5,6 +5,7 @@
 import { isValidBotName } from "../../shared/bot-name";
 import { normalizeAgentKey } from "../../shared/rail-prefs";
 import type { HistoryKind, HistoryRecord, HistorySource, MediaAsset } from "../../shared/types";
+import { historyHandling } from "../action-copy";
 import { receiptView } from "../codex-receipt";
 import { fetchHistory } from "../api";
 import { avatarImg, resolveAgentDisplayName } from "../avatars";
@@ -14,7 +15,7 @@ import { createAskIdCopyButton, extractInboxAskId } from "../clipboard";
 import { $ } from "../dom";
 import { icon } from "../icons";
 import { renderHistoryMedia } from "../history-media";
-import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
+import { closeHistoryDetail, closeHistoryTextPreview, initHistoryDetailControls, localizeHistorySummary, openHistoryDetail, refreshHistoryDetailLocale } from "../history-detail";
 export { closeHistoryTextPreview };
 import { hideSheet, onSheetHidden, registerSheet, showSheet } from "./base";
 import { SHEET_PULL_END_EVENT } from "./mobile";
@@ -98,7 +99,15 @@ export function historyRow(
   const kind = document.createElement("span");
   kind.className = "hist-kind";
   kind.textContent = t(KIND_KEY[r.kind]);
-  sum.append(kind, document.createTextNode(` ${r.summary}`));
+  sum.append(kind);
+  if (r.actionOutcome || r.handling === "record_only") {
+    const pill = document.createElement("span");
+    pill.className = "hist-handling";
+    pill.setAttribute("data-testid", "history-handling-pill");
+    pill.textContent = historyHandling(r);
+    sum.append(" ", pill);
+  }
+  sum.append(document.createTextNode(` ${localizeHistorySummary(r.summary)}`));
 
   main.append(head, title, sum);
   if (r.codexReceipt) main.append(receiptView(r.codexReceipt));
@@ -308,7 +317,7 @@ function showResults(): void {
   const list = $("historyList");
   const scoped = filterHistory(historyItems, "", historyBotFilter);
   const matches = filterHistory(scoped, ($("historySearch") as HTMLInputElement).value);
-  $("historyCount").textContent = t("history.count", { n: matches.length });
+  $("historyCount").textContent = t(matches.length === 1 ? "history.countOne" : "history.count", { n: matches.length });
   $("historyCount").hidden = !historyItems.length;
   $("historySearch").parentElement!.hidden = !scoped.length;
   if (matches.length) {
@@ -431,16 +440,29 @@ export interface HistorySheetOptions {
  */
 function openSheetMedia(agent: string, assets: MediaAsset[], startIndex: number): void {
   if (!sheetOpenMedia || !historyBackdrop || !assets.length) return;
-  const scrollers = [document.getElementById("historyDetailBody"), document.getElementById("historyList")?.parentElement ?? null].filter(
-    (el): el is HTMLElement => el !== null,
-  );
+  const settingsBackdropEl = document.getElementById("settingsBackdrop");
+  const settingsWasOpen = !!settingsBackdropEl && !settingsBackdropEl.hidden;
+  const settingsBody = settingsWasOpen ? settingsBackdropEl.querySelector<HTMLElement>(".st-body") : null;
+  const scrollers = [
+    document.getElementById("historyDetailBody"),
+    document.getElementById("historyList")?.parentElement ?? null,
+    settingsBody,
+  ].filter((el): el is HTMLElement => el !== null);
   const saved = scrollers.map((el) => el.scrollTop);
   const backdrop = historyBackdrop;
   backdrop.hidden = true;
   document.body.classList.remove("sheet-open");
+  if (settingsWasOpen && settingsBackdropEl) {
+    settingsBackdropEl.hidden = true;
+    document.body.classList.remove("settings-open");
+  }
   sheetOpenMedia(agent, assets, startIndex, () => {
-    backdrop.hidden = false;
     document.body.classList.add("sheet-open");
+    if (settingsWasOpen && settingsBackdropEl) {
+      document.body.classList.add("settings-open");
+      settingsBackdropEl.hidden = false;
+    }
+    backdrop.hidden = false;
     scrollers.forEach((el, i) => (el.scrollTop = saved[i] ?? 0));
   });
 }

@@ -3,13 +3,16 @@
 // Interactive controls use <button data-tap data-act=…>; main.ts routes taps through the
 // gesture tracker so a swipe starting on a card control still swipes cleanly.
 
+import { isRasterImageAttachment, type ChatAttachment } from "../shared/agent-chat";
 import { COMPARE_KEYS, type AnswerPick, type Card, type ChoiceMap, type ChoiceOption, type CompareFields, type Direction, type PlainOption } from "../shared/types";
-import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsHold, replyOptionsOf } from "../shared/answer";
+import { choiceForPick, isCommentPick, isMultiPick, multiChoice, multiSetOf, needsAnswerHold, needsHold, replyOptionsOf } from "../shared/answer";
 import { extractCardUrls, parseLinkSegments, sanitizeHttpUrl } from "../shared/links";
+import { extBadgeLabel, isServerAttachmentUrl } from "./chat-attachments";
 import { icon, sourceIcon, directionIcon } from "./icons";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { setHeading, typesetCard } from "./typography";
 import { createAskIdCopyButton, extractInboxAskId } from "./clipboard";
+import { actionCopy } from "./action-copy";
 import { getLocale, t } from "./i18n";
 import { renderCardMedia } from "./media-card";
 import { classifyDiffLine, formatCountdown, remainingParts } from "./feature-utils";
@@ -19,6 +22,7 @@ import { disconnectHorizontalEdgeFades, watchHorizontalEdgeFade } from "./scroll
 /** Per-card UI state: sequence step, answers so far, selected option per step, and ひとこと. */
 export interface CardUi {
   showFullExplanation?: boolean;
+  composingReply?: boolean;
   step: number;
   picks: Array<AnswerPick | undefined>;
   selected: Array<AnswerPick | undefined>;
@@ -32,6 +36,7 @@ export interface CardUi {
   codeOpen?: Record<number, boolean>;
   termsOpen?: boolean;
   evidenceOpen?: boolean;
+  liteExpanded?: boolean;
   /** Ask event id the step / picks / selections belong to (a newer ask on the same card resets them). */
   askEventId?: string;
   /**
@@ -39,6 +44,8 @@ export interface CardUi {
    * draftNote / draftChips the unsaved words (same lifetime rules as the card's comment draft).
    */
   answerDrafts?: Array<AnswerDraft | undefined>;
+  /** Saved attachment metadata per question step for 「コメントで答える」 preview & edit restore. */
+  answerAttachments?: Array<ChatAttachment[] | undefined>;
   /**
    * Multi-select mode per step: true = on (owner opt-in), false = the owner switched a hint default
    * off, undefined = the question's own default (multi "ask" / "hint" = on).
@@ -55,6 +62,7 @@ export interface AnswerDraft {
   note: string;
   draftNote?: string;
   draftChips?: string[];
+  attachments?: ChatAttachment[];
 }
 
 /**
@@ -72,8 +80,10 @@ export function reconcileAskRound(ui: CardUi, card: Pick<Card, "eventId">): bool
   ui.selected = [];
   ui.armedMore = null;
   ui.answerDrafts = [];
+  ui.answerAttachments = [];
   ui.termsOpen = undefined;
   ui.evidenceOpen = false;
+  ui.liteExpanded = false;
   ui.codeOpen = {};
   ui.multiOn = [];
   ui.checked = [];
@@ -254,6 +264,7 @@ export function syncStepPick(card: Card, ui: CardUi, step: number): void {
   const pick = multiPickOf(card, ui, step);
   ui.picks[step] = pick ?? undefined;
   ui.selected[step] = pick ?? undefined;
+  if (ui.answerAttachments) ui.answerAttachments[step] = undefined;
   ui.picks.length = card.questions.length;
 }
 
@@ -318,29 +329,25 @@ export function selectedOptionFor(card: Card, ui: CardUi): OptionItem | null {
 
 export type ConfirmMode = "next" | "review-hold" | "direct-hold" | "tap" | "multi-empty";
 
+/** Preview and submission must check the same individual choices, including earlier multi picks. */
+export function answerHoldState(card: Card, picks: readonly AnswerPick[], note: string) {
+  const handoff = !!note.trim() || picks.length > 1 || picks.some(p => isMultiPick(p) && p.options.length !== 1);
+  const hardPicks = picks.filter(p => (isMultiPick(p) ? multiSetOf(card, p) ?? [] : [choiceForPick(card, p)])
+    .some(c => needsAnswerHold(c, handoff)));
+  return { required: hardPicks.length > 0, earlier: hardPicks.some(p => p !== picks.at(-1)) };
+}
+
 /** Determines how the primary confirm trigger behaves for the active card/step. */
 export function confirmModeFor(card: Card, ui: CardUi): ConfirmMode {
-  if (selectedCommentPick(card, ui)) {
-    if (ui.step < card.questions.length - 1) return "next";
-    const earlierHard = ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    return earlierHard ? "review-hold" : "tap";
-  }
-  if (multiActive(card, ui, ui.step)) {
-    const set = checkedChoices(card, ui, ui.step);
-    if (!set.length) return "multi-empty";
-    if (isSequence(card) && ui.step < card.questions.length - 1) return "next";
-    const earlierHard = isSequence(card) && ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    // A checked irreversible option is listed with the whole set on the 押さえて確定 sheet.
-    return earlierHard || set.some(needsHold) ? "review-hold" : "tap";
-  }
-  const sel = selectedOptionFor(card, ui);
-  if (!sel) return "tap";
-  if (isSequence(card)) {
-    if (ui.step < card.questions.length - 1) return "next";
-    const earlierHard = ui.picks.slice(0, ui.step).some((p) => !!p && needsHold(choiceForPick(card, p)));
-    if (earlierHard) return "review-hold";
-  }
-  return needsHold(sel.choice) ? "direct-hold" : "tap";
+  const comment = selectedCommentPick(card, ui);
+  const multi = !comment && multiActive(card, ui, ui.step);
+  const pick = comment ?? (multi ? multiPickOf(card, ui, ui.step) : selectedOptionFor(card, ui)?.pick);
+  if (!pick) return multi ? "multi-empty" : "tap";
+  if (ui.step < card.questions.length - 1) return "next";
+  const prior = ui.picks.slice(0, ui.step).filter((p): p is AnswerPick => !!p);
+  const hold = answerHoldState(card, [...prior, pick], ui.note);
+  if (!hold.required) return "tap";
+  return multi || hold.earlier ? "review-hold" : "direct-hold";
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -867,7 +874,77 @@ function whyNote(c: ChoiceOption): HTMLElement | null {
   return row;
 }
 
-function optionHead(item: OptionItem, selected: boolean): HTMLElement {
+/** Legacy wake hints on Orca still use the normal handoff. */
+function isRecordOnlyCard(card: Card): boolean {
+  return card.id.startsWith("inbox:");
+}
+
+function optionWakeBadge(card: Card, ui: CardUi, c: ChoiceOption): HTMLElement | null {
+  if (!previewAllowed(card, ui)) return null;
+  if (!c.action && (!isRecordOnlyCard(card) || c.wake !== "none")) return null;
+  const badge = el("span", "opt-wake", c.action ? actionCopy(c.action.id).badge :
+    t(c.onSelect === "done" ? "card.wakeDone" : "card.wakeRecordOnly"));
+  badge.setAttribute("data-testid", "opt-wake-badge");
+  return badge;
+}
+
+function previewAllowed(card: Card, ui: CardUi): boolean {
+  if (ui.note.trim() || ui.composingReply || multiActive(card, ui, ui.step) || selectedCommentPick(card, ui)) return false;
+  if (!isSequence(card)) return true;
+  // The active selection can already have replaced its saved comment without advancing the step.
+  const otherPicks = ui.picks.filter((_, i) => i !== ui.step);
+  if (otherPicks.some(p => isCommentPick(p) || (isMultiPick(p) && p.options.length !== 1))) return false;
+  const sets = card.questions.map((_, index) => replyOptionsOf(card, index));
+  if (!sets.some(set => set.some(c => c.action))) return true;
+  return sets.every(set => set.some(c => c.action) && set.every(c => !c.action || c.action.id === "record_only")) &&
+    otherPicks.every(p => !p || choiceForPick(card, p)?.action?.id === "record_only");
+}
+
+/**
+ * Preview of whether confirming right now settles as record-only ("done" | "only") or wakes the agent (null).
+ * Mirrors the server safety guard: any owner note, any free-comment answer, or any non-wake:none choice reverts to null.
+ */
+function recordOnlyConfirmPreview(card: Card, ui: CardUi): "done" | "only" | null {
+  if (!isRecordOnlyCard(card) || !previewAllowed(card, ui)) return null;
+  const chosen: ChoiceOption[] = [];
+  if (isSequence(card)) {
+    for (let s = 0; s < card.questions.length; s++) {
+      if (s === ui.step) continue;
+      const pick = ui.picks[s];
+      if (!pick || isCommentPick(pick)) return null;
+      if (isMultiPick(pick)) {
+        const opts = replyOptionsOf(card, s);
+        for (const idx of pick.options) {
+          const found = opts.find((o) => o.replyIndex === idx);
+          if (!found) return null;
+          chosen.push(found);
+        }
+      } else {
+        const c = choiceForPick(card, pick);
+        if (!c) return null;
+        chosen.push(c);
+      }
+    }
+  }
+  if (multiActive(card, ui, ui.step)) {
+    const idxs = checkedOf(card, ui, ui.step);
+    if (!idxs.length) return null;
+    const opts = replyOptionsOf(card, ui.step);
+    for (const idx of idxs) {
+      const found = opts.find((o) => o.replyIndex === idx);
+      if (!found) return null;
+      chosen.push(found);
+    }
+  } else {
+    const sel = selectedOptionFor(card, ui);
+    if (!sel) return null;
+    chosen.push(sel.choice);
+  }
+  if (chosen.length === 0 || !chosen.every((c) => c.wake === "none")) return null;
+  return chosen.every((c) => c.onSelect === "done") ? "done" : "only";
+}
+
+function optionHead(card: Card, ui: CardUi, item: OptionItem, selected: boolean): HTMLElement {
   const c = item.choice;
   const head = el("div", "opt-head");
   const left = el("div", "opt-head-l");
@@ -883,6 +960,8 @@ function optionHead(item: OptionItem, selected: boolean): HTMLElement {
   }
   const right = el("div", "opt-head-r");
   if (c.recommended) right.appendChild(el("span", "opt-rec", t("card.recommended")));
+  const wakeBadge = optionWakeBadge(card, ui, c);
+  if (wakeBadge) right.appendChild(wakeBadge);
   const rev = reversibleText(c.plain);
   if (rev) {
     const isNo = c.plain!.reversible === "no";
@@ -972,8 +1051,28 @@ function appendImpact(btn: HTMLElement, c: ChoiceOption, tabled: boolean): void 
   btn.setAttribute("aria-label", btn.getAttribute("aria-label") + " " + impact);
 }
 
+/** Lite keeps the reason on every irreversible row, even before a selection. */
+function appendOptionDetails(btn: HTMLElement, choice: ChoiceOption, tabled: boolean, active: boolean, lite: boolean): void {
+  if (active || lite) {
+    const lines = plainLines(choice, tabled);
+    if (lines.length) {
+      const details = el("div", "opt-details");
+      details.append(...lines);
+      btn.appendChild(details);
+    }
+    const why = whyNote(choice);
+    if (why) {
+      btn.appendChild(why);
+      if (lite) btn.setAttribute("aria-label", btn.getAttribute("aria-label") + " " + why.textContent);
+    }
+  } else {
+    const summary = compactSummaryText(choice, tabled);
+    if (summary) btn.appendChild(el("p", "opt-compact", summary));
+  }
+}
+
 /** Multi-select rows: check boxes (no swipe arrows), any number checked, the focused row shows its details. */
-function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
+function multiOptionList(card: Card, ui: CardUi, compact: boolean, lite: boolean): HTMLElement {
   const rows = multiRowsOf(card, ui.step);
   const checked = new Set(checkedOf(card, ui, ui.step));
   const focus = ui.focus?.[ui.step];
@@ -1015,6 +1114,8 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     }
     const right = el("div", "opt-head-r");
     if (showRec) right.appendChild(el("span", "opt-rec", t("card.recommended")));
+    const wakeBadge = optionWakeBadge(card, ui, c);
+    if (wakeBadge) right.appendChild(wakeBadge);
     const rev = reversibleText(c.plain);
     if (rev) {
       const isNo = c.plain!.reversible === "no";
@@ -1033,21 +1134,9 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
     if (compare) {
       const box = btn.querySelector(".opt-check");
       if (box) btn.prepend(box);
-      appendImpact(btn, c, tabled);
+      if (!lite) appendImpact(btn, c, tabled);
     }
-    if (focused) {
-      const lines = plainLines(c, tabled);
-      if (lines.length) {
-        const details = el("div", "opt-details");
-        details.append(...lines);
-        btn.appendChild(details);
-      }
-      const why = whyNote(c);
-      if (why) btn.appendChild(why);
-    } else {
-      const summary = compactSummaryText(c, tabled);
-      if (summary) btn.appendChild(el("p", "opt-compact", summary));
-    }
+    appendOptionDetails(btn, c, tabled, focused, lite);
     li.appendChild(btn);
     ol.appendChild(li);
   });
@@ -1056,8 +1145,8 @@ function multiOptionList(card: Card, ui: CardUi, compact: boolean): HTMLElement 
 }
 
 /** Layer 2 for the question on screen: selectable option rows (arrow + mono index 01-04). */
-function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
-  if (multiActive(card, ui, ui.step)) return multiOptionList(card, ui, compact);
+function optionList(card: Card, ui: CardUi, compact: boolean, lite: boolean): HTMLElement {
+  if (multiActive(card, ui, ui.step)) return multiOptionList(card, ui, compact, lite);
   const items = listStepOptions(card, ui.step);
   const active = selectedOptionFor(card, ui);
   const ol = el("ol", `opts${compact ? " compact" : ""}`);
@@ -1083,12 +1172,12 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
     btn.setAttribute("aria-selected", String(selected));
     btn.setAttribute("data-testid", item.dir ? `opt-${item.dir}` : `opt-more-${item.moreIndex}`);
     btn.setAttribute("aria-label", `${item.num} ${item.choice.label}${item.choice.recommended ? ` (${t("card.recommended")})` : ""}${needsHold(item.choice) ? ` (${t("common.reversible.no")})` : ""}`);
-    btn.appendChild(optionHead(item, selected));
+    btn.appendChild(optionHead(card, ui, item, selected));
     if (item.dir) btn.setAttribute("aria-label", t("drag." + item.dir) + " " + btn.getAttribute("aria-label"));
     if (compare) {
       const key = btn.querySelector(".opt-ar, .opt-more");
       if (key) btn.prepend(key);
-      appendImpact(btn, item.choice, tabled);
+      if (!lite) appendImpact(btn, item.choice, tabled);
     }
 
     const copy = item.choice.replyIndex==null ? undefined : card.erabo?.options[item.choice.replyIndex];
@@ -1098,20 +1187,7 @@ function optionList(card: Card, ui: CardUi, compact: boolean): HTMLElement {
       btn.append(subtitle);
       btn.setAttribute("aria-label",btn.getAttribute("aria-label")+"　"+subtitle.textContent);
     }
-    if (selected) {
-      const lines = plainLines(item.choice, tabled);
-      if (lines.length) {
-        const details = el("div", "opt-details");
-        details.append(...lines);
-        btn.appendChild(details);
-      }
-      const why = whyNote(item.choice);
-      if (why) btn.appendChild(why);
-    } else {
-      const summary = compactSummaryText(item.choice, tabled);
-      if (summary) btn.appendChild(el("p", "opt-compact", summary));
-    }
-
+    appendOptionDetails(btn, item.choice, tabled, selected, lite);
     li.appendChild(btn);
     ol.appendChild(li);
   }
@@ -1140,10 +1216,60 @@ function commentIcon(): SVGSVGElement {
   return svg;
 }
 
+function attachOnlyLabel(n: number): string {
+  return t(n === 1 ? "card.answerCommentAttachOnlyOne" : "card.answerCommentAttachOnly", { n });
+}
+
 /** One line preview of a saved comment answer (whitespace collapsed). */
 export function commentPreview(text: string, max = 80): string {
   const one = text.replace(/\s+/g, " ").trim();
   return one.length <= max ? one : `${one.slice(0, max - 1)}…`;
+}
+
+/** Compact attachment preview strip for a saved per-question comment answer (card row & 原文 sheet). */
+function renderCommentAttachmentStrip(
+  atts: readonly ChatAttachment[],
+  fallbackCount: number,
+  cls: string,
+  testid: string,
+): HTMLElement | null {
+  const count = atts.length || fallbackCount;
+  if (count <= 0) return null;
+  const strip = el("div", cls);
+  strip.setAttribute("data-testid", testid);
+  if (atts.length > 0) {
+    // Budget visible items inside the compact card button strip (raster thumb = 1 slot, file chip = 2 slots, max 4 slots)
+    // so `+N` remains visible on 390px/412px mobile without horizontal scrolling inside a <button>.
+    let usedSlots = 0;
+    let shown = 0;
+    for (const att of atts) {
+      const url = att.url ?? `/api/comment/attachment/${att.id}`;
+      const isThumb = isRasterImageAttachment(att) && isServerAttachmentUrl(url);
+      const cost = isThumb ? 1 : 2;
+      if (shown > 0 && usedSlots + cost > 4) break;
+      usedSlots += cost;
+      shown++;
+      if (isThumb) {
+        const wrap = el("span", "oc-att-thumb");
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = att.name;
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.draggable = false;
+        wrap.appendChild(img);
+        strip.appendChild(wrap);
+      } else {
+        const chip = el("span", "oc-att-chip");
+        chip.append(el("span", "oc-att-ext", extBadgeLabel(att.name, att.kind)), el("span", "oc-att-name", att.name));
+        strip.appendChild(chip);
+      }
+    }
+    if (atts.length > shown) strip.appendChild(el("span", "oc-att-more", `+${atts.length - shown}`));
+  } else {
+    strip.appendChild(el("span", "oc-att-more", t("card.answerCommentAttachCount", { n: count })));
+  }
+  return strip;
 }
 
 /**
@@ -1153,6 +1279,8 @@ export function commentPreview(text: string, max = 80): string {
  */
 function answerCommentRow(card: Card, ui: CardUi): HTMLElement {
   const saved = commentAnswerOf(ui, ui.step);
+  const savedAtts = saved ? (ui.answerAttachments?.[ui.step] ?? []) : [];
+  const attCount = saved ? (saved.attachmentIds?.length ?? savedAtts.length) : 0;
   const selected = !!selectedCommentPick(card, ui);
   const li = el("li", "opt-item opt-item-comment");
   const btn = el("button", `opt opt-comment${saved ? " is-answered" : ""}${selected ? " is-selected" : ""}`);
@@ -1165,22 +1293,47 @@ function answerCommentRow(card: Card, ui: CardUi): HTMLElement {
   btn.setAttribute("data-testid", "opt-comment");
   btn.dataset.answered = String(!!saved);
   const step = ui.step + 1;
-  btn.setAttribute("aria-label", saved ? t("card.answerCommentEditAria", { step, text: commentPreview(saved.comment, 120) }) : t("card.answerCommentAria", { step }));
+  const previewText = saved
+    ? saved.comment.trim()
+      ? commentPreview(saved.comment, 120) + (attCount > 0 ? ` (${t("card.answerCommentAttachCount", { n: attCount })})` : "")
+      : attachOnlyLabel(attCount)
+    : "";
+  btn.setAttribute("aria-label", saved ? t("card.answerCommentEditAria", { step, text: previewText }) : t("card.answerCommentAria", { step }));
   const head = el("div", "opt-head");
   const left = el("div", "opt-head-l");
   left.append(commentIcon(), el("span", "opt-label oc-label", t("card.answerComment")));
+  const hasText = Boolean(saved?.comment.trim());
   const right = el("div", "opt-head-r");
   if (saved) {
-    const badge = el("span", "oc-badge", t("card.answerCommentDone"));
-    badge.setAttribute("data-testid", "opt-comment-badge");
-    right.append(badge, el("span", "oc-edit", t("card.answerCommentEdit")));
+    if (!hasText && attCount > 0) {
+      const attBadge = el("span", "oc-badge oc-att-badge", t("card.answerCommentAttachDoneCount", { n: attCount }));
+      attBadge.setAttribute("data-testid", "opt-comment-attach-badge");
+      right.append(attBadge, el("span", "oc-edit", t("card.answerCommentEdit")));
+    } else {
+      if (attCount > 0) {
+        const attBadge = el("span", "oc-badge oc-att-badge", t("card.answerCommentAttachCount", { n: attCount }));
+        attBadge.setAttribute("data-testid", "opt-comment-attach-badge");
+        right.appendChild(attBadge);
+      }
+      const badge = el("span", "oc-badge", t("card.answerCommentDone"));
+      badge.setAttribute("data-testid", "opt-comment-badge");
+      right.append(badge, el("span", "oc-edit", t("card.answerCommentEdit")));
+    }
   }
   head.append(left, right);
   btn.appendChild(head);
   if (saved) {
-    const pv = el("p", "oc-preview", commentPreview(saved.comment));
-    pv.setAttribute("data-testid", "opt-comment-preview");
-    btn.appendChild(pv);
+    if (hasText) {
+      const pv = el("p", "oc-preview", commentPreview(saved.comment));
+      pv.setAttribute("data-testid", "opt-comment-preview");
+      btn.appendChild(pv);
+    } else if (savedAtts.length === 0 && attCount > 0) {
+      const pv = el("p", "oc-preview", attachOnlyLabel(attCount));
+      pv.setAttribute("data-testid", "opt-comment-preview");
+      btn.appendChild(pv);
+    }
+    const attStrip = renderCommentAttachmentStrip(savedAtts, attCount, "oc-att-strip", "opt-comment-attachments");
+    if (attStrip) btn.appendChild(attStrip);
   } else {
     btn.appendChild(el("p", "opt-compact oc-hint", t("card.answerCommentHint")));
   }
@@ -1292,11 +1445,23 @@ function sequenceBar(card: Card, ui: CardUi): HTMLElement {
   for (let i = 0; i < ui.step; i++) {
     const pick = ui.picks[i];
     if (isCommentPick(pick)) {
-      // Answered in the owner's own words: a compact badge + one-line preview.
+      // Answered in the owner's own words (and/or attachments): a compact badge + one-line preview.
+      const attCount = pick.attachmentIds?.length ?? ui.answerAttachments?.[i]?.length ?? 0;
+      const hasText = Boolean(pick.comment.trim());
       const done = el("p", "seq-done is-comment");
       done.setAttribute("data-testid", `seq-done-${i}`);
       done.dataset.via = "comment";
-      done.append(el("span", "sd-num", `${i + 1}.`), el("span", "sd-badge", t("card.seqDoneComment")), el("span", "sd-text", commentPreview(pick.comment, 60)));
+      if (!hasText && attCount > 0) {
+        done.append(
+          el("span", "sd-num", `${i + 1}.`),
+          el("span", "sd-badge sd-att", t("card.answerCommentAttachDone")),
+          el("span", "sd-text", attachOnlyLabel(attCount)),
+        );
+      } else {
+        done.append(el("span", "sd-num", `${i + 1}.`), el("span", "sd-badge", t("card.seqDoneComment")));
+        if (attCount > 0) done.appendChild(el("span", "sd-badge sd-att", t("card.answerCommentAttachCount", { n: attCount })));
+        done.appendChild(el("span", "sd-text", commentPreview(pick.comment, 60)));
+      }
       wrap.appendChild(done);
       continue;
     }
@@ -1352,22 +1517,30 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   const n = multi ? checkedOf(card, ui, ui.step).length : 0;
   const rec = multi ? multiRowsOf(card, ui.step).find((c) => multiShowsRecommended(card, ui.step, c))?.label : undefined;
   const empty = card.erabo?.requireExplicit && !selectedOptionFor(card,ui);
-  const label = empty ? t("erabo.pick") :
+  const recordPreview = !empty && mode === "tap" && !hard ? recordOnlyConfirmPreview(card, ui) : null;
+  const action = !empty && (mode === "tap" || hard) && previewAllowed(card, ui)
+    ? selectedOptionFor(card, ui)?.choice.action : undefined;
+  const copy = action ? actionCopy(action.id) : undefined;
+  const label = copy ? (hard ? copy.hold ?? t("card.confirmHold") : copy.confirm) : empty ? t("erabo.pick") :
     mode === "multi-empty"
       ? rec && Array.from(rec).length <= 10
         ? t("card.confirmMultiEmptyRec", { label: rec })
         : t("card.confirmMultiEmpty")
       : multi && mode === "next"
         ? t("card.confirmMultiNext", { n })
-        : multi && mode === "tap"
-          ? t("card.confirmMulti", { n })
-          : mode === "next"
-            ? t("card.confirmNext")
-            : mode === "review-hold"
-              ? t("card.confirmReview")
-              : hard
-                ? t("card.confirmHold")
-                : t("card.confirmChoice");
+        : recordPreview === "done"
+          ? t("card.confirmRecordDone")
+          : recordPreview === "only"
+            ? t("card.confirmRecordOnly")
+            : multi && mode === "tap"
+              ? t("card.confirmMulti", { n })
+              : mode === "next"
+                ? t("card.confirmNext")
+                : mode === "review-hold"
+                  ? t("card.confirmReview")
+                  : hard
+                    ? t("card.confirmHold")
+                    : t("card.confirmChoice");
   const hintText = mode === "multi-empty" ? "SELECT" : mode === "next" ? "NEXT" : mode === "review-hold" ? "REVIEW" : hard ? "0.65s" : "TAP";
 
   const btn = el("button", "card-confirm-bar");
@@ -1377,7 +1550,7 @@ function inCardConfirmBar(card: Card, ui: CardUi): HTMLButtonElement {
   btn.dataset.confirmMode = mode;
   if (empty) btn.disabled = true;
   btn.setAttribute("data-testid", "card-confirm-btn");
-  btn.setAttribute("aria-label", hard ? t("card.holdAria") : label);
+  btn.setAttribute("aria-label", hard && !copy?.hold ? t("card.holdAria") : label);
   // 0 checked: still focusable and announced (never `disabled`); a press only explains what to do.
   if (mode === "multi-empty") btn.setAttribute("aria-disabled", "true");
 
@@ -1591,6 +1764,7 @@ export function renderCardContent(
     scroll.appendChild(mediaBlock);
   }
 
+  const lite = document.documentElement?.dataset?.lite === "true";
   const overview = layerOne(card, false, ui);
   scroll.appendChild(overview);
   (card.layers.codeBlocks ?? []).forEach((block, idx) => {
@@ -1625,10 +1799,31 @@ export function renderCardContent(
   }
   scroll.appendChild(tools);
   if (card.erabo?.options.some(item=>item.summary!==item.source)) scroll.append(explanationMode(card,ui));
-  const choices = optionList(card, ui, compact);
+  const choices = optionList(card, ui, compact, lite);
   if (card.erabo) choices.classList.add("erabo-choices");
   if (card.erabo?.questionId === "owner-decision") choices.classList.add("desk-choices");
   scroll.appendChild(choices);
+
+  // Fold only supporting copy. The risk band, deadline, locks, reasons and
+  // confirm control stay outside this list, including during a card handoff.
+  if (lite) {
+    // An explicit-choice brief can use reassurance for its risk note.
+    const context = card.erabo?.requireExplicit ? ".l1-row.stopped" : ".l1-row";
+    const details = scroll.querySelectorAll(context + ", .card-links, .cmp, .opt-details, .erabo-copy, .erabo-mode");
+    if (details.length) {
+      const expanded = !!ui.liteExpanded;
+      const label = t(expanded ? "card.hideDetails" : "card.showDetails");
+      const toggle = tapButton("lite-details", "lite-details", label, label, "lite-details");
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.appendChild(icon("down"));
+      const first = overview.querySelector(context + ", .context-bar, .l1-terms");
+      overview.insertBefore(toggle, first);
+      if (!expanded) {
+        for (const detail of details) detail.remove();
+        overview.querySelector(".context-bar:empty")?.remove();
+      }
+    }
+  }
   // Compact review mode keeps the consequence of a selection next to the
   // confirm key. No answer is generated when evidence is opened or closed.
   if (document.documentElement?.hasAttribute?.("data-design") && !compact && !isSequence(card) && !multiActive(card, ui, ui.step)) {
@@ -1639,7 +1834,7 @@ export function renderCardContent(
     extra.id = "askEvidence";
     const kinds: string[] = [];
     if (card.layers.terms.length) kinds.push(t("card.terms") + " " + card.layers.terms.length);
-    const small = typeof matchMedia === "function" && matchMedia("(max-height: 650px) and (max-width: 899px)").matches;
+    const small = !lite && typeof matchMedia === "function" && matchMedia("(max-height: 650px) and (max-width: 899px)").matches;
     if (small && overview.querySelector(".l1-row")) kinds.push(t("detail.context"));
     const name = kinds.join(getLocale() === "ja" ? "・" : " · ") || t("detail.context");
     const disclosure = tapButton("evidence", "evidence-toggle", name, name, "evidence-toggle");
@@ -1696,8 +1891,9 @@ export function renderCardContent(
   if (briefing) {
     const question = el("div", "split-question");
     const response = el("div", "split-response");
-    question.append(...briefing);
-    if (mediaBlock) question.append(mediaBlock);
+    // Lite may have removed supporting content since we collected the briefing.
+    question.append(...briefing.filter(node => node.parentElement === scroll));
+    if (mediaBlock?.parentElement === question) question.append(mediaBlock);
     response.append(...scroll.children);
     scroll.append(question, response);
   }
@@ -1715,7 +1911,7 @@ export interface SourceSelection {
 }
 
 export function sourceState(card: Card, ui: CardUi): string {
-  return JSON.stringify([ui.step, multiActive(card, ui, ui.step), ui.selected[ui.step], ui.checked?.[ui.step]]);
+  return JSON.stringify([ui.step, multiActive(card, ui, ui.step), ui.selected[ui.step], ui.checked?.[ui.step], ui.picks]);
 }
 
 /**
@@ -1833,6 +2029,30 @@ export function renderOriginal(body: HTMLElement, card: Card, controls?: SourceS
       ul.appendChild(li);
     });
     s2.appendChild(ul);
+    const savedComment = ui ? commentAnswerOf(ui, qi) : null;
+    if (savedComment) {
+      const savedAtts = ui?.answerAttachments?.[qi] ?? [];
+      const attCount = savedComment.attachmentIds?.length ?? savedAtts.length;
+      const hasText = Boolean(savedComment.comment.trim());
+      const box = el("div", "or-comment-answer");
+      box.setAttribute("data-testid", `orig-comment-answer-${qi}`);
+      const head = el("div", "or-ca-head");
+      if (!hasText && attCount > 0) {
+        head.appendChild(el("span", "or-ca-badge", t("card.answerCommentAttachDoneCount", { n: attCount })));
+      } else {
+        head.appendChild(el("span", "or-ca-badge", t("card.answerCommentDone")));
+        if (attCount > 0) head.appendChild(el("span", "or-ca-badge", t("card.answerCommentAttachCount", { n: attCount })));
+      }
+      box.appendChild(head);
+      if (hasText) {
+        box.appendChild(el("p", "or-ca-text", savedComment.comment.trim()));
+      } else if (savedAtts.length === 0 && attCount > 0) {
+        box.appendChild(el("p", "or-ca-text", attachOnlyLabel(attCount)));
+      }
+      const strip = renderCommentAttachmentStrip(savedAtts, attCount, "oc-att-strip or-ca-atts", `orig-comment-attachments-${qi}`);
+      if (strip) box.appendChild(strip);
+      s2.appendChild(box);
+    }
   });
 
   if (card.layers.terms.length) {

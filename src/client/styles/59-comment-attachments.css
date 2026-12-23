@@ -56,6 +56,21 @@
   display: none;
 }
 
+#drawer .dr-staging[data-fade="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+}
+
+#drawer .dr-staging[data-fade="start"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 18px);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px);
+}
+
+#drawer .dr-staging[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+}
+
 #drawer .staged-item {
   position: relative;
   flex: none;
@@ -106,6 +121,7 @@
   color: var(--cta-ink);
   font: 700 10px/1 var(--font-mono);
   letter-spacing: 0.03em;
+  white-space: nowrap;
   display: grid;
   place-items: center;
 }
@@ -151,6 +167,7 @@
   place-items: center;
   cursor: pointer;
   z-index: 2;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #drawer .staged-remove::before {
@@ -207,6 +224,7 @@
   position: relative;
   overflow: hidden;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
@@ -283,6 +301,12 @@
   overflow-wrap: anywhere;
 }
 
+#drawer .dr-composer textarea:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 #drawer .dr-composer textarea::placeholder {
   font-size: 13px;
   line-height: 24px;
@@ -294,8 +318,151 @@
   outline: none;
 }
 
-#drawer[data-mode="answer"] .dr-composer {
-  padding: 2px 10px;
+/* =========================================================================
+   PER-QUESTION COMMENT ANSWER ATTACHMENT PREVIEWS (CARD & 原文 SHEET)
+   ========================================================================= */
+
+.oc-att-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.opt.opt-comment .oc-att-strip {
+  overflow: hidden;
+}
+
+.oc-att-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.oc-att-thumb {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  border-radius: calc(7px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+  background: var(--card);
+}
+
+.oc-att-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.oc-att-chip {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(168px, 55vw);
+  min-width: 0;
+  padding: 3px 8px 3px 4px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+  background: var(--sheet-well-bg, var(--well));
+  color: var(--ink-primary);
+  font-size: calc(10.5px * var(--font-scale, 1));
+  line-height: 1.25;
+}
+
+.opt.opt-comment .oc-att-chip {
+  max-width: min(124px, 36vw);
+}
+
+.oc-att-ext {
+  flex: none;
+  padding: 2px 4px;
+  border-radius: calc(4px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  font: 700 9px/1 var(--font-mono);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.oc-att-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.oc-att-more {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: calc(var(--r-tag, 6px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--tag-neutral-bg);
+  color: var(--tag-neutral-ink);
+  font-size: calc(10px * var(--font-scale, 1));
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+:is(#origBody, #readerBody) .or-comment-answer {
+  margin: 6px 0 10px;
+  padding: 8px 11px;
+  border-radius: calc(var(--r-opt, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid var(--border);
+  background: var(--sheet-well-bg);
+  color: var(--ink-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(#origBody, #readerBody) .or-ca-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+:is(#origBody, #readerBody) .or-ca-badge {
+  padding: 1.5px 6px;
+  border-radius: calc(var(--r-tag, 6px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  background: var(--tag-neutral-bg);
+  color: var(--tag-neutral-ink);
+  font-size: calc(10px * var(--font-scale, 1));
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+:is(#origBody, #readerBody) .or-ca-text {
+  margin: 0;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.5;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#historyDetailBody .hd-q-attachments {
+  margin-top: 6px;
+  padding-top: 6px;
 }
 
 /* =========================================================================
@@ -352,6 +519,7 @@
   min-width: 68px;
   min-height: 68px;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #historyDetailBody .chat-att-images[data-count="1"] .chat-att-img-btn {
@@ -377,8 +545,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 100%;
-  min-width: 0;
+  width: fit-content;
+  min-width: min(216px, 100%);
+  max-width: min(320px, 100%);
 }
 
 #historyDetailBody .chat-att-chip {
@@ -386,10 +555,12 @@
   align-items: center;
   gap: 9px;
   min-height: 44px;
+  width: 100%;
+  min-width: min(196px, 100%);
   max-width: 100%;
-  width: fit-content;
   padding: 5px 11px 5px 7px;
   text-align: start;
+  text-decoration: none;
   border-radius: calc(11px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   border: 1px solid color-mix(in srgb, var(--ink-primary) 20%, var(--sheet-bg));
@@ -397,6 +568,7 @@
   color: var(--ink-primary);
   box-sizing: border-box;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -443,15 +615,31 @@
   color: var(--cta-ink);
   font: 700 10px/1 var(--font-mono);
   letter-spacing: 0.03em;
+  white-space: nowrap;
   display: grid;
   place-items: center;
 }
 
 #historyDetailBody .chat-att-info {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+#historyDetailBody .chat-att-cue {
+  flex: none;
+  margin-inline-start: auto;
+  display: grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--ink-primary) 78%, var(--card));
+}
+
+#historyDetailBody .chat-att-cue .line-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
 }
 
 #historyDetailBody .chat-att-name {
@@ -613,15 +801,27 @@ html[data-design]:is([data-design="eight"], [data-design="terminal"]) #drawer :i
   corner-shape: round;
 }
 
-html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
-  .chat-att-img-btn,
-  .chat-att-chip,
-  .chat-att-badge,
-  .chat-att-pdf-thumb,
-  .chat-text-card,
-  .chat-text-badge,
-  .chat-text-dl,
-  .chat-text-close
+html:is([data-design="eight"], [data-design="terminal"]) body :is(
+  #historySheet .chat-att-img-btn,
+  #historySheet .chat-att-chip,
+  #historySheet .chat-att-badge,
+  #historySheet .chat-att-pdf-thumb,
+  #historyTextPreview,
+  #historySheet .chat-text-preview,
+  #historySheet .chat-text-card,
+  #historySheet .chat-text-badge,
+  #historySheet .chat-text-dl,
+  #historySheet .chat-text-close,
+  .oc-badge,
+  .oc-att-badge,
+  .sd-badge,
+  .sd-att,
+  .oc-att-thumb,
+  .oc-att-chip,
+  .oc-att-ext,
+  .oc-att-more,
+  :is(#origBody, #readerBody) .or-comment-answer,
+  :is(#origBody, #readerBody) .or-ca-badge
 ) {
   border-radius: 0;
   corner-shape: round;

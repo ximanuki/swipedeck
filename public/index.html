@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=444dac630f" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=444dac630f" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=444dac630f" />
-<script src="/skin-init.js?v=444dac630f"></script>
-<link rel="stylesheet" href="/styles.css?v=444dac630f" />
-<script type="module" src="/dist/app.js?v=444dac630f"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=e1df55cc24" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=e1df55cc24" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=e1df55cc24" />
+<script src="/skin-init.js?v=e1df55cc24"></script>
+<link rel="stylesheet" href="/styles.css?v=e1df55cc24" />
+<script type="module" src="/dist/app.js?v=e1df55cc24"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -402,7 +402,7 @@
     <div class="thread-input" id="agentInput">
       <label id="agentAttach" class="thread-attach" data-testid="agent-attach-btn">
         <span data-icon="plus"></span>
-        <input type="file" id="agentAttachInput" class="thread-attach-input" data-testid="agent-attach-input" multiple accept="image/*,application/pdf,text/plain,.md,.json" data-i18n-aria="chat.attach" aria-label="ファイルを添付" />
+        <input type="file" id="agentAttachInput" class="thread-attach-input" data-testid="agent-attach-input" multiple accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg,application/pdf,.pdf,text/plain,text/csv,.txt,.md,.json,.csv,.tsv,.yaml,.yml,.docx,.xlsx,.pptx,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav,.ai,.psd" data-i18n-aria="chat.attach" aria-label="ファイルを添付" />
       </label>
       <textarea rows="1" id="agentDraft" autocomplete="off" dir="auto"></textarea>
       <button type="submit" id="agentSend" class="thread-send" disabled><span data-icon="swipeUp"></span></button>
@@ -472,6 +472,12 @@
     <span class="fs-counter" id="fsCounter" data-testid="fs-counter">1 / 1</span>
     <span class="fs-kind-badge" id="fsKind" data-testid="fs-kind">写真</span>
     <span class="fs-title" id="fsTitle" data-testid="fs-title" role="heading" aria-level="2" aria-label="全画面のカード名" data-i18n-aria="fullscreen.titleAria"></span>
+    <button type="button" class="fs-hud-btn fs-share" id="fsShare" data-testid="fs-share-btn" aria-label="共有" title="共有" data-i18n-aria="fullscreen.share" data-i18n-title="fullscreen.share" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+    </button>
+    <button type="button" class="fs-hud-btn fs-download" id="fsDownload" data-testid="fs-download-btn" aria-label="ファイルを保存" title="ファイルを保存" data-i18n-aria="fullscreen.download" data-i18n-title="fullscreen.download" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+    </button>
     <button type="button" class="fs-hud-btn" id="fsHudToggle" data-testid="fs-hud-toggle-btn" aria-pressed="false" aria-label="ツールバーを隠す" data-i18n-aria="fullscreen.hideHud">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>
@@ -759,6 +765,14 @@
       <section class="prefs-section" id="pref-display">
         <h3 data-i18n="menu.display">表示と通知</h3>
         <div class="st-list">
+        <button type="button" class="st-item st-item-btn" id="settingsLite" data-testid="settings-lite-toggle" role="switch" aria-checked="false" aria-labelledby="liteTitle" aria-describedby="liteHint">
+          <span data-icon="sourceSheet"></span>
+          <span class="st-item-left">
+            <span class="st-item-title" id="liteTitle" data-i18n="settings.lite">lite 表示</span>
+            <span id="liteHint" data-i18n="settings.liteHint">カードの補足を折りたたむ</span>
+          </span>
+          <span class="st-switch-wrap"><span class="st-switch-state" id="settingsLiteLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
+        </button>
         <div class="st-item">
           <div class="st-item-left">
             <span data-icon="density"></span>
@@ -1127,7 +1141,7 @@
     <div class="dr-composer" id="commentComposer" data-multiline="false">
       <label id="commentAttach" class="dr-attach" data-testid="comment-attach-btn">
         <span data-icon="plus"></span>
-        <input type="file" id="commentAttachInput" class="dr-attach-input" data-testid="comment-attach-input" multiple accept="image/*,application/pdf,text/plain,.md,.json" data-i18n-aria="chat.attach" aria-label="ファイルを添付" />
+        <input type="file" id="commentAttachInput" class="dr-attach-input" data-testid="comment-attach-input" multiple accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg,application/pdf,.pdf,text/plain,text/csv,.txt,.md,.json,.csv,.tsv,.yaml,.yml,.docx,.xlsx,.pptx,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav,.ai,.psd" data-i18n-aria="chat.attach" aria-label="ファイルを添付" />
       </label>
       <textarea id="commentInput" data-testid="comment-input" rows="1" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文" data-i18n-placeholder="drawer.placeholder" data-i18n-aria="drawer.inputAria"></textarea>
     </div>
@@ -1135,6 +1149,7 @@
       <button type="button" class="voice-btn" id="voiceBtn" data-testid="voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="voiceBtnText" data-i18n="voice.label">音声入力</span></button>
       <span class="voice-status" id="voiceStatus" data-testid="voice-status" role="status" aria-label="音声入力の状態" data-i18n="voice.idle" data-i18n-aria="drawer.voiceStatusAria">日本語（ja-JP）で聞き取ります</span>
     </div>
+    <p class="dr-attach-status" id="noteAttachmentHint" role="status" hidden></p>
     <div class="dr-actions">
       <button type="button" class="btn paper" id="noteSave" data-testid="note-save-btn" aria-label="決定に添えるメモとして保存" data-i18n="drawer.saveNote" data-i18n-aria="drawer.saveNoteAria">メモとして添える</button>
       <button type="button" class="btn ink" id="commentSend" data-testid="comment-send-btn" aria-label="コメントで返信して次へ" aria-keyshortcuts="Meta+Enter Control+Enter" data-i18n="drawer.send" data-i18n-aria="drawer.send">コメントで返信して次へ</button>

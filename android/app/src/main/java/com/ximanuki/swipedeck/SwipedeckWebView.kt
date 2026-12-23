@@ -49,6 +49,7 @@ object SwipedeckWebView {
         voiceBridge: AndroidVoiceBridge,
         configuredServerUrlProvider: () -> String?,
         callbacks: WebViewCallbacks,
+        mediaBridge: AndroidMediaBridge? = null,
     ): WebView {
         return WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -75,6 +76,12 @@ object SwipedeckWebView {
             }
 
             addJavascriptInterface(voiceBridge, AndroidVoiceBridge.JS_INTERFACE_NAME)
+            if (mediaBridge != null) {
+                addJavascriptInterface(mediaBridge, AndroidMediaBridge.JS_INTERFACE_NAME)
+                setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                    mediaBridge.handleDownloadListener(url, contentDisposition, mimeType)
+                }
+            }
 
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(

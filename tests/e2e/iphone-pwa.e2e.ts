@@ -45,6 +45,7 @@ const app = createApp({
   botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
   // The hub's 2 s batching window is a product choice; the checks below want each arrival at once.
   notifyCoalesceMs: 0,
+  notifySettingsPath: null,
   webPush: {
     path: null,
     subject: "mailto:operator@example.test",
@@ -286,6 +287,8 @@ try {
       document.dispatchEvent(new Event("visibilitychange"));
     }),
   ]);
+  // The title assertion below exercises opt-in previews, which are off by default.
+  app.notifySettings.update({ showPreview: true });
   ask(" 3");
   await settle();
   assert.equal(deliveries.length, 1);

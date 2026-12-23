@@ -384,12 +384,12 @@ describe("OutcomeStore + HistoryStore receipts", () => {
 });
 
 describe("server timeouts", () => {
-  test("startServer passes idleTimeout: 30 and maxRequestBodySize: 25 MiB to Bun.serve", () => {
+  test("startServer passes idleTimeout: 30 and maxRequestBodySize: 70 MiB to Bun.serve", () => {
     expect(SERVER_IDLE_TIMEOUT_S).toBe(30);
-    expect(SERVER_MAX_REQUEST_BODY_BYTES).toBe(25 * 1024 * 1024);
+    expect(SERVER_MAX_REQUEST_BODY_BYTES).toBe(70 * 1024 * 1024);
     const o = serveOptions({ fetch: async () => new Response("") }, "127.0.0.1", 0);
     expect(o.idleTimeout).toBe(30);
-    expect(o.maxRequestBodySize).toBe(25 * 1024 * 1024);
+    expect(o.maxRequestBodySize).toBe(70 * 1024 * 1024);
     expect(readFileSync(join(ROOT, "src/server/index.ts"), "utf8")).toMatch(/Bun\.serve\(serveOptions\(/);
     const { server } = startServer({ ...baseOpts(), runner: fakeOrca().runner, providers: "orca", host: "127.0.0.1", port: 0, log: () => {} });
     try {
