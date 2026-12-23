@@ -892,6 +892,8 @@ describe("R1 audit fixes (P1-2, P1-3, P1-4, P2-2, P2-3, P2-4)", () => {
     expect(bodyOff.topCards[0].bot).toBe("Forge");
     expect(bodyOff.topCards[0].title).toBe("");
     expect(bodyOff.topCards[0].ask).toBe("");
+    // The list the Android app looks for new cards in follows the same settings.
+    expect(bodyOff.pending).toEqual({ cards: [{ id: bodyOff.topCards[0].id, bot: "Forge" }], complete: true });
     expect(bodyOff.chat.totalUnread).toBe(1);
     expect(bodyOff.chat.latest.agent).toBe("Forge");
     expect(bodyOff.chat.latest.channelLabel).toBeUndefined();
@@ -907,6 +909,7 @@ describe("R1 audit fixes (P1-2, P1-3, P1-4, P2-2, P2-3, P2-4)", () => {
     expect(bodyOn.pendingCount).toBe(1);
     expect(bodyOn.topCards[0].title).toBe("SECRET_NORMAL_TITLE");
     expect(bodyOn.topCards[0].ask).toBe("SECRET_NORMAL_DECIDE");
+    expect(bodyOn.pending.cards).toEqual([{ id: bodyOn.topCards[0].id, bot: "Forge", title: "SECRET_NORMAL_TITLE", ask: "SECRET_NORMAL_DECIDE" }]);
     expect(bodyOn.chat.totalUnread).toBe(1);
     expect(bodyOn.chat.latest.agent).toBe("Forge");
     expect(bodyOn.chat.latest.channelLabel).toBe("FORGE_SECRET_CHANNEL");

@@ -720,6 +720,31 @@ export interface SummaryTopCard {
   updatedAt: number;
 }
 
+/** One pending card for the notification check. `title` / `ask` are absent when previews are off. */
+export interface SummaryPendingCard {
+  id: string;
+  bot: string;
+  title?: string;
+  ask?: string;
+  /** Present only when true. */
+  irreversible?: true;
+  /** Present only when the card has a deadline. */
+  expiresAt?: number;
+}
+
+/**
+ * Every card the owner may be notified about, not only the first few of `topCards`: a device compares
+ * the ids with the ones it has announced to tell what is new. Older servers omit it.
+ */
+export interface SummaryPending {
+  cards: SummaryPendingCard[];
+  /**
+   * False when a card source did not answer or the list was cut: a card missing from it may still be
+   * waiting, so a device must not forget that it announced that card.
+   */
+  complete: boolean;
+}
+
 export interface SummaryActiveWork {
   bot: string;
   itemNumber?: number;
@@ -742,6 +767,7 @@ export interface SummaryResponse {
   pendingCount: number;
   urgentCount: number;
   topCards: SummaryTopCard[];
+  pending?: SummaryPending;
   activeWork: SummaryActiveWork[];
   serverTime: number;
 }

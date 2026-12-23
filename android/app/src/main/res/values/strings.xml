@@ -20,6 +20,7 @@
     <string name="media_failed_network">通信エラー</string>
     <string name="media_failed_destination">保存先を使えません</string>
     <string name="media_failed_no_space">空き容量が足りません</string>
+    <string name="media_failed_restore">元のファイルも戻せませんでした</string>
     <string name="media_failed_unsupported">対象外のファイル</string>
     <string name="media_failed_too_large">ファイルが大きすぎます</string>
     <string name="media_failed_missing">ファイルが見つかりません</string>

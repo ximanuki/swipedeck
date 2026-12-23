@@ -32,7 +32,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
-import { contentDispositionAttachment, isDownloadRequested } from "../shared/media-download";
+import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
 import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_REASONS } from "../shared/types";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
@@ -1304,7 +1304,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (req.method === "HEAD") return new Response(null, { status: 206, headers: rangeHeaders });
       return new Response(file.slice(range.start, range.end + 1), { status: 206, headers: rangeHeaders });
     }
-    const fullHeaders = { ...headers, "Content-Length": String(entry.size) };
+    const fullHeaders = { ...headers, "Content-Length": String(entry.size), ...downloadLengthHeader(download, entry.size) };
     if (req.method === "HEAD") return new Response(null, { status: 200, headers: fullHeaders });
     return new Response(file, { headers: fullHeaders });
   }
@@ -2136,9 +2136,11 @@ export function createApp(opts: AppOptions = {}): App {
         if (useDemo) return json({ ...buildDemoSummary(Date.now()), chat: { totalUnread: 0, latest: null } } satisfies SummaryResponse);
         if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDECK_LIVE=0)");
         let cards;
+        let complete = false;
         try {
           const q = await providerRegistry.fetchQueue("/api/summary");
           cards = q.cards;
+          complete = q.errors.length === 0;
         } catch {
           // Graceful degradation: summary polling never fails with 500/502 on Orca CLI outage.
           cards = inbox ? inbox.pendingCards() : [];
@@ -2150,10 +2152,11 @@ export function createApp(opts: AppOptions = {}): App {
         const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
         const settings = notifySettings.get();
         // U3 Q6/Q8/Q9: Android notifications & widget consume /api/summary, so exclude priority:"low"
-        // and mutedAgents from pendingCount/urgentCount/topCards, and mask title/ask when showPreview=false.
+        // and mutedAgents from pendingCount/urgentCount/topCards/pending, and hide title/ask when showPreview=false.
         const audibleCards = cards.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, settings.mutedAgents));
         const summary: SummaryResponse = buildSummary({
           cards: audibleCards,
+          complete,
           activeWork,
           updatedAtByCardId,
           serverTime: Date.now(),

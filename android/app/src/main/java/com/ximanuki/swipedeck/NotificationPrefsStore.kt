@@ -33,13 +33,13 @@ class NotificationPrefsStore(context: Context) {
         return LinkedHashSet(stored)
     }
 
+    /**
+     * Written to disk at once, before the notification is shown: a process killed in between must not
+     * announce the same cards again. [NotificationDeduper] keeps the set bounded.
+     */
     fun saveNotifiedCardIds(ids: Set<String>) {
-        val bounded = if (ids.size <= MAX_NOTIFIED_IDS) {
-            LinkedHashSet(ids)
-        } else {
-            LinkedHashSet(ids.toList().takeLast(MAX_NOTIFIED_IDS))
-        }
-        prefs.edit().putStringSet(KEY_NOTIFIED_CARD_IDS, bounded).apply()
+        if (ids == getNotifiedCardIds()) return
+        prefs.edit().putStringSet(KEY_NOTIFIED_CARD_IDS, LinkedHashSet(ids)).commit()
     }
 
     fun clearNotifiedCardIds() {

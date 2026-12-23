@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   contentDispositionAttachment,
+  DOWNLOAD_LENGTH_HEADER,
   isDownloadRequested,
   mimeToExtension,
   parseContentDispositionFilename,
@@ -456,6 +457,79 @@ describe("server ?download=1 endpoints", () => {
     expect(rangeRes.status).toBe(206);
     expect(rangeRes.headers.get("content-disposition")).toContain("attachment;");
     expect((await rangeRes.arrayBuffer()).byteLength).toBe(4);
+  });
+
+  test("every ?download=1 route names the whole file's size in X-SwipeDeck-Length, only for a full download", async () => {
+    expect(DOWNLOAD_LENGTH_HEADER).toBe("X-SwipeDeck-Length");
+    const kotlin = readFileSync(join(ROOT, "android/app/src/main/java/com/ximanuki/swipedeck/AndroidMediaBridge.kt"), "utf8");
+    expect(kotlin).toContain(`DOWNLOAD_LENGTH_HEADER = "${DOWNLOAD_LENGTH_HEADER}"`);
+
+    const inboxToken = "length-header-inbox-token-".padEnd(44, "L");
+    const { server, app } = startServer({
+      host: "127.0.0.1",
+      port: 0,
+      providers: "inbox",
+      inboxStorePath: null,
+      historyStorePath: null,
+      chatAttachmentsDir: null,
+      historyMediaDir: null,
+      webPush: null,
+      inboxToken,
+      mediaPolicy: buildMediaPolicy({ roots: [workDir] }),
+      publicDir: join(ROOT, "public"),
+      allowedHosts: buildAllowedHosts("127.0.0.1,localhost"),
+    });
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const { ask } = app.inbox!.create({
+        agent: "SizeBot",
+        title: "t",
+        decide: "d",
+        options: [{ label: "ok" }],
+        media: [{ path: pngPath, name: "a.png" }],
+      });
+      const card = app.inbox!.pendingCards().find((c) => c.id === ask.cardId)!;
+      const form = new FormData();
+      form.append("file", new File([TINY_PNG], "b.png", { type: "image/png" }));
+      const up = await fetch(`${base}/api/comment/attachment`, { method: "POST", headers: { Origin: base, "X-SwipeDeck-Token": app.token }, body: form });
+      const { attachment } = (await up.json()) as { attachment: { id: string; url: string } };
+      const auth = { Authorization: `Bearer ${inboxToken}` };
+
+      const store = new HistoryMediaStore({ dir: join(workDir, "history-length") });
+      const entry = new MediaRegistry(buildMediaPolicy({ roots: [workDir] })).register(pngPath, "a.png")!;
+      await store.capture(
+        { historyId: "hist-length", agent: "SizeBot", answeredAt: 1, media: [{ id: entry.id, kind: "image", name: "a.png", aspect: 1, mime: "image/png", url: `/api/media/${entry.id}` }] },
+        () => ({ type: "file", realPath: entry.realPath, mime: entry.mime, size: entry.size }),
+      );
+      await store.whenIdle();
+      const historyId = store.view("hist-length").media![0]!.id;
+      const pdf = new PdfRenderer();
+
+      const routes: [string, (query: string, init?: RequestInit) => Promise<Response>][] = [
+        ["media", (q, init) => fetch(`${base}${card.media[0]!.url}${q}`, init)],
+        ["comment attachment", (q, init = {}) => fetch(`${base}${attachment.url}${q}`, { ...init, headers: { ...auth, ...(init.headers as object) } })],
+        ["inbox attachment", (q, init = {}) => fetch(`${base}/api/inbox/attachments/${attachment.id}${q}`, { ...init, headers: { ...auth, ...(init.headers as object) } })],
+        ["sample media", (q, init) => fetch(`${base}/api/sandbox-media/demo-spec-pdf${q}`, init)],
+        ["history media", (q, init) => {
+          const url = new URL(`http://127.0.0.1/api/history-media/${historyId}${q}`);
+          return serveHistoryMedia(historyId, new Request(url, init), url, store, pdf);
+        }],
+      ];
+      for (const [what, get] of routes) {
+        const full = await get("?download=1");
+        const size = (await full.arrayBuffer()).byteLength;
+        expect([what, full.status, full.headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([what, 200, String(size)]);
+        expect([what, full.headers.get("content-length") ?? String(size)]).toEqual([what, String(size)]);
+        const head = await get("?download=1", { method: "HEAD" });
+        expect([what, head.headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([what, String(size)]);
+        // A part is shorter than the file, so it does not claim the file's size as its own.
+        const part = await get("?download=1", { headers: { Range: "bytes=0-7" } });
+        expect([what, part.status, part.headers.get("content-length") ?? "8", part.headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([what, 206, "8", null]);
+        expect([what, (await get("")).headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([what, null]);
+      }
+    } finally {
+      server.stop(true);
+    }
   });
 
   test("serveChatAttachment honors ?download=1 directly in memory mode too", async () => {

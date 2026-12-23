@@ -163,6 +163,20 @@ export function isDownloadRequested(reqOrUrl: Request | URL): boolean {
 }
 
 /**
+ * Response header with the whole file's size in bytes. A relay between the server and the device may
+ * drop or change `Content-Length` (chunked, compressed), so a saved file is checked against this one.
+ */
+export const DOWNLOAD_LENGTH_HEADER = "X-SwipeDeck-Length";
+
+/**
+ * `DOWNLOAD_LENGTH_HEADER` for a full (200) `?download=1` response, else nothing. A partial (206)
+ * response goes without it: its body is shorter than the file, and `Content-Range` names the total.
+ */
+export function downloadLengthHeader(download: boolean, size: number): Record<string, string> {
+  return download ? { [DOWNLOAD_LENGTH_HEADER]: String(size) } : {};
+}
+
+/**
  * Extracts and sanitizes a filename from an HTTP `Content-Disposition` header
  * (prefers RFC 5987 `filename*=UTF-8''...`, falls back to quoted/unquoted `filename=...`).
  * Returns `null` when the header does not contain a usable filename.

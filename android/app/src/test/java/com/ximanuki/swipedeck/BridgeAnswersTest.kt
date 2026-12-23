@@ -162,6 +162,7 @@ class BridgeAnswersTest {
         val target = Uri.parse("content://docs/1")
         val written = ByteArrayOutputStream()
         shadowOf(activity.contentResolver).registerOutputStreamSupplier(target) { written }
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(target) { "".byteInputStream() }
         val media = bridge()
         media.saveMedia("req1", "/api/media/$hexId", "a.png", "image/png")
         media.onCreateDocumentResult(Activity.RESULT_OK, target)
@@ -219,7 +220,8 @@ class BridgeAnswersTest {
     fun everyFailureCodeHasAShortReasonWithoutUrlOrPath() {
         val expected = mapOf(
             "io-error" to "通信エラー", "http-500" to "通信エラー", "http-404" to "ファイルが見つかりません",
-            "no-space" to "空き容量が足りません",
+            "no-space" to "空き容量が足りません", "restore-failed" to "元のファイルも戻せませんでした",
+            "picker-busy" to "もう一度お試しください",
             "destination-error" to "保存先を使えません", "picker-unavailable" to "保存先を使えません",
             "invalid-url" to "対象外のファイル", "redirect-blocked" to "対象外のファイル",
             "too-large" to "ファイルが大きすぎます", "origin-mismatch" to "もう一度お試しください",

@@ -83,6 +83,53 @@ describe("buildSummary & buildDemoSummary", () => {
     expect(res.activeWork).toHaveLength(8);
   });
 
+  test("pending lists every waiting card, so one more is always visible as new; topCards stays the first five", () => {
+    for (const count of [0, 4, 5, 6, 30]) {
+      const cards = Array.from({ length: count + 1 }, (_, i) => makeCard({ id: `inbox:${i}`, title: `Card ${i}`, layers: { plain: true, decide: `Ask ${i}`, terms: [], original: "" } }));
+      const before = buildSummary({ cards: cards.slice(0, count) });
+      const after = buildSummary({ cards });
+      const known = new Set(before.pending!.cards.map((c) => c.id));
+      expect(after.pending!.cards.filter((c) => !known.has(c.id))).toEqual([{ id: `inbox:${count}`, bot: "ReleaseBot", title: `Card ${count}`, ask: `Ask ${count}` }]);
+      expect(after.pending!.complete).toBe(true);
+      expect(after.topCards.map((c) => c.id)).toEqual(cards.slice(0, 5).map((c) => c.id));
+    }
+  });
+
+  test("pending carries what makes a card urgent, and no title or ask when previews are off", () => {
+    const cards = [
+      makeCard({ id: "orca:A:1", botName: "A", title: "SECRET", layers: { plain: true, decide: "SECRET", terms: [], original: "" }, risk: { irreversible: true, suspected: false } }),
+      makeCard({ id: "inbox:2", botName: "B", title: "SECRET", expiresAt: 5_000 }),
+    ];
+    const { pending } = buildSummary({ cards, showPreview: false, complete: false });
+    expect(pending).toEqual({
+      cards: [
+        { id: "orca:A:1", bot: "A", irreversible: true },
+        { id: "inbox:2", bot: "B", expiresAt: 5_000 },
+      ],
+      complete: false,
+    });
+  });
+
+  test("a full inbox stays below the 128 KiB older Android apps read, and no id is lost for it", () => {
+    const text = "長い題名".repeat(60);
+    const make = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        makeCard({ id: `inbox:${i.toString(16).padStart(24, "0")}`, botName: "エージェント名", title: text, layers: { plain: true, decide: text, terms: [], original: "" } }),
+      );
+    const full = buildSummary({ cards: make(200) });
+    expect(Buffer.byteLength(JSON.stringify(full))).toBeLessThan(128 * 1024);
+    expect(full.pending!.cards).toHaveLength(200);
+    expect(full.pending!.complete).toBe(true);
+    // The newest end of the queue keeps its text.
+    expect(full.pending!.cards.at(-1)!.title).toStartWith("長い題名");
+    expect(full.pending!.cards[0]!.title).toBeUndefined();
+
+    const absurd = buildSummary({ cards: make(5_000) });
+    expect(Buffer.byteLength(JSON.stringify(absurd))).toBeLessThan(128 * 1024);
+    expect(absurd.pending!.complete).toBe(false);
+    expect(absurd.pending!.cards.at(-1)!.id).toBe(`inbox:${(4_999).toString(16).padStart(24, "0")}`);
+  });
+
   test("clipSummaryAsk collapses whitespace and preserves short text", () => {
     expect(clipSummaryAsk("  hello\n\tworld  ")).toBe("hello world");
     expect(clipSummaryAsk("x".repeat(120))).toHaveLength(120);

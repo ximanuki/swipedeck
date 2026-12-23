@@ -35,7 +35,15 @@ data class SummaryPayload(
     val topCards: List<SummaryCard>,
     val activeWork: List<ActiveWorkItem>,
     val serverTime: Long,
+    /** Every card the owner may be notified about; `null` from a server that sends only [topCards]. */
+    val pending: PendingCards? = null,
 )
+
+/**
+ * `complete` is false when a card source did not answer: a card missing from the list may still be
+ * waiting. Only the fields the server sends are filled in (title and ask are blank when it hides them).
+ */
+data class PendingCards(val cards: List<SummaryCard>, val complete: Boolean)
 
 sealed class SummaryFetchResult {
     data class Success(val payload: SummaryPayload, val rawJson: String) : SummaryFetchResult()
@@ -124,6 +132,10 @@ object SummaryClient {
             topCards = topCards,
             activeWork = activeWork,
             serverTime = serverTime,
+            pending = json.optJSONObject("pending")?.let { pending ->
+                val cards = pending.optJSONArray("cards") ?: return@let null
+                PendingCards(cards = parseTopCards(cards), complete = pending.optBoolean("complete", false))
+            },
         )
     }
 

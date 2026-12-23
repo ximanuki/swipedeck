@@ -114,11 +114,11 @@ class LiveMonitorService : Service() {
             }
 
             val attempt = streamEvents(validated.normalizedUrl) {
-                val now = System.currentTimeMillis()
-                if (now - lastSyncMs >= EVENT_SYNC_DEBOUNCE_MS) {
-                    val syncedAt = syncSummaryThrottled(validated.normalizedUrl, force = false)
-                    if (syncedAt > 0L) lastSyncMs = syncedAt
-                }
+                // Too soon after the last check means later, not never: the event may be a new card.
+                val sinceLast = System.currentTimeMillis() - lastSyncMs
+                if (sinceLast in 0 until EVENT_SYNC_DEBOUNCE_MS) Thread.sleep(EVENT_SYNC_DEBOUNCE_MS - sinceLast)
+                val syncedAt = syncSummaryThrottled(validated.normalizedUrl, force = false)
+                if (syncedAt > 0L) lastSyncMs = syncedAt
             }
 
             if (!running.get()) break
@@ -167,19 +167,23 @@ class LiveMonitorService : Service() {
             updateForegroundStatus("接続中 — 新着カードを即時通知")
 
             var sawDataLine = false
+            var checkDue = false
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                 while (running.get()) {
                     val line = reader.readLine() ?: break
                     when {
                         line.isEmpty() -> {
-                            if (sawDataLine) {
-                                sawDataLine = false
-                                onEventReceived()
-                            }
+                            checkDue = checkDue || sawDataLine
+                            sawDataLine = false
                         }
                         line.startsWith("data:") -> {
                             sawDataLine = true
                         }
+                    }
+                    // One check covers every event that has already arrived.
+                    if (checkDue && !reader.ready()) {
+                        checkDue = false
+                        onEventReceived()
                     }
                 }
             }
@@ -200,9 +204,8 @@ class LiveMonitorService : Service() {
 
     private fun syncSummaryThrottled(normalizedUrl: String, force: Boolean): Long {
         if (!running.get() && !force) return 0L
-        val result = SummaryClient.fetch(normalizedUrl)
+        val result = SwipedeckNotifications.checkAndNotify(applicationContext, normalizedUrl)
         val now = System.currentTimeMillis()
-        SwipedeckNotifications.processSummaryAndNotify(applicationContext, result, now)
         if (result is SummaryFetchResult.Success) {
             val count = result.payload.pendingCount
             val label = if (count > 0) "接続中 — 確認待ち $count 件" else "接続中 — 確認待ちなし"
