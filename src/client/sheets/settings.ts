@@ -14,6 +14,7 @@ import { ApiError, type HealthResponse, fetchConnectQr, fetchDemoShareStatus, fe
 import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
 import { androidCanOpenSettings, openAndroidAppSettings, WebPushClient } from "../web-push-client";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
+import { notifySwitchWorks, renderVersionLine } from "../android-app";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
 import { copyText } from "../clipboard";
@@ -408,7 +409,15 @@ function drawNotifySwitch(): void {
     $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
   }
   // Android app: notifications are switched on in the app's own settings screen, one tap away.
-  $("notifyOpenApp").hidden = !(pushAlerts?.current === "android" && androidCanOpenSettings(window));
+  const canOpenApp = androidCanOpenSettings(window);
+  $("notifyOpenApp").hidden = !canOpenApp;
+  notify.hidden = !notifySwitchWorks(window);
+  if (notify.hidden) {
+    // No switch, so nothing to explain. Only an app too old for the button needs the way by hand.
+    const hint = $("phonePushHint");
+    hint.hidden = canOpenApp;
+    hint.textContent = canOpenApp ? "" : t("webPush.androidManual");
+  }
 }
 
 /**
@@ -485,6 +494,7 @@ export function syncSettingsUi(): void {
   });
   renderProviderStatus();
   drawNotifySwitch();
+  renderVersionLine($("settingsVersion"));
   deps.onSettingsSync?.();
 }
 

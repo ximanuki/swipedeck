@@ -27,13 +27,15 @@ class AndroidMediaBridgeTest {
 
     @Test
     fun validatesOnlyAllowedSameOriginMediaPathsAndRejectsTraversalAndForeignOrigins() {
-        // Allowed 4 canonical media prefixes (both relative and full same-origin URLs)
+        // Allowed canonical media prefixes (both relative and full same-origin URLs)
         val allowed = listOf(
             "/api/media/$hexId",
             "/api/media/$hexId?download=1",
             "/api/history-media/$hexId?download=1",
             "/api/agent/attachment/$hexId",
             "/api/comment/attachment/$hexId?download=1",
+            "/api/inbox/attachments/$hexId?download=1",
+            "/api/sandbox-media/demo-screen-specimen",
             "$configured/api/media/$hexId?download=1",
             "$configured/api/history-media/$hexId",
             "$configured/api/agent/attachment/$hexId?download=1#frag",
@@ -52,8 +54,11 @@ class AndroidMediaBridgeTest {
             "",
             "   ",
             "/api/queue",
-            "/api/sandbox-media/demo-screen-specimen",
-            "/api/inbox/attachments/$hexId",
+            "/api/inbox/asks/$hexId",
+            "/api/inbox/attachments/",
+            "/api/inbox/attachments/../asks",
+            "/api/sandbox-media/../queue",
+            "/api/sandbox-media/a/b",
             "/api/media/",
             "/api/media/$hexId/extra",
             "/api/media/../queue",

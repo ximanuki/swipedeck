@@ -8,7 +8,16 @@ import type { Card, ChoiceOption, Direction, MediaAsset, MediaKind } from "../sh
 import { showCopyToast } from "./clipboard";
 import { clampComparePct, comparableImages, createComparePairBar, createCompareSlider, resetCompareDrag, resolveComparePair } from "./compare-slider";
 import { t } from "./i18n";
-import { resolveAssetMime, resolveShareMode, saveMediaAsset, shareMediaAsset } from "./media-actions";
+import { isAndroidApp } from "./android-app";
+import {
+  afterVisible,
+  ANDROID_BUSY_RELEASE_MS,
+  type MediaFailReason,
+  resolveAssetMime,
+  resolveShareMode,
+  saveMediaAsset,
+  shareMediaAsset,
+} from "./media-actions";
 
 /** Landscape visual media (aspect > 1.25) on a portrait viewport is rotated 90° to fill the screen. */
 export const ROTATE_ASPECT = 1.25;
@@ -692,7 +701,7 @@ export class FullscreenController {
   private currentActionTarget: ResolvedDownloadTarget | null = null;
   private currentActionAsset: MediaAsset | null = null;
   private mediaActionSeq = 0;
-  private mediaActionAbort: AbortController | null = null;
+  private readonly mediaActionAborts = new Set<AbortController>();
   private saveBusy = false;
   private shareBusy = false;
   rotated = false;
@@ -1613,16 +1622,39 @@ export class FullscreenController {
 
   private cancelPendingMediaActions(): void {
     this.mediaActionSeq += 1;
-    if (this.mediaActionAbort) {
-      try {
-        this.mediaActionAbort.abort();
-      } catch {
-        /* ignore */
-      }
-      this.mediaActionAbort = null;
-    }
+    for (const ac of this.mediaActionAborts) ac.abort();
+    this.mediaActionAborts.clear();
     this.setMediaActionBusy("save", false);
     this.setMediaActionBusy("share", false);
+  }
+
+  /**
+   * Marks the button busy for one save / share. In the Android app the button comes back by itself
+   * when nothing is heard for a while; the action stays alive and its result is still shown.
+   */
+  private beginMediaAction(kind: "save" | "share"): { signal: AbortSignal; live: () => boolean; end: () => void } {
+    const seq = ++this.mediaActionSeq;
+    const ac = new AbortController();
+    this.mediaActionAborts.add(ac);
+    this.setMediaActionBusy(kind, true);
+    this.updateLayoutMetrics();
+    const release = () => {
+      if (seq === this.mediaActionSeq) this.setMediaActionBusy(kind, false);
+    };
+    const stopWaiting = isAndroidApp() ? afterVisible(ANDROID_BUSY_RELEASE_MS, release) : null;
+    return {
+      signal: ac.signal,
+      live: () => this.isOpen && !ac.signal.aborted,
+      end: () => {
+        stopWaiting?.();
+        this.mediaActionAborts.delete(ac);
+        release();
+      },
+    };
+  }
+
+  private showMediaFailure(kind: "save" | "share", reason: MediaFailReason): void {
+    showCopyToast(t(kind === "save" ? "fullscreen.saveFailed" : "fullscreen.shareFailed", { reason: t(`fullscreen.failed.${reason}`) }), 3500);
   }
 
   private async handleDownloadClick(): Promise<void> {
@@ -1631,32 +1663,27 @@ export class FullscreenController {
     const asset = this.currentActionAsset;
     if (!target) return;
 
-    const seq = ++this.mediaActionSeq;
-    const ac = typeof AbortController === "function" ? new AbortController() : null;
-    this.mediaActionAbort = ac;
-    this.setMediaActionBusy("save", true);
-    this.updateLayoutMetrics();
-
+    const action = this.beginMediaAction("save");
     try {
       const result = await saveMediaAsset(target, {
         mime: resolveAssetMime(asset, target.filename),
-        signal: ac?.signal,
+        signal: action.signal,
       });
-      if (seq !== this.mediaActionSeq || !this.isOpen) return;
+      if (!action.live()) return;
       if (result.status === "saved") {
         showCopyToast(t("fullscreen.saved", { name: result.filename }));
       } else if (result.status === "saved-fallback") {
         showCopyToast(t("fullscreen.savedToDownloads", { name: result.filename }));
+      } else if (result.status === "update-app") {
+        showCopyToast(t("fullscreen.updateApp"), 3500);
       } else if (result.status === "error") {
-        showCopyToast(t("fullscreen.saveFailed"));
+        this.showMediaFailure("save", result.reason);
       }
       // status === "cancelled": silent (no toast, no error)
     } catch {
-      if (seq !== this.mediaActionSeq || !this.isOpen) return;
-      showCopyToast(t("fullscreen.saveFailed"));
+      if (action.live()) this.showMediaFailure("save", "other");
     } finally {
-      if (this.mediaActionAbort === ac) this.mediaActionAbort = null;
-      if (seq === this.mediaActionSeq) this.setMediaActionBusy("save", false);
+      action.end();
     }
   }
 
@@ -1666,31 +1693,26 @@ export class FullscreenController {
     const asset = this.currentActionAsset;
     if (!target || !asset) return;
 
-    const seq = ++this.mediaActionSeq;
-    const ac = typeof AbortController === "function" ? new AbortController() : null;
-    this.mediaActionAbort = ac;
-    this.setMediaActionBusy("share", true);
-    this.updateLayoutMetrics();
-
+    const action = this.beginMediaAction("share");
     try {
-      const result = await shareMediaAsset(asset, target, { signal: ac?.signal });
-      if (seq !== this.mediaActionSeq || !this.isOpen) return;
+      const result = await shareMediaAsset(asset, target, { signal: action.signal });
+      if (!action.live()) return;
       if (result.status === "shared") {
         showCopyToast(t("fullscreen.shared"));
       } else if (result.status === "share-sheet-opened") {
         showCopyToast(t("fullscreen.shareSheetOpened"));
       } else if (result.status === "copied-image") {
         showCopyToast(t("fullscreen.imageCopied"));
+      } else if (result.status === "update-app") {
+        showCopyToast(t("fullscreen.updateApp"), 3500);
       } else if (result.status === "error") {
-        showCopyToast(t("fullscreen.shareFailed"));
+        this.showMediaFailure("share", result.reason);
       }
       // status === "cancelled": silent (no toast, no error)
     } catch {
-      if (seq !== this.mediaActionSeq || !this.isOpen) return;
-      showCopyToast(t("fullscreen.shareFailed"));
+      if (action.live()) this.showMediaFailure("share", "other");
     } finally {
-      if (this.mediaActionAbort === ac) this.mediaActionAbort = null;
-      if (seq === this.mediaActionSeq) this.setMediaActionBusy("share", false);
+      action.end();
     }
   }
 

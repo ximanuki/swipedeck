@@ -21366,3 +21366,19 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band,
 html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
   color: color-mix(in srgb, var(--signal-red) 72%, var(--ink-primary));
 }
+/* The last row of the settings sheet: which app and page version this is (#542).
+   Plain text for a bug report: selectable, and nothing that looks like a button. */
+#settingsSheet .st-version {
+  flex: none;
+  margin: 0;
+  padding-inline: 5px;
+  color: var(--panel-sub);
+  font: 420 12px/1.5 var(--panel-type);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-tap-highlight-color: transparent;
+}

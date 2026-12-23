@@ -60,6 +60,7 @@ const { app, server } = startServer({
   chatCacheTtlMs: 0,
   inboxToken: randomUUID(),
   inboxStorePath: null,
+  notifySettingsPath: null, // the default would read the owner's own settings
   historyStorePath: join(tmp, "history.json"),
   lexiconPath: null,
   demoShareEnabled: false,

@@ -515,6 +515,7 @@ describe("FullscreenController save & share actions", () => {
     const w = window as unknown as Record<string, unknown>;
     delete w.showSaveFilePicker;
     delete w.SwipedeckMedia;
+    delete w.SwipedeckAndroid;
     const nav = navigator as unknown as Record<string, unknown>;
     delete nav.share;
     delete nav.canShare;
@@ -726,14 +727,118 @@ describe("FullscreenController save & share actions", () => {
     await flushMicrotasks();
     expect(writableCalledOn500).toBe(false);
     expect(copyToast.hidden).toBe(false);
-    expect(copyToast.textContent).toBe("保存できませんでした");
+    expect(copyToast.textContent).toBe("保存できませんでした（通信エラー）");
 
     i18n.setLocale("en", { persist: false });
     ctrl.refreshLocale();
     expect(downloadBtn.getAttribute("aria-label")).toBe("Save file");
     downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
     await flushMicrotasks();
-    expect(copyToast.textContent).toBe("Save failed");
+    expect(copyToast.textContent).toBe("Save failed (connection error)");
+  });
+
+  test("Android app v0.5.0 or earlier: says to update, never a fake save or a clipboard write", async () => {
+    const { ctrl, shareBtn, downloadBtn, copyToast } = makeViewer();
+    const card = makeCard([
+      { id: "1", kind: "image", name: "a.png", aspect: 1, mime: "image/png", url: `/api/media/${"a".repeat(32)}` },
+    ]);
+    let fetches = 0;
+    let copies = 0;
+    globalThis.fetch = (async () => {
+      fetches++;
+      return new Response(TINY_PNG, { status: 200, headers: { "Content-Type": "image/png" } });
+    }) as unknown as typeof fetch;
+    (globalThis as Record<string, unknown>).ClipboardItem = class {};
+    (navigator as unknown as Record<string, unknown>).clipboard = { write: async () => { copies++; } };
+    (window as unknown as Record<string, unknown>).SwipedeckAndroid = { openSettings() {} };
+    i18n.setLocale("ja", { persist: false });
+    ctrl.open(card, 0);
+    expect(shareBtn.hidden).toBe(false);
+    for (const btn of [downloadBtn, shareBtn]) {
+      copyToast.textContent = "";
+      btn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+      await flushMicrotasks();
+      expect(copyToast.textContent).toBe("アプリを更新すると保存・共有できます");
+      expect(btn.disabled).toBe(false);
+    }
+    expect([fetches, copies]).toEqual([0, 0]);
+  });
+
+  test("Android app: a file the bridge cannot take fails with a reason instead of a dropped blob download", async () => {
+    const { ctrl, shareBtn, downloadBtn, copyToast } = makeViewer();
+    const calls: string[] = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = { saveMedia: () => calls.push("save"), shareMedia: () => calls.push("share") };
+    i18n.setLocale("ja", { persist: false });
+    ctrl.open(makeCard([
+      { id: "1", kind: "image", name: "a.png", aspect: 1, mime: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" },
+    ]), 0);
+    expect(shareBtn.hidden).toBe(true);
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    expect(copyToast.textContent).toBe("保存できませんでした（対象外のファイル）");
+    expect(calls).toEqual([]);
+  });
+
+  test("Android app that never answers: the button comes back, and choosing a folder for minutes is no timeout", async () => {
+    const { ctrl, downloadBtn, copyToast } = makeViewer();
+    const ids: string[] = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = { saveMedia: (id: string) => ids.push(id), shareMedia() {} };
+    const doc = document as unknown as Record<string, unknown>;
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const waiting = new Map<number, () => void>();
+    let next = 1_000_000;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== mediaActions.ANDROID_BUSY_RELEASE_MS) return (realSetTimeout as unknown as (...a: unknown[]) => unknown)(fn, ms, ...rest);
+      waiting.set(++next, fn);
+      return next;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = ((id: unknown) => {
+      if (!waiting.delete(id as number)) realClearTimeout(id as Parameters<typeof clearTimeout>[0]);
+    }) as typeof clearTimeout;
+    const visibility = (state: string) => {
+      doc.visibilityState = state;
+      document.dispatchEvent(new MiniEvent("visibilitychange") as unknown as Event);
+    };
+    try {
+      i18n.setLocale("ja", { persist: false });
+      ctrl.open(makeCard([
+        { id: "1", kind: "image", name: "a.png", aspect: 1, mime: "image/png", url: `/api/media/${"a".repeat(32)}` },
+      ]), 0);
+      copyToast.hidden = true;
+      downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+      expect(downloadBtn.disabled).toBe(true);
+
+      // The folder picker covers the page: no clock runs at all.
+      visibility("hidden");
+      expect(waiting.size).toBe(0);
+      visibility("visible");
+      expect(waiting.size).toBe(1);
+
+      // Nothing heard: the button works again, without calling the save a failure.
+      [...waiting.values()][0]!();
+      expect(downloadBtn.disabled).toBe(false);
+      expect(copyToast.hidden).toBe(true);
+
+      // A second tap runs beside the first; each result is still announced.
+      downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+      await flushMicrotasks();
+      expect(ids.length).toBe(2);
+      const cb = (window as unknown as { __swipedeckMediaCallback: (id: string, status: string, detail?: string) => void }).__swipedeckMediaCallback;
+      cb(ids[0]!, "saved", "first.png");
+      await flushMicrotasks();
+      expect(copyToast.textContent).toBe("保存しました（first.png）");
+      expect(downloadBtn.disabled).toBe(true);
+      cb(ids[1]!, "error", "destination-error");
+      await flushMicrotasks();
+      expect(copyToast.textContent).toBe("保存できませんでした（保存先を使えません）");
+      expect(downloadBtn.disabled).toBe(false);
+      expect(waiting.size).toBe(0);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+      delete doc.visibilityState;
+    }
   });
 
   test("Android SwipedeckMedia bridge handles saveMedia & shareMedia callbacks and suppresses stale callbacks after close", async () => {

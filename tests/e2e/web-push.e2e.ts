@@ -44,6 +44,7 @@ const { app, server } = startServer({
   ssePollMs: 300,
   inboxToken: randomUUID(),
   inboxStorePath: null,
+  notifySettingsPath: null, // the default would read the owner's own settings
   historyStorePath: null,
   chatReadStatePath: null,
   lexiconPath: null,

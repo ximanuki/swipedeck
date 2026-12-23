@@ -12,10 +12,13 @@ import android.provider.OpenableColumns
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.annotation.StringRes
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URI
@@ -56,10 +59,13 @@ sealed class FetchMediaResult {
  *
  * Security invariants:
  * - Every call checks `OriginGuard.isSameOrigin(webView.url, configuredServerUrl)` on the main thread.
- * - Only canonical media paths (`/api/media/`, `/api/history-media/`, `/api/agent/attachment/`,
- *   `/api/comment/attachment/`) with a single clean segment (no traversal or encoded traversal) are allowed.
+ * - Only canonical media paths ([ALLOWED_MEDIA_PREFIXES], the same routes as `src/shared/media-download.ts`)
+ *   with a single clean segment (no traversal or encoded traversal) are allowed.
  * - HTTP redirects are followed manually with `instanceFollowRedirects = false`; every redirect hop
  *   must pass both `OriginGuard.isSameOrigin` and the allowed-path check before any Cookie is sent.
+ *
+ * Every request with a valid id gets an answer while its page is alive: a request the origin check
+ * refuses does nothing and is answered with the fixed `error` / `origin-mismatch`, never with a file name.
  */
 class AndroidMediaBridge(
     private val context: Context,
@@ -67,7 +73,8 @@ class AndroidMediaBridge(
     private val configuredServerUrlProvider: () -> String?,
     private val onLaunchCreateDocument: (Intent) -> Boolean,
     private val onLaunchShareChooser: (Intent) -> Boolean,
-    private val onDownloadListenerFeedback: (saved: Boolean, fileName: String) -> Unit = { _, _ -> },
+    /** A saved file's name, or `null` with the failure code. */
+    private val onDownloadListenerFeedback: (savedName: String?, errorCode: String) -> Unit = { _, _ -> },
     private val cookieProvider: (String) -> String? = { url ->
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
     },
@@ -85,7 +92,7 @@ class AndroidMediaBridge(
     fun saveMedia(requestId: String?, url: String?, suggestedName: String?, mime: String?) {
         val safeReqId = requestId?.trim()
         if (safeReqId == null || !isValidRequestId(safeReqId)) return
-        runIfSameOrigin { webView, configured ->
+        runIfSameOrigin(onRefused = { answerRefused(it, safeReqId) }) { webView, configured ->
             val validatedUrl = validateMediaUrl(url, configured)
             if (validatedUrl == null) {
                 deliverCallback(safeReqId, STATUS_ERROR, "invalid-url")
@@ -110,7 +117,7 @@ class AndroidMediaBridge(
     fun shareMedia(requestId: String?, url: String?, suggestedName: String?, mime: String?) {
         val safeReqId = requestId?.trim()
         if (safeReqId == null || !isValidRequestId(safeReqId)) return
-        runIfSameOrigin { webView, configured ->
+        runIfSameOrigin(onRefused = { answerRefused(it, safeReqId) }) { webView, configured ->
             val validatedUrl = validateMediaUrl(url, configured)
             if (validatedUrl == null) {
                 deliverCallback(safeReqId, STATUS_ERROR, "invalid-url")
@@ -127,8 +134,12 @@ class AndroidMediaBridge(
      * through the same strict same-origin/path validation and Android SAF `ACTION_CREATE_DOCUMENT` picker.
      */
     fun handleDownloadListener(url: String?, contentDisposition: String?, mimeType: String?) {
-        runIfSameOrigin { webView, configured ->
-            val validatedUrl = validateMediaUrl(url, configured) ?: return@runIfSameOrigin
+        runIfSameOrigin(onRefused = { onDownloadListenerFeedback(null, CODE_ORIGIN_MISMATCH) }) { webView, configured ->
+            val validatedUrl = validateMediaUrl(url, configured)
+            if (validatedUrl == null) {
+                onDownloadListenerFeedback(null, "invalid-url")
+                return@runIfSameOrigin
+            }
             val parsedName = parseContentDispositionFilename(contentDisposition, mimeType)
             val fallbackName = parsedName ?: guessNameFromUrl(validatedUrl)
             val safeMime = sanitizeMimeType(mimeType, fallbackName)
@@ -156,11 +167,15 @@ class AndroidMediaBridge(
         val launched = runCatching { onLaunchCreateDocument(intent) }.getOrDefault(false)
         if (!launched) {
             if (pendingSave === request) pendingSave = null
-            if (request.requestId != null) {
-                deliverCallback(request.requestId, STATUS_ERROR, "picker-unavailable")
-            } else {
-                onDownloadListenerFeedback(false, request.suggestedName)
-            }
+            reportFailure(request, "picker-unavailable")
+        }
+    }
+
+    private fun reportFailure(request: PendingSaveRequest, code: String) {
+        if (request.requestId != null) {
+            deliverCallback(request.requestId, STATUS_ERROR, code)
+        } else {
+            postMain { if (!destroyed.get()) onDownloadListenerFeedback(null, code) }
         }
     }
 
@@ -172,7 +187,10 @@ class AndroidMediaBridge(
         if (destroyed.get() || currentWebView !== request.owner ||
             !OriginGuard.isSameOrigin(currentWebView.url, request.configuredServerUrl)
         ) {
-            if (request.requestId != null) {
+            // The user did pick a place, so an unsaved file must not pass for a cancellation.
+            if (resultCode == Activity.RESULT_OK) {
+                reportFailure(request, CODE_ORIGIN_MISMATCH)
+            } else if (request.requestId != null) {
                 deliverCallback(request.requestId, STATUS_CANCELLED, "")
             }
             return
@@ -187,58 +205,41 @@ class AndroidMediaBridge(
 
         val scheme = targetUri.scheme?.lowercase(Locale.ROOT)
         if (scheme != "content") {
-            if (request.requestId != null) {
-                deliverCallback(request.requestId, STATUS_ERROR, "invalid-target-uri")
-            } else {
-                onDownloadListenerFeedback(false, request.suggestedName)
-            }
+            reportFailure(request, "invalid-target-uri")
             return
         }
 
-        runCatching {
-            ioExecutor.execute {
-                val result = fetchMediaToStream(
-                    rawUrl = request.validatedUrl,
-                    configuredServerUrl = request.configuredServerUrl,
-                    outputStreamProvider = {
-                        context.contentResolver.openOutputStream(targetUri, "wt")
-                            ?: throw IllegalStateException("Unable to open destination stream")
-                    },
-                    cookieProvider = cookieProvider,
-                    isCancelled = { destroyed.get() },
-                    connectionFactory = connectionFactory,
-                )
-                when (result) {
-                    is FetchMediaResult.Success -> {
-                        val displayName = queryDisplayName(targetUri)?.takeIf { it.isNotBlank() }
-                            ?: request.suggestedName
-                        if (request.requestId != null) {
-                            deliverCallback(request.requestId, STATUS_SAVED, displayName)
-                        } else {
-                            postMain { onDownloadListenerFeedback(true, displayName) }
-                        }
-                    }
-                    is FetchMediaResult.Cancelled -> {
-                        runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
-                        if (request.requestId != null) {
-                            deliverCallback(request.requestId, STATUS_CANCELLED, "")
-                        }
-                    }
-                    is FetchMediaResult.Error -> {
-                        runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
-                        if (request.requestId != null) {
-                            deliverCallback(request.requestId, STATUS_ERROR, result.code)
-                        } else {
-                            postMain { onDownloadListenerFeedback(false, request.suggestedName) }
-                        }
+        runOnIo(onFailure = { reportFailure(request, "executor-failed") }) {
+            val result = fetchMediaToStream(
+                rawUrl = request.validatedUrl,
+                configuredServerUrl = request.configuredServerUrl,
+                outputStreamProvider = {
+                    openDestinationStream { mode -> context.contentResolver.openOutputStream(targetUri, mode) }
+                },
+                cookieProvider = cookieProvider,
+                isCancelled = { destroyed.get() },
+                connectionFactory = connectionFactory,
+            )
+            when (result) {
+                is FetchMediaResult.Success -> {
+                    val displayName = queryDisplayName(targetUri)?.takeIf { it.isNotBlank() }
+                        ?: request.suggestedName
+                    if (request.requestId != null) {
+                        deliverCallback(request.requestId, STATUS_SAVED, displayName)
+                    } else {
+                        postMain { onDownloadListenerFeedback(displayName, "") }
                     }
                 }
-            }
-        }.onFailure {
-            if (request.requestId != null) {
-                deliverCallback(request.requestId, STATUS_ERROR, "executor-failed")
-            } else {
-                postMain { onDownloadListenerFeedback(false, request.suggestedName) }
+                is FetchMediaResult.Cancelled -> {
+                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
+                    if (request.requestId != null) {
+                        deliverCallback(request.requestId, STATUS_CANCELLED, "")
+                    }
+                }
+                is FetchMediaResult.Error -> {
+                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
+                    reportFailure(request, result.code)
+                }
             }
         }
     }
@@ -251,82 +252,79 @@ class AndroidMediaBridge(
         safeName: String,
         safeMime: String,
     ) {
-        runCatching {
-            ioExecutor.execute {
-                if (destroyed.get()) return@execute
-                val sharedRoot = File(context.cacheDir, SHARED_MEDIA_SUBDIR)
-                if (!sharedRoot.exists() && !sharedRoot.mkdirs()) {
-                    deliverCallback(requestId, STATUS_ERROR, "cache-dir-failed")
-                    return@execute
-                }
-                cleanupSharedMediaDir(sharedRoot)
+        runOnIo(onFailure = { deliverCallback(requestId, STATUS_ERROR, "executor-failed") }) {
+            if (destroyed.get()) return@runOnIo
+            val sharedRoot = File(context.cacheDir, SHARED_MEDIA_SUBDIR)
+            if (!sharedRoot.exists() && !sharedRoot.mkdirs()) {
+                deliverCallback(requestId, STATUS_ERROR, "cache-dir-failed")
+                return@runOnIo
+            }
+            cleanupSharedMediaDir(sharedRoot)
 
-                val reqDir = File(sharedRoot, requestId)
-                if (!reqDir.exists() && !reqDir.mkdirs()) {
-                    deliverCallback(requestId, STATUS_ERROR, "cache-dir-failed")
-                    return@execute
+            val reqDir = File(sharedRoot, requestId)
+            if (!reqDir.exists() && !reqDir.mkdirs()) {
+                deliverCallback(requestId, STATUS_ERROR, "cache-dir-failed")
+                return@runOnIo
+            }
+            val targetFile = File(reqDir, safeName)
+            val canonicalRoot = runCatching { sharedRoot.canonicalPath }.getOrNull()
+            val canonicalTarget = runCatching { targetFile.canonicalPath }.getOrNull()
+            if (canonicalRoot == null || canonicalTarget == null ||
+                !canonicalTarget.startsWith(canonicalRoot + File.separator)
+            ) {
+                reqDir.deleteRecursively()
+                deliverCallback(requestId, STATUS_ERROR, "invalid-path")
+                return@runOnIo
+            }
+
+            val fetchResult = fetchMediaToStream(
+                rawUrl = validatedUrl,
+                configuredServerUrl = configuredServerUrl,
+                outputStreamProvider = { FileOutputStream(targetFile) },
+                cookieProvider = cookieProvider,
+                isCancelled = { destroyed.get() },
+                connectionFactory = connectionFactory,
+            )
+
+            if (fetchResult !is FetchMediaResult.Success) {
+                reqDir.deleteRecursively()
+                when (fetchResult) {
+                    is FetchMediaResult.Cancelled -> deliverCallback(requestId, STATUS_CANCELLED, "")
+                    is FetchMediaResult.Error -> deliverCallback(requestId, STATUS_ERROR, fetchResult.code)
+                    is FetchMediaResult.Success -> Unit
                 }
-                val targetFile = File(reqDir, safeName)
-                val canonicalRoot = runCatching { sharedRoot.canonicalPath }.getOrNull()
-                val canonicalTarget = runCatching { targetFile.canonicalPath }.getOrNull()
-                if (canonicalRoot == null || canonicalTarget == null ||
-                    !canonicalTarget.startsWith(canonicalRoot + File.separator)
+                return@runOnIo
+            }
+
+            val effectiveMime = sanitizeMimeType(fetchResult.contentType ?: safeMime, safeName)
+            val authority = "${context.packageName}.fileprovider"
+            val contentUri = runCatching {
+                FileProvider.getUriForFile(context, authority, targetFile)
+            }.getOrNull()
+            if (contentUri == null || contentUri.scheme?.lowercase(Locale.ROOT) != "content") {
+                reqDir.deleteRecursively()
+                deliverCallback(requestId, STATUS_ERROR, "fileprovider-failed")
+                return@runOnIo
+            }
+
+            val chooser = buildShareChooserIntent(contentUri, safeName, effectiveMime)
+            postMain {
+                val currentWebView = webViewProvider()
+                if (destroyed.get() || currentWebView !== owner ||
+                    !OriginGuard.isSameOrigin(currentWebView.url, configuredServerUrl)
                 ) {
                     reqDir.deleteRecursively()
-                    deliverCallback(requestId, STATUS_ERROR, "invalid-path")
-                    return@execute
+                    deliverCallback(requestId, STATUS_ERROR, CODE_ORIGIN_MISMATCH)
+                    return@postMain
                 }
-
-                val fetchResult = fetchMediaToStream(
-                    rawUrl = validatedUrl,
-                    configuredServerUrl = configuredServerUrl,
-                    outputStreamProvider = { FileOutputStream(targetFile) },
-                    cookieProvider = cookieProvider,
-                    isCancelled = { destroyed.get() },
-                    connectionFactory = connectionFactory,
-                )
-
-                if (fetchResult !is FetchMediaResult.Success) {
+                val launched = runCatching { onLaunchShareChooser(chooser) }.getOrDefault(false)
+                if (launched) {
+                    deliverCallback(requestId, STATUS_SHARED, safeName)
+                } else {
                     reqDir.deleteRecursively()
-                    when (fetchResult) {
-                        is FetchMediaResult.Cancelled -> deliverCallback(requestId, STATUS_CANCELLED, "")
-                        is FetchMediaResult.Error -> deliverCallback(requestId, STATUS_ERROR, fetchResult.code)
-                        is FetchMediaResult.Success -> Unit
-                    }
-                    return@execute
-                }
-
-                val effectiveMime = sanitizeMimeType(fetchResult.contentType ?: safeMime, safeName)
-                val authority = "${context.packageName}.fileprovider"
-                val contentUri = runCatching {
-                    FileProvider.getUriForFile(context, authority, targetFile)
-                }.getOrNull()
-                if (contentUri == null || contentUri.scheme?.lowercase(Locale.ROOT) != "content") {
-                    reqDir.deleteRecursively()
-                    deliverCallback(requestId, STATUS_ERROR, "fileprovider-failed")
-                    return@execute
-                }
-
-                val chooser = buildShareChooserIntent(contentUri, safeName, effectiveMime)
-                postMain {
-                    val currentWebView = webViewProvider()
-                    if (destroyed.get() || currentWebView !== owner ||
-                        !OriginGuard.isSameOrigin(currentWebView.url, configuredServerUrl)
-                    ) {
-                        reqDir.deleteRecursively()
-                        return@postMain
-                    }
-                    val launched = runCatching { onLaunchShareChooser(chooser) }.getOrDefault(false)
-                    if (launched) {
-                        deliverCallback(requestId, STATUS_SHARED, safeName)
-                    } else {
-                        reqDir.deleteRecursively()
-                        deliverCallback(requestId, STATUS_ERROR, "share-launch-failed")
-                    }
+                    deliverCallback(requestId, STATUS_ERROR, "share-launch-failed")
                 }
             }
-        }.onFailure {
-            deliverCallback(requestId, STATUS_ERROR, "executor-failed")
         }
     }
 
@@ -346,15 +344,30 @@ class AndroidMediaBridge(
 
     fun deliverCallback(requestId: String, status: String, detail: String = "") {
         if (destroyed.get() || !isValidRequestId(requestId)) return
-        runIfSameOrigin { webView, _ ->
-            val qId = JSONObject.quote(requestId)
-            val qStatus = JSONObject.quote(status)
-            val qDetail = JSONObject.quote(detail)
-            webView.evaluateJavascript(
-                "window.__swipedeckMediaCallback?.($qId,$qStatus,$qDetail)",
-                null,
-            )
+        runIfSameOrigin(onRefused = { answerRefused(it, requestId) }) { webView, _ ->
+            evaluateCallback(webView, requestId, status, detail)
         }
+    }
+
+    /** The one answer that may reach another origin: the id it sent and a fixed code, nothing else. */
+    private fun answerRefused(webView: WebView, requestId: String) =
+        evaluateCallback(webView, requestId, STATUS_ERROR, CODE_ORIGIN_MISMATCH)
+
+    private fun evaluateCallback(webView: WebView, requestId: String, status: String, detail: String) {
+        val qId = JSONObject.quote(requestId)
+        val qStatus = JSONObject.quote(status)
+        val qDetail = JSONObject.quote(detail)
+        webView.evaluateJavascript(
+            "window.__swipedeckMediaCallback?.($qId,$qStatus,$qDetail)",
+            null,
+        )
+    }
+
+    /** A task that is refused or that throws is reported instead of dying silently on the worker thread. */
+    private fun runOnIo(onFailure: () -> Unit, block: () -> Unit) {
+        runCatching {
+            ioExecutor.execute { runCatching(block).onFailure { onFailure() } }
+        }.onFailure { onFailure() }
     }
 
     private fun postMain(block: () -> Unit) {
@@ -365,12 +378,14 @@ class AndroidMediaBridge(
         }
     }
 
-    private fun runIfSameOrigin(action: (WebView, String) -> Unit) {
+    /** Without a WebView there is no page left to answer; every other refusal goes to `onRefused`. */
+    private fun runIfSameOrigin(onRefused: (WebView) -> Unit, action: (WebView, String) -> Unit) {
         postMain {
             if (destroyed.get()) return@postMain
             val webView = webViewProvider() ?: return@postMain
-            val configured = configuredServerUrlProvider() ?: return@postMain
-            if (!OriginGuard.isSameOrigin(webView.url, configured)) {
+            val configured = configuredServerUrlProvider()
+            if (configured == null || !OriginGuard.isSameOrigin(webView.url, configured)) {
+                onRefused(webView)
                 return@postMain
             }
             action(webView, configured)
@@ -395,6 +410,7 @@ class AndroidMediaBridge(
         const val STATUS_SHARED = "shared"
         const val STATUS_CANCELLED = "cancelled"
         const val STATUS_ERROR = "error"
+        const val CODE_ORIGIN_MISMATCH = "origin-mismatch"
 
         const val MAX_MEDIA_BYTES = 100L * 1024L * 1024L
         const val CONNECT_TIMEOUT_MS = 10_000
@@ -403,11 +419,14 @@ class AndroidMediaBridge(
         private const val FILENAME_MAX_LEN = 120
         private const val COPY_BUFFER_SIZE = 16 * 1024
 
+        /** Keep in step with `ALLOWED_SERVER_MEDIA_PATHS` in `src/shared/media-download.ts` (a unit test compares them). */
         val ALLOWED_MEDIA_PREFIXES = listOf(
             "/api/media/",
             "/api/history-media/",
             "/api/agent/attachment/",
             "/api/comment/attachment/",
+            "/api/inbox/attachments/",
+            "/api/sandbox-media/",
         )
 
         private val requestIdRegex = Regex("^[A-Za-z0-9_-]{1,64}$")
@@ -488,7 +507,7 @@ class AndroidMediaBridge(
 
         /**
          * Validates that `rawUrl` belongs strictly to `configuredServerUrl`'s origin and points
-         * exclusively to one of the 4 allowed SWIPEDECK media routes with zero traversal.
+         * exclusively to one of the allowed SWIPEDECK media routes with zero traversal.
          * Returns the canonical absolute URL (without fragment), or `null` if rejected.
          */
         fun validateMediaUrl(rawUrl: String?, configuredServerUrl: String?): String? {
@@ -691,6 +710,40 @@ class AndroidMediaBridge(
             }
         }
 
+        /** The short reason shown with a failure; the page maps the same codes in `media-actions.ts`. */
+        @StringRes
+        fun failureReasonRes(code: String): Int = when {
+            code == "http-404" || code == "http-410" -> R.string.media_failed_missing
+            code == "http-413" || code == "too-large" -> R.string.media_failed_too_large
+            code.startsWith("http-") || code == "io-error" -> R.string.media_failed_network
+            code == "destination-error" || code == "picker-unavailable" || code == "invalid-target-uri" ->
+                R.string.media_failed_destination
+            code == "invalid-url" || code == "redirect-blocked" || code == "cross-origin-blocked" ->
+                R.string.media_failed_unsupported
+            else -> R.string.media_failed_other
+        }
+
+        /**
+         * Opens the picked document for writing. `"wt"` empties an existing file first, but some
+         * document providers refuse that mode; they get plain `"w"`, emptied by hand where the
+         * stream is a real file so a longer old file leaves no tail behind.
+         */
+        fun openDestinationStream(open: (mode: String) -> OutputStream?): OutputStream {
+            runCatching { open("wt") }.getOrNull()?.let { return it }
+            val stream = open("w") ?: throw FileNotFoundException("No stream for the picked document")
+            if (stream is FileOutputStream) runCatching { stream.channel.truncate(0) }
+            return stream
+        }
+
+        /** The destination failed, not the network: the two are told apart on screen. */
+        private class DestinationException(cause: Exception) : IOException(cause)
+
+        private inline fun <T> onDestination(block: () -> T): T = try {
+            block()
+        } catch (e: Exception) {
+            throw DestinationException(e)
+        }
+
         fun cleanupSharedMediaDir(
             sharedDir: File,
             nowMs: Long = System.currentTimeMillis(),
@@ -782,7 +835,7 @@ class AndroidMediaBridge(
                     val contentType = conn.contentType
                     var total = 0L
                     conn.inputStream.use { input ->
-                        outputStreamProvider().use { output ->
+                        onDestination(outputStreamProvider).use { output ->
                             val buf = ByteArray(COPY_BUFFER_SIZE)
                             while (true) {
                                 if (isCancelled()) return FetchMediaResult.Cancelled
@@ -792,14 +845,19 @@ class AndroidMediaBridge(
                                 if (total > maxBytes) {
                                     return FetchMediaResult.Error("too-large")
                                 }
-                                output.write(buf, 0, n)
+                                onDestination { output.write(buf, 0, n) }
                             }
-                            output.flush()
+                            // Some providers report a full or lost destination only on close.
+                            onDestination {
+                                output.flush()
+                                output.close()
+                            }
                         }
                     }
                     return FetchMediaResult.Success(bytesWritten = total, contentType = contentType)
-                } catch (_: Exception) {
-                    return if (isCancelled()) FetchMediaResult.Cancelled else FetchMediaResult.Error("io-error")
+                } catch (e: Exception) {
+                    val code = if (e is DestinationException) "destination-error" else "io-error"
+                    return if (isCancelled()) FetchMediaResult.Cancelled else FetchMediaResult.Error(code)
                 } finally {
                     runCatching { conn?.disconnect() }
                 }

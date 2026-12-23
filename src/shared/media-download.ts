@@ -193,8 +193,11 @@ export function parseContentDispositionFilename(
 // Client-side download URL allowlist & ?download=1 builder
 // ---------------------------------------------------------------------------
 
-/** Canonical same-origin SWIPEDECK media route patterns allowed for download links. */
-const ALLOWED_SERVER_MEDIA_PATHS: readonly RegExp[] = [
+/**
+ * Canonical same-origin SWIPEDECK media route patterns allowed for download links.
+ * The Android app keeps the same list (`ALLOWED_MEDIA_PREFIXES` in AndroidMediaBridge.kt).
+ */
+export const ALLOWED_SERVER_MEDIA_PATHS: readonly RegExp[] = [
   /^\/api\/media\/[0-9a-f]{32}$/,
   /^\/api\/history-media\/[0-9a-f]{32}$/,
   /^\/api\/agent\/attachment\/[0-9a-f]{32}$/,

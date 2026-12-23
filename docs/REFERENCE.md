@@ -354,6 +354,8 @@ The build outputs `android/dist/swipedeck-android.apk` (requires JDK 21 and Andr
 - **First launch & health check:** Enter your SWIPEDECK server URL (`https://…` or private loopback/LAN/Tailscale `http://…`); the app verifies `GET /api/health` before opening the full-screen deck.
 - **Change server anytime without chrome clutter:** Long-press the SWIPEDECK launcher icon and choose **サーバー設定 / Server URL**.
 - **Native Android dictation & theme sync:** Exposes an origin-verified `SwipedeckAndroid` bridge so **Comment** and **分からん (Clarify)** voice buttons work via `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` even when WebView omits `SpeechRecognition`, and Android status/navigation bar contrast tracks Light / Dark switches live.
+- **Version line:** The last row of the settings sheet shows the app version next to the web build (a browser shows the web build only). The page reads it through `SwipedeckAndroid.getAppVersion()`, which answers the deck's own origin only; v0.6.0 and earlier, which have no such method, are recognised by the bridges they do have.
+- **Notifications:** The page cannot switch the app's notifications, so the app shows no notification switch, only a button that opens the app's own settings.
 - **External links & Back button:** Same-origin navigation stays inside the deck; external PR/Linear links open in your default browser; pressing Back closes any open sheet, comment drawer, or fullscreen viewer first.
 
 To run Android unit & Robolectric UI tests:

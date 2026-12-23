@@ -273,6 +273,7 @@ class MainActivity : ComponentActivity() {
 
         voiceBridge = AndroidVoiceBridge(
             context = applicationContext,
+            appVersion = BuildConfig.VERSION_NAME,
             webViewProvider = { webView },
             configuredServerUrlProvider = { activeServerUrl },
             onLaunchVoiceIntent = { lang -> launchVoiceRecognition(lang) },
@@ -322,12 +323,15 @@ class MainActivity : ComponentActivity() {
                     }.getOrDefault(false)
                 }
             },
-            onDownloadListenerFeedback = { saved, fileName ->
+            onDownloadListenerFeedback = { savedName, errorCode ->
                 if (!isFinishing && !isDestroyed) {
-                    val msg = if (saved) {
-                        getString(R.string.media_saved_toast, fileName)
+                    val msg = if (savedName != null) {
+                        getString(R.string.media_saved_toast, savedName)
                     } else {
-                        getString(R.string.media_save_failed_toast)
+                        getString(
+                            R.string.media_save_failed_toast,
+                            getString(AndroidMediaBridge.failureReasonRes(errorCode)),
+                        )
                     }
                     Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                 }
