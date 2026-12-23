@@ -1,8 +1,7 @@
 // Pure types, constants, and validation helpers for per-agent access tokens (Item #421 U7).
 // Keep this file free of Node / DOM imports so server and browser client share identical rules.
 
-import { isValidBotName } from "./bot-name";
-import { normalizeAgentKey } from "./rail-prefs";
+import { agentIdentityKey, isValidBotName } from "./bot-name";
 
 export const AGENT_TOKENS_VERSION = 1 as const;
 export const AGENT_TOKENS_MAX = 64;
@@ -150,12 +149,15 @@ export function sanitizeAgentTokenLabel(raw: unknown): string {
     .slice(0, AGENT_TOKEN_LABEL_MAX);
 }
 
-/** Validates an agent name for token binding using the shared bot-name rule. */
+/**
+ * Validates an agent name for token binding using the shared bot-name rule. The name is kept in NFC, so
+ * a decomposed name is accepted and a disguised letter (the Kelvin sign for K) is shown as what it is.
+ */
 export function parseAgentTokenAgent(raw: unknown): { agent: string; agentKey: string } | null {
   if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
+  const trimmed = raw.normalize("NFC").trim();
   if (!trimmed || !isValidBotName(trimmed)) return null;
-  const key = normalizeAgentKey(trimmed);
+  const key = agentIdentityKey(trimmed);
   if (!key || key === "__proto__" || key === "constructor" || key === "prototype") return null;
   return { agent: trimmed, agentKey: key };
 }

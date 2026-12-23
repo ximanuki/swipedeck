@@ -46,6 +46,7 @@ import {
   isDownloadRequested,
   toWellFormedUtf16,
 } from "../shared/media-download";
+import { AGENT_IDENTITY_KEY_MAX } from "../shared/bot-name";
 import { DispatchError } from "./card-core";
 import { writeFileAtomic } from "./inbox";
 import type { PdfRenderer } from "./pdf-render";
@@ -682,7 +683,7 @@ function isStoredRecord(v: unknown): v is StoredChatAttachment {
     typeof r.lastAccessedAt === "number" &&
     Number.isFinite(r.lastAccessedAt) &&
     typeof r.referenced === "boolean" &&
-    (r.ownerAgentKey === undefined || r.ownerAgentKey === null || (typeof r.ownerAgentKey === "string" && r.ownerAgentKey.length <= 80))
+    (r.ownerAgentKey === undefined || r.ownerAgentKey === null || (typeof r.ownerAgentKey === "string" && r.ownerAgentKey.length <= AGENT_IDENTITY_KEY_MAX))
   );
 }
 

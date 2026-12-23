@@ -49,7 +49,7 @@ import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
 import { HISTORY_MEDIA_DIR_NAME, HISTORY_MEDIA_URL_PREFIX, HistoryMediaStore, serveHistoryMedia, type HistoryMediaSource } from "./history-media";
-import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
+import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath, validateAddWordInput } from "./lexicon";
 import { GenericInbox, INBOX_LIST_STATUSES, normalizeAgentKey, parseInboxListLimit, parseWaitTimeout, type InboxAskView, type InboxListStatus, type NormalizedAsk } from "./inbox";
 import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-projection";
 import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
@@ -144,6 +144,32 @@ export function safePathname(url: string): string {
   } catch {
     return "(bad url)";
   }
+}
+
+/**
+ * Scopes (any one of them) a per-agent token needs per `/api/inbox/*` route. `null` closes the route to
+ * per-agent tokens, so a route added later stays shut until someone decides how it is bound to an agent.
+ */
+function inboxRouteScopes(path: string): readonly AgentTokenScope[] | null {
+  switch (path) {
+    case "/api/inbox/health":
+    case "/api/inbox/metrics":
+      return ["health"];
+    case "/api/inbox/chat":
+    case "/api/inbox/attachment":
+      return ["chat"];
+    case "/api/inbox/lexicon":
+    case "/api/inbox/lexicon/sync-status":
+      return ["lexicon"];
+    case "/api/inbox/asks":
+      return ["asks"];
+    case "/api/inbox/clarify-events":
+      return ["clarify"];
+  }
+  if (path.startsWith("/api/inbox/asks/")) return ["asks"];
+  if (path.startsWith("/api/inbox/attachments/")) return ["asks", "chat"];
+  if (path.startsWith("/api/inbox/clarify-events/")) return ["clarify"];
+  return null;
 }
 
 /** `/api/inbox` and everything below it (exact segment match: `/api/inboxes` is not an inbox route). */
@@ -1271,24 +1297,25 @@ export function createApp(opts: AppOptions = {}): App {
 
   /**
    * Enforces authentication on GET/HEAD /api/comment/attachment/:id and /api/agent/attachment/:id:
-   * - If an Authorization header is present, it MUST match Bearer <inboxToken> (constant-time);
+   * - If an Authorization header is present, it MUST be a token `/api/inbox/*` would accept right now
+   *   (a per-agent token, limited to that agent's files, or the shared one while it is still allowed);
    *   a wrong Bearer returns 401 + Cache-Control: no-store even when a valid session cookie is sent.
    * - Otherwise requires EITHER a valid X-SwipeDeck-Token header OR the valid HttpOnly session cookie.
    */
-  function authorizeAttachmentRead(req: Request): Response | null {
-    const authHeader = req.headers.get("authorization");
-    if (authHeader !== null) {
-      const m = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
-      if (!m || !inboxToken || !tokensEqual(m[1]!, inboxToken)) {
-        return fail(401, "unauthorized", "invalid bearer token");
-      }
-      return null;
+  function authorizeAttachmentRead(req: Request, attId: string): { denied: Response } | { principal: InboxPrincipal | null } {
+    if (req.headers.has("authorization")) {
+      const auth = guardInbox(req);
+      if (!auth.ok) return { denied: fail(401, "unauthorized", "invalid bearer token") };
+      requireScope(auth.principal, "asks", "chat");
+      const refused = refuseForeignAttachment(attId, auth.principal);
+      return refused ? { denied: withPrincipalHeaders(refused, auth.principal) } : { principal: auth.principal };
     }
+    const signedIn = { principal: null };
     const csrfHeader = req.headers.get(CSRF_HEADER) ?? "";
-    if (csrfHeader && tokensEqual(csrfHeader, token)) return null;
+    if (csrfHeader && tokensEqual(csrfHeader, token)) return signedIn;
     const cookieVal = parseCookie(req.headers.get("cookie"), SESSION_COOKIE_NAME);
-    if (cookieVal && tokensEqual(cookieVal, sessionCookieToken)) return null;
-    return fail(401, "unauthorized", "authentication required");
+    if (cookieVal && tokensEqual(cookieVal, sessionCookieToken)) return signedIn;
+    return { denied: fail(401, "unauthorized", "authentication required") };
   }
 
   function serveStatic(pathname: string): Response {
@@ -1423,6 +1450,14 @@ export function createApp(opts: AppOptions = {}): App {
     }
   }
 
+  /** 404 / 403 when a per-agent token asks for a file that is not its own; null when it may have it. */
+  function refuseForeignAttachment(attId: string, principal: InboxPrincipal): Response | null {
+    if (principal.kind !== "agent_token") return null;
+    if (!commentAttachments?.resolve(attId)) return fail(404, "not_found", "unknown attachment id");
+    if (inboxChats?.mayReadAttachment(attId, principal.agentKey)) return null;
+    return fail(403, "agent_mismatch", "attachment does not belong to authenticated agent");
+  }
+
   function withPrincipalHeaders(res: Response, principal: InboxPrincipal | null): Response {
     if (!principal?.viaGracePeriod) return res;
     const headers = new Headers(res.headers);
@@ -1430,37 +1465,30 @@ export function createApp(opts: AppOptions = {}): App {
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
   }
 
-  function isAttachmentOwnedByAgent(attId: string, agentKey: string, box: GenericInbox): boolean {
-    if (!commentAttachments) return false;
-    const resolved = commentAttachments.resolve(attId);
-    if (!resolved) return false;
-    if (resolved.ownerAgentKey) {
-      return resolved.ownerAgentKey === agentKey;
-    }
-    for (const ask of box.list("all")) {
-      if (normalizeAgentKey(ask.agent) !== agentKey) continue;
-      if (ask.resolution?.comment?.attachments?.some((a) => a.id === attId)) return true;
-    }
-    for (const row of messageLog.all()) {
-      if (normalizeAgentKey(row.agent) !== agentKey) continue;
-      if (row.attachments?.some((a) => a.id === attId)) return true;
-    }
-    return false;
-  }
-
   /** `/api/inbox/*` (already past authenticateInboxRequest). */
   async function inboxRoute(req: Request, url: URL, server: ServerHandle | undefined, principal: InboxPrincipal): Promise<Response> {
     const path = url.pathname;
     const method = req.method.toUpperCase();
     const isAgentToken = principal.kind === "agent_token";
+    if (isAgentToken) {
+      const scopes = inboxRouteScopes(path);
+      if (!scopes) return fail(404, "not_found", "unknown inbox route");
+      requireScope(principal, ...scopes);
+    }
     if (path === "/api/inbox/lexicon" && method === "POST") {
-      requireScope(principal, "lexicon");
       const obj = await readJson<Record<string, unknown>>(req);
       if (Object.keys(obj).some((key) => !["word", "note", "source"].includes(key))) {
         throw new DispatchError("bad_body", "body may contain only word, note, and optional source");
       }
       const lex = lexiconFor(demoMode ? "sandbox" : "live");
-      const { word, note, source } = obj;
+      const { word, note } = obj;
+      let { source } = obj;
+      if (isAgentToken && typeof source === "string") {
+        // The source is shown to the owner as who brought the word: `<name>` or `<name>#<card>`. A
+        // per-agent token can only sign as itself (a malformed source is still refused as before).
+        validateAddWordInput({ word, note, source });
+        if (normalizeAgentKey(source.replace(/#\d+\s*$/, "")) !== principal.agentKey) source = undefined;
+      }
       const defaultSource = isAgentToken ? principal.agent : inboxDefaultAgent;
       const result = await lex.addWord({ word, note, source }, defaultSource);
       if (result.added) {
@@ -1492,7 +1520,6 @@ export function createApp(opts: AppOptions = {}): App {
     const box = requireInbox();
     if (path === "/api/inbox/health") {
       if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
-      requireScope(principal, "health");
       const nowMs = Math.floor(agentActivityNow());
       const allAgents = agentActivity.snapshot(nowMs, activityFallbacks());
       const scopedAgents = isAgentToken
@@ -1517,11 +1544,13 @@ export function createApp(opts: AppOptions = {}): App {
         return fail(400, "bad_window", `window must be one of ${METRICS_WINDOWS.join(", ")}`);
       }
       const agentFilter = url.searchParams.get("agent");
-      return json(metrics.summarize({ window: rawWindow as MetricsWindow, agent: agentFilter }));
+      if (isAgentToken && agentFilter?.trim() && normalizeAgentKey(agentFilter) !== principal.agentKey) {
+        return fail(403, "agent_mismatch", "agent filter does not match authenticated token");
+      }
+      return json(metrics.summarize({ window: rawWindow as MetricsWindow, agent: isAgentToken ? principal.agent : agentFilter }));
     }
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
-      requireScope(principal, "chat");
       const raw = await readJson<Record<string, unknown>>(req);
       const result = await agentChat.inbox!.handleAsync(raw, {
         signal: req.signal,
@@ -1538,7 +1567,6 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path === "/api/inbox/attachment") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
-      requireScope(principal, "chat");
       if (demoMode || !liveEnabled || !chatAttachments) return fail(403, "live_disabled", "agent messaging is disabled");
       return await handleAttachmentUpload(req, chatAttachments, "/api/agent/attachment", {
         ownerAgentKey: isAgentToken ? principal.agentKey : null,
@@ -1546,12 +1574,10 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path === "/api/inbox/lexicon/sync-status") {
       if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
-      requireScope(principal, "lexicon");
       return json(lexiconSync.getStatus());
     }
     if (path === "/api/inbox/clarify-events") {
       if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
-      requireScope(principal, "clarify");
       const status = url.searchParams.get("status") ?? undefined;
       const reason = url.searchParams.get("reason") ?? undefined;
       const limit = Number(url.searchParams.get("limit") || 50);
@@ -1566,7 +1592,6 @@ export function createApp(opts: AppOptions = {}): App {
     const captureId = path.match(/^\/api\/inbox\/clarify-events\/([^/]+)$/)?.[1];
     if (captureId) {
       if (method !== "PATCH") return fail(405, "method", "method not allowed", { Allow: "PATCH" });
-      requireScope(principal, "clarify");
       const { status, promotedRecordPath } = await readJson<Record<string, unknown>>(req);
       if (!isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
       if (promotedRecordPath !== undefined && !validRecordPath(promotedRecordPath)) return fail(400, "bad_path", "invalid record path");
@@ -1579,13 +1604,11 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path === "/api/inbox/lexicon") {
       if (method === "GET") {
-        requireScope(principal, "lexicon");
         const lex = lexiconFor(demoMode ? "sandbox" : "live");
         const body = lexiconBody(lex);
         return json({ ok: true, persistent: body.persistent, path: body.path, unknown: body.entries.filter((e) => !e.known).map((e) => e.word), known: body.entries.filter((e) => e.known).map((e) => e.word), entries: body.entries });
       }
       if (method === "PATCH") {
-        requireScope(principal, "lexicon");
         const raw = await readJson<unknown>(req);
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new DispatchError("bad_body", "body must be a JSON object");
         const obj = raw as Record<string, unknown>;
@@ -1627,7 +1650,6 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path === "/api/inbox/asks") {
       if (method === "POST") {
-        requireScope(principal, "asks");
         const rawBody = await readJson<Record<string, unknown>>(req);
         let effectiveBody: Record<string, unknown> = rawBody;
         const extraWarnings: string[] = [];
@@ -1709,7 +1731,6 @@ export function createApp(opts: AppOptions = {}): App {
         return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings }, 201);
       }
       if (method === "GET") {
-        requireScope(principal, "asks");
         const status = url.searchParams.get("status") ?? "pending";
         if (!(INBOX_LIST_STATUSES as readonly string[]).includes(status)) {
           throw new DispatchError("bad_status", "status must be pending, answered, cancelled, or all");
@@ -1788,16 +1809,10 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path.startsWith("/api/inbox/attachments/")) {
       if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed", { Allow: "GET, HEAD" });
-      requireScope(principal, "asks", "chat");
       if (!commentAttachments) return fail(404, "not_found", "unknown attachment id");
       const attId = path.slice("/api/inbox/attachments/".length);
-      if (isAgentToken) {
-        const exists = commentAttachments.resolve(attId);
-        if (!exists) return fail(404, "not_found", "unknown attachment id");
-        if (!isAttachmentOwnedByAgent(attId, principal.agentKey, box)) {
-          return fail(403, "agent_mismatch", "attachment does not belong to authenticated agent");
-        }
-      }
+      const refused = refuseForeignAttachment(attId, principal);
+      if (refused) return refused;
       return serveChatAttachment(attId, req, commentAttachments, { cacheControl: "no-store" });
     }
     const m = /^\/api\/inbox\/asks\/([^/]+)(\/wait)?$/.exec(path);
@@ -1805,7 +1820,6 @@ export function createApp(opts: AppOptions = {}): App {
     const id = m[1]!;
     if (m[2]) {
       if (method !== "GET") return fail(405, "method", "method not allowed");
-      requireScope(principal, "asks");
       const timeoutMs = parseWaitTimeout(url.searchParams.get("timeoutMs"));
       const view = parseInboxView(url.searchParams.get("view"));
       const fields = parseInboxFields(url.searchParams.get("fields"));
@@ -1859,7 +1873,6 @@ export function createApp(opts: AppOptions = {}): App {
       return json(r);
     }
     if (method === "GET") {
-      requireScope(principal, "asks");
       const view = parseInboxView(url.searchParams.get("view"));
       const fields = parseInboxFields(url.searchParams.get("fields"));
       let ask = box.get(id);
@@ -1899,7 +1912,6 @@ export function createApp(opts: AppOptions = {}): App {
       return jsonText(payloadText);
     }
     if (method === "DELETE") {
-      requireScope(principal, "asks");
       const reason = url.searchParams.get("reason");
       if (reason !== null && reason !== "expired") return fail(400, "bad_reason", 'reason must be "expired" (or omitted)');
       const existing = box.get(id);
@@ -2281,14 +2293,14 @@ export function createApp(opts: AppOptions = {}): App {
       if (path.startsWith("/api/agent/attachment/")) {
         if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
         if (demoMode || !liveEnabled || !attachmentResolver) return fail(403, "live_disabled", "agent messaging is disabled");
-        const authErr = authorizeAttachmentRead(req);
-        if (authErr) return authErr;
         const rest = path.slice("/api/agent/attachment/".length);
+        const auth = authorizeAttachmentRead(req, rest.split("/", 1)[0]!);
+        if ("denied" in auth) return auth.denied;
         const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
-        if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, attachmentResolver, pdfRenderer);
+        if (pdfInfoMatch) return withPrincipalHeaders(await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, attachmentResolver, pdfRenderer), auth.principal);
         const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
-        if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, attachmentResolver, pdfRenderer);
-        return serveChatAttachment(rest, req, attachmentResolver);
+        if (pdfPageMatch) return withPrincipalHeaders(await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, attachmentResolver, pdfRenderer), auth.principal);
+        return withPrincipalHeaders(serveChatAttachment(rest, req, attachmentResolver), auth.principal);
       }
       if (path === "/api/comment/attachment") {
         if (method !== "POST") return fail(405, "method", "method not allowed");
@@ -2298,14 +2310,14 @@ export function createApp(opts: AppOptions = {}): App {
       if (path.startsWith("/api/comment/attachment/")) {
         if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
         if ((!liveEnabled && !demoMode) || !commentAttachments) return fail(403, "live_disabled", "attachments are disabled");
-        const authErr = authorizeAttachmentRead(req);
-        if (authErr) return authErr;
         const rest = path.slice("/api/comment/attachment/".length);
+        const auth = authorizeAttachmentRead(req, rest.split("/", 1)[0]!);
+        if ("denied" in auth) return auth.denied;
         const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
-        if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, commentAttachments, pdfRenderer);
+        if (pdfInfoMatch) return withPrincipalHeaders(await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, commentAttachments, pdfRenderer), auth.principal);
         const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
-        if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, commentAttachments, pdfRenderer);
-        return serveChatAttachment(rest, req, commentAttachments);
+        if (pdfPageMatch) return withPrincipalHeaders(await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, commentAttachments, pdfRenderer), auth.principal);
+        return withPrincipalHeaders(serveChatAttachment(rest, req, commentAttachments), auth.principal);
       }
       if (method === "GET" && path === "/api/history") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");

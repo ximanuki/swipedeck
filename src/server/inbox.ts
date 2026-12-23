@@ -33,7 +33,7 @@ import {
   OPEN_CHOICES,
   type ClarifyRequest,
 } from "./card-core";
-import { isValidBotName } from "../shared/bot-name";
+import { AGENT_IDENTITY_KEY_MAX, agentIdentityKey, isValidBotName } from "../shared/bot-name";
 import { mergeBotWorkers } from "../shared/rail-motion";
 import { REASON_JA } from "../shared/clarify";
 import { fromErabo } from "./erabo";
@@ -141,7 +141,7 @@ export interface InboxListOptions {
   session?: string;
   /** Substring match after folding case, compatibility characters and whitespace. */
   agent?: string;
-  /** Case-insensitive exact match against the ask's `agent` (used for per-agent token isolation). */
+  /** Exact agent identity (`normalizeAgentKey`) match against the ask's `agent` (used for per-agent token isolation). */
   exactAgent?: string;
   /** Maximum items to return (clamped to 1..100 when supplied). */
   limit?: number;
@@ -375,7 +375,7 @@ function optString(v: unknown, field: string): string | undefined {
 
 /** Inbox lookup only. Keep the validated display name for storage and delivery. */
 export function normalizeAgentKey(name: string): string {
-  return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  return agentIdentityKey(name);
 }
 
 /**
@@ -387,7 +387,8 @@ export function sanitizeAgentName(raw: unknown, fallback = DEFAULT_AGENT_NAME): 
   const valid = (s: string): boolean => isValidBotName(s);
   const fb = valid(fallback) ? fallback : DEFAULT_AGENT_NAME;
   if (typeof raw !== "string") return fb;
-  const trimmed = raw.trim();
+  // Compose first: a decomposed "カ" + U+3099 would lose its mark below and turn into another agent's name.
+  const trimmed = raw.normalize("NFC").trim();
   if (valid(trimmed)) return trimmed;
   const cleaned = trimmed
     .replace(/[^\p{L}\p{N} _.-]+/gu, " ")
@@ -1431,7 +1432,7 @@ export class GenericInbox {
       const fixed: StoredAsk = {
         ...rec,
         agent: sanitizeAgentName(rec.agent),
-        authAgentKey: typeof rec.authAgentKey === "string" && rec.authAgentKey.trim() ? rec.authAgentKey.trim().toLowerCase().slice(0, 80) : undefined,
+        authAgentKey: typeof rec.authAgentKey === "string" ? normalizeAgentKey(rec.authAgentKey).slice(0, AGENT_IDENTITY_KEY_MAX) || undefined : undefined,
         terms: Array.isArray(rec.terms) ? rec.terms : [],
         // `multi` survives only as `true` (never trust the file more than a request).
         questions: Array.isArray(rec.questions)
@@ -1672,11 +1673,11 @@ export class GenericInbox {
   /** Pending ask count scoped strictly to one normalized agentKey (used by U5+U7 GET /api/inbox/health). */
   pendingCountForAgent(agentKey: string): number {
     this.sweepExpired();
-    const norm = agentKey.trim().toLowerCase();
+    const norm = normalizeAgentKey(agentKey);
     if (!norm) return 0;
     let n = 0;
     for (const a of this.asks.values()) {
-      if (a.status === "pending" && a.agent.trim().toLowerCase() === norm) n++;
+      if (a.status === "pending" && normalizeAgentKey(a.agent) === norm) n++;
     }
     return n;
   }
@@ -1710,13 +1711,13 @@ export class GenericInbox {
     return sliced.map((a) => this.view(a));
   }
 
-  /** Finds the newest non-cancelled ask matching `(idempotencyKey, agent)` (case-insensitive agent; cancelled asks never block re-creation). */
+  /** Finds the newest non-cancelled ask matching `(idempotencyKey, agent)` (same agent identity; cancelled asks never block re-creation). */
   private findActiveByIdempotencyKey(key: string, agent: string): StoredAsk | undefined {
     this.sweepExpired();
-    const normAgent = agent.trim().toLowerCase();
+    const normAgent = normalizeAgentKey(agent);
     let found: StoredAsk | undefined;
     for (const a of this.asks.values()) {
-      if (a.idempotencyKey === key && a.agent.trim().toLowerCase() === normAgent && a.status !== "cancelled") {
+      if (a.idempotencyKey === key && normalizeAgentKey(a.agent) === normAgent && a.status !== "cancelled") {
         if (!found || a.itemNumber > found.itemNumber) found = a;
       }
     }

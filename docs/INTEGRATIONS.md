@@ -992,8 +992,11 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
 
 #### セキュリティモデル
 - **ハッシュのみ保存**: `<dataDir>/agent-tokens.json`（親 `0700`・ファイル `0600`、`O_EXCL` 一時ファイル + アトミック `rename`、シンボリックリンク拒否）には SHA-256 hex ダイジェストと識別用プレフィックス（先頭 10 文字 `sd_ag_xxxx`）のみを保存します。平文トークンは発行・ローテーション時の応答（`Cache-Control: no-store`）で **1 回限り** 表示され、一覧 API・ログ・`swipedeck doctor`・`localStorage` には一切保存・出力されません。
-- **厳格なエージェント分離**: 個別トークンは初日から厳格分離（`strictAgentBinding: true`）で動作します。別エージェントの `askId` 取得・待機・削除、別エージェント名でのカード作成／チャット、他エージェントの添付ファイル取得はすべて `403 agent_mismatch` で拒否されます。`GET /api/inbox/asks` と `GET /api/inbox/health` も認証済みエージェント分のみへ自動絞り込みされます。Streamable HTTP `/mcp` でも呼び出し元の個別トークンがそのまま内部転送されます。
-- **スコープ制御**: 既定スコープは `asks`・`chat`・`lexicon`・`health` です（`clarify` 管理は明示付与）。権限不足時は `403 insufficient_scope` を返します。
+- **厳格なエージェント分離**: 個別トークンは初日から厳格分離（`strictAgentBinding: true`）で動作します。別エージェントの `askId` 取得・待機・削除、別エージェント名でのカード作成／チャット、他エージェントの添付ファイル取得はすべて `403 agent_mismatch` で拒否されます。`GET /api/inbox/asks`・`GET /api/inbox/health`・`GET /api/inbox/metrics` も認証済みエージェント分のみへ自動絞り込みされます（計測値で別エージェント名を指定すると `403 agent_mismatch`）。Streamable HTTP `/mcp` でも呼び出し元の個別トークンがそのまま内部転送されます。
+- **添付ファイル**: 個別トークンで読めるのは「自分がアップロードした添付」と「オーナーが自分宛ての回答・コメント・チャットに付けた添付」だけです。`/api/inbox/attachments/:id` と、画面用の `/api/agent/attachment/:id`・`/api/comment/attachment/:id`（`?download=1` を含む）のどれを使っても同じ判定です。チャット返信の `attachmentIds` に、それ以外の ID を混ぜた場合も返信ごと `403 agent_mismatch` になります。
+- **エージェント名の同一性**: 名前は大文字小文字・全角半角・合成済みと分解済みの濁点・空白の違いを無視して比べます（`Forge` と `ＦＯＲＧＥ` は同じ、`カ` と `ガ` は別）。見た目が似ているだけの別文字（キリル文字など）は別エージェントです。
+- **用語辞書の出典**: `POST /api/inbox/lexicon` の `source` は、個別トークンでは自分の名前か `<自分の名前>#<番号>` だけを受け付け、それ以外は自分の名前で記録します。
+- **スコープ制御**: 既定スコープは `asks`・`chat`・`lexicon`・`health` です（`clarify` 管理は明示付与で、全エージェントの言い直し記録を扱います）。権限不足時は `403 insufficient_scope` を返します。計測値（`/api/inbox/metrics`）は `health` スコープです。スコープ未登録の `/api/inbox/*` は個別トークンには閉じています。
 - **ブラウザ専用管理 API**: トークンの一覧・発行・ローテーション・失効・削除・ポリシー変更（`/api/agent-tokens*`）はブラウザ UI の同一オリジン + `X-SwipeDeck-Token` CSRF 認証専用です。`Authorization` ヘッダ付きリクエスト（エージェントからの呼び出し）は GET を含めすべて即 `403 forbidden_auth` で拒否されます。
 - **破損時 fail-closed**: `agent-tokens.json` の JSON 破損・スキーマ不正・サイズ上限超過を検出した場合、元ファイルを壊さず `.unreadable-<timestamp>` へ退避し、読み取り専用かつ **共通トークン無効（`allowLegacyShared: false`）の fail-closed** で起動します。
 
