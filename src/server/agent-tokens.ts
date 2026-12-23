@@ -193,28 +193,30 @@ function statRegularOrMissing(path: string): Stats | null {
   }
 }
 
+/** Makes the store's directory private (0700). True when it had been open to others. Refuses a symlink. */
+function tightenStoreDir(dir: string): boolean {
+  const st = lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error("agent tokens parent directory is invalid");
+  }
+  if ((st.mode & 0o077) === 0) return false;
+  chmodSync(dir, 0o700);
+  return true;
+}
+
 function writeStoreAtomicStrict(path: string, data: string): void {
   if (Buffer.byteLength(data, "utf8") > AGENT_TOKENS_MAX_BYTES) {
     throw new AgentTokenError("store_too_large", "agent tokens store exceeds maximum size", 500);
   }
   assertNoUnexpectedParentSymlink(path);
   const dir = dirname(path);
-  let dirStat: Stats | null = null;
   try {
-    dirStat = lstatSync(dir);
+    lstatSync(dir);
   } catch (e) {
     if (errnoCode(e) !== "ENOENT") throw e;
-  }
-  if (!dirStat) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    dirStat = lstatSync(dir);
   }
-  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-    throw new Error("agent tokens parent directory is invalid");
-  }
-  if ((dirStat.mode & 0o077) !== 0) {
-    chmodSync(dir, 0o700);
-  }
+  tightenStoreDir(dir);
 
   // Re-check target right before replacing so we never overwrite a symlink or non-regular file.
   statRegularOrMissing(path);
@@ -392,6 +394,11 @@ export class AgentTokenStore {
     }
     if (!st) return;
 
+    try {
+      if (tightenStoreDir(dirname(this.path))) this.log("[agent-tokens] tightened store directory permissions to 0700");
+    } catch {
+      this.log("[agent-tokens] could not tighten store directory permissions to 0700");
+    }
     if ((st.mode & 0o077) !== 0) {
       try {
         chmodSync(this.path, 0o600);

@@ -247,6 +247,18 @@ describe("the inbox access table", () => {
   }
 });
 
+test("a card id: 403 for another agent's card, 404 for one that does not exist, on read, wait and withdraw", async () => {
+  const t = setup();
+  const forge = t.issue("Forge");
+  const theirs = await t.ask(t.issue("Atlas"));
+  for (const [method, suffix] of [["GET", ""], ["GET", "/wait?timeoutMs=1"], ["DELETE", ""]] as const) {
+    const foreign = await t.call(forge, method, `/api/inbox/asks/${theirs.id}${suffix}`);
+    expect([method, suffix, foreign.status, foreign.json.code]).toEqual([method, suffix, 403, "agent_mismatch"]);
+    const unknown = await t.call(forge, method, `/api/inbox/asks/no-such-card${suffix}`);
+    expect([method, suffix, unknown.status, unknown.json.code]).toEqual([method, suffix, 404, "not_found"]);
+  }
+});
+
 describe("clarify records with a per-agent token", () => {
   test("list, filters, count and limit see only the caller's own records", async () => {
     const t = setup();

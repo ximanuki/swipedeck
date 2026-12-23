@@ -1,7 +1,8 @@
 // #421 U7: Per-agent access token store, auth boundaries, /mcp forwarding, U5 health scoping,
 // browser-only admin API guard, throttled lastUsedAt flush, and CLI recovery/doctor tests.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,6 +70,52 @@ function makeApp(opts: {
 }
 
 describe("AgentTokenStore persistence & integrity", () => {
+  test("a restart tightens a loose store directory (0755 -> 0700) and keeps the tokens; a symlink is never followed", () => {
+    const base = mkdtempSync(join(tmpdir(), "sd-u7-dirmode-"));
+    try {
+      const dir = join(base, "state");
+      const path = join(dir, "agent-tokens.json");
+      const issued = new AgentTokenStore({ path, env: {} }).create({ agent: "Forge" });
+      const logs: string[] = [];
+      const restart = (p = path) => new AgentTokenStore({ path: p, env: {}, log: (m) => logs.push(m) });
+
+      chmodSync(dir, 0o755);
+      expect(restart().verify(issued.token)?.agent).toBe("Forge");
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(logs).toEqual(["[agent-tokens] tightened store directory permissions to 0700"]);
+      restart();
+      expect(logs).toHaveLength(1);
+
+      // Through a symlinked directory: closed, and the directory behind it stays as it was.
+      chmodSync(dir, 0o755);
+      symlinkSync(dir, join(base, "link"));
+      expect(restart(join(base, "link", "agent-tokens.json")).corrupt).toBe(true);
+      expect(statSync(dir).mode & 0o777).toBe(0o755);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("a store directory whose permissions cannot be changed is logged and does not stop the start", () => {
+    const base = mkdtempSync(join(tmpdir(), "sd-u7-dirmode-"));
+    const chmod = spyOn(fs, "chmodSync");
+    try {
+      const path = join(base, "agent-tokens.json");
+      const issued = new AgentTokenStore({ path, env: {} }).create({ agent: "Forge" });
+      chmodSync(base, 0o755);
+      chmod.mockImplementation(() => {
+        throw new Error("EPERM");
+      });
+      const logs: string[] = [];
+      const store = new AgentTokenStore({ path, env: {}, log: (m) => logs.push(m) });
+      expect([store.corrupt, store.readOnly, store.verify(issued.token)?.agent]).toEqual([false, false, "Forge"]);
+      expect(logs).toEqual(["[agent-tokens] could not tighten store directory permissions to 0700"]);
+    } finally {
+      chmod.mockRestore();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   test("creates 0700 dir and 0600 file with hashes only (never plaintext), tightens 0644 -> 0600", () => {
     const tmp = makeTmpDir();
     try {
