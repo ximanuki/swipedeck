@@ -3,6 +3,7 @@
 //   P1  「今すぐ送る」 / 「取り消す」 pressed twice 0.1 / 0.3 / 0.5 s apart by mouse, touch, Enter, Space:
 //       at most one message leaves, the next card stays undecided
 //   P2  one second later the very same spot decides normally
+//   P4  a swipe or the button next to it right after the press still works
 //   P3  the other places where a pressed control gives way to another one (listed in the report)
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 // SWIPEDECK_REPORT=1 lists every case without failing; SWIPEDECK_PROBE=1 prints what each double press does.
@@ -312,6 +313,57 @@ async function verify(browser: Browser, tmp: string): Promise<void> {
     expect(rig.sends.length === 1, `one message, got ${rig.sends.length}`);
     expect((await pendingText(rig.page)) !== "", "the older answer still waits");
   });
+  // A new answer in between makes the next press on the bar a press of its own.
+  add("P4 今すぐ送る → すぐ次を決めて → 今すぐ送る", "mouse", false, async (rig) => {
+    await decideFirst(rig);
+    const at = await centerOf(rig.page, "#sendNowBtn");
+    await press(rig, "mouse", at);
+    await rig.page.locator(CONFIRM).evaluate((b: HTMLElement) => b.click());
+    // The bar itself ignores the first 350 ms of a new answer.
+    await rig.page.locator("#undoToast:not([hidden]):not([data-guard])").waitFor();
+    await press(rig, "mouse", at);
+    await until(() => rig.sends.length === 2, "both answers to leave", 2000);
+  });
+  // Only the repeated tap is dropped: what the owner clearly means right after the press still works.
+  for (const input of ["mouse", "touch"] as const) {
+    add(`P4 取り消す → すぐ右へスワイプ ${input}`, input, false, async (rig) => {
+      const first = await cardId(rig.page);
+      await decideFirst(rig);
+      const at = await centerOf(rig.page, "#undoBtn");
+      await press(rig, input, at);
+      await until(async () => (await cardId(rig.page)) === first, "the card is back");
+      const from = { x: 120, y: 420 };
+      const to = (i: number) => ({ x: from.x + i * 30, y: from.y });
+      if (input === "mouse") {
+        await rig.page.mouse.move(from.x, from.y);
+        await rig.page.mouse.down();
+        for (let i = 1; i <= 7; i++) await rig.page.mouse.move(to(i).x, to(i).y);
+        await rig.page.mouse.up();
+      } else {
+        await rig.cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+        for (let i = 1; i <= 7; i++) await rig.cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [to(i)] });
+        await rig.cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      }
+      await until(async () => (await cardId(rig.page)) !== first, "the swipe decides", 2000);
+    });
+    add(`P4 取り消す → すぐコメント ${input}`, input, false, async (rig) => {
+      await decideFirst(rig);
+      await press(rig, input, await centerOf(rig.page, "#undoBtn"));
+      await sleep(60);
+      await press(rig, input, await centerOf(rig.page, "#openNoteDock"));
+      await rig.page.locator("#drawerBackdrop:not([hidden])").waitFor({ timeout: 2000 });
+    });
+    add(`P4 今すぐ送る → 端の外側に少しずれた2回目 ${input}`, input, false, async (rig) => {
+      await decideFirst(rig);
+      const next = await cardId(rig.page);
+      const box = (await rig.page.locator("#sendNowBtn").boundingBox())!;
+      await press(rig, input, { x: box.x + 4, y: box.y + 4 });
+      await sleep(150);
+      await press(rig, input, { x: box.x - 6, y: box.y - 6 });
+      const o = await outcome(rig);
+      expect(o.sends === 1 && o.card === next && o.pending === "", JSON.stringify(o));
+    });
+  }
   await inParallel(jobs);
   console.log(`double-press: ${jobs.length - failed.length} / ${jobs.length} passed`);
   expect(failed.length === 0 || REPORT, `failed: ${failed.join(", ")}`);
