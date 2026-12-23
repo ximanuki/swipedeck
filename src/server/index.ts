@@ -103,6 +103,7 @@ import {
 
 import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
 import type { AgentTokenScope } from "../shared/agent-tokens";
+import { inboxRouteAccess } from "./inbox-access";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
 import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
@@ -144,32 +145,6 @@ export function safePathname(url: string): string {
   } catch {
     return "(bad url)";
   }
-}
-
-/**
- * Scopes (any one of them) a per-agent token needs per `/api/inbox/*` route. `null` closes the route to
- * per-agent tokens, so a route added later stays shut until someone decides how it is bound to an agent.
- */
-function inboxRouteScopes(path: string): readonly AgentTokenScope[] | null {
-  switch (path) {
-    case "/api/inbox/health":
-    case "/api/inbox/metrics":
-      return ["health"];
-    case "/api/inbox/chat":
-    case "/api/inbox/attachment":
-      return ["chat"];
-    case "/api/inbox/lexicon":
-    case "/api/inbox/lexicon/sync-status":
-      return ["lexicon"];
-    case "/api/inbox/asks":
-      return ["asks"];
-    case "/api/inbox/clarify-events":
-      return ["clarify"];
-  }
-  if (path.startsWith("/api/inbox/asks/")) return ["asks"];
-  if (path.startsWith("/api/inbox/attachments/")) return ["asks", "chat"];
-  if (path.startsWith("/api/inbox/clarify-events/")) return ["clarify"];
-  return null;
 }
 
 /** `/api/inbox` and everything below it (exact segment match: `/api/inboxes` is not an inbox route). */
@@ -1471,9 +1446,12 @@ export function createApp(opts: AppOptions = {}): App {
     const method = req.method.toUpperCase();
     const isAgentToken = principal.kind === "agent_token";
     if (isAgentToken) {
-      const scopes = inboxRouteScopes(path);
-      if (!scopes) return fail(404, "not_found", "unknown inbox route");
-      requireScope(principal, ...scopes);
+      const access = inboxRouteAccess(path);
+      if (!access) return fail(404, "not_found", "unknown inbox route");
+      requireScope(principal, ...access.scopes);
+      if (!Object.hasOwn(access.methods, method)) {
+        return fail(405, "method", "method not allowed", { Allow: Object.keys(access.methods).join(", ") });
+      }
     }
     if (path === "/api/inbox/lexicon" && method === "POST") {
       const obj = await readJson<Record<string, unknown>>(req);
@@ -1584,7 +1562,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (status !== undefined && !isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
       if (reason !== undefined && !CLARIFY_REASONS.some((r) => r === reason)) return fail(400, "bad_reason", "invalid event reason");
       try {
-        return json(captures.list({ status, reason, limit }));
+        return json(captures.list({ status, reason, limit, agentKey: isAgentToken ? principal.agentKey : undefined }));
       } catch {
         return fail(500, "capture_unavailable", "cannot read clarify events");
       }
@@ -1596,7 +1574,8 @@ export function createApp(opts: AppOptions = {}): App {
       if (!isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
       if (promotedRecordPath !== undefined && !validRecordPath(promotedRecordPath)) return fail(400, "bad_path", "invalid record path");
       try {
-        const event = await captures.update(captureId, status, promotedRecordPath);
+        // Another agent's record answers exactly like an id that does not exist.
+        const event = await captures.update(captureId, status, promotedRecordPath, isAgentToken ? principal.agentKey : undefined);
         return event ? json({ ok: true, event }) : fail(404, "not_found", "clarify event not found");
       } catch {
         return fail(500, "capture_unavailable", "cannot update clarify events");

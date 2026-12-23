@@ -996,7 +996,8 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
 - **添付ファイル**: 個別トークンで読めるのは「自分がアップロードした添付」と「オーナーが自分宛ての回答・コメント・チャットに付けた添付」だけです。`/api/inbox/attachments/:id` と、画面用の `/api/agent/attachment/:id`・`/api/comment/attachment/:id`（`?download=1` を含む）のどれを使っても同じ判定です。チャット返信の `attachmentIds` に、それ以外の ID を混ぜた場合も返信ごと `403 agent_mismatch` になります。
 - **エージェント名の同一性**: 名前は大文字小文字・全角半角・合成済みと分解済みの濁点・空白の違いを無視して比べます（`Forge` と `ＦＯＲＧＥ` は同じ、`カ` と `ガ` は別）。見た目が似ているだけの別文字（キリル文字など）は別エージェントです。
 - **用語辞書の出典**: `POST /api/inbox/lexicon` の `source` は、個別トークンでは自分の名前か `<自分の名前>#<番号>` だけを受け付け、それ以外は自分の名前で記録します。
-- **スコープ制御**: 既定スコープは `asks`・`chat`・`lexicon`・`health` です（`clarify` 管理は明示付与で、全エージェントの言い直し記録を扱います）。権限不足時は `403 insufficient_scope` を返します。計測値（`/api/inbox/metrics`）は `health` スコープです。スコープ未登録の `/api/inbox/*` は個別トークンには閉じています。
+- **スコープ制御**: 既定スコープは `asks`・`chat`・`lexicon`・`health` です（言い直し記録を扱う `clarify` は発行時に明示して付けます）。スコープが決めるのは「何をしてよいか」だけで、扱えるデータはどのスコープでも自分の分に限ります。全エージェントで共通なのは用語辞書（`/api/inbox/lexicon` と `/api/inbox/lexicon/sync-status`）だけです。権限不足時は `403 insufficient_scope` を返します。計測値（`/api/inbox/metrics`）は `health` スコープです。表に載っていない `/api/inbox/*` とメソッドは個別トークンには閉じています。
+- **言い直し記録**: `clarify` 付きの個別トークンでも、`GET /api/inbox/clarify-events` の `events` と `total` は自分宛ての記録だけになります。ほかのエージェントの記録の ID を `PATCH /api/inbox/clarify-events/:id` に指定すると、存在しない ID と同じ `404 not_found` を返し、記録は変わりません。全エージェント分をまとめて扱う作業には、当面は共通トークンを使ってください。
 - **ブラウザ専用管理 API**: トークンの一覧・発行・ローテーション・失効・削除・ポリシー変更（`/api/agent-tokens*`）はブラウザ UI の同一オリジン + `X-SwipeDeck-Token` CSRF 認証専用です。`Authorization` ヘッダ付きリクエスト（エージェントからの呼び出し）は GET を含めすべて即 `403 forbidden_auth` で拒否されます。
 - **破損時 fail-closed**: `agent-tokens.json` の JSON 破損・スキーマ不正・サイズ上限超過を検出した場合、元ファイルを壊さず `.unreadable-<timestamp>` へ退避し、読み取り専用かつ **共通トークン無効（`allowLegacyShared: false`）の fail-closed** で起動します。
 
