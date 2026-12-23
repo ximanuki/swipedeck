@@ -999,12 +999,15 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
 - **スコープ制御**: 既定スコープは `asks`・`chat`・`lexicon`・`health` です（言い直し記録を扱う `clarify` は発行時に明示して付けます）。スコープが決めるのは「何をしてよいか」だけで、扱えるデータはどのスコープでも自分の分に限ります。全エージェントで共通なのは用語辞書（`/api/inbox/lexicon` と `/api/inbox/lexicon/sync-status`）だけです。権限不足時は `403 insufficient_scope` を返します。計測値（`/api/inbox/metrics`）は `health` スコープです。表に載っていない `/api/inbox/*` とメソッドは個別トークンには閉じています。
 - **言い直し記録**: `clarify` 付きの個別トークンでも、`GET /api/inbox/clarify-events` の `events` と `total` は自分宛ての記録だけになります。ほかのエージェントの記録の ID を `PATCH /api/inbox/clarify-events/:id` に指定すると、存在しない ID と同じ `404 not_found` を返し、記録は変わりません。全エージェント分をまとめて扱う作業には、当面は共通トークンを使ってください。
 - **ブラウザ専用管理 API**: トークンの一覧・発行・ローテーション・失効・削除・ポリシー変更（`/api/agent-tokens*`）はブラウザ UI の同一オリジン + `X-SwipeDeck-Token` CSRF 認証専用です。`Authorization` ヘッダ付きリクエスト（エージェントからの呼び出し）は GET を含めすべて即 `403 forbidden_auth` で拒否されます。
-- **破損時 fail-closed**: `agent-tokens.json` の JSON 破損・スキーマ不正・サイズ上限超過を検出した場合、元ファイルを壊さず `.unreadable-<timestamp>` へ退避し、読み取り専用かつ **共通トークン無効（`allowLegacyShared: false`）の fail-closed** で起動します。
+- **破損時 fail-closed**: `agent-tokens.json` の JSON 破損・スキーマ不正・サイズ上限超過を検出した場合や、読み取れない場合は、**個別トークンも共通トークンも受け付けません**（fail-closed）。ファイルには触らずその場に残すので、何度再起動しても止まったままです。オーナーが下の復旧コマンドを実行するまで開きません。設定画面にも、実行するコマンドが出ます。ファイルがまだ無い初回起動は、これまでどおり共通トークンで使えます。
 
 #### 共通トークンからの無停止移行手順
 1. **初期状態（`allowLegacyShared: true`）**: 既存のローカル `swipedeck mcp` やスクリプトは `~/.swipedeck/inbox-token` のまま止まらず動作します。
 2. **個別トークンを発行**: 設定画面 → **接続** → **エージェントごとの接続鍵** から各エージェントのトークンを発行し（既定の有効期限は「無期限」、`30日` / `90日` / `1年` も選択可能）、1 回限り表示されるトークンを各エージェントの `Authorization: Bearer <AGENT_TOKEN>`（または `SWIPEDECK_INBOX_TOKEN`）へ差し替えます。
-3. **無停止ローテーション**: 定期更新時は一覧の **作り直す** から猶予時間（既定 `24時間`、`1時間`・`すぐ切替` も選択可、API 許可値 `0 | 1 | 6 | 24 | 72 | 168`）を選んで新鍵を発行します。猶予期間中は新旧どちらも受理され、旧鍵利用時の応答には `X-SwipeDeck-Token-Deprecated: grace` ヘッダが付きます。
+3. **無停止ローテーション**: 定期更新時は一覧の **作り直す** から**古い鍵を使える時間**（既定 `24時間`、`1時間`・`すぐ止める` も選択可、API 許可値 `0 | 1 | 6 | 24 | 72 | 168`）と **新しい鍵の期限**（初期値は元と同じ長さを今日から数え直したもの）を選んで新鍵を発行します。猶予期間中は新旧どちらも受理され、旧鍵利用時の応答には `X-SwipeDeck-Token-Deprecated: grace` ヘッダが付きます。
+   - 古い鍵は、もとの期限より長くは使えません。期限切れの鍵を作り直しても、古い鍵は止まったままです。
+   - 使える古い鍵は 1 つだけです。猶予期間中にもう一度作り直すと、それまでの古い鍵はすぐ止まります。画面では、止まる鍵の先頭文字を示して確認します。
+   - 発行や作り直しの途中で通信が切れると、済んでいても新しい鍵は受け取れません。画面の案内に従って、もう一度作り直してください。
 4. **即時失効**: 漏洩時などは一覧の **失効**（2 段階確認）を実行すると、旧猶予鍵を含めて即座に `401 unauthorized` になります。
 5. **共通トークンの停止**: すべてのエージェントを個別トークンへ移行したら、設定画面の **共通トークンを受け付ける（移行用）** をオフ（または `~/.swipedeck/config.env` に `SWIPEDECK_DISABLE_LEGACY_TOKEN=1`）にします。
 
@@ -1012,17 +1015,18 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
 ブラウザ UI はエージェント用トークンとは独立したセッション CSRF 鍵で認証されるため、全個別トークンを失効・共通トークンをオフにしてもオーナー自身の設定画面はロックアウトされません。万一 `agent-tokens.json` の破損や設定ミスで外部エージェントが接続できなくなった場合は、ローカル Mac で次のいずれかを実行して復旧できます。
 
 ```bash
-# 1. CLI 復旧コマンド（推奨: 破損時は .unreadable-<ts> へ退避し、既存有効ストアならレコードを保持したまま allowLegacyShared=true に戻す）
+# 1. CLI 復旧コマンド（推奨）。実行したあと SWIPEDECK を再起動する
+#    - 読めるストア: 発行済みの鍵を残したまま、共通トークンを受け付ける設定に戻す
+#    - 壊れたストア: 写しを .unreadable-<ts> に残して新しく作り直す。発行済みの鍵は戻らないので発行し直す
 bun src/cli.ts token recovery --enable-legacy
+bun src/cli.ts service restart
 bun src/cli.ts doctor
 
 # 2. 緊急環境変数で 1 回限り起動（該当プロセスのみ共通トークンを強制許可）
 SWIPEDECK_ALLOW_LEGACY_TOKEN=1 bun src/cli.ts start
-
-# 3. 手動退避して既定状態（allowLegacyShared=true）で再起動
-mv ~/.swipedeck/agent-tokens.json ~/.swipedeck/agent-tokens.json.bak
-bun src/cli.ts service restart
 ```
+
+`agent-tokens.json` を手で消したり動かしたりしないでください。ファイルが無い状態は初回起動と区別できず、共通トークンを受け付ける既定の設定に戻ります。動作中に手で書き換えた場合は、上書きを防ぐため、再起動するまで発行や変更を止めます。
 
 ---
 

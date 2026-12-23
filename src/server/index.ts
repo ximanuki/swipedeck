@@ -109,7 +109,7 @@ import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-live
 import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
 import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
-import { AgentTokenError, AgentTokenStore } from "./agent-tokens";
+import { AgentTokenError, AgentTokenStore, type RotateAgentTokenInput } from "./agent-tokens";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -944,11 +944,11 @@ export function createApp(opts: AppOptions = {}): App {
         ? opts.agentTokensPath
         : opts.inboxStorePath === null
           ? null
-          : history.path
-            ? join(dirname(history.path), "agent-tokens.json")
+          : opts.historyStorePath
+            ? join(dirname(opts.historyStorePath), "agent-tokens.json")
             : opts.inboxStorePath
               ? join(dirname(opts.inboxStorePath), "agent-tokens.json")
-              : undefined;
+              : undefined; // the store resolves it exactly like `swipedeck token recovery` and `doctor`
   const agentTokens = new AgentTokenStore({
     path: agentTokensPath,
     env: opts.agentTokensEnv,
@@ -2049,16 +2049,16 @@ export function createApp(opts: AppOptions = {}): App {
         const rotateMatch = /^\/api\/agent-tokens\/([^/]+)\/rotate$/.exec(path);
         if (rotateMatch) {
           if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
-          let graceHours: unknown;
+          let input: RotateAgentTokenInput = {};
           const ct = (req.headers.get("content-type") ?? "").toLowerCase();
           if (ct.startsWith("application/json")) {
             const body = await readJson<Record<string, unknown>>(req, true);
-            if (body) graceHours = body.graceHours;
+            if (body) input = { graceHours: body.graceHours, expiresInDays: body.expiresInDays, expectedPrefix: body.expectedPrefix };
           } else {
             const buf = await req.arrayBuffer();
             if (buf.byteLength > 0) throw new DispatchError("content_type", "Content-Type must be application/json", 415);
           }
-          const rotated = agentTokens.rotate(rotateMatch[1]!, { graceHours });
+          const rotated = agentTokens.rotate(rotateMatch[1]!, input);
           return json({ ok: true, token: rotated.token, record: rotated.record }, 200);
         }
         const revokeMatch = /^\/api\/agent-tokens\/([^/]+)\/revoke$/.exec(path);

@@ -981,19 +981,29 @@
       <details class="mcp-guide at-panel" id="settingsAgentTokens" data-testid="settings-agent-tokens">
         <summary class="mcp-guide-summary" data-testid="settings-agent-tokens-summary">
           <span class="mcp-guide-title" data-i18n="agentTokens.title">エージェントごとの接続鍵</span>
-          <span class="mcp-guide-badge" id="agentTokensCountBadge" data-testid="agent-tokens-count-badge" data-i18n="agentTokens.countNone">未発行</span>
+          <span class="mcp-guide-badge" id="agentTokensCountBadge" data-testid="agent-tokens-count-badge" data-i18n="agentTokens.countLoading">確認中</span>
         </summary>
         <div class="mcp-guide-body at-body" id="agentTokensBody" data-testid="agent-tokens-body">
           <p class="mcp-guide-intro at-intro" data-i18n="agentTokens.intro">エージェントごとに専用の鍵を分けると、他のエージェント宛ての回答やチャットを見られなくなります。</p>
 
-          <p class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden></p>
+          <div class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden>
+            <p class="at-alert-text" id="agentTokensAlertText"></p>
+            <div class="at-fix" id="agentTokensFix" data-testid="agent-tokens-fix" hidden>
+              <p class="at-alert-text" data-i18n="agentTokens.fixSteps">Mac で SWIPEDECK のフォルダを開き、次のコマンドを実行してから、SWIPEDECK を再起動してください。ファイルが壊れていた場合、発行済みの鍵は戻りません。再起動のあとで発行し直してください。</p>
+              <code class="at-cmd" id="agentTokensFixCmd" data-testid="agent-tokens-fix-cmd"></code>
+              <button type="button" class="at-btn at-btn-ghost" id="agentTokensFixCopy" data-testid="agent-tokens-fix-copy" data-i18n="agentTokens.fixCopy">コマンドをコピー</button>
+            </div>
+            <button type="button" class="at-btn at-btn-ghost" id="agentTokensRetry" data-testid="agent-tokens-retry" data-i18n="agentTokens.retry" hidden>もう一度読み込む</button>
+          </div>
+
+          <p class="at-status" id="agentTokensNotice" data-testid="agent-tokens-notice" role="status" hidden></p>
 
           <section class="at-reveal-box" id="agentTokensReveal" data-testid="agent-tokens-reveal" role="group" aria-labelledby="agentTokensRevealTitle" aria-describedby="agentTokensRevealNote" tabindex="-1" hidden>
             <div class="at-reveal-head">
               <strong class="at-reveal-title" id="agentTokensRevealTitle" data-i18n="agentTokens.revealTitle">新しい接続鍵（今だけ表示）</strong>
               <span class="at-reveal-agent" id="agentTokensRevealAgent"></span>
             </div>
-            <p class="at-reveal-note" id="agentTokensRevealNote" data-i18n="agentTokens.revealNote">この画面を閉じると二度と確認できません。エージェントの設定へ貼り付けてください。</p>
+            <p class="at-reveal-note" id="agentTokensRevealNote" data-i18n="agentTokens.revealNote">この鍵を見られるのは今だけです。画面を閉じるか5分たつと隠れ、二度と確認できません。エージェントの設定へ貼り付けてください。</p>
             <code class="at-secret-code" id="agentTokensRevealCode" data-testid="agent-tokens-reveal-code"></code>
             <div class="at-reveal-actions">
               <button type="button" class="at-btn at-btn-primary" id="agentTokensRevealCopy" data-testid="agent-tokens-reveal-copy" data-i18n="agentTokens.revealCopy">コピー</button>
@@ -1061,7 +1071,7 @@
             </button>
 
             <div class="at-confirm-box" id="agentTokensLegacyConfirm" data-testid="agent-tokens-legacy-confirm" role="alert" hidden>
-              <p class="at-confirm-text" data-i18n="agentTokens.legacyConfirmWarn">有効な個別鍵がまだありません。共通トークンをオフにすると、すべての外部エージェント接続が止まります。</p>
+              <p class="at-confirm-text" data-i18n="agentTokens.legacyConfirmWarn">使える個別鍵がありません。共通トークンをオフにすると、すべての外部エージェント接続が止まります。</p>
               <div class="at-confirm-actions">
                 <button type="button" class="at-btn at-btn-danger" id="agentTokensLegacyConfirmYes" data-testid="agent-tokens-legacy-confirm-yes" data-i18n="agentTokens.legacyConfirmYes">それでもオフにする</button>
                 <button type="button" class="at-btn at-btn-ghost" id="agentTokensLegacyConfirmNo" data-testid="agent-tokens-legacy-confirm-no" data-i18n="agentTokens.legacyConfirmNo">やめる</button>

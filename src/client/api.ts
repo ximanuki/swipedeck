@@ -261,19 +261,26 @@ export async function fetchAgentTokens(
   return data as AgentTokensListResponse;
 }
 
+/** Gives up like the reads above: an answer that never comes must not leave the panel waiting forever. */
+const agentTokenWrite = (): PostOptions => ({ keepalive: false, signal: AbortSignal.timeout?.(8_000) });
+
 export const createAgentToken = (input: {
   agent: string;
   label?: string;
   scopes: AgentTokenScope[];
   expiresInDays: number | null;
 }): Promise<AgentTokenCreateResponse> =>
-  apiPost<AgentTokenCreateResponse>("/api/agent-tokens", input, { keepalive: false });
+  apiPost<AgentTokenCreateResponse>("/api/agent-tokens", input, agentTokenWrite());
 
-export const rotateAgentToken = (id: string, graceHours: AgentTokenGraceHours): Promise<AgentTokenRotateResponse> =>
-  apiPost<AgentTokenRotateResponse>(`/api/agent-tokens/${encodeURIComponent(id)}/rotate`, { graceHours }, { keepalive: false });
+/** `expectedPrefix`: the token on screen; the server refuses if it has been replaced since. */
+export const rotateAgentToken = (
+  id: string,
+  input: { graceHours: AgentTokenGraceHours; expiresInDays: number | null; expectedPrefix: string },
+): Promise<AgentTokenRotateResponse> =>
+  apiPost<AgentTokenRotateResponse>(`/api/agent-tokens/${encodeURIComponent(id)}/rotate`, input, agentTokenWrite());
 
 export const revokeAgentToken = (id: string): Promise<AgentTokenRevokeResponse> =>
-  apiPost<AgentTokenRevokeResponse>(`/api/agent-tokens/${encodeURIComponent(id)}/revoke`, {}, { keepalive: false });
+  apiPost<AgentTokenRevokeResponse>(`/api/agent-tokens/${encodeURIComponent(id)}/revoke`, {}, agentTokenWrite());
 
 export async function deleteAgentToken(
   id: string,
@@ -298,7 +305,7 @@ export async function deleteAgentToken(
 }
 
 export const putAgentTokensPolicy = (patch: Partial<AgentTokenPolicy>): Promise<AgentTokenPolicyResponse> =>
-  apiPut<AgentTokenPolicyResponse>("/api/agent-tokens/policy", patch, { keepalive: false });
+  apiPut<AgentTokenPolicyResponse>("/api/agent-tokens/policy", patch, agentTokenWrite());
 export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[] }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",

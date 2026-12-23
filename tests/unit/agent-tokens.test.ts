@@ -190,7 +190,7 @@ describe("AgentTokenStore persistence & integrity", () => {
     }
   });
 
-  test("corrupt JSON or oversized store moves file aside to .unreadable-<ts> and fails closed", () => {
+  test("corrupt JSON or oversized store fails closed and stays where it is, so the next start finds it too", () => {
     const tmp = makeTmpDir();
     try {
       const storePath = join(tmp, "agent-tokens.json");
@@ -199,10 +199,8 @@ describe("AgentTokenStore persistence & integrity", () => {
       expect(store.corrupt).toBe(true);
       expect(store.readOnly).toBe(true);
       expect(store.isLegacySharedAllowed()).toBe(false);
-      expect(existsSync(storePath)).toBe(false);
-      const backups = readdirSync(tmp).filter((f) => f.startsWith("agent-tokens.json.unreadable-"));
-      expect(backups.length).toBe(1);
-      expect(readFileSync(join(tmp, backups[0]!), "utf8")).toBe("{not valid json");
+      expect(readdirSync(tmp)).toEqual(["agent-tokens.json"]);
+      expect(readFileSync(storePath, "utf8")).toBe("{not valid json");
 
       // Oversized file also fails closed
       const bigPath = join(tmp, "big-tokens.json");

@@ -49,6 +49,8 @@ export interface StoredAgentToken {
   scopes: AgentTokenScope[];
   createdAt: number;
   expiresAt: number | null;
+  /** The length the expiry was chosen with (`null` = no expiry): what "the same again" means on rotation. */
+  expiresInDays: number | null;
   previousHash: string | null;
   previousPrefix: string | null;
   graceUntil: number | null;
@@ -75,6 +77,7 @@ export interface PublicAgentToken {
   scopes: AgentTokenScope[];
   createdAt: number;
   expiresAt: number | null;
+  expiresInDays: number | null;
   previousPrefix: string | null;
   graceUntil: number | null;
   revokedAt: number | null;
@@ -204,6 +207,7 @@ export function toPublicAgentToken(rec: StoredAgentToken, now: number = Date.now
     scopes: rec.scopes.slice(),
     createdAt: rec.createdAt,
     expiresAt: rec.expiresAt,
+    expiresInDays: rec.expiresInDays,
     previousPrefix: inGrace ? rec.previousPrefix : null,
     graceUntil: inGrace ? rec.graceUntil : null,
     revokedAt: rec.revokedAt,

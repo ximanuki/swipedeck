@@ -10,6 +10,7 @@
 #settingsSheet #settingsAgentTokens {
   min-width: 0;
   -webkit-tap-highlight-color: transparent;
+  font-synthesis: none; /* a face without a bold cut (daily) would be thickened by the browser */
 }
 
 #settingsSheet #settingsAgentTokens :is(summary, button, input) {
@@ -84,7 +85,36 @@
   overflow-wrap: break-word;
 }
 
-#settingsSheet :is(.at-alert, .at-form-error, .at-status, .at-policy-note, .at-reveal-box, .at-confirm-box, .at-chips)[hidden] {
+#settingsSheet .at-alert,
+#settingsSheet .at-fix {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+#settingsSheet .at-alert-text {
+  margin: 0;
+}
+
+#settingsSheet .at-cmd {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 11px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+  color: var(--panel-ink);
+  font: 500 12.5px/1.5 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  user-select: all;
+}
+
+#settingsSheet .at-cmd-word {
+  white-space: nowrap;
+}
+
+#settingsSheet :is(.at-alert, .at-fix, .at-btn, .at-list-sec, .at-form-error, .at-status, .at-policy-note, .at-reveal-box, .at-confirm-box, .at-chips)[hidden] {
   display: none;
 }
 
@@ -106,6 +136,12 @@
   outline-offset: 2px;
 }
 
+#settingsSheet .at-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#settingsSheet .at-item:focus:not(:focus-visible),
 #settingsSheet .at-reveal-box:focus:not(:focus-visible),
 #settingsSheet .at-sec-title:focus:not(:focus-visible) {
   outline: none;
@@ -274,6 +310,17 @@
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.85fr) minmax(0, 1.05fr);
 }
 
+/* Five choices do not fit one row on a phone: they wrap, each in its own outline. */
+#settingsSheet .at-seg-many {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
 #settingsSheet .at-seg-btn {
   display: inline-flex;
   align-items: center;
@@ -296,6 +343,11 @@
   background: var(--panel-active);
   color: var(--panel-label);
   font-weight: 600;
+}
+
+#settingsSheet .at-seg-many .at-seg-btn {
+  padding-inline: 13px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
 }
 
 #settingsSheet .at-seg-btn:focus-visible {
@@ -494,7 +546,7 @@
 #settingsSheet .at-confirm-box {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 12px;
   padding: 10px 11px;
   border-radius: calc(10px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
@@ -609,6 +661,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #setting
   .at-reveal-box,
   .at-reveal-box:focus-visible,
   .at-secret-code,
+  .at-cmd,
   .at-create-card,
   .at-input,
   .at-input:focus-visible,
@@ -621,6 +674,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #setting
   .at-btn:focus-visible,
   .at-empty,
   .at-item,
+  .at-item:focus-visible,
   .at-status-pill,
   .at-prefix,
   .at-inline-drawer,

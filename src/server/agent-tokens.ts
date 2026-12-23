@@ -6,15 +6,31 @@
 // - Never calls existsSync before lstatSync: inspects lstatSync directly to refuse symlinks (including
 //   dangling symlinks) and non-regular files without ever following, moving, or overwriting them.
 // - Tightens overly permissive file modes (e.g. 0644 -> 0600) automatically on load.
-// - Fail-closed on corruption / schema mismatch / size cap violation: preserves the original file as
-//   `.unreadable-<ts>`, marks `corrupt = true` and `readOnly = true`, and forces `allowLegacyShared = false`
-//   unless emergency override `SWIPEDECK_ALLOW_LEGACY_TOKEN=1` is set.
+// - Fail-closed on corruption / schema mismatch / size cap violation / read error: marks `corrupt = true`
+//   and `readOnly = true`, and forces `allowLegacyShared = false` unless the emergency override
+//   `SWIPEDECK_ALLOW_LEGACY_TOKEN=1` is set. The file stays where it is, so every restart finds it and
+//   stays closed; only the owner's `swipedeck token recovery --enable-legacy` replaces it. A missing store
+//   next to an `.unreadable-<ts>` copy is a lost store, not a first use, and is closed as well.
+// - Never writes over a store something else changed since this process last read or wrote it.
 // - Constant-time full-scan verification via crypto.timingSafeEqual (no early break).
 // - Throttled `lastUsedAt` persistence (default 60s) with atomic flush on `dispose()`.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  type Stats,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import {
   AGENT_TOKEN_DEFAULT_GRACE_HOURS,
   AGENT_TOKEN_HASH_RE,
@@ -88,6 +104,10 @@ export interface CreateAgentTokenInput {
 
 export interface RotateAgentTokenInput {
   graceHours?: unknown;
+  /** New expiry in days from now, `null` for none. Omitted: the current expiry stays (refused once it has passed). */
+  expiresInDays?: unknown;
+  /** The `tokenPrefix` the caller is looking at: a token replaced since then is not replaced again. */
+  expectedPrefix?: unknown;
 }
 
 export interface UpdateAgentTokenPolicyInput {
@@ -145,6 +165,20 @@ function mintAgentTokenPlaintext(): string {
 
 function mintAgentTokenId(): string {
   return `tok_${randomBytes(8).toString("hex")}`;
+}
+
+const DAY_MS = 86_400_000;
+
+function parseExpiryDays(raw: unknown): number | null {
+  if (raw === null) return null;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > AGENT_TOKEN_MAX_EXPIRY_DAYS) {
+    throw new AgentTokenError(
+      "bad_expiry",
+      `expiresInDays must be null or an integer between 1 and ${AGENT_TOKEN_MAX_EXPIRY_DAYS}`,
+      400,
+    );
+  }
+  return raw;
 }
 
 function errnoCode(e: unknown): string | undefined {
@@ -232,6 +266,26 @@ function writeStoreAtomicStrict(path: string, data: string): void {
   }
 }
 
+const unreadablePrefix = (path: string): string => `${basename(path)}.unreadable-`;
+
+/**
+ * True when a copy of an unreadable store lies next to `path`. Without the store itself that means a
+ * store existed and was lost half-way through being set aside, so it must not count as a first use.
+ */
+function hasUnreadableCopy(path: string): boolean {
+  try {
+    const prefix = unreadablePrefix(path);
+    return readdirSync(dirname(path)).some((name) => name.startsWith(prefix));
+  } catch (e) {
+    return errnoCode(e) !== "ENOENT";
+  }
+}
+
+function readStoreText(path: string, size: number): string {
+  if (size > AGENT_TOKENS_MAX_BYTES) throw new Error(`store exceeds ${AGENT_TOKENS_MAX_BYTES} bytes`);
+  return readFileSync(path, "utf8");
+}
+
 function parseStoredToken(raw: unknown): StoredAgentToken | null {
   if (!isPlainObject(raw)) return null;
   if (typeof raw.id !== "string" || !AGENT_TOKEN_ID_RE.test(raw.id)) return null;
@@ -247,6 +301,14 @@ function parseStoredToken(raw: unknown): StoredAgentToken | null {
   if (typeof raw.createdAt !== "number" || !Number.isFinite(raw.createdAt) || raw.createdAt <= 0) return null;
   const expiresAt = raw.expiresAt === null ? null : typeof raw.expiresAt === "number" && Number.isFinite(raw.expiresAt) && raw.expiresAt > 0 ? Math.floor(raw.expiresAt) : undefined;
   if (expiresAt === undefined) return null;
+  // Records written before `expiresInDays` existed had one expiry, counted from their creation.
+  const expiresInDays =
+    raw.expiresInDays === undefined
+      ? expiresAt === null
+        ? null
+        : Math.min(AGENT_TOKEN_MAX_EXPIRY_DAYS, Math.max(1, Math.round((expiresAt - raw.createdAt) / DAY_MS)))
+      : (raw.expiresInDays as number | null);
+  if (expiresInDays === null ? expiresAt !== null : expiresAt === null || !Number.isInteger(expiresInDays) || expiresInDays < 1) return null;
 
   const previousHash = raw.previousHash === null ? null : typeof raw.previousHash === "string" && AGENT_TOKEN_HASH_RE.test(raw.previousHash) ? raw.previousHash : undefined;
   if (previousHash === undefined) return null;
@@ -271,6 +333,7 @@ function parseStoredToken(raw: unknown): StoredAgentToken | null {
     scopes,
     createdAt: Math.floor(raw.createdAt),
     expiresAt,
+    expiresInDays,
     previousHash: revokedAt !== null ? null : previousHash,
     previousPrefix: revokedAt !== null ? null : previousPrefix,
     graceUntil: revokedAt !== null ? null : graceUntil,
@@ -334,6 +397,8 @@ export class AgentTokenStore {
   private lastFlushAt = 0;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  /** Digest of the store as this process last read or wrote it (`null`: there was none). */
+  private knownContent: string | null = null;
   private readonly now: () => number;
   private readonly log: (msg: string) => void;
 
@@ -367,32 +432,30 @@ export class AgentTokenStore {
     if (this.path) this.load();
   }
 
+  /** Closed until the owner runs the recovery command: no token passes, nothing on disk is touched. */
+  private failClosed(reason: string): void {
+    this.corrupt = true;
+    this.readOnly = true;
+    this.policy = { allowLegacyShared: false, strictAgentBinding: true };
+    this.tokens = [];
+    this.log(`[agent-tokens] ${reason}; failing closed until \`swipedeck token recovery --enable-legacy\` is run`);
+  }
+
   private load(): void {
     if (!this.path) return;
-    try {
-      assertNoUnexpectedParentSymlink(this.path);
-    } catch (e) {
-      this.corrupt = true;
-      this.readOnly = true;
-      this.policy.allowLegacyShared = false;
-      this.tokens = [];
-      this.log(`[agent-tokens] ${(e as Error).message}; failing closed`);
-      return;
-    }
-
     let st: Stats | null;
     try {
+      assertNoUnexpectedParentSymlink(this.path);
+      // Symlink (including dangling symlink) or non-regular file: NEVER follow, move, or overwrite.
       st = statRegularOrMissing(this.path);
     } catch (e) {
-      // Symlink (including dangling symlink) or non-regular file: NEVER follow, move, or overwrite.
-      this.corrupt = true;
-      this.readOnly = true;
-      this.policy.allowLegacyShared = false;
-      this.tokens = [];
-      this.log(`[agent-tokens] ${(e as Error).message}; refusing disk access and failing closed`);
+      this.failClosed((e as Error).message.slice(0, 120));
       return;
     }
-    if (!st) return;
+    if (!st) {
+      if (hasUnreadableCopy(this.path)) this.failClosed("store is missing but an unreadable copy of it exists");
+      return;
+    }
 
     try {
       if (tightenStoreDir(dirname(this.path))) this.log("[agent-tokens] tightened store directory permissions to 0700");
@@ -409,37 +472,38 @@ export class AgentTokenStore {
     }
 
     try {
-      if (st.size > AGENT_TOKENS_MAX_BYTES) {
-        throw new Error(`store exceeds ${AGENT_TOKENS_MAX_BYTES} bytes`);
-      }
-      const parsed: unknown = JSON.parse(readFileSync(this.path, "utf8"));
-      const file = parseStoreFile(parsed);
+      const text = readStoreText(this.path, st.size);
+      const file = parseStoreFile(JSON.parse(text));
       this.policy = {
         allowLegacyShared: file.allowLegacyShared,
         strictAgentBinding: file.strictAgentBinding,
       };
       this.updatedAt = file.updatedAt;
       this.tokens = file.tokens;
+      this.knownContent = sha256Hex(text);
     } catch (e) {
-      // Fail-closed on corrupt JSON / invalid schema / oversized store:
-      // preserve original file as `.unreadable-<ts>` without clobbering, and disable legacy fallback.
-      this.tokens = [];
-      this.corrupt = true;
-      this.readOnly = true;
-      this.policy = { allowLegacyShared: false, strictAgentBinding: true };
-      try {
-        const recheck = lstatSync(this.path);
-        if (!recheck.isSymbolicLink() && recheck.isFile()) {
-          const backup = `${this.path}.unreadable-${Math.floor(this.now())}`;
-          renameSync(this.path, backup);
-          this.log(`[agent-tokens] store corrupt (${(e as Error).message.slice(0, 100)}); moved aside and failing closed`);
-        } else {
-          this.log("[agent-tokens] store corrupt and not a regular file; failing closed");
-        }
-      } catch {
-        this.log("[agent-tokens] store corrupt and could not be moved aside; failing closed");
-      }
+      this.failClosed(`store unreadable (${(e as Error).message.slice(0, 100)})`);
     }
+  }
+
+  /**
+   * True when the store is no longer what this process last read or wrote, e.g. after the recovery
+   * command. A store that is gone is not a change: writing it again keeps the stricter state.
+   */
+  private changedOutside(): boolean {
+    const st = this.path ? statRegularOrMissing(this.path) : null;
+    if (!st) return false;
+    try {
+      return sha256Hex(readStoreText(this.path!, st.size)) !== this.knownContent;
+    } catch {
+      return true;
+    }
+  }
+
+  private writeStore(): void {
+    const text = this.serialize();
+    writeStoreAtomicStrict(this.path!, text);
+    this.knownContent = sha256Hex(text);
   }
 
   private assertWritable(): void {
@@ -487,7 +551,10 @@ export class AgentTokenStore {
       this.flushTimer = null;
     }
     try {
-      writeStoreAtomicStrict(this.path, this.serialize());
+      if (this.changedOutside()) {
+        throw new AgentTokenError("store_changed", "agent tokens store was changed outside this server; restart SWIPEDECK to load it", 409);
+      }
+      this.writeStore();
       this.dirtyLastUsed = false;
       this.lastFlushAt = Math.floor(now);
     } catch (e) {
@@ -520,8 +587,13 @@ export class AgentTokenStore {
     }
     if (!this.dirtyLastUsed || !this.path || this.readOnly) return false;
     try {
+      if (this.changedOutside()) {
+        this.log("[agent-tokens] store was changed outside this server; leaving it for the next start");
+        this.lastFlushAt = Math.floor(at);
+        return false;
+      }
       this.pruneExpiredGrace(at);
-      writeStoreAtomicStrict(this.path, this.serialize());
+      this.writeStore();
       this.dirtyLastUsed = false;
       this.lastFlushAt = Math.floor(at);
       return true;
@@ -646,22 +718,8 @@ export class AgentTokenStore {
     }
 
     const now = Math.floor(this.now());
-    let expiresAt: number | null = null;
-    if (input.expiresInDays !== undefined && input.expiresInDays !== null) {
-      if (
-        typeof input.expiresInDays !== "number" ||
-        !Number.isInteger(input.expiresInDays) ||
-        input.expiresInDays < 1 ||
-        input.expiresInDays > AGENT_TOKEN_MAX_EXPIRY_DAYS
-      ) {
-        throw new AgentTokenError(
-          "bad_expiry",
-          `expiresInDays must be null or an integer between 1 and ${AGENT_TOKEN_MAX_EXPIRY_DAYS}`,
-          400,
-        );
-      }
-      expiresAt = now + input.expiresInDays * 86_400_000;
-    }
+    const expiresInDays = parseExpiryDays(input.expiresInDays ?? null);
+    const expiresAt = expiresInDays === null ? null : now + expiresInDays * DAY_MS;
 
     if (this.tokens.length >= AGENT_TOKENS_MAX) {
       throw new AgentTokenError("token_limit", `at most ${AGENT_TOKENS_MAX} agent tokens can be stored; delete revoked tokens first`, 429);
@@ -681,6 +739,7 @@ export class AgentTokenStore {
       scopes,
       createdAt: now,
       expiresAt,
+      expiresInDays,
       previousHash: null,
       previousPrefix: null,
       graceUntil: null,
@@ -702,7 +761,10 @@ export class AgentTokenStore {
     return { token: plaintext, record: toPublicAgentToken(rec, now) };
   }
 
-  /** Zero-downtime rotation: issues a new token while keeping the previous hash valid for `graceHours`. */
+  /**
+   * Zero-downtime rotation: issues a new token while keeping the previous hash valid for `graceHours`, but
+   * never past the previous token's own expiry. An expired token gets no grace: it stays refused.
+   */
   rotate(id: string, input: RotateAgentTokenInput = {}): { token: string; record: PublicAgentToken } {
     this.assertWritable();
     if (!isValidAgentTokenId(id)) {
@@ -713,6 +775,10 @@ export class AgentTokenStore {
     if (!isValidAgentTokenGraceHours(graceHours)) {
       throw new AgentTokenError("bad_grace", "graceHours must be one of 0, 1, 6, 24, 72, 168", 400);
     }
+    const expiresInDays = input.expiresInDays === undefined ? undefined : parseExpiryDays(input.expiresInDays);
+    if (input.expectedPrefix !== undefined && typeof input.expectedPrefix !== "string") {
+      throw new AgentTokenError("bad_prefix", "expectedPrefix must be a string", 400);
+    }
 
     const idx = this.tokens.findIndex((t) => t.id === id);
     if (idx < 0) throw new AgentTokenError("not_found", "agent token not found", 404);
@@ -720,16 +786,28 @@ export class AgentTokenStore {
     if (cur.revokedAt !== null) {
       throw new AgentTokenError("token_revoked", "cannot rotate a revoked token", 409);
     }
+    if (input.expectedPrefix !== undefined && input.expectedPrefix !== cur.tokenPrefix) {
+      throw new AgentTokenError("token_changed", "the token was already replaced; reload the list before rotating it again", 409);
+    }
 
     const now = Math.floor(this.now());
+    const oldExpiresAt = cur.expiresAt;
+    const expired = oldExpiresAt !== null && now >= oldExpiresAt;
+    if (expired && expiresInDays === undefined) {
+      throw new AgentTokenError("token_expired", "the token has expired; choose a new expiry with expiresInDays (days, or null for none)", 409);
+    }
     const plaintext = mintAgentTokenPlaintext();
     const snapshot = structuredClone(cur);
     const prevUpdatedAt = this.updatedAt;
 
-    if (graceHours > 0) {
+    if (expiresInDays !== undefined) {
+      cur.expiresInDays = expiresInDays;
+      cur.expiresAt = expiresInDays === null ? null : now + expiresInDays * DAY_MS;
+    }
+    if (graceHours > 0 && !expired) {
       cur.previousHash = cur.tokenHash;
       cur.previousPrefix = cur.tokenPrefix;
-      cur.graceUntil = now + graceHours * 3_600_000;
+      cur.graceUntil = Math.min(now + graceHours * 3_600_000, oldExpiresAt ?? Infinity, cur.expiresAt ?? Infinity);
     } else {
       cur.previousHash = null;
       cur.previousPrefix = null;
@@ -852,7 +930,9 @@ export function inspectAgentTokensStore(
     st = lstatSync(path);
   } catch (e) {
     if (errnoCode(e) === "ENOENT") {
-      return { path, exists: false, symlink: false, regular: false, corrupt: false };
+      if (!hasUnreadableCopy(path)) return { path, exists: false, symlink: false, regular: false, corrupt: false };
+      const problem = "store is missing but an unreadable copy of it exists — run `swipedeck token recovery --enable-legacy`";
+      return { path, exists: false, symlink: false, regular: false, corrupt: true, problem };
     }
     return { path, exists: true, symlink: false, regular: false, corrupt: true, problem: "could not stat agent tokens store" };
   }
@@ -933,8 +1013,9 @@ export function inspectAgentTokensStore(
 
 /**
  * CLI recovery helper (`swipedeck token recovery --enable-legacy`):
- * Re-enables `allowLegacyShared: true` in `<dataDir>/agent-tokens.json`.
- * If the existing file is corrupt, preserves it as `.unreadable-<ts>` and writes a clean store.
+ * Re-enables `allowLegacyShared: true` in `<dataDir>/agent-tokens.json`, keeping every readable record.
+ * An unreadable store is first copied to `.unreadable-<ts>` and then replaced in one step, so being cut
+ * off half-way leaves it either still closed or recovered, never missing.
  * Refuses symlinks and non-regular files. Never outputs any tokens or hashes.
  */
 export function recoverAgentTokensLegacy(
@@ -945,8 +1026,7 @@ export function recoverAgentTokensLegacy(
   assertNoUnexpectedParentSymlink(path);
   const st = statRegularOrMissing(path);
   const ts = Math.floor(now);
-
-  if (!st) {
+  const writeFresh = (): void => {
     const fresh: AgentTokensStoreFile = {
       v: AGENT_TOKENS_VERSION,
       allowLegacyShared: true,
@@ -955,27 +1035,31 @@ export function recoverAgentTokensLegacy(
       tokens: [],
     };
     writeStoreAtomicStrict(path, JSON.stringify(fresh, null, 2) + "\n");
+  };
+
+  if (!st) {
+    writeFresh();
     return { path, action: "created", tokenCount: 0 };
   }
 
+  let file: AgentTokensStoreFile;
   try {
-    if (st.size > AGENT_TOKENS_MAX_BYTES) throw new Error("store exceeds size limit");
-    const file = parseStoreFile(JSON.parse(readFileSync(path, "utf8")));
-    file.allowLegacyShared = true;
-    file.updatedAt = ts;
-    writeStoreAtomicStrict(path, JSON.stringify(file, null, 2) + "\n");
-    return { path, action: "updated", tokenCount: file.tokens.length };
+    // A store only its permissions keep from being read is not lost: give the owner access first.
+    if ((st.mode & 0o600) !== 0o600) chmodSync(path, 0o600);
+    file = parseStoreFile(JSON.parse(readStoreText(path, st.size)));
   } catch {
-    const backupPath = `${path}.unreadable-${ts}`;
-    renameSync(path, backupPath);
-    const fresh: AgentTokensStoreFile = {
-      v: AGENT_TOKENS_VERSION,
-      allowLegacyShared: true,
-      strictAgentBinding: true,
-      updatedAt: ts,
-      tokens: [],
-    };
-    writeStoreAtomicStrict(path, JSON.stringify(fresh, null, 2) + "\n");
+    const backupPath = join(dirname(path), `${unreadablePrefix(path)}${ts}`);
+    try {
+      copyFileSync(path, backupPath, constants.COPYFILE_EXCL);
+      chmodSync(backupPath, 0o600);
+    } catch {
+      renameSync(path, backupPath); // cannot be read even now; the copy next to a missing store keeps it closed
+    }
+    writeFresh();
     return { path, action: "recovered_corrupt", backupPath, tokenCount: 0 };
   }
+  file.allowLegacyShared = true;
+  file.updatedAt = ts;
+  writeStoreAtomicStrict(path, JSON.stringify(file, null, 2) + "\n");
+  return { path, action: "updated", tokenCount: file.tokens.length };
 }

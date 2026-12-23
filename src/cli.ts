@@ -151,7 +151,8 @@ export function runToken(
       const res = recoverAgentTokensLegacy(env);
       const display = formatDisplayPath(res.path, home);
       if (res.action === "recovered_corrupt") {
-        out(`agent tokens store: ${display} (corrupt file moved aside to ${formatDisplayPath(res.backupPath!, home)})`);
+        out(`agent tokens store: ${display} (unreadable file kept as ${formatDisplayPath(res.backupPath!, home)})`);
+        out("the per-agent tokens in it are lost: issue new ones in Settings after the restart");
         out("recovery complete: clean store created with allowLegacyShared=true (restart SWIPEDECK to apply)");
       } else if (res.action === "created") {
         out(`agent tokens store: ${display} (created 0600)`);
@@ -160,9 +161,16 @@ export function runToken(
         out(`agent tokens store: ${display} (${res.tokenCount} token record(s) preserved)`);
         out("recovery complete: allowLegacyShared=true (restart SWIPEDECK to apply)");
       }
+      if (["1", "true"].includes(env.SWIPEDECK_DISABLE_LEGACY_TOKEN?.trim().toLowerCase() ?? "")) {
+        out("note: SWIPEDECK_DISABLE_LEGACY_TOKEN is still set, so the shared token stays refused until you remove it");
+      }
       return 0;
     } catch (e) {
-      err(`token recovery failed: ${(e as Error).message}`);
+      const reason = (e as Error).message;
+      err(`token recovery failed: ${reason}`);
+      if (/symlink|regular file/.test(reason)) {
+        err("SWIPEDECK never follows a link here. Move the link away (or point SWIPEDECK_DATA_DIR at the real folder), then run this command again.");
+      }
       return 1;
     }
   }
@@ -308,7 +316,7 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
   out("Agent tokens");
   try {
     const at = inspectAgentTokensStore(env);
-    if (!at.exists) {
+    if (!at.exists && !at.corrupt) {
       ok(`${show(at.path)} not created yet (per-agent tokens optional; legacy shared token allowed)`);
     } else if (at.corrupt || at.problem) {
       bad(`${show(at.path)}: ${at.problem ?? "corrupt store"}`);

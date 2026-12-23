@@ -3,7 +3,9 @@
 // - Issues new tokens with agent selector, optional note, scope pills, expiry pill segment (default: no expiry)
 // - Displays newly created / rotated plaintext ONCE in `.at-reveal-box`; wipes from DOM + closure on
 //   dismiss, settings sheet close, `pagehide`, or 5-minute timeout (never uses localStorage/sessionStorage)
-// - Supports zero-downtime rotation with inline grace period selector (`24h (rec)` / `1h` / `Immediate`)
+// - Supports rotation with "how long the old token still works" (24h / 1h / stop now) and the new expiry
+// - Never guesses: until the list is read the state is "unknown"; after a failed action the list is read
+//   again and compared with what was asked, because a lost answer may still have been carried out
 // - Supports inline 2-step confirmation for revoke and for turning OFF legacy shared token when 0 active keys exist
 // - Builds all DOM nodes via `document.createElement` + `textContent` (never `innerHTML`, never `window.confirm`)
 
@@ -11,9 +13,13 @@ import {
   ALL_AGENT_TOKEN_SCOPES,
   DEFAULT_AGENT_TOKEN_SCOPES,
   defaultAgentTokenPolicy,
+  deriveAgentTokenStatus,
+  parseAgentTokenAgent,
+  sanitizeAgentTokenLabel,
   type AgentTokenGraceHours,
   type AgentTokenPolicy,
   type AgentTokenScope,
+  type AgentTokenStatus,
   type PublicAgentToken,
 } from "../shared/agent-tokens";
 import { agentIdentityKey, isValidBotName } from "../shared/bot-name";
@@ -29,7 +35,7 @@ import {
 import type { AgentTokensPanelState } from "./agent-tokens-states";
 import { copyText } from "./clipboard";
 import type { Fx } from "./fx";
-import { t } from "./i18n";
+import { t, type I18nKey } from "./i18n";
 import { formatRelativeActivityTime } from "./liveness";
 import { reduced, reveal } from "./motion";
 import type { DeckState } from "./state";
@@ -37,6 +43,51 @@ import { setUserText } from "./user-text";
 
 const SECRET_AUTO_CLEAR_MS = 5 * 60 * 1000;
 const UI_GRACE_CHOICES: readonly AgentTokenGraceHours[] = [24, 1, 0];
+const UI_EXPIRY_CHOICES: readonly (number | null)[] = [null, 30, 90, 365];
+/** Run in the SWIPEDECK folder, like every command in the docs. */
+const RECOVERY_COMMAND = "bun src/cli.ts token recovery --enable-legacy";
+
+/** Kept as a key, not as text, so a message on screen follows a language change. */
+interface Message {
+  key: I18nKey;
+  vars?: Record<string, string | number>;
+}
+const say = (m: Message): string => t(m.key, m.vars);
+
+/** One change asked of the server, with what is needed to tell afterwards whether it happened. */
+type Op =
+  | { kind: "create"; known: ReadonlySet<string>; agentKey: string; label: string }
+  | { kind: "rotate"; id: string; prefix: string }
+  | { kind: "revoke" | "delete"; id: string }
+  | { kind: "policy"; want: boolean };
+
+type Cause = "lost" | "limit" | "write" | "locked" | "restart" | "changed" | "badAgent" | "server";
+
+const CAUSE_OF_CODE: Record<string, Cause> = {
+  token_limit: "limit",
+  store_too_large: "limit",
+  store_write_failed: "write",
+  store_readonly: "locked",
+  store_changed: "restart",
+  token_changed: "changed",
+  token_revoked: "changed",
+  token_expired: "changed",
+  must_revoke_first: "changed",
+  not_found: "changed",
+  bad_agent: "badAgent",
+};
+/** Anything but a clear refusal by the server means the answer got lost, not that nothing happened. */
+const causeOf = (e: unknown): Cause => (e instanceof ApiError ? (CAUSE_OF_CODE[e.code ?? ""] ?? "server") : "lost");
+
+const CAUSE_TEXT: Record<Exclude<Cause, "locked">, I18nKey> = {
+  lost: "agentTokens.errLost",
+  limit: "agentTokens.errLimit",
+  write: "agentTokens.errWrite",
+  restart: "agentTokens.errRestart",
+  changed: "agentTokens.errChanged",
+  badAgent: "agentTokens.errAgentInvalid",
+  server: "agentTokens.errServer",
+};
 
 export interface AgentTokensUiDeps {
   state: DeckState;
@@ -59,10 +110,23 @@ function formatExpiryDate(epochMs: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+/** For use inside a sentence: never broken over two lines (word joiners, no-break space). */
+function formatDateTime(epochMs: number): string {
+  const d = new Date(epochMs);
+  const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return `${formatExpiryDate(epochMs).replaceAll("-", "-\u2060")}\u00a0${time}`;
+}
+
 export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiController {
   const panel = document.getElementById("settingsAgentTokens") as HTMLDetailsElement | null;
   const countBadge = document.getElementById("agentTokensCountBadge");
   const alertEl = document.getElementById("agentTokensAlert");
+  const alertTextEl = document.getElementById("agentTokensAlertText");
+  const fixBox = document.getElementById("agentTokensFix");
+  const fixCmdEl = document.getElementById("agentTokensFixCmd");
+  const fixCopyBtn = document.getElementById("agentTokensFixCopy") as HTMLButtonElement | null;
+  const retryBtn = document.getElementById("agentTokensRetry") as HTMLButtonElement | null;
+  const noticeEl = document.getElementById("agentTokensNotice");
   const revealBox = document.getElementById("agentTokensReveal");
   const revealAgentEl = document.getElementById("agentTokensRevealAgent");
   const revealCodeEl = document.getElementById("agentTokensRevealCode");
@@ -97,28 +161,39 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
   let selectedScopes = new Set<AgentTokenScope>(DEFAULT_AGENT_TOKEN_SCOPES);
   let selectedExpiryDays: number | null = null; // Default: no expiry
-  let creating = false;
-  let busyRowId: string | null = null;
+  /** What is known about the server: nothing yet, the list, nothing (reading failed), or LIVE is off. */
+  let view: "loading" | "ready" | "failed" | "liveOff" = "loading";
+  /** The one change under way: until it has ended no other can be started, on any card. */
+  let running: Op | null = null;
+  /** A change that did not end well, until the list has been read again. */
+  let unsettled: { op: Op; cause: Cause } | null = null;
+  let retrying = false;
   let rotatingId: string | null = null;
   let rotateGraceHours: AgentTokenGraceHours = 24;
+  let rotateExpiryDays: number | null = null;
   let confirmingRevokeId: string | null = null;
   let confirmingLegacyOff = false;
-  let policyBusy = false;
 
   /** Each error shows next to what it is about: the field, the token's own card, or the policy switch. */
-  let formError: { at: "agent" | "scopes" | "create"; text: string } | null = null;
-  let rowError: { id: string; text: string } | null = null;
-  let policyError: string | null = null;
-  let loadFailed = false;
+  let formError: { at: "agent" | "scopes" | "create"; message: Message } | null = null;
+  let rowError: { id: string; message: Message } | null = null;
+  let policyError: Message | null = null;
+  /** About a token that is no longer on screen: hidden, or removed elsewhere. */
+  let notice: Message | null = null;
   let generation = 0;
 
   // One-time plaintext secret: held ONLY in memory here, never in storage or datasets.
   let revealedToken: string | null = null;
   let revealedAgent: string | null = null;
+  let revealedId: string | null = null;
   let secretTimer: number | null = null;
   let copyFlashTimer: number | null = null;
   let copiedFlash = false;
   let copyFailed = false;
+  let everCopied = false;
+  /** Another token was asked for while this one has not been copied. */
+  let keepFirst = false;
+  let commandCopied = false;
   /** A token has arrived and has not been brought in front of the owner yet. */
   let secretUnseen = false;
 
@@ -128,14 +203,24 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
   const nowRef = (): number => Date.now() + serverClockOffsetMs;
 
+  /** Status by the clock, not as of the last read: a grace period or an expiry can pass while the panel is open. */
+  const statusOf = (item: PublicAgentToken): AgentTokenStatus => deriveAgentTokenStatus(item, nowRef());
+
   const activeTokenCount = (): number =>
-    tokens.filter((item) => item.status === "active" || item.status === "grace").length;
+    tokens.filter((item) => ["active", "grace"].includes(statusOf(item))).length;
+
+  const unavailable = (): boolean => deps.isDemo() || view === "liveOff";
+  /** Nothing may be changed: not known, not allowed, or a change is under way. */
+  const locked = (): boolean => readOnly || running !== null || view !== "ready" || deps.isDemo();
 
   const clearSecret = (): void => {
     revealedToken = null;
     revealedAgent = null;
+    revealedId = null;
     copiedFlash = false;
     copyFailed = false;
+    everCopied = false;
+    keepFirst = false;
     secretUnseen = false;
     if (secretTimer !== null) {
       window.clearTimeout(secretTimer);
@@ -155,21 +240,33 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     }
   };
 
-  /** Puts the secret box away; the focus moves to the panel's heading right above it, not to the page. */
-  const hideSecret = (): void => {
-    const hadFocus = !!revealBox?.contains(document.activeElement);
+  /** Hides the token without the owner asking for it. One that was never copied is gone: say so. */
+  const dropSecret = (always = false): void => {
+    if (revealedToken && (always || !everCopied)) notice = { key: "agentTokens.secretHidden" };
+    clearSecret();
+  };
+
+  /** Hidden by the owner: the new token's own card, which was out of sight so far, comes into view. */
+  const dismissSecret = (): void => {
+    const card = revealedId && tokens.some((item) => item.id === revealedId) ? byTestId(`agent-token-item-${revealedId}`) : null;
+    moveFocusTo(card ?? "#settingsAgentTokens > summary");
     clearSecret();
     render();
-    if (hadFocus) panel?.querySelector<HTMLElement>("summary")?.focus();
+    if (card) ensureVisible(listEl?.querySelector(card));
   };
 
   /** The caller renders next; that is when the box is brought into view (`presentSecret`). */
-  const showSecretOnce = (plaintext: string, agent: string): void => {
+  const showSecretOnce = (plaintext: string, record: PublicAgentToken): void => {
     clearSecret();
     revealedToken = plaintext;
-    revealedAgent = agent;
+    revealedAgent = record.agent;
+    revealedId = record.id;
     secretUnseen = true;
-    secretTimer = window.setTimeout(hideSecret, SECRET_AUTO_CLEAR_MS);
+    secretTimer = window.setTimeout(() => {
+      moveFocusTo("#settingsAgentTokens > summary");
+      dropSecret(true);
+      render();
+    }, SECRET_AUTO_CLEAR_MS);
     // The answer can arrive after the owner folded the panel: the only copy must not wait unseen.
     if (panel) panel.open = true;
   };
@@ -188,6 +285,14 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     reveal(revealBox);
   };
 
+  /** A second token would replace the only copy of the first: bring that one back instead. */
+  const firstCopyThisOne = (): boolean => {
+    if (!revealedToken || everCopied) return false;
+    keepFirst = secretUnseen = true;
+    render();
+    return true;
+  };
+
   const ensureVisible = (el: Element | null | undefined): void => {
     el?.scrollIntoView({ block: "nearest", behavior: reduced() ? "instant" : "smooth" });
   };
@@ -196,7 +301,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
   const selectorOf = (el: HTMLElement): string | null => {
     if (el.id) return `#${CSS.escape(el.id)}`;
-    for (const attr of ["data-testid", "data-agent-suggestion", "data-at-scope", "data-expiry-days", "data-at-grace"]) {
+    for (const attr of ["data-testid", "data-agent-suggestion", "data-at-scope", "data-expiry-days", "data-at-grace", "data-at-rotate-expiry"]) {
       const value = el.getAttribute(attr);
       if (value !== null) return `[${attr}="${CSS.escape(value)}"]`;
     }
@@ -228,10 +333,20 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     paint();
     const now = document.activeElement;
     if (!wanted || (now && now !== document.body && !panel?.contains(now))) return;
-    const target = panel?.querySelector<HTMLElement>(wanted);
-    if (!canFocus(target)) focusHeld = creating || policyBusy || busyRowId !== null ? wanted : null;
+    const target = document.querySelector<HTMLElement>(wanted);
+    if (!canFocus(target)) focusHeld = running || retrying ? wanted : null;
     else if (target !== now) target.focus();
   };
+
+  // Wraps between the words of the command only: a break inside `--enable-legacy` reads as part of it.
+  fixCmdEl?.append(
+    ...RECOVERY_COMMAND.split(" ").flatMap((word, i) => {
+      const el = document.createElement("span");
+      el.className = "at-cmd-word";
+      el.textContent = word;
+      return i ? [" ", el] : [el];
+    }),
+  );
 
   const renderReveal = (): void => {
     if (!revealBox || !revealCodeEl || !revealAgentEl || !revealCopyBtn) return;
@@ -247,8 +362,9 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     revealCopyBtn.dataset.copied = String(copiedFlash);
     revealCopyBtn.textContent = t(copiedFlash ? "agentTokens.revealCopied" : "agentTokens.revealCopy");
     if (revealMsgEl) {
-      revealMsgEl.hidden = !copyFailed;
-      revealMsgEl.textContent = copyFailed ? t("agentTokens.revealCopyFailed") : "";
+      const message = copyFailed ? t("agentTokens.revealCopyFailed") : keepFirst ? t("agentTokens.revealFirst") : "";
+      revealMsgEl.hidden = !message;
+      revealMsgEl.textContent = message;
     }
   };
 
@@ -265,16 +381,18 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     return out;
   };
 
-  const formatStatusText = (item: PublicAgentToken, nowMs: number): string => {
-    if (item.status === "revoked") return t("agentTokens.status.revoked");
-    if (item.status === "expired") return t("agentTokens.status.expired");
-    if (item.status === "grace" && item.graceUntil !== null) {
-      const hoursLeft = Math.ceil((item.graceUntil - nowMs) / 3_600_000);
-      return hoursLeft >= 1
-        ? t("agentTokens.status.grace", { h: hoursLeft })
-        : t("agentTokens.status.graceSoon");
-    }
-    return t("agentTokens.status.active");
+  const formatStatusText = (item: PublicAgentToken): string => {
+    const status = statusOf(item);
+    if (status !== "grace") return t(`agentTokens.status.${status}`);
+    const left = item.graceUntil! - nowRef();
+    return left < 3_600_000 ? t("agentTokens.status.graceSoon") : t("agentTokens.status.grace", { h: Math.ceil(left / 3_600_000) });
+  };
+
+  const formatExpiry = (item: PublicAgentToken): string => {
+    if (item.expiresAt === null) return t("agentTokens.expiresNever");
+    const vars = { date: formatExpiryDate(item.expiresAt), d: Math.floor((item.expiresAt - nowRef()) / 86_400_000) };
+    if (statusOf(item) === "expired" || statusOf(item) === "revoked") return t("agentTokens.expiresOn", vars);
+    return t(vars.d < 1 ? "agentTokens.expiresToday" : "agentTokens.expiresIn", vars);
   };
 
   const renderAgentSuggestions = (): void => {
@@ -289,7 +407,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       chip.className = "at-chip at-agent-chip";
       chip.dataset.agentSuggestion = name;
       chip.setAttribute("aria-pressed", String(typedKey !== "" && typedKey === agentIdentityKey(name)));
-      chip.disabled = readOnly || creating || deps.isDemo();
+      chip.disabled = locked();
       chip.appendChild(setUserText(document.createElement("span"), deps.displayName(name), "clip"));
       agentChips.appendChild(chip);
     }
@@ -301,7 +419,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       const scope = btn.dataset.atScope as AgentTokenScope | undefined;
       if (!scope) continue;
       btn.setAttribute("aria-pressed", String(selectedScopes.has(scope)));
-      btn.disabled = readOnly || creating || deps.isDemo();
+      btn.disabled = locked();
     }
   };
 
@@ -314,28 +432,75 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       const active = val === selectedExpiryDays;
       btn.setAttribute("aria-checked", String(active));
       btn.tabIndex = active ? 0 : -1;
-      btn.disabled = readOnly || creating || deps.isDemo();
+      btn.disabled = locked();
     }
+  };
+
+  /** A labelled row of choices, one of which is always selected (arrow keys: see `pickInRow`). */
+  const radioField = (f: {
+    label: string;
+    className: string;
+    attr: string;
+    choices: Array<{ value: string; text: string }>;
+    selected: string;
+    /** What the selected choice means. */
+    hint?: string;
+  }): HTMLElement => {
+    const field = document.createElement("div");
+    field.className = "at-field";
+    const label = document.createElement("span");
+    label.className = "at-field-label";
+    label.textContent = f.label;
+    const seg = document.createElement("div");
+    seg.className = `at-seg ${f.className}`;
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", f.label);
+    for (const choice of f.choices) {
+      const opt = document.createElement("button");
+      opt.type = "button";
+      opt.className = "at-seg-btn";
+      opt.setAttribute("role", "radio");
+      opt.setAttribute("aria-checked", String(choice.value === f.selected));
+      opt.tabIndex = choice.value === f.selected ? 0 : -1;
+      opt.setAttribute(f.attr, choice.value);
+      opt.disabled = locked();
+      opt.textContent = choice.text;
+      seg.appendChild(opt);
+    }
+    field.append(label, seg);
+    if (f.hint) {
+      const hint = document.createElement("p");
+      hint.className = "at-confirm-text";
+      hint.id = "agentTokensRotateHint";
+      hint.textContent = f.hint;
+      seg.setAttribute("aria-describedby", hint.id);
+      field.appendChild(hint);
+    }
+    return field;
   };
 
   const renderList = (): void => {
     if (!listEl) return;
     listEl.replaceChildren();
     if (tokens.length === 0) {
-      if (loadFailed) return; // unknown, not empty
+      if (unavailable()) return;
       const empty = document.createElement("p");
       empty.className = "at-empty";
-      empty.textContent = t("agentTokens.empty");
+      empty.textContent = t(
+        view === "loading" ? "agentTokens.listLoading" : view === "failed" || corrupt ? "agentTokens.listUnknown" : "agentTokens.empty",
+      );
       listEl.appendChild(empty);
       return;
     }
 
     const nowMs = nowRef();
     for (const item of tokens) {
+      const status = statusOf(item);
       const card = document.createElement("article");
       card.className = "at-item";
+      card.tabIndex = -1; // takes the focus when the box with its new token is closed
       card.dataset.tokenId = item.id;
-      card.dataset.status = item.status;
+      card.dataset.status = status;
       card.dataset.testid = `agent-token-item-${item.id}`;
 
       const head = document.createElement("div");
@@ -356,8 +521,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
       const statusBadge = document.createElement("span");
       statusBadge.className = "at-status-pill";
-      statusBadge.dataset.status = item.status;
-      statusBadge.textContent = formatStatusText(item, nowMs);
+      statusBadge.dataset.status = status;
+      statusBadge.textContent = formatStatusText(item);
 
       head.append(titleWrap, statusBadge);
       card.appendChild(head);
@@ -387,17 +552,15 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       sepSpan.setAttribute("aria-hidden", "true");
       sepSpan.textContent = "·";
       const expSpan = document.createElement("span");
-      expSpan.textContent = item.expiresAt
-        ? t("agentTokens.expiresOn", { date: formatExpiryDate(item.expiresAt) })
-        : t("agentTokens.expiresNever");
+      expSpan.textContent = formatExpiry(item);
       metaRow.append(usedSpan, sepSpan, expSpan);
       card.appendChild(metaRow);
 
-      const rowBusy = busyRowId === item.id || readOnly || deps.isDemo();
+      const rowBusy = locked();
       const actions = document.createElement("div");
       actions.className = "at-item-actions";
 
-      if (item.status !== "revoked") {
+      if (status !== "revoked") {
         const rotBtn = document.createElement("button");
         rotBtn.type = "button";
         rotBtn.className = "at-btn at-btn-ghost";
@@ -432,28 +595,57 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       }
       card.appendChild(actions);
 
-      if (rotatingId === item.id && item.status !== "revoked") {
+      if (rotatingId === item.id && status !== "revoked") {
         const drawer = document.createElement("div");
         drawer.className = "at-inline-drawer";
         drawer.dataset.testid = `agent-token-rotate-panel-${item.id}`;
 
-        const graceSeg = document.createElement("div");
-        graceSeg.className = "at-seg at-grace-seg";
-        graceSeg.setAttribute("role", "radiogroup");
-        graceSeg.setAttribute("aria-label", t("agentTokens.rotateGraceAria"));
-        for (const h of UI_GRACE_CHOICES) {
-          const opt = document.createElement("button");
-          opt.type = "button";
-          opt.className = "at-seg-btn";
-          opt.setAttribute("role", "radio");
-          const active = rotateGraceHours === h;
-          opt.setAttribute("aria-checked", String(active));
-          opt.tabIndex = active ? 0 : -1;
-          opt.dataset.atGrace = String(h);
-          opt.disabled = rowBusy;
-          opt.textContent = t(`agentTokens.rotateGrace.${h}`);
-          graceSeg.appendChild(opt);
+        const note = (text: string): HTMLElement => {
+          const el = document.createElement("p");
+          el.className = "at-confirm-text";
+          el.textContent = text;
+          return el;
+        };
+        if (status === "grace") {
+          const warning = note(t("agentTokens.rotateStopsOld", { prefix: `${item.previousPrefix}••••` }));
+          warning.dataset.testid = `agent-token-rotate-warning-${item.id}`;
+          drawer.appendChild(warning);
         }
+        if (status === "expired") {
+          drawer.appendChild(note(t("agentTokens.rotateExpired")));
+        } else {
+          const graceEnds = nowMs + rotateGraceHours * 3_600_000;
+          const hint =
+            rotateGraceHours === 0
+              ? t("agentTokens.rotateHintNow")
+              : item.expiresAt !== null && item.expiresAt < graceEnds
+                ? t("agentTokens.rotateHintExpiry", { when: formatDateTime(item.expiresAt) })
+                : t("agentTokens.rotateHintGrace", { h: rotateGraceHours });
+          drawer.appendChild(
+            radioField({
+              label: status === "grace" ? t("agentTokens.rotateGraceLabelCurrent", { prefix: item.maskedToken }) : t("agentTokens.rotateGraceLabel"),
+              className: "at-grace-seg",
+              attr: "data-at-grace",
+              choices: UI_GRACE_CHOICES.map((h) => ({ value: String(h), text: t(`agentTokens.rotateGrace.${h}` as I18nKey) })),
+              selected: String(rotateGraceHours),
+              hint,
+            }),
+          );
+        }
+        // The same length again is the default, so one that is not among the usual choices is offered too.
+        const days = UI_EXPIRY_CHOICES.includes(item.expiresInDays) ? UI_EXPIRY_CHOICES : [...UI_EXPIRY_CHOICES, item.expiresInDays].sort((a, b) => (a ?? 0) - (b ?? 0));
+        drawer.appendChild(
+          radioField({
+            label: t("agentTokens.rotateExpiryLabel"),
+            className: days.length > UI_EXPIRY_CHOICES.length ? "at-seg-many" : "at-expiry-seg",
+            attr: "data-at-rotate-expiry",
+            choices: days.map((d) => ({
+              value: String(d ?? ""),
+              text: d === null ? t("agentTokens.expiry.none") : UI_EXPIRY_CHOICES.includes(d) ? t(`agentTokens.expiry.${d}` as I18nKey) : t("agentTokens.expiry.days", { d }),
+            })),
+            selected: String(rotateExpiryDays ?? ""),
+          }),
+        );
 
         const drawerActions = document.createElement("div");
         drawerActions.className = "at-confirm-actions";
@@ -465,7 +657,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         confirmBtn.dataset.tokenId = item.id;
         confirmBtn.dataset.testid = `agent-token-rotate-confirm-${item.id}`;
         confirmBtn.disabled = rowBusy;
-        confirmBtn.textContent = t("agentTokens.rotateConfirm");
+        confirmBtn.textContent = t(status === "grace" ? "agentTokens.rotateConfirmStop" : "agentTokens.rotateConfirm");
 
         const cancelBtn = document.createElement("button");
         cancelBtn.type = "button";
@@ -476,11 +668,11 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         cancelBtn.textContent = t("agentTokens.rotateCancel");
 
         drawerActions.append(confirmBtn, cancelBtn);
-        drawer.append(graceSeg, drawerActions);
+        drawer.append(drawerActions);
         card.appendChild(drawer);
       }
 
-      if (confirmingRevokeId === item.id && item.status !== "revoked") {
+      if (confirmingRevokeId === item.id && status !== "revoked") {
         const confirmBox = document.createElement("div");
         confirmBox.className = "at-confirm-box";
         confirmBox.setAttribute("role", "alert");
@@ -520,7 +712,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         err.className = "at-status";
         err.setAttribute("role", "alert");
         err.dataset.testid = `agent-token-error-${item.id}`;
-        err.textContent = rowError.text;
+        err.textContent = say(rowError.message);
         card.appendChild(err);
       }
 
@@ -530,33 +722,52 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
   const currentStates = (): Record<AgentTokensPanelState, boolean> => {
     const demo = deps.isDemo();
+    const known = view === "ready" && !demo;
     const nowMs = nowRef();
-    const has = (status: PublicAgentToken["status"]) => tokens.some((item) => item.status === status);
-    const graceEndsSoon = (item: PublicAgentToken) => item.graceUntil !== null && item.graceUntil <= nowMs;
-    const inGrace = tokens.filter((item) => item.status === "grace");
+    const has = (status: AgentTokenStatus) => tokens.some((item) => statusOf(item) === status);
+    const graceSoon = (item: PublicAgentToken) => item.graceUntil! - nowMs < 3_600_000;
+    const inGrace = tokens.filter((item) => statusOf(item) === "grace");
+    const rotating = tokens.find((item) => item.id === rotatingId);
+    const failed = (at: Message | null | undefined, key: I18nKey) => at?.key === key;
     return {
       demo,
-      corrupt: corrupt && !demo,
-      readOnly: readOnly && !corrupt && !demo,
-      loadFailed: loadFailed && !demo,
+      liveOff: view === "liveOff" && !demo,
+      loading: view === "loading" && !demo,
+      corrupt: known && corrupt && !legacyForcedByEnv,
+      corruptForced: known && corrupt && legacyForcedByEnv,
+      commandCopied,
+      readOnly: known && readOnly && !corrupt,
+      loadFailed: view === "failed" && !demo && unsettled?.cause !== "lost",
+      outcomeUnknown: view === "failed" && !demo && unsettled?.cause === "lost",
+      retrying,
       revealed: revealedToken !== null,
       copied: copiedFlash,
       copyFailed,
-      creating,
+      keepFirst: keepFirst && !copyFailed,
+      secretHidden: failed(notice, "agentTokens.secretHidden"),
+      tokenGone: failed(notice, "agentTokens.errGone"),
+      creating: running?.kind === "create",
       agentError: formError?.at === "agent",
       scopeError: formError?.at === "scopes",
       createError: formError?.at === "create",
-      listEmpty: tokens.length === 0 && !loadFailed,
+      limitError: failed(formError?.message, "agentTokens.errLimit"),
+      writeError: failed(formError?.message, "agentTokens.errWrite"),
+      restartError: failed(formError?.message, "agentTokens.errRestart"),
+      listEmpty: known && !corrupt && tokens.length === 0,
       statusActive: has("active"),
-      statusGrace: inGrace.some((item) => !graceEndsSoon(item)),
-      statusGraceSoon: inGrace.some(graceEndsSoon),
+      statusGrace: inGrace.some((item) => !graceSoon(item)),
+      statusGraceSoon: inGrace.some(graceSoon),
       statusExpired: has("expired"),
       statusRevoked: has("revoked"),
-      rotateOpen: rotatingId !== null,
+      rotateOpen: !!rotating && statusOf(rotating) === "active",
+      rotateInGrace: !!rotating && statusOf(rotating) === "grace",
+      rotateExpired: !!rotating && statusOf(rotating) === "expired",
       revokeOpen: confirmingRevokeId !== null,
-      rowBusy: busyRowId !== null,
+      rowBusy: running !== null && "id" in running,
       rowError: rowError !== null,
-      legacyOff: !policy.allowLegacyShared,
+      createdLost: failed(rowError?.message, "agentTokens.createdLost"),
+      rotatedLost: failed(rowError?.message, "agentTokens.rotatedLostGrace"),
+      legacyOff: known && !policy.allowLegacyShared,
       legacyConfirm: confirmingLegacyOff,
       legacyError: policyError !== null,
       legacyForcedEnv: legacyForcedByEnv,
@@ -573,47 +784,71 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     if (!panel) return;
     const states = currentStates();
     panel.dataset.atStates = (Object.keys(states) as AgentTokensPanelState[]).filter((s) => states[s]).join(" ");
-    const demo = deps.isDemo();
     const activeCount = activeTokenCount();
+    const usable = view === "ready" && !corrupt;
 
     if (countBadge) {
-      countBadge.textContent = activeCount > 0 ? t("agentTokens.countBadge", { n: activeCount }) : t("agentTokens.countNone");
+      countBadge.textContent = unavailable()
+        ? t("agentTokens.countOff")
+        : view === "loading"
+          ? t("agentTokens.countLoading")
+          : !usable
+            ? t("agentTokens.countUnknown")
+            : activeCount > 0
+              ? t("agentTokens.countBadge", { n: activeCount })
+              : t("agentTokens.countNone");
     }
 
-    if (alertEl) {
-      const msg = demo
-        ? t("agentTokens.demoAlert")
-        : corrupt
-          ? t("agentTokens.corruptAlert")
-          : readOnly
-            ? t("agentTokens.readOnlyAlert")
-            : loadFailed
-              ? t("agentTokens.loadFailed")
+    const alert: I18nKey | null = deps.isDemo()
+      ? "agentTokens.demoAlert"
+      : view === "liveOff"
+        ? "agentTokens.liveOffAlert"
+        : view === "failed"
+          ? unsettled?.cause === "lost"
+            ? "agentTokens.outcomeUnknown"
+            : "agentTokens.loadFailed"
+          : corrupt
+            ? legacyForcedByEnv
+              ? "agentTokens.corruptForcedAlert"
+              : "agentTokens.corruptAlert"
+            : readOnly
+              ? "agentTokens.readOnlyAlert"
               : null;
-      alertEl.hidden = !msg;
-      alertEl.textContent = msg ?? "";
+    if (alertEl) alertEl.hidden = !alert;
+    if (alertTextEl) alertTextEl.textContent = alert ? t(alert) : "";
+    if (fixBox) fixBox.hidden = !(view === "ready" && corrupt && !deps.isDemo());
+    if (fixCopyBtn) fixCopyBtn.textContent = t(commandCopied ? "agentTokens.revealCopied" : "agentTokens.fixCopy");
+    if (retryBtn) {
+      retryBtn.hidden = view !== "failed" || deps.isDemo();
+      retryBtn.disabled = retrying || running !== null;
+      retryBtn.textContent = t(retrying ? "agentTokens.listLoading" : "agentTokens.retry");
+    }
+    if (noticeEl) {
+      noticeEl.hidden = !notice;
+      noticeEl.textContent = notice ? say(notice) : "";
     }
 
-    if (createCard) createCard.hidden = demo;
-    if (policyBox) policyBox.hidden = demo;
+    if (createCard) createCard.hidden = unavailable();
+    if (policyBox) policyBox.hidden = unavailable();
+    if (listEl?.parentElement) listEl.parentElement.hidden = unavailable();
 
     renderReveal();
     renderAgentSuggestions();
     renderScopeChips();
     renderExpirySeg();
 
-    if (agentInput) agentInput.disabled = readOnly || creating || demo;
-    if (labelInput) labelInput.disabled = readOnly || creating || demo;
+    if (agentInput) agentInput.disabled = locked();
+    if (labelInput) labelInput.disabled = locked();
     if (createBtn) {
-      createBtn.disabled = readOnly || creating || demo;
-      createBtn.textContent = creating ? t("agentTokens.creating") : t("agentTokens.createBtn");
+      createBtn.disabled = locked();
+      createBtn.textContent = running?.kind === "create" ? t("agentTokens.creating") : t("agentTokens.createBtn");
     }
     if (formErrorEl) {
       if (formError?.at === "agent") agentInput?.after(formErrorEl);
       else if (formError?.at === "scopes") scopeChips?.after(formErrorEl);
       else createBtn?.before(formErrorEl);
       formErrorEl.hidden = !formError;
-      formErrorEl.textContent = formError?.text ?? "";
+      formErrorEl.textContent = formError ? say(formError.message) : "";
     }
     if (agentInput) {
       agentInput.removeAttribute("aria-invalid");
@@ -627,30 +862,32 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     renderList();
 
     if (legacyToggle) {
-      legacyToggle.setAttribute("aria-checked", String(policy.allowLegacyShared));
-      legacyToggle.disabled = readOnly || policyBusy || demo || legacyForcedByEnv || legacyDisabledByEnv;
-    }
-    if (legacyStateEl) {
-      legacyStateEl.textContent = policy.allowLegacyShared ? "ON" : "OFF";
+      const on = view === "ready" && policy.allowLegacyShared;
+      legacyToggle.setAttribute("aria-checked", String(on));
+      legacyToggle.disabled = locked() || legacyForcedByEnv || legacyDisabledByEnv;
+      if (legacyStateEl) legacyStateEl.textContent = on ? "ON" : "OFF";
     }
     if (legacyConfirmBox) {
       legacyConfirmBox.hidden = !confirmingLegacyOff;
     }
-    if (legacyConfirmYes) legacyConfirmYes.disabled = policyBusy;
-    if (legacyConfirmNo) legacyConfirmNo.disabled = policyBusy;
+    if (legacyConfirmYes) legacyConfirmYes.disabled = locked();
+    if (legacyConfirmNo) legacyConfirmNo.disabled = locked();
 
     if (policyNoteEl) {
-      const note = legacyForcedByEnv
-        ? t("agentTokens.legacyForcedEnv")
-        : legacyDisabledByEnv
-          ? t("agentTokens.legacyDisabledEnv")
-          : null;
+      const note =
+        view !== "ready"
+          ? t("agentTokens.legacyUnknown")
+          : legacyForcedByEnv
+            ? t("agentTokens.legacyForcedEnv")
+            : legacyDisabledByEnv
+              ? t("agentTokens.legacyDisabledEnv")
+              : null;
       policyNoteEl.hidden = !note;
       policyNoteEl.textContent = note ?? "";
     }
     if (statusEl) {
       statusEl.hidden = !policyError;
-      statusEl.textContent = policyError ?? "";
+      statusEl.textContent = policyError ? say(policyError) : "";
     }
   };
 
@@ -672,38 +909,126 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       legacyForcedByEnv = res.legacyForcedByEnv;
       legacyDisabledByEnv = res.legacyDisabledByEnv;
       serverClockOffsetMs = Number.isFinite(res.serverTime) ? res.serverTime - Date.now() : 0;
-      loadFailed = false;
-      render();
+      view = "ready";
+      settle();
     } catch (e) {
       if (mine !== generation) return;
-      if (e instanceof ApiError && e.code === "live_disabled") {
-        tokens = [];
-        loadFailed = false;
-      } else {
-        loadFailed = true;
+      // What was on screen may no longer be true, so it goes: unknown is not the same as unchanged.
+      tokens = [];
+      view = e instanceof ApiError && e.code === "live_disabled" ? "liveOff" : "failed";
+    }
+    render();
+  };
+
+  /** The list is fresh: compare it with the change that did not end well, and say what is true now. */
+  const settle = (): void => {
+    if (!unsettled) return;
+    const { op, cause } = unsettled;
+    unsettled = null;
+    const lost = cause === "lost";
+    // A locked store explains itself in the panel's alert.
+    const why: Message | null = cause === "locked" && readOnly ? null : { key: cause === "locked" ? "agentTokens.errServer" : CAUSE_TEXT[cause] };
+    if (op.kind === "create") {
+      const made = lost && tokens.find((item) => !op.known.has(item.id) && item.agentKey === op.agentKey && item.label === op.label);
+      if (made) {
+        resetForm();
+        rowError = { id: made.id, message: { key: "agentTokens.createdLost" } };
+      } else if (why) {
+        formError = { at: cause === "badAgent" ? "agent" : "create", message: why };
       }
-      render();
+      return;
+    }
+    if (op.kind === "policy") {
+      if (policy.allowLegacyShared !== op.want) policyError = why;
+      return;
+    }
+    const item = tokens.find((candidate) => candidate.id === op.id);
+    if (op.kind === "rotate") {
+      if (!item) {
+        rotatingId = null;
+        notice = { key: "agentTokens.errGone" };
+      } else if (item.tokenPrefix !== op.prefix || statusOf(item) === "revoked") {
+        rotatingId = null;
+        const replaced = lost && statusOf(item) !== "revoked";
+        rowError = {
+          id: op.id,
+          message: !replaced
+            ? { key: "agentTokens.errChanged" }
+            : item.previousPrefix
+              ? { key: "agentTokens.rotatedLostGrace", vars: { prefix: `${item.previousPrefix}••••` } }
+              : { key: "agentTokens.rotatedLost" },
+        };
+      } else if (why) {
+        rowError = { id: op.id, message: why };
+      }
+      return;
+    }
+    // Revoked or removed is what was asked for, no matter which answer got lost or which screen did it.
+    const done = !item || (op.kind === "revoke" && item.revokedAt !== null);
+    if (done) {
+      confirmingRevokeId = null;
+      moveFocusTo(item ? byTestId(`agent-token-delete-${op.id}`) : "#agentTokensListHeading");
+    } else if (why) {
+      rowError = { id: op.id, message: why };
     }
   };
 
-  const commitLegacyToggle = async (nextAllow: boolean): Promise<void> => {
-    if (policyBusy || readOnly || deps.isDemo()) return;
-    policyBusy = true;
-    confirmingLegacyOff = false;
-    policyError = null;
-    moveFocusTo("#agentTokensLegacyToggle");
+  /** Brings the message about the last change into view. */
+  const showMessage = (): void => {
+    const el =
+      view === "failed"
+        ? alertEl
+        : formError
+          ? formErrorEl
+          : rowError
+            ? listEl?.querySelector(byTestId(`agent-token-error-${rowError.id}`))
+            : policyError
+              ? statusEl
+              : notice
+                ? noticeEl
+                : null;
+    ensureVisible(el);
+  };
+
+  const perform = async <T>(op: Op, call: () => Promise<T>, done: (res: T) => void): Promise<void> => {
+    running = op;
+    formError = rowError = policyError = notice = null;
+    generation++; // a list asked for before this change must not overwrite its result
     render();
     try {
-      const res = await putAgentTokensPolicy({ allowLegacyShared: nextAllow });
-      policy = res.policy;
+      const res = await call();
+      generation++;
+      done(res);
       deps.fx.lockTick();
-    } catch {
-      policyError = t("agentTokens.errFailed");
+    } catch (e) {
+      unsettled = { op, cause: causeOf(e) };
+      await syncFromServer();
+      if (view === "failed") moveFocusTo("#agentTokensRetry");
     } finally {
-      policyBusy = false;
+      running = null;
       render();
-      if (policyError) ensureVisible(statusEl);
+      showMessage();
     }
+  };
+
+  const replaceToken = (record: PublicAgentToken): void => {
+    tokens = tokens.map((item) => (item.id === record.id ? record : item));
+  };
+
+  const resetForm = (): void => {
+    if (agentInput) agentInput.value = "";
+    if (labelInput) labelInput.value = "";
+    selectedScopes = new Set(DEFAULT_AGENT_TOKEN_SCOPES);
+    selectedExpiryDays = null;
+  };
+
+  const commitLegacyToggle = async (nextAllow: boolean): Promise<void> => {
+    if (locked()) return;
+    confirmingLegacyOff = false;
+    moveFocusTo("#agentTokensLegacyToggle");
+    await perform({ kind: "policy", want: nextAllow }, () => putAgentTokensPolicy({ allowLegacyShared: nextAllow }), (res) => {
+      policy = res.policy;
+    });
   };
 
   // ---- Event wiring --------------------------------------------------------
@@ -717,6 +1042,10 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     copyFlashTimer = null;
     copiedFlash = ok;
     copyFailed = !ok;
+    if (ok) {
+      everCopied = true;
+      keepFirst = false;
+    }
     render();
     // The clipboard fallback may have taken the focus with its helper field.
     if (!focusInPanel()) revealCopyBtn.focus({ preventScroll: true });
@@ -734,8 +1063,35 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   });
 
   revealDismissBtn?.addEventListener("click", () => {
-    hideSecret();
+    dismissSecret();
     deps.fx.lockTick();
+  });
+
+  fixCopyBtn?.addEventListener("click", async () => {
+    const ok = await copyText(RECOVERY_COMMAND);
+    if (!focusInPanel()) fixCopyBtn.focus({ preventScroll: true });
+    if (!ok) {
+      if (fixCmdEl) window.getSelection()?.selectAllChildren(fixCmdEl);
+      return;
+    }
+    commandCopied = true;
+    deps.fx.lockTick();
+    render();
+    window.setTimeout(() => {
+      commandCopied = false;
+      render();
+    }, 1800);
+  });
+
+  retryBtn?.addEventListener("click", async () => {
+    if (retrying) return;
+    retrying = true;
+    render();
+    await syncFromServer();
+    retrying = false;
+    if (view !== "failed") moveFocusTo("#agentTokensListHeading");
+    render();
+    showMessage();
   });
 
   agentInput?.addEventListener("input", () => {
@@ -789,8 +1145,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   }
 
   /** Shows the reason right under the field and puts both in view with the focus on the field. */
-  const failField = (at: "agent" | "scopes", text: string): void => {
-    formError = { at, text };
+  const failField = (at: "agent" | "scopes", key: I18nKey): void => {
+    formError = { at, message: { key } };
     render();
     const field = at === "agent" ? agentInput : scopeChips?.querySelector<HTMLElement>("[data-at-scope]");
     field?.focus({ preventScroll: true });
@@ -798,66 +1154,58 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   };
 
   createBtn?.addEventListener("click", async () => {
-    if (creating || readOnly || deps.isDemo()) return;
+    if (locked() || firstCopyThisOne()) return;
     const rawAgent = (agentInput?.value ?? "").trim();
     if (!rawAgent) {
-      failField("agent", t("agentTokens.errAgentRequired"));
+      failField("agent", "agentTokens.errAgentRequired");
       return;
     }
-    if (!isValidBotName(rawAgent)) {
-      failField("agent", t("agentTokens.errAgentInvalid"));
+    const agent = parseAgentTokenAgent(rawAgent); // the server's own rule
+    if (!agent) {
+      failField("agent", "agentTokens.errAgentInvalid");
       return;
     }
     const scopes = ALL_AGENT_TOKEN_SCOPES.filter((s) => selectedScopes.has(s));
     if (scopes.length === 0) {
-      failField("scopes", t("agentTokens.errScopeRequired"));
+      failField("scopes", "agentTokens.errScopeRequired");
       return;
     }
-    creating = true;
-    formError = null;
-    render();
-    try {
-      const res = await createAgentToken({
-        agent: rawAgent,
-        label: (labelInput?.value ?? "").trim(),
-        scopes,
-        expiresInDays: selectedExpiryDays,
-      });
-      if (agentInput) agentInput.value = "";
-      if (labelInput) labelInput.value = "";
-      selectedScopes = new Set(DEFAULT_AGENT_TOKEN_SCOPES);
-      selectedExpiryDays = null;
-      confirmingLegacyOff = false;
-      tokens = [res.record, ...tokens.filter((item) => item.id !== res.record.id)];
-      showSecretOnce(res.token, res.record.agent);
-      deps.fx.lockTick();
-    } catch {
-      formError = { at: "create", text: t("agentTokens.errFailed") };
-    } finally {
-      creating = false;
-      render();
-      if (formError) ensureVisible(formErrorEl);
-    }
+    const label = sanitizeAgentTokenLabel(labelInput?.value ?? "");
+    await perform(
+      { kind: "create", known: new Set(tokens.map((item) => item.id)), agentKey: agent.agentKey, label },
+      () => createAgentToken({ agent: agent.agent, label, scopes, expiresInDays: selectedExpiryDays }),
+      (res) => {
+        resetForm();
+        confirmingLegacyOff = false;
+        tokens = [res.record, ...tokens.filter((item) => item.id !== res.record.id)];
+        showSecretOnce(res.token, res.record);
+      },
+    );
   });
 
-  const cardOf = (id: string) => listEl?.querySelector(byTestId(`agent-token-item-${id}`));
-  const rowErrorEl = () => (rowError ? listEl?.querySelector(byTestId(`agent-token-error-${rowError.id}`)) : null);
-  const failRow = (id: string): void => {
-    rowError = { id, text: t("agentTokens.errFailed") };
+  /** Brings the token's card into view, or only the part that just opened if the card is too tall for that. */
+  const showOpened = (id: string, part: string): void => {
+    const card = listEl?.querySelector<HTMLElement>(byTestId(`agent-token-item-${id}`));
+    const view = panel?.closest(".st-body")?.clientHeight ?? window.innerHeight;
+    ensureVisible(card && card.offsetHeight > view ? card.querySelector(byTestId(`${part}-${id}`)) : card);
+  };
+
+  /** Picks a choice of the two rows in the rotate drawer. True when `btn` belongs to one of them. */
+  const pickInRow = (btn: HTMLButtonElement | null | undefined): boolean => {
+    const grace = btn?.getAttribute("data-at-grace") ?? null;
+    const expiry = btn?.getAttribute("data-at-rotate-expiry") ?? null;
+    if (!btn || btn.disabled || (grace === null && expiry === null)) return false;
+    if (grace !== null) rotateGraceHours = Number(grace) as AgentTokenGraceHours;
+    else rotateExpiryDays = expiry === "" ? null : Number(expiry);
+    deps.fx.lockTick();
+    moveFocusTo(selectorOf(btn)!);
+    render();
+    return true;
   };
 
   listEl?.addEventListener("click", async (e) => {
     const target = e.target as HTMLElement;
-    const graceBtn = target.closest<HTMLButtonElement>("[data-at-grace]");
-    if (graceBtn && !graceBtn.disabled) {
-      const val = Number(graceBtn.dataset.atGrace) as AgentTokenGraceHours;
-      if (UI_GRACE_CHOICES.includes(val)) {
-        rotateGraceHours = val;
-        deps.fx.lockTick();
-        render();
-      }
-      return;
-    }
+    if (pickInRow(target.closest<HTMLButtonElement>(".at-seg-btn"))) return;
     const actionBtn = target.closest<HTMLButtonElement>("[data-at-action]");
     if (!actionBtn || actionBtn.disabled) return;
     const action = actionBtn.dataset.atAction;
@@ -877,9 +1225,10 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       confirmingRevokeId = null;
       rotatingId = rotatingId === id ? null : id;
       rotateGraceHours = 24;
+      rotateExpiryDays = tokens.find((item) => item.id === id)?.expiresInDays ?? null;
       deps.fx.lockTick();
       render();
-      if (rotatingId) ensureVisible(cardOf(id));
+      if (rotatingId) showOpened(id, "agent-token-rotate-panel");
       return;
     }
     if (action === "open-revoke") {
@@ -887,82 +1236,51 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       confirmingRevokeId = confirmingRevokeId === id ? null : id;
       deps.fx.lockTick();
       render();
-      if (confirmingRevokeId) ensureVisible(cardOf(id));
+      if (confirmingRevokeId) showOpened(id, "agent-token-revoke-confirm-box");
       return;
     }
-    if (action === "confirm-rotate" && id) {
-      busyRowId = id;
-      render();
-      try {
-        const res = await rotateAgentToken(id, rotateGraceHours);
-        tokens = tokens.map((item) => (item.id === res.record.id ? res.record : item));
+    const item = tokens.find((candidate) => candidate.id === id);
+    if (!item) return;
+    if (action === "confirm-rotate") {
+      if (firstCopyThisOne()) return;
+      const input = {
+        graceHours: statusOf(item) === "expired" ? (0 as const) : rotateGraceHours,
+        expiresInDays: rotateExpiryDays,
+        expectedPrefix: item.tokenPrefix,
+      };
+      await perform({ kind: "rotate", id, prefix: item.tokenPrefix }, () => rotateAgentToken(id, input), (res) => {
+        replaceToken(res.record);
         rotatingId = null;
-        showSecretOnce(res.token, res.record.agent);
-        deps.fx.lockTick();
-      } catch {
-        failRow(id);
-      } finally {
-        busyRowId = null;
-        render();
-        ensureVisible(rowErrorEl());
-      }
-      return;
-    }
-    if (action === "confirm-revoke" && id) {
-      busyRowId = id;
-      render();
-      try {
-        const res = await revokeAgentToken(id);
-        tokens = tokens.map((item) => (item.id === res.record.id ? res.record : item));
+        showSecretOnce(res.token, res.record);
+      });
+    } else if (action === "confirm-revoke") {
+      await perform({ kind: "revoke", id }, () => revokeAgentToken(id), (res) => {
+        replaceToken(res.record);
         confirmingRevokeId = null;
+        if (revealedId === id) clearSecret(); // the token on screen no longer works
         moveFocusTo(byTestId(`agent-token-delete-${id}`));
-        deps.fx.lockTick();
-      } catch {
-        failRow(id);
-      } finally {
-        busyRowId = null;
-        render();
-        ensureVisible(rowErrorEl());
-      }
-      return;
-    }
-    if (action === "delete" && id) {
-      busyRowId = id;
-      render();
-      try {
-        await deleteAgentToken(id);
-        const next = tokens[tokens.findIndex((item) => item.id === id) + 1];
-        tokens = tokens.filter((item) => item.id !== id);
+      });
+    } else if (action === "delete") {
+      await perform({ kind: "delete", id }, () => deleteAgentToken(id), () => {
+        const next = tokens[tokens.findIndex((candidate) => candidate.id === id) + 1];
+        tokens = tokens.filter((candidate) => candidate.id !== id);
         moveFocusTo(next ? `[data-token-id="${CSS.escape(next.id)}"] button` : "#agentTokensListHeading");
-        deps.fx.lockTick();
-      } catch {
-        failRow(id);
-      } finally {
-        busyRowId = null;
-        render();
-        ensureVisible(rowErrorEl());
-      }
+      });
     }
   });
 
   listEl?.addEventListener("keydown", (e) => {
-    const graceSeg = (e.target as HTMLElement).closest<HTMLElement>(".at-grace-seg");
-    if (!graceSeg) return;
+    const seg = (e.target as HTMLElement).closest<HTMLElement>(".at-seg");
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
+    if (!seg || !step) return;
     e.preventDefault();
-    const opts = [...graceSeg.querySelectorAll<HTMLButtonElement>("[data-at-grace]")];
-    if (!opts.length) return;
+    const opts = [...seg.querySelectorAll<HTMLButtonElement>(".at-seg-btn")];
     const at = Math.max(0, opts.findIndex((o) => o.getAttribute("aria-checked") === "true"));
-    const next = opts[(at + step + opts.length) % opts.length]!;
-    rotateGraceHours = Number(next.dataset.atGrace) as AgentTokenGraceHours;
-    deps.fx.lockTick();
-    moveFocusTo(`[data-at-grace="${rotateGraceHours}"]`);
-    render();
+    pickInRow(opts[(at + step + opts.length) % opts.length]);
   });
 
   legacyToggle?.addEventListener("click", () => {
-    if (policyBusy || readOnly || deps.isDemo() || legacyForcedByEnv || legacyDisabledByEnv) return;
+    if (locked() || legacyForcedByEnv || legacyDisabledByEnv) return;
     if (policy.allowLegacyShared) {
       if (activeTokenCount() === 0) {
         confirmingLegacyOff = !confirmingLegacyOff;
@@ -996,7 +1314,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         if (panel.open && (!at || at.closest("summary"))) ensureVisible(alertEl);
       });
     } else {
-      clearSecret();
+      notice = null;
+      dropSecret();
       confirmingLegacyOff = false;
       rotatingId = null;
       confirmingRevokeId = null;
@@ -1005,13 +1324,13 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     }
   });
 
-  window.addEventListener("pagehide", clearSecret);
+  window.addEventListener("pagehide", () => dropSecret());
   document.addEventListener("swipedeck:locale", render);
   render();
 
   return {
     syncFromServer,
     render,
-    clearSecret,
+    clearSecret: () => dropSecret(),
   };
 }

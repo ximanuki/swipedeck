@@ -7,6 +7,8 @@
 //        the focus is on the box and Tab reaches Copy (motion on and off).
 //   P-3  Errors and confirmations appear in view, next to what they are about.
 //   P-4  The keyboard focus survives every repaint and has a place to go when its control disappears.
+//   P-5  Nothing is shown that is not known: before the list is read, when it cannot be read, and after an
+//        answer that got lost. Nothing can be pressed twice, and an uncopied token is never replaced.
 // The API is answered by the test itself (synthetic data only); agent-tokens-u7.e2e.ts covers the real one.
 
 import { strict as assert } from "node:assert";
@@ -55,6 +57,7 @@ function token(i: number, status: AgentTokenStatus, agent: string, label: string
     scopes: ["asks", "chat", "lexicon", "clarify", "health"],
     createdAt: NOW - 90 * 24 * HOUR,
     expiresAt: null,
+    expiresInDays: null,
     previousPrefix: null,
     graceUntil: null,
     revokedAt: status === "revoked" ? NOW - HOUR : null,
@@ -65,31 +68,39 @@ function token(i: number, status: AgentTokenStatus, agent: string, label: string
 }
 
 const ROWS: PublicAgentToken[] = [
-  token(1, "active", LONG_ASCII, MEMO_JA, { lastUsedAt: NOW - 26 * HOUR, expiresAt: NOW + 90 * 24 * HOUR }),
+  token(1, "active", LONG_ASCII, MEMO_JA, { lastUsedAt: NOW - 26 * HOUR, expiresAt: NOW + 10 * HOUR, expiresInDays: 45 }),
   token(2, "grace", LONG_JA, WIDE, { graceUntil: NOW + 160 * HOUR, previousPrefix: "sd_ag_Prev" }),
-  token(3, "grace", WIDE, LONG_ASCII, { graceUntil: NOW - 1000, previousPrefix: "sd_ag_Prev" }),
-  token(4, "expired", LONG_JA, MEMO_JA, { expiresAt: NOW - HOUR }),
+  token(3, "grace", WIDE, LONG_ASCII, { graceUntil: NOW + HOUR / 2, previousPrefix: "sd_ag_Prev" }),
+  token(4, "expired", LONG_JA, MEMO_JA, { expiresAt: NOW - HOUR, expiresInDays: 90 }),
   token(5, "revoked", WIDE, MEMO_JA),
   token(6, "active", LONG_ASCII, WIDE),
 ];
-const [FIRST, , , , REVOKED, LAST] = ROWS as [PublicAgentToken, PublicAgentToken, PublicAgentToken, PublicAgentToken, PublicAgentToken, PublicAgentToken];
+const [FIRST, GRACE, , EXPIRED, REVOKED, LAST] = ROWS as [PublicAgentToken, PublicAgentToken, PublicAgentToken, PublicAgentToken, PublicAgentToken, PublicAgentToken];
 
-/** What the stand-in API answers. */
+/** What the stand-in API answers. `lost`: the change is made (`after`) but its answer never arrives. */
 interface Api {
   list: Partial<AgentTokensListResponse> & { tokens: PublicAgentToken[] };
-  write: "ok" | "fail" | "hang";
-  loadFails?: boolean;
+  write: "ok" | "fail" | "hang" | "lost" | { status: number; code: string };
+  /** The tokens there are once a change has been asked for. */
+  after?: PublicAgentToken[];
+  load?: "ok" | "fail" | "hang" | "liveOff" | "failAfterWrite";
 }
 const api = (list: Partial<AgentTokensListResponse> = {}, rest: Partial<Api> = {}): Api => ({
   list: { tokens: ROWS, ...list },
   write: "ok",
   ...rest,
 });
+const refused = (status: number, code: string, after?: PublicAgentToken[]) => api({}, { write: { status, code }, after });
+const CREATED = token(9, "active", WIDE, MEMO_JA);
+const ROTATED: PublicAgentToken = { ...FIRST, tokenPrefix: "sd_ag_Next", maskedToken: "sd_ag_Next••••", previousPrefix: FIRST.tokenPrefix, graceUntil: NOW + 10 * HOUR, status: "grace" };
+const withFirst = (first: PublicAgentToken) => [first, ...ROWS.slice(1)];
+/** As the server answers when it cannot read its token store. */
+const BROKEN = api({ corrupt: true, readOnly: true, tokens: [], policy: { allowLegacyShared: false, strictAgentBinding: true } });
 
 interface Scene {
   api: Api;
   /** Steps from the freshly opened panel to the state. */
-  act?: (page: Page) => Promise<void>;
+  act?: (page: Page, use: (next: Api) => void) => Promise<void>;
   /** Runs on a server started in demo mode. */
   demo?: boolean;
 }
@@ -103,6 +114,10 @@ const submit = async (page: Page) => {
   await fillLongest(page);
   await page.locator("#agentTokensCreateBtn").click();
 };
+const rotate = async (page: Page, id: string) => {
+  await tid(page, `agent-token-rotate-${id}`).click();
+  await tid(page, `agent-token-rotate-confirm-${id}`).click();
+};
 const revoke = async (page: Page, id: string) => {
   await tid(page, `agent-token-revoke-${id}`).click();
   await tid(page, `agent-token-revoke-confirm-${id}`).click();
@@ -115,6 +130,9 @@ const clipboard = (page: Page, works: boolean) =>
     });
     document.execCommand = () => ok;
   }, works);
+
+/** Runs the timer that hides an uncopied token (held back by `phone`). */
+const fiveMinutesLater = (page: Page) => page.evaluate(() => (window as unknown as { __hideSecret: () => void }).__hideSecret());
 
 const SCENES = {
   list: { api: api({ policy: { allowLegacyShared: false, strictAgentBinding: true } }) },
@@ -150,8 +168,33 @@ const SCENES = {
       await page.locator("#agentTokensCreateBtn").click();
     },
   },
+  keepFirst: {
+    api: api(),
+    act: async (page) => {
+      await submit(page);
+      await waitStates(page, ["revealed"]);
+      await submit(page);
+    },
+  },
+  secretHidden: {
+    api: api(),
+    act: async (page) => {
+      await submit(page);
+      await waitStates(page, ["revealed"]);
+      await fiveMinutesLater(page);
+    },
+  },
   createError: { api: api({}, { write: "fail" }), act: submit },
+  limitError: { api: refused(429, "token_limit"), act: submit },
+  writeError: { api: refused(503, "store_write_failed"), act: submit },
+  restartError: { api: refused(409, "store_changed"), act: submit },
+  createdLost: { api: api({}, { write: "lost", after: [CREATED, ...ROWS] }), act: submit },
+  rotatedLost: { api: api({}, { write: "lost", after: withFirst(ROTATED) }), act: async (page) => rotate(page, FIRST.id) },
+  tokenGone: { api: refused(404, "not_found", ROWS.slice(1)), act: async (page) => rotate(page, FIRST.id) },
+  outcomeUnknown: { api: api({}, { write: "lost", load: "failAfterWrite" }), act: submit },
   rotateOpen: { api: api(), act: async (page) => tid(page, `agent-token-rotate-${FIRST.id}`).click() },
+  rotateInGrace: { api: api(), act: async (page) => tid(page, `agent-token-rotate-${GRACE.id}`).click() },
+  rotateExpired: { api: api(), act: async (page) => tid(page, `agent-token-rotate-${EXPIRED.id}`).click() },
   revokeOpen: { api: api(), act: async (page) => tid(page, `agent-token-revoke-${FIRST.id}`).click() },
   rowBusy: { api: api({}, { write: "hang" }), act: async (page) => revoke(page, FIRST.id) },
   rowError: { api: api({}, { write: "fail" }), act: async (page) => revoke(page, FIRST.id) },
@@ -161,25 +204,55 @@ const SCENES = {
   },
   forcedEnv: { api: api({ legacyForcedByEnv: true }) },
   disabledEnv: { api: api({ legacyDisabledByEnv: true, policy: { allowLegacyShared: false, strictAgentBinding: true } }) },
-  corrupt: { api: api({ corrupt: true, readOnly: true }) },
+  corrupt: { api: BROKEN },
+  corruptForced: { api: api({ ...BROKEN.list, legacyForcedByEnv: true, policy: { allowLegacyShared: true, strictAgentBinding: true } }) },
+  commandCopied: {
+    api: BROKEN,
+    act: async (page) => {
+      await clipboard(page, true);
+      await page.locator("#agentTokensFixCopy").click();
+    },
+  },
   readOnly: { api: api({ readOnly: true }) },
-  loadFailed: { api: api({}, { loadFails: true }) },
+  loading: { api: api({}, { load: "hang" }) },
+  loadFailed: { api: api({}, { load: "fail" }) },
+  retrying: {
+    api: api({}, { load: "fail" }),
+    act: async (page, use) => {
+      await waitStates(page, ["loadFailed"]);
+      use(api({}, { load: "hang" }));
+      await page.locator("#agentTokensRetry").click();
+    },
+  },
+  liveOff: { api: api({}, { load: "liveOff" }) },
   demo: { api: api(), demo: true },
 } satisfies Record<string, Scene>;
 
 /** Typecheck fails here when a new panel state has no scene. */
 const SCENE_OF: Record<AgentTokensPanelState, keyof typeof SCENES> = {
   demo: "demo",
+  liveOff: "liveOff",
+  loading: "loading",
   corrupt: "corrupt",
+  corruptForced: "corruptForced",
+  commandCopied: "commandCopied",
   readOnly: "readOnly",
   loadFailed: "loadFailed",
+  outcomeUnknown: "outcomeUnknown",
+  retrying: "retrying",
   revealed: "revealed",
   copied: "copied",
   copyFailed: "copyFailed",
+  keepFirst: "keepFirst",
+  secretHidden: "secretHidden",
+  tokenGone: "tokenGone",
   creating: "creating",
   agentError: "noAgent",
   scopeError: "noScope",
   createError: "createError",
+  limitError: "limitError",
+  writeError: "writeError",
+  restartError: "restartError",
   listEmpty: "empty",
   statusActive: "list",
   statusGrace: "list",
@@ -187,9 +260,13 @@ const SCENE_OF: Record<AgentTokensPanelState, keyof typeof SCENES> = {
   statusExpired: "list",
   statusRevoked: "list",
   rotateOpen: "rotateOpen",
+  rotateInGrace: "rotateInGrace",
+  rotateExpired: "rotateExpired",
   revokeOpen: "revokeOpen",
   rowBusy: "rowBusy",
   rowError: "rowError",
+  createdLost: "createdLost",
+  rotatedLost: "rotatedLost",
   legacyOff: "list",
   legacyConfirm: "empty",
   legacyError: "legacyError",
@@ -247,11 +324,19 @@ const errors: string[] = [];
 interface Phone {
   page: Page;
   use: (next: Api) => void;
+  /** What the panel has asked to change so far. */
+  writes: Array<{ path: string; body: unknown }>;
   close: () => Promise<void>;
 }
 
 async function phone(opts: { lang: "ja" | "en"; width: number; height: number; motion?: boolean; demo?: boolean }): Promise<Phone> {
   let current = api();
+  let changed = false;
+  const writes: Phone["writes"] = [];
+  const use = (next: Api) => {
+    current = next;
+    changed = false;
+  };
   const ctx = await browser.newContext({
     locale: opts.lang === "ja" ? "ja-JP" : "en-US",
     reducedMotion: opts.motion ? "no-preference" : "reduce",
@@ -267,10 +352,14 @@ async function phone(opts: { lang: "ja" | "en"; width: number; height: number; m
     errors.push("dialog: " + d.message());
     void d.dismiss();
   });
-  // "Copied" lasts 1.8 s; hold it so all 16 themes can be measured with it.
+  // "Copied" lasts 1.8 s; hold it so all 16 themes can be measured with it. The five minutes a token
+  // stays on screen are ended by `fiveMinutesLater`.
   await page.addInitScript(() => {
     const real = window.setTimeout.bind(window);
-    window.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => (ms === 1800 ? 0 : real(fn, ms, ...(rest as [])))) as typeof window.setTimeout;
+    window.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 300_000) (window as unknown as { __hideSecret: () => void }).__hideSecret = fn;
+      return ms === 1800 || ms === 300_000 ? 0 : real(fn, ms, ...(rest as []));
+    }) as typeof window.setTimeout;
   });
   const send = (route: Route, status: number, body: unknown) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }).catch(() => {});
@@ -279,7 +368,10 @@ async function phone(opts: { lang: "ja" | "en"; width: number; height: number; m
       const path = new URL(route.request().url()).pathname;
       const method = route.request().method();
       if (method === "GET") {
-        if (current.loadFails) return send(route, 500, { ok: false, code: "internal", error: "x" });
+        const load = current.load ?? "ok";
+        if (load === "hang") return;
+        if (load === "liveOff") return send(route, 403, { ok: false, code: "live_disabled", error: "x" });
+        if (load === "fail" || (load === "failAfterWrite" && changed)) return send(route, 500, { ok: false, code: "internal", error: "x" });
         return send(route, 200, {
           ok: true,
           policy: { allowLegacyShared: true, strictAgentBinding: true },
@@ -290,10 +382,15 @@ async function phone(opts: { lang: "ja" | "en"; width: number; height: number; m
           corrupt: false,
           serverTime: NOW,
           ...current.list,
+          ...(changed && current.after ? { tokens: current.after } : {}),
         });
       }
+      writes.push({ path: path.replace("/api/agent-tokens", ""), body: route.request().postDataJSON() });
+      changed = true;
       if (current.write === "hang") return; // answered never: the page closes first
       if (current.write === "fail") return send(route, 500, { ok: false, code: "internal", error: "x" });
+      if (current.write === "lost") return route.abort("connectionreset").catch(() => {});
+      if (typeof current.write === "object") return send(route, current.write.status, { ok: false, code: current.write.code, error: "x" });
       const id = /agent-tokens\/([^/]+)/.exec(path)?.[1];
       const row = current.list.tokens.find((r) => r.id === id);
       if (path.endsWith("/policy")) return send(route, 200, { ok: true, policy: { strictAgentBinding: true, ...(route.request().postDataJSON() as object) } });
@@ -303,17 +400,19 @@ async function phone(opts: { lang: "ja" | "en"; width: number; height: number; m
       return send(route, 201, { ok: true, token: SECRET, record: token(9, "active", (route.request().postDataJSON() as { agent: string }).agent, MEMO_JA) });
     });
   }
-  return { page, use: (next) => (current = next), close: () => ctx.close() };
+  return { page, use, writes, close: () => ctx.close() };
 }
 
-async function openPanel(page: Page, demoMode = false): Promise<void> {
+async function openPanel(page: Page, demoMode = false, answered = true): Promise<void> {
   await page.goto((demoMode ? demo : live).server.url.origin + "/", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("body[data-ready]");
   await page.locator("#openSettings").click();
   await page.waitForFunction(() => document.getElementById("settingsBackdrop")?.hidden === false);
-  const synced = demoMode ? null : page.waitForResponse((r) => r.url().endsWith("/api/agent-tokens"));
+  const asked = demoMode ? null : page.waitForRequest((r) => r.url().endsWith("/api/agent-tokens"));
   await page.locator("#settingsAgentTokens > summary").click();
-  await synced;
+  // A list that never comes leaves the panel in its "loading" look, which is a scene of its own.
+  if (answered) await (await asked)?.response();
+  else await asked;
   await page.locator("#agentTokensBody").waitFor({ state: "visible" });
   await installThemeSwitch(page);
   if (demoMode) await waitStates(page, ["demo"]);
@@ -486,8 +585,8 @@ async function overflowMatrix(lang: "ja" | "en", size: { width: number; height: 
   for (const [sceneName, scene] of Object.entries(SCENES) as Array<[string, Scene]>) {
     const p = scene.demo ? demoPhone : main;
     p.use(scene.api);
-    await openPanel(p.page, scene.demo);
-    await scene.act?.(p.page);
+    await openPanel(p.page, scene.demo, scene.api.load !== "hang");
+    await scene.act?.(p.page, p.use);
     await waitStates(p.page, statesOf(sceneName));
     for (const [i, res] of (await measureThemes(p.page, TYPED)).entries()) {
       const theme = THEMES[i]!;
@@ -522,7 +621,8 @@ async function secretInView(lang: "ja" | "en", size: { width: number; height: nu
   await page.keyboard.press("Shift+Tab");
   await expectFocus(page, "summary", label("Shift+Tab from the box"));
   await page.locator("#agentTokensRevealDismiss").click();
-  await expectFocus(page, "summary", label("dismiss"));
+  await expectFocus(page, `agent-token-item-${CREATED.id}`, label("dismiss"));
+  await assertInView(page, `[data-testid="agent-token-item-${CREATED.id}"]`, label("the new token's card"));
 
   // From the very last row, with the longest name, in every theme.
   for (const theme of THEMES) {
@@ -579,10 +679,36 @@ async function messagesInView(lang: "ja" | "en", size: { width: number; height: 
   await submit(page);
   await assertInView(page, "#agentTokensFormError", `create failure ${at}`);
 
-  use(api({}, { loadFails: true }));
+  use(api({}, { load: "fail" }));
   await openPanel(page);
   await waitStates(page, ["loadFailed"]);
   await assertInView(page, "#agentTokensAlert", `load failure ${at}`);
+  await assertInView(page, "#agentTokensRetry", `load failure ${at}`);
+
+  use(BROKEN);
+  await openPanel(page);
+  await assertInView(page, "#agentTokensFixCopy", `broken store ${at}`);
+
+  // An answer that got lost: what happened is said on the token's own card, wherever that is.
+  use(api({}, { write: "lost", after: [...ROWS.slice(0, -1), { ...LAST, tokenPrefix: "sd_ag_Next" }] }));
+  await openPanel(page);
+  await rotate(page, LAST.id);
+  await waitStates(page, ["rowError"]);
+  await assertInView(page, `[data-testid="agent-token-error-${LAST.id}"]`, `lost rotate ${at}`);
+  use(api({}, { write: "lost", load: "failAfterWrite" }));
+  await openPanel(page);
+  await rotate(page, LAST.id);
+  await waitStates(page, ["outcomeUnknown"]);
+  await assertInView(page, "#agentTokensRetry", `unknown outcome ${at}`);
+
+  // A second token is asked for from the very bottom while the first has not been copied.
+  use(api());
+  await openPanel(page);
+  await submit(page);
+  await waitStates(page, ["revealed"]);
+  await rotate(page, LAST.id);
+  await waitStates(page, ["keepFirst"]);
+  await assertInView(page, "#agentTokensRevealCopy", `copy the first token ${at}`);
 
   // The switch sits right at the lower edge: its warning must still come into view.
   use(api({ tokens: [] }));
@@ -608,6 +734,9 @@ async function keyboardFocus(): Promise<void> {
   await page.locator('.at-grace-seg [aria-checked="true"]').focus();
   await page.keyboard.press("ArrowRight");
   assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.atGrace), "1", "grace arrows");
+  await page.locator('[data-at-rotate-expiry][aria-checked="true"]').focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.atRotateExpiry), "90", "expiry arrows: 45 days sits between 30 and 90");
   await press(page, `agent-token-rotate-cancel-${FIRST.id}`);
   await expectFocus(page, `agent-token-rotate-${FIRST.id}`, "cancel rotate");
   await press(page, `agent-token-revoke-${FIRST.id}`);
@@ -642,26 +771,224 @@ async function keyboardFocus(): Promise<void> {
   await press(page, `agent-token-revoke-confirm-${FIRST.id}`);
   await waitStates(page, ["rowError"]);
   await expectFocus(page, `agent-token-revoke-confirm-${FIRST.id}`, "revoke failed");
+
+  use(api({}, { write: "lost", load: "failAfterWrite" }));
+  await openPanel(page);
+  await press(page, `agent-token-revoke-${FIRST.id}`);
+  await press(page, `agent-token-revoke-confirm-${FIRST.id}`);
+  await waitStates(page, ["outcomeUnknown"]);
+  await expectFocus(page, "agentTokensRetry", "the card is gone, the way on is the retry button");
+  use(api({ tokens: withFirst({ ...FIRST, status: "revoked", revokedAt: NOW }) }));
+  await press(page, "#agentTokensRetry");
+  await expectFocus(page, "agentTokensListHeading", "loaded again");
   await close();
 }
 
-async function disabledLook(): Promise<void> {
-  const { page, use, close } = await phone({ lang: "ja", ...SIZES[0]! });
-  use(api({ corrupt: true, readOnly: true }));
-  await openPanel(page);
-  await waitStates(page, ["corrupt"]);
-  const usable = await page.evaluate(() =>
+const usable = (page: Page) =>
+  page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>("#agentTokensBody :is(button, input)")]
       .filter((el) => el.offsetParent !== null)
       .filter((el) => !el.matches(":disabled") || Number(getComputedStyle(el).opacity) > 0.6)
-      .map((el) => el.id || el.textContent),
+      .map((el) => el.id || el.dataset.testid || el.textContent),
   );
-  assert.deepEqual(usable, [], "controls that look or are usable while the store is locked");
+const text = (page: Page, selector: string) => page.locator(selector).innerText();
+
+/** While a state is not known, or nothing may be changed, only the way out can be pressed. */
+async function onlyTheWayOut(): Promise<void> {
+  const { page, use, close } = await phone({ lang: "ja", ...SIZES[0]! });
+  const cases: Array<[AgentTokensPanelState, Api, string[], string]> = [
+    ["loading", api({}, { load: "hang" }), [], "確認中"],
+    ["loadFailed", api({}, { load: "fail" }), ["agentTokensRetry"], "確認できません"],
+    ["corrupt", BROKEN, ["agentTokensFixCopy"], "確認できません"],
+    ["corruptForced", SCENES.corruptForced.api, ["agentTokensFixCopy"], "確認できません"],
+    ["readOnly", api({ readOnly: true }), [], "4件"],
+    ["liveOff", api({}, { load: "liveOff" }), [], "使えません"],
+  ];
+  for (const [state, next, wayOut, badge] of cases) {
+    use(next);
+    await openPanel(page, false, next.load !== "hang");
+    await waitStates(page, [state]);
+    assert.deepEqual(await usable(page), wayOut, `${state}: controls that look or are usable`);
+    assert.equal(await text(page, "#agentTokensCountBadge"), badge, `${state}: badge`);
+    if (state !== "readOnly") assert.equal(await tid(page, `agent-token-item-${FIRST.id}`).count(), 0, `${state}: no token is listed`);
+    const none = await page.evaluate(() => document.querySelector("#agentTokensList .at-empty")?.textContent ?? "");
+    assert.doesNotMatch(none, /まだ発行されていません/, `${state}: unknown is not "none"`);
+  }
   await close();
 }
 
-/** `PANEL_PARTS=2,3` runs only those parts while working on them; the suite runs all four. */
-const parts = new Set((process.env.PANEL_PARTS ?? "1,2,3,4").split(","));
+/** One change at a time: every control is out of use until the first one has been answered. */
+async function oneAtATime(): Promise<void> {
+  const { page, use, writes, close } = await phone({ lang: "ja", ...SIZES[0]! });
+  use(api({}, { write: "hang" }));
+  await openPanel(page);
+  await fillLongest(page);
+  await page.evaluate(() => {
+    const create = document.getElementById("agentTokensCreateBtn")!;
+    create.click();
+    create.click();
+    document.getElementById("agentTokensLegacyToggle")!.click();
+  });
+  await waitStates(page, ["creating"]);
+  assert.deepEqual(await usable(page), [], "usable while a token is being created");
+  assert.equal(writes.length, 1, "one press, one token");
+  await close();
+}
+
+/** What is asked of the server when rotating, for each kind of token. */
+async function rotateRequests(): Promise<void> {
+  const { page, use, writes, close } = await phone({ lang: "ja", ...SIZES[0]! });
+  use(api());
+  await openPanel(page);
+  const drawer = (id: string) => text(page, `[data-testid="agent-token-rotate-panel-${id}"]`);
+
+  await tid(page, `agent-token-rotate-${FIRST.id}`).click();
+  assert.match(await drawer(FIRST.id), /古い鍵を使える時間[^]*もとの期限の .* に止まります[^]*新しい鍵の期限[^]*45日/);
+  await page.locator('[data-at-grace="0"]').click();
+  assert.match(await drawer(FIRST.id), /今の鍵はすぐ止まります/);
+  await page.locator('[data-at-grace="24"]').click();
+  await tid(page, `agent-token-rotate-confirm-${FIRST.id}`).click();
+  await waitStates(page, ["revealed"]);
+  await page.locator("#agentTokensRevealDismiss").click();
+
+  await tid(page, `agent-token-rotate-${GRACE.id}`).click();
+  assert.match(await drawer(GRACE.id), /いま使えている古い鍵（sd_ag_Prev••••）は、作り直すとすぐ止まります[^]*今の鍵（sd_ag_Test••••）を使える時間/);
+  assert.equal(await tid(page, `agent-token-rotate-confirm-${GRACE.id}`).innerText(), "古い鍵を止めて作り直す");
+  await page.locator('[data-at-rotate-expiry="30"]').click();
+  await tid(page, `agent-token-rotate-confirm-${GRACE.id}`).click();
+  await waitStates(page, ["revealed"]);
+  await page.locator("#agentTokensRevealDismiss").click();
+
+  await tid(page, `agent-token-rotate-${EXPIRED.id}`).click();
+  assert.match(await drawer(EXPIRED.id), /期限切れで、止まったままです/);
+  assert.equal(await page.locator("[data-at-grace]").count(), 0, "an expired token gets no grace period");
+  await tid(page, `agent-token-rotate-confirm-${EXPIRED.id}`).click();
+  await waitStates(page, ["revealed"]);
+
+  assert.deepEqual(writes.map((w) => w.body), [
+    { graceHours: 24, expiresInDays: 45, expectedPrefix: FIRST.tokenPrefix },
+    { graceHours: 24, expiresInDays: 30, expectedPrefix: GRACE.tokenPrefix },
+    { graceHours: 0, expiresInDays: 90, expectedPrefix: EXPIRED.tokenPrefix },
+  ]);
+  await close();
+}
+
+/** After a failure the panel says what is true now, not what it hoped for. */
+async function afterFailure(): Promise<void> {
+  const { page, use, writes, close } = await phone({ lang: "ja", ...SIZES[0]! });
+  const rowMessage = async (id: string) => text(page, `[data-testid="agent-token-error-${id}"]`);
+  const begin = async (next: Api) => {
+    use(next);
+    await openPanel(page);
+  };
+
+  await begin(api({}, { write: "lost", after: [CREATED, ...ROWS] }));
+  await submit(page);
+  await waitStates(page, ["createdLost"]);
+  assert.match(await rowMessage(CREATED.id), /発行は済んでいます.*「作り直す」/);
+  assert.equal(await page.locator("#agentTokensAgentInput").inputValue(), "", "the form does not invite a second token");
+
+  await begin(api({}, { write: "lost" }));
+  await submit(page);
+  await waitStates(page, ["createError"]);
+  assert.match(await text(page, "#agentTokensFormError"), /届いていませんでした/);
+  assert.equal(await page.locator("#agentTokensAgentInput").inputValue(), WIDE, "the form keeps what was typed");
+
+  await begin(api({}, { write: "lost", after: withFirst(ROTATED) }));
+  await rotate(page, FIRST.id);
+  await waitStates(page, ["rotatedLost"]);
+  assert.match(await rowMessage(FIRST.id), /古い鍵（sd_ag_Test••••）はまだ使えます/);
+  await begin(api({}, { write: "lost", after: withFirst({ ...ROTATED, previousPrefix: null, graceUntil: null, status: "active" }) }));
+  await rotate(page, FIRST.id);
+  await waitStates(page, ["rowError"]);
+  assert.match(await rowMessage(FIRST.id), /古い鍵は止まっています/);
+
+  // Revoked after all: that is what was asked for, so there is nothing to complain about.
+  await begin(api({}, { write: "lost", after: withFirst({ ...FIRST, status: "revoked", revokedAt: NOW }) }));
+  await revoke(page, FIRST.id);
+  await tid(page, `agent-token-delete-${FIRST.id}`).waitFor();
+  assert.equal(await tid(page, `agent-token-error-${FIRST.id}`).count(), 0);
+
+  const reasons: Array<[number, string, RegExp]> = [
+    [429, "token_limit", /64件まで.*「失効」.*「履歴から消す」/],
+    [503, "store_write_failed", /書き込めず.*空き容量/],
+    [409, "store_changed", /外から変更.*再起動/],
+    [500, "internal", /サーバーで問題/],
+  ];
+  for (const [status, code, says] of reasons) {
+    await begin(refused(status, code));
+    await submit(page);
+    await waitStates(page, ["createError"]);
+    assert.match(await text(page, "#agentTokensFormError"), says, code);
+  }
+
+  // No connection at all: unknown until the list can be read, and loading again repeats nothing.
+  await begin(api({}, { write: "lost", load: "failAfterWrite" }));
+  await submit(page);
+  await waitStates(page, ["outcomeUnknown"]);
+  assert.match(await text(page, "#agentTokensAlert"), /済んだかどうか確認できません/);
+  const asked = writes.length;
+  use(api({ tokens: [CREATED, ...ROWS] }));
+  await page.locator("#agentTokensRetry").click();
+  await waitStates(page, ["createdLost"]);
+  assert.equal(writes.length, asked);
+  await close();
+}
+
+/** An uncopied token is not replaced, and one that hides itself says so. */
+async function onlyCopy(): Promise<void> {
+  const { page, use, writes, close } = await phone({ lang: "ja", ...SIZES[0]! });
+  use(api());
+  await openPanel(page);
+  await clipboard(page, true);
+  await submit(page);
+  await waitStates(page, ["revealed"]);
+  await rotate(page, FIRST.id);
+  await waitStates(page, ["keepFirst"]);
+  assert.equal(writes.length, 1, "no second token while the first is not copied");
+  await page.locator("#agentTokensRevealCopy").click();
+  await waitStates(page, ["copied"]);
+  await tid(page, `agent-token-rotate-confirm-${FIRST.id}`).click();
+  await tid(page, `agent-token-rotate-panel-${FIRST.id}`).waitFor({ state: "detached" });
+  await waitStates(page, ["revealed"]);
+  assert.equal(writes.length, 2, "copied: the next one may come");
+
+  await fiveMinutesLater(page);
+  await waitStates(page, ["secretHidden"]);
+  assert.equal(await page.locator("#agentTokensReveal").isHidden(), true);
+  assert.match(await text(page, "#agentTokensNotice"), /隠しました.*「作り直す」/);
+  assert.equal((await page.locator("#settingsAgentTokens").evaluate((el) => el.outerHTML)).includes(SECRET), false);
+
+  // Closing the settings with an uncopied token says so the next time.
+  await submit(page);
+  await waitStates(page, ["revealed"]);
+  await page.locator("#settingsClose").click();
+  await page.locator("#openSettings").click();
+  await waitStates(page, ["secretHidden"]);
+  await close();
+}
+
+/** The same characters as the server, and the reason when a name is refused. */
+async function namesAllowed(): Promise<void> {
+  const { page, use, writes, close } = await phone({ lang: "ja", ...SIZES[0]! });
+  use(api());
+  await openPanel(page);
+  for (const bad of ["a/b", "..", "-start", "a..b"]) {
+    await page.locator("#agentTokensAgentInput").fill(bad);
+    await page.locator("#agentTokensCreateBtn").click();
+    await waitStates(page, ["agentError"]);
+    assert.match(await text(page, "#agentTokensFormError"), /使えるのは/, bad);
+  }
+  assert.equal(writes.length, 0);
+  await page.locator("#agentTokensAgentInput").fill("カ\u3099イド");
+  await page.locator("#agentTokensCreateBtn").click();
+  await waitStates(page, ["revealed"]);
+  assert.equal((writes[0]!.body as { agent: string }).agent, "ガイド", "one spelling (NFC)");
+  await close();
+}
+
+/** `PANEL_PARTS=2,3` runs only those parts while working on them; the suite runs all five. */
+const parts = new Set((process.env.PANEL_PARTS ?? "1,2,3,4,5").split(","));
 
 try {
   if (parts.has("1")) {
@@ -692,8 +1019,13 @@ try {
   }
 
   if (parts.has("4")) {
-    await Promise.all([keyboardFocus(), disabledLook()]);
-    console.log("PASS P-4 keyboard focus and disabled look");
+    await keyboardFocus();
+    console.log("PASS P-4 keyboard focus");
+  }
+
+  if (parts.has("5")) {
+    await Promise.all([onlyTheWayOut(), oneAtATime(), rotateRequests(), afterFailure(), onlyCopy(), namesAllowed()]);
+    console.log("PASS P-5 shows only what is known; one change at a time; the only copy is kept");
   }
   assert.deepEqual(errors, [], "browser errors/dialogs");
   console.log("PASS agent-tokens-panel.e2e");

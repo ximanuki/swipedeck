@@ -9,15 +9,19 @@
 //         (including :focus-visible), and WCAG AA contrast (>= 4.5:1 text, >= 3.0:1 UI)
 //   U7-7  Visual audit R1: long agent names stay inside their chip, focus rings reach 3.0:1 on filled
 //         controls and are not clipped, JA copy breaks between phrases, "grace" differs from "active"
+//   U7-8  A token's life on a real server: an expired token gets a new expiry, rotating during a grace
+//         period stops the older token, an answer that got lost, and a broken store opened again with the
+//         very command the panel shows
 //   U7-6  Captures 390x844 @2x screenshots for 5 key themes into .jade/u7-shots/
 
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { surfaces } from "../../src/client/surfaces";
+import { AgentTokenStore } from "../../src/server/agent-tokens";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy, TOKEN_DEPRECATED_HEADER } from "../../src/server/security";
@@ -43,7 +47,7 @@ const tmp = mkdtempSync(join(tmpdir(), "sd-u7-tokens-e2e-"));
 const tokensPath = join(tmp, "agent-tokens.json");
 const legacyToken = randomUUID() + "-legacy";
 
-const { app, server } = startServer({
+const startWith = (agentTokensPath: string) => startServer({
   host: "127.0.0.1",
   port: 0,
   providers: "inbox",
@@ -60,7 +64,7 @@ const { app, server } = startServer({
   questionGateEnabled: false,
   notifySettingsPath: null,
   agentActivityPath: null,
-  agentTokensPath: tokensPath,
+  agentTokensPath,
   agentTokensEnv: {},
   demoShareEnabled: false,
   publicUrl: null,
@@ -69,6 +73,7 @@ const { app, server } = startServer({
   botAvatars: new BotAvatars({ botsDir: join(tmp, "no-bots"), assetsDir: join(tmp, "no-assets") }),
   log: () => {},
 });
+const { app, server } = startWith(tokensPath);
 
 // Longest name BOT_NAME_RE accepts: must be ellipsized inside its suggestion chip, never spill out.
 const LONG_AGENT = "LongAgentNameAlphaBetaGammaDeltaEpsilonZetaEtaThetaIotaKappa1234";
@@ -127,9 +132,9 @@ async function newPhoneContext(viewport = { width: 390, height: 844 }): Promise<
   return { ctx, page };
 }
 
-async function openAgentTokensPanel(page: Page, theme: { id: string; mode: string }): Promise<void> {
+async function openAgentTokensPanel(page: Page, theme: { id: string; mode: string }, at = origin): Promise<void> {
   const q = theme.mode ? `?theme=${theme.id}&mode=${theme.mode}` : `?theme=${theme.id}`;
-  await page.goto(origin + "/" + q, { waitUntil: "domcontentloaded" });
+  await page.goto(at + "/" + q, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("body[data-ready]");
   await page.locator("#openSettings").tap();
   await page.waitForFunction(() => document.querySelector("#settingsBackdrop")?.hasAttribute("hidden") === false);
@@ -263,7 +268,7 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
       const checkEls = [
         panel,
         ...panel.querySelectorAll<HTMLElement>(
-          ".mcp-guide-summary, .mcp-guide-badge, .at-reveal-box, .at-secret-code, .at-create-card, .at-input, .at-chip, .at-seg, .at-seg-btn, .at-btn, .at-item, .at-status-pill, .at-prefix, .at-inline-drawer, .at-confirm-box, .at-legacy-btn, .st-switch, .st-switch-knob",
+          ".mcp-guide-summary, .mcp-guide-badge, .at-reveal-box, .at-secret-code, .at-cmd, .at-alert, .at-create-card, .at-input, .at-chip, .at-seg, .at-seg-btn, .at-btn, .at-item, .at-status-pill, .at-prefix, .at-inline-drawer, .at-confirm-box, .at-legacy-btn, .st-switch, .st-switch-knob",
         ),
       ].filter((el) => el.offsetParent !== null || el === panel);
       for (const el of checkEls) {
@@ -296,7 +301,7 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
 
     const lowTextContrasts: Array<{ text: string; ratio: number }> = [];
     const textEls = panel.querySelectorAll<HTMLElement>(
-      ".mcp-guide-title, .at-intro, .at-reveal-title, .at-reveal-note, .at-secret-code, .at-sec-title, .at-field-label, .at-chip, .at-seg-btn, .at-btn, .at-item-agent, .at-item-memo, .at-status-pill, .at-prefix, .at-scopes-summary, .at-item-meta, .at-legacy-btn .st-item-title, .at-hint",
+      ".mcp-guide-title, .at-intro, .at-reveal-title, .at-reveal-note, .at-secret-code, .at-sec-title, .at-field-label, .at-chip, .at-seg-btn, .at-btn, .at-item-agent, .at-item-memo, .at-status-pill, .at-prefix, .at-scopes-summary, .at-item-meta, .at-legacy-btn .st-item-title, .at-hint, .at-confirm-text, .at-alert-text, .at-cmd, .at-policy-note, .at-empty",
     );
     for (const el of textEls) {
       if (el.offsetParent === null) continue;
@@ -476,7 +481,7 @@ async function auditVisualR1(page: Page): Promise<VisualR1Result> {
     }
 
     const midWordBreak = [
-      ...panel.querySelectorAll<HTMLElement>(".at-intro, .at-reveal-note, .at-hint, .at-confirm-text, .at-scopes-summary"),
+      ...panel.querySelectorAll<HTMLElement>(".at-intro, .at-reveal-note, .at-hint, .at-confirm-text, .at-scopes-summary, .at-alert-text"),
     ]
       .filter((el) => getComputedStyle(el).getPropertyValue("word-break") !== "auto-phrase")
       .map((el) => el.className);
@@ -488,6 +493,133 @@ async function auditVisualR1(page: Page): Promise<VisualR1Result> {
     }
     return { chipSpills, longChip, rings, lowRings: rings.filter((r) => r.ratio < 3), clippedRings, midWordBreak, pillLooks };
   }, LONG_AGENT);
+}
+
+const DAY = 86_400_000;
+const item = (id: string, part = "item") => `[data-testid="agent-token-${part}-${id}"]`;
+/** What `token` gets from the server: the status, and whether it is told that it is being replaced. */
+async function answerTo(at: string, token: string): Promise<string> {
+  const res = await fetch(`${at}/api/inbox/health`, { headers: { authorization: `Bearer ${token}` } });
+  await res.body?.cancel();
+  return `${res.status}${res.headers.get(TOKEN_DEPRECATED_HEADER) ? " grace" : ""}`;
+}
+/** Presses "rotate", reads the drawer, confirms, and returns the token shown. */
+async function rotateInPanel(page: Page, id: string): Promise<{ drawer: string; token: string }> {
+  await page.locator(item(id, "rotate")).tap();
+  const drawer = await page.locator(item(id, "rotate-panel")).innerText();
+  await page.locator(item(id, "rotate-confirm")).tap();
+  await page.locator("#agentTokensReveal").waitFor({ state: "visible" });
+  const token = (await page.locator("#agentTokensRevealCode").innerText()).trim();
+  await page.locator("#agentTokensRevealDismiss").tap();
+  return { drawer, token };
+}
+
+/** U7-8, first half: expired, rotated twice, answer lost. */
+async function tokenLife(): Promise<void> {
+  const path = join(tmp, "life", "agent-tokens.json");
+  const past = new AgentTokenStore({ path, env: {}, now: () => Date.now() - 40 * DAY });
+  const expired = past.create({ agent: "Atlas", expiresInDays: 30 });
+  past.dispose();
+  const { app: lifeApp, server: life } = startWith(path);
+  const at = life.url.origin;
+  const { ctx, page } = await newPhoneContext();
+  try {
+    await openAgentTokensPanel(page, ALL_THEMES[0]!, at);
+    const id = expired.record.id;
+    const record = () => lifeApp.agentTokens.list().find((r) => r.id === id)!;
+    await page.locator(`${item(id)}[data-status="expired"]`).waitFor();
+    assert.equal(await answerTo(at, expired.token), "401");
+
+    // Expired: the new token gets a new expiry of the same length, and the old one stays refused.
+    const second = await rotateInPanel(page, id);
+    assert.match(second.drawer, /期限切れで、止まったまま/);
+    assert.equal(await answerTo(at, second.token), "200");
+    assert.equal(await answerTo(at, expired.token), "401", "an expired token does not come back through a grace period");
+    assert.ok(Math.abs(record().expiresAt! - (Date.now() + 30 * DAY)) < 60_000, "30 days from now");
+
+    // Rotated twice: during the grace period the panel says which token stops, and that one does.
+    const third = await rotateInPanel(page, id);
+    assert.deepEqual([await answerTo(at, second.token), await answerTo(at, third.token)], ["200 grace", "200"]);
+    const fourth = await rotateInPanel(page, id);
+    assert.ok(fourth.drawer.includes(`${second.token.slice(0, 10)}••••`), "the token that stops is named");
+    assert.deepEqual(
+      [await answerTo(at, second.token), await answerTo(at, third.token), await answerTo(at, fourth.token)],
+      ["401", "200 grace", "200"],
+    );
+
+    // The server creates the token, but its answer never reaches the phone.
+    await page.route("**/api/agent-tokens", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await route.fetch();
+      await route.abort("connectionreset");
+    });
+    await page.locator("#agentTokensAgentInput").fill("Forge");
+    await page.locator("#agentTokensCreateBtn").tap();
+    const lost = page.locator('#agentTokensList [data-testid^="agent-token-error-"]');
+    await lost.waitFor();
+    assert.match(await lost.innerText(), /発行は済んでいます/);
+    const made = lifeApp.agentTokens.list().filter((r) => r.agent === "Forge");
+    assert.equal(made.length, 1, "one press, one token");
+    assert.equal(await answerTo(at, (await rotateInPanel(page, made[0]!.id)).token), "200", "rotating gives a token to copy");
+    assert.equal(lifeApp.agentTokens.list().filter((r) => r.agent === "Forge").length, 1);
+  } finally {
+    await ctx.close();
+    await life.stop(true);
+  }
+}
+
+/** U7-8, second half: a broken store stays closed over restarts, and the command on screen opens it. */
+async function brokenStore(): Promise<void> {
+  const path = join(tmp, "broken", "agent-tokens.json");
+  const before = new AgentTokenStore({ path, env: {} });
+  const own = before.create({ agent: "Forge" });
+  before.dispose();
+  writeFileSync(path, "{ not json");
+
+  let command = "";
+  for (const start of ["first", "second"]) {
+    const { server: broken } = startWith(path);
+    const at = broken.url.origin;
+    const { ctx, page } = await newPhoneContext();
+    try {
+      assert.deepEqual([await answerTo(at, legacyToken), await answerTo(at, own.token)], ["401", "401"], `${start} start`);
+      await openAgentTokensPanel(page, ALL_THEMES[0]!, at);
+      await page.locator("#agentTokensFix").waitFor({ state: "visible" });
+      assert.equal(await page.locator("#agentTokensCountBadge").innerText(), "確認できません");
+      assert.equal(await page.locator("#agentTokensLegacyToggle").getAttribute("aria-checked"), "false");
+      await page.locator("#agentTokensFixCopy").tap();
+      command = await page.evaluate(() => navigator.clipboard.readText());
+      assert.equal(command, await page.locator("#agentTokensFixCmd").innerText());
+      if (start === "first") continue;
+      for (const theme of ALL_THEMES) {
+        await openAgentTokensPanel(page, theme, at);
+        await page.locator("#agentTokensFix").waitFor({ state: "visible" });
+        const res = await auditTheme(page, theme.id === "eight" || theme.id === "terminal");
+        assert.deepEqual(
+          [res.pageOverflowX, res.bodyOverflowX, res.smallTargets, res.nonZeroRadii, res.badPillRadii, res.lowTextContrasts, res.lowUiContrasts],
+          [0, 0, [], [], [], [], []],
+          `${theme.tag}: broken store`,
+        );
+      }
+    } finally {
+      await ctx.close();
+      await broken.stop(true);
+    }
+  }
+
+  const [bin, ...args] = command.split(" ");
+  assert.equal(bin, "bun");
+  const run = Bun.spawnSync([process.execPath, ...args], {
+    cwd: resolve(import.meta.dir, "../.."),
+    env: { PATH: process.env.PATH ?? "", HOME: tmp, SWIPEDECK_DATA_DIR: join(tmp, "broken"), SWIPEDECK_AGENT_TOKENS_PATH: path },
+  });
+  assert.equal(run.exitCode, 0, run.stderr.toString());
+  const { server: opened } = startWith(path);
+  try {
+    assert.deepEqual([await answerTo(opened.url.origin, legacyToken), await answerTo(opened.url.origin, own.token)], ["200", "401"]);
+  } finally {
+    await opened.stop(true);
+  }
 }
 
 /** Fails unless every control named in `mustInclude` was really focused and measured. */
@@ -654,6 +786,9 @@ try {
 
     await ctx.close();
   }
+
+  await Promise.all([tokenLife(), brokenStore()]);
+  console.log("PASS U7-8 expired, rotated twice, answer lost, broken store");
 
   // ---- U7-5 & U7-6: 16-theme visual & a11y audit (390x844 & 360x640) + 5-theme screenshots ----
   // Seed 2 realistic mock tokens so list cards, status pills, rotate drawer, and legacy toggle are all audited.
