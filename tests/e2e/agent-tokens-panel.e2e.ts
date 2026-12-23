@@ -835,6 +835,48 @@ async function oneAtATime(): Promise<void> {
   await close();
 }
 
+/** An answer that never comes is given up after 8 s, and then treated like one that got lost. */
+async function noAnswer(): Promise<void> {
+  const { page, use, close } = await phone({ lang: "ja", ...SIZES[0]! });
+  use(api({}, { write: "hang", after: [CREATED, ...ROWS] }));
+  await openPanel(page);
+  await submit(page);
+  await waitStates(page, ["creating"]);
+  await tid(page, `agent-token-error-${CREATED.id}`).waitFor({ timeout: 11_000 });
+  await waitStates(page, ["createdLost"]);
+  await close();
+}
+
+/** Times are told by the clock, not by the status that came with the list; a fixed switch says what fixed it. */
+async function saysWhenAndWhy(): Promise<void> {
+  const { page, use, close } = await phone({ lang: "ja", ...SIZES[0]! });
+  const day = 24 * HOUR;
+  const rows = [
+    token(1, "active", "Forge", "", { expiresAt: NOW + 12.5 * day, expiresInDays: 30 }),
+    token(2, "grace", "Atlas", "", { graceUntil: NOW - 1000, previousPrefix: "sd_ag_Prev" }),
+    token(3, "active", "Nova", "", { expiresAt: NOW - 1000, expiresInDays: 30 }),
+  ];
+  use(api({ tokens: rows }));
+  await openPanel(page);
+  await waitStates(page, ["statusActive"]);
+  const card = (i: number) => text(page, `[data-testid="agent-token-item-${rows[i]!.id}"]`);
+  assert.match(await card(0), /有効[^]*（あと12日）/);
+  assert.match(await card(1), /有効/, "the grace period is over");
+  assert.match(await card(2), /期限切れ/, "expired since the list was made");
+  assert.equal(await text(page, "#agentTokensCountBadge"), "2件");
+  for (const [list, name] of [
+    [{ legacyForcedByEnv: true }, "SWIPEDECK_ALLOW_LEGACY_TOKEN"],
+    [{ legacyDisabledByEnv: true }, "SWIPEDECK_DISABLE_LEGACY_TOKEN"],
+  ] as const) {
+    use(api(list));
+    await openPanel(page);
+    await waitStates(page, ["statusActive"]);
+    assert.equal(await page.locator("#agentTokensLegacyToggle").isDisabled(), true);
+    assert.ok((await text(page, "#agentTokensPolicyNote")).includes(name), name);
+  }
+  await close();
+}
+
 /** What is asked of the server when rotating, for each kind of token. */
 async function rotateRequests(): Promise<void> {
   const { page, use, writes, close } = await phone({ lang: "ja", ...SIZES[0]! });
@@ -1024,7 +1066,7 @@ try {
   }
 
   if (parts.has("5")) {
-    await Promise.all([onlyTheWayOut(), oneAtATime(), rotateRequests(), afterFailure(), onlyCopy(), namesAllowed()]);
+    await Promise.all([onlyTheWayOut(), oneAtATime(), noAnswer(), saysWhenAndWhy(), rotateRequests(), afterFailure(), onlyCopy(), namesAllowed()]);
     console.log("PASS P-5 shows only what is known; one change at a time; the only copy is kept");
   }
   assert.deepEqual(errors, [], "browser errors/dialogs");
