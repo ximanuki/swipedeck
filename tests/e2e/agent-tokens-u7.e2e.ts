@@ -7,6 +7,8 @@
 //   U7-5  All 16 themes at 390x844 and 360x640: 0px horizontal overflow, >= 44x44px tap targets,
 //         transparent tap-highlight, pill geometry, strict 0px square corners on `eight` & `terminal`
 //         (including :focus-visible), and WCAG AA contrast (>= 4.5:1 text, >= 3.0:1 UI)
+//   U7-7  Visual audit R1: long agent names stay inside their chip, focus rings reach 3.0:1 on filled
+//         controls and are not clipped, JA copy breaks between phrases, "grace" differs from "active"
 //   U7-6  Captures 390x844 @2x screenshots for 5 key themes into .jade/u7-shots/
 
 import { strict as assert } from "node:assert";
@@ -68,11 +70,16 @@ const { app, server } = startServer({
   log: () => {},
 });
 
+// Longest name BOT_NAME_RE accepts: must be ellipsized inside its suggestion chip, never spill out.
+const LONG_AGENT = "LongAgentNameAlphaBetaGammaDeltaEpsilonZetaEtaThetaIotaKappa1234";
+assert.equal(LONG_AGENT.length, 64);
+
 // Seed synthetic agents (zero personal info, zero real bot names)
 for (const [agent, title] of [
   ["Forge", "ビルド方針の確認"],
   ["Atlas", "画面構成の選択"],
   ["Nova", "公開手順の確認"],
+  [LONG_AGENT, "長い名前の確認"],
 ] as const) {
   app.inbox!.create({
     agent,
@@ -350,6 +357,130 @@ async function auditTheme(page: Page, isSquare: boolean): Promise<AuditResult> {
   }, isSquare);
 }
 
+interface VisualR1Result {
+  chipSpills: string[];
+  longChip: { ellipsized: boolean; title: string } | null;
+  rings: Array<{ sel: string; ratio: number }>;
+  lowRings: Array<{ sel: string; ratio: number }>;
+  clippedRings: string[];
+  midWordBreak: string[];
+  pillLooks: Record<string, string>;
+}
+
+/** Visual audit R1 regressions. Focuses every visible control, so call it in each panel state worth checking. */
+async function auditVisualR1(page: Page): Promise<VisualR1Result> {
+  await page.keyboard.press("Tab"); // keyboard modality, so programmatic focus matches :focus-visible
+  return page.evaluate((longName) => {
+    type RGBA = [number, number, number, number];
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx2d = canvas.getContext("2d", { willReadFrequently: true })!;
+    const parse = (css: string): RGBA => {
+      ctx2d.clearRect(0, 0, 1, 1);
+      ctx2d.fillStyle = "rgba(0,0,0,0)";
+      ctx2d.fillStyle = css;
+      ctx2d.fillRect(0, 0, 1, 1);
+      const d = ctx2d.getImageData(0, 0, 1, 1).data;
+      return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+    };
+    const over = (fg: RGBA, bg: RGBA): RGBA => [
+      fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+      fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+      fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+      1,
+    ];
+    const lum = (c: RGBA): number => {
+      const ch = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : Math.pow((v / 255 + 0.055) / 1.055, 2.4));
+      return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+    };
+    const contrast = (a: RGBA, b: RGBA): number =>
+      (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    const surface = (el: Element | null): RGBA => {
+      const layers: RGBA[] = [];
+      for (let cur = el; cur; cur = cur.parentElement) layers.push(parse(getComputedStyle(cur).backgroundColor));
+      return layers.reverse().reduce((out, layer) => over(layer, out), [12, 12, 14, 1] as RGBA);
+    };
+    const visible = (el: HTMLElement) => el.offsetParent !== null && el.getBoundingClientRect().height > 0;
+
+    const panel = document.getElementById("settingsAgentTokens")!;
+
+    const chipSpills: string[] = [];
+    for (const chip of [...panel.querySelectorAll<HTMLElement>(".at-chip")].filter(visible)) {
+      const range = document.createRange();
+      range.selectNodeContents(chip);
+      const label = chip.querySelector<HTMLElement>(".at-chip-label");
+      const text = (label ?? range).getBoundingClientRect();
+      const box = chip.getBoundingClientRect();
+      if (text.left < box.left || text.right > box.right || chip.scrollWidth > chip.clientWidth + 1) {
+        chipSpills.push(chip.textContent ?? "");
+      }
+    }
+    const longEl = panel.querySelector<HTMLElement>(`[data-agent-suggestion="${longName}"]`);
+    const longLabel = longEl?.querySelector<HTMLElement>(".at-chip-label");
+    const longChip =
+      longEl && longLabel
+        ? {
+            ellipsized: longLabel.scrollWidth > longLabel.clientWidth && getComputedStyle(longLabel).textOverflow === "ellipsis",
+            title: longEl.title,
+          }
+        : null;
+
+    const rings: Array<{ sel: string; ratio: number }> = [];
+    const clippedRings: string[] = [];
+    const controls = [...panel.querySelectorAll<HTMLElement>("summary, button, input")].filter(
+      (el) => visible(el) && !(el as HTMLButtonElement).disabled,
+    );
+    for (const el of controls) {
+      el.focus();
+      const cs = getComputedStyle(el);
+      const sel = el.id || el.dataset.testid || el.textContent?.trim().slice(0, 24) || el.className;
+      const width = parseFloat(cs.outlineWidth) || 0;
+      const offset = parseFloat(cs.outlineOffset) || 0;
+      if (!el.matches(":focus-visible") || cs.outlineStyle === "none" || width < 1.5) {
+        rings.push({ sel: `${sel} (no ring)`, ratio: 0 });
+        continue;
+      }
+      // An outset ring is seen against what surrounds the control, an inset one against its own fill.
+      const behind = surface(offset >= 0 ? el.parentElement : el);
+      const ratio = contrast(over(parse(cs.outlineColor), behind), behind);
+      rings.push({ sel, ratio: Math.round(ratio * 100) / 100 });
+      const reach = offset + width;
+      const r = el.getBoundingClientRect();
+      for (let p = el.parentElement; p && p.id !== "settingsSheet"; p = p.parentElement) {
+        if (getComputedStyle(p).overflowX === "visible") continue;
+        const pr = p.getBoundingClientRect();
+        if (r.left - reach < pr.left - 0.5 || r.right + reach > pr.right + 0.5) clippedRings.push(`${sel} by ${p.className || p.id}`);
+      }
+      el.blur();
+    }
+
+    const midWordBreak = [
+      ...panel.querySelectorAll<HTMLElement>(".at-intro, .at-reveal-note, .at-hint, .at-confirm-text, .at-scopes-summary"),
+    ]
+      .filter((el) => getComputedStyle(el).getPropertyValue("word-break") !== "auto-phrase")
+      .map((el) => el.className);
+
+    const pillLooks: Record<string, string> = {};
+    for (const pill of panel.querySelectorAll<HTMLElement>(".at-status-pill")) {
+      const cs = getComputedStyle(pill);
+      pillLooks[pill.dataset.status!] = `${cs.borderTopStyle}|${surface(pill).map(Math.round).join(",")}`;
+    }
+    return { chipSpills, longChip, rings, lowRings: rings.filter((r) => r.ratio < 3), clippedRings, midWordBreak, pillLooks };
+  }, LONG_AGENT);
+}
+
+/** Fails unless every control named in `mustInclude` was really focused and measured. */
+function assertVisualR1(res: VisualR1Result, label: string, mustInclude: readonly string[]): void {
+  assert.deepEqual(res.chipSpills, [], `${label}: chip text spills out of its pill`);
+  assert.deepEqual(res.longChip, { ellipsized: true, title: LONG_AGENT }, `${label}: long agent chip`);
+  assert.deepEqual(res.lowRings, [], `${label}: focus ring contrast < 3.0:1`);
+  assert.deepEqual(res.clippedRings, [], `${label}: focus ring clipped`);
+  assert.deepEqual(res.midWordBreak, [], `${label}: copy without phrase-aware line breaks`);
+  for (const sel of mustInclude) {
+    assert.ok(res.rings.some((r) => r.sel === sel), `${label}: ${sel} was not measured (${res.rings.map((r) => r.sel).join(", ")})`);
+  }
+}
+
 try {
   // ---- U7-1, U7-2, U7-3, U7-4: End-to-end token lifecycle, API verification, reload & EN locale ----
   {
@@ -503,7 +634,7 @@ try {
   // Seed 2 realistic mock tokens so list cards, status pills, rotate drawer, and legacy toggle are all audited.
   const seededForge = app.agentTokens.create({ agent: "Forge", label: "本番 Bot" });
   app.agentTokens.rotate(seededForge.record.id, { graceHours: 24 });
-  app.agentTokens.create({ agent: "Atlas", label: "CI チェック", expiresInDays: 90 });
+  const seededAtlas = app.agentTokens.create({ agent: "Atlas", label: "CI チェック", expiresInDays: 90 });
 
   for (const vp of [
     { width: 390, height: 844, tag: "390x844" },
@@ -534,6 +665,22 @@ try {
       assert.deepEqual(res.lowTextContrasts, [], `${label}: text contrast < 4.5:1`);
       assert.deepEqual(res.lowUiContrasts, [], `${label}: UI contrast < 3.0:1`);
       assert.deepEqual(res.focusIssues, [], `${label}: focus-visible issues`);
+
+      const chipLabel = await page.locator('#agentTokensAgentChips [data-agent-suggestion="Nova"]').innerText();
+      await page.locator('#agentTokensAgentChips [data-agent-suggestion="Nova"]').tap(); // audit a pressed (filled) chip
+      const r1 = await auditVisualR1(page);
+      assertVisualR1(r1, label, ["agentTokensCreateBtn", "agentTokensLegacyToggle", chipLabel]);
+      assert.ok(r1.pillLooks.active && r1.pillLooks.grace, `${label}: needs an active and a grace pill`);
+      assert.match(r1.pillLooks.grace, /^dashed\|/, `${label}: grace pill is dashed`);
+      assert.notEqual(r1.pillLooks.grace.split("|")[1], r1.pillLooks.active.split("|")[1], `${label}: grace and active share a fill`);
+
+      // The filled danger button only exists while a revoke confirmation is open.
+      const atlasId = seededAtlas.record.id;
+      await page.locator(`[data-testid="agent-token-revoke-${atlasId}"]`).tap();
+      await page.locator(`[data-testid="agent-token-revoke-confirm-box-${atlasId}"]`).waitFor({ state: "visible" });
+      assertVisualR1(await auditVisualR1(page), `${label} revoke-confirm`, [`agent-token-revoke-confirm-${atlasId}`]);
+      await page.locator(`[data-testid="agent-token-revoke-${atlasId}"]`).tap();
+      if (firstId) await page.locator(`[data-testid="agent-token-rotate-${firstId}"]`).tap();
 
       // Capture 390x844 @2x screenshots for 5 key themes (reveal + list/policy)
       if (SHOOT && vp.width === 390 && SHOT_THEMES.has(theme.tag)) {

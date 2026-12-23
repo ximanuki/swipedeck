@@ -16,8 +16,7 @@ import {
   type AgentTokenScope,
   type PublicAgentToken,
 } from "../shared/agent-tokens";
-import { isValidBotName } from "../shared/bot-name";
-import { normalizeAgentKey } from "../shared/rail-prefs";
+import { agentIdentityKey, isValidBotName } from "../shared/bot-name";
 import {
   ApiError,
   createAgentToken,
@@ -169,7 +168,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     const out: string[] = [];
     for (const bot of deps.state.bots) {
       const name = bot.name.trim();
-      const key = normalizeAgentKey(name);
+      const key = agentIdentityKey(name);
       if (!key || seen.has(key) || !isValidBotName(name)) continue;
       seen.add(key);
       out.push(name);
@@ -192,7 +191,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   const renderAgentSuggestions = (): void => {
     if (!agentChips) return;
     const agents = collectKnownAgents();
-    const typedKey = normalizeAgentKey(agentInput?.value ?? "");
+    const typedKey = agentIdentityKey(agentInput?.value ?? "");
     agentChips.replaceChildren();
     agentChips.hidden = agents.length === 0;
     for (const name of agents) {
@@ -200,8 +199,12 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       chip.type = "button";
       chip.className = "at-chip at-agent-chip";
       chip.dataset.agentSuggestion = name;
-      chip.setAttribute("aria-pressed", String(typedKey !== "" && typedKey === normalizeAgentKey(name)));
-      chip.textContent = deps.displayName(name);
+      chip.setAttribute("aria-pressed", String(typedKey !== "" && typedKey === agentIdentityKey(name)));
+      const label = document.createElement("span");
+      label.className = "at-chip-label";
+      label.textContent = deps.displayName(name);
+      chip.title = label.textContent;
+      chip.appendChild(label);
       agentChips.appendChild(chip);
     }
   };

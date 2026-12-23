@@ -21357,6 +21357,22 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
   color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
 }
 
+/* Break Japanese copy between phrases, not inside words (same as U3's .ns-hint). */
+#settingsSheet :is(
+  .at-intro,
+  .at-reveal-note,
+  .at-hint,
+  .at-confirm-text,
+  .at-scopes-summary,
+  .at-alert,
+  .at-form-error,
+  .at-status,
+  .at-policy-note,
+  .at-empty
+) {
+  word-break: auto-phrase;
+}
+
 #settingsSheet .at-alert,
 #settingsSheet .at-form-error,
 #settingsSheet .at-status,
@@ -21480,10 +21496,11 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
   border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
   background: var(--sheet-bg);
   color: var(--panel-ink);
-  font: 460 14px/1.35 var(--panel-type);
+  font: 460 14px/1.6 var(--panel-type);
 }
 
 #settingsSheet .at-input::placeholder {
+  overflow: visible; /* Chrome clips it to a fixed `normal` line box, cutting the descenders of g, p and y */
   color: color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
 }
 
@@ -21507,6 +21524,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
   min-height: 44px;
   min-width: 44px;
   max-width: 100%;
+  overflow: hidden;
   padding: 8px 13px;
   border-radius: 999px;
   corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
@@ -21525,9 +21543,18 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
   font-weight: 600;
 }
 
+/* Filled controls (--panel-active) carry the ring OUTSIDE the fill: the ring and the
+   fill are close in lightness on most themes, so an inset ring disappears into it. */
 #settingsSheet .at-chip:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline-offset: 2px;
+}
+
+#settingsSheet .at-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 #settingsSheet .at-seg {
@@ -21575,7 +21602,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
 
 #settingsSheet .at-seg-btn:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 /* ---- Buttons ----------------------------------------------------------- */
@@ -21596,7 +21623,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
 
 #settingsSheet .at-btn:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 #settingsSheet .at-btn:disabled {
@@ -21712,11 +21739,17 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
   white-space: nowrap;
 }
 
-#settingsSheet .at-status-pill[data-status="active"],
-#settingsSheet .at-status-pill[data-status="grace"] {
+#settingsSheet .at-status-pill[data-status="active"] {
   background: var(--panel-active);
   color: var(--panel-label);
   border-color: var(--panel-active);
+}
+
+/* Rotation in progress: outlined and dashed, so it never reads as plain "active". */
+#settingsSheet .at-status-pill[data-status="grace"] {
+  border: 1.5px dashed var(--panel-ink);
+  background: color-mix(in srgb, var(--panel-active) 14%, var(--sheet-bg));
+  color: var(--panel-ink);
 }
 
 #settingsSheet .at-item-id-row {
