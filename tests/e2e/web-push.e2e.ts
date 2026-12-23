@@ -47,6 +47,7 @@ const { app, server } = startServer({
   historyStorePath: null,
   chatReadStatePath: null,
   lexiconPath: null,
+  notifySettingsPath: null, // the defaults are under test, not the settings of whoever runs it
   demoShareEnabled: false,
   publicUrl: null,
   allowedHosts: buildAllowedHosts(""),

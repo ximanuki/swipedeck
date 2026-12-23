@@ -62,6 +62,7 @@ const { app, server } = startServer({
   inboxStorePath: null,
   historyStorePath: join(tmp, "history.json"),
   lexiconPath: null,
+  notifySettingsPath: null, // the defaults are under test, not the settings of whoever runs it
   demoShareEnabled: false,
   publicUrl: null,
   allowedHosts: buildAllowedHosts(""),
