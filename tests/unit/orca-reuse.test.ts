@@ -171,23 +171,32 @@ describe("an answer from here is never undone by an older read", () => {
   });
 });
 
-test("over HTTP: only `reuse=1` and the summary share a poll; the owner's actions end it", async () => {
+test("over HTTP: only `reuse=1`, and a summary right after a poll's news, share that poll; the owner's actions end it", async () => {
   const f = fleet();
   const app = createApp({
-    demoMode: false, liveEnabled: true, demoShareEnabled: false, providers: "orca", publicUrl: null, lexiconPath: null,
+    demoMode: false, liveEnabled: true, demoShareEnabled: false, providers: "orca", publicUrl: null, lexiconPath: null, ssePollMs: 300,
     historyStorePath: null, inboxStorePath: null, adapterOptions: { from: "t", now: () => f.w.now }, runner: f.runner, log: () => {},
   });
   const call = (path: string, init: RequestInit = {}) => app.fetch(new Request("http://127.0.0.1" + path, { ...init, headers: { host: "127.0.0.1", origin: "http://127.0.0.1", "x-swipedeck-token": app.token, "content-type": "application/json" } }));
   try {
+    // A poll that found nothing new: a summary now is the owner's own (the widget's refresh button).
     await app.adapter.fingerprint();
+    expect(await f.count(() => call("/api/summary"))).toBeGreaterThan(4);
+    const reader = (await call("/api/events")).body!.getReader();
+    const news = async () => { while (!new TextDecoder().decode((await reader.read()).value).includes("queue_changed")); };
+    await Bun.sleep(100);
+    f.w.items.set(13, { bot: "Atlas", status: "needs-you", event: "e13" });
+    await news();
     await call("/api/queue?mode=live&reuse=1");
     expect(await f.count(() => call("/api/summary"))).toBe(0);
     expect(await f.count(() => call("/api/queue?mode=live&reuse=1"))).toBe(0);
     expect(await f.count(() => call("/api/queue?mode=live"))).toBeGreaterThan(4);
-    await app.adapter.fingerprint();
+    f.w.items.set(14, { bot: "Atlas", status: "needs-you", event: "e14" });
+    await news();
     await call("/api/question-gate", { method: "PUT", body: JSON.stringify({ enabled: false }) });
     expect(await f.count(() => call("/api/summary"))).toBeGreaterThan(4);
   } finally {
+    app.events.closeAll();
     app.chatUnread.dispose();
   }
 });

@@ -125,6 +125,12 @@ import { enrichRailBots, RAIL_AVATAR_ID_RE, RAIL_AVATAR_MAX_BYTES, RAIL_PREFS_MA
 export const VERSION = "0.1.0";
 /** JSON request bodies are tiny; 64 KiB leaves room for a long comment in UTF-8. */
 export const MAX_BODY_BYTES = 64 * 1024;
+/**
+ * The Android app asks for the summary at once when a poll announced a change, and with the very same
+ * request when the owner refreshes its widget by hand. Only a request this soon after the announcement
+ * shares that poll's read; at any other time the summary asks Orca.
+ */
+const SUMMARY_REUSE_MS = 2_000;
 /** What the owner does here that can change the cards: nothing read before it may be shown after it. */
 const CHANGES_QUEUE: ReadonlySet<string> = new Set(["/api/decide", "/api/clarify", "/api/comment", "/api/question-gate"]);
 const TOKEN_PLACEHOLDER = "__SWIPEDECK_TOKEN__";
@@ -2151,7 +2157,7 @@ export function createApp(opts: AppOptions = {}): App {
         let cards;
         let complete = false;
         try {
-          const q = await providerRegistry.fetchQueue("/api/summary", { reuse: true });
+          const q = await providerRegistry.fetchQueue("/api/summary", { reuse: events.pollChangeWithin(SUMMARY_REUSE_MS) });
           cards = q.cards;
           complete = q.errors.length === 0;
         } catch {
