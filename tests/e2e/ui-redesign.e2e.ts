@@ -3,12 +3,15 @@
 //   p01..p11 individual views +
 //   c01-atlas-mobile.png, c02-daily-mobile.png, c03-desktop.png,
 //   c04-chat-light-dark.png, c05-themes-showcase.png.
+// The "BEFORE" side of c01..c03 is a picture kept in tests/fixtures/ui-redesign-before/ (the version named in
+// BEFORE_VERSION): the test needs no older commit. To move it on, run this file in a checkout of the version
+// to compare with, with SWIPEDECK_UPDATE_BEFORE=1, and set BEFORE_VERSION.
 // Zero real Orca access; zero writes outside workspace/.jade/integrated-shots and ephemeral /tmp dirs.
 
 import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -22,6 +25,10 @@ import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const SHOTS = join(ROOT, ".jade", "integrated-shots");
+const BEFORE = join(ROOT, "tests/fixtures/ui-redesign-before");
+const BEFORE_VERSION = "37fa79b";
+/** Each kept picture and the shot of this run it is compared with. */
+const BEFORE_SHOTS = { atlas: "p01-atlas-mobile-cobalt.png", daily: "p04-daily-mobile-cobalt.png", desktop: "p10-desktop-1440.png" } as const;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const ATLAS_QUESTION =
@@ -131,6 +138,10 @@ function makeFakeOrca(slidePaths: string[]): Runner {
       });
     }
     if (args[0] === "bot" && args[1] === "chats") return ok({ chats: [] });
+    // Only a bot whose own chat is running has the arc (#374); an item in progress alone does not draw it.
+    if (args[0] === "worktree" && args[1] === "ps") {
+      return ok({ worktrees: [{ bot: "Forge", botHome: true, worktreeId: "home-Forge", agents: [{ state: "working" }] }] });
+    }
     if (args[0] === "orchestration") return ok({});
     if (args[2] === "list") {
       const botIdx = args.indexOf("--bot");
@@ -600,7 +611,6 @@ async function assertUnbrokenTokens(page: Page, selector: string, tokens: string
 async function run(): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), "swipedeck-integrated-e2e-"));
-  const base23Dir = mkdtempSync(join(tmpdir(), "swipedeck-base-23a0c3a-"));
   const slides = writeSyntheticSlides(tmp);
   const secret = randomUUID() + randomUUID();
 
@@ -662,36 +672,9 @@ async function run(): Promise<void> {
   };
   await chatRpc({ action: "poll" });
 
-  let baseServer: { stop(close?: boolean): void; url: URL } | null = null;
   let browser: Browser | null = null;
 
   try {
-    const extract = Bun.spawnSync(["sh", "-c", `git archive 23a0c3a | tar -x -C "${base23Dir}"`], { cwd: ROOT });
-    assert.equal(extract.exitCode, 0, `git archive 23a0c3a failed: ${extract.stderr.toString()}`);
-    const build23 = Bun.spawnSync(["bun", "scripts/build.ts"], { cwd: base23Dir });
-    assert.equal(build23.exitCode, 0, `build 23a0c3a failed: ${build23.stderr.toString()}`);
-
-    const baseMod = (await import(join(base23Dir, "src/server/index.ts"))) as typeof import("../../src/server/index");
-    const baseAvatarsMod = (await import(join(base23Dir, "src/server/bot-avatars.ts"))) as typeof import("../../src/server/bot-avatars");
-    const baseSecMod = (await import(join(base23Dir, "src/server/security.ts"))) as typeof import("../../src/server/security");
-    const started23 = baseMod.startServer({
-      host: "127.0.0.1",
-      port: 0,
-      providers: "orca",
-      runner: bothLists(makeFakeOrca(slides)),
-      liveEnabled: true,
-      ssePollMs: 10_000,
-      mediaPolicy: baseSecMod.buildMediaPolicy({ roots: [tmp] }),
-      allowedHosts: baseSecMod.buildAllowedHosts(""),
-      lexiconPath: join(tmp, "LEXICON-23.md"),
-      historyStorePath: null,
-      inboxStorePath: null,
-      botAvatars: new baseAvatarsMod.BotAvatars({ botsDir: join(tmp, "no-bots"), assetsDir: join(tmp, "no-assets") }),
-      log: () => {},
-    });
-    baseServer = started23.server;
-    const base23Url = started23.server.url.origin;
-
     browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--disable-gpu"] });
 
     // =========================================================================
@@ -908,8 +891,8 @@ async function run(): Promise<void> {
       const unselectedPick = unselectedLi.querySelector<HTMLElement>(".or-pick")!;
       const label = document.querySelector<HTMLElement>(".or-opts li .opt-label")!;
       const tokenSpan = document.querySelector<HTMLElement>(".or-opts li .opt-label span");
-      const linkHrefs = [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="orig-links"] a')].map((a) => a.href);
-      const hasNoneLi = !!document.querySelector('[data-testid="orig-links"] li.none');
+      const linkHrefs = [...document.querySelectorAll<HTMLAnchorElement>("#origBody a[href]")].map((a) => a.href);
+      const hasNoneLi = document.getElementById("origBody")!.innerText.includes("リンクなし");
       return {
         pickBorder: getComputedStyle(unselectedPick).borderColor,
         liBg: getComputedStyle(unselectedLi).backgroundColor,
@@ -923,7 +906,9 @@ async function run(): Promise<void> {
     });
     const radioCr = await cssContrast(page, origAudit.pickBorder, origAudit.liBg);
     assert(radioCr >= 3.2, `原文 unselected radio border contrast=${radioCr}:1 < 3.2:1 (${JSON.stringify(origAudit)})`);
-    assert(!origAudit.hasNoneLi && origAudit.linkHrefs.length === 2, `原文 shows both reference links without リンクなし: ${JSON.stringify(origAudit.linkHrefs)}`);
+    // A link in the bot's own text is shown there and not listed again below it.
+    assert(!origAudit.hasNoneLi, "原文 does not say リンクなし");
+    assert.deepEqual([...origAudit.linkHrefs].sort(), ["https://github.com/example/docs-wiki", "https://preview.example.com/a/preview"], "原文 shows both reference links, each once");
     assert(origAudit.spanColor === origAudit.labelColor && origAudit.spanSize === origAudit.labelSize, `原文 option token ink/size matches label: ${JSON.stringify(origAudit)}`);
     await saveShot(page, "p06-original-sheet-synced.png");
     await page.locator('[data-testid="orig-close-btn"]').click();
@@ -1264,52 +1249,19 @@ async function run(): Promise<void> {
     await dCtx.close();
 
     // =========================================================================
-    // 3. Bare 23a0c3a Baseline Shots + 5 Side-by-Side / Showcase Composites (c01..c05)
+    // 3. The kept pictures of the version before + 5 Side-by-Side / Showcase Composites (c01..c05)
     // =========================================================================
-    const bMobileCtx = await browser.newContext({
-      viewport: { width: 393, height: 852 },
-      screen: { width: 393, height: 852 },
-      deviceScaleFactor: 2,
-      isMobile: true,
-      hasTouch: true,
-      locale: "ja-JP",
-      serviceWorkers: "block",
-      reducedMotion: "reduce",
-    });
-    const bPage = await bMobileCtx.newPage();
-    await bPage.goto(`${base23Url}/?scheme=cobalt&mode=light`, { waitUntil: "load" });
-    await bPage.waitForFunction(() => document.body.dataset.ready === "1");
-    await bPage.evaluate(() => ((document.getElementById("arenaMsg") as HTMLElement).hidden = true));
-    await bPage.evaluate(() => document.fonts.ready);
-    await sleep(160);
-    const baseAtlasPath = join(tmp, "base-atlas.png");
-    writeFileSync(baseAtlasPath, stripPngToCoreChunks(Buffer.from(await bPage.screenshot({ animations: "disabled" }))));
-
-    while ((await bPage.getAttribute("#card", "data-card-id")) !== "orca:DailyBot:2") {
-      await bPage.locator('[data-testid="card-in-next-btn"]').click();
-      await sleep(120);
+    if (process.env.SWIPEDECK_UPDATE_BEFORE === "1") {
+      mkdirSync(BEFORE, { recursive: true });
+      for (const [name, shot] of Object.entries(BEFORE_SHOTS)) copyFileSync(join(SHOTS, shot), join(BEFORE, `${name}.png`));
     }
-    const baseDailyPath = join(tmp, "base-daily.png");
-    writeFileSync(baseDailyPath, stripPngToCoreChunks(Buffer.from(await bPage.screenshot({ animations: "disabled" }))));
-    await bMobileCtx.close();
-
-    const bDeskCtx = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-      screen: { width: 1440, height: 900 },
-      deviceScaleFactor: 2,
-      locale: "ja-JP",
-      serviceWorkers: "block",
-      reducedMotion: "reduce",
-    });
-    const bDeskPage = await bDeskCtx.newPage();
-    await bDeskPage.goto(`${base23Url}/?scheme=cobalt&mode=light`, { waitUntil: "load" });
-    await bDeskPage.waitForFunction(() => document.body.dataset.ready === "1");
-    await bDeskPage.evaluate(() => ((document.getElementById("arenaMsg") as HTMLElement).hidden = true));
-    await bDeskPage.evaluate(() => document.fonts.ready);
-    await sleep(160);
-    const baseDesktopPath = join(tmp, "base-desktop.png");
-    writeFileSync(baseDesktopPath, stripPngToCoreChunks(Buffer.from(await bDeskPage.screenshot({ animations: "disabled" }))));
-    await bDeskCtx.close();
+    const before = (name: keyof typeof BEFORE_SHOTS): string => {
+      const path = join(BEFORE, `${name}.png`);
+      verifyCoreChunksOnly(path);
+      const size = (file: string) => [readFileSync(file).readUInt32BE(16), readFileSync(file).readUInt32BE(20)];
+      assert.deepEqual(size(path), size(join(SHOTS, BEFORE_SHOTS[name])), `${name}: the kept picture has the size of this run's`);
+      return path;
+    };
 
     // Composites c01..c05
     await buildComposite(
@@ -1317,8 +1269,8 @@ async function run(): Promise<void> {
       "c01-atlas-mobile.png",
       "ATLAS 長文＋添付4枚＋リンク2件（393×852 · Cobalt Light）",
       [
-        { badge: "BEFORE", label: "運用版 23a0c3a", imgPath: baseAtlasPath },
-        { badge: "AFTER", label: "独立統合版（931d024 + B案）", imgPath: p01Path },
+        { badge: "BEFORE", label: `前の版 ${BEFORE_VERSION}`, imgPath: before("atlas") },
+        { badge: "AFTER", label: "今の版", imgPath: p01Path },
       ],
       900,
       960,
@@ -1328,8 +1280,8 @@ async function run(): Promise<void> {
       "c02-daily-mobile.png",
       "DailyBot 時刻入り設問 12/16 06:22（393×852 · Cobalt Light）",
       [
-        { badge: "BEFORE", label: "運用版 23a0c3a", imgPath: baseDailyPath },
-        { badge: "AFTER", label: "独立統合版（931d024 + B案）", imgPath: p04Path },
+        { badge: "BEFORE", label: `前の版 ${BEFORE_VERSION}`, imgPath: before("daily") },
+        { badge: "AFTER", label: "今の版", imgPath: p04Path },
       ],
       900,
       960,
@@ -1339,8 +1291,8 @@ async function run(): Promise<void> {
       "c03-desktop.png",
       "PC 1440×900 比較（ATLAS · Cobalt Light）",
       [
-        { badge: "BEFORE", label: "運用版 23a0c3a", imgPath: baseDesktopPath },
-        { badge: "AFTER", label: "独立統合版（常設一覧＋B案仕上げ）", imgPath: p10Path },
+        { badge: "BEFORE", label: `前の版 ${BEFORE_VERSION}`, imgPath: before("desktop") },
+        { badge: "AFTER", label: "今の版", imgPath: p10Path },
       ],
       1280,
       540,
@@ -1396,9 +1348,7 @@ async function run(): Promise<void> {
     await browser?.close();
     newApp.inbox?.dispose();
     newServer.stop(true);
-    baseServer?.stop(true);
     rmSync(tmp, { recursive: true, force: true });
-    rmSync(base23Dir, { recursive: true, force: true });
   }
 }
 
