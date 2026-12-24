@@ -394,6 +394,8 @@ async function run() {
     // Real click submits reversible answer -> Undo restores
     await page.click("[data-testid=card-confirm-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "visible", timeout: 3000 });
+    // 取り消す comes up where the finger was: a press within 0.55 s of it working is taken for a double press.
+    await sleep(950);
     await page.click("[data-testid=undo-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
     await sleep(220);
