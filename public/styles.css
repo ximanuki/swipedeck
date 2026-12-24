@@ -21428,6 +21428,14 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
   transform: translateY(-50%);
 }
 
+/* The number of terms goes under "Glossary" where the two do not fit beside each other. */
+#settingsSheet #settingsOpenLexicon .st-item-left {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+#settingsSheet #settingsOpenLexicon .st-item-right { margin-left: 0; }
+
 /* The version line breaks between the app and the page, never inside "Web版 <number>". */
 #settingsSheet .st-version > span {
   display: inline-block;

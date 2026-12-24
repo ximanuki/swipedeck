@@ -1,4 +1,4 @@
-// #542: counts every breach of four rules in the settings sheet and the fullscreen viewer, in all of their
+// #542: counts every breach of five rules in the settings sheet and the fullscreen viewer, in all of their
 // states: closed and with everything opened; each kind of file, comparing two, and writing a comment.
 //   RING    the keyboard's focus ring is seen all the way round, corners included (compared by pixels:
 //           the same place with and without the focus)
@@ -6,8 +6,12 @@
 //           its visible label counts as that label, whose ring is then looked at
 //   CORNER  8-Bit and Terminal have no rounded corner on anything that is painted
 //   TAP     on a touch device every control answers a 44×44 px press, and no two of them share a place
+//   TEXT    letters of two parts on one line are 4 px or more apart, by the ink that is drawn (8 px and none
+//           of it cut off for the name and the value of a row in the settings), and none lie over each other.
+//           Parts read on as one do not count: the pieces of a name cut in its middle, of one sentence
 // 360, 375, 412, 768 and 1024 px and a phone on its side by touch, 1440 px by mouse, on Standard light / dark, 8-Bit and Terminal;
-// at 375 px on every theme.
+// at 375 px on every theme. The cases called 文字 go through TEXT alone, quickly: every theme, in Japanese and
+// English, at 360, 412, 768 and 1440 px, with a glossary of 128 terms.
 // SWIPEDECK_ONLY=<regex> picks cases; SWIPEDECK_REPORT=1 lists them without failing (used on old builds).
 
 import "../isolate-data-dir";
@@ -32,7 +36,7 @@ const executablePath = [
 ].find((c): c is string => !!c && existsSync(c));
 if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
 
-type Rule = "RING" | "TAB" | "CORNER" | "TAP";
+type Rule = "RING" | "TAB" | "CORNER" | "TAP" | "TEXT";
 interface Breach { rule: Rule; what: string; detail: string }
 
 // ---- what runs in the page --------------------------------------------------------------------
@@ -183,6 +187,114 @@ function install(): void {
       }
       return out;
     },
+    /** Letters too close to those of another part, or over them. */
+    texts(root: string): { breaches: string[]; looked: number } {
+      const top = document.querySelector(root)!;
+      const lex = document.getElementById("settingsLexCount");
+      if (lex) lex.textContent = lex.textContent!.replace(/\d+/, "128");
+      // What scrolls under a bar that stays is no neighbour of it: bars and lists are compared as they open.
+      const toTop = () => { for (const e of [top, ...top.querySelectorAll("*")]) if (e.scrollTop || e.scrollLeft) e.scrollTo({ top: 0, left: 0, behavior: "instant" }); };
+      toTop();
+      const pen = document.createElement("canvas").getContext("2d")!;
+      const range = document.createRange();
+      interface Run { e: Element; said: string; l: number; t: number; r: number; b: number; cut: boolean }
+      /** One line of one text node, by its ink. */
+      const inked = (e: Element, said: string, box: DOMRect): Run => {
+        const c = getComputedStyle(e);
+        pen.font = c.font;
+        pen.letterSpacing = c.letterSpacing === "normal" ? "0px" : c.letterSpacing;
+        const m = pen.measureText(c.textTransform === "uppercase" ? said.toUpperCase() : said);
+        const base = box.top + (box.height * m.fontBoundingBoxAscent) / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+        const run = { e, said, l: box.left - m.actualBoundingBoxLeft, r: box.right - m.width + m.actualBoundingBoxRight, t: base - m.actualBoundingBoxAscent, b: base + m.actualBoundingBoxDescent, cut: false };
+        // Past a box that scrolls, nothing cuts it off for good.
+        let [free, freeY] = [true, true];
+        for (let p: Element | null = e; p && top.contains(p); p = p.parentElement) {
+          const s = getComputedStyle(p), r = p.getBoundingClientRect();
+          free &&= !/auto|scroll/.test(s.overflowX);
+          freeY &&= !/auto|scroll/.test(s.overflowY);
+          if (free && /hidden|clip/.test(s.overflowX)) {
+            run.cut ||= run.l < r.left - 0.6 || run.r > r.right + 0.6;
+            run.l = Math.max(run.l, r.left);
+            run.r = Math.min(run.r, r.right);
+          }
+          if (freeY && /hidden|clip/.test(s.overflowY)) {
+            run.cut ||= run.t < r.top - 0.6 || run.b > r.bottom + 0.6;
+            run.t = Math.max(run.t, r.top);
+            run.b = Math.min(run.b, r.bottom);
+          }
+        }
+        return run;
+      };
+      const runs: Run[] = [];
+      for (const walk = document.createTreeWalker(top, NodeFilter.SHOW_TEXT); walk.nextNode();) {
+        const node = walk.currentNode as Text, e = node.parentElement!;
+        if (!node.data.trim() || e.closest("svg,option,textarea") || !shown(e)) continue;
+        range.selectNodeContents(node);
+        const [first, last] = [range.getClientRects()[0], [...range.getClientRects()].at(-1)];
+        if (!first || !last) continue;
+        const lines: Array<[string, DOMRect]> = [];
+        if (first.top === last.top) lines.push([node.data.trim(), first]);
+        else {
+          for (let i = 0; i < node.length; i++) {
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const r = range.getBoundingClientRect(), line = lines.at(-1);
+            if (!r.width) continue;
+            if (line && Math.abs(line[1].top - r.top) < 1) lines[lines.length - 1] = [line[0] + node.data[i], new DOMRect(line[1].left, line[1].top, r.right - line[1].left, line[1].height)];
+            else lines.push([node.data[i]!, r]);
+          }
+        }
+        for (const [said, box] of lines) if (said.trim()) runs.push(inked(e, said.trim(), box));
+      }
+      const seenRuns = runs.filter((r) => r.r - r.l > 1.5 && r.b - r.t > 1.5);
+      /** The two parts stand in the lines of one text. */
+      const together = (a: Element, b: Element): boolean => {
+        let up: Element = a;
+        while (!up.contains(b)) up = up.parentElement!;
+        const inline = (e: Element) => {
+          let child = e;
+          while (child !== up && child.parentElement !== up) child = child.parentElement!;
+          return child === up || getComputedStyle(child).display.startsWith("inline");
+        };
+        return !/flex|grid/.test(getComputedStyle(up).display) && inline(a) && inline(b);
+      };
+      /** Whether something else is painted over the middle of the text. */
+      const covered = (a: Element): boolean => {
+        range.selectNodeContents(a);
+        const r = range.getBoundingClientRect();
+        const stack = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        for (const e of stack) {
+          if (e.contains(a) || a.contains(e)) return false;
+          const bg = getComputedStyle(e);
+          if (!/^rgba\(.*, 0(\.[0-4]\d*)?\)$/.test(bg.backgroundColor) || bg.backgroundImage !== "none" || /IMG|VIDEO|CANVAS/.test(e.tagName)) return true;
+        }
+        return stack.length > 0;
+      };
+      const all = document.createElement("style");
+      all.textContent = "* { pointer-events: auto !important }";
+      document.head.append(all);
+      const breaches: string[] = [];
+      for (const [i, a] of seenRuns.entries()) {
+        const row = a.e.closest("#settingsSheet .st-item");
+        if (row && a.cut) breaches.push(`${nameOf(a.e)} が欠ける`);
+        for (const b of seenRuns.slice(i + 1)) {
+          const name = a.e.closest(".fs-title,.copy-toast");
+          if (a.e === b.e || (name && name === b.e.closest(".fs-title,.copy-toast"))) continue;
+          const gap = Math.max(a.l, b.l) - Math.min(a.r, b.r), over = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+          const least = row && row === b.e.closest(".st-item") ? 8 : 4;
+          if (over <= 1 || gap >= least || (gap > -1 && together(a.e, b.e))) continue;
+          const apart = mover(a.e) !== mover(b.e);
+          if (apart || gap < 0) {
+            if (apart) toTop();
+            else a.e.scrollIntoView({ block: "center", behavior: "instant" });
+            if (covered(a.e) || covered(b.e)) continue;
+          }
+          breaches.push(`${nameOf(a.e)}「${a.said.slice(-12)}」と ${nameOf(b.e)}「${b.said.slice(0, 12)}」の間 ${gap.toFixed(1)}px（縦の重なり ${over.toFixed(1)}px）`);
+        }
+      }
+      all.remove();
+      return { breaches, looked: seenRuns.length };
+    },
   };
   (window as unknown as Record<string, unknown>).__audit = audit;
 }
@@ -195,6 +307,7 @@ declare global {
       blur(): Promise<void>;
       corners(root: string): string[];
       taps(root: string): Promise<string[]>;
+      texts(root: string): { breaches: string[]; looked: number };
     };
   }
 }
@@ -238,9 +351,21 @@ async function ringGaps(page: Page, n: number): Promise<{ gaps: string[]; radius
   return { gaps, radius: r.radius };
 }
 
-interface Look { id: string; query: string; square: boolean; touch: boolean }
-/** Applies the four rules to one state of a surface. `seen`: controls whose ring was already looked at. */
+/** `widths`: only the letters are looked at, at each of these widths. */
+interface Look { id: string; query: string; square: boolean; touch: boolean; widths?: number[] }
+/** Applies the rules to one state of a surface. `seen`: controls whose ring was already looked at. */
 async function audit(page: Page, root: string, state: string, look: Look, seen: string[], out: Breach[]): Promise<number> {
+  let texts = 0;
+  for (const width of look.widths ?? [0]) {
+    if (width) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(80);
+    }
+    const { breaches, looked: n } = await page.evaluate((r) => window.__audit.texts(r), root);
+    texts += n;
+    for (const what of breaches) out.push({ rule: "TEXT", what: `${width || ""} ${state} ${what}`, detail: "" });
+  }
+  if (look.widths) return texts;
   const names = await page.evaluate(([r, s]) => window.__audit.focusables(r as string, s as string[]), [root, seen] as const);
   for (const [n, name] of names.entries()) {
     const { gaps, radius } = await ringGaps(page, n);
@@ -333,34 +458,40 @@ const OTHERS = surfaces.map((s) => s.id).filter((id) => id !== "eight" && id !==
 
 const demo = startServer({ host: "127.0.0.1", port: 0, demoMode: true, publicDir: PUBLIC, allowedHosts: buildAllowedHosts("127.0.0.1,localhost"), log: () => {} });
 const live = startViewerServer(PUBLIC);
-const cases = SIZES.flatMap(([width, height, touch]) =>
+const full = SIZES.flatMap(([width, height, touch]) =>
   [...LOOKS, ...(width === 375 ? OTHERS : [])].flatMap((l) =>
     ([["設定", settings, `http://127.0.0.1:${demo.server.port}`], ["ビューアー", viewer, live.base]] as const).map(([surface, run, base]) => ({
-      name: `${surface} ${width} ${l.id}`, width, height, look: { ...l, touch }, run, base,
+      name: `${surface} ${width} ${l.id}`, width, height, look: { ...l, touch } as Look, run, base, lang: "ja",
     }))));
+const letters = [...LOOKS, ...OTHERS].flatMap((l) => (["ja", "en"] as const).flatMap((lang) => ([[true, [360, 412, 768]], [false, [1440]]] as const).flatMap(([touch, widths]) =>
+  ([["設定", settings, `http://127.0.0.1:${demo.server.port}`], ["ビューアー", viewer, live.base]] as const).map(([surface, run, base]) => ({
+    name: `文字 ${surface} ${touch ? "指" : "マウス"} ${lang} ${l.id}`, width: widths[0], height: 900, look: { ...l, touch, widths: [...widths] } as Look, run, base, lang,
+  })))));
+const cases = [...letters, ...full];
 const only = new RegExp(process.env.SWIPEDECK_ONLY || ".");
 const chosen = cases.filter((c) => only.test(c.name));
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
-const totals: Record<Rule, number> = { RING: 0, TAB: 0, CORNER: 0, TAP: 0 };
+const totals: Record<Rule, number> = { RING: 0, TAB: 0, CORNER: 0, TAP: 0, TEXT: 0 };
 const broken: string[] = [];
 let looked = 0;
 try {
   const queue = [...chosen];
   await Promise.all(Array.from({ length: 6 }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
-      const { name, width, height, look, run, base } = next;
+      const { name, width, height, look, run, base, lang } = next;
       const ctx = await browser.newContext({ viewport: { width, height }, locale: "ja-JP", reducedMotion: "reduce", serviceWorkers: "block", hasTouch: look.touch, isMobile: look.touch });
       const out: Breach[] = [];
       try {
         await ctx.addInitScript(install);
+        await ctx.addInitScript((code) => localStorage.setItem("swipedeck.lang", code), lang);
         const page = await ctx.newPage();
         page.setDefaultTimeout(15_000);
         await page.goto(`${base}/?${look.query}`, { waitUntil: "load" });
         await page.waitForFunction(() => document.body.dataset.ready === "1");
         const n = await run(page, look, out);
-        looked += n;
+        if (!look.widths) looked += n;
         if (n < 15) out.push({ rule: "RING", what: "検査", detail: `見た物が ${n} 個しかない` });
-        console.log(`  ${out.length ? "✗" : "✓"} ${name}: ${out.length} 件（枠を見た物 ${n}）`);
+        console.log(`  ${out.length ? "✗" : "✓"} ${name}: ${out.length} 件（${look.widths ? "文字" : "枠"}を見た物 ${n}）`);
         for (const b of out) {
           totals[b.rule]++;
           console.log(`      ${b.rule} ${b.what} ${b.detail}`);
@@ -379,5 +510,5 @@ try {
   void demo.server.stop(true);
   live.stop();
 }
-console.log(`surface-audit: ${chosen.length - broken.length} / ${chosen.length} 通り合格、枠を見た物 ${looked}、枠 ${totals.RING}・見えない所に Tab ${totals.TAB}・角 ${totals.CORNER}・押せる範囲 ${totals.TAP} 件`);
+console.log(`surface-audit: ${chosen.length - broken.length} / ${chosen.length} 通り合格、枠を見た物 ${looked}、枠 ${totals.RING}・見えない所に Tab ${totals.TAB}・角 ${totals.CORNER}・押せる範囲 ${totals.TAP}・文字 ${totals.TEXT} 件`);
 process.exit(broken.length && !REPORT ? 1 : 0);
