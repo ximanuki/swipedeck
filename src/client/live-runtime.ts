@@ -6,7 +6,7 @@ import type { DensityMode, FontScale } from "../shared/themes";
 import { fetchHealth, type HealthResponse } from "./api";
 import { updateCountdownBadge } from "./card-view";
 import { $ } from "./dom";
-import { guardDoublePress, type Press } from "./double-press";
+import { guardDoublePress } from "./double-press";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
 import { backoffDelay, LiveEventClient } from "./sse";
@@ -299,25 +299,25 @@ export function bindDeckButtons(opts: {
     const button = $(name);
     const current = () => Number($("undoToast").dataset.pendingId);
     let armed: number | undefined;
-    let press: Press | undefined;
+    let key: string | undefined;
     button.addEventListener("pointerdown", (event) => {
       armed = event.isPrimary && event.button === 0 ? current() : NaN;
-      press = { at: event.timeStamp, key: null };
+      key = undefined;
     });
-    button.addEventListener("pointercancel", () => { armed = press = undefined; });
+    button.addEventListener("pointercancel", () => { armed = undefined; });
     button.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       if (event.repeat) { event.preventDefault(); return; }
       armed = current();
-      press = { at: event.timeStamp, key: event.key };
+      key = event.key;
     });
     button.addEventListener("click", (event) => {
       const target = armed ?? current();
-      const pressed = press;
-      armed = press = undefined;
+      const by = key;
+      armed = key = undefined;
       if (target !== current() || !Number.isSafeInteger(target)) return;
       // The bar closes under the finger: a second press must not decide the card that takes its place.
-      guardDoublePress(event, pressed, repeat ? button : null);
+      guardDoublePress(event, by, repeat ? button : null);
       action(target);
     });
   }

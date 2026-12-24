@@ -1,10 +1,11 @@
 // The second half of a double press. The undo bar's 「今すぐ送る」 / 「取り消す」 vanish the moment they
 // are pressed and the next card's own button slides in under the finger, so a quick second press would
 // decide a card nobody has read. A press at the same spot (or of the same key) goes nowhere when it comes
-//   1. within 0.55 s of the press on the bar, or
+//   1. within 0.55 s of the bar's button working (its release: the next card comes in after that), or
 //   2. within 0.4 s of the press ignored just before it (a series that is still going on).
-// A press anywhere else ends the guard at once. Every time is the moment the finger or the key went down
-// (`event.timeStamp`), never the moment the page got round to it, so a slow phone changes nothing.
+// A press anywhere else ends the guard at once. A press counts from when the finger or the key went down.
+// Every time is the `event.timeStamp`, never the moment the page got round to it, so a slow phone
+// changes nothing.
 // Only a tap is ignored: a swipe or a press-and-hold that starts at the same spot is meant.
 
 export const DOUBLE_PRESS_MS = 550;
@@ -14,13 +15,11 @@ const NEAR_PX = 12;
 /** Less travel than this is a tap (the same limit as the card gestures). */
 const TAP_PX = 8;
 
-/** The press that worked the button: when it went down, and its key (null for a pointer). */
-export interface Press {
+interface Guard {
+  /** When the button worked. */
   at: number;
+  /** The key that worked it: null for a pointer, "" for a screen reader. */
   key: string | null;
-}
-
-interface Guard extends Press {
   area: DOMRect;
   /** A control whose repeat is wanted. */
   allow: Element | null;
@@ -113,11 +112,11 @@ export function endDoublePress(): void {
 }
 
 /**
- * Call from the click handler of a control that gives way to another one when pressed. `press` is the
- * pointer or key press behind the click, missing for a screen reader. `allow` names a control whose
- * repeat is wanted (取り消す pressed again takes back the answer before it).
+ * Call from the click handler of a control that gives way to another one when pressed. `key` is the key
+ * behind the click, missing for a pointer or a screen reader. `allow` names a control whose repeat is
+ * wanted (取り消す pressed again takes back the answer before it).
  */
-export function guardDoublePress(e: MouseEvent, press: Press | undefined, allow: Element | null = null): void {
+export function guardDoublePress(e: MouseEvent, key?: string, allow: Element | null = null): void {
   // A scripted click has no finger that could land twice.
   if (!e.isTrusted) return;
   if (!bound) {
@@ -128,8 +127,8 @@ export function guardDoublePress(e: MouseEvent, press: Press | undefined, allow:
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
   }
-  const { at, key } = press ?? { at: e.timeStamp, key: e.detail === 0 ? "" : null };
-  guard = { at, key, allow, area: (e.currentTarget as Element).getBoundingClientRect(), lastIgnored: -Infinity };
+  const by = e.detail > 0 ? null : (key ?? "");
+  guard = { at: e.timeStamp, key: by, allow, area: (e.currentTarget as Element).getBoundingClientRect(), lastIgnored: -Infinity };
   // Enter works a button on the way down, Space on the way up.
-  heldKey = key === "Enter" ? key : null;
+  heldKey = by === "Enter" ? by : null;
 }

@@ -1,7 +1,7 @@
 // One press, one action (#542): the undo bar's buttons vanish when pressed and the next card slides in
 // under the finger, so the second half of a double press must never decide a card nobody has read.
 //   P1  after 「今すぐ送る」 / 「取り消す」 a press at the same spot (or of the same key) is ignored within
-//       0.55 s, and within 0.4 s of the press ignored before it; later than that it works
+//       0.55 s of the release, and within 0.4 s of the press ignored before it; later than that it works
 //   P2  a press elsewhere works at once, and ends the guard
 //   P3  the same on a phone six times slower
 //   P4  a swipe, the button next to it and a new answer right after the press still work
@@ -132,22 +132,27 @@ async function centerOf(page: Page, selector: string): Promise<Spot> {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-/** One real press at `at` (pointer) or on whatever holds the focus (keys). */
-async function press(rig: Rig, input: Input, at: Spot): Promise<void> {
+/** One real press at `at` (pointer) or on whatever holds the focus (keys); gives the time of the release. */
+async function press(rig: Rig, input: Input, at: Spot, hold = 30): Promise<number> {
+  let released = 0;
   if (input === "mouse") {
     await rig.page.mouse.move(at.x, at.y);
     await rig.page.mouse.down();
-    await sleep(30);
+    await sleep(hold);
+    released = performance.now();
     await rig.page.mouse.up();
   } else if (input === "touch") {
     await rig.cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
-    await sleep(30);
+    await sleep(hold);
+    released = performance.now();
     await rig.cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   } else {
     await rig.page.keyboard.down(input);
-    await sleep(30);
+    await sleep(hold);
+    released = performance.now();
     await rig.page.keyboard.up(input);
   }
+  return released;
 }
 
 /** The same press twice; the gap is measured from the first release to the second press. */
@@ -205,7 +210,10 @@ async function outcome(rig: Rig): Promise<Outcome> {
 interface RuleCase {
   selector: string;
   input: Input;
-  /** Wait before each press after the one on the bar, from the press before it (down to down). */
+  /** How long the bar's button is held down. */
+  hold?: number;
+  /** Wait before each press after the one on the bar: the first from the moment the button worked, the
+   *  others from the press before (down to down). */
   waits: number[];
   /** Another key for the press after the bar's. */
   second?: Input;
@@ -223,7 +231,7 @@ async function settledCard(rig: Rig, selector: string): Promise<string | null> {
   return cardId(rig.page);
 }
 
-/** Which presses after the first the rule ignores, from the times they went down. */
+/** Which presses the rule ignores: `at` is when the button worked, then when each press went down. */
 function ignoredBy(at: number[]): boolean[] {
   let last = -Infinity;
   return at.slice(1).map((t) => {
@@ -244,8 +252,10 @@ async function runRule(rig: Rig, c: RuleCase): Promise<string | null> {
   await decideFirst(rig);
   const at = await centerOf(page, c.selector);
   await page.evaluate(() => {
-    const w = window as unknown as { presses: number[]; decided: number[] };
+    const w = window as unknown as { presses: number[]; clicks: number[]; decided: number[] };
     w.presses = [];
+    w.clicks = [];
+    window.addEventListener("click", (e) => { if (e.isTrusted) w.clicks.push(e.timeStamp); }, true);
     w.decided = [];
     for (const type of ["pointerdown", "keydown"])
       window.addEventListener(type, (e) => {
@@ -261,8 +271,7 @@ async function runRule(rig: Rig, c: RuleCase): Promise<string | null> {
   });
   if (key) await page.locator(c.selector).focus();
   if (c.slow) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-  let down = performance.now();
-  await press(rig, c.input, at);
+  let down = await press(rig, c.input, at, c.hold);
   // The keyboard's owner is taken to be on the next card's button already: the worst case.
   if (key) await page.locator(CONFIRM).focus();
   if (c.between) {
@@ -280,10 +289,10 @@ async function runRule(rig: Rig, c: RuleCase): Promise<string | null> {
   if (c.slow) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
   await sleep(700);
   const seen = await page.evaluate(() => {
-    const { presses, decided } = window as unknown as { presses: number[]; decided: number[] };
-    return { presses, decided: decided.length };
+    const { presses, clicks, decided } = window as unknown as { presses: number[]; clicks: number[]; decided: number[] };
+    return { worked: clicks[0]!, presses: presses.slice(1), decided: decided.length };
   });
-  const times = c.between ? [seen.presses[0]!, seen.presses.at(-1)!] : seen.presses;
+  const times = [seen.worked, ...(c.between ? seen.presses.slice(-1) : seen.presses)];
   expect(times.length === c.waits.length + 1, `every press arrived (${times.length} of ${c.waits.length + 1})`);
   const free = !!(c.second || c.elsewhere || c.between);
   const judge = (t: number[]) => ignoredBy(t).map((ignored) => ignored && !free);
@@ -385,6 +394,7 @@ async function verify(browser: Browser, tmp: string): Promise<void> {
       } else {
         rule(`P2 ${button} ${input} 別の場所 160ms`, { selector, input, waits: [160], elsewhere: true });
         rule(`P2 ${button} ${input} 別の場所をはさんで 300ms`, { selector, input, waits: [300], between: "press" });
+        for (const gap of [200, 700]) rule(`P1 ${button} ${input} 0.8秒押して離す → ${gap}ms`, { selector, input, waits: [gap], hold: 800 });
         for (const gap of [300, 500, 600, 1000]) rule(`P3 CPU 1/6 ${button} ${input} ${gap}ms`, { selector, input, waits: [gap], slow: true });
       }
     }
