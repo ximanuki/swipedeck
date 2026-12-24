@@ -764,7 +764,7 @@ async function main(): Promise<number> {
       await drag(cdp, c.x, c.y, 170, 0);
       await waitFor(() => cardId(page), (v) => v === "sandbox:ops-14", "last step decides and advances");
       // Answer 1 is not the recommended one, answer 2 is: together they are not "推奨で決裁".
-      assert((await page.textContent("#undoLabel small")) === "決裁 「2 問まとめて」", `toast: 決裁 2 問まとめて (${await page.textContent("#undoLabel")})`);
+      assert((await page.textContent("#undoLabel small")) === "決裁 2 問まとめて", `toast: 決裁 2 問まとめて (${await page.textContent("#undoLabel")})`);
       await flushPending(page);
       await waitFor(() => Promise.resolve(app.sandboxLog.at(-1)?.cardId), (id) => id === "sandbox:design-103", "delivered");
       const body = app.sandboxLog.at(-1)!.body ?? "";
