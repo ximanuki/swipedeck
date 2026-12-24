@@ -93,6 +93,7 @@ export class StaticFiles {
     if (req.headers.has("range")) return new Response(Bun.file(real), { headers: out });
     const file = await this.read(real, text);
     out.ETag = file.etag;
+    // Bun (1.3.14) adds `Content-Length: 0` to every 304 and overwrites any other value; browsers ignore it there.
     if (etagMatches(req.headers.get("if-none-match"), file.etag)) return new Response(null, { status: 304, headers: out });
     if (file.gz && acceptsGzip(req.headers.get("accept-encoding"))) {
       return new Response(file.gz, { headers: { ...out, "Content-Encoding": "gzip" } });
