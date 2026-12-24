@@ -983,7 +983,7 @@ describe("FullscreenController save & share actions", () => {
     cb(calls[3]!.requestId, "error", "destination-error");
     await flushMicrotasks();
     expect(copyToast.hidden).toBe(false);
-    expect(copyToast.textContent).toBe("共有できませんでした（共有先を開けません）");
+    expect(copyToast.textContent).toBe("共有できませんでした");
     copyToast.hidden = true;
     cb(calls[3]!.requestId, "error", "destination-error");
     await flushMicrotasks();

@@ -69,13 +69,14 @@ const { server } = startServer({
 const base = `http://127.0.0.1:${server.port}`;
 
 /** A page with the media card open. The app bridge / file picker are stand-ins that record what is asked. */
-async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark"): Promise<{ ctx: BrowserContext; page: Page; errors: string[] }> {
+async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark", lang = "ja"): Promise<{ ctx: BrowserContext; page: Page; errors: string[] }> {
   const ctx = await browser.newContext({
     viewport: { width: 412, height: 915 },
     locale: "ja-JP",
     hasTouch: true,
     serviceWorkers: "block",
   });
+  await ctx.addInitScript((code) => localStorage.setItem("swipedeck.lang", code), lang);
   await ctx.addInitScript((h) => {
     const m: Harness = {
       notices: [], calls: [], picks: 0, opened: 0, closed: 0, aborted: 0, removed: 0,
@@ -246,7 +247,10 @@ const CODES: Array<["save" | "share", string, string, string | null]> = [
   ["save", "error", "restore-failed", "保存に失敗し、上書き先も元に戻せませんでした"],
   ["save", "error", "picker-busy", "開いている保存先の画面を先に終えてください"],
   ["save", "error", "destination-error", "保存できませんでした（保存先を使えません）"],
-  ["share", "error", "destination-error", "共有できませんでした（共有先を開けません）"],
+  // The app's codes about the place to save: a share says nothing of them.
+  ...["destination-error", "picker-unavailable", "invalid-target-uri", "restore-failed", "picker-busy", "picker-interrupted"].map(
+    (code) => ["share", "error", code, "共有できませんでした"] as ["share", string, string, string]),
+  ["share", "error", "share-launch-failed", "共有できませんでした（もう一度お試しください）"],
   ["share", "error", "io-error", "共有できませんでした（通信エラー）"],
 ];
 for (const [kind, status, code, text] of CODES)
@@ -418,6 +422,48 @@ for (const [host, kind] of [["android", "save"], ["android", "share"], ["browser
       await ctx.close();
     }
   });
+
+// ---- O9 ---------------------------------------------------------------------------------------
+/** Every kind of failure the page can tell apart, by a code of the app that gives it. */
+const KINDS = ["io-error", "destination-error", "invalid-url", "no-space", "too-large", "http-404", "restore-failed", "picker-busy", "write-failed"];
+for (const lang of ["ja", "en"] as const)
+  for (const width of [360, 412])
+    add(`O9 ${lang} ${width}幅 知らせは2行以内で切れない`, async (browser) => {
+      const { ctx, page } = await open(browser, "android", undefined, lang);
+      try {
+        await page.setViewportSize({ width, height: 800 });
+        assert.equal(await page.evaluate(() => document.documentElement.lang), lang);
+        await openViewer(page);
+        const look = () => page.evaluate(() => {
+          const el = document.getElementById("copyToast")!;
+          const range = document.createRange();
+          const text = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+          range.selectNodeContents(text);
+          const rects = [...range.getClientRects()];
+          const box = el.getBoundingClientRect();
+          return {
+            text: el.textContent, lines: new Set(rects.map((r) => Math.round(r.top))).size,
+            inside: rects.every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)
+              && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+            onScreen: box.left >= 8 && box.right <= innerWidth - 8,
+          };
+        });
+        const wrong: string[] = [];
+        for (const [button, done, codes] of [[SAVE, "saved", KINDS], [SHARE, "shared", KINDS]] as const)
+          for (const code of [...codes, ...(done === "shared" ? [""] : [])]) {
+            const calls = await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; return window.__m.calls.length; });
+            await page.click(button);
+            await page.waitForFunction((n) => window.__m.calls.length === n + 1, calls);
+            await reply(page, code ? "error" : done, code);
+            await page.waitForSelector("#copyToast", { state: "visible" });
+            const seen = await look();
+            if (seen.lines > 2 || !seen.inside || !seen.onScreen) wrong.push(JSON.stringify(seen));
+          }
+        assert(!wrong.length, wrong.join(" ").slice(0, 200));
+      } finally {
+        await ctx.close();
+      }
+    });
 
 const only = new RegExp(process.env.SWIPEDECK_ONLY || ".");
 const chosen = cases.filter(([name]) => only.test(name));

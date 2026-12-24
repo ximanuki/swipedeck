@@ -10,6 +10,7 @@ import {
   afterVisible,
   BUSY_RELEASE_MS,
   type MediaFailReason,
+  type ShareFailReason,
   resolveAssetMime,
   saveMediaAsset,
   shareMediaAsset,
@@ -65,21 +66,22 @@ async function run(kind: Kind, href: string, action: (onWait: WaitListener) => P
   }
 }
 
-function announceFailure(kind: Kind, reason: MediaFailReason): void {
-  let text: string;
-  if (kind === "share") {
-    // "Can't use that location" is about saving: a share has no location.
-    text = t("fullscreen.shareFailed", { reason: t(reason === "destination" ? "fullscreen.failed.shareTarget" : `fullscreen.failed.${reason}`) });
-  } else if (reason === "restore" || reason === "pickerBusy") {
-    text = t(`fullscreen.failed.${reason}`); // a sentence of its own
-  } else {
-    text = t("fullscreen.saveFailed", { reason: t(`fullscreen.failed.${reason}`) });
-  }
+function announceFailure(text: string): void {
   showCopyToast(text, FAIL_NOTICE_MS, { tone: "error", top: true });
 }
 
+function saveFailureText(reason: MediaFailReason): string {
+  const why = t(`fullscreen.failed.${reason}`);
+  // Two of them are a sentence of their own.
+  return reason === "restore" || reason === "pickerBusy" ? why : t("fullscreen.saveFailed", { reason: why });
+}
+
+function shareFailureText(reason: ShareFailReason | null): string {
+  return reason ? t("fullscreen.shareFailed", { reason: t(`fullscreen.failed.${reason}`) }) : t("fullscreen.shareFailedPlain");
+}
+
 function announceUpdateApp(): void {
-  showCopyToast(t("fullscreen.updateApp"), FAIL_NOTICE_MS, { tone: "error", top: true });
+  announceFailure(t("fullscreen.updateApp"));
 }
 
 /** Saves the file and announces how it ended. Cancelling in the picker stays silent. */
@@ -93,7 +95,7 @@ export function saveMedia(asset: MediaAsset | null, target: ResolvedDownloadTarg
     } else if (result.status === "update-app") {
       announceUpdateApp();
     } else if (result.status === "error") {
-      announceFailure("save", result.reason);
+      announceFailure(saveFailureText(result.reason));
     }
   });
 }
@@ -107,6 +109,6 @@ export function shareMedia(asset: MediaAsset, target: ResolvedDownloadTarget, si
     else if (result.status === "share-sheet-opened") showCopyToast(t("fullscreen.shareSheetOpened"), undefined, { top: true });
     else if (result.status === "copied-image") showCopyToast(t("fullscreen.imageCopied"), undefined, { top: true });
     else if (result.status === "update-app") announceUpdateApp();
-    else if (result.status === "error") announceFailure("share", result.reason);
+    else if (result.status === "error") announceFailure(shareFailureText(result.reason));
   });
 }
