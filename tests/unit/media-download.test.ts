@@ -22,7 +22,7 @@ import {
 } from "../../src/shared/media-download";
 import type { Card, MediaAsset } from "../../src/shared/types";
 import { startServer } from "../../src/server/index";
-import { buildAllowedHosts, buildMediaPolicy, MediaRegistry, SESSION_COOKIE_NAME } from "../../src/server/security";
+import { buildAllowedHosts, buildMediaPolicy, MEDIA_TYPES, MediaRegistry, SESSION_COOKIE_NAME } from "../../src/server/security";
 import { HistoryMediaStore, serveHistoryMedia } from "../../src/server/history-media";
 import { ChatAttachmentStore, serveChatAttachment } from "../../src/server/chat-attachments";
 import { PdfRenderer } from "../../src/server/pdf-render";
@@ -39,6 +39,42 @@ const TINY_PNG = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
   "hex",
 );
+
+/** Every shape of a file name (#542): what is on screen, the file's type, and the name the file gets everywhere. */
+const LONG = "あ".repeat(200);
+const same = (names: string[], mime: string | null) => names.map((name): [string, string | null, string] => [name, mime, name]);
+const NAMES: Array<[screen: string, mime: string | null, given: string]> = [
+  // Ends in an extension there is, whatever the type says.
+  ...same(["photo.jpg", "PHOTO.JPG", "図.jpeg", "図.Tif", "写真.HEIC", "名刺.eps", "動き.3gp", "控え.7z", "data.yml", "README.markdown", "運転.log", "🎉.png", "v1.2.webp"], "image/png"),
+  // The end after the last dot is a number, or no extension there is.
+  ["現場 2026.12.24", "image/png", "現場 2026.12.24.png"],
+  ["契約書 No.5", "application/pdf", "契約書 No.5.pdf"],
+  ["配置図 v1.2", "image/svg+xml", "配置図 v1.2.svg"],
+  ["見積 Ver.B", "application/pdf", "見積 Ver.B.pdf"],
+  ["議事録.final2", "text/plain", "議事録.final2.txt"],
+  ["🎉 完成 v2.0", "video/mp4", "🎉 完成 v2.0.mp4"],
+  // No dot, or one in the middle.
+  ["報告書の画像", "image/png", "報告書の画像.png"],
+  ["録音 Ver.2 最終", "audio/wav", "録音 Ver.2 最終.wav"],
+  ["demo.png（今の画面）", "image/png", "demo.png（今の画面）.png"],
+  // Dots at the end, or nothing else.
+  ["報告書.", "image/png", "報告書.png"],
+  ["現場 2026.12.24.", "image/png", "現場 2026.12.24.png"],
+  ["...", "application/pdf", "attachment.pdf"],
+  // A type that names no extension.
+  ...same(["data.xyz", "archive.tar.gz", "現場 2026.12.24", "報告書"], "application/octet-stream"),
+  // Too long: the end is cut, the extension stays.
+  [LONG, "image/png", `${LONG.slice(0, 116)}.png`],
+  [`${LONG}.jpeg`, "image/jpeg", `${LONG.slice(0, 115)}.jpeg`],
+  [`${LONG} v1.25`, "image/png", `${LONG.slice(0, 116)}.png`],
+  [`${LONG}.xyz`, "application/octet-stream", `${LONG.slice(0, 116)}.xyz`],
+  ["🎉".repeat(100), "image/png", `${"🎉".repeat(58)}.png`],
+  // A path, and letters that turn the direction of the text.
+  ["/Users/alice/秘密/現場 2026.12.24", "image/png", "現場 2026.12.24.png"],
+  ["C:\\Users\\bob\\契約書 No.5", "application/pdf", "契約書 No.5.pdf"],
+  ["配置図\u202e v1.2", "image/svg+xml", "配置図 v1.2.svg"],
+  ["../図\u2066.png", "image/png", "図.png"],
+];
 
 // ---------------------------------------------------------------------------
 // 1. Shared helpers: filename, RFC 5987 Content-Disposition, URL allowlist
@@ -60,6 +96,15 @@ describe("media-download shared helpers", () => {
     expect(mimeToExtension("image/png; charset=binary")).toBe(".png");
     expect(mimeToExtension("application/pdf")).toBe(".pdf");
     expect(mimeToExtension("unknown/type")).toBe("");
+  });
+
+  test("a name gets the type's extension unless it ends in one there is", () => {
+    const rows: typeof NAMES = [...NAMES, ...same(["data.xyz", "archive.tar.gz", "現場 2026.12.24"], null), ["", "video/mp4", "attachment.mp4"], [" \u3000", null, "attachment"]];
+    const given = rows.map((row) => row[2]);
+    expect(rows.map(([name, mime]) => safeDownloadFilename(name, mime))).toEqual(given);
+    // The name it gave is one it leaves alone, and the one the download header carries.
+    expect(rows.map(([, mime, name]) => safeDownloadFilename(name, mime))).toEqual(given);
+    expect(rows.map(([name, mime]) => parseContentDispositionFilename(contentDispositionAttachment(name, mime)))).toEqual(given);
   });
 
   test("contentDispositionAttachment emits RFC 5987 header with zero CRLF injection and Japanese support", () => {
@@ -398,6 +443,31 @@ describe("server ?download=1 endpoints", () => {
     } finally {
       server.stop(true);
     }
+  });
+
+  test("?download=1 completes a name that ends in no extension there is", async () => {
+    const { server, app } = startServer({
+      host: "127.0.0.1", port: 0, demoMode: true, mediaPolicy: buildMediaPolicy({ roots: [workDir] }),
+      publicDir: join(ROOT, "public"), allowedHosts: buildAllowedHosts("127.0.0.1,localhost"), log: () => {},
+    });
+    const got: string[][] = [], due: string[][] = [];
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const cookie = (await fetch(`${base}/`)).headers.get("set-cookie")!.split(";")[0]!;
+      for (const [i, [name, mime, given]] of NAMES.entries()) {
+        const ext = Object.keys(MEDIA_TYPES).find((e) => MEDIA_TYPES[e] === mime);
+        if (!ext) continue;
+        const path = join(workDir, `row-${i}${ext}`);
+        writeFileSync(path, TINY_PNG);
+        const res = await fetch(`${base}/api/media/${app.registry.register(path, name)!.id}?download=1`, { headers: { cookie } });
+        got.push([name, parseContentDispositionFilename(res.headers.get("content-disposition")) ?? `${res.status}`]);
+        due.push([name, given]);
+      }
+    } finally {
+      await server.stop(true);
+    }
+    expect(due.length).toBeGreaterThan(25);
+    expect(got).toEqual(due);
   });
 
   test("/api/history-media/:id?download=1 returns RFC 5987 attachment, ignores query overrides, preserves HEAD/Range & headers", async () => {
@@ -1239,6 +1309,63 @@ describe("FullscreenController save & share actions", () => {
       document.body.appendChild = append;
       URL.createObjectURL = createObjectURL;
     }
+  });
+
+  test("every shape of a name: saved, shared and handed to the app under the same one, and told so", async () => {
+    const nav = navigator as unknown as Record<string, unknown>;
+    const w = window as unknown as Record<string, unknown>;
+    const got: string[][] = [], due: string[][] = [];
+    const append = document.body.appendChild;
+    const createObjectURL = URL.createObjectURL;
+    let name = "";
+    document.body.appendChild = ((el: Node) => {
+      if ((el as HTMLElement).tagName?.toLowerCase() === "a") name = (el as HTMLAnchorElement).download;
+      return append.call(document.body, el);
+    }) as typeof append;
+    URL.createObjectURL = () => "blob:x";
+    nav.canShare = () => true;
+    nav.share = async (data: { files: File[] }) => { name = data.files[0]!.name; };
+    i18n.setLocale("ja", { persist: false });
+    try {
+      for (const [screen, mime, given] of NAMES) {
+        const type = mime!;
+        globalThis.fetch = (async () => new Response(TINY_PNG, { status: 200, headers: { "Content-Type": type } })) as unknown as typeof fetch;
+        const { ctrl, downloadBtn, shareBtn, copyToast } = makeViewer();
+        const names = [screen];
+        const run = async (btn: MiniElement) => {
+          name = "";
+          await press(btn);
+          await settle();
+          names.push(name);
+        };
+        ctrl.open(makeCard([{ id: "1", kind: "image", name: screen, aspect: 1, mime: type, url: `/api/media/${idOf("a")}` }]), 0);
+        await run(downloadBtn);
+        names.push(copyToast.textContent!);
+        await run(shareBtn);
+        w.showSaveFilePicker = async (opts: { suggestedName: string }) => {
+          name = opts.suggestedName;
+          throw new DOMException("", "AbortError");
+        };
+        await run(downloadBtn);
+        // The app uses the name as it is, once it has an extension.
+        const ask = (id: string, _url: string, suggested: string) => {
+          name = suggested;
+          queueMicrotask(() => (w.__swipedeckMediaCallback as (id: string, status: string) => void)(id, "cancelled"));
+        };
+        w.SwipedeckMedia = { saveMedia: ask, shareMedia: ask };
+        await run(downloadBtn);
+        await run(shareBtn);
+        delete w.SwipedeckMedia;
+        delete w.showSaveFilePicker;
+        ctrl.close();
+        got.push(names);
+        due.push([screen, given, `ダウンロードフォルダへ保存しました（${given}）`, given, given, given, given]);
+      }
+    } finally {
+      document.body.appendChild = append;
+      URL.createObjectURL = createObjectURL;
+    }
+    expect(got).toEqual(due);
   });
 
   test("a failed write never commits its half: abort() where there is one, and no close() where there is none", async () => {

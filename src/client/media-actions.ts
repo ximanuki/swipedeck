@@ -10,7 +10,6 @@
 import { isAndroidApp } from "./android-app";
 import {
   DOWNLOAD_LENGTH_HEADER,
-  mimeToExtension,
   parseContentDispositionFilename,
   type ResolvedDownloadTarget,
   safeDownloadFilename,
@@ -744,10 +743,8 @@ export async function shareMediaAsset(
   try {
     const safeName = givenName(target, got.headers, mime);
     const effectiveMime = normalizeBaseMime(got.blob.type) || mime || "application/octet-stream";
-    const ext = mimeToExtension(effectiveMime);
-    const shareFilename = safeDownloadFilename(safeName, effectiveMime || ext);
-    const file = new File([got.blob], shareFilename, { type: effectiveMime });
-    const shareData = { files: [file], title: shareFilename };
+    const file = new File([got.blob], safeName, { type: effectiveMime });
+    const shareData = { files: [file], title: safeName };
     if (!navigator.canShare?.(shareData)) {
       return failed("unsupported");
     }
