@@ -16289,44 +16289,7 @@ body .copy-toast[data-tone="error"] {
   }
 }
 
-/* Retro sharp-corner themes (8-Bit & Terminal): strict 0px border-radius on viewer chrome & toast */
-html:is([data-design="eight"], [data-design="terminal"]) #fs :is(
-  .fs-hud-btn,
-  .fs-close,
-  .fs-counter,
-  .fs-kind-badge,
-  .fs-nav,
-  .fs-thumb,
-  .fs-thumb > img,
-  .fs-thumb-n,
-  .fs-pill,
-  .fs-video,
-  .mv-controls,
-  .mv-btn,
-  .mv-play,
-  .mv-fs,
-  .fs-pdf-bar,
-  .fs-pdf-nav,
-  .fs-pdf-open,
-  .fs-pdf-page-img,
-  .fs-pdf-fallback,
-  .fs-pdf-fallback-ico,
-  .cmp-slider,
-  .cmp-handle,
-  .cmp-pill,
-  .cmp-pair-slot,
-  .cmp-pair-select,
-  .au-panel,
-  .au-led,
-  .au-wave,
-  .au-wave i,
-  .au-skip,
-  .au-play,
-  .au-pill,
-  .file-box,
-  .fs-text li,
-  .bot-av
-),
+/* Retro sharp-corner themes: the notice. The viewer itself is in 77-fit-and-reach.css. */
 html:is([data-design="eight"], [data-design="terminal"]) #copyToast {
   border-radius: 0px;
   corner-shape: round;
@@ -21434,15 +21397,15 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
   -webkit-user-select: text;
   -webkit-tap-highlight-color: transparent;
 }
-/* Settings sheet: focus rings, retro corners and tap areas (#542). Nothing here changes how the
-   sheet looks at rest, except the square corners on 8-Bit and Terminal. */
+/* Settings sheet: focus rings and tap areas (#542). Nothing here changes how the sheet looks at rest.
+   The square corners of 8-Bit and Terminal are in 77-fit-and-reach.css. */
 
 /* The lists clip at their rounded edge, so a ring drawn outside a row lost its sides.
    Draw it inside the row, with the list's own corners. */
-#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn):focus-visible {
+#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn, .mcp-guide-summary, .rp-handle):focus-visible {
   outline-offset: -2px;
 }
-#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn):focus-visible {
+#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn, .mcp-guide-summary):focus-visible {
   border-radius: var(--panel-radius);
   corner-shape: var(--corner-curve, round);
 }
@@ -21474,50 +21437,6 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
 /* The button under the notification row sits midway between the list above and the list below. */
 #settingsSheet #notifyOpenApp:not([hidden]) ~ #notifyPrefsPanel {
   margin-top: 0;
-}
-
-/* 8-Bit and Terminal have square corners throughout. */
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet {
-  --panel-radius: 0px;
-}
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet .st-sections :is(button, #pref-library .st-item),
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(
-  .st-close,
-  .theme-line,
-  .theme-trigger,
-  .theme-edit,
-  .prefs-quick,
-  .prefs-quick button,
-  .st-list,
-  .st-status-list,
-  .st-item-btn,
-  .st-switch,
-  .st-switch-knob,
-  .st-inline-seg,
-  .st-inline-btn,
-  .st-seg,
-  .st-seg-btn,
-  #settingsTestCard,
-  .qr-tabs,
-  .qr-tab-btn,
-  .qr-status-pill,
-  .qr-notice,
-  .qr-local-warn,
-  .qr-stage,
-  .qr-demo-cta,
-  .qr-demo-error,
-  .qr-demo-footer,
-  .qr-demo-remaining,
-  .qr-demo-stop-btn,
-  .mcp-guide,
-  .mcp-guide-summary,
-  .mcp-guide-badge,
-  .mcp-copy-btn,
-  .mcp-code-line,
-  .mcp-code-pre
-) {
-  border-radius: 0;
-  corner-shape: round;
 }
 /* The settings sheet, the fullscreen viewer and the comment sheet opened from it (#542):
    the file name on a phone, the mark of a save or share in progress, square corners on 8-Bit and
@@ -21591,4 +21510,136 @@ body[data-user-motion="off"] .fs-hud-btn[aria-busy="true"]::after {
     radial-gradient(circle at 50% 50%, var(--dot)),
     radial-gradient(circle at calc(50% + 6px) 50%, var(--dot));
   animation: none;
+}
+
+/* 3. 8-Bit and Terminal: no rounded corner anywhere, whatever is added to these surfaces later. */
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer),
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *,
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::before,
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::after {
+  border-radius: 0 !important;
+  corner-shape: round !important;
+}
+
+/* 4. The viewer is dark on every theme, so its focus ring is white on every theme. The compare handle
+      lies on the picture itself: a dark line on both sides keeps its ring apart from a light one. */
+#fs :focus-visible { outline-color: #FFFFFF; }
+#fs .cmp-handle:focus-visible { box-shadow: 0 0 0 2px #17171A, 0 0 0 6px #17171A; }
+
+/* A phone on its side leaves about 150px between the two bars: the sound player and the note about a PDF
+   that cannot be shown give up their ornaments and stay clear of the bars' buttons. */
+@media (max-height: 480px) {
+  .fs-frame:has(> .fs-pdf-fallback) {
+    box-sizing: border-box;
+    padding: var(--fs-hud-top-h, 52px) 0 var(--fs-hud-bot-h, 160px);
+  }
+  .fs-pdf-page-wrap { padding-bottom: calc(var(--fs-hud-bot-h, 160px) + 4px); }
+  .fs-pdf-fallback { padding: 8px 20px; gap: 4px; }
+  .fs-pdf-fallback-ico { display: none; }
+  .fs .fs-audio-shell {
+    width: min(calc(100% - 28px), 480px);
+    padding-block: var(--fs-hud-top-h, 52px) var(--fs-hud-bot-h, 110px);
+  }
+  .au-panel {
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: center;
+    padding-block: 8px;
+    gap: 6px 12px;
+  }
+  .au-panel > :is(.au-top, .au-wave) { display: none; }
+  .au-panel > .au-name {
+    flex: 1 0 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #fs .au-panel > .au-seek { flex: 1 1 200px; }
+}
+
+/* 5. Touch: at least 44×44px to press, at any width, and no place shared by two controls. */
+@media (pointer: coarse) {
+  /* Drawn as before, with an unseen track around it. */
+  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn, .cs-switch),
+  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip, .voice-btn),
+  #fs .au-pill { position: relative; }
+  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn)::after,
+  #settingsSheet .cs-switch::before,
+  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip, .voice-btn)::after,
+  #fs .au-pill::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: max(100%, 44px);
+    transform: translateY(-50%);
+  }
+  #settingsSheet .cs-switch::before { inset-inline: -3px; }
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button,
+  #drawer :is(#noteClear, #drawerClose),
+  #fs .au-pill { min-width: 44px; }
+  /* A clipped label would clip the track too. */
+  #settingsSheet .qr-tab-btn { overflow: visible; }
+  #settingsSheet :is(.st-sections button, .st-sections #pref-library .st-item, .qr-demo-cta, .cs-adv > summary, .cs-guard, .cs-reset) { min-height: 44px; }
+  #settingsSheet .cs-copy { height: 44px; }
+  #drawer .dr-chips { row-gap: 10px; }
+  #drawer .dr-chips .chip { min-height: 36px; }
+
+  /* The colour fields: the swatch keeps its size inside a 44px cell, the code fills the height. */
+  #settingsSheet .cs-field { height: 46px; padding-left: 0; gap: 0; }
+  #settingsSheet .cs-adv-ctrl { gap: 0; }
+  #settingsSheet .cs-color {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: none;
+  }
+  #settingsSheet .cs-color::before {
+    content: "";
+    position: absolute;
+    inset: 11px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: calc(6px * var(--corner-k));
+    corner-shape: var(--corner-curve, round);
+    background: var(--swatch, var(--card));
+  }
+  #settingsSheet .cs-color input::-webkit-color-swatch { opacity: 0; }
+  #settingsSheet .cs-color input::-moz-color-swatch { opacity: 0; }
+  #settingsSheet .cs-hexin { height: 44px; }
+  #settingsSheet .cs-clear {
+    position: relative;
+    z-index: 0;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: none;
+  }
+  #settingsSheet .cs-clear::before {
+    content: "";
+    position: absolute;
+    inset: 11px;
+    z-index: -1;
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    background: var(--card);
+  }
+  #settingsSheet .cs-adv-grid { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+
+  #fs :is(.fs-nav, .au-play) { min-width: 44px; min-height: 44px; }
+  #fs :is(.mv-btn, .mv-play, .mv-fs) { min-width: 44px; height: 44px; min-height: 44px; }
+  #fs .mv-seek { height: 44px; }
+  #fs .au-seek { flex-shrink: 0; flex-basis: auto; margin-block: -18px; }
+  #fs .au-time { pointer-events: none; }
+  #fs .au-skip { height: 44px; }
+  #fs .cmp-pair-select { height: 44px; }
+  #fs .cmp-handle::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+}
+
+/* Beside its time, with the buttons right under it. */
+@media (pointer: coarse) and (max-height: 480px) {
+  #fs .au-panel > .au-seek { margin-block: -14px 0; }
 }

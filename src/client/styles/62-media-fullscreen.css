@@ -428,44 +428,7 @@ body .copy-toast[data-tone="error"] {
   }
 }
 
-/* Retro sharp-corner themes (8-Bit & Terminal): strict 0px border-radius on viewer chrome & toast */
-html:is([data-design="eight"], [data-design="terminal"]) #fs :is(
-  .fs-hud-btn,
-  .fs-close,
-  .fs-counter,
-  .fs-kind-badge,
-  .fs-nav,
-  .fs-thumb,
-  .fs-thumb > img,
-  .fs-thumb-n,
-  .fs-pill,
-  .fs-video,
-  .mv-controls,
-  .mv-btn,
-  .mv-play,
-  .mv-fs,
-  .fs-pdf-bar,
-  .fs-pdf-nav,
-  .fs-pdf-open,
-  .fs-pdf-page-img,
-  .fs-pdf-fallback,
-  .fs-pdf-fallback-ico,
-  .cmp-slider,
-  .cmp-handle,
-  .cmp-pill,
-  .cmp-pair-slot,
-  .cmp-pair-select,
-  .au-panel,
-  .au-led,
-  .au-wave,
-  .au-wave i,
-  .au-skip,
-  .au-play,
-  .au-pill,
-  .file-box,
-  .fs-text li,
-  .bot-av
-),
+/* Retro sharp-corner themes: the notice. The viewer itself is in 77-fit-and-reach.css. */
 html:is([data-design="eight"], [data-design="terminal"]) #copyToast {
   border-radius: 0px;
   corner-shape: round;
