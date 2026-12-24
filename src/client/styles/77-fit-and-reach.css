@@ -44,31 +44,33 @@ html:is([data-design="eight"], [data-design="terminal"]) .fs-hud-btn[aria-busy="
   animation-duration: 1.2s;
   animation-timing-function: steps(4);
 }
-/* Without motion: three still dots under the icon. */
+/* Without motion: three still dots under the icon, square ones on 8-Bit and Terminal. */
+.fs-hud-btn {
+  --dot: #FFFFFF 1.6px, transparent 2px;
+  --still-mark:
+    radial-gradient(circle at calc(50% - 6px) 50%, var(--dot)),
+    radial-gradient(circle at 50% 50%, var(--dot)),
+    radial-gradient(circle at calc(50% + 6px) 50%, var(--dot));
+}
+html:is([data-design="eight"], [data-design="terminal"]) .fs-hud-btn {
+  --still-mark: repeating-linear-gradient(90deg, #FFFFFF 0 3px, transparent 3px 6px) center / 15px 3px no-repeat;
+}
 @media (prefers-reduced-motion: reduce) {
   .fs-hud-btn[aria-busy="true"]::after {
-    --dot: #FFFFFF 1.6px, transparent 2px;
     inset: auto 0 6px;
     height: 4px;
     border: 0;
     border-radius: 0;
-    background:
-      radial-gradient(circle at calc(50% - 6px) 50%, var(--dot)),
-      radial-gradient(circle at 50% 50%, var(--dot)),
-      radial-gradient(circle at calc(50% + 6px) 50%, var(--dot));
+    background: var(--still-mark);
     animation: none;
   }
 }
 body[data-user-motion="off"] .fs-hud-btn[aria-busy="true"]::after {
-  --dot: #FFFFFF 1.6px, transparent 2px;
   inset: auto 0 6px;
   height: 4px;
   border: 0;
   border-radius: 0;
-  background:
-    radial-gradient(circle at calc(50% - 6px) 50%, var(--dot)),
-    radial-gradient(circle at 50% 50%, var(--dot)),
-    radial-gradient(circle at calc(50% + 6px) 50%, var(--dot));
+  background: var(--still-mark);
   animation: none;
 }
 
