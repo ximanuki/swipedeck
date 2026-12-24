@@ -32,6 +32,7 @@ import { ASSET_VERSION } from "./build-meta";
 import { $ } from "./dom";
 import { bindGuide } from "./guide";
 import { CardHandoff } from "./handoff";
+import { createHiddenRest, nothingToShowHidden } from "./hidden-rest";
 import { DragUi } from "./drag-ui";
 import type { FullscreenOpenOptions } from "./fullscreen";
 import { bindFullscreenInput, createFullscreen } from "./fs-input";
@@ -1022,6 +1023,14 @@ const openAgentFromRail = (agent: string) => {
 let webPushKey: string | null | undefined;
 // Only a visible tab that has its queue (and so plays the arrival sound) holds the others back.
 const visibleTab = trackVisibleTab(document, navigator.locks, () => loaded && !queueFailure);
+/** A hidden page that cannot notify or badge puts live updates off until it is looked at again (#568). */
+const hiddenRest = createHiddenRest({
+  hidden: () => document.visibilityState === "hidden",
+  nothingToShow: () => nothingToShowHidden({
+    permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+    appBadge: "setAppBadge" in navigator,
+  }),
+});
 const cardFirstSeenAt = new Map<string, number>();
 const renotifiedCards = new Set<string>();
 const isClientCardUrgent = (c: Card, now: number): boolean =>
@@ -1082,7 +1091,7 @@ function closeResolved(latest: ResolvedScope, confirmed: ResolvedScope | null): 
 const chatArrivals = createChatArrivalTracker();
 const chatUnread = createChatUnreadController({
   isDemo: () => summaryMode === "demo",
-  onChange: (unreadSummary, asOf) => {
+  onChange: (unreadSummary, asOf, fetched) => {
     if (summaryMode === "demo") unreadChannels.reset();
     else {
       const ids = new Set(Object.keys(unreadSummary.byChannel).filter((k) => unreadSummary.byChannel[k]!.unreadCount > 0));
@@ -1090,8 +1099,10 @@ const chatUnread = createChatUnreadController({
       closeResolved({ unreadChannels: ids, asOf }, confirmed && { unreadChannels: confirmed.ids, asOf: confirmed.asOf });
     }
     const muted = notifyPrefsUi.current().mutedAgents;
-    void arrivals.announce(withoutViewedChannel(
-      chatArrivals.observe(unreadSummary).filter((item) => !isAgentMuted(item.agent, muted)),
+    const arrived = chatArrivals.observe(unreadSummary);
+    const cameWhileHidden = fetched && hiddenRest.catchesUp("chats", asOf);
+    if (!cameWhileHidden) void arrivals.announce(withoutViewedChannel(
+      arrived.filter((item) => !isAgentMuted(item.agent, muted)),
       document.visibilityState === "visible",
       conversations.viewingChannel(),
     ));
@@ -2007,7 +2018,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 const liveSync = createLiveSync({
-  onRefresh: () => void load({ background: true }),
+  onRefresh: () => { if (!hiddenRest.putOff("cards")) void load({ background: true }); },
   onStatus: updateLiveConnectionStatus,
   isLoaded: () => loaded,
   onHealth: (health) => {
@@ -2017,14 +2028,16 @@ const liveSync = createLiveSync({
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
     if (loaded && !busy && !state.current()) renderQueueZero();
-    if (!state.current() && loaded) void refreshSummary(true);
+    if (!state.current() && loaded && !hiddenRest.resting()) void refreshSummary(true);
   },
   onSummaryEvent: () => {
+    // Coming back reads the summary and the receipts again (see visibilitychange and onVisible).
+    if (hiddenRest.resting()) return;
     void updateHistoryReceipts();
     if (!state.current() && loaded) void refreshSummary(true);
   },
   onChatUnreadEvent: () => {
-    void chatUnread.refresh({ sync: false });
+    if (!hiddenRest.putOff("chats")) void chatUnread.refresh({ sync: false });
   },
   onRenotifyEvent: (raw) => {
     if (summaryMode === "demo" || !raw || typeof raw !== "object") return;
@@ -2058,8 +2071,8 @@ const liveSync = createLiveSync({
 // Back online: confirm lost-response answers right away instead of waiting for the next backoff step.
 window.addEventListener("online", pokeVerifiers);
 window.addEventListener("online", () => {
-  if (queueFailure && !loading) void load({ background: true });
-  void chatUnread.refresh();
+  if (queueFailure && !loading && !hiddenRest.putOff("cards")) void load({ background: true });
+  if (!hiddenRest.putOff("chats")) void chatUnread.refresh();
 });
 
 // ---------------------------------------------------------------------------
@@ -2292,7 +2305,8 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     // A sync may drop the UI state of delivered cards (unsent checks / picks): a deferred reload can run now.
     queueMicrotask(() => assetGuard.check());
     if (!state.current()) void refreshSummary(true);
-    if (background && added.length) {
+    const cameWhileHidden = hiddenRest.catchesUp("cards", queueAsOf);
+    if (background && added.length && !cameWhileHidden) {
       const muted = notifyPrefsUi.current().mutedAgents;
       const audible = added.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, muted));
       if (audible.length) {

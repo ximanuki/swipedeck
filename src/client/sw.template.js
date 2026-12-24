@@ -24,6 +24,12 @@ const SHELL = [
 ];
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/dist/app.js", "/styles.css", "/skin-init.js"]);
 const STATIC_ASSETS = new Set([...SHELL, ...__FOLEY_ASSETS__]);
+// Fonts outlive a release (#568): a new version of the app keeps every font file that did not change.
+// The build writes a hash of each file here, and a stored font is kept under that hash, so a replaced
+// file is fetched again by itself. Nobody has to rename it.
+const FONT_CACHE = "swipedeck-fonts";
+const FONT_HASHES = new Map("__FONT_HASHES__".split(" ").map((entry) => entry.split("=")));
+const fontKey = (path) => path + "?h=" + FONT_HASHES.get(path);
 
 async function cacheOfflinePage(cache) {
   const res = await fetch("/", { cache: "no-store" });
@@ -57,9 +63,42 @@ self.addEventListener("install", (event) => {
   })());
 });
 
+/** Stores a font under its hash. False when the bytes are not the ones this version was built with. */
+async function storeFont(fonts, path, res) {
+  if (res.status !== 200 || res.redirected) return false;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await res.clone().arrayBuffer()));
+  const hash = Array.from(digest.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+  if (hash !== FONT_HASHES.get(path)) return false;
+  await fonts.put(fontKey(path), res);
+  return true;
+}
+
+/** Drops fonts this version no longer uses, and takes over the ones an older version's cache holds. */
+async function settleFonts(oldCaches) {
+  const fonts = await caches.open(FONT_CACHE);
+  const wanted = new Set([...FONT_HASHES.keys()].map(fontKey));
+  const kept = new Set();
+  for (const req of await fonts.keys()) {
+    const url = new URL(req.url);
+    if (wanted.has(url.pathname + url.search)) kept.add(url.pathname);
+    else await fonts.delete(req);
+  }
+  for (const key of oldCaches) {
+    const old = await caches.open(key);
+    for (const req of await old.keys()) {
+      const path = new URL(req.url).pathname;
+      if (!FONT_HASHES.has(path) || kept.has(path)) continue;
+      const res = await old.match(req);
+      if (res && await storeFont(fonts, path, res)) kept.add(path);
+    }
+  }
+}
+
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const owned = (await caches.keys()).filter((k) => /^swipedeck-[a-f0-9]{10}$/.test(k) && k !== CACHE);
+    // A font that cannot be carried over (a full disk) is fetched again; the new version still starts.
+    await settleFonts(owned).catch(() => {});
     await Promise.all(owned.map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
@@ -86,6 +125,19 @@ async function staticAsset(req) {
   return res;
 }
 
+async function fontAsset(req, path) {
+  const fonts = await caches.open(FONT_CACHE).catch(() => null);
+  const hit = await fonts?.match(fontKey(path)).catch(() => null);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (!fonts || res.status !== 200 || await storeFont(fonts, path, res.clone()).catch(() => true)) return res;
+  // The browser's own cache still had the file from before it was replaced.
+  const fresh = await fetch(new Request(req, { cache: "reload" })).catch(() => null);
+  if (!fresh || fresh.status !== 200) return res;
+  await storeFont(fonts, path, fresh.clone()).catch(() => {});
+  return fresh;
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
@@ -101,6 +153,10 @@ self.addEventListener("fetch", (event) => {
   if (index) return;
   if (NETWORK_FIRST_PATHS.has(url.pathname)) {
     event.respondWith(networkFirst(req, req));
+    return;
+  }
+  if (!url.search && FONT_HASHES.has(url.pathname)) {
+    event.respondWith(fontAsset(req, url.pathname));
     return;
   }
   if (STATIC_ASSETS.has(url.pathname + url.search) || (!url.search && /^\/brand\/[\w-]+\.(woff2|webp)$/.test(url.pathname))) {

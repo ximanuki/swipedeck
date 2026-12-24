@@ -1,164 +1,170 @@
-// SWIPEDECK service worker (asset version bd29bb1cfa).
+// SWIPEDECK service worker (asset version c3cf702b74).
 // Store one version-matched, credential-free app shell. Requests for live
 // data, private media and unrelated pages must always go to their server.
-const CACHE = "swipedeck-bd29bb1cfa";
+const CACHE = "swipedeck-c3cf702b74";
 const SHELL = [
-  "/favicon.svg?v=bd29bb1cfa",
-  "/skin-init.js?v=bd29bb1cfa",
-  "/styles.css?v=bd29bb1cfa",
-  "/dist/app.js?v=bd29bb1cfa",
-  "/manifest.webmanifest?v=bd29bb1cfa",
-  "/icons/icon-192.png?v=bd29bb1cfa",
-  "/icons/icon-512.png?v=bd29bb1cfa",
-  "/icons/icon-maskable-192.png?v=bd29bb1cfa",
-  "/icons/icon-maskable-512.png?v=bd29bb1cfa",
-  "/icons/badge-96.png?v=bd29bb1cfa",
-  "/sfx/tick.mp3?v=bd29bb1cfa",
-  "/sfx/slam.mp3?v=bd29bb1cfa",
-  "/sfx/reject.mp3?v=bd29bb1cfa",
-  "/sfx/thud.mp3?v=bd29bb1cfa",
-  "/sfx/undo.mp3?v=bd29bb1cfa",
-  "/sfx/clear.mp3?v=bd29bb1cfa",
-  "/sfx/hold-loop.mp3?v=bd29bb1cfa",
-  "/sfx/sheet.mp3?v=bd29bb1cfa",
+  "/favicon.svg?v=c3cf702b74",
+  "/skin-init.js?v=c3cf702b74",
+  "/styles.css?v=c3cf702b74",
+  "/dist/app.js?v=c3cf702b74",
+  "/manifest.webmanifest?v=c3cf702b74",
+  "/icons/icon-192.png?v=c3cf702b74",
+  "/icons/icon-512.png?v=c3cf702b74",
+  "/icons/icon-maskable-192.png?v=c3cf702b74",
+  "/icons/icon-maskable-512.png?v=c3cf702b74",
+  "/icons/badge-96.png?v=c3cf702b74",
+  "/sfx/tick.mp3?v=c3cf702b74",
+  "/sfx/slam.mp3?v=c3cf702b74",
+  "/sfx/reject.mp3?v=c3cf702b74",
+  "/sfx/thud.mp3?v=c3cf702b74",
+  "/sfx/undo.mp3?v=c3cf702b74",
+  "/sfx/clear.mp3?v=c3cf702b74",
+  "/sfx/hold-loop.mp3?v=c3cf702b74",
+  "/sfx/sheet.mp3?v=c3cf702b74",
 ];
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/dist/app.js", "/styles.css", "/skin-init.js"]);
 const STATIC_ASSETS = new Set([...SHELL, ...[
-  "/foley/chord-clear.wav?v=bd29bb1cfa",
-  "/foley/chord-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/chord-reject.wav?v=bd29bb1cfa",
-  "/foley/chord-sheet.wav?v=bd29bb1cfa",
-  "/foley/chord-slam.wav?v=bd29bb1cfa",
-  "/foley/chord-thud.wav?v=bd29bb1cfa",
-  "/foley/chord-tick.wav?v=bd29bb1cfa",
-  "/foley/chord-undo.wav?v=bd29bb1cfa",
-  "/foley/keys-clear.wav?v=bd29bb1cfa",
-  "/foley/keys-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/keys-reject.wav?v=bd29bb1cfa",
-  "/foley/keys-sheet.wav?v=bd29bb1cfa",
-  "/foley/keys-slam.wav?v=bd29bb1cfa",
-  "/foley/keys-thud.wav?v=bd29bb1cfa",
-  "/foley/keys-tick.wav?v=bd29bb1cfa",
-  "/foley/keys-undo.wav?v=bd29bb1cfa",
-  "/foley/nocturne-clear.wav?v=bd29bb1cfa",
-  "/foley/nocturne-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/nocturne-reject.wav?v=bd29bb1cfa",
-  "/foley/nocturne-sheet.wav?v=bd29bb1cfa",
-  "/foley/nocturne-slam.wav?v=bd29bb1cfa",
-  "/foley/nocturne-thud.wav?v=bd29bb1cfa",
-  "/foley/nocturne-tick.wav?v=bd29bb1cfa",
-  "/foley/nocturne-undo.wav?v=bd29bb1cfa",
-  "/foley/pearl-clear.wav?v=bd29bb1cfa",
-  "/foley/pearl-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/pearl-reject.wav?v=bd29bb1cfa",
-  "/foley/pearl-sheet.wav?v=bd29bb1cfa",
-  "/foley/pearl-slam.wav?v=bd29bb1cfa",
-  "/foley/pearl-thud.wav?v=bd29bb1cfa",
-  "/foley/pearl-tick.wav?v=bd29bb1cfa",
-  "/foley/pearl-undo.wav?v=bd29bb1cfa",
-  "/foley/phase-clear.wav?v=bd29bb1cfa",
-  "/foley/phase-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/phase-reject.wav?v=bd29bb1cfa",
-  "/foley/phase-sheet.wav?v=bd29bb1cfa",
-  "/foley/phase-slam.wav?v=bd29bb1cfa",
-  "/foley/phase-thud.wav?v=bd29bb1cfa",
-  "/foley/phase-tick.wav?v=bd29bb1cfa",
-  "/foley/phase-undo.wav?v=bd29bb1cfa",
-  "/foley/pixel-clear.wav?v=bd29bb1cfa",
-  "/foley/pixel-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/pixel-reject.wav?v=bd29bb1cfa",
-  "/foley/pixel-sheet.wav?v=bd29bb1cfa",
-  "/foley/pixel-slam.wav?v=bd29bb1cfa",
-  "/foley/pixel-thud.wav?v=bd29bb1cfa",
-  "/foley/pixel-tick.wav?v=bd29bb1cfa",
-  "/foley/pixel-undo.wav?v=bd29bb1cfa",
-  "/foley/relay-clear.wav?v=bd29bb1cfa",
-  "/foley/relay-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/relay-reject.wav?v=bd29bb1cfa",
-  "/foley/relay-sheet.wav?v=bd29bb1cfa",
-  "/foley/relay-slam.wav?v=bd29bb1cfa",
-  "/foley/relay-thud.wav?v=bd29bb1cfa",
-  "/foley/relay-tick.wav?v=bd29bb1cfa",
-  "/foley/relay-undo.wav?v=bd29bb1cfa",
-  "/foley/snap-clear.wav?v=bd29bb1cfa",
-  "/foley/snap-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/snap-reject.wav?v=bd29bb1cfa",
-  "/foley/snap-sheet.wav?v=bd29bb1cfa",
-  "/foley/snap-slam.wav?v=bd29bb1cfa",
-  "/foley/snap-thud.wav?v=bd29bb1cfa",
-  "/foley/snap-tick.wav?v=bd29bb1cfa",
-  "/foley/snap-undo.wav?v=bd29bb1cfa",
-  "/foley/touch-clear.wav?v=bd29bb1cfa",
-  "/foley/touch-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/touch-reject.wav?v=bd29bb1cfa",
-  "/foley/touch-sheet.wav?v=bd29bb1cfa",
-  "/foley/touch-slam.wav?v=bd29bb1cfa",
-  "/foley/touch-thud.wav?v=bd29bb1cfa",
-  "/foley/touch-tick.wav?v=bd29bb1cfa",
-  "/foley/touch-undo.wav?v=bd29bb1cfa",
-  "/foley/velvet-clear.wav?v=bd29bb1cfa",
-  "/foley/velvet-hold-loop.wav?v=bd29bb1cfa",
-  "/foley/velvet-reject.wav?v=bd29bb1cfa",
-  "/foley/velvet-sheet.wav?v=bd29bb1cfa",
-  "/foley/velvet-slam.wav?v=bd29bb1cfa",
-  "/foley/velvet-thud.wav?v=bd29bb1cfa",
-  "/foley/velvet-tick.wav?v=bd29bb1cfa",
-  "/foley/velvet-undo.wav?v=bd29bb1cfa",
-  "/voice/mc-approved-alt.wav?v=bd29bb1cfa",
-  "/voice/mc-approved-en.wav?v=bd29bb1cfa",
-  "/voice/mc-approved.wav?v=bd29bb1cfa",
-  "/voice/mc-ask.wav?v=bd29bb1cfa",
-  "/voice/mc-back.wav?v=bd29bb1cfa",
-  "/voice/mc-cancelled.wav?v=bd29bb1cfa",
-  "/voice/mc-card.wav?v=bd29bb1cfa",
-  "/voice/mc-check.wav?v=bd29bb1cfa",
-  "/voice/mc-checking.wav?v=bd29bb1cfa",
-  "/voice/mc-delivered.wav?v=bd29bb1cfa",
-  "/voice/mc-double.wav?v=bd29bb1cfa",
-  "/voice/mc-got-it.wav?v=bd29bb1cfa",
-  "/voice/mc-next.wav?v=bd29bb1cfa",
-  "/voice/mc-note.wav?v=bd29bb1cfa",
-  "/voice/mc-pyun.wav?v=bd29bb1cfa",
-  "/voice/mc-quick.wav?v=bd29bb1cfa",
-  "/voice/mc-received.wav?v=bd29bb1cfa",
-  "/voice/mc-restored.wav?v=bd29bb1cfa",
-  "/voice/mc-send-it.wav?v=bd29bb1cfa",
-  "/voice/mc-sending-alt.wav?v=bd29bb1cfa",
-  "/voice/mc-sending.wav?v=bd29bb1cfa",
-  "/voice/mc-sent-en.wav?v=bd29bb1cfa",
-  "/voice/mc-sent.wav?v=bd29bb1cfa",
-  "/voice/mc-shupa.wav?v=bd29bb1cfa",
-  "/voice/mc-shushu.wav?v=bd29bb1cfa",
-  "/voice/mc-tell.wav?v=bd29bb1cfa",
-  "/voice/mc-twirl.wav?v=bd29bb1cfa",
-  "/voice/mc-undo-en.wav?v=bd29bb1cfa",
-  "/voice/mc-undo.wav?v=bd29bb1cfa",
-  "/voice/se-brass.wav?v=bd29bb1cfa",
-  "/voice/se-coins.wav?v=bd29bb1cfa",
-  "/voice/se-doubletake.wav?v=bd29bb1cfa",
-  "/voice/se-drip.wav?v=bd29bb1cfa",
-  "/voice/se-fly.wav?v=bd29bb1cfa",
-  "/voice/se-launch.wav?v=bd29bb1cfa",
-  "/voice/se-mail.wav?v=bd29bb1cfa",
-  "/voice/se-pencil.wav?v=bd29bb1cfa",
-  "/voice/se-pips.wav?v=bd29bb1cfa",
-  "/voice/se-pizz.wav?v=bd29bb1cfa",
-  "/voice/se-receipt.wav?v=bd29bb1cfa",
-  "/voice/se-register.wav?v=bd29bb1cfa",
-  "/voice/se-rewind.wav?v=bd29bb1cfa",
-  "/voice/se-roll.wav?v=bd29bb1cfa",
-  "/voice/se-scratch.wav?v=bd29bb1cfa",
-  "/voice/se-sling.wav?v=bd29bb1cfa",
-  "/voice/se-spring.wav?v=bd29bb1cfa",
-  "/voice/se-stamp.wav?v=bd29bb1cfa",
-  "/voice/se-type.wav?v=bd29bb1cfa"
+  "/foley/chord-clear.wav?v=c3cf702b74",
+  "/foley/chord-hold-loop.wav?v=c3cf702b74",
+  "/foley/chord-reject.wav?v=c3cf702b74",
+  "/foley/chord-sheet.wav?v=c3cf702b74",
+  "/foley/chord-slam.wav?v=c3cf702b74",
+  "/foley/chord-thud.wav?v=c3cf702b74",
+  "/foley/chord-tick.wav?v=c3cf702b74",
+  "/foley/chord-undo.wav?v=c3cf702b74",
+  "/foley/keys-clear.wav?v=c3cf702b74",
+  "/foley/keys-hold-loop.wav?v=c3cf702b74",
+  "/foley/keys-reject.wav?v=c3cf702b74",
+  "/foley/keys-sheet.wav?v=c3cf702b74",
+  "/foley/keys-slam.wav?v=c3cf702b74",
+  "/foley/keys-thud.wav?v=c3cf702b74",
+  "/foley/keys-tick.wav?v=c3cf702b74",
+  "/foley/keys-undo.wav?v=c3cf702b74",
+  "/foley/nocturne-clear.wav?v=c3cf702b74",
+  "/foley/nocturne-hold-loop.wav?v=c3cf702b74",
+  "/foley/nocturne-reject.wav?v=c3cf702b74",
+  "/foley/nocturne-sheet.wav?v=c3cf702b74",
+  "/foley/nocturne-slam.wav?v=c3cf702b74",
+  "/foley/nocturne-thud.wav?v=c3cf702b74",
+  "/foley/nocturne-tick.wav?v=c3cf702b74",
+  "/foley/nocturne-undo.wav?v=c3cf702b74",
+  "/foley/pearl-clear.wav?v=c3cf702b74",
+  "/foley/pearl-hold-loop.wav?v=c3cf702b74",
+  "/foley/pearl-reject.wav?v=c3cf702b74",
+  "/foley/pearl-sheet.wav?v=c3cf702b74",
+  "/foley/pearl-slam.wav?v=c3cf702b74",
+  "/foley/pearl-thud.wav?v=c3cf702b74",
+  "/foley/pearl-tick.wav?v=c3cf702b74",
+  "/foley/pearl-undo.wav?v=c3cf702b74",
+  "/foley/phase-clear.wav?v=c3cf702b74",
+  "/foley/phase-hold-loop.wav?v=c3cf702b74",
+  "/foley/phase-reject.wav?v=c3cf702b74",
+  "/foley/phase-sheet.wav?v=c3cf702b74",
+  "/foley/phase-slam.wav?v=c3cf702b74",
+  "/foley/phase-thud.wav?v=c3cf702b74",
+  "/foley/phase-tick.wav?v=c3cf702b74",
+  "/foley/phase-undo.wav?v=c3cf702b74",
+  "/foley/pixel-clear.wav?v=c3cf702b74",
+  "/foley/pixel-hold-loop.wav?v=c3cf702b74",
+  "/foley/pixel-reject.wav?v=c3cf702b74",
+  "/foley/pixel-sheet.wav?v=c3cf702b74",
+  "/foley/pixel-slam.wav?v=c3cf702b74",
+  "/foley/pixel-thud.wav?v=c3cf702b74",
+  "/foley/pixel-tick.wav?v=c3cf702b74",
+  "/foley/pixel-undo.wav?v=c3cf702b74",
+  "/foley/relay-clear.wav?v=c3cf702b74",
+  "/foley/relay-hold-loop.wav?v=c3cf702b74",
+  "/foley/relay-reject.wav?v=c3cf702b74",
+  "/foley/relay-sheet.wav?v=c3cf702b74",
+  "/foley/relay-slam.wav?v=c3cf702b74",
+  "/foley/relay-thud.wav?v=c3cf702b74",
+  "/foley/relay-tick.wav?v=c3cf702b74",
+  "/foley/relay-undo.wav?v=c3cf702b74",
+  "/foley/snap-clear.wav?v=c3cf702b74",
+  "/foley/snap-hold-loop.wav?v=c3cf702b74",
+  "/foley/snap-reject.wav?v=c3cf702b74",
+  "/foley/snap-sheet.wav?v=c3cf702b74",
+  "/foley/snap-slam.wav?v=c3cf702b74",
+  "/foley/snap-thud.wav?v=c3cf702b74",
+  "/foley/snap-tick.wav?v=c3cf702b74",
+  "/foley/snap-undo.wav?v=c3cf702b74",
+  "/foley/touch-clear.wav?v=c3cf702b74",
+  "/foley/touch-hold-loop.wav?v=c3cf702b74",
+  "/foley/touch-reject.wav?v=c3cf702b74",
+  "/foley/touch-sheet.wav?v=c3cf702b74",
+  "/foley/touch-slam.wav?v=c3cf702b74",
+  "/foley/touch-thud.wav?v=c3cf702b74",
+  "/foley/touch-tick.wav?v=c3cf702b74",
+  "/foley/touch-undo.wav?v=c3cf702b74",
+  "/foley/velvet-clear.wav?v=c3cf702b74",
+  "/foley/velvet-hold-loop.wav?v=c3cf702b74",
+  "/foley/velvet-reject.wav?v=c3cf702b74",
+  "/foley/velvet-sheet.wav?v=c3cf702b74",
+  "/foley/velvet-slam.wav?v=c3cf702b74",
+  "/foley/velvet-thud.wav?v=c3cf702b74",
+  "/foley/velvet-tick.wav?v=c3cf702b74",
+  "/foley/velvet-undo.wav?v=c3cf702b74",
+  "/voice/mc-approved-alt.wav?v=c3cf702b74",
+  "/voice/mc-approved-en.wav?v=c3cf702b74",
+  "/voice/mc-approved.wav?v=c3cf702b74",
+  "/voice/mc-ask.wav?v=c3cf702b74",
+  "/voice/mc-back.wav?v=c3cf702b74",
+  "/voice/mc-cancelled.wav?v=c3cf702b74",
+  "/voice/mc-card.wav?v=c3cf702b74",
+  "/voice/mc-check.wav?v=c3cf702b74",
+  "/voice/mc-checking.wav?v=c3cf702b74",
+  "/voice/mc-delivered.wav?v=c3cf702b74",
+  "/voice/mc-double.wav?v=c3cf702b74",
+  "/voice/mc-got-it.wav?v=c3cf702b74",
+  "/voice/mc-next.wav?v=c3cf702b74",
+  "/voice/mc-note.wav?v=c3cf702b74",
+  "/voice/mc-pyun.wav?v=c3cf702b74",
+  "/voice/mc-quick.wav?v=c3cf702b74",
+  "/voice/mc-received.wav?v=c3cf702b74",
+  "/voice/mc-restored.wav?v=c3cf702b74",
+  "/voice/mc-send-it.wav?v=c3cf702b74",
+  "/voice/mc-sending-alt.wav?v=c3cf702b74",
+  "/voice/mc-sending.wav?v=c3cf702b74",
+  "/voice/mc-sent-en.wav?v=c3cf702b74",
+  "/voice/mc-sent.wav?v=c3cf702b74",
+  "/voice/mc-shupa.wav?v=c3cf702b74",
+  "/voice/mc-shushu.wav?v=c3cf702b74",
+  "/voice/mc-tell.wav?v=c3cf702b74",
+  "/voice/mc-twirl.wav?v=c3cf702b74",
+  "/voice/mc-undo-en.wav?v=c3cf702b74",
+  "/voice/mc-undo.wav?v=c3cf702b74",
+  "/voice/se-brass.wav?v=c3cf702b74",
+  "/voice/se-coins.wav?v=c3cf702b74",
+  "/voice/se-doubletake.wav?v=c3cf702b74",
+  "/voice/se-drip.wav?v=c3cf702b74",
+  "/voice/se-fly.wav?v=c3cf702b74",
+  "/voice/se-launch.wav?v=c3cf702b74",
+  "/voice/se-mail.wav?v=c3cf702b74",
+  "/voice/se-pencil.wav?v=c3cf702b74",
+  "/voice/se-pips.wav?v=c3cf702b74",
+  "/voice/se-pizz.wav?v=c3cf702b74",
+  "/voice/se-receipt.wav?v=c3cf702b74",
+  "/voice/se-register.wav?v=c3cf702b74",
+  "/voice/se-rewind.wav?v=c3cf702b74",
+  "/voice/se-roll.wav?v=c3cf702b74",
+  "/voice/se-scratch.wav?v=c3cf702b74",
+  "/voice/se-sling.wav?v=c3cf702b74",
+  "/voice/se-spring.wav?v=c3cf702b74",
+  "/voice/se-stamp.wav?v=c3cf702b74",
+  "/voice/se-type.wav?v=c3cf702b74"
 ]]);
+// Fonts outlive a release (#568): a new version of the app keeps every font file that did not change.
+// The build writes a hash of each file here, and a stored font is kept under that hash, so a replaced
+// file is fetched again by itself. Nobody has to rename it.
+const FONT_CACHE = "swipedeck-fonts";
+const FONT_HASHES = new Map("/brand/barlow-semibold.woff2=a51ecc930e273db0 /brand/barlow.woff2=b8db6538ecd7a926 /brand/bloom.woff2=8a26b69a69be248e /brand/bold.woff2=cf08f07a4e5c0b83 /brand/book.woff2=b35ed3c207cf17f6 /brand/carbon.woff2=6d2ea105e36a685c /brand/daily.woff2=a54f078b97c7a5c7 /brand/dawn.woff2=86576521164ecb0a /brand/departure.woff2=5b4fed1daa90708a /brand/dot.woff2=a042e37d1a36798f /brand/genryu.woff2=26a5ead8bd9ec01a /brand/higure-light.woff2=3ac845adfc9091bf /brand/higure.woff2=e9f4b5865683bf54 /brand/inconsolata.woff2=d909d721eb94626e /brand/instrument.woff2=e5fc0b32e51b025c /brand/inter.woff2=7607354f1c7c3aff /brand/marine.woff2=b08563b85dc298ec /brand/mist.woff2=f62e20646c869008 /brand/mono.woff2=984efb07f9571264 /brand/neo-sans-jp-strong.woff2=07671636e2f89de7 /brand/neo-sans-jp.woff2=f8a227b17c654cd2 /brand/night.woff2=e69b9c195d37c659 /brand/pixel.woff2=f9fa801289f4b213 /brand/plus.woff2=184ef5decc3c1ba3 /brand/porcelain.woff2=f99186f91990a0fc /brand/round.woff2=0763e58add95a51d /brand/shippori.woff2=4130381ac78ebec3 /brand/sky.woff2=f79ff59a30d95bee /brand/stack.woff2=416b1433a2b2c2d5 /brand/terminal.woff2=18be452724bfdc23 /brand/zen.woff2=53bbfdd720c10a34".split(" ").map((entry) => entry.split("=")));
+const fontKey = (path) => path + "?h=" + FONT_HASHES.get(path);
 
 async function cacheOfflinePage(cache) {
   const res = await fetch("/", { cache: "no-store" });
   if (res.status !== 200 || !res.headers.get("content-type")?.includes("text/html")) throw Error("Missing shell");
   const html = await res.text();
-  if (!html.includes('src="/dist/app.js?v=bd29bb1cfa"')) throw Error("Version mismatch");
+  if (!html.includes('src="/dist/app.js?v=c3cf702b74"')) throw Error("Version mismatch");
   // Offline launch has no authority to submit. After reconnect the normal
   // CSRF challenge fetches a fresh token with a no-store GET.
   const body = html.replace(/<meta name="swipedeck-token"[^>]*>/gi, "");
@@ -186,9 +192,42 @@ self.addEventListener("install", (event) => {
   })());
 });
 
+/** Stores a font under its hash. False when the bytes are not the ones this version was built with. */
+async function storeFont(fonts, path, res) {
+  if (res.status !== 200 || res.redirected) return false;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await res.clone().arrayBuffer()));
+  const hash = Array.from(digest.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+  if (hash !== FONT_HASHES.get(path)) return false;
+  await fonts.put(fontKey(path), res);
+  return true;
+}
+
+/** Drops fonts this version no longer uses, and takes over the ones an older version's cache holds. */
+async function settleFonts(oldCaches) {
+  const fonts = await caches.open(FONT_CACHE);
+  const wanted = new Set([...FONT_HASHES.keys()].map(fontKey));
+  const kept = new Set();
+  for (const req of await fonts.keys()) {
+    const url = new URL(req.url);
+    if (wanted.has(url.pathname + url.search)) kept.add(url.pathname);
+    else await fonts.delete(req);
+  }
+  for (const key of oldCaches) {
+    const old = await caches.open(key);
+    for (const req of await old.keys()) {
+      const path = new URL(req.url).pathname;
+      if (!FONT_HASHES.has(path) || kept.has(path)) continue;
+      const res = await old.match(req);
+      if (res && await storeFont(fonts, path, res)) kept.add(path);
+    }
+  }
+}
+
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const owned = (await caches.keys()).filter((k) => /^swipedeck-[a-f0-9]{10}$/.test(k) && k !== CACHE);
+    // A font that cannot be carried over (a full disk) is fetched again; the new version still starts.
+    await settleFonts(owned).catch(() => {});
     await Promise.all(owned.map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
@@ -215,6 +254,19 @@ async function staticAsset(req) {
   return res;
 }
 
+async function fontAsset(req, path) {
+  const fonts = await caches.open(FONT_CACHE).catch(() => null);
+  const hit = await fonts?.match(fontKey(path)).catch(() => null);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (!fonts || res.status !== 200 || await storeFont(fonts, path, res.clone()).catch(() => true)) return res;
+  // The browser's own cache still had the file from before it was replaced.
+  const fresh = await fetch(new Request(req, { cache: "reload" })).catch(() => null);
+  if (!fresh || fresh.status !== 200) return res;
+  await storeFont(fonts, path, fresh.clone()).catch(() => {});
+  return fresh;
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
@@ -230,6 +282,10 @@ self.addEventListener("fetch", (event) => {
   if (index) return;
   if (NETWORK_FIRST_PATHS.has(url.pathname)) {
     event.respondWith(networkFirst(req, req));
+    return;
+  }
+  if (!url.search && FONT_HASHES.has(url.pathname)) {
+    event.respondWith(fontAsset(req, url.pathname));
     return;
   }
   if (STATIC_ASSETS.has(url.pathname + url.search) || (!url.search && /^\/brand\/[\w-]+\.(woff2|webp)$/.test(url.pathname))) {
@@ -377,7 +433,7 @@ function buildNotification(msg, language) {
   const isJa = typeof language === "string" && language.toLowerCase().startsWith("ja");
   const text = PUSH_TEXT[isJa ? "ja" : "en"];
   // Versioned like SHELL, so the cached copies are the ones the notification uses.
-  const base = { icon: "/icons/icon-192.png?v=bd29bb1cfa", badge: "/icons/badge-96.png?v=bd29bb1cfa", renotify: false };
+  const base = { icon: "/icons/icon-192.png?v=c3cf702b74", badge: "/icons/badge-96.png?v=c3cf702b74", renotify: false };
   if (!msg) return { title: "SwipeDeck", options: { ...base, body: text.fixed, tag: "swipedeck-inbox", data: {} } };
   if (msg.kind === "test") return { title: "SwipeDeck", options: { ...base, body: text.test, tag: "test", data: {} } };
   if (msg.kind === "card") {

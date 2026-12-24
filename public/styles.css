@@ -16448,10 +16448,27 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
   animation: unread-dot-retro var(--unread-retro-period) steps(2, end) infinite;
 }
 
+/* The retro ring is drawn on the wrap, next to the dot, not inside it (#568). A blinking ring inside a
+   blinking dot made the browser recompute styles 60 times a second for as long as a reply was unread. */
 html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+  content: none;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap::after {
+  content: "";
+  position: absolute;
+  /* The dot's box (61-dock-chat.css) grown by 1px on every side. */
+  top: -3px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 1.25px solid var(--unread-blink-ring);
   border-radius: 0;
   corner-shape: round;
-  animation: unread-dot-ring-retro var(--unread-retro-period) steps(2, end) infinite;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: unread-dot-ring-retro var(--unread-retro-period) step-end infinite;
 }
 
 /* -------------------------------------------------------------------------
@@ -16523,14 +16540,24 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
   }
 }
 
+/* The four frames the ring showed inside the dot: its own scale, and its own opacity times the dot's
+   (1, 0.7, 0.4, 0.7), which no longer dims it from outside. */
 @keyframes unread-dot-ring-retro {
   0% {
     transform: scale(1.35);
     opacity: var(--unread-blink-ring-opacity);
   }
+  25% {
+    transform: scale(1.4);
+    opacity: calc(var(--unread-blink-ring-opacity) * 0.35);
+  }
   50% {
     transform: scale(1.45);
     opacity: 0;
+  }
+  75%, 100% {
+    transform: scale(1.225);
+    opacity: 0.35;
   }
 }
 
@@ -16542,6 +16569,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
   .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
   .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
   .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap::after,
   .led[data-unread="true"] .led-unread-bubble {
     animation: none !important;
   }
@@ -16551,7 +16579,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
     opacity: 1 !important;
     transform: none !important;
   }
-  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+  .dock-btn.dock-chat[data-unread="true"] :is(.dock-chat-unread-dot, .dock-chat-ico-wrap)::after {
     opacity: 0 !important;
   }
 }
@@ -16559,6 +16587,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
 body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
 body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
 body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap::after,
 body[data-user-motion="off"] .led[data-unread="true"] .led-unread-bubble {
   animation: none !important;
 }
@@ -16570,7 +16599,7 @@ body[data-user-motion="off"] .led[data-unread="true"] .led-unread-bubble {
   transform: none !important;
 }
 
-body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] :is(.dock-chat-unread-dot, .dock-chat-ico-wrap)::after {
   opacity: 0 !important;
 }
 /* Agent replies only. The feed uses fit-content rows, including flex rows with attachments. */
