@@ -21463,8 +21463,23 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
     flex: 0 0 100%;
     padding-inline: 2px;
   }
-  .fs-title[data-names] { display: flex; }
   :is(.fs-pdf-page-wrap, .fs-text, .fs-audio-shell, .fs-compare-shell) { padding-top: calc(var(--fs-hud-top-h, 86px) + 4px); }
+}
+
+/* At any width a long name loses its middle. Of two, the shorter one is whole before the other gets more
+   than half, and an even share is left when both are long. */
+.fs-title[data-names] {
+  display: grid;
+  grid-template-columns: minmax(0, auto) max-content minmax(0, auto);
+  justify-content: start;
+}
+.fs-name {
+  display: flex;
+  min-width: 0;
+}
+/* Two names beside the buttons of a narrow window: they need the room of the badge that says "Compare". */
+@media (min-width: 600px) and (max-width: 679.98px) {
+  .fs-kind-badge:has(+ .fs-title[data-names="2"]) { display: none; }
 }
 
 /* 2. A save or share in progress: a light runs round the button's edge, the icon stays as it is.

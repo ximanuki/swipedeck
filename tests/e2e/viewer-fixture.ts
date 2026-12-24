@@ -45,7 +45,8 @@ function twoPagePdf(): string {
   return `${body}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
 }
 
-export function startViewerServer(publicDir = PUBLIC): { base: string; stop: () => void } {
+/** `names`: other files on the card, all of them the same picture. */
+export function startViewerServer(publicDir = PUBLIC, names: Record<string, string> = FILES): { base: string; stop: () => void } {
   const tmp = mkdtempSync(join(tmpdir(), "swipedeck-viewer-"));
   const sample = (key: string) => resolveSandboxMedia(key, PUBLIC)!.body;
   const bytes: Record<FileKey, string | Uint8Array> = {
@@ -59,9 +60,9 @@ export function startViewerServer(publicDir = PUBLIC): { base: string; stop: () 
     longEn: sample("specimen-contrast"),
     badPdf: "%PDF-1.4\nnothing in here\n%%EOF\n",
   };
-  const files = Object.entries(FILES).map(([key, name], i) => {
-    const path = join(tmp, `file-${i}.${name.split(".").at(-1)}`);
-    writeFileSync(path, bytes[key as FileKey]);
+  const files = Object.entries(names).map(([key, name], i) => {
+    const path = join(tmp, `file-${i}.${/\.(\w+)$/.exec(name)?.[1] ?? "png"}`);
+    writeFileSync(path, bytes[key as FileKey] ?? bytes.photo);
     return { path, name };
   });
   const text = "点検で撮った写真と資料です。";

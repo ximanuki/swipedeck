@@ -1589,15 +1589,16 @@ export class FullscreenController {
     this.scheduleLayoutRefresh();
   }
 
-  /** The file on screen (or the two compared). On a phone a long name loses its middle, never its extension. */
+  /** The file on screen (or the two compared). A long name loses its middle, never its extension. */
   private showNames(...names: string[]): void {
     this.els.title.dataset.names = String(names.length);
     this.els.title.replaceChildren(...names.flatMap((name, i) => {
-      if (!i) return fileNameNodes(name);
-      const between = document.createElement("span");
+      const [between, whole] = [document.createElement("span"), document.createElement("span")];
       between.className = "ct-keep";
       between.textContent = " ↔ ";
-      return [between, ...fileNameNodes(name)];
+      whole.className = "fs-name";
+      whole.append(...fileNameNodes(name));
+      return i ? [between, whole] : [whole];
     }));
   }
 

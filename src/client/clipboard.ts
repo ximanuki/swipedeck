@@ -78,9 +78,12 @@ const NAME_TAIL = 4;
 export function fileNameNodes(message: string, name = message): Node[] {
   const at = message.indexOf(name);
   if (at < 0) return [document.createTextNode(message)];
-  const dot = name.lastIndexOf(".");
+  const dot = name.search(/\.\w{1,12}$/);
   const stem = Array.from(dot > 0 ? name.slice(0, dot) : name);
-  const cut = stem.slice(0, Math.max(0, stem.length - NAME_TAIL)).join("").length;
+  let head = Math.max(0, stem.length - NAME_TAIL);
+  // A letter keeps its marks (a name from a Mac has them apart).
+  while (head > 0 && /^\p{M}/u.test(stem[head] ?? "")) head--;
+  const cut = stem.slice(0, head).join("").length;
   const part = (className: string, text: string) => {
     const el = document.createElement("span");
     el.className = className;

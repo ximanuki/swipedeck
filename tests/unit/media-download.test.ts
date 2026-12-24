@@ -697,6 +697,17 @@ describe("FullscreenController save & share actions", () => {
     for (let i = 0; i < 30; i++) await Promise.resolve();
   };
 
+  test("a file name keeps its last letters and its extension apart from the part that may be cut", async () => {
+    const { fileNameNodes } = await import("../../src/client/clipboard");
+    const parts = (name: string) => fileNameNodes(name).map((n) => n.textContent);
+    expect(parts("before-after.png")).toEqual(["", "before-a", "fter.png"]);
+    expect(parts("photo.jpg")).toEqual(["", "p", "hoto.jpg"]);
+    // A dot that begins no extension.
+    expect(parts("2. 撮り直した写真（確認済み）")).toEqual(["", "2. 撮り直した写真（確", "認済み）"]);
+    // A letter and its marks, apart as a Mac writes them, stay together.
+    expect(parts("研修ビデオ.png".normalize("NFD"))).toEqual(["", "研修", "ビデオ.png".normalize("NFD")]);
+  });
+
   test("buildSaveFilePickerOptions safely builds types for known MIMEs and omits types for unknown ones", () => {
     const png = mediaActions.buildSaveFilePickerOptions("設計図.png", "image/png; charset=binary");
     expect(png.suggestedName).toBe("設計図.png");
