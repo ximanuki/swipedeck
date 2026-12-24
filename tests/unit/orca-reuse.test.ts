@@ -1,0 +1,193 @@
+// One read of the fleet answers what a poll itself caused (#568), and never what the owner did or asked for.
+import { describe, expect, test } from "bun:test";
+import { createApp } from "../../src/server";
+import { DispatchError, FLEET_REUSE_MS, OrcaAdapter, type RunResult } from "../../src/server/orca-adapter";
+import { SSE_POLL_MS } from "../../src/server/events";
+
+const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+
+function fleet(opts: { refuseTwo?: boolean } = {}) {
+  const w = {
+    now: 1_000_000, calls: [] as string[], fail: "" as string, slow: null as Promise<void> | null,
+    items: new Map<number, { bot: string; status: string; event: string }>([[11, { bot: "Atlas", status: "needs-you", event: "e11" }], [12, { bot: "Birch", status: "needs-you", event: "e12" }], [21, { bot: "Atlas", status: "in-progress", event: "e21" }]]),
+  };
+  const row = (n: number) => { const i = w.items.get(n)!; return { number: n, title: `Item ${n}`, status: i.status, owner: { name: i.bot }, lastEventId: i.event, ...(i.status === "needs-you" ? { question: { eventId: i.event, text: "どちら？" } } : {}) }; };
+  const runner = async (args: string[]): Promise<RunResult> => {
+    const line = args.join(" ");
+    w.calls.push(line);
+    // What Orca answers is settled when it is asked; a slow answer arrives later, already out of date.
+    const answer = ((): RunResult => {
+      if (w.fail && line.includes(w.fail)) return { code: 1, stdout: "", stderr: "orca down" };
+      if (line.startsWith("bot list")) return ok({ bots: ["Atlas", "Birch"].map((name) => ({ id: name, name })) });
+      if (line.startsWith("bot item list")) {
+        const wanted = args[args.indexOf("--status") + 1]!.split(",");
+        if (opts.refuseTwo && wanted.length > 1) return { code: 1, stdout: "", stderr: "unknown status" };
+        const mine = [...w.items].filter(([, i]) => i.bot === args[args.indexOf("--bot") + 1]);
+        return ok({ items: mine.filter(([, i]) => wanted.includes(i.status)).map(([n]) => row(n)), counts: { needs_you: mine.filter(([, i]) => i.status === "needs-you").length, in_progress: mine.filter(([, i]) => i.status === "in-progress").length } });
+      }
+      if (line.startsWith("bot item show")) return ok({ item: row(Number(args[3])), events: [] });
+      if (line.startsWith("worktree ps")) return ok({ worktrees: [] });
+      return ok({ items: [] });
+    })();
+    if (w.slow && line.startsWith("bot item list")) await w.slow;
+    return answer;
+  };
+  const adapter = new OrcaAdapter(runner, () => null, { now: () => w.now, from: "t" });
+  const count = async (job: () => Promise<unknown>) => { const n = w.calls.length; await job(); return w.calls.length - n; };
+  const ids = async (o?: { reuse?: boolean }) => (await adapter.fetchQueue(o)).cards.map((c) => c.itemNumber);
+  const answer = (n: number) => adapter.dispatchDecision({ cardId: `orca:${w.items.get(n)!.bot}:${n}`, botName: w.items.get(n)!.bot, itemNumber: n, mode: "live", confirmLive: true, direction: "right" } as Parameters<OrcaAdapter["dispatchDecision"]>[0], "live");
+  return { w, runner, adapter, count, ids, answer };
+}
+
+describe("one call for needs-you and in-progress", () => {
+  test("both states of a bot come from one list, in the poll and in the queue", async () => {
+    const f = fleet();
+    await f.adapter.fingerprint();
+    expect(f.w.calls).toEqual(["bot list --json", "bot item list --bot Atlas --status needs-you,in-progress --json", "bot item list --bot Birch --status needs-you,in-progress --json", "worktree ps --json"]);
+    const q = await f.adapter.fetchQueue();
+    expect(q.cards.map((c) => c.itemNumber)).toEqual([11, 12]);
+    expect(q.bots.map((b) => [b.name, b.needsYou, b.inProgress])).toEqual([["Atlas", 1, 1], ["Birch", 1, 0]]);
+    expect(await f.adapter.fetchActiveWork()).toEqual([{ bot: "Atlas", itemNumber: 21, title: "Item 21", status: "in_progress" }]);
+    expect(f.w.calls.filter((c) => c.endsWith("--status in-progress --json"))).toEqual([]);
+  });
+
+  test("an Orca that refuses two states at once is asked for each; one that is down reports the same error", async () => {
+    const f = fleet({ refuseTwo: true });
+    const q = await f.adapter.fetchQueue();
+    expect([q.cards.length, q.errors, q.bots[0]!.inProgress]).toEqual([2, [], 1]);
+    f.w.calls.length = 0;
+    await f.adapter.fetchQueue();
+    expect(f.w.calls.filter((c) => c.includes("needs-you,in-progress"))).toEqual([]);
+    const down = fleet();
+    down.w.fail = "--bot Birch";
+    expect((await down.adapter.fetchQueue()).errors).toEqual(["Birch: orca bot item list exited 1: orca down"]);
+  });
+
+  test("work that starts or stops still changes the poll's fingerprint", async () => {
+    const f = fleet();
+    const before = await f.adapter.fingerprint();
+    f.w.items.get(21)!.status = "done";
+    expect(await f.adapter.fingerprint()).not.toBe(before);
+  });
+});
+
+describe("requests a poll caused share its read", () => {
+  test("a refetch only opens the cards, and a second screen or a summary asks nothing more", async () => {
+    const f = fleet();
+    await f.adapter.fingerprint();
+    // The two cards, and the workers of the one busy bot.
+    expect(await f.count(() => f.ids({ reuse: true }))).toBe(3);
+    expect(await f.count(async () => { expect(await f.ids({ reuse: true })).toEqual([11, 12]); })).toBe(0);
+    expect(await f.count(() => f.adapter.fetchActiveWork())).toBe(0);
+    // Two screens at the same moment read once.
+    await f.adapter.fingerprint();
+    expect(await f.count(() => Promise.all([f.ids({ reuse: true }), f.ids({ reuse: true })]))).toBe(3);
+  });
+
+  test("a refresh by hand always asks Orca, and its news reaches the next shared request", async () => {
+    const f = fleet();
+    await f.adapter.fingerprint();
+    await f.ids({ reuse: true });
+    f.w.items.set(13, { bot: "Atlas", status: "needs-you", event: "e13" });
+    expect(await f.ids()).toEqual([11, 13, 12]);
+    expect(await f.ids({ reuse: true })).toEqual([11, 13, 12]);
+  });
+
+  test("a read is reused for half a poll at most, never without a poll, and never past a newer poll", async () => {
+    expect(FLEET_REUSE_MS * 2).toBeLessThanOrEqual(SSE_POLL_MS);
+    const f = fleet();
+    f.w.items.delete(12);
+    await f.ids();
+    f.w.items.set(12, { bot: "Birch", status: "needs-you", event: "e12" });
+    expect(await f.ids({ reuse: true })).toEqual([11, 12]);
+    await f.adapter.fingerprint();
+    f.w.items.delete(12);
+    f.w.now += FLEET_REUSE_MS;
+    expect(await f.ids({ reuse: true })).toEqual([11]);
+    // The queue read before a poll lacks what the poll announces.
+    f.w.items.set(12, { bot: "Birch", status: "needs-you", event: "e12" });
+    await f.adapter.fingerprint();
+    expect(await f.ids({ reuse: true })).toEqual([11, 12]);
+    // A background poll does not read everything a page shows.
+    await f.adapter.fingerprint({ light: true });
+    f.w.items.delete(12);
+    expect(await f.ids({ reuse: true })).toEqual([11]);
+  });
+
+  test("a read with a failed bot is not shared: the next request tries again", async () => {
+    const f = fleet();
+    f.w.fail = "--bot Birch";
+    await f.adapter.fingerprint();
+    expect((await f.adapter.fetchQueue({ reuse: true })).errors).toHaveLength(1);
+    f.w.fail = "";
+    expect(await f.ids({ reuse: true })).toEqual([11, 12]);
+    f.w.fail = "item show 12";
+    await f.adapter.fingerprint();
+    expect((await f.adapter.fetchQueue({ reuse: true })).errors).toHaveLength(1);
+    f.w.fail = "";
+    expect((await f.adapter.fetchQueue({ reuse: true })).errors).toEqual([]);
+  });
+});
+
+describe("an answer from here is never undone by an older read", () => {
+  test("the answered card is gone at once and the next request reads Orca", async () => {
+    const f = fleet();
+    await f.adapter.fingerprint();
+    await f.ids({ reuse: true });
+    await f.answer(11);
+    f.w.calls.length = 0;
+    expect(await f.ids({ reuse: true })).toEqual([12]);
+    expect(f.w.calls[0]).toBe("bot list --json");
+  });
+
+  test("a poll or a queue read that began before the answer answers nobody after it", async () => {
+    for (const kind of ["poll", "queue"] as const) {
+      const f = fleet();
+      await f.adapter.fingerprint();
+      await f.ids({ reuse: true });
+      let go = () => {};
+      f.w.slow = new Promise<void>((resolve) => { go = resolve; });
+      const old = kind === "poll" ? f.adapter.fingerprint() : f.adapter.fetchQueue();
+      await Bun.sleep(1);
+      f.w.slow = null;
+      await f.answer(11);
+      // The bot takes the item up, then asks something new under it: only a new read can know that.
+      f.w.items.set(11, { bot: "Atlas", status: "needs-you", event: "e11-next" });
+      f.w.items.set(14, { bot: "Birch", status: "needs-you", event: "e14" });
+      go();
+      await old;
+      const q = await f.adapter.fetchQueue({ reuse: true });
+      expect([kind, q.cards.map((c) => c.eventId)]).toEqual([kind, ["e11-next", "e12", "e14"]]);
+    }
+  });
+
+  test("a send that fails or stays unknown also ends the reuse", async () => {
+    const f = fleet();
+    await f.adapter.fingerprint();
+    await f.ids({ reuse: true });
+    f.w.fail = "orchestration send";
+    await expect(f.answer(11)).rejects.toBeInstanceOf(DispatchError);
+    expect(await f.count(() => f.ids({ reuse: true }))).toBeGreaterThan(4);
+  });
+});
+
+test("over HTTP: only `reuse=1` and the summary share a poll; the owner's actions end it", async () => {
+  const f = fleet();
+  const app = createApp({
+    demoMode: false, liveEnabled: true, demoShareEnabled: false, providers: "orca", publicUrl: null, lexiconPath: null,
+    historyStorePath: null, inboxStorePath: null, adapterOptions: { from: "t", now: () => f.w.now }, runner: f.runner, log: () => {},
+  });
+  const call = (path: string, init: RequestInit = {}) => app.fetch(new Request("http://127.0.0.1" + path, { ...init, headers: { host: "127.0.0.1", origin: "http://127.0.0.1", "x-swipedeck-token": app.token, "content-type": "application/json" } }));
+  try {
+    await app.adapter.fingerprint();
+    await call("/api/queue?mode=live&reuse=1");
+    expect(await f.count(() => call("/api/summary"))).toBe(0);
+    expect(await f.count(() => call("/api/queue?mode=live&reuse=1"))).toBe(0);
+    expect(await f.count(() => call("/api/queue?mode=live"))).toBeGreaterThan(4);
+    await app.adapter.fingerprint();
+    await call("/api/question-gate", { method: "PUT", body: JSON.stringify({ enabled: false }) });
+    expect(await f.count(() => call("/api/summary"))).toBeGreaterThan(4);
+  } finally {
+    app.chatUnread.dispose();
+  }
+});

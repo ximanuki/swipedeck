@@ -125,6 +125,8 @@ import { enrichRailBots, RAIL_AVATAR_ID_RE, RAIL_AVATAR_MAX_BYTES, RAIL_PREFS_MA
 export const VERSION = "0.1.0";
 /** JSON request bodies are tiny; 64 KiB leaves room for a long comment in UTF-8. */
 export const MAX_BODY_BYTES = 64 * 1024;
+/** What the owner does here that can change the cards: nothing read before it may be shown after it. */
+const CHANGES_QUEUE: ReadonlySet<string> = new Set(["/api/decide", "/api/clarify", "/api/comment", "/api/question-gate"]);
 const TOKEN_PLACEHOLDER = "__SWIPEDECK_TOKEN__";
 
 /** One-line, length-capped log value: control characters (\r \n \t …) are stripped. */
@@ -1355,11 +1357,11 @@ export function createApp(opts: AppOptions = {}): App {
     return new Response(res.png, { status: 200, headers });
   }
 
-  async function queue(backend: RunMode): Promise<Response> {
+  async function queue(backend: RunMode, reuse: boolean): Promise<Response> {
     const mode: RunMode = "live";
     if (backend === "live" && !liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDECK_LIVE=0)");
     // 502 only when a source failed and no other source has a card (ProviderRegistry.fetchQueue).
-    const q = await providerRegistry.fetchQueue("/api/queue");
+    const q = await providerRegistry.fetchQueue("/api/queue", { reuse });
     await backfillFromTerms(
       backend,
       q.cards.flatMap((c) => c.layers.terms),
@@ -2135,7 +2137,9 @@ export function createApp(opts: AppOptions = {}): App {
         log(`[test-card] #${ask.itemNumber}`);
         return json({ ok: true, ask, cardId: ask.cardId }, 201);
       }
-      if (method === "GET" && path === "/api/queue") return queue(backendParam(url));
+      // `reuse=1`: the page's own refetch after a poll's `queue_changed`. Anything else (a refresh by
+      // hand above all) is read from Orca now.
+      if (method === "GET" && path === "/api/queue") return queue(backendParam(url), url.searchParams.get("reuse") === "1");
       if (method === "GET" && path === "/api/summary") {
         const rawMode = url.searchParams.get("mode");
         if (rawMode !== null && rawMode !== "live" && rawMode !== "demo") {
@@ -2147,7 +2151,7 @@ export function createApp(opts: AppOptions = {}): App {
         let cards;
         let complete = false;
         try {
-          const q = await providerRegistry.fetchQueue("/api/summary");
+          const q = await providerRegistry.fetchQueue("/api/summary", { reuse: true });
           cards = q.cards;
           complete = q.errors.length === 0;
         } catch {
@@ -2447,6 +2451,9 @@ export function createApp(opts: AppOptions = {}): App {
       }
       log(`[error] ${(e as Error).stack ?? e}`);
       return fail(500, "internal", "internal error");
+    } finally {
+      // Also after an inbox answer: its action may have changed an Orca item.
+      if (req.method !== "GET" && CHANGES_QUEUE.has(reqPath)) adapter.forgetReads();
     }
   }
 
