@@ -8,6 +8,8 @@
 //   O5  a failed write: no close() without abort(), only the new empty file is removed
 //   O6  a long file name keeps one line and its extension; a failure looks like one
 //   O7  the notice is not hidden behind a dialog that was opened meanwhile
+//   O8  no result for minutes: the button stays busy and asks for nothing more, also when the file is
+//       opened again; it comes back after ten minutes
 // Every context runs against its own page; nothing here waits on a real picker.
 // SWIPEDECK_REPORT=1 lists every case instead of stopping at the first one (used on the old build).
 
@@ -376,10 +378,53 @@ add("O7 開いたダイアログの上に出る", async (browser) => {
   }
 });
 
+// ---- O8 ---------------------------------------------------------------------------------------
+for (const [host, kind] of [["android", "save"], ["android", "share"], ["browser", "save"]] as const)
+  add(`O8 ${host} ${kind} 結果が来ないあいだは処理中のまま`, async (browser) => {
+    const { ctx, page, errors } = await open(browser, host);
+    try {
+      if (host === "browser") await holdDownload(page);
+      const button = page.locator(kind === "save" ? SAVE : SHARE);
+      const asked = () => page.evaluate(() => window.__m.calls.length + window.__m.picks);
+      const tapAgain = async (when: string) => {
+        assert.equal(await button.getAttribute("aria-busy"), "true", `busy ${when}`);
+        // Both ways round the disabled button: a scripted click, and a real finger on the spot.
+        await button.evaluate((b) => (b as HTMLButtonElement).click());
+        const box = (await button.boundingBox())!;
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+        assert.equal(await asked(), 1, `one request ${when}`);
+      };
+      await openViewer(page);
+      await page.clock.install();
+      await button.click();
+      await page.waitForFunction(() => window.__m.calls.length + window.__m.picks === 1);
+      await page.clock.fastForward(16_000);
+      await tapAgain("after 16 s");
+      await closeViewer(page);
+      await page.clock.fastForward(60_000);
+      await openViewer(page);
+      await tapAgain("when opened again");
+      await page.clock.fastForward(8 * 60_000);
+      await tapAgain("after 9 min");
+      await page.clock.fastForward(60_000);
+      assert.equal(await button.getAttribute("aria-busy"), null, "free after 10 min");
+      assert.equal(await page.evaluate(() => window.__m.notices.length), 0, "that is no result");
+      if (host === "android") {
+        await reply(page, kind === "save" ? "saved" : "shared", kind === "save" ? "保存先.png" : "");
+        await page.waitForFunction(() => window.__m.notices.length === 1);
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+const only = new RegExp(process.env.SWIPEDECK_ONLY || ".");
+const chosen = cases.filter(([name]) => only.test(name));
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
 const failed: string[] = [];
 try {
-  const queue = [...cases];
+  const queue = [...chosen];
   await Promise.all(Array.from({ length: 5 }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [name, run] = next;
@@ -397,5 +442,5 @@ try {
   void server.stop(true);
   rmSync(tmp, { recursive: true, force: true });
 }
-console.log(`media-outcome: ${cases.length - failed.length} / ${cases.length} passed`);
+console.log(`media-outcome: ${chosen.length - failed.length} / ${chosen.length} passed`);
 process.exit(failed.length && !REPORT ? 1 : 0);

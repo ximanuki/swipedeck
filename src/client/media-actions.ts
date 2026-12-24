@@ -129,13 +129,13 @@ export function androidFailReason(code: string): MediaFailReason {
 }
 
 /**
- * How long the save / share button stays busy while nothing is heard, counted only while the page is
- * on screen: no answer from the Android app, or no more bytes from the server in a browser. This is not
- * a time limit for the action: the folder picker may stay open for minutes, and the result is still
- * announced. It only keeps the button from staying dead when an answer never comes (app v0.6.0 dropped
- * some requests). Longer than the app's 10 s connect timeout.
+ * A save / share button stays busy until the result is here: a second request beside the first one would
+ * open a second picker or save the file twice. Only when nothing at all is heard for this long (no answer
+ * from the Android app, no more bytes from the server in a browser) does the button come back, so that an
+ * answer that never comes (app v0.6.0 dropped some requests) does not leave it dead for good. Counted
+ * while the page is on screen; a result that comes later is still announced.
  */
-export const BUSY_RELEASE_MS = 15_000;
+export const BUSY_RELEASE_MS = 10 * 60_000;
 
 /** Calls `fn` once after `ms` of uninterrupted visibility. Returns a function that stops waiting. */
 export function afterVisible(ms: number, fn: () => void): () => void {
