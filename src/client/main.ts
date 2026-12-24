@@ -126,6 +126,8 @@ let loading = false;
 let queueFailure = "";
 let awaitingBot = 0;
 let refreshAfterLoad = false;
+/** The list now on its way may be the poll's, read a few seconds ago (`reuse=1`). */
+let loadingPolled = false;
 let summaryMode: "live" | "demo" = "live";
 let hasInbox = false;
 let activeWork: SummaryActiveWork[] = [];
@@ -2025,7 +2027,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 const liveSync = createLiveSync({
-  onRefresh: () => { if (!hiddenRest.putOff("cards")) void load({ background: true }); },
+  onRefresh: (polled) => { if (!hiddenRest.putOff("cards")) void load({ background: true, polled }); },
   onStatus: updateLiveConnectionStatus,
   isLoaded: () => loaded,
   onHealth: (health) => {
@@ -2206,17 +2208,23 @@ if (document.visibilityState === "visible") startLivenessTicker();
 // ---------------------------------------------------------------------------
 // Load: first fetch initializes the deck; later refreshes diff-merge (DeckState.sync)
 // ---------------------------------------------------------------------------
-/** Fetches the LIVE queue. A failure shows an error banner; there is no offline fallback deck. */
-async function load(opts: { background?: boolean } = {}): Promise<void> {
+/**
+ * Fetches the LIVE queue. A failure shows an error banner; there is no offline fallback deck.
+ * `polled`: only the server's poll asked for it, so the lists that poll has just read will do.
+ */
+async function load(opts: { background?: boolean; polled?: boolean } = {}): Promise<void> {
   if (loading) {
     // If the owner taps during an automatic fetch, join that request.
     if (!opts.background) {
       refreshBtn.disabled = true;
       refreshBtn.setAttribute("aria-busy", "true");
-    } else refreshAfterLoad = true;
+    }
+    // A refresh by hand shows what is true now: a poll's list is older than the tap, so read once more.
+    if (opts.background || loadingPolled) refreshAfterLoad = true;
     return;
   }
   loading = true;
+  loadingPolled = !!opts.polled;
   const deepLinkLoad = deepLinks.loadStarted();
   const background = !!opts.background && loaded;
   if (!background) {
@@ -2232,7 +2240,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
   try {
     const read = sentGuard.beginRead();
     const queueAsOf = Date.now();
-    const data = await fetchQueue();
+    const data = await fetchQueue({ reuse: loadingPolled });
     queueFailure = "";
     const previous = state.current();
     const priorView = previous ? JSON.stringify([previous, state.filteredPosition()]) : "";

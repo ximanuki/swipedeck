@@ -52,7 +52,7 @@ describe("hidden pages that may rest (#568)", () => {
   test("every live event of the page goes through the rest, and coming back always reads the list", () => {
     const main = readFileSync(join(import.meta.dir, "../../src/client/main.ts"), "utf8");
     const live = main.slice(main.indexOf("createLiveSync({"), main.indexOf("onRenotifyEvent:"));
-    expect(live).toContain('onRefresh: () => { if (!hiddenRest.putOff("cards")) void load({ background: true }); }');
+    expect(live).toContain('onRefresh: (polled) => { if (!hiddenRest.putOff("cards")) void load({ background: true, polled }); }');
     expect(live).toContain('if (!hiddenRest.putOff("chats")) void chatUnread.refresh({ sync: false });');
     const visible = main.slice(main.indexOf("  onVisible: () => {"), main.indexOf("  onHidden: () => {"));
     expect(visible).toContain("void load({ background: true })");

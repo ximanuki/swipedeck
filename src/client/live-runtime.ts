@@ -55,8 +55,15 @@ export interface LiveSyncController {
   schedule(delay?: number): void;
 }
 
+/** News from the server's own look at Orca, which has just read the lists this page is about to ask for. */
+function fromPoll(ev: { type: string; data?: unknown }): boolean {
+  const data = ev.data as { source?: unknown; reason?: unknown } | null | undefined;
+  return ev.type === "queue_changed" && data?.source === "orca" && data.reason === "poll";
+}
+
 export function createLiveSync(opts: {
-  onRefresh: () => void;
+  /** `polled`: nothing but polls asked for this refresh, so the poll's own read may answer it. */
+  onRefresh: (polled: boolean) => void;
   onStatus: (status: "connected" | "connecting" | "offline") => void;
   isLoaded: () => boolean;
   onHealth?: (health: HealthResponse) => void;
@@ -68,6 +75,8 @@ export function createLiveSync(opts: {
   onAssetVersion?: (version: unknown) => void;
 }): LiveSyncController {
   let refreshTimer: number | null = null;
+  /** Of the refresh that is waiting: whether every request for it so far came from a poll. */
+  let polledOnly = false;
   let automaticRefreshAllowed = false;
   let healthRetry: number | undefined;
   let healthAttempt = 0;
@@ -92,14 +101,16 @@ export function createLiveSync(opts: {
     }
   };
 
-  const schedule = (delay = 350): void => {
+  const plan = (delay: number, polled: boolean): void => {
     if (!automaticRefreshAllowed) return;
+    polledOnly = polled && (refreshTimer === null || polledOnly);
     if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     refreshTimer = window.setTimeout(() => {
       refreshTimer = null;
-      opts.onRefresh();
+      opts.onRefresh(polledOnly);
     }, delay);
   };
+  const schedule = (delay = 350): void => plan(delay, false);
 
   const liveEvents = new LiveEventClient({
     onEvent: (ev) => {
@@ -121,7 +132,7 @@ export function createLiveSync(opts: {
         opts.onSummaryEvent?.();
       }
       if (ev.type === "queue_changed" || ev.type === "ask_created" || ev.type === "ask_resolved") {
-        if (automaticRefreshAllowed) schedule();
+        plan(350, fromPoll(ev));
         opts.onSummaryEvent?.();
       }
     },
