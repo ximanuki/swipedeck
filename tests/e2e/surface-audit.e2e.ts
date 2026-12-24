@@ -1,7 +1,9 @@
-// #542: counts every breach of three rules in the settings sheet and the fullscreen viewer, in all of their
+// #542: counts every breach of four rules in the settings sheet and the fullscreen viewer, in all of their
 // states: closed and with everything opened; each kind of file, comparing two, and writing a comment.
 //   RING    the keyboard's focus ring is seen all the way round, corners included (compared by pixels:
 //           the same place with and without the focus)
+//   TAB     Tab never stops on what cannot be seen or pressed (1px, transparent); a field laid unseen over
+//           its visible label counts as that label, whose ring is then looked at
 //   CORNER  8-Bit and Terminal have no rounded corner on anything that is painted
 //   TAP     on a touch device every control answers a 44×44 px press, and no two of them share a place
 // 360, 375, 412, 768 and 1024 px and a phone on its side by touch, 1440 px by mouse, on Standard light / dark, 8-Bit and Terminal;
@@ -30,7 +32,7 @@ const executablePath = [
 ].find((c): c is string => !!c && existsSync(c));
 if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
 
-type Rule = "RING" | "CORNER" | "TAP";
+type Rule = "RING" | "TAB" | "CORNER" | "TAP";
 interface Breach { rule: Rule; what: string; detail: string }
 
 // ---- what runs in the page --------------------------------------------------------------------
@@ -41,10 +43,11 @@ function install(): void {
     return `${e.id ? `#${e.id}` : `.${(e.getAttribute("class") || e.tagName).split(" ")[0]}`}「${text}」`;
   };
   const shown = (e: Element) => e.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && e.getClientRects().length > 0;
-  const controls = (root: Element) => [...root.querySelectorAll<HTMLElement>(CONTROLS)].filter((e) => {
-    const r = e.getBoundingClientRect();
-    return shown(e) && getComputedStyle(e).pointerEvents !== "none" && r.width > 1 && r.height > 1;
-  });
+  const seen = (e: Element | null): boolean => {
+    const r = e?.getBoundingClientRect();
+    return !!e && !!r && shown(e) && getComputedStyle(e).pointerEvents !== "none" && r.width > 1 && r.height > 1;
+  };
+  const controls = (root: Element) => [...root.querySelectorAll<HTMLElement>(CONTROLS)].filter(seen);
   const frames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 
   /** The place that answers a press: the control itself and what its ::before / ::after add around it. */
@@ -92,17 +95,31 @@ function install(): void {
 
   const audit = {
     /** Marks the controls that take the keyboard, and returns their names. Those seen before are left out. */
-    focusables(root: string, seen: string[]): string[] {
+    focusables(root: string, done: string[]): string[] {
       const names: string[] = [];
       document.querySelectorAll("[data-audit-n]").forEach((e) => e.removeAttribute("data-audit-n"));
-      for (const e of controls(document.querySelector(root)!)) {
+      for (const e of document.querySelector(root)!.querySelectorAll<HTMLElement>(CONTROLS)) {
+        if (!seen(e) && !seen(e.closest("label"))) continue;
         if (e.tabIndex < 0 || (e as HTMLButtonElement).disabled) continue;
         const name = nameOf(e);
-        if (seen.includes(name)) continue;
+        if (done.includes(name)) continue;
         e.dataset.auditN = String(names.length);
         names.push(name);
       }
       return names;
+    },
+    /** Where Tab stops with nothing to be seen there. */
+    async lost(root: string): Promise<string[]> {
+      const out: string[] = [];
+      for (const e of document.querySelector(root)!.querySelectorAll<HTMLElement>("*")) {
+        if (!(e.tabIndex >= 0) || seen(e) || seen(e.closest("label"))) continue;
+        e.focus({ preventScroll: true });
+        if (document.activeElement !== e) continue;
+        const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+        out.push(`${nameOf(e)} ${Math.round(r.width)}×${Math.round(r.height)}・不透明度 ${c.opacity}・pointer-events ${c.pointerEvents}`);
+        await audit.blur();
+      }
+      return out;
     },
     async focus(n: number) {
       const e = document.querySelector<HTMLElement>(`[data-audit-n="${n}"]`)!;
@@ -172,7 +189,8 @@ function install(): void {
 declare global {
   interface Window {
     __audit: {
-      focusables(root: string, seen: string[]): string[];
+      focusables(root: string, done: string[]): string[];
+      lost(root: string): Promise<string[]>;
       focus(n: number): Promise<{ x: number; y: number; w: number; h: number; vw: number; vh: number; radius: string }>;
       blur(): Promise<void>;
       corners(root: string): string[];
@@ -221,7 +239,7 @@ async function ringGaps(page: Page, n: number): Promise<{ gaps: string[]; radius
 }
 
 interface Look { id: string; query: string; square: boolean; touch: boolean }
-/** Applies the three rules to one state of a surface. `seen`: controls whose ring was already looked at. */
+/** Applies the four rules to one state of a surface. `seen`: controls whose ring was already looked at. */
 async function audit(page: Page, root: string, state: string, look: Look, seen: string[], out: Breach[]): Promise<number> {
   const names = await page.evaluate(([r, s]) => window.__audit.focusables(r as string, s as string[]), [root, seen] as const);
   for (const [n, name] of names.entries()) {
@@ -230,6 +248,7 @@ async function audit(page: Page, root: string, state: string, look: Look, seen: 
     if (look.square && /[1-9]/.test(radius)) out.push({ rule: "CORNER", what: `${state} ${name}`, detail: `フォーカス中 ${radius}` });
   }
   seen.push(...names);
+  for (const c of await page.evaluate((r) => window.__audit.lost(r), root)) out.push({ rule: "TAB", what: `${state} ${c}`, detail: "" });
   if (look.square) for (const c of await page.evaluate((r) => window.__audit.corners(r), root)) out.push({ rule: "CORNER", what: `${state} ${c}`, detail: "" });
   if (look.touch) for (const c of await page.evaluate((r) => window.__audit.taps(r), root)) out.push({ rule: "TAP", what: `${state} ${c}`, detail: "" });
   return names.length;
@@ -322,7 +341,7 @@ const cases = SIZES.flatMap(([width, height, touch]) =>
 const only = new RegExp(process.env.SWIPEDECK_ONLY || ".");
 const chosen = cases.filter((c) => only.test(c.name));
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
-const totals: Record<Rule, number> = { RING: 0, CORNER: 0, TAP: 0 };
+const totals: Record<Rule, number> = { RING: 0, TAB: 0, CORNER: 0, TAP: 0 };
 const broken: string[] = [];
 let looked = 0;
 try {
@@ -360,5 +379,5 @@ try {
   void demo.server.stop(true);
   live.stop();
 }
-console.log(`surface-audit: ${chosen.length - broken.length} / ${chosen.length} 通り合格、枠を見た物 ${looked}、枠 ${totals.RING}・角 ${totals.CORNER}・押せる範囲 ${totals.TAP} 件`);
+console.log(`surface-audit: ${chosen.length - broken.length} / ${chosen.length} 通り合格、枠を見た物 ${looked}、枠 ${totals.RING}・見えない所に Tab ${totals.TAB}・角 ${totals.CORNER}・押せる範囲 ${totals.TAP} 件`);
 process.exit(broken.length && !REPORT ? 1 : 0);
