@@ -39,6 +39,11 @@ export interface ClarifyOutcome {
   card: Card | null;
 }
 
+/** `reuse`: a poll caused this request, so a polled source may answer it from what that poll just read. */
+export interface QueueOptions {
+  reuse?: boolean;
+}
+
 export interface QueueProvider {
   id: ProviderId;
   name: string;
@@ -55,7 +60,7 @@ export interface QueueProvider {
   ownsHistory?: boolean;
   /** Whether a card id belongs to this provider (decide / clarify / comment routing). */
   ownsCard(cardId: string): boolean;
-  fetchQueue(): Promise<ProviderQueue>;
+  fetchQueue(opts?: QueueOptions): Promise<ProviderQueue>;
   fetchBots?(): Promise<{ bots: BotStatus[]; errors?: string[] }>;
   decide(payload: DecisionPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<DispatchResult> | DispatchResult;
   clarify(payload: ClarifyPayload): Promise<ClarifyOutcome> | ClarifyOutcome;

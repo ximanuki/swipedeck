@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright-core";
+import { bothLists } from "../fixtures/both-lists";
 import { startServer } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
 
@@ -24,7 +25,7 @@ const { app, server } = startServer({
   historyStorePath: null, inboxStorePath: null, inboxToken: randomUUID() + randomUUID(),
   lexiconPath: null, mediaPolicy: { roots: [], denied: [] },
   botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
-  runner: async args => {
+  runner: bothLists(async args => {
     if (args[0] === "bot" && args[1] === "chats") return response({ chats: [] });
     // The rail shows a solid arc only while the bot itself is working.
     if (args[0] === "worktree" && args[1] === "ps") {
@@ -46,7 +47,7 @@ const { app, server } = startServer({
     }
     unexpected++;
     throw new Error("The activity test never sends to an agent");
-  },
+  }),
 });
 try {
   app.inbox!.create({

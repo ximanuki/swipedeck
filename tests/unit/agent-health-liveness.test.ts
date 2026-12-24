@@ -490,8 +490,9 @@ describe("Orca activity in Agent Chat (#519)", () => {
           case "worktree ps": return ok({ worktrees: working ? [true, false].map((botHome) =>
             ({ bot: "Studio", botHome, agents: [{ state: "working" }] })) : [] });
           case "bot item":
-            if (args.includes("in-progress")) {
-              itemReads++;
+            if (args.join(" ").includes("in-progress")) {
+              // Asked for on its own: every queue read and poll already brings these items along.
+              if (args.includes("in-progress")) itemReads++;
               await Bun.sleep(5);
               if (itemOnly) return ok({ items: [{ number: 202, title: "Check", status: "in-progress", updatedAt: now }] });
             }
@@ -526,7 +527,7 @@ describe("Orca activity in Agent Chat (#519)", () => {
       expect(await status()).toMatchObject({ lastActiveAt: recent + 60_000, liveness: "active", selfWorking: false, workerCount: 0 });
       expect((await call<InboxHealthResponse>("/api/inbox/health")).agents[0]).toMatchObject({ lastActiveAt: stale, liveness: "idle" });
       expect(chatReads).toBe(1);
-      expect(itemReads).toBe(1);
+      expect(itemReads).toBe(0);
       const inactive = await app.adapter.fingerprint();
       itemOnly = true;
       clock += 13_000;
@@ -536,7 +537,7 @@ describe("Orca activity in Agent Chat (#519)", () => {
       expect(summary.activeWork[0]?.itemNumber).toBe(202);
       expect(await status("/api/bots")).toMatchObject(active);
       expect(await app.adapter.fingerprint()).not.toBe(inactive);
-      expect(itemReads).toBe(2);
+      expect(itemReads).toBe(0);
       itemOnly = false;
       clock += 13_000;
       expect(await app.adapter.fingerprint()).toBe(inactive);

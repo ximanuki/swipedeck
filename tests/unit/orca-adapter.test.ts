@@ -153,7 +153,7 @@ describe("OrcaAdapter.fetchQueue", () => {
     const a = new OrcaAdapter(fakeRunner(calls), register);
     const { bots, cards } = await a.fetchQueue();
     expect(calls[0]).toEqual(["bot", "list", "--json"]);
-    expect(calls).toContainEqual(["bot", "item", "list", "--bot", "ReleaseBot", "--status", "needs-you", "--json"]);
+    expect(calls).toContainEqual(["bot", "item", "list", "--bot", "ReleaseBot", "--status", "needs-you,in-progress", "--json"]);
     expect(calls).toContainEqual(["bot", "item", "show", "89", "--json"]);
     // Invalid bot names are never passed to the CLI.
     expect(calls.flat()).not.toContain("bad;name");
@@ -469,7 +469,7 @@ describe("nextCursor pagination", () => {
       return { code: 2, stdout: "", stderr: "unexpected" };
     }, register);
     const { bots, cards } = await a.fetchQueue();
-    expect(calls).toContainEqual(["bot", "item", "list", "--bot", "ReleaseBot", "--status", "needs-you", "--cursor", "k1", "--json"]);
+    expect(calls).toContainEqual(["bot", "item", "list", "--bot", "ReleaseBot", "--status", "needs-you,in-progress", "--cursor", "k1", "--json"]);
     expect(calls.filter((c) => c.includes("--cursor"))).toHaveLength(1);
     expect(cards.map((c) => c.itemNumber)).toEqual([1, 2, 3]);
     expect(bots[0]!.needsYou).toBe(3);
@@ -899,7 +899,7 @@ describe("Round 19: Unicode / Japanese bot names", () => {
     const { bots, cards, errors } = await a.fetchQueue();
     expect(errors).toEqual([]);
     expect(bots.map((b) => b.name)).toEqual(["経理くん"]);
-    expect(calls).toContainEqual(["bot", "item", "list", "--bot", "経理くん", "--status", "needs-you", "--json"]);
+    expect(calls).toContainEqual(["bot", "item", "list", "--bot", "経理くん", "--status", "needs-you,in-progress", "--json"]);
     expect(calls.flat()).not.toContain("--evil");
     expect(calls.flat()).not.toContain("../up");
     expect(cards).toHaveLength(1);

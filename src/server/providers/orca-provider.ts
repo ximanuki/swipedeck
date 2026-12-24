@@ -4,7 +4,7 @@
 import type { ResolvedChatAttachment } from "../chat-attachments";
 import type { OrcaAdapter } from "../orca-adapter";
 import type { BotStatus, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult } from "../../shared/types";
-import type { ClarifyOutcome, FingerprintOptions, ProviderQueue, QueueProvider } from "./types";
+import type { ClarifyOutcome, FingerprintOptions, ProviderQueue, QueueOptions, QueueProvider } from "./types";
 
 export const ORCA_CARD_PREFIX = "orca:";
 
@@ -29,8 +29,8 @@ export class OrcaProvider implements QueueProvider {
     return this.adapter.awaitingBot;
   }
 
-  fetchQueue(): Promise<ProviderQueue> {
-    return this.adapter.fetchQueue();
+  fetchQueue(opts?: QueueOptions): Promise<ProviderQueue> {
+    return this.adapter.fetchQueue(opts);
   }
 
   async fetchBots(): Promise<{ bots: BotStatus[] }> {

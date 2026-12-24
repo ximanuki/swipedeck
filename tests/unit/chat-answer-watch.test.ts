@@ -184,7 +184,7 @@ function start(dir: string, fake: Orca, clock: { now: number }) {
       }
       if (cmd === "bot item") {
         if (args[2] === "list") {
-          const wanted = args.includes("needs-you");
+          const wanted = args.join(" ").includes("needs-you");
           return ok({ items: wanted ? Object.values(ITEM).map(rawItem) : [], counts: {} });
         }
         return ok({ item: rawItem(Number(args[3])), events: [] });

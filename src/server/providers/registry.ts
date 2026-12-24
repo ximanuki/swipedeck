@@ -26,7 +26,7 @@ import { REQUEST_ID_RE } from "../../shared/types";
 import type { ActionKind, BotStatus, Card, ClarifyPayload, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, HistoryRecord, MediaAsset, OutcomeResponse } from "../../shared/types";
 import { OutcomeStore } from "../outcome-store";
 import { readExpectedTarget, verifyTarget } from "../target-guard";
-import type { ClarifyOutcome, FingerprintOptions, ProviderChangeEvent, ProviderQueue, QueueProvider } from "./types";
+import type { ClarifyOutcome, FingerprintOptions, ProviderChangeEvent, ProviderQueue, QueueOptions, QueueProvider } from "./types";
 
 /** Summary of a decision for the history: the chosen labels (and the note). */
 export function decisionSummary(card: Card | null, p: DecisionPayload): string {
@@ -153,11 +153,11 @@ export class ProviderRegistry {
 
   // ---- queue / bots --------------------------------------------------------
 
-  async fetchQueue(route = "/api/queue"): Promise<Required<ProviderQueue>> {
+  async fetchQueue(route = "/api/queue", opts?: QueueOptions): Promise<Required<ProviderQueue>> {
     const results = await Promise.all(
       this.active.map(async (p) => {
         try {
-          return { p, ok: true as const, q: await p.fetchQueue() };
+          return { p, ok: true as const, q: await p.fetchQueue(opts) };
         } catch (e) {
           return { p, ok: false as const, msg: (e as Error).message.slice(0, 300) };
         }
