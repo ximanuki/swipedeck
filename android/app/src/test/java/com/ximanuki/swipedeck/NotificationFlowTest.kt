@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -157,17 +159,40 @@ class NotificationFlowTest {
         assertNull(shown())
     }
 
+    private val stored get() = app.getSharedPreferences("swipedeck_notification_prefs", Context.MODE_PRIVATE)
+
     @Test
-    fun theFirstCheckAfterAnUpdateShowsOneNotification() {
-        // v0.6.0 left the first five ids.
-        NotificationPrefsStore(app).saveNotifiedCardIds(waiting(5).toSet())
+    fun theFirstCheckAfterAnUpdateShowsNoNotification() {
+        // v0.6.0 left the first five ids and nothing about what they cover.
+        stored.edit().putStringSet("notified_card_ids", waiting(5).toSet()).commit()
         cards = waiting(30)
-        check()
-        assertEquals(1, manager.activeNotifications.size)
-        assertEquals("確認待ち 30 件", shown()!!.title())
-        manager.cancelAll()
-        check()
+        repeat(2) { check() }
         assertNull(shown())
+        assertEquals(waiting(30).toSet(), NotificationPrefsStore(app).getNotifiedCardIds())
+
+        cards = waiting(31)
+        check()
+        assertEquals("確認待ち 31 件", shown()!!.title())
+        assertTrue(shown()!!.text(), "Card c31" in shown()!!.text())
+    }
+
+    @Test
+    fun whatTheIdsCoverIsStoredWithThemEvenWhenOnlyThatChanged() {
+        val prefs = NotificationPrefsStore(app)
+        var writes = 0
+        val counter = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "notified_ids_cover_all") writes++ }
+        stored.registerOnSharedPreferenceChangeListener(counter)
+
+        prefs.saveNotifiedCardIds(setOf("a"), coverAll = false)
+        prefs.saveNotifiedCardIds(setOf("a"), coverAll = true)
+        assertTrue(NotificationPrefsStore(app).notifiedIdsCoverAll())
+        val afterChange = writes
+        prefs.saveNotifiedCardIds(setOf("a"), coverAll = true)
+        assertEquals("the same again is not written", afterChange, writes)
+
+        prefs.clearNotifiedCardIds()
+        assertEquals(emptySet<String>(), prefs.getNotifiedCardIds())
+        assertEquals(false, prefs.notifiedIdsCoverAll())
     }
 
     @Test
