@@ -30,7 +30,11 @@ export const icons = {
   sound: Volume2, adjust: SlidersHorizontal, refresh: RefreshCw, list: List, search: Search, close: X, plus: Plus, lock: LockKeyhole, page: FileText,
   history: History, help: CircleHelp, book: BookOpen, back: Undo2, done: Layers,
   down: ChevronDown, chevronRight: ChevronRight, check: Check, box: Box, pen: PenTool, code: Terminal, cloud: Cloud, notes: NotebookPen, layers: Layers3,
-  compass: Compass, mic: Mic, scale: Scale,
+  mic: Mic,
+  // 分からん: one picture per reason, named clarify_<id in src/shared/clarify-reasons.ts>.
+  clarify_term: BookOpen, clarify_visual: Images, clarify_dense: AlignLeft, clarify_access: Link,
+  clarify_consequence: Scale, clarify_verify: Search, clarify_discuss: MessageCircle,
+  clarify_remix: Split, clarify_reframe: Compass,
   reply: Reply, copy: Copy, textSelect: TextCursor, link: Link, home: Home, archive: Archive, pin: Pin, pinOff: PinOff, trash: Trash2, download: Download,
 } as const;
 

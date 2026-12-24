@@ -618,7 +618,8 @@ describe("chat report step (compact directive)", () => {
 
   for (const [name, build] of kinds) {
     test(`${name}: compact directive includes set command, chat report, and no-reply instruction once`, () => {
-      const lines = build("orca").split("\n").filter((l) => l.includes(CHAT_AND_NO_REPLY));
+      const chat = name === "分からん (discuss)" ? CHAT_AND_NO_REPLY.replace("チャット1〜3行報告", "チャットで考えを返す") : CHAT_AND_NO_REPLY;
+      const lines = build("orca").split("\n").filter((l) => l.includes(chat));
       expect(lines).toHaveLength(1);
       expect(lines[0]!).toContain("`orca bot item show 89`→`orca bot item set 89 --expected-version <V> --status in-progress");
     });

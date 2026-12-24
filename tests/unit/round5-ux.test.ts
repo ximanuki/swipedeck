@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Card } from "../../src/shared/types";
+import { clarifyRow } from "../../src/shared/clarify-reasons";
 import { GenericInbox } from "../../src/server/inbox";
 import type { DrawerEls, DrawerSubmit } from "../../src/client/voice-drawer";
 import { installMiniDom, MiniEvent, type InstalledDom } from "./helpers/mini-dom";
@@ -209,8 +210,16 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     note.dispatchEvent(keyEvent({ key: "Enter", metaKey: true }) as unknown as Event);
     expect(sent.length).toBe(0);
 
+    // One reason brings its own example for the note; without it the usual one comes back.
+    const remix = reasons.querySelector<HTMLButtonElement>('[data-testid="clarify-reason-remix"]')!;
+    const usual = note.placeholder;
+    for (const want of [clarifyRow("remix").ja.noteExample!, usual]) {
+      remix.dispatchEvent(new MiniEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);
+      expect(note.placeholder).toBe(want);
+    }
+
     // Pick a reason -> IME composing and repeat blocked, then Meta+Enter sends cleanly
-    const reasonBtn = reasons.querySelector<HTMLButtonElement>('[data-testid="clarify-reason-context"]')!;
+    const reasonBtn = reasons.querySelector<HTMLButtonElement>('[data-testid="clarify-reason-reframe"]')!;
     reasonBtn.dispatchEvent(new MiniEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);
     note.dispatchEvent(keyEvent({ key: "Enter", metaKey: true, isComposing: true }) as unknown as Event);
     note.dispatchEvent(keyEvent({ key: "Enter", ctrlKey: true, keyCode: 229 }) as unknown as Event);

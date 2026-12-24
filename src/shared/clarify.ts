@@ -1,6 +1,6 @@
 // "分からん" (clarify) and lexicon helpers shared by server and client. Pure: no DOM, no Node.
 
-import { CLARIFY_REASON_IDS, clarifyRow } from "./clarify-reasons";
+import { CLARIFY_KNOWN_IDS, clarifyRow } from "./clarify-reasons";
 import { allChoices, CLARIFY_REASONS, type Card, type ClarifyLang, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle, type LexiconEntry, type Term } from "./types";
 
 /** How to show it: the name, and the sentence added to the "visual" step. */
@@ -38,7 +38,7 @@ const isOldReason = (id: ClarifyReasonId): id is ClarifyReason => (CLARIFY_REASO
  * refuse it without one.
  */
 export function legacyReason(reasons: readonly ClarifyReasonId[], hasWordsOrNote: boolean): ClarifyReason {
-  const usable = CLARIFY_REASON_IDS.filter((id) => reasons.includes(id) && (id !== "term" || hasWordsOrNote));
+  const usable = CLARIFY_KNOWN_IDS.filter((id) => reasons.includes(id) && (id !== "term" || hasWordsOrNote));
   const old = usable.find(isOldReason);
   if (old) return old;
   return usable[0] ? clarifyRow(usable[0]).legacy : "term";
@@ -79,6 +79,31 @@ export function clarifySteps(r: ClarifyDetail): string[] {
     if (id !== "visual") return step;
     return step + (lang === "en" ? " " : "") + CLARIFY_VISUAL_TEXT[lang][r.visualStyle ?? "auto"].step;
   });
+}
+
+type ReasonsOnly = { reason: string; reasons?: readonly string[] };
+const wantsChat = (r: ReasonsOnly) => (r.reasons?.length ? r.reasons : [r.reason]).map((id) => !!clarifyRow(id as ClarifyReasonId)?.chatFirst);
+
+/** True when the agent should reply in chat before it sends the card again. */
+export const chatFirst = (r: ReasonsOnly): boolean => wantsChat(r).includes(true);
+
+/** True when a reply in chat is all that was asked for. */
+export const chatOnly = (r: ReasonsOnly): boolean => !wantsChat(r).includes(false);
+
+/** The sentence above the steps; "" when the one step already says everything. */
+export function clarifyLead(r: ClarifyDetail): string {
+  const en = r.lang === "en";
+  if (clarifyReasons(r).every((id) => clarifyRow(id).oldOnly)) return "";
+  if (chatOnly(r)) return en ? "First, reply in chat with what you think." : "まずチャットで考えを返してください。";
+  if (chatFirst(r)) return en ? "First, reply in chat with what you think; then fix it as follows and ask again." : "まずチャットで考えを返し、次のとおり直して、問いを出し直してください。";
+  return en ? "Please fix it as follows and ask again." : "次のとおり直して、問いを出し直してください。";
+}
+
+/** `request` for agents that read fields instead of the message: the steps, led by "reply in chat first" when that applies. */
+export function clarifyRequestText(r: ClarifyDetail): string {
+  const steps = clarifySteps(r);
+  const lines = steps.length > 1 ? steps.map((step, i) => `${i + 1}. ${step}`) : steps;
+  return (chatFirst(r) ? [clarifyLead(r), ...lines] : lines).join("\n");
 }
 
 /** Max length of one lexicon word / its note. */

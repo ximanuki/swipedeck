@@ -4,7 +4,7 @@
 
 import { bindBackdropDismiss } from "../backdrop";
 import type { Card, ClarifyPayload, ClarifyReasonId, ClarifyVisualStyle } from "../../shared/types";
-import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_TABLE, clarifyRow } from "../../shared/clarify-reasons";
+import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow, type ClarifyPickId } from "../../shared/clarify-reasons";
 import { CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../../shared/types";
 import { cleanWord, legacyReason, sameWord, shortTitle, termCandidates } from "../../shared/clarify";
 import { setSheetAvatar } from "../avatars";
@@ -237,9 +237,11 @@ function fitKeyboard(): void {
 function trackKeyboard(on: boolean): void {
   const vp = window.visualViewport;
   for (const target of [vp, window]) target?.removeEventListener("resize", fitKeyboard);
+  window.removeEventListener("resize", placePanels);
   vp?.removeEventListener("scroll", fitKeyboard);
   if (!on) return;
   for (const target of [vp, window]) target?.addEventListener("resize", fitKeyboard);
+  window.addEventListener("resize", placePanels);
   vp?.addEventListener("scroll", fitKeyboard);
   fitKeyboard();
 }
@@ -260,23 +262,23 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLEle
   return node;
 };
 
-function reasonButton(r: (typeof CLARIFY_TABLE)[number]): HTMLButtonElement {
+function reasonButton(id: ClarifyPickId): HTMLButtonElement {
   const b = el("button", "reason");
   b.type = "button";
   b.setAttribute("role", "checkbox");
-  b.setAttribute("data-testid", `clarify-reason-${r.id}`);
-  b.dataset.reason = r.id;
+  b.setAttribute("data-testid", `clarify-reason-${id}`);
+  b.dataset.reason = id;
   const copy = el("span", "reason-copy");
   copy.append(document.createElement("b"));
-  if (r.id === "term") copy.append(el("small", "reason-tag"));
+  if (id === "term") copy.append(el("small", "reason-tag"));
   const dot = el("span", "reason-dot");
   dot.setAttribute("aria-hidden", "true");
   dot.append(icon("check"));
-  b.append(icon(r.icon), copy, dot);
+  b.append(icon(`clarify_${id}`), copy, dot);
   return b;
 }
 
-/** Lays out the table: a heading per group, two reasons to a row unless one is `wide`. */
+/** A heading and its buttons per group, in table order. Columns and sizes are the stylesheet's business. */
 function buildReasons(): void {
   for (const g of CLARIFY_GROUPS) {
     const group = el("section", "cl-group");
@@ -287,22 +289,8 @@ function buildReasons(): void {
     group.setAttribute("aria-labelledby", heading.id);
     const head = el("header", "cl-group-head");
     head.append(heading, document.createElement("small"));
-    group.append(head);
-    let row: HTMLElement | null = null;
-    for (const r of CLARIFY_TABLE) {
-      if (r.group !== g.id) continue;
-      if (!row || "wide" in r || row.children.length === 2) group.append((row = el("div", "cl-row")));
-      row.append(reasonButton(r));
-      if ("wide" in r) row = null;
-    }
+    group.append(head, ...CLARIFY_ROWS.filter((r) => r.group === g.id).map((r) => reasonButton(r.id)));
     $("clarifyReasons").append(group);
-  }
-  // What a reason opens sits right under its row: the words first, then how to show it.
-  for (const [id, panel] of [["visual", $("visualPick")], ["term", $("termPick")]] as const) {
-    const button = $("clarifyReasons").querySelector(`[data-reason="${id}"]`)!;
-    const row = button.parentElement!;
-    row.parentElement!.insertBefore(panel, row.nextSibling);
-    panel.dataset.under = row.children.length < 2 ? "row" : button === row.children[0] ? "start" : "end";
   }
   for (const v of CLARIFY_VISUAL_STYLES) {
     const c = el("button", "chip");
@@ -312,6 +300,35 @@ function buildReasons(): void {
     c.dataset.visual = v;
     $("visualChips").append(c);
   }
+}
+
+/**
+ * Puts what a reason opens right under the line its button is on, however many buttons the stylesheet gives a
+ * line: the words first, then how to show it. Needs the sheet on screen; again only when the lines may have changed.
+ */
+function placePanels(): void {
+  const panels = [["visual", $("visualPick")], ["term", $("termPick")]] as const;
+  const open = panels.map(([, panel]) => !panel.hidden);
+  const focused = document.activeElement as HTMLElement | null;
+  for (const [, panel] of panels) panel.hidden = true;
+  const buttons = [...$("clarifyReasons").querySelectorAll<HTMLElement>("[data-reason]")];
+  const spots = panels.map(([id]) => {
+    const own = buttons.find((b) => b.dataset.reason === id)!;
+    const at = own.getBoundingClientRect();
+    const line = buttons.filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.top < at.bottom && r.bottom > at.top;
+    });
+    return { last: line.at(-1) ?? own, alone: line.length < 2, center: at.left + at.width / 2 };
+  });
+  for (const [i, [, panel]] of panels.entries()) {
+    const { last, alone, center } = spots[i]!;
+    last.parentElement!.insertBefore(panel, last.nextSibling);
+    panel.hidden = !open[i];
+    panel.dataset.under = alone ? "whole" : "part";
+    panel.style.setProperty("--clarify-from", `${center - $("clarifyReasons").getBoundingClientRect().left}px`);
+  }
+  if (focused && focused !== document.activeElement) focused.focus({ preventScroll: true });
 }
 
 /** What the bot will be told, in a few words per reason. */
@@ -352,6 +369,16 @@ function renderTermChips(): void {
   for (const c of chips.querySelectorAll<HTMLElement>("[data-word]")) c.setAttribute("aria-pressed", String(clarifyPicked.has(c.dataset.word!)));
 }
 
+/** A title that needs two lines breaks where the table says, not where the width happens to end. */
+function setTitle(b: HTMLElement, title: string, firstLine?: string): void {
+  if (!firstLine) return void (b.textContent = title);
+  b.replaceChildren(...[firstLine, title.slice(firstLine.length)].map((text) => {
+    const part = el("span", "reason-part");
+    part.textContent = text;
+    return part;
+  }));
+}
+
 function renderClarify(): void {
   const show = isShow();
   const ids = picked();
@@ -365,8 +392,10 @@ function renderClarify(): void {
   for (const b of $("clarifyReasons").querySelectorAll<HTMLElement>("[data-reason]")) {
     const id = b.dataset.reason as ClarifyReasonId;
     b.setAttribute("aria-checked", String(clarifyReasons.has(id)));
-    b.querySelector("b")!.textContent = titleOf(id);
+    setTitle(b.querySelector("b")!, titleOf(id), show ? undefined : clarifyRow(id)[lang].firstLine);
     if (id === "term") b.querySelector("small")!.textContent = t("clarify.wordsTag");
+    // Spelled out, so a title on two lines is still read as one.
+    b.setAttribute("aria-label", id === "term" ? `${titleOf(id)} (${t("clarify.wordsTag")})` : titleOf(id));
   }
   const count = $("clarifyCount");
   count.hidden = !ids.length;
@@ -382,6 +411,7 @@ function renderClarify(): void {
     c.textContent = t(`clarify.visual.${c.dataset.visual}.name`);
   }
 
+  noteField().placeholder = ids.map((id) => clarifyRow(id)[lang].noteExample).find(Boolean) ?? t("clarify.notePlaceholder");
   $("termPick").hidden = !clarifyReasons.has("term");
   renderTermChips();
   const termOnly = ids.length === 1 && ids[0] === "term";
@@ -447,6 +477,7 @@ function presentClarify(d: ClarifyDeps, backdrop: HTMLElement): void {
   showSheet(backdrop);
   // The note's height and the row's fade can only be measured once the sheet is on screen.
   renderClarify();
+  placePanels();
   renderClarifyQuickChips();
   $("clarifyQuickChips").scrollLeft = 0;
   trackKeyboard(true);
@@ -604,6 +635,7 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     if (!clarifySnap) return;
     renderClarifyTarget();
     renderClarify();
+    if (!clarifyBackdrop?.hidden) placePanels();
   });
   document.addEventListener("swipedeck:custom-chips", () => {
     if (clarifyBackdrop && !clarifyBackdrop.hidden) renderClarifyQuickChips();

@@ -35,7 +35,7 @@ import {
 } from "./card-core";
 import { isValidBotName } from "../shared/bot-name";
 import { mergeBotWorkers } from "../shared/rail-motion";
-import { clarifySteps, reasonTitles } from "../shared/clarify";
+import { clarifyRequestText, reasonTitles } from "../shared/clarify";
 import { fromErabo } from "./erabo";
 import { GATE_RULES, type GateRule } from "../shared/question-gate";
 import type { EraboBrief } from "../shared/types";
@@ -2001,14 +2001,13 @@ export class GenericInbox {
     const msg = formatClarifyMessage(card, request, { audience: "agent" });
     const snapshot = buildClarifySnapshot(card, p, request);
     const { reason, reasons, visualStyle, lang, unknownTerms } = request;
-    const steps = clarifySteps(request);
     const action = escalate(card, "escalated_clarify");
     this.settle(rec, {
       status: "clarify",
       summary: msg.body.trim(),
       clarify: {
         reason, reasons, ...(visualStyle ? { visualStyle } : {}), lang, reasonText: reasonTitles(request),
-        request: steps.length > 1 ? steps.map((step, i) => `${i + 1}. ${step}`).join("\n") : steps[0]!,
+        request: clarifyRequestText(request),
         unknownTerms, note: request.note || null,
       },
       note: request.note || null,

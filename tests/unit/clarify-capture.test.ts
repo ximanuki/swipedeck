@@ -303,7 +303,7 @@ test("events with and without `reasons` are read together, and ?reason= matches 
   const list = async (reason: string) => ((await (await request(app, `${endpoint}?reason=${reason}`)).json()) as { events: unknown[] }).events;
   expect(await list("dense")).toEqual([dense, shown]);
   expect(await list("context")).toEqual([dense, before]);
-  expect(await list("split")).toEqual([]);
+  expect(await list("remix")).toEqual([]);
 });
 
 test("Orca and MCP share opt-in gate, validated CLI and term-note rule", async () => {

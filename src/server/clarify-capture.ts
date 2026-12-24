@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { CLARIFY_REASON_IDS } from "../shared/clarify-reasons";
+import { CLARIFY_KNOWN_IDS } from "../shared/clarify-reasons";
 import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle } from "../shared/types";
 import { WORD_MAX } from "../shared/clarify";
 import { atomicWrite } from "./lexicon";
@@ -74,7 +74,7 @@ function isEvent(value: unknown): value is ClarifyCaptureRecord {
   return typeof event.id === "string" && /^clr_\d+_[a-f0-9]{8}$/.test(event.id) &&
     isCaptureStatus(event.status) && (event.provider === "orca" || event.provider === "inbox") &&
     event.reason !== undefined && CLARIFY_REASONS.includes(event.reason) && event.suggestedWikiKind === suggestedWikiKind[event.reason] &&
-    (event.reasons === undefined || (Array.isArray(event.reasons) && event.reasons.length > 0 && event.reasons.every((r) => CLARIFY_REASON_IDS.includes(r)))) &&
+    (event.reasons === undefined || (Array.isArray(event.reasons) && event.reasons.length > 0 && event.reasons.every((r) => CLARIFY_KNOWN_IDS.includes(r)))) &&
     (event.visualStyle === undefined || CLARIFY_VISUAL_STYLES.includes(event.visualStyle)) &&
     [event.createdAt, event.updatedAt, event.cardId, event.source, event.note, event.questionExcerpt].every((v) => typeof v === "string") &&
     Array.isArray(event.unknownTerms) && event.unknownTerms.every((v) => typeof v === "string") &&
