@@ -3,6 +3,7 @@
 // and agent-name aliasing (Unicode compatibility forms, case mapping, decomposed kana).
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { DOWNLOAD_LENGTH_HEADER } from "../../src/shared/media-download";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -246,6 +247,49 @@ describe("routes added by PR #41-#49 stay inside the authenticated agent", () =>
   });
 });
 
+describe("the list of all pending cards in GET /api/summary", () => {
+  // The summary is the owner's screen: it asks for no token, like /api/queue. It names every pending card.
+  test("a per-agent token reads nothing more there, and the ids open no card of another agent", async () => {
+    const t = setup();
+    const forge = t.app.agentTokens.create({ agent: "Forge" }).token;
+    const atlas = t.app.agentTokens.create({ agent: "Atlas" }).token;
+    const mine = await t.ask(forge, { title: "forge title" });
+    const theirs: Json[] = [];
+    for (let i = 0; i < 7; i++) theirs.push(await t.ask(atlas, { title: `atlas title ${i}`, question: "atlas question?" }));
+
+    const plain = await t.call(null, "GET", "/api/summary");
+    const withToken = await t.call(forge, "GET", "/api/summary");
+    expect(withToken.json.pending).toEqual(plain.json.pending);
+    const others: string[] = withToken.json.pending.cards.filter((c: Json) => c.bot === "Atlas").map((c: Json) => c.id);
+    expect(others.toSorted()).toEqual(theirs.map((a) => a.cardId).toSorted());
+
+    // Each path works with the caller's own card, so a refusal below is about whose card it is.
+    expect((await t.call(forge, "GET", `/api/inbox/asks/${mine.id}`)).status).toBe(200);
+    for (const other of theirs) {
+      for (const id of [other.id, encodeURIComponent(other.cardId)]) {
+        const tries: Array<[string, string]> = [
+          ["GET", `/api/inbox/asks/${id}`],
+          ["GET", `/api/inbox/asks/${id}/wait?timeoutMs=1`],
+          ["DELETE", `/api/inbox/asks/${id}`],
+        ];
+        for (const [method, path] of tries) {
+          const r = await t.call(forge, method, path);
+          expect([method, path, r.status >= 400 && r.status < 500]).toEqual([method, path, true]);
+          expect(r.text).not.toContain("atlas title");
+          expect(r.text).not.toContain("atlas question");
+        }
+      }
+      // The owner's own actions refuse a request that carries only an agent's token.
+      const decide = { cardId: other.cardId, botName: "Atlas", itemNumber: other.itemNumber, direction: "right", mode: "live", confirmLive: true };
+      expect((await t.call(forge, "POST", "/api/decide", decide)).status).toBe(403);
+      expect((await t.call(atlas, "GET", `/api/inbox/asks/${other.id}`)).json.ask.status).toBe("pending");
+    }
+    const listed = await t.call(forge, "GET", "/api/inbox/asks");
+    expect(listed.text).toContain("forge title");
+    expect(listed.text).not.toContain("atlas");
+  });
+});
+
 describe("attachments", () => {
   test("the browser attachment urls honour ownership, download=1 and the shared-key switch", async () => {
     const t = setup();
@@ -260,10 +304,13 @@ describe("attachments", () => {
     for (const base of ["/api/agent/attachment", "/api/comment/attachment", "/api/inbox/attachments"]) {
       for (const suffix of ["", "?download=1"]) {
         for (const method of ["GET", "HEAD"]) {
-          expect([base, (await t.call(forge, method, `${base}/${id}${suffix}`)).status]).toEqual([base, 200]);
+          const own = await t.call(forge, method, `${base}/${id}${suffix}`);
+          expect([base, own.status]).toEqual([base, 200]);
+          expect([base, own.headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([base, suffix ? String("forge only".length) : null]);
           const other = await t.call(atlas, method, `${base}/${id}${suffix}`);
           expect([base, other.status]).toEqual([base, 403]);
           expect(other.text).not.toContain("forge only");
+          expect([base, other.headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([base, null]); // not even its size
         }
       }
     }

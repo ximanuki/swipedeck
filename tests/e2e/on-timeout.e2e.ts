@@ -19,6 +19,7 @@
 // Captures @2x shots into .jade/u2-shots-r11/ (untracked).
 // Runs standalone (`bun tests/e2e/on-timeout.e2e.ts`).
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

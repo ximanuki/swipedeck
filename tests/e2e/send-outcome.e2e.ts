@@ -9,6 +9,7 @@
 // Synthetic data only (bot "Harborlight", items 61-64). Runs standalone
 // (`bun tests/e2e/send-outcome.e2e.ts`) and from `bun run test:e2e`.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type Page, type Route } from "playwright-core";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -15,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -116,6 +117,110 @@ class WebFileChooserTest {
         )
     }
 
+    /** The page and the app are released separately, so read the lists the page really asks with (#567). */
+    @Test
+    fun opensThePickerForEveryFileInputTheWebClientHas() {
+        val html = File("../../src/client/index.template.html").readText()
+        val accepts = Regex("<input[^>]*type=\"file\"[^>]*>").findAll(html).associate { match ->
+            val id = Regex("\\bid=\"([^\"]+)\"").find(match.value)!!.groupValues[1]
+            id to Regex("\\baccept=\"([^\"]+)\"").find(match.value)!!.groupValues[1]
+        }
+        assertEquals(setOf("photoInput", "agentAttachInput", "commentAttachInput"), accepts.keys)
+
+        for ((id, accept) in accepts) {
+            val tokens = accept.split(",")
+            val spec = WebFileChooser.parseRequest(
+                mode = WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE,
+                acceptTypes = tokens.toTypedArray(),
+                isCaptureEnabled = false,
+            )
+            assertNotNull("$id must open the file picker", spec)
+            spec!!
+            assertEquals(
+                "$id must offer every extension it lists except .svg",
+                tokens.filter { it.startsWith(".") && it != ".svg" }.toSet(),
+                if (id == "photoInput") emptySet() else spec.allowedExtensions,
+            )
+            for (mime in tokens.filter { '/' in it && it != "image/svg+xml" }) {
+                assertTrue("$id must offer $mime", mime in spec.pickerMimeTypes && mime in spec.allowedMimeTypes)
+            }
+            assertFalse("image/svg+xml" in spec.pickerMimeTypes)
+            assertFalse(WebFileChooser.isAllowedSelection("content", "image/svg+xml", "icon.svg", spec))
+        }
+    }
+
+    @Test
+    fun leavesSvgAndUnknownTokensOutInsteadOfRefusingTheWholeRequest() {
+        val spec = WebFileChooser.parseRequest(
+            mode = WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE,
+            acceptTypes = arrayOf("image/png,image/svg+xml,.svg,.zip,application/x-future"),
+            isCaptureEnabled = false,
+        )
+        assertNotNull(spec)
+        spec!!
+        assertEquals(listOf("image/png"), spec.pickerMimeTypes)
+        assertEquals(setOf("image/png"), spec.allowedMimeTypes)
+        assertEquals(setOf(".png"), spec.allowedExtensions)
+        assertFalse(WebFileChooser.isAllowedSelection("content", "application/octet-stream", "a.zip", spec))
+        assertFalse(WebFileChooser.isAllowedSelection("content", "application/x-future", "a.future", spec))
+        assertFalse(WebFileChooser.isAllowedSelection("content", "image/svg+xml", "icon.svg", spec))
+    }
+
+    @Test
+    fun offersAllFilesWhenEveryTokenIsUnknownButStillBlocksDangerousOnes() {
+        val spec = WebFileChooser.parseRequest(
+            mode = WebChromeClient.FileChooserParams.MODE_OPEN,
+            acceptTypes = arrayOf(".future", "application/x-future"),
+            isCaptureEnabled = false,
+        )
+        assertNotNull(spec)
+        spec!!
+        val intent = WebFileChooser.buildOpenDocumentIntent(spec)
+        assertEquals("*/*", intent.type)
+        assertArrayEquals(arrayOf("*/*"), intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
+        assertTrue(WebFileChooser.isAllowedSelection("content", "application/octet-stream", "a.future", spec))
+        assertTrue(WebFileChooser.isAllowedSelection("content", "application/x-future", "a.future", spec))
+        assertFalse(WebFileChooser.isAllowedSelection("file", "application/x-future", "a.future", spec))
+        assertFalse(WebFileChooser.isAllowedSelection("content", "application/octet-stream", "app.apk", spec))
+        assertFalse(WebFileChooser.isAllowedSelection("content", "image/svg+xml", "icon.svg", spec))
+        assertFalse(WebFileChooser.isAllowedSelection("content", "text/html", "page.future", spec))
+    }
+
+    @Test
+    fun acceptsTheTypeNamesAndroidReportsForChatFormats() {
+        val spec = WebFileChooser.parseRequest(
+            mode = WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE,
+            acceptTypes = arrayOf(".csv,.tsv,.yaml,.yml,.docx,.xlsx,.pptx,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ai,.psd"),
+            isCaptureEnabled = false,
+        )
+        assertNotNull(spec)
+        spec!!
+        val ooxml = "application/vnd.openxmlformats-officedocument"
+        val allowed = listOf(
+            "text/comma-separated-values" to "table.csv",
+            "text/tab-separated-values" to "table.tsv",
+            "application/x-yaml" to "conf.yaml",
+            "application/octet-stream" to "conf.yml",
+            "$ooxml.wordprocessingml.document" to "a.docx",
+            "$ooxml.spreadsheetml.sheet" to "a.xlsx",
+            "$ooxml.presentationml.presentation" to "a.pptx",
+            "video/mp4" to "a.mp4",
+            "video/quicktime" to "a.mov",
+            "video/webm" to "a.webm",
+            "audio/mpeg" to "a.mp3",
+            "audio/x-m4a" to "a.m4a",
+            "audio/x-wav" to "a.wav",
+            "application/octet-stream" to "logo.ai",
+            "image/x-photoshop" to "logo.psd",
+        )
+        for ((mime, name) in allowed) {
+            assertTrue("$name ($mime)", WebFileChooser.isAllowedSelection("content", mime, name, spec))
+        }
+        assertFalse(WebFileChooser.isAllowedSelection("content", "application/zip", "a.zip", spec))
+        assertFalse(WebFileChooser.isAllowedSelection("content", "application/octet-stream", "a.apk", spec))
+        assertFalse(WebFileChooser.isAllowedSelection("content", "text/html", "a.csv", spec))
+    }
+
     @Test
     fun rejectsDangerousUnsupportedModesCaptureAndWildcards() {
         // Capture enabled
@@ -154,8 +259,11 @@ class WebFileChooserTest {
             arrayOf("*/*"),
             arrayOf("text/*"),
             arrayOf("application/*"),
-            arrayOf("image/png", "image/svg+xml"),
+            arrayOf("image/svg+xml", ".svg"),
+            arrayOf("image/png", "image/*,*/*"),
             arrayOf("application/pdf", ".html"),
+            arrayOf(".future", ".html"),
+            arrayOf(".future", "*/*"),
         )
         for (types in dangerous) {
             assertNull("Expected rejection for ${types.joinToString(",")}",

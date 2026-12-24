@@ -1,0 +1,401 @@
+// #542: a save or a share from the fullscreen viewer always says how it ended, once, on whatever screen
+// is open by then, and a browser save never leaves half a file behind.
+//   O1  save × (Android app, browser) × (done, failed) × (viewer closed, another card, another file,
+//       same file opened again): one notice, one save, the button stays busy when the file is reopened
+//   O2  the app's failure codes, cancelling, the share's own words, the "update the app" notice
+//   O3  a response shorter or longer than announced: the picked file is never opened, nothing says "saved"
+//   O4  the experience demo still saves; a response without a length still saves
+//   O5  a failed write: no close() without abort(), only the new empty file is removed
+//   O6  a long file name keeps one line and its extension; a failure looks like one
+//   O7  the notice is not hidden behind a dialog that was opened meanwhile
+// Every context runs against its own page; nothing here waits on a real picker.
+// SWIPEDECK_REPORT=1 lists every case instead of stopping at the first one (used on the old build).
+
+import "../isolate-data-dir";
+import { strict as assert } from "node:assert";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { startServer } from "../../src/server/index";
+import { buildAllowedHosts } from "../../src/server/security";
+
+const ROOT = resolve(import.meta.dir, "../..");
+const REPORT = process.env.SWIPEDECK_REPORT === "1";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const SAVE = "[data-testid=fs-download-btn]";
+const SHARE = "[data-testid=fs-share-btn]";
+
+const executablePath = [
+  process.env.SWIPEDECK_CHROME,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  Bun.which("google-chrome"),
+  Bun.which("chromium"),
+  Bun.which("chrome"),
+].find((c): c is string => !!c && existsSync(c));
+if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
+
+type Host = "android" | "browser";
+interface Harness {
+  notices: Array<{ text: string; tone: string; visible: boolean }>;
+  calls: Array<{ kind: string; requestId: string }>;
+  picks: number;
+  opened: number;
+  closed: number;
+  aborted: number;
+  removed: number;
+  withAbort: boolean;
+  writeFails: boolean;
+  file: { size: number; lastModified: number };
+}
+declare global {
+  interface Window {
+    __m: Harness;
+  }
+}
+
+const tmp = mkdtempSync(join(tmpdir(), "swipedeck-outcome-"));
+const { server } = startServer({
+  host: "127.0.0.1",
+  port: 0,
+  demoMode: true,
+  publicDir: join(ROOT, "public"),
+  allowedHosts: buildAllowedHosts("127.0.0.1,localhost"),
+  log: () => {},
+});
+const base = `http://127.0.0.1:${server.port}`;
+
+/** A page with the media card open. The app bridge / file picker are stand-ins that record what is asked. */
+async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark"): Promise<{ ctx: BrowserContext; page: Page; errors: string[] }> {
+  const ctx = await browser.newContext({
+    viewport: { width: 412, height: 915 },
+    locale: "ja-JP",
+    hasTouch: true,
+    serviceWorkers: "block",
+  });
+  await ctx.addInitScript((h) => {
+    const m: Harness = {
+      notices: [], calls: [], picks: 0, opened: 0, closed: 0, aborted: 0, removed: 0,
+      withAbort: true, writeFails: false, file: { size: 4096, lastModified: 1 },
+    };
+    window.__m = m;
+    const w = window as unknown as Record<string, unknown>;
+    if (h === "android") {
+      const record = (kind: string) => (requestId: string) => void m.calls.push({ kind, requestId });
+      w.SwipedeckMedia = { saveMedia: record("save"), shareMedia: record("share") };
+    } else {
+      w.showSaveFilePicker = async () => {
+        m.picks += 1;
+        return {
+          name: "保存先.png",
+          getFile: async () => m.file,
+          remove: async () => void (m.removed += 1),
+          createWritable: async () => {
+            m.opened += 1;
+            return {
+              write: async () => {
+                if (m.writeFails) throw new Error("Disk full");
+              },
+              close: async () => void (m.closed += 1),
+              ...(m.withAbort ? { abort: async () => void (m.aborted += 1) } : {}),
+            };
+          },
+        };
+      };
+    }
+    // Every time the notice appears (or changes its words while up) counts as one.
+    let last = "";
+    const look = () => {
+      const el = document.getElementById("copyToast");
+      const text = el && !el.hidden ? (el.textContent ?? "").trim() : "";
+      if (text && text !== last) m.notices.push({ text, tone: el!.dataset.tone ?? "", visible: false });
+      last = text;
+    };
+    new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, characterData: true, attributeFilter: ["hidden"] });
+  }, host);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${base}/?${look}`, { waitUntil: "load" });
+  await page.waitForFunction(() => document.body.dataset.ready === "1");
+  await toMediaCard(page);
+  return { ctx, page, errors };
+}
+
+const MEDIA_CARD = "sandbox:design-103-v2";
+async function toMediaCard(page: Page): Promise<void> {
+  for (let i = 0; i < 6 && (await page.getAttribute("#card", "data-card-id")) !== MEDIA_CARD; i++) {
+    await page.click("[data-testid=card-in-next-btn]");
+    await sleep(90);
+  }
+  assert.equal(await page.getAttribute("#card", "data-card-id"), MEDIA_CARD);
+}
+
+async function openViewer(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const strip = document.querySelector<HTMLElement>("[data-testid=card-media-strip]");
+    if (strip) strip.scrollLeft = 0;
+  });
+  await page.click("[data-testid=card-media-open-0]");
+  await page.waitForSelector("[data-testid=fullscreen-modal]", { state: "visible" });
+  await sleep(120);
+}
+async function closeViewer(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden" });
+}
+
+const AFTER = {
+  "そのまま": async () => {},
+  "閉じる": closeViewer,
+  "別のカード": async (page: Page) => {
+    await closeViewer(page);
+    await page.click("[data-testid=card-in-next-btn]");
+    await page.waitForFunction((id) => document.getElementById("card")!.dataset.cardId !== id, MEDIA_CARD);
+  },
+  "別の添付": async (page: Page) => {
+    await page.click("[data-testid=fs-thumb-1]");
+    await sleep(150);
+  },
+  "同じ添付を開き直す": async (page: Page) => {
+    await closeViewer(page);
+    await openViewer(page);
+  },
+} satisfies Record<string, (page: Page) => Promise<void>>;
+
+/** Whether the notice is really on top where it is drawn. */
+const noticeOnTop = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.getElementById("copyToast");
+    if (!el || el.hidden) return false;
+    const r = el.getBoundingClientRect();
+    const past = el.style.pointerEvents;
+    el.style.pointerEvents = "auto"; // the notice lets clicks through; ask who is painted on top
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    el.style.pointerEvents = past;
+    return !!hit && (el === hit || el.contains(hit)) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+  });
+
+type Reply = (page: Page, status: string, detail?: string) => Promise<void>;
+const reply: Reply = (page, status, detail = "") =>
+  page.evaluate(([s, d]) => {
+    const w = window as unknown as { __swipedeckMediaCallback: (id: string, status: string, detail?: string) => void };
+    w.__swipedeckMediaCallback(window.__m.calls.at(-1)!.requestId, s!, d);
+  }, [status, detail]);
+
+/** Holds the browser's download until `release` says how it ends. */
+async function holdDownload(page: Page): Promise<(how: "ok" | "fail") => void> {
+  let release!: (how: "ok" | "fail") => void;
+  const answer = new Promise<"ok" | "fail">((r) => (release = r));
+  await page.route("**/*download=1*", async (route) => {
+    if ((await answer) === "ok") await route.continue();
+    else await route.fulfill({ status: 500, body: "no" });
+  });
+  return release;
+}
+
+const cases: Array<[string, (browser: Browser) => Promise<void>]> = [];
+const add = (name: string, run: (browser: Browser) => Promise<void>) => cases.push([name, run]);
+
+// ---- O1 ---------------------------------------------------------------------------------------
+for (const host of ["android", "browser"] as const)
+  for (const how of ["ok", "fail"] as const)
+    for (const [where, go] of Object.entries(AFTER))
+      add(`O1 ${host} ${how === "ok" ? "成功" : "失敗"} ${where}`, async (browser) => {
+        const { ctx, page, errors } = await open(browser, host);
+        try {
+          const release = host === "browser" ? await holdDownload(page) : null;
+          await openViewer(page);
+          await page.click(SAVE);
+          const started = () => page.evaluate(() => window.__m.calls.length + window.__m.picks);
+          await page.waitForFunction(() => window.__m.calls.length + window.__m.picks === 1);
+          await go(page);
+          if (where === "同じ添付を開き直す" || where === "そのまま") {
+            assert.equal(await page.getAttribute(SAVE, "aria-busy"), "true", "the button is still busy with this file");
+            await page.locator(SAVE).evaluate((b) => (b as HTMLButtonElement).click());
+            await sleep(80);
+          }
+          assert.equal(await started(), 1, "started once");
+          assert.equal(await page.evaluate(() => window.__m.notices.length), 0, "silent until it ends");
+          if (release) release(how);
+          else await reply(page, how === "ok" ? "saved" : "error", how === "ok" ? "保存先.png" : "write-failed");
+          await page.waitForFunction(() => window.__m.notices.length > 0, null, { timeout: 3000 });
+          await sleep(60);
+          assert(await noticeOnTop(page), "the notice is on top of the open screen");
+          await sleep(500);
+          const notices = await page.evaluate(() => window.__m.notices);
+          assert.equal(notices.length, 1, `one notice, got ${JSON.stringify(notices)}`);
+          assert.match(notices[0]!.text, how === "ok" ? /^保存しました（保存先\.png）$/ : /^保存できませんでした（.+）$/);
+          assert.equal(notices[0]!.tone, how === "ok" ? "" : "error");
+          assert.equal(await started(), 1, "still only one save");
+          if (where === "同じ添付を開き直す") assert.notEqual(await page.getAttribute(SAVE, "aria-busy"), "true", "the button is free again");
+          assert.deepEqual(errors, []);
+        } finally {
+          await ctx.close();
+        }
+      });
+
+// ---- O2 ---------------------------------------------------------------------------------------
+const CODES: Array<["save" | "share", string, string, string | null]> = [
+  ["save", "cancelled", "", null],
+  ["share", "cancelled", "", null],
+  ["save", "error", "restore-failed", "保存に失敗し、上書き先も元に戻せませんでした"],
+  ["save", "error", "picker-busy", "開いている保存先の画面を先に終えてください"],
+  ["save", "error", "destination-error", "保存できませんでした（保存先を使えません）"],
+  ["share", "error", "destination-error", "共有できませんでした（共有先を開けません）"],
+  ["share", "error", "io-error", "共有できませんでした（通信エラー）"],
+];
+for (const [kind, status, code, text] of CODES)
+  add(`O2 ${kind} ${status} ${code}`, async (browser) => {
+    const { ctx, page } = await open(browser, "android");
+    try {
+      await openViewer(page);
+      await page.click(kind === "save" ? SAVE : SHARE);
+      await page.waitForFunction(() => window.__m.calls.length === 1);
+      if (kind === "share") await closeViewer(page);
+      await reply(page, status, code);
+      await sleep(350);
+      const notices = await page.evaluate(() => window.__m.notices.map((n) => [n.text, n.tone]));
+      assert.deepEqual(notices, text ? [[text, "error"]] : []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+// ---- O3 / O4 / O5 -----------------------------------------------------------------------------
+const BODY = "x".repeat(2000);
+const LENGTHS: Array<[string, Record<string, string>, boolean]> = [
+  ["O3 短い", { "x-swipedeck-length": "4000" }, false],
+  ["O3 長い", { "x-swipedeck-length": "1000" }, false],
+  ["O4 一致", { "x-swipedeck-length": "2000" }, true],
+];
+for (const [name, headers, saved] of LENGTHS)
+  add(name, async (browser) => {
+    const { ctx, page } = await open(browser, "browser");
+    try {
+      await page.route("**/*download=1*", (route) => route.fulfill({ status: 200, contentType: "image/png", headers, body: BODY }));
+      await openViewer(page);
+      await page.click(SAVE);
+      await page.waitForFunction(() => window.__m.notices.length > 0);
+      const m = await page.evaluate(() => window.__m);
+      assert.equal(m.notices[0]!.text.startsWith("保存しました"), saved, m.notices[0]!.text);
+      assert.equal(m.opened, saved ? 1 : 0, "a wrong length never opens the picked file");
+      assert.equal(m.closed, saved ? 1 : 0);
+      assert.equal(m.removed, 0, "a file that was there before stays");
+    } finally {
+      await ctx.close();
+    }
+  });
+add("O4 体験デモの保存", async (browser) => {
+  const { ctx, page } = await open(browser, "browser");
+  try {
+    await openViewer(page);
+    const [response] = await Promise.all([page.waitForResponse(/download=1/), page.click(SAVE)]);
+    await page.waitForFunction(() => window.__m.notices.length > 0);
+    const m = await page.evaluate(() => window.__m);
+    assert.deepEqual(m.notices.map((n) => n.text), ["保存しました（保存先.png）"], `length header: ${response.headers()["x-swipedeck-length"]}`);
+    assert.equal(m.closed, 1);
+  } finally {
+    await ctx.close();
+  }
+});
+for (const withAbort of [true, false])
+  for (const fresh of [true, false])
+    add(`O5 書き込み失敗 abort${withAbort ? "あり" : "なし"} ${fresh ? "新しい空ファイル" : "前からあるファイル"}`, async (browser) => {
+      const { ctx, page } = await open(browser, "browser");
+      try {
+        await openViewer(page);
+        await page.evaluate(([a, f]) => {
+          Object.assign(window.__m, { withAbort: a, writeFails: true, file: f ? { size: 0, lastModified: Date.now() + 1000 } : { size: 4096, lastModified: 1 } });
+        }, [withAbort, fresh] as const);
+        await page.click(SAVE);
+        await page.waitForFunction(() => window.__m.notices.length > 0);
+        await sleep(100);
+        const m = await page.evaluate(() => window.__m);
+        assert.equal(m.notices[0]!.tone, "error");
+        assert.equal(m.closed, 0, "close() would commit half a file");
+        assert.equal(m.aborted, withAbort ? 1 : 0);
+        assert.equal(m.removed, fresh ? 1 : 0);
+      } finally {
+        await ctx.close();
+      }
+    });
+
+// ---- O6 / O7 ----------------------------------------------------------------------------------
+add("O6 長い名前は1行で拡張子が残る", async (browser) => {
+  const { ctx, page } = await open(browser, "android");
+  try {
+    await openViewer(page);
+    await page.click(SAVE);
+    await page.waitForFunction(() => window.__m.calls.length === 1);
+    await reply(page, "saved", "とても長い名前の設計レビュー用の標本ファイルでどうやっても一行には収まらないもの_最終版.png");
+    await page.waitForFunction(() => window.__m.notices.length > 0);
+    await sleep(60);
+    const box = await page.evaluate(() => {
+      const el = document.getElementById("copyToast")!;
+      const r = el.getBoundingClientRect();
+      const tail = el.lastElementChild!.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        left: r.left, right: r.right, height: r.height, line: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4,
+        pad: parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom), tailRight: tail.right, tail: el.lastElementChild!.textContent, width: innerWidth,
+      };
+    });
+    assert(box.left >= 8 && box.right <= box.width - 8, JSON.stringify(box));
+    assert(box.height <= box.line * 1.6 + box.pad, `one line ${JSON.stringify(box)}`);
+    assert.match(box.tail!, /終版\.png）$/);
+    assert(box.tailRight <= box.right, "the extension is inside the notice");
+    assert(await noticeOnTop(page));
+  } finally {
+    await ctx.close();
+  }
+});
+add("O7 開いたダイアログの上に出る", async (browser) => {
+  const { ctx, page } = await open(browser, "android");
+  try {
+    await openViewer(page);
+    await page.click(SAVE);
+    await page.waitForFunction(() => window.__m.calls.length === 1);
+    await closeViewer(page);
+    await page.evaluate(() => {
+      const d = document.createElement("dialog");
+      d.style.cssText = "width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0";
+      document.body.append(d);
+      d.showModal();
+    });
+    await reply(page, "error", "write-failed");
+    await page.waitForFunction(() => window.__m.notices.length > 0);
+    assert(await noticeOnTop(page), "above the modal dialog");
+    await page.evaluate(() => document.querySelector<HTMLDialogElement>("dialog[open]")!.close());
+    await sleep(60);
+    assert(await noticeOnTop(page), "and still there after it closes");
+  } finally {
+    await ctx.close();
+  }
+});
+
+const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
+const failed: string[] = [];
+try {
+  const queue = [...cases];
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [name, run] = next;
+      try {
+        await run(browser);
+        console.log(`  ✓ ${name}`);
+      } catch (e) {
+        failed.push(name);
+        console.log(`  ✗ ${name}: ${String((e as Error).message).split("\n").slice(0, 2).join(" / ").slice(0, 220)}`);
+      }
+    }
+  }));
+} finally {
+  await browser.close();
+  void server.stop(true);
+  rmSync(tmp, { recursive: true, force: true });
+}
+console.log(`media-outcome: ${cases.length - failed.length} / ${cases.length} passed`);
+process.exit(failed.length && !REPORT ? 1 : 0);

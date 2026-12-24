@@ -131,6 +131,8 @@ const top = (page: Page) => page.locator("#card").evaluate(el => el.getBoundingC
 async function waitForTitle(page: Page, title: string) {
   await page.locator('#card [data-testid="card-title"]', { hasText: title }).waitFor();
   await page.evaluate(() => document.fonts.ready);
+  // The card arrives from a little below: its place is measured once it has settled.
+  await page.waitForFunction(() => !document.querySelector("#card")!.getAnimations().length);
 }
 async function verifyHistory(page: Page, desktop: boolean, ja: boolean) {
   await page.reload({ waitUntil: "domcontentloaded" });

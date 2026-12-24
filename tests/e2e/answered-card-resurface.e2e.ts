@@ -12,6 +12,7 @@
 // Synthetic data only (bot "Tidewell", items 71-73). Runs standalone (`bun tests/e2e/answered-card-resurface.e2e.ts`)
 // and from `bun run test:e2e`. SWIPEDECK_CAPTURE_DIR=<dir> also saves a video and a frame sequence there.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

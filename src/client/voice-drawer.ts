@@ -4,6 +4,7 @@
 
 import { CHAT_ATTACH_ACCEPT, CHAT_ATTACH_MAX_COUNT, isRasterImageAttachment, type ChatAttachment } from "../shared/agent-chat";
 import type { Card } from "../shared/types";
+import { pickerAccept } from "./android-app";
 import { ApiError, newRequestId } from "./api";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import {
@@ -257,7 +258,7 @@ export class VoiceDrawer {
   private bindAttachments(): void {
     const input = this.els.attachInput;
     if (!input) return;
-    input.accept = CHAT_ATTACH_ACCEPT;
+    input.accept = pickerAccept(CHAT_ATTACH_ACCEPT);
 
     const releaseAttachFocus = () => {
       if (typeof input.blur === "function") input.blur();

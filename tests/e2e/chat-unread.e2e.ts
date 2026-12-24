@@ -10,6 +10,7 @@
 //     8-Bit & Terminal sharp speech-bubble path active + 0px dot corners
 //   - Captures 4 refreshed @2x PNGs (strictly IHDR,IDAT,IEND chunks, Signal-Red <= 0.50%, 0 PII) into .jade/chat-unread-impl-shots/
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";

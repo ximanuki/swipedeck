@@ -8,6 +8,7 @@
 // - Verifies WCAG AA+ (>= 4.5:1) contrast and 0px 8-Bit/Terminal corners on chips including
 //   selected .opt.opt-comment.is-selected across Dark / Light / 8-Bit / Terminal.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   contentDispositionAttachment,
+  DOWNLOAD_LENGTH_HEADER,
   isDownloadRequested,
   mimeToExtension,
   parseContentDispositionFilename,
@@ -458,6 +459,79 @@ describe("server ?download=1 endpoints", () => {
     expect((await rangeRes.arrayBuffer()).byteLength).toBe(4);
   });
 
+  test("every ?download=1 route names the whole file's size in X-SwipeDeck-Length, only for a full download", async () => {
+    expect(DOWNLOAD_LENGTH_HEADER).toBe("X-SwipeDeck-Length");
+    const kotlin = readFileSync(join(ROOT, "android/app/src/main/java/com/ximanuki/swipedeck/AndroidMediaBridge.kt"), "utf8");
+    expect(kotlin).toContain(`DOWNLOAD_LENGTH_HEADER = "${DOWNLOAD_LENGTH_HEADER}"`);
+
+    const inboxToken = "length-header-inbox-token-".padEnd(44, "L");
+    const { server, app } = startServer({
+      host: "127.0.0.1",
+      port: 0,
+      providers: "inbox",
+      inboxStorePath: null,
+      historyStorePath: null,
+      chatAttachmentsDir: null,
+      historyMediaDir: null,
+      webPush: null,
+      inboxToken,
+      mediaPolicy: buildMediaPolicy({ roots: [workDir] }),
+      publicDir: join(ROOT, "public"),
+      allowedHosts: buildAllowedHosts("127.0.0.1,localhost"),
+    });
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const { ask } = app.inbox!.create({
+        agent: "SizeBot",
+        title: "t",
+        decide: "d",
+        options: [{ label: "ok" }],
+        media: [{ path: pngPath, name: "a.png" }],
+      });
+      const card = app.inbox!.pendingCards().find((c) => c.id === ask.cardId)!;
+      const form = new FormData();
+      form.append("file", new File([TINY_PNG], "b.png", { type: "image/png" }));
+      const up = await fetch(`${base}/api/comment/attachment`, { method: "POST", headers: { Origin: base, "X-SwipeDeck-Token": app.token }, body: form });
+      const { attachment } = (await up.json()) as { attachment: { id: string; url: string } };
+      const auth = { Authorization: `Bearer ${inboxToken}` };
+
+      const store = new HistoryMediaStore({ dir: join(workDir, "history-length") });
+      const entry = new MediaRegistry(buildMediaPolicy({ roots: [workDir] })).register(pngPath, "a.png")!;
+      await store.capture(
+        { historyId: "hist-length", agent: "SizeBot", answeredAt: 1, media: [{ id: entry.id, kind: "image", name: "a.png", aspect: 1, mime: "image/png", url: `/api/media/${entry.id}` }] },
+        () => ({ type: "file", realPath: entry.realPath, mime: entry.mime, size: entry.size }),
+      );
+      await store.whenIdle();
+      const historyId = store.view("hist-length").media![0]!.id;
+      const pdf = new PdfRenderer();
+
+      const routes: [string, (query: string, init?: RequestInit) => Promise<Response>][] = [
+        ["media", (q, init) => fetch(`${base}${card.media[0]!.url}${q}`, init)],
+        ["comment attachment", (q, init = {}) => fetch(`${base}${attachment.url}${q}`, { ...init, headers: { ...auth, ...(init.headers as object) } })],
+        ["inbox attachment", (q, init = {}) => fetch(`${base}/api/inbox/attachments/${attachment.id}${q}`, { ...init, headers: { ...auth, ...(init.headers as object) } })],
+        ["sample media", (q, init) => fetch(`${base}/api/sandbox-media/demo-spec-pdf${q}`, init)],
+        ["history media", (q, init) => {
+          const url = new URL(`http://127.0.0.1/api/history-media/${historyId}${q}`);
+          return serveHistoryMedia(historyId, new Request(url, init), url, store, pdf);
+        }],
+      ];
+      for (const [what, get] of routes) {
+        const full = await get("?download=1");
+        const size = (await full.arrayBuffer()).byteLength;
+        expect([what, full.status, full.headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([what, 200, String(size)]);
+        expect([what, full.headers.get("content-length") ?? String(size)]).toEqual([what, String(size)]);
+        const head = await get("?download=1", { method: "HEAD" });
+        expect([what, head.headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([what, String(size)]);
+        // A part is shorter than the file, so it does not claim the file's size as its own.
+        const part = await get("?download=1", { headers: { Range: "bytes=0-7" } });
+        expect([what, part.status, part.headers.get("content-length") ?? "8", part.headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([what, 206, "8", null]);
+        expect([what, (await get("")).headers.get(DOWNLOAD_LENGTH_HEADER)]).toEqual([what, null]);
+      }
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("serveChatAttachment honors ?download=1 directly in memory mode too", async () => {
     const store = new ChatAttachmentStore({ dir: null });
     const saved = await store.save({ fileName: "直接テスト.png", declaredMime: "image/png", bytes: TINY_PNG });
@@ -515,6 +589,7 @@ describe("FullscreenController save & share actions", () => {
     const w = window as unknown as Record<string, unknown>;
     delete w.showSaveFilePicker;
     delete w.SwipedeckMedia;
+    delete w.SwipedeckAndroid;
     const nav = navigator as unknown as Record<string, unknown>;
     delete nav.share;
     delete nav.canShare;
@@ -619,7 +694,7 @@ describe("FullscreenController save & share actions", () => {
   }
 
   const flushMicrotasks = async () => {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
+    for (let i = 0; i < 30; i++) await Promise.resolve();
   };
 
   test("buildSaveFilePickerOptions safely builds types for known MIMEs and omits types for unknown ones", () => {
@@ -726,17 +801,121 @@ describe("FullscreenController save & share actions", () => {
     await flushMicrotasks();
     expect(writableCalledOn500).toBe(false);
     expect(copyToast.hidden).toBe(false);
-    expect(copyToast.textContent).toBe("保存できませんでした");
+    expect(copyToast.textContent).toBe("保存できませんでした（通信エラー）");
 
     i18n.setLocale("en", { persist: false });
     ctrl.refreshLocale();
     expect(downloadBtn.getAttribute("aria-label")).toBe("Save file");
     downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
     await flushMicrotasks();
-    expect(copyToast.textContent).toBe("Save failed");
+    expect(copyToast.textContent).toBe("Save failed (connection error)");
   });
 
-  test("Android SwipedeckMedia bridge handles saveMedia & shareMedia callbacks and suppresses stale callbacks after close", async () => {
+  test("Android app v0.5.0 or earlier: says to update, never a fake save or a clipboard write", async () => {
+    const { ctrl, shareBtn, downloadBtn, copyToast } = makeViewer();
+    const card = makeCard([
+      { id: "1", kind: "image", name: "a.png", aspect: 1, mime: "image/png", url: `/api/media/${"a".repeat(32)}` },
+    ]);
+    let fetches = 0;
+    let copies = 0;
+    globalThis.fetch = (async () => {
+      fetches++;
+      return new Response(TINY_PNG, { status: 200, headers: { "Content-Type": "image/png" } });
+    }) as unknown as typeof fetch;
+    (globalThis as Record<string, unknown>).ClipboardItem = class {};
+    (navigator as unknown as Record<string, unknown>).clipboard = { write: async () => { copies++; } };
+    (window as unknown as Record<string, unknown>).SwipedeckAndroid = { openSettings() {} };
+    i18n.setLocale("ja", { persist: false });
+    ctrl.open(card, 0);
+    expect(shareBtn.hidden).toBe(false);
+    for (const btn of [downloadBtn, shareBtn]) {
+      copyToast.textContent = "";
+      btn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+      await flushMicrotasks();
+      expect(copyToast.textContent).toBe("アプリを更新すると保存・共有できます");
+      expect(btn.disabled).toBe(false);
+    }
+    expect([fetches, copies]).toEqual([0, 0]);
+  });
+
+  test("Android app: a file the bridge cannot take fails with a reason instead of a dropped blob download", async () => {
+    const { ctrl, shareBtn, downloadBtn, copyToast } = makeViewer();
+    const calls: string[] = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = { saveMedia: () => calls.push("save"), shareMedia: () => calls.push("share") };
+    i18n.setLocale("ja", { persist: false });
+    ctrl.open(makeCard([
+      { id: "1", kind: "image", name: "a.png", aspect: 1, mime: "image/png", url: "data:image/png;base64,iVBORw0KGgo=" },
+    ]), 0);
+    expect(shareBtn.hidden).toBe(true);
+    downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+    expect(copyToast.textContent).toBe("保存できませんでした（対象外のファイル）");
+    expect(calls).toEqual([]);
+  });
+
+  test("Android app that never answers: the button comes back, and choosing a folder for minutes is no timeout", async () => {
+    const { ctrl, downloadBtn, copyToast } = makeViewer();
+    const ids: string[] = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = { saveMedia: (id: string) => ids.push(id), shareMedia() {} };
+    const doc = document as unknown as Record<string, unknown>;
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const waiting = new Map<number, () => void>();
+    let next = 1_000_000;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== mediaActions.BUSY_RELEASE_MS) return (realSetTimeout as unknown as (...a: unknown[]) => unknown)(fn, ms, ...rest);
+      waiting.set(++next, fn);
+      return next;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = ((id: unknown) => {
+      if (!waiting.delete(id as number)) realClearTimeout(id as Parameters<typeof clearTimeout>[0]);
+    }) as typeof clearTimeout;
+    const visibility = (state: string) => {
+      doc.visibilityState = state;
+      document.dispatchEvent(new MiniEvent("visibilitychange") as unknown as Event);
+    };
+    try {
+      i18n.setLocale("ja", { persist: false });
+      ctrl.open(makeCard([
+        { id: "1", kind: "image", name: "a.png", aspect: 1, mime: "image/png", url: `/api/media/${"a".repeat(32)}` },
+      ]), 0);
+      copyToast.hidden = true;
+      downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+      expect(downloadBtn.disabled).toBe(true);
+
+      // The folder picker covers the page: no clock runs at all.
+      visibility("hidden");
+      expect(waiting.size).toBe(0);
+      visibility("visible");
+      expect(waiting.size).toBe(1);
+
+      // Nothing heard: the button works again, without calling the save a failure.
+      [...waiting.values()][0]!();
+      expect(downloadBtn.disabled).toBe(false);
+      expect(copyToast.hidden).toBe(true);
+
+      // A second tap runs beside the first; each result is still announced.
+      downloadBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+      await flushMicrotasks();
+      expect(ids.length).toBe(2);
+      const cb = (window as unknown as { __swipedeckMediaCallback: (id: string, status: string, detail?: string) => void }).__swipedeckMediaCallback;
+      cb(ids[0]!, "saved", "first.png");
+      await flushMicrotasks();
+      expect(copyToast.textContent).toBe("保存しました（first.png）");
+      expect(downloadBtn.disabled).toBe(true);
+      cb(ids[1]!, "error", "destination-error");
+      await flushMicrotasks();
+      expect(copyToast.textContent).toBe("保存できませんでした（保存先を使えません）");
+      expect(downloadBtn.disabled).toBe(false);
+      expect(waiting.size).toBe(0);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+      delete doc.visibilityState;
+    }
+  });
+
+  test("Android SwipedeckMedia bridge handles saveMedia & shareMedia callbacks, also after the viewer closed", async () => {
     const idA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const { ctrl, shareBtn, downloadBtn, copyToast } = makeViewer();
     const calls: Array<{ kind: string; requestId: string; url: string; name: string; mime: string }> = [];
@@ -793,18 +972,267 @@ describe("FullscreenController save & share actions", () => {
     expect(copyToast.hidden).toBe(false);
     expect(copyToast.textContent).toBe("共有シートを開きました");
 
-    // 4. Close viewer mid-flight -> stale callback is safely ignored (no toast!)
+    // 4. Close the viewer before the answer -> the result is still announced, once
     copyToast.hidden = true;
     copyToast.textContent = "";
     shareBtn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
     await flushMicrotasks();
-    const staleReqId = calls[3]!.requestId;
     ctrl.close();
-    cb(staleReqId, "error", "late-error");
-    await flushMicrotasks();
-    expect(copyToast.hidden).toBe(true);
     expect(shareBtn.hidden).toBe(true);
     expect(downloadBtn.hidden).toBe(true);
+    cb(calls[3]!.requestId, "error", "destination-error");
+    await flushMicrotasks();
+    expect(copyToast.hidden).toBe(false);
+    expect(copyToast.textContent).toBe("共有できませんでした（共有先を開けません）");
+    copyToast.hidden = true;
+    cb(calls[3]!.requestId, "error", "destination-error");
+    await flushMicrotasks();
+    expect(copyToast.hidden).toBe(true);
+  });
+
+  const idOf = (c: string) => c.repeat(32);
+  const png = (c: string, name = `${c}.png`): MediaAsset => ({ id: c, kind: "image", name, aspect: 1, mime: "image/png", url: `/api/media/${idOf(c)}` });
+  const press = async (btn: MiniElement) => {
+    btn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
+    await flushMicrotasks();
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+
+  test("a save outlives the viewer: one notice wherever the user went, and the same file is never saved twice at once", async () => {
+    const { ctrl, downloadBtn, shareBtn, copyToast } = makeViewer();
+    const ids: string[] = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = { saveMedia: (id: string) => ids.push(id), shareMedia: (id: string) => ids.push(id) };
+    i18n.setLocale("ja", { persist: false });
+    const answer = async (id: string, status: string, detail: string) => {
+      copyToast.hidden = true;
+      copyToast.textContent = "";
+      (window as unknown as { __swipedeckMediaCallback: (...a: string[]) => void }).__swipedeckMediaCallback(id, status, detail);
+      await flushMicrotasks();
+      return copyToast.hidden ? "" : copyToast.textContent;
+    };
+    const first = makeCard([png("a"), png("b")]);
+    const leave: Record<string, () => void> = {
+      "closed": () => ctrl.close(),
+      "another file": () => ctrl.go(1),
+      "another card": () => { ctrl.close(); ctrl.open(makeCard([png("c")]), 0); },
+      "same file again": () => { ctrl.close(); ctrl.open(first, 0); },
+    };
+    for (const [where, go] of Object.entries(leave)) {
+      for (const [status, detail, text] of [["saved", "a.png", "保存しました（a.png）"], ["error", "no-space", "保存できませんでした（空き容量が足りません）"]] as const) {
+        ids.length = 0;
+        ctrl.open(first, 0);
+        await press(downloadBtn);
+        expect([where, ids.length]).toEqual([where, 1]);
+        go();
+        if (where === "same file again") {
+          expect([downloadBtn.disabled, downloadBtn.getAttribute("aria-busy"), shareBtn.disabled]).toEqual([true, "true", false]);
+          await press(downloadBtn);
+          await press(shareBtn);
+          expect(ids.length).toBe(1);
+        } else {
+          expect([where, downloadBtn.disabled]).toEqual([where, false]);
+        }
+        expect([where, await answer(ids[0]!, status, detail)]).toEqual([where, text]);
+        expect([where, await answer(ids[0]!, status, detail)]).toEqual([where, ""]);
+        expect(downloadBtn.disabled).toBe(false);
+      }
+    }
+    // Cancelling in the picker stays silent after leaving too.
+    ids.length = 0;
+    ctrl.open(first, 0);
+    await press(downloadBtn);
+    ctrl.close();
+    expect(await answer(ids[0]!, "cancelled", "")).toBe("");
+  });
+
+  test("failures are told apart from successes, and the app's newer codes have words of their own", async () => {
+    const { ctrl, downloadBtn, copyToast } = makeViewer();
+    const ids: string[] = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = { saveMedia: (id: string) => ids.push(id), shareMedia() {} };
+    ctrl.open(makeCard([png("a")]), 0);
+    const answer = async (status: string, detail: string) => {
+      await press(downloadBtn);
+      (window as unknown as { __swipedeckMediaCallback: (...a: string[]) => void }).__swipedeckMediaCallback(ids.at(-1)!, status, detail);
+      await flushMicrotasks();
+      return [copyToast.textContent, copyToast.getAttribute("data-tone"), copyToast.getAttribute("role"), copyToast.querySelectorAll(".ct-mark").length];
+    };
+    i18n.setLocale("ja", { persist: false });
+    expect(await answer("error", "restore-failed")).toEqual(["保存に失敗し、上書き先も元に戻せませんでした", "error", "alert", 1]);
+    expect(await answer("error", "picker-busy")).toEqual(["開いている保存先の画面を先に終えてください", "error", "alert", 1]);
+    expect(await answer("saved", "a.png")).toEqual(["保存しました（a.png）", null, "status", 0]);
+    i18n.setLocale("en", { persist: false });
+    expect(await answer("error", "restore-failed")).toEqual(["Save failed; the old file was not restored", "error", "alert", 1]);
+    expect(await answer("error", "picker-busy")).toEqual(["Finish the open save screen first", "error", "alert", 1]);
+    // A long name is cut by CSS in its middle; its end and extension sit in the part that never shrinks.
+    await answer("saved", "とても長いファイル名のテスト用の写真その一.jpeg");
+    expect(copyToast.querySelectorAll(".ct-cut").map((e) => e.textContent)).toEqual(["とても長いファイル名のテスト用の写"]);
+    expect(copyToast.textContent).toBe("Saved (とても長いファイル名のテスト用の写真その一.jpeg)");
+  });
+
+  /** A picked file as the browser gives it: `content` changes only when a writer is closed. */
+  function pickedFile(opts: { content?: string; lastModified?: number; abort?: boolean; writeFails?: boolean } = {}) {
+    const log: string[] = [];
+    const file = { content: opts.content ?? "", removed: false, log };
+    let draft = "";
+    const handle = {
+      name: "picked.png",
+      getFile: async () => ({ size: file.content.length, lastModified: opts.lastModified ?? Date.now() }),
+      remove: async () => { file.removed = true; },
+      createWritable: async () => {
+        log.push("open");
+        return {
+          write: async (blob: Blob) => {
+            const text = await blob.text();
+            if (opts.writeFails) { draft = text.slice(0, 2); throw new Error("disk full"); }
+            draft = text;
+          },
+          close: async () => { log.push("close"); file.content = draft; },
+          ...(opts.abort === false ? {} : { abort: async () => { log.push("abort"); } }),
+        };
+      },
+    };
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = async () => handle;
+    return { file, handle };
+  }
+  const answerWith = (body: string, headers: Record<string, string>) => {
+    globalThis.fetch = (async () => new Response(body, { status: 200, headers })) as unknown as typeof fetch;
+  };
+  const target = { href: `/api/media/${"a".repeat(32)}?download=1`, filename: "a.png" };
+
+  test("a file that arrived short is never written over the picked one", async () => {
+    const failed = { status: "error", reason: "network" } as const;
+    const saved = { status: "saved", filename: "picked.png" } as const;
+    const cases: [Record<string, string>, typeof failed | typeof saved][] = [
+      [{ [DOWNLOAD_LENGTH_HEADER]: "9" }, failed],
+      [{ [DOWNLOAD_LENGTH_HEADER]: "5" }, saved],
+      // The server's own number decides, whatever a relay did to Content-Length.
+      [{ [DOWNLOAD_LENGTH_HEADER]: "9", "Content-Length": "5" }, failed],
+      [{ [DOWNLOAD_LENGTH_HEADER]: "5", "Content-Length": "3", "Content-Encoding": "br" }, saved],
+      // An older server: Content-Length, unless it counts a compressed body.
+      [{ "Content-Length": "9" }, failed],
+      [{ "Content-Length": "9", "Content-Encoding": "gzip" }, saved],
+      [{}, saved],
+      [{ [DOWNLOAD_LENGTH_HEADER]: "unknown" }, saved],
+    ];
+    for (const [headers, expected] of cases) {
+      const { file } = pickedFile({ content: "THE OLD FILE" });
+      answerWith("SHORT", headers);
+      expect([headers, await mediaActions.saveMediaAsset(target)]).toEqual([headers, expected]);
+      expect([headers, file.content, file.removed]).toEqual([headers, expected === saved ? "SHORT" : "THE OLD FILE", false]);
+      if (expected === failed) expect(file.log).toEqual([]);
+    }
+    // The other ways out do not hand on a short file either.
+    delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
+    answerWith("SHORT", { [DOWNLOAD_LENGTH_HEADER]: "9" });
+    expect(await mediaActions.saveMediaAsset(target)).toEqual(failed);
+    let sheets = 0;
+    const nav = navigator as unknown as Record<string, unknown>;
+    nav.canShare = () => true;
+    nav.share = async () => { sheets++; };
+    expect(await mediaActions.shareMediaAsset(png("a"), target)).toEqual(failed);
+    expect(sheets).toBe(0);
+  });
+
+  test("a failed write never commits its half: abort() where there is one, and no close() where there is none", async () => {
+    for (const abort of [true, false]) {
+      const { file } = pickedFile({ content: "THE OLD FILE", abort, writeFails: true });
+      answerWith("NEW DATA", { [DOWNLOAD_LENGTH_HEADER]: "8" });
+      expect(await mediaActions.saveMediaAsset(target)).toEqual({ status: "error", reason: "destination" });
+      expect(file.content).toBe("THE OLD FILE");
+      expect(file.log).toEqual(abort ? ["open", "abort"] : ["open"]);
+    }
+  });
+
+  test("a failed save removes only the new, empty file it left behind", async () => {
+    const fail = () => { globalThis.fetch = (async () => new Response("x", { status: 500 })) as unknown as typeof fetch; };
+    const removedAfter = async (opts: Parameters<typeof pickedFile>[0]) => {
+      const { file } = pickedFile(opts);
+      fail();
+      expect((await mediaActions.saveMediaAsset(target)).status).toBe("error");
+      return file.removed;
+    };
+    expect(await removedAfter({})).toBe(true);
+    expect(await removedAfter({ content: "THE OLD FILE" })).toBe(false);
+    expect(await removedAfter({ lastModified: Date.now() - 60_000 })).toBe(false);
+    // A write that fails leaves the new file empty as well.
+    const { file } = pickedFile({ writeFails: true });
+    answerWith("NEW DATA", {});
+    expect((await mediaActions.saveMediaAsset(target)).status).toBe("error");
+    expect(file.removed).toBe(true);
+    // A browser without remove(): the failure is reported as usual.
+    const old = pickedFile();
+    delete (old.handle as Partial<typeof old.handle>).remove;
+    fail();
+    expect(await mediaActions.saveMediaAsset(target)).toEqual({ status: "error", reason: "network" });
+  });
+
+  test("a browser save: a stalled download gives the button back, one that keeps arriving does not", async () => {
+    const { ctrl, downloadBtn } = makeViewer();
+    delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
+    const realSetTimeout = globalThis.setTimeout;
+    let release: (() => void) | undefined;
+    let armed = 0;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== mediaActions.BUSY_RELEASE_MS) return (realSetTimeout as unknown as (...a: unknown[]) => unknown)(fn, ms, ...rest);
+      armed++;
+      release = fn;
+      return 0;
+    }) as unknown as typeof setTimeout;
+    try {
+      let push!: ReadableStreamDefaultController<Uint8Array>;
+      globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({ start: (c) => { push = c; } }), { status: 200 })) as unknown as typeof fetch;
+      ctrl.open(makeCard([png("a")]), 0);
+      await press(downloadBtn);
+      await new Promise((r) => realSetTimeout(r, 5));
+      expect([downloadBtn.disabled, armed]).toEqual([true, 1]);
+      push.enqueue(new Uint8Array([1]));
+      await new Promise((r) => realSetTimeout(r, 5));
+      expect([downloadBtn.disabled, armed]).toEqual([true, 2]);
+      release!();
+      expect(downloadBtn.disabled).toBe(false);
+      push.enqueue(new Uint8Array([2]));
+      await new Promise((r) => realSetTimeout(r, 5));
+      expect(downloadBtn.disabled).toBe(true);
+      push.error(new Error("cut"));
+      await new Promise((r) => realSetTimeout(r, 5));
+      expect(downloadBtn.disabled).toBe(false);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+
+  test("a browser share: closing before the sheet opens ends it silently, a failure after that is announced", async () => {
+    const { ctrl, shareBtn, copyToast } = makeViewer();
+    i18n.setLocale("ja", { persist: false });
+    const nav = navigator as unknown as Record<string, unknown>;
+    let sheets = 0;
+    let failSheet!: (err: Error) => void;
+    nav.canShare = () => true;
+    nav.share = () => { sheets++; return new Promise((_, reject) => { failSheet = reject; }); };
+    let arrive!: () => void;
+    globalThis.fetch = (() => new Promise((resolve) => { arrive = () => resolve(new Response(TINY_PNG, { status: 200 })); })) as unknown as typeof fetch;
+    const start = async () => {
+      copyToast.hidden = true;
+      copyToast.textContent = "";
+      ctrl.open(makeCard([png("a")]), 0);
+      await press(shareBtn);
+    };
+
+    await start();
+    ctrl.close();
+    arrive();
+    await settle();
+    expect([sheets, copyToast.hidden]).toEqual([0, true]);
+
+    await start();
+    arrive();
+    await settle();
+    expect(sheets).toBe(1);
+    ctrl.close();
+    failSheet(new Error("no app"));
+    await settle();
+    expect(copyToast.textContent).toBe("共有できませんでした（もう一度お試しください）");
+    expect(copyToast.getAttribute("data-tone")).toBe("error");
   });
 
   test("hides #fsShare when unsupported (no dead empty buttons) and hides both buttons for unsafe URLs", () => {

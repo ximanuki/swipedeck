@@ -12,6 +12,7 @@ import {
   type ChatAttachmentKind,
 } from "../shared/agent-chat";
 import type { MediaAsset } from "../shared/types";
+import { pickerAccept } from "./android-app";
 import { ApiError, getToken, newRequestId, refreshToken } from "./api";
 import { $ } from "./dom";
 import { t } from "./i18n";
@@ -602,7 +603,7 @@ export class ChatAttachmentsController {
   constructor(private readonly opts: ChatAttachmentsOptions) {
     this.attachBtn = $("agentAttach");
     this.fileInput = $("agentAttachInput") as HTMLInputElement;
-    this.fileInput.accept = CHAT_ATTACH_ACCEPT;
+    this.fileInput.accept = pickerAccept(CHAT_ATTACH_ACCEPT);
     this.stagingEl = $("agentStaging");
     this.textPreview = new PlainTextPreviewController({
       previewEl: $("chatTextPreview"),

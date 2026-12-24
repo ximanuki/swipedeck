@@ -19,6 +19,7 @@ import {
   type RailAgentOverride,
   type RailPrefs,
 } from "../shared/rail-prefs";
+import { pickerAccept } from "./android-app";
 import { ApiError, deleteRailAvatar, fetchRailPrefs, putRailPrefs, uploadRailAvatar } from "./api";
 import {
   avatarImg,
@@ -922,7 +923,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
 
         const fileInput = document.createElement("input");
         fileInput.type = "file";
-        fileInput.accept = "image/png,image/jpeg,image/webp";
+        fileInput.accept = pickerAccept("image/png,image/jpeg,image/webp");
         fileInput.className = "rp-file-input";
         fileInput.setAttribute("data-testid", `rail-pref-avatar-input-${bot.name}`);
         fileInput.addEventListener("change", () => {

@@ -15,6 +15,7 @@
 // Captures @2x shots into .jade/compare-to-orig-shots/ (untracked).
 // Runs standalone (`bun tests/e2e/option-compare.e2e.ts`) and inside `bun run test:e2e`.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

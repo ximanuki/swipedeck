@@ -1,6 +1,7 @@
 // #411 PR1: in-page arrival sound and notifications, and notification deep links, in a real
 // Chromium with the real service worker. Ephemeral 127.0.0.1 server, synthetic inbox, mock Orca
 // runner: no real CLI, inbox, bots or push service.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -177,13 +178,17 @@ async function tapNotification(worker: Worker, path: string | null, noTabs = fal
     };
     const reg = self as unknown as { registration: { showNotification(t: string, o: unknown): Promise<void> } };
     const tag = "e2e-tap";
-    // Another Chrome quitting on this Mac can take it out of the list at once (see `notifications`):
-    // show it again. What is tested is the tap, which needs a real Notification to act on.
-    let notification: { data: unknown; close(): void } | undefined;
-    for (let i = 0; i < 20 && !notification; i++) {
+    // showNotification() resolves before the system lists the notification, and another Chrome quitting on
+    // this Mac can take it out of the list at once (see `notifications`): ask again, and show it again.
+    // What is tested is the tap, which needs a real Notification to act on.
+    const find = async () => (await scope.registration.getNotifications()).find((n) => (n as unknown as { tag: string }).tag === tag);
+    let notification: Awaited<ReturnType<typeof find>>;
+    for (let tries = 0; !notification && tries < 20; tries++) {
       await reg.registration.showNotification("tap", { tag, ...(target ? { data: { path: target } } : {}) });
-      notification = (await scope.registration.getNotifications()).find((n) => (n as unknown as { tag: string }).tag === tag);
-      if (!notification) await new Promise((r) => setTimeout(r, 100));
+      for (let wait = 0; !notification && wait < 5; wait++) {
+        notification = await find();
+        if (!notification) await new Promise((r) => setTimeout(r, 100));
+      }
     }
     if (!notification) throw new Error("test notification was not created");
     const opened: string[] = [];

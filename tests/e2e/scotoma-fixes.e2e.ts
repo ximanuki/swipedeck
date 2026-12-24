@@ -7,6 +7,7 @@
 // Captures @2x shots into .jade/scotoma-fix-shots/.
 // Runs standalone (`bun tests/e2e/scotoma-fixes.e2e.ts`) and at the end of v2-features.e2e.ts.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -276,7 +277,11 @@ export async function runScotomaE2E(): Promise<void> {
     console.log("  ✓ M7: toast above the dock; 4 dock buttons + card confirm uncovered at 390x844 / 412x915 / 360x780 / 360x740; guard 350 ms");
     // Let #42's decision go out (8 s window) so the desktop pass starts clean.
     await page.waitForSelector("#undoToast", { state: "hidden", timeout: 12_000 });
-    expect(s.sends.length === sendsBefore + 1, "the accepted confirm sent exactly one answer");
+    // The bar closes when the send starts; the fake Orca hears of it a moment later. Exactly one, for good.
+    for (let i = 0; i < 100 && s.sends.length === sendsBefore; i++) await sleep(50);
+    expect(s.sends.length === sendsBefore + 1, `the accepted confirm sent exactly one answer (got ${s.sends.length - sendsBefore})`);
+    await sleep(1000);
+    expect(s.sends.length === sendsBefore + 1, `and no second one a second later (got ${s.sends.length - sendsBefore})`);
 
     // ---- Desktop capture + R5 (undo refreshes the queue at once) ----------------------------------
     await page.setViewportSize({ width: 1280, height: 800 });

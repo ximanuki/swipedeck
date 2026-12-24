@@ -1,4 +1,5 @@
 // Real Chromium, isolated demo queue. No credentials, no live bot connections.
+import "../isolate-data-dir";
 import { chromium, type Page } from "playwright-core";
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";

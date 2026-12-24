@@ -440,7 +440,9 @@ body.fs-open .app { visibility: hidden; }
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px 4px;
+  /* 4px above and below hold the thumbnails' tap areas; the margin gives the row its height back. */
+  padding: 4px;
+  margin-block: -2px;
 }
 .fs-strip::-webkit-scrollbar { display: none; }
 .fs-thumb {
@@ -454,10 +456,15 @@ body.fs-open .app { visibility: hidden; }
   border: 1.5px solid rgba(255, 255, 255, 0.2);
   background: #1C1C1C;
   color: #D8D8D8;
-  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+/* 44px to press at the drawn size: the gap between two thumbnails is never shared. */
+.fs-thumb::before {
+  content: "";
+  position: absolute;
+  inset: calc((100% - 44px) / 2) min(0px, calc((100% - 44px) / 2));
 }
 .fs-thumb.is-active {
   border-color: #F4F4F4;
@@ -469,6 +476,9 @@ body.fs-open .app { visibility: hidden; }
   height: 100%;
   object-fit: cover;
   display: block;
+  /* The frame no longer clips (it would clip the tap area too): follow its inner corner. */
+  border-radius: calc(6px * var(--corner-k) - 1.5px);
+  corner-shape: inherit;
   pointer-events: none;
 }
 .fs-thumb-n {

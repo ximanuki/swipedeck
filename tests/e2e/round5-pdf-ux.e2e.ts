@@ -7,6 +7,7 @@
 //     p13-pdf-card-mobile-light.png, p14-pdf-viewer-mobile-dark.png,
 //     p15-pdf-viewer-page2-mobile-dark.png, p16-pdf-viewer-desktop.png.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

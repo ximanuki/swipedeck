@@ -8,6 +8,7 @@
 //           Inbox/MCP delivery + Bearer fetch, History Detail per-question attachments, 8-Bit/Terminal 0px corners).
 // Captures @2x PNGs into .jade/seq-comment-media-shots/ (untracked).
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

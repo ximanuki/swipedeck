@@ -76,6 +76,23 @@ class SummaryClientTest {
     }
 
     @Test
+    fun readsEveryPendingCardAndDoesWithoutThemOnOlderServers() {
+        val cards = """[{"id":"inbox:1","bot":"Forge","title":"T","ask":"A","irreversible":true,"expiresAt":5},{"id":"inbox:2","bot":"Muse"}]"""
+        fun parse(extra: String) = SummaryClient.parseSummaryJson("""{"ok":true,"pendingCount":2,"topCards":[]$extra}""")!!
+
+        val pending = parse(""","pending":{"cards":$cards,"complete":true}""").pending!!
+        assertTrue(pending.complete)
+        assertEquals(listOf("inbox:1", "inbox:2"), pending.cards.map { it.id })
+        assertTrue(pending.cards[0].irreversible)
+        assertEquals(5L, pending.cards[0].expiresAt)
+        assertEquals("previews are off: nothing but the agent", listOf("Muse", "", ""), pending.cards[1].let { listOf(it.bot, it.title, it.ask) })
+        assertNull(pending.cards[1].expiresAt)
+
+        assertFalse("unknown is not complete", parse(""","pending":{"cards":[]}""").pending!!.complete)
+        for (none in listOf("", ""","pending":null""", ""","pending":[]""", ""","pending":{"cards":null}""")) assertNull(none, parse(none).pending)
+    }
+
+    @Test
     fun returnsNullOnMalformedOrUnrelatedJson() {
         assertNull(SummaryClient.parseSummaryJson(""))
         assertNull(SummaryClient.parseSummaryJson("{not json"))

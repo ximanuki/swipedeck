@@ -14,6 +14,7 @@
 //         very command the panel shows
 //   U7-6  Captures 390x844 @2x screenshots for 5 key themes into .jade/u7-shots/
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";

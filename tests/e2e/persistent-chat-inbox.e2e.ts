@@ -11,6 +11,7 @@
 // 3. Owner channel unregistration flow with 2-step confirmation (Cancel keeps it, Confirm deletes it).
 // 4. Full 16-theme visual/geometry/contrast/0px-retro/44px-tap/tap-highlight/0px-overflow audit.
 //    When SWIPEDECK_U4_SHOTS_DIR is set, captures 390px screenshots for the 5 key themes.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";

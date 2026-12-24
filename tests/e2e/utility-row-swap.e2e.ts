@@ -2,6 +2,7 @@
 // across link-rich & linkless cards, light/dark modes, multi-select ON/OFF, keyboard Tab order,
 // >=44px real hit targets, transparent tap highlights, phone<->desktop resize, and all 15 themes.
 // Synthetic data only.
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";

@@ -2,6 +2,7 @@
 // + Agent Chat top 2-state supplement bar + SSE live transitions + all 15 themes (16 variants)
 // + prefers-reduced-motion + @2x visual evidence capture (.jade/rail-motion-impl-shots/).
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

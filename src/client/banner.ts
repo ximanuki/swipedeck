@@ -50,6 +50,18 @@ function bracketNodes(text: string): Node[] {
   return nodes;
 }
 
+/** The modal <dialog> a visible notice has to live in to be seen and heard; null when none is open. */
+export function modalDialogHost(): HTMLElement | null {
+  let dialogs: ArrayLike<HTMLElement>;
+  try {
+    dialogs = document.querySelectorAll<HTMLElement>("dialog:modal");
+  } catch {
+    return null; // a browser too old for :modal: a notice in the wrong place beats none
+  }
+  if (!dialogs.length) return null;
+  return document.activeElement?.closest<HTMLElement>("dialog:modal") ?? dialogs[dialogs.length - 1]!;
+}
+
 /**
  * Where a visible banner has to live to be seen and tapped; null = its home inside #arena. #arena is
  * below every sheet scrim and inert while one is open (modal-focus.ts), and a modal <dialog> makes
@@ -57,10 +69,8 @@ function bracketNodes(text: string): Node[] {
  */
 function overlayHost(el: HTMLElement): HTMLElement | null {
   if (typeof document.querySelectorAll !== "function") return null;
-  const dialogs = document.querySelectorAll<HTMLElement>("dialog:modal");
-  if (dialogs.length) {
-    return document.activeElement?.closest<HTMLElement>("dialog:modal") ?? dialogs[dialogs.length - 1]!;
-  }
+  const dialog = modalDialogHost();
+  if (dialog) return dialog;
   if (document.querySelector("body > :is(.sheet-backdrop, #fs):not([hidden])")) return document.body;
   // Floating completion receipts must escape #arena's z-index: 1 stacking context so they render
   // strictly above header.top (z-index: 30) across all themes and viewports even with no sheet open.

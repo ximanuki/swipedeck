@@ -12,6 +12,7 @@
 //       WCAG 2.1 AA >= 4.5:1 contrast, 0px horizontal overflow
 //   - Captures 4 @2x PNGs (IHDR,IDAT,IEND only, Signal-Red <= 0.50%, 0 PII) into .jade/dock-chat-shots/
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -642,6 +643,9 @@ async function main(): Promise<void> {
     await page.waitForSelector("#undoToast", { state: "hidden", timeout: 3_000 });
     await page.waitForFunction(() => Number(document.getElementById("qCount")?.textContent) === 2);
 
+    // A tap at the same spot within 0.55 s of 取り消す is the second half of a double tap and is ignored
+    // (src/client/double-press.ts), so the next decision is made after that time.
+    await sleep(600);
     // Confirm again & press Ctrl+Z -> restores card #401
     await page.locator('[data-testid="card-confirm-btn"]').tap();
     await page.waitForSelector("#undoToast:not([hidden])", { timeout: 3_000 });

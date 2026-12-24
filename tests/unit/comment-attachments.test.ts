@@ -512,6 +512,12 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
       expect(detail.snapshot?.attachments?.map((a) => a.id)).toEqual([img.id, jsonFile.id]);
       expect(detail.snapshot?.attachments?.[0]?.url).toBe(`/api/comment/attachment/${img.id}`);
       expect(JSON.stringify(detail)).not.toContain(dir);
+      // Nothing the screen loads names the agents' route (the Android app leaves it out on that ground).
+      for (const path of ["/api/queue", "/api/history", `/api/history/inbox:${ask.id}`]) {
+        const res = await h.getRaw(path);
+        expect(res.status, path).toBe(200);
+        expect(await res.text(), path).not.toContain("/api/inbox/attachments");
+      }
     } finally {
       h.app.inbox?.dispose();
     }

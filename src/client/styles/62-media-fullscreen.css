@@ -99,14 +99,45 @@
 }
 
 /* Keep download/copy toast below #fsHudTop and completely clear of #fsHudBot / PDF / video / compare controls */
-body.fs-open .copy-toast {
-  top: calc(var(--fs-hud-top-h, 68px) + 8px);
+body.fs-open .copy-toast,
+.copy-toast[data-top] {
+  top: calc(var(--fs-hud-top-h, calc(var(--sat) + 68px)) + 8px);
   bottom: auto;
-  max-width: calc(100vw - 24px);
-  overflow: hidden;
   text-overflow: ellipsis;
   border: 1px solid rgba(255, 255, 255, 0.26);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+/* A file name that does not fit is cut in its middle; the end with the extension stays. */
+.copy-toast[data-row]:not([hidden]) {
+  display: flex;
+  align-items: center;
+  white-space: pre;
+}
+.copy-toast .ct-keep { flex: none; }
+.copy-toast .ct-cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A save / share that failed: the same failure tint as the other error notes, and a mark, so it is told
+   apart from a success without reading it or relying on the colour. */
+body .copy-toast[data-tone="error"] {
+  background: color-mix(in srgb, var(--signal-red) 16%, var(--sheet-bg));
+  color: var(--ink-primary);
+  border: 1px solid color-mix(in srgb, var(--signal-red) 70%, var(--sheet-bg));
+}
+.copy-toast .ct-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 @media (hover: hover) {
@@ -407,6 +438,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #fs :is(
   .fs-kind-badge,
   .fs-nav,
   .fs-thumb,
+  .fs-thumb > img,
   .fs-thumb-n,
   .fs-pill,
   .fs-video,

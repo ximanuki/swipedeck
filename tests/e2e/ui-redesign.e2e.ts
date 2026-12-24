@@ -5,6 +5,7 @@
 //   c04-chat-light-dark.png, c05-themes-showcase.png.
 // Zero real Orca access; zero writes outside workspace/.jade/integrated-shots and ephemeral /tmp dirs.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

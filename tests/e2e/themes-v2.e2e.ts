@@ -5,6 +5,7 @@
 // hold-to-confirm + Undo, drawers, Bot pills, signal-red pixel ratio <= 0.50%; captures @2x PNGs into
 // tmp/round11-shots/ and the Round 18 set (14 shots + board-light/board-dark) into tmp/round18-shots/.
 
+import "../isolate-data-dir";
 import { chromium, type Page } from "playwright-core";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -43,6 +43,7 @@ import {
 export { attachmentView, formatAttachmentBytes };
 import {
   contentDispositionAttachment,
+  downloadLengthHeader,
   isDownloadRequested,
   toWellFormedUtf16,
 } from "../shared/media-download";
@@ -1046,7 +1047,8 @@ export function serveChatAttachment(
   const isRasterImage = resolved.kind === "image" && resolved.ext !== ".svg" && resolved.mime !== "image/svg+xml";
   // All non-raster, non-PDF categories (text, office, svg, video, audio, design) are forced attachments;
   // explicit ?download=1 also forces Content-Disposition: attachment for raster images and PDFs.
-  const forceDownload = isDownloadRequested(req) || (!isRasterImage && !isPdf);
+  const download = isDownloadRequested(req);
+  const forceDownload = download || (!isRasterImage && !isPdf);
   // New binary/document/SVG categories always enforce Cache-Control: no-store.
   const strictNoStore = !isRasterImage && !isPdf && !isText;
   const headers: Record<string, string> = {
@@ -1077,7 +1079,7 @@ export function serveChatAttachment(
       if (req.method === "HEAD") return new Response(null, { status: 206, headers: rangeHeaders });
       return new Response(file.slice(range.start, range.end + 1), { status: 206, headers: rangeHeaders });
     }
-    const fullHeaders = { ...headers, "Content-Length": String(resolved.size) };
+    const fullHeaders = { ...headers, "Content-Length": String(resolved.size), ...downloadLengthHeader(download, resolved.size) };
     if (req.method === "HEAD") return new Response(null, { status: 200, headers: fullHeaders });
     return new Response(file, { headers: fullHeaders });
   }
@@ -1093,7 +1095,7 @@ export function serveChatAttachment(
     if (req.method === "HEAD") return new Response(null, { status: 206, headers: rangeHeaders });
     return new Response(slice, { status: 206, headers: rangeHeaders });
   }
-  const fullHeaders = { ...headers, "Content-Length": String(mem.byteLength) };
+  const fullHeaders = { ...headers, "Content-Length": String(mem.byteLength), ...downloadLengthHeader(download, mem.byteLength) };
   if (req.method === "HEAD") return new Response(null, { status: 200, headers: fullHeaders });
   return new Response(new Uint8Array(mem), { headers: fullHeaders });
 }

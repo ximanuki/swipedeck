@@ -13,6 +13,7 @@
 //        anything; and when the screen changes by itself or elsewhere, the way on is in view and in focus.
 // The API is answered by the test itself (synthetic data only); agent-tokens-u7.e2e.ts covers the real one.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

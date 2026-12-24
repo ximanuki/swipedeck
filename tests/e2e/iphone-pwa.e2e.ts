@@ -1,5 +1,6 @@
 // iPhone geometry and Web Push enrollment. The browser sees only the app's
 // synthetic queue. No APNs traffic, real inbox, installed bots or real profiles.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { join } from "node:path";

@@ -149,6 +149,64 @@ class NotificationDeduperTest {
         assertEquals(NotificationChannelKind.URGENT, expiringOutcome.alert!!.channel)
     }
 
+    /** What this server sends: the first five as `topCards`, and every card as `pending`. */
+    private fun summary(cards: List<SummaryCard>, complete: Boolean = true) = SummaryPayload(
+        ok = true,
+        pendingCount = cards.size,
+        urgentCount = 0,
+        topCards = cards.take(5),
+        activeWork = emptyList(),
+        serverTime = 1L,
+        pending = PendingCards(cards, complete),
+    )
+
+    private fun waiting(count: Int) = (1..count).map { card(id = "inbox:$it", title = "Card $it") }
+
+    @Test
+    fun oneMoreCardIsNewHoweverManyAreWaiting() {
+        for (count in listOf(0, 4, 5, 6, 30, 250)) {
+            val before = NotificationDeduper.evaluate(summary(waiting(count)), emptySet(), 1L).updatedNotifiedIds
+            assertNull("$count waiting: nothing new", NotificationDeduper.evaluate(summary(waiting(count)), before, 2L).alert)
+
+            val added = summary(waiting(count + 1))
+            val outcome = NotificationDeduper.evaluate(added, before, 3L)
+            assertEquals("$count waiting", listOf("inbox:${count + 1}"), outcome.alert?.newCards?.map { it.id })
+            assertTrue("about the new card", "Card ${count + 1}" in outcome.alert!!.let { it.title + it.body })
+            assertNull("$count waiting: told once", NotificationDeduper.evaluate(added, outcome.updatedNotifiedIds, 4L).alert)
+        }
+    }
+
+    @Test
+    fun anOlderServerIsJudgedByItsFirstCardsAsBefore() {
+        fun legacy(count: Int) = summary(waiting(count)).copy(pending = null)
+        val five = NotificationDeduper.evaluate(legacy(5), emptySet(), 1L).updatedNotifiedIds
+        assertNull(NotificationDeduper.evaluate(legacy(6), five, 2L).alert)
+        val movedUp = summary(waiting(6).drop(1)).copy(pending = null)
+        assertEquals(listOf("inbox:6"), NotificationDeduper.evaluate(movedUp, five, 3L).alert?.newCards?.map { it.id })
+    }
+
+    @Test
+    fun theFirstCheckAfterAnUpdateIsOneAlertForAllOldCards() {
+        // v0.6.0 remembered only the first five.
+        val fromOldApp = waiting(5).map { it.id }.toSet()
+        val first = NotificationDeduper.evaluate(summary(waiting(30)), fromOldApp, 1L)
+        assertEquals("確認待ち 30 件", first.alert?.title)
+        assertNull(NotificationDeduper.evaluate(summary(waiting(30)), first.updatedNotifiedIds, 2L).alert)
+    }
+
+    @Test
+    fun aSourceThatDidNotAnswerMakesNoCardNewAgain() {
+        val all = NotificationDeduper.evaluate(summary(waiting(8)), emptySet(), 1L).updatedNotifiedIds
+        val some = NotificationDeduper.evaluate(summary(waiting(2), complete = false), all, 2L)
+        assertNull(some.alert)
+        val none = NotificationDeduper.evaluate(summary(emptyList(), complete = false), some.updatedNotifiedIds, 3L)
+        assertNull(none.alert)
+        assertNull("back again", NotificationDeduper.evaluate(summary(waiting(8)), none.updatedNotifiedIds, 4L).alert)
+
+        val answered = NotificationDeduper.evaluate(summary(waiting(2)), all, 5L)
+        assertEquals("a complete list does forget", setOf("inbox:1", "inbox:2"), answered.updatedNotifiedIds)
+    }
+
     @Test
     fun keepsTrackedNotifiedIdsBounded() {
         val now = 1_700_000_000_000L

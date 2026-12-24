@@ -372,13 +372,20 @@ html:is([data-design="eight"], [data-design="terminal"]) .hist-handling {
 .askid-copy-ico { flex: none; opacity: 0.85; }
 .askid-copy-text { font-variant-numeric: tabular-nums; }
 
-/* Floating copy toast (sits above sheets at z-index: 80) */
+/* Floating copy toast (sits above sheets at z-index: 80; over a modal dialog it is a popover, whose
+   browser defaults for inset, margin, border and overflow are taken back here) */
 .copy-toast {
   position: fixed;
+  inset: auto;
   left: 50%;
   bottom: calc(20px + var(--sab));
   transform: translateX(-50%);
   z-index: 80;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  margin: 0;
+  border: 0;
+  overflow: hidden;
   padding: 8px 14px;
   border-radius: var(--r-pill);
   corner-shape: var(--corner-curve-pill, round);

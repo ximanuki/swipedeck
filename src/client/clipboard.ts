@@ -1,11 +1,13 @@
 // Clipboard utility + Smoked-Slate askId copy pill and floating copy toast (visible above sheets).
 // Strictly textContent / SVG DOM nodes — never innerHTML.
 
+import { modalDialogHost } from "./banner";
 import { t } from "./i18n";
 
 const INBOX_ASK_ID_RE = /^inbox:([0-9a-f]{24})$/;
 const copyBtnTimers = new WeakMap<HTMLButtonElement, number>();
 let copyToastTimer = 0;
+let copyToastFollower: MutationObserver | undefined;
 
 /** Extracts the 24-char hex askId from an inbox cardId (`inbox:<24-hex>`). Returns null for Orca / sandbox cards. */
 export function extractInboxAskId(cardId: string | undefined | null): string | null {
@@ -50,8 +52,71 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** Shows a brief floating Smoked-Slate toast above any open sheet (z-index > sheet backdrop). */
-export function showCopyToast(message: string, durationMs = 2200): void {
+/**
+ * Keeps the visible toast above whatever is open: a modal dialog covers and silences everything outside
+ * itself, and a native-fullscreen viewer covers everything that is not in the top layer.
+ */
+function placeCopyToast(toast: HTMLElement): void {
+  if (typeof document === "undefined") return;
+  const dialog = toast.hidden ? null : modalDialogHost();
+  const parent = dialog ?? document.body;
+  if (toast.parentElement !== parent) parent.appendChild(toast);
+  if (!toast.hidden && (dialog || document.fullscreenElement) && typeof toast.showPopover === "function") {
+    toast.popover = "manual";
+    if (!toast.matches(":popover-open")) toast.showPopover();
+  } else if (toast.hasAttribute("popover")) {
+    toast.removeAttribute("popover");
+  }
+}
+
+const TOAST_NAME_TAIL = 4;
+
+/**
+ * The message with a long file name cut in its middle (CSS): the end of the name, with the extension,
+ * always stays. The text itself is whole, for screen readers.
+ */
+function fileNameNodes(message: string, name: string): Node[] {
+  const at = message.indexOf(name);
+  if (at < 0) return [document.createTextNode(message)];
+  const dot = name.lastIndexOf(".");
+  const stem = Array.from(dot > 0 ? name.slice(0, dot) : name);
+  const cut = stem.slice(0, Math.max(0, stem.length - TOAST_NAME_TAIL)).join("").length;
+  const part = (className: string, text: string) => {
+    const el = document.createElement("span");
+    el.className = className;
+    el.textContent = text;
+    return el;
+  };
+  return [
+    part("ct-keep", message.slice(0, at)),
+    part("ct-cut", name.slice(0, cut)),
+    part("ct-keep", name.slice(cut) + message.slice(at + name.length)),
+  ];
+}
+
+function warningIconSvg(): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "ct-mark");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", "M12 3.5 22 20.5H2ZM12 10v4.6M12 17.6v.1");
+  svg.append(path);
+  return svg;
+}
+
+export interface CopyToastOptions {
+  /** A failure or a warning: the product's failure colour and a mark, announced at once. */
+  tone?: "error";
+  /** A file name inside the message, cut in its middle when the line gets too long. */
+  name?: string;
+  /** At the top of the screen, where the fullscreen viewer shows it too: clear of the buttons below. */
+  top?: boolean;
+}
+
+/** Shows a brief floating Smoked-Slate toast above any open sheet or dialog. */
+export function showCopyToast(message: string, durationMs = 2200, opts: CopyToastOptions = {}): void {
   if (typeof document === "undefined") return;
   let toast = document.getElementById("copyToast");
   if (!toast && document.body) {
@@ -59,7 +124,6 @@ export function showCopyToast(message: string, durationMs = 2200): void {
     toast.id = "copyToast";
     toast.className = "copy-toast";
     toast.setAttribute("data-testid", "copy-toast");
-    toast.setAttribute("role", "status");
     toast.setAttribute("aria-live", "polite");
     document.body.appendChild(toast);
   }
@@ -68,11 +132,32 @@ export function showCopyToast(message: string, durationMs = 2200): void {
     clearTimeout(copyToastTimer);
     copyToastTimer = 0;
   }
-  toast.textContent = message;
+  const failed = opts.tone === "error";
+  toast.setAttribute("role", failed ? "alert" : "status");
+  toast.setAttribute("aria-live", failed ? "assertive" : "polite");
+  toast.toggleAttribute("data-top", opts.top === true);
+  toast.toggleAttribute("data-row", failed || !!opts.name);
+  if (failed) toast.setAttribute("data-tone", "error");
+  else toast.removeAttribute("data-tone");
   toast.hidden = false;
+  placeCopyToast(toast);
+  if (failed || opts.name) {
+    const text = opts.name ? fileNameNodes(message, opts.name) : [document.createTextNode(message)];
+    toast.replaceChildren(...(failed ? [warningIconSvg()] : []), ...text);
+  } else {
+    toast.textContent = message;
+  }
+  // A dialog can open or close while the toast is up: follow it.
+  if (!copyToastFollower && typeof MutationObserver === "function") {
+    copyToastFollower = new MutationObserver(() => placeCopyToast(toast));
+    copyToastFollower.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
+  }
   copyToastTimer = setTimeout(() => {
     copyToastTimer = 0;
     toast.hidden = true;
+    copyToastFollower?.disconnect();
+    copyToastFollower = undefined;
+    placeCopyToast(toast);
   }, durationMs) as unknown as number;
 }
 

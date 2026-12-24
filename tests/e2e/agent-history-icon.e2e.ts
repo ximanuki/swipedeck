@@ -15,6 +15,7 @@
 //       ah04-history-detail-mobile-light.png
 //       ah05-chat-desktop-light.png
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
