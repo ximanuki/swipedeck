@@ -146,7 +146,7 @@ bun src/cli.ts hook snippet claude
 
 - `GET /api/inbox/lexicon/sync-status` で同期の有効状態、実行中・再実行待ち、最終結果、エラーや競合の件数を確認できます。
 - 用語辞書は `GET /api/inbox/lexicon` で読み、オーナーが依頼した新規語1件は説明付きで `POST /api/inbox/lexicon`（MCP `add_lexicon_word`）から追加できます。既存語は変更せず、pending の説明補完には `PATCH /api/inbox/lexicon` を使います。
-- `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` は `enabled`、新しい順の `events`、絞り込み後の総数 `total` を返します。条件はすべて任意です。`reason` は `term`、`consequence`、`context`、`visual`。件数は既定50件、範囲は1〜200件です。
+- `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` は `enabled`、新しい順の `events`、絞り込み後の総数 `total` を返します。条件はすべて任意です。`reason` は `term`、`visual`、`dense`、`evidence`、`consequence`、`context`、`reframe`、`split` で、選ばれた理由（`reasons`）のどれかに当たれば返します。件数は既定50件、範囲は1〜200件です。
 - `PATCH /api/inbox/clarify-events/:id` に `{"status":"promoted","promotedRecordPath":"records/example.md"}` のようなJSONを送ると、転記先を記録できます。`status` は `open`、`promoted`、`dismissed`。転記先は任意です。半角英数字と `.`、`_`、`-`、`/` のみで構成した相対パスを指定します。`..`、空の区間、単独の `.` は使えません。
 
 </details>

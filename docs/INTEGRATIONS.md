@@ -824,6 +824,26 @@ printf '%s\n' \
 }
 ```
 
+`status` が `clarify` のときは、オーナーはまだ決めていません。`clarify.request` の手順のとおりに問いを直し、出し直してください（理由ごとの直し方は [ASKING.md §6](ASKING.md#6-分からんが届いたとき言い直しの依頼)）。
+
+```json
+{
+  "status": "clarify",
+  "clarify": {
+    "reason": "visual",
+    "reasons": ["visual", "evidence"],
+    "visualStyle": "compare",
+    "lang": "ja",
+    "reasonText": "画面・図で見たい（比較画像）、調査・根拠が足りない",
+    "request": "1. 実物を直接添付して出し直す（縮小の詰め込みはしない）。比較画像: 1 案 1 枚・原寸。\n2. 一次情報と実測を調べ直し、出典と反論を添える。",
+    "unknownTerms": [],
+    "note": null
+  }
+}
+```
+
+`reasons` は選ばれた理由の全部で、`term`／`visual`／`dense`／`evidence`／`consequence`／`context`／`reframe`／`split` のいずれかが 1〜8 個入ります。`reason` は、それを `term`／`consequence`／`context`／`visual` の 1 つで表した値です。`visualStyle`（`auto`／`compare`／`illustration`／`video`／`prototype`）は `visual` があるときだけ入ります。古い記録には `reasons`・`visualStyle`・`lang` がありません。`view: "minimal"` では `lang` と `reasonText` を省き、`request` は残します。
+
 ---
 
 ## 4. HTTP Inbox & 追加 API
