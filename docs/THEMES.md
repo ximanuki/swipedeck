@@ -121,6 +121,8 @@
 
 表示は `src/client/surfaces.ts`、配色は `variants.ts`、アイコンは `material-swatch.ts` にあります。アニメーションと音は `choreography.ts`、`sound-bank.ts`、`fx.ts` で制御します。文字組みには `jp-editorial-engine` を使い、エージェントから届いた文字列を保ちます。フォントと使用ライブラリの表記は [LICENSES.txt](../public/brand/LICENSES.txt) にあります。
 
+一度読み込んだフォントは、アプリの版とは別の保管場所（`swipedeck-fonts`）に中身のハッシュ付きで残ります。版が変わっても取り直すのは中身が変わったファイルだけです。`public/brand` の `.woff2` は同じ名前のまま差し替えられます（ハッシュはビルドが `sw.js` に書き込みます）。
+
 追加した10音色は public/foley の48kHz・16bitステレオWAVです。8系統は fal.ai 経由で ElevenLabs Sound Effects v2 を使って生成した系統別の素材と、合成した共鳴・摩擦音を組み合わせました。Night の標準音 Nocturne は Surge XT で作った弦の音に、フェルトの打音と短い反射音を合成しました。Pixel はパルス波、三角波、ノイズから合成しました。元の public/sfx は独立しており、追加音色の素材に使っていません。実行時の外部生成APIやAPIキーは不要です。
 
 2件目からは、録音した打音のあとに Web Audio で短い音を重ねます。1件進むごとに半音ずつ上がり、24段階で音域を制限します。追加音色では4件ごとに低い応答が加わります。取り消すと音程もひとつ戻ります。タイマーで急かす仕組みはありません。
