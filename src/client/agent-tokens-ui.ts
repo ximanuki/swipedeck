@@ -35,7 +35,7 @@ import {
 import type { AgentTokensPanelState } from "./agent-tokens-states";
 import { copyText } from "./clipboard";
 import type { Fx } from "./fx";
-import { t, type I18nKey } from "./i18n";
+import { t as translate, type I18nKey } from "./i18n";
 import { formatRelativeActivityTime } from "./liveness";
 import { reduced, reveal } from "./motion";
 import type { DeckState } from "./state";
@@ -46,6 +46,15 @@ const UI_GRACE_CHOICES: readonly AgentTokenGraceHours[] = [24, 1, 0];
 const UI_EXPIRY_CHOICES: readonly (number | null)[] = [null, 30, 90, 365];
 /** Run in the SWIPEDECK folder, like every command in the docs. */
 const RECOVERY_COMMAND = "bun src/cli.ts token recovery --enable-legacy";
+
+/**
+ * Japanese is broken between phrases (`word-break: auto-phrase`), but that lets a particle after a
+ * bracket or a Latin word start the next line: "…「失効」 / を押し". Hold the two together.
+ */
+const t = (key: I18nKey, vars?: Record<string, string | number>): string =>
+  translate(key, vars)
+    .replace(/(?<=[」）])(?=[ぁ-ん])/g, "\u2060")
+    .replace(/(?<=[\w:]) (?=[をはがにでとの])/g, "\u00a0");
 
 /** Kept as a key, not as text, so a message on screen follows a language change. */
 interface Message {
@@ -97,7 +106,8 @@ export interface AgentTokensUiDeps {
 }
 
 export interface AgentTokensUiController {
-  syncFromServer: () => Promise<void>;
+  /** The settings sheet has just been shown. */
+  opened: () => void;
   render: () => void;
   clearSecret: () => void;
 }
@@ -123,10 +133,13 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   const alertEl = document.getElementById("agentTokensAlert");
   const alertTextEl = document.getElementById("agentTokensAlertText");
   const fixBox = document.getElementById("agentTokensFix");
+  const fixStepsEl = document.getElementById("agentTokensFixSteps");
   const fixCmdEl = document.getElementById("agentTokensFixCmd");
   const fixCopyBtn = document.getElementById("agentTokensFixCopy") as HTMLButtonElement | null;
+  const fixMsgEl = document.getElementById("agentTokensFixMsg");
   const retryBtn = document.getElementById("agentTokensRetry") as HTMLButtonElement | null;
   const noticeEl = document.getElementById("agentTokensNotice");
+  const progressEl = document.getElementById("agentTokensProgress");
   const revealBox = document.getElementById("agentTokensReveal");
   const revealAgentEl = document.getElementById("agentTokensRevealAgent");
   const revealCodeEl = document.getElementById("agentTokensRevealCode");
@@ -145,6 +158,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   const policyBox = document.getElementById("agentTokensPolicyBox");
   const legacyToggle = document.getElementById("agentTokensLegacyToggle") as HTMLButtonElement | null;
   const legacyStateEl = document.getElementById("agentTokensLegacyState");
+  const legacyWaitEl = document.getElementById("agentTokensLegacyWait");
   const legacyConfirmBox = document.getElementById("agentTokensLegacyConfirm");
   const legacyConfirmYes = document.getElementById("agentTokensLegacyConfirmYes") as HTMLButtonElement | null;
   const legacyConfirmNo = document.getElementById("agentTokensLegacyConfirmNo") as HTMLButtonElement | null;
@@ -180,6 +194,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   let policyError: Message | null = null;
   /** About a token that is no longer on screen: hidden, or removed elsewhere. */
   let notice: Message | null = null;
+  /** The notice says a token was hidden, and it was not on screen at that moment. */
+  let noticeUnseen = false;
   let generation = 0;
 
   // One-time plaintext secret: held ONLY in memory here, never in storage or datasets.
@@ -194,6 +210,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   /** Another token was asked for while this one has not been copied. */
   let keepFirst = false;
   let commandCopied = false;
+  let commandCopyFailed = false;
   /** A token has arrived and has not been brought in front of the owner yet. */
   let secretUnseen = false;
 
@@ -208,6 +225,27 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
   const activeTokenCount = (): number =>
     tokens.filter((item) => ["active", "grace"].includes(statusOf(item))).length;
+
+  const isRunning = (kind: "rotate" | "revoke" | "delete", id: string): boolean => running?.kind === kind && running.id === id;
+
+  /** Said by a screen reader while a change or a reading is under way; the pressed button shows the same. */
+  const progressText = (): I18nKey | null => {
+    if (retrying) return "agentTokens.listLoading";
+    switch (running?.kind) {
+      case "create":
+        return "agentTokens.creating";
+      case "rotate":
+        return "agentTokens.rotating";
+      case "revoke":
+        return "agentTokens.revoking";
+      case "delete":
+        return "agentTokens.deleting";
+      case "policy":
+        return confirmingLegacyOff ? "agentTokens.legacyTurningOff" : "agentTokens.legacyChanging";
+      default:
+        return null;
+    }
+  };
 
   const unavailable = (): boolean => deps.isDemo() || view === "liveOff";
   /** Nothing may be changed: not known, not allowed, or a change is under way. */
@@ -236,19 +274,22 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     if (revealBox) revealBox.hidden = true;
     if (revealCopyBtn) {
       revealCopyBtn.dataset.copied = "false";
-      revealCopyBtn.textContent = t("agentTokens.revealCopy");
+      setButtonText(revealCopyBtn, "agentTokens.revealCopy", "agentTokens.revealCopied", false);
     }
   };
 
   /** Hides the token without the owner asking for it. One that was never copied is gone: say so. */
   const dropSecret = (always = false): void => {
-    if (revealedToken && (always || !everCopied)) notice = { key: "agentTokens.secretHidden" };
+    if (revealedToken && (always || !everCopied)) {
+      notice = { key: "agentTokens.secretHidden" };
+      noticeUnseen = true;
+    }
     clearSecret();
   };
 
   /** Hidden by the owner: the new token's own card, which was out of sight so far, comes into view. */
   const dismissSecret = (): void => {
-    const card = revealedId && tokens.some((item) => item.id === revealedId) ? byTestId(`agent-token-item-${revealedId}`) : null;
+    const card = revealedId && tokens.some((item) => item.id === revealedId) ? cardOf(revealedId) : null;
     moveFocusTo(card ?? "#settingsAgentTokens > summary");
     clearSecret();
     render();
@@ -262,13 +303,54 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     revealedAgent = record.agent;
     revealedId = record.id;
     secretUnseen = true;
-    secretTimer = window.setTimeout(() => {
-      moveFocusTo("#settingsAgentTokens > summary");
-      dropSecret(true);
-      render();
-    }, SECRET_AUTO_CLEAR_MS);
+    secretTimer = window.setTimeout(hideAfterTimeout, SECRET_AUTO_CLEAR_MS);
     // The answer can arrive after the owner folded the panel: the only copy must not wait unseen.
     if (panel) panel.open = true;
+  };
+
+  /** The part of the sheet that scrolls. */
+  const scroller = (): HTMLElement | null => panel?.closest<HTMLElement>(".st-body") ?? null;
+
+  /**
+   * Five minutes are over, whatever the owner is doing. Someone who is on the box itself is taken to the
+   * notice that replaces it; for everyone else nothing on screen moves and the focus stays: they may be
+   * in the middle of a word (moving the focus would also end a kana conversion).
+   */
+  const hideAfterTimeout = (): void => {
+    const focus = focusInPanel();
+    const body = scroller();
+    const hide = (): void => {
+      dropSecret(true);
+      render();
+    };
+    if (focus && revealBox?.contains(focus)) {
+      moveFocusTo("#agentTokensNotice");
+      hide();
+      noticeUnseen = false;
+      return;
+    }
+    const topOf = (el: Element): number => el.getBoundingClientRect().top;
+    const hold = body && createCard && revealBox && (focus || topOf(revealBox) < topOf(body));
+    const before = hold ? topOf(createCard) : 0;
+    hide();
+    if (hold) body.scrollBy({ top: topOf(createCard) - before, behavior: "instant" });
+    if (body && noticeEl && noticeEl.offsetParent !== null) {
+      const at = noticeEl.getBoundingClientRect();
+      noticeUnseen = at.top < topOf(body) || at.bottom > Math.min(body.getBoundingClientRect().bottom, window.innerHeight);
+    }
+  };
+
+  /**
+   * The settings are shown again after they were closed on a token that had not been copied. The panel
+   * is far down, so bring the notice to the middle. Scrolled by hand: the sheet may still be sliding in.
+   */
+  const presentNotice = (): void => {
+    const body = scroller();
+    if (!noticeUnseen || !body || !noticeEl || noticeEl.offsetParent === null) return;
+    noticeUnseen = false;
+    noticeEl.focus({ preventScroll: true });
+    const at = noticeEl.getBoundingClientRect();
+    body.scrollBy({ top: at.top - body.getBoundingClientRect().top - (body.clientHeight - at.height) / 2, behavior: "instant" });
   };
 
   /**
@@ -281,7 +363,10 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     secretUnseen = false;
     focusNext = focusHeld = null;
     revealBox.focus({ preventScroll: true });
-    revealBox.scrollIntoView({ block: "start", behavior: "instant" });
+    // A notice about the token before this one sits right above the box: show it as well if nobody saw it.
+    const first = noticeUnseen && noticeEl && !noticeEl.hidden ? noticeEl : revealBox;
+    noticeUnseen = false;
+    first.scrollIntoView({ block: "start", behavior: "instant" });
     reveal(revealBox);
   };
 
@@ -298,6 +383,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   };
 
   const byTestId = (id: string): string => `[data-testid="${CSS.escape(id)}"]`;
+
+  const cardOf = (id: string): string => byTestId(`agent-token-item-${id}`);
 
   const selectorOf = (el: HTMLElement): string | null => {
     if (el.id) return `#${CSS.escape(el.id)}`;
@@ -338,6 +425,16 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     else if (target !== now) target.focus();
   };
 
+  /**
+   * Sets the text of a button that says what it is doing while it waits (or has done), at one width for
+   * both. Call it after setting `disabled`: that is what tells waiting from done.
+   */
+  const setButtonText = (btn: HTMLButtonElement, idle: I18nKey, other: I18nKey, showOther: boolean): void => {
+    btn.textContent = t(showOther ? other : idle);
+    btn.dataset.otherText = t(showOther ? idle : other);
+    btn.dataset.waiting = String(showOther && btn.disabled);
+  };
+
   // Wraps between the words of the command only: a break inside `--enable-legacy` reads as part of it.
   fixCmdEl?.append(
     ...RECOVERY_COMMAND.split(" ").flatMap((word, i) => {
@@ -360,9 +457,13 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     setUserText(revealAgentEl, revealedAgent ? deps.displayName(revealedAgent) : "", "wrap");
     revealCodeEl.textContent = revealedToken;
     revealCopyBtn.dataset.copied = String(copiedFlash);
-    revealCopyBtn.textContent = t(copiedFlash ? "agentTokens.revealCopied" : "agentTokens.revealCopy");
+    setButtonText(revealCopyBtn, "agentTokens.revealCopy", "agentTokens.revealCopied", copiedFlash);
     if (revealMsgEl) {
-      const message = copyFailed ? t("agentTokens.revealCopyFailed") : keepFirst ? t("agentTokens.revealFirst") : "";
+      const message = keepFirst
+        ? t(copyFailed ? "agentTokens.revealFirstByHand" : "agentTokens.revealFirst")
+        : copyFailed
+          ? t("agentTokens.revealCopyFailed")
+          : "";
       revealMsgEl.hidden = !message;
       revealMsgEl.textContent = message;
     }
@@ -590,7 +691,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         delBtn.dataset.tokenId = item.id;
         delBtn.dataset.testid = `agent-token-delete-${item.id}`;
         delBtn.disabled = rowBusy;
-        delBtn.textContent = t("agentTokens.deleteBtn");
+        setButtonText(delBtn, "agentTokens.deleteBtn", "agentTokens.deleting", isRunning("delete", item.id));
         actions.appendChild(delBtn);
       }
       card.appendChild(actions);
@@ -657,7 +758,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         confirmBtn.dataset.tokenId = item.id;
         confirmBtn.dataset.testid = `agent-token-rotate-confirm-${item.id}`;
         confirmBtn.disabled = rowBusy;
-        confirmBtn.textContent = t(status === "grace" ? "agentTokens.rotateConfirmStop" : "agentTokens.rotateConfirm");
+        const idleText = status === "grace" ? "agentTokens.rotateConfirmStop" : "agentTokens.rotateConfirm";
+        setButtonText(confirmBtn, idleText, "agentTokens.rotating", isRunning("rotate", item.id));
 
         const cancelBtn = document.createElement("button");
         cancelBtn.type = "button";
@@ -692,7 +794,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
         yesBtn.dataset.tokenId = item.id;
         yesBtn.dataset.testid = `agent-token-revoke-confirm-${item.id}`;
         yesBtn.disabled = rowBusy;
-        yesBtn.textContent = t("agentTokens.revokeConfirm");
+        setButtonText(yesBtn, "agentTokens.revokeConfirm", "agentTokens.revoking", isRunning("revoke", item.id));
 
         const noBtn = document.createElement("button");
         noBtn.type = "button";
@@ -736,14 +838,16 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       corrupt: known && corrupt && !legacyForcedByEnv,
       corruptForced: known && corrupt && legacyForcedByEnv,
       commandCopied,
+      commandCopyFailed: known && corrupt && commandCopyFailed,
       readOnly: known && readOnly && !corrupt,
       loadFailed: view === "failed" && !demo && unsettled?.cause !== "lost",
       outcomeUnknown: view === "failed" && !demo && unsettled?.cause === "lost",
       retrying,
       revealed: revealedToken !== null,
       copied: copiedFlash,
-      copyFailed,
+      copyFailed: copyFailed && !keepFirst,
       keepFirst: keepFirst && !copyFailed,
+      keepFirstByHand: keepFirst && copyFailed,
       secretHidden: failed(notice, "agentTokens.secretHidden"),
       tokenGone: failed(notice, "agentTokens.errGone"),
       creating: running?.kind === "create",
@@ -764,11 +868,16 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       rotateExpired: !!rotating && statusOf(rotating) === "expired",
       revokeOpen: confirmingRevokeId !== null,
       rowBusy: running !== null && "id" in running,
+      rotating: running?.kind === "rotate",
+      revoking: running?.kind === "revoke",
+      deleting: running?.kind === "delete",
       rowError: rowError !== null,
       createdLost: failed(rowError?.message, "agentTokens.createdLost"),
       rotatedLost: failed(rowError?.message, "agentTokens.rotatedLostGrace"),
       legacyOff: known && !policy.allowLegacyShared,
-      legacyConfirm: confirmingLegacyOff,
+      legacyConfirm: known && confirmingLegacyOff,
+      legacyChanging: running?.kind === "policy" && !confirmingLegacyOff,
+      legacyTurningOff: running?.kind === "policy" && confirmingLegacyOff,
       legacyError: policyError !== null,
       legacyForcedEnv: legacyForcedByEnv,
       legacyDisabledEnv: legacyDisabledByEnv && !legacyForcedByEnv,
@@ -816,16 +925,23 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
               : null;
     if (alertEl) alertEl.hidden = !alert;
     if (alertTextEl) alertTextEl.textContent = alert ? t(alert) : "";
+    if (fixStepsEl) fixStepsEl.textContent = t("agentTokens.fixSteps");
+    if (fixMsgEl) fixMsgEl.textContent = t("agentTokens.fixCopyFailed");
     if (fixBox) fixBox.hidden = !(view === "ready" && corrupt && !deps.isDemo());
-    if (fixCopyBtn) fixCopyBtn.textContent = t(commandCopied ? "agentTokens.revealCopied" : "agentTokens.fixCopy");
+    if (fixCopyBtn) setButtonText(fixCopyBtn, "agentTokens.fixCopy", "agentTokens.revealCopied", commandCopied);
+    if (fixMsgEl) fixMsgEl.hidden = !commandCopyFailed;
     if (retryBtn) {
       retryBtn.hidden = view !== "failed" || deps.isDemo();
       retryBtn.disabled = retrying || running !== null;
-      retryBtn.textContent = t(retrying ? "agentTokens.listLoading" : "agentTokens.retry");
+      setButtonText(retryBtn, "agentTokens.retry", "agentTokens.listLoading", retrying);
     }
     if (noticeEl) {
       noticeEl.hidden = !notice;
       noticeEl.textContent = notice ? say(notice) : "";
+    }
+    if (progressEl) {
+      const progress = progressText();
+      progressEl.textContent = progress ? t(progress) : "";
     }
 
     if (createCard) createCard.hidden = unavailable();
@@ -841,7 +957,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     if (labelInput) labelInput.disabled = locked();
     if (createBtn) {
       createBtn.disabled = locked();
-      createBtn.textContent = running?.kind === "create" ? t("agentTokens.creating") : t("agentTokens.createBtn");
+      setButtonText(createBtn, "agentTokens.createBtn", "agentTokens.creating", running?.kind === "create");
     }
     if (formErrorEl) {
       if (formError?.at === "agent") agentInput?.after(formErrorEl);
@@ -866,11 +982,17 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       legacyToggle.setAttribute("aria-checked", String(on));
       legacyToggle.disabled = locked() || legacyForcedByEnv || legacyDisabledByEnv;
       if (legacyStateEl) legacyStateEl.textContent = on ? "ON" : "OFF";
+      const waiting = running?.kind === "policy" && !confirmingLegacyOff;
+      legacyToggle.dataset.waiting = String(waiting);
+      if (legacyWaitEl) legacyWaitEl.hidden = !waiting;
     }
     if (legacyConfirmBox) {
-      legacyConfirmBox.hidden = !confirmingLegacyOff;
+      legacyConfirmBox.hidden = !confirmingLegacyOff || view !== "ready";
     }
-    if (legacyConfirmYes) legacyConfirmYes.disabled = locked();
+    if (legacyConfirmYes) {
+      legacyConfirmYes.disabled = locked();
+      setButtonText(legacyConfirmYes, "agentTokens.legacyConfirmYes", "agentTokens.legacyTurningOff", running?.kind === "policy");
+    }
     if (legacyConfirmNo) legacyConfirmNo.disabled = locked();
 
     if (policyNoteEl) {
@@ -933,6 +1055,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       if (made) {
         resetForm();
         rowError = { id: made.id, message: { key: "agentTokens.createdLost" } };
+        moveFocusTo(cardOf(made.id));
       } else if (why) {
         formError = { at: cause === "badAgent" ? "agent" : "create", message: why };
       }
@@ -940,6 +1063,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     }
     if (op.kind === "policy") {
       if (policy.allowLegacyShared !== op.want) policyError = why;
+      else closeLegacyConfirm();
       return;
     }
     const item = tokens.find((candidate) => candidate.id === op.id);
@@ -947,8 +1071,10 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       if (!item) {
         rotatingId = null;
         notice = { key: "agentTokens.errGone" };
+        moveFocusTo("#agentTokensNotice"); // the card and its buttons are gone
       } else if (item.tokenPrefix !== op.prefix || statusOf(item) === "revoked") {
         rotatingId = null;
+        moveFocusTo(cardOf(op.id));
         const replaced = lost && statusOf(item) !== "revoked";
         rowError = {
           id: op.id,
@@ -992,7 +1118,11 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
   const perform = async <T>(op: Op, call: () => Promise<T>, done: (res: T) => void): Promise<void> => {
     running = op;
-    formError = rowError = policyError = notice = null;
+    formError = rowError = policyError = null;
+    if (op.kind !== "create" || !noticeUnseen) {
+      notice = null;
+      noticeUnseen = false;
+    }
     generation++; // a list asked for before this change must not overwrite its result
     render();
     try {
@@ -1022,12 +1152,17 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     selectedExpiryDays = null;
   };
 
+  /** The question stays open while its answer is carried out, and if that fails. */
+  const closeLegacyConfirm = (): void => {
+    if (confirmingLegacyOff) moveFocusTo("#agentTokensLegacyToggle");
+    confirmingLegacyOff = false;
+  };
+
   const commitLegacyToggle = async (nextAllow: boolean): Promise<void> => {
     if (locked()) return;
-    confirmingLegacyOff = false;
-    moveFocusTo("#agentTokensLegacyToggle");
     await perform({ kind: "policy", want: nextAllow }, () => putAgentTokensPolicy({ allowLegacyShared: nextAllow }), (res) => {
       policy = res.policy;
+      closeLegacyConfirm();
     });
   };
 
@@ -1042,10 +1177,8 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     copyFlashTimer = null;
     copiedFlash = ok;
     copyFailed = !ok;
-    if (ok) {
-      everCopied = true;
-      keepFirst = false;
-    }
+    if (ok) everCopied = true;
+    keepFirst = false; // answered by the result of this press
     render();
     // The clipboard fallback may have taken the focus with its helper field.
     if (!focusInPanel()) revealCopyBtn.focus({ preventScroll: true });
@@ -1070,8 +1203,11 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   fixCopyBtn?.addEventListener("click", async () => {
     const ok = await copyText(RECOVERY_COMMAND);
     if (!focusInPanel()) fixCopyBtn.focus({ preventScroll: true });
+    commandCopyFailed = !ok;
     if (!ok) {
+      render();
       if (fixCmdEl) window.getSelection()?.selectAllChildren(fixCmdEl);
+      ensureVisible(fixMsgEl);
       return;
     }
     commandCopied = true;
@@ -1089,7 +1225,11 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     render();
     await syncFromServer();
     retrying = false;
-    if (view !== "failed") moveFocusTo("#agentTokensListHeading");
+    if (view !== "failed") {
+      moveFocusTo(
+        rowError ? cardOf(rowError.id) : notice ? "#agentTokensNotice" : formError ? "#agentTokensCreateBtn" : policyError ? "#agentTokensLegacyToggle" : "#agentTokensListHeading",
+      );
+    }
     render();
     showMessage();
   });
@@ -1311,10 +1451,14 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
       // The panel often opens below the fold: a warning at its top must not go unnoticed.
       void syncFromServer().then(() => {
         const at = focusInPanel(); // on the summary, unless the owner is already using the form
-        if (panel.open && (!at || at.closest("summary"))) ensureVisible(alertEl);
+        if (!panel.open || (at && !at.closest("summary"))) return;
+        ensureVisible(alertEl);
+        if (noticeUnseen) ensureVisible(noticeEl);
+        noticeUnseen = false;
       });
     } else {
       notice = null;
+      noticeUnseen = commandCopyFailed = false;
       dropSecret();
       confirmingLegacyOff = false;
       rotatingId = null;
@@ -1325,11 +1469,20 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   });
 
   window.addEventListener("pagehide", () => dropSecret());
+  window.addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    render();
+    presentNotice();
+  });
   document.addEventListener("swipedeck:locale", render);
   render();
 
   return {
-    syncFromServer,
+    opened: () => {
+      // One frame later the sheet has taken the focus and noted where to return it.
+      requestAnimationFrame(presentNotice);
+      void syncFromServer();
+    },
     render,
     clearSecret: () => dropSecret(),
   };

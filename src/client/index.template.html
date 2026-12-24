@@ -989,14 +989,16 @@
           <div class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden>
             <p class="at-alert-text" id="agentTokensAlertText"></p>
             <div class="at-fix" id="agentTokensFix" data-testid="agent-tokens-fix" hidden>
-              <p class="at-alert-text" data-i18n="agentTokens.fixSteps">Mac で SWIPEDECK のフォルダを開き、次のコマンドを実行してから、SWIPEDECK を再起動してください。ファイルが壊れていた場合、発行済みの鍵は戻りません。再起動のあとで発行し直してください。</p>
+              <p class="at-alert-text" id="agentTokensFixSteps">Mac で SWIPEDECK のフォルダを開き、次のコマンドを実行してから、SWIPEDECK を再起動してください。ファイルが壊れていた場合、発行済みの鍵は戻りません。再起動のあとで発行し直してください。</p>
               <code class="at-cmd" id="agentTokensFixCmd" data-testid="agent-tokens-fix-cmd"></code>
               <button type="button" class="at-btn at-btn-ghost" id="agentTokensFixCopy" data-testid="agent-tokens-fix-copy" data-i18n="agentTokens.fixCopy">コマンドをコピー</button>
+              <p class="at-status" id="agentTokensFixMsg" data-testid="agent-tokens-fix-msg" role="alert" hidden>コピーできませんでした。コマンドを長押ししてコピーするか、Mac で打ち込んでください。</p>
             </div>
             <button type="button" class="at-btn at-btn-ghost" id="agentTokensRetry" data-testid="agent-tokens-retry" data-i18n="agentTokens.retry" hidden>もう一度読み込む</button>
           </div>
 
-          <p class="at-status" id="agentTokensNotice" data-testid="agent-tokens-notice" role="status" hidden></p>
+          <p class="at-status" id="agentTokensNotice" data-testid="agent-tokens-notice" role="status" tabindex="-1" hidden></p>
+          <p class="queue-sr" id="agentTokensProgress" data-testid="agent-tokens-progress" role="status"></p>
 
           <section class="at-reveal-box" id="agentTokensReveal" data-testid="agent-tokens-reveal" role="group" aria-labelledby="agentTokensRevealTitle" aria-describedby="agentTokensRevealNote" tabindex="-1" hidden>
             <div class="at-reveal-head">
@@ -1062,7 +1064,10 @@
             <button type="button" class="st-item st-item-btn at-legacy-btn" id="agentTokensLegacyToggle" data-testid="agent-tokens-legacy-toggle" role="switch" aria-checked="true">
               <span class="at-legacy-text">
                 <span class="st-item-title" data-i18n="agentTokens.legacyTitle">共通トークンを受け付ける（移行用）</span>
-                <span class="at-hint" data-i18n="agentTokens.legacyHint">未移行のローカルツール向け。すべてのエージェントを個別鍵へ切り替え後にオフにできます。</span>
+                <span class="at-legacy-hint">
+                  <span class="at-hint" data-i18n="agentTokens.legacyHint">未移行のローカルツール向け。すべてのエージェントを個別鍵へ切り替え後にオフにできます。</span>
+                  <span class="at-hint at-legacy-wait" id="agentTokensLegacyWait" data-i18n="agentTokens.legacyChanging" hidden>変更しています…</span>
+                </span>
               </span>
               <span class="st-switch-wrap">
                 <span class="st-switch-state" id="agentTokensLegacyState">ON</span>

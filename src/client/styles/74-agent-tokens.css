@@ -23,6 +23,7 @@
 }
 
 #settingsSheet .at-body {
+  position: relative; /* holds the unseen progress text; else it would make the sheet around it scroll */
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -136,12 +137,13 @@
   outline-offset: 2px;
 }
 
-#settingsSheet .at-item:focus-visible {
+#settingsSheet :is(.at-item, .at-status):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 #settingsSheet .at-item:focus:not(:focus-visible),
+#settingsSheet .at-status:focus:not(:focus-visible),
 #settingsSheet .at-reveal-box:focus:not(:focus-visible),
 #settingsSheet .at-sec-title:focus:not(:focus-visible) {
   outline: none;
@@ -371,6 +373,19 @@
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
+/* The other text this button can show (see setButtonText), unseen and without height: the button is
+   always as wide as the longer of the two, so nothing beside it moves when the text changes. */
+#settingsSheet .at-btn[data-other-text] {
+  flex-direction: column;
+}
+
+#settingsSheet .at-btn[data-other-text]::after {
+  content: attr(data-other-text);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
 #settingsSheet .at-btn:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -379,6 +394,12 @@
 #settingsSheet #settingsAgentTokens :is(.at-btn, .at-chip, .at-seg-btn, .at-input, .at-legacy-btn):disabled {
   opacity: 0.52;
   cursor: not-allowed;
+}
+
+/* The one that says what is being done has to be readable while everything around it is dimmed. */
+#settingsSheet #settingsAgentTokens :is(.at-btn, .at-legacy-btn)[data-waiting="true"]:disabled {
+  opacity: 1;
+  cursor: progress;
 }
 
 #settingsSheet .at-btn-primary {
@@ -604,6 +625,24 @@
   min-width: 0;
 }
 
+/* The waiting text takes the place of the hint, which keeps its room: the switch does not change size. */
+#settingsSheet .at-legacy-hint {
+  display: grid;
+  min-width: 0;
+}
+
+#settingsSheet .at-legacy-hint > * {
+  grid-area: 1 / 1;
+}
+
+#settingsSheet .at-legacy-btn[data-waiting="true"] .at-hint:not(.at-legacy-wait) {
+  visibility: hidden;
+}
+
+#settingsSheet .at-legacy-wait[hidden] {
+  display: none;
+}
+
 #settingsSheet .at-hint {
   margin: 0;
   font: 430 12.5px/1.5 var(--panel-type);
@@ -657,6 +696,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #setting
   .at-alert,
   .at-form-error,
   .at-status,
+  .at-status:focus-visible,
   .at-policy-note,
   .at-reveal-box,
   .at-reveal-box:focus-visible,

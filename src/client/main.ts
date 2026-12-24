@@ -963,7 +963,7 @@ const settingsBackdrop = initSettingsSheet({
     agentTokensUi.render();
     void railPrefsUi.syncFromServer();
     void notifyPrefsUi.syncFromServer();
-    void agentTokensUi.syncFromServer();
+    agentTokensUi.opened();
     void questionGateUi.sync();
   },
   onSettingsSync: () => {
