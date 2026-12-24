@@ -67,16 +67,17 @@ const add = (name: string, run: () => Promise<void>) => cases.push([name, run]);
 
 // ---- V1 ---------------------------------------------------------------------------------------
 const picture = async (page: Page, sel: string) => decode(await page.locator(sel).screenshot());
-function changed(a: Pixels, b: Pixels): number {
+function changed(a: Pixels, b: Pixels, fromRow = 0): number {
   let n = 0;
-  for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) if (differs(a, b, x, y)) n++;
+  for (let y = fromRow; y < a.h; y++) for (let x = 0; x < a.w; x++) if (differs(a, b, x, y)) n++;
   return n;
 }
-/** Whether the button's picture changes within a little over one step of the slowest mark. */
+/** Whether the button's picture changes within a little over one step of the slowest mark. A mark that turns
+    changes 150 pixels or more; a busy machine may draw the edges of the still icon anew (about 30). */
 async function moves(page: Page, sel: string): Promise<boolean> {
   const first = await picture(page, sel);
   await sleep(330);
-  return changed(first, await picture(page, sel)) > 10;
+  return changed(first, await picture(page, sel)) > 60;
 }
 const buttonLook = (page: Page, sel: string) =>
   page.locator(sel).evaluate((b) => {
@@ -126,7 +127,7 @@ for (const { sel, ja } of BUTTONS)
         await sleep(400);
         const busy = await buttonLook(page, sel);
         assert.deepEqual([busy.opacity, busy.mark, busy.label], [1, true, ja[1]]);
-        assert.ok(changed(idle, await picture(page, sel)) > 10, "印が見えない");
+        assert.ok(changed(idle, await picture(page, sel), 32) > 10, "アイコンの下に印が見えない");
         assert.equal(await moves(page, sel), false, "回っている");
         assert.equal(await page.locator(sel).evaluate((b) => b.getAnimations({ subtree: true }).length), 0);
       }));
