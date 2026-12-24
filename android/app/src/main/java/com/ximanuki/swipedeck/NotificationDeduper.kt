@@ -49,6 +49,17 @@ object NotificationDeduper {
         return (expiresAt - nowMs) <= URGENT_EXPIRY_WINDOW_MS
     }
 
+    /**
+     * v0.6.0 kept only the first five ids it announced, but also the last list it received. When that list
+     * names every pending card, the user was told of all of them: the ids to compare with are then the
+     * kept ones and the list's, and they cover everything. `null` when the list adds nothing to go by: ids
+     * that are whole already, no ids at all (nothing was ever announced), or no complete list.
+     */
+    fun idsFromLastList(notifiedIds: Set<String>, coverAll: Boolean, lastList: PendingCards?): Set<String>? {
+        if (notifiedIds.isEmpty() || coverAll || lastList == null || !lastList.complete) return null
+        return notifiedIds + lastList.cards.map { it.id }.filter { it.isNotBlank() }
+    }
+
     fun evaluate(
         payload: SummaryPayload,
         previouslyNotifiedIds: Set<String>,
