@@ -70,6 +70,8 @@ export interface RunResult {
   stderr: string;
   /** true when the runner killed the command at its timeout (it may still have done its work). */
   timedOut?: boolean;
+  /** true when the answer was larger than the runner accepts and was dropped. */
+  overflow?: boolean;
 }
 
 /** Runs the Orca CLI with an argv array. Injected so tests never touch the real CLI. */
@@ -87,8 +89,36 @@ export function resolveOrcaBin(): string {
   return Bun.which("orca") ?? "/Applications/Orca.app/Contents/Resources/bin/orca";
 }
 
-export function bunRunner(orcaBin: string, timeoutMs = ORCA_TIMEOUT_MS): Runner {
-  return args => runBounded([orcaBin, ...args], timeoutMs);
+/**
+ * The largest answer accepted from the Orca CLI. `worktree ps` has no option to leave fields out and is not
+ * paged: 150 workspaces with 328 agents were 863 KB (5.8 KB each, the largest 95 KB), 82% of the 1 MiB it
+ * used to have. The next largest were `bot work list` (309 KB) and `bot item list` (191 KB for 8 items).
+ * 8 MiB holds about 1,450 such workspaces, ten times as many.
+ */
+export const ORCA_MAX_BYTES = 8 * 1024 * 1024;
+/** The same command's oversized answer is logged this often at most (the poller asks every 10 s). */
+const OVERFLOW_LOG_MS = 60 * 60_000;
+
+export function bunRunner(
+  orcaBin: string,
+  timeoutMs = ORCA_TIMEOUT_MS,
+  opts: { log?: (msg: string) => void; maxBytes?: number } = {},
+): Runner {
+  const maxBytes = opts.maxBytes ?? ORCA_MAX_BYTES;
+  const logged = new Map<string, number>();
+  return async (args) => {
+    const res = await runBounded([orcaBin, ...args], timeoutMs, maxBytes);
+    if (!res.overflow) return res;
+    // Two words name the command; what follows may be an id or the owner's text.
+    const command = args.slice(0, 2).join(" ");
+    const stderr = `answer over ${maxBytes} bytes was dropped`;
+    const last = logged.get(command);
+    if (last === undefined || Date.now() - last >= OVERFLOW_LOG_MS) {
+      logged.set(command, Date.now());
+      opts.log?.(`[orca] ${command}: ${stderr}`);
+    }
+    return { ...res, stderr };
+  };
 }
 
 // ---------------------------------------------------------------------------

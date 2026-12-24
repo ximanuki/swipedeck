@@ -112,7 +112,7 @@ export async function runBounded(argv: string[], timeoutMs: number, maxBytes = 1
   const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
   try {
     const [out, err, code] = await Promise.all([capture(stdout), capture(stderr), proc.exited]);
-    return { code: overflow || timedOut ? -1 : code, stdout: overflow ? "" : out, stderr: overflow ? "" : err, timedOut };
+    return { code: overflow || timedOut ? -1 : code, stdout: overflow ? "" : out, stderr: overflow ? "" : err, timedOut, ...(overflow ? { overflow } : {}) };
   } catch (error) {
     stop();
     throw error;

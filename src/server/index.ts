@@ -620,9 +620,9 @@ export function createApp(opts: AppOptions = {}): App {
   const policy = opts.mediaPolicy ?? buildMediaPolicy();
   const registry = new MediaRegistry(policy);
   const pdfRenderer = opts.pdfRenderer ?? new PdfRenderer();
-  const runner = opts.runner ?? bunRunner(resolveOrcaBin());
-  const liveEnabled = opts.liveEnabled ?? process.env.SWIPEDECK_LIVE !== "0";
   const log = opts.log ?? (() => {});
+  const runner = opts.runner ?? bunRunner(resolveOrcaBin(), ORCA_TIMEOUT_MS, { log });
+  const liveEnabled = opts.liveEnabled ?? process.env.SWIPEDECK_LIVE !== "0";
   const demoMode = opts.demoMode ?? process.env.SWIPEDECK_DEMO === "1";
   const questionGatePath = opts.questionGatePath !== undefined ? opts.questionGatePath : demoMode || !liveEnabled || opts.inboxStorePath !== undefined || opts.runner !== undefined ? null : undefined;
   // An explicit inbox store or an injected Orca runner means a test, a preview or a dedicated desk:
@@ -803,7 +803,7 @@ export function createApp(opts: AppOptions = {}): App {
   const historyDetail = new HistoryDetailResolver({
     history,
     inbox,
-    orcaRunner: demoMode ? null : opts.runner ?? (providers.orca ? bunRunner(resolveOrcaBin(), HISTORY_ORCA_TIMEOUT_MS) : null),
+    orcaRunner: demoMode ? null : opts.runner ?? (providers.orca ? bunRunner(resolveOrcaBin(), HISTORY_ORCA_TIMEOUT_MS, { log }) : null),
     withReceipt,
     log,
   });
