@@ -41,6 +41,7 @@ import { GestureTracker, type EdgeAvailability } from "./gestures";
 import { applyI18n, getLocale, t } from "./i18n";
 import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, stampForChoice, updateAppBadge } from "./live-runtime";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
+import { bindDownloadLinks } from "./media-jobs";
 import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
 import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
 import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
@@ -1860,6 +1861,7 @@ fs.onClose = () => {
 // ---------------------------------------------------------------------------
 // Controls, keyboard, lifecycle
 // ---------------------------------------------------------------------------
+bindDownloadLinks();
 bindDeckButtons({
   onFsComment: openDrawer,
   onDockChat: () => {

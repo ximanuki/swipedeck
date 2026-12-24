@@ -4,11 +4,13 @@
 
 import type { ResolvedDownloadTarget } from "../shared/media-download";
 import type { MediaAsset } from "../shared/types";
+import { isAndroidApp } from "./android-app";
 import { showCopyToast } from "./clipboard";
 import { t } from "./i18n";
 import {
   afterVisible,
   BUSY_RELEASE_MS,
+  getAndroidMediaBridge,
   type MediaFailReason,
   type ShareFailReason,
   resolveAssetMime,
@@ -82,6 +84,20 @@ function shareFailureText(reason: ShareFailReason | null): string {
 
 function announceUpdateApp(): void {
   announceFailure(t("fullscreen.updateApp"));
+}
+
+/**
+ * The Android app v0.5.0 and earlier cannot save at all and says nothing about it. A download link there
+ * (a file in the chat, a comment or the history, and the link in a text preview) gives the same notice as
+ * the viewer's save button, and starts nothing. Newer apps and browsers take the link as it is.
+ */
+export function bindDownloadLinks(): void {
+  document.addEventListener("click", (e) => {
+    if (!(e.target instanceof Element) || !e.target.closest("a[download]")) return;
+    if (!isAndroidApp() || getAndroidMediaBridge()) return;
+    e.preventDefault();
+    announceUpdateApp();
+  }, true);
 }
 
 /** Saves the file and announces how it ended. Cancelling in the picker stays silent. */

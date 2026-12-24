@@ -649,6 +649,21 @@ async function run(): Promise<void> {
     assert.equal(cueCheck.pvCues, 1, "text chip should render preview cue icon");
     assert(!cueCheck.svgSize.includes("SVG"), `size line must not duplicate SVG badge prefix: ${cueCheck.svgSize}`);
 
+    // An Android app v0.5.0 or earlier cannot save: the same chips say to update the app, and nothing starts.
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    const historyChips = page.locator('#historyDetailBody [data-testid="chat-att-file"]');
+    await page.evaluate(() => { (window as unknown as Record<string, unknown>).SwipedeckAndroid = {}; });
+    for (let i = 0; i < 5; i++) {
+      await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; });
+      await historyChips.nth(i).click();
+      await page.waitForSelector("#copyToast", { state: "visible" });
+      assert.equal(await page.textContent("#copyToast"), "アプリを更新すると保存・共有できます");
+    }
+    assert.equal(downloads, 0, "an old app starts no download");
+    await page.evaluate(() => { delete (window as unknown as Record<string, unknown>).SwipedeckAndroid; });
+    await Promise.all([page.waitForEvent("download"), historyChips.first().click()]);
+
     // Verify CSV preview opens XSS-safe plain-text modal
     await page.locator('#historyDetailBody [data-testid="chat-att-text"]').first().click();
     await page.waitForSelector('[data-testid="history-text-preview"]:not([hidden])');
