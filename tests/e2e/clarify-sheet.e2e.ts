@@ -444,6 +444,33 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
       expect(!round.length, `${design} square ${round}`);
       await page.context().close();
     }
+    // The title of the wide pixel and terminal faces takes two lines on a small phone: it breaks after the dash.
+    await Promise.all(["eight", "terminal"].flatMap((design) => ["ja-JP", "en-US"].map(async (locale) => {
+      const page = await open(360, 800, { design, context: { locale } });
+      for (const fontScale of ["md", "lg", "xl"]) {
+        const lines = await page.evaluate(async (scale) => {
+          (window as any).swipedeckPrefs.set({ fontScale: scale }, { animate: false });
+          await document.fonts.ready;
+          const text = document.createTreeWalker(document.getElementById("clarifyTitle")!, NodeFilter.SHOW_TEXT);
+          const out: Array<{ at: number; text: string }> = [];
+          for (let n = text.nextNode(); n; n = text.nextNode()) {
+            for (let i = 0; i < n.textContent!.length; i++) {
+              const range = document.createRange();
+              range.setStart(n, i);
+              range.setEnd(n, i + 1);
+              const r = range.getBoundingClientRect();
+              if (!r.width) continue;
+              const at = (r.top + r.bottom) / 2;
+              if (!out.length || Math.abs(out.at(-1)!.at - at) > 9) out.push({ at, text: "" });
+              out.at(-1)!.text += n.textContent![i];
+            }
+          }
+          return out.map((l) => l.text.trim());
+        }, fontScale);
+        expect(lines.length === 1 || (lines.length === 2 && lines[0]!.endsWith("—")), `title ${design} ${locale} ${fontScale} ${JSON.stringify(lines)}`);
+      }
+      await page.context().close();
+    })));
     for (const locale of ["ja-JP", "en-US"]) {
       const page = await open(390, 844, { prefs: { fontScale: "xl" }, context: { locale } });
       for (const id of ["visual", "consequence"]) await page.click(reason(id));

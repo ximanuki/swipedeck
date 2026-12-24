@@ -21527,6 +21527,9 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
+/* The title breaks after the dash or not at all. */
+#clarifySheet .cl-title > span { display: inline-block; max-width: 100%; }
+
 /* Where it goes, and how many reasons are picked. */
 #clarifySheet .cl-target-row { display: flex; align-items: center; gap: 8px; }
 #clarifySheet .cl-target-row .dr-target { flex: 1 1 auto; min-width: 0; padding-block: 4px; }
