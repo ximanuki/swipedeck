@@ -245,32 +245,6 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
 .history-sheet { min-height: min(60dvh, 360px); }
 .history-sheet .cv-sheet-body { flex: 1 1 auto; }
 .cv-sheet h3 { margin: 4px 0 0; font-size: 12px; font-weight: 750; }
-.reasons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.reason {
-  min-height: 60px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: calc(var(--r-opt) * var(--corner-k));
-  corner-shape: var(--corner-curve, round);
-  border: 1px solid var(--border);
-  background: var(--sheet-well-bg);
-  color: var(--ink-primary);
-  text-align: left;
-}
-.reason b {
-  font-size: calc(11.5px * var(--font-scale));
-  line-height: 1.38;
-  text-wrap: balance;
-  word-break: auto-phrase;
-}
-.reason small { font-size: calc(10px * var(--font-scale)); line-height: 1.35; color: var(--ink-secondary); }
-.reason[aria-checked="true"] { background: var(--cta-bg); color: var(--cta-ink); border-color: var(--cta-bg); }
-.reason[aria-checked="true"] small { color: var(--cta-ink); opacity: 0.85; }
-
 .term-pick { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .term-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .term-chips .chip { max-width: 100%; min-height: 36px; white-space: normal; overflow-wrap: anywhere; text-align: start; }

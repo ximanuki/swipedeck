@@ -7,6 +7,8 @@ import { checkClarify, formatClarifyMessage, SUBJECT_MAX, type DispatchError } f
 import { clarifySummary, HISTORY_SUMMARY_MAX } from "../../src/server/history";
 import { createApp } from "../../src/server/index";
 import { buildSandboxDeck } from "../../src/server/sandbox-deck";
+import { EN, JA } from "../../src/client/i18n";
+import { icons } from "../../src/client/icons";
 import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_TABLE, clarifyRow, type ClarifyReasonId } from "../../src/shared/clarify-reasons";
 import { CLARIFY_VISUAL_TEXT, clarifySteps, legacyReason, reasonTitles, shortTitle } from "../../src/shared/clarify";
 import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, type ClarifyLang, type ClarifyPayload } from "../../src/shared/types";
@@ -40,6 +42,7 @@ describe("the table of reasons", () => {
       for (const group of CLARIFY_GROUPS) for (const text of Object.values(group[lang])) expect(text).toMatch(/\S/);
     }
     expect(new Set(CLARIFY_REASON_IDS).size).toBe(CLARIFY_TABLE.length);
+    for (const row of CLARIFY_TABLE) expect(Object.keys(icons)).toContain(row.icon);
   });
 
   test("groups are used, in order, and never split up", () => {
@@ -58,10 +61,16 @@ describe("the table of reasons", () => {
     for (const doc of ["docs/INTEGRATIONS.md", "docs/REFERENCE.md"]) for (const id of CLARIFY_REASON_IDS) expect(read(doc)).toContain(`\`${id}\``);
   });
 
-  test("ways to show it are complete", () => {
-    for (const lang of LANGS) {
+  test("ways to show it: complete, and the screen uses the same names", () => {
+    for (const [lang, words] of [["ja", JA], ["en", EN]] as const) {
       expect(Object.keys(CLARIFY_VISUAL_TEXT[lang])).toEqual([...CLARIFY_VISUAL_STYLES]);
-      for (const text of Object.values(CLARIFY_VISUAL_TEXT[lang]).flatMap((v) => Object.values(v))) expect(text).toMatch(/\S/);
+      const text = words as Record<string, string>;
+      for (const style of CLARIFY_VISUAL_STYLES) {
+        expect(CLARIFY_VISUAL_TEXT[lang][style].step).toMatch(/\S/);
+        expect(text[`clarify.visual.${style}.name`]).toBe(CLARIFY_VISUAL_TEXT[lang][style].name);
+        expect(text[`clarify.visual.${style}.note`]).toMatch(/\S/);
+        if (style !== "auto") expect(text[`clarify.visual.${style}.hint`]).toMatch(/\S/);
+      }
     }
   });
 });

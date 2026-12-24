@@ -7,6 +7,7 @@ import { chromium, type Browser, type BrowserContext, type CDPSession, type Page
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { CLARIFY_REASON_IDS } from "../../src/shared/clarify-reasons";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import { bunRunner } from "../../src/server/orca-adapter";
@@ -1172,7 +1173,7 @@ async function main(): Promise<number> {
       await p2.close();
     });
 
-    await step("C1 分からん at 390×844: 4 causes, word pick, demo memory lexicon, auto-glossed next card, card 分かった, lexicon sheet", async () => {
+    await step("C1 分からん at 390×844: the causes, word pick, demo memory lexicon, auto-glossed next card, card 分かった, lexicon sheet", async () => {
       const vp = { width: 390, height: 844 };
       const c3 = await browser!.newContext({ ...ctxOpts, viewport: vp, screen: vp });
       const p3 = await c3.newPage();
@@ -1197,14 +1198,15 @@ async function main(): Promise<number> {
       await p3.tap("[data-testid=open-clarify-btn]");
       await p3.waitForSelector("#clarifyBackdrop", { state: "visible" });
       const reasons = await p3.$$eval("[data-testid^=clarify-reason-]", (bs) => bs.map((b) => b.getAttribute("data-testid")));
-      assert(JSON.stringify(reasons) === JSON.stringify(["clarify-reason-term", "clarify-reason-consequence", "clarify-reason-context", "clarify-reason-visual"]), `4 causes ${reasons}`);
+      assert(JSON.stringify(reasons) === JSON.stringify(CLARIFY_REASON_IDS.map((id) => `clarify-reason-${id}`)), `every cause, in order ${reasons}`);
       assert(await p3.$eval("[data-testid=clarify-send-btn]", (b) => (b as HTMLButtonElement).disabled), "send waits for a cause");
       await p3.tap("[data-testid=clarify-reason-consequence]");
       assert(!(await p3.$eval("[data-testid=clarify-send-btn]", (b) => (b as HTMLButtonElement).disabled)), "1 tap on a cause is enough to send");
-      assert(!(await visible(p3, "[data-testid=term-pick]")), "word pick only for 言葉が分からない");
+      assert(!(await visible(p3, "[data-testid=term-pick]")), "word pick only for 言葉が難しい");
       await sleep(250);
       await p3.screenshot({ path: join(CLARIFY_SHOTS, "390-01-clarify-causes.png") });
-      // 言葉が分からない: chips from the card, multi-select, plus a typed word.
+      // 言葉が難しい alone: chips from the card, multi-select, plus a typed word.
+      await p3.tap("[data-testid=clarify-reason-consequence]");
       await p3.tap("[data-testid=clarify-reason-term]");
       await p3.waitForSelector("[data-testid=term-pick]", { state: "visible" });
       assert(await p3.$eval("[data-testid=clarify-send-btn]", (b) => (b as HTMLButtonElement).disabled), "term needs a word or a note");

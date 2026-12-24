@@ -1,0 +1,160 @@
+/* The 分からん sheet, laid out from src/shared/clarify-reasons.ts. Only the middle scrolls; the title, the line that
+   says what the bot will be told, and the send button always stay on screen. */
+#clarifyBackdrop { padding-bottom: var(--clarify-kb, 0px); }
+#clarifySheet { max-height: min(92dvh, calc(100dvh - var(--clarify-kb, 0px) - 8px)); padding: 9px 15px calc(10px + var(--sab, 0px)); }
+#clarifySheet :is(button, input, textarea) { -webkit-tap-highlight-color: transparent; }
+#clarifySheet :is(h3, h4, small, p) { margin: 0; }
+#clarifyBody { flex: 0 1 auto; gap: 8px; padding: 2px; margin-inline: -2px; }
+#clarifyBody > * { flex: none; }
+#clarifySheet .cl-sr,
+#clarifyVoiceStatus:not([data-state="listening"], [data-state="error"]) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* Where it goes, and how many reasons are picked. */
+#clarifySheet .cl-target-row { display: flex; align-items: center; gap: 8px; }
+#clarifySheet .cl-target-row .dr-target { flex: 1 1 auto; min-width: 0; padding-block: 4px; }
+#clarifySheet :is(.tp-kicker, .tp-lock) { font-size: max(11px, calc(10.5px * var(--font-scale))); }
+#clarifySheet .btn.sm { flex: none; white-space: nowrap; }
+#clarifySheet .cl-count {
+  flex: none; padding: 3px 8px; border-radius: var(--r-pill); corner-shape: var(--corner-curve-pill, round);
+  background: var(--option-selected-bg); color: var(--ink-primary);
+  font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+/* Reasons */
+#clarifyReasons { display: flex; flex-direction: column; gap: 12px; }
+#clarifySheet .cl-group { display: flex; flex-direction: column; gap: 7px; }
+#clarifySheet .cl-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+#clarifySheet .cl-group-head h3 { font-size: calc(12.5px * var(--font-scale)); font-weight: 800; line-height: 1.4; }
+#clarifySheet .cl-group-head small { font-size: 11px; line-height: 1.4; color: var(--ink-secondary); text-align: end; }
+#clarifySheet .cl-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+#clarifySheet .cl-row > :only-child { grid-column: 1 / -1; min-height: 44px; }
+#clarifySheet .reason {
+  min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 7px; padding: 6px 10px; text-align: start;
+  border: 1px solid var(--border); background: var(--sheet-well-bg); color: var(--ink-primary);
+  border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+#clarifySheet .reason > .line-icon { flex: none; width: 16px; height: 16px; color: var(--ink-secondary); }
+#clarifySheet .reason-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+#clarifySheet .reason b {
+  min-width: 0; font-size: calc(12.5px * var(--font-scale)); font-weight: 700; line-height: 1.3;
+  word-break: auto-phrase; overflow-wrap: anywhere; text-wrap: balance;
+  font-synthesis: weight; /* buttons switch it off, and the text face has no bold */
+}
+#clarifySheet .reason-tag {
+  padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 6px;
+  font-size: 11px; font-weight: 650; line-height: 1.25; color: var(--ink-secondary); white-space: nowrap;
+}
+#clarifySheet .reason-dot {
+  flex: none; width: 18px; height: 18px; display: grid; place-items: center;
+  border: 1.5px solid var(--border-strong); border-radius: 50%; corner-shape: round; color: transparent;
+}
+#clarifySheet .reason-dot .line-icon { width: 12px; height: 12px; stroke-width: 3; }
+#clarifySheet .reason[aria-checked="true"] { background: var(--option-selected-bg); border-color: var(--selected-accent-bar); }
+#clarifySheet .reason[aria-checked="true"] :is(.line-icon, .reason-tag) { color: inherit; }
+#clarifySheet .reason[aria-checked="true"] .reason-dot { background: var(--cta-bg); border-color: var(--cta-bg); color: var(--cta-ink); }
+body[data-variant] #clarifySheet .reason[aria-checked="true"],
+body[data-variant] #clarifySheet :is(.visual-pick, .cl-count) { color: var(--personal-selection-ink); }
+
+/* Unknown words, and how to show it: both open right under the row that asked for them. */
+#clarifySheet :is(.term-pick, .visual-pick) h4 { font-size: calc(12.5px * var(--font-scale)); font-weight: 750; line-height: 1.4; }
+#clarifySheet .term-pick { padding: 2px 0 4px; border-top: 0; }
+#clarifySheet .term-chips { gap: 8px 6px; }
+#clarifySheet .visual-pick {
+  position: relative; display: flex; flex-direction: column; gap: 6px; margin-top: 3px; padding: 7px 10px;
+  border: 1px solid var(--selected-accent-bar); background: var(--option-selected-bg);
+  border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+#clarifySheet .visual-pick::before {
+  content: ""; position: absolute; top: -6px; left: 34px; width: 10px; height: 10px;
+  background: inherit; border: inherit; border-width: 1px 0 0 1px; transform: translateX(-50%) rotate(45deg);
+}
+#clarifySheet .visual-pick[data-under="end"]::before { left: 75%; }
+#clarifySheet .term-pick:not([hidden]) ~ .visual-pick::before { display: none; }
+#clarifySheet .vp-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
+#clarifySheet :is(.vp-head small, .vp-note) { font-size: calc(11px * var(--font-scale)); line-height: 1.45; opacity: .85; }
+#clarifySheet .vp-chips { display: flex; flex-wrap: wrap; gap: 8px 6px; }
+#clarifySheet .vp-chips .chip { position: relative; height: auto; min-height: 36px; padding: 4px 12px; font-size: calc(12px * var(--font-scale)); }
+#clarifySheet .vp-chips .chip::after { content: ""; position: absolute; inset: 50% 0 auto; height: 44px; transform: translateY(-50%); }
+#clarifySheet .vp-chips .chip[aria-checked="true"] { background: var(--cta-bg); border-color: var(--cta-bg); color: var(--cta-ink); }
+
+/* Quick phrases: one row that scrolls sideways, faded on the side with more. */
+#clarifySheet .clarify-chips {
+  flex-wrap: nowrap; margin: -4px -2px; padding: 4px 2px;
+  overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y;
+}
+#clarifySheet .clarify-chips > * { flex: none; }
+#clarifySheet .cl-chips-frame[data-overflow="end"] > .clarify-chips { mask-image: linear-gradient(to left, rgb(0 0 0 / .2), #000 36px); }
+#clarifySheet .cl-chips-frame[data-overflow="start"] > .clarify-chips { mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 36px); }
+#clarifySheet .cl-chips-frame[data-overflow="both"] > .clarify-chips {
+  mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 36px calc(100% - 36px), rgb(0 0 0 / .2));
+}
+#clarifySheet .cl-chip-form:empty { display: none; }
+
+/* Note and dictation */
+#clarifySheet .cl-note-row { display: flex; align-items: flex-end; gap: 7px; }
+#clarifySheet textarea { flex: 1 1 auto; min-height: 44px; max-height: 94px; padding: 9px 11px; line-height: 1.5; }
+#clarifySheet .voice-btn {
+  width: 44px; height: 44px; padding: 0; justify-content: center;
+  border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+#clarifySheet .voice-btn .line-icon { width: 19px; height: 19px; }
+
+/* What the bot will be told */
+#clarifySheet .cl-preview {
+  flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  padding: 6px 11px; border: 1px solid var(--border); background: var(--sheet-well-bg);
+  border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+  font-size: calc(11.5px * var(--font-scale)); line-height: 1.45; color: var(--ink-primary);
+}
+#clarifySheet .cl-preview b { font-weight: 750; }
+#clarifySheet #clarifySend { flex: none; min-height: 46px; }
+
+/* Reaction: the state itself changes at once, only its color eases. */
+#clarifySheet :is(.reason, .chip, .voice-btn, #clarifySend, #clarifyClose) {
+  transition: scale 140ms cubic-bezier(.22, 1, .36, 1), background-color 140ms, border-color 140ms;
+}
+#clarifySheet :is(.reason, .chip, .voice-btn, #clarifySend, #clarifyClose):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+#clarifySheet :is(.cl-row > .reason:only-child, #clarifySend):active:not(:disabled) { scale: .985; }
+#clarifySheet :is(.reason, .chip, .voice-btn):focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) {
+  #clarifySheet :is(.reason[aria-checked="false"], .voice-btn):hover { border-color: var(--border-strong); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) #clarifySheet .visual-pick { animation: clarify-open 160ms cubic-bezier(.22, 1, .36, 1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #clarifySheet :is(.reason, .chip, .voice-btn, #clarifySend, #clarifyClose):active { scale: none !important; }
+}
+body[data-user-motion="off"] #clarifySheet :is(.reason, .chip, .voice-btn, #clarifySend, #clarifyClose):active { scale: none; }
+@keyframes clarify-open { from { opacity: 0; transform: translateY(-4px); } }
+
+/* Square machines */
+html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(.reason, .reason-dot, .reason-tag, .chip, .cl-count, .visual-pick, .cl-preview, .voice-btn, textarea, input) {
+  border-radius: 0; corner-shape: round;
+}
+html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet .visual-pick::before { display: none; }
+
+/* Large text and narrow phones: one column. */
+@media (max-width: 429px) {
+  html[data-font-scale="xl"] #clarifySheet .cl-row { grid-template-columns: minmax(0, 1fr); }
+  html[data-font-scale="xl"] #clarifySheet .visual-pick[data-under]::before { left: 34px; }
+}
+@media (max-width: 359px) {
+  #clarifySheet .cl-group-head small { display: none; }
+}
+@media (max-width: 350px) {
+  #clarifySheet .cl-row { grid-template-columns: minmax(0, 1fr); }
+  #clarifySheet .visual-pick[data-under]::before { left: 34px; }
+  #clarifySheet #clarifyTitle { font-size: 16px; }
+}
+
+/* Low screens: landscape, or a keyboard. The note and the send button come first. */
+@media (max-height: 500px) {
+  #clarifySheet { max-width: 640px; gap: 6px; padding-block: 8px calc(8px + var(--sab, 0px)); }
+}
+@media (max-height: 500px) { #clarifySheet .cl-preview { -webkit-line-clamp: 1; padding-block: 4px; } }
+#clarifyBackdrop:is([data-room="tight"], [data-room="tiny"]) #clarifySheet { gap: 6px; padding-block: 8px; }
+#clarifyBackdrop[data-room="tight"] .cl-preview { -webkit-line-clamp: 1; padding-block: 4px; }
+#clarifyBackdrop[data-room="tiny"] .cl-preview { display: none; }
