@@ -1,17 +1,20 @@
 // One read of the fleet answers what a poll itself caused (#568), and never what the owner did or asked for.
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../../src/server";
-import { DispatchError, FLEET_REUSE_MS, OrcaAdapter, type RunResult } from "../../src/server/orca-adapter";
+import { DispatchError, FLEET_REUSE_MS, OrcaAdapter, type RawEvent, type RunResult } from "../../src/server/orca-adapter";
 import { SSE_POLL_MS } from "../../src/server/events";
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
 
 function fleet(opts: { refuseTwo?: boolean } = {}) {
   const w = {
-    now: 1_000_000, calls: [] as string[], fail: "" as string, slow: null as Promise<void> | null,
-    items: new Map<number, { bot: string; status: string; event: string }>([[11, { bot: "Atlas", status: "needs-you", event: "e11" }], [12, { bot: "Birch", status: "needs-you", event: "e12" }], [21, { bot: "Atlas", status: "in-progress", event: "e21" }]]),
+    now: 1_000_000, calls: [] as string[], fail: "" as string, slow: null as Promise<void> | null, slowSend: null as Promise<void> | null,
+    /** Lists leave the ask id out, as an older Orca does. */
+    bareLists: false,
+    history: new Map<number, RawEvent[]>(),
+    items: new Map<number, { bot: string; status?: string; event: string | null }>([[11, { bot: "Atlas", status: "needs-you", event: "e11" }], [12, { bot: "Birch", status: "needs-you", event: "e12" }], [21, { bot: "Atlas", status: "in-progress", event: "e21" }]]),
   };
-  const row = (n: number) => { const i = w.items.get(n)!; return { number: n, title: `Item ${n}`, status: i.status, owner: { name: i.bot }, lastEventId: i.event, ...(i.status === "needs-you" ? { question: { eventId: i.event, text: "どちら？" } } : {}) }; };
+  const row = (n: number, bare = false) => { const i = w.items.get(n)!; return { number: n, title: `Item ${n}`, status: i.status, owner: { name: i.bot }, lastEventId: i.event, ...(i.event && !bare && (i.status ?? "needs-you") === "needs-you" ? { question: { eventId: i.event, text: "どちら？" } } : {}) }; };
   const runner = async (args: string[]): Promise<RunResult> => {
     const line = args.join(" ");
     w.calls.push(line);
@@ -23,13 +26,14 @@ function fleet(opts: { refuseTwo?: boolean } = {}) {
         const wanted = args[args.indexOf("--status") + 1]!.split(",");
         if (opts.refuseTwo && wanted.length > 1) return { code: 1, stdout: "", stderr: "unknown status" };
         const mine = [...w.items].filter(([, i]) => i.bot === args[args.indexOf("--bot") + 1]);
-        return ok({ items: mine.filter(([, i]) => wanted.includes(i.status)).map(([n]) => row(n)), counts: { needs_you: mine.filter(([, i]) => i.status === "needs-you").length, in_progress: mine.filter(([, i]) => i.status === "in-progress").length } });
+        return ok({ items: mine.filter(([, i]) => wanted.includes(i.status ?? "needs-you")).map(([n]) => row(n, w.bareLists)), counts: { needs_you: mine.filter(([, i]) => (i.status ?? "needs-you") === "needs-you").length, in_progress: mine.filter(([, i]) => i.status === "in-progress").length } });
       }
-      if (line.startsWith("bot item show")) return ok({ item: row(Number(args[3])), events: [] });
+      if (line.startsWith("bot item show")) return ok({ item: row(Number(args[3])), events: w.history.get(Number(args[3])) ?? [] });
       if (line.startsWith("worktree ps")) return ok({ worktrees: [] });
       return ok({ items: [] });
     })();
     if (w.slow && line.startsWith("bot item list")) await w.slow;
+    if (w.slowSend && line.startsWith("orchestration send")) await w.slowSend;
     return answer;
   };
   const adapter = new OrcaAdapter(runner, () => null, { now: () => w.now, from: "t" });
@@ -129,7 +133,61 @@ describe("requests a poll caused share its read", () => {
   });
 });
 
+describe("what is newer than the poll stays on screen", () => {
+  test("a read that failed in part is not followed by the older poll's list", async () => {
+    const f = fleet();
+    await f.adapter.fingerprint();
+    f.w.items.set(13, { bot: "Atlas", status: "needs-you", event: "e13" });
+    f.w.fail = "item show 12";
+    expect(await f.ids()).toEqual([11, 13, 12]);
+    f.w.fail = "";
+    expect(await f.ids({ reuse: true })).toEqual([11, 13, 12]);
+  });
+
+  test("nor is a refresh by hand that overlapped the poll", async () => {
+    const f = fleet();
+    let go = () => {};
+    f.w.slow = new Promise<void>((resolve) => { go = resolve; });
+    const poll = f.adapter.fingerprint();
+    await Bun.sleep(1);
+    f.w.slow = null;
+    f.w.items.set(13, { bot: "Atlas", status: "needs-you", event: "e13" });
+    expect(await f.ids()).toEqual([11, 13, 12]);
+    go();
+    await poll;
+    expect(await f.ids({ reuse: true })).toEqual([11, 13, 12]);
+  });
+
+  test("the age of a poll counts from its start, however slow Orca is", async () => {
+    const f = fleet();
+    let go = () => {};
+    f.w.slow = new Promise<void>((resolve) => { go = resolve; });
+    const poll = f.adapter.fingerprint();
+    await Bun.sleep(1);
+    f.w.slow = null;
+    f.w.items.delete(12);
+    f.w.now += FLEET_REUSE_MS;
+    go();
+    await poll;
+    expect(await f.ids({ reuse: true })).toEqual([11]);
+  });
+});
+
 describe("an answer from here is never undone by an older read", () => {
+  test("a poll that ran while the answer was on its way answers nobody after it", async () => {
+    const f = fleet();
+    await f.ids();
+    let go = () => {};
+    f.w.slowSend = new Promise<void>((resolve) => { go = resolve; });
+    const sending = f.answer(11);
+    while (!f.w.calls.at(-1)!.startsWith("orchestration send")) await Bun.sleep(1);
+    await f.adapter.fingerprint();
+    go();
+    await sending;
+    f.w.items.set(13, { bot: "Birch", status: "needs-you", event: "e13" });
+    expect(await f.ids({ reuse: true })).toEqual([12, 13]);
+  });
+
   test("the answered card is gone at once and the next request reads Orca", async () => {
     const f = fleet();
     await f.adapter.fingerprint();

@@ -59,7 +59,7 @@ import { acceptsGzip, gzip, gzipJson, StaticFiles } from "./compress";
 import { bunRunner, ORCA_TIMEOUT_MS, DispatchError, mapBounded, QUEUE_CONCURRENCY, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
 import { inboxHistoryRecord, InboxProvider } from "./providers/inbox-provider";
-import { OrcaProvider } from "./providers/orca-provider";
+import { ORCA_CARD_PREFIX, OrcaProvider } from "./providers/orca-provider";
 import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
@@ -131,8 +131,6 @@ export const MAX_BODY_BYTES = 64 * 1024;
  * shares that poll's read; at any other time the summary asks Orca.
  */
 const SUMMARY_REUSE_MS = 2_000;
-/** What the owner does here that can change the cards: nothing read before it may be shown after it. */
-const CHANGES_QUEUE: ReadonlySet<string> = new Set(["/api/decide", "/api/clarify", "/api/comment", "/api/question-gate"]);
 const TOKEN_PLACEHOLDER = "__SWIPEDECK_TOKEN__";
 
 /** One-line, length-capped log value: control characters (\r \n \t …) are stripped. */
@@ -1909,6 +1907,8 @@ export function createApp(opts: AppOptions = {}): App {
           const body = await readJson<{ enabled?: unknown }>(req);
           if (typeof body.enabled !== "boolean") return fail(400, "bad_body", "enabled must be a boolean");
           questionGate.setEnabled(body.enabled);
+          // Which questions are shown changed: nothing read before may answer the pages told below.
+          adapter.forgetReads();
           events.publish({ type: "queue_changed", source: "question-gate", reason: "updated" });
           return json({ ok: true, enabled: questionGate.enabled, stats: questionGate.stats() });
         }
@@ -2310,7 +2310,11 @@ export function createApp(opts: AppOptions = {}): App {
         // Allow two target checks, preflight, the 30s preset limit and a fallback handoff.
         server?.timeout?.(req, 4 * ORCA_TIMEOUT_MS / 1000 + 30 + 5);
         // Routed by card id: inbox:* -> the inbox, orca:* (and unknown ids) -> Orca, demo -> the sample deck.
-        const { provider, result, replayed } = await providerRegistry.decide(p);
+        // The adapter drops its old reads itself when an answer to an Orca card ends. The action of any other
+        // card may have changed an Orca item too.
+        const { provider, result, replayed } = await providerRegistry.decide(p).finally(() => {
+          if (!String(p.cardId).startsWith(ORCA_CARD_PREFIX)) adapter.forgetReads();
+        });
         if (!replayed && result.ok && runMode === "live" && provider.id === "orca") {
           metrics.recordCardSettled({
             source: "orca",
@@ -2457,9 +2461,6 @@ export function createApp(opts: AppOptions = {}): App {
       }
       log(`[error] ${(e as Error).stack ?? e}`);
       return fail(500, "internal", "internal error");
-    } finally {
-      // Also after an inbox answer: its action may have changed an Orca item.
-      if (req.method !== "GET" && CHANGES_QUEUE.has(reqPath)) adapter.forgetReads();
     }
   }
 

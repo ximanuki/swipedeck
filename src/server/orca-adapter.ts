@@ -534,10 +534,10 @@ export const SENT_TTL_MS = 15 * 60_000;
 export const ACTIVE_WORK_TTL_MS = 12_000;
 
 /**
- * How long one read of the fleet may answer requests that a poll itself caused (#568). A page asks 350 ms
- * after the event and a summary at once; reading the cards takes up to about 1 s with 13 bots, and a phone
- * on a slow line adds about as much, so 5 s covers them. It is half the poll interval (SSE_POLL_MS): a
- * later change is found by the next poll, exactly when it was found before.
+ * How long one read of the fleet may answer requests that a poll itself caused (#568), counted from the
+ * moment that read began. Reading 13 bots takes about 1 s; a page asks 350 ms after the event and a summary
+ * at once, and a phone on a slow line adds about 1 s, so 5 s covers them. It is half the poll interval
+ * (SSE_POLL_MS): a later change is found by the next poll, exactly when it was found before.
  */
 export const FLEET_REUSE_MS = 5_000;
 
@@ -591,8 +591,10 @@ export interface OrcaQueue {
 
 /** One complete read of the fleet by the poller. Kept only while nothing was answered since it began. */
 interface FleetRead {
-  /** When it finished. */
+  /** When it began: nothing in it is older than this. */
   at: number;
+  /** `readOrder` when it began and when it ended. */
+  began: number;
   order: number;
   bots: BotStatus[];
   open: BotOpenItems[];
@@ -646,12 +648,15 @@ export class OrcaAdapter {
   }
 
   /**
-   * Bumped whenever something is answered from here (when the send starts and again when it ends). A read
-   * that began before belongs to an older epoch: it never answers a later request.
+   * Bumped whenever something is answered from here: when the send starts (`claim`) and again when it ends,
+   * however it ends (`release`). A read that began before belongs to an older epoch: it never answers a
+   * later request.
    */
   private epoch = 0;
   /** Counts read starts and ends, so "began after that one had ended" can be told. */
   private readOrder = 0;
+  /** `readOrder` when a queue read of its own (not from a poll) last began or ended, also a failed one. */
+  private asked = 0;
   private fleet: FleetRead | null = null;
   /** The newest queue read and how new it is (`order`), for requests that may share it. */
   private sharedQueue: { order: number; at: number; result: Promise<OrcaQueue | null> } | null = null;
@@ -1015,21 +1020,28 @@ export class OrcaAdapter {
   /**
    * The owner's cards, read from Orca now. `reuse` is for a request that a poll caused, never for one the
    * owner made: it may be answered from that poll, or from a queue read since, for FLEET_REUSE_MS and only
-   * while nothing was answered from here meanwhile.
+   * while nothing was answered from here meanwhile. It never goes back behind what a later read has shown.
    */
   async fetchQueue(opts: { reuse?: boolean } = {}): Promise<OrcaQueue> {
     const epoch = this.epoch;
     const recent = (at: number) => this.now() - at < FLEET_REUSE_MS;
-    const fleet = opts.reuse && this.fleet && recent(this.fleet.at) ? this.fleet : null;
+    let fleet = opts.reuse && this.fleet && recent(this.fleet.at) ? this.fleet : null;
     const shared = this.sharedQueue;
     // Only a read as new as the poll that announced the change: an older one may lack that change.
     if (fleet && shared && shared.order >= fleet.order && recent(shared.at)) {
       const q = await shared.result;
       return q && epoch === this.epoch ? this.queueView(q) : this.fetchQueue();
     }
-    const read = this.readQueue(fleet);
+    // A read of its own since the poll began, and not one to share (it failed in part, or overlapped the
+    // poll): the screen may already show something newer than the poll, so Orca is asked again.
+    if (fleet && this.asked > fleet.began) fleet = null;
+    const own = !fleet;
+    const order = fleet ? fleet.order : (this.asked = ++this.readOrder);
+    const read = this.readQueue(fleet).finally(() => {
+      if (own) this.asked = ++this.readOrder;
+    });
     const entry = {
-      order: fleet ? fleet.order : ++this.readOrder,
+      order,
       at: fleet ? fleet.at : this.now(),
       // A read with a failed part is not shared: the next request tries again, as before.
       result: read.then((q) => (q.errors.length ? null : q), () => null),
@@ -1394,6 +1406,8 @@ export class OrcaAdapter {
     const pending = new Map<string, OrcaPendingCard[] | null>();
     const nextHistory = new Map<string, PendingHistoryKey>();
     const epoch = this.epoch;
+    const at = this.now();
+    const began = ++this.readOrder;
     const bots = await this.fetchBots({ bypassCache: true });
     const open: Array<BotOpenItems | null> = bots.map(() => null);
     type FpTask = { kind: "list"; bot: BotStatus } | { kind: "ps" };
@@ -1426,7 +1440,7 @@ export class OrcaAdapter {
     });
     // Kept for the requests this poll causes: only a whole read, and none that an answer has overtaken.
     this.fleet = !light && psMap && open.every((o) => o !== null) && epoch === this.epoch
-      ? { at: this.now(), order: ++this.readOrder, bots: bots.map(cloneBotStatus), open: open as BotOpenItems[], ps: psMap }
+      ? { at, began, order: ++this.readOrder, bots: bots.map(cloneBotStatus), open: open as BotOpenItems[], ps: psMap }
       : null;
     // Reported only when the observer did not change meanwhile (a stale snapshot never reaches a new hub).
     if (observe && this.onPendingCards === observe) {
@@ -1648,7 +1662,7 @@ export class OrcaAdapter {
       this.cards.delete(card.id);
       this.answerSent(card, { handling, payloadBytes });
     } finally {
-      this.inflight.delete(card.id);
+      this.release(card);
     }
   }
 
@@ -1668,7 +1682,7 @@ export class OrcaAdapter {
     try {
       built = buildDecisionMessage(card, p, note, { attachments });
     } catch (e) {
-      this.inflight.delete(card.id);
+      this.release(card);
       throw e;
     }
     const files = attachments
@@ -1695,11 +1709,11 @@ export class OrcaAdapter {
       if (result && !result.wakeTriggered) {
         this.restoreAction(card.id, card.eventId ?? "");
         this.cards.delete(card.id);
-        this.inflight.delete(card.id);
+        this.release(card);
         return { ok: true, sent: true, sandbox: false, ...result, message: "Answer saved" };
       }
     } catch (e) {
-      this.inflight.delete(card.id);
+      this.release(card);
       throw e;
     }
     const outcome = result?.actionOutcome;
@@ -1722,7 +1736,7 @@ export class OrcaAdapter {
     try {
       msg = formatClarifyMessage(card, request);
     } catch (e) {
-      this.inflight.delete(card.id);
+      this.release(card);
       throw e;
     }
     await this.deliverClaimed(card, msg.subject, msg.body);
@@ -1749,7 +1763,7 @@ export class OrcaAdapter {
         attachments,
       });
     } catch (e) {
-      this.inflight.delete(card.id);
+      this.release(card);
       throw e;
     }
     const files = attachments
