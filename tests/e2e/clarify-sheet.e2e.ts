@@ -440,8 +440,12 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     for (const design of ["eight", "terminal"]) {
       const page = await open(412, 915, { design });
       await page.click(reason("visual"));
-      const round = await page.$$eval("#clarifySheet :is(.reason, .reason-dot, .chip, .cl-way, .cl-panel, .cl-preview, .voice-btn, textarea)", (es) => es.filter((e) => getComputedStyle(e).borderRadius !== "0px").map((e) => e.className || e.id));
+      await page.click(reason("term"));
+      // Everything but the pictures of the bot; the sheet itself has the shape of the settings sheet.
+      const round = await page.$$eval("#clarifySheet *", (es) => es.filter((e) => e.getClientRects().length && !e.closest("svg, .bot-av") && getComputedStyle(e).borderRadius !== "0px").map((e) => e.id || e.className));
       expect(!round.length, `${design} square ${round}`);
+      const [sheet, settings] = await page.evaluate(() => ["clarifySheet", "settingsSheet"].map((id) => { const s = getComputedStyle(document.getElementById(id)!); return `${s.borderRadius} ${s.getPropertyValue("corner-shape")}`; }));
+      expect(sheet === settings, `${design}: corners of the sheet ${sheet}, of the settings ${settings}`);
       await page.context().close();
     }
     // The title of the wide pixel and terminal faces takes two lines on a small phone: it breaks after the dash.
